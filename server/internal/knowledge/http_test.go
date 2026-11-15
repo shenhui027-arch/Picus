@@ -72,7 +72,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := config.Config{SiteName: "测试站点", SiteTimezone: "Asia/Shanghai"}
+	cfg := config.Config{SiteName: "测试站点", SiteTimezone: "Asia/Shanghai", DataDir: t.TempDir()}
 	env := &testEnv{t: t, pool: pool, sessions: map[string]*http.Cookie{}}
 	env.module = New(pool, authService, cfg, log)
 	env.module.parser = testParser(t, "parse", log)

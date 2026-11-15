@@ -216,6 +216,9 @@
     "repo_timeout": "Connection timed out",
     "repo_too_large": "The repository exceeds the transfer limit",
     "repo_unreachable": "Cannot reach the repository",
-    "repo_sync_failed": "Sync failed due to an internal server error"
+    "repo_sync_failed": "Sync failed due to an internal server error",
+    "history_busy": "History is being fetched for this source; try again shortly",
+    "history_range_reversed": "from must be older than to",
+    "history_from_required": "Give the starting version (from) explicitly"
   }
 }

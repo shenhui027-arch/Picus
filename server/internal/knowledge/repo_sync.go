@@ -32,6 +32,9 @@ func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 	if err := m.store.resetSyncing(ctx); err != nil {
 		m.log.Error("reset repository syncs", "error", err)
 	}
+	// Version history (its cache in the data directory) is ready before the first sync, which reads
+	// release notes through it.
+	m.startHistory(ctx)
 	loopCtx, cancel := context.WithCancel(ctx)
 	m.repoCancel, m.repoDone = cancel, make(chan struct{})
 	go func() {
@@ -301,7 +304,12 @@ func (m *Module) readNotes(ctx context.Context, id int64, target repoTarget, rep
 	if m.history != nil {
 		src := gitfetch.Source{ID: id, URL: target.url, Token: target.token}
 		commit, files, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax)
-		if !errors.Is(err, gitfetch.ErrUnsupported) {
+		// What reading by path cannot do (a server without partial fetch, trees or notes over one
+		// step's 8 MB or 30 seconds, the cache busy) the whole branch fetch may still do, within the
+		// sync's transfer limit and the notes' time.
+		fallBack := errors.Is(err, gitfetch.ErrUnsupported) || errors.Is(err, gitfetch.ErrTooLarge) ||
+			errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gitfetch.ErrBusy)
+		if !fallBack {
 			for _, file := range files {
 				if err != nil {
 					break

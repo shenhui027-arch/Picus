@@ -215,6 +215,10 @@ func (m *Module) versionCommits(w http.ResponseWriter, r *http.Request, _ auth.U
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_from_required", "非语义化版本须同时指定 from 和 to 标签")
 		return
 	}
+	if a, b := parseSemver(from), parseSemver(to); a.ok && b.ok && a.compare(b) >= 0 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_range_reversed", "from 须比 to 早：区间是 to 有而 from 没有的提交")
+		return
+	}
 	row, src, err := m.historySource(r.Context(), id)
 	if err != nil {
 		m.writeHistoryError(w, r, err)
@@ -232,18 +236,14 @@ func (m *Module) versionCommits(w http.ResponseWriter, r *http.Request, _ auth.U
 		}
 		tags, branches := historyRefNames(refs)
 		versions := mapVersions(to, tags, branches)
-		if len(versions.Previous) > 0 {
-			from = versions.Previous[0]
-		} else {
-			use := parseSemver(to)
-			for _, tag := range tags {
-				v := parseSemver(tag)
-				if v.ok && v.line() != use.line() && v.compare(use) < 0 && (v.pre == "" || use.pre != "") {
-					from = tag
-					break
-				}
-			}
+		if len(versions.Previous) == 0 {
+			// The first release of a line (x.y.0): the newest release of the line before is seldom its
+			// ancestor (lines branch apart), so the interval would be cut at 2000 commits.
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_from_required", fmt.Sprintf(
+				"%s 是这条发布线的第一个版本，和上一发布线的版本往往不是祖先关系，直接比会得到被截断的大区间；请显式给 from（例如它从哪个版本分出来），或改看 %s 之后的区间", to, to))
+			return
 		}
+		from = versions.Previous[0]
 	}
 	fromRef := ""
 	if from != "" {
@@ -325,11 +325,12 @@ func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.Use
 		Deleted int    `json:"deleted"`
 		Omitted bool   `json:"omitted"`
 		Binary  bool   `json:"binary"`
+		Large   bool   `json:"large"`
 		Diff    string `json:"diff,omitempty"`
 	}
 	files := make([]file, len(diff.Files))
 	for i, f := range diff.Files {
-		files[i] = file{f.Path, f.From, f.Action, f.Added, f.Deleted, f.Omitted, f.Binary, f.Patch}
+		files[i] = file{f.Path, f.From, f.Action, f.Added, f.Deleted, f.Omitted, f.Binary, f.Large, f.Patch}
 	}
 	parents := append([]string{}, diff.Commit.Parents...)
 	httpapi.WriteJSON(w, http.StatusOK, struct {
@@ -379,6 +380,8 @@ func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err e
 		message = "版本追溯不可用：服务端不支持按需拉取历史"
 	case "knowledge.history_too_large":
 		message = "单次取数超过上限（8 MB）"
+	case "knowledge.history_busy":
+		status, message = http.StatusConflict, "正在为这个来源取数，请稍后再试"
 	case "knowledge.history_ref_not_found":
 		status, message = http.StatusNotFound, "版本或提交不存在"
 	case "knowledge.repo_auth_failed", "knowledge.repo_not_found", "knowledge.repo_redirected", "knowledge.repo_timeout":
@@ -404,6 +407,8 @@ func historyFailure(err error) (code, detail string) {
 		return "knowledge.repo_redirected", detail
 	case errors.Is(err, gitfetch.ErrTooLarge):
 		return "knowledge.history_too_large", detail
+	case errors.Is(err, gitfetch.ErrBusy):
+		return "knowledge.history_busy", detail
 	case errors.Is(err, context.DeadlineExceeded):
 		return "knowledge.repo_timeout", detail
 	case errors.Is(err, gitfetch.ErrRefNotFound):

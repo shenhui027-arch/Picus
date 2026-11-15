@@ -2,6 +2,8 @@ package knowledge
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,12 +21,11 @@ import (
 func TestVersionHistoryRoutes(t *testing.T) {
 	env := newTestEnv(t)
 	env.startRepoSync()
-	root := filepath.Join(t.TempDir(), historyCacheDir)
-	cache, err := gitfetch.OpenCache(root, gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
-	if err != nil {
-		t.Fatal(err)
+	// The real start: history comes up with the sync loop, from the data directory.
+	if env.module.history == nil || env.module.historyCache == nil {
+		t.Fatal("version history did not start with the repository sync")
 	}
-	env.module.history, env.module.historyCache = gitfetch.New(cache, gitfetch.DefaultLimits), cache
+	root := filepath.Join(env.module.dataDir, historyCacheDir)
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	s.Commit("first", map[string]*string{"pool/pool.go": str("package pool\n\nfunc Get() {}\n")})
 	s.Tag("1.0.0", "1.0.0")
@@ -70,6 +71,14 @@ func TestVersionHistoryRoutes(t *testing.T) {
 	if commits.From != "1.0.0" || len(commits.Items) != 1 || commits.Items[0].Hash != fix || commits.Items[0].Title != "pool: fail when exhausted" || !commits.Linear {
 		t.Fatalf("commits: %+v", commits)
 	}
+	for query, code := range map[string]string{
+		"to=1.0.0":           "knowledge.history_from_required", // the first release of a line: from must be given
+		"from=1.0.1&to=1.0.0": "knowledge.history_range_reversed",
+	} {
+		if rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/versions/commits?"+query, nil, ""); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), code) {
+			t.Errorf("%s: %d %s", query, rec.Code, rec.Body.String())
+		}
+	}
 
 	rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/commits/"+fix, nil, "")
 	var detail struct {
@@ -91,13 +100,9 @@ func TestVersionHistoryRoutes(t *testing.T) {
 // dialog can say before saving that they will not all fit.
 func TestCheckEstimatesFiles(t *testing.T) {
 	env := newTestEnv(t)
+	env.startRepoSync()
 	defer func(files int) { repoFilesMax = files }(repoFilesMax)
 	repoFilesMax = 2
-	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.module.history, env.module.historyCache = gitfetch.New(cache, gitfetch.DefaultLimits), cache
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	s.Commit("first", map[string]*string{
 		"a.go": str("package a\n"), "b/x.go": str("package b\n"), "c/y.go": str("package c\n"), "docs/x.md": str("# x\n"),
@@ -116,5 +121,31 @@ func TestCheckEstimatesFiles(t *testing.T) {
 	decode(t, env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/check", strings.NewReader(string(body)), "application/json"), &check)
 	if check.Estimate["files"] != 1 {
 		t.Fatalf("with an include path: %+v", check)
+	}
+}
+
+// Release notes that reading by path cannot fetch within one step come through the whole branch
+// fetch instead, as before.
+func TestNotesFallBackWhenByPathIsTooLarge(t *testing.T) {
+	env := newTestEnv(t)
+	env.startRepoSync()
+	small := gitfetch.DefaultLimits
+	small.StepBytes = 20 << 10
+	env.module.history = gitfetch.New(env.module.historyCache, small)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	s.Commit("first", map[string]*string{"a.go": str("package a\n")})
+	s.Tag("1.0.0", "")
+	random := rand.New(rand.NewPCG(1, 2))
+	var notes strings.Builder
+	for notes.Len() < 80<<10 {
+		fmt.Fprintf(&notes, "- fix %016x\n", random.Uint64())
+	}
+	s.Commit("notes", map[string]*string{"CHANGELOG.md": str(notes.String())})
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.0"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	if synced := env.waitSynced(); synced.Status != "ok" || synced.Stats.NotesFiles != 1 || synced.Stats.NotesError != "" {
+		t.Fatalf("sync: %+v", synced.Stats)
 	}
 }

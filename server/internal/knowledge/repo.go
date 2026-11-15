@@ -13,7 +13,7 @@ const (
 	repoTransferMax  = 256 << 20 // bytes received from the Git server in one sync
 	repoFileMax      = 512 << 10 // a larger file is skipped
 	repoLineMaxRunes = 2000      // a file with a longer line is skipped: minified or generated
-	repoChunksMax    = 80000     // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
+	repoChunksMax    = 100000    // chunks indexed per repository; a large repository's core (StarRocks fe/ and be/src) is about 90,000
 	// repoUnindexedMax caps the top-level folders listed as left out when a limit cut the index.
 	repoUnindexedMax = 20
 	repoSyncTimeout  = 10 * time.Minute // one sync, transfer and indexing together
@@ -40,7 +40,7 @@ const (
 // Limits a test lowers. Release notes have limits of their own, apart from the code's: a repository
 // whose code fills the code limits still gets its notes, and notes never take the code's room.
 var (
-	repoFilesMax       = 5000            // code files indexed per repository
+	repoFilesMax       = 10000           // code files indexed per repository (StarRocks fe/ and be/src: about 8,400)
 	repoNotesFilesMax  = 500             // release notes files
 	repoNotesChunksMax = 10000           // release notes chunks
 	repoNotesTimeout   = 3 * time.Minute // reading the notes, within the sync's time
