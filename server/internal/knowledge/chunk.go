@@ -95,7 +95,7 @@ func markdownChunks(body, title string) ([]chunk, string) {
 	var chunks []chunk
 	forced, longLines := 0, 0
 	for i, s := range sections {
-		budget := chunkHardTokens - chunkTokens(title+headingSeparator+paths[i]) - 8
+		budget := chunkFitTokens - chunkTokens(title+headingSeparator+paths[i]) - 2
 		pieces, cuts := packSection(sectionBlocks(s.nodes, src, lines), budget)
 		forced += cuts
 		if len(pieces) == 0 && s.heading.section >= 0 {
@@ -137,6 +137,18 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 				}
 				b.code = append(b.code, text.String())
 			}
+			if child != n && entering && (child.Kind() == ast.KindFencedCodeBlock || child.Kind() == ast.KindCodeBlock) {
+				segments := child.Lines()
+				for i := 0; i < segments.Len(); i++ {
+					segment := segments.At(i)
+					if line := strings.TrimSpace(string(segment.Value(src))); line != "" {
+						if b.codeLines == nil {
+							b.codeLines = map[string]bool{}
+						}
+						b.codeLines[line] = true
+					}
+				}
+			}
 			return ast.WalkContinue, nil
 		})
 		switch n.(type) {
@@ -175,7 +187,7 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 			} else {
 				b.intro = strings.HasSuffix(content, "：") || strings.HasSuffix(content, ":")
 			}
-			b.units = sentencesProtected(content, b.code)
+			b.units = nestedUnits(content, b.codeLines, b.code)
 		}
 		blocks = append(blocks, b)
 	}

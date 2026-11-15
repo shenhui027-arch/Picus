@@ -89,6 +89,16 @@ func TestChunkIntegrity(t *testing.T) {
 	tokenizer := os.Getenv("CHUNKEVAL_TOKENIZE")
 	ceFallbacks.Store(0)
 	ceFallbackErr.Store(nil)
+	var dump *json.Encoder
+	if path := os.Getenv("CHUNKEVAL_DUMP"); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		dump = json.NewEncoder(f)
+		dump.SetEscapeHTML(false)
+	}
 	groups := map[string]*chunkGroup{}
 	var examples []chunkExample
 	group := func(name string) *chunkGroup {
@@ -125,6 +135,12 @@ func TestChunkIntegrity(t *testing.T) {
 		// As an import stores them: heading paths set, empty parent headings dropped.
 		chunks = finishChunks(title, chunks)
 		measureChunks(g, title, chunks, tokenizer)
+		if dump != nil && !sealed && format == "markdown" {
+			// The texts the estimate is calibrated on (tools/chunkcalib.mjs): development corpus only.
+			for _, c := range chunks {
+				_ = dump.Encode(map[string]string{"group": name, "file": file, "text": embedInput(title, c.headingPath, c.content)})
+			}
+		}
 		normalized := make([]string, len(chunks))
 		for i, c := range chunks {
 			normalized[i] = ceNormalize(c.content)
@@ -300,6 +316,14 @@ func TestChunkIntegrity(t *testing.T) {
 			name, format = "开发集-Word", "docx"
 		}
 		measure(name, f.path, format, []byte(f.data), false)
+	}
+	// Shapes the documents above lack (testdata/chunking): sections of a few hundred Chinese
+	// characters, mixed Chinese and English, JSON / YAML / shell blocks, long tables, long unbroken
+	// strings (URLs, hashes, base64), code inside list items and quotes. Not in the retrieval corpus.
+	shapes, _ := filepath.Glob(filepath.Join("testdata", "chunking", "*.md"))
+	for _, p := range shapes {
+		b, _ := os.ReadFile(p)
+		measure("开发集-切片样例", "chunking/"+filepath.Base(p), "markdown", b, false)
 	}
 
 	// The repository's own code, cut as a code repository is.

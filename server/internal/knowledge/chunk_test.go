@@ -70,7 +70,7 @@ connections，数据库
 
 // The packer (切片-第一步实现框架.md): whole units first, cut only what does not fit, and then only
 // at the units' own seams; every chunk with its title and heading path within the cap (a unit kept
-// whole may use the estimate's error margin, fitsWhole).
+// whole stays within chunkFitTokens too).
 func TestPackerKeepsUnitsWhole(t *testing.T) {
 	const title = "运维手册"
 	cut := func(t *testing.T, body string) []chunk {
@@ -78,7 +78,7 @@ func TestPackerKeepsUnitsWhole(t *testing.T) {
 		chunks, _ := markdownChunks(body, title)
 		chunks = finishChunks(title, chunks)
 		for _, c := range chunks {
-			if n := chunkTokens(embedInput(title, c.headingPath, c.content)); n > chunkHardTokens*6/5 {
+			if n := chunkTokens(embedInput(title, c.headingPath, c.content)); n > chunkFitTokens {
 				t.Errorf("a chunk of %d tokens: %.40q", n, c.content)
 			}
 		}
@@ -228,6 +228,60 @@ func TestDeepMarkdownNestingIsRefused(t *testing.T) {
 	for _, body := range bad {
 		if msg := userMessage(t, checkNesting(body)); !strings.Contains(msg, "嵌套超过 100 层") {
 			t.Errorf("%.40q: %q", body, msg)
+		}
+	}
+}
+
+// The estimate against counts taken from the real tokenizer (bge, llama.cpp /tokenize): what it
+// used to miss by a factor (unbroken hashes and base64, the space piece before every table cell)
+// stays within a fifth, and never low by more than that.
+func TestChunkTokensFollowTheTokenizer(t *testing.T) {
+	for text, real := range map[string]int{
+		"变更完成后必须连续观察十五分钟，每分钟采样。":                                                             15,
+		"序号 | 检查项 | 通过标准":                                                                    13,
+		"30443 | TCP | NodePort":                                                             11,
+		"innodb_buffer_pool_size":                                                            10,
+		"kubectl -n prod get pods -o wide":                                                   13,
+		`{"a": 1, "b": [2, 3]}`:                                                              17,
+		"https://api.example.com/v1/health?verbose=true":                                     19,
+		"sha256:3f9a1c7e5b2d84a06e1f9c3b7d5a2e48c0b6f1a9d3e7c5b28f4a6d0e1c9b7a35":            62,
+		"After the change is applied, watch the three database metrics for fifteen minutes.": 18,
+	} {
+		if got := chunkTokens(text); got*5 < real*4 || got*4 > real*6 {
+			t.Errorf("%q: estimated %d, the tokenizer counts %d", text, got, real)
+		}
+	}
+}
+
+// Code inside a list item or a quote is cut between its lines like a code block of its own, never
+// at a comma or a space inside a line.
+func TestNestedCodeIsCutBetweenLines(t *testing.T) {
+	var body strings.Builder
+	body.WriteString("# 上线\n\n## 步骤\n\n1. 灰度发布到一个可用区。脚本如下：\n\n   ```bash\n")
+	var lines []string
+	for i := range 60 {
+		line := fmt.Sprintf("kubectl -n prod rollout status deployment/svc-%d --timeout=%ds, then check; echo step %d ok", i, 60+i, i)
+		lines = append(lines, line)
+		body.WriteString("   " + line + "\n")
+	}
+	body.WriteString("   ```\n\n2. 清理旧版本。\n\n> 值班记录：\n>\n> ```sql\n")
+	for i := range 50 {
+		line := fmt.Sprintf("SELECT host_%d, count(*) AS conns, max(time) AS longest FROM processlist WHERE db = 'orders_%d' GROUP BY host_%d;", i, i, i)
+		lines = append(lines, line)
+		body.WriteString("> " + line + "\n")
+	}
+	body.WriteString("> ```\n")
+	chunks, _ := markdownChunks(body.String(), "上线")
+	if len(chunks) < 4 {
+		t.Fatalf("%d chunks: the long blocks were not cut", len(chunks))
+	}
+	for _, line := range lines {
+		whole := false
+		for _, c := range chunks {
+			whole = whole || strings.Contains(c.content, line)
+		}
+		if !whole {
+			t.Errorf("a line of nested code was cut: %q", line)
 		}
 	}
 }

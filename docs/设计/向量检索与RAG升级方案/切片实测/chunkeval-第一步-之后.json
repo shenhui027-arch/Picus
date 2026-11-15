@@ -1,6 +1,62 @@
 {
  "examples": [
   {
+   "Group": "开发集-运维文档",
+   "File": "samples/case-20260817-order-db-slow-query.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "7. 改进项",
+   "After": "编号 | 改进项 | 负责角色 | 截止日期 | 状态\n\nA"
+  },
+  {
+   "Group": "开发集-运维文档",
+   "File": "samples/case-20260817-order-db-slow-query.md",
+   "Kind": "table_cut",
+   "Before": "13:50 | 数据分析团队通过发布流程上线新版 report-service，其中新增\"近 30 日各渠道订单汇总\"查询",
+   "After": "15:10 | 观察 30 分钟各项指标正常，故障关闭"
+  },
+  {
+   "Group": "开发集-运维文档",
+   "File": "samples/case-20260817-order-db-slow-query.md",
+   "Kind": "table_cut",
+   "Before": "A1 | 报表类查询全部迁移到只读从库，禁止报表账号连接主库 | 数据分析负责人 | 2026-09-05 | 已完成",
+   "After": "A9 | 报表服务增加紧急停止开关 | 数据分析负责人 | 2026-10-15 | 已完成"
+  },
+  {
+   "Group": "开发集-运维文档",
+   "File": "samples/case-20260817-order-db-slow-query.md",
+   "Kind": "table_cut_that_fit",
+   "Before": "A1 | 报表类查询全部迁移到只读从库，禁止报表账号连接主库 | 数据分析负责人 | 2026-09-05 | 已完成",
+   "After": "A9 | 报表服务增加紧急停止开关 | 数据分析负责人 | 2026-10-15 | 已完成"
+  },
+  {
+   "Group": "开发集-运维文档",
+   "File": "samples/db-change-checklist.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "4.1 选择工具",
+   "After": "场景 | 方式 | 说明\n\n小表，且 8.0 支持 ALGO"
+  },
+  {
+   "Group": "开发集-运维文档",
+   "File": "samples/kafka-consumer-lag.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "2. 查看 LAG",
+   "After": "kafka-consumer-groups.sh --boo"
+  },
+  {
+   "Group": "开发集-运维文档",
+   "File": "samples/mysql-parameter-handbook.md",
+   "Kind": "table_cut",
+   "Before": "max_connections | 允许的最大并发连接数 | 151 | 1000 至 2000 | 是 | 每个连接占内存；需与应用连接池总量匹配，并保留 20 个以上给运维",
+   "After": "max_allowed_packet | 单个包最大大小 | 64M | 64M 至 256M | 是 | 大字段、批量插入需要调大；客户端也要设置"
+  },
+  {
+   "Group": "开发集-运维文档",
+   "File": "samples/mysql-parameter-handbook.md",
+   "Kind": "table_cut_that_fit",
+   "Before": "slow_query_log | 是否开启慢查询日志 | OFF | ON | 是 | 生产必须开启",
+   "After": "max_execution_time | SELECT 最大执行时间（毫秒） | 0 | 报表账号设 60000 | 是 | 只对只读 SELECT 生效"
+  },
+  {
    "Group": "开发集-产品文档",
    "File": "product/docs/使用手册.md",
    "Kind": "list_cut",
@@ -16,10 +72,59 @@
   },
   {
    "Group": "开发集-产品文档",
-   "File": "product/docs/开发约定.md",
+   "File": "product/docs/使用手册.md",
    "Kind": "list_cut",
-   "Before": "一个模块一个包：server/internal/\u003c模块\u003e/。",
-   "After": "测试测行为：对着 httptest 和真实 PostgreS"
+   "Before": "状态：未配置、不可用、首次建立中、部分覆盖、就绪；覆盖率和每",
+   "After": "数据库缺 pgvector 扩展或版本低于 0.8 时，面板"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/使用手册.md",
+   "Kind": "list_cut_that_fit",
+   "Before": "状态：未配置、不可用、首次建立中、部分覆盖、就绪；覆盖率和每",
+   "After": "数据库缺 pgvector 扩展或版本低于 0.8 时，面板"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/使用手册.md",
+   "Kind": "table_cut",
+   "Before": "账号 | 所有人 | 改密码、绑定 IM 账号",
+   "After": "关于 | 所有人 | 版本、站点"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/使用手册.md",
+   "Kind": "table_cut_that_fit",
+   "Before": "账号 | 所有人 | 改密码、绑定 IM 账号",
+   "After": "关于 | 所有人 | 版本、站点"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/开发约定.md",
+   "Kind": "table_cut",
+   "Before": "查 Prometheus | 官方 github.com/prometheus/client_golang/api、prometheus/common/model",
+   "After": "终端 | @xterm/xterm"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/蓝图.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "Picus 蓝图",
+   "After": "Picus 是一个基于运维的智能管理平台，自托管，内网可用。"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/蓝图.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "3. 架构",
+   "After": "浏览器 / 钉钉 飞书 企微\n               "
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/蓝图.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "4. 技术选型（全部重新选）",
+   "After": "部分 | 选择 | 为什么\n\n服务端与 Edge | Go，"
   },
   {
    "Group": "开发集-产品文档",
@@ -31,16 +136,23 @@
   {
    "Group": "开发集-产品文档",
    "File": "product/docs/蓝图.md",
-   "Kind": "table_cut",
-   "Before": "M0 原型 | 产品原型、设计语言（深色，风格以 Ongrid 为标准），十七个页面 | 可点击的控制台原型，确认后开工 | 已完成；之后新增的页面没有补进原型（见 原型/README.md）",
-   "After": "M9 IM | 钉钉 / 飞书 / 企微机器人双向对话 | 在群里 @机器人 发起调查 | 已完成：在群里 @机器人 提问（走 AI 助手，只用只读工具）、收事件和审批卡片；没有单独的「发起调查」命令"
+   "Kind": "table_cut_that_fit",
+   "Before": "服务端与 Edge | Go，同一个代码库 | 两端共用协议和类型；单二进制、无运行时依赖，现场好装；K8s、SNMP、Prometheus 的官方库都在 Go",
+   "After": "交付 | docker compose + install.sh；Edge 用 systemd 或 DaemonSet | 一条命令起全套，见 部署.md"
   },
   {
    "Group": "开发集-产品文档",
-   "File": "product/docs/蓝图.md",
-   "Kind": "table_cut",
-   "Before": "总览 | 首页四块：资产健康（主机、Kubernetes 集群 / 节点 / Pod、网络设备、服务）、进行中的事件、最近 7 天的变更、待我处理；各块独立加载与失败，未接入的类别显示「未接入」",
-   "After": "设置 | 账号、数据源、用户与权限、审计日志、模型、自动调查、Edge 代理、Kubernetes 集群、网络发现（SNMP）、通知渠道、IM 机器人、关于"
+   "File": "product/docs/设计/AI排障算法评估与升级方案/README.md",
+   "Kind": "code_cut",
+   "Before": "# 1. 起自己的环境（项目名 picus-rca，端口自己定，别用 5280）",
+   "After": "docker compose -p picus-rca -f deploy/compose.yaml --env-file /tmp/rca.env --profile demo down -v"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/设计/AI排障算法评估与升级方案/调研/异常起点.md",
+   "Kind": "list_cut_that_fit",
+   "Before": "错误率（比率）：必须分子分母分开处理，不要对比率序列直接求 ",
+   "After": "季节性基线：60 分钟、无同比数据的场景不必要。若服务有明显"
   },
   {
    "Group": "开发集-产品文档",
@@ -66,6 +178,13 @@
   {
    "Group": "开发集-产品文档",
    "File": "product/docs/设计/AI排障算法评估与升级方案.md",
+   "Kind": "table_cut_that_fit",
+   "Before": "触发 | 只有事件首次创建才自动调查；默认 P1/P2、每小时最多 10 次、并发 2 | server/internal/investigate/investigate.go:116-161",
+   "After": "结论 | 只提交一个根因，没有候选列表、排序或置信度 | investigate/report.go:102-138"
+  },
+  {
+   "Group": "开发集-产品文档",
+   "File": "product/docs/设计/AI排障算法评估与升级方案.md",
    "Kind": "ordered_list_cut_that_fit",
    "Before": "预处理。 各服务的序列重采样到同一个时间格点。请求量和 P9",
    "After": "分形状。 尖峰（几个点内回落）、阶跃（持续偏移）、渐变、已恢"
@@ -74,15 +193,8 @@
    "Group": "开发集-产品文档",
    "File": "product/docs/部署.md",
    "Kind": "list_cut_that_fit",
-   "Before": "F16 与 Q8_0 的片段余弦 0.9975～0.9995",
+   "Before": "F16 与 Q8_0 的片段余弦 ≥ 0.9975，算同一个",
    "After": "F16 与 Q4_K_M 的余弦只有 0.944～0.979"
-  },
-  {
-   "Group": "开发集-产品文档",
-   "File": "product/docs/验收/codex-后端审查-20261113.md",
-   "Kind": "list_cut_that_fit",
-   "Before": "本轮新增配置路由有角色检查：模型、MCP、技能和 SNMP ",
-   "After": "原因代码改动保留了智能体使用的原始原因文本；本轮迁移版本号在"
   },
   {
    "Group": "开发集-PDF",
@@ -104,6 +216,104 @@
    "Kind": "unlocated_cut",
    "Before": "大时，需要关注 repl_backlog_size 的配置。",
    "After": "磁盘空间清理流程 日志目录 /var/log 占用过高时，先"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/en-runbook.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "Checking Service Health",
+   "After": "The fastest way to see the sta"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/en-runbook.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "Database Failover",
+   "After": "The order database runs as one"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/zh-中等长度章节.md",
+   "Kind": "section_cut_that_fit",
+   "Before": "备份恢复验证",
+   "After": "备份是否有效，只有恢复过一次才能确认。因此我们要求所有生产数"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/列表与引用里的长代码.md",
+   "Kind": "ordered_list_cut",
+   "Before": "第 1 步：灰度发布到一个可用区并观察指标。脚本如下，逐行执",
+   "After": "第 3 步：清理旧版本并登记发布记录。脚本如下，逐行执行，不"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/列表与引用里的长代码.md",
+   "Kind": "code_cut",
+   "Before": "SELECT host_0, count(*) AS conns_0, max(time) AS longest_0 FROM information_schema.processlist WHERE db = 'orders_0' GROUP BY host_0 HAVING count(*) \u003e 50;",
+   "After": "SELECT host_59, count(*) AS conns_59, max(time) AS longest_59 FROM information_schema.processlist WHERE db = 'orders_3' GROUP BY host_59 HAVING count(*) \u003e 109;"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/列表与引用里的长代码.md",
+   "Kind": "list_cut",
+   "Before": "网关的限流配置如下，修改后需要重新加载： - route: ",
+   "After": "修改后用 gatewayctl reload --check"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/配置与命令.md",
+   "Kind": "code_cut",
+   "Before": "\"policy\": \"rate-limit-prod\",",
+   "After": "\"10.20.1.0/24\""
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/配置与命令.md",
+   "Kind": "code_cut_that_fit",
+   "Before": "\"policy\": \"rate-limit-prod\",",
+   "After": "\"10.20.1.0/24\""
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/配置与命令.md",
+   "Kind": "code_cut",
+   "Before": "\"manifest\": \"deploy-matrix\",",
+   "After": "\"webhook\": \"https://hooks.example.com/release/demo-token\""
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/配置与命令.md",
+   "Kind": "code_cut_that_fit",
+   "Before": "-- 1. 占用空间最大的十张表",
+   "After": "ORDER BY minute_bucket;"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/长串与嵌套.md",
+   "Kind": "list_cut",
+   "Before": "0f8c2a14-7b3d-4e59-9a61-c5d2e8",
+   "After": "e7ca02f2-591b-4637-f84f-49506c"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/长串与嵌套.md",
+   "Kind": "list_cut",
+   "Before": "确认当前版本与目标版本。两者都需要记录到事件单中，避免回滚到",
+   "After": "恢复流水线并登记结论。若回滚原因尚未查明，请保持流水线暂停，"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/长表格.md",
+   "Kind": "table_cut",
+   "Before": "innodb_buffer_pool_size | InnoDB 缓冲池大小 | 128M | 内存的 60% 到 75% | 在线可调，按 chunk 对齐",
+   "After": "transaction_isolation | 事务隔离级别 | REPEATABLE-READ | READ-COMMITTED | 需评估业务对幻读的依赖"
+  },
+  {
+   "Group": "开发集-切片样例",
+   "File": "chunking/长表格.md",
+   "Kind": "table_cut",
+   "Before": "22 | TCP | SSH 跳板 | 办公网 10.20.0.0/24",
+   "After": "873 | TCP | 备份同步 rsync | 备份子网"
   },
   {
    "Group": "开发集-代码",
@@ -254,45 +464,45 @@
    "ParseErrors": 0
   },
   "开发集-产品文档": {
-   "Docs": 28,
-   "Chunks": 560,
+   "Docs": 29,
+   "Chunks": 595,
    "Empty": 0,
-   "Short": 10,
+   "Short": 7,
    "ShortWhole": 13,
    "TokensP10P50P90Max": [
-    116,
-    307,
-    398,
-    508
+    120,
+    277,
+    397,
+    459
    ],
    "RealTokensP50P90Max": [
     0,
-    289,
-    435,
-    524
+    293,
+    385,
+    423
    ],
-   "OverCap": 32,
+   "OverCap": 0,
    "OverEmbed": 0,
-   "OverRerank": 2,
-   "RerankTokensCut": 27,
-   "Cuts": 1,
+   "OverRerank": 0,
+   "RerankTokensCut": 0,
+   "Cuts": 4,
    "MidSentenceCuts": 0,
    "MidLineCuts": 0,
    "MergedAcrossSections": 0,
    "UnlocatedCuts": 0,
-   "Sections": 253,
-   "SectionsCutThatFit": 0,
+   "Sections": 255,
+   "SectionsCutThatFit": 9,
    "Elements": {
     "code": {
      "Total": 29,
-     "Cut": 0,
+     "Cut": 1,
      "CutThatFit": 0,
      "HeaderMissing": 0
     },
     "list": {
-     "Total": 208,
-     "Cut": 19,
-     "CutThatFit": 2,
+     "Total": 209,
+     "Cut": 24,
+     "CutThatFit": 4,
      "HeaderMissing": 0
     },
     "ordered_list": {
@@ -302,9 +512,9 @@
      "HeaderMissing": 0
     },
     "table": {
-     "Total": 58,
-     "Cut": 24,
-     "CutThatFit": 0,
+     "Total": 59,
+     "Cut": 32,
+     "CutThatFit": 6,
      "HeaderMissing": 0
     }
    },
@@ -312,20 +522,20 @@
    "PageBreaks": 0,
    "PageBreaksCut": 0,
    "PageBreaksUnlocated": 0,
-   "CodeCuts": 0,
+   "CodeCuts": 1,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
    "ParseErrors": 0
   },
   "开发集-代码": {
-   "Docs": 733,
-   "Chunks": 8753,
+   "Docs": 742,
+   "Chunks": 8913,
    "Empty": 0,
-   "Short": 660,
-   "ShortWhole": 424,
+   "Short": 666,
+   "ShortWhole": 435,
    "TokensP10P50P90Max": [
     62,
-    222,
+    223,
     436,
     993
    ],
@@ -335,11 +545,11 @@
     0,
     0
    ],
-   "OverCap": 652,
+   "OverCap": 669,
    "OverEmbed": 0,
-   "OverRerank": 169,
-   "RerankTokensCut": 7318,
-   "Cuts": 8020,
+   "OverRerank": 172,
+   "RerankTokensCut": 7374,
+   "Cuts": 8171,
    "MidSentenceCuts": 0,
    "MidLineCuts": 109,
    "MergedAcrossSections": 0,
@@ -351,40 +561,104 @@
    "PageBreaks": 0,
    "PageBreaksCut": 0,
    "PageBreaksUnlocated": 0,
-   "CodeCuts": 8020,
-   "CodeCutsMidStmt": 635,
+   "CodeCuts": 8171,
+   "CodeCutsMidStmt": 640,
+   "Unmatched": 0,
+   "ParseErrors": 0
+  },
+  "开发集-切片样例": {
+   "Docs": 7,
+   "Chunks": 127,
+   "Empty": 0,
+   "Short": 4,
+   "ShortWhole": 0,
+   "TokensP10P50P90Max": [
+    107,
+    256,
+    342,
+    493
+   ],
+   "RealTokensP50P90Max": [
+    0,
+    294,
+    360,
+    626
+   ],
+   "OverCap": 1,
+   "OverEmbed": 0,
+   "OverRerank": 1,
+   "RerankTokensCut": 124,
+   "Cuts": 39,
+   "MidSentenceCuts": 0,
+   "MidLineCuts": 0,
+   "MergedAcrossSections": 0,
+   "UnlocatedCuts": 0,
+   "Sections": 58,
+   "SectionsCutThatFit": 5,
+   "Elements": {
+    "code": {
+     "Total": 16,
+     "Cut": 9,
+     "CutThatFit": 2,
+     "HeaderMissing": 0
+    },
+    "list": {
+     "Total": 5,
+     "Cut": 3,
+     "CutThatFit": 0,
+     "HeaderMissing": 0
+    },
+    "ordered_list": {
+     "Total": 5,
+     "Cut": 1,
+     "CutThatFit": 0,
+     "HeaderMissing": 0
+    },
+    "table": {
+     "Total": 6,
+     "Cut": 2,
+     "CutThatFit": 0,
+     "HeaderMissing": 0
+    }
+   },
+   "IntroApart": 0,
+   "PageBreaks": 0,
+   "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
+   "CodeCuts": 39,
+   "CodeCutsMidStmt": 0,
    "Unmatched": 0,
    "ParseErrors": 0
   },
   "开发集-运维文档": {
    "Docs": 13,
-   "Chunks": 107,
+   "Chunks": 116,
    "Empty": 0,
-   "Short": 1,
+   "Short": 2,
    "ShortWhole": 15,
    "TokensP10P50P90Max": [
-    61,
-    184,
-    357,
-    499
+    63,
+    175,
+    307,
+    382
    ],
    "RealTokensP50P90Max": [
     0,
-    184,
-    385,
-    634
+    175,
+    335,
+    433
    ],
-   "OverCap": 5,
+   "OverCap": 0,
    "OverEmbed": 0,
-   "OverRerank": 1,
-   "RerankTokensCut": 132,
+   "OverRerank": 0,
+   "RerankTokensCut": 0,
    "Cuts": 0,
    "MidSentenceCuts": 0,
    "MidLineCuts": 0,
    "MergedAcrossSections": 0,
    "UnlocatedCuts": 0,
    "Sections": 116,
-   "SectionsCutThatFit": 0,
+   "SectionsCutThatFit": 5,
    "Elements": {
     "code": {
      "Total": 82,
@@ -406,8 +680,8 @@
     },
     "table": {
      "Total": 29,
-     "Cut": 0,
-     "CutThatFit": 0,
+     "Cut": 6,
+     "CutThatFit": 2,
      "HeaderMissing": 0
     }
    },
@@ -461,50 +735,50 @@
   },
   "留出集-s1": {
    "Docs": 402,
-   "Chunks": 1924,
+   "Chunks": 1983,
    "Empty": 9,
-   "Short": 5,
+   "Short": 8,
    "ShortWhole": 826,
    "TokensP10P50P90Max": [
-    31,
-    82,
-    252,
-    490
+    32,
+    83,
+    245,
+    392
    ],
    "RealTokensP50P90Max": [
     0,
-    81,
-    265,
-    532
+    83,
+    253,
+    391
    ],
-   "OverCap": 14,
+   "OverCap": 0,
    "OverEmbed": 0,
-   "OverRerank": 1,
-   "RerankTokensCut": 30,
-   "Cuts": 6,
+   "OverRerank": 0,
+   "RerankTokensCut": 0,
+   "Cuts": 18,
    "MidSentenceCuts": 0,
    "MidLineCuts": 0,
    "MergedAcrossSections": 0,
    "UnlocatedCuts": 0,
    "Sections": 2289,
-   "SectionsCutThatFit": 0,
+   "SectionsCutThatFit": 29,
    "Elements": {
     "code": {
      "Total": 649,
-     "Cut": 20,
-     "CutThatFit": 17,
+     "Cut": 25,
+     "CutThatFit": 21,
      "HeaderMissing": 0
     },
     "list": {
      "Total": 395,
-     "Cut": 8,
-     "CutThatFit": 2,
+     "Cut": 13,
+     "CutThatFit": 7,
      "HeaderMissing": 0
     },
     "ordered_list": {
      "Total": 211,
-     "Cut": 14,
-     "CutThatFit": 1,
+     "Cut": 23,
+     "CutThatFit": 9,
      "HeaderMissing": 0
     },
     "table": {
@@ -514,77 +788,77 @@
      "HeaderMissing": 0
     }
    },
-   "IntroApart": 34,
+   "IntroApart": 35,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
    "PageBreaksUnlocated": 0,
-   "CodeCuts": 6,
+   "CodeCuts": 17,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
    "ParseErrors": 0
   },
   "留出集-s2": {
    "Docs": 2227,
-   "Chunks": 21979,
+   "Chunks": 23898,
    "Empty": 194,
-   "Short": 206,
+   "Short": 437,
    "ShortWhole": 6186,
    "TokensP10P50P90Max": [
-    29,
-    140,
-    320,
+    31,
+    138,
+    283,
     644
    ],
    "RealTokensP50P90Max": [
     0,
-    132,
-    354,
+    129,
+    318,
     1683
    ],
-   "OverCap": 458,
+   "OverCap": 19,
    "OverEmbed": 0,
-   "OverRerank": 175,
-   "RerankTokensCut": 13073,
-   "Cuts": 1265,
-   "MidSentenceCuts": 7,
-   "MidLineCuts": 51,
+   "OverRerank": 16,
+   "RerankTokensCut": 5094,
+   "Cuts": 2099,
+   "MidSentenceCuts": 2,
+   "MidLineCuts": 0,
    "MergedAcrossSections": 61,
    "UnlocatedCuts": 0,
    "Sections": 18060,
-   "SectionsCutThatFit": 198,
+   "SectionsCutThatFit": 770,
    "Elements": {
     "code": {
      "Total": 13333,
-     "Cut": 736,
-     "CutThatFit": 410,
+     "Cut": 1116,
+     "CutThatFit": 729,
      "HeaderMissing": 0
     },
     "list": {
      "Total": 4153,
-     "Cut": 163,
-     "CutThatFit": 80,
+     "Cut": 206,
+     "CutThatFit": 114,
      "HeaderMissing": 0
     },
     "ordered_list": {
      "Total": 2015,
-     "Cut": 138,
-     "CutThatFit": 28,
+     "Cut": 194,
+     "CutThatFit": 70,
      "HeaderMissing": 0
     },
     "table": {
      "Total": 3070,
-     "Cut": 169,
-     "CutThatFit": 30,
+     "Cut": 299,
+     "CutThatFit": 94,
      "HeaderMissing": 3
     }
    },
-   "IntroApart": 335,
+   "IntroApart": 333,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
    "PageBreaksUnlocated": 0,
-   "CodeCuts": 1213,
+   "CodeCuts": 2067,
    "CodeCutsMidStmt": 0,
-   "Unmatched": 8,
+   "Unmatched": 0,
    "ParseErrors": 5
   },
   "留出集-s4": {
