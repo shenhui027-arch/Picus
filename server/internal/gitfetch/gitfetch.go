@@ -21,7 +21,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,10 +47,11 @@ type Limits struct {
 	StepBytes       int64         // bytes received in one request
 	StepTimeout     time.Duration // one request
 	DiffBytes       int           // the text of one commit's diff; more is cut and marked
+	DiffFileBytes   int64         // a file larger than this (either side) gets no patch, only Large
 	IntervalCommits int           // commits listed for one interval; the newest are kept
 }
 
-var DefaultLimits = Limits{StepBytes: 8 << 20, StepTimeout: 30 * time.Second, DiffBytes: 64 << 10, IntervalCommits: 2000}
+var DefaultLimits = Limits{StepBytes: 8 << 20, StepTimeout: 30 * time.Second, DiffBytes: 64 << 10, DiffFileBytes: 512 << 10, IntervalCommits: 2000}
 
 // Source is what to read. ID names the cache directory (never the URL or the name: they could
 // reach outside it). Token, when set, is sent only to the URL's origin and only over https.
@@ -124,6 +128,7 @@ type FileDiff struct {
 	Patch          string // unified diff
 	Omitted        bool
 	Binary         bool
+	Large          bool // a side over Limits.DiffFileBytes: no patch
 }
 
 // Diff is one commit's changes with their content.
@@ -170,7 +175,7 @@ func (f *Fetcher) Refs(ctx context.Context, src Source) ([]Ref, Capabilities, er
 // deepen-not=<from>, filter=tree:0. Commits already in the cache are not fetched again.
 func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (Interval, error) {
 	var out Interval
-	err := f.cache.use(src.ID, func(store *filesystem.Storage) (err error) {
+	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, dir string) (err error) {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
 			return err
@@ -188,9 +193,13 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 				return err
 			}
 		}
+		// The cache answers only an interval fetched whole before: other fetches (a tree for a count,
+		// a narrower interval, a diff's parent) leave boundaries that would cut it short unseen.
 		var ready bool
-		if out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits); err != nil || ready {
-			return err
+		if knownInterval(dir, base, head) {
+			if out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits); err != nil || ready {
+				return err
+			}
 		}
 		var depth packp.Depth = packp.DepthCommits(f.limits.IntervalCommits + 1)
 		if from != "" {
@@ -213,9 +222,13 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 		// until nothing new is missing; a parent the older version has comes back as nothing.
 		if from != "" && !truncated {
 			asked := map[plumbing.Hash]bool{}
-			for range mergeRounds {
+			for round := 0; ; round++ {
 				wants, err := boundaryParents(store, head, base, asked)
 				if err != nil || len(wants) == 0 {
+					break
+				}
+				if round == mergeRounds {
+					truncated = true // parents still missing after the last round
 					break
 				}
 				// base as a have: a parent the older version has is then sent as nothing, by GitHub
@@ -242,16 +255,40 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 		if err == nil && !ready {
 			err = plumbing.ErrObjectNotFound
 		}
+		if err == nil && !out.Truncated {
+			err = rememberInterval(dir, base, head)
+		}
 		return err
 	})
 	return out, fetchError(src, nil, err)
+}
+
+// The intervals fetched whole, one "base head" line each, in the source's store directory: removed
+// with the store.
+const intervalsFile = "intervals"
+
+func knownInterval(dir string, base, head plumbing.Hash) bool {
+	data, err := os.ReadFile(filepath.Join(dir, intervalsFile))
+	return err == nil && slices.Contains(strings.Split(string(data), "\n"), base.String()+" "+head.String())
+}
+
+func rememberInterval(dir string, base, head plumbing.Hash) error {
+	if knownInterval(dir, base, head) {
+		return nil
+	}
+	file, err := os.OpenFile(filepath.Join(dir, intervalsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(file, base.String()+" "+head.String())
+	return errors.Join(err, file.Close())
 }
 
 // Changes lists the files each commit changed, fetching their trees and their first parents'
 // (filter=blob:none) where the cache lacks them. Commits are hashes the caller got from Interval.
 func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (map[string][]Change, error) {
 	var out map[string][]Change
-	err := f.cache.use(src.ID, func(store *filesystem.Storage) (err error) {
+	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) (err error) {
 		if _, err := f.ensureTrees(ctx, src, store, commits); err != nil {
 			return err
 		}
@@ -275,7 +312,7 @@ func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (ma
 // others are listed by path with Omitted set.
 func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include func(path string) bool) (Diff, error) {
 	var out Diff
-	err := f.cache.use(src.ID, func(store *filesystem.Storage) (err error) {
+	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) (err error) {
 		out.Bytes, err = f.ensureTrees(ctx, src, store, []string{commit})
 		if err != nil {
 			return err
@@ -313,6 +350,11 @@ func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include f
 			}
 			received, err := f.fetchObjects(ctx, src, store, wants, nil, "")
 			out.Bytes += received
+			// The changed files together are larger than one step: they are listed, without content.
+			if errors.Is(err, ErrTooLarge) {
+				out.Truncated = true
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -321,6 +363,23 @@ func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include f
 		for i, change := range changes {
 			file := &out.Files[i]
 			if file.Omitted {
+				continue
+			}
+			// A side larger than a file the index takes is not diffed: both sides are read whole.
+			for _, entry := range []object.ChangeEntry{change.From, change.To} {
+				if entry.Name == "" || entry.TreeEntry.Mode == filemode.Submodule {
+					continue
+				}
+				if obj, err := store.EncodedObject(plumbing.BlobObject, entry.TreeEntry.Hash); err == nil && obj.Size() > f.limits.DiffFileBytes {
+					file.Large = true
+				}
+			}
+			if file.Large {
+				continue
+			}
+			// Once the text budget is spent, the later files get no patch: none is computed.
+			if remaining == 0 {
+				out.Truncated = true
 				continue
 			}
 			patch, err := change.PatchContext(ctx)
@@ -833,7 +892,7 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 	var commit string
 	var files []File
 	var received int64
-	err := f.cache.use(src.ID, func(store *filesystem.Storage) error {
+	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) error {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
 			return err
@@ -905,7 +964,7 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(path string) bool) (int, int64, error) {
 	var count int
 	var received int64
-	err := f.cache.use(src.ID, func(store *filesystem.Storage) error {
+	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) error {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
 			return err

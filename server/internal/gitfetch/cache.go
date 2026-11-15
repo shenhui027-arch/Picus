@@ -1,6 +1,7 @@
 package gitfetch
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -87,13 +88,30 @@ func (c *Cache) sourceLock(id int64) *sync.Mutex {
 	return lock
 }
 
-func (c *Cache) use(id int64, fn func(*filesystem.Storage) error) (err error) {
-	store, release, err := c.open(id)
+// use runs fn on a source's store, holding its lock; dir is the store's directory. Waiting for the
+// lock ends with ctx: ErrBusy.
+func (c *Cache) use(ctx context.Context, id int64, fn func(store *filesystem.Storage, dir string) error) (err error) {
+	store, dir, release, err := c.open(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, release()) }()
-	return fn(store)
+	return fn(store, dir)
+}
+
+// ErrBusy: another request is reading the source's history and this one gave up waiting.
+var ErrBusy = errors.New("another request is reading this source's history")
+
+// lockCtx takes a source's lock, giving up with ctx.
+func lockCtx(ctx context.Context, l *sync.Mutex) error {
+	for !l.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ErrBusy
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 func (c *Cache) remove(name string, lock *sync.Mutex) error {
@@ -107,27 +125,29 @@ func (c *Cache) remove(name string, lock *sync.Mutex) error {
 }
 
 // open holds the source lock until release closes the store and enforces both limits.
-func (c *Cache) open(id int64) (*filesystem.Storage, func() error, error) {
+func (c *Cache) open(ctx context.Context, id int64) (*filesystem.Storage, string, func() error, error) {
 	lock := c.sourceLock(id)
-	lock.Lock()
+	if err := lockCtx(ctx, lock); err != nil {
+		return nil, "", nil, err
+	}
 	dir := filepath.Join(c.root, strconv.FormatInt(id, 10))
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		lock.Unlock()
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	used := filepath.Join(dir, ".used")
 	file, err := os.OpenFile(used, os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		lock.Unlock()
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	now := time.Now()
 	if err := errors.Join(file.Close(), os.Chtimes(used, now, now)); err != nil {
 		lock.Unlock()
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	store := filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault())
-	return store, func() error {
+	return store, dir, func() error {
 		err := store.Close()
 		c.mu.Lock()
 		defer c.mu.Unlock()

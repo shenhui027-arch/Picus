@@ -2,6 +2,7 @@ package gitfetch_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -210,5 +211,86 @@ func TestIntervalThroughMerges(t *testing.T) {
 	}
 	if len(got.Commits) != 4 || !hashes[merge] || !hashes[main] || !hashes[fix] || !hashes[more] || hashes[base] || got.Truncated {
 		t.Fatalf("interval: %+v", got)
+	}
+}
+
+// noise is text that does not compress: hex of a simple generator, in lines.
+func noise(size int) string {
+	var b strings.Builder
+	x := uint32(2463534242)
+	for b.Len() < size {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		fmt.Fprintf(&b, "%08x%08x%08x%08x\n", x, x*3, x*5, x*7)
+	}
+	return b.String()
+}
+
+// The cache answers an interval only when that very interval was fetched whole: a count's tree
+// (depth 1 at the tag) and a narrower interval leave boundaries that would cut a wider one short.
+func TestIntervalNotFromAPartialCache(t *testing.T) {
+	s, c := release(t, gitfetchtest.Options{})
+	s.Tag("1.0.2", "")
+	f, _, _ := newFetcher(t)
+	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
+	if _, _, err := f.Count(t.Context(), src, "refs/tags/1.0.1", func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.1")
+	if err != nil || len(got.Commits) != 2 || got.Truncated {
+		t.Fatalf("after a count: %+v %v", got, err)
+	}
+	if narrow, err := f.Interval(t.Context(), src, "refs/tags/1.0.1", "refs/tags/1.0.2"); err != nil || len(narrow.Commits) != 1 {
+		t.Fatalf("narrow: %+v %v", narrow, err)
+	}
+	wide, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.2")
+	if err != nil || len(wide.Commits) != 3 || wide.Commits[0].Hash != c["after"] || wide.Truncated {
+		t.Fatalf("wide after narrow: %+v %v", wide, err)
+	}
+}
+
+// A diff stops at its limits instead of failing: the text is cut at 64 KB and later files get no
+// patch, a file over 512 KB is marked large, and contents over one step are listed without content.
+// An interval over its commit limit lists the newest.
+func TestDiffAndIntervalLimits(t *testing.T) {
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	s.Commit("first", map[string]*string{"a.txt": str("a\n"), "b.txt": str("b\n"), "big.txt": str("small\n")})
+	s.Tag("1.0.0", "")
+	s.Commit("two", map[string]*string{"x.txt": str("x\n")})
+	s.Commit("three", map[string]*string{"y.txt": str("y\n")})
+	commit := s.Commit("much at once", map[string]*string{"a.txt": str(noise(100 << 10)), "b.txt": str("b changed\n"), "big.txt": str(noise(600 << 10))})
+	s.Tag("1.0.1", "")
+	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
+
+	f, _, _ := newFetcher(t)
+	diff, err := f.Diff(t.Context(), src, commit, func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]gitfetch.FileDiff{}
+	total := 0
+	for _, file := range diff.Files {
+		files[file.Path] = file
+		total += len(file.Patch)
+	}
+	if !diff.Truncated || total > gitfetch.DefaultLimits.DiffBytes || !files["big.txt"].Large || files["big.txt"].Patch != "" || files["b.txt"].Patch != "" {
+		t.Fatalf("diff: truncated %v, %d bytes of patch, big %+v, b %q", diff.Truncated, total, files["big.txt"].Large, files["b.txt"].Patch)
+	}
+
+	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), "c"), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small := gitfetch.DefaultLimits
+	small.StepBytes, small.IntervalCommits = 200<<10, 2
+	f = gitfetch.New(cache, small)
+	diff, err = f.Diff(t.Context(), src, commit, func(string) bool { return true })
+	if err != nil || !diff.Truncated || len(diff.Files) != 3 || diff.Files[0].Patch != "" {
+		t.Fatalf("contents over one step: %+v %v", diff, err)
+	}
+	iv, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.1")
+	if err != nil || len(iv.Commits) != 2 || !iv.Truncated || iv.Commits[0].Hash != commit {
+		t.Fatalf("interval over its limit: %+v %v", iv, err)
 	}
 }

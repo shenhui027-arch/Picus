@@ -217,6 +217,9 @@
     "repo_timeout": "连接超时",
     "repo_too_large": "仓库超过传输上限",
     "repo_unreachable": "无法连接仓库",
-    "repo_sync_failed": "同步失败，服务器内部错误"
+    "repo_sync_failed": "同步失败，服务器内部错误",
+    "history_busy": "正在为这个来源取数，请稍后再试",
+    "history_range_reversed": "from 须比 to 早",
+    "history_from_required": "需要显式给出起始版本（from）"
   }
 }
