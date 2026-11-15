@@ -190,17 +190,17 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 
 	type hit struct {
-		DocumentID       int64    `json:"document_id"`
-		Ref              string   `json:"ref"`
-		Title            string   `json:"title"`
-		Type             string   `json:"type"`
-		Path             string   `json:"path,omitempty"`
-		Source           string   `json:"source,omitempty"`
-		Service          string   `json:"service,omitempty"`
-		Environment      string   `json:"environment,omitempty"`
-		UpdatedAt        string   `json:"updated_at"`
-		AgeDays          int      `json:"age_days"`
-		NeedsReview      bool     `json:"needs_review,omitempty"`
+		DocumentID  int64  `json:"document_id"`
+		Ref         string `json:"ref"`
+		Title       string `json:"title"`
+		Type        string `json:"type"`
+		Path        string `json:"path,omitempty"`
+		Source      string `json:"source,omitempty"`
+		Service     string `json:"service,omitempty"`
+		Environment string `json:"environment,omitempty"`
+		UpdatedAt   string `json:"updated_at"`
+		AgeDays     int    `json:"age_days"`
+		NeedsReview bool   `json:"needs_review,omitempty"`
 		// When someone last checked the document against reality, which a recent edit does not
 		// say: "unverified" (never), "expired" (too long ago), absent when the check is current
 		// and for repository files and cases, which are not checked this way.
