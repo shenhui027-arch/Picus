@@ -12,7 +12,7 @@
     "all": "全部",
     "semantic": {
       "label": "同時按語義找相近內容",
-      "unavailable": "未配置向量模型，只做關鍵詞檢索",
+      "unavailable": "關鍵詞檢索（基礎模式）",
       "on": "語義 {{percent}}",
       "onPlain": "語義",
       "keywordOnly": "僅關鍵詞",
@@ -35,6 +35,10 @@
       "noneNoAccess": "還沒有匯入文件，請聯絡有操作權限的同事匯入",
       "start": "輸入關鍵詞開始查詢",
       "noResults": "沒有找到包含「{{q}}」的文件",
+      "semantic": {
+        "timeout": "語義檢索沒有及時響應，這次只按關鍵詞查詢",
+        "query_failed": "語義檢索失敗，這次只按關鍵詞查詢"
+      },
       "clearType": "清除篩選",
       "pickOne": "點選一條結果，在這裡預覽"
     },
@@ -177,6 +181,8 @@
     "save_failed": "儲存失敗，伺服器內部錯誤，請稍後重試",
     "reserved_path": "cases/incident- 開頭的路徑留給事件復盤生成的案例，請換一個路徑後再匯入",
     "index_not_ready": "向量索引還沒有準備好",
+    "index_switch_pending": "還有片段在等待計算或重試，算完才能切換",
+    "index_switch_left_out": "有 {{left_out}} 個片段已放棄或服務過慢（最多允許 {{allowed}} 個），請先點「重試失敗項」，或檢查嵌入服務",
     "index_no_rollback": "沒有可以切回的舊索引",
     "index_action_unknown": "不支援這個操作"
   },
@@ -280,6 +286,8 @@
       "test": "測試連線",
       "testing": "正在連線",
       "testOk": "連線成功",
+      "estimateOver": "約 {{files, number}} 個檔案符合條件，超過 {{limit, number}} 個的上限，只會索引一部分",
+      "estimateNarrow": "填寫包含路徑",
       "cancel": "取消",
       "save": "儲存",
       "saving": "正在檢查並儲存",
@@ -290,11 +298,18 @@
     "vector": "向量",
     "version": "在用版本",
     "movingTo": "待切換到 {{version}}",
-    "switchIncomplete": "切換未完成：{{version}}"
+    "switchIncomplete": "切換未完成：{{version}}",
+    "history": {
+      "ok": "版本追溯可用",
+      "unsupported": "版本追溯不可用：服務端未開啟 {{missing}}",
+      "failed": "版本追溯：檢測時連不上服務端",
+      "unchecked": "版本追溯：未檢測",
+      "check": "重新檢測"
+    }
   },
   "semantic": {
     "reason": {
-      "not_configured": "沒有配置向量模型",
+      "not_configured": "關鍵詞檢索（基礎模式），未配置向量模型",
       "extension_missing": "資料庫缺少向量擴充套件",
       "extension_create_failed": "資料庫的向量擴充套件建立失敗",
       "not_confirmed": "向量模型的傳送地址還沒有確認",
@@ -319,8 +334,8 @@
       "partial": "部分覆蓋 {{percent}}",
       "ready": "就緒"
     },
-    "off": "沒有配置向量模型，只用關鍵詞檢索",
-    "toSettings": "去模型設定",
+    "off": "關鍵詞檢索（基礎模式）。有 GPU 的環境可以配置向量模型，加上按意思檢索",
+    "toSettings": "配置向量模型",
     "copy": "複製",
     "copied": "已複製",
     "copyFailed": "複製失敗",
@@ -392,6 +407,10 @@
     "mismatchPlain": "待處理：嵌入服務返回的向量與建索引時不一致。可能是換了模型，也可能是同一個模型換成了 Q4 或更低的量化。建議換回 Q8 或全精度，或者重建索引；確知原因、願意新舊向量混用時也可以接受。在你接受或重建之前，新內容不會寫入向量索引，檢索結果會標為可能不可靠",
     "packageTooOld": "資料庫裡安裝的 pgvector 軟體包版本過舊（可用 {{version}}，需要 {{required}} 以上），請升級資料庫伺服器上的 pgvector 包後再建立擴充套件",
     "slowTip": "嵌入服務處理這些片段太慢，會自動重試，不算放棄。",
+    "switchBlock": {
+      "pending": "仍在生成向量或等待重試，暫不能切換",
+      "left_out": "有 {{n}} 個片段已放棄或太慢（最多允許 {{allowed}} 個），請先點「重試失敗項」"
+    },
     "check": {
       "collected": "回收 {{n}} 個",
       "badDimensions": "維度不對刪除 {{n}} 個",
@@ -399,6 +418,7 @@
       "notRebuilt": "索引正常",
       "queued": "索引失效，已排隊重建",
       "keyMismatches": "雜湊抽樣不符 {{n}} 個",
+      "incomplete": "巡檢超時，其餘部分下次再查",
       "separator": "，"
     }
   },

@@ -112,7 +112,10 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
   function test() {
     const usesStored = !!repo && keepsToken && !insecure && token === '' && !clearToken;
     check.mutate(
-      { url: url.trim(), branch: branch.trim(), ...(version ? { version } : {}), ...(token && !insecure ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}) },
+      {
+        url: url.trim(), branch: branch.trim(), ...(version ? { version } : {}), ...(token && !insecure ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}),
+        include_paths: parseList(include), exclude_paths: parseList(exclude), extensions: parseList(extensions), notes_paths: parseList(notes),
+      },
       { onSuccess: result => result.tags && setTags(result.tags) },
     );
   }
@@ -281,6 +284,14 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
               )}
               {check.data?.ok === false && <RepoReason code={check.data.code} detail={check.data.detail} className="ui-reveal block text-bad-text" />}
               {check.isError && <span className="ui-reveal block text-bad-text">{check.error.message}</span>}
+              {check.data?.ok === true && check.data.estimate && check.data.estimate.files > check.data.estimate.limit && (
+                <span className="ui-reveal mt-0.5 block text-warn">
+                  {t('repos.form.estimateOver', { files: check.data.estimate.files, limit: check.data.estimate.limit })}
+                  <button type="button" onClick={() => setScopeOpen(true)} className="motion-fast ml-1.5 font-medium underline decoration-dotted underline-offset-2 transition-colors hover:text-fg">
+                    {t('repos.form.estimateNarrow')}
+                  </button>
+                </span>
+              )}
             </span>
             <Button type="button" onClick={onClose} disabled={busy}>{t('repos.form.cancel')}</Button>
             <Button type="submit" variant="primary" disabled={busy || !url.trim() || !branch.trim()}>

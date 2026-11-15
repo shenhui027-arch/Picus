@@ -9,7 +9,7 @@ import { Ago, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, Dropdown
 import { useEmbedding } from '../llm/api';
 import { InputLimit } from '../llm/parts';
 import { useIndexAction, useVectorIndex, type IndexAction, type IndexCheck, type IndexCounts, type IndexSource, type IndexSpace, type IndexState, type VectorIndex } from './api';
-import { RowsSkeleton, useKnowledgeAccess } from './common';
+import { useKnowledgeAccess } from './common';
 
 const stateTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
 const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'slow', 'gave_up', 'excluded'];
@@ -59,6 +59,7 @@ function sourceName(t: TFunction<'knowledge'>, source: IndexSource): string {
 function checkSummary(t: TFunction<'knowledge'>, check: IndexCheck | null | undefined): string {
   if (!check) return t('index.done.check');
   const parts = [t('index.check.collected', { n: check.collected }), t('index.check.badDimensions', { n: check.bad_dimensions }), t(check.index_rebuilt ? 'index.check.rebuilt' : check.index_queued ? 'index.check.queued' : 'index.check.notRebuilt'), t('index.check.keyMismatches', { n: check.key_mismatches })];
+  if (check.incomplete) parts.push(t('index.check.incomplete'));
   return parts.join(t('index.check.separator'));
 }
 
@@ -78,15 +79,17 @@ export function VectorIndexPanel() {
   const [shown, setShown] = useState<{ action: IndexAction; host: string }>({ action: 'rebuild', host: '' });
 
   const data = index.data;
-  if (index.isError && !data) return <Panel title={t('index.title')}><EmptyState tone="bad" title={index.error.message} action={<Button onClick={() => index.refetch()}>{t('retry')}</Button>} /></Panel>;
-  if (!data) return <Panel title={t('index.title')}><RowsSkeleton rows={3} /></Panel>;
-  // Nothing set up: only an admin can do something about it, and a line is enough.
-  if (data.state === 'off') {
+  // Only an admin can act on a failure; everyone else keeps the page as it was.
+  if (index.isError && !data) return admin ? <Panel title={t('index.title')}><EmptyState tone="bad" title={index.error.message} action={<Button onClick={() => index.refetch()}>{t('retry')}</Button>} /></Panel> : null;
+  // Nothing set up: only an admin can do something about it, and a line is enough. While loading,
+  // an admin holds that line's height and everyone else nothing, so the basic mode (the usual case
+  // without a GPU) does not move the page when the answer comes.
+  if (!data || data.state === 'off') {
     if (!admin) return null;
     return (
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+      <p aria-hidden={!data} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted ${data ? '' : 'invisible'}`}>
         {t('index.off')}
-        <Link to="/settings/models" className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.toSettings')}</Link>
+        <Link to="/settings/models" tabIndex={data ? undefined : -1} className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.toSettings')}</Link>
       </p>
     );
   }
@@ -107,7 +110,7 @@ export function VectorIndexPanel() {
     run.mutate({ action, space_id: space?.id }, {
       onSuccess: data => {
         setConfirming(null);
-        if (action === 'check') toast({ title: checkSummary(t, data.last_check), tone: data.last_check && (data.last_check.key_mismatches > 0 || data.last_check.bad_dimensions > 0) ? 'warn' : 'ok' });
+        if (action === 'check') toast({ title: checkSummary(t, data.last_check), tone: data.last_check && (data.last_check.key_mismatches > 0 || data.last_check.bad_dimensions > 0 || data.last_check.incomplete) ? 'warn' : 'ok' });
         else if (action === 'retry' || action === 'recheck') toast({ title: t(`index.done.${action}`), tone: 'ok' });
       },
       onError: error => {
@@ -286,6 +289,13 @@ function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; labe
         {counts.slow > 0 && <span className="text-warn">{t('index.counts.slow')} {formatNumber(counts.slow)}</span>}
         {counts.gave_up > 0 && <span className="text-bad-text">{t('index.counts.gave_up')} {formatNumber(counts.gave_up)}</span>}
       </p>
+      {space.switch_block && (
+        <p className="text-xs text-warn">
+          {space.switch_block === 'left_out'
+            ? t('index.switchBlock.left_out', { n: space.switch_left_out ?? counts.gave_up + counts.slow, allowed: space.switch_allowed ?? 1 })
+            : t('index.switchBlock.pending')}
+        </p>
+      )}
       {space.last_error && (
         <p className="break-all font-mono text-[11px] leading-4 text-bad-text">
           {space.last_error}

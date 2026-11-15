@@ -25,7 +25,8 @@ const repoColumns = `r.id, r.name, r.url, r.branch, r.token_sealed, r.include_pa
 	r.interval_minutes, CASE WHEN r.sync_started_at IS NOT NULL OR r.sync_requested THEN 'syncing' ELSE r.status END,
 	r.last_commit, r.last_synced_at, r.last_attempt_at, r.error_code, r.error_detail, r.stats,
 	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled,
-	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare`
+	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare,
+	r.history_status, r.history_detail, r.history_checked_at`
 
 func scanRepo(row pgx.Row) (repoRow, error) {
 	var r repoRow
@@ -33,7 +34,8 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 	if err := row.Scan(&r.ID, &r.Name, &r.URL, &r.Branch, &r.tokenSealed, &r.IncludePaths, &r.ExcludePaths, &r.Extensions,
 		&r.IntervalMinutes, &r.Status, &r.LastCommit, &r.LastSyncedAt, &r.LastAttemptAt, &r.ErrorCode, &r.ErrorDetail,
 		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion,
-		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare); err != nil {
+		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare,
+		&r.History.Status, &r.History.Detail, &r.History.CheckedAt); err != nil {
 		return repoRow{}, err
 	}
 	if err := json.Unmarshal(stats, &r.Stats); err != nil {
@@ -146,6 +148,9 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 		UPDATE knowledge_repos AS r SET name = $2, url = $3, branch = $4, token_sealed = $5,
 			include_paths = $6, exclude_paths = $7, extensions = $8, interval_minutes = $9,
 			force_compare = r.force_compare OR $10, vector_enabled = $11, version = $13, notes_paths = $14,
+			history_status = CASE WHEN r.url <> $3 THEN '' ELSE r.history_status END,
+			history_detail = CASE WHEN r.url <> $3 THEN '' ELSE r.history_detail END,
+			history_checked_at = CASE WHEN r.url <> $3 THEN NULL ELSE r.history_checked_at END,
 			vector_disabled_at = CASE WHEN $11 THEN NULL WHEN r.vector_enabled THEN now() ELSE r.vector_disabled_at END,
 			sync_requested = r.sync_requested OR $12, updated_at = now()
 		WHERE r.id = $1 RETURNING `+repoColumns,
@@ -174,6 +179,15 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 		return repoRow{}, fmt.Errorf("commit repository update: %w", err)
 	}
 	return r, nil
+}
+
+func (s *store) recordHistory(ctx context.Context, id int64, status, detail string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE knowledge_repos
+		SET history_status = $2, history_detail = $3, history_checked_at = now() WHERE id = $1`, id, status, detail)
+	if err != nil {
+		return fmt.Errorf("record repository history check: %w", err)
+	}
+	return nil
 }
 
 func (s *store) deleteRepo(ctx context.Context, id int64, actor string) error {
