@@ -1307,3 +1307,65 @@ func TestReplayFromFollowsTheProfile(t *testing.T) {
 		t.Errorf("no user message: from %d", got)
 	}
 }
+
+// cutOff writes some of a stream and then drops the connection, as a service that crashes or a proxy
+// that gives up does: the client reads an unexpected end of the body.
+func cutOff(t *testing.T, events ...[2]string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sse(w, events...)
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// A stream broken off in the middle is worth another try, for both kinds of service, and is told
+// as such; the text it had sent is the caller's to take back.
+func TestBrokenStreamIsRetryable(t *testing.T) {
+	ask := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}
+	for name, c := range map[string]struct {
+		client func(url string) Client
+		events [][2]string
+	}{
+		"openai": {func(url string) Client { return newOpenAI(url+"/v1", "m", "a-real-length-key", plainProfile(), nil) },
+			[][2]string{chunk(`{"content":"一"}`, "", ""), chunk(`{"content":"二"}`, "", "")}},
+		"anthropic": {func(url string) Client { return newAnthropic(url, "m", "a-real-length-key", plainProfile(), nil) },
+			[][2]string{
+				ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":5,"output_tokens":1}}}`),
+				ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`),
+				ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"一"}}`)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			_, err := c.client(cutOff(t, c.events...).URL).Chat(context.Background(), ask, func(d string) { got = append(got, d) })
+			reason, text := Explain(err)
+			if err == nil || Classify(err).Kind != FailureRetryable || reason.Code != "truncated" || len(got) == 0 {
+				t.Fatalf("err %v (%+v, %s %q), text %v", err, Classify(err), reason.Code, text, got)
+			}
+		})
+	}
+	for _, err := range []error{io.ErrUnexpectedEOF, fmt.Errorf("read stream: %w", io.EOF), errors.New("http2: unexpected EOF")} {
+		if Classify(err).Kind != FailureRetryable {
+			t.Errorf("%v: %+v", err, Classify(err))
+		}
+	}
+}
+
+// A key too short to be a real one is not masked inside other words; a real one still is.
+func TestShortKeysAreNotMasked(t *testing.T) {
+	if got := hideKey(io.ErrUnexpectedEOF, "exp").Error(); got != "unexpected EOF" {
+		t.Errorf("short key: %q", got)
+	}
+	if got := hideKey(fmt.Errorf("bad key sk-12345678 sent"), "sk-12345678").Error(); got != "bad key *** sent" {
+		t.Errorf("real key: %q", got)
+	}
+	if got := providerMessage(`{"error":{"message":"key sk-12345678 rejected"}}`, "sk-12345678"); got != "key *** rejected" {
+		t.Errorf("provider message: %q", got)
+	}
+}
