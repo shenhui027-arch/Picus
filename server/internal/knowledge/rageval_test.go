@@ -8,7 +8,7 @@ package knowledge
 // OpenAI-compatible service (RAGEVAL_EMBED_MODEL, optional RAGEVAL_EMBED_KEY); a reranker is used
 // when RAGEVAL_RERANK_URL is set (RAGEVAL_RERANK_MODEL). The stand-in proves the pipeline only:
 // its numbers are no evidence of retrieval quality. These queries were written by someone who saw
-// the results, so they are a development set, not a report of quality either (方案 2.7).
+// the results, so they are a development set, not a report of quality either (评测.md 1).
 
 import (
 	"context"
