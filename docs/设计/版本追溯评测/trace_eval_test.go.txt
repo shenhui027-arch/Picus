@@ -1,0 +1,181 @@
+package knowledge
+
+// Version tracing evaluation against real repositories (needs the internet). Copied into
+// server/internal/knowledge by run.sh and run there; not part of the gate.
+//
+// Each case is a reviewed GitHub security advisory (GHSA, CC BY 4.0) of a Go project: the first
+// patched version and the one fix commit it links. Starting at the release just before the fix,
+// trace forward with the path of the fix's first changed (non-test) file, as "until the cause is
+// found" would: five intervals per call, on until the fix is found or the trace stops. A hit is the
+// fix when its hash is the advisory's commit or its title is the fix commit's title (a release
+// line often carries a cherry-pick with another hash). Recorded: whether it was found, in which
+// interval (its To is the first version containing it; right when it is the advisory's patched
+// version), how many intervals, bytes and how long.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/gitfetch"
+)
+
+type traceEvalCase struct {
+	GHSA   string `json:"ghsa"`
+	URL    string `json:"url"`
+	Fixed  string `json:"fixed"`
+	Commit string `json:"commit"`
+	Split  string `json:"split"`
+}
+
+type traceEvalResult struct {
+	GHSA       string `json:"ghsa"`
+	URL        string `json:"url"`
+	InUse      string `json:"in_use"`
+	FixedTag   string `json:"fixed_tag"`
+	Path       string `json:"path"`
+	Found      bool   `json:"found"`
+	By         string `json:"by,omitempty"`
+	FoundIn    string `json:"found_in,omitempty"`
+	FirstRight bool   `json:"first_version_right"`
+	Intervals  int    `json:"intervals"`
+	Bytes      int64  `json:"bytes"`
+	Seconds    int    `json:"seconds"`
+	Stop       string `json:"stop"`
+	Skipped    string `json:"skipped,omitempty"`
+}
+
+func TestTraceEval(t *testing.T) {
+	split := os.Getenv("PICUS_TRACE_EVAL")
+	if split == "" {
+		t.Skip("set PICUS_TRACE_EVAL=dev or holdout")
+	}
+	data, err := os.ReadFile(os.Getenv("PICUS_TRACE_EVAL_CASES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []traceEvalCase
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), "repo-cache"), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Module{history: gitfetch.New(cache, gitfetch.DefaultLimits), traceIntervals: 5, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	var results []traceEvalResult
+	for i, c := range cases {
+		if c.Split != split {
+			continue
+		}
+		r := runTraceEvalCase(t.Context(), m, int64(i+1), c)
+		t.Logf("%s %s: in use %s, fixed %s, path %s → found %v (%s) in %s, first right %v, %d intervals, %d KB, %ds, stop %s %s",
+			c.GHSA, c.URL, r.InUse, r.FixedTag, r.Path, r.Found, r.By, r.FoundIn, r.FirstRight, r.Intervals, r.Bytes>>10, r.Seconds, r.Stop, r.Skipped)
+		results = append(results, r)
+		_ = cache.Remove(int64(i + 1))
+	}
+	out, _ := json.MarshalIndent(results, "", " ")
+	if path := os.Getenv("PICUS_TRACE_EVAL_OUT"); path != "" {
+		if err := os.WriteFile(path, out, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func runTraceEvalCase(ctx context.Context, m *Module, id int64, c traceEvalCase) (r traceEvalResult) {
+	r.GHSA, r.URL = c.GHSA, c.URL
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	src := gitfetch.Source{ID: id, URL: c.URL + ".git"}
+	refs, caps, err := m.history.Refs(ctx, src)
+	if err != nil || len(caps.Missing()) > 0 {
+		r.Skipped = "refs: " + errText(err) + strings.Join(caps.Missing(), ",")
+		return r
+	}
+	tags, branches := historyRefNames(refs)
+	for _, name := range []string{c.Fixed, "v" + c.Fixed} {
+		if slices.Contains(tags, name) {
+			r.FixedTag = name
+		}
+	}
+	if r.FixedTag == "" {
+		r.Skipped = "no tag for the patched version"
+		return r
+	}
+	fixed := parseSemver(r.FixedTag)
+	if previous := mapVersions(r.FixedTag, tags, branches).Previous; len(previous) > 0 {
+		r.InUse = previous[0]
+	} else {
+		for _, tag := range sortTags(slices.Clone(tags)) {
+			if v := parseSemver(tag); v.ok && v.pre == "" && v.compare(fixed) < 0 {
+				r.InUse = tag
+				break
+			}
+		}
+	}
+	if r.InUse == "" {
+		r.Skipped = "no release before the patched version"
+		return r
+	}
+	fix, err := m.history.Diff(ctx, src, c.Commit, func(string) bool { return false })
+	if err != nil {
+		r.Skipped = "fix commit: " + err.Error()
+		return r
+	}
+	for _, file := range fix.Files {
+		if !strings.HasSuffix(file.Path, "_test.go") {
+			r.Path = file.Path
+			break
+		}
+	}
+	if r.Path == "" {
+		r.Skipped = "the fix changes tests only"
+		return r
+	}
+	fixTitle, _, _ := strings.Cut(fix.Commit.Message, "\n")
+	row := repoRow{Repo: Repo{Version: r.InUse, Extensions: defaultRepoExtensions, ExcludePaths: defaultRepoExcludes}}
+	state := traceState{Direction: "forward", Path: r.Path}
+	started := time.Now()
+	defer func() { r.Seconds = int(time.Since(started).Seconds()) }()
+	for {
+		out, next, err := m.runTrace(ctx, row, src, state, m.traceIntervals)
+		state = next
+		r.Intervals, r.Bytes, r.Stop = state.Done, state.Bytes, out.Stop
+		if err != nil {
+			r.Stop = "error: " + err.Error()
+			return r
+		}
+		for _, interval := range out.Intervals {
+			for _, hit := range interval.Hits {
+				by := ""
+				switch {
+				case hit.Hash == c.Commit:
+					by = "hash"
+				case strings.TrimSpace(hit.Title) == strings.TrimSpace(fixTitle):
+					by = "title"
+				}
+				if by != "" && !r.Found {
+					r.Found, r.By, r.FoundIn = true, by, interval.To
+					r.FirstRight = interval.To == r.FixedTag
+				}
+			}
+		}
+		if r.Found || out.Stop != "batch" {
+			return r
+		}
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error() + " "
+}
