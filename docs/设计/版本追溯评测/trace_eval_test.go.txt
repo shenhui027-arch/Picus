@@ -18,6 +18,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,6 +48,8 @@ type traceEvalResult struct {
 	FirstRight bool   `json:"first_version_right"`
 	// MoreHits is the matching commits left out of the listed ten, summed over the intervals looked at.
 	MoreHits int `json:"more_hits"`
+	// Batches is how many calls (of five intervals each) the trace took.
+	Batches int `json:"batches"`
 	Intervals  int    `json:"intervals"`
 	Bytes      int64  `json:"bytes"`
 	Seconds    int    `json:"seconds"`
@@ -112,7 +115,16 @@ func runTraceEvalCase(ctx context.Context, m *Module, id int64, c traceEvalCase)
 		return r
 	}
 	fixed := parseSemver(r.FixedTag)
-	if previous := mapVersions(r.FixedTag, tags, branches).Previous; len(previous) > 0 {
+	far := os.Getenv("PICUS_TRACE_EVAL_MODE") == "far"
+	if previous := mapVersions(r.FixedTag, tags, branches).Previous; far {
+		// Closer to real use: the version in use is the fourth release before the fix on its line
+		// (the third when there are only three), and the path below is the folder, not the file.
+		if len(previous) < 3 {
+			r.Skipped = "fewer than three releases before the fix on its line"
+			return r
+		}
+		r.InUse = previous[min(3, len(previous)-1)]
+	} else if len(previous) > 0 {
 		r.InUse = previous[0]
 	} else {
 		for _, tag := range sortTags(slices.Clone(tags)) {
@@ -141,6 +153,12 @@ func runTraceEvalCase(ctx context.Context, m *Module, id int64, c traceEvalCase)
 		r.Skipped = "the fix changes tests only"
 		return r
 	}
+	if far {
+		if r.Path = path.Dir(r.Path); r.Path == "." {
+			r.Skipped = "the fixed file is at the top of the repository: no folder to give"
+			return r
+		}
+	}
 	fixTitle, _, _ := strings.Cut(fix.Commit.Message, "\n")
 	row := repoRow{Repo: Repo{Version: r.InUse, Extensions: defaultRepoExtensions, ExcludePaths: defaultRepoExcludes}}
 	state := traceState{Direction: "forward", Path: r.Path}
@@ -149,6 +167,7 @@ func runTraceEvalCase(ctx context.Context, m *Module, id int64, c traceEvalCase)
 	for {
 		out, next, err := m.runTrace(ctx, row, src, state, m.traceIntervals)
 		state = next
+		r.Batches++
 		r.Intervals, r.Bytes, r.Stop = state.Done, state.Bytes, out.Stop
 		if err != nil {
 			r.Stop = "error: " + err.Error()

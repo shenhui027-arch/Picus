@@ -63,13 +63,13 @@ type Question struct {
 	Options []QuestionOption `json:"options"`
 	// Cursor is opaque state of the tool that asked (a signed trace position), handed back to the
 	// model with the answer. It is never shown.
-	Cursor string          `json:"cursor,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
 	// Template names a question whose text and options the server fixed (see FixedQuestion): the
 	// console words it in its own language from Params, by Template and option id.
-	Template string         `json:"template,omitempty"`
-	Params   map[string]any `json:"params,omitempty"`
-	Status   string         `json:"status"`
-	Answer *QuestionAnswer `json:"answer,omitempty"`
+	Template string          `json:"template,omitempty"`
+	Params   map[string]any  `json:"params,omitempty"`
+	Status   string          `json:"status"`
+	Answer   *QuestionAnswer `json:"answer,omitempty"`
 }
 
 type QuestionOption struct {

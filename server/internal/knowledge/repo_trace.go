@@ -176,7 +176,7 @@ type TraceInterval struct {
 	Linear    bool       `json:"linear"`
 	Truncated bool       `json:"truncated"`
 	Hits      []TraceHit `json:"hits"`
-	MoreHits  int        `json:"more_hits"` // matching commits beyond traceHitsPerStep
+	MoreHits  int        `json:"more_hits"`           // matching commits beyond traceHitsPerStep
 	ToBranch  bool       `json:"to_branch,omitempty"` // To is the line branch, not a tag
 }
 

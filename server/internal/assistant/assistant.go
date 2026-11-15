@@ -43,8 +43,8 @@ type Module struct {
 	proposals func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool
 	// cursorQuestions words the questions asked about cursors; nil leaves them to the model.
 	cursorQuestions CursorQuestions
-	log       *slog.Logger
-	replies   replies // replies being generated, for the concurrency limits and to stop them
+	log             *slog.Logger
+	replies         replies // replies being generated, for the concurrency limits and to stop them
 
 	// pingEvery is how often an idle stream gets a comment line, so proxies keep it open.
 	pingEvery time.Duration
