@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -46,14 +47,14 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 
 const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
 	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, actions, tool_calls, duration_ms,
-	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language`
+	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields`
 
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
-	var ruledOut, evidence, gaps, actions, traceResume []byte
+	var ruledOut, evidence, gaps, actions, traceResume, truncated []byte
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
-		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language)
+		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -63,7 +64,7 @@ func scanReport(row pgx.Row) (Report, error) {
 	for _, part := range []struct {
 		raw  []byte
 		into any
-	}{{ruledOut, &r.RuledOut}, {evidence, &r.Evidence}, {gaps, &r.Gaps}, {actions, &r.Actions}, {traceResume, &r.TraceResume}} {
+	}{{ruledOut, &r.RuledOut}, {evidence, &r.Evidence}, {gaps, &r.Gaps}, {actions, &r.Actions}, {traceResume, &r.TraceResume}, {truncated, &r.TruncatedFields}} {
 		if err := json.Unmarshal(part.raw, part.into); err != nil {
 			return r, fmt.Errorf("decode report %d: %w", r.ID, err)
 		}
@@ -118,23 +119,27 @@ type finished struct {
 	durationMS int64
 }
 
+// saveFinished stores the outcome of a run on its report. Text fields are cut to the width a report
+// keeps here, as they are stored, and every field cut is listed in truncated_fields.
 func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) error {
+	truncated := append(slices.Clone(f.truncated), clipFields(&f.outcome)...)
 	evidence, _ := json.Marshal(orEmpty(f.evidence))
 	gaps, _ := json.Marshal(orEmpty(f.gaps))
 	actions, _ := json.Marshal(orEmpty(f.actions))
 	ruledOut, _ := json.Marshal(orEmpty(f.ruledOut))
 	traceResume, _ := json.Marshal(orEmpty(f.traceResume))
+	truncatedFields, _ := json.Marshal(orEmpty(truncated))
 	_, err := db.Exec(ctx,
 		`UPDATE investigation_reports
 		    SET status = $2, reason_code = $3, reason = $4, model_name = $5, run_id = COALESCE($6, run_id),
 		        root_cause = $7, object = $8, window_start = $9, window_end = $10,
 		        evidence = $11, gaps = $12, actions = $13, tool_calls = $14, duration_ms = $15,
-		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, finished_at = now()
+		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20, finished_at = now()
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,
 		f.rootCause, f.object, f.windowStart, f.windowEnd,
 		string(evidence), string(gaps), string(actions), f.toolCalls, f.durationMS,
-		f.candidate, f.refutation, string(ruledOut), string(traceResume))
+		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields))
 	if err != nil {
 		return fmt.Errorf("save investigation report %d: %w", id, err)
 	}

@@ -2,33 +2,31 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"strings"
-	"sync/atomic"
-	"time"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/shared"
+
+	"picus/internal/llm/catalog"
 )
 
 // openAIClient speaks chat completions, the one API every OpenAI-compatible service (DeepSeek,
 // Zhipu, Kimi, Ollama, vLLM, ...) implements. The Responses API is not used on purpose.
 type openAIClient struct {
-	client    openai.Client
-	model     string
-	key       string
-	reasoning bool // the model takes a thinking effort
-	timeout   time.Duration
-	// noToolChoice is set once the service refused tool_choice; later requests of this client leave it out.
-	noToolChoice atomic.Bool
+	clientBase
+	client openai.Client
 }
 
 // newOpenAI talks to baseURL, which must include the version path when the service has one
 // (for example https://api.deepseek.com/v1 or http://localhost:11434/v1). The key may be empty (a local Ollama).
-func newOpenAI(baseURL, model, key string, reasoning bool) *openAIClient {
+func newOpenAI(baseURL, model, key string, p catalog.Profile, log *slog.Logger) *openAIClient {
 	opts := []option.RequestOption{
 		option.WithHTTPClient(newHTTPClient()),
 		option.WithMaxRetries(providerRetries),
@@ -41,20 +39,31 @@ func newOpenAI(baseURL, model, key string, reasoning bool) *openAIClient {
 	if key == "" {
 		opts = append(opts, option.WithHeaderDel("Authorization"))
 	}
-	return &openAIClient{client: openai.NewClient(opts...), model: model, key: key, reasoning: reasoning, timeout: callTimeout}
+	return &openAIClient{
+		clientBase: clientBase{model: model, key: key, profile: p, timeout: callTimeout, log: log},
+		client:     openai.NewClient(opts...),
+	}
 }
 
 func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string)) (Response, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	return c.call(ctx, req, onText, c.chat)
+}
 
+func (c *openAIClient) chat(ctx context.Context, req Request, onText func(string)) (Response, error) {
+	effort, value := c.effort(req, catalog.FormatEffort, catalog.FormatSwitchEffort)
 	params := openai.ChatCompletionNewParams{
-		Model:     shared.ChatModel(c.model),
-		Messages:  openAIMessages(req),
-		MaxTokens: param.NewOpt(int64(defaultTokens)),
+		Model:    shared.ChatModel(c.model),
+		Messages: openAIMessages(req, c.replays(req)),
 	}
-	if req.MaxTokens > 0 {
-		params.MaxTokens = param.NewOpt(int64(req.MaxTokens))
+	// The cap, under the name the service takes. A model nothing is known of (no cap, no window)
+	// is sent none: a small local model may refuse a fallback larger than its window, and its
+	// service has its own default.
+	if c.profile.MaxOutput > 0 || c.profile.ContextWindow > 0 || req.MaxTokens > 0 {
+		if limit := int64(c.answerCap(req)); c.profile.MaxOutputField == "max_completion_tokens" {
+			params.MaxCompletionTokens = param.NewOpt(limit)
+		} else {
+			params.MaxTokens = param.NewOpt(limit)
+		}
 	}
 	for _, t := range req.Tools {
 		def := shared.FunctionDefinitionParam{Name: t.Name, Parameters: shared.FunctionParameters(objectSchema(t.Schema))}
@@ -64,22 +73,22 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		params.Tools = append(params.Tools, openai.ChatCompletionFunctionTool(def))
 	}
 
-	if len(req.Tools) > 0 && req.ToolChoice != "" && !c.noToolChoice.Load() {
-		if req.ToolChoice == ToolChoiceNone {
-			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{OfAuto: param.NewOpt(string(openai.ChatCompletionToolChoiceOptionAutoNone))}
-		} else {
-			params.ToolChoice = openai.ToolChoiceOptionFunctionToolChoice(openai.ChatCompletionNamedToolChoiceFunctionParam{Name: req.ToolChoice})
+	if toolChoice(req) == ToolChoiceNone {
+		params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{OfAuto: param.NewOpt(string(openai.ChatCompletionToolChoiceOptionAutoNone))}
+	}
+	if effort != "" {
+		params.ReasoningEffort = shared.ReasoningEffort(value)
+		if c.profile.Thinking.Format == catalog.FormatSwitchEffort {
+			// DeepSeek's switch; the SDK has no field for it.
+			params.SetExtraFields(map[string]any{"thinking": thinkingOn()})
 		}
 	}
-	if c.reasoning && req.Reasoning != "" {
-		params.ReasoningEffort = shared.ReasoningEffort(req.Reasoning)
-	}
-	// Some services do not recognize stream_options; others (such as DeepSeek's thinking mode)
-	// do not support tool_choice. Retry without each rejected option at most once, and remember a
-	// tool_choice rejection so later requests of this client leave it out.
+	// Some services do not recognize stream_options; OpenAI's reasoning models take
+	// max_completion_tokens instead of max_tokens (a service the catalog does not know may be one).
+	// Retry without each rejected option at most once.
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: param.NewOpt(true)}
 	for {
-		resp, err := c.stream(ctx, params, onText)
+		resp, err := c.stream(ctx, params, onText, req.OnReasoning)
 		var apiErr *Error
 		if !errors.As(err, &apiErr) || (apiErr.Status != 400 && apiErr.Status != 422) {
 			return resp, err
@@ -88,21 +97,21 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		switch {
 		case !param.IsOmitted(params.StreamOptions) && strings.Contains(detail, "stream_options"):
 			params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
-		case !param.IsOmitted(params.ToolChoice) && strings.Contains(detail, "tool_choice"):
-			c.noToolChoice.Store(true)
-			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{}
+		case !param.IsOmitted(params.MaxTokens) && strings.Contains(detail, "max_completion_tokens"):
+			params.MaxCompletionTokens, params.MaxTokens = params.MaxTokens, param.Opt[int64]{}
 		default:
 			return resp, err
 		}
 	}
 }
 
-func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText func(string)) (Response, error) {
+func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText, onReasoning func(string)) (Response, error) {
 	stream := c.client.Chat.Completions.NewStreaming(ctx, params)
 	defer stream.Close()
 
 	var (
 		text          strings.Builder
+		reasoning     strings.Builder
 		calls         []*pendingCall
 		position      = map[int64]int{} // the index the service gave a call -> its place in calls
 		finish        string
@@ -112,12 +121,22 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 	for stream.Next() {
 		chunk := stream.Current()
 		if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 {
-			resp.Usage = Usage{InputTokens: int(chunk.Usage.PromptTokens), OutputTokens: int(chunk.Usage.CompletionTokens)}
+			resp.Usage = c.usage(chunk.RawJSON(), int(chunk.Usage.PromptTokens), int(chunk.Usage.CompletionTokens))
 		}
 		if len(chunk.Choices) == 0 {
 			continue
 		}
 		choice := chunk.Choices[0]
+		if d := reasoningDelta(choice.Delta); d != "" {
+			responseBytes += len(d)
+			reasoning.WriteString(d)
+			if reasoning.Len() > maxAnswerBytes || responseBytes > maxResponseBytes {
+				return Response{}, errTooLarge
+			}
+			if onReasoning != nil {
+				onReasoning(d)
+			}
+		}
 		if d := choice.Delta.Content; d != "" {
 			responseBytes += len(d)
 			text.WriteString(d)
@@ -172,7 +191,14 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 	if finish == "" {
 		return Response{}, errTruncated
 	}
+	stop, err := stopOf(finish, openAIStops, openAIInterrupted)
+	if err != nil {
+		return Response{}, err
+	}
 	resp.Text = text.String()
+	if reasoning.Len() > 0 {
+		resp.Reasoning = &Reasoning{Text: reasoning.String()}
+	}
 	for i, p := range calls {
 		if p.name == "" {
 			continue
@@ -182,11 +208,52 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		}
 		resp.ToolCalls = append(resp.ToolCalls, p.call())
 	}
-	resp.StopReason = openAIStop(finish)
+	resp.StopReason = stop
 	if len(resp.ToolCalls) > 0 && resp.StopReason == StopEnd {
 		resp.StopReason = StopToolUse // some services say "stop" even when they ask for tools
 	}
 	return resp, nil
+}
+
+// usage reads the usage of the last chunk: the counts every service sends, and the cache and
+// thinking counts where the profile says the service puts them (absent: nil).
+func (c *openAIClient) usage(chunk string, input, output int) Usage {
+	u := Usage{InputTokens: input, OutputTokens: output}
+	if obj := usageObject(chunk, "usage"); obj != nil {
+		u.CacheRead = intAt(obj, c.profile.Cache.HitField)
+		u.CacheWrite = intAt(obj, c.profile.Cache.WriteField)
+		u.Thinking = intAt(obj, c.profile.Cache.ThinkingField)
+	}
+	return u
+}
+
+var (
+	// openAIStops are the finish reasons that end an answer. model_context_window_exceeded is
+	// Zhipu's: the answer ran into the end of the window.
+	openAIStops = map[string]string{
+		"stop": StopEnd, "tool_calls": StopToolUse, "function_call": StopToolUse,
+		"length": StopMaxTokens, "model_context_window_exceeded": StopMaxTokens, "content_filter": StopContentFilter,
+	}
+	// openAIInterrupted are finish reasons of an answer the service broke off (DeepSeek: not enough
+	// inference capacity, or the generation was aborted); the same request may succeed later.
+	openAIInterrupted = map[string]bool{"insufficient_system_resource": true, "aborted": true}
+)
+
+// reasoningDelta is the piece of thinking text in a streamed chunk, which the SDK does not know:
+// reasoning_content (DeepSeek, Kimi and most others), or reasoning where a service names it so. A
+// service sending both means the same text, so reasoning counts only without reasoning_content.
+func reasoningDelta(delta openai.ChatCompletionChunkChoiceDelta) string {
+	field, ok := delta.JSON.ExtraFields["reasoning_content"]
+	if !ok {
+		if field, ok = delta.JSON.ExtraFields["reasoning"]; !ok {
+			return ""
+		}
+	}
+	var text string
+	if json.Unmarshal([]byte(field.Raw()), &text) != nil {
+		return ""
+	}
+	return text
 }
 
 func openAIFailure(ctx context.Context, err error, key string) error {
@@ -199,24 +266,18 @@ func openAIFailure(ctx context.Context, err error, key string) error {
 	}
 	var apiErr *openai.Error
 	if errors.As(err, &apiErr) {
-		return apiError(apiErr.StatusCode, apiErr.RawJSON(), key, err)
+		var header http.Header
+		if apiErr.Response != nil {
+			header = apiErr.Response.Header
+		}
+		return apiError(apiErr.StatusCode, apiErr.RawJSON(), key, header, err)
 	}
 	return hideKey(err, key)
 }
 
-func openAIStop(reason string) string {
-	switch reason {
-	case "stop":
-		return StopEnd
-	case "tool_calls", "function_call":
-		return StopToolUse
-	case "length":
-		return StopMaxTokens
-	}
-	return StopOther
-}
-
-func openAIMessages(req Request) []openai.ChatCompletionMessageParamUnion {
+// openAIMessages converts the conversation. replay sends the thinking of earlier answers back with
+// them (reasoning_content), as services that require it want.
+func openAIMessages(req Request, replay bool) []openai.ChatCompletionMessageParamUnion {
 	var out []openai.ChatCompletionMessageParamUnion
 	if req.System != "" {
 		out = append(out, openai.SystemMessage(req.System))
@@ -227,6 +288,9 @@ func openAIMessages(req Request) []openai.ChatCompletionMessageParamUnion {
 			msg := openai.ChatCompletionAssistantMessageParam{}
 			if m.Text != "" {
 				msg.Content.OfString = param.NewOpt(m.Text)
+			}
+			if replay && m.Reasoning != nil && m.Reasoning.Text != "" {
+				msg.SetExtraFields(map[string]any{"reasoning_content": m.Reasoning.Text})
 			}
 			for _, tc := range m.ToolCalls {
 				msg.ToolCalls = append(msg.ToolCalls, openai.ChatCompletionMessageToolCallUnionParam{

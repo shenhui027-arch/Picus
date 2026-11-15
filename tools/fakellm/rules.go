@@ -235,7 +235,7 @@ func decide(req *chatRequest) reply {
 var expertRole = regexp.MustCompile(`你的角色：[^\n。]*专家`)
 
 // isExpert tells a specialist's system prompt from the coordinator's, which also talks about
-// specialists (whom it may delegate to) and keeps doing so on its tool-less wrap-up turn.
+// specialists (whom it may delegate to).
 func isExpert(system string) bool {
 	return expertRole.MatchString(system) || (strings.Contains(system, "专家") && !strings.Contains(system, "协调者"))
 }
@@ -321,6 +321,9 @@ func decideInvestigate(t *turn) reply {
 	if t.req.Model == modelNoReport {
 		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
 	}
+	if t.req.Model == modelReject || t.req.Model == modelTruncate {
+		return recoveryReply(t, svc)
+	}
 	// The platform answers a rejected report with another tool message, so allow one report retry.
 	if t.rounds >= t.planLen+2 {
 		return reply{Text: "报告仍未通过校验，我不再重试。"}
@@ -328,7 +331,50 @@ func decideInvestigate(t *turn) reply {
 	return reply{Calls: []call{{toolSubmit, buildReport(t, svc)}}}
 }
 
+// recoveryReply plays the two scenarios of a first submission that does not get through. reject
+// cites a reference no call has, which the platform still sends back, and corrects it once told;
+// truncate sends half its arguments with finish_reason length, and sends them whole once told.
+func recoveryReply(t *turn, svc string) reply {
+	report := recoveryReport(t, svc)
+	retried := false
+	for _, r := range t.results {
+		if r.Name != toolSubmit {
+			continue
+		}
+		if t.req.Model == modelReject && strings.Contains(r.Content, "未通过校验") ||
+			t.req.Model == modelTruncate && strings.Contains(r.Content, "被截断") {
+			retried = true
+		}
+	}
+	if !retried && t.req.Model == modelReject {
+		evidence, _ := report["evidence"].([]map[string]any)
+		report["evidence"] = append([]map[string]any{{"ref": "E99", "finding": reportLang(t).f("badRef")}}, evidence...)
+	}
+	return reply{Calls: []call{{toolSubmit, report}}, Truncated: !retried && t.req.Model == modelTruncate}
+}
+
+// recoveryReport is deliberately short: these scenarios exercise submission recovery, not RCA.
+func recoveryReport(t *turn, svc string) map[string]any {
+	l := reportLang(t)
+	evidence := []map[string]any{}
+	for _, r := range t.results {
+		if r.ok() && r.Name != toolSubmit {
+			evidence = append(evidence, map[string]any{"ref": r.Ref, "finding": l.f("recoveryFact")})
+			break
+		}
+	}
+	return map[string]any{
+		"conclusion": "inconclusive", "object": svc,
+		"evidence": evidence, "gaps": []string{l.f("recoveryGap")},
+		"actions": []map[string]any{{"kind": "readonly", "title": l.f("recoveryAct")}},
+	}
+}
+
+// buildReport writes the report from what the tools returned, its body in the language submit_report
+// asks for. The findings of a Chinese report describe each result; in another language they only
+// say which tool returned data, as the fake model has no wording of its own for every result.
 func buildReport(t *turn, svc string) map[string]any {
+	l := reportLang(t)
 	evidence := []map[string]any{}
 	gaps := []string{}
 	var logLines []string
@@ -347,10 +393,14 @@ func buildReport(t *turn, svc string) map[string]any {
 			continue
 		}
 		if !r.ok() {
-			gaps = append(gaps, fmt.Sprintf("%s 没有取到：%s", r.Name, truncate(squeeze(r.Content), 200)))
+			gaps = append(gaps, l.f("toolFailed", r.Name, truncate(squeeze(r.Content), 200)))
 			continue
 		}
-		evidence = append(evidence, map[string]any{"ref": r.Ref, "finding": finding(r, svc)})
+		text := finding(r, svc)
+		if l != langZhCN {
+			text = l.f("toolData", r.Name, svc)
+		}
+		evidence = append(evidence, map[string]any{"ref": r.Ref, "finding": text})
 		if v, ok := parseJSON(r.Content); ok {
 			s, e := window(v)
 			if winStart == "" {
@@ -381,33 +431,33 @@ func buildReport(t *turn, svc string) map[string]any {
 		logLines = []string{picked.Sample}
 	}
 	if t.req.Model == modelBadRef {
-		evidence = append(evidence, map[string]any{"ref": "E99", "finding": "（验收用：这条引用并不存在）"})
+		evidence = append(evidence, map[string]any{"ref": "E99", "finding": l.f("badRef")})
 	}
 
 	conclusion, root, object := "inconclusive", "", svc
 	top, _ := topLine(logLines)
 	switch {
 	case hasBrief && brief.Verdict == "no_anomaly":
-		gaps = append(gaps, "系统没有发现显著异常，暂时无法确定根因。")
+		gaps = append(gaps, l.f("noAnomaly"))
 	case hasBrief && brief.Verdict == "insufficient_baseline":
-		gaps = append(gaps, "基线历史不足，系统给出的只是线索，分不清是这次新出现的还是平时就有，不能据此认定根因。")
+		gaps = append(gaps, l.f("shortHistory"))
 	case hasBrief && brief.Verdict == "candidates" && len(brief.Candidates) > 0:
 		conclusion = "root_cause"
-		root = truncate(brief.Candidates[0].cause(), 299)
+		root = brief.Candidates[0].cause(l)
 		object = brief.Candidates[0].Object
 	case len(evidence) == 0:
-		gaps = append(gaps, "没有任何一次工具调用成功，无法给出依据。")
+		gaps = append(gaps, l.f("noEvidence"))
 	case !logOK:
-		gaps = append(gaps, "没有取到日志，缺少报错依据。")
+		gaps = append(gaps, l.f("noLogs"))
 	case top == "":
-		root = "错误率升高，但日志里没有找到明确的报错"
+		root = l.f("noClearError")
 	case poolRe.MatchString(top):
 		conclusion = "root_cause"
-		root = "数据库连接耗尽：" + svc + " 的报错日志集中在连接池/连接相关错误"
+		root = l.f("poolExhaust", svc)
 		object = svc + " → mysql-orders"
 	default:
 		conclusion = "root_cause"
-		root = "日志中出现最多的报错：" + truncate(top, 120)
+		root = l.f("topError", truncate(top, 120))
 	}
 
 	// Knowledge can add a gap, but never select or replace the telemetry's root cause.
@@ -425,7 +475,7 @@ func buildReport(t *turn, svc string) map[string]any {
 					mentioned = mentioned || strings.Contains(content, name)
 				}
 				if !mentioned {
-					gaps = append(gaps, "知识库《"+title+"》的说法与本次证据不一致，以本次证据为准")
+					gaps = append(gaps, l.f("kbDisagrees", title))
 				}
 			}
 		}
@@ -436,19 +486,19 @@ func buildReport(t *turn, svc string) map[string]any {
 		command = picked.LogQL
 	}
 	actions := []map[string]any{
-		{"kind": "readonly", "title": "查看 " + svc + " 的报错日志与相关调用链", "command": command},
+		{"kind": "readonly", "title": l.f("actLogs", svc), "command": command},
 	}
 	if conclusion == "root_cause" && poolRe.MatchString(top) {
 		actions = append(actions,
-			map[string]any{"kind": "approval", "title": "经审批后评估重启 " + svc + " 或回滚最近一次变更"},
-			map[string]any{"kind": "ticket", "title": "提交工单：核对连接池上限、慢查询与连接泄漏，做根治"})
+			map[string]any{"kind": "approval", "title": l.f("actConsider", svc)},
+			map[string]any{"kind": "ticket", "title": l.f("actPoolFix")})
 	} else {
 		actions = append(actions,
-			map[string]any{"kind": "approval", "title": "经审批后重启 " + svc + " 或回滚最近一次变更"},
-			map[string]any{"kind": "ticket", "title": "提交工单：补齐日志与指标后继续排查"})
+			map[string]any{"kind": "approval", "title": l.f("actRestart", svc)},
+			map[string]any{"kind": "ticket", "title": l.f("actMoreData")})
 	}
 	if len(cases) > 0 {
-		actions = append(actions, map[string]any{"kind": "readonly", "title": "参考历史案例《" + cases[0].Title + "》的处置"})
+		actions = append(actions, map[string]any{"kind": "readonly", "title": l.f("actCase", cases[0].Title)})
 	}
 	report := map[string]any{
 		"conclusion": conclusion, "root_cause": root, "object": object,
@@ -456,14 +506,18 @@ func buildReport(t *turn, svc string) map[string]any {
 		"evidence": evidence, "gaps": gaps, "actions": actions,
 	}
 	if hasBrief {
-		report["gaps"] = append(gaps, brief.BlindSpots[:min(3, len(brief.BlindSpots))]...)
+		// The blind spots are the platform's own words, in Simplified Chinese: only a report in
+		// that language quotes them.
+		if l == langZhCN {
+			report["gaps"] = append(gaps, brief.BlindSpots[:min(3, len(brief.BlindSpots))]...)
+		}
 		if brief.Verdict == "candidates" && len(brief.Candidates) > 0 {
 			report["candidate"] = brief.Candidates[0].ID
-			report["refutation"] = refutation(t.results[t.prefetched:])
+			report["refutation"] = refutation(t.results[t.prefetched:], l)
 			ruledOut := []map[string]any{}
 			for _, candidate := range brief.Candidates[1:min(6, len(brief.Candidates))] {
-				reason := "名次靠后，证据弱于所选候选"
-				if len(candidate.Against) > 0 {
+				reason := l.f("rankedLower")
+				if len(candidate.Against) > 0 && l == langZhCN {
 					reason = truncate(candidate.Against[0], 299)
 				}
 				ruledOut = append(ruledOut, map[string]any{"candidate": candidate.ID, "reason": reason})
@@ -1227,7 +1281,7 @@ func finding(r result, svc string) string {
 				return "没有返回根因候选"
 			}
 			first := brief.Candidates[0]
-			return fmt.Sprintf("返回 %d 个根因候选，排第一的是 %s：%s", len(brief.Candidates), first.ID, truncate(first.cause(), 350))
+			return fmt.Sprintf("返回 %d 个根因候选，排第一的是 %s：%s", len(brief.Candidates), first.ID, truncate(first.cause(langZhCN), 350))
 		}
 		return fallback
 	case toolServiceAnomalies:

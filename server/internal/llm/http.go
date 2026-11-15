@@ -15,7 +15,6 @@ const (
 	callTimeout = 5 * time.Minute
 	// headerTimeout bounds the wait for the first byte of the response.
 	headerTimeout = 2 * time.Minute
-	defaultTokens = 4096
 	// maxAnswerBytes and maxArgumentBytes bound what one answer may stream: the text of the model,
 	// and the arguments of any one tool call. A service that streams without end is cut off.
 	maxAnswerBytes   = 1 << 20

@@ -27,9 +27,11 @@ const (
 	modelLoop     = "picus-fake-loop"
 	modelError    = "picus-fake-error"
 	modelSlow     = "picus-fake-slow"
+	modelReject   = "picus-fake-reject"
+	modelTruncate = "picus-fake-truncate"
 )
 
-var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow}
+var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow, modelReject, modelTruncate}
 
 // server holds the few knobs tests need to override.
 type server struct {
@@ -131,7 +133,8 @@ type chatRequest struct {
 	Messages []reqMessage `json:"messages"`
 	Tools    []struct {
 		Function struct {
-			Name string `json:"name"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
 		} `json:"function"`
 	} `json:"tools"`
 	ToolChoice    json.RawMessage `json:"tool_choice"`
@@ -149,8 +152,9 @@ type call struct {
 }
 
 type reply struct {
-	Text  string
-	Calls []call
+	Text      string
+	Calls     []call
+	Truncated bool // send incomplete arguments and finish_reason=length in both response modes
 }
 
 func (s *server) chat(w http.ResponseWriter, r *http.Request) {
@@ -184,11 +188,15 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	s.plain(w, &req, rep, id)
 }
 
-func argsJSON(c call) string {
+func argsJSON(c call, truncated bool) string {
 	if c.Args == nil {
 		return "{}"
 	}
 	b, _ := json.Marshal(c.Args)
+	if truncated {
+		runes := []rune(string(b))
+		return string(runes[:len(runes)/2])
+	}
 	return string(b)
 }
 
@@ -199,12 +207,15 @@ func usageOf(req *chatRequest, rep reply) map[string]any {
 	}
 	out := utf8.RuneCountInString(rep.Text) / 2
 	for _, c := range rep.Calls {
-		out += len(argsJSON(c)) / 4
+		out += len(argsJSON(c, rep.Truncated)) / 4
 	}
 	return map[string]any{"prompt_tokens": in, "completion_tokens": out, "total_tokens": in + out}
 }
 
 func finishReason(rep reply) string {
+	if rep.Truncated {
+		return "length"
+	}
 	if len(rep.Calls) > 0 {
 		return "tool_calls"
 	}
@@ -224,7 +235,7 @@ func (s *server) plain(w http.ResponseWriter, req *chatRequest, rep reply, id st
 		calls := make([]map[string]any, 0, len(rep.Calls))
 		for i, c := range rep.Calls {
 			calls = append(calls, map[string]any{"id": s.callID(i), "type": "function",
-				"function": map[string]any{"name": c.Name, "arguments": argsJSON(c)}})
+				"function": map[string]any{"name": c.Name, "arguments": argsJSON(c, rep.Truncated)}})
 		}
 		msg["tool_calls"] = calls
 	}
@@ -280,7 +291,7 @@ func (s *server) stream(ctx context.Context, w http.ResponseWriter, req *chatReq
 		}
 	}
 	for i, c := range rep.Calls {
-		args := argsJSON(c)
+		args := argsJSON(c, rep.Truncated)
 		first := map[string]any{"tool_calls": []map[string]any{{"index": i, "id": s.callID(i), "type": "function",
 			"function": map[string]any{"name": c.Name, "arguments": ""}}}}
 		if !send(first, nil, nil) {

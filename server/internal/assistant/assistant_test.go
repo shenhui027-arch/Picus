@@ -619,12 +619,14 @@ func TestModelFailureIsRecorded(t *testing.T) {
 
 func TestLimitIsExplained(t *testing.T) {
 	setup(t)
-	testModels.set(llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
-		return llmtest.Tools(llmtest.Call("", "query_devices", nil))
-	}))
+	// A run has no cap on turns or calls; an answer cut off at the output limit is what stops one short here.
+	testModels.set(llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("", "query_devices", nil)),
+		llmtest.Step{Chunks: []string{"设备都在线，接下来"}, Response: llm.Response{StopReason: llm.StopMaxTokens}},
+	))
 	conv := newConversation(t, "alice")
 	reply := donePayload(t, chat(t, "alice", conv.ID, "dig forever", nil))
-	if reply.Status != statusLimit || reply.Notice == "" {
+	if reply.Status != statusLimit || reply.NoticeCode != noticeCodeLimitMaxTokens || reply.Notice == "" || reply.Content != "设备都在线，接下来" {
 		t.Fatalf("reply = %+v", reply)
 	}
 	_, stored := detail(t, "alice", conv.ID)
@@ -1101,7 +1103,7 @@ func TestReasoningAndLanguageReachTheModel(t *testing.T) {
 	testModels.set(model)
 	conv := newConversation(t, "alice")
 	path := fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID)
-	for _, bad := range []map[string]any{{"content": "hi", "reasoning": "max"}, {"content": "hi", "language": "fr"}} {
+	for _, bad := range []map[string]any{{"content": "hi", "reasoning": "ultra"}, {"content": "hi", "language": "fr"}} {
 		if status, raw := api(t, "alice", "POST", path, bad); status != http.StatusBadRequest {
 			t.Fatalf("%v: %d %s", bad, status, raw)
 		}

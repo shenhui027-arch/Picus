@@ -26,6 +26,19 @@ type Message struct {
 	// ToolCallID says which call a RoleTool message answers; IsError marks a failed call.
 	ToolCallID string
 	IsError    bool
+	// Reasoning is the thinking the service returned with this answer (Response.Reasoning;
+	// RoleAssistant only), nil when there was none. Some services refuse a conversation with tools
+	// whose earlier answers come back without it, so it is sent back as it came where the model's
+	// profile says so.
+	Reasoning *Reasoning
+}
+
+// Reasoning is the thinking of one answer. Text is what a person may read; State is what the
+// service needs back on later requests (Anthropic's signed and redacted thinking blocks), opaque:
+// store both and hand them back unchanged, never edit or merge them.
+type Reasoning struct {
+	Text  string
+	State json.RawMessage
 }
 
 // ToolCall is the model asking for one tool to be run. Arguments is the JSON the model wrote; it
@@ -44,17 +57,27 @@ type ToolSpec struct {
 }
 
 type Request struct {
-	System    string
-	Messages  []Message
-	Tools     []ToolSpec
-	MaxTokens int // upper bound on the answer; 0 means the default of the client
-	// ToolChoice says whether the model may, must or must not call a tool: "" lets the model decide;
+	System   string
+	Messages []Message
+	Tools    []ToolSpec
+	// MaxTokens is an upper bound on the answer; 0 means OutputCap alone. The cap sent is the
+	// smaller of this and OutputCap.
+	MaxTokens int
+	// InputTokens is the caller's estimate of the input of this request (the agent anchors it on
+	// what the service counted for the previous turn); 0 has the client estimate it from the size.
+	InputTokens int
+	// ToolChoice says whether the model may or must not call a tool: "" lets the model decide;
 	// ToolChoiceNone describes the tools (so the model knows what the earlier calls were) but it must
-	// answer in text; any other value is the name of the tool it must call.
+	// answer in text. A tool is never forced (many models refuse that while they think): any other
+	// value is taken as "".
 	ToolChoice string
-	// Reasoning asks for a thinking effort: "" (not specified), ReasoningLow, ReasoningMedium or
-	// ReasoningHigh. It is only sent to models configured as supporting it.
+	// Reasoning asks for a thinking effort: "" sends no thinking parameter (the model's default), or
+	// one of the Reasoning* levels. A level the model does not offer is moved to the nearest one it
+	// does (stronger first); a model without thinking gets none.
 	Reasoning string
+	// OnReasoning, when set, receives the model's thinking text as it streams, for a person to
+	// follow; it never becomes part of the answer.
+	OnReasoning func(delta string)
 }
 
 // Thinking efforts for Request.Reasoning.
@@ -62,26 +85,46 @@ const (
 	ReasoningLow    = "low"
 	ReasoningMedium = "medium"
 	ReasoningHigh   = "high"
+	ReasoningXHigh  = "xhigh"
+	ReasoningMax    = "max"
 )
 
 // ToolChoiceNone in Request.ToolChoice: the tools are described, but the answer must be text.
 const ToolChoiceNone = "none"
 
-// Why the model stopped.
+// Why the model stopped. A stop reason the service gives that is none of these is an error (see
+// Classify), not a Response.
 const (
-	StopEnd       = "end"        // it finished its answer
-	StopToolUse   = "tool_use"   // it wants the tool calls in the response run
-	StopMaxTokens = "max_tokens" // the answer was cut off at the token limit
-	StopOther     = "other"
+	StopEnd     = "end"      // it finished its answer
+	StopToolUse = "tool_use" // it wants the tool calls in the response run
+	// StopMaxTokens: the answer was cut off at the token limit (OpenAI-compatible finish_reason
+	// "length", Anthropic stop_reason "max_tokens"), or at the end of the context window. The
+	// Response holds what came before the cut.
+	StopMaxTokens = "max_tokens"
+	// StopContentFilter: the service withheld or stopped the answer for its content
+	// (OpenAI-compatible "content_filter", Anthropic "refusal"). The Response holds what came before.
+	StopContentFilter = "content_filter"
+	// StopOther is no longer returned by the clients; it stays for callers that name it.
+	StopOther = "other"
 )
 
 type Usage struct {
+	// InputTokens is the whole input, cached parts included.
 	InputTokens  int
 	OutputTokens int
+	// CacheRead is the part of the input read from the service's prompt cache, CacheWrite the part
+	// written to it, Thinking the part of the output spent thinking. nil: the service did not say,
+	// which is not the same as 0.
+	CacheRead  *int
+	CacheWrite *int
+	Thinking   *int
 }
 
 type Response struct {
-	Text       string
+	Text string
+	// Reasoning is the thinking that came with the answer, apart from the text; nil when there was
+	// none. It is not part of the answer; it goes back with it (Message.Reasoning).
+	Reasoning  *Reasoning
 	ToolCalls  []ToolCall
 	StopReason string
 	Usage      Usage

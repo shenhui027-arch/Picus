@@ -58,7 +58,9 @@ func successfulRCACandidates(results []result) (rcaBrief, bool) {
 	return rcaBrief{}, false
 }
 
-func (c rcaCandidate) cause() string {
+// cause words the candidate as a root cause in l: its object, the change seen and the first
+// failing call. The values themselves are quoted as the tool gave them.
+func (c rcaCandidate) cause(l lang) string {
 	parts := []string{c.Object}
 	var change []string
 	kind := c.Change.Kind
@@ -71,36 +73,41 @@ func (c rcaCandidate) cause() string {
 		}
 	}
 	if len(change) > 0 {
-		parts = append(parts, "变化："+strings.Join(change, "，"))
+		parts = append(parts, l.f("change")+strings.Join(change, l.comma()))
 	}
 	if f := c.FirstFailure; f != nil {
 		location := strings.TrimSpace(f.Service + " " + f.Operation)
 		if f.Peer != "" {
 			location += " → " + f.Peer
 		}
-		parts = append(parts, "首个失败调用："+location)
+		parts = append(parts, l.f("firstFailure")+location)
 	}
-	return strings.Join(parts, "；") + "。"
+	return strings.Join(parts, l.sep()) + l.stop()
 }
 
-func refutation(results []result) string {
+// refutation says, in l, which further results were checked against the top candidate.
+func refutation(results []result, l lang) string {
 	var checks []string
 	for _, r := range results {
 		switch r.Name {
 		case toolTraceSummary, "get_trace", toolLogSamples:
 			if r.Ref != "" {
-				state := "已查看"
+				state := l.f("viewed")
 				if !r.ok() {
-					state = "调用失败"
+					state = l.f("callFailed")
 				}
-				checks = append(checks, fmt.Sprintf("%s（%s，%s）", label(r.Name), r.Ref, state))
+				name := label(r.Name)
+				if l == langEn {
+					name = r.Name
+				}
+				checks = append(checks, l.f("check", name, r.Ref, state))
 			}
 		}
 	}
 	if len(checks) == 0 {
-		return "未取得可引用的补查结果，尚未推翻排第一的候选。"
+		return l.f("noRefutation")
 	}
-	return "为尝试推翻排第一的候选，检查了" + strings.Join(checks, "、") + "；现有结果没有推翻该候选。"
+	return l.f("refuted", l.list(checks))
 }
 
 func serviceAnomaliesFinding(content string) string {

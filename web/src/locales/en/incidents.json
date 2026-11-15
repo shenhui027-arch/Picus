@@ -45,6 +45,7 @@
     "started": "Started",
     "lastSeen": "Last seen",
     "alerts": "{{total}} alerts ({{firing}} firing)",
+    "topology": "Related topology",
     "assignee": "Assignee",
     "rootCause": {
       "title": "Root cause report",

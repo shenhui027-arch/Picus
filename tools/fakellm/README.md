@@ -8,12 +8,14 @@
 Base URL 填 `http://<主机>:8089/v1`，密钥随便填，模型名填下面的剧本名。
 
 剧本（请求里的 `model`）：
-- `picus-fake`：默认。对话里按关键词查服务状态、错误率、日志、事件、设备、知识库、拓扑、Kubernetes（问题里有 Pod、重启、k8s 等字样时，先列异常 Pod，再看第一个的详情），或委派专家；调查模式下查完后提交带真实引用号的报告。
-- `picus-fake-noreport`：调查时查完数据却不提交报告，演示「未能得出结论」。
+- `picus-fake`：默认。对话里按关键词查服务状态、错误率、日志、事件、设备、知识库、拓扑、Kubernetes（问题里有 Pod、重启、k8s 等字样时，先列异常 Pod，再看第一个的详情），或委派专家；调查模式下查完后提交带真实引用号的报告。报告正文按 `submit_report` 说明里要求的语言写（简体、繁体、English）：简体报告的依据逐条摘录结果，另两种语言的依据只写哪个工具取得了数据；`blind_spots` 与候选反证是平台原文，只在简体报告里照录。
+- `picus-fake-noreport`：调查时查完数据却不提交报告，演示「未能得出结论」与兜底报告。
 - `picus-fake-badref`：报告里引用不存在的 `E99`，被打回后仍然带着，演示校验。
-- `picus-fake-loop`：每一轮都调 `query_promql`，演示步数上限。
+- `picus-fake-loop`：每一轮都用同样的参数调 `query_promql`，演示重复调用提醒与总时长上限（运行没有轮数和调用次数上限）。
 - `picus-fake-error`：直接返回 HTTP 500，演示模型失败。
 - `picus-fake-slow`：文字每片之间停 400 毫秒，演示「停止」。
+- `picus-fake-reject`：首次提交的报告多引用一个不存在的 `E99`，收到「未通过校验」后去掉它重交，演示退回与改正。
+- `picus-fake-truncate`：首次提交的报告参数只发一半，`finish_reason` 为 `length`（流式与非流式都一样），收到「被截断」的提示后重发完整报告，演示截断处理。
 
 调查开场若预取了成功的 `get_rca_candidates` 且返回了候选，假模型先调用一次 `trace_error_summary`，服务取告警服务，时间窗沿用预取结果；
 再对首位候选证据中的第一个 `trace_id` 调用 `get_trace`，对第一个 `template_id` 调用 `log_samples`，然后提交报告。请求没有提供的工具照旧跳过。

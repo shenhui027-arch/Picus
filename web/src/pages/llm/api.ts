@@ -33,6 +33,8 @@ export interface Model {
   context_window: number;
   /** Whether the model takes a reasoning effort. */
   reasoning: boolean;
+  /** The most one answer may take, thinking included; 0 when not known (the service's default applies). */
+  max_output: number;
   capability: Capability;
   /** Vector length of an embedding model; 0 means detected when it is set up. */
   dimensions: number;
@@ -92,8 +94,31 @@ export interface Discovered {
   known: boolean;
   context_window: number;
   reasoning: boolean;
+  /** False when neither the service nor the table of known models says: the two values above are then not known, not "none". */
+  described: boolean;
+  /** The answer cap to suggest, thinking included; 0 when not known. */
+  max_output: number;
   /** The server's guess from the model's name; the admin confirms it. */
   suggested_capability: Capability;
+}
+
+/** What the table of known models says of a model typed by hand. */
+export interface KnownModel {
+  context_window: number;
+  reasoning: boolean;
+  max_output: number;
+  described: boolean;
+}
+
+/** Admin only: the catalog's values for `model` at the given service (debounced by the caller); idle while it is empty. */
+export function useKnownModel(model: string, service: { kind: Kind; base_url: string }) {
+  return useQuery({
+    queryKey: [...llmKey, 'known', model, service.kind, service.base_url],
+    queryFn: () => api<KnownModel>(`/llm/known-model?${new URLSearchParams({ model, kind: service.kind, base_url: service.base_url })}`),
+    enabled: model !== '',
+    staleTime: Infinity,
+    retry: false,
+  });
 }
 
 export interface ModelPatch {
@@ -101,6 +126,7 @@ export interface ModelPatch {
   enabled?: boolean;
   context_window?: number;
   reasoning?: boolean;
+  max_output?: number;
 }
 
 /** A model offered to everybody signed in: only usable ones, nothing about how to reach it. */
@@ -169,7 +195,7 @@ export const useDeleteProvider = () => useLlmMutation((id: number) => api<void>(
 export const useTestProvider = () => useLlmMutation((id: number) => api<Provider>(`/llm/providers/${id}/test`, { method: 'POST', body: {} }));
 
 export const useAddModels = () =>
-  useLlmMutation(({ providerId, models }: { providerId: number; models: { model: string; context_window?: number; reasoning?: boolean; capability?: Capability }[] }) =>
+  useLlmMutation(({ providerId, models }: { providerId: number; models: { model: string; context_window?: number; reasoning?: boolean; max_output?: number; capability?: Capability }[] }) =>
     api<{ items: Model[] }>(`/llm/providers/${providerId}/models`, { method: 'POST', body: { models } }));
 
 export const useUpdateModel = () => useLlmMutation(({ id, ...patch }: ModelPatch & { id: number }) => api<Model>(`/llm/models/${id}`, { method: 'PUT', body: patch }));
@@ -267,9 +293,3 @@ export function providerInput(provider: Provider, patch: Partial<ProviderInput> 
   return { id: provider.id, kind: provider.kind, name: provider.name, base_url: provider.base_url, api_key: '', enabled: provider.enabled, ...patch };
 }
 
-/** "128K", "1M": a context window the way model pages write it. */
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${Math.round(n / 100_000) / 10}M`;
-  if (n >= 1000) return `${Math.round(n / 1000)}K`;
-  return String(n);
-}

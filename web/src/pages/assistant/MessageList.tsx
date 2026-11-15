@@ -1,5 +1,5 @@
-import { CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
-import { memo } from 'react';
+import { ChevronRight, CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reasonText } from '../llm/api';
 import { formatDateTime } from '../../lib/format';
@@ -48,17 +48,62 @@ const UserMessage = memo(function UserMessage({ message, timezone }: { message: 
   );
 });
 
-function Thinking() {
+/** The tail of a long text, from a line or sentence start where one is near: a glimpse of the latest. */
+function tailOf(text: string, size = 220): string {
+  if (text.length <= size) return text;
+  const tail = text.slice(-size);
+  const start = tail.search(/[\n。！？.!?]\s*\S/);
+  return '…' + (start >= 0 && start < size / 2 ? tail.slice(start + 1).trimStart() : tail);
+}
+
+/**
+ * Before the model writes or calls a tool it is working out of sight. When the service streams its
+ * thinking, the latest of it shows beneath, quietly; the label opens all of it.
+ */
+function Thinking({ text }: { text: string }) {
   const { t } = useTranslation('assistant');
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const thought = text.trim();
+  // An open box follows the thinking as it grows.
+  useEffect(() => {
+    if (open && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+  }, [open, thought]);
+  const dots = (
+    <span className="flex items-center gap-1 text-accent-fg" aria-hidden>
+      <span className="chat-dot" />
+      <span className="chat-dot" />
+      <span className="chat-dot" />
+    </span>
+  );
+  if (!thought) {
+    return (
+      <p role="status" className="m-0 flex h-[22px] items-center gap-2 text-[13px] text-dim">
+        {dots}
+        {t('message.thinking')}
+      </p>
+    );
+  }
   return (
-    <p role="status" className="m-0 flex h-[22px] items-center gap-2 text-[13px] text-dim">
-      <span className="flex items-center gap-1 text-accent-fg" aria-hidden>
-        <span className="chat-dot" />
-        <span className="chat-dot" />
-        <span className="chat-dot" />
-      </span>
-      {t('message.thinking')}
-    </p>
+    <div className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="-ml-1 flex h-[22px] w-fit items-center gap-2 rounded-md px-1 text-[13px] text-dim motion-fast transition-colors hover:text-muted"
+      >
+        {dots}
+        <span role="status">{t('message.thinking')}</span>
+        <ChevronRight size={13} aria-hidden className={`motion-fast transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open ? (
+        <div ref={boxRef} className="ui-reveal max-h-60 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-xs leading-5 text-dim [scrollbar-width:thin]">
+          {thought}
+        </div>
+      ) : (
+        <p className="ui-reveal m-0 line-clamp-2 whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-xs leading-5 text-dim">{tailOf(thought)}</p>
+      )}
+    </div>
   );
 }
 
@@ -107,8 +152,8 @@ export type AnswerQuestion = (messageId: number, optionId: string, label: string
 // The card stands for the call that asked; a failed call stays a row, the model was told why.
 const isAsk = (step: { kind: string; name: string; status: string }) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry, answering, onAnswer }: {
-  message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, thinking, loadStep, onRetry, answering, onAnswer }: {
+  message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; thinking: string; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
   onAnswer?: AnswerQuestion;
@@ -128,7 +173,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
       ) : (
         message.content !== '' && message.status !== 'streaming' && <MarkdownBlocks body={message.content} />
       )}
-      {waiting && <Thinking />}
+      {waiting && <Thinking text={thinking} />}
       {notices.map((notice, index) => (
         <p key={index} className="ui-reveal m-0 text-xs text-dim">
           {notice.code ? t(`notices.${notice.code.replace(/^assistant./, '')}`, { defaultValue: notice.message }) : notice.message}
@@ -162,6 +207,7 @@ export function MessageList({
   messages,
   liveId,
   notices,
+  thinking,
   loadStep,
   earlier,
   enterAfter,
@@ -173,6 +219,8 @@ export function MessageList({
   messages: ShownMessage[];
   liveId: number | null;
   notices: Notice[];
+  /** The live reply's thinking so far. */
+  thinking: string;
   loadStep: LoadStep;
   /** Given when older messages exist: shows the button at the top. */
   earlier?: { loading: boolean; error: string | null; onLoad: () => void };
@@ -209,6 +257,7 @@ export function MessageList({
               timezone={timezone}
               live={message.id === liveId}
               notices={message.id === liveId ? notices : noNotices}
+              thinking={message.id === liveId ? thinking : ''}
               loadStep={loadStep}
               onRetry={message.id === retryId ? onRetry : undefined}
               answering={answering?.messageId === message.id ? answering : null}

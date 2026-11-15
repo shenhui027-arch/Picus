@@ -10,6 +10,7 @@ import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import type { Report } from './api';
 import { parseResult } from './LogEvidence';
+import { Truncated } from './Truncated';
 
 interface Support { signal?: string; text?: string; trace_ids?: string[]; template_ids?: string[]; query?: string }
 
@@ -146,7 +147,7 @@ function changeText(candidate: Candidate, t: Translate): string | null {
   return [kind, change.what].filter(Boolean).join(' · ');
 }
 
-function CandidateRow({ index, candidate, selected, reason }: { index: number; candidate: Candidate; selected: boolean; reason: string | undefined }) {
+function CandidateRow({ index, candidate, selected, reason, reasonMark }: { index: number; candidate: Candidate; selected: boolean; reason: string | undefined; reasonMark?: ReactNode }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const at = useAt();
   const [open, setOpen] = useState(selected);
@@ -162,17 +163,20 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
   const neutral = new Set(candidate.neutral_signals ?? []);
   return (
     <li className="flex flex-col gap-1.5">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="motion-fast flex w-full items-start gap-2.5 rounded text-left transition-colors hover:bg-panel-2/60">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="motion-fast flex w-full flex-wrap items-start gap-x-2.5 gap-y-1 rounded text-left transition-colors hover:bg-panel-2/60 @[640px]:flex-nowrap">
         <span className="w-4 shrink-0 tabular-nums text-dim">{index + 1}</span>
-        <Mono>{candidate.object ?? t('unknown')}</Mono>
-        {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
-        <span className={`min-w-0 flex-1 break-words ${reason !== undefined ? 'text-muted' : ''}`}>{change ?? <span className="text-dim">{t('unknown')}</span>}</span>
-        {(candidate.recurring?.earlier?.length ?? 0) > 0 && <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>}
-        {selected && <Badge tone="ok">{t('selected')}</Badge>}
-        {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
+        <span className="min-w-0 flex-1 break-words @[640px]:min-w-[auto] @[640px]:flex-initial"><Mono>{candidate.object ?? t('unknown')}</Mono></span>
+        {/* In a narrow list everything after the name goes under it, so the name and the arrow keep the first line. */}
+        <span className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-[26px] @[640px]:contents">
+          {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
+          <span className={`min-w-0 max-w-full break-words @[640px]:flex-1 ${reason !== undefined ? 'text-muted' : ''}`}>{change ?? <span className="text-dim">{t('unknown')}</span>}</span>
+          {(candidate.recurring?.earlier?.length ?? 0) > 0 && <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>}
+          {selected && <Badge tone="ok">{t('selected')}</Badge>}
+          {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
+        </span>
         <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
       </button>
-      {reason !== undefined && reason !== '' && <p className="m-0 ml-[26px] text-xs text-muted">{reason}</p>}
+      {reason !== undefined && reason !== '' && <p className="m-0 ml-[26px] text-xs text-muted">{reason}{reasonMark}</p>}
       <Expand open={open}>
         <div className="ml-[26px] flex flex-col gap-2 border-l border-line pl-3">
           <p className="m-0 flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-muted">
@@ -206,7 +210,8 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
 /** A long line shows its first two lines until clicked. */
 function Line({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  return <li onClick={() => setOpen(value => !value)} className={open ? 'cursor-pointer' : 'line-clamp-2 cursor-pointer'}>{text}</li>;
+  // The clamp sits on the text, not the item: a clamped item loses its bullet.
+  return <li onClick={() => setOpen(value => !value)} className="cursor-pointer break-words"><span className={open ? '' : 'line-clamp-2'}>{text}</span></li>;
 }
 
 function Lines({ items }: { items: string[] }) {
@@ -224,12 +229,13 @@ function Sections({ data }: { data: CandidatesData }) {
       {affected.length > 0 && <Fold title={t('affected')} count={affected.length}><p className="m-0 flex flex-wrap gap-x-3 gap-y-0.5">{affected.map(name => <Mono key={name}>{name}</Mono>)}</p></Fold>}
       {excluded.length > 0 && (
         <Fold title={t('excluded')} count={excluded.length}>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+          <ul className="@container m-0 flex list-none flex-col gap-1 p-0 text-xs">
             {excluded.map((item, i) => (
-              <li key={i} className="flex items-start gap-2">
-                <Mono>{item.object}</Mono>
+              <li key={i} className="flex flex-wrap items-start gap-x-2 gap-y-0.5 @[480px]:flex-nowrap">
+                <span className="min-w-0 break-words"><Mono>{item.object}</Mono></span>
                 {item.rule && <Badge>{t(`rule.${item.rule}`, { defaultValue: item.rule })}</Badge>}
-                <span className="min-w-0 flex-1 text-muted">{item.reason}</span>
+                {/* In a narrow list the reason goes under the name, at full width. */}
+                <span className="min-w-0 basis-full break-words text-muted @[480px]:basis-auto @[480px]:flex-1">{item.reason}</span>
               </li>
             ))}
           </ul>
@@ -255,12 +261,13 @@ export function RcaCandidates({ report, steps, headingClass }: { report: Report;
   if (!data) return null;
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
+  const ruledOutIndex = new Map((report.ruled_out ?? []).map((item, i) => [item.candidate, i]));
   const none = data.verdict === 'no_anomaly' || candidates.length === 0;
   // Without enough history nothing can be told apart from the usual: these are leads, not candidates.
   const leads = data.verdict === 'insufficient_baseline';
   return (
     <div className="flex flex-col gap-2">
-      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}</h3>
+      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}<Truncated report={report} field="ruled_out" /></h3>
       {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       {none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
@@ -272,17 +279,18 @@ export function RcaCandidates({ report, steps, headingClass }: { report: Report;
         </p>
       ) : null}
       {none ? null : (
-        <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
+        <ol className="@container m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
           {candidates.map((candidate, index) => (
             <CandidateRow
               key={candidate.id ?? index} index={index} candidate={candidate}
               selected={!!report.candidate && candidate.id === report.candidate}
               reason={candidate.id !== undefined ? ruledOut.get(candidate.id) : undefined}
+              reasonMark={candidate.id !== undefined && ruledOutIndex.has(candidate.id) ? <Truncated report={report} field={`ruled_out[${ruledOutIndex.get(candidate.id)}].reason`} /> : null}
             />
           ))}
         </ol>
       )}
-      {report.refutation && <p className="m-0 text-xs text-muted"><span className="font-semibold text-warn">{t('refutation')}</span> {report.refutation}</p>}
+      {report.refutation && <p className="m-0 text-xs text-muted"><span className="font-semibold text-warn">{t('refutation')}</span> {report.refutation}<Truncated report={report} field="refutation" /></p>}
       <Sections data={data} />
     </div>
   );
@@ -368,13 +376,15 @@ function CandidateSummary({ data }: { data: CandidatesData }) {
   const candidates = data.candidates ?? [];
   if (data.verdict === 'no_anomaly' || candidates.length === 0) return <p className="m-0 text-xs text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>;
   return (
-    <ol className="m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">
+    <ol className="@container m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">
       {candidates.map((item, i) => (
         <li key={item.id ?? i} className="flex items-start gap-2">
           <span className="shrink-0 font-mono text-dim">{item.id ?? i + 1}</span>
-          <Mono>{item.object ?? t('unknown')}</Mono>
-          {item.kind && <Badge>{t(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>}
-          <span className="min-w-0 flex-1 break-words text-muted">{changeText(item, t) ?? t('unknown')}</span>
+          <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 @[400px]:flex-nowrap">
+            <span className="min-w-0 break-words"><Mono>{item.object ?? t('unknown')}</Mono></span>
+            {item.kind && <Badge>{t(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>}
+            <span className="min-w-0 break-words text-muted @[400px]:flex-1">{changeText(item, t) ?? t('unknown')}</span>
+          </span>
         </li>
       ))}
     </ol>

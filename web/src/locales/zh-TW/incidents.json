@@ -45,6 +45,7 @@
     "started": "開始",
     "lastSeen": "最近一次",
     "alerts": "告警 {{total}} 條（當前觸發 {{firing}} 條）",
+    "topology": "相關拓撲",
     "assignee": "負責人",
     "rootCause": {
       "title": "根因報告",

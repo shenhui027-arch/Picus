@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
+
+	"picus/internal/llm/catalog"
 )
 
 const (
@@ -25,11 +27,16 @@ type listed struct {
 	Model         string
 	ContextWindow int
 	Reasoning     bool
+	// Described says the two values above are known (from the service or the model catalog);
+	// false means nobody said, which the console shows as "not known" rather than "no".
+	Described bool
+	// MaxOutput is the answer cap to suggest; 0 when not known.
+	MaxOutput int
 }
 
 // listModels asks the provider which models it serves. Anthropic reports the context window and
-// thinking support of each model itself; OpenAI-compatible services only list names, so the rest
-// comes from the table of known models.
+// thinking support of each model itself; of OpenAI-compatible services some do (DeepSeek) and most
+// list only names, and then the rest comes from the model catalog.
 func listModels(ctx context.Context, kind, baseURL, key string) ([]listed, error) {
 	if kind == KindAnthropic {
 		return listAnthropic(ctx, baseURL, key)
@@ -43,7 +50,7 @@ func listAnthropic(ctx context.Context, baseURL, key string) ([]listed, error) {
 	var out []listed
 	for pager.Next() && len(out) < maxListed {
 		m := pager.Current()
-		out = append(out, listed{Model: m.ID, ContextWindow: int(m.MaxInputTokens), Reasoning: m.Capabilities.Thinking.Supported})
+		out = append(out, listed{Model: m.ID, ContextWindow: int(m.MaxInputTokens), Reasoning: m.Capabilities.Thinking.Supported, Described: true, MaxOutput: int(m.MaxTokens)})
 	}
 	if err := pager.Err(); err != nil {
 		return nil, anthropicFailure(ctx, err, key)
@@ -74,11 +81,16 @@ func listOpenAI(ctx context.Context, baseURL, key string) ([]listed, error) {
 		return nil, errTooLarge
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &Error{Status: resp.StatusCode, Detail: providerMessage(string(raw), key)}
+		return nil, providerError(resp.StatusCode, string(raw), key, resp.Header)
 	}
 	var body struct {
 		Data []struct {
 			ID string `json:"id"`
+			// Not part of the OpenAI list; DeepSeek gives both.
+			ContextWindow int `json:"context_window"`
+			Effort        *struct {
+				SupportedLevels []string `json:"supported_levels"`
+			} `json:"effort"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &body) != nil || body.Data == nil {
@@ -89,8 +101,18 @@ func listOpenAI(ctx context.Context, baseURL, key string) ([]listed, error) {
 		if m.ID == "" || len(out) >= maxListed {
 			continue
 		}
-		k := known(m.ID)
-		out = append(out, listed{Model: m.ID, ContextWindow: k.contextWindow, Reasoning: k.reasoning})
+		item := listed{Model: m.ID}
+		if p := catalog.Resolve(KindOpenAI, baseURL, m.ID, catalog.Overrides{}); p.Known {
+			item.ContextWindow, item.Reasoning, item.MaxOutput, item.Described = p.ContextWindow, hasThinking(p), p.MaxOutput, true
+		}
+		// What the service says of its own model wins over the table.
+		if m.ContextWindow > 0 && validContext(m.ContextWindow) {
+			item.ContextWindow, item.Described = m.ContextWindow, true
+		}
+		if m.Effort != nil {
+			item.Reasoning, item.Described = len(m.Effort.SupportedLevels) > 0, true
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

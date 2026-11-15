@@ -1,4 +1,4 @@
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, Network } from 'lucide-react';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { AskAssistant, Button, EmptyState, Labels, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
+import { AskAssistant, Button, buttonClass, EmptyState, Labels, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
 import { ReportPanel } from '../investigate/ReportPanel';
 import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
@@ -172,7 +172,12 @@ export function IncidentDetailPage() {
           </div>
         </div>
         <Actions incident={incident} />
-        {subject && <AskAssistant variant="button" subject={subject} />}
+        <div className="flex flex-wrap items-center gap-2 self-start pt-[3px]">
+          {subject && <AskAssistant variant="button" subject={subject} />}
+          <Link to={`/topology?incident=${incident.id}`} className={buttonClass({ size: 'sm' })}>
+            <Network size={14} aria-hidden />{t('detail.topology')}
+          </Link>
+        </div>
       </header>
 
       <Sections incident={incident}>

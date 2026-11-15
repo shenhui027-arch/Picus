@@ -101,7 +101,7 @@ func setup(t *testing.T) {
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
-	if _, err := testPool.Exec(context.Background(), `TRUNCATE llm_providers, llm_models, llm_defaults, audit_log CASCADE`); err != nil {
+	if _, err := testPool.Exec(context.Background(), `TRUNCATE llm_providers, llm_models, llm_defaults, llm_backfills, audit_log CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -151,7 +151,7 @@ type fakeProvider struct {
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
-	f := &fakeProvider{list: `{"object":"list","data":[{"id":"deepseek-chat"},{"id":"some-new-model"}]}`}
+	f := &fakeProvider{list: `{"object":"list","data":[{"id":"deepseek-flash"},{"id":"some-new-model"}]}`}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.auth = r.Header.Get("Authorization")
@@ -286,18 +286,18 @@ func TestProviderAndModelLifecycle(t *testing.T) {
 	}
 
 	// Models: the name defaults to the model, known models bring their window, what is sent wins.
-	known := newModel(t, p, map[string]any{"model": "deepseek-chat"})
-	if known.Name != "deepseek-chat" || known.ContextWindow != 128000 || known.Provider != "DeepSeek" || !known.Enabled {
+	known := newModel(t, p, map[string]any{"model": "deepseek-flash"})
+	if known.Name != "deepseek-flash" || known.ContextWindow != 1048576 || !known.Reasoning || known.Provider != "DeepSeek" || !known.Enabled {
 		t.Fatalf("a known model: %+v", known)
 	}
 	custom := newModel(t, p, map[string]any{"model": "deepseek-reasoner", "name": "推理", "context_window": 64000, "reasoning": true, "enabled": false})
 	if custom.Name != "推理" || custom.ContextWindow != 64000 || !custom.Reasoning || custom.Enabled {
 		t.Fatalf("a custom model: %+v", custom)
 	}
-	status, raw := api(t, "admin", "POST", pid+"/models", map[string]any{"model": "deepseek-chat"})
+	status, raw := api(t, "admin", "POST", pid+"/models", map[string]any{"model": "deepseek-flash"})
 	mustStatus(t, 409, status, raw)
 	// A batch is all or none.
-	status, raw = api(t, "admin", "POST", pid+"/models", map[string]any{"models": []map[string]any{{"model": "fresh-a"}, {"model": "deepseek-chat"}}})
+	status, raw = api(t, "admin", "POST", pid+"/models", map[string]any{"models": []map[string]any{{"model": "fresh-a"}, {"model": "deepseek-flash"}}})
 	mustStatus(t, 409, status, raw)
 	status, raw = api(t, "admin", "POST", pid+"/models", map[string]any{"models": []map[string]any{{"model": "fresh-a"}, {"model": "fresh-b"}}})
 	mustStatus(t, 201, status, raw)
@@ -314,7 +314,7 @@ func TestProviderAndModelLifecycle(t *testing.T) {
 	mpath := fmt.Sprintf("/api/v1/llm/models/%d", known.ID)
 	status, raw = api(t, "admin", "PUT", mpath, map[string]any{"name": "快速", "context_window": 32000, "reasoning": true})
 	mustStatus(t, 200, status, raw)
-	if m := decode[Model](t, raw); m.Name != "快速" || m.ContextWindow != 32000 || !m.Reasoning || m.ModelID != "deepseek-chat" || !m.Enabled {
+	if m := decode[Model](t, raw); m.Name != "快速" || m.ContextWindow != 32000 || !m.Reasoning || m.ModelID != "deepseek-flash" || !m.Enabled {
 		t.Fatalf("a change leaves what it does not mention: %+v", m)
 	}
 	if status, _ := api(t, "admin", "PUT", "/api/v1/llm/models/99999", map[string]any{"enabled": false}); status != 404 {
@@ -394,7 +394,7 @@ func TestEchoedKeyIsMasked(t *testing.T) {
 	newModel(t, p, nil)
 	provider.failWith(401)
 
-	_, err := newOpenAI(provider.URL+"/v1", "m", secret, false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+	_, err := newOpenAI(provider.URL+"/v1", "m", secret, plainProfile(), nil).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 	var apiErr *Error
 	if !errors.As(err, &apiErr) || strings.Contains(apiErr.Detail, secret) || !strings.Contains(apiErr.Detail, "***") {
 		t.Fatalf("detail: %v", err)
@@ -492,7 +492,7 @@ func TestChoicesShowViewersOnlyUsableModelsWithoutAddressOrKey(t *testing.T) {
 	setup(t)
 	provider := newFakeProvider(t)
 	p := newProvider(t, provider, map[string]any{"name": "DeepSeek"})
-	m := newModel(t, p, map[string]any{"model": "deepseek-chat", "reasoning": true})
+	m := newModel(t, p, map[string]any{"model": "deepseek-flash", "reasoning": true})
 	newModel(t, p, map[string]any{"enabled": false})
 	off := newProvider(t, provider, map[string]any{"enabled": false})
 	newModel(t, off, nil)
@@ -507,8 +507,8 @@ func TestChoicesShowViewersOnlyUsableModelsWithoutAddressOrKey(t *testing.T) {
 		t.Fatalf("only an enabled model of an enabled provider is offered: %s", raw)
 	}
 	item := got.Items[0]
-	if len(item) != 6 || item["id"] != float64(m.ID) || item["name"] != "deepseek-chat" || item["enabled"] != true ||
-		item["context_window"] != float64(128000) || item["reasoning"] != true || item["provider"] != "DeepSeek" {
+	if len(item) != 8 || item["reasoning_default"] != "high" || fmt.Sprint(item["reasoning_levels"]) != "[low high max]" || item["id"] != float64(m.ID) || item["name"] != "deepseek-flash" || item["enabled"] != true ||
+		item["context_window"] != float64(1048576) || item["reasoning"] != true || item["provider"] != "DeepSeek" {
 		t.Fatalf("viewer item = %v", item)
 	}
 	if _, ok := got.Defaults["chat"]; !ok {
@@ -694,13 +694,14 @@ func TestDiscoverListsTheModelsOfAProvider(t *testing.T) {
 	setup(t)
 	provider := newFakeProvider(t)
 	p := newProvider(t, provider, nil)
-	newModel(t, p, map[string]any{"model": "deepseek-chat"})
+	newModel(t, p, map[string]any{"model": "deepseek-flash"})
 
 	type found struct {
 		Model         string `json:"model"`
 		Known         bool   `json:"known"`
 		ContextWindow int    `json:"context_window"`
 		Reasoning     bool   `json:"reasoning"`
+		Described     bool   `json:"described"`
 	}
 	discover := func(p Provider) (int, []byte) {
 		return api(t, "admin", "POST", fmt.Sprintf("/api/v1/llm/providers/%d/discover", p.ID), nil)
@@ -708,11 +709,43 @@ func TestDiscoverListsTheModelsOfAProvider(t *testing.T) {
 	status, raw := discover(p)
 	mustStatus(t, 200, status, raw)
 	items := decode[struct{ Items []found }](t, raw).Items
-	if len(items) != 2 || items[0] != (found{"deepseek-chat", true, 128000, false}) || items[1] != (found{"some-new-model", false, 0, false}) {
+	if len(items) != 2 || items[0] != (found{"deepseek-flash", true, 1048576, true, true}) || items[1] != (found{"some-new-model", false, 0, false, false}) {
 		t.Fatalf("openai list: %s", raw)
+	}
+	// A service that describes its own models (DeepSeek's list does) is taken at its word; a model
+	// nobody describes stays "not known".
+	provider.mu.Lock()
+	provider.list = `{"object":"list","data":[{"id":"deepseek-v4-pro","context_window":2000000,"effort":{"supported_levels":["low","high","max"]}},
+		{"id":"plain","context_window":4096,"effort":{"supported_levels":[]}},{"id":"nameless-model"}]}`
+	provider.mu.Unlock()
+	status, raw = discover(p)
+	mustStatus(t, 200, status, raw)
+	if items := decode[struct{ Items []found }](t, raw).Items; len(items) != 3 || items[0] != (found{"deepseek-v4-pro", false, 2000000, true, true}) ||
+		items[1] != (found{"plain", false, 4096, false, true}) || items[2] != (found{"nameless-model", false, 0, false, false}) {
+		t.Fatalf("a self-describing list: %s", raw)
 	}
 	if got := list(t).Items[0]; len(got.Models) != 1 {
 		t.Fatalf("discover must not save anything: %+v", got)
+	}
+
+	// A model typed by hand is looked up before it is added: in the catalog, OpenAI-compatible
+	// services first unless the kind is given.
+	for _, c := range [][2]string{
+		{"deepseek-flash", `{"context_window":1048576,"described":true,"max_output":393216,"reasoning":true}`},
+		// The vendor states no cap for it: the catalog's fallback.
+		{"claude-opus-5-5", `{"context_window":1000000,"described":true,"max_output":128000,"reasoning":true}`},
+		{"claude-opus-5-5&kind=openai", `{"context_window":0,"described":false,"max_output":0,"reasoning":false}`},
+		{"gpt-4o&kind=openai&base_url=x:y", `{"context_window":128000,"described":true,"max_output":16384,"reasoning":false}`},
+		{"nameless-model", `{"context_window":0,"described":false,"max_output":0,"reasoning":false}`},
+	} {
+		model, want := c[0], c[1]
+		status, raw := api(t, "admin", "GET", "/api/v1/llm/known-model?model="+model, nil)
+		if status != 200 || strings.TrimSpace(string(raw)) != want {
+			t.Fatalf("known %s: %d %s", model, status, raw)
+		}
+	}
+	if status, _ := api(t, "viewer", "GET", "/api/v1/llm/known-model?model=x", nil); status != 403 {
+		t.Fatalf("a viewer looked up a model: %d", status)
 	}
 
 	anthropicAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -729,7 +762,7 @@ func TestDiscoverListsTheModelsOfAProvider(t *testing.T) {
 	ant := newProvider(t, provider, map[string]any{"kind": "anthropic", "base_url": anthropicAPI.URL, "api_key": "sk-ant"})
 	status, raw = discover(ant)
 	mustStatus(t, 200, status, raw)
-	if items := decode[struct{ Items []found }](t, raw).Items; len(items) != 1 || items[0] != (found{"claude-test", false, 200000, true}) {
+	if items := decode[struct{ Items []found }](t, raw).Items; len(items) != 1 || items[0] != (found{"claude-test", false, 200000, true, true}) {
 		t.Fatalf("anthropic list: %s", raw)
 	}
 
@@ -830,5 +863,56 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 	}
 	if b.provider != "Claude" || b.kind != "anthropic" || b.model != "claude-x" || b.key != nil || b.providerOn || b.modelOn || b.defaultOf.Valid {
 		t.Fatalf("second model: %+v", b)
+	}
+}
+
+// A model that thinks first may use the test's small cap on thinking alone; that still shows the
+// model answers, and the test passes.
+func TestConnectionTestPassesAModelThatOnlyThought(t *testing.T) {
+	setup(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(raw), `"max_tokens":1024`) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unexpected cap"}}`))
+			return
+		}
+		sse(w, chunk(`{"reasoning_content":"用户要我回复 ok"}`, "length", ""), ev("", "[DONE]"))
+	}))
+	defer server.Close()
+	p := newProvider(t, &fakeProvider{Server: server}, nil)
+	newModel(t, p, map[string]any{"model": "thinker"})
+	status, raw := api(t, "admin", "POST", fmt.Sprintf("/api/v1/llm/providers/%d/test", p.ID), nil)
+	mustStatus(t, 200, status, raw)
+	if got := decode[Provider](t, raw); !got.TestOK {
+		t.Fatalf("a model that only thought failed the test: %s", raw)
+	}
+}
+
+// The fill from the table of known models runs once: what it found empty it fills, and a value
+// the administrator clears afterwards stays cleared across restarts.
+func TestBackfillRunsOnce(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	p := newProvider(t, newFakeProvider(t), nil)
+	m := newModel(t, p, map[string]any{"model": "deepseek-flash"})
+	if _, err := testPool.Exec(ctx, `UPDATE llm_models SET context_window = 0, max_output = 0, reasoning = false WHERE id = $1`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testService.Backfill(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var window, output int
+	if err := testPool.QueryRow(ctx, `SELECT context_window, max_output FROM llm_models WHERE id = $1`, m.ID).Scan(&window, &output); err != nil || window != 1048576 || output != 393216 {
+		t.Fatalf("first start: %d %d %v", window, output, err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE llm_models SET context_window = 0 WHERE id = $1`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testService.Backfill(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT context_window FROM llm_models WHERE id = $1`, m.ID).Scan(&window); err != nil || window != 0 {
+		t.Fatalf("a cleared window came back: %d %v", window, err)
 	}
 }

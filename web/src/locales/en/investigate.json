@@ -42,6 +42,8 @@
   "evidence": "Evidence",
   "evidenceSource": "{{title}}",
   "evidenceCollected": "Evidence collected",
+  "evidenceDraft": "Draft",
+  "evidenceDraftHint": "From the model's report draft, which was not accepted; its citation was checked",
   "noEvidence": "No usable evidence was collected.",
   "gapsLead": "Missing information ({{count}}):",
   "traceResume": {
@@ -87,6 +89,8 @@
   "result": "Result (what the model saw)",
   "noResult": "Nothing was returned.",
   "truncated": "result truncated",
+  "fieldTruncated": "truncated",
+  "fieldTruncatedHint": "Longer than a report keeps; the rest was not saved",
   "step": {
     "running": "Running",
     "ok": "Succeeded",
@@ -108,11 +112,11 @@
       "cancelled": "The service stopped and interrupted the investigation. You can analyze again."
     },
     "inconclusive": {
-      "no_final_answer": "The model didn't submit a structured conclusion, so no root cause is given. The evidence gathered is below; you can analyze again.",
+      "no_final_answer": "The model answered in text instead of submitting a structured conclusion, so no root cause is given. The evidence gathered is below; you can analyze again.",
       "max_steps": "The model reached its step limit without submitting a conclusion. The evidence gathered is below; you can analyze again.",
       "max_tool_calls": "The tool call limit was reached without a conclusion. The evidence gathered is below; you can analyze again.",
-      "max_duration": "The investigation hit its time limit without a conclusion. The evidence gathered is below; you can analyze again.",
-      "max_tokens": "The model's answer was cut off before it submitted a conclusion. The evidence gathered is below; you can analyze again.",
+      "max_duration": "The investigation hit its time limit before a conclusion passed validation. The evidence gathered is below; you can analyze again.",
+      "max_tokens": "The model's output hit the length limit and was cut off, so no complete report was submitted. The evidence gathered is below; you can analyze again.",
       "model_inconclusive": "The model judged the evidence insufficient to determine a root cause"
     }
   },
