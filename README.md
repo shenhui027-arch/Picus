@@ -9,14 +9,14 @@
 - **总览**：资产健康、进行中的事件、最近变更、待我处理。
 - **可观测**：服务监控（含未接入调用链的服务的存活判断）、指标、日志、调用链查询；告警规则查看与管理。
 - **事件**：Alertmanager 告警归并为事件；AI 自动调查并给出根因候选；复盘、AI 起草、存为知识库案例。
-- **资源与拓扑**：Edge 接入主机（systemd）或 Kubernetes 节点（DaemonSet）；主机详情、容器、数据库与中间件实例、Kubernetes 集群；
+- **资源与拓扑**：Edge 接入主机（systemd）或 Kubernetes 节点（DaemonSet），安装时选授权范围；主机详情（含 Edge 上下线与授权范围变化）、服务详情、容器、数据库与中间件实例、Kubernetes 集群；
   拓扑自动识别（调用链、Edge、SNMP / LLDP / ARP、Kubernetes）与影响面。
 - **AI**：对话式助手，任意页面可唤起并带上正在看的对象；技能；接入外部 MCP 服务（写工具每次调用都要审批），本平台的只读工具也以 MCP 对外提供。
-- **知识**：导入 Markdown、纯文本、Word、PDF，离线关键词检索；历史案例；代码仓库作为只读来源。
+- **知识**：导入 Markdown、纯文本、Word、PDF，离线关键词检索；可选接入向量模型做语义检索（推荐有 GPU 时启用，不配置时照常用关键词检索）；历史案例；代码仓库作为只读来源，按语法树切片，可查定义、查引用。
 - **自动化**：巡检、工作流、审批中心、远程终端（审批后的时间窗、录制与回放）。
 - **IM**：钉钉、飞书、企业微信机器人。
 
-界面有简体中文、繁體中文、English 三种语言。各模块的现状（已完成 / 进行中 / 不做）见 [docs/蓝图.md](docs/蓝图.md) 第 8 节。
+界面有简体中文、繁體中文、English 三种语言。各模块的现状（已完成 / 进行中 / 未实现 / 不做）见 [docs/蓝图.md](docs/蓝图.md) 第 8 节。
 
 ## 启动
 
@@ -53,5 +53,6 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 | [docs/部署.md](docs/部署.md) | 实施与运维：安装、升级、备份、配置项、Edge 安装参数、告警规则、TLS |
 | [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) | 在 Kubernetes 里以 DaemonSet 部署 Edge |
 | [docs/蓝图.md](docs/蓝图.md) | 产品定位、架构、里程碑与现状 |
+| [docs/验证清单.md](docs/验证清单.md) | 验证者：还没在真实环境验证过的声明，逐条的步骤与判据；文末是已知限制 |
 | [docs/原型/](docs/原型/) | 界面原型 |
 | [AGENTS.md](AGENTS.md)、[docs/开发约定.md](docs/开发约定.md) | 开发者 |

@@ -570,3 +570,17 @@ func TestPostmortemDraftComesFromTheMaterial(t *testing.T) {
 		t.Fatalf("root cause without a conclusion: %q", got)
 	}
 }
+
+func TestChatTraceAsksAndReadsTheAnswer(t *testing.T) {
+	_, ts := testServer(t)
+	tools := append([]string{"ask_user"}, allTools...)
+	r := ask(t, ts, defaultModel, tools, []map[string]any{{"role": "user", "content": "这个报错是哪个版本引入的？追溯一下"}})
+	if len(r.Calls) != 1 || r.Calls[0].Name != "ask_user" || !strings.Contains(r.Calls[0].Args, `"until"`) {
+		t.Fatalf("round 1 %+v", r)
+	}
+	framed := "【提问的回答】……\n<question_answer>\n" + `{"question":"要继续往前追溯吗？","option_id":"until","label":"一直追到找到原因","cursor":"fake-cursor-1"}` + "\n</question_answer>"
+	r = ask(t, ts, defaultModel, tools, []map[string]any{{"role": "user", "content": framed}})
+	if len(r.Calls) != 0 || !strings.Contains(r.Text, "一直追到找到原因") || !strings.Contains(r.Text, "fake-cursor-1") {
+		t.Fatalf("answer %+v", r)
+	}
+}
