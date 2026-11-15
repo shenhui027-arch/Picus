@@ -9,8 +9,13 @@ const textAttrs = ['service', 'environment', 'owner'] as const;
 type TextAttr = (typeof textAttrs)[number];
 type AttrName = TextAttr | 'type' | 'verified_at';
 
-/** Edits the attributes of an imported document; only what changed is sent. */
-export function AttrsDialog({ doc, onClose }: { doc: KnowledgeDocument; onClose: () => void }) {
+/**
+ * Edits the attributes of an imported document. The form works from the document as it was when
+ * the dialog opened: a refresh behind it changes neither the fields nor what counts as edited, so
+ * only what the user changed is sent and someone else's change to another field is left alone.
+ */
+export function AttrsDialog({ doc: current, onClose }: { doc: KnowledgeDocument; onClose: () => void }) {
+  const [doc] = useState(current);
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
   const facets = useDocumentFacets().data;
