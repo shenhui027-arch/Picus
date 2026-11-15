@@ -202,6 +202,12 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 				return err
 			}
 		}
+		// Two versions at one commit (a release tagged again under another name) have nothing between
+		// them. The server answers such a request with nothing, which the client reports as an error.
+		if from != "" && head == base {
+			out = Interval{Linear: true}
+			return nil
+		}
 		// The cache answers only an interval fetched whole before, from the answer stored then.
 		if known, ok := knownInterval(dir, base, head); ok {
 			out = known
@@ -217,6 +223,11 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 			depth = packp.DepthReference(from)
 		}
 		received, err := f.upload(ctx, src, scratch, session, adv, []plumbing.Hash{head}, depth, "tree:0")
+		// The older version has every commit of the newer one (to is behind from): nothing is sent.
+		if from != "" && errors.Is(err, transport.ErrEmptyUploadPackRequest) {
+			out = Interval{Bytes: received}
+			return nil
+		}
 		truncated := errors.Is(err, ErrTooLarge)
 		if truncated {
 			var retried int64

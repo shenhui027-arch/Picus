@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"strings"
 	"time"
 )
@@ -57,6 +58,7 @@ type parsedFile struct {
 	Type    string        `json:"type,omitempty"`
 	Owner   string        `json:"owner,omitempty"`
 	Updated string        `json:"updated,omitempty"`
+	Cuts    cutCounts     `json:"cuts"` // what the chunker could not cut at a seam (Markdown and Word)
 }
 
 type parsedChunk struct {
@@ -66,21 +68,17 @@ type parsedChunk struct {
 	Content   string `json:"content"`
 	Continues bool   `json:"continues,omitempty"`
 	Glue      string `json:"glue,omitempty"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
 }
 
 // parsedRepo is a repoSplit on the wire.
 type parsedRepo struct {
-	Chunks    []parsedRepoChunk  `json:"chunks"`
+	Chunks    []parsedChunk      `json:"chunks"`
 	ChunkedBy string             `json:"chunked_by"`
 	Symbols   []parsedRepoSymbol `json:"symbols"`
 	Refs      []parsedRepoRef    `json:"refs"`
 	LongLine  bool               `json:"long_line"`
-}
-
-type parsedRepoChunk struct {
-	parsedChunk
-	StartLine int `json:"start_line"`
-	EndLine   int `json:"end_line"`
 }
 
 type parsedRepoSymbol struct {
@@ -100,10 +98,7 @@ type parsedRepoRef struct {
 func toParsedRepo(split repoSplit) parsedRepo {
 	r := parsedRepo{ChunkedBy: split.chunkedBy, LongLine: split.longLine}
 	for _, c := range split.chunks {
-		r.Chunks = append(r.Chunks, parsedRepoChunk{
-			parsedChunk: parsedChunk{Heading: c.heading, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue},
-			StartLine:   c.startLine, EndLine: c.endLine,
-		})
+		r.Chunks = append(r.Chunks, parsedChunk{Heading: c.heading, Level: c.level, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue, StartLine: c.startLine, EndLine: c.endLine})
 	}
 	for _, s := range split.symbols {
 		r.Symbols = append(r.Symbols, parsedRepoSymbol{Name: s.name, Kind: s.kind, Parent: s.parent, Container: s.container, StartLine: s.startLine, EndLine: s.endLine})
@@ -117,7 +112,7 @@ func toParsedRepo(split repoSplit) parsedRepo {
 func (r parsedRepo) split() repoSplit {
 	split := repoSplit{chunkedBy: r.ChunkedBy, longLine: r.LongLine}
 	for _, c := range r.Chunks {
-		split.chunks = append(split.chunks, chunk{heading: c.Heading, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue, startLine: c.StartLine, endLine: c.EndLine})
+		split.chunks = append(split.chunks, chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue, startLine: c.StartLine, endLine: c.EndLine})
 	}
 	for _, s := range r.Symbols {
 		split.symbols = append(split.symbols, symbol{name: s.Name, kind: s.Kind, parent: s.Parent, container: s.Container, startLine: s.StartLine, endLine: s.EndLine})
@@ -190,7 +185,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 		if err := checkNesting(file.Body); err != nil {
 			return parsedFile{}, err
 		}
-		chunks, file.Title = markdownChunks(file.Body)
+		chunks, file.Title, file.Cuts = markdownChunks(file.Body, truncateRunes(meta.title, maxTitleRunes))
 		file.Title = firstNonEmpty(meta.title, file.Title)
 	case "docx":
 		body, err := docxToMarkdown(data)
@@ -201,7 +196,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 			return parsedFile{}, err
 		}
 		file.Body = body
-		chunks, file.Title = markdownChunks(body)
+		chunks, file.Title, file.Cuts = markdownChunks(body, "")
 	case "pdf":
 		pages, err := pdfPages(data)
 		if err != nil {
@@ -217,6 +212,11 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 	default:
 		return parsedFile{}, fmt.Errorf("unknown format %q", format)
 	}
+	if (format == "markdown" || format == "docx") && file.Title == "" {
+		// A heading-free file still embeds its file name, so that fallback must be budgeted too.
+		file.Title = truncateRunes(strings.TrimSuffix(path.Base(filePath), path.Ext(filePath)), maxTitleRunes)
+		chunks, _, file.Cuts = markdownChunks(file.Body, file.Title)
+	}
 	if !searchable(chunks) {
 		if format == "pdf" {
 			return parsedFile{}, userErrorCode("knowledge.no_text_pdf", "这份 PDF 里没有可提取的文字，可能是扫描件；请导入带文字层的 PDF")
@@ -225,7 +225,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 	}
 	file.Chunks = make([]parsedChunk, len(chunks))
 	for i, c := range chunks {
-		file.Chunks[i] = parsedChunk{Heading: c.heading, Level: c.level, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue}
+		file.Chunks[i] = parsedChunk{Heading: c.heading, Level: c.level, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue, StartLine: c.startLine, EndLine: c.endLine}
 	}
 	return file, nil
 }

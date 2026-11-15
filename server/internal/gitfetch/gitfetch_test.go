@@ -348,3 +348,19 @@ func TestStoreBelongsToOneAddress(t *testing.T) {
 		t.Fatalf("what was fetched from the first address is still there: %v", err)
 	}
 }
+
+// Two versions tagged at one commit have nothing between them: an empty interval, not an error
+// (a server answers the request for it with nothing).
+func TestIntervalBetweenTagsOfOneCommit(t *testing.T) {
+	s, _ := release(t, gitfetchtest.Options{})
+	s.Tag("1.0.2", "")
+	s.Tag("1.0.3", "the same commit again, annotated")
+	f, _, _ := newFetcher(t)
+	src := gitfetch.Source{ID: 7, URL: s.URL + "/repo.git"}
+	for _, pair := range [][2]string{{"refs/tags/1.0.2", "refs/tags/1.0.3"}, {"refs/tags/1.0.3", "refs/tags/1.0.2"}} {
+		got, err := f.Interval(t.Context(), src, pair[0], pair[1])
+		if err != nil || len(got.Commits) != 0 || !got.Linear || got.Truncated {
+			t.Fatalf("%v: %+v %v", pair, got, err)
+		}
+	}
+}

@@ -17,6 +17,7 @@ package knowledge
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -57,6 +59,9 @@ type chunkGroup struct {
 	// Cuts are judged by the source alone, not by the chunker's own marks: a cut whose two sides
 	// run on in a paragraph of prose, a table, a code block or a code file was made inside it.
 	Cuts                 int // cuts inside a paragraph, a table, a code block or a code file
+	OverCapLongLine      int // of the chunks over the cap, those one line alone puts there: it cannot be cut
+	ForcedCuts           int // sentences the chunker cut inside a clause, by its own count
+	LongLines            int // code lines and table rows it kept whole although over the target
 	MidSentenceCuts      int // of those in prose, not at the end of a sentence
 	MidLineCuts          int // of those in code, inside a line
 	MergedAcrossSections int // chunks holding another section's heading as a line: merged across sections
@@ -85,6 +90,18 @@ func TestChunkIntegrity(t *testing.T) {
 		t.Skip("CHUNKEVAL_DOCS not set")
 	}
 	tokenizer := os.Getenv("CHUNKEVAL_TOKENIZE")
+	ceFallbacks.Store(0)
+	ceFallbackErr.Store(nil)
+	var dump *json.Encoder
+	if path := os.Getenv("CHUNKEVAL_DUMP"); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		dump = json.NewEncoder(f)
+		dump.SetEscapeHTML(false)
+	}
 	groups := map[string]*chunkGroup{}
 	var examples []chunkExample
 	group := func(name string) *chunkGroup {
@@ -113,12 +130,22 @@ func TestChunkIntegrity(t *testing.T) {
 			return
 		}
 		g.Docs++
+		g.ForcedCuts += parsed.Cuts.Forced
+		g.LongLines += parsed.Cuts.LongLines
 		chunks := make([]chunk, len(parsed.Chunks))
 		for i, c := range parsed.Chunks {
 			chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
 		}
 		title := firstNonEmpty(parsed.Title, filepath.Base(file))
+		// As an import stores them: heading paths set, empty parent headings dropped.
+		chunks = finishChunks(title, chunks)
 		measureChunks(g, title, chunks, tokenizer)
+		if dump != nil && !sealed && format == "markdown" {
+			// The texts the estimate is calibrated on (tools/chunkcalib.mjs): development corpus only.
+			for _, c := range chunks {
+				_ = dump.Encode(map[string]string{"group": name, "file": file, "text": embedInput(title, c.headingPath, c.content)})
+			}
+		}
 		normalized := make([]string, len(chunks))
 		for i, c := range chunks {
 			normalized[i] = ceNormalize(c.content)
@@ -295,6 +322,14 @@ func TestChunkIntegrity(t *testing.T) {
 		}
 		measure(name, f.path, format, []byte(f.data), false)
 	}
+	// Shapes the documents above lack (testdata/chunking): sections of a few hundred Chinese
+	// characters, mixed Chinese and English, JSON / YAML / shell blocks, long tables, long unbroken
+	// strings (URLs, hashes, base64), code inside list items and quotes. Not in the retrieval corpus.
+	shapes, _ := filepath.Glob(filepath.Join("testdata", "chunking", "*.md"))
+	for _, p := range shapes {
+		b, _ := os.ReadFile(p)
+		measure("开发集-切片样例", "chunking/"+filepath.Base(p), "markdown", b, false)
+	}
 
 	// The repository's own code, cut as a code repository is.
 	for _, dir := range []string{filepath.Join(root, "server"), filepath.Join(root, "web", "src")} {
@@ -348,18 +383,26 @@ func TestChunkIntegrity(t *testing.T) {
 			g.RealTokensP50P90Max = [4]int{0, g.real[n/2], g.real[n*9/10], g.real[n-1]}
 		}
 	}
-	// Whether "fits" and the token counts are real (a tokenizer was given) or estimated.
-	fitTokens := "estimate"
-	if tokenizer != "" {
+	// Whether "fits" and the token counts are real (a tokenizer was given), estimated, or mixed
+	// because some tokenizer calls failed and were estimated instead.
+	fitTokens, fallbacks := "estimate", ceFallbacks.Load()
+	switch {
+	case fallbacks > 0:
+		fitTokens = "mixed"
+	case tokenizer != "":
 		fitTokens = "real"
 	}
-	out, _ := json.MarshalIndent(map[string]any{"groups": groups, "examples": examples, "real_tokens": tokenizer != "", "fit_tokens": fitTokens}, "", " ")
+	out, _ := json.MarshalIndent(map[string]any{"groups": groups, "examples": examples, "real_tokens": tokenizer != "",
+		"fit_tokens": fitTokens, "tokenize_fallbacks": fallbacks}, "", " ")
 	if path := os.Getenv("CHUNKEVAL_OUT"); path != "" {
 		if err := os.WriteFile(path, out, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Logf("%s", out)
+	if fallbacks > 0 {
+		t.Errorf("the tokenizer failed %d times (first: %s); those units were estimated, so this run mixes two bases", fallbacks, *ceFallbackErr.Load())
+	}
 }
 
 // measureChunks counts lengths, fragments and what the embedding model and the reranker would cut.
@@ -383,17 +426,28 @@ func measureChunks(g *chunkGroup, title string, chunks []chunk, tokenizer string
 				g.ShortWhole++
 			}
 		}
-		input := embedInput(title, paths[i], c.content)
+		path := paths[i]
+		if c.headingPath != "" {
+			path = c.headingPath // set by finishChunks, with the parents it dropped
+		}
+		input := embedInput(title, path, c.content)
 		tokens := estimateTokens(input)
 		g.Tokens = append(g.Tokens, tokens)
-		if tokenizer != "" {
-			if real, err := ceTokenize(tokenizer, input); err == nil {
-				tokens = real
-				g.real = append(g.real, real)
-			}
+		if real, ok := ceReal(tokenizer, input); ok {
+			tokens = real
+			g.real = append(g.real, real)
 		}
 		if tokens > chunkTokenCap {
 			g.OverCap++
+			longest := ""
+			for _, line := range strings.Split(c.content, "\n") {
+				if len(line) > len(longest) {
+					longest = line
+				}
+			}
+			if !ceFits(tokenizer, title, path, longest) {
+				g.OverCapLongLine++
+			}
 		}
 		if tokens > embedTokenCap {
 			g.OverEmbed++
@@ -779,15 +833,35 @@ func ceEndsSentence(s string) bool {
 	return strings.ContainsRune("。！？!?；;….", r)
 }
 
+// ceFallbacks counts the tokenizer calls that failed, each answered by the estimate instead. A run
+// with any no longer measures on one basis: its output says "mixed" and how many, and it fails.
+var (
+	ceFallbacks   atomic.Int64
+	ceFallbackErr atomic.Pointer[string] // the first failure
+)
+
 // ceCount is the token count that decides whether a unit fits: the real one when a tokenizer is
 // given, so that it does not depend on either chunker's own estimate; the estimate otherwise.
 func ceCount(tokenizer, s string) int {
-	if tokenizer != "" {
-		if n, err := ceTokenize(tokenizer, s); err == nil {
-			return n
-		}
+	if n, ok := ceReal(tokenizer, s); ok {
+		return n
 	}
 	return estimateTokens(s)
+}
+
+// ceReal is the real token count; false without a tokenizer, or when it failed (counted).
+func ceReal(tokenizer, s string) (int, bool) {
+	if tokenizer == "" {
+		return 0, false
+	}
+	n, err := ceTokenize(tokenizer, s)
+	if err != nil {
+		ceFallbacks.Add(1)
+		msg := err.Error()
+		ceFallbackErr.CompareAndSwap(nil, &msg)
+		return 0, false
+	}
+	return n, true
 }
 
 func ceTokenize(url, content string) (int, error) {
@@ -797,6 +871,9 @@ func ceTokenize(url, content string) (int, error) {
 		return 0, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("tokenize: %s", resp.Status)
+	}
 	var out struct {
 		Tokens []any `json:"tokens"`
 	}
