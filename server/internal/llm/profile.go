@@ -163,18 +163,45 @@ func toolChoice(req Request) string {
 	return ""
 }
 
-// replays reports whether the thinking of earlier answers goes back with this request, as the
-// model's profile says.
-func (b *clientBase) replays(req Request) bool {
+// replayFrom is where the thinking of earlier answers starts going back with this request, as the
+// model's profile says: an assistant message at index i of req.Messages goes back with its thinking
+// when i >= replayFrom; len(req.Messages) when none does.
+func (b *clientBase) replayFrom(req Request) int {
 	switch b.profile.Replay {
 	case catalog.ReplayAlways, catalog.ReplayUnknown:
 		// Unknown: thinking a service sent is sent back as it came (a gateway in front of DeepSeek
 		// refuses a tool turn without it); a service that sent none gets none.
-		return true
+		return 0
 	case catalog.ReplayWithTools:
-		return len(req.Tools) > 0
+		if len(req.Tools) > 0 {
+			return 0
+		}
+	case catalog.ReplayTurn:
+		return currentTurn(req.Messages)
 	}
-	return false
+	return len(req.Messages)
+}
+
+// currentTurn is the index of the first message of the turn in progress: the one after the last
+// user message (tool results are not user messages), 0 when there is none.
+func currentTurn(messages []Message) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == RoleUser {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// ReplaysAcrossTurns reports whether the thinking of the answers of earlier turns goes back with a
+// request of a model with this replay (one that carries tools, as an agent's do), so that a history
+// counts it in its size. An empty replay is not known, which sends back what there is.
+func ReplaysAcrossTurns(r catalog.Replay) bool {
+	switch r {
+	case catalog.ReplayNever, catalog.ReplayTurn:
+		return false
+	}
+	return true
 }
 
 // ownTimeout is the call timeout of a client running out while the caller's context is still

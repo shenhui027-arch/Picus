@@ -58,6 +58,9 @@ type Model struct {
 	MaxInputTokens int    `json:"max_input_tokens"`
 	// MaxOutput is the most the model may write in one answer, thinking included; 0 when not known.
 	MaxOutput int `json:"max_output"`
+	// Replay is whether the model's thinking goes back with later requests, as its profile says
+	// (see ReplaysAcrossTurns). Set by Client only; "" elsewhere.
+	Replay catalog.Replay `json:"-" db:"-"`
 }
 
 // Provider is a service that serves models: where it is, whether the key is set, how the last test went.
@@ -134,7 +137,9 @@ func (s *Service) Client(ctx context.Context, id int64) (Client, Model, error) {
 	if err != nil {
 		return nil, m, err
 	}
-	return newClient(kind, base, m.ModelID, key, catalog.Resolve(kind, base, m.ModelID, overridesOf(m)), s.log), m, nil
+	profile := catalog.Resolve(kind, base, m.ModelID, overridesOf(m))
+	m.Replay = profile.Replay
+	return newClient(kind, base, m.ModelID, key, profile, s.log), m, nil
 }
 
 // overridesOf is what the administrator set on a model, laid over the catalog: a window or cap

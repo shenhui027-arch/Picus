@@ -119,7 +119,7 @@ func (t historyTurn) bytes() int {
 }
 
 // messageBytes is the size of a message of the history as the estimate counts it: the thinking of
-// a reply included, which goes along wherever the model replays it.
+// a reply included, which a history carries only where the model replays it across turns.
 func messageBytes(msg llm.Message) int {
 	size := len(msg.Text)
 	if msg.Reasoning != nil {
@@ -197,8 +197,11 @@ func compactionCut(turns []historyTurn, keep int) int {
 // each start at a user message. It is the one place stored messages become llm.Messages: what is
 // summarized and what a reply is sent both come from here, and turns at or before upto, which a
 // summary stands for, never do. Earlier replies carry a note of the tools they used and of the
-// question they asked; a user message that answered a question carries the answer as data.
-func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64) ([]historyTurn, error) {
+// question they asked; a user message that answered a question carries the answer as data. Earlier
+// replies carry their thinking only where replay says the model takes it back across turns
+// (llm.ReplaysAcrossTurns): thinking that is never sent is not counted in the size of the history
+// either, where it would bring a compaction forward for nothing.
+func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64, replay bool) ([]historyTurn, error) {
 	// The tool steps of the earlier replies, read at once.
 	var runIDs []int64
 	for _, msg := range prior {
@@ -248,9 +251,12 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64)
 			if msg.Question != nil {
 				note += msg.Question.note()
 			}
-			// The thinking goes along as stored; whether it is sent is for the llm client to say, by
-			// the model's profile.
-			e = llm.Message{Role: llm.RoleAssistant, Text: strings.TrimSpace(msg.Content + note), Reasoning: msg.Reasoning}
+			// The thinking goes along as stored where the model takes it back across turns; the llm
+			// client still decides, by the model's profile, what of it is sent.
+			e = llm.Message{Role: llm.RoleAssistant, Text: strings.TrimSpace(msg.Content + note)}
+			if replay {
+				e.Reasoning = msg.Reasoning
+			}
 		}
 		t.messages = append(t.messages, e)
 	}
@@ -324,7 +330,7 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 	if err != nil {
 		return err
 	}
-	turns, err := m.renderHistory(ctx, t.prior, previous.UptoMessageID)
+	turns, err := m.renderHistory(ctx, t.prior, previous.UptoMessageID, llm.ReplaysAcrossTurns(in.model.Replay))
 	if err != nil {
 		return err
 	}
@@ -783,7 +789,7 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 	if err != nil {
 		return compaction{}, err
 	}
-	turns, err := m.renderHistory(ctx, prior, previous.UptoMessageID)
+	turns, err := m.renderHistory(ctx, prior, previous.UptoMessageID, llm.ReplaysAcrossTurns(model.Replay))
 	if err != nil {
 		return compaction{}, err
 	}

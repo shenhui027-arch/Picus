@@ -66,7 +66,10 @@ export function ModelCalls({ steps, separated = false }: { steps: Step[]; separa
                 return (
                   <tr key={call.id} className="border-t border-line text-fg">
                     <td className="whitespace-nowrap px-2 py-1 text-muted">{call.parent_step_id === null ? t('calls.coordinator') : call.name}</td>
-                    <td className={`whitespace-nowrap px-2 py-1 ${reason === null ? 'text-dim' : plain ? '' : 'text-warn'}`}>{reason ?? t('calls.unknown')}</td>
+                    <td className={`whitespace-nowrap px-2 py-1 ${reason === null ? 'text-dim' : plain ? '' : 'text-warn'}`} title={usage.stop_reason_raw ?? undefined}>
+                      {reason ?? t('calls.unknown')}
+                      {usage.stop_reason_raw && <span className="ml-1.5 font-mono text-[10px] text-dim">{usage.stop_reason_raw}</span>}
+                    </td>
                     {columns.map(column => (
                       <Count key={column} value={usage[column]} />
                     ))}

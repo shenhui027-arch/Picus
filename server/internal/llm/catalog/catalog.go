@@ -60,7 +60,17 @@ const (
 	ReplayWithTools Replay = "with_tools" // required in requests that carry tools, ignored otherwise
 	ReplayAlways    Replay = "always"     // sent back whenever there is any
 	ReplayNever     Replay = "never"      // the service refuses it
+	// ReplayTurn: sent back within the turn in progress only (the answers after the last user
+	// message: the tool loop of one reply), never with the answers of earlier turns. For a service
+	// that checks the thinking against everything before it (Anthropic signs it over the system
+	// prompt, the tools and every earlier message): earlier turns do not go back as they were sent
+	// (tool turns folded into text, the time in a user message, one answer per reply), so their
+	// thinking would fail the check, and the service's advice for folded turns is to leave it out.
+	ReplayTurn Replay = "turn"
 )
+
+// Replays lists every Replay value.
+var Replays = []Replay{ReplayUnknown, ReplayWithTools, ReplayAlways, ReplayNever, ReplayTurn}
 
 // Thinking is how a model thinks and how that is asked for.
 type Thinking struct {

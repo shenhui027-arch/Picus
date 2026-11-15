@@ -50,7 +50,8 @@ func ReasoningFrom(text *string, state []byte) *llm.Reasoning {
 // is not known (the service did not say, the call failed, or the step is older than this record),
 // which is not the same as 0.
 type StepUsage struct {
-	StopReason       *string `json:"stop_reason"` // one of the llm.Stop… values
+	StopReason       *string `json:"stop_reason"`     // one of the llm.Stop… values
+	StopReasonRaw    *string `json:"stop_reason_raw"` // as the service wrote it; StopReason was mapped from it
 	InputTokens      *int    `json:"input_tokens"`
 	OutputTokens     *int    `json:"output_tokens"`
 	CacheReadTokens  *int    `json:"cache_read_tokens"`
@@ -65,6 +66,10 @@ func modelUsage(resp llm.Response, err error) *StepUsage {
 	u := &StepUsage{CacheReadTokens: copied(resp.Usage.CacheRead), CacheWriteTokens: copied(resp.Usage.CacheWrite), ThinkingTokens: copied(resp.Usage.Thinking)}
 	if err == nil && resp.StopReason != "" {
 		u.StopReason = &resp.StopReason
+		if resp.StopReasonRaw != "" {
+			raw := resp.StopReasonRaw
+			u.StopReasonRaw = &raw
+		}
 	}
 	if resp.Usage.InputTokens > 0 || resp.Usage.OutputTokens > 0 {
 		in, out := resp.Usage.InputTokens, resp.Usage.OutputTokens
@@ -84,7 +89,7 @@ func copied(n *int) *int {
 // usageParams are the values of the usage columns of a step: all NULL when it has no usage.
 func usageParams(u *StepUsage) []any {
 	if u == nil {
-		return []any{nil, nil, nil, nil, nil, nil}
+		return []any{nil, nil, nil, nil, nil, nil, nil}
 	}
-	return []any{u.StopReason, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens}
+	return []any{u.StopReason, u.StopReasonRaw, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens}
 }

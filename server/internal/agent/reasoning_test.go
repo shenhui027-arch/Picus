@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"picus/internal/llm"
 )
@@ -70,7 +71,7 @@ func TestStorableReasoning(t *testing.T) {
 
 func TestModelUsageTellsUnknownFromZero(t *testing.T) {
 	u := modelUsage(llm.Response{StopReason: llm.StopEnd}, nil)
-	if u.StopReason == nil || *u.StopReason != llm.StopEnd || u.InputTokens != nil || u.OutputTokens != nil ||
+	if u.StopReason == nil || *u.StopReason != llm.StopEnd || u.StopReasonRaw != nil || u.InputTokens != nil || u.OutputTokens != nil ||
 		u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ThinkingTokens != nil {
 		t.Fatalf("usage the service did not report: %+v", u)
 	}
@@ -78,7 +79,7 @@ func TestModelUsageTellsUnknownFromZero(t *testing.T) {
 	if *u.InputTokens != 100 || u.OutputTokens == nil || *u.OutputTokens != 0 || u.CacheReadTokens == nil || *u.CacheReadTokens != 0 || u.CacheWriteTokens != nil {
 		t.Fatalf("reported usage: %+v", u)
 	}
-	if u := modelUsage(llm.Response{}, errors.New("down")); u.StopReason != nil || u.InputTokens != nil {
+	if u := modelUsage(llm.Response{StopReason: llm.StopEnd, StopReasonRaw: "end_turn"}, errors.New("down")); u.StopReason != nil || u.StopReasonRaw != nil || u.InputTokens != nil {
 		t.Fatalf("a failed call: %+v", u)
 	}
 }
@@ -89,9 +90,9 @@ func TestModelStepsRecordUsageAndReasoning(t *testing.T) {
 	e := newEngine(t)
 	first, last := thought("先查主机"), thought("三台都在线")
 	model := script(
-		thinking(first, llm.Response{ToolCalls: []llm.ToolCall{call("query_devices", `{}`)}, StopReason: llm.StopToolUse,
+		thinking(first, llm.Response{ToolCalls: []llm.ToolCall{call("query_devices", `{}`)}, StopReason: llm.StopToolUse, StopReasonRaw: "tool_calls",
 			Usage: llm.Usage{InputTokens: 1200, OutputTokens: 40, CacheRead: intPtr(1000), CacheWrite: intPtr(0), Thinking: intPtr(25)}}),
-		thinking(last, llm.Response{Text: "共 3 台", StopReason: llm.StopEnd}),
+		thinking(last, llm.Response{Text: "共 3 台", StopReason: llm.StopEnd, StopReasonRaw: "stop_sequence"}),
 	)
 	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_devices", "viewer", nil, `{"hosts":3}`)}})
 	if res.Status != StatusCompleted || res.Reasoning != last {
@@ -108,11 +109,11 @@ func TestModelStepsRecordUsageAndReasoning(t *testing.T) {
 	}
 	u := got[0].Usage
 	if u == nil || *u.StopReason != llm.StopToolUse || *u.InputTokens != 1200 || *u.OutputTokens != 40 || *u.CacheReadTokens != 1000 ||
-		*u.CacheWriteTokens != 0 || *u.ThinkingTokens != 25 {
+		*u.CacheWriteTokens != 0 || *u.ThinkingTokens != 25 || u.StopReasonRaw == nil || *u.StopReasonRaw != "tool_calls" {
 		t.Fatalf("first model step usage %+v", u)
 	}
 	u = got[2].Usage
-	if u == nil || *u.StopReason != llm.StopEnd || u.InputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ThinkingTokens != nil {
+	if u == nil || *u.StopReason != llm.StopEnd || u.StopReasonRaw == nil || *u.StopReasonRaw != "stop_sequence" || u.InputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ThinkingTokens != nil {
 		t.Fatalf("last model step usage %+v", u)
 	}
 	if got[1].Usage != nil || got[0].Reasoning != nil {
@@ -128,7 +129,7 @@ func TestModelStepsRecordUsageAndReasoning(t *testing.T) {
 			t.Fatalf("step %d thinking %+v", i, one.Reasoning)
 		}
 		raw, _ := json.Marshal(one)
-		if bytes.Contains(raw, []byte(secretSignature)) || bytes.Contains(raw, []byte(want.Text)) || !bytes.Contains(raw, []byte(`"usage":{"stop_reason"`)) {
+		if bytes.Contains(raw, []byte(secretSignature)) || bytes.Contains(raw, []byte(want.Text)) || !bytes.Contains(raw, []byte(`"usage":{"stop_reason"`)) || !bytes.Contains(raw, []byte(`"stop_reason_raw":"`)) {
 			t.Fatalf("step as JSON: %s", raw)
 		}
 	}
@@ -186,5 +187,40 @@ func TestReasoningStateStaysOffEventsAndLogs(t *testing.T) {
 	}
 	if got := steps(t, e, res.RunID); got[2].Usage == nil || got[2].Usage.StopReason != nil || got[2].Usage.InputTokens != nil {
 		t.Fatalf("failed turn usage %+v", got[2].Usage)
+	}
+}
+
+// A turn that fails leaves the run's text and thinking from one turn: the last text and the thinking
+// of the turn that wrote it, not the empty thinking of the failed call (nor that of a later turn
+// that only called tools); a reply cut off while it streamed keeps that text and no thinking.
+func TestFailedTurnKeepsTheThinkingOfTheText(t *testing.T) {
+	wrote, toolsOnly := thought("先查主机"), thought("再查日志")
+	late := func(text string) turn {
+		return func(llm.Request) (llm.Response, error) {
+			time.Sleep(time.Second) // past the run's time
+			return llm.Response{Text: text, StopReason: llm.StopEnd}, nil
+		}
+	}
+	for _, c := range []struct {
+		name, streamed, text string
+		reasoning            *llm.Reasoning
+	}{
+		{"nothing streamed", "", "我先查主机", wrote},
+		{"cut off while streaming", "写到一半", "写到一半", nil},
+	} {
+		e := newEngine(t)
+		model := script(
+			thinking(wrote, llm.Response{Text: "我先查主机", ToolCalls: []llm.ToolCall{call("query_devices", `{}`)}, StopReason: llm.StopToolUse}),
+			thinking(toolsOnly, llm.Response{ToolCalls: []llm.ToolCall{call("query_devices", `{"page":2}`)}, StopReason: llm.StopToolUse}),
+			late(c.streamed),
+		)
+		res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_devices", "viewer", nil, `{"hosts":3}`)},
+			Limits: Limits{MaxDuration: 500 * time.Millisecond}})
+		if res.Status != StatusLimit || res.StopReason != StopMaxDuration || model.calls() != 3 {
+			t.Fatalf("%s: result %s / %s after %d calls", c.name, res.Status, res.StopReason, model.calls())
+		}
+		if res.Text != c.text || res.Reasoning != c.reasoning {
+			t.Fatalf("%s: text %q, reasoning %+v", c.name, res.Text, res.Reasoning)
+		}
 	}
 }

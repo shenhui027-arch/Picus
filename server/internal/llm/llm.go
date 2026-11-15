@@ -126,8 +126,11 @@ type Response struct {
 	// none. It is not part of the answer; it goes back with it (Message.Reasoning).
 	Reasoning  *Reasoning
 	ToolCalls  []ToolCall
-	StopReason string
-	Usage      Usage
+	StopReason string // one of the Stop… values
+	// StopReasonRaw is the stop reason as the service wrote it (finish_reason, stop_reason): what
+	// StopReason was mapped from, where several map to one ("end_turn" and "stop_sequence", say).
+	StopReasonRaw string
+	Usage         Usage
 }
 
 // Client is one configured model.

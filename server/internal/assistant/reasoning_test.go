@@ -14,6 +14,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/llm"
+	"picus/internal/llm/catalog"
 	"picus/internal/llm/llmtest"
 )
 
@@ -275,5 +276,50 @@ func TestFitKeepsTheThinkingOfJoinedReplies(t *testing.T) {
 	}
 	if _, truncated := fit(compaction{}, turns, "再问", text+len("一")+len("二")); truncated {
 		t.Fatal("history with its thinking left out though it fits")
+	}
+}
+
+// A model that takes its thinking back within a turn only (Anthropic: the thinking is signed over
+// everything before it, which earlier turns do not go back as) gets a history without thinking, and
+// thinking that is not sent is not counted in its size either: what fits under the line with the
+// text alone is not compacted for it. A model that does take it back counts it.
+func TestHistoryThinkingCountsOnlyWhereItGoesBack(t *testing.T) {
+	setup(t)
+	prefix := replyPrefix(t)
+	line := contextLimits(llm.Model{ContextWindow: testWindow}).line
+	// Four earlier turns just under the line by their text; their thinking takes them over it.
+	size := ((line-prefix-100)*agent.BytesPerToken - len("now")) / 8
+	thinking := strings.Repeat("想", 1000)
+	for _, c := range []struct {
+		replay   catalog.Replay
+		compacts bool
+	}{
+		{catalog.ReplayTurn, false},
+		{catalog.ReplayNever, false},
+		{catalog.ReplayUnknown, true},
+		{catalog.ReplayWithTools, true},
+	} {
+		model := llmtest.NewScripted(summaryText("用户目标：查连接池"), llmtest.Text("ok"))
+		testModels.set(model)
+		testModels.setWindow(testWindow)
+		testModels.setReplay(c.replay)
+		conv := newConversation(t, "alice")
+		for i := 0; i < 8; i++ {
+			role := []string{"user", "assistant"}[i%2]
+			if _, err := testPool.Exec(context.Background(), `INSERT INTO assistant_messages (conversation_id, role, content, reasoning_text)
+				VALUES ($1, $2, $3, CASE WHEN $2 = 'assistant' THEN $4 END)`, conv.ID, role, strings.Repeat("-", size), thinking); err != nil {
+				t.Fatal(err)
+			}
+		}
+		chat(t, "alice", conv.ID, "now", nil)
+		requests := model.Requests()
+		if got := isSummaryRequest(requests[0]); got != c.compacts {
+			t.Errorf("%s: compacted %v, want %v", c.replay, got, c.compacts)
+		}
+		for _, r := range replayed(requests[len(requests)-1]) {
+			if (r != nil) != llm.ReplaysAcrossTurns(c.replay) {
+				t.Errorf("%s: history thinking %+v", c.replay, r)
+			}
+		}
 	}
 }

@@ -203,8 +203,8 @@ type Result struct {
 	// not report usage.
 	ContextTokens int
 	ContextParts  ContextParts
-	// Reasoning is the thinking of the last model turn of the coordinator, as the service returned
-	// it (nil when there was none): what goes back with the reply on later turns.
+	// Reasoning is the thinking of the coordinator turn that Text comes from, as the service returned
+	// it (nil when there was none, or Text is what a failed turn streamed): what goes back with the reply.
 	Reasoning *llm.Reasoning
 }
 

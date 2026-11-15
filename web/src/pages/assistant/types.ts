@@ -27,6 +27,8 @@ export interface Step {
 export interface StepUsage {
   /** 'end' | 'tool_use' | 'max_tokens' | 'content_filter', or another the server names. */
   stop_reason: string | null;
+  /** The stop reason as the service wrote it (finish_reason, stop_reason), which stop_reason was mapped from. */
+  stop_reason_raw: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
   cache_read_tokens: number | null;

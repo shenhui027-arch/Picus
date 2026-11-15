@@ -159,7 +159,7 @@ type run struct {
 
 	contextTokens int // of the last turn of the coordinator
 	contextParts  ContextParts
-	reasoning     *llm.Reasoning // of the last turn of the coordinator
+	reasoning     *llm.Reasoning // of the coordinator turn the text comes from
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -308,17 +308,22 @@ func (r *run) loop(l *loop) outcome {
 		specs := r.specs(l)
 		parts := r.fit(l, l.system, specs)
 		resp, out, ok := r.modelTurn(l, specs, parts)
-		if l.parent == nil {
-			r.reasoning = resp.Reasoning
-		}
+		// The run's thinking is that of the turn its text comes from (lastText), so that the two go
+		// back together: a failed turn has none, and leaves the last text and its thinking as they
+		// were unless the text of the reply is what it streamed before it failed.
 		if !ok {
 			if out.text == "" {
 				out.text = lastText
+			} else if l.parent == nil {
+				r.reasoning = nil
 			}
 			return out
 		}
 		if resp.Text != "" {
 			lastText = resp.Text
+			if l.parent == nil {
+				r.reasoning = resp.Reasoning
+			}
 		}
 		calls := withIDs(resp.ToolCalls, r.turns)
 

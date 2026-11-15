@@ -34,6 +34,12 @@ func TestResolveLayersProviderModelAndOverrides(t *testing.T) {
 	if c := Resolve("anthropic", "", "claude-opus-5-5", Overrides{}); !c.Known || c.MaxOutput != 128000 {
 		t.Fatalf("claude-opus-5-5 cap: %+v", c)
 	}
+	// Anthropic replays thinking within a turn only, behind any address, for every model it lists.
+	for _, model := range []string{"claude-opus-5-5", "claude-haiku-4-5", "claude-none-yet"} {
+		if c := Resolve("anthropic", "https://gateway.internal", model, Overrides{}); c.Replay != ReplayTurn {
+			t.Fatalf("%s replay %q", model, c.Replay)
+		}
+	}
 
 	// What the administrator set wins.
 	window, limit, off := 200000, 50000, false
@@ -110,6 +116,9 @@ func TestCatalogDataIsWellFormed(t *testing.T) {
 					t.Errorf("%s: %s twice", p.ID, m.Match)
 				}
 				matches[m.Match] = true
+			}
+			if m.Replay != nil && !slices.Contains(Replays, *m.Replay) {
+				t.Errorf("%s %s: replay %q", p.ID, m.Match, *m.Replay)
 			}
 			if th := m.Thinking; th != nil {
 				switch th.Format {
