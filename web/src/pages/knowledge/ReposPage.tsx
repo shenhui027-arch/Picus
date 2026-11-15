@@ -61,6 +61,7 @@ function SkippedTip({ repo, limits }: { repo: Repo; limits: RepoLimits }) {
       text: t('repos.skipped.unindexed', { dirs: stats.unindexed.map(d => `${d.dir} (${formatNumber(d.files)})`).join(', ') }),
       strong: true,
     },
+    stats.notes_skipped > 0 && { text: t('repos.skipped.notesSkipped', { count: stats.notes_skipped }), strong: true },
     !!stats.notes_error && { text: t('repos.skipped.notes', { reason: errorText(stats.notes_error, null, stats.notes_error) }), strong: true },
   ].filter(line => !!line);
   if (lines.length === 0) return null;

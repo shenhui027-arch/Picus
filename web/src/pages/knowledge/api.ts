@@ -267,6 +267,8 @@ export interface Repo {
     /** Release notes read from the branch, with a version in use; notes_error is why they could not be read this time (the code index is unaffected). */
     notes_files: number;
     notes_chunks: number;
+    /** Release notes files left out (too large, binary, a too long line, a path taken). */
+    notes_skipped: number;
     notes_error: string;
   };
   documents: number;

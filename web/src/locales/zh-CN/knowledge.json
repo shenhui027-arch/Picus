@@ -230,7 +230,9 @@
       "notes": "发布说明这次没读到：{{reason}}（代码索引不受影响）",
       "unindexed": "未索引：{{dirs}}",
       "limit_notes_files": "发布说明达到 {{count, number}} 个文件的上限，其余没有索引",
-      "limit_notes_chunks": "发布说明达到 {{count, number}} 个片段的上限，其余没有索引"
+      "limit_notes_chunks": "发布说明达到 {{count, number}} 个片段的上限，其余没有索引",
+      "notesSkipped_one": "发布说明跳过了 {{count, number}} 个文件（过大、非文本、行过长或路径冲突）",
+      "notesSkipped_other": "发布说明跳过了 {{count, number}} 个文件（过大、非文本、行过长或路径冲突）"
     },
     "syncNow": "立即同步",
     "edit": "编辑",
