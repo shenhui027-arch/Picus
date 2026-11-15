@@ -10,6 +10,7 @@ export interface Evidence {
   step_id: number;
   tool: string;
   finding: string;
+  source?: { title: string; heading: string; link: string };
 }
 
 export type ActionKind = 'readonly' | 'approval' | 'ticket';

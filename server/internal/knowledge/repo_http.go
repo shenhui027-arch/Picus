@@ -304,7 +304,7 @@ func (m *Module) estimateFiles(ctx context.Context, id int64, target repoTarget,
 	}
 	ctx, cancel := context.WithTimeout(ctx, repoEstimateTimeout)
 	defer cancel()
-	files, _, err := m.history.Count(ctx, gitfetch.Source{ID: id, URL: target.url, Token: target.token}, ref, func(filePath string) bool {
+	files, err := m.history.Count(ctx, gitfetch.Source{ID: id, URL: target.url, Token: target.token}, ref, func(filePath string) bool {
 		return validRepoPath(filePath) && !rules.notes(filePath) && rules.match(filePath)
 	})
 	if err != nil {

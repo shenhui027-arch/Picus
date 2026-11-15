@@ -149,6 +149,53 @@ func TestCheckCandidates(t *testing.T) {
 	}
 }
 
+func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
+	steps := []agent.Step{
+		{ID: 1, Kind: agent.StepTool, Name: "read_knowledge", Status: agent.StepOK, Ref: "E1"},
+		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2"},
+		{ID: 3, Kind: agent.StepTool, Name: "search_knowledge", Status: agent.StepOK, Ref: "E3"},
+	}
+	want := "根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
+	for _, ref := range []string{"E1", "E3"} {
+		raw := args(map[string]any{"evidence": evidence(1, ref, "文档中的步骤，仅供参考")})
+		if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("knowledge ref %s: %v", ref, err)
+		}
+	}
+	raw := args(map[string]any{"evidence": []map[string]string{
+		{"ref": "E1", "finding": "文档中的步骤，仅供参考"},
+		{"ref": "E2", "finding": "本次 CPU 98%"},
+	}})
+	if err := check(raw, steps); err != nil {
+		t.Fatalf("telemetry and knowledge: %v", err)
+	}
+	if err := check(args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E1", "文档中的步骤，仅供参考")}), steps); err != nil {
+		t.Fatalf("inconclusive: %v", err)
+	}
+}
+
+func TestSubmittedKnowledgeEvidenceCarriesItsSource(t *testing.T) {
+	steps := append(slices.Clone(runSteps), agent.Step{
+		ID: 14, Kind: agent.StepTool, Name: "read_knowledge", Status: agent.StepOK, Ref: "E3",
+		Result: `[E3] {"title":"连接池排查","heading":"排查步骤","link":"/knowledge/documents/7?section=1","content":"截断`,
+	})
+	raw := args(map[string]any{"evidence": []map[string]string{
+		{"ref": "E3", "finding": "《连接池排查》的排查步骤建议核对指标，仅供参考"},
+		{"ref": "E1", "finding": "本次 CPU 98%"},
+	}})
+	if err := check(raw, steps); err != nil {
+		t.Fatal(err)
+	}
+	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
+	if len(out.evidence) != 2 || out.evidence[0].Source == nil {
+		t.Fatalf("evidence = %+v", out.evidence)
+	}
+	want := EvidenceSource{Title: "连接池排查", Heading: "排查步骤", Link: "/knowledge/documents/7?section=1"}
+	if *out.evidence[0].Source != want || out.evidence[1].Source != nil {
+		t.Errorf("sources = %+v / %+v", out.evidence[0].Source, out.evidence[1].Source)
+	}
+}
+
 func TestSettle(t *testing.T) {
 	collectedRefs := []string{"E1", "E2"}
 	cases := []struct {

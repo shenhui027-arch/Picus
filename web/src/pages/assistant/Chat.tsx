@@ -8,7 +8,7 @@ import { useMe } from '../../lib/session';
 import { Button, EmptyState, Tooltip } from '../../ui';
 import { Composer, type ComposerSettings } from './Composer';
 import { MessageList, type ShownMessage } from './MessageList';
-import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation } from './api';
+import { conversationKey, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, type Live } from './live';
 import type { Answering } from './QuestionCard';
@@ -114,6 +114,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const abortRef = useRef<AbortController | null>(null);
   // The conversation the running send belongs to ('pending' while it is still being created).
   const sendingRef = useRef<string | null>(null);
+  // The conversation on screen as of the latest render, for a send that was waiting meanwhile.
+  const idRef = useRef(id);
+  idRef.current = id;
   const targetRef = useRef('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -141,7 +144,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
 
   // Leaving the conversation a stream belongs to cancels it; the server keeps what was produced.
   useEffect(() => {
-    if (sendingRef.current !== null && sendingRef.current !== 'pending' && sendingRef.current !== id) {
+    if (sendingRef.current !== null && sendingRef.current !== id && !(sendingRef.current === 'pending' && id === undefined)) {
       abortRef.current?.abort();
       pacer.reset();
     }
@@ -265,7 +268,13 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     try {
       if (convId === undefined) {
         convId = String((await createConversation()).id);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || idRef.current !== undefined) {
+          // The reader opened another conversation meanwhile: stay there, and leave no empty one behind.
+          controller.abort();
+          void discardConversation(convId).catch(() => undefined);
+          if (text !== null) setDraft(current => (current === '' ? text : current));
+          return;
+        }
         // Set before moving there so the id change is not mistaken for the reader leaving.
         sendingRef.current = convId;
         enterRef.current = { id: convId, after: 0 };
