@@ -58,7 +58,7 @@
     "empty": "还没有模型",
     "defaultChat": "对话默认",
     "defaultInvestigation": "调查默认",
-    "reasoning": "支持思考等级",
+    "reasoning": "支持思考强度",
     "context": "上下文窗口 {{tokens}} token",
     "toggle": "启用 {{name}}",
     "more": "更多操作",
@@ -68,7 +68,9 @@
     "unsetInvestigation": "取消调查默认",
     "edit": "编辑",
     "delete": "删除",
-    "added": "已添加 {{count}} 个模型"
+    "added": "已添加 {{count}} 个模型",
+    "contextUnknown": "未知",
+    "contextEdit": "上下文窗口：{{value}}，点击修改"
   },
   "discover": {
     "title": "选择要添加的模型",
@@ -93,13 +95,14 @@
     "context": "上下文窗口",
     "contextPlaceholder": "未知",
     "contextUnit": "token",
-    "contextTip": "模型一次能处理的 token 数。可以写 128K、1M 或 128000（K 是一千，M 是一百万），留空表示未知。",
-    "contextInvalid": "请写 token 数，如 128K、1M 或 128000，最多 100M",
-    "unknown": "已知模型里没有它，请按模型的说明填写上下文窗口和是否支持思考等级",
-    "reasoning": "支持思考等级",
-    "reasoningTip": "打开后，对话框里可以为这个模型选择思考等级",
+    "contextTip": "模型一次能处理的 token 数，可写 128k、1M 或 128000（k 是一千，M 是一百万），留空表示未知。平台按它的一半决定每次带多少对话历史：越大记得越多，每轮用量也越多。",
+    "contextInvalid": "请写 token 数，如 128k、1M 或 128000，最多 100M",
+    "unknown": "已知模型里没有它，请按模型的说明填写上下文窗口和是否支持思考强度",
+    "reasoning": "支持思考强度",
+    "reasoningTip": "打开后，对话框里可以为这个模型选择思考强度",
     "save": "保存",
-    "cancel": "取消"
+    "cancel": "取消",
+    "contextPresets": "常用窗口"
   },
   "add": {
     "title": "添加提供方",
@@ -195,7 +198,9 @@
     "redirected_detail": "接口地址发生了重定向（{{status}}），出于安全不会跟随，请填写最终地址：{{detail}}",
     "unexpected_status": "模型服务返回了 {{status}}",
     "unexpected_status_detail": "模型服务返回了 {{status}}：{{detail}}",
-    "not_model_list": "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
+    "not_model_list": "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）",
+    "context_too_long": "请求超过了模型的上下文长度（{{status}}）。如果模型设置里的上下文窗口比模型实际支持的大，请调小",
+    "context_too_long_detail": "请求超过了模型的上下文长度（{{status}}）。如果模型设置里的上下文窗口比模型实际支持的大，请调小：{{detail}}"
   },
   "failed": "模型配置读取失败",
   "retry": "重试",

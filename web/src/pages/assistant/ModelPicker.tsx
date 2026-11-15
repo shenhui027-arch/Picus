@@ -1,22 +1,43 @@
-import { Brain, Check, ChevronDown, Search } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Brain, Check, ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
 import type { ModelOption } from './api';
+import type { Reasoning } from './types';
+
+/** Past this many models the menu opens on a search box. */
+const searchFrom = 7;
 
 /**
- * The model the next reply uses: a button with its name, opening a searchable list grouped by
- * provider. Arrow keys move through the list from the search box, Enter takes the highlighted one.
+ * The model the next reply uses and how hard it thinks, in one menu: a button with "model ·
+ * effort", opening the models (grouped by provider, searchable when there are many) and below them
+ * the thinking effort, whose levels open beside it. Arrow keys move through the list, Enter takes
+ * the highlighted one; on the effort row, the right arrow opens the levels.
  */
-export function ModelPicker({ models, value, defaultId, disabled, loading, onChange, onClosed }: { models: ModelOption[]; value: number | null; defaultId: number | null; disabled: boolean; loading: boolean; onChange: (id: number) => void; onClosed: () => void }) {
+export function ModelPicker({ models, value, defaultId, disabled, loading, reasoning, onChange, onReasoning, onClosed }: {
+  models: ModelOption[];
+  value: number | null;
+  defaultId: number | null;
+  disabled: boolean;
+  loading: boolean;
+  reasoning: Reasoning;
+  onChange: (id: number) => void;
+  onReasoning: (value: Reasoning) => void;
+  onClosed: () => void;
+}) {
   const { t } = useTranslation('assistant');
   const [open, setOpen] = useState(false);
+  const [levelsOpen, setLevelsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const effortRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const current = models.find(model => model.id === value);
+  const searchable = models.length >= searchFrom;
+  const supported = !!current?.reasoning && current.reasoning_levels.length > 0;
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -42,7 +63,25 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, onCha
     onChange(model.id);
     setOpen(false);
   }
+  function pickLevel(level: Reasoning) {
+    onReasoning(level);
+    setLevelsOpen(false);
+    setOpen(false);
+  }
+  function listKeys(event: KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'ArrowDown') {
+      if (active >= flat.length - 1 && supported) effortRef.current?.focus();
+      else setActive(index => Math.min(flat.length - 1, index + 1));
+    } else if (event.key === 'ArrowUp') setActive(index => Math.max(0, index - 1));
+    else if (event.key === 'Home') setActive(0);
+    else if (event.key === 'End') setActive(flat.length - 1);
+    else if (event.key === 'Enter') choose(flat[active]);
+    else return;
+    event.preventDefault();
+  }
 
+  const levelName = (level: Reasoning) => (level ? t(`reasoning.${level}`) : t('reasoning.auto'));
   let label = current?.name ?? '';
   if (loading) label = t('model.loading');
   else if (models.length === 0) label = t('model.empty');
@@ -53,62 +92,73 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, onCha
       onOpenChange={next => {
         setOpen(next);
         if (next) setQuery('');
+        else setLevelsOpen(false);
       }}
     >
       <PopoverTrigger asChild>
         <button
           type="button"
           disabled={disabled}
-          aria-label={t('model.label')}
-          className="inline-flex h-8 min-w-0 max-w-[240px] items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-muted motion-fast transition-colors hover:bg-panel-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+          aria-label={supported ? `${t('model.label')}: ${label} · ${levelName(reasoning)}` : `${t('model.label')}: ${label}`}
+          className="inline-flex h-8 min-w-0 max-w-[260px] items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-muted motion-fast transition-colors hover:bg-panel-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
         >
           <span className="truncate">{label}</span>
+          {supported && !loading && (
+            <span className={`shrink-0 font-normal ${reasoning ? 'text-accent-fg' : 'text-dim'}`}>· {reasoning ? t(`reasoning.${reasoning}`) : t('reasoning.autoShort')}</span>
+          )}
           <ChevronDown size={14} aria-hidden className="shrink-0 text-dim" />
         </button>
       </PopoverTrigger>
       <PopoverContent
         side="top"
         sideOffset={8}
-        className="flex w-[300px] flex-col overflow-hidden p-0"
+        className="flex w-[min(288px,calc(100vw-24px))] flex-col overflow-hidden p-0"
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          (searchable ? searchRef.current : listRef.current)?.focus();
+        }}
         onCloseAutoFocus={event => {
           event.preventDefault();
           onClosed();
         }}
       >
-        <label className="flex h-10 items-center gap-2 border-b border-line px-3">
-          <Search size={14} aria-hidden className="shrink-0 text-dim" />
-          <input
-            autoFocus
-            role="combobox"
-            aria-expanded
-            aria-controls={listId}
-            aria-activedescendant={flat[active] ? `${listId}-${flat[active].id}` : undefined}
-            placeholder={t('model.search')}
-            aria-label={t('model.search')}
-            value={query}
-            style={{ outline: 'none' }}
-            onChange={event => {
-              setQuery(event.target.value);
-              setActive(0);
-            }}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === 'ArrowDown') setActive(index => Math.min(flat.length - 1, index + 1));
-              else if (event.key === 'ArrowUp') setActive(index => Math.max(0, index - 1));
-              else if (event.key === 'Home') setActive(0);
-              else if (event.key === 'End') setActive(flat.length - 1);
-              else if (event.key === 'Enter') choose(flat[active]);
-              else return;
-              event.preventDefault();
-            }}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim"
-          />
-        </label>
-        <div ref={listRef} id={listId} role="listbox" aria-label={t('model.label')} className="flex max-h-72 flex-col overflow-y-auto p-1">
+        {searchable && (
+          <label className="flex h-10 items-center gap-2 border-b border-line px-3">
+            <Search size={14} aria-hidden className="shrink-0 text-dim" />
+            <input
+              ref={searchRef}
+              role="combobox"
+              aria-expanded
+              aria-controls={listId}
+              aria-activedescendant={flat[active] ? `${listId}-${flat[active].id}` : undefined}
+              placeholder={t('model.search')}
+              aria-label={t('model.search')}
+              value={query}
+              style={{ outline: 'none' }}
+              onChange={event => {
+                setQuery(event.target.value);
+                setActive(0);
+              }}
+              onKeyDown={listKeys}
+              className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim"
+            />
+          </label>
+        )}
+        <div
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label={t('model.label')}
+          // Without a search box the list itself takes the keys.
+          tabIndex={searchable ? -1 : 0}
+          aria-activedescendant={!searchable && flat[active] ? `${listId}-${flat[active].id}` : undefined}
+          onKeyDown={searchable ? undefined : listKeys}
+          className="flex max-h-72 flex-col overflow-y-auto p-1 outline-none"
+        >
           {flat.length === 0 && <p className="m-0 px-2.5 py-3 text-[13px] text-dim">{t('model.noMatch')}</p>}
           {groups.map(([provider, items]) => (
             <div key={provider} role="group" aria-label={provider} className="flex flex-col">
-              <span className="truncate px-2.5 pb-1 pt-2 text-[11px] font-medium leading-4 text-dim">{provider}</span>
+              {groups.length > 1 && <span className="truncate px-2.5 pb-1 pt-2 text-[11px] font-medium leading-4 text-dim">{provider}</span>}
               {items.map(model => {
                 const index = flat.indexOf(model);
                 const selected = model.id === value;
@@ -139,6 +189,93 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, onCha
               })}
             </div>
           ))}
+        </div>
+
+        <div className="border-t border-line p-1">
+          <Popover open={levelsOpen && supported} onOpenChange={setLevelsOpen}>
+            <PopoverTrigger asChild>
+              <button
+                ref={effortRef}
+                type="button"
+                disabled={!supported}
+                aria-haspopup="menu"
+                onKeyDown={event => {
+                  if (event.key === 'ArrowRight') {
+                    event.preventDefault();
+                    setLevelsOpen(true);
+                  } else if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    (searchable ? searchRef.current : listRef.current)?.focus();
+                  }
+                }}
+                className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 disabled:cursor-not-allowed disabled:text-dim disabled:hover:bg-transparent data-[state=open]:bg-panel-2"
+              >
+                <Brain size={14} aria-hidden className={reasoning && supported ? 'text-accent-fg' : 'text-dim'} />
+                <span>{t('reasoning.label')}</span>
+                <span className="ml-auto truncate text-xs text-muted">{supported ? levelName(reasoning) : ''}</span>
+                <ChevronRight size={14} aria-hidden className="shrink-0 text-dim" />
+              </button>
+            </PopoverTrigger>
+            {current && (
+              <PopoverContent
+                side="right"
+                align="end"
+                sideOffset={6}
+                className="flex w-[min(240px,calc(100vw-24px))] flex-col p-1"
+                onOpenAutoFocus={event => {
+                  event.preventDefault();
+                  const panel = event.currentTarget as HTMLElement | null;
+                  (panel?.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
+                }}
+                onCloseAutoFocus={event => {
+                  event.preventDefault();
+                  if (open) effortRef.current?.focus();
+                }}
+              >
+                <p className="m-0 px-2.5 pb-1.5 pt-1.5 text-xs leading-[18px] text-dim">{t('reasoning.hint')}</p>
+                <div
+                  role="menu"
+                  aria-label={t('reasoning.label')}
+                  onKeyDown={event => {
+                    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+                    const at = items.indexOf(document.activeElement as HTMLElement);
+                    let next: number;
+                    if (event.key === 'ArrowDown') next = Math.min(items.length - 1, at + 1);
+                    else if (event.key === 'ArrowUp') next = Math.max(0, at - 1);
+                    else if (event.key === 'Home') next = 0;
+                    else if (event.key === 'End') next = items.length - 1;
+                    else if (event.key === 'ArrowLeft') {
+                      event.preventDefault();
+                      setLevelsOpen(false);
+                      return;
+                    } else return;
+                    event.preventDefault();
+                    items[next]?.focus();
+                  }}
+                  className="flex flex-col"
+                >
+                  {(['', ...current.reasoning_levels] as Reasoning[]).map(level => (
+                    <div key={level || 'auto'} role="none" className={level === '' ? 'mb-1 border-b border-line pb-1' : ''}>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={reasoning === level}
+                        onClick={() => pickLevel(level)}
+                        className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
+                      >
+                        <span>{levelName(level)}</span>
+                        {level !== '' && level === current.reasoning_default && (
+                          <span className="rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">{t('reasoning.vendorDefault')}</span>
+                        )}
+                        <Check size={14} aria-hidden className={`ml-auto text-accent-fg ${reasoning === level ? '' : 'invisible'}`} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </PopoverContent>
+            )}
+          </Popover>
+          {current && !supported && <p className="m-0 px-2.5 pb-1.5 pt-0.5 text-[11px] leading-4 text-dim">{t('reasoning.unsupported')}</p>}
         </div>
       </PopoverContent>
     </Popover>

@@ -1,7 +1,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatNumber } from '../../lib/format';
+import { formatAgo, formatNumber } from '../../lib/format';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import type { Usage } from './types';
@@ -101,17 +101,22 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
         onPointerEnter={() => hover(true)}
         onPointerLeave={() => hover(false)}
       >
-        <div className="flex items-baseline gap-2">
-          <span className="font-medium text-fg">{t('usage.title')}</span>
+        <span className="font-medium text-fg">{t('usage.title')}</span>
+        <div className="-mb-1 flex items-baseline gap-2 text-[13px]">
+          <span className="text-muted">
+            {capacity > 0 && used > 0 ? (
+              <>{t('usage.used')} <span className={`tabular-nums font-medium ${tone(ratio)}`}>{percent}</span></>
+            ) : t('usage.used')}
+          </span>
           <span className="ml-auto tabular-nums text-muted">
             {used > 0 ? <span title={fullTokens(used)}>{formatTokens(used)}</span> : '—'}
-            {capacity > 0 && <span title={fullTokens(capacity)} className="text-dim"> / {formatTokens(capacity)}</span>}
+            <span className="text-dim"> / </span>
+            {capacity > 0 ? <span title={fullTokens(capacity)}>{formatTokens(capacity)}</span> : <span className="text-dim">{t('usage.unknown')}</span>}
           </span>
-          {capacity > 0 && <span className={`tabular-nums font-medium ${tone(ratio)}`}>{percent}</span>}
         </div>
         {reported && (
           <>
-            <div className="flex h-1.5 overflow-hidden rounded-full bg-panel-2" aria-hidden>
+            <div className="flex h-1 overflow-hidden rounded-full bg-panel-2" aria-hidden>
               {parts.map(part => {
                 const value = usage!.parts![part.key];
                 return value > 0 ? <span key={part.key} className={`${part.color} motion-slow transition-[width] [&+&]:ml-px`} style={{ width: `${(value / scale) * 100}%` }} /> : null;
@@ -133,6 +138,9 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
             {!reported && <span>{replied ? t('usage.noUsage') : t('usage.notYet')}</span>}
             {capacity === 0 && <span>{t('usage.unknownWindow')}</span>}
           </div>
+        )}
+        {usage?.compaction && usage.compaction.count > 0 && (
+          <p className="m-0 text-xs leading-[18px] text-dim">{t('usage.compacted', { count: usage.compaction.count, ago: formatAgo(usage.compaction.at) })}</p>
         )}
         {usage?.truncated_history && (
           <p className="m-0 flex gap-1.5 rounded-md bg-warn-soft px-2 py-1.5 text-xs leading-[18px] text-warn">

@@ -49,7 +49,7 @@
     "before_invalid": "before must be a message ID",
     "title_invalid": "The title can't be empty or too long",
     "content_invalid": "The message can't be empty or too long",
-    "reasoning_invalid": "The thinking effort can only be low, medium or high",
+    "reasoning_invalid": "The thinking effort can only be low, medium, high or max",
     "language_invalid": "The reply language can only be 简体中文, 繁體中文 or English",
     "question_not_found": "This message asks nothing",
     "question_closed": "This question was already answered, skipped or has expired",
@@ -75,17 +75,20 @@
     "default": "Default",
     "loading": "Loading models…",
     "empty": "No model",
-    "reasoning": "Supports thinking levels",
+    "reasoning": "Supports thinking effort",
     "window": "{{size}} context"
   },
   "reasoning": {
-    "label": "Thinking",
+    "label": "Thinking effort",
     "low": "Low",
-    "medium": "Mid",
+    "medium": "Medium",
     "high": "High",
-    "auto": "Thinking: model default",
-    "picked": "Thinking: {{level}} · click again for the default",
-    "unsupported": "This model is not set to take thinking levels; an admin can turn them on in the model settings"
+    "auto": "Model decides",
+    "unsupported": "This model is not set to take a thinking effort; an admin can turn it on in the model settings",
+    "max": "Max",
+    "autoShort": "Auto",
+    "hint": "Higher levels answer more thoroughly, and take longer and use more.",
+    "vendorDefault": "Default"
   },
   "knowledge": {
     "label": "Knowledge",
@@ -117,7 +120,10 @@
       "tools": "Tool definitions",
       "history": "Conversation",
       "tool_results": "Tool results"
-    }
+    },
+    "used": "Used",
+    "unknown": "unknown",
+    "compacted": "Earlier turns summarized {{count}} times · last {{ago}}"
   },
   "message": {
     "thinking": "Thinking",

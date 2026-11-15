@@ -58,7 +58,7 @@
     "empty": "No models yet",
     "defaultChat": "Chat default",
     "defaultInvestigation": "Investigation default",
-    "reasoning": "Supports reasoning effort",
+    "reasoning": "Supports thinking effort",
     "context": "Context window {{tokens}} tokens",
     "toggle": "Enable {{name}}",
     "more": "More actions",
@@ -68,7 +68,9 @@
     "unsetInvestigation": "Unset investigation default",
     "edit": "Edit",
     "delete": "Delete",
-    "added": "Models added: {{count}}"
+    "added": "Models added: {{count}}",
+    "contextUnknown": "Unknown",
+    "contextEdit": "Context window: {{value}}, click to change"
   },
   "discover": {
     "title": "Choose models to add",
@@ -93,13 +95,14 @@
     "context": "Context window",
     "contextPlaceholder": "Unknown",
     "contextUnit": "tokens",
-    "contextTip": "How many tokens the model takes at once. Write 128K, 1M or 128000 (K is a thousand, M a million); leave empty if unknown.",
-    "contextInvalid": "Enter a token count such as 128K, 1M or 128000, up to 100M",
-    "unknown": "This model is not among the known ones; set its context window and thinking levels from the model's documentation",
-    "reasoning": "Supports reasoning effort",
-    "reasoningTip": "When on, the chat box offers a reasoning effort for this model",
+    "contextTip": "How many tokens the model takes at once. Write 128k, 1M or 128000 (k is a thousand, M a million); leave empty if unknown. Half of it decides how much of the conversation goes with each reply: larger remembers more and costs more per turn.",
+    "contextInvalid": "Enter a token count such as 128k, 1M or 128000, up to 100M",
+    "unknown": "This model is not among the known ones; set its context window and whether it takes a thinking effort from the model's documentation",
+    "reasoning": "Supports thinking effort",
+    "reasoningTip": "When on, the chat box offers a thinking effort for this model",
     "save": "Save",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "contextPresets": "Common windows"
   },
   "add": {
     "title": "Add provider",
@@ -195,7 +198,9 @@
     "redirected_detail": "The base URL redirected ({{status}}). Redirects aren't followed for safety; enter the final URL: {{detail}}",
     "unexpected_status": "The model service returned {{status}}",
     "unexpected_status_detail": "The model service returned {{status}}: {{detail}}",
-    "not_model_list": "This URL didn't return a model list. Check the base URL (OpenAI-compatible services usually need /v1)."
+    "not_model_list": "This URL didn't return a model list. Check the base URL (OpenAI-compatible services usually need /v1).",
+    "context_too_long": "The request is longer than the model's context ({{status}}). If the context window in the model settings is larger than the model really takes, lower it.",
+    "context_too_long_detail": "The request is longer than the model's context ({{status}}). If the context window in the model settings is larger than the model really takes, lower it: {{detail}}"
   },
   "failed": "Couldn't load the model configuration",
   "retry": "Retry",

@@ -1,4 +1,4 @@
-import { ArrowUp, BookOpen, Boxes, Brain, ChartLine, Container, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, BookOpen, Boxes, ChartLine, Container, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -58,53 +58,6 @@ function ToolsButton({ useKnowledge }: { useKnowledge: boolean }) {
         </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-const levels = ['low', 'medium', 'high'] as const;
-
-/**
- * Low / mid / high thinking as one segmented control; nothing picked leaves it to the model, and
- * clicking the picked level again goes back to that. Off (with the reason on hover) when the model
- * cannot take a level.
- */
-function ReasoningControl({ value, supported, onChange }: { value: Reasoning; supported: boolean; onChange: (value: Reasoning) => void }) {
-  const { t } = useTranslation('assistant');
-  const index = levels.indexOf(value as (typeof levels)[number]);
-  const hint = !supported ? t('reasoning.unsupported') : value ? t('reasoning.picked', { level: t(`reasoning.${value}`) }) : t('reasoning.auto');
-  return (
-    <Tooltip content={hint}>
-      <div
-        role="radiogroup"
-        aria-label={t('reasoning.label')}
-        aria-disabled={!supported}
-        tabIndex={supported ? undefined : 0}
-        className={`relative inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg pl-2 pr-0.5 ${supported ? '' : 'cursor-not-allowed opacity-45'}`}
-      >
-        <Brain size={14} aria-hidden className={`mr-1 shrink-0 motion-fast transition-colors ${supported && value ? 'text-accent-fg' : 'text-dim'}`} />
-        <span className="relative grid grid-cols-3 rounded-md bg-panel-2/60 p-0.5">
-          {/* The picked level's backdrop slides between the segments. */}
-          <span
-            aria-hidden
-            className={`absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-[5px] bg-line-strong motion-base transition-[transform,opacity] ${index >= 0 && supported ? 'opacity-100' : 'opacity-0'}`}
-            style={{ transform: `translateX(${Math.max(index, 0) * 100}%)` }}
-          />
-          {levels.map(level => (
-            <button
-              key={level}
-              type="button"
-              role="radio"
-              aria-checked={value === level}
-              disabled={!supported}
-              onClick={() => onChange(value === level ? '' : level)}
-              className={`relative z-10 h-6 min-w-7 rounded-[5px] px-1.5 text-xs font-medium motion-fast transition-colors disabled:cursor-not-allowed ${value === level && supported ? 'text-fg' : 'text-dim hover:text-muted'}`}
-            >
-              {t(`reasoning.${level}`)}
-            </button>
-          ))}
-        </span>
-      </div>
-    </Tooltip>
   );
 }
 
@@ -351,14 +304,16 @@ export function Composer({
               defaultId={defaultId}
               loading={modelsLoading}
               disabled={missing || models.length === 0}
+              reasoning={model?.reasoning ? settings.reasoning : ''}
               onChange={id => {
                 const next = models.find(item => item.id === id);
-                // A level the new model cannot take is not kept as if it applied.
-                onSettings(next && !next.reasoning ? { modelId: id, reasoning: '' } : { modelId: id });
+                // An effort the new model does not offer is not kept as if it applied.
+                const keeps = !!next?.reasoning && (settings.reasoning === '' || next.reasoning_levels.includes(settings.reasoning));
+                onSettings(keeps ? { modelId: id } : { modelId: id, reasoning: '' });
               }}
+              onReasoning={reasoning => onSettings({ reasoning })}
               onClosed={() => inputRef.current?.focus()}
             />
-            <ReasoningControl value={settings.reasoning} supported={!!model?.reasoning} onChange={reasoning => onSettings({ reasoning })} />
             <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
             <KnowledgeToggle value={settings.useKnowledge} onChange={useKnowledge => onSettings({ useKnowledge })} />
             <ToolsButton useKnowledge={settings.useKnowledge} />

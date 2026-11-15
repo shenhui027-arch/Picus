@@ -136,7 +136,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
   const [search, setSearch] = useState('');
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Record<string, Capability>>({});
-  // Context window and thinking levels as the admin set them; until then, what the service or the table says.
+  // Context window and thinking effort as the admin set them; until then, what the service or the table says.
   const [specs, setSpecs] = useState<Record<string, { context: string; reasoning: boolean }>>({});
   const specOf = (item: Discovered) => specs[item.model] ?? { context: tokenInput(item.context_window), reasoning: item.reasoning };
   const setSpec = (item: Discovered, patch: Partial<{ context: string; reasoning: boolean }>) =>

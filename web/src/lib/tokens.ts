@@ -3,15 +3,19 @@ import { formatNumber } from './format';
 /** The largest context window the server takes. */
 export const maxTokens = 100_000_000;
 
+/** Context windows offered as one-click choices where a window is set. */
+export const tokenPresets = [64_000, 128_000, 200_000, 256_000, 1_000_000] as const;
+
 /**
- * A token count the way model pages write it, "128K" or "1.05M", in every language alike (never
- * "万"): K is a thousand, M a million, three significant digits.
+ * A token count the way it is written everywhere in the product, in every language alike (never
+ * "万"): a lower-case k for thousands, an upper-case M for millions, at most one decimal —
+ * 467.5k, 128k, 1M.
  */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(n);
-  const thousands = Number((n / 1000).toPrecision(3));
-  if (n < 1_000_000 && thousands < 1000) return `${thousands}K`;
-  return `${Number((n / 1_000_000).toPrecision(3))}M`;
+  const thousands = Math.round(n / 100) / 10;
+  if (thousands < 1000) return `${thousands}k`;
+  return `${Math.round(n / 100_000) / 10}M`;
 }
 
 /** The exact count with the language's separators, for a tooltip: "1,048,576". */
@@ -19,16 +23,16 @@ export function fullTokens(n: number): string {
   return formatNumber(n);
 }
 
-/** A count as it goes into a field: "128K", "1M" or "1.05M" when that is exact, the digits otherwise; "" for 0 (not known). */
+/** A count as it goes into a field: "128k", "1M" or "1.05M" when that is exact, the digits otherwise; "" for 0 (not known). */
 export function tokenInput(n: number): string {
   if (n <= 0) return '';
   if (n % 1000 !== 0) return String(n);
-  return n >= 1_000_000 ? `${n / 1_000_000}M` : `${n / 1000}K`;
+  return n >= 1_000_000 ? `${n / 1_000_000}M` : `${n / 1000}k`;
 }
 
 /**
- * Reads what was typed into a token field: digits (separators allowed) or a number with K or M,
- * "128K", "1.5M", "131072". Empty is 0, not known. null when it is not a whole count up to maxTokens.
+ * Reads what was typed into a token field: digits (separators allowed) or a number with k or M,
+ * "128k", "1.5M", "131072". Empty is 0, not known. null when it is not a whole count up to maxTokens.
  */
 export function parseTokens(text: string): number | null {
   const value = text.trim().replace(/[\s,_]/g, '');

@@ -13,7 +13,7 @@ import {
   type Capability, type Defaults, type Model, type Provider, type Purpose,
 } from './api';
 import { DiscoverDialog, EditModelDialog } from './dialogs';
-import { CapabilitySelect, ModelSpecFields } from './parts';
+import { CapabilitySelect, ContextWindowButton, ModelSpecFields } from './parts';
 
 /** The right pane: one provider's name and switch, how to reach it, and its models. */
 export function ProviderDetail({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
@@ -450,7 +450,13 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
           <span tabIndex={0} className="shrink-0 text-dim"><Brain size={14} aria-label={t('models.reasoning')} /></span>
         </Tooltip>
       )}
-      {model.context_window > 0 && (
+      {model.capability === 'chat' ? (
+        <ContextWindowButton
+          value={model.context_window}
+          saving={update.isPending && update.variables.context_window !== undefined}
+          onSave={(tokens, done) => update.mutate({ id: model.id, context_window: tokens }, { onSuccess: done, onError: error => toast({ title: error.message, tone: 'bad' }) })}
+        />
+      ) : model.context_window > 0 && (
         <Tooltip content={t('models.context', { tokens: fullTokens(model.context_window) })}>
           <span tabIndex={0} className="w-12 shrink-0 text-right text-xs tabular-nums text-dim">{formatTokens(model.context_window)}</span>
         </Tooltip>
