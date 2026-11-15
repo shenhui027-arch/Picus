@@ -682,3 +682,53 @@ func TestBatchOutageIsPerHost(t *testing.T) {
 		t.Fatal("not cleared")
 	}
 }
+
+// A build the configuration moved away from says so in the status, with the day it is deleted:
+// the console must not keep showing it as being built.
+func TestStatusShowsAnAbandonedBuild(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	if code := e.action("rebuild", "{}"); code != http.StatusOK {
+		t.Fatalf("rebuild: %d", code)
+	}
+	building := e.space("building")
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET abandoned_at = now() - interval '1 day' WHERE id = $1`, building.ID); err != nil {
+		t.Fatal(err)
+	}
+	type space struct {
+		ID          int64      `json:"id"`
+		State       string     `json:"state"`
+		AbandonedAt *time.Time `json:"abandoned_at"`
+		PurgeAt     *time.Time `json:"purge_at"`
+	}
+	abandoned := func() space {
+		t.Helper()
+		var status struct {
+			Spaces []space `json:"spaces"`
+		}
+		decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+		var found space
+		for _, sp := range status.Spaces {
+			switch {
+			case sp.ID == building.ID:
+				found = sp
+			case sp.AbandonedAt != nil || sp.PurgeAt != nil:
+				t.Fatalf("%s space marked abandoned: %+v", sp.State, sp)
+			}
+		}
+		return found
+	}
+	// A rebuild of the active space's own model is kept with it: no date to be deleted on, as
+	// reconcileSpaces would not delete it.
+	if sp := abandoned(); sp.AbandonedAt == nil || sp.PurgeAt != nil {
+		t.Fatalf("abandoned rebuild of the active model: %+v", sp)
+	}
+	// A build of another model goes after the rollback window.
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET model = 'another-model' WHERE id = $1`, building.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sp := abandoned(); sp.AbandonedAt == nil || sp.PurgeAt == nil || sp.PurgeAt.Sub(*sp.AbandonedAt) != rollbackWindow {
+		t.Fatalf("abandoned build of another model: %+v", sp)
+	}
+}
