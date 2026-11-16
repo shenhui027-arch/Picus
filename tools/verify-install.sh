@@ -126,8 +126,7 @@ cookie=$(wget -q -S -O /dev/null --header "$json" --post-data '{"username":"admi
 test -n "$cookie"
 wget -q -O /dev/null --header "$json" --header "Cookie: $cookie" \
   --post-data '{"name":"VerifyInstallRule","expr":"vector(1) > 2","for":"1m","severity":"warning","summary":"verify"}' "$api/alert-rules"
-cd /opt/picus
-docker compose exec -T prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep VerifyInstallRule > /dev/null
+docker exec prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep VerifyInstallRule > /dev/null
 ls -ln /srv/picus-data/prometheus-rules
 EOS
 
