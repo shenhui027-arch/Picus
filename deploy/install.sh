@@ -229,7 +229,34 @@ wait_healthy() {
   done
 }
 
-up() { dc up -d --pull never --no-build --remove-orphans; }
+up() {
+  set -- --pull never --no-build --remove-orphans
+  if [ -n "$(env_get PICUS_DATA_ROOT)" ]; then
+    dc up --no-start "$@"
+    share_data_labels
+  fi
+  dc up -d "$@"
+}
+
+# With --data-dir on an SELinux host. When compose creates a container on an empty volume, Docker copies the
+# image's directory into it together with its SELinux label, which carries that container's own MCS
+# categories. Docker relabels a plain named volume whenever a container starts, but not a volume bound to a
+# host directory, so every other container on it is denied: tempo-init (tempo is created before it starts),
+# Prometheus reading the rules picus writes, any container recreated later. The policy does not even audit
+# the denial. So, between creating and starting the containers, the directories get the label Docker gives a
+# shared volume: the containers' file label without categories. Files created in them later inherit it.
+share_data_labels() {
+  id=$(dc ps -aq picus) && [ -n "$id" ] || return 0
+  label=$(docker inspect -f '{{.MountLabel}}' "$id")
+  [ -n "$label" ] || return 0 # Docker runs without SELinux labels
+  shared=$(printf '%s' "$label" | cut -d: -f1-3):s0
+  root=$(env_get PICUS_DATA_ROOT)
+  for v in $VOLUMES; do
+    # A copied label is the only way categories get there; a directory without them is shared already.
+    case $(stat -c %C "$root/$v" 2> /dev/null) in '' | *:s0) continue ;; esac
+    chcon -R "$shared" "$root/$v" || die "无法把数据目录 $root/$v 的 SELinux 标签改为 $shared。"
+  done
+}
 
 # The shell reads a running script as it goes: a new file renamed over it leaves the open one intact.
 put_file() { cp "$1" "$2.tmp" && mv "$2.tmp" "$2"; }

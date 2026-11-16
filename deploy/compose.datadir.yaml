@@ -1,5 +1,6 @@
 # Layered over compose.yaml by install.sh --data-dir: each volume lives in a directory under
-# PICUS_DATA_ROOT, which install.sh creates beforehand.
+# PICUS_DATA_ROOT, which install.sh creates beforehand. Docker does not relabel such a volume for SELinux,
+# so install.sh gives the directories a label all containers share before it starts them (share_data_labels).
 volumes:
   picus-data:
     driver: local
