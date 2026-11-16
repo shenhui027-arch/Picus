@@ -1,7 +1,10 @@
 # Builds the single picus image: the console is compiled first and embedded into the Go binary.
 # Build context is the repository root.
 
-FROM node:22-alpine AS web
+# Debian (glibc) rather than Alpine: musl 1.2.6 implements pwrite() with pwritev2(), which kernels before 4.6
+# lack and Docker's seccomp profile there rejects with EPERM, so pnpm's SQLite store index fails with
+# "disk I/O error" on such hosts. glibc calls pwrite64 directly. Only the static dist/ leaves this stage.
+FROM node:22-bookworm-slim AS web
 WORKDIR /src/web
 RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
