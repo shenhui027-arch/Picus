@@ -73,7 +73,7 @@ docker exec $ID-a sh -c "cd $PKG && POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x
 OPTIONS="--registry $ID-registry:5000 --data-dir /srv/picus-data --grafana-port 127.0.0.1:5281"
 INSTALL="sh $PKG/install.sh install $OPTIONS"
 CTL="sh /opt/picus/install.sh"
-psql_a() { in_a "cd /opt/picus && docker compose exec -T postgres psql -U picus -d picus -Atc \"$1\"" | tr -d '\r'; }
+psql_a() { in_a "docker exec postgres psql -U picus -d picus -Atc \"$1\"" | tr -d '\r'; }
 
 say "A: refusals before anything is touched"
 in_a "docker run -d --name squatter -p 5280:80 $ID-registry:5000/alpine:3.21 sleep 600 >/dev/null"
