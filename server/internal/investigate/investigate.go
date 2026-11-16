@@ -43,6 +43,7 @@ type Runner interface {
 	Run(ctx context.Context, req agent.Request) (agent.Result, error)
 	Steps(ctx context.Context, runID int64) ([]agent.Step, error)
 	FindSteps(ctx context.Context, runID int64, q agent.StepQuery) (agent.StepPage, error)
+	PruneSteps(ctx context.Context, runID int64, keep []int64) (int64, error)
 }
 
 // investigator is who an investigation acts for: a viewer; each tool enforces its own permissions.
@@ -64,6 +65,7 @@ type Module struct {
 	language  string // of automatic investigations, and of manual ones that named none
 	booted    time.Time
 	proposals func(reportID int64, requestedBy string) agent.Tool
+	retention time.Duration // how long the process of a finished investigation is kept; see purge.go
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
@@ -83,10 +85,12 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
-		retrying: map[int64]agent.Retry{},
+		retrying: map[int64]agent.Retry{}, retention: defaultRetention,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
+	jobs.AddWorker[purgeArgs](queue, purgeWorker{m: m})
+	queue.AddPeriodic(purgeInterval, purgeArgs{})
 	return m
 }
 
@@ -105,6 +109,13 @@ func (m *Module) Stop(ctx context.Context) {
 // SetLocation sets the time zone in which the incident's times are written for the model (the
 // site's time zone). Call it before the queue starts.
 func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
+
+// SetRetention sets how long the process of a finished investigation is kept. Call it before the queue starts.
+func (m *Module) SetRetention(d time.Duration) {
+	if d > 0 {
+		m.retention = d
+	}
+}
 
 // SetLanguage sets the language reports are written in when no person asked for one.
 func (m *Module) SetLanguage(language string) { m.language = language }

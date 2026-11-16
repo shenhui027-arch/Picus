@@ -61,6 +61,9 @@ type Report struct {
 	ReviewedByName string        `json:"reviewed_by_name"`
 	ReviewedAt     *time.Time    `json:"reviewed_at"`
 	ReviewNote     string        `json:"review_note"`
+	// ProcessPurgedAt is when the steps of the run were deleted after the retention period; the
+	// calls the evidence and candidates point at stay.
+	ProcessPurgedAt *time.Time `json:"process_purged_at"`
 	// TruncatedFields names the fields the platform cut short as the report was stored: a text field
 	// ("root_cause", "evidence[2].finding", indexes from 0) or a whole list ("evidence", "gaps").
 	TruncatedFields []string `json:"truncated_fields"`

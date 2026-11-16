@@ -307,3 +307,18 @@ func (e *Engine) DeleteRuns(ctx context.Context, db Execer, runIDs []int64) erro
 	}
 	return nil
 }
+
+// PruneSteps deletes the steps of run runID except keep and the steps they were taken under, so
+// what a kept step points back to stays whole. The run's own row and its totals stay.
+func (e *Engine) PruneSteps(ctx context.Context, runID int64, keep []int64) (int64, error) {
+	tag, err := e.pool.Exec(ctx, `DELETE FROM agent_steps WHERE run_id = $1 AND id NOT IN (
+		WITH RECURSIVE kept AS (
+			SELECT id, parent_step_id FROM agent_steps WHERE run_id = $1 AND id = ANY($2)
+			UNION
+			SELECT s.id, s.parent_step_id FROM agent_steps s JOIN kept ON s.id = kept.parent_step_id
+		) SELECT id FROM kept)`, runID, keep)
+	if err != nil {
+		return 0, fmt.Errorf("prune agent steps: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}

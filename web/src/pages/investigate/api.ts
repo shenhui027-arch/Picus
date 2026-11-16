@@ -55,6 +55,8 @@ export interface Report {
   reviewed_by_name: string;
   reviewed_at: string | null;
   review_note: string;
+  /** When the steps of the run were deleted after the retention period; the calls evidence and candidates point at stay. */
+  process_purged_at?: string | null;
   /** The candidate the report chose ("C1"); absent or empty on older reports. */
   candidate?: string;
   refutation?: string;

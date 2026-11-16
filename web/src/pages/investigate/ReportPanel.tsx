@@ -357,7 +357,9 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
   const candidates = useLatestStep(report.id, 'get_rca_candidates', report.run_id !== null && !active && status !== 'skipped');
   const evidenceIds = useMemo(() => [...new Set(evidence.map(item => item.step_id).filter(id => id > 0))].sort((a, b) => a - b), [evidence]);
   const steps = useStepsById(report.id, evidenceIds, wantSteps);
-  const pages = useStepPages(report.id, showProcess, active);
+  // A process deleted after the retention period is not asked for.
+  const purged = report.process_purged_at != null;
+  const pages = useStepPages(report.id, showProcess && !purged, active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | null>(null);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
@@ -483,7 +485,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
               {history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}
               {report.model_name && <span className="text-xs text-dim sm:ml-auto">{t('modelName', { name: report.model_name })}</span>}
             </div>
-            <Expand open={showProcess}><Process pages={pages} active={active} /></Expand>
+            <Expand open={showProcess}>{purged ? <p className="m-0 text-[13px] text-dim">{t('processPurged')}</p> : <Process pages={pages} active={active} />}</Expand>
           </div>
         )}
         {status === 'skipped' && history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}

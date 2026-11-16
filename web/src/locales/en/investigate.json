@@ -85,6 +85,7 @@
   "processFailed": "Couldn't load the investigation: {{message}}",
   "processEmptyRunning": "No steps recorded yet.",
   "processEmpty": "This investigation left no step records.",
+  "processPurged": "The step record passed its retention period and was deleted. Evidence and candidates are kept.",
   "processEarlier_one": "Load earlier steps · 1 more",
   "processEarlier_other": "Load earlier steps · {{count}} more",
   "arguments": "Arguments",

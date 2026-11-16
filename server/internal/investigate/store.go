@@ -47,14 +47,14 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 
 const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
 	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, actions, tool_calls, duration_ms,
-	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params`
+	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params, process_purged_at`
 
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
 	var ruledOut, evidence, gaps, actions, traceResume, truncated, reasonParams []byte
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
-		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams)
+		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
