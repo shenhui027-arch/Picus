@@ -15,7 +15,7 @@ until [ -n "$LOCK" ]; do
 done
 echo "LOCK=$LOCK $(date)"
 NET=codeeval-net; PG=codeeval-pg
-cleanup() { docker rm -f $PG >/dev/null 2>&1; docker network rm $NET >/dev/null 2>&1; rm -f "$REPO/server/internal/knowledge/zz_codeeval_test.go"; rmdir /c/rt/locks/$LOCK; echo "released $LOCK"; }
+cleanup() { docker rm -fv $PG >/dev/null 2>&1; docker network rm $NET >/dev/null 2>&1; rm -f "$REPO/server/internal/knowledge/zz_codeeval_test.go"; rmdir /c/rt/locks/$LOCK; echo "released $LOCK"; }
 trap cleanup EXIT
 cp "$SP/codeeval_test.go.txt" "$REPO/server/internal/knowledge/zz_codeeval_test.go"
 docker network create $NET >/dev/null && docker run -d --name $PG --network $NET -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=x -e POSTGRES_DB=picus pgvector/pgvector:pg17 >/dev/null || exit 1
