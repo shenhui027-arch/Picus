@@ -3,8 +3,6 @@ services:
   picus:
     image: ${PICUS_REGISTRY:-}picus/picus:${PICUS_VERSION:?在 .env 里设置 PICUS_VERSION}
     build: !reset null
-    environment:
-      PICUS_COOKIE_SECURE: ${PICUS_COOKIE_SECURE:-false}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 5s

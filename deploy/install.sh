@@ -63,8 +63,27 @@ usage() {
 EOF
 }
 
-# All compose calls run in the install directory, so its .env supplies the project name and files.
-dc() { (cd "$DIR" && docker compose "$@"); }
+# compose_in <directory with the compose files> <compose arguments...>: compose with the installation's
+# .env, project name and files. Whether compose takes COMPOSE_FILE and COMPOSE_PROJECT_NAME from an env
+# file depends on its version and on how it is called (2.27 ignores them with --env-file), so both are
+# passed on the command line.
+compose_in() {
+  (
+    cd "$1" || exit 1
+    shift
+    files=$(env_get COMPOSE_FILE) project=$(env_get COMPOSE_PROJECT_NAME)
+    n=$#
+    set -f
+    IFS=:
+    for f in $files; do set -- "$@" -f "$f"; done
+    unset IFS
+    # The caller's arguments go after the -f options.
+    while [ "$n" -gt 0 ]; do set -- "$@" "$1"; shift; n=$((n - 1)); done
+    exec docker compose --env-file "$DIR/.env" -p "$project" "$@"
+  )
+}
+
+dc() { compose_in "$DIR" "$@"; }
 
 env_get() {  # env_get KEY [FILE]: the last value of KEY, read the way compose reads .env
   K=$1 awk -v q="'" 'index($0, ENVIRON["K"] "=") == 1 { v = substr($0, length(ENVIRON["K"]) + 2) }
@@ -252,7 +271,7 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
 }
 
 # Lists the images the package's compose files need for $VERSION, with the installation's settings.
-release_images() { (cd "$PKG" && PICUS_VERSION=$VERSION docker compose --env-file "$DIR/.env" config --images); }
+release_images() { (export PICUS_VERSION="$VERSION" && compose_in "$PKG" config --images); }
 
 prepare_images() {  # prepare_images <registry prefix>
   [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
