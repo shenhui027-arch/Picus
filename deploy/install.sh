@@ -610,6 +610,9 @@ PICUS_ADMIN_PASSWORD=
 PICUS_PUBLIC_URL=
 # 浏览器能访问到的 Grafana 地址，控制台里「在 Grafana 打开」用它；留空则该按钮不可用。
 PICUS_GRAFANA_PUBLIC_URL=
+# Kubernetes 上 Edge DaemonSet 的镜像，即发布包里的 images/picus-edge-<版本>.tar.gz（导入方法见 docs/Edge-Kubernetes.md）。
+# 集群从别处拉取时改成那里的名字；保持 <镜像仓库前缀>picus/picus-edge:<版本> 时，upgrade / rollback 跟着改版本。
+PICUS_EDGE_IMAGE=${REGISTRY}picus/picus-edge:$VERSION
 # 经 https 访问控制台时改成 true。
 PICUS_COOKIE_SECURE=false
 
@@ -624,6 +627,12 @@ EOF
   )
   mv "$DIR/.env.tmp" "$DIR/.env"
   chmod 600 "$DIR/.env"
+}
+
+# The DaemonSet image follows the platform version while it is the one the package ships, or not set yet.
+follow_edge_image() {  # follow_edge_image <old version> <new version>
+  shipped="$(env_get PICUS_REGISTRY)picus/picus-edge"
+  case $(env_get PICUS_EDGE_IMAGE) in "" | "$shipped:$1") env_set PICUS_EDGE_IMAGE "$shipped:$2" ;; esac
 }
 
 cmd_upgrade() {
@@ -662,6 +671,7 @@ cmd_upgrade() {
 它会用 $BACKUP_PATH 恢复数据库，并换回旧版本的文件。"
   copy_release replace
   env_set PICUS_VERSION "$VERSION"
+  follow_edge_image "$from" "$VERSION"
   up
   wait_healthy || exit 1
   FAIL_HINT=""
@@ -699,6 +709,7 @@ cmd_rollback() {
   done
   [ ! -d "$prev/config" ] || replace_config "$prev/config"
   printf '%s\n' "$to" > "$DIR/VERSION"
+  follow_edge_image "$(env_get PICUS_VERSION)" "$to"
   env_set PICUS_VERSION "$to"
   up
   wait_healthy || exit 1
@@ -793,20 +804,26 @@ cmd_bundle() {
   need_version
   verify_pkg
   out=${OUTPUT:-picus-$VERSION-images-$(arch).tar.gz}
-  tarball="$PKG/images/picus-$VERSION.tar.gz"
   set -- -f compose.yaml -f compose.release.yaml
   [ -z "$NO_OBS" ] || set -- "$@" -f compose.external-observability.yaml
   # The passwords are placeholders: only the image names are read.
   images=$(cd "$PKG" && PICUS_DB_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x PICUS_VERSION=$VERSION PICUS_REGISTRY='' \
     docker compose "$@" config --images) || die "无法解析 compose 配置。"
+  # Nothing here runs the Edge image, but an offline Kubernetes cluster needs it (docs/Edge-Kubernetes.md).
+  images="$images picus/picus-edge:$VERSION"
   for img in $images; do
-    if [ "$img" = "picus/picus:$VERSION" ] && [ -f "$tarball" ]; then
-      # The package's own image wins over a same-named one already on this machine.
-      docker load -i "$tarball"
+    case $img in
+      "picus/picus:$VERSION") own=picus-$VERSION.tar.gz ;;
+      "picus/picus-edge:$VERSION") own=picus-edge-$VERSION.tar.gz ;;
+      *) own="" ;;
+    esac
+    if [ -n "$own" ] && [ -f "$PKG/images/$own" ]; then
+      # The package's own images win over same-named ones already on this machine.
+      docker load -i "$PKG/images/$own"
     elif docker image inspect "$img" > /dev/null 2>&1; then
       :
-    elif [ "$img" = "picus/picus:$VERSION" ]; then
-      die "本机没有 $img，发布包里也没有 images/picus-$VERSION.tar.gz。"
+    elif [ -n "$own" ]; then
+      die "本机没有 $img，发布包里也没有 images/$own。"
     else
       docker pull "$img" || die "拉取镜像 $img 失败。"
     fi

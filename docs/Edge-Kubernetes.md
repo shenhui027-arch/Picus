@@ -6,16 +6,35 @@ Edge 以 DaemonSet 运行，每个节点一个，采集节点自己的资源，�
 
 ## 前提
 
-- 平台已配置两个环境变量：`PICUS_PUBLIC_URL`（节点访问 Picus 用的地址）和 `PICUS_EDGE_IMAGE`（Edge 镜像），写在安装目录的 `.env` 里（见 [部署.md](部署.md) 第 16 节）。没配置时下载清单会返回 409（`devices.daemonset_not_configured`）。`PICUS_PUBLIC_URL` 要用节点和集群 DNS 都能解析的名字或 IP；它是 `http://` 时清单会让 Edge 以明文连接，凭据和上报数据明文传输，只应在可信内网里这样用。
-- 集群每个节点都能访问 `PICUS_PUBLIC_URL`（Edge 只出不进），并拉得到 Edge 镜像。仓库里的 `deploy/Dockerfile` 有 `edge` 构建目标，自己构建并推到你的镜像仓库：
-
-  ```bash
-  docker build -f deploy/Dockerfile --target edge -t <仓库>/picus-edge:<版本> .
-  docker push <仓库>/picus-edge:<版本>
-  ```
-
-  镜像要和平台版本相近；私有仓库自行配置拉取凭据。
+- 平台已配置两个环境变量：`PICUS_PUBLIC_URL`（节点访问 Picus 用的地址）和 `PICUS_EDGE_IMAGE`（Edge 镜像），写在安装目录的 `.env` 里（见 [部署.md](部署.md) 第 16 节）。`install.sh` 装的平台 `PICUS_EDGE_IMAGE` 默认是 `picus/picus-edge:<版本>`（用了 `--registry` 时带上仓库前缀），即发布包里带的镜像。没配置时下载清单会返回 409（`devices.daemonset_not_configured`）。`PICUS_PUBLIC_URL` 要用节点和集群 DNS 都能解析的名字或 IP；它是 `http://` 时清单会让 Edge 以明文连接，凭据和上报数据明文传输，只应在可信内网里这样用。
+- 集群每个节点都能访问 `PICUS_PUBLIC_URL`（Edge 只出不进），并拿得到 Edge 镜像：发布包里的 `images/picus-edge-<版本>.tar.gz` 就是它（离线镜像包里也有），导入方法见下一节，节点不需要连外网。镜像版本与平台一致。
 - 有权限创建命名空间、Secret、DaemonSet 的 `kubectl`。
+
+## 离线安装：导入 Edge 镜像
+
+二选一。镜像标签不是 `latest`，节点上已有时不会再去拉取。
+
+**推到内网镜像仓库**（在任意装了 Docker、能连到仓库的机器上，`<版本>` 换成发布包的版本）：
+
+```bash
+docker load -i images/picus-edge-<版本>.tar.gz
+docker tag picus/picus-edge:<版本> registry.example.com/picus/picus-edge:<版本>
+docker push registry.example.com/picus/picus-edge:<版本>
+```
+
+然后在平台的 `.env` 里设 `PICUS_EDGE_IMAGE=registry.example.com/picus/picus-edge:<版本>`，执行 `sh /opt/picus/install.sh start`。私有仓库要认证时自行给集群配置拉取凭据。
+
+**直接导入每个节点的容器运行时**（没有仓库时；每个节点都要做，包括以后新加的节点）。把镜像文件拷到节点上：
+
+```bash
+gunzip -c picus-edge-<版本>.tar.gz | ctr -n k8s.io images import -        # containerd
+gunzip -c picus-edge-<版本>.tar.gz | k3s ctr images import -              # k3s 自带的 containerd
+gunzip -c picus-edge-<版本>.tar.gz | docker load                          # Docker 作运行时的节点
+```
+
+导入后的名字是 `docker.io/picus/picus-edge:<版本>`，与清单里的 `picus/picus-edge:<版本>` 是同一个，`PICUS_EDGE_IMAGE` 保持默认即可。`crictl images | grep picus-edge` 可以核对。
+
+也可以从源码自己构建：`docker build -f deploy/Dockerfile --target edge -t <仓库>/picus-edge:<版本> .`。
 
 ## 不要与主机版 Edge 混装
 
@@ -102,7 +121,7 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 
 ## 升级
 
-改 `PICUS_EDGE_IMAGE` 后重新下载清单，再 `kubectl apply -f picus-edge.yaml`。滚动更新，同一时间最多一个节点的 Edge 重启。
+平台用 `install.sh upgrade` 升级后，`PICUS_EDGE_IMAGE` 若还是默认名字会跟着换成新版本；推到了别的仓库则改成新版本的名字并 `start`。按上一节导入新版本的 Edge 镜像，重新下载清单，再 `kubectl apply -f picus-edge.yaml`。滚动更新，同一时间最多一个节点的 Edge 重启。
 
 ## 卸载
 

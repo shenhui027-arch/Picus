@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds a release package under dist/: the platform image, install.sh, the compose files, config and SHA256SUMS.
+# Builds a release package under dist/: the platform image, the Edge image (for the Kubernetes DaemonSet),
+# install.sh, the compose files, config and SHA256SUMS.
 # With --bundle it also saves every image the package needs into one file, for offline installs.
 # Usage: tools/release.sh <version> [--bundle]
 set -euo pipefail
@@ -24,6 +25,8 @@ case $(docker info --format '{{.Architecture}}') in
 esac
 
 docker build -f deploy/Dockerfile --build-arg VERSION="$V" ${GOPROXY:+--build-arg GOPROXY="$GOPROXY"} -t "picus/picus:$V" .
+# Same build arguments, so the Edge target reuses the stages just built.
+docker build -f deploy/Dockerfile --target edge --build-arg VERSION="$V" ${GOPROXY:+--build-arg GOPROXY="$GOPROXY"} -t "picus/picus-edge:$V" .
 
 NAME=picus-$V-linux-$ARCH
 OUT=dist/$NAME
@@ -36,6 +39,8 @@ cp -R deploy/config "$OUT/config"
 rm -rf "$OUT/config/rules/tests"
 echo "$V" > "$OUT/VERSION"
 docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
+# Kept apart from the platform image: it is what gets copied to the cluster nodes or an internal registry.
+docker save "picus/picus-edge:$V" | gzip > "$OUT/images/picus-edge-$V.tar.gz"
 # install.sh checks these before installing. They catch a damaged or edited copy; they are not a signature.
 # Git Bash marks binary mode with " *", which busybox sha256sum -c may not read: keep the plain form.
 # shellcheck disable=SC2094  # find leaves SHA256SUMS out, so the file being written is never read
@@ -47,7 +52,7 @@ if [ -n "$BUNDLE" ]; then
   sh "$OUT/install.sh" bundle --output "dist/picus-$V-images-$ARCH.tar.gz"
 fi
 
-# The image is in the package now; the copy in Docker and the build cache are not kept, or the Docker disk
+# The images are in the package now; the copies in Docker and the build cache are not kept, or the Docker disk
 # grows with every release (the engine's own gc does not count cache shared between builds).
-docker image rm -f "picus/picus:$V" >/dev/null 2>&1 || true
+docker image rm -f "picus/picus:$V" "picus/picus-edge:$V" >/dev/null 2>&1 || true
 docker builder prune -af >/dev/null 2>&1 || true
