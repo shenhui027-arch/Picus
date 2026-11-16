@@ -31,8 +31,9 @@ start_test_db() {
 }
 
 go_in_docker() {
-  MSYS_NO_PATHCONV=1 docker run --rm --network "$GATE_NET" -e PICUS_TEST_DATABASE_URL="$TEST_DB_URL" -v "$ROOT/server:/src" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
-    -w /src -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" golang:1.24-alpine sh -c "$1"
+  # The whole repository is mounted: the config tests read the shipped application.yaml files under deploy/.
+  MSYS_NO_PATHCONV=1 docker run --rm --network "$GATE_NET" -e PICUS_TEST_DATABASE_URL="$TEST_DB_URL" -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
+    -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" golang:1.24-alpine sh -c "$1"
 }
 
 # Scans every commit reachable from HEAD, so run the gate after committing. The scan reads history,
@@ -90,8 +91,11 @@ check_licenses() {
     if (bad.length) { console.log(bad.join("\n")); process.exit(1); }')
 }
 step deps/licenses check_licenses
-# The two required passwords get placeholders here; this only checks that the file is well formed.
-step deploy/config env PICUS_DB_PASSWORD=placeholder GRAFANA_ADMIN_PASSWORD=placeholder docker compose -f deploy/compose.yaml config -q
+# With the development stack's settings, and layered the way install.sh layers it (placeholder values):
+# this only checks that the files are well formed.
+step deploy/config docker compose -f deploy/compose.yaml --env-file deploy/config/dev/compose.env config -q
+step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=0.0.0 DATA_ROOT=/x docker compose -f deploy/compose.yaml \
+  -f deploy/compose.release.yaml -f deploy/compose.external-observability.yaml -f deploy/compose.datadir.yaml config -q
 
 step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool prom/prometheus:v3.5.0 test rules platform_test.yml
 

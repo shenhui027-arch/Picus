@@ -241,7 +241,7 @@
     "token_uses_invalid": "Uses must be between 1 and 1000",
     "token_ttl_invalid": "Lifetime must be 1 to 720 hours, and a one-time token at most 1 hour",
     "token_not_found": "Token not found; it may be used up, expired or already revoked",
-    "daemonset_not_configured": "The platform has no Edge image or public address yet. Set the environment variables PICUS_PUBLIC_URL and PICUS_EDGE_IMAGE first",
+    "daemonset_not_configured": "The platform has no Edge image or public address yet. Set server.public_url and edge.image in application.yaml first",
     "daemonset_namespace_invalid": "Invalid namespace name",
     "daemonset_socket_invalid": "Invalid socket path"
   },

@@ -1,6 +1,7 @@
 # Alerts are grouped here by [alertname, service, instance] and forwarded to picus, which turns each group into
 # an incident (and marks it resolved when the alerts recover). picus de-duplicates on its own, so the timings
-# are short. The shared secret is read from a file the container writes at start from PICUS_ALERT_WEBHOOK_TOKEN.
+# are short. The shared secret is read from a file the container writes at start from ALERT_WEBHOOK_TOKEN
+# (security.alert_webhook_token in application.yaml).
 route:
   receiver: picus
   group_by: [alertname, service, instance]

@@ -21,7 +21,7 @@ groups:
           service: alertmanager
         annotations:
           summary: 'Alertmanager 向 {{ $labels.integration }} 发送通知失败'
-          description: '过去 10 分钟发送失败 {{ $value | printf "%.0f" }} 次。告警可能没有送达啄木鸟，请检查 PICUS_ALERT_WEBHOOK_TOKEN 与 picus 服务状态。'
+          description: '过去 10 分钟发送失败 {{ $value | printf "%.0f" }} 次。告警可能没有送达啄木鸟，请检查 application.yaml 的 security.alert_webhook_token 与 picus 服务状态。'
 
       - alert: PrometheusRuleEvaluationFailing
         expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0

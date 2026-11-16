@@ -26,8 +26,8 @@
     "failed": "通知渠道读取失败",
     "retry": "重试",
     "empty": "还没有通知渠道",
-    "brokenBanner_one": "有 {{count}} 个渠道的凭据用当前的 PICUS_SECRET_KEY 解不开，它们发不出通知。",
-    "brokenBanner_other": "有 {{count}} 个渠道的凭据用当前的 PICUS_SECRET_KEY 解不开，它们发不出通知。",
+    "brokenBanner_one": "有 {{count}} 个渠道的凭据用当前的 security.master_key 解不开，它们发不出通知。",
+    "brokenBanner_other": "有 {{count}} 个渠道的凭据用当前的 security.master_key 解不开，它们发不出通知。",
     "columns": {
       "name": "名称",
       "kind": "类型",

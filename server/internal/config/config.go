@@ -1,79 +1,189 @@
-// Package config reads the server's settings from PICUS_* environment variables.
+// Package config reads the server's settings from application.yaml.
+//
+// The file is the only place runtime settings come from: the server reads no environment variables.
+// Keys are checked strictly, so a misspelt key is an error naming it instead of a silently ignored line.
+// docs/部署.md lists every key with its default.
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
 	"os"
+	"reflect"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
+// DefaultPath is where the platform container finds the file.
+const DefaultPath = "/etc/picus/application.yaml"
+
 type Config struct {
-	Listen        string // address the HTTP server binds to
-	DatabaseURL   string // PostgreSQL connection string
-	DataDir       string // holds files the server keeps between runs (the generated master key)
-	AdminPassword string // password the first admin is created with; empty means "123456", flagged as initial
-	EdgeDir       string // directory holding the picus-edge-linux-<arch> binaries served to new hosts
-	EdgeImage     string // Edge image reference used in the DaemonSet manifest; optional
-	SiteName      string
-	SiteTimezone  string // IANA zone every timestamp in the console is shown in
+	Server        Server        `yaml:"server"`
+	Database      Database      `yaml:"database"`
+	Security      Security      `yaml:"security"`
+	Datasources   Datasources   `yaml:"datasources"`
+	Topology      Topology      `yaml:"topology"`
+	Terminal      Terminal      `yaml:"terminal"`
+	Investigation Investigation `yaml:"investigation"`
+	Knowledge     Knowledge     `yaml:"knowledge"`
+	Edge          Edge          `yaml:"edge"`
+	Features      Features      `yaml:"features"`
+	Deploy        Deploy        `yaml:"deploy"`
+
+	// Fixed by the platform image, not read from the file.
+	Listen  string `yaml:"-"` // address the HTTP server binds to
+	DataDir string `yaml:"-"` // files the server keeps between runs (the generated master key)
+	EdgeDir string `yaml:"-"` // the picus-edge-linux-<arch> binaries served to new hosts
+
+	// Worked out by Parse from the sections above.
+	Components []Component `yaml:"-"`
+	// Custom alert rules: the server writes them into RulesDir, which Prometheus loads, and asks
+	// Prometheus to reload at PrometheusReloadURL. Set only with the bundled Prometheus.
+	RulesDir            string `yaml:"-"`
+	PrometheusReloadURL string `yaml:"-"`
+}
+
+type Server struct {
+	PublicURL string `yaml:"public_url"` // address users open the console at, used for links in notifications
+	SiteName  string `yaml:"site_name"`
+	Timezone  string `yaml:"timezone"` // IANA zone every timestamp in the console is shown in
 	// ReportLanguage is what the model writes in when no person's language is at hand: automatic
 	// investigations, and requests that did not say (zh-CN, zh-TW or en).
-	ReportLanguage string
-	CookieSecure   bool // set when the console is served over HTTPS
-	Components     []Component
-	// GrafanaPublicURL is the Grafana address the browser can reach; it may differ from the
-	// in-network PICUS_GRAFANA_URL the server probes.
-	GrafanaPublicURL string
+	ReportLanguage string `yaml:"report_language"`
+	CookieSecure   bool   `yaml:"cookie_secure"` // set when the console is served over HTTPS
+}
 
-	AlertWebhookToken string // shared secret Alertmanager presents to the alert webhook; the webhook refuses every call while empty
-	SecretKey         string // master key that encrypts stored credentials; generated into DataDir when empty
-	PublicURL         string // address users open the console at, used for links in notifications; optional
+type Database struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	Name     string `yaml:"name"`
+	User     string `yaml:"user"`
+	Password string `yaml:"password"`
+	SSLMode  string `yaml:"sslmode"`
+	MaxConns int    `yaml:"max_conns"` // 0 leaves the pool size to the driver
+}
 
-	// Topology discovery. TopologyInterval paces the traces, devices and Edge sources; 0 turns
-	// background discovery off. A source's observations go stale after the larger of
-	// TopologyStaleAfter and three of its intervals.
-	TopologyInterval     time.Duration
-	TopologySNMPInterval time.Duration
-	TopologyStaleAfter   time.Duration
-	// MCPAllowStdio lets administrators add MCP servers that run as a process. Off unless set: turning
-	// it on is the same as letting administrators run any command in the platform's container.
-	MCPAllowStdio bool
-	// IMBotAllowHTTP lets the IM bot call a platform API address over plain http. Only for checking
-	// against the local fake platforms: the application secret travels to that address.
-	IMBotAllowHTTP bool
+// URL is the connection string for the pool.
+func (d Database) URL() string {
+	q := url.Values{"sslmode": {d.SSLMode}}
+	if d.MaxConns > 0 {
+		q.Set("pool_max_conns", strconv.Itoa(d.MaxConns))
+	}
+	u := url.URL{Scheme: "postgres", User: url.UserPassword(d.User, d.Password),
+		Host: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), Path: "/" + d.Name, RawQuery: q.Encode()}
+	return u.String()
+}
 
-	// Remote terminal: a session ends after TerminalIdleTimeout without keystrokes, its recording
-	// keeps at most TerminalRecordingMaxMB of output and is deleted TerminalRecordingRetentionDays
-	// days after the session ended.
-	TerminalIdleTimeout            time.Duration
-	TerminalRecordingMaxMB         int
-	TerminalRecordingRetentionDays int
+type Security struct {
+	MasterKey            string `yaml:"master_key"`             // encrypts stored credentials; generated into DataDir when empty
+	InitialAdminPassword string `yaml:"initial_admin_password"` // the first admin's password; empty means "123456", flagged as initial
+	AlertWebhookToken    string `yaml:"alert_webhook_token"`    // Alertmanager presents it to the alert webhook; empty refuses every call
+}
 
-	// The steps of a finished investigation are deleted InvestigationProcessRetentionDays days after it
-	// finished; the report stays, with the calls its evidence and candidates point at.
-	InvestigationProcessRetentionDays int
+// Datasources are the defaults for the observability sources; what an administrator saves in the
+// console takes their place.
+type Datasources struct {
+	Prometheus   Source        `yaml:"prometheus"`
+	Loki         Source        `yaml:"loki"`
+	Tempo        Source        `yaml:"tempo"`
+	Alertmanager Source        `yaml:"alertmanager"`
+	Grafana      GrafanaSource `yaml:"grafana"`
+}
 
-	// Custom alert rules: the server writes them into RulesDir, which Prometheus loads, and asks
-	// Prometheus to reload at PrometheusReloadURL. Rules are editable only with both set.
-	RulesDir            string
-	PrometheusReloadURL string
+type Source struct {
+	URL string `yaml:"url"`
+}
 
-	KnowledgeIndex IndexConfig
-	TraceIntervals int // release intervals read by one trace call
+type GrafanaSource struct {
+	URL       string `yaml:"url"`
+	PublicURL string `yaml:"public_url"` // the address the browser can reach; URL is what the server probes
+}
+
+// Topology discovery. Interval paces the traces, devices and Edge sources; 0 turns background
+// discovery off. A source's observations go stale after the larger of StaleAfter and three of its intervals.
+type Topology struct {
+	Interval     time.Duration `yaml:"interval"`
+	SNMPInterval time.Duration `yaml:"snmp_interval"`
+	StaleAfter   time.Duration `yaml:"stale_after"`
+}
+
+// Remote terminal: a session ends after IdleTimeout without keystrokes, its recording keeps at most
+// RecordingMaxMB of output and is deleted RecordingRetentionDays days after the session ended.
+type Terminal struct {
+	IdleTimeout            time.Duration `yaml:"idle_timeout"`
+	RecordingMaxMB         int           `yaml:"recording_max_mb"`
+	RecordingRetentionDays int           `yaml:"recording_retention_days"`
+}
+
+// The steps of a finished investigation are deleted ProcessRetentionDays days after it finished;
+// the report stays, with the calls its evidence and candidates point at.
+type Investigation struct {
+	ProcessRetentionDays int `yaml:"process_retention_days"`
+}
+
+type Knowledge struct {
+	Embedding      IndexConfig `yaml:"embedding"`
+	TraceIntervals int         `yaml:"trace_intervals"` // release intervals read by one trace call
 }
 
 // IndexConfig bounds the work sent to the embedding service by one indexing round.
 type IndexConfig struct {
-	Batch           int
-	Concurrency     int
-	TokensPerMinute int
-	RequestTimeout  time.Duration
-	RoundTimeout    time.Duration
+	Batch           int           `yaml:"batch"`
+	Concurrency     int           `yaml:"concurrency"`
+	TokensPerMinute int           `yaml:"tokens_per_minute"` // 0 leaves the token budget unlimited
+	RequestTimeout  time.Duration `yaml:"-"`
+	RoundTimeout    time.Duration `yaml:"-"`
 }
 
-// Component is one part of the bundled observability stack and the path that reports its readiness.
+type Edge struct {
+	// Image is the Edge image in the Kubernetes DaemonSet manifest. Empty means the image shipped with
+	// this version, under deploy.registry.
+	Image string `yaml:"image"`
+}
+
+type Features struct {
+	// MCPAllowStdio lets administrators add MCP servers that run as a process: the same as letting
+	// them run any command in the platform's container.
+	MCPAllowStdio bool `yaml:"mcp_allow_stdio"`
+	// IMBotAllowHTTP lets the IM bot call a platform API address over plain http. Only for checking
+	// against the local fake platforms: the application secret travels to that address.
+	IMBotAllowHTTP bool `yaml:"imbot_allow_http"`
+}
+
+// Deploy is read by install.sh (through ComposeEnv), not by the running server, except Registry and
+// Observability.Bundled, which decide defaults above.
+type Deploy struct {
+	Project       string        `yaml:"project"`
+	Registry      string        `yaml:"registry"`
+	DataDir       string        `yaml:"data_dir"`
+	Ports         Ports         `yaml:"ports"`
+	Observability Observability `yaml:"observability"`
+}
+
+// Ports are published on the host: a port, or IP:port to bind one address.
+type Ports struct {
+	HTTP     string `yaml:"http"`
+	Grafana  string `yaml:"grafana"`
+	OTLPGRPC string `yaml:"otlp_grpc"`
+	OTLPHTTP string `yaml:"otlp_http"`
+}
+
+type Observability struct {
+	Bundled              bool   `yaml:"bundled"`
+	MetricsRetention     string `yaml:"metrics_retention"`
+	GrafanaAdminPassword string `yaml:"grafana_admin_password"`
+}
+
+// Component is one observability source and the path that reports its readiness.
 type Component struct {
 	Name      string
 	Role      string
@@ -82,7 +192,7 @@ type Component struct {
 	// PublicURL is the address the browser can reach; only Grafana has one.
 	PublicURL string
 	// AuthHeader is the Authorization header value sent to the component; empty sends none.
-	// Environment settings never carry one, administrators add it in the console.
+	// The configuration file never carries one, administrators add it in the console.
 	AuthHeader string
 }
 
@@ -92,114 +202,291 @@ func (c Config) Component(name string) Component {
 	for _, component := range c.Components {
 		if component.Name == name {
 			component.URL = strings.TrimRight(component.URL, "/")
-			if name == "Grafana" {
-				component.PublicURL = c.GrafanaPublicURL
-			}
 			return component
 		}
 	}
 	return Component{}
 }
 
-func Load() (Config, error) {
-	cfg := Config{
-		Listen:         env("PICUS_LISTEN", ":8080"),
-		DatabaseURL:    os.Getenv("PICUS_DATABASE_URL"),
-		DataDir:        env("PICUS_DATA_DIR", "/data"),
-		AdminPassword:  os.Getenv("PICUS_ADMIN_PASSWORD"),
-		EdgeDir:        env("PICUS_EDGE_DIR", "/usr/local/share/picus/edge"),
-		EdgeImage:      os.Getenv("PICUS_EDGE_IMAGE"),
-		SiteName:       env("PICUS_SITE_NAME", "默认站点"),
-		SiteTimezone:   env("PICUS_SITE_TIMEZONE", "Asia/Shanghai"),
-		ReportLanguage: env("PICUS_REPORT_LANGUAGE", "zh-CN"),
-		CookieSecure:   os.Getenv("PICUS_COOKIE_SECURE") == "true",
+// Defaults is the configuration of an empty file.
+func Defaults() Config {
+	return Config{
+		Server:   Server{SiteName: "默认站点", Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
+		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
+		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, StaleAfter: 10 * time.Minute},
+		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
-		AlertWebhookToken: os.Getenv("PICUS_ALERT_WEBHOOK_TOKEN"),
-		SecretKey:         os.Getenv("PICUS_SECRET_KEY"),
-		PublicURL:         strings.TrimRight(os.Getenv("PICUS_PUBLIC_URL"), "/"),
-		MCPAllowStdio:     os.Getenv("PICUS_MCP_ALLOW_STDIO") == "true",
-		IMBotAllowHTTP:    os.Getenv("PICUS_IMBOT_ALLOW_HTTP") == "true",
-
-		RulesDir:            os.Getenv("PICUS_RULES_DIR"),
-		PrometheusReloadURL: os.Getenv("PICUS_PROMETHEUS_RELOAD_URL"),
-		Components: []Component{
-			{Name: "Prometheus", Role: "指标与告警规则", URL: os.Getenv("PICUS_PROMETHEUS_URL"), ReadyPath: "/-/ready"},
-			{Name: "Loki", Role: "日志", URL: os.Getenv("PICUS_LOKI_URL"), ReadyPath: "/ready"},
-			{Name: "Tempo", Role: "调用链", URL: os.Getenv("PICUS_TEMPO_URL"), ReadyPath: "/ready"},
-			{Name: "Alertmanager", Role: "告警路由", URL: os.Getenv("PICUS_ALERTMANAGER_URL"), ReadyPath: "/-/ready"},
-			{Name: "Grafana", Role: "看板与深入分析", URL: os.Getenv("PICUS_GRAFANA_URL"), ReadyPath: "/api/health"},
-		},
-	}
-	cfg.GrafanaPublicURL = strings.TrimRight(os.Getenv("PICUS_GRAFANA_PUBLIC_URL"), "/")
-	if cfg.DatabaseURL == "" {
-		return cfg, fmt.Errorf("PICUS_DATABASE_URL is required")
-	}
-	if _, err := time.LoadLocation(cfg.SiteTimezone); err != nil {
-		return cfg, fmt.Errorf("PICUS_SITE_TIMEZONE %q is not a known time zone: %w", cfg.SiteTimezone, err)
-	}
-	if cfg.ReportLanguage != "zh-CN" && cfg.ReportLanguage != "zh-TW" && cfg.ReportLanguage != "en" {
-		return cfg, fmt.Errorf("PICUS_REPORT_LANGUAGE %q is not one of zh-CN, zh-TW, en", cfg.ReportLanguage)
-	}
-	for _, d := range []struct {
-		key, fallback string
-		into          *time.Duration
-	}{
-		{"PICUS_TOPOLOGY_INTERVAL", "1m", &cfg.TopologyInterval},
-		{"PICUS_TOPOLOGY_SNMP_INTERVAL", "5m", &cfg.TopologySNMPInterval},
-		{"PICUS_TOPOLOGY_STALE_AFTER", "10m", &cfg.TopologyStaleAfter},
-	} {
-		value, err := time.ParseDuration(env(d.key, d.fallback))
-		if err != nil || value < 0 {
-			return cfg, fmt.Errorf("%s must be a non-negative duration such as 1m: %q", d.key, os.Getenv(d.key))
-		}
-		*d.into = value
-	}
-	idle, err := time.ParseDuration(env("PICUS_TERMINAL_IDLE_TIMEOUT", "10m"))
-	if err != nil || idle <= 0 {
-		return cfg, fmt.Errorf("PICUS_TERMINAL_IDLE_TIMEOUT must be a positive duration such as 10m: %q", os.Getenv("PICUS_TERMINAL_IDLE_TIMEOUT"))
-	}
-	cfg.TerminalIdleTimeout = idle
-	for _, n := range []struct {
-		key, fallback string
-		into          *int
-	}{
-		{"PICUS_TERMINAL_RECORDING_MAX_MB", "16", &cfg.TerminalRecordingMaxMB},
-		{"PICUS_TERMINAL_RECORDING_RETENTION_DAYS", "90", &cfg.TerminalRecordingRetentionDays},
-		{"PICUS_INVESTIGATION_PROCESS_RETENTION_DAYS", "90", &cfg.InvestigationProcessRetentionDays},
-	} {
-		value, err := strconv.Atoi(env(n.key, n.fallback))
-		if err != nil || value < 1 {
-			return cfg, fmt.Errorf("%s must be a positive whole number: %q", n.key, os.Getenv(n.key))
-		}
-		*n.into = value
-	}
-	for _, n := range []struct {
-		key, fallback string
-		min, max      int
-		into          *int
-	}{
+		Investigation: Investigation{ProcessRetentionDays: 90},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
-		{"PICUS_KNOWLEDGE_EMBED_BATCH", "16", 1, 128, &cfg.KnowledgeIndex.Batch},
-		{"PICUS_KNOWLEDGE_EMBED_CONCURRENCY", "1", 1, 4, &cfg.KnowledgeIndex.Concurrency},
-		{"PICUS_KNOWLEDGE_EMBED_TOKENS_PER_MINUTE", "0", 0, 0, &cfg.KnowledgeIndex.TokensPerMinute},
-		{"PICUS_TRACE_INTERVALS", "5", 1, 40, &cfg.TraceIntervals},
-	} {
-		value, err := strconv.Atoi(env(n.key, n.fallback))
-		if err != nil || value < n.min || (n.max != 0 && value > n.max) {
-			if n.max != 0 {
-				return cfg, fmt.Errorf("%s must be a whole number between %d and %d", n.key, n.min, n.max)
-			}
-			return cfg, fmt.Errorf("%s must be a non-negative whole number", n.key)
-		}
-		*n.into = value
+		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5},
+		Deploy: Deploy{Project: "picus", Ports: Ports{HTTP: "5280", Grafana: "5281", OTLPGRPC: "4317", OTLPHTTP: "4318"},
+			Observability: Observability{Bundled: true, MetricsRetention: "30d"}},
+
+		Listen: ":8080", DataDir: "/data", EdgeDir: "/usr/local/share/picus/edge",
+	}
+}
+
+// Load reads and checks the file at path.
+func Load(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("读取配置文件失败：%w", err)
+	}
+	cfg, err := Parse(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("配置文件 %s：%w", path, err)
 	}
 	return cfg, nil
 }
 
-func env(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
+// Parse reads a configuration: unset keys take their defaults; an unknown key or a bad value is an
+// error naming the key.
+func Parse(data []byte) (Config, error) {
+	cfg := Defaults()
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return cfg, fmt.Errorf("不是有效的 YAML：%w", err)
 	}
-	return fallback
+	if len(doc.Content) > 0 {
+		if err := checkNode(doc.Content[0], reflect.TypeOf(cfg), ""); err != nil {
+			return cfg, err
+		}
+		// checkNode may have normalised values; decode what it left.
+		checked, err := yaml.Marshal(&doc)
+		if err != nil {
+			return cfg, err
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(checked))
+		dec.KnownFields(true)
+		if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+			return cfg, err
+		}
+	}
+	if err := cfg.finish(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+var durationType = reflect.TypeOf(time.Duration(0))
+
+// checkNode walks the document against the struct, so an unknown key or a value of the wrong type is
+// reported with its full path, which the decoder's own errors do not give.
+func checkNode(n *yaml.Node, t reflect.Type, path string) error {
+	if t.Kind() != reflect.Struct {
+		if n.Kind != yaml.ScalarNode {
+			return fmt.Errorf("%s 应为单个值（第 %d 行）", path, n.Line)
+		}
+		if n.Tag == "!!null" {
+			return nil
+		}
+		// A bare 0 is the natural way to write "off"; the decoder takes only a duration string.
+		if t == durationType && n.Tag == "!!int" && n.Value == "0" {
+			n.Tag, n.Value = "!!str", "0s"
+		}
+		if err := n.Decode(reflect.New(t).Interface()); err != nil {
+			return fmt.Errorf("%s 应为%s，现在是 %q（第 %d 行）", path, kindName(t), n.Value, n.Line)
+		}
+		return nil
+	}
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+		return nil
+	}
+	if n.Kind != yaml.MappingNode {
+		where := path
+		if where == "" {
+			where = "配置文件的顶层"
+		}
+		return fmt.Errorf("%s 应为一组键值（第 %d 行）", where, n.Line)
+	}
+	fields := map[string]reflect.Type{}
+	for i := 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ",")
+		if name != "" && name != "-" {
+			fields[name] = t.Field(i).Type
+		}
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key := n.Content[i].Value
+		p := key
+		if path != "" {
+			p = path + "." + key
+		}
+		ft, ok := fields[key]
+		if !ok {
+			return fmt.Errorf("未知的配置项 %s（第 %d 行）", p, n.Content[i].Line)
+		}
+		if err := checkNode(n.Content[i+1], ft, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func kindName(t reflect.Type) string {
+	switch {
+	case t == durationType:
+		return "时长（如 30s、10m、1h）"
+	case t.Kind() == reflect.Bool:
+		return " true 或 false"
+	case t.Kind() == reflect.Int:
+		return "整数"
+	}
+	return "字符串"
+}
+
+var (
+	projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	retention   = regexp.MustCompile(`^([0-9]+(ms|s|m|h|d|w|y))+$`)
+)
+
+// finish checks the values and works out the derived settings.
+func (c *Config) finish() error {
+	var errs []string
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+
+	c.Server.PublicURL = strings.TrimRight(c.Server.PublicURL, "/")
+	if !httpURL(c.Server.PublicURL) {
+		bad("server.public_url 应为 http:// 或 https:// 开头的地址：%q", c.Server.PublicURL)
+	}
+	if _, err := time.LoadLocation(c.Server.Timezone); err != nil || c.Server.Timezone == "" {
+		bad("server.timezone %q 不是已知的时区（如 Asia/Shanghai）", c.Server.Timezone)
+	}
+	switch c.Server.ReportLanguage {
+	case "zh-CN", "zh-TW", "en":
+	default:
+		bad("server.report_language 应为 zh-CN、zh-TW 或 en：%q", c.Server.ReportLanguage)
+	}
+
+	for key, value := range map[string]string{"database.host": c.Database.Host, "database.name": c.Database.Name, "database.user": c.Database.User} {
+		if value == "" {
+			bad("%s 不能为空", key)
+		}
+	}
+	if c.Database.Port < 1 || c.Database.Port > 65535 {
+		bad("database.port 应在 1–65535 之间：%d", c.Database.Port)
+	}
+	switch c.Database.SSLMode {
+	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		bad("database.sslmode 应为 disable、allow、prefer、require、verify-ca 或 verify-full：%q", c.Database.SSLMode)
+	}
+	if c.Database.MaxConns < 0 {
+		bad("database.max_conns 不能小于 0：%d", c.Database.MaxConns)
+	}
+
+	for key, value := range map[string]*string{"datasources.prometheus.url": &c.Datasources.Prometheus.URL,
+		"datasources.loki.url": &c.Datasources.Loki.URL, "datasources.tempo.url": &c.Datasources.Tempo.URL,
+		"datasources.alertmanager.url": &c.Datasources.Alertmanager.URL, "datasources.grafana.url": &c.Datasources.Grafana.URL,
+		"datasources.grafana.public_url": &c.Datasources.Grafana.PublicURL} {
+		*value = strings.TrimRight(*value, "/")
+		if !httpURL(*value) {
+			bad("%s 应为 http:// 或 https:// 开头的地址：%q", key, *value)
+		}
+	}
+
+	for key, value := range map[string]time.Duration{"topology.interval": c.Topology.Interval,
+		"topology.snmp_interval": c.Topology.SNMPInterval, "topology.stale_after": c.Topology.StaleAfter} {
+		if value < 0 {
+			bad("%s 不能为负：%s", key, value)
+		}
+	}
+	if c.Terminal.IdleTimeout <= 0 {
+		bad("terminal.idle_timeout 应大于 0：%s", c.Terminal.IdleTimeout)
+	}
+	for key, value := range map[string]int{"terminal.recording_max_mb": c.Terminal.RecordingMaxMB,
+		"terminal.recording_retention_days":    c.Terminal.RecordingRetentionDays,
+		"investigation.process_retention_days": c.Investigation.ProcessRetentionDays} {
+		if value < 1 {
+			bad("%s 应为正整数：%d", key, value)
+		}
+	}
+	for _, n := range []struct {
+		key           string
+		value, lo, hi int
+	}{
+		{"knowledge.embedding.batch", c.Knowledge.Embedding.Batch, 1, 128},
+		{"knowledge.embedding.concurrency", c.Knowledge.Embedding.Concurrency, 1, 4},
+		{"knowledge.trace_intervals", c.Knowledge.TraceIntervals, 1, 40},
+	} {
+		if n.value < n.lo || n.value > n.hi {
+			bad("%s 应在 %d–%d 之间：%d", n.key, n.lo, n.hi, n.value)
+		}
+	}
+	if c.Knowledge.Embedding.TokensPerMinute < 0 {
+		bad("knowledge.embedding.tokens_per_minute 不能小于 0：%d", c.Knowledge.Embedding.TokensPerMinute)
+	}
+
+	d := &c.Deploy
+	if !projectName.MatchString(d.Project) {
+		bad("deploy.project 只能用小写字母、数字、- 和 _，并以字母或数字开头：%q", d.Project)
+	}
+	if d.Registry = strings.TrimRight(d.Registry, "/"); d.Registry != "" {
+		d.Registry += "/"
+	}
+	if d.DataDir != "" {
+		d.DataDir = strings.TrimRight(d.DataDir, "/")
+		if !strings.HasPrefix(d.DataDir, "/") {
+			bad("deploy.data_dir 应为 / 以外的绝对路径，或留空用 Docker 卷：%q", d.DataDir)
+		}
+	}
+	for key, value := range map[string]string{"deploy.ports.http": d.Ports.HTTP, "deploy.ports.grafana": d.Ports.Grafana,
+		"deploy.ports.otlp_grpc": d.Ports.OTLPGRPC, "deploy.ports.otlp_http": d.Ports.OTLPHTTP} {
+		if !validBind(value) {
+			bad("%s 应为 1–65535 的端口号，或 IP:端口（不支持 IPv6 地址）：%q", key, value)
+		}
+	}
+	if !retention.MatchString(d.Observability.MetricsRetention) {
+		bad("deploy.observability.metrics_retention 应为 Prometheus 时长（如 30d、12h）：%q", d.Observability.MetricsRetention)
+	}
+	if len(errs) > 0 {
+		// The checks range over maps: sorted, the same file always gives the same text.
+		slices.Sort(errs)
+		return errors.New(strings.Join(errs, "；"))
+	}
+
+	if d.Observability.Bundled {
+		def := func(v *string, bundled string) {
+			if *v == "" {
+				*v = bundled
+			}
+		}
+		def(&c.Datasources.Prometheus.URL, "http://prometheus:9090")
+		def(&c.Datasources.Loki.URL, "http://loki:3100")
+		def(&c.Datasources.Tempo.URL, "http://tempo:3200")
+		def(&c.Datasources.Alertmanager.URL, "http://alertmanager:9093")
+		def(&c.Datasources.Grafana.URL, "http://grafana:3000")
+		c.RulesDir, c.PrometheusReloadURL = "/rules", "http://prometheus:9090/-/reload"
+	}
+	c.Components = []Component{
+		{Name: "Prometheus", Role: "指标与告警规则", URL: c.Datasources.Prometheus.URL, ReadyPath: "/-/ready"},
+		{Name: "Loki", Role: "日志", URL: c.Datasources.Loki.URL, ReadyPath: "/ready"},
+		{Name: "Tempo", Role: "调用链", URL: c.Datasources.Tempo.URL, ReadyPath: "/ready"},
+		{Name: "Alertmanager", Role: "告警路由", URL: c.Datasources.Alertmanager.URL, ReadyPath: "/-/ready"},
+		{Name: "Grafana", Role: "看板与深入分析", URL: c.Datasources.Grafana.URL, ReadyPath: "/api/health", PublicURL: c.Datasources.Grafana.PublicURL},
+	}
+	return nil
+}
+
+func httpURL(s string) bool {
+	if s == "" {
+		return true
+	}
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// validBind accepts a port or IP:port; an IPv6 literal would be ambiguous in a compose port mapping.
+func validBind(s string) bool {
+	port := s
+	if i := strings.LastIndex(s, ":"); i >= 0 {
+		host := s[:i]
+		if ip := net.ParseIP(host); ip == nil || ip.To4() == nil {
+			return false
+		}
+		port = s[i+1:]
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535 && port == strconv.Itoa(n)
 }

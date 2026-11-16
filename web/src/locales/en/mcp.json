@@ -145,7 +145,7 @@
     "headers": "Headers",
     "headerName": "Header name",
     "headerValue": "Value",
-    "stdioOff": "A local process runs a command on the platform server, so it's off by default. To use it, set {{env}} in the deployment config and restart.",
+    "stdioOff": "A local process runs a command on the platform server, so it's off by default. To use it, set {{env}} in application.yaml and run install.sh apply.",
     "command": "Command",
     "args": "Arguments",
     "argsPlaceholder": "One argument per line",
@@ -198,7 +198,7 @@
     "not_found": "Not found",
     "tool_kind_stale": "This tool just changed. Refresh and try again.",
     "seen_state_required": "Enabling a tool needs the kind and state the page showed.",
-    "stdio_disabled": "Local processes are off by default: enabling them lets admins run any command in the platform container. If you need them, set PICUS_MCP_ALLOW_STDIO=true in the deployment config and restart.",
+    "stdio_disabled": "Local processes are off by default: enabling them lets admins run any command in the platform container. If you need them, set features.mcp_allow_stdio: true in application.yaml and run install.sh apply.",
     "credentials_lost": "The saved credentials can't be decrypted with the current master key. Enter them again.",
     "server_disabled": "This server is disabled. Enable it before connecting.",
     "unauthorized": "Missing or invalid access token"

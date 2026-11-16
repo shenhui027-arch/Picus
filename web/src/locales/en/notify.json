@@ -26,8 +26,8 @@
     "failed": "Couldn't load notification channels",
     "retry": "Retry",
     "empty": "No notification channels yet",
-    "brokenBanner_one": "{{count}} channel's credentials can't be decrypted with the current PICUS_SECRET_KEY, so it can't send notifications.",
-    "brokenBanner_other": "{{count}} channels' credentials can't be decrypted with the current PICUS_SECRET_KEY, so they can't send notifications.",
+    "brokenBanner_one": "{{count}} channel's credentials can't be decrypted with the current security.master_key, so it can't send notifications.",
+    "brokenBanner_other": "{{count}} channels' credentials can't be decrypted with the current security.master_key, so they can't send notifications.",
     "columns": {
       "name": "Name",
       "kind": "Type",

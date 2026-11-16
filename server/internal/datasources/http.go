@@ -29,7 +29,7 @@ type Source struct {
 	Username         string     `json:"username"`
 	HasSecret        bool       `json:"has_secret"`
 	SecretUnreadable bool       `json:"secret_unreadable"`
-	Origin           string     `json:"origin"` // "default" (environment) or "saved"
+	Origin           string     `json:"origin"` // "default" (configuration file) or "saved"
 	UpdatedAt        *time.Time `json:"updated_at"`
 	UpdatedBy        string     `json:"updated_by"`
 }
@@ -41,7 +41,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/datasources/{kind}/test", "admin", s.test)
 }
 
-// view describes one source from its saved row, or from the environment default when there is none.
+// view describes one source from its saved row, or from the configuration-file default when there is none.
 func (s *Service) view(kind string, rows map[string]saved) Source {
 	name, _ := nameOf(kind)
 	if r, ok := rows[kind]; ok {

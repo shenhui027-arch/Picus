@@ -1,0 +1,15 @@
+# 本机开发用的配置（deploy/compose.yaml 挂载这个目录），密码只是开发占位值。
+# 正式安装用 install.sh：它从 deploy/application.template.yaml 生成配置并随机生成密钥。
+# 每一项的含义见 docs/部署.md「配置文件」一节。
+database:
+  # 与同目录 compose.env 的 POSTGRES_PASSWORD 一致。
+  password: picus-dev
+security:
+  # 与同目录 compose.env 的 ALERT_WEBHOOK_TOKEN 一致。
+  alert_webhook_token: picus-dev-webhook
+datasources:
+  grafana:
+    public_url: http://127.0.0.1:5281
+deploy:
+  observability:
+    grafana_admin_password: picus-dev

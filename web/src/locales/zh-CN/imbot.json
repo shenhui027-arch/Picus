@@ -68,7 +68,7 @@
   "robotCodePlaceholder": "默认同 AppKey",
   "cardTemplateTip": "没有模板时，卡片以文本发出，不能在 IM 里点按钮",
   "wecomTip": "企业微信自建应用没有长连接，只能用 HTTP 回调，平台需要能访问到这个地址",
-  "needsPublicUrl": "要先设置环境变量 PICUS_PUBLIC_URL，才能生成回调地址",
+  "needsPublicUrl": "要先在 application.yaml 里设置 server.public_url，才能生成回调地址",
   "languageTip": "机器人在 IM 里回复所用的语言",
   "advanced": "高级",
   "copy": "复制",

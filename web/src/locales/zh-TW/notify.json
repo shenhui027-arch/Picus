@@ -26,8 +26,8 @@
     "failed": "通知管道讀取失敗",
     "retry": "重試",
     "empty": "還沒有通知管道",
-    "brokenBanner_one": "有 {{count}} 個管道的憑據用當前的 PICUS_SECRET_KEY 解不開，它們發不出通知。",
-    "brokenBanner_other": "有 {{count}} 個管道的憑據用當前的 PICUS_SECRET_KEY 解不開，它們發不出通知。",
+    "brokenBanner_one": "有 {{count}} 個管道的憑據用當前的 security.master_key 解不開，它們發不出通知。",
+    "brokenBanner_other": "有 {{count}} 個管道的憑據用當前的 security.master_key 解不開，它們發不出通知。",
     "columns": {
       "name": "名稱",
       "kind": "類型",

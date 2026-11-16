@@ -1,6 +1,6 @@
 // Package datasources lets administrators say where Prometheus, Loki, Tempo, Alertmanager and
 // Grafana are and how to authenticate to them. Modules ask Reader instead of reading the
-// environment, so a change takes effect without a restart.
+// configuration file, so a change takes effect without a restart.
 package datasources
 
 import (
@@ -66,7 +66,7 @@ type Service struct {
 	probeClient *http.Client
 
 	reloadMu sync.Mutex
-	current  atomic.Pointer[[]config.Component] // environment defaults overridden by saved rows
+	current  atomic.Pointer[[]config.Component] // configuration-file defaults overridden by saved rows
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, cfg config.Config, log *slog.Logger) *Service {
@@ -126,7 +126,7 @@ func (s *Service) reload(ctx context.Context) error {
 	return nil
 }
 
-// build lays saved rows over the environment defaults.
+// build lays saved rows over the configuration-file defaults.
 func (s *Service) build(rows map[string]saved) []config.Component {
 	list := make([]config.Component, 0, len(kinds))
 	for _, k := range kinds {
@@ -255,7 +255,7 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 	return nil
 }
 
-// reset drops the saved setting so the environment default applies again.
+// reset drops the saved setting so the configuration-file default applies again.
 func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
@@ -285,7 +285,7 @@ func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error
 	return nil
 }
 
-// An address from the environment may carry user:password; it must not reach the page or the audit log.
+// An address from the configuration file may carry user:password; it must not reach the page or the audit log.
 func redactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.User == nil {

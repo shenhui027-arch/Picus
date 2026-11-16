@@ -66,7 +66,7 @@ func run(m *testing.M) int {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	testModule = New(testPool, log)
 	authService := auth.NewService(testPool)
-	cfg := config.Config{SiteTimezone: "Asia/Shanghai"}
+	cfg := config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}
 	testHandler = httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, testPool.Ping, testModule)
 	testCookies = map[string]*http.Cookie{}
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)

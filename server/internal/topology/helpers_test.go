@@ -156,8 +156,8 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, pool: pool, devices: &fakeDevices{}, telemetry: &fakeTelemetry{}, incidents: fakeIncidents{}, cookies: map[string]string{}}
-	cfg := config.Config{SiteName: "测试", SiteTimezone: "Asia/Shanghai",
-		TopologyInterval: 0, TopologySNMPInterval: 5 * time.Minute, TopologyStaleAfter: 10 * time.Minute}
+	cfg := config.Config{Server: config.Server{SiteName: "测试", Timezone: "Asia/Shanghai"},
+		Topology: config.Topology{Interval: 0, SNMPInterval: 5 * time.Minute, StaleAfter: 10 * time.Minute}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	e.mod = New(pool, authService, box, e.devices, e.telemetry, e.incidents, cfg, log)
 	e.mod.interval = time.Minute // as configured in production; New was told 0 so no loop runs

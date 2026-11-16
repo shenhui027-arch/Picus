@@ -4,7 +4,8 @@
 # on this machine's own daemon except one machine at a time, a throwaway registry and a private network.
 #   A (registry as an internal mirror, own data directory, root):
 #     refusals (port taken, damaged package, foreign or writable install directory) -> install with a
-#     polluted environment -> again -> status -> custom alert rule -> backup --keep -> damaged backup
+#     polluted environment -> again -> status -> apply (a changed value, a mistyped key) -> custom alert rule
+#     -> backup --keep -> damaged backup
 #     -> upgrade (same version) -> restore -> upgrade to a version with one more migration -> rollback
 #     -> stop/start/logs -> uninstall -> install over kept data -> purge
 #   B (no route out): install from the offline bundle, then as an unprivileged member of the docker
@@ -63,7 +64,7 @@ docker run -d --name $ID-registry --network $ID-net -p "127.0.0.1:$REGISTRY_PORT
 machine a $ID-net --insecure-registry $ID-registry:5000
 
 say "fill the registry with the third-party images (stands in for an internal mirror)"
-docker exec $ID-a sh -c "cd $PKG && PICUS_DB_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x PICUS_VERSION=$VERSION docker compose -f compose.yaml -f compose.release.yaml config --images" |
+docker exec $ID-a sh -c "cd $PKG && POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=$VERSION docker compose -f compose.yaml -f compose.release.yaml config --images" |
   tr -d '\r' | grep -v '^picus/picus:' | while read -r image; do
     docker tag "$image" "127.0.0.1:$REGISTRY_PORT/$image"
     docker push -q "127.0.0.1:$REGISTRY_PORT/$image" >/dev/null
@@ -83,19 +84,29 @@ must_fail in_a "sh /tmp/damaged/install.sh install $OPTIONS"
 in_a "mkdir /tmp/foreign && touch /tmp/foreign/somebody-elses-file && mkdir -m 777 /tmp/writable"
 must_fail in_a "$INSTALL --dir /tmp/foreign"
 must_fail in_a "$INSTALL --dir /tmp/writable"
-in_a "test ! -e /opt/picus/.env && test -z \"\$(docker ps -aq)\""
+in_a "test ! -e /opt/picus/application.yaml && test -z \"\$(docker ps -aq)\""
 
-say "A: install; what the caller's shell exports must not override .env"
-in_a "PICUS_DB_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x PICUS_SECRET_KEY=x PICUS_VERSION=9.9.9 COMPOSE_PROJECT_NAME=intruder COMPOSE_FILE=nowhere.yaml $INSTALL"
-in_a "test \"\$(stat -c %a /opt/picus/.env)\" = 600 && test \"\$(stat -c %a /srv/picus-data)\" = 700 && ls /srv/picus-data"
-in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' postgres | sed -n 's/^POSTGRES_PASSWORD=//p')\" = \"\$(sed -n 's/^PICUS_DB_PASSWORD=//p' /opt/picus/.env)\""
-in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' picus | sed -n 's/^PICUS_SECRET_KEY=//p')\" = \"\$(sed -n 's/^PICUS_SECRET_KEY=//p' /opt/picus/.env)\""
-in_a "cp /opt/picus/.env /tmp/env.first"
+say "A: install; what the caller's shell exports must not override application.yaml"
+in_a "POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=9.9.9 HTTP_PORT=1 COMPOSE_PROJECT_NAME=intruder COMPOSE_FILE=nowhere.yaml $INSTALL"
+in_a "test \"\$(stat -c %a /opt/picus/application.yaml)\" = 600 && test \"\$(stat -c %a /srv/picus-data)\" = 700 && ls /srv/picus-data"
+in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' postgres | sed -n 's/^POSTGRES_PASSWORD=//p')\" = \"\$(sed -n 's/^  password: \"\\(.*\\)\"\$/\\1/p' /opt/picus/application.yaml)\""
+# The platform reads its own private copy; no setting reaches it through the environment.
+in_a "docker exec picus cat /etc/picus/application.yaml | cmp - /opt/picus/application.yaml"
+in_a "test \"\$(docker exec picus stat -c '%U %a' /etc/picus/application.yaml)\" = 'picus 600'"
+in_a "! docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' picus | grep -q '^PICUS_'"
+in_a "cp /opt/picus/application.yaml /tmp/config.first"
 
 say "A: install again changes nothing, and keeps an edited config"
 in_a "echo '# site edit' >> /opt/picus/config/prometheus.yml"
 in_a "$INSTALL"
-in_a "cmp /opt/picus/.env /tmp/env.first && grep -q 'site edit' /opt/picus/config/prometheus.yml"
+in_a "cmp /opt/picus/application.yaml /tmp/config.first && grep -q 'site edit' /opt/picus/config/prometheus.yml"
+
+say "A: apply a changed value; a mistyped key is refused and changes nothing"
+in_a "sed -i 's/^  site_name: .*/  site_name: verify-site/' /opt/picus/application.yaml && $CTL apply"
+in_a "wget -q -O - http://127.0.0.1:5280/api/v1/system/public | grep -q verify-site"
+in_a "cp /opt/picus/.compose.env /tmp/compose.env.before && printf 'sever:\\n  site_name: x\\n' >> /opt/picus/application.yaml"
+must_fail in_a "$CTL apply"
+in_a "cmp /opt/picus/.compose.env /tmp/compose.env.before && cp /tmp/config.first /opt/picus/application.yaml && $CTL apply"
 
 say "A: status and login page"
 in_a "$CTL status"
@@ -164,14 +175,14 @@ in_a "$CTL stop && $CTL start && $CTL logs picus | tail -3"
 
 say "A: uninstall keeps the data; installing again picks it up"
 in_a "$CTL uninstall --yes"
-in_a "test -f /opt/picus/.env && test -n \"\$(ls /srv/picus-data/postgres)\""
+in_a "test -f /opt/picus/application.yaml && test -n \"\$(ls /srv/picus-data/postgres)\""
 in_a "$INSTALL"
 test "$(psql_a 'select n from verify_marker')" = 42
 
 say "A: deleting data needs its own confirmation"
 must_fail in_a "$CTL uninstall --yes --purge </dev/null"
 in_a "$CTL uninstall --yes --purge --confirm-purge picus"
-in_a "test ! -e /opt/picus/.env && test -z \"\$(ls -A /srv/picus-data 2>/dev/null)\" && test -d /opt/picus/backups && test -z \"\$(docker ps -aq)\""
+in_a "test ! -e /opt/picus/application.yaml && test -z \"\$(ls -A /srv/picus-data 2>/dev/null)\" && test -d /opt/picus/backups && test -z \"\$(docker ps -aq)\""
 
 say "B: no route out"
 docker rm -fv $ID-a $ID-registry >/dev/null
@@ -191,7 +202,7 @@ OP="sh /home/op/picus/install.sh"
 in_b "su op -c 'sh $PKG/install.sh install --dir /home/op/picus --bundle $BUNDLE --no-observability --port 18080 --project picus-lite --skip-checks'"
 in_b "su op -c '$OP status' && wget -q -O - http://127.0.0.1:18080/healthz"
 test "$(in_b 'docker ps --format "{{.Names}}" | wc -l' | tr -d '\r ')" = 2
-in_b "su op -c '$OP backup' && test \"\$(stat -c %U /home/op/picus/.env)\" = op"
+in_b "su op -c '$OP backup' && test \"\$(stat -c %U /home/op/picus/application.yaml)\" = op"
 in_b "su op -c '$OP uninstall --yes --purge --confirm-purge picus-lite'"
 
 say "all passed"

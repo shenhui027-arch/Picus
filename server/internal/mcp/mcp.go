@@ -22,15 +22,15 @@ import (
 
 // Options is what the deployment configures.
 type Options struct {
-	AllowStdio bool   // cfg.MCPAllowStdio: whether servers that run as a local process may be created and connected
-	PublicURL  string // cfg.PublicURL, may be empty; builds the address of Picus's own MCP server
+	AllowStdio bool   // features.mcp_allow_stdio: whether servers that run as a local process may be created and connected
+	PublicURL  string // server.public_url, may be empty; builds the address of Picus's own MCP server
 }
 
 const (
 	secretPurpose  = "mcp/credentials"
 	connectTimeout = 15 * time.Second
 
-	stdioOffMessage = "本机进程方式默认关闭：开启后等同允许管理员在平台进程所在的容器里执行任意命令。确实需要时在部署配置里设置 PICUS_MCP_ALLOW_STDIO=true 后重启"
+	stdioOffMessage = "本机进程方式默认关闭：开启后等同允许管理员在平台进程所在的容器里执行任意命令。确实需要时在 application.yaml 里设置 features.mcp_allow_stdio: true，再执行 install.sh apply"
 )
 
 // Module implements httpapi.Module, httpapi.Stopper and agent.Source.

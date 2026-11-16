@@ -86,7 +86,7 @@ func RenderDaemonSet(p DaemonSetParams) ([]byte, error) {
 
 func (m *Module) daemonSet(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if m.publicURL == "" || m.edgeImage == "" {
-		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.daemonset_not_configured", "生成清单前，需要先在平台上配置 PICUS_PUBLIC_URL（对外地址）和 PICUS_EDGE_IMAGE（Edge 镜像）")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.daemonset_not_configured", "生成清单前，需要先在 application.yaml 里配置 server.public_url（对外地址）和 edge.image（Edge 镜像）")
 		return
 	}
 	q := r.URL.Query()

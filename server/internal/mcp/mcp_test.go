@@ -127,7 +127,7 @@ func run(m *testing.M) int {
 	authService := auth.NewService(testPool)
 	build := func(allowStdio bool) env {
 		mod := New(testPool, testBox, exposedTools(), Options{AllowStdio: allowStdio, PublicURL: "https://picus.example.com"}, log)
-		h := httpapi.New(authService, config.Config{SiteTimezone: "Asia/Shanghai"}, "test", fstest.MapFS{}, log, testPool.Ping, mod)
+		h := httpapi.New(authService, config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, "test", fstest.MapFS{}, log, testPool.Ping, mod)
 		return env{mod, h}
 	}
 	off, on = build(false), build(true)
@@ -595,7 +595,7 @@ func TestStdioNeedsTheSwitch(t *testing.T) {
 	setup(t)
 	body := map[string]any{"name": "Local", "transport": "stdio", "command": os.Args[0]}
 	code, raw := off.api(t, "admin", "POST", "/api/v1/mcp/servers", body)
-	if code != http.StatusConflict || !strings.Contains(string(raw), "PICUS_MCP_ALLOW_STDIO") {
+	if code != http.StatusConflict || !strings.Contains(string(raw), "features.mcp_allow_stdio") {
 		t.Fatalf("create with the switch off: %d %s", code, raw)
 	}
 	on.expect(t, http.StatusCreated, "POST", "/api/v1/mcp/servers", body)
@@ -604,7 +604,7 @@ func TestStdioNeedsTheSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := decode[struct{ Items []serverJSON }](t, off.expect(t, http.StatusOK, "GET", "/api/v1/mcp/servers", nil))
-	if listed.Items[0].Status != "failed" || !strings.Contains(listed.Items[0].LastError, "PICUS_MCP_ALLOW_STDIO") {
+	if listed.Items[0].Status != "failed" || !strings.Contains(listed.Items[0].LastError, "features.mcp_allow_stdio") {
 		t.Errorf("existing stdio server with the switch off: %+v", listed.Items[0])
 	}
 	if code, _ := off.api(t, "admin", "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", id), nil); code != http.StatusConflict {

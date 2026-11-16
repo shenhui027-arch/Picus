@@ -7,10 +7,10 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log/slog"
 	"os"
 	"os/signal"
-	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -20,27 +20,25 @@ import (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	run := run
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "snmp":
-			run = runSNMP
-		default:
-			log.Error("picus-demo: unknown command", "command", os.Args[1], "usage", "picus-demo [snmp]")
-			os.Exit(2)
-		}
+	run, args := run, os.Args[1:]
+	if len(args) > 0 && args[0] == "snmp" {
+		run, args = runSNMP, args[1:]
 	}
-	if err := run(log); err != nil {
+	if err := run(log, args); err != nil {
 		log.Error("picus-demo stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
-	endpoint := env("PICUS_DEMO_OTLP_ENDPOINT", "otel-collector:4317")
-	rate, err := strconv.ParseFloat(env("PICUS_DEMO_RATE", "8"), 64)
-	if err != nil || rate <= 0 {
-		rate = 8
+func run(log *slog.Logger, args []string) error {
+	flags := flag.NewFlagSet("picus-demo", flag.ExitOnError)
+	endpoint := flags.String("otlp-endpoint", "otel-collector:4317", "OTLP gRPC address the telemetry goes to")
+	rate := flags.Float64("rate", 8, "requests per second entering the simulated services")
+	fault := flags.String("fault", "pool", "fault to inject: pool, mysql-slow, payment-down or none")
+	every := flags.Int64("fault-every", 10, "minutes between the starts of two faults; each lasts 3 minutes, and 3 makes it never stop")
+	_ = flags.Parse(args)
+	if *rate <= 0 {
+		*rate = 8
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -53,25 +51,25 @@ func run(log *slog.Logger) error {
 		defer mu.Unlock()
 		if time.Since(last) > 10*time.Second {
 			last = time.Now()
-			log.Warn("otlp export failed", "endpoint", endpoint, "error", err)
+			log.Warn("otlp export failed", "endpoint", *endpoint, "error", err)
 		}
 	}))
 
-	w, err := newWorld(ctx, endpoint)
+	w, err := newWorld(ctx, *endpoint)
 	if err != nil {
 		return err
 	}
-	w.fault = env("PICUS_DEMO_FAULT", "pool")
-	if every, err := strconv.ParseInt(env("PICUS_DEMO_FAULT_EVERY", "10"), 10, 64); err == nil && every >= faultMinutes {
-		faultEvery = every
+	w.fault = *fault
+	if *every >= faultMinutes {
+		faultEvery = *every
 	}
-	log.Info("picus-demo started", "endpoint", endpoint, "rate", rate, "fault", w.fault, "fault_every_minutes", faultEvery)
+	log.Info("picus-demo started", "endpoint", *endpoint, "rate", *rate, "fault", w.fault, "fault_every_minutes", faultEvery)
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); w.reportJob(ctx) }()
 	go func() { defer wg.Done(); w.legacySync(ctx) }()
-	w.ingress(ctx, rate)
+	w.ingress(ctx, *rate)
 	wg.Wait()
 
 	flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -86,11 +84,4 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("picus-demo stopped")
 	return nil
-}
-
-func env(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

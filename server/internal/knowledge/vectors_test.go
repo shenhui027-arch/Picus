@@ -747,7 +747,7 @@ func TestIndexingResumesAfterRestart(t *testing.T) {
 	if more, err := e.module.indexRound(t.Context()); err != nil || !more {
 		t.Fatalf("first round: more %v, %v", more, err)
 	}
-	restarted := New(e.pool, nil, config.Config{SiteTimezone: "Asia/Shanghai"}, discardLog())
+	restarted := New(e.pool, nil, config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, discardLog())
 	restarted.parser = e.module.parser
 	restarted.DetectVector(t.Context())
 	restarted.UseEmbeddings(e.models, jobs.New(e.pool, discardLog()), IndexConfig{Batch: 2, Concurrency: 1})

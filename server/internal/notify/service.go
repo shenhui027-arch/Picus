@@ -60,7 +60,7 @@ type Service struct {
 
 // New registers the send job, so it must run before the queue starts.
 func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, queue *jobs.Queue, cfg config.Config, log *slog.Logger) *Service {
-	loc, err := time.LoadLocation(cfg.SiteTimezone)
+	loc, err := time.LoadLocation(cfg.Server.Timezone)
 	if err != nil {
 		loc = time.UTC
 	}
@@ -79,7 +79,7 @@ func (s *Service) Watch(incidentService *incidents.Service) {
 // onChange runs inside the incident's transaction: it only writes rows and queues jobs.
 func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
 	id := change.Incident.ID
-	return s.enqueue(ctx, tx, &id, buildMessage(change, s.loc, s.cfg.PublicURL))
+	return s.enqueue(ctx, tx, &id, buildMessage(change, s.loc, s.cfg.Server.PublicURL))
 }
 
 // enqueue records msg for every enabled channel and queues one send job each, in tx.
@@ -336,8 +336,8 @@ func (s *Service) CheckCredentials(ctx context.Context) {
 	if broken > 0 {
 		s.log.Error("通知渠道的凭据无法解密，这些渠道现在发不出通知",
 			"channels", broken,
-			"reason", "PICUS_SECRET_KEY 与保存凭据时使用的不一致（或密钥文件丢失）",
-			"action", "恢复原来的 PICUS_SECRET_KEY，或在 设置 > 通知渠道 里重新填写这些渠道的地址")
+			"reason", "security.master_key 与保存凭据时使用的不一致（或密钥文件丢失）",
+			"action", "恢复原来的 security.master_key，或在 设置 > 通知渠道 里重新填写这些渠道的地址")
 	}
 }
 

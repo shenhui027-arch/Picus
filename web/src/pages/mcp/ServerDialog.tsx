@@ -61,7 +61,7 @@ function TransportPicker({ value, stdioAllowed, onChange }: { value: Transport; 
             <TabsTrigger value="stdio" disabled={!stdioAllowed && value !== 'stdio'}>{t('transport.stdio')}</TabsTrigger>
           </TabsList>
         </Tabs>
-        {!stdioAllowed && <InfoTip>{t('dialog.stdioOff', { env: 'PICUS_MCP_ALLOW_STDIO=true' })}</InfoTip>}
+        {!stdioAllowed && <InfoTip>{t('dialog.stdioOff', { env: 'features.mcp_allow_stdio: true' })}</InfoTip>}
       </div>
     </div>
   );

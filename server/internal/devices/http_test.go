@@ -83,7 +83,7 @@ func setup(t *testing.T, edgeDir string) *env {
 	authService := auth.NewService(pool)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mod := devices.New(pool, jobs.New(pool, log), authService, edgeDir, "https://picus.example.com", "registry.example.com/picus-edge:1.0", log)
-	cfg := config.Config{SiteName: "测试", SiteTimezone: "Asia/Shanghai"}
+	cfg := config.Config{Server: config.Server{SiteName: "测试", Timezone: "Asia/Shanghai"}}
 	srv := httptest.NewServer(httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, pool.Ping, mod))
 	t.Cleanup(srv.Close)
 

@@ -72,7 +72,7 @@ func run(m *testing.M) int {
 	defer testPool.Close()
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := config.Config{SiteTimezone: "Asia/Shanghai", PublicURL: "https://picus.example.com"}
+	cfg := config.Config{Server: config.Server{Timezone: "Asia/Shanghai", PublicURL: "https://picus.example.com"}}
 	authService := auth.NewService(testPool)
 	if testBox, err = secrets.New("test-master-key-test-master-key-00"); err != nil {
 		panic(err)

@@ -1,15 +1,7 @@
-# Layered over compose.yaml by install.sh --no-observability: the bundled Prometheus, Loki, Tempo,
-# Alertmanager and Grafana stay off, and their data sources are configured in the console instead.
+# Layered over compose.yaml by install.sh when application.yaml says deploy.observability.bundled: false:
+# the bundled Prometheus, Loki, Tempo, Alertmanager and Grafana stay off, and the data sources are set in
+# application.yaml (datasources) or in the console instead.
 services:
-  picus:
-    environment:
-      PICUS_PROMETHEUS_URL: ""
-      PICUS_LOKI_URL: ""
-      PICUS_TEMPO_URL: ""
-      PICUS_ALERTMANAGER_URL: ""
-      PICUS_GRAFANA_URL: ""
-      PICUS_RULES_DIR: ""
-      PICUS_PROMETHEUS_RELOAD_URL: ""
   prometheus:
     profiles: [bundled-observability]
   alertmanager:

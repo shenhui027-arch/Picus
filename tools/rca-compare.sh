@@ -6,12 +6,12 @@
 #
 # Usage:
 #   1. Start a pre-Phase-2 stack and a current stack, with the same demo fault mode and one matching incident each.
-#      The default PICUS_DEMO_FAULT=pool injects order-api pool exhaustion during the first 3 minutes of every 10.
+#      The default demo fault (DEMO_FAULT=pool) injects order-api pool exhaustion during the first 3 minutes of every 10.
 #   2. Run once per environment:
 #        tools/rca-compare.sh run <label> <compose-project> <console-url> <incident-id> <count> '<root-cause-regex>' > before.tsv
 #      e.g. tools/rca-compare.sh run before picus-old http://127.0.0.1:5450 3 5 '连接池|连接耗尽|connection pool' > before.tsv
 #           tools/rca-compare.sh run after  picus-new http://127.0.0.1:5460 3 5 '连接池|连接耗尽|connection pool' > after.tsv
-#      Export PICUS_ADMIN_PASSWORD instead of putting it on the command line; PICUS_ADMIN_USER defaults to admin.
+#      Export ADMIN_PASSWORD instead of putting it on the command line; ADMIN_USER defaults to admin.
 #   3. Summarize: tools/rca-compare.sh report before.tsv after.tsv
 #
 # Metrics:
@@ -29,9 +29,9 @@ need() { command -v "$1" >/dev/null || { echo "需要 $1" >&2; exit 2; }; }
 run() {
   local label=$1 project=$2 base=$3 incident=$4 times=$5 pattern=$6
   need curl; need docker
-  : "${PICUS_ADMIN_PASSWORD:?请先 export PICUS_ADMIN_PASSWORD=<管理员密码>}"
-  local user=${PICUS_ADMIN_USER:-admin} jar; jar=$(mktemp); trap 'rm -f "$jar"' RETURN
-  local body; body=$(printf '{"username":"%s","password":"%s"}' "$user" "$PICUS_ADMIN_PASSWORD")
+  : "${ADMIN_PASSWORD:?请先 export ADMIN_PASSWORD=<管理员密码>}"
+  local user=${ADMIN_USER:-admin} jar; jar=$(mktemp); trap 'rm -f "$jar"' RETURN
+  local body; body=$(printf '{"username":"%s","password":"%s"}' "$user" "$ADMIN_PASSWORD")
   curl -fsS -c "$jar" -H 'Content-Type: application/json' -d "$body" "$base/api/v1/auth/login" >/dev/null
   psql() { docker compose -p "$project" exec -T postgres psql -U picus -d picus -At -F $'\t' -c "$1"; }
 

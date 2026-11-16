@@ -1,0 +1,115 @@
+# Picus 的配置文件。install.sh install 用它生成安装目录里的 application.yaml（权限 600），
+# 密码和密钥是安装时随机生成的。改完执行 sh <安装目录>/install.sh apply 生效。
+# 键名写错会报错并指出是哪一项；没写的项用默认值。每一项的含义见 docs/部署.md「配置文件」一节。
+# 含数据库密码和主密钥：保持权限 600，并另行备份。
+
+server:
+  # 用户访问控制台的地址（如 https://picus.example.com），通知里的链接、IM 机器人回调、
+  # Kubernetes 上的 Edge 都用它。留空则这些功能不可用。
+  public_url: ""
+  site_name: 默认站点
+  # 控制台里所有时间都按这个时区显示。
+  timezone: Asia/Shanghai
+  # 自动调查的报告、以及没说明语言的请求，模型用这种语言写：zh-CN、zh-TW 或 en。
+  report_language: zh-CN
+  # 经 https 访问控制台时改成 true；用 http 访问时保持 false，否则登录后浏览器不会回传会话 cookie。
+  cookie_secure: false
+
+database:
+  host: postgres
+  port: 5432
+  name: picus
+  user: picus
+  # 自带的 PostgreSQL 第一次启动时用它初始化，之后不能再改。
+  password: "@DB_PASSWORD@"
+  sslmode: disable
+  # 连接池最多多少个连接；0 表示按 CPU 数自动决定。
+  max_conns: 0
+
+security:
+  # 加密平台里保存的凭据的主密钥，至少 32 个字符。丢了就解不开已加密的凭据，请另行备份。
+  master_key: "@MASTER_KEY@"
+  # 控制台账号 admin 的初始密码。留空则为 123456，首次登录后提示修改；只在第一次启动时生效。
+  initial_admin_password: ""
+  # Alertmanager 调用平台告警接口时带的共享密钥；留空则拒收所有告警。
+  alert_webhook_token: "@ALERT_WEBHOOK_TOKEN@"
+
+# 数据源的默认地址。使用自带的观测组件时留空即可（自动指向它们）；也可以在控制台「设置 → 数据源」里改，
+# 控制台里保存的设置优先。
+datasources:
+  prometheus:
+    url: ""
+  loki:
+    url: ""
+  tempo:
+    url: ""
+  alertmanager:
+    url: ""
+  grafana:
+    url: ""
+    # 浏览器能访问到的 Grafana 地址，控制台里「在 Grafana 打开」用它；留空则该按钮不可用。
+    public_url: ""
+
+topology:
+  # traces、设备、Edge 三个来源的发现间隔；0 关闭后台发现。
+  interval: 1m
+  snmp_interval: 5m
+  # 节点和连线多久没再被看到就显示为过期（实际取它与 3 倍来源间隔中较大的）。
+  stale_after: 10m
+
+terminal:
+  # 会话连续这么久没有键盘输入就自动结束。
+  idle_timeout: 10m
+  # 单个会话的录制最多保留多少 MB 的终端输出，达到后会话结束。
+  recording_max_mb: 16
+  # 会话结束后录制保留多少天。
+  recording_retention_days: 90
+
+investigation:
+  # 调查结束后过程步骤保留多少天（报告和依据、候选指向的调用保留）。
+  process_retention_days: 90
+
+knowledge:
+  embedding:
+    # 一次向量化请求带多少段（1–128）和同时发几个请求（1–4）。CPU 上的 bge-m3 每秒约处理一段：
+    # 从 16 和 1 开始，一轮 45 秒内做不完就调小 batch。
+    batch: 16
+    concurrency: 1
+    # 每分钟估算的向量化 token 上限；0 不限。
+    tokens_per_minute: 0
+  # 版本追溯一次读取多少个发布区间（1–40）。
+  trace_intervals: 5
+
+edge:
+  # Kubernetes 上 Edge DaemonSet 用的镜像。留空则用本版本自带的 <deploy.registry>picus/picus-edge:<版本>，
+  # 升级后自动跟着换；集群从别处拉取时写那里的完整名字。
+  image: ""
+
+features:
+  # 允许管理员添加「本机进程」方式的 MCP 服务：等同允许管理员在平台容器里执行任意命令。
+  mcp_allow_stdio: false
+  # IM 机器人的接口地址允许明文 http：应用密钥会发往这个地址，只在本地验证时打开。
+  imbot_allow_http: false
+
+# 部署：install.sh 按这一节生成 compose 的输入。project 和 data_dir 只在安装时生效。
+deploy:
+  # compose 项目名。
+  project: "@PROJECT@"
+  # 镜像仓库前缀（如 registry.example.com/），所有镜像从它拉取；留空用本机已有的或 Docker Hub。
+  registry: "@REGISTRY@"
+  # 数据目录：各数据卷放在它下面的同名子目录里；留空则用 Docker 卷。
+  data_dir: "@DATA_DIR@"
+  # 对外端口。只写端口号时绑定所有网卡；写成 IP:端口 只绑定该地址（如 127.0.0.1:5281）。
+  ports:
+    http: "@HTTP_PORT@"
+    grafana: "@GRAFANA_PORT@"
+    otlp_grpc: "@OTLP_GRPC_PORT@"
+    otlp_http: "@OTLP_HTTP_PORT@"
+  observability:
+    # 是否运行自带的 Prometheus、Loki、Tempo、Alertmanager、Grafana 和 OTel Collector。
+    # false 时数据源在上面的 datasources 或控制台里指向已有的观测栈。
+    bundled: true
+    # 指标保留时间。
+    metrics_retention: 30d
+    # 自带 Grafana 的管理员（admin）密码，第一次启动时生效。
+    grafana_admin_password: "@GRAFANA_ADMIN_PASSWORD@"
