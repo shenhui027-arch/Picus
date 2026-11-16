@@ -88,8 +88,8 @@ in_a "test ! -e /opt/picus/.env && test -z \"\$(docker ps -aq)\""
 say "A: install; what the caller's shell exports must not override .env"
 in_a "PICUS_DB_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x PICUS_SECRET_KEY=x PICUS_VERSION=9.9.9 COMPOSE_PROJECT_NAME=intruder COMPOSE_FILE=nowhere.yaml $INSTALL"
 in_a "test \"\$(stat -c %a /opt/picus/.env)\" = 600 && test \"\$(stat -c %a /srv/picus-data)\" = 700 && ls /srv/picus-data"
-in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' picus-postgres-1 | sed -n 's/^POSTGRES_PASSWORD=//p')\" = \"\$(sed -n 's/^PICUS_DB_PASSWORD=//p' /opt/picus/.env)\""
-in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' picus-picus-1 | sed -n 's/^PICUS_SECRET_KEY=//p')\" = \"\$(sed -n 's/^PICUS_SECRET_KEY=//p' /opt/picus/.env)\""
+in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' postgres | sed -n 's/^POSTGRES_PASSWORD=//p')\" = \"\$(sed -n 's/^PICUS_DB_PASSWORD=//p' /opt/picus/.env)\""
+in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' picus | sed -n 's/^PICUS_SECRET_KEY=//p')\" = \"\$(sed -n 's/^PICUS_SECRET_KEY=//p' /opt/picus/.env)\""
 in_a "cp /opt/picus/.env /tmp/env.first"
 
 say "A: install again changes nothing, and keeps an edited config"
@@ -102,7 +102,7 @@ in_a "$CTL status"
 in_a "wget -q -O - http://127.0.0.1:5280/healthz && wget -q -O /dev/null http://127.0.0.1:5280/"
 # install.sh waits for the platform; Grafana only has to be running by then, so give it a moment.
 in_a "for _ in \$(seq 1 30); do wget -q -O /dev/null http://127.0.0.1:5281/api/health && exit 0; sleep 2; done; exit 1"
-in_a "docker port picus-grafana-1" | grep '127.0.0.1:5281' >/dev/null
+in_a "docker port grafana" | grep '127.0.0.1:5281' >/dev/null
 
 say "A: a custom alert rule reaches Prometheus (the platform can write the shared rules directory)"
 # The platform answers 201 only after Prometheus has reloaded and reports the rule. The password is
