@@ -31,7 +31,7 @@ if [ -n "${RAGEVAL_SET_HOST:-}" ]; then
 fi
 NET=picus-rageval-$$
 PG=picus-rageval-pg-$$
-cleanup() { docker rm -f "$PG" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; }
+cleanup() { docker rm -fv "$PG" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; }
 trap cleanup EXIT
 docker network create "$NET" >/dev/null &&
   docker run -d --name "$PG" --network "$NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=rageval -e POSTGRES_DB=picus pgvector/pgvector:pg17 >/dev/null || exit 1

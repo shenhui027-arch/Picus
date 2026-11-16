@@ -46,3 +46,8 @@ echo "发布包：dist/$NAME.tar.gz"
 if [ -n "$BUNDLE" ]; then
   sh "$OUT/install.sh" bundle --output "dist/picus-$V-images-$ARCH.tar.gz"
 fi
+
+# The image is in the package now; the copy in Docker and the build cache are not kept, or the Docker disk
+# grows with every release (the engine's own gc does not count cache shared between builds).
+docker image rm -f "picus/picus:$V" >/dev/null 2>&1 || true
+docker builder prune -af >/dev/null 2>&1 || true

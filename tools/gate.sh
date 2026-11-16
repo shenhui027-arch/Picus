@@ -23,7 +23,7 @@ step() {  # step <name> <command...>
 GATE_NET=picus-gate-$$
 GATE_PG=picus-gate-pg-$$
 TEST_DB_URL="postgres://picus:gate-only@$GATE_PG:5432/picus?sslmode=disable"
-cleanup() { docker rm -f "$GATE_PG" >/dev/null 2>&1; docker network rm "$GATE_NET" >/dev/null 2>&1; }
+cleanup() { docker rm -fv "$GATE_PG" >/dev/null 2>&1; docker network rm "$GATE_NET" >/dev/null 2>&1; }
 trap cleanup EXIT
 start_test_db() {
   docker network create "$GATE_NET" >/dev/null && docker run -d --name "$GATE_PG" --network "$GATE_NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=gate-only -e POSTGRES_DB=picus pgvector/pgvector:pg17 >/dev/null || return 1
@@ -97,6 +97,11 @@ step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config
 
 # The image is what actually ships: build it, so a break that only shows inside the container is caught here.
 step deploy/image docker build -q -f deploy/Dockerfile -t picus-gate:latest .
+# Nothing of the build is kept: the image is only checked, and the build cache of one gate after
+# another fills the Docker disk (the engine's own gc does not count cache shared between builds).
+# A prune leaves alone what a build running at the same time is using.
+docker image rm -f picus-gate:latest >/dev/null 2>&1 || true
+docker builder prune -af >/dev/null 2>&1 || true
 
 echo "gate: $FAILS failing step(s)"
 if [ "$FAILS" -eq 0 ]; then rm -rf "$LOGS"; else echo "gate: step logs in $LOGS"; fi
