@@ -79,3 +79,27 @@ func TestFindStepsPagesARun(t *testing.T) {
 		t.Fatalf("another run's step: %+v %v", page.Items, err)
 	}
 }
+
+// Pruning a run keeps the steps asked for and the steps they were taken under, and nothing else.
+func TestPruneStepsKeepsWhatIsPointedAt(t *testing.T) {
+	e := newEngine(t)
+	model := script(
+		use("", call(delegateToolName, `{"specialist":"network","task":"查交换机 sw-1 的状态"}`)),
+		use("先查设备。", call("query_devices", `{"name":"sw-1"}`), call("query_devices", `{"name":"sw-2"}`)),
+		say("sw-1 离线 [E1]。"),
+		say("网络专家确认 sw-1 离线 [E1]。"),
+	)
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: fourTools(map[string]*counter{})})
+	all := steps(t, e, res.RunID)
+	if len(all) != 7 || all[1].Kind != StepDelegate || all[4].ParentStepID == nil || *all[4].ParentStepID != all[1].ID {
+		t.Fatalf("steps %+v", all)
+	}
+	deleted, err := e.PruneSteps(context.Background(), res.RunID, []int64{all[4].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := steps(t, e, res.RunID)
+	if deleted != 5 || len(left) != 2 || left[0].ID != all[1].ID || left[1].ID != all[4].ID || left[1].Result == "" {
+		t.Fatalf("deleted %d, left %+v", deleted, left)
+	}
+}

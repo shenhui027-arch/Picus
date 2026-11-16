@@ -84,6 +84,7 @@
   "processFailed": "调查过程读取失败：{{message}}",
   "processEmptyRunning": "还没有记录到步骤。",
   "processEmpty": "这次调查没有留下步骤记录。",
+  "processPurged": "过程记录已超过保留期限被清理，依据与候选仍可查看。",
   "processEarlier": "加载更早的步骤 · 还有 {{count}} 步",
   "arguments": "参数",
   "result": "结果（模型看到的内容）",

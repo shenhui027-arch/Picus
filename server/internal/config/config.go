@@ -51,6 +51,10 @@ type Config struct {
 	TerminalRecordingMaxMB         int
 	TerminalRecordingRetentionDays int
 
+	// The steps of a finished investigation are deleted InvestigationProcessRetentionDays days after it
+	// finished; the report stays, with the calls its evidence and candidates point at.
+	InvestigationProcessRetentionDays int
+
 	// Custom alert rules: the server writes them into RulesDir, which Prometheus loads, and asks
 	// Prometheus to reload at PrometheusReloadURL. Rules are editable only with both set.
 	RulesDir            string
@@ -161,6 +165,7 @@ func Load() (Config, error) {
 	}{
 		{"PICUS_TERMINAL_RECORDING_MAX_MB", "16", &cfg.TerminalRecordingMaxMB},
 		{"PICUS_TERMINAL_RECORDING_RETENTION_DAYS", "90", &cfg.TerminalRecordingRetentionDays},
+		{"PICUS_INVESTIGATION_PROCESS_RETENTION_DAYS", "90", &cfg.InvestigationProcessRetentionDays},
 	} {
 		value, err := strconv.Atoi(env(n.key, n.fallback))
 		if err != nil || value < 1 {
