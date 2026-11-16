@@ -47,7 +47,7 @@ func serviceWithKey(t *testing.T, key string) (*Service, http.Handler, *[]slog.L
 	}
 	var levels []slog.Level
 	log := slog.New(recordingHandler{mu: &sync.Mutex{}, levels: &levels})
-	cfg := config.Config{SiteTimezone: "Asia/Shanghai"}
+	cfg := config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}
 	authService := auth.NewService(testPool)
 	service := New(testPool, authService, box, jobs.New(testPool, log), cfg, log)
 	handler := httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, testPool.Ping, service)

@@ -141,7 +141,7 @@
     "headers": "請求頭",
     "headerName": "請求頭名稱",
     "headerValue": "值",
-    "stdioOff": "本機程序會在平台伺服器上執行命令，預設關閉；需要時在部署配置裡設定 {{env}} 後重啟。",
+    "stdioOff": "本機程序會在平台伺服器上執行命令，預設關閉；需要時在 application.yaml 裡設定 {{env}}，再執行 install.sh apply。",
     "command": "命令",
     "args": "引數",
     "argsPlaceholder": "一行一個引數",
@@ -193,7 +193,7 @@
     "not_found": "記錄不存在",
     "tool_kind_stale": "這個工具的狀態剛剛變了，請重新整理後再操作",
     "seen_state_required": "啟用工具時要帶上頁面看到的分類和狀態",
-    "stdio_disabled": "本機程序方式預設關閉：開啟後等同允許管理員在平台程序所在的容器裡執行任意命令。確實需要時在部署配置裡設定 PICUS_MCP_ALLOW_STDIO=true 後重啟",
+    "stdio_disabled": "本機程序方式預設關閉：開啟後等同允許管理員在平台程序所在的容器裡執行任意命令。確實需要時在 application.yaml 裡設定 features.mcp_allow_stdio: true，再執行 install.sh apply",
     "credentials_lost": "儲存的憑據用當前主金鑰解不開，請重新填寫",
     "server_disabled": "服務已停用，請先啟用再連線",
     "unauthorized": "缺少或不正確的存取權杖"

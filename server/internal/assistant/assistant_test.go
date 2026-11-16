@@ -150,7 +150,7 @@ func run(m *testing.M) int {
 	authService := auth.NewService(testPool)
 	testRunner := agent.New(testPool, log)
 	testModule = New(testPool, testModels, testRunner, agent.Toolbox{agent.Static(fakeTools())}, log)
-	handler := httpapi.New(authService, config.Config{SiteTimezone: "Asia/Shanghai"}, "test", fstest.MapFS{}, log, testPool.Ping, testModule)
+	handler := httpapi.New(authService, config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, "test", fstest.MapFS{}, log, testPool.Ping, testModule)
 	testServer = httptest.NewServer(handler)
 	defer testServer.Close()
 

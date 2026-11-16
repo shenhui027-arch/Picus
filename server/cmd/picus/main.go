@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"net"
 	"net/http"
@@ -54,29 +55,35 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == knowledge.ParseWorkerCommand {
 		os.Exit(knowledge.RunParseWorker(os.Stdin, os.Stdout))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "config" {
+		os.Exit(configCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	flags := flag.NewFlagSet("picus", flag.ExitOnError)
+	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径")
+	_ = flags.Parse(os.Args[1:])
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(log); err != nil {
+	if err := run(log, *path); err != nil {
 		log.Error("picus stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
-	cfg, err := config.Load()
+func run(log *slog.Logger, path string) error {
+	cfg, err := config.Load(path)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := store.Open(ctx, cfg.DatabaseURL)
+	pool, err := store.Open(ctx, cfg.Database.URL())
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
 	authService := auth.NewService(pool)
-	if err := authService.Bootstrap(ctx, cfg.AdminPassword); err != nil {
+	if err := authService.Bootstrap(ctx, cfg.Security.InitialAdminPassword); err != nil {
 		return err
 	}
 	if inUse, err := authService.InitialPasswordInUse(ctx); err != nil {
@@ -85,7 +92,7 @@ func run(log *slog.Logger) error {
 		log.Warn("an account still uses the initial password; sign in and change it", "username", "admin")
 	}
 
-	secretBox, err := secrets.Load(cfg.SecretKey, cfg.DataDir)
+	secretBox, err := secrets.Load(cfg.Security.MasterKey, cfg.DataDir)
 	if err != nil {
 		return err
 	}
@@ -105,7 +112,7 @@ func run(log *slog.Logger) error {
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
 	alertRulesModule.Sync(ctx)
-	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.PublicURL, cfg.EdgeImage, log)
+	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.Server.PublicURL, edgeImage(cfg), log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	knowledgeModule.UseVersion(version)
 	knowledgeModule.StartRepoSync(ctx, secretBox)
@@ -117,13 +124,13 @@ func run(log *slog.Logger) error {
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
-		IdleTimeout: cfg.TerminalIdleTimeout, RecordingMaxBytes: int64(cfg.TerminalRecordingMaxMB) << 20,
-		RecordingRetention: time.Duration(cfg.TerminalRecordingRetentionDays) * 24 * time.Hour}, log)
+		IdleTimeout: cfg.Terminal.IdleTimeout, RecordingMaxBytes: int64(cfg.Terminal.RecordingMaxMB) << 20,
+		RecordingRetention: time.Duration(cfg.Terminal.RecordingRetentionDays) * 24 * time.Hour}, log)
 
 	// The agent reads through the modules' own GET routes, in process, so its tools share their
 	// validation, limits and error messages. get_topology calls the topology module
 	// directly, because it looks nodes up by name and shapes the graph for a model.
-	siteZone, err := time.LoadLocation(cfg.SiteTimezone)
+	siteZone, err := time.LoadLocation(cfg.Server.Timezone)
 	if err != nil {
 		return err
 	}
@@ -135,7 +142,7 @@ func run(log *slog.Logger) error {
 	if err := skillsModule.Seed(ctx); err != nil {
 		return err
 	}
-	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
+	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.Features.MCPAllowStdio, PublicURL: cfg.Server.PublicURL}, log)
 	mcpModule.UseApprovals(actionsModule)
 	actionsModule.UseMCP(mcpModule)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
@@ -152,24 +159,24 @@ func run(log *slog.Logger) error {
 	if err := llmService.Backfill(ctx); err != nil {
 		return err
 	}
-	knowledgeModule.UseEmbeddings(llmService, queue, cfg.KnowledgeIndex)
+	knowledgeModule.UseEmbeddings(llmService, queue, cfg.Knowledge.Embedding)
 	knowledgeModule.DetectVector(ctx)
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
-	assistantModule.SetLanguage(cfg.ReportLanguage)
+	assistantModule.SetLanguage(cfg.Server.ReportLanguage)
 	wireTrace(knowledgeModule, assistantModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.
 	imbotModule := imbot.New(pool, secretBox, imbot.Deps{Users: authService, Incidents: incidentService, Approvals: actionsModule,
-		Assistant: assistantModule, PublicURL: cfg.PublicURL, AllowHTTP: cfg.IMBotAllowHTTP}, log)
+		Assistant: assistantModule, PublicURL: cfg.Server.PublicURL, AllowHTTP: cfg.Features.IMBotAllowHTTP}, log)
 	imbotModule.SetLocation(siteZone)
 	notifyService.UseBot(imbotModule)
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
-	investigateModule.SetLanguage(cfg.ReportLanguage)
-	investigateModule.SetRetention(time.Duration(cfg.InvestigationProcessRetentionDays) * 24 * time.Hour)
+	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
+	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.Watch(incidentService)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
@@ -194,7 +201,7 @@ func run(log *slog.Logger) error {
 		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
 			OnBehalfOf: requestedBy}, agenttools.MaxActionProposals)
 	})
-	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.PublicURL}, log)
+	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL}, log)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -285,7 +292,7 @@ func run(log *slog.Logger) error {
 	devicesModule.Listening()
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
-	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.SiteName)
+	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)
 
 	select {
 	case err := <-failed:

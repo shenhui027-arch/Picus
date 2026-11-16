@@ -68,7 +68,7 @@
   "robotCodePlaceholder": "默認同 AppKey",
   "cardTemplateTip": "沒有模板時，卡片以文本發出，不能在 IM 裡點按鈕",
   "wecomTip": "企業微信自建應用沒有長連線，只能用 HTTP 回撥，平台需要能存取到這個地址",
-  "needsPublicUrl": "要先設定環境變數 PICUS_PUBLIC_URL，才能生成回撥地址",
+  "needsPublicUrl": "要先在 application.yaml 裡設定 server.public_url，才能生成回撥地址",
   "languageTip": "機器人在 IM 裡回覆所用的語言",
   "advanced": "高階",
   "copy": "複製",

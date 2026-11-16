@@ -1,16 +1,16 @@
 # Optional override: collect CPU, memory, load, disk and network metrics of the machine running the stack.
 #
 # Enable:
-#   docker compose -f deploy/compose.yaml -f deploy/compose.hostmetrics.yaml --env-file deploy/.env up -d
+#   docker compose -f deploy/compose.yaml -f deploy/compose.hostmetrics.yaml --env-file deploy/config/dev/compose.env up -d
 #
 # Trade-off: this mounts the host's whole root filesystem (read-only) into the OTel Collector, and the Collector
 # exposes OTLP ports. Any vulnerability in the Collector therefore becomes read access to every file on the host,
-# including deploy/.env and the volumes of other containers. Enable it only if you trust the Collector's exposure
+# including application.yaml and the volumes of other containers. Enable it only if you trust the Collector's exposure
 # surface. Metrics of managed hosts will be reported by Edge in the future; this only covers the platform's own machine.
 services:
   otel-collector:
     # The hostmetrics receiver reports host.name from this, not the container id.
-    hostname: ${PICUS_HOST_NAME:-picus-host}
+    hostname: ${HOST_NAME:-picus-host}
     # The Collector merges multiple --config files key by key, so the extra pipeline is added to the main ones.
     command:
       - --config=/etc/otelcol/config.yaml

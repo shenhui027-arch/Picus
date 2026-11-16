@@ -1,0 +1,66 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+
+	"picus/internal/config"
+)
+
+// configCommand serves install.sh, which reads application.yaml only through this binary:
+//
+//	picus config check [--config FILE]                       check the file
+//	picus config compose-env --version V [--config FILE]     print the env file the compose files read
+//	picus config get KEY [--config FILE]                      print one value, defaults applied
+func configCommand(args []string, stdout, stderr io.Writer) int {
+	usage := func() int {
+		fmt.Fprintln(stderr, "用法：picus config check|compose-env|get [--config 文件] [--version 版本] [配置项]")
+		return 2
+	}
+	if len(args) == 0 {
+		return usage()
+	}
+	sub := args[0]
+	flags := flag.NewFlagSet("picus config "+sub, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径")
+	version := flags.String("version", "", "平台版本，compose-env 用")
+	if flags.Parse(args[1:]) != nil {
+		return 2
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	switch {
+	case sub == "check" && flags.NArg() == 0:
+		fmt.Fprintln(stdout, "配置有效")
+	case sub == "compose-env" && flags.NArg() == 0:
+		env, err := cfg.ComposeEnv(*version)
+		if err != nil {
+			fmt.Fprintf(stderr, "配置文件 %s：%v\n", *path, err)
+			return 1
+		}
+		fmt.Fprint(stdout, env)
+	case sub == "get" && flags.NArg() == 1:
+		value, err := cfg.Lookup(flags.Arg(0))
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stdout, value)
+	default:
+		return usage()
+	}
+	return 0
+}
+
+// edgeImage is the image the DaemonSet manifest uses: the configured one, or the one shipped with this version.
+func edgeImage(cfg config.Config) string {
+	if cfg.Edge.Image != "" || version == "dev" {
+		return cfg.Edge.Image
+	}
+	return cfg.Deploy.Registry + "picus/picus-edge:" + version
+}

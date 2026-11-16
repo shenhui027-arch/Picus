@@ -24,10 +24,10 @@
 ## 常用命令
 
 ```bash
-# 整套环境（第一次先 cp deploy/.env.example deploy/.env 并填密码），控制台在 http://127.0.0.1:5280
-docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+# 整套环境，控制台在 http://127.0.0.1:5280；平台读 deploy/config/dev/application.yaml，compose 读同目录的 compose.env
+docker compose -f deploy/compose.yaml --env-file deploy/config/dev/compose.env up -d --build
 
-# 初始账号 admin，初始密码 123456，首次登录后会提示修改；可用 .env 里的 PICUS_ADMIN_PASSWORD 指定别的初始密码
+# 初始账号 admin，初始密码 123456，首次登录后会提示修改；可用 application.yaml 的 security.initial_admin_password 指定别的初始密码
 
 # 控制台开发（在 web/），接口转发到本机 8080
 pnpm install && pnpm dev

@@ -13,7 +13,7 @@ export interface Channel {
   /** The address with its token masked; the real one is never sent back. An IM bot channel reads imbot://<platform>/<chat>. */
   target: string;
   has_secret: boolean;
-  /** False when the stored credentials cannot be decrypted with the current PICUS_SECRET_KEY. */
+  /** False when the stored credentials cannot be decrypted with the current security.master_key. */
   credentials_ok: boolean;
   created_at: string;
   updated_at: string;

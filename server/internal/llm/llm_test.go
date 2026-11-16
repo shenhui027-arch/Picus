@@ -80,7 +80,7 @@ func run(m *testing.M) int {
 		panic(err)
 	}
 	testService = New(testPool, authService, box, log)
-	testHandler = httpapi.New(authService, config.Config{SiteTimezone: "Asia/Shanghai"}, "test", fstest.MapFS{}, log, testPool.Ping, testService)
+	testHandler = httpapi.New(authService, config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, "test", fstest.MapFS{}, log, testPool.Ping, testService)
 	testCookies = map[string]*http.Cookie{}
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
 	for _, role := range []string{"admin", "operator", "viewer"} {

@@ -97,14 +97,14 @@ type Module struct {
 	wg     sync.WaitGroup
 }
 
-// New starts the background discovery loop unless cfg.TopologyInterval is 0.
+// New starts the background discovery loop unless cfg.Topology.Interval is 0.
 func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, devicesModule Devices, telemetryModule Telemetry,
 	incidentService Incidents, cfg config.Config, log *slog.Logger) *Module {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Module{
 		store: &store{pool: pool}, auth: authService, box: box,
 		devices: devicesModule, telemetry: telemetryModule, incidents: incidentService, log: log,
-		interval: cfg.TopologyInterval, snmpInterval: cfg.TopologySNMPInterval, staleAfter: cfg.TopologyStaleAfter,
+		interval: cfg.Topology.Interval, snmpInterval: cfg.Topology.SNMPInterval, staleAfter: cfg.Topology.StaleAfter,
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
 	}

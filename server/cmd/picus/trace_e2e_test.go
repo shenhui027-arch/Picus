@@ -96,7 +96,7 @@ func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
 	defer pool.Close()
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := config.Config{SiteTimezone: "Asia/Shanghai", DataDir: t.TempDir(), TraceIntervals: 1}
+	cfg := config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}, DataDir: t.TempDir(), Knowledge: config.Knowledge{TraceIntervals: 1}}
 	authService := auth.NewService(pool)
 	if err := authService.Bootstrap(ctx, "pw-for-the-test"); err != nil {
 		t.Fatal(err)

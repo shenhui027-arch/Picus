@@ -29,18 +29,17 @@ sudo sh install.sh install
 从源码起（开发）：
 
 ```bash
-cp deploy/.env.example deploy/.env      # 填 PICUS_DB_PASSWORD、GRAFANA_ADMIN_PASSWORD，要收告警再填 PICUS_ALERT_WEBHOOK_TOKEN
-docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+docker compose -f deploy/compose.yaml --env-file deploy/config/dev/compose.env up -d --build
 ```
 
-控制台在 5280 端口（http://127.0.0.1:5280 ）。加 `--profile demo` 会多起演示负载和模拟交换机；演示 Edge 要先在控制台生成注册令牌，填进 `.env` 的 `PICUS_EDGE_DEMO_TOKEN`。
+控制台在 5280 端口（http://127.0.0.1:5280 ）。加 `--profile demo` 会多起演示负载和模拟交换机；演示 Edge 要先在控制台生成注册令牌，按 `deploy/compose.yaml` 里 edge-demo 的说明带上 `EDGE_DEMO_TOKEN` 启动。开发栈的设置在 `deploy/config/dev/application.yaml`；正式安装的配置文件见 [docs/部署.md](docs/部署.md) 第 16 节。
 
 ## 初始账号
 
 第一次启动、用户表为空时，平台创建管理员 `admin`：
 
-- `.env` 里的 `PICUS_ADMIN_PASSWORD` 留空：初始密码是产品默认值 `123456`。登录后先看到「修改初始密码」页（可以跳过），没改之前每页顶部都有提醒。
-- 设了 `PICUS_ADMIN_PASSWORD`：按所设密码创建，不提示修改。之后再改这个变量不起作用。
+- `application.yaml` 里的 `security.initial_admin_password` 留空：初始密码是产品默认值 `123456`。登录后先看到「修改初始密码」页（可以跳过），没改之前每页顶部都有提醒。
+- 设了 `security.initial_admin_password`：按所设密码创建，不提示修改。之后再改这一项不起作用。
 
 **控制台端口默认对局域网开放，用默认初始密码时请起来后马上登录改掉。** 只要还有账号在用初始密码，服务端每次启动都会打一条 WARN 日志。
 管理员新建用户或在「设置 → 用户与权限」重置密码后，那个账号同样算作初始密码，登录时会提示修改。

@@ -1,10 +1,31 @@
-# Layered over compose.yaml by install.sh: run the released platform image instead of building it.
+# Layered over compose.yaml by install.sh: run the released platform image instead of building it, with
+# the installation's application.yaml.
 services:
+  # Copies application.yaml into the picus-config volume, owned by the platform's unprivileged user and
+  # readable by it alone: the file holds the database password and the master key, and on the host it
+  # stays private to whoever installed Picus. Runs before the platform on every start.
+  picus-config:
+    container_name: picus-config
+    image: ${IMAGE_REGISTRY:-}picus/picus:${IMAGE_TAG:?由 install.sh 生成}
+    user: root
+    network_mode: none
+    entrypoint: ["install", "-o", "picus", "-g", "picus", "-m", "600", "/src/application.yaml", "/etc/picus/application.yaml"]
+    volumes:
+      - ./application.yaml:/src/application.yaml:ro
+      - picus-config:/etc/picus
   picus:
-    image: ${PICUS_REGISTRY:-}picus/picus:${PICUS_VERSION:?在 .env 里设置 PICUS_VERSION}
+    image: ${IMAGE_REGISTRY:-}picus/picus:${IMAGE_TAG:?由 install.sh 生成}
     build: !reset null
+    volumes:
+      - picus-config:/etc/picus:ro
+    depends_on:
+      picus-config:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 5s
       timeout: 3s
       retries: 20
+
+volumes:
+  picus-config:

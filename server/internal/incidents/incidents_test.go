@@ -119,7 +119,7 @@ func newEnv(t *testing.T, token string) *testEnv {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authService := auth.NewService(pool)
-	service := New(pool, authService, config.Config{AlertWebhookToken: token}, log)
+	service := New(pool, authService, config.Config{Security: config.Security{AlertWebhookToken: token}}, log)
 	rec := &recorder{}
 	service.OnChange(rec.hook)
 	handler := httpapi.New(authService, config.Config{}, "test", fstest.MapFS{}, log, pool.Ping, service)

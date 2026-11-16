@@ -29,13 +29,13 @@ func (s *Service) Register(r *httpapi.Router) {
 }
 
 func (s *Service) alertmanager(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.AlertWebhookToken == "" {
+	if s.cfg.Security.AlertWebhookToken == "" {
 		httpapi.WriteErrorCode(w, http.StatusServiceUnavailable, "incidents.ingest_not_configured", "告警接入没有配置密钥")
 		return
 	}
 	// Hashing first makes the comparison constant-time in the token's length too.
 	got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
-	want := sha256.Sum256([]byte("Bearer " + s.cfg.AlertWebhookToken))
+	want := sha256.Sum256([]byte("Bearer " + s.cfg.Security.AlertWebhookToken))
 	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
 		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "incidents.ingest_token_invalid", "告警接入密钥不正确")
 		return
@@ -67,7 +67,7 @@ func (s *Service) alertmanager(w http.ResponseWriter, r *http.Request) {
 
 // ingestStatus tells the console whether alerts can arrive at all, without revealing the token.
 func (s *Service) ingestStatus(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-	httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"configured": s.cfg.AlertWebhookToken != ""})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"configured": s.cfg.Security.AlertWebhookToken != ""})
 }
 
 func orEmpty(m map[string]string) map[string]string {

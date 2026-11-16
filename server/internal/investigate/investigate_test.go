@@ -119,7 +119,7 @@ func run(m *testing.M) int {
 	defer testPool.Close()
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := config.Config{AlertWebhookToken: webhookToken, SiteTimezone: "Asia/Shanghai"}
+	cfg := config.Config{Security: config.Security{AlertWebhookToken: webhookToken}, Server: config.Server{Timezone: "Asia/Shanghai"}}
 	authService := auth.NewService(testPool)
 	incidentService := incidents.New(testPool, authService, cfg, log)
 	testRunner = agent.New(testPool, log)

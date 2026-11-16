@@ -29,9 +29,9 @@ export interface Platform {
   has_app_secret: boolean;
   has_verify_token: boolean;
   has_encrypt_key: boolean;
-  /** False when the stored credentials cannot be decrypted with the current PICUS_SECRET_KEY. */
+  /** False when the stored credentials cannot be decrypted with the current security.master_key. */
   credentials_ok: boolean;
-  /** Empty when PICUS_PUBLIC_URL is not set. */
+  /** Empty when server.public_url is not set. */
   callback_url: string;
   supports_stream: boolean;
   /** False for DingTalk, which only has Stream. */

@@ -15,7 +15,7 @@
     "grafana": {
       "open": "在 Grafana 開啟",
       "openPanel": "在 Grafana 開啟這個面板",
-      "notConfigured": "沒有配置 Grafana 的對外地址（PICUS_GRAFANA_PUBLIC_URL）"
+      "notConfigured": "沒有配置 Grafana 的對外地址（datasources.grafana.public_url）"
     }
   },
   "services": {

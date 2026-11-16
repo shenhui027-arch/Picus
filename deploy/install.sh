@@ -1,15 +1,20 @@
 #!/bin/sh
 # Installs and operates a Picus platform with Docker Compose, from an unpacked release package
-# (tools/release.sh builds one: this script, the compose files, config/, VERSION, images/ and SHA256SUMS).
+# (tools/release.sh builds one: this script, the compose files, config/, application.template.yaml, VERSION,
+# images/ and SHA256SUMS).
 #
 # Requires Linux on x86_64 or aarch64, Docker Engine >= 20.10 and the compose plugin >= 2.24.0,
 # 4 GB of memory (2 GB with --no-observability) and 20 GB of free disk.
 #
+# The installation is configured by <install dir>/application.yaml alone. This script never parses it: the
+# platform binary of the installed version checks it and renders .compose.env, the values compose itself needs.
+#
 # Usage: sh install.sh <command> [options]       (sh install.sh help lists the options)
 #   install    install into the install directory (default /opt/picus), or re-align an existing one
+#   apply      apply a changed application.yaml and restart the platform
 #   upgrade    move an installation to this package's newer version, backing up the database first
 #   rollback   undo the last upgrade: restore its backup and the previous version's files
-#   backup     save the database, the platform data volume and .env (--keep N prunes older backups)
+#   backup     save the database, the platform data volume and application.yaml (--keep N prunes older backups)
 #   restore    replace the database with a backup
 #   status     version, containers and health
 #   logs       recent service logs
@@ -21,11 +26,11 @@
 set -eu
 umask 022
 
-# Compose lets the caller's environment override .env, so only these two inputs are read from it
-# and every variable compose could pick up is dropped: the installation is configured by .env alone.
-INSTALL_DIR_ENV=${PICUS_INSTALL_DIR:-}
-WAIT_TIMEOUT=${PICUS_WAIT_TIMEOUT:-300}
-for v in $(env | awk -F= '/^(PICUS|GRAFANA|OTLP|METRICS|COMPOSE)_[A-Za-z0-9_]*=/ { print $1 }'); do
+# Compose lets the caller's environment override the env file, so every variable the compose files read is
+# dropped: what the caller's shell exports must not change the installation.
+for v in $(env | awk -F= '/^COMPOSE_[A-Za-z0-9_]*=/ { print $1 }') IMAGE_REGISTRY IMAGE_TAG DATA_ROOT HTTP_PORT \
+  GRAFANA_PORT OTLP_GRPC_PORT OTLP_HTTP_PORT METRICS_RETENTION POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD \
+  GRAFANA_ADMIN_PASSWORD ALERT_WEBHOOK_TOKEN; do
   unset "$v"
 done
 
@@ -44,28 +49,28 @@ usage() {
   install    [--dir 目录] [--port 端口|IP:端口] [--grafana-port 端口|IP:端口]
              [--otlp-grpc-port 端口|IP:端口] [--otlp-http-port 端口|IP:端口] [--data-dir 路径]
              [--no-observability] [--registry 前缀] [--bundle 离线镜像包] [--project 项目名]
-             [--version 版本] [--skip-checks]
-  upgrade    [--dir 目录] [--bundle 离线镜像包] [--yes]      从新版本的发布包里运行
-  rollback   [--dir 目录] [--yes]                            撤销最近一次 upgrade
+             [--version 版本] [--skip-checks] [--wait-timeout 秒]
+  apply      [--dir 目录] [--wait-timeout 秒]               改完 application.yaml 后执行
+  upgrade    [--dir 目录] [--bundle 离线镜像包] [--yes] [--wait-timeout 秒]   从新版本的发布包里运行
+  rollback   [--dir 目录] [--yes] [--wait-timeout 秒]        撤销最近一次 upgrade
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
-  restore    <备份目录> [--dir 目录] [--yes] [--no-safety-backup]
+  restore    <备份目录> [--dir 目录] [--yes] [--no-safety-backup] [--wait-timeout 秒]
   status     [--dir 目录]
   logs       [--dir 目录] [-f] [服务名]
-  start      [--dir 目录]
+  start      [--dir 目录] [--wait-timeout 秒]
   stop       [--dir 目录]
   uninstall  [--dir 目录] [--yes] [--purge [--confirm-purge 项目名]]
   bundle     [--output 文件] [--no-observability]            在能联网的机器上运行
   help
 
-安装目录默认 /opt/picus，也可用环境变量 PICUS_INSTALL_DIR 指定。
-等待就绪的超时默认 300 秒，可用环境变量 PICUS_WAIT_TIMEOUT 调整。
-其余 PICUS_*、GRAFANA_*、OTLP_*、METRICS_*、COMPOSE_* 环境变量一律忽略：设置以安装目录的 .env 为准。
+安装目录默认 /opt/picus。install 的选项写进生成的 application.yaml（deploy 一节）；
+之后的设置都以安装目录里的 application.yaml 为准，改完执行 apply。等待就绪的超时默认 300 秒。
 EOF
 }
 
 # compose_in <directory with the compose files> <compose arguments...>: compose with the installation's
-# .env, project name and files. Whether compose takes COMPOSE_FILE and COMPOSE_PROJECT_NAME from an env
-# file depends on its version and on how it is called (2.27 ignores them with --env-file), so both are
+# rendered env file, project name and files. Whether compose takes COMPOSE_FILE and COMPOSE_PROJECT_NAME from
+# an env file depends on its version and on how it is called (2.27 ignores them with --env-file), so both are
 # passed on the command line.
 compose_in() {
   (
@@ -79,27 +84,58 @@ compose_in() {
     unset IFS
     # The caller's arguments go after the -f options.
     while [ "$n" -gt 0 ]; do set -- "$@" "$1"; shift; n=$((n - 1)); done
-    exec docker compose --env-file "$DIR/.env" -p "$project" "$@"
+    exec docker compose --env-file "$ENVF" -p "$project" "$@"
   )
 }
 
 dc() { compose_in "$DIR" "$@"; }
 
-env_get() {  # env_get KEY [FILE]: the last value of KEY, read the way compose reads .env
+env_get() {  # env_get KEY [FILE]: the last value of KEY in a rendered env file, read the way compose reads it
   K=$1 awk -v q="'" 'index($0, ENVIRON["K"] "=") == 1 { v = substr($0, length(ENVIRON["K"]) + 2) }
     END {
       sub(/^[ \t]+/, "", v); f = substr(v, 1, 1)
       if (f == "\"" || f == q) { r = substr(v, 2); i = index(r, f); if (i) v = substr(r, 1, i - 1) }
       else { sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v) }
       print v
-    }' "${2:-$DIR/.env}"
+    }' "${2:-$ENVF}"
 }
 
-env_set() {  # env_set KEY VALUE: replace (or add) one line of .env, keeping it private
-  rm -f "$DIR/.env.tmp"
-  (umask 077 && K=$1 V=$2 awk 'index($0, ENVIRON["K"] "=") == 1 { if (!done) print ENVIRON["K"] "=" ENVIRON["V"]; done = 1; next }
-    { print } END { if (!done) print ENVIRON["K"] "=" ENVIRON["V"] }' "$DIR/.env" > "$DIR/.env.tmp") &&
-    mv "$DIR/.env.tmp" "$DIR/.env" && chmod 600 "$DIR/.env"
+installed_version() { head -n 1 "$DIR/VERSION" 2> /dev/null | tr -d ' \r\n'; }
+
+# picus_cli <version> <application.yaml> <arguments...>: the platform binary of that version, reading the
+# file. It runs as root in the container only to read a file private to whoever installed Picus.
+picus_cli() {
+  v=$1 f=$2
+  shift 2
+  docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "picus/picus:$v" "$@"
+}
+
+# render <version> <env file>: checks application.yaml with that version's binary and writes what the compose
+# files read. Nothing is written when the file has a mistake; the binary's message names the key.
+render() {
+  rm -f "$2.tmp"
+  if ! (umask 077 && picus_cli "$1" "$DIR/application.yaml" config compose-env --version "$1" > "$2.tmp"); then
+    rm -f "$2.tmp"
+    die "$DIR/application.yaml 有误（见上一行），改正后重新执行。"
+  fi
+  mv "$2.tmp" "$2"
+}
+
+# The bundled database is created with these, and the data lives under this project and directory: after
+# the first start they cannot change by editing application.yaml.
+FIXED="COMPOSE_PROJECT_NAME:deploy.project DATA_ROOT:deploy.data_dir POSTGRES_USER:database.user
+  POSTGRES_DB:database.name POSTGRES_PASSWORD:database.password"
+
+# refresh_config: renders application.yaml for the installed version, refusing a change to what is fixed.
+refresh_config() {
+  render "$(installed_version)" "$DIR/.compose.env.next"
+  for pair in $FIXED; do
+    if [ -f "$ENVF" ] && [ "$(env_get "${pair%%:*}" "$DIR/.compose.env.next")" != "$(env_get "${pair%%:*}")" ]; then
+      rm -f "$DIR/.compose.env.next"
+      die "application.yaml 里的 ${pair#*:} 只在安装时生效，安装后不能再改：请改回原来的值。"
+    fi
+  done
+  mv "$DIR/.compose.env.next" "$ENVF"
 }
 
 confirm() {  # confirm <prompt> <word the user must type>
@@ -127,13 +163,14 @@ valid_bind() {  # a port, or IP:port; an IPv6 literal would be ambiguous here, s
 
 arch() { case $(uname -m) in x86_64 | amd64) echo amd64 ;; aarch64 | arm64) echo arm64 ;; *) uname -m ;; esac; }
 
-# The directory holds the database password and the secret key: it must be ours and closed to others.
+# The directory holds the database password and the master key: it must be ours and closed to others.
 check_dir() {  # check_dir [install]
   DIR=$(cd "$DIR" && pwd -P) || die "无法进入安装目录 $DIR。"
+  ENVF=$DIR/.compose.env
   # pwd -P may keep a leading // (POSIX leaves it implementation-defined).
   case $DIR in / | //) die "安装目录不能是 /。" ;; esac
   # After uninstall --purge a used directory still has install.sh and backups/.
-  if [ "${1:-}" = install ] && [ ! -f "$DIR/.env" ] && [ ! -f "$DIR/install.sh" ] && [ "$DIR" != "$PKG" ] &&
+  if [ "${1:-}" = install ] && [ ! -f "$DIR/application.yaml" ] && [ ! -f "$DIR/install.sh" ] && [ "$DIR" != "$PKG" ] &&
     [ -n "$(ls -A "$DIR")" ]; then
     die "$DIR 不是空目录，也不是 Picus 的安装目录：不往已有内容的目录里安装。请用 --dir 换一个新目录。"
   fi
@@ -146,8 +183,16 @@ check_dir() {  # check_dir [install]
   esac
 }
 
-need_env() {
-  [ -f "$DIR/.env" ] || die "$DIR 下没有 .env：这里还没有安装 Picus（用 --dir 指定安装目录）。"
+# Installations made before application.yaml kept their settings in .env; they are not converted.
+old_install() {
+  [ -f "$DIR/.env" ] && [ ! -f "$DIR/application.yaml" ] || return 0
+  die "$DIR 是旧版安装（设置在 .env 里）。新版的设置都在 application.yaml 里，不做自动转换：
+请先用旧版的 install.sh 备份，执行 uninstall --purge 后用新版全新安装，再按 docs/部署.md「恢复到新机器」恢复数据。"
+}
+
+need_install() {
+  old_install
+  [ -f "$DIR/application.yaml" ] || die "$DIR 下没有 application.yaml：这里还没有安装 Picus（用 --dir 指定安装目录）。"
   check_dir
 }
 
@@ -191,7 +236,7 @@ bind_host() {  # bind_host <port setting>: the address to show for it
   printf '%s' "${h:-<本机地址>}"
 }
 
-access_url() { p=$(env_get PICUS_PORT); printf 'http://%s:%s' "$(bind_host "$p")" "${p##*:}"; }
+access_url() { p=$(env_get HTTP_PORT); printf 'http://%s:%s' "$(bind_host "$p")" "${p##*:}"; }
 
 picus_healthy() { dc exec -T picus wget -q -O /dev/null http://127.0.0.1:8080/healthz > /dev/null 2>&1; }
 
@@ -202,10 +247,14 @@ pg_healthy() {
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$id" 2> /dev/null)" = healthy ]
 }
 
+# pg <command>: a shell command in the database container, where POSTGRES_USER and POSTGRES_DB name the
+# platform's account and database.
+pg() { dc exec -T postgres sh -c "$1"; }
+
 wait_healthy() {
   deadline=$(($(date +%s) + WAIT_TIMEOUT))
-  # tempo-init exits once it has fixed the volume's ownership, so it is never "running".
-  expected=$(dc config --services | grep -vx tempo-init || true)
+  # tempo-init and picus-config exit once they have done their one job, so they are never "running".
+  expected=$(dc config --services | grep -vx -e tempo-init -e picus-config || true)
   say "等待服务就绪（最长 $WAIT_TIMEOUT 秒）……"
   while :; do
     running=$(dc ps --status running --services 2> /dev/null || true)
@@ -229,9 +278,10 @@ wait_healthy() {
   done
 }
 
+# Every start runs picus-config first, which copies application.yaml into the platform's private volume.
 up() {
   set -- --pull never --no-build --remove-orphans
-  if [ -n "$(env_get PICUS_DATA_ROOT)" ]; then
+  if [ -n "$(env_get DATA_ROOT)" ]; then
     dc up --no-start "$@"
     share_data_labels
   fi
@@ -250,7 +300,7 @@ share_data_labels() {
   label=$(docker inspect -f '{{.MountLabel}}' "$id")
   [ -n "$label" ] || return 0 # Docker runs without SELinux labels
   shared=$(printf '%s' "$label" | cut -d: -f1-3):s0
-  root=$(env_get PICUS_DATA_ROOT)
+  root=$(env_get DATA_ROOT)
   for v in $VOLUMES; do
     # A copied label is the only way categories get there; a directory without them is shared already.
     case $(stat -c %C "$root/$v" 2> /dev/null) in '' | *:s0) continue ;; esac
@@ -283,10 +333,12 @@ config_notice() {
   say "Alertmanager 接收器）不会自动合并：请对照那份副本重新应用，然后执行 sh $DIR/install.sh start。"
 }
 
-# Release files that live in the install directory, so later commands run from there.
+# Release files that live in the install directory, so later commands run from there. application.yaml is
+# the installation's own and is never replaced; the template next to it lists every key of this version.
 copy_release() {  # copy_release keep|replace: what to do with an existing config/
   if [ "$PKG" != "$DIR" ]; then
     put_file "$PKG/install.sh" "$DIR/install.sh"
+    put_file "$PKG/application.template.yaml" "$DIR/application.template.yaml"
     for f in "$PKG"/compose*.yaml; do put_file "$f" "$DIR/${f##*/}"; done
     if [ "$1" = keep ] && [ -d "$DIR/config" ]; then
       diff -r "$PKG/config" "$DIR/config" > /dev/null 2>&1 || say "沿用现有 config（与发布包不同）：$DIR/config"
@@ -297,28 +349,34 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
   printf '%s\n' "$VERSION" > "$DIR/VERSION"
 }
 
-# Lists the images the package's compose files need for $VERSION, with the installation's settings.
-release_images() { (export PICUS_VERSION="$VERSION" && compose_in "$PKG" config --images); }
+# platform_image <registry prefix>: makes picus/picus:$VERSION available here (it also runs picus_cli), and
+# under the registry's name when there is one. The package's own image wins over a same-named one already here.
+platform_image() {
+  local_name=picus/picus:$VERSION
+  name=$1$local_name
+  tarball=$PKG/images/picus-$VERSION.tar.gz
+  if [ -f "$tarball" ]; then
+    docker load -i "$tarball"
+  elif ! docker image inspect "$local_name" > /dev/null 2>&1 && ! docker image inspect "$name" > /dev/null 2>&1; then
+    [ -n "$1" ] || die "找不到平台镜像 $name：本机没有，发布包里也没有 images/picus-$VERSION.tar.gz。请用完整的发布包，或用 --registry 指定存放它的镜像仓库。"
+    docker pull "$name" || die "拉取镜像 $name 失败。"
+  fi
+  docker image inspect "$local_name" > /dev/null 2>&1 || docker tag "$name" "$local_name"
+  [ "$name" = "$local_name" ] || docker image inspect "$name" > /dev/null 2>&1 || docker tag "$local_name" "$name"
+}
 
-prepare_images() {  # prepare_images <registry prefix>
-  [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
-  platform="$1picus/picus:$VERSION"
-  tarball="$PKG/images/picus-$VERSION.tar.gz"
-  images=$(release_images) || die "无法解析 compose 配置。"
+# prepare_images: every other image the package's compose files need with the rendered settings in $ENVF.
+prepare_images() {
+  platform="$(env_get IMAGE_REGISTRY)picus/picus:$VERSION"
+  images=$(compose_in "$PKG" config --images) || die "无法解析 compose 配置。"
   want=$(arch)
   for img in $images; do
-    if [ "$img" = "$platform" ] && [ -f "$tarball" ]; then
-      # The package's own image wins over a same-named one already on this machine.
-      docker load -i "$tarball"
-      [ "$img" = "picus/picus:$VERSION" ] || docker tag "picus/picus:$VERSION" "$img"
-    elif docker image inspect "$img" > /dev/null 2>&1; then
+    if [ "$img" = "$platform" ] || docker image inspect "$img" > /dev/null 2>&1; then
       :
     elif [ -n "$BUNDLE" ]; then
       die "离线镜像包 $BUNDLE 里缺少镜像 $img。"
-    elif [ -n "$1" ] || [ "$img" != "$platform" ]; then
-      docker pull "$img" || die "拉取镜像 $img 失败。"
     else
-      die "找不到平台镜像 $img：本机没有，发布包里也没有 images/picus-$VERSION.tar.gz。请用完整的发布包，或用 --registry 指定存放它的镜像仓库。"
+      docker pull "$img" || die "拉取镜像 $img 失败。"
     fi
     got=$(docker image inspect -f '{{.Architecture}}' "$img")
     [ "$got" = "$want" ] || die "镜像 $img 是 $got 架构，本机是 $want：请使用 $want 架构的发布包 / 离线镜像包。"
@@ -344,7 +402,8 @@ do_backup() {  # do_backup <parent directory>; sets BACKUP_PATH
   (umask 077 && mkdir "$BACKUP_PATH") || return 1
   say "备份数据库到 $BACKUP_PATH ……"
   # A plain redirect, not a pipe, so the exit status is pg_dump's.
-  if ! (umask 077 && dc exec -T postgres pg_dump -U picus -d picus -Fc > "$BACKUP_PATH/db.dump"); then
+  # shellcheck disable=SC2016 # expanded in the container
+  if ! (umask 077 && pg 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$BACKUP_PATH/db.dump"); then
     rm -rf "$BACKUP_PATH"
     warn "数据库备份失败（postgres 在运行吗？sh $DIR/install.sh status 查看）。"
     return 1
@@ -359,9 +418,9 @@ do_backup() {  # do_backup <parent directory>; sets BACKUP_PATH
     warn "平台数据卷备份失败。"
     return 1
   fi
-  # Without the secret key the credentials encrypted in the database cannot be read back.
-  (umask 077 && cp "$DIR/.env" "$BACKUP_PATH/env") || return 1
-  env_get PICUS_VERSION > "$BACKUP_PATH/VERSION"
+  # Without the master key the credentials encrypted in the database cannot be read back.
+  (umask 077 && cp "$DIR/application.yaml" "$BACKUP_PATH/application.yaml") || return 1
+  installed_version > "$BACKUP_PATH/VERSION"
 }
 
 prune_backups() {  # prune_backups <dir> <keep>: only directories named the way do_backup names them
@@ -396,22 +455,23 @@ pg_up() {  # restoring needs postgres even when the platform is down
 
 # Restores into a scratch database first, so a bad backup never costs the current one.
 # The caller starts the platform afterwards.
+# shellcheck disable=SC2016 # the database commands expand POSTGRES_USER and POSTGRES_DB in the container
 restore_db() {  # restore_db <backup dir> <FAIL_HINT once the current database is being replaced>
   pg_up || die "postgres 没有就绪，无法恢复（sh $DIR/install.sh logs postgres 查看日志）。"
-  dc exec -T postgres pg_restore -l < "$1/db.dump" > /dev/null ||
+  pg 'pg_restore -l' < "$1/db.dump" > /dev/null ||
     die "备份损坏或不完整：$1/db.dump 无法解析。"
-  say "在临时库 picus_restore 里恢复 $1 ……"
-  dc exec -T postgres dropdb -U picus --maintenance-db=postgres --if-exists --force picus_restore
-  dc exec -T postgres createdb -U picus --maintenance-db=postgres -O picus picus_restore
-  if ! dc exec -T postgres pg_restore -U picus -d picus_restore --no-owner --exit-on-error --single-transaction < "$1/db.dump"; then
-    dc exec -T postgres dropdb -U picus --maintenance-db=postgres --if-exists --force picus_restore || true
+  say "在临时库里恢复 $1 ……"
+  pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"'
+  pg 'createdb -U "$POSTGRES_USER" --maintenance-db=postgres -O "$POSTGRES_USER" "${POSTGRES_DB}_restore"'
+  if ! pg 'pg_restore -U "$POSTGRES_USER" -d "${POSTGRES_DB}_restore" --no-owner --exit-on-error --single-transaction' < "$1/db.dump"; then
+    pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"' || true
     die "备份 $1 恢复失败。"
   fi
   FAIL_HINT=$2
   say "用恢复好的数据库替换当前数据库……"
   dc stop picus
-  dc exec -T postgres dropdb -U picus --maintenance-db=postgres --force picus
-  dc exec -T postgres psql -U picus -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE picus_restore RENAME TO picus'
+  pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --force "$POSTGRES_DB"'
+  pg 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"${POSTGRES_DB}_restore\" RENAME TO \"$POSTGRES_DB\""'
   if [ -f "$1/picus-data.tar" ]; then
     dc run --rm --no-deps -T --entrypoint tar picus -C /data -xf - < "$1/picus-data.tar"
   fi
@@ -431,18 +491,22 @@ cmd_install() {
   need_version
   mkdir -p "$DIR"
   check_dir install
+  old_install
   verify_pkg
   verify_bundle
-  if [ -f "$DIR/.env" ]; then
-    HAVE_ENV=1
-    current=$(env_get PICUS_VERSION)
+  if [ -f "$DIR/application.yaml" ]; then
+    HAVE_CONFIG=1
+    current=$(installed_version)
     [ "$current" = "$VERSION" ] || die "$DIR 里已安装 Picus $current，与发布包版本 $VERSION 不同。请改用：sh $0 upgrade --dir $DIR"
-    PROJECT=$(env_get COMPOSE_PROJECT_NAME)
-    DATA_ROOT=$(env_get PICUS_DATA_ROOT)
-    REGISTRY=$(env_get PICUS_REGISTRY)
-    case $(env_get COMPOSE_FILE) in *external-observability*) NO_OBS=1 ;; *) NO_OBS="" ;; esac
-    PORT=$(env_get PICUS_PORT) GRAFANA_PORT=$(env_get GRAFANA_PORT)
-    OTLP_GRPC_PORT=$(env_get OTLP_GRPC_PORT) OTLP_HTTP_PORT=$(env_get OTLP_HTTP_PORT)
+    # The checks below use the settings of the last start; render refreshes them before anything starts.
+    if [ -f "$ENVF" ]; then
+      PROJECT=$(env_get COMPOSE_PROJECT_NAME)
+      DATA_ROOT=$(env_get DATA_ROOT)
+      REGISTRY=$(env_get IMAGE_REGISTRY)
+      case $(env_get COMPOSE_FILE) in *external-observability*) NO_OBS=1 ;; *) NO_OBS="" ;; esac
+      PORT=$(env_get HTTP_PORT) GRAFANA_PORT=$(env_get GRAFANA_PORT)
+      OTLP_GRPC_PORT=$(env_get OTLP_GRPC_PORT) OTLP_HTTP_PORT=$(env_get OTLP_HTTP_PORT)
+    fi
   fi
   PROJECT=${PROJECT:-picus} PORT=${PORT:-5280} GRAFANA_PORT=${GRAFANA_PORT:-5281}
   OTLP_GRPC_PORT=${OTLP_GRPC_PORT:-4317} OTLP_HTTP_PORT=${OTLP_HTTP_PORT:-4318}
@@ -519,24 +583,28 @@ cmd_install() {
   fi
   [ -z "$FAILED" ] || die "运行环境检查没有通过，请按上面的提示处理后重试。"
 
-  if [ -z "$HAVE_ENV" ]; then
+  if [ -z "$HAVE_CONFIG" ]; then
     if docker volume inspect "${PROJECT}_postgres-data" > /dev/null 2>&1 ||
       { [ -n "$DATA_ROOT" ] && [ -n "$(ls -A "$DATA_ROOT/postgres" 2> /dev/null)" ]; }; then
-      die "项目 $PROJECT 已有数据库数据，但 $DIR 里没有 .env：新生成的数据库密码对不上旧数据。
-请把原来的 .env 放回 $DIR 后重新执行；如果确认不要旧数据，先执行 sh $0 uninstall --dir $DIR --purge 再安装。"
+      die "项目 $PROJECT 已有数据库数据，但 $DIR 里没有 application.yaml：新生成的数据库密码对不上旧数据。
+请把原来的 application.yaml 放回 $DIR 后重新执行；如果确认不要旧数据，先执行 sh $0 uninstall --dir $DIR --purge 再安装。"
     fi
   fi
 
-  if [ -n "$HAVE_ENV" ]; then
+  if [ -n "$HAVE_CONFIG" ]; then
     copy_release keep
-    say "沿用已有的 $DIR/.env（不覆盖；端口、数据目录、镜像仓库等设置以它为准）。"
+    say "沿用已有的 $DIR/application.yaml（不覆盖；端口、数据目录、镜像仓库等设置以它为准）。"
   else
     copy_release replace
-    write_env
-    say "已生成 $DIR/.env（权限 600）。"
+    write_config
+    say "已生成 $DIR/application.yaml（权限 600）。"
   fi
 
-  prepare_images "$REGISTRY"
+  [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
+  platform_image "$REGISTRY"
+  render "$VERSION" "$ENVF"
+  DATA_ROOT=$(env_get DATA_ROOT)
+  prepare_images
   [ -z "$DATA_ROOT" ] || prepare_data_root
   up
   wait_healthy || exit 1
@@ -545,9 +613,12 @@ cmd_install() {
   say ""
   say "Picus $VERSION 安装完成。"
   say "  访问地址：$(access_url)"
-  [ -n "$NO_OBS" ] || say "  Grafana：http://$(bind_host "$gp"):${gp##*:}（账号 admin，密码是 .env 里的 GRAFANA_ADMIN_PASSWORD）"
-  say "  初始账号 admin，初始密码为产品默认初始密码（见 docs/部署.md「首次登录」），首次登录会提示修改（可以跳过）；如在 .env 里设了 PICUS_ADMIN_PASSWORD 则以它为准。"
-  say "  配置文件：$DIR/.env。请另行备份其中的 PICUS_SECRET_KEY：没有它就解不开平台里加密保存的凭据。"
+  case $(env_get COMPOSE_FILE) in
+    *external-observability*) ;;
+    *) say "  Grafana：http://$(bind_host "$gp"):${gp##*:}（账号 admin，密码是 application.yaml 里的 deploy.observability.grafana_admin_password）" ;;
+  esac
+  say "  初始账号 admin，初始密码为产品默认初始密码（见 docs/部署.md「首次登录」），首次登录会提示修改（可以跳过）；如在 application.yaml 里设了 security.initial_admin_password 则以它为准。"
+  say "  配置文件：$DIR/application.yaml，改完执行 sh $DIR/install.sh apply。请另行备份其中的 security.master_key：没有它就解不开平台里加密保存的凭据。"
   say ""
   say "下一步：在控制台「设置 → Edge 代理」生成一次性令牌，在被管机器上执行页面给出的安装命令。"
   say "被管机器只需要能外连到 $(access_url)。"
@@ -555,92 +626,54 @@ cmd_install() {
   say "常用命令："
   say "  sh $DIR/install.sh status      查看状态"
   say "  sh $DIR/install.sh logs [服务]  查看日志"
+  say "  sh $DIR/install.sh apply       改完 application.yaml 后生效"
   say "  sh $DIR/install.sh backup      备份"
   say "  sh $DIR/install.sh stop|start  停止 / 启动"
   say "  sh <新版本发布包>/install.sh upgrade --dir $DIR   升级"
   config_notice
 }
 
-write_env() {
-  files=compose.yaml:compose.release.yaml
-  [ -z "$NO_OBS" ] || files=$files:compose.external-observability.yaml
-  [ -z "$DATA_ROOT" ] || files=$files:compose.datadir.yaml
-  db_password=$(randhex 32)
-  grafana_password=$(randhex 32)
-  webhook_token=$(randhex 48)
-  secret_key=$(randhex 64)
-  rm -f "$DIR/.env.tmp"
+# write_config: application.yaml from the package's template, with the install options and fresh secrets.
+write_config() {
+  rm -f "$DIR/application.yaml.tmp"
   (
     umask 077
-    {
-      cat <<EOF
-# Picus 的安装配置，由 install.sh 生成。含密码和主密钥：保持权限 600，并另行备份。
-
-# compose 项目名和叠加的 compose 文件。在本目录直接 docker compose ps 也靠它们。
-COMPOSE_PROJECT_NAME=$PROJECT
-COMPOSE_FILE=$files
-
-# 平台版本（升级由 install.sh upgrade 修改）和镜像仓库前缀（空表示用本机或 Docker Hub 上的镜像）。
-PICUS_VERSION=$VERSION
-PICUS_REGISTRY=$REGISTRY
-EOF
-      [ -z "$DATA_ROOT" ] || printf '\n# 数据目录：各数据卷放在它下面的同名子目录里。\nPICUS_DATA_ROOT=%s\n' "$DATA_ROOT"
-      cat <<EOF
-
-# 端口。只写端口号时绑定在所有网卡上；四个端口都可以写成 IP:端口，只绑定该地址（如 127.0.0.1:5281）。
-PICUS_PORT=$PORT
-GRAFANA_PORT=$GRAFANA_PORT
-OTLP_GRPC_PORT=$OTLP_GRPC_PORT
-OTLP_HTTP_PORT=$OTLP_HTTP_PORT
-
-# 数据库密码和 Grafana 管理员密码。只在第一次启动时生效，之后不要改。
-PICUS_DB_PASSWORD=$db_password
-GRAFANA_ADMIN_PASSWORD=$grafana_password
-
-# Alertmanager 调用平台时带的共享密钥。
-PICUS_ALERT_WEBHOOK_TOKEN=$webhook_token
-
-# 加密平台里保存的凭据的主密钥。丢了就解不开已加密的凭据，请另行备份。
-PICUS_SECRET_KEY=$secret_key
-
-# 控制台账号 admin 的初始密码。留空则用产品默认初始密码，首次登录后要求修改。
-PICUS_ADMIN_PASSWORD=
-
-# 用户访问控制台的地址（如 https://picus.example.com），通知里的链接用它；可留空。
-PICUS_PUBLIC_URL=
-# 浏览器能访问到的 Grafana 地址，控制台里「在 Grafana 打开」用它；留空则该按钮不可用。
-PICUS_GRAFANA_PUBLIC_URL=
-# Kubernetes 上 Edge DaemonSet 的镜像，即发布包里的 images/picus-edge-<版本>.tar.gz（导入方法见 docs/Edge-Kubernetes.md）。
-# 集群从别处拉取时改成那里的名字；保持 <镜像仓库前缀>picus/picus-edge:<版本> 时，upgrade / rollback 跟着改版本。
-PICUS_EDGE_IMAGE=${REGISTRY}picus/picus-edge:$VERSION
-# 经 https 访问控制台时改成 true。
-PICUS_COOKIE_SECURE=false
-
-# 站点名称和时区。
-PICUS_SITE_NAME=默认站点
-PICUS_SITE_TIMEZONE=Asia/Shanghai
-
-# 指标保留时间。
-METRICS_RETENTION=30d
-EOF
-    } > "$DIR/.env.tmp"
+    DB_PASSWORD=$(randhex 32) MASTER_KEY=$(randhex 64) ALERT_WEBHOOK_TOKEN=$(randhex 48) \
+      GRAFANA_ADMIN_PASSWORD=$(randhex 32) PROJECT=$PROJECT REGISTRY=$REGISTRY DATA_DIR=$DATA_ROOT HTTP_PORT=$PORT \
+      GRAFANA_PORT=$GRAFANA_PORT OTLP_GRPC_PORT=$OTLP_GRPC_PORT OTLP_HTTP_PORT=$OTLP_HTTP_PORT NO_OBS=$NO_OBS awk '
+      # Plain text replacement: the values are never read as patterns.
+      function put(s, key,   i, v) {
+        v = ENVIRON[key]; key = "@" key "@"
+        while ((i = index(s, key)) > 0) s = substr(s, 1, i - 1) v substr(s, i + length(key))
+        return s
+      }
+      {
+        n = split("DB_PASSWORD MASTER_KEY ALERT_WEBHOOK_TOKEN GRAFANA_ADMIN_PASSWORD PROJECT REGISTRY DATA_DIR HTTP_PORT GRAFANA_PORT OTLP_GRPC_PORT OTLP_HTTP_PORT", keys, " ")
+        for (k = 1; k <= n; k++) $0 = put($0, keys[k])
+        if (ENVIRON["NO_OBS"] != "" && $0 == "    bundled: true") $0 = "    bundled: false"
+        print
+      }' "$PKG/application.template.yaml" > "$DIR/application.yaml.tmp"
   )
-  mv "$DIR/.env.tmp" "$DIR/.env"
-  chmod 600 "$DIR/.env"
+  mv "$DIR/application.yaml.tmp" "$DIR/application.yaml"
+  chmod 600 "$DIR/application.yaml"
 }
 
-# The DaemonSet image follows the platform version while it is the one the package ships, or not set yet.
-follow_edge_image() {  # follow_edge_image <old version> <new version>
-  shipped="$(env_get PICUS_REGISTRY)picus/picus-edge"
-  case $(env_get PICUS_EDGE_IMAGE) in "" | "$shipped:$1") env_set PICUS_EDGE_IMAGE "$shipped:$2" ;; esac
+cmd_apply() {
+  need_install
+  refresh_config
+  up
+  # picus-config has copied the file again; the platform reads it when it starts.
+  dc restart picus
+  wait_healthy || exit 1
+  say "已应用 $DIR/application.yaml。访问地址：$(access_url)"
 }
 
 cmd_upgrade() {
   need_version
-  need_env
+  need_install
   [ "$PKG" != "$DIR" ] || die "upgrade 要从新版本的发布包目录运行，而不是安装目录。"
   [ "$PKG" != "$DIR/previous" ] || die "不要从 $DIR/previous 运行 upgrade。要回到升级前的版本，用：sh $DIR/install.sh rollback"
-  from=$(env_get PICUS_VERSION)
+  from=$(installed_version)
   if [ "$from" = "$VERSION" ]; then
     say "将重新安装 Picus $VERSION（与当前版本相同）。"
   elif ver_ge "$VERSION" "$from"; then
@@ -653,14 +686,20 @@ cmd_upgrade() {
   say "开始前会先把数据库备份到 $DIR/backups。"
   [ -n "$YES" ] || confirm "继续吗？" y
 
-  prepare_images "$(env_get PICUS_REGISTRY)"
+  [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
+  platform_image "$(env_get IMAGE_REGISTRY)"
+  # The new version checks application.yaml before anything changes.
+  render "$VERSION" "$DIR/.compose.env.next"
+  ENVF=$DIR/.compose.env.next
+  prepare_images
+  ENVF=$DIR/.compose.env
   do_backup "$DIR/backups" || die "备份失败，升级已中止，什么都没有改动。"
 
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
   mkdir "$DIR/previous.tmp"
-  for f in "$DIR/install.sh" "$DIR"/compose*.yaml "$DIR/config"; do
-    [ ! -e "$f" ] || cp -R "$f" "$DIR/previous.tmp/"
+  for f in "$DIR/install.sh" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$ENVF"; do
+    [ ! -e "$f" ] || cp -pR "$f" "$DIR/previous.tmp/"
   done
   printf '%s\n' "$from" > "$DIR/previous.tmp/VERSION"
   printf '%s\n' "$BACKUP_PATH" > "$DIR/previous.tmp/BACKUP"
@@ -670,8 +709,7 @@ cmd_upgrade() {
   sh $DIR/install.sh rollback
 它会用 $BACKUP_PATH 恢复数据库，并换回旧版本的文件。"
   copy_release replace
-  env_set PICUS_VERSION "$VERSION"
-  follow_edge_image "$from" "$VERSION"
+  mv "$DIR/.compose.env.next" "$ENVF"
   up
   wait_healthy || exit 1
   FAIL_HINT=""
@@ -682,15 +720,15 @@ cmd_upgrade() {
 }
 
 cmd_rollback() {
-  need_env
+  need_install
   prev=$DIR/previous
-  for f in BACKUP VERSION install.sh; do
+  for f in BACKUP VERSION install.sh application.yaml .compose.env; do
     [ -f "$prev/$f" ] || die "没有可回退的升级：$prev 不存在或不完整（只有 upgrade 之后才能 rollback，且只能回退一次）。"
   done
   bk=$(head -n 1 "$prev/BACKUP")
   to=$(head -n 1 "$prev/VERSION" | tr -d ' \r\n')
   [ -f "$bk/db.dump" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 db.dump。"
-  say "将把 Picus 从 $(env_get PICUS_VERSION) 回退到 $to：用 $bk 恢复数据库，换回旧版本的文件。"
+  say "将把 Picus 从 $(installed_version) 回退到 $to：用 $bk 恢复数据库，换回旧版本的文件和升级前的 application.yaml。"
   say "升级之后写入的数据会丢失。"
   [ -n "$YES" ] || confirm "确定吗？" rollback
 
@@ -708,9 +746,10 @@ cmd_rollback() {
     [ ! -e "$f" ] || put_file "$f" "$DIR/${f##*/}"
   done
   [ ! -d "$prev/config" ] || replace_config "$prev/config"
+  # The application.yaml of before the upgrade: the old version may not know keys added since.
+  (umask 077 && put_file "$prev/application.yaml" "$DIR/application.yaml")
+  put_file "$prev/.compose.env" "$ENVF"
   printf '%s\n' "$to" > "$DIR/VERSION"
-  follow_edge_image "$(env_get PICUS_VERSION)" "$to"
-  env_set PICUS_VERSION "$to"
   up
   wait_healthy || exit 1
   FAIL_HINT=""
@@ -722,26 +761,29 @@ cmd_rollback() {
 }
 
 cmd_backup() {
-  need_env
+  need_install
   do_backup "${TO:-$DIR/backups}" || die "备份失败。"
   size=$(du -sk "$BACKUP_PATH" | awk '{ printf "%.1f MB", $1 / 1024 }')
   say ""
   say "备份完成：$BACKUP_PATH（$size）"
-  say "包含数据库、平台数据卷和 .env。指标、日志、调用链在 Prometheus / Loki / Tempo 各自的卷里，不在备份范围内：它们体量大、可再生，平台的配置与业务数据都在 PostgreSQL 里。"
+  say "包含数据库、平台数据卷和 application.yaml。指标、日志、调用链在 Prometheus / Loki / Tempo 各自的卷里，不在备份范围内：它们体量大、可再生，平台的配置与业务数据都在 PostgreSQL 里。"
   say "备份里含数据库密码和主密钥，请妥善保管，并拷到别的机器上。"
   [ -z "$KEEP" ] || prune_backups "$(dirname "$BACKUP_PATH")" "$KEEP"
 }
 
 cmd_restore() {
-  need_env
+  need_install
   [ -n "$POS" ] || bad_usage "restore 需要备份目录，如：sh $0 restore $DIR/backups/picus-backup-<时间>"
   [ -f "$POS/db.dump" ] || die "$POS 里没有 db.dump，不是 Picus 的备份目录。"
   src=$(cd "$POS" && pwd -P)
-  current=$(env_get PICUS_VERSION)
+  current=$(installed_version)
   backup_version=$(cat "$src/VERSION" 2> /dev/null || true)
   [ "$backup_version" = "$current" ] || warn "备份来自 Picus ${backup_version:-未知版本}，当前是 $current。"
-  if [ -f "$src/env" ] && [ "$(env_get PICUS_SECRET_KEY "$src/env")" != "$(env_get PICUS_SECRET_KEY)" ]; then
-    warn "备份里的 PICUS_SECRET_KEY 与当前 .env 不同。恢复后需要手工把 $src/env 里的 PICUS_SECRET_KEY 写回 $DIR/.env 并执行 sh $DIR/install.sh start，否则解不开备份里加密保存的凭据。"
+  if [ -f "$src/application.yaml" ]; then
+    theirs=$(picus_cli "$current" "$src/application.yaml" config get security.master_key 2> /dev/null || true)
+    ours=$(picus_cli "$current" "$DIR/application.yaml" config get security.master_key)
+    [ "$theirs" = "$ours" ] ||
+      warn "备份里的 security.master_key 与当前 application.yaml 不同。恢复后需要把 $src/application.yaml 里的 security.master_key 写进 $DIR/application.yaml 并执行 sh $DIR/install.sh apply，否则解不开备份里加密保存的凭据。"
   fi
   say "将用 $src 覆盖当前数据库的全部内容。"
   [ -n "$YES" ] || confirm "确定吗？" restore
@@ -762,36 +804,37 @@ cmd_restore() {
 }
 
 cmd_status() {
-  need_env
-  say "版本：$(env_get PICUS_VERSION)    项目：$(env_get COMPOSE_PROJECT_NAME)    安装目录：$DIR"
+  need_install
+  say "版本：$(installed_version)    项目：$(env_get COMPOSE_PROJECT_NAME)    安装目录：$DIR"
   dc ps
   if picus_healthy; then say "健康检查：通过"; else say "健康检查：不通过（sh $DIR/install.sh logs picus 查看日志）"; fi
   say "访问地址：$(access_url)"
 }
 
 cmd_uninstall() {
-  need_env
+  need_install
   project=$(env_get COMPOSE_PROJECT_NAME)
   if [ -n "$PURGE" ]; then
-    say "将删除项目 $project 的容器和全部数据（数据库、平台数据、指标、日志、调用链），无法恢复。$DIR/backups 会保留。"
+    say "将删除项目 $project 的容器和全部数据（数据库、平台数据、指标、日志、调用链）以及 application.yaml，无法恢复。$DIR/backups 会保留。"
     if [ -n "$CONFIRM_PURGE" ]; then
       [ "$CONFIRM_PURGE" = "$project" ] || die "--confirm-purge 给的是 $CONFIRM_PURGE，与项目名 $project 不一致。"
     else
       confirm "确定要彻底删除吗？" "$project"
     fi
     dc down -v --remove-orphans
-    root=$(env_get PICUS_DATA_ROOT)
+    root=$(env_get DATA_ROOT)
     if [ -n "$root" ]; then
-      case $root in /*) ;; *) die "PICUS_DATA_ROOT 不是绝对路径（$root），没有删除数据目录。" ;; esac
-      [ "$root" != / ] || die "PICUS_DATA_ROOT 是 /，没有删除数据目录。"
+      case $root in /*) ;; *) die "数据目录不是绝对路径（$root），没有删除数据目录。" ;; esac
+      [ "$root" != / ] || die "数据目录是 /，没有删除数据目录。"
       for v in $VOLUMES; do
         rm -rf "${root:?}/$v" || warn "删不掉 $root/$v，请用 sudo 手工删除。"
       done
     fi
-    rm -rf "$DIR/.env" "$DIR"/compose*.yaml "$DIR/config" "$DIR"/config.bak-* "$DIR/VERSION" "$DIR/previous"
+    rm -rf "$DIR/application.yaml" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
+      "$DIR"/config.bak-* "$DIR/VERSION" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"
   else
-    say "将停止并删除 Picus 的容器。数据卷、$DIR/.env 和 $DIR/backups 都会保留。"
+    say "将停止并删除 Picus 的容器。数据卷、$DIR/application.yaml 和 $DIR/backups 都会保留。"
     [ -n "$YES" ] || confirm "继续吗？" y
     dc down --remove-orphans
     say "容器已删除，数据还在。"
@@ -807,8 +850,11 @@ cmd_bundle() {
   set -- -f compose.yaml -f compose.release.yaml
   [ -z "$NO_OBS" ] || set -- "$@" -f compose.external-observability.yaml
   # The passwords are placeholders: only the image names are read.
-  images=$(cd "$PKG" && PICUS_DB_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x PICUS_VERSION=$VERSION PICUS_REGISTRY='' \
+  images=$(cd "$PKG" && POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=$VERSION IMAGE_REGISTRY='' \
     docker compose "$@" config --images) || die "无法解析 compose 配置。"
+  # The platform image is listed once per service that runs it.
+  # shellcheck disable=SC2086
+  images=$(printf '%s\n' $images | awk '!seen[$0]++')
   # Nothing here runs the Edge image, but an offline Kubernetes cluster needs it (docs/Edge-Kubernetes.md).
   images="$images picus/picus-edge:$VERSION"
   for img in $images; do
@@ -852,12 +898,13 @@ cmd_bundle() {
 CMD=${1:-help}
 [ $# -eq 0 ] || shift
 case $CMD in
-  install) ALLOWED="--dir --port --grafana-port --otlp-grpc-port --otlp-http-port --data-dir --no-observability --registry --bundle --project --version --skip-checks" ;;
-  upgrade) ALLOWED="--dir --bundle --yes" ;;
-  rollback) ALLOWED="--dir --yes" ;;
+  install) ALLOWED="--dir --port --grafana-port --otlp-grpc-port --otlp-http-port --data-dir --no-observability --registry --bundle --project --version --skip-checks --wait-timeout" ;;
+  apply | start) ALLOWED="--dir --wait-timeout" ;;
+  upgrade) ALLOWED="--dir --bundle --yes --wait-timeout" ;;
+  rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
-  restore) ALLOWED="--dir --yes --no-safety-backup" ;;
-  status | start | stop) ALLOWED="--dir" ;;
+  restore) ALLOWED="--dir --yes --no-safety-backup --wait-timeout" ;;
+  status | stop) ALLOWED="--dir" ;;
   logs) ALLOWED="--dir -f" ;;
   uninstall) ALLOWED="--dir --yes --purge --confirm-purge" ;;
   bundle) ALLOWED="--output --no-observability" ;;
@@ -867,7 +914,7 @@ esac
 
 OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT="" NO_OBS="" REGISTRY=""
 BUNDLE="" PROJECT="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
-OUTPUT="" POS="" HAVE_ENV="" KEEP="" CONFIG_KEPT=""
+OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300
 while [ $# -gt 0 ]; do
   case $1 in
     -*) case " $ALLOWED " in *" $1 "*) ;; *) bad_usage "$CMD 不支持选项 $1" ;; esac ;;
@@ -902,6 +949,7 @@ while [ $# -gt 0 ]; do
         --keep) KEEP=$2 ;;
         --confirm-purge) CONFIRM_PURGE=$2 ;;
         --output) OUTPUT=$2 ;;
+        --wait-timeout) WAIT_TIMEOUT=$2 ;;
       esac
       shift
       ;;
@@ -910,6 +958,8 @@ while [ $# -gt 0 ]; do
 done
 
 check_bind() { [ -z "$2" ] || valid_bind "$2" || bad_usage "$1 应为端口号或 IP:端口（不支持 IPv6 地址）：$2"; }
+# Written into application.yaml between double quotes.
+check_text() { case $2 in *\"* | *\\*) bad_usage "$1 不能含双引号或反斜杠：$2" ;; esac; }
 
 case $CMD in restore | logs) ;; *) [ -z "$POS" ] || bad_usage "$CMD 不接受参数 $POS" ;; esac
 [ -z "$CONFIRM_PURGE" ] || [ -n "$PURGE" ] || bad_usage "--confirm-purge 要和 --purge 一起用"
@@ -917,9 +967,11 @@ check_bind --port "$PORT"
 check_bind --grafana-port "$GRAFANA_PORT"
 check_bind --otlp-grpc-port "$OTLP_GRPC_PORT"
 check_bind --otlp-http-port "$OTLP_HTTP_PORT"
+check_text --registry "$REGISTRY"
+check_text --data-dir "$DATA_ROOT"
 # A leading zero would read as octal in shell arithmetic.
 case $KEEP in '') ;; 0* | *[!0-9]*) bad_usage "--keep 应为正整数：$KEEP" ;; esac
-case $WAIT_TIMEOUT in '' | 0* | *[!0-9]*) bad_usage "PICUS_WAIT_TIMEOUT 应为正整数（秒）：$WAIT_TIMEOUT" ;; esac
+case $WAIT_TIMEOUT in '' | 0* | *[!0-9]*) bad_usage "--wait-timeout 应为正整数（秒）：$WAIT_TIMEOUT" ;; esac
 if [ -n "$PROJECT" ] && ! printf '%s\n' "$PROJECT" | grep -Eq '^[a-z0-9][a-z0-9_-]*$'; then
   bad_usage "--project 只能用小写字母、数字、- 和 _，并以字母或数字开头：$PROJECT"
 fi
@@ -939,37 +991,38 @@ fi
 
 if [ -n "$OPT_DIR" ]; then
   DIR=$OPT_DIR
-elif [ -n "$INSTALL_DIR_ENV" ]; then
-  DIR=$INSTALL_DIR_ENV
-elif [ -f "$PKG/.env" ]; then
+elif [ -f "$PKG/application.yaml" ] || [ -f "$PKG/.env" ]; then
   DIR=$PKG # run as <install dir>/install.sh
 else
   DIR=/opt/picus
 fi
 case $DIR in /*) ;; *) DIR=$PWD/$DIR ;; esac
+ENVF=$DIR/.compose.env
 
 case $CMD in
   install) cmd_install ;;
+  apply) cmd_apply ;;
   upgrade) cmd_upgrade ;;
   rollback) cmd_rollback ;;
   backup) cmd_backup ;;
   restore) cmd_restore ;;
   status) cmd_status ;;
   logs)
-    need_env
+    need_install
     set -- --tail 200
     [ -z "$FOLLOW" ] || set -- "$@" -f
     [ -z "$POS" ] || set -- "$@" "$POS"
     dc logs "$@"
     ;;
   start)
-    need_env
+    need_install
+    refresh_config
     up
     wait_healthy || exit 1
     say "访问地址：$(access_url)"
     ;;
   stop)
-    need_env
+    need_install
     dc stop
     ;;
   uninstall) cmd_uninstall ;;

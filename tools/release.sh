@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a release package under dist/: the platform image, the Edge image (for the Kubernetes DaemonSet),
-# install.sh, the compose files, config and SHA256SUMS.
+# install.sh, the application.yaml template, the compose files, config and SHA256SUMS.
 # With --bundle it also saves every image the package needs into one file, for offline installs.
 # Usage: tools/release.sh <version> [--bundle]
 set -euo pipefail
@@ -32,11 +32,12 @@ NAME=picus-$V-linux-$ARCH
 OUT=dist/$NAME
 rm -rf "$OUT" "$OUT.tar.gz"
 mkdir -p "$OUT/images"
-cp deploy/install.sh deploy/compose.yaml deploy/compose.release.yaml deploy/compose.external-observability.yaml \
+cp deploy/install.sh deploy/application.template.yaml deploy/compose.yaml deploy/compose.release.yaml deploy/compose.external-observability.yaml \
   deploy/compose.datadir.yaml "$OUT/"
 chmod 755 "$OUT/install.sh"
 cp -R deploy/config "$OUT/config"
-rm -rf "$OUT/config/rules/tests"
+# The rule tests and the development stack's settings are not part of an installation.
+rm -rf "$OUT/config/rules/tests" "$OUT/config/dev"
 echo "$V" > "$OUT/VERSION"
 docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
 # Kept apart from the platform image: it is what gets copied to the cluster nodes or an internal registry.

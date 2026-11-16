@@ -241,7 +241,7 @@
     "token_uses_invalid": "可用次數必須在 1 到 1000 之間",
     "token_ttl_invalid": "有效期必須在 1 到 720 小時之間，一次性權杖不能超過 1 小時",
     "token_not_found": "權杖不存在，可能已用完、過期或已被撤銷",
-    "daemonset_not_configured": "平台還沒有配置 Edge 映象和公開地址，請先設定環境變數 PICUS_PUBLIC_URL 和 PICUS_EDGE_IMAGE",
+    "daemonset_not_configured": "平台還沒有配置 Edge 映象和公開地址，請先在 application.yaml 裡設定 server.public_url 和 edge.image",
     "daemonset_namespace_invalid": "名稱空間名不合法",
     "daemonset_socket_invalid": "套接字路徑不合法"
   },

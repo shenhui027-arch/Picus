@@ -241,7 +241,7 @@
     "token_uses_invalid": "可用次数必须在 1 到 1000 之间",
     "token_ttl_invalid": "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时",
     "token_not_found": "令牌不存在，可能已用完、过期或已被撤销",
-    "daemonset_not_configured": "平台还没有配置 Edge 镜像和公开地址，请先设置环境变量 PICUS_PUBLIC_URL 和 PICUS_EDGE_IMAGE",
+    "daemonset_not_configured": "平台还没有配置 Edge 镜像和公开地址，请先在 application.yaml 里设置 server.public_url 和 edge.image",
     "daemonset_namespace_invalid": "命名空间名不合法",
     "daemonset_socket_invalid": "套接字路径不合法"
   },

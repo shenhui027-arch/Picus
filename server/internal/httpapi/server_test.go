@@ -14,7 +14,7 @@ import (
 )
 
 func newTestServer(console fstest.MapFS) http.Handler {
-	return New(nil, config.Config{SiteName: "测试站点", SiteTimezone: "Asia/Shanghai"}, "test", console, slog.New(slog.NewTextHandler(io.Discard, nil)), func(context.Context) error { return nil })
+	return New(nil, config.Config{Server: config.Server{SiteName: "测试站点", Timezone: "Asia/Shanghai"}}, "test", console, slog.New(slog.NewTextHandler(io.Discard, nil)), func(context.Context) error { return nil })
 }
 
 func get(t *testing.T, handler http.Handler, path string) *httptest.ResponseRecorder {

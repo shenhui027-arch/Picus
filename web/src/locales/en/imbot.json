@@ -68,7 +68,7 @@
   "robotCodePlaceholder": "Defaults to the AppKey",
   "cardTemplateTip": "Without a template, cards are sent as text and buttons cannot be clicked in IM",
   "wecomTip": "WeCom custom apps have no long connection. HTTP callback is the only mode, and WeCom must be able to reach this address.",
-  "needsPublicUrl": "Set PICUS_PUBLIC_URL first to get a callback address",
+  "needsPublicUrl": "Set server.public_url in application.yaml first to get a callback address",
   "languageTip": "The language the bot replies in",
   "advanced": "Advanced",
   "copy": "Copy",

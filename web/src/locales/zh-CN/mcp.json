@@ -141,7 +141,7 @@
     "headers": "请求头",
     "headerName": "请求头名称",
     "headerValue": "值",
-    "stdioOff": "本机进程会在平台服务器上执行命令，默认关闭；需要时在部署配置里设置 {{env}} 后重启。",
+    "stdioOff": "本机进程会在平台服务器上执行命令，默认关闭；需要时在 application.yaml 里设置 {{env}}，再执行 install.sh apply。",
     "command": "命令",
     "args": "参数",
     "argsPlaceholder": "一行一个参数",
@@ -193,7 +193,7 @@
     "not_found": "记录不存在",
     "tool_kind_stale": "这个工具的状态刚刚变了，请刷新后再操作",
     "seen_state_required": "启用工具时要带上页面看到的分类和状态",
-    "stdio_disabled": "本机进程方式默认关闭：开启后等同允许管理员在平台进程所在的容器里执行任意命令。确实需要时在部署配置里设置 PICUS_MCP_ALLOW_STDIO=true 后重启",
+    "stdio_disabled": "本机进程方式默认关闭：开启后等同允许管理员在平台进程所在的容器里执行任意命令。确实需要时在 application.yaml 里设置 features.mcp_allow_stdio: true，再执行 install.sh apply",
     "credentials_lost": "保存的凭据用当前主密钥解不开，请重新填写",
     "server_disabled": "服务已停用，请先启用再连接",
     "unauthorized": "缺少或不正确的访问令牌"

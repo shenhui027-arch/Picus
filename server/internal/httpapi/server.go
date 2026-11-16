@@ -136,7 +136,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, user.Username, "login")
 	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: s.cfg.CookieSecure,
+		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: s.cfg.Server.CookieSecure,
 		SameSite: http.SameSiteLaxMode, MaxAge: int(auth.SessionTTL().Seconds()),
 	})
 	WriteJSON(w, http.StatusOK, user)
@@ -152,7 +152,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: s.cfg.Server.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -195,14 +195,14 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, user aut
 // systemPublic is what the login page shows before anyone is signed in: which site this is, and
 // nothing that helps someone who has no account (the version stays behind the login).
 func (s *Server) systemPublic(w http.ResponseWriter, _ *http.Request) {
-	WriteJSON(w, http.StatusOK, map[string]any{"site": map[string]string{"name": s.cfg.SiteName}})
+	WriteJSON(w, http.StatusOK, map[string]any{"site": map[string]string{"name": s.cfg.Server.SiteName}})
 }
 
 func (s *Server) systemInfo(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"name":    "Picus",
 		"version": s.version,
-		"site":    map[string]string{"name": s.cfg.SiteName, "timezone": s.cfg.SiteTimezone},
+		"site":    map[string]string{"name": s.cfg.Server.SiteName, "timezone": s.cfg.Server.Timezone},
 	})
 }
 
