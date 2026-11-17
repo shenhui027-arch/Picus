@@ -62,12 +62,14 @@ func (m *Module) HostSockets(ctx context.Context) ([]telemetry.HostSockets, erro
 				protocol, _ := l["protocol"].(string)
 				address, _ := l["address"].(string)
 				process, _ := l["process"].(string)
-				h.Listeners = append(h.Listeners, telemetry.Socket{Protocol: protocol, Address: address, Port: int(attrInt(l, "port")), Process: process})
+				role, _ := l[discover.AttrRole].(string)
+				monitors, _ := l[discover.AttrMonitors].(string)
+				h.Listeners = append(h.Listeners, telemetry.Socket{Protocol: protocol, Address: address, Port: int(attrInt(l, "port")), Process: process, Role: role, Monitors: monitors})
 			}
 		}
 		for _, mw := range n.Middleware {
 			if port, err := strconv.Atoi(strings.TrimPrefix(mw.Key, "tcp/")); err == nil {
-				h.Middleware = append(h.Middleware, telemetry.MiddlewareSocket{NodeID: mw.ID, Name: mw.Name, Port: port})
+				h.Middleware = append(h.Middleware, telemetry.MiddlewareSocket{NodeID: mw.ID, Name: mw.Name, Port: port, Subtype: mw.Subtype})
 			}
 		}
 		out = append(out, h)

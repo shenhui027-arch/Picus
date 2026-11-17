@@ -169,6 +169,16 @@ const (
 	AttrKubeReady      = "kube_ready"      // bool: the Kubernetes node's Ready condition, on a host
 	AttrWorkloadStatus = "workload_status" // healthy, degraded, down, idle; Job and CronJob states (see package kube)
 
+	// On a middleware instance found from its listening process: every port that process listens on,
+	// the instance's own (its key) first. Ports of one process are one instance.
+	AttrListenPorts = "listen_ports"
+	// On an entry of a host's "listeners": what the socket's process was recognized as (Role*), the
+	// middleware subtype for RoleMiddleware, the middleware it monitors for RoleCollector, and the
+	// best candidate for RoleUnidentified.
+	AttrRole      = "role"
+	AttrMonitors  = "monitors"
+	AttrCandidate = "candidate"
+
 	AttrListenersMissing   = "listeners_missing"   // bool: this observation could not read the listening sockets
 	AttrListenersTruncated = "listeners_truncated" // bool: the listening sockets were capped
 

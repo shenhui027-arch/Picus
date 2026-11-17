@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Activity, ChevronRight, Database, FileText, Plug } from 'lucide-react';
+import { Activity, ChevronRight, Database, FileText, Gauge, Plug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Button, Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
@@ -96,6 +96,23 @@ function Row({ component, quiet = false }: { component: ServiceComponent; quiet?
             </Link>
           </Tooltip>
         ))}
+        {component.monitors?.length
+          ? component.monitors.map(mw => (
+            <Tooltip key={`m${mw.id}`} content={t('services.components.monitorsHint')}>
+              <Link to={`/devices/middleware/${mw.id}`} className="motion-fast inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted transition-colors hover:border-line-strong hover:text-fg">
+                <Gauge size={11} aria-hidden />
+                {t('services.components.monitors', { name: mw.name })}
+              </Link>
+            </Tooltip>
+          ))
+          : component.monitors_kind?.map(kind => (
+            <Tooltip key={`k${kind}`} content={t('services.components.monitorsHint')}>
+              <span className="inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted">
+                <Gauge size={11} aria-hidden />
+                {t('services.components.monitors', { name: kind })}
+              </span>
+            </Tooltip>
+          ))}
       </div>
       <div role="cell"><Evidence component={component} /></div>
       <div role="cell"><Liveness component={component} /></div>

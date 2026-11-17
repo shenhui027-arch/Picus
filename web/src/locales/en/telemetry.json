@@ -116,6 +116,8 @@
       "alert_one": "{{count}} component without traces is failing its liveness check",
       "alert_other": "{{count}} components without traces are failing their liveness checks",
       "middleware": "The middleware instance it is",
+      "monitors": "Monitors {{name}}",
+      "monitorsHint": "Collects or manages this; it is not the instance",
       "logs": "Logs",
       "metrics": "Scrape metrics",
       "onboard": {

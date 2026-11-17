@@ -2,6 +2,7 @@ package discover
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -11,17 +12,21 @@ type middlewareProcess struct {
 	prefix  bool   // match names that start with process (Linux truncates comm to 15 bytes)
 	subtype string
 	label   string // how the console names the subtype
+	// weak marks a name that is not specific to the middleware (a shared runtime): alone it does
+	// not make the process that middleware.
+	weak bool
 }
 
 // middlewareTable is matched against the process that owns a listening socket. Exact names are
 // tried first, then prefixes, longest first.
 //
-// The match is by process name only, never by port. A JVM's process is always "java": the Edge
-// names it after the main class or jar its command line runs ("kafka.Kafka"), and the well-known
-// middleware classes are listed below; any other Java service stays unrecognized.
-// Guessing from the port (9092, 2181, 9200) would label any Java service that happens to use one
-// as that middleware, and a wrong node in the topology is worse than a missing one: missing is
-// visible as missing, wrong is believed.
+// A name is one signal among several (RecognizeListener): a specific executable or main class is
+// enough, a weak or truncated name needs the default port or the container image to agree. A JVM's
+// process is always "java": the Edge names it after the main class or jar its command line runs
+// ("kafka.Kafka"), and the well-known middleware classes are listed below; any other Java service
+// stays unrecognized. The port alone never names a middleware: it would label any service that
+// happens to use 9092 or 9200 as one, and a wrong node in the topology is worse than a missing one:
+// missing is visible as missing, wrong is believed.
 var middlewareTable = []middlewareProcess{
 	{process: "mysqld", subtype: "mysql", label: "MySQL"},
 	{process: "mariadbd", subtype: "mariadb", label: "MariaDB"},
@@ -40,7 +45,8 @@ var middlewareTable = []middlewareProcess{
 	{process: "kafka", prefix: true, subtype: "kafka", label: "Kafka"},
 	{process: "zookeeper", prefix: true, subtype: "zookeeper", label: "ZooKeeper"},
 	{process: "rabbitmq-server", prefix: true, subtype: "rabbitmq", label: "RabbitMQ"},
-	{process: "beam.smp", subtype: "rabbitmq", label: "RabbitMQ"},
+	// The Erlang VM runs much else besides RabbitMQ: a weak signal that needs another.
+	{process: "beam.smp", weak: true, subtype: "rabbitmq", label: "RabbitMQ"},
 	{process: "nats-server", prefix: true, subtype: "nats", label: "NATS"},
 	{process: "etcd", subtype: "etcd", label: "etcd"},
 	{process: "elasticsearch", prefix: true, subtype: "elasticsearch", label: "Elasticsearch"},
@@ -78,30 +84,229 @@ var middlewareTable = []middlewareProcess{
 	{process: "nacos-server.jar", subtype: "nacos", label: "Nacos"},
 }
 
-// MiddlewareForProcess says which middleware a process is, by its name (case does not matter; a
-// path and a ".exe" suffix are ignored). ok is false for a process it does not recognize.
+// defaultPorts are the protocol ports each middleware serves on unless configured otherwise. A port
+// is a supporting signal only: it never names a middleware by itself.
+var defaultPorts = map[string][]int{
+	"mysql": {3306}, "mariadb": {3306}, "postgresql": {5432}, "pgbouncer": {6432}, "sqlserver": {1433},
+	"oracle": {1521}, "redis": {6379}, "redis-sentinel": {26379}, "valkey": {6379}, "keydb": {6379},
+	"memcached": {11211}, "mongodb": {27017, 27018, 27019}, "kafka": {9092, 9093}, "zookeeper": {2181},
+	"rabbitmq": {5672, 5671}, "nats": {4222}, "etcd": {2379}, "elasticsearch": {9200}, "opensearch": {9200},
+	"clickhouse": {9000, 8123}, "influxdb": {8086}, "tidb": {4000}, "minio": {9000}, "nginx": {80, 443},
+	"haproxy": {80, 443}, "traefik": {80, 443}, "apache": {80, 443}, "starrocks": {9030, 8030}, "doris": {9030, 8030},
+	"pulsar": {6650}, "cassandra": {9042}, "hbase": {16000, 16020}, "rocketmq": {9876, 10911},
+	"activemq": {61616}, "nacos": {8848},
+}
+
+// Words that, in a process or image name, make it a program around a middleware rather than the
+// middleware: something that collects its metrics or logs (collectorWords), or a client, console or
+// management interface for it (toolWords).
+var (
+	collectorWords = map[string]bool{
+		"exporter": true, "collector": true, "otelcol": true, "telegraf": true, "promtail": true,
+		"filebeat": true, "metricbeat": true, "fluentd": true, "fluentbit": true, "fluent-bit": true,
+		"scraper": true,
+	}
+	toolWords = map[string]bool{
+		"ui": true, "webui": true, "web": true, "gui": true, "manager": true, "admin": true, "console": true,
+		"dashboard": true, "monitor": true, "cli": true, "client": true, "tool": true, "tools": true,
+		"portal": true, "browser": true, "eagle": true, "insight": true, "commander": true,
+	}
+	// roleWords may follow a middleware's name in its own executables ("kafka-server-start").
+	roleWords = map[string]bool{"server": true, "broker": true, "daemon": true, "node": true, "standalone": true, "srv": true, "d": true}
+)
+
+// Roles a listening process can be recognized as.
+const (
+	RoleMiddleware   = "middleware"   // the middleware itself
+	RoleCollector    = "collector"    // collects another program's metrics or logs (an exporter, an agent)
+	RoleTool         = "tool"         // a client, console or management interface of a middleware
+	RoleUnidentified = "unidentified" // one signal points at a middleware, not enough to say it is one
+)
+
+// recognizedAt is the score at which a process is taken for a middleware. A specific executable or
+// main class scores 2 on its own; a weak name, the middleware's default port and a container image
+// of that middleware score 1 each, so any of them needs another.
+const recognizedAt = 2
+
+// ListenerSignals is what is known about a listening socket's process.
+type ListenerSignals struct {
+	Process string // the process name, or a JVM's main class or jar
+	Port    int    // the port as the process itself listens (inside its container)
+	Image   string // the container image, "" for a process of the host
+}
+
+// Recognition is what a listening process was recognized as. Role is "" when nothing points at
+// a middleware.
+type Recognition struct {
+	Role     string
+	Subtype  string // RoleMiddleware: what it is; RoleUnidentified: the candidate
+	Monitors string // RoleCollector, RoleTool: the middleware it is about, "" when its name does not say
+	Score    int
+}
+
+// RecognizeListener weighs the independent signals about a listening process. Programs around a
+// middleware (collectors, tools) are told apart first, by the words in their names: their names
+// also carry the middleware's ("kafka_exporter", "kafka-ui") and must not count for it.
+func RecognizeListener(s ListenerSignals) Recognition {
+	p := normProcess(s.Process)
+	// Only the image's own name counts, not the registry path it sits under.
+	img := path.Base(imageName(s.Image))
+	if img == "." || img == "/" {
+		img = ""
+	}
+	for _, name := range []string{p, img} {
+		if name == "" {
+			continue
+		}
+		words := splitWords(name)
+		role := ""
+		for _, w := range words {
+			switch {
+			case collectorWords[w] || strings.HasSuffix(w, "exporter"):
+				role = RoleCollector
+			case toolWords[w] && role == "":
+				role = RoleTool
+			}
+		}
+		monitors := subtypeIn(words)
+		// A collector may watch the machine itself; a tool is one only for a middleware it names.
+		if role == RoleCollector || (role == RoleTool && monitors != "") {
+			return Recognition{Role: role, Monitors: monitors}
+		}
+	}
+
+	score := map[string]int{}
+	if subtype, strong, ok := nameSignal(p); ok {
+		score[subtype] += 1
+		if strong {
+			score[subtype]++
+		}
+	}
+	if img != "" {
+		if subtype := subtypeIn(splitWords(img)); subtype != "" {
+			score[subtype]++
+		}
+	}
+	best, top := "", 0
+	for subtype, n := range score {
+		if s.Port > 0 && slices.Contains(defaultPorts[subtype], s.Port) {
+			n++
+		}
+		if n > top || (n == top && subtype < best) {
+			best, top = subtype, n
+		}
+	}
+	switch {
+	case top >= recognizedAt:
+		return Recognition{Role: RoleMiddleware, Subtype: best, Score: top}
+	case top > 0:
+		return Recognition{Role: RoleUnidentified, Subtype: best, Score: top}
+	}
+	return Recognition{}
+}
+
+// MiddlewareForProcess says which middleware a process is by its name alone: a specific executable
+// or main class (case does not matter; a path and a ".exe" suffix are ignored). A weak name says
+// nothing on its own. ok is false for a process it does not recognize.
 func MiddlewareForProcess(process string) (subtype, label string, ok bool) {
+	subtype, strong, ok := nameSignal(normProcess(process))
+	if !ok || !strong {
+		return "", "", false
+	}
+	return subtype, MiddlewareLabel(subtype), true
+}
+
+func normProcess(process string) string {
 	p := strings.ToLower(strings.TrimSpace(process))
 	p = path.Base(strings.ReplaceAll(p, `\`, "/"))
 	p = strings.TrimSuffix(p, ".exe")
-	if p == "" || p == "." || p == "/" {
-		return "", "", false
+	if p == "." || p == "/" {
+		return ""
+	}
+	return p
+}
+
+// nameSignal matches a normalized process name against middlewareTable: an exact name is strong
+// unless the entry is weak. A prefix entry also takes a longer name (Linux truncates comm to 15
+// bytes) when what follows is a version, an instance number or a role word ("kafka-server-st"),
+// and is then weak; anything else after it ("kafka-ui", "redis_exporter") is another program.
+func nameSignal(p string) (subtype string, strong, ok bool) {
+	if p == "" {
+		return "", false, false
 	}
 	for _, m := range middlewareTable {
-		if !m.prefix && p == m.process {
-			return m.subtype, m.label, true
+		if p == m.process {
+			return m.subtype, !m.weak, true
 		}
 	}
 	best := -1
 	for i, m := range middlewareTable {
-		if m.prefix && strings.HasPrefix(p, m.process) && (best < 0 || len(m.process) > len(middlewareTable[best].process)) {
+		if m.prefix && strings.HasPrefix(p, m.process) && ownTail(p[len(m.process):]) && (best < 0 || len(m.process) > len(middlewareTable[best].process)) {
 			best = i
 		}
 	}
 	if best < 0 {
-		return "", "", false
+		return "", false, false
 	}
-	return middlewareTable[best].subtype, middlewareTable[best].label, true
+	return middlewareTable[best].subtype, false, true
+}
+
+// ownTail says whether rest, what follows a middleware's name, still names that middleware.
+func ownTail(rest string) bool {
+	words := splitWords(rest)
+	if len(words) == 0 {
+		return strings.Trim(rest, "-_.@:0123456789") == ""
+	}
+	if !roleWords[words[0]] && strings.Trim(words[0], "0123456789") != "" {
+		return false
+	}
+	for _, w := range words {
+		if toolWords[w] || collectorWords[w] || strings.HasSuffix(w, "exporter") {
+			return false
+		}
+	}
+	return true
+}
+
+// subtypeIn is the middleware named by one of words, "" when none is.
+func subtypeIn(words []string) string {
+	for _, w := range words {
+		if subtype, _, ok := nameSignal(w); ok {
+			return subtype
+		}
+		for _, m := range middlewareTable {
+			if w == m.subtype {
+				return m.subtype
+			}
+		}
+	}
+	return ""
+}
+
+// splitWords cuts a name at the characters that separate words in program and image names.
+func splitWords(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == '/' || r == ':' || r == '@' || r == ' '
+	})
+}
+
+// imageName is the repository part of an image reference, without registry, tag or digest:
+// "registry.example.com:5000/team/kafka-exporter:1.2@sha256:…" → "team/kafka-exporter".
+func imageName(ref string) string {
+	ref = strings.ToLower(strings.TrimSpace(ref))
+	if i := strings.IndexByte(ref, '@'); i >= 0 {
+		ref = ref[:i]
+	}
+	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
+		ref = ref[:i]
+	}
+	if first, rest, ok := strings.Cut(ref, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		ref = rest
+	}
+	if strings.HasPrefix(ref, "sha256") {
+		return ""
+	}
+	return ref
 }
 
 // MiddlewareLabel is the display name of a middleware subtype ("mysql" -> "MySQL"), or the

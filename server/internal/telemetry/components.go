@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -61,6 +62,10 @@ type componentItem struct {
 	HostSystem bool                  `json:"host_system"`
 	Places     []componentPlace      `json:"places"`
 	Middleware []componentMiddleware `json:"middleware"`
+	// Monitors are the middleware instances on the same machine an exporter or a console of this
+	// component is about, MonitorsKind their subtypes (also when no instance is known).
+	Monitors     []componentMiddleware `json:"monitors,omitempty"`
+	MonitorsKind []string              `json:"monitors_kind,omitempty"`
 }
 
 func (c *componentItem) because(reason cause) {
@@ -105,6 +110,17 @@ func (c *componentItem) at(h *HostSockets, port int) {
 	if port > 0 {
 		if mw, ok := middlewareAt(h, port); ok {
 			c.addMiddleware(mw)
+		}
+		// An exporter or a console is its own component; it is marked with the instances it is about.
+		if s, ok := socketAt(h, port); ok && s.Monitors != "" {
+			for _, mw := range h.Middleware {
+				if mw.Subtype == s.Monitors && !slices.ContainsFunc(c.Monitors, func(m componentMiddleware) bool { return m.ID == mw.NodeID }) {
+					c.Monitors = append(c.Monitors, componentMiddleware{mw.NodeID, mw.Name})
+				}
+			}
+			if !slices.Contains(c.MonitorsKind, s.Monitors) {
+				c.MonitorsKind = append(c.MonitorsKind, s.Monitors)
+			}
 		}
 	}
 }
