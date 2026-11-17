@@ -314,10 +314,14 @@ func TestAFailedActionIsToldAndCanBeLookedUp(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"动作 #1", "执行失败", "命令以非零退出码结束", "退出码 1", "Permission denied", "审批人：Olivia"} {
+	for _, want := range []string{"动作 #1", "执行失败", "命令以非零退出码结束", "退出码 1", "审批人：Olivia", actions.OutputHint} {
 		if !strings.Contains(notice, want) {
 			t.Fatalf("the notice lacks %q: %q", want, notice)
 		}
+	}
+	// Output stays out of the conversation's history; get_action_status reads it below.
+	if strings.Contains(notice, "Permission denied") {
+		t.Fatalf("the notice carries the output: %q", notice)
 	}
 
 	ask := llmtest.NewScripted(
