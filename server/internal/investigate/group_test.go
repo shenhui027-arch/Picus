@@ -219,14 +219,14 @@ func TestLateJoinersAreFollowedUpWithinALimit(t *testing.T) {
 	})
 	setup(t, model)
 	now := time.Now().Add(-time.Minute)
-	a := alert(t, "InstanceDown", now, false, "instance", db(1), "cluster", cluster, "severity", "critical")
+	a := alert(t, "InstanceDown", now, false, "instance", db(1), "replicaset", cluster, "namespace", "data", "severity", "critical")
 	first := settled(t, a)
 	if first.Trigger != "auto" {
 		t.Fatalf("first: %+v", first)
 	}
 
 	// The same object under another rule: inside what was looked at, so only counted.
-	inside := alert(t, "Restarts", now.Add(time.Second), false, "instance", db(1), "cluster", cluster)
+	inside := alert(t, "Restarts", now.Add(time.Second), false, "instance", db(1), "replicaset", cluster, "namespace", "data")
 	if v := viewOf(t, a); v.Report.ID != first.ID || v.Group == nil || v.Group.JoinedAfter != 1 {
 		t.Fatalf("after an inside joiner: %+v %+v", v.Report, v.Group)
 	}
@@ -237,7 +237,7 @@ func TestLateJoinersAreFollowedUpWithinALimit(t *testing.T) {
 	// Other members of the cluster: outside, followed up twice, then no more.
 	var followups []Report
 	for n := 2; n <= 4; n++ {
-		alert(t, "RoleChanged", now.Add(time.Duration(n)*time.Second), false, "instance", db(n), "cluster", cluster)
+		alert(t, "RoleChanged", now.Add(time.Duration(n)*time.Second), false, "instance", db(n), "replicaset", cluster, "namespace", "data")
 		r := settled(t, a)
 		if n <= 3 {
 			if r.Trigger != triggerFollowup || r.ID == first.ID {
@@ -293,15 +293,15 @@ func TestWideGroupIsInvestigatedWhateverItsSeverity(t *testing.T) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("queue") }))
 	cluster := unique("queue")
 	now := time.Now().Add(-time.Minute)
-	first := alert(t, "Backlog", now, false, "instance", "q-1."+cluster+":9092", "cluster", cluster, "severity", "warning")
+	first := alert(t, "Backlog", now, false, "instance", "q-1."+cluster+":9092", "replicaset", cluster, "namespace", "data", "severity", "warning")
 	if r := settled(t, first); r.Status != StatusSkipped || r.ReasonCode != "severity_off" {
 		t.Fatalf("one object: %+v", r)
 	}
-	alert(t, "Backlog", now.Add(time.Second), false, "instance", "q-2."+cluster+":9092", "cluster", cluster, "severity", "warning")
+	alert(t, "Backlog", now.Add(time.Second), false, "instance", "q-2."+cluster+":9092", "replicaset", cluster, "namespace", "data", "severity", "warning")
 	if got := len(groupReportsOf(t, first)); got != 1 {
 		t.Fatalf("two objects: %d reports", got)
 	}
-	alert(t, "Latency", now.Add(2*time.Second), false, "instance", "q-3."+cluster+":9092", "cluster", cluster, "severity", "warning")
+	alert(t, "Latency", now.Add(2*time.Second), false, "instance", "q-3."+cluster+":9092", "replicaset", cluster, "namespace", "data", "severity", "warning")
 	if r := settled(t, first); r.Trigger != "auto" || r.Status == StatusSkipped {
 		t.Fatalf("three objects: %+v", r)
 	}
