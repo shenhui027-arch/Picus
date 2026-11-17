@@ -1,0 +1,241 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  endThoughts, foldState, groupTurns, hasContent, processDuration, readOpenPref, recall, remember, splitReply, storedThoughts, summaryLead, thoughtPosition, timeline,
+  writeOpenPref, type Thought,
+} from './activity';
+import { applyEvent, stopLocally, type Live } from './live';
+import type { Message, Step } from './types';
+
+// The retry wording pulls in the app's i18n setup, which needs a page; these tests only need the events folded.
+vi.mock('./retry', () => ({ retryParams: () => ({}) }));
+
+let next = 1;
+const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
+function step(kind: string, extra: Partial<Step> = {}): Step {
+  const id = next++;
+  return { id, run_id: 1, seq: id, parent_step_id: null, kind, name: kind === 'model' ? '' : 'query_metrics', arguments: null, text: '', summary: '', result: '', truncated: false, status: 'ok', error: '', ref: '', started_at: '', duration_ms: 0, ...extra };
+}
+const call = (name = 'query_metrics', extra: Partial<Step> = {}) => step('tool', { name, ...extra });
+const proposal = (extra: Partial<Step> = {}) => call('propose_action', { approval: 'awaiting', ...extra });
+const text = (body: string, extra: Partial<Step> = {}) => step('model', { text: body, ...extra });
+const thinkingTokens = (count: number) => ({ thinking_tokens: count }) as Step['usage'];
+const message = (steps: Step[], status: Message['status'] = 'complete', created = at(0)): Message => ({
+  id: 9, role: 'assistant', content: '', status, error: '', notice: '', model_name: 'm', run_id: 1, created_at: created, steps,
+});
+const thought = (tools: number, body = 'weighing it', texts = 0, ended: number | null = 2): Thought => ({ tools, texts, text: body, started: 1, ended });
+const ids = (steps: Step[]) => steps.map(s => s.id);
+
+describe('splitReply', () => {
+  it('folds everything up to the last call and counts every call and failure', () => {
+    const steps = [text(''), call(), call('query_logs', { status: 'error', error: 'timeout' }), text('checking more'), call('query_kube', { status: 'denied' }), text('The answer.')];
+    const parts = splitReply(steps);
+    expect(ids(parts.process)).toEqual(ids(steps.slice(0, 5)));
+    expect(parts.rest.map(s => s.text)).toEqual(['The answer.']);
+    expect([parts.calls, parts.failed, parts.approvals]).toEqual([3, 2, 0]);
+    expect(parts.running).toBeNull();
+    expect(parts.answering).toBe(true);
+  });
+
+  it('keeps calls waiting on approval, failed proposals and what the reader added in view, by the mark not the name', () => {
+    const steer = step('steer', { text: 'look at the other host too' });
+    const external = call('mcp_tickets__create', { approval: 'awaiting' });
+    const notFiled = call('mcp_tickets__update', { approval: 'not_filed', status: 'error' });
+    const parts = splitReply([call(), steer, external, notFiled, text('Done.')]);
+    expect(parts.rest.map(s => (s.kind === 'tool' ? s.name : s.kind))).toEqual(['steer', 'mcp_tickets__create', 'mcp_tickets__update', 'model']);
+    expect([parts.calls, parts.approvals, parts.failed]).toEqual([3, 1, 1]);
+    // A step named propose_action without the mark is an ordinary call.
+    expect(splitReply([call('propose_action')]).process).toHaveLength(1);
+  });
+
+  it('keeps the reason for a proposal in view with it', () => {
+    const query = call();
+    const reason = text('Because the pool is full, a restart is proposed.');
+    const asked = proposal();
+    const after = text('Please approve it.');
+    const parts = splitReply([query, reason, asked, after]);
+    expect(ids(parts.process)).toEqual([query.id]);
+    expect(ids(parts.rest)).toEqual([reason.id, asked.id, after.id]);
+    // Nothing folds when only a proposal was made.
+    expect(splitReply([text('Proposing a restart.'), proposal()]).process).toEqual([]);
+  });
+
+  it('keeps the count steady while a proposal is filed', () => {
+    const running = splitReply([call(), call('propose_action', { status: 'running' })]);
+    const filed = splitReply([call(), proposal()]);
+    expect([running.calls, filed.calls, filed.approvals]).toEqual([2, 2, 1]);
+  });
+
+  it('holds text written between calls in view while streaming, and folds it once done', () => {
+    const steps = [text('Looking at metrics.'), call(), text('Now the logs.'), call('query_logs', { status: 'running' })];
+    const streaming = splitReply(steps, true);
+    expect(streaming.process.every(s => s.kind === 'tool')).toBe(true);
+    expect(streaming.rest.map(s => s.text)).toEqual(['Looking at metrics.', 'Now the logs.']);
+    expect(streaming.running?.name).toBe('query_logs');
+    expect(streaming.answering).toBe(false);
+    expect(splitReply(steps).rest).toEqual([]);
+  });
+
+  it('leaves a reply without calls entirely in view', () => {
+    const parts = splitReply([text('Just an answer.')]);
+    expect(parts.process).toEqual([]);
+    expect(parts.rest).toHaveLength(1);
+  });
+});
+
+describe('foldState', () => {
+  it('is active while nothing of the answer is written or a call runs, then done', () => {
+    const working = [call()];
+    expect(foldState(message(working, 'streaming'), true, splitReply(working, true), [])).toBe('active');
+    const answering = [call(), text('Partial')];
+    expect(foldState(message(answering, 'streaming'), true, splitReply(answering, true), [])).toBe('done');
+    expect(foldState(message(answering, 'streaming'), true, splitReply(answering, true), [thought(1, 'again', 1, null)])).toBe('active');
+  });
+
+  it('says how the reply ended instead of claiming it thought', () => {
+    const steps = [call()];
+    expect(foldState(message(steps, 'stopped'), true, splitReply(steps), [])).toBe('stopped');
+    expect(foldState(message(steps, 'failed'), false, splitReply(steps), [])).toBe('failed');
+    expect(foldState(message(steps, 'limit'), false, splitReply(steps), [])).toBe('limit');
+    expect(foldState(message(steps, 'streaming'), false, splitReply(steps), [])).toBe('interrupted');
+  });
+
+  it('words each ending, with the time only when it is known', () => {
+    expect(summaryLead('done', 12_000)).toEqual({ key: 'activity.done', withDuration: true });
+    expect(summaryLead('stopped', 3000).key).toBe('activity.stopped');
+    expect(summaryLead('failed', 3000).key).toBe('activity.ended');
+    expect(summaryLead('failed', null)).toEqual({ key: 'activity.endedPlain', withDuration: false });
+  });
+});
+
+describe('timeline', () => {
+  const render = (items: ReturnType<typeof timeline>) => items.map(item => (item.kind === 'thought' ? item.thought.text : item.steps.map(s => s.id).join(',')));
+
+  it('places each thought before the step that followed it', () => {
+    const first = call();
+    const between = text('narration');
+    const second = call();
+    const level = [first, between, second];
+    const items = timeline(level, new Set(ids(level)), [thought(0, 'a'), thought(1, 'b'), thought(2, 'c')]);
+    expect(render(items)).toEqual(['a', String(first.id), 'b', `${between.id},${second.id}`, 'c']);
+  });
+
+  it('keeps thinking that came between text and a call after the text', () => {
+    const before = text('First a look.');
+    const then = call();
+    const level = [before, then];
+    const items = timeline(level, new Set(ids(level)), [thought(0, 'A', 0), thought(0, 'B', 1)]);
+    expect(render(items)).toEqual(['A', String(before.id), 'B', String(then.id)]);
+  });
+
+  it('counts calls kept in view when placing thoughts, without listing them', () => {
+    const filed = proposal();
+    const after = call();
+    const items = timeline([filed, after], new Set([after.id]), [thought(1, 'after the proposal')]);
+    expect(items.map(item => item.kind)).toEqual(['thought', 'steps']);
+    expect(hasContent(items)).toBe(true);
+    expect(hasContent(timeline([text('')], new Set(), []))).toBe(false);
+  });
+
+  it('places stored thinking before the turn it belongs to', () => {
+    const turn1 = text('', { usage: thinkingTokens(40) });
+    const c = call();
+    const turn2 = text('Answer', { usage: thinkingTokens(12) });
+    const plain = text('', { usage: thinkingTokens(0) });
+    const stored = storedThoughts([turn1, c, turn2, plain]);
+    expect(stored.map(s => [s.stepId, s.tools])).toEqual([[turn1.id, 0], [turn2.id, 1]]);
+    const items = timeline([turn1, c, turn2], new Set([turn1.id, c.id]), stored);
+    expect(items.map(item => (item.kind === 'thought' ? `t${item.thought.stepId}` : 'steps'))).toEqual([`t${turn1.id}`, 'steps', `t${turn2.id}`]);
+  });
+});
+
+describe('thought position', () => {
+  it('does not count ask_user, which leaves the list', () => {
+    expect(thoughtPosition([call(), call('ask_user'), text('so')])).toEqual({ tools: 1, texts: 1 });
+  });
+});
+
+describe('processDuration', () => {
+  it('runs from the start of the reply to the end of the last folded call, before and after a reload alike', () => {
+    const steps = [text('', { started_at: at(1), duration_ms: 2000 }), call('a', { started_at: at(3), duration_ms: 1000 }), call('b', { started_at: at(4), duration_ms: 4000 }), proposal({ started_at: at(9), duration_ms: 500 }), text('answer', { started_at: at(10), duration_ms: 9000 })];
+    expect(processDuration(message(steps), splitReply(steps))).toBe(8000);
+    expect(processDuration(message(steps, 'streaming'), splitReply(steps, true))).toBe(8000);
+  });
+
+  it('is unknown without a finished call', () => {
+    expect(processDuration(message([call()]), splitReply([call()]))).toBeNull();
+    const running = [call('a', { started_at: at(1), status: 'running' })];
+    expect(processDuration(message(running), splitReply(running))).toBeNull();
+  });
+});
+
+describe('open-by-default preference', () => {
+  it('reads and writes the choice', () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) };
+    expect(readOpenPref(storage)).toBe(false);
+    writeOpenPref(true, storage);
+    expect(readOpenPref(storage)).toBe(true);
+  });
+
+  it('falls back to folded when storage is missing or throws', () => {
+    const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
+    expect(readOpenPref(broken)).toBe(false);
+    expect(readOpenPref(null)).toBe(false);
+    expect(() => writeOpenPref(true, broken)).not.toThrow();
+  });
+});
+
+describe('groupTurns', () => {
+  it('groups a run by model turn; calls after something the reader added still fold with their turn', () => {
+    const orphan = call();
+    const turn = text('looking at metrics');
+    const first = call();
+    const steer = step('steer');
+    const second = call();
+    const next = text('conclusion');
+    const turns = groupTurns([orphan, turn, first, steer, second, next]);
+    expect(turns.map(t => [t.model?.id ?? null, ids(t.calls), ids(t.steers)])).toEqual([[null, [orphan.id], []], [turn.id, [first.id, second.id], [steer.id]], [next.id, [], []]]);
+  });
+});
+
+describe('thinking kept while streaming', () => {
+  const start: Live = applyEvent(null, {
+    type: 'start',
+    conversation: { id: 1, title: '', model_id: null, role_cap: '', updated_at: '', created_at: '' },
+    user_message: { ...message([]), id: 8, role: 'user' },
+    assistant_message: message([], 'streaming'),
+  })!;
+
+  it('records each stretch of thinking with where it sits among the calls', () => {
+    let live = applyEvent(start, { type: 'thinking', delta: 'first ', parent_step_id: null })!;
+    live = applyEvent(live, { type: 'thinking', delta: 'idea', parent_step_id: null })!;
+    live = applyEvent(live, { type: 'step_start', step: call('a', { status: 'running' }) })!;
+    live = applyEvent(live, { type: 'thinking', delta: 'second', parent_step_id: null })!;
+    live = applyEvent(live, { type: 'thinking', delta: 'a specialist', parent_step_id: 5 })!;
+    const thoughts = live.assistant.thoughts!;
+    expect(thoughts.map(t => [t.tools, t.text, t.ended === null])).toEqual([[0, 'first idea', false], [1, 'second', true]]);
+  });
+
+  it('voids all the thinking of a call sent again, that before its text too', () => {
+    let live = applyEvent(start, { type: 'thinking', delta: 'kept', parent_step_id: null })!;
+    live = applyEvent(live, { type: 'step_start', step: call('a', { status: 'running' }) })!;
+    live = applyEvent(live, { type: 'thinking', delta: 'A', parent_step_id: null })!;
+    live = applyEvent(live, { type: 'text', delta: 'Hi', parent_step_id: null })!;
+    live = applyEvent(live, { type: 'retry', message: '', retry: { attempt: 1, max: 3, wait_ms: 0, discard: true }, parent_step_id: null })!;
+    live = applyEvent(live, { type: 'thinking', delta: 'B', parent_step_id: null })!;
+    live = applyEvent(live, { type: 'done', message: message([text('Hi')]) })!;
+    expect(live.assistant.thoughts?.map(t => t.text)).toEqual(['kept', 'B']);
+    expect(live.assistant.thoughts?.every(t => t.ended !== null)).toBe(true);
+  });
+
+  it('keeps the thinking of a stopped reply, ended, and stops its clock', () => {
+    let live = applyEvent(start, { type: 'thinking', delta: 'half a thought', parent_step_id: null })!;
+    live = stopLocally(live);
+    expect(live.assistant.status).toBe('stopped');
+    expect(live.assistant.thoughts?.[0].ended).not.toBeNull();
+    expect(stopLocally(live)).toBe(live);
+    // What the page keeps for the reply once the server's copy, without thinking, replaces it.
+    remember(31, endThoughts([thought(0, 'open', 0, null)], 50));
+    expect(recall(31)?.map(t => [t.text, t.ended])).toEqual([['open', 50]]);
+  });
+});

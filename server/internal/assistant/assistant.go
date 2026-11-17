@@ -93,4 +93,5 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/assistant/conversations/{id}/compact", "viewer", m.compactByHand)
 	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
 	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)
+	r.Handle("GET /api/v1/assistant/steps/{id}/thinking", "viewer", m.stepThinking)
 }

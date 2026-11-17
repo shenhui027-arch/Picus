@@ -95,12 +95,12 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 	defer cancel()
 	reasoningText, reasoningState := ReasoningParams(s.Reasoning)
 	args := append([]any{s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS,
-		clean(s.FullResult), reasoningText, reasoningState}, append(usageParams(s.Usage), s.Retries, s.Concluded)...)
+		clean(s.FullResult), reasoningText, reasoningState}, append(usageParams(s.Usage), s.Retries, s.Concluded, s.Approval)...)
 	_, err := e.pool.Exec(ctx,
 		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
 		        ref = $8, duration_ms = $9, full_result = NULLIF($10, ''), reasoning_text = $11, reasoning_state = $12,
 		        stop_reason = $13, stop_reason_raw = $14, input_tokens = $15, output_tokens = $16, cache_read_tokens = $17,
-		        cache_write_tokens = $18, thinking_tokens = $19, retries = $20, concluded = $21
+		        cache_write_tokens = $18, thinking_tokens = $19, retries = $20, concluded = $21, approval = $22
 		  WHERE id = $1`, args...)
 	if err != nil {
 		return fmt.Errorf("update agent step: %w", err)
@@ -137,7 +137,7 @@ func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
 // sentence the model was given: its detail is what people read.
 func (e *Engine) listSteps(ctx context.Context, where string, args ...any) ([]Step, error) {
 	rows, err := e.pool.Query(ctx,
-		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
 		        status, error, ref, started_at, duration_ms, CASE WHEN concluded THEN COALESCE(full_result, '') ELSE '' END, `+stepUsageColumns+`, NULL::text, NULL::bytea
 		   FROM agent_steps `+where, args...)
 	if err != nil {
@@ -224,7 +224,7 @@ var ErrNoStep = errors.New("no such step")
 // Summaries returns the steps of the given runs without their result text, ordered by run and seq.
 func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) {
 	rows, err := e.pool.Query(ctx,
-		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated, concluded,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated, concluded, approval,
 		        status, error, ref, started_at, duration_ms, '', `+stepUsageColumns+`, NULL::text, NULL::bytea
 		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
 	if err != nil {
@@ -242,7 +242,7 @@ func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) 
 // Step returns one step with its result. A missing step is ErrNoStep.
 func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 	s, err := scanStep(e.pool.QueryRow(ctx,
-		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
 		        status, error, ref, started_at, duration_ms, COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state
 		   FROM agent_steps WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -265,7 +265,7 @@ func scanStep(row pgx.Row) (Step, error) {
 	var reasoningState []byte
 	var u StepUsage
 	err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
-		&s.Result, &s.Truncated, &s.Concluded, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS, &s.FullResult,
+		&s.Result, &s.Truncated, &s.Concluded, &s.Approval, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS, &s.FullResult,
 		&u.StopReason, &u.StopReasonRaw, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ThinkingTokens, &s.Retries,
 		&reasoningText, &reasoningState)
 	if args != nil {

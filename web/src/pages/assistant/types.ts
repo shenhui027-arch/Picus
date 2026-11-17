@@ -1,3 +1,5 @@
+import type { Thought } from './activity';
+
 /** The agent's record of one thing it did; mirrors `agent.Step` on the server. */
 export interface Step {
   id: number;
@@ -16,6 +18,8 @@ export interface Step {
   truncated: boolean;
   /** The model was given only the tool's one-sentence conclusion (`result`); `full_result` is the detail. */
   concluded?: boolean;
+  /** A call of a tool that files approval requests: 'awaiting' when it filed one, 'not_filed' when it failed. */
+  approval?: '' | 'awaiting' | 'not_filed';
   /** The whole result: in lists for a concluded step, and when the step is fetched on its own. */
   full_result?: string;
   status: 'running' | 'ok' | 'error' | 'denied' | string;
@@ -74,6 +78,8 @@ export interface Message {
   steps?: Step[];
   /** Set on a reply that ended by asking the reader (ask_user). */
   question?: Question;
+  /** Client only: the thinking streamed with this reply, which the server does not send back. */
+  thoughts?: Thought[];
 }
 
 /** A question the model asked; its texts come from the model and are shown as plain text. */

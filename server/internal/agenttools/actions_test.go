@@ -44,6 +44,9 @@ func TestProposeActionOnlyFilesARequest(t *testing.T) {
 	// A refusal reaches the model as something it can read, and does not count.
 	p.refusal = &actions.Error{Status: http.StatusBadRequest, Code: "not_allowed_on_device", Message: "这台设备不允许执行这个动作", Reason: "unit_not_allowed"}
 	tool := ProposeAction(p, origin, 2)
+	if !tool.FilesApproval {
+		t.Fatal("propose_action is not marked as filing approval requests")
+	}
 	if _, err := tool.Run(context.Background(), lina, args); !errors.As(err, &userErr) || userErr.Message != "这台设备不允许执行这个动作（actions.not_allowed_on_device，原因 unit_not_allowed）" {
 		t.Fatalf("refusal: %v", err)
 	}

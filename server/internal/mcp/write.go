@@ -43,6 +43,7 @@ func (m *Module) WriteTools(ctx context.Context, origin actions.Origin, ask stri
 	tools := make([]agent.Tool, 0, len(write))
 	for _, w := range write {
 		t := w.tool
+		t.FilesApproval = true
 		t.Run = func(ctx context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
 			// Hold the counter through filing so parallel calls share the same limit.
 			mu.Lock()

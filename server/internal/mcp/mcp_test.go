@@ -864,7 +864,8 @@ func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
 	off.mod.UseApprovals(approvals)
 	t.Cleanup(func() { off.mod.approvals = nil })
 	tools, err := off.mod.WriteTools(ctx, actions.Origin{Kind: actions.OriginConversation, ID: 7, OnBehalfOf: "lina"}, "建个工单")
-	if err != nil || len(tools) != 1 || tools[0].MinRole != "operator" {
+	// Its calls are marked as filing approval requests, so people see them rather than a folded process.
+	if err != nil || len(tools) != 1 || tools[0].MinRole != "operator" || !tools[0].FilesApproval {
 		t.Fatalf("write tools %+v, %v", tools, err)
 	}
 	res, err := tools[0].Run(ctx, auth.User{Username: "lina", Role: "operator"},

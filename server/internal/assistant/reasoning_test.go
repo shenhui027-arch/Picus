@@ -323,3 +323,53 @@ func TestHistoryThinkingCountsOnlyWhereItGoesBack(t *testing.T) {
 		}
 	}
 }
+
+// The stored thinking of a model turn is given on request, to the owner of the conversation only,
+// as text without its opaque state; a turn with nothing stored says so.
+func TestThinkingIsGivenOnRequestToTheOwner(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(
+		withThinking(llmtest.Tools(llmtest.Call("c1", "query_devices", nil)), stateful("先看主机的思考")),
+		llmtest.Text("答"),
+	)
+	testModels.set(model)
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "问", nil)
+	waitIdle(t)
+	_, msgs := detail(t, "alice", conv.ID)
+	var models, tools []int64
+	for _, msg := range msgs {
+		if msg.Steps == nil {
+			continue
+		}
+		for _, step := range *msg.Steps {
+			switch step.Kind {
+			case agent.StepModel:
+				models = append(models, step.ID)
+			case agent.StepTool:
+				tools = append(tools, step.ID)
+			}
+		}
+	}
+	if len(models) != 2 || len(tools) != 1 {
+		t.Fatalf("%d model steps, %d tool steps", len(models), len(tools))
+	}
+	path := func(id int64) string { return "/api/v1/assistant/steps/" + strconv.FormatInt(id, 10) + "/thinking" }
+	type thinking struct {
+		State string `json:"state"`
+		Text  string `json:"text"`
+	}
+	status, raw := api(t, "alice", "GET", path(models[0]), nil)
+	if got := decode[thinking](t, raw); status != http.StatusOK || got.State != "saved" || got.Text != "先看主机的思考" || bytes.Contains(raw, []byte(secretSignature)) {
+		t.Fatalf("first turn: %d %s", status, raw)
+	}
+	if status, raw := api(t, "alice", "GET", path(models[1]), nil); status != http.StatusOK || decode[thinking](t, raw).State != "not_saved" {
+		t.Fatalf("turn without thinking: %d %s", status, raw)
+	}
+	if status, _ := api(t, "bob", "GET", path(models[0]), nil); status != http.StatusNotFound {
+		t.Fatalf("bob reads alice's thinking: %d", status)
+	}
+	if status, _ := api(t, "alice", "GET", path(tools[0]), nil); status != http.StatusNotFound {
+		t.Fatalf("a tool step has thinking: %d", status)
+	}
+}

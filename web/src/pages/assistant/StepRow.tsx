@@ -113,7 +113,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
           setMounted(true);
           setOpen(value => !value);
         }}
-        className="group flex h-9 w-full items-center gap-2.5 px-3 text-left motion-fast transition-colors hover:bg-panel-2"
+        className={`group flex h-9 w-full items-center gap-2.5 px-3 text-left motion-fast transition-colors hover:bg-panel-2 ${step.status === 'error' ? 'bg-bad-soft/60' : ''}`}
       >
         <StatusIcon status={step.status} />
         <span className={`shrink-0 leading-5 ${delegate ? 'text-[13px] font-medium' : 'font-mono text-[12.5px] text-fg'}`}>{step.name}</span>

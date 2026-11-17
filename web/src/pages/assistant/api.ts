@@ -53,6 +53,17 @@ export function fetchEarlier(id: string, before: number): Promise<ConversationDe
   return api<ConversationDetail>(`/assistant/conversations/${id}?before=${before}`).then(shownPage);
 }
 
+/** The stored thinking of one model turn: 'not_saved' when none was kept (too large, or none came), 'hidden' when the service gave none people can read. */
+export interface StepThinking {
+  state: 'saved' | 'not_saved' | 'hidden';
+  text: string;
+}
+
+/** Fetched only when the reader opens it: lists never carry thinking. */
+export function fetchThinking(stepId: number): Promise<StepThinking> {
+  return api<StepThinking>(`/assistant/steps/${stepId}/thinking`);
+}
+
 /** One step with its result, which lists and streams leave out. */
 export function fetchStep(id: number): Promise<Step> {
   return api<{ step: Step }>(`/assistant/steps/${id}`).then(response => response.step);
