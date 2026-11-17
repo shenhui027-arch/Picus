@@ -140,7 +140,9 @@
     "transfer_protocol": "设备应答异常",
     "transfer_terminal_disabled": "这台机器没有开放终端",
     "transfer_unsupported_platform": "这台机器的系统不支持",
-    "transfer_invalid_request": "设备认为请求不完整"
+    "transfer_invalid_request": "设备认为请求不完整",
+    "unavailable_on_device": "这台主机的终端不可用：{{reason}}",
+    "transfer_path_parent": "路径里不能有 .."
   },
   "actions": {
     "terminal_not_requester": "只有申请人本人能打开这个终端",

@@ -201,6 +201,15 @@ func run(args []string) int {
 		}
 	}
 
+	if cmd == "run" {
+		// The same check every facts report makes, once at startup for the installer's output.
+		if why, err := edge.RecordTerminalCheck(*stateDir, terminal); err != nil {
+			log.Warn("保存终端自检结果失败", "error", err)
+		} else if why != "" {
+			log.Warn("终端不可用", "reason", why)
+		}
+	}
+
 	cred, err := edge.LoadCredential(*stateDir)
 	enrolled := err == nil
 	if err != nil && !errors.Is(err, edge.ErrNoCredential) {

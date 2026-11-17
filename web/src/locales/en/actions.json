@@ -136,7 +136,7 @@
       "closed": "Actions off",
       "refused": {
         "actions_disabled": "This machine does not allow actions",
-        "unit_not_allowed": "This machine does not allow restarting this service",
+        "unit_not_allowed": "This service is not on the Edge's restart list on this machine (--action-units at install), so the platform does not propose restarting it",
         "dir_not_allowed": "This machine does not allow cleaning this directory"
       }
     }
@@ -211,7 +211,7 @@
     "edge_refused": "The Edge refused to run it: {{reason}}",
     "interrupted": "The platform was interrupted during the run, so the result is unknown; it was not retried, so nothing runs twice.",
     "exit_nonzero": "It did not complete (exit code {{code}}); see the output below. Steps after the failure did not run.",
-    "unit_not_authorized": "This machine does not let the Edge restart this service. Reinstall the Edge with this unit in --action-units; on systemd before 226 the installer sets up a restart helper for it.",
+    "unit_not_authorized": "This service is on the restart list, but the machine does not let the Edge restart it (a polkit rule or the restart helper refused). Rerunning the installer fixes the authorization; its output lists the check for each unit.",
     "unknown": "The run failed.",
     "unknownTitle": "The request reached the device but no result came back. It may have run: check on the machine.",
     "no_answer": "The device disconnected or timed out before answering; no result arrived.",
@@ -370,7 +370,7 @@
     "unknown_action": "the Edge on this machine does not know this action and may need an upgrade",
     "invalid_params": "“{{param}}” is not valid",
     "catalog_mismatch": "the steps the Edge worked out differ from the ones that were approved, so it did not run (platform and Edge versions may differ)",
-    "unit_not_allowed": "this machine does not allow restarting this service",
+    "unit_not_allowed": "this service is not on the Edge's restart list on this machine (--action-units at install), so the platform does not propose restarting it",
     "dir_not_allowed": "this machine does not allow cleaning this directory",
     "private_tmp": "the Edge runs with a private temporary directory and cannot see the real /tmp, so it did not run",
     "unsupported_platform": "this machine's system does not support this action",

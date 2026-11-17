@@ -398,7 +398,8 @@
     "containers": "容器採集",
     "privileged": "等同 root",
     "noRuntime": "執行時未應答",
-    "noSocket": "未找到套接字"
+    "noSocket": "未找到套接字",
+    "unavailable": "不可用"
   },
   "service": {
     "list": "服務",

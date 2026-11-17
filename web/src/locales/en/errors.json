@@ -140,7 +140,9 @@
     "transfer_protocol": "The device answered unexpectedly",
     "transfer_terminal_disabled": "This machine has not enabled terminals",
     "transfer_unsupported_platform": "This machine's system does not support this",
-    "transfer_invalid_request": "The device found the request incomplete"
+    "transfer_invalid_request": "The device found the request incomplete",
+    "unavailable_on_device": "Terminals do not work on this machine: {{reason}}",
+    "transfer_path_parent": "The path must not contain .."
   },
   "actions": {
     "terminal_not_requester": "Only the requester can open this terminal",

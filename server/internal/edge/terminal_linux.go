@@ -125,6 +125,23 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 	return p, nil
 }
 
+// probePty opens and closes a pty pair with the same owner as spawnShell.
+func probePty(cfg TerminalConfig) error {
+	owner := -1
+	if uint32(os.Geteuid()) != cfg.uid && cfg.uid != 0 {
+		owner = int(cfg.uid)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	master, tty, err := openPty(owner)
+	if err != nil {
+		return err
+	}
+	master.Close()
+	tty.Close()
+	return nil
+}
+
 // openPty opens a new pty pair the way every Linux since 2.6 allows: /dev/ptmx gives the master,
 // TIOCGPTN names its slave in /dev/pts and TIOCSPTLCK unlocks it. The master is non-blocking and
 // handed to Go's poller, so closing it interrupts a Read or Write in progress; both ends are

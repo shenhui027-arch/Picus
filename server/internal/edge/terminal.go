@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,12 +40,63 @@ type TerminalConfig struct {
 // Privileged reports whether shells run as root or as a member of a group that amounts to root.
 func (c TerminalConfig) Privileged() bool { return c.privileged }
 
+// scope probes current pty availability on every facts report so repairs are picked up.
 func (c TerminalConfig) scope() *edgeproto.TerminalScope {
 	if !c.Enabled {
 		return &edgeproto.TerminalScope{}
 	}
-	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
+	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
+	if err := probeTerminal(c); err != nil {
+		scope.Unavailable = "打不开伪终端：" + err.Error()
+	}
+	return scope
+}
+
+// probeTerminal is how the Edge checks that a pty can be opened here (probePty); tests replace it.
+var probeTerminal = probePty
+
+// terminalCheckFile, in the state directory, holds the outcome of the startup terminal check so
+// the installer can show it: the check runs here, inside the Edge's own unit and sandbox.
+const terminalCheckFile = "terminal.json"
+
+// RecordTerminalCheck tries to open a pty as a session would (probePty) and writes the outcome to
+// <stateDir>/terminal.json as {"unavailable": "<why, or empty>", "checked_at": "<RFC 3339>"}, mode
+// 0600, replaced atomically. With the terminal off it removes the file. It returns why terminals
+// cannot be opened here, "" when they can.
+func RecordTerminalCheck(stateDir string, c TerminalConfig) (string, error) {
+	path := filepath.Join(stateDir, terminalCheckFile)
+	if !c.Enabled {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return "", nil
+	}
+	why := ""
+	if err := probeTerminal(c); err != nil {
+		why = "打不开伪终端：" + err.Error()
+	}
+	raw, err := json.Marshal(map[string]string{"unavailable": why, "checked_at": time.Now().UTC().Format(time.RFC3339)})
+	if err != nil {
+		return why, err
+	}
+	tmp, err := os.CreateTemp(stateDir, ".terminal-*")
+	if err != nil {
+		return why, err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return why, err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return why, err
+	}
+	if err := tmp.Close(); err != nil {
+		return why, err
+	}
+	return why, os.Rename(tmp.Name(), path)
 }
 
 // TransferOptions are the owner's file transfer switches (--terminal-allow-upload and friends).

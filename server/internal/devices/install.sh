@@ -328,6 +328,25 @@ if ! id -u "$USER_NAME" >/dev/null 2>&1; then
 fi
 install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
 
+PRIVATE_DEVICES=yes
+if [ -n "$ALLOW_TERMINAL" ]; then
+  # Check whether the service user can open the private devpts master on this machine.
+  cat > /run/systemd/system/picus-edge-ptyprobe.service <<EOF
+[Service]
+Type=oneshot
+User=$USER_NAME
+PrivateDevices=yes
+ExecStart=/bin/sh -c 'exec 3<>/dev/ptmx'
+EOF
+  systemctl daemon-reload
+  if ! timeout 15 systemctl start picus-edge-ptyprobe.service >/dev/null 2>&1; then
+    PRIVATE_DEVICES=no
+  fi
+  systemctl reset-failed picus-edge-ptyprobe.service >/dev/null 2>&1 || true
+  rm -f /run/systemd/system/picus-edge-ptyprobe.service
+  systemctl daemon-reload
+fi
+
 # The token is spent here and never written to disk; the service starts from the stored credential.
 if [ -f "$STATE/credential.json" ]; then
   echo "这台机器已经注册过（$STATE/credential.json），跳过注册。要重新接入，先删除这个文件。"
@@ -507,7 +526,6 @@ if [ -n "$ALLOW_TERMINAL" ]; then
   DOWNLOAD_STATE=未开启
   [ -z "$TERMINAL_UPLOAD" ] || UPLOAD_STATE=已开启
   [ -z "$TERMINAL_DOWNLOAD" ] || DOWNLOAD_STATE=已开启
-  # PrivateDevices=yes still provides /dev/ptmx and /dev/pts, which is all a terminal needs.
   TERMINAL_NOTE="终端已开启：平台上经人审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
 - 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
 - picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
@@ -520,7 +538,9 @@ fi
 
 # BEGIN render_unit (the server's tests run this function on its own)
 # render_unit <systemd version> prints the unit from USER_NAME, BIN, STATE, EXEC_ARGS, RW_PATHS,
-# PRIVATE_TMP, CAPS, CAPS_COMMENT, GROUPS_LINE and LIMITS, using only directives that version knows.
+# PRIVATE_TMP, PRIVATE_DEVICES, CAPS, CAPS_COMMENT, GROUPS_LINE and LIMITS, using only directives that version knows.
+# PRIVATE_DEVICES is selected by the pty probe; when the private master cannot be opened, a closed
+# device policy allows only the standard pseudo devices and ptys in the host's /dev.
 #   229+: AmbientCapabilities= hands CAPS to the picus-edge user. Before 229 there is no way to give a
 #         non-root service capabilities, so the Edge starts as root inside a bounding set of CAPS plus
 #         CAP_SETUID and CAP_SETGID and switches to picus-edge itself (--run-as) before anything else.
@@ -555,7 +575,13 @@ render_unit() {
     printf '%s\n' "ProtectSystem=full" "ReadWriteDirectories=$RW_PATHS"
   fi
   printf '%s\n' "# read-only, not yes: yes replaces /home with an empty directory, so a separate /home partition's usage could not be read." \
-    "ProtectHome=read-only" "PrivateTmp=$PRIVATE_TMP" "PrivateDevices=yes"
+    "ProtectHome=read-only" "PrivateTmp=$PRIVATE_TMP"
+  if [ "$PRIVATE_DEVICES" = yes ]; then
+    printf '%s\n' "PrivateDevices=yes"
+  else
+    printf '%s\n' "# The pty master cannot be opened in the service's private /dev." \
+      "PrivateDevices=no" "DevicePolicy=closed" "DeviceAllow=/dev/ptmx rw" "DeviceAllow=char-pts rw"
+  fi
   [ "$v" -lt 232 ] || printf '%s\n' "ProtectKernelTunables=yes" "ProtectKernelModules=yes" "ProtectControlGroups=yes"
   [ "$v" -lt 233 ] || printf '%s\n' "RestrictNamespaces=yes"
   [ "$v" -lt 235 ] || printf '%s\n' "LockPersonality=yes"
@@ -587,6 +613,7 @@ if [ -n "$ACTION_HELPER" ]; then
   systemctl start picus-edge-restart.socket
 fi
 systemctl enable picus-edge.service
+RESTARTED_AT=$(date -u +%s)
 systemctl restart picus-edge.service
 if [ -n "$ACTION_UNITS" ]; then
   echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
@@ -631,6 +658,23 @@ if [ -n "$ACTION_UNITS" ]; then
     esac
   done < "$TMP"
 fi
+if [ -n "$ALLOW_TERMINAL" ]; then
+  TERMINAL_CHECKED=""
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -f "$STATE/terminal.json" ] && [ "$(stat -c %Y "$STATE/terminal.json")" -ge "$RESTARTED_AT" ]; then
+      unavailable=$(sed -n 's/.*"unavailable"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/terminal.json")
+      if [ -z "$unavailable" ]; then
+        echo "终端：可用"
+      else
+        printf '终端：不可用（%s）\n' "$unavailable"
+      fi
+      TERMINAL_CHECKED=1
+      break
+    fi
+    sleep 1
+  done
+  [ -n "$TERMINAL_CHECKED" ] || echo "终端：未能确认（Edge 尚未完成自检）"
+fi
 MISSING_HARDENING=""
 if [ "$SYSTEMD_VERSION" -lt 232 ]; then
   MISSING_HARDENING="ProtectSystem=strict ProtectKernelTunables ProtectKernelModules ProtectControlGroups"
@@ -639,6 +683,7 @@ fi
 [ "$SYSTEMD_VERSION" -ge 235 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }LockPersonality"
 [ "$SYSTEMD_VERSION" -ge 242 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }RestrictSUIDSGID"
 [ -z "$MISSING_HARDENING" ] || echo "systemd $SYSTEMD_VERSION 不支持以下加固项，未写入单元：$MISSING_HARDENING"
+[ "$PRIVATE_DEVICES" = yes ] || echo "这台机器的服务私有 /dev 里打不开伪终端，未启用 PrivateDevices；改用 DevicePolicy=closed，只放行标准伪设备与伪终端。"
 echo "完成。这台机器很快会出现在控制台的「全部设备」里。"
 echo "picus-edge 持有 CAP_SYS_PTRACE 和 CAP_DAC_READ_SEARCH，用来识别监听端口属于哪个进程（含容器里的进程），从而识别数据库与中间件；能控制这个进程的人可以读任意文件、查看任意进程，它启动的程序都不持有这两项能力。"
 [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
