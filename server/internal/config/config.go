@@ -112,12 +112,11 @@ type GrafanaSource struct {
 
 // Topology discovery. Interval paces the traces, devices, Edge and cluster sources; 0 turns background
 // discovery off. A node or relation a source no longer reports is disconnected once that source's
-// freshness window has passed: Freshness[source] when set, else FreshnessFactor runs of the source,
-// and never less than StaleAfter.
+// freshness window has passed: Freshness[source] when set, else FreshnessFactor runs of the source.
 type Topology struct {
 	Interval        time.Duration `yaml:"interval"`
 	SNMPInterval    time.Duration `yaml:"snmp_interval"`
-	StaleAfter      time.Duration `yaml:"stale_after"`
+	StaleAfter      time.Duration `yaml:"stale_after"` // No longer used; retained for existing configuration files.
 	FreshnessFactor int           `yaml:"freshness_factor"`
 	Freshness       Freshness     `yaml:"freshness"`
 }

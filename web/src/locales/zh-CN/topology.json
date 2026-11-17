@@ -252,6 +252,7 @@
     "stale": "已断开",
     "manual": "手工录入",
     "ownedBy": "属于 {{name}}",
+    "inContainer": "在容器 {{name}} 里",
     "impact": "影响面",
     "impactLoading": "正在计算影响面",
     "impactFailed": "影响面计算失败：{{message}}",

@@ -16,7 +16,8 @@ import (
 // doing; presence says whether the topology still knows it is there.
 //
 //   - online: a source saw it within that source's freshness window (Module.staleAfterFor), or a
-//     person entered it.
+//     person entered it. The devices source only registers managed hosts; an offline Edge cannot
+//     keep its host online without a fresh sighting by another observation source.
 //   - disconnected: every source that saw it is still working, and none has seen it within its
 //     window. It shows as such at once, with when and by what it was last seen.
 //   - unknown: not seen lately, but a source that saw it cannot look now (its Edge is offline, the
@@ -220,7 +221,8 @@ func (h *sourceHealth) unavailable(source, scope, reporter string) string {
 	return reason
 }
 
-// present judges the presence of every node and edge of g.
+// present judges the presence of every node and edge of g. Managed hosts ignore registration by
+// devices and are unknown while their device is offline unless another source besides Edge sees them.
 func (g *graph) present(snap snapshot, h *sourceHealth) {
 	byID := make(map[int64]*nodeRow, len(snap.nodes))
 	for i := range snap.nodes {
@@ -258,10 +260,27 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 	for _, id := range g.order {
 		n := g.nodes[id]
 		p := presenceView{Sources: []string{}, LastSeen: n.lastSeen}
+		deviceID := attrInt(n.row.Attrs, discover.AttrDeviceID)
+		fresh, otherFresh := !n.stale, false
+		if deviceID > 0 {
+			fresh = false
+			for _, s := range n.row.Sources {
+				if s.Source != string(discover.SourceDevices) && !s.LastSeen.Before(snap.now.Add(-h.window(s.Source))) {
+					fresh = true
+					otherFresh = otherFresh || s.Source != string(discover.SourceEdge)
+				}
+			}
+		}
 		switch {
-		case n.row.Manual || !n.stale:
+		case !n.row.Manual && deviceID > 0 && h.devices != nil && h.devices[deviceID].Status != "online" && !otherFresh:
+			p.State, p.Reason = presenceUnknown, unknownEdgeOffline
+			p.Sources = append(p.Sources, string(discover.SourceEdge))
+		case n.row.Manual || fresh:
 			p.State = presenceOnline
 			for _, s := range n.row.Sources {
+				if deviceID > 0 && s.Source == string(discover.SourceDevices) {
+					continue
+				}
 				if !s.LastSeen.Before(snap.now.Add(-h.window(s.Source))) {
 					p.Sources = append(p.Sources, s.Source)
 				}
@@ -269,6 +288,9 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 		default:
 			p.State = presenceDisconnected
 			for _, s := range n.row.Sources {
+				if deviceID > 0 && s.Source == string(discover.SourceDevices) {
+					continue
+				}
 				p.Sources = append(p.Sources, s.Source)
 				scopes := []string{""}
 				switch s.Source {

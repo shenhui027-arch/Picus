@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// EphemeralPortFloor is the lower bound of Linux's default ephemeral port range.
+const EphemeralPortFloor = 32768
+
 // middlewareProcess maps a listening process to the middleware it is.
 type middlewareProcess struct {
 	process string // lower case
@@ -95,6 +98,11 @@ var defaultPorts = map[string][]int{
 	"haproxy": {80, 443}, "traefik": {80, 443}, "apache": {80, 443}, "starrocks": {9030, 8030}, "doris": {9030, 8030},
 	"pulsar": {6650}, "cassandra": {9042}, "hbase": {16000, 16020}, "rocketmq": {9876, 10911},
 	"activemq": {61616}, "nacos": {8848},
+}
+
+// DefaultPort reports whether port is a default listening port of subtype.
+func DefaultPort(subtype string, port int) bool {
+	return slices.Contains(defaultPorts[subtype], port)
 }
 
 // Words that, in a process or image name, make it a program around a middleware rather than the

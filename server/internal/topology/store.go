@@ -23,7 +23,8 @@ var (
 )
 
 type store struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	interval time.Duration // Edge discovery period, used to recognize short-lived instances.
 }
 
 // nodeRow is a stored node with when each source last saw it.

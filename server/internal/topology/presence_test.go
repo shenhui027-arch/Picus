@@ -19,7 +19,7 @@ import (
 func presenceEnv(t *testing.T) (*env, int64, int64) {
 	t.Helper()
 	e := setup(t)
-	e.mod.staleAfter, e.mod.interval, e.mod.snmpInterval, e.mod.freshnessFactor = 0, time.Minute, 5*time.Minute, 3
+	e.mod.interval, e.mod.snmpInterval, e.mod.freshnessFactor = time.Minute, 5*time.Minute, 3
 	e.devices.list = []devices.Device{{ID: 7, Name: "db-01", Status: "online"}}
 	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 7, Name: "db-01"}, edgeproto.HostObservation{
 		Listeners: []edgeproto.Listener{{Protocol: "tcp", Address: "0.0.0.0", Port: 6379, PID: 9, Process: "redis-server"}},

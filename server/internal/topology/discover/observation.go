@@ -113,7 +113,8 @@ type Edge struct {
 }
 
 // Observation is everything one source saw in one run. Missing nodes and edges keep their last
-// sighting during apply, so they go stale before retention can prune them.
+// sighting during apply, except superseded instances and short-lived ephemeral listeners; other
+// missing objects go stale before retention can prune them.
 type Observation struct {
 	Source Source
 	// Reporter is who looked: an Edge's device name, an SNMP profile's name; "" for a source with one vantage point.
@@ -172,6 +173,11 @@ const (
 	// On a middleware instance found from its listening process: every port that process listens on,
 	// the instance's own (its key) first. Ports of one process are one instance.
 	AttrListenPorts = "listen_ports"
+	// On a middleware instance in a container: its full container id, its runtime name when known,
+	// and the ports it listens on inside the container, in the main socket's protocol ([]int).
+	AttrContainerID    = "container_id"
+	AttrContainerName  = "container_name"
+	AttrContainerPorts = "container_ports"
 	// On an entry of a host's "listeners": what the socket's process was recognized as (Role*), the
 	// middleware subtype for RoleMiddleware, the middleware it monitors for RoleCollector, and the
 	// best candidate for RoleUnidentified.

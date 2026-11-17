@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/auth"
 	"picus/internal/topology/discover"
 )
 
@@ -31,7 +35,8 @@ type applied struct {
 
 // apply stores one observation: it resolves each node to a stored one (merging machines the
 // observation proves to be the same), refreshes when the source saw it, and upserts the edges.
-// All or nothing.
+// Edge observations also merge superseded middleware and remove short-lived ephemeral instances.
+// All changes and their audit records commit together.
 func (s *store) apply(ctx context.Context, obs discover.Observation) (applied, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -41,7 +46,7 @@ func (s *store) apply(ctx context.Context, obs discover.Observation) (applied, e
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(applyLock)); err != nil {
 		return applied{}, fmt.Errorf("lock topology: %w", err)
 	}
-	a := &applier{tx: tx, obs: obs, refs: map[string]int64{}, merged: map[int64]int64{}}
+	a := &applier{tx: tx, obs: obs, refs: map[string]int64{}, merged: map[int64]int64{}, interval: s.interval}
 	if err := a.run(ctx); err != nil {
 		return applied{}, err
 	}
@@ -60,12 +65,13 @@ func (s *store) apply(ctx context.Context, obs discover.Observation) (applied, e
 }
 
 type applier struct {
-	tx     pgx.Tx
-	obs    discover.Observation
-	refs   map[string]int64 // Ref -> id as resolved; may since have been merged away, see resolve
-	merged map[int64]int64  // id of a node merged away -> the node it was merged into
-	edges  int
-	notes  []discover.Note
+	tx       pgx.Tx
+	obs      discover.Observation
+	refs     map[string]int64 // Ref -> id as resolved; may since have been merged away, see resolve
+	merged   map[int64]int64  // id of a node merged away -> the node it was merged into
+	edges    int
+	notes    []discover.Note
+	interval time.Duration // Edge discovery period.
 }
 
 // resolve follows merges to the node that holds id now.
@@ -79,6 +85,13 @@ func (a *applier) resolve(id int64) int64 {
 	}
 }
 
+// run writes the observed nodes and edges. On every Edge observation with the host's full listener
+// list (neither missing nor truncated), missing automatic middleware
+// children of each managed host merge into a unique instance of the same subtype and protocol that
+// now owns their port, preserving container identity and comparing container-local ports when needed.
+// A non-default ephemeral port may instead merge into the host's sole current instance of its subtype.
+// Remaining instances seen only by Edge for less than two discovery periods are removed when every
+// port is non-default and ephemeral and nobody kept them offline. Presence timelines are retained.
 func (a *applier) run(ctx context.Context) error {
 	var roots, owned []discover.Node
 	for _, n := range a.obs.Nodes {
@@ -192,6 +205,140 @@ func (a *applier) run(ctx context.Context) error {
 			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET detail = EXCLUDED.detail, last_seen_at = now()`,
 			fromIDs, toIDs, relations, details, source); err != nil {
 			return fmt.Errorf("upsert edges: %w", err)
+		}
+	}
+	if a.obs.Source == discover.SourceEdge {
+		for _, host := range a.obs.Nodes {
+			// Only a full list of the host's listeners says what is missing from it.
+			if host.Kind != discover.KindHost || host.Attrs[discover.AttrDeviceID] == nil ||
+				host.Attrs[discover.AttrListenersMissing] != false || host.Attrs[discover.AttrListenersTruncated] == true {
+				continue
+			}
+			hostID := a.resolve(a.refs[host.Ref])
+			current := map[int64]discover.Node{}
+			currentIDs := make([]int64, 0)
+			for _, n := range a.obs.Nodes {
+				if n.Kind != discover.KindMiddleware || n.Owner == "" || a.resolve(a.refs[n.Owner]) != hostID {
+					continue
+				}
+				id := a.resolve(a.refs[n.Ref])
+				if _, ok := current[id]; !ok {
+					currentIDs = append(currentIDs, id)
+				}
+				current[id] = n
+			}
+			rows, err := a.tx.Query(ctx,
+				`SELECT id, key, name, attrs FROM topology_nodes
+				 WHERE kind = 'middleware' AND owner_id = $1 AND NOT manual AND id <> ALL($2::bigint[])
+				 ORDER BY id`, hostID, currentIDs)
+			if err != nil {
+				return fmt.Errorf("read missing middleware: %w", err)
+			}
+			oldNodes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
+				var n nodeRow
+				err := row.Scan(&n.ID, &n.Key, &n.Name, &n.Attrs)
+				return n, err
+			})
+			if err != nil {
+				return err
+			}
+			for _, old := range oldNodes {
+				key := strings.Split(old.Key, "/")
+				if len(key) != 2 && len(key) != 3 {
+					continue
+				}
+				port, err := strconv.Atoi(key[1])
+				if err != nil {
+					continue
+				}
+				subtype, _ := old.Attrs[discover.AttrSubtype].(string)
+				container := ""
+				if len(key) == 3 {
+					container = key[2]
+				}
+				var into int64
+				matches := 0
+				for id, n := range current {
+					protocol, rest, _ := strings.Cut(n.Key, "/")
+					if n.Attrs[discover.AttrSubtype] != subtype || protocol != key[0] {
+						continue
+					}
+					ports, _ := n.Attrs[discover.AttrListenPorts].([]int)
+					if container != "" {
+						if n.Attrs[discover.AttrContainerID] != container {
+							continue
+						}
+						if !strings.Contains(rest, "/") {
+							ports, _ = n.Attrs[discover.AttrContainerPorts].([]int)
+						}
+					}
+					if slices.Contains(ports, port) {
+						into = id
+						matches++
+					}
+				}
+				if matches != 1 {
+					into = 0
+				}
+				reason := "superseded by the instance of the same process"
+				ephemeral := port >= discover.EphemeralPortFloor && !discover.DefaultPort(subtype, port)
+				if into == 0 && ephemeral {
+					matches = 0
+					for id, n := range current {
+						if n.Attrs[discover.AttrSubtype] == subtype {
+							into = id
+							matches++
+						}
+					}
+					if matches != 1 {
+						into = 0
+					}
+					reason = "an ephemeral port of a process with a main instance"
+				}
+				action := "topology.supersede"
+				if into != 0 {
+					if err := a.merge(ctx, into, old.ID); err != nil {
+						return err
+					}
+				} else {
+					ports, _ := old.Attrs[discover.AttrListenPorts].([]any)
+					for _, value := range ports {
+						p, _ := value.(float64)
+						if int(p) < discover.EphemeralPortFloor || discover.DefaultPort(subtype, int(p)) {
+							ephemeral = false
+							break
+						}
+					}
+					if !ephemeral {
+						continue
+					}
+					deleted, err := a.tx.Exec(ctx,
+						`DELETE FROM topology_nodes n WHERE n.id = $1
+						 AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'edge'
+						             AND s.last_seen_at - n.created_at < $2 * interval '1 second')
+						 AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'edge')
+						 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks k WHERE k.node_id = n.id)`,
+						old.ID, (2 * a.interval).Seconds())
+					if err != nil {
+						return fmt.Errorf("remove transient middleware: %w", err)
+					}
+					if deleted.RowsAffected() == 0 {
+						continue
+					}
+					action, reason = "topology.transient", "seen once on an ephemeral port: a short-lived process"
+				}
+				// Node deletion cascades to offline acknowledgements; the presence timeline has no foreign key.
+				if _, err := a.tx.Exec(ctx, `DELETE FROM topology_presence WHERE object = $1`, nodeObject(old.ID)); err != nil {
+					return fmt.Errorf("remove middleware presence: %w", err)
+				}
+				detail := map[string]any{"kind": "middleware", "name": old.Name, "key": old.Key, "reason": reason}
+				if into != 0 {
+					detail["into"] = into
+				}
+				if err := auth.AuditDetailIn(ctx, a.tx, "system", action, fmt.Sprintf("topology_node/%d", old.ID), detail); err != nil {
+					return fmt.Errorf("audit middleware cleanup: %w", err)
+				}
+			}
 		}
 	}
 	return nil
