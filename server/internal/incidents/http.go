@@ -20,11 +20,79 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/incidents", "viewer", s.list)
 	// The literal path is more specific than {id}, so ServeMux routes it here and never to detail.
 	r.Handle("GET /api/v1/incidents/ingest", "viewer", s.ingestStatus)
+	r.Handle("GET /api/v1/incidents/groups", "viewer", s.groups)
 	r.Handle("GET /api/v1/incidents/{id}", "viewer", s.detail)
 	for _, action := range []string{"acknowledge", "resolve", "close"} {
 		r.Handle("POST /api/v1/incidents/{id}/"+action, "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
 			s.action(w, req, user, action)
 		})
+	}
+	for _, action := range []string{"remove", "move", "primary"} {
+		r.Handle("POST /api/v1/incidents/{id}/group/"+action, "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
+			s.groupAction(w, req, user, action)
+		})
+	}
+}
+
+// groups lists fault groups, newest activity first; the filters match like the incident list's,
+// a group matching when any member has the status and its most severe member has the severity.
+func (s *Service) groups(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	query := r.URL.Query()
+	statuses, ok := splitAllowed(query.Get("status"), StatusFiring, StatusAcknowledged, StatusResolved, StatusClosed)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.status_invalid", "status 取值不正确")
+		return
+	}
+	severities, ok := splitAllowed(query.Get("severity"), "P1", "P2", "P3", "P4")
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.severity_invalid", "severity 取值不正确")
+		return
+	}
+	page, ok := positiveInt(query.Get("page"), 1)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_invalid", "page 必须是正整数")
+		return
+	}
+	pageSize, ok := positiveInt(query.Get("page_size"), 20)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_size_invalid", "page_size 必须是正整数")
+		return
+	}
+	pageSize = min(pageSize, 100)
+	items, total, err := s.listGroups(r.Context(), s.pool, groupFilter{
+		statuses: statuses, severities: severities, limit: pageSize, offset: (page - 1) * pageSize,
+	})
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+func (s *Service) groupAction(w http.ResponseWriter, r *http.Request, user auth.User, action string) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
+		return
+	}
+	var body struct {
+		GroupID int64 `json:"group_id"` // move only
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	var conflict conflictError
+	switch err := s.regroup(r.Context(), id, action, body.GroupID, user); {
+	case errors.Is(err, errNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
+	case errors.Is(err, errGroupNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.group_not_found", "故障组不存在")
+	case errors.As(err, &conflict):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "incidents."+conflict.code, conflict.text)
+	case err != nil:
+		httpapi.Fail(s.log, w, r, err)
+	default:
+		s.writeDetail(w, r, id)
 	}
 }
 
@@ -157,7 +225,12 @@ func (s *Service) writeDetail(w http.ResponseWriter, r *http.Request, id int64) 
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"incident": inc, "timeline": timeline})
+	group, err := s.groupOf(r.Context(), s.pool, id)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"incident": inc, "timeline": timeline, "group": group})
 }
 
 func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User, action string) {

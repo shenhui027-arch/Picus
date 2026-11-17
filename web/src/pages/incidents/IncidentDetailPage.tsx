@@ -12,6 +12,7 @@ import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
+import { FlappingBadge, GroupPanel, JoinGroup } from './group';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 
@@ -146,7 +147,8 @@ export function IncidentDetailPage() {
     );
   }
 
-  const { incident, timeline } = detail.data;
+  const { incident, timeline, group } = detail.data;
+  const self = group?.members.find(member => member.id === incident.id);
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const times = timeline.map(entry => formatTime(entry.at, timezone));
   const timeWidth = times.some(time => time.length > 5) ? 'w-[84px]' : 'w-11';
@@ -161,7 +163,10 @@ export function IncidentDetailPage() {
             <SeverityBadge severity={incident.severity} />
             <IncidentStatusPill status={incident.status} />
             <span className="text-muted">#{incident.id}</span>
-            {incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>}
+            {self && <FlappingBadge member={self} />}
+            {incident.object
+              ? <span className="font-mono text-xs text-muted">{incident.rule} · {incident.object}</span>
+              : incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>}
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted">
             <span>{t('detail.service')} <span className="font-mono text-xs text-fg">{incident.service || '—'}</span></span>
@@ -173,6 +178,7 @@ export function IncidentDetailPage() {
         </div>
         <Actions incident={incident} />
         <div className="flex flex-wrap items-center gap-2 self-start pt-[3px]">
+          <JoinGroup incident={incident} group={group} />
           {subject && <AskAssistant variant="button" subject={subject} />}
           <Link to={`/topology?incident=${incident.id}`} className={buttonClass({ size: 'sm' })}>
             <Network size={14} aria-hidden />{t('detail.topology')}
@@ -181,6 +187,7 @@ export function IncidentDetailPage() {
       </header>
 
       <Sections incident={incident}>
+        <GroupPanel incident={incident} group={group} />
         <ReportPanel incidentId={incident.id} />
         <div className="flex flex-wrap items-start gap-4">
           <Panel title={<>{t('detail.timeline.title')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">

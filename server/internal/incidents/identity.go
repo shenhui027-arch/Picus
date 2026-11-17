@@ -1,0 +1,153 @@
+package incidents
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// An incident is one rule firing on one object: Picus works the object out of the alert's labels
+// itself rather than leaving it to the sender's group_by, which may lump different objects into one
+// group (group_by: [alertname]) or split one object's alerts apart (every label). An explicit
+// incident_key label still wins; an alert whose object cannot be told merges the old way.
+
+// Object kinds, most specific first. The first kind whose label an alert carries is its object.
+const (
+	ObjectPod      = "pod"
+	ObjectWorkload = "workload"
+	ObjectService  = "service"
+	ObjectHost     = "host"
+	ObjectInstance = "instance"
+	ObjectDevice   = "device"
+)
+
+// objectLabels lists, in order, the labels that name each kind of object. "job" is not among them:
+// it names a scrape job, a group of targets, not one object.
+var objectLabels = []struct {
+	kind   string
+	labels []string
+	scoped bool // the name is unique within a namespace only
+}{
+	{ObjectPod, []string{"pod", "pod_name"}, true},
+	{ObjectWorkload, []string{"deployment", "statefulset", "daemonset"}, true},
+	{ObjectService, []string{"service", "service_name"}, true},
+	{ObjectHost, []string{"host", "hostname", "host_name", "nodename", "node"}, false},
+	{ObjectInstance, []string{"instance"}, false},
+	{ObjectDevice, []string{"device"}, false},
+}
+
+// The labels that scope an object's name: the same name in another cluster or namespace is another object.
+const (
+	clusterLabel   = "cluster"
+	namespaceLabel = "namespace"
+)
+
+// Object is what an alert points at.
+type Object struct {
+	Kind string `json:"kind"` // one of the Object kinds
+	Name string `json:"name"` // as the label gives it (with its namespace for a scoped kind)
+}
+
+// Key identifies the object across alerts: kind and name, the name lower case.
+func (o Object) Key() string {
+	if o.Kind == "" {
+		return ""
+	}
+	return o.Kind + ":" + strings.ToLower(o.Name)
+}
+
+// objectPart is one kind of object an alert names, by the first label of that kind it carries.
+type objectPart struct {
+	kind  string
+	value string // as the label gives it, without any namespace
+}
+
+// objectParts lists every kind of object the labels name, most specific first.
+func objectParts(labels map[string]string) []objectPart {
+	var out []objectPart
+	for _, k := range objectLabels {
+		for _, label := range k.labels {
+			if value := strings.TrimSpace(labels[label]); value != "" {
+				out = append(out, objectPart{kind: k.kind, value: value})
+				break
+			}
+		}
+	}
+	return out
+}
+
+func scopedKind(kind string) bool {
+	for _, k := range objectLabels {
+		if k.kind == kind {
+			return k.scoped
+		}
+	}
+	return false
+}
+
+// objectOf works out what the labels point at: the most specific object they name. Kind is empty
+// when nothing tells.
+func objectOf(labels map[string]string) Object {
+	parts := objectParts(labels)
+	if len(parts) == 0 {
+		return Object{}
+	}
+	value := parts[0].value
+	if scopedKind(parts[0].kind) {
+		if ns := strings.TrimSpace(labels[namespaceLabel]); ns != "" {
+			value = ns + "/" + value
+		}
+	}
+	return Object{Kind: parts[0].kind, Name: value}
+}
+
+// bareName is the object's name without the namespace objectOf put in front of it.
+func bareName(o Object, labels map[string]string) string {
+	if ns := strings.TrimSpace(labels[namespaceLabel]); ns != "" && scopedKind(o.Kind) {
+		return strings.TrimPrefix(o.Name, ns+"/")
+	}
+	return o.Name
+}
+
+// ruleOf names the alert rule; empty when the alert carries no name.
+func ruleOf(labels map[string]string) string { return strings.TrimSpace(labels["alertname"]) }
+
+// identityKey is the group key of an incident about one rule on one object; empty when either is
+// unknown. It holds the cluster and namespace the alert is in and every kind of object it names, not
+// only the most specific: a coarse label (an exporter's own service label, say) shared by alerts
+// about different machines must not make them one incident.
+func identityKey(rule string, labels map[string]string) string {
+	parts := objectParts(labels)
+	if rule == "" || len(parts) == 0 {
+		return ""
+	}
+	fields := []string{rule}
+	for _, scope := range []string{clusterLabel, namespaceLabel} {
+		if v := strings.TrimSpace(labels[scope]); v != "" {
+			fields = append(fields, scope+"="+strings.ToLower(v))
+		}
+	}
+	for _, p := range parts {
+		fields = append(fields, p.kind+"="+strings.ToLower(p.value))
+	}
+	encoded, _ := json.Marshal(fields)
+	return "obj:" + string(encoded)
+}
+
+// commonLabels are the labels every alert carries with the same value.
+func commonLabels(alerts []webhookAlert) map[string]string {
+	out := map[string]string{}
+	for i, alert := range alerts {
+		if i == 0 {
+			for k, v := range alert.Labels {
+				out[k] = v
+			}
+			continue
+		}
+		for k, v := range out {
+			if alert.Labels[k] != v {
+				delete(out, k)
+			}
+		}
+	}
+	return out
+}

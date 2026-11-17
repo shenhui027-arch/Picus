@@ -21,6 +21,54 @@ export interface Incident {
   last_seen_at: string;
   resolved_at: string | null;
   closed_at: string | null;
+  rule: string;
+  object_kind: string;
+  object: string;
+  group_id: number;
+}
+
+/** One ground of a fault group membership or of its primary; the console words it by code. */
+export interface Reason {
+  code: string;
+  params?: Record<string, unknown>;
+}
+
+export interface Flapping {
+  count: number;
+  typical_seconds: number;
+  flapping: boolean;
+}
+
+export interface GroupMember extends Incident {
+  source: 'auto' | 'manual' | 'investigation';
+  related_to: number | null;
+  score: number;
+  reasons: Reason[];
+  joined_at: string;
+  flapping: Flapping;
+}
+
+export interface GroupLog {
+  id: number;
+  at: string;
+  kind: 'joined' | 'left' | 'primary';
+  incident_id: number | null;
+  actor: string;
+  detail: { reason?: Reason; from?: number; [key: string]: unknown };
+}
+
+/** The incidents of one fault; members come primary first. */
+export interface IncidentGroup {
+  id: number;
+  primary_id: number;
+  primary_pinned: boolean;
+  started_at: string;
+  severity: Severity;
+  status: IncidentStatus;
+  ended_at: string | null;
+  member_count: number;
+  members: GroupMember[];
+  log?: GroupLog[];
 }
 
 export interface TimelineEntry {
@@ -34,6 +82,7 @@ export interface TimelineEntry {
 export interface IncidentDetail {
   incident: Incident;
   timeline: TimelineEntry[];
+  group: IncidentGroup | null;
 }
 
 export type IncidentAction = 'acknowledge' | 'resolve' | 'close';
@@ -55,16 +104,32 @@ export interface IncidentFilter {
   page: number;
 }
 
-export function useIncidents(filter: IncidentFilter) {
+/** Fault groups, newest activity first, filtered like the incident list. */
+export function useIncidentGroups(filter: IncidentFilter) {
   const params = new URLSearchParams({ page: String(filter.page), page_size: String(pageSize) });
   if (filter.status) params.set('status', filter.status);
   if (filter.severity) params.set('severity', filter.severity);
   return useQuery({
-    queryKey: ['incidents', 'list', filter],
-    queryFn: () => api<{ items: Incident[]; total: number }>(`/incidents?${params}`),
+    queryKey: ['incidents', 'groups', filter],
+    queryFn: () => api<{ items: IncidentGroup[]; total: number }>(`/incidents/groups?${params}`),
     refetchInterval: refreshMs,
     placeholderData: keepPreviousData,
     retry: false,
+  });
+}
+
+export type GroupAction = 'remove' | 'move' | 'primary';
+
+/** A person's correction of the incident's fault group. */
+export function useGroupAction(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ action, groupId }: { action: GroupAction; groupId?: number }) =>
+      api<IncidentDetail>(`/incidents/${id}/group/${action}`, { method: 'POST', body: groupId ? { group_id: groupId } : {} }),
+    onSuccess: detail => {
+      client.setQueryData(['incidents', 'detail', String(id)], detail);
+      void client.invalidateQueries({ queryKey: ['incidents'] });
+    },
   });
 }
 

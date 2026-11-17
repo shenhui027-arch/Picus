@@ -29,6 +29,9 @@ type NewIncident struct {
 // Open creates the incident inside tx and runs the change hooks (ChangeCreated). When an incident with
 // the same group key is still open, that one is returned instead and TimelineText is added to its timeline.
 func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident, error) {
+	// Read before taking any lock: reading the topology borrows another connection, and the caller's
+	// transaction may already hold locks of its own.
+	f := s.fuser(ctx)
 	// The same lock ingestGroup takes, so an alert and an Open for one key cannot both create it.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, in.GroupKey); err != nil {
 		return Incident{}, fmt.Errorf("lock group key: %w", err)
@@ -52,6 +55,9 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 		return Incident{}, err
 	}
 	if err := addTimeline(ctx, tx, id, "system", "", text); err != nil {
+		return Incident{}, err
+	}
+	if err := s.fuse(ctx, tx, f, id, false); err != nil {
 		return Incident{}, err
 	}
 	if inc, err = getIncident(ctx, tx, id); err != nil {
@@ -79,6 +85,11 @@ func ConflictCode(err error) (string, bool) {
 		return conflict.code, true
 	}
 	return "", false
+}
+
+// GroupOf returns the fault group of an incident, with all its members and its log; nil when it has none.
+func (s *Service) GroupOf(ctx context.Context, incidentID int64) (*Group, error) {
+	return s.groupOf(ctx, s.pool, incidentID)
 }
 
 // Timeline returns the incident's history, newest first.

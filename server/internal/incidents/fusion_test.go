@@ -1,0 +1,720 @@
+package incidents
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/auth"
+	"picus/internal/config"
+)
+
+// fakeTopology knows nodes by name and the links between them, listed one way and read both ways.
+type fakeTopology struct {
+	links map[[2]string]Link
+}
+
+func (f *fakeTopology) FusionView(context.Context) (TopologyView, error) { return f, nil }
+
+var fakeNames = []string{}
+
+func nodeID(name string) int64 {
+	if i := slices.Index(fakeNames, name); i >= 0 {
+		return int64(i + 1)
+	}
+	fakeNames = append(fakeNames, name)
+	return int64(len(fakeNames))
+}
+
+func (f *fakeTopology) known(name string) bool {
+	for pair := range f.links {
+		if pair[0] == name || pair[1] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Locate finds the object itself by its name, an instance by its host; like the real view, never a pod.
+func (f *fakeTopology) Locate(kind, _, _, name string) []int64 {
+	if kind == ObjectPod {
+		return nil
+	}
+	if host, _, err := net.SplitHostPort(name); err == nil && kind == ObjectInstance {
+		name = host
+	}
+	if name != "" && f.known(name) {
+		return []int64{nodeID(name)}
+	}
+	return nil
+}
+
+func (f *fakeTopology) Link(a, b []int64, _ int) Link {
+	an, bn := fakeNames[a[0]-1], fakeNames[b[0]-1]
+	if an == bn {
+		return Link{Kind: LinkSameNode, Path: []string{an}}
+	}
+	if l, ok := f.links[[2]string{an, bn}]; ok {
+		return l
+	}
+	if l, ok := f.links[[2]string{bn, an}]; ok {
+		l.Toward = -l.Toward
+		l.Path = slices.Clone(l.Path)
+		slices.Reverse(l.Path)
+		return l
+	}
+	return Link{}
+}
+
+// dependsOn links a to b, a depending on b.
+func dependsOn(kind, a, b string) (key [2]string, link Link) {
+	return [2]string{a, b}, Link{Kind: kind, Hops: 1, Toward: 1, Path: []string{a, b}}
+}
+
+func link(kind, a, b string) [2]any {
+	k, l := dependsOn(kind, a, b)
+	return [2]any{k, l}
+}
+
+func topoOf(pairs ...[2]any) *fakeTopology {
+	f := &fakeTopology{links: map[[2]string]Link{}}
+	for _, p := range pairs {
+		f.links[p[0].([2]string)] = p[1].(Link)
+	}
+	return f
+}
+
+func (e *testEnv) group(id int64) *Group {
+	e.t.Helper()
+	g, err := e.service.groupOf(context.Background(), e.pool, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if g == nil {
+		e.t.Fatalf("incident %d has no group", id)
+	}
+	return g
+}
+
+// incidentOf finds the one incident of a rule about an object name.
+func (e *testEnv) incidentOf(rule, object string) Incident {
+	e.t.Helper()
+	for _, inc := range e.all() {
+		if inc.Rule == rule && inc.Object == object {
+			return inc
+		}
+	}
+	e.t.Fatalf("no incident of %s on %s in %+v", rule, object, e.all())
+	return Incident{}
+}
+
+func memberIDs(g *Group) []int64 {
+	var out []int64
+	for _, m := range g.Members {
+		out = append(out, m.ID)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func reasonCodes(m GroupMember) []string {
+	var out []string
+	for _, r := range m.Reasons {
+		out = append(out, r.Code)
+	}
+	return out
+}
+
+func memberOf(g *Group, id int64) GroupMember {
+	for _, m := range g.Members {
+		if m.ID == id {
+			return m
+		}
+	}
+	return GroupMember{}
+}
+
+func TestSameObjectRulesShareAGroup(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Minute), "host", "node-1"))
+	e.mustSend(firing("HighCPU", "fp3", t0.Add(time.Minute), "host", "node-1", "core", "2"))
+
+	cpu, disk := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1")
+	if len(e.all()) != 2 || cpu.AlertCount != 2 || cpu.ObjectKind != ObjectHost {
+		t.Fatalf("want one incident per rule on the host: %+v", e.all())
+	}
+	g := e.group(cpu.ID)
+	if !slices.Equal(memberIDs(g), []int64{cpu.ID, disk.ID}) || g.PrimaryID != cpu.ID {
+		t.Fatalf("group: %+v", g)
+	}
+	if codes := reasonCodes(memberOf(g, disk.ID)); !slices.Equal(codes, []string{"same_object", "close_in_time"}) {
+		t.Fatalf("reasons: %v", codes)
+	}
+}
+
+// Different objects firing the same rule are different incidents, and one recovering does not get
+// reopened by the other, even when the sender groups by alert name only.
+func TestSameRuleOnOtherObjectsDoesNotReopen(t *testing.T) {
+	e := newEnv(t, testToken)
+	checkout := firing("ErrorRate", "fp1", t0, "service", "checkout", "severity", "warning")
+	e.mustSend(checkout)
+	e.mustSend(resolved(checkout))
+	e.mustSend(firing("ErrorRate", "fp2", t0.Add(time.Hour), "service", "cart"))
+	if len(e.all()) != 2 || e.incidentOf("ErrorRate", "checkout").Status != StatusResolved {
+		t.Fatalf("incidents: %+v", e.all())
+	}
+
+	// The same rule on the same object firing again reopens it, with the title and severity of now.
+	again := firing("ErrorRate", "fp1", t0.Add(2*time.Hour), "service", "checkout", "severity", "critical")
+	again.Annotations["summary"] = "错误率很高"
+	e.mustSend(again)
+	inc := e.incidentOf("ErrorRate", "checkout")
+	if inc.Status != StatusFiring || inc.Severity != "P1" || inc.Title != "错误率很高" {
+		t.Fatalf("reopened: %+v", inc)
+	}
+}
+
+func TestCallerJoinsCalleeAndCalleeBecomesPrimary(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkCalls, "frontend", "orders")))
+	// The caller's alert arrives first; the callee's a little later, though it started earlier.
+	e.mustSend(firing("ErrorRate", "fp1", t0.Add(time.Minute), "service", "frontend"))
+	e.mustSend(firing("Latency", "fp2", t0, "service", "orders"))
+	front, orders := e.incidentOf("ErrorRate", "frontend"), e.incidentOf("Latency", "orders")
+	g := e.group(front.ID)
+	if !slices.Equal(memberIDs(g), []int64{front.ID, orders.ID}) || g.PrimaryID != orders.ID {
+		t.Fatalf("group: %+v", g)
+	}
+	m := memberOf(g, orders.ID)
+	if m.RelatedTo == nil || *m.RelatedTo != front.ID || m.Reasons[0].Code != LinkCalls {
+		t.Fatalf("membership: %+v", m)
+	}
+	// The change of primary is logged with why.
+	var changed bool
+	for _, entry := range g.Log {
+		if entry.Kind == "primary" && entry.IncidentID != nil && *entry.IncidentID == orders.ID {
+			reason, _ := entry.Detail["reason"].(map[string]any)
+			changed = reason["code"] == "primary_cause" && entry.Detail["from"] == float64(front.ID)
+		}
+	}
+	if !changed {
+		t.Fatalf("log: %+v", g.Log)
+	}
+}
+
+func TestHostFailureTakesItsServicesAlong(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"),
+		link(LinkRunsOn, "cache", "node-1"), link(LinkCoLocated, "svc-a", "svc-b")))
+	e.mustSend(firing("ServiceDown", "fp1", t0.Add(30*time.Second), "service", "svc-a", "severity", "critical"))
+	e.mustSend(firing("ServiceDown", "fp2", t0.Add(40*time.Second), "service", "svc-b", "severity", "critical"))
+	e.mustSend(firing("CacheDown", "fp3", t0.Add(50*time.Second), "instance", "cache:6379"))
+	e.mustSend(firing("NodeDown", "fp4", t0, "instance", "node-1:9100", "severity", "warning"))
+	items := e.all()
+	if len(items) != 4 {
+		t.Fatalf("incidents: %+v", items)
+	}
+	g := e.group(items[0].ID)
+	node := e.incidentOf("NodeDown", "node-1:9100")
+	if g.MemberCount != 4 || g.PrimaryID != node.ID || g.Members[0].ID != node.ID || g.Severity != "P1" {
+		t.Fatalf("group: %+v", g)
+	}
+}
+
+func TestClusterMemberFailureAndFailover(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("InstanceDown", "fp1", t0, "instance", "db-1:5432", "replicaset", "main-db", "namespace", "data", "severity", "critical"))
+	e.mustSend(firing("RoleChanged", "fp2", t0.Add(30*time.Second), "instance", "db-2:5432", "replicaset", "main-db", "namespace", "data", "severity", "warning"))
+	// The same replica set name in another namespace is another replica set.
+	e.mustSend(firing("RoleChanged", "fp3", t0.Add(40*time.Second), "instance", "db-9:5432", "replicaset", "main-db", "namespace", "other", "severity", "warning"))
+	down, failover := e.incidentOf("InstanceDown", "db-1:5432"), e.incidentOf("RoleChanged", "db-2:5432")
+	g := e.group(down.ID)
+	if !slices.Equal(memberIDs(g), []int64{down.ID, failover.ID}) || g.PrimaryID != down.ID {
+		t.Fatalf("group: %+v", g)
+	}
+	codes := reasonCodes(memberOf(g, failover.ID))
+	if codes[0] != "peer_label" {
+		t.Fatalf("reasons: %v", codes)
+	}
+	if r := memberOf(g, failover.ID).Reasons[1]; r.Code != "shared_labels" || fmt.Sprint(r.Params["labels"]) != "[namespace]" {
+		t.Fatalf("shared labels: %+v", r)
+	}
+}
+
+// Labels saying only where two objects are (one cluster, one namespace) do not make their alerts one fault.
+func TestSameClusterAndNamespaceAloneStayApart(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("ErrorRate", "fp1", t0, "service", "payments", "cluster", "prod", "namespace", "shop"))
+	e.mustSend(firing("Latency", "fp2", t0.Add(10*time.Second), "service", "search", "cluster", "prod", "namespace", "shop"))
+	if a, b := e.incidentOf("ErrorRate", "shop/payments"), e.incidentOf("Latency", "shop/search"); a.GroupID == b.GroupID {
+		t.Fatalf("unrelated faults share group %d", a.GroupID)
+	}
+}
+
+// An object is named within its cluster and namespace, and by every kind of object its alert names:
+// alerts that differ in any of them are about different objects, whatever the sender groups by.
+func TestObjectsAreScoped(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(
+		firing("ErrorRate", "fp1", t0, "service", "checkout", "namespace", "shop"),
+		firing("ErrorRate", "fp2", t0, "service", "checkout", "namespace", "staging"),
+		firing("PodCrash", "fp3", t0, "pod", "api-0", "namespace", "web", "cluster", "east"),
+		firing("PodCrash", "fp4", t0, "pod", "api-0", "namespace", "web", "cluster", "west"),
+		// An exporter putting its own service label on the alerts of every machine it watches.
+		firing("NodeNotReady", "fp5", t0, "service", "kubelet", "node", "node-1"),
+		firing("NodeNotReady", "fp6", t0, "service", "kubelet", "node", "node-2"),
+	)
+	items := e.all()
+	if len(items) != 6 {
+		t.Fatalf("want an incident per object: %+v", items)
+	}
+	groups := map[int64]bool{}
+	for _, inc := range items {
+		groups[inc.GroupID] = true
+	}
+	if len(groups) != 6 {
+		t.Fatalf("different objects taken for one: %+v", items)
+	}
+	if inc := e.incidentOf("ErrorRate", "shop/checkout"); inc.ObjectKind != ObjectService {
+		t.Fatalf("object: %+v", inc)
+	}
+}
+
+func TestUnrelatedFaultsStayApart(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkCalls, "orders", "payments"), link(LinkCalls, "search", "index")))
+	e.mustSend(firing("ErrorRate", "fp1", t0, "service", "payments", "namespace", "shop"))
+	e.mustSend(firing("ErrorRate", "fp2", t0.Add(10*time.Second), "service", "index", "namespace", "shop"))
+	a, b := e.incidentOf("ErrorRate", "shop/payments"), e.incidentOf("ErrorRate", "shop/index")
+	if a.GroupID == b.GroupID {
+		t.Fatalf("unrelated faults share group %d", a.GroupID)
+	}
+}
+
+// Without the topology, or when it does not know an object, nothing is linked by guesswork.
+func TestUnknownTopologyLinksNothing(t *testing.T) {
+	for name, topology := range map[string]Topology{"none": nil, "unknown objects": topoOf(link(LinkCalls, "x", "y"))} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			e.service.UseTopology(topology)
+			e.mustSend(firing("ErrorRate", "fp1", t0, "service", "frontend", "namespace", "shop"))
+			e.mustSend(firing("Latency", "fp2", t0, "service", "orders", "namespace", "shop"))
+			if a, b := e.incidentOf("ErrorRate", "shop/frontend"), e.incidentOf("Latency", "shop/orders"); a.GroupID == b.GroupID {
+				t.Fatalf("linked without knowing how: group %d", a.GroupID)
+			}
+		})
+	}
+	f := fuser{cfg: config.Defaults().Fusion}
+	r := f.pair(&fusionItem{ObjectKey: "service:a", StartedAt: t0}, &fusionItem{ObjectKey: "service:b", StartedAt: t0})
+	if r.score != 0 || len(r.reasons) != 1 || r.reasons[0].Code != "topology_unknown" {
+		t.Fatalf("pair: %+v", r)
+	}
+}
+
+// snapshot is what fault groups came out of a run: each incident by rule and object with its alert
+// count, and each group as the sorted names of its members with its primary.
+func (e *testEnv) snapshot() string {
+	e.t.Helper()
+	groups := map[int64][]string{}
+	primary := map[int64]string{}
+	for _, inc := range e.all() {
+		name := fmt.Sprintf("%s@%s×%d", inc.Rule, inc.Object, inc.AlertCount)
+		groups[inc.GroupID] = append(groups[inc.GroupID], name)
+		if g := e.group(inc.ID); g.PrimaryID == inc.ID {
+			primary[inc.GroupID] = name
+		}
+	}
+	var out []string
+	for id, names := range groups {
+		sort.Strings(names)
+		out = append(out, strings.Join(names, ",")+" primary "+primary[id])
+	}
+	sort.Strings(out)
+	return strings.Join(out, " | ")
+}
+
+// The sender's group_by does not change the incidents and groups: by alert name only, or by every label.
+func TestCoarseAndFineSenderGroupingAgree(t *testing.T) {
+	alerts := []webhookAlert{
+		firing("NodeDown", "fp1", t0, "instance", "node-1:9100", "job", "node"),
+		firing("ServiceDown", "fp2", t0.Add(20*time.Second), "service", "svc-a", "pod", ""),
+		firing("ServiceDown", "fp3", t0.Add(25*time.Second), "service", "svc-b"),
+		firing("ServiceDown", "fp4", t0.Add(30*time.Second), "service", "billing"),
+		firing("ErrorRate", "fp5", t0.Add(40*time.Second), "service", "svc-a", "path", "/x"),
+		firing("ErrorRate", "fp6", t0.Add(41*time.Second), "service", "svc-a", "path", "/y"),
+	}
+	topology := topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"))
+	run := func(send func(e *testEnv)) string {
+		e := newEnv(t, testToken)
+		e.service.UseTopology(topology)
+		send(e)
+		return e.snapshot()
+	}
+	coarse := run(func(e *testEnv) {
+		byName := map[string][]webhookAlert{}
+		var names []string
+		for _, a := range alerts {
+			if byName[a.Labels["alertname"]] == nil {
+				names = append(names, a.Labels["alertname"])
+			}
+			byName[a.Labels["alertname"]] = append(byName[a.Labels["alertname"]], a)
+		}
+		for _, name := range names {
+			e.mustSend(byName[name]...)
+		}
+	})
+	fine := run(func(e *testEnv) {
+		for _, a := range alerts {
+			body, _ := json.Marshal(webhookPayload{GroupLabels: a.Labels, CommonLabels: a.Labels, Alerts: []webhookAlert{a}})
+			if rec := e.do("POST", "/api/v1/incidents/alertmanager", string(body), map[string]string{"Authorization": "Bearer " + testToken}); rec.Code != http.StatusOK {
+				t.Fatalf("webhook: %d %s", rec.Code, rec.Body)
+			}
+		}
+	})
+	if coarse != fine {
+		t.Fatalf("coarse grouping gave\n  %s\nfine grouping gave\n  %s", coarse, fine)
+	}
+	want := "ErrorRate@svc-a×2,NodeDown@node-1:9100×1,ServiceDown@svc-a×1,ServiceDown@svc-b×1 primary NodeDown@node-1:9100×1 | ServiceDown@billing×1 primary ServiceDown@billing×1"
+	if coarse != want {
+		t.Fatalf("got\n  %s\nwant\n  %s", coarse, want)
+	}
+}
+
+func TestFlappingIncidentIsNeverPrimary(t *testing.T) {
+	e := newEnv(t, testToken)
+	// The same alert fires and clears again and again within the lookback.
+	for i := range 3 {
+		a := firing("ConnTrack", "fp1", t0.Add(time.Duration(i)*time.Hour), "host", "node-9")
+		e.mustSend(a)
+		e.mustSend(resolved(a))
+	}
+	e.mustSend(firing("ConnTrack", "fp1", t0.Add(4*time.Hour), "host", "node-9"))
+	e.mustSend(firing("HostDown", "fp2", t0.Add(4*time.Hour+time.Minute), "host", "node-9"))
+	flap, down := e.incidentOf("ConnTrack", "node-9"), e.incidentOf("HostDown", "node-9")
+	g := e.group(down.ID)
+	if !slices.Equal(memberIDs(g), []int64{flap.ID, down.ID}) || g.PrimaryID != down.ID {
+		t.Fatalf("group: %+v", g)
+	}
+	if f := memberOf(g, flap.ID).Flapping; !f.Flapping || f.Count != 4 {
+		t.Fatalf("flapping: %+v", f)
+	}
+	if memberOf(g, down.ID).Flapping.Flapping {
+		t.Fatal("a first firing is not flapping")
+	}
+}
+
+func TestCorrectionsAreRespected(t *testing.T) {
+	e := newEnv(t, testToken)
+	operator := e.login("ops", "operator")
+	viewer := e.login("viewer", "viewer")
+	cpu := firing("HighCPU", "fp1", t0, "host", "node-1")
+	disk := firing("DiskFull", "fp2", t0.Add(time.Minute), "host", "node-1")
+	e.mustSend(cpu)
+	e.mustSend(disk)
+	a, b := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1")
+	original := a.GroupID
+	if b.GroupID != original {
+		t.Fatalf("not grouped: %+v", e.all())
+	}
+	path := func(id int64, action string) string { return fmt.Sprintf("/api/v1/incidents/%d/group/%s", id, action) }
+	if rec := e.do("POST", path(b.ID, "remove"), `{}`, viewer); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer remove: %d", rec.Code)
+	}
+	rec := e.do("POST", path(b.ID, "remove"), `{}`, operator)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+	var detail struct {
+		Group Group `json:"group"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || detail.Group.ID == original || detail.Group.MemberCount != 1 {
+		t.Fatalf("after remove: %s", rec.Body)
+	}
+	if rec := e.do("POST", path(b.ID, "remove"), `{}`, operator); rec.Code != http.StatusConflict {
+		t.Fatalf("remove again: %d", rec.Code)
+	}
+
+	// Recovering and firing again does not put it back.
+	e.mustSend(resolved(disk))
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Hour), "host", "node-1"))
+	if got := e.incidentOf("DiskFull", "node-1").GroupID; got == original {
+		t.Fatal("removed incident put back by the rules")
+	}
+	// A new incident on the same host still joins the original group.
+	e.mustSend(firing("MemoryHigh", "fp3", t0.Add(2*time.Minute), "host", "node-1"))
+	if got := e.incidentOf("MemoryHigh", "node-1").GroupID; got != original {
+		t.Fatalf("new incident in group %d, want %d", got, original)
+	}
+
+	// Moving it back by hand, then pinning the primary.
+	if rec := e.do("POST", path(b.ID, "move"), fmt.Sprintf(`{"group_id":%d}`, original), operator); rec.Code != http.StatusOK {
+		t.Fatalf("move: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", path(b.ID, "move"), `{"group_id":999999}`, operator); rec.Code != http.StatusNotFound {
+		t.Fatalf("move to nothing: %d", rec.Code)
+	}
+	if rec := e.do("POST", path(b.ID, "primary"), `{}`, operator); rec.Code != http.StatusOK {
+		t.Fatalf("primary: %d %s", rec.Code, rec.Body)
+	}
+	e.mustSend(firing("Load", "fp4", t0.Add(-time.Hour), "host", "node-1", "severity", "critical"))
+	g := e.group(b.ID)
+	if g.ID != original || g.PrimaryID != b.ID || !g.PrimaryPinned || g.MemberCount != 4 {
+		t.Fatalf("group: %+v", g)
+	}
+	var audits int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action LIKE 'incident.group_%'`).Scan(&audits); err != nil || audits != 3 {
+		t.Fatalf("audits: %d %v", audits, err)
+	}
+	// The audit names the group it came from and the one it went to.
+	var target string
+	if err := e.pool.QueryRow(context.Background(), `SELECT target FROM audit_log WHERE action = 'incident.group_remove'`).Scan(&target); err != nil ||
+		target != fmt.Sprintf("incident:%d group:%d->%d", b.ID, original, detail.Group.ID) {
+		t.Fatalf("audit target: %q %v", target, err)
+	}
+}
+
+// Incidents opened before the identity upgrade finish under their old key: their alerts recover
+// there, they are not reopened, and alerts about other objects open incidents of their own.
+func TestOlderIncidentsFinishUnderTheirKey(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	var legacy int64
+	if err := e.pool.QueryRow(ctx,
+		`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		 VALUES ('{"alertname":"CPU"}', 'CPU', 'P3', 'firing', $1, now()) RETURNING id`, t0).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	old := firing("CPU", "fp1", t0, "host", "node-1")
+	if _, err := e.pool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, starts_at, last_received_at)
+		VALUES ($1, 'fp1', 'firing', $2, $3, now())`, legacy, old.Labels, old.StartsAt); err != nil {
+		t.Fatal(err)
+	}
+
+	e.mustSend(old, firing("CPU", "fp2", t0, "host", "node-2"))
+	if items := e.all(); len(items) != 2 || e.incidentOf("CPU", "node-2").ID == legacy {
+		t.Fatalf("incidents: %+v", items)
+	}
+	if inc, _ := getIncident(ctx, e.pool, legacy); inc.AlertCount != 1 {
+		t.Fatalf("legacy took another alert: %+v", inc)
+	}
+	e.mustSend(resolved(old))
+	if inc, _ := getIncident(ctx, e.pool, legacy); inc.Status != StatusResolved {
+		t.Fatalf("legacy not resolved by its alert: %+v", inc)
+	}
+	e.mustSend(firing("CPU", "fp1", t0.Add(time.Hour), "host", "node-1"))
+	if inc, _ := getIncident(ctx, e.pool, legacy); inc.Status != StatusResolved {
+		t.Fatalf("legacy reopened: %+v", inc)
+	}
+	if len(e.all()) != 3 || e.incidentOf("CPU", "node-1").Status != StatusFiring {
+		t.Fatalf("incidents: %+v", e.all())
+	}
+}
+
+// An older incident a person marked recovered while its alert still fires keeps that alert: the
+// repeats Alertmanager goes on sending neither reopen it nor open an incident beside it.
+func TestOlderIncidentResolvedByHandKeepsItsAlert(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	var legacy int64
+	if err := e.pool.QueryRow(ctx,
+		`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, resolved_at)
+		 VALUES ('{"alertname":"CPU"}', 'CPU', 'P3', 'resolved', $1, now(), now()) RETURNING id`, t0).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	old := firing("CPU", "fp1", t0, "host", "node-1")
+	if _, err := e.pool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, starts_at, last_received_at)
+		VALUES ($1, 'fp1', 'firing', $2, $3, now())`, legacy, old.Labels, old.StartsAt); err != nil {
+		t.Fatal(err)
+	}
+	e.mustSend(old)
+	e.mustSend(old)
+	if items := e.all(); len(items) != 1 || items[0].ID != legacy || items[0].Status != StatusResolved {
+		t.Fatalf("incidents: %+v", items)
+	}
+	// Its recovery still lands there, and a later firing goes by rule and object.
+	e.mustSend(resolved(old))
+	e.mustSend(firing("CPU", "fp1", t0.Add(time.Hour), "host", "node-1"))
+	if items := e.all(); len(items) != 2 || e.incidentOf("CPU", "node-1").Status != StatusFiring {
+		t.Fatalf("incidents: %+v", e.all())
+	}
+}
+
+// Two objects of one body routed to one older incident are two groups of alerts: once that incident
+// is closed, each opens an incident of its own.
+func TestRoutedAlertsKeepTheirObjects(t *testing.T) {
+	p := webhookPayload{Alerts: []webhookAlert{firing("CPU", "fp1", t0, "host", "node-1"), firing("CPU", "fp2", t0, "host", "node-2")},
+		GroupLabels: map[string]string{"alertname": "CPU"}}
+	groups, err := p.groups(func(webhookAlert, []string) (string, error) { return `{"alertname":"CPU"}`, nil })
+	if err != nil || len(groups) != 2 || groups[0].key != groups[1].key || groups[0].identity == groups[1].identity {
+		t.Fatalf("groups: %+v %v", groups, err)
+	}
+}
+
+// A relation in the topology between incidents that started far apart counts half: an incident going
+// on for long does not draw in what starts alerting near it later. The same object always counts.
+func TestFarApartRelationsCountHalf(t *testing.T) {
+	f := fuser{cfg: config.Defaults().Fusion, view: topoOf(link(LinkCalls, "frontend", "orders"))}
+	near := func(d time.Duration) relation {
+		a := &fusionItem{ID: 1, Object: Object{Kind: ObjectService, Name: "frontend"}, StartedAt: t0}
+		b := &fusionItem{ID: 2, Object: Object{Kind: ObjectService, Name: "orders"}, StartedAt: t0.Add(d)}
+		a.derive()
+		b.derive()
+		f.locate([]*fusionItem{a, b})
+		return f.pair(a, b)
+	}
+	if r := near(time.Minute); r.score != 80 {
+		t.Fatalf("near: %+v", r)
+	}
+	if r := near(time.Hour); r.score != 35 {
+		t.Fatalf("far: %+v", r)
+	}
+	a := &fusionItem{Object: Object{Kind: ObjectHost, Name: "node-1"}, StartedAt: t0}
+	b := &fusionItem{Object: Object{Kind: ObjectHost, Name: "node-1"}, StartedAt: t0.Add(time.Hour)}
+	a.derive()
+	b.derive()
+	if r := f.pair(a, b); r.score != 100 {
+		t.Fatalf("same object far apart: %+v", r)
+	}
+
+	// End to end: a caller alerting an hour into its callee's incident is a fault of its own.
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkCalls, "frontend", "orders")))
+	e.mustSend(firing("Latency", "fp1", t0, "service", "orders"))
+	e.mustSend(firing("ErrorRate", "fp2", t0.Add(time.Hour), "service", "frontend"))
+	if a, b := e.incidentOf("Latency", "orders"), e.incidentOf("ErrorRate", "frontend"); a.GroupID == b.GroupID {
+		t.Fatalf("drawn into a long-running group %d", a.GroupID)
+	}
+}
+
+// An incident related to two groups merges the second into the first only when it relates to it
+// strongly enough.
+func TestMergeNeedsAStrongTie(t *testing.T) {
+	for name, c := range map[string]struct {
+		toB    Link
+		merged bool
+	}{
+		"strong": {Link{Kind: LinkCalls, Hops: 1, Toward: 1, Path: []string{"cart", "stock"}}, true},
+		"weak":   {Link{Kind: LinkNetwork, Hops: 2, Path: []string{"cart", "sw", "stock"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			topo := topoOf(link(LinkCalls, "cart", "pricing"))
+			topo.links[[2]string{"cart", "stock"}] = c.toB
+			e.service.UseTopology(topo)
+			e.mustSend(firing("Latency", "fp1", t0, "service", "pricing"))
+			e.mustSend(firing("Latency", "fp2", t0.Add(10*time.Second), "service", "stock"))
+			e.mustSend(firing("ErrorRate", "fp3", t0.Add(20*time.Second), "service", "cart"))
+			a, b, n := e.incidentOf("Latency", "pricing"), e.incidentOf("Latency", "stock"), e.incidentOf("ErrorRate", "cart")
+			if n.GroupID != a.GroupID {
+				t.Fatalf("joined %d, want the strongest group %d", n.GroupID, a.GroupID)
+			}
+			if got := b.GroupID == a.GroupID; got != c.merged {
+				t.Fatalf("merged %v, want %v: %+v", got, c.merged, e.all())
+			}
+		})
+	}
+}
+
+// Taking an incident out of a group keeps it apart from each member there, whichever groups they
+// are in later: a new incident related to both does not bring them together again.
+func TestRemovedIncidentStaysApartFromItsFormerGroup(t *testing.T) {
+	// on says which of the two the new incident shares an extra label with, so which group it joins.
+	for _, on := range []string{"former", "removed"} {
+		t.Run(on, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			operator := e.login("ops", "operator")
+			first, removed := []string{"host", "node-1"}, []string{"host", "node-1"}
+			if on == "former" {
+				first = append(first, "env", "prod")
+			} else {
+				removed = append(removed, "env", "prod")
+			}
+			e.mustSend(firing("HighCPU", "fp1", t0, first...))
+			e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Minute), removed...))
+			a, x := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1")
+			if a.GroupID != x.GroupID {
+				t.Fatalf("not grouped: %+v", e.all())
+			}
+			if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", x.ID), `{}`, operator); rec.Code != http.StatusOK {
+				t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+			}
+			e.mustSend(firing("MemoryHigh", "fp3", t0.Add(2*time.Minute), "host", "node-1", "env", "prod"))
+			a, x, n := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1"), e.incidentOf("MemoryHigh", "node-1")
+			if a.GroupID == x.GroupID {
+				t.Fatalf("put together again in group %d: %+v", a.GroupID, e.all())
+			}
+			if want := map[string]int64{"former": a.GroupID, "removed": x.GroupID}[on]; n.GroupID != want {
+				t.Fatalf("new incident in %d, want %d", n.GroupID, want)
+			}
+		})
+	}
+}
+
+// Episodes a person ended say nothing of how long the condition lasts: they count as firings but
+// not toward the typical duration.
+func TestManualEndsDoNotMakeFlapping(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	for i := range 3 {
+		a := firing("ConnTrack", "fp1", t0.Add(time.Duration(i)*time.Hour), "host", "node-9")
+		e.mustSend(a)
+		if err := e.service.act(ctx, e.incidentOf("ConnTrack", "node-9").ID, "resolve", auth.User{Username: "ops"}, "", false); err != nil {
+			t.Fatal(err)
+		}
+		e.mustSend(resolved(a))
+	}
+	e.mustSend(firing("ConnTrack", "fp1", t0.Add(4*time.Hour), "host", "node-9"))
+	inc := e.incidentOf("ConnTrack", "node-9")
+	if f := memberOf(e.group(inc.ID), inc.ID).Flapping; f.Count != 4 || f.Flapping || f.TypicalSeconds != 0 {
+		t.Fatalf("flapping: %+v", f)
+	}
+}
+
+func TestGroupListFoldsMembers(t *testing.T) {
+	e := newEnv(t, testToken)
+	viewer := e.login("viewer", "viewer")
+	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Minute), "host", "node-1", "severity", "critical"))
+	e.mustSend(firing("Other", "fp3", t0, "host", "node-7"))
+	rec := e.do("GET", "/api/v1/incidents/groups?status=firing,acknowledged", "", viewer)
+	var body struct {
+		Items []Group `json:"items"`
+		Total int     `json:"total"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Total != 2 {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if g := body.Items[0]; g.MemberCount != 2 || g.Severity != "P1" || g.Status != StatusFiring || g.EndedAt != nil || len(g.Members) != 2 {
+		t.Fatalf("first group: %+v", g)
+	}
+	rec = e.do("GET", "/api/v1/incidents/groups?severity=P3", "", viewer)
+	if json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Total != 1 || body.Items[0].Members[0].Rule != "Other" {
+		t.Fatalf("by severity: %s", rec.Body)
+	}
+}
+
+func TestChooseIsDeterministic(t *testing.T) {
+	f := fuser{cfg: config.Defaults().Fusion}
+	self := &fusionItem{ID: 9, ObjectKey: "host:a", StartedAt: t0}
+	candidates := []*fusionItem{
+		{ID: 3, GroupID: 30, ObjectKey: "host:a", StartedAt: t0},
+		{ID: 2, GroupID: 20, ObjectKey: "host:a", StartedAt: t0},
+		{ID: 4, GroupID: 40, ObjectKey: "host:a", StartedAt: t0.Add(time.Hour)},
+	}
+	starts := map[int64]time.Time{20: t0, 30: t0, 40: t0}
+	for range 5 {
+		got, ok := f.choose(self, candidates, starts)
+		if !ok || got.groupID != 20 || got.relatedTo != 2 {
+			t.Fatalf("choice: %+v", got)
+		}
+		slices.Reverse(candidates)
+	}
+}

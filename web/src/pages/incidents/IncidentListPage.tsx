@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatDuration } from '../../lib/format';
@@ -6,8 +7,9 @@ import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Sel
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
-import { pageSize, useIncidents, useIngestStatus, type IncidentStatus } from './api';
-import { assigneeName, IncidentStatusPill, incidentDuration, incidentTitle, SeverityBadge } from './parts';
+import { pageSize, useIncidentGroups, useIngestStatus, type IncidentGroup, type IncidentStatus } from './api';
+import { FlappingBadge, groupDuration, GroupMembers } from './group';
+import { assigneeName, IncidentStatusPill, incidentTitle, SeverityBadge } from './parts';
 
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
@@ -18,23 +20,29 @@ const anySeverity = 'all';
 const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
 /** Columns that only fit a wide window; on a narrow one the title cell carries status and duration. */
 const wide = 'max-md:hidden';
+const columns = 5;
 
-/** The incident list. The filters and the page live in the URL so a reload keeps them. */
+/**
+ * The incident list, one row per fault group: a group of one reads like the incident itself, a larger
+ * one shows its primary with how many more and unfolds into its members. The filters and the page
+ * live in the URL so a reload keeps them.
+ */
 export function IncidentListPage() {
   const { t } = useTranslation('incidents');
   const [params, setParams] = useSearchParams();
   const status = statusOptions.find(value => value === params.get('status')) ?? defaultStatus;
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
-  const incidents = useIncidents({ status: apiStatus[status] ?? status, severity, page });
-  const postmortems = usePostmortemStatuses(incidents.data?.items.map(incident => incident.id) ?? []);
+  const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page });
+  const postmortems = usePostmortemStatuses(groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []);
+  const [open, setOpen] = useState<Set<number>>(new Set());
 
   const ingest = useIngestStatus();
   const notConfigured = ingest.data?.configured === false;
 
   // A page past the end (stale link, or rows were cleaned up) has nothing to show: move to the last page.
-  const total = incidents.data?.total ?? 0;
-  const stale = incidents.isPlaceholderData;
+  const total = groups.data?.total ?? 0;
+  const stale = groups.isPlaceholderData;
   useEffect(() => {
     const last = Math.max(1, Math.ceil(total / pageSize));
     if (!stale && total > 0 && page > last) {
@@ -53,6 +61,12 @@ export function IncidentListPage() {
     }
     setParams(next);
   }
+  const toggle = (id: number) => setOpen(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   const filtered = status !== 'all' || severity !== '';
   const statusCell = (id: number, value: IncidentStatus) => (
     <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -60,6 +74,60 @@ export function IncidentListPage() {
       {postmortems.data?.has(id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(id)!} /></span>}
     </span>
   );
+
+  const rows = (group: IncidentGroup) => {
+    const primary = group.members.find(member => member.id === group.primary_id) ?? group.members[0];
+    if (!primary) return [];
+    const many = group.member_count > 1;
+    const expanded = many && open.has(group.id);
+    const duration = formatDuration(groupDuration(group));
+    const out = [
+      <Tr key={group.id} className={cx('motion-fast relative transition-colors hover:bg-panel-2', expanded && 'bg-panel-2/60')}>
+        <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={group.severity} /></Td>
+        <Td className="max-md:pr-4">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <Link to={`/incidents/${primary.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(primary, t)}</Link>
+            {many && (
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => toggle(group.id)}
+                className={cx(
+                  'motion-fast relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 text-xs leading-5 transition-colors',
+                  expanded ? 'border-line-strong bg-panel-2 text-fg' : 'border-line text-muted hover:border-line-strong hover:text-fg',
+                )}
+              >
+                <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
+                {t('group.related', { count: group.member_count - 1 })}
+              </button>
+            )}
+            <FlappingBadge member={primary} />
+          </span>
+          <span className="block text-xs text-muted">
+            {[`#${primary.id}`, primary.object || primary.service, t('list.alerts', { count: primary.alert_count })].filter(Boolean).join(' · ')}
+          </span>
+          {/* Narrow: the status and duration columns fold into a line under the title. */}
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
+            {statusCell(primary.id, group.status)}
+            <span className="text-xs tabular-nums text-muted">{duration}</span>
+          </span>
+        </Td>
+        <Td className={wide}>{statusCell(primary.id, group.status)}</Td>
+        <Td className={wide}>{duration}</Td>
+        <Td className={cx(wide, !assigneeName(primary) && 'text-muted')}>{assigneeName(primary) || t('unassigned')}</Td>
+      </Tr>,
+    ];
+    if (expanded) {
+      out.push(
+        <tr key={`${group.id}-members`} className="border-t border-panel-2">
+          <td colSpan={columns} className="p-0 pb-2 pl-7 max-md:pl-3">
+            <GroupMembers group={group} className="border-l-2 border-line" />
+          </td>
+        </tr>,
+      );
+    }
+    return out;
+  };
 
   return (
     <Page>
@@ -89,20 +157,20 @@ export function IncidentListPage() {
         </FilterBox>
       </div>
       <Panel className="overflow-x-auto">
-        {incidents.isPending && (
+        {groups.isPending && (
           <div role="status" aria-label={t('list.loading')} className="flex flex-col gap-3 px-4 py-4">
-            {[0, 1, 2].map(row => <div key={row} className="ui-skeleton h-5 rounded-md" />)}
+            {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
           </div>
         )}
-        {incidents.isError && (
-          <EmptyState tone="bad" title={t('list.failed')} action={<Button onClick={() => void incidents.refetch()}>{t('list.retry')}</Button>}>{incidents.error.message}</EmptyState>
+        {groups.isError && (
+          <EmptyState tone="bad" title={t('list.failed')} action={<Button onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
         )}
-        {incidents.data?.total === 0 && (
+        {groups.data?.total === 0 && (
           filtered
             ? <EmptyState title={t('list.emptyFiltered')} action={<Button onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
             : <EmptyState title={t('list.empty')} />
         )}
-        {incidents.data && incidents.data.total > 0 && (
+        {groups.data && groups.data.total > 0 && (
           <>
             <Table className="md:min-w-[640px]">
               <THead>
@@ -111,27 +179,9 @@ export function IncidentListPage() {
                   <Th className={wide}>{t('list.columns.status')}</Th><Th className={wide}>{t('list.columns.duration')}</Th><Th className={wide}>{t('list.columns.assignee')}</Th>
                 </Tr>
               </THead>
-              <TBody>
-                {incidents.data.items.map(incident => (
-                  <Tr key={incident.id} className="motion-fast relative transition-colors hover:bg-panel-2">
-                    <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={incident.severity} /></Td>
-                    <Td className="max-md:pr-4">
-                      <Link to={`/incidents/${incident.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(incident, t)}</Link>
-                      <span className="block text-xs text-muted">{[`#${incident.id}`, incident.service, t('list.alerts', { count: incident.alert_count })].filter(Boolean).join(' · ')}</span>
-                      {/* Narrow: the status and duration columns fold into a line under the title. */}
-                      <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
-                        {statusCell(incident.id, incident.status)}
-                        <span className="text-xs tabular-nums text-muted">{formatDuration(incidentDuration(incident))}</span>
-                      </span>
-                    </Td>
-                    <Td className={wide}>{statusCell(incident.id, incident.status)}</Td>
-                    <Td className={wide}>{formatDuration(incidentDuration(incident))}</Td>
-                    <Td className={cx(wide, !assigneeName(incident) && 'text-muted')}>{assigneeName(incident) || t('unassigned')}</Td>
-                  </Tr>
-                ))}
-              </TBody>
+              <TBody>{groups.data.items.flatMap(rows)}</TBody>
             </Table>
-            <Pagination page={page} pageSize={pageSize} total={incidents.data.total} onPage={value => update({ page: String(value) })} />
+            <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />
           </>
         )}
       </Panel>

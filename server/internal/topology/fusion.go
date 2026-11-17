@@ -1,0 +1,430 @@
+package topology
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"picus/internal/incidents"
+	"picus/internal/topology/discover"
+)
+
+// The view fault groups read (package incidents, fusion.go): which node an incident's object is and
+// how two sets of nodes relate. It is the stored graph only, with containers and interfaces kept
+// apart from their hosts and no statuses: fusion asks what is connected, not what is healthy. A view
+// is reused for fusionTTL, as an alert storm opens many incidents within seconds, and remembers
+// what it was asked.
+
+const fusionTTL = 30 * time.Second
+
+type fusionCache struct {
+	mu    sync.Mutex
+	view  *fusionView
+	built time.Time
+}
+
+// FusionView returns the topology as fault groups read it. The database is read without the cache's
+// lock held, so a slow read never holds up the callers that a fresh view would serve; two callers
+// finding the view stale at once may both read it.
+func (m *Module) FusionView(ctx context.Context) (incidents.TopologyView, error) {
+	m.fusion.mu.Lock()
+	view, built := m.fusion.view, m.fusion.built
+	m.fusion.mu.Unlock()
+	if view != nil && time.Since(built) < fusionTTL {
+		return view, nil
+	}
+	snap, err := m.store.load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	aliases, err := m.store.aliases(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	view = newFusionView(build(snap, m.staleAfterFor, true, true), aliases)
+	m.fusion.mu.Lock()
+	m.fusion.view, m.fusion.built = view, time.Now()
+	m.fusion.mu.Unlock()
+	return view, nil
+}
+
+// maxMemo is how many answers a view remembers of each kind; past it, it starts over.
+const maxMemo = 50000
+
+type fusionView struct {
+	g       *graph
+	aliases []aliasRow
+	// dependents counts, per node, the nodes that call or depend on it.
+	dependents map[int64]int
+
+	mu      sync.Mutex
+	located map[string][]int64
+	links   map[string]incidents.Link
+}
+
+func newFusionView(g *graph, aliases []aliasRow) *fusionView {
+	v := &fusionView{g: g, aliases: aliases, dependents: map[int64]int{}}
+	seen := map[[2]int64]bool{}
+	for _, id := range g.order {
+		for _, e := range g.adj[id] {
+			if e.To != id || (e.Relation != relationCalls && e.Relation != relationDependsOn) || seen[[2]int64{e.From, e.To}] {
+				continue
+			}
+			seen[[2]int64{e.From, e.To}] = true
+			v.dependents[id]++
+		}
+	}
+	return v
+}
+
+// Locate finds the node that is the object itself, not everything the alert's labels mention: an
+// alert about a pod carries its node and its scraping instance too, and two unrelated pods on one
+// node are not one fault because of that. Pods are not located: the stored graph does not hold
+// them, so their relations are unknown rather than guessed.
+func (v *fusionView) Locate(kind, cluster, namespace, name string) []int64 {
+	key := kind + "\x00" + cluster + "\x00" + namespace + "\x00" + name
+	v.mu.Lock()
+	found, ok := v.located[key]
+	v.mu.Unlock()
+	if ok {
+		return found
+	}
+	lower := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	found = v.locate(kind, lower(cluster), lower(namespace), lower(name))
+	v.mu.Lock()
+	if v.located == nil || len(v.located) >= maxMemo {
+		v.located = map[string][]int64{}
+	}
+	v.located[key] = found
+	v.mu.Unlock()
+	return found
+}
+
+func (v *fusionView) locate(kind, cluster, namespace, name string) []int64 {
+	if name == "" {
+		return nil
+	}
+	switch kind {
+	case incidents.ObjectWorkload:
+		found := v.byName(name, func(n *gnode) bool {
+			return n.kind() == string(discover.KindWorkload) && sameNamespace(n, discover.AttrKubeNamespace, namespace)
+		})
+		if len(found) <= 1 {
+			return found
+		}
+		// The same workload in several clusters: only the alert's cluster label tells which, and
+		// without it the object is not known (rather than all of them at once).
+		var in []int64
+		for _, id := range found {
+			if c, _ := v.g.nodes[id].row.Attrs[discover.AttrKubeCluster].(string); cluster != "" && strings.EqualFold(c, cluster) {
+				in = append(in, id)
+			}
+		}
+		return in
+	case incidents.ObjectService:
+		return v.byName(name, func(n *gnode) bool {
+			return n.kind() == string(discover.KindService) && sameNamespace(n, discover.AttrNamespace, namespace)
+		})
+	case incidents.ObjectHost:
+		return v.hosts(name)
+	case incidents.ObjectInstance:
+		host, port := splitInstance(name)
+		if found := v.middlewareAt(name, host, port); len(found) > 0 {
+			return found
+		}
+		return v.hosts(host)
+	case incidents.ObjectDevice:
+		id, err := strconv.ParseInt(name, 10, 64)
+		if err != nil || id <= 0 {
+			return nil
+		}
+		var out []int64
+		for _, nid := range v.g.order {
+			if attrInt(v.g.nodes[nid].row.Attrs, discover.AttrDeviceID) == id {
+				out = append(out, nid)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// sameNamespace is whether the node may be in the namespace: it names none, or the same one.
+func sameNamespace(n *gnode, attr, namespace string) bool {
+	ns, _ := n.row.Attrs[attr].(string)
+	return namespace == "" || ns == "" || strings.EqualFold(ns, namespace)
+}
+
+func (v *fusionView) byName(name string, keep func(*gnode) bool) []int64 {
+	var out []int64
+	for _, id := range v.g.order {
+		if n := v.g.nodes[id]; keep(n) && strings.ToLower(n.row.Name) == name {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// hosts are the machines a host name or address names: by node name or by alias.
+func (v *fusionView) hosts(name string) []int64 {
+	if name == "" {
+		return nil
+	}
+	isHost := func(n *gnode) bool { return n != nil && n.kind() == string(discover.KindHost) }
+	out := v.byName(name, isHost)
+	for _, a := range v.aliases {
+		if strings.ToLower(a.Value) == name && isHost(v.g.nodes[a.NodeID]) && !contains(out, a.NodeID) {
+			out = append(out, a.NodeID)
+		}
+	}
+	return out
+}
+
+// middlewareAt is the middleware listening at an instance address: by its own address, or by the
+// port it listens on of the host the address names.
+func (v *fusionView) middlewareAt(instance, host string, port int) []int64 {
+	if port == 0 {
+		return nil
+	}
+	machines := v.hosts(host)
+	var out []int64
+	for _, id := range v.g.order {
+		n := v.g.nodes[id]
+		if n.kind() != string(discover.KindMiddleware) {
+			continue
+		}
+		addr, _ := n.row.Attrs[discover.AttrAddress].(string)
+		_, at := splitInstance(strings.ToLower(addr))
+		if strings.ToLower(addr) == instance || (at == port && contains(machines, n.row.OwnerID)) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// splitInstance takes the port off an instance address; port is 0 when it has none.
+func splitInstance(instance string) (string, int) {
+	if host, p, err := net.SplitHostPort(instance); err == nil {
+		port, _ := strconv.Atoi(p)
+		return host, port
+	}
+	if i := strings.LastIndex(instance, ":"); i > 0 && !strings.Contains(instance[:i], ":") {
+		port, _ := strconv.Atoi(instance[i+1:])
+		return instance[:i], port
+	}
+	return instance, 0
+}
+
+func contains(ids []int64, id int64) bool {
+	for _, x := range ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// hub kinds tie together too much to pass through: an application holds every service of it, a
+// cluster every workload, a network device every machine on it. Two objects meeting only there are
+// not related; a hub is related to what links to it directly.
+func hub(kind string) bool {
+	switch kind {
+	case string(discover.KindApplication), string(discover.KindCluster), string(discover.KindNetworkDevice):
+		return true
+	}
+	return false
+}
+
+// maxSharedDependents is the most callers a node may have and still be where two objects meet as
+// sharing a dependency: what nearly everything calls (a registry, a gateway, a shared database)
+// says nothing about two of its callers failing together.
+const maxSharedDependents = 20
+
+// step is one edge walked from x: dir 1 when x depends on the next node, -1 when the next node depends on x.
+type step struct {
+	to       int64
+	dir      int
+	relation string
+}
+
+func (v *fusionView) steps(x int64) []step {
+	var out []step
+	xn := v.g.nodes[x]
+	for _, e := range v.g.adj[x] {
+		y := e.other(x)
+		yn := v.g.nodes[y]
+		if yn == nil {
+			continue
+		}
+		dir := 1
+		if e.From != x {
+			dir = -1
+		}
+		switch e.Relation {
+		case relationCalls, relationDependsOn, relationRunsOn:
+		case relationBelongsTo:
+			if xn.kind() == string(discover.KindApplication) || yn.kind() == string(discover.KindApplication) {
+				continue
+			}
+		case relationConnects:
+			// A machine depends on the network device it is linked to; between two machines neither does.
+			switch {
+			case yn.kind() == string(discover.KindNetworkDevice) && xn.kind() != string(discover.KindNetworkDevice):
+				dir = 1
+			case xn.kind() == string(discover.KindNetworkDevice) && yn.kind() != string(discover.KindNetworkDevice):
+				dir = -1
+			default:
+				dir = 0
+			}
+		default:
+			continue
+		}
+		out = append(out, step{to: y, dir: dir, relation: e.Relation})
+	}
+	return out
+}
+
+// path is a walk from a node of a, with how it went so far.
+type path struct {
+	nodes     []int64
+	relations []string
+	dirs      []int
+	down      bool // it went toward something depending on where it came from; it may not go up again
+}
+
+// visit is a node as a walk reaches it: a walk that has gone down may go on to fewer places than one
+// that has not, so reaching a node one way does not stand for reaching it the other.
+type visit struct {
+	id   int64
+	down bool
+}
+
+// Link walks out from a, shortest walks first, until it reaches a node of b. A walk may go up (toward
+// what the objects depend on) and then down, meeting at a common dependency, but not down and up:
+// two things depended on by one caller are not related through it.
+func (v *fusionView) Link(a, b []int64, maxHops int) incidents.Link {
+	key := fmt.Sprint(a, b, maxHops)
+	v.mu.Lock()
+	link, ok := v.links[key]
+	v.mu.Unlock()
+	if ok {
+		return link
+	}
+	link = v.link(a, b, maxHops)
+	v.mu.Lock()
+	if v.links == nil || len(v.links) >= maxMemo {
+		v.links = map[string]incidents.Link{}
+	}
+	v.links[key] = link
+	v.mu.Unlock()
+	return link
+}
+
+func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
+	target := map[int64]bool{}
+	for _, id := range b {
+		target[id] = true
+	}
+	var frontier []path
+	visited := map[visit]bool{}
+	for _, id := range a {
+		if v.g.nodes[id] == nil || visited[visit{id, false}] {
+			continue
+		}
+		if target[id] {
+			return incidents.Link{Kind: incidents.LinkSameNode, Path: []string{v.g.nodes[id].row.Name}}
+		}
+		visited[visit{id, false}] = true
+		frontier = append(frontier, path{nodes: []int64{id}})
+	}
+	for hop := 1; hop <= maxHops && len(frontier) > 0; hop++ {
+		var next []path
+		for _, p := range frontier {
+			x := p.nodes[len(p.nodes)-1]
+			if len(p.nodes) > 1 && hub(v.g.nodes[x].kind()) {
+				continue
+			}
+			// Going down after coming up meets at x: both depend on it.
+			meets := len(p.dirs) > 0 && p.dirs[len(p.dirs)-1] == 1 && !p.down
+			for _, s := range v.steps(x) {
+				down := p.down || s.dir == -1
+				if visited[visit{s.to, down}] || (p.down && s.dir == 1) {
+					continue
+				}
+				if meets && s.dir == -1 && v.dependents[x] > maxSharedDependents {
+					continue
+				}
+				q := path{
+					nodes:     append(append([]int64{}, p.nodes...), s.to),
+					relations: append(append([]string{}, p.relations...), s.relation),
+					dirs:      append(append([]int{}, p.dirs...), s.dir),
+					down:      down,
+				}
+				if target[s.to] {
+					return v.describe(q)
+				}
+				next = append(next, q)
+			}
+		}
+		// Marked after the hop, so two walks of the same length to one node both go on.
+		for _, p := range next {
+			visited[visit{p.nodes[len(p.nodes)-1], p.down}] = true
+		}
+		frontier = next
+	}
+	return incidents.Link{}
+}
+
+// describe names the kind of a walk found from a to b. A walk mixing calls and runs-on counts as
+// calls, the weaker of the two: it is only as close as its loosest step.
+func (v *fusionView) describe(p path) incidents.Link {
+	link := incidents.Link{Hops: len(p.relations)}
+	for _, id := range p.nodes {
+		link.Path = append(link.Path, v.g.nodes[id].row.Name)
+	}
+	up, down, network, calls := false, false, false, false
+	for i, rel := range p.relations {
+		switch p.dirs[i] {
+		case 1:
+			up = true
+		case -1:
+			down = true
+		}
+		switch rel {
+		case relationConnects:
+			network = true
+		case relationCalls, relationDependsOn:
+			calls = true
+		}
+	}
+	switch {
+	case up && !down:
+		link.Toward = 1
+	case down && !up:
+		link.Toward = -1
+	}
+	switch {
+	case network:
+		link.Kind = incidents.LinkNetwork
+	case up && down:
+		// Both depend on the node they meet at.
+		link.Kind = incidents.LinkSharedDependency
+		for i, dir := range p.dirs[:len(p.dirs)-1] {
+			if dir == 1 && p.dirs[i+1] == -1 {
+				switch v.g.nodes[p.nodes[i+1]].kind() {
+				case string(discover.KindHost), string(discover.KindContainer):
+					link.Kind = incidents.LinkCoLocated
+				}
+			}
+		}
+	case calls:
+		link.Kind = incidents.LinkCalls
+	default:
+		link.Kind = incidents.LinkRunsOn
+	}
+	return link
+}

@@ -34,6 +34,7 @@ type Config struct {
 	Topology      Topology      `yaml:"topology"`
 	Terminal      Terminal      `yaml:"terminal"`
 	Investigation Investigation `yaml:"investigation"`
+	Fusion        Fusion        `yaml:"fusion"`
 	Agent         Agent         `yaml:"agent"`
 	Knowledge     Knowledge     `yaml:"knowledge"`
 	Edge          Edge          `yaml:"edge"`
@@ -163,6 +164,47 @@ type Investigation struct {
 	MaxReportRejections int `yaml:"max_report_rejections"`
 }
 
+// Fusion decides which incidents belong to one fault group (package incidents, fusion.go). A new or
+// reopened incident joins the group of the most related incident that is going on or recovered less
+// than Window ago, when the score of their relation reaches Threshold; otherwise it is a group of its own.
+type Fusion struct {
+	// Window is how long after recovering an incident still draws related ones, and what "close in time"
+	// is: a topology or peer relation between incidents that started further apart counts half.
+	Window    time.Duration `yaml:"window"`
+	Hops      int           `yaml:"hops"`      // topology hops within which two objects count as related
+	Threshold int           `yaml:"threshold"` // the score at which two incidents are one fault
+	// MergeThreshold is the score at which an incident related to more than one group merges the others
+	// into the one it joins; under Threshold it acts as Threshold.
+	MergeThreshold int `yaml:"merge_threshold"`
+	// PeerLabels name a group of peers (a replica set, a workload): two objects carrying the same value, in the same
+	// namespace and cluster (both labels equal or both absent), are members of one group.
+	PeerLabels []string `yaml:"peer_labels"`
+	// SharedLabels only add a little each: they say the two are near each other, not that they are one fault.
+	SharedLabels []string      `yaml:"shared_labels"`
+	Weights      FusionWeights `yaml:"weights"`
+	// An incident whose rule and object fired at least FlappingCount times within FlappingLookback and
+	// typically recovered within FlappingDuration is flapping: shown as such, never a group's primary.
+	FlappingLookback time.Duration `yaml:"flapping_lookback"`
+	FlappingCount    int           `yaml:"flapping_count"`
+	FlappingDuration time.Duration `yaml:"flapping_duration"`
+}
+
+// FusionWeights are the scores of the signals. Of the object and topology signals the strongest
+// counts; the shared labels and closeness in time are added to it.
+type FusionWeights struct {
+	SameObject  int `yaml:"same_object"`  // the same object (rule aside)
+	SameNode    int `yaml:"same_node"`    // two objects that are one topology node (an instance and its host)
+	RunsOn      int `yaml:"runs_on"`      // one runs on or is part of the other (a service and its host)
+	Calls       int `yaml:"calls"`        // one calls or depends on the other
+	CoLocated   int `yaml:"co_located"`   // both run on one host
+	Network     int `yaml:"network"`      // linked over the network (a host and its switch)
+	PeerLabel   int `yaml:"peer_label"`   // members of one group by a peer label
+	SharedLabel int `yaml:"shared_label"` // per shared label
+	SharedMax   int `yaml:"shared_max"`   // at most, over all shared labels
+	CloseInTime int `yaml:"close_in_time"`
+	PerHop      int `yaml:"per_hop"` // taken off per hop beyond the first
+}
+
 // Agent tunes the tool-calling loop shared by the assistant, the investigations and the workflows.
 type Agent struct {
 	// ToolConcurrency read-only tool calls of one model turn run at once, at most; 1 runs them in turn.
@@ -269,7 +311,13 @@ func Defaults() Config {
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5},
-		Agent:         Agent{ToolConcurrency: 4, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
+		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
+			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
+			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
+			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60,
+				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
+			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 5 * time.Minute},
+		Agent: Agent{ToolConcurrency: 4, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5},
@@ -327,6 +375,20 @@ var durationType = reflect.TypeOf(time.Duration(0))
 // checkNode walks the document against the struct, so an unknown key or a value of the wrong type is
 // reported with its full path, which the decoder's own errors do not give.
 func checkNode(n *yaml.Node, t reflect.Type, path string) error {
+	if t.Kind() == reflect.Slice {
+		if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+			return nil
+		}
+		if n.Kind != yaml.SequenceNode {
+			return fmt.Errorf("%s 应为一组值，如 [a, b]（第 %d 行）", path, n.Line)
+		}
+		for i, item := range n.Content {
+			if err := checkNode(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if t.Kind() != reflect.Struct {
 		if n.Kind != yaml.ScalarNode {
 			return fmt.Errorf("%s 应为单个值（第 %d 行）", path, n.Line)
@@ -464,6 +526,12 @@ func (c *Config) finish() error {
 			bad("%s 应为正整数：%d", key, value)
 		}
 	}
+	for key, value := range map[string]time.Duration{"fusion.window": c.Fusion.Window,
+		"fusion.flapping_lookback": c.Fusion.FlappingLookback, "fusion.flapping_duration": c.Fusion.FlappingDuration} {
+		if value <= 0 {
+			bad("%s 应大于 0：%s", key, value)
+		}
+	}
 	if c.Investigation.ModelRetryBackoff < 0 {
 		bad("investigation.model_retry_backoff 不能为负：%s", c.Investigation.ModelRetryBackoff)
 	}
@@ -474,6 +542,10 @@ func (c *Config) finish() error {
 		{"investigation.model_retries", c.Investigation.ModelRetries, 0, 10},
 		{"investigation.max_report_rejections", c.Investigation.MaxReportRejections, 1, 20},
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},
+		{"fusion.hops", c.Fusion.Hops, 1, 4},
+		{"fusion.threshold", c.Fusion.Threshold, 1, 1000},
+		{"fusion.merge_threshold", c.Fusion.MergeThreshold, 1, 1000},
+		{"fusion.flapping_count", c.Fusion.FlappingCount, 2, 1000},
 		{"agent.verdicts.metric_deviation_percent", c.Agent.Verdicts.MetricDeviationPercent, 1, 1000},
 		{"agent.verdicts.log_warn_lines", c.Agent.Verdicts.LogWarnLines, 0, 1000000},
 		{"agent.verdicts.trace_errors", c.Agent.Verdicts.TraceErrors, 0, 1000000},
