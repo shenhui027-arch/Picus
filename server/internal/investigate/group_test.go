@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -190,6 +191,20 @@ func TestJoiningDuringTheInvestigationIsPassedOn(t *testing.T) {
 		t.Fatal("the investigation did not start")
 	}
 	b := alert(t, "DiskErrors", now.Add(10*time.Second), false, "host", host, "severity", "warning")
+	// The note goes once the incident is stored, by a job: wait for it to reach the run.
+	waitUntil(t, "the note to reach the run", func() bool {
+		testModule.mu.Lock()
+		defer testModule.mu.Unlock()
+		for _, run := range testModule.runs {
+			run.mu.Lock()
+			injected := slices.Contains(run.injected, b)
+			run.mu.Unlock()
+			if injected {
+				return true
+			}
+		}
+		return false
+	})
 	close(release)
 	settled(t, a)
 	mu.Lock()
@@ -451,5 +466,12 @@ func TestTheLaterOfTwoWaitingInvestigationsGivesWay(t *testing.T) {
 	log := testModule.log
 	if superseded(ctx, testPool, Report{ID: first}, d, log) || !superseded(ctx, testPool, Report{ID: second}, d, log) {
 		t.Fatal("the later one should give way, the earlier not")
+	}
+	// The earlier one finished after the later was queued: it covered this round, the later still gives way.
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET status = 'inconclusive', finished_at = now() WHERE id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if !superseded(ctx, testPool, Report{ID: second, CreatedAt: time.Now().Add(-time.Minute)}, d, log) {
+		t.Fatal("a finished investigation of this round should still cover it")
 	}
 }

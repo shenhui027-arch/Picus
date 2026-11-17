@@ -106,7 +106,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
 		retrying: map[int64]agent.Retry{}, steering: map[int64]*agent.Steering{}, retention: defaultRetention,
-		runs: map[int64]*concurrentRun{},
+		runs:       map[int64]*concurrentRun{},
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
 	}

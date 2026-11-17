@@ -192,7 +192,7 @@ func TestFusionLocate(t *testing.T) {
 		{"a host is not a service", incidents.ObjectService, "", "", "host-a", nil},
 		{"nothing known", incidents.ObjectService, "", "", "elsewhere", nil},
 	} {
-		got := v.Locate(c.kind, c.cluster, c.namespace, c.what)
+		got := v.Locate(c.kind, c.what, incidents.Scope{Cluster: c.cluster, Namespace: c.namespace})
 		if len(got) == 0 && len(c.want) == 0 {
 			continue
 		}

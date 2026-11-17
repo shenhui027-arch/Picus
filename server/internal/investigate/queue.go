@@ -45,7 +45,15 @@ type groupNoteWorker struct{ m *Module }
 
 func (w groupNoteWorker) Work(ctx context.Context, job *jobs.Job[groupNoteArgs]) error {
 	group, err := w.m.incidents.GroupOf(ctx, job.Args.IncidentID)
-	if err != nil || group == nil {
+	if err != nil {
+		return err
+	}
+	report, err := getReport(ctx, w.m.pool, job.Args.ReportID)
+	if err != nil {
+		return err
+	}
+	// Moved to another group since it joined: not this investigation's any more.
+	if group == nil || member(group, report.IncidentID) == nil {
 		return nil
 	}
 	kind := incidents.ChangeCreated

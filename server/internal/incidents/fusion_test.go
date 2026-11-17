@@ -43,7 +43,7 @@ func (f *fakeTopology) known(name string) bool {
 }
 
 // Locate finds the object itself by its name, an instance by its host; like the real view, never a pod.
-func (f *fakeTopology) Locate(kind, _, _, name string) []int64 {
+func (f *fakeTopology) Locate(kind, name string, _ Scope) []int64 {
 	if kind == ObjectPod {
 		return nil
 	}
@@ -755,5 +755,43 @@ func TestInvestigationDoesNotMoveAPlacedIncident(t *testing.T) {
 	}
 	if attached, err := e.service.AttachByInvestigation(context.Background(), other.ID, cpu.GroupID, 1, "cause"); err != nil || !attached {
 		t.Fatalf("automatic incident not attached: %v %v", attached, err)
+	}
+}
+
+// The scraping endpoint is not the target: one pod seen by two exporters is one incident; one
+// service in two environments is two.
+func TestTargetIdentityIgnoresTheScraperButKeepsTheEnvironment(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("PodCrash", "fp1", t0, "cluster", "prod", "namespace", "shop", "pod", "api-0", "instance", "ksm-a:8080"))
+	e.mustSend(firing("PodCrash", "fp2", t0, "cluster", "prod", "namespace", "shop", "pod", "api-0", "instance", "ksm-b:8080"))
+	e.mustSend(firing("ErrorRate", "fp3", t0, "service", "checkout", "deployment_environment", "prod"))
+	e.mustSend(firing("ErrorRate", "fp4", t0, "service", "checkout", "deployment_environment", "staging"))
+	byRule := map[string]int{}
+	for _, inc := range e.all() {
+		byRule[inc.Rule]++
+	}
+	if byRule["PodCrash"] != 1 || byRule["ErrorRate"] != 2 {
+		t.Fatalf("incidents by rule: %v", byRule)
+	}
+}
+
+// A late redelivery of a firing an older incident already recovered from opens nothing new.
+func TestLateRedeliveryToAnOlderIncidentOpensNothing(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	var legacy int64
+	if err := e.pool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		VALUES ('{"alertname":"CPU"}', 'CPU', 'P3', 'firing', $1, now()) RETURNING id`, t0).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	old := firing("CPU", "fp1", t0, "host", "node-1")
+	if _, err := e.pool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, starts_at, last_received_at)
+		VALUES ($1, 'fp1', 'firing', $2, $3, now())`, legacy, old.Labels, old.StartsAt); err != nil {
+		t.Fatal(err)
+	}
+	e.mustSend(resolved(old))
+	e.mustSend(old)
+	if items := e.all(); len(items) != 1 || items[0].ID != legacy || items[0].Status != StatusResolved {
+		t.Fatalf("incidents: %+v", items)
 	}
 }

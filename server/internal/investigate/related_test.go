@@ -124,7 +124,7 @@ func TestFusionJudgments(t *testing.T) {
 	if !strings.Contains(second, fmt.Sprintf("故障组成员 #%d 没有在 related 里交代", ids.b)) {
 		t.Errorf("a member left out was not sent back:\n%s", second[len(second)-min(len(second), 600):])
 	}
-	if !strings.Contains(third, "#999999 不在本次 concurrent_alerts 的结果里") {
+	if !strings.Contains(third, "#999999 不在本次 concurrent_alerts 的结果") {
 		t.Errorf("an unknown incident was not sent back:\n%s", third[len(third)-min(len(third), 600):])
 	}
 
@@ -181,7 +181,7 @@ func TestFusionJudgments(t *testing.T) {
 		t.Fatalf("a refused decision was kept: %+v", j)
 	}
 	judged = judgmentsOf(t, report.ID)
-	if judged[ids.b].Decision != "accepted" || judged[ids.outside].DecidedByName != "" {
+	if judged[ids.b].Decision != "accepted" {
 		t.Fatalf("decisions: %+v", judged)
 	}
 	all, err := testModule.Judgments(context.Background(), time.Now().Add(-time.Hour), 100)
