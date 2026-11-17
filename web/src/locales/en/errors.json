@@ -3,6 +3,7 @@
     "required": "Sign in to continue",
     "session_expired": "Your session has expired. Sign in again.",
     "forbidden": "You don't have permission to do this",
+    "password_change_required": "Change your password to continue",
     "missing_credentials": "Enter your username and password",
     "invalid_credentials": "Incorrect username or password",
     "too_many_attempts": "Too many attempts. Try again in a few minutes.",

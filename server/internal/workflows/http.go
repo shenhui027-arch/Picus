@@ -317,7 +317,15 @@ func (m *Module) onIncidentChange(ctx context.Context, tx pgx.Tx, change inciden
 		if !matches(w.Trigger, change) {
 			continue
 		}
-		_, _, err := m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition,
+		restricted, err := delegateRestricted(ctx, tx, w.enabledByID)
+		if err != nil {
+			return err
+		}
+		if restricted {
+			m.log.Warn("skip workflow incident trigger for restricted delegate", "workflow", w.ID, "on_behalf_of", w.EnabledBy)
+			continue
+		}
+		_, _, err = m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition,
 			trigger:   triggerPayload{Type: TriggerIncident, Event: string(change.Kind), Incident: &change.Incident},
 			dedupeKey: fmt.Sprintf("incident:%d:%s", change.Incident.ID, change.Kind), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID})
 		if err != nil {

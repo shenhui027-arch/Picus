@@ -1267,6 +1267,29 @@ func TestEndingAWindowEndsEverythingInIt(t *testing.T) {
 		{"requester demoted", windowUserRevoked, "system", func(e *env, id int64) {
 			e.exec(`UPDATE users SET role = 'viewer' WHERE username = 'alice'`)
 		}},
+		{"requester password reset", windowUserRevoked, "system", func(e *env, id int64) {
+			e.exec(`UPDATE users SET must_change_password = TRUE WHERE username = 'alice'`)
+		}},
+		// The reset ends the window in its own transaction: the flag cleared again before the watcher
+		// looks (the password changed at once) does not bring the window back.
+		{"requester password reset and changed back", windowUserRevoked, "root", func(e *env, id int64) {
+			ctx := context.Background()
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			var alice int64
+			if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE username = 'alice'`).Scan(&alice); err != nil {
+				e.t.Fatal(err)
+			}
+			if err := e.m.VoidWindowsOf(ctx, tx, "root", alice, "alice"); err != nil {
+				e.t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				e.t.Fatal(err)
+			}
+			e.exec(`UPDATE users SET must_change_password = FALSE WHERE username = 'alice'`)
+		}},
 		{"administrator", windowTerminated, "root", func(e *env, id int64) {
 			got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", id), ``, e.cookies["root"])
 			if got["status"] != "ended" || got["end_reason"] != windowTerminated || got["active_sessions"] != float64(0) {

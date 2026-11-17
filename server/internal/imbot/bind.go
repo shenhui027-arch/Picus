@@ -30,6 +30,10 @@ const (
 
 var errCodeInvalid = errors.New("binding code is invalid or expired")
 
+// errPasswordChangeRequired means the bound account still has a password an administrator set.
+// The console refuses it everything until the change, and so does the bot.
+var errPasswordChangeRequired = errors.New("the bound account must change its password first")
+
 type rateLimiter struct {
 	limit  int
 	window time.Duration
@@ -130,6 +134,8 @@ func lookupCodeIn(ctx context.Context, db rowQuerier, code string, lock bool) (p
 	return
 }
 
+// bindingOf finds the enabled account an IM identity is bound to. It answers
+// errPasswordChangeRequired, and nothing else, for an account that must change its password first.
 func (m *Module) bindingOf(ctx context.Context, platform, imUserID string) (binding, auth.User, bool, error) {
 	var b binding
 	err := m.pool.QueryRow(ctx, `SELECT id, platform, im_user_id, im_name, user_id
@@ -147,6 +153,9 @@ func (m *Module) bindingOf(ctx context.Context, platform, imUserID string) (bind
 	}
 	for _, user := range users {
 		if user.ID == b.UserID && !user.Disabled {
+			if user.MustChangePassword {
+				return binding{}, auth.User{}, false, errPasswordChangeRequired
+			}
 			return b, user.User, true, nil
 		}
 	}
@@ -163,9 +172,10 @@ func (m *Module) validBindings(ctx context.Context, platform string) ([]boundUse
 	if err != nil {
 		return nil, err
 	}
+	// An account that must change its password gets no cards, which carry buttons it may not press.
 	active := map[int64]auth.User{}
 	for _, user := range users {
-		if !user.Disabled {
+		if !user.Disabled && !user.MustChangePassword {
 			active[user.ID] = user.User
 		}
 	}

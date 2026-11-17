@@ -68,7 +68,7 @@ function CreateForm({ onDone }: { onDone: () => void }) {
         </Field>
       </div>
       <RoleField value={role} onChange={setRole} error={errors.of('role')} />
-      <PasswordField label={t('form.initialPassword')} value={password} onChange={value => { setPassword(value); create.reset(); }} error={errors.of('password')} />
+      <PasswordField label={t('form.temporaryPassword')} value={password} onChange={value => { setPassword(value); create.reset(); }} error={errors.of('password')} />
       <FormError message={errors.rest} />
       <DialogFooter>
         <Button onClick={onDone}>{t('form.cancel')}</Button>

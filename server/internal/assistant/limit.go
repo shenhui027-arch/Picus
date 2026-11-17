@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/agent"
 )
 
@@ -41,6 +43,7 @@ func (r *replies) stopAll(ctx context.Context) {
 
 type activeReply struct {
 	conversation int64
+	user         int64
 	cancel       context.CancelFunc
 	done         chan struct{}
 	compacting   bool // a compaction by hand, not a reply
@@ -75,13 +78,13 @@ func (r *replies) release(userID int64) {
 }
 
 // track records a reply before it starts, alongside any other reply of the same conversation.
-func (r *replies) track(conversationID int64, cancel context.CancelFunc) *activeReply {
+func (r *replies) track(conversationID, userID int64, cancel context.CancelFunc) *activeReply {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.active == nil {
 		r.active = make(map[*activeReply]bool)
 	}
-	a := &activeReply{conversation: conversationID, cancel: cancel, done: make(chan struct{}), steering: &agent.Steering{}}
+	a := &activeReply{conversation: conversationID, user: userID, cancel: cancel, done: make(chan struct{}), steering: &agent.Steering{}}
 	r.active[a] = true
 	return a
 }
@@ -118,9 +121,21 @@ func (r *replies) stop(conversationID int64) {
 	}
 }
 
+// StopRepliesOf cancels the user's ongoing replies without waiting for them to finish.
+func (m *Module) StopRepliesOf(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error {
+	m.replies.mu.Lock()
+	defer m.replies.mu.Unlock()
+	for a := range m.replies.active {
+		if a.user == userID {
+			a.cancel()
+		}
+	}
+	return nil
+}
+
 // tryCompact records a compaction by hand of a conversation in which nothing is going on; nil when
 // a reply or another compaction is.
-func (r *replies) tryCompact(conversationID int64, cancel context.CancelFunc) *activeReply {
+func (r *replies) tryCompact(conversationID, userID int64, cancel context.CancelFunc) *activeReply {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for a := range r.active {
@@ -131,7 +146,7 @@ func (r *replies) tryCompact(conversationID int64, cancel context.CancelFunc) *a
 	if r.active == nil {
 		r.active = make(map[*activeReply]bool)
 	}
-	a := &activeReply{conversation: conversationID, cancel: cancel, done: make(chan struct{}), compacting: true}
+	a := &activeReply{conversation: conversationID, user: userID, cancel: cancel, done: make(chan struct{}), compacting: true}
 	r.active[a] = true
 	return a
 }

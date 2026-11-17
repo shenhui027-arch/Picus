@@ -475,6 +475,18 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	if !enabled {
 		return nil
 	}
+	// A card sent to one person follows that person's account: one who must change the password, is
+	// disabled or no longer bound gets no more of it. The card is closed rather than skipped, so it
+	// does not stay at the head of the sync queue.
+	if item.ChatID == "" && item.IMUserID != "" {
+		_, _, bound, err := m.bindingOf(ctx, item.Platform, item.IMUserID)
+		if err != nil && !errors.Is(err, errPasswordChangeRequired) {
+			return err
+		}
+		if err != nil || !bound {
+			return m.recordCardState(ctx, item.ID, item.State, true)
+		}
+	}
 	if item.CreatedAt.Before(time.Now().Add(-7 * 24 * time.Hour)) {
 		return m.recordCardState(ctx, item.ID, item.State, true)
 	}

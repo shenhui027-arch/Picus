@@ -29,7 +29,9 @@
     "active": "啟用",
     "disabled": "已停用",
     "initialPassword": "初始密碼",
-    "initialPasswordTip": "還沒改過初始密碼，下次登入時會提示修改",
+    "initialPasswordTip": "還在用出廠密碼，登入時會提示修改",
+    "mustChangePassword": "待改密碼",
+    "mustChangePasswordTip": "密碼由管理員設定，下次登入必須先改密碼",
     "sessions": "{{count}} 個登入中的會話"
   },
   "menu": {
@@ -44,7 +46,7 @@
     "displayName": "顯示名",
     "role": "角色",
     "roleTip": "只讀：只能檢視。運維：日常操作，如認領、處理事件。管理員：另可修改平台配置、管理使用者。",
-    "initialPassword": "初始密碼",
+    "temporaryPassword": "臨時密碼",
     "newPassword": "新密碼",
     "cancel": "取消",
     "save": "儲存"
@@ -90,7 +92,8 @@
     "self_forbidden": "不能對自己做這個操作",
     "last_admin": "至少要保留一個啟用的管理員",
     "invalid_display_name": "顯示名不能包含控制字元",
-    "reserved_username": "這個使用者名稱是系統保留的，請換一個"
+    "reserved_username": "這個使用者名稱是系統保留的，請換一個",
+    "password_factory": "不能把口令重置為出廠口令"
   },
   "unbindIm": {
     "title": "解除 {{user}} 的 {{platform}} 繫結？",

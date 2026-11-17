@@ -40,8 +40,12 @@ type User struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
-	// InitialPassword is true while the account still uses the factory password.
+	// InitialPassword is true while the account still uses the factory password. The console
+	// suggests a change; nothing is refused.
 	InitialPassword bool `json:"initial_password"`
+	// MustChangePassword is true while the account still has a password an administrator set (at
+	// creation or by a reset). Until the user changes it, the API refuses everything else.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 // Can reports whether the user holds at least the given role: viewer < operator < admin.
@@ -51,10 +55,11 @@ func (u User) Can(minRole string) bool {
 }
 
 type Service struct {
-	pool           *pgxpool.Pool
-	limiter        *loginLimiter
-	onDisable      []func(ctx context.Context, tx pgx.Tx, actor, username string) error
-	onAdminRevoked []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	pool            *pgxpool.Pool
+	limiter         *loginLimiter
+	onDisable       []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	onAdminRevoked  []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	onPasswordReset []func(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
@@ -67,14 +72,15 @@ func NewService(pool *pgxpool.Pool) *Service {
 const defaultAdminPassword = "123456"
 
 // Bootstrap creates the first administrator ("admin") when the user table is empty. It uses the
-// configured password, or defaultAdminPassword when that is empty.
+// configured password, or defaultAdminPassword when that is empty. On a table that has users it
+// settles InitialPassword instead (settleInitialPasswords).
 func (s *Service) Bootstrap(ctx context.Context, password string) error {
 	var count int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count); err != nil {
 		return fmt.Errorf("count users: %w", err)
 	}
 	if count > 0 {
-		return nil
+		return s.settleInitialPasswords(ctx)
 	}
 	initial := password == ""
 	if initial {
@@ -92,6 +98,46 @@ func (s *Service) Bootstrap(ctx context.Context, password string) error {
 	return nil
 }
 
+// settleInitialPasswords moves every account flagged InitialPassword whose password is not the
+// factory one over to MustChangePassword. Older versions set the flag on created and reset accounts
+// too; the migration moved those it could tell apart, all but the first administrator, whose
+// password only bcrypt can tell. Only that account can carry the flag now, so this costs at most one
+// comparison per start, and none once the factory password is gone.
+func (s *Service) settleInitialPasswords(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `SELECT id, password_hash FROM users WHERE initial_password`)
+	if err != nil {
+		return fmt.Errorf("list initial passwords: %w", err)
+	}
+	type flagged struct {
+		id   int64
+		hash string
+	}
+	var accounts []flagged
+	for rows.Next() {
+		var a flagged
+		if err := rows.Scan(&a.id, &a.hash); err != nil {
+			rows.Close()
+			return err
+		}
+		accounts = append(accounts, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, a := range accounts {
+		if bcrypt.CompareHashAndPassword([]byte(a.hash), []byte(defaultAdminPassword)) == nil {
+			continue
+		}
+		// The hash in the condition keeps a password changed meanwhile from being flagged.
+		if _, err := s.pool.Exec(ctx, `UPDATE users SET initial_password = FALSE, must_change_password = TRUE
+			WHERE id = $1 AND initial_password AND password_hash = $2`, a.id, a.hash); err != nil {
+			return fmt.Errorf("settle initial password: %w", err)
+		}
+	}
+	return nil
+}
+
 // Login checks the password and opens a session. The returned token goes into the browser cookie.
 // source is the caller's address; attempts are limited per username and source.
 func (s *Service) Login(ctx context.Context, username, password, source string) (string, User, error) {
@@ -103,8 +149,8 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 	var hash string
 	var disabled bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, username, display_name, role, initial_password, password_hash, disabled FROM users WHERE username = $1`, username,
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &hash, &disabled)
+		`SELECT id, username, display_name, role, initial_password, must_change_password, password_hash, disabled FROM users WHERE username = $1`, username,
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &user.MustChangePassword, &hash, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so response time does not reveal whether the user exists.
 		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash()), []byte(password))
@@ -117,25 +163,43 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 		return "", User{}, ErrInvalidCredentials
 	}
 	s.limiter.reset(attempts)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", User{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var stored string
+	if err := tx.QueryRow(ctx,
+		`SELECT password_hash, disabled, initial_password, must_change_password FROM users WHERE id = $1 FOR UPDATE`, user.ID,
+	).Scan(&stored, &disabled, &user.InitialPassword, &user.MustChangePassword); err != nil {
+		return "", User{}, fmt.Errorf("lock user: %w", err)
+	}
+	if stored != hash || disabled {
+		return "", User{}, ErrInvalidCredentials
+	}
 	token, err := randomToken(32)
 	if err != nil {
 		return "", User{}, err
 	}
 	// Expired sessions are swept here rather than by a background task: logins are the only
 	// thing that adds rows, so the table cannot grow without this running.
-	if _, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
 		return "", User{}, fmt.Errorf("delete expired sessions: %w", err)
 	}
-	_, err = s.pool.Exec(ctx,
+	_, err = tx.Exec(ctx,
 		`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
 		hashToken(token), user.ID, time.Now().Add(sessionTTL))
 	if err != nil {
 		return "", User{}, fmt.Errorf("create session: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", User{}, err
+	}
 	return token, user, nil
 }
 
-// InitialPasswordInUse reports whether any account still has the factory password.
+// InitialPasswordInUse reports whether any account still has the factory password. Accounts whose
+// password an administrator set (MustChangePassword) do not count.
 func (s *Service) InitialPasswordInUse(ctx context.Context) (bool, error) {
 	var inUse bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE initial_password AND NOT disabled)`).Scan(&inUse)
@@ -162,7 +226,7 @@ func (s *Service) ChangePassword(ctx context.Context, user User, sessionToken, c
 	if bcrypt.CompareHashAndPassword([]byte(stored), []byte(current)) != nil {
 		return ErrWrongPassword
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $1, initial_password = FALSE WHERE id = $2`, string(hash), user.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $1, initial_password = FALSE, must_change_password = FALSE WHERE id = $2`, string(hash), user.ID); err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, user.ID, hashToken(sessionToken)); err != nil {
@@ -178,10 +242,10 @@ func (s *Service) ChangePassword(ctx context.Context, user User, sessionToken, c
 func (s *Service) UserByToken(ctx context.Context, token string) (User, error) {
 	var user User
 	err := s.pool.QueryRow(ctx,
-		`SELECT u.id, u.username, u.display_name, u.role, u.initial_password
+		`SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password
 		   FROM sessions s JOIN users u ON u.id = s.user_id
 		  WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, hashToken(token),
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword)
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &user.MustChangePassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}

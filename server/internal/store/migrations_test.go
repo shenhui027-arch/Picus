@@ -1,0 +1,118 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"io/fs"
+	"net/url"
+	"os"
+	"testing"
+
+	"github.com/pressly/goose/v3"
+)
+
+// migrationProvider returns goose over an empty database of this package's own, or skips the
+// test when PICUS_TEST_DATABASE_URL is not set.
+func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
+	t.Helper()
+	base := os.Getenv("PICUS_TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	admin, err := sql.Open("pgx", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	const name = "picus_test_store"
+	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
+		if _, err := admin.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parsed, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.Path = "/" + name
+	db, err := sql.Open("pgx", parsed.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	files, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, files, goose.WithAllowOutofOrder(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider, db
+}
+
+type passwordFlags struct{ initial, mustChange bool }
+
+func TestMustChangePasswordMigration(t *testing.T) {
+	const version = 20261220091000
+	ctx := context.Background()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, version-1); err != nil {
+		t.Fatal(err)
+	}
+	// An empty user table goes up and down.
+	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
+		t.Fatalf("up on an empty table: %v", err)
+	}
+	if _, err := provider.ApplyVersion(ctx, version, false); err != nil {
+		t.Fatalf("down on an empty table: %v", err)
+	}
+
+	// The first account is the factory administrator or was reset; the rest were created or reset.
+	if _, err := db.Exec(`INSERT INTO users (username, password_hash, role, initial_password) VALUES
+		('admin', 'x', 'admin', TRUE), ('ops', 'x', 'operator', TRUE), ('kept', 'x', 'viewer', FALSE), ('new', 'x', 'viewer', TRUE)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
+		t.Fatal(err)
+	}
+	read := func(columns string) map[string]passwordFlags {
+		t.Helper()
+		rows, err := db.Query(`SELECT username, ` + columns + ` FROM users`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		got := map[string]passwordFlags{}
+		for rows.Next() {
+			var name string
+			var flags passwordFlags
+			targets := []any{&name, &flags.initial}
+			if columns != "initial_password" {
+				targets = append(targets, &flags.mustChange)
+			}
+			if err := rows.Scan(targets...); err != nil {
+				t.Fatal(err)
+			}
+			got[name] = flags
+		}
+		return got
+	}
+	up := read("initial_password, must_change_password")
+	want := map[string]passwordFlags{"admin": {true, false}, "ops": {false, true}, "kept": {false, false}, "new": {false, true}}
+	for name, flags := range want {
+		if up[name] != flags {
+			t.Errorf("up: %s is %+v, want %+v", name, up[name], flags)
+		}
+	}
+
+	if _, err := provider.ApplyVersion(ctx, version, false); err != nil {
+		t.Fatal(err)
+	}
+	down := read("initial_password")
+	for name, initial := range map[string]bool{"admin": true, "ops": true, "kept": false, "new": true} {
+		if down[name].initial != initial {
+			t.Errorf("down: %s initial_password %v, want %v", name, down[name].initial, initial)
+		}
+	}
+}

@@ -156,6 +156,11 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
       <Td className={faded}>
         <span className="flex flex-wrap items-center gap-1.5">
           <StatusPill tone={user.disabled ? 'neutral' : 'ok'}>{user.disabled ? t('status.disabled') : t('status.active')}</StatusPill>
+          {user.must_change_password && !user.disabled && (
+            <Tooltip content={t('status.mustChangePasswordTip')}>
+              <span tabIndex={0} className="inline-flex"><Badge tone="warn">{t('status.mustChangePassword')}</Badge></span>
+            </Tooltip>
+          )}
           {user.initial_password && !user.disabled && (
             <Tooltip content={t('status.initialPasswordTip')}>
               <span tabIndex={0} className="inline-flex"><Badge tone="warn">{t('status.initialPassword')}</Badge></span>

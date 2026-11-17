@@ -12,6 +12,7 @@ var messages = map[string][3]string{
 	"bound":                                {"已绑定 Picus 账号 %s。", "已綁定 Picus 帳號 %s。", "Connected to the Picus account %s."},
 	"help":                                 {"发送问题可向 Picus 提问；事件卡片可认领或标记恢复，审批卡片可批准。要拒绝审批单，请私聊发送「拒绝 单号 理由」。操作权限以你的 Picus 账号为准；群聊提问按只读角色查询。发送「绑定」查看账号。", "傳送問題可向 Picus 提問；事件卡片可認領或標記恢復，審批卡片可核准。要拒絕審批單，請私訊傳送「拒絕 單號 理由」。操作權限依你的 Picus 帳號而定；群聊提問按唯讀角色查詢。傳送「綁定」查看帳號。", "Ask a question, acknowledge or resolve an incident, or approve a request using its card. To reject a request, send “reject <id> <reason>” in a direct message. Your Picus account determines your permissions; group questions use the viewer role. Send “bind” to check your account."},
 	"no_permission":                        {"你的账号没有操作权限。", "你的帳號沒有操作權限。", "Your account does not have permission to do this."},
+	"password_change_required":             {"请先在 Picus 控制台修改密码，再使用机器人。", "請先在 Picus 控制台修改密碼，再使用機器人。", "Change your password in the Picus console before using the bot."},
 	"not_bound_action":                     {"请先私聊机器人发送「绑定」，再操作卡片。", "請先私訊機器人傳送「綁定」，再操作卡片。", "Send “bind” to the bot in a direct message before using card actions."},
 	"rate_limited":                         {"提问太频繁，请稍后再试。", "提問太頻繁，請稍後再試。", "Too many questions. Please try again shortly."},
 	"too_long":                             {"问题请控制在 %d 字以内。", "問題請控制在 %d 字以內。", "Please keep your question within %d characters."},

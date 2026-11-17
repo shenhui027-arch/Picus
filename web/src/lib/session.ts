@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from './api';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { api, ApiError, onPasswordChangeRequired } from './api';
 import { assistantDock } from './assistantDock';
 
 export interface User {
@@ -7,8 +7,10 @@ export interface User {
   username: string;
   display_name: string;
   role: 'admin' | 'operator' | 'viewer';
-  /** True while the account still uses the factory password. */
+  /** True while the account still uses the factory password; a change is suggested, not required. */
   initial_password: boolean;
+  /** True while the account has a password an administrator set; the API refuses everything but the change until then. */
+  must_change_password: boolean;
 }
 
 /** What the login page may show before anyone has signed in. */
@@ -84,8 +86,16 @@ export function useChangePassword() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (passwords: { current_password: string; new_password: string }) => api<void>('/auth/password', { method: 'POST', body: passwords }),
-    onSuccess: () => client.setQueryData<User | null>(meKey, user => (user ? { ...user, initial_password: false } : user)),
+    onSuccess: () => client.setQueryData<User | null>(meKey, user => (user ? { ...user, initial_password: false, must_change_password: false } : user)),
   });
+}
+
+/**
+ * From now on, any response saying the password must be changed first (a reset while this tab was
+ * open, say) marks the cached user, and the app shows the change instead of the console.
+ */
+export function followPasswordChangeRequired(client: QueryClient) {
+  return onPasswordChangeRequired(() => client.setQueryData<User | null>(meKey, user => (user ? { ...user, must_change_password: true } : user)));
 }
 
 export interface ComponentStatus {

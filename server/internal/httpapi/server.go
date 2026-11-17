@@ -43,8 +43,10 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	})
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
-	mux.Handle("GET /api/v1/auth/me", s.requireUser(s.me))
-	mux.Handle("POST /api/v1/auth/password", s.requireUser(s.changePassword))
+	// Logout, me and the password change stay open to an account that must change its password
+	// first; every other route goes through requireUser, which refuses it.
+	mux.Handle("GET /api/v1/auth/me", s.requireSession(s.me))
+	mux.Handle("POST /api/v1/auth/password", s.requireSession(s.changePassword))
 	mux.HandleFunc("GET /api/v1/system/public", s.systemPublic)
 	mux.Handle("GET /api/v1/system/info", s.requireUser(s.systemInfo))
 	mux.Handle("GET /api/v1/system/components", s.requireUser(s.components))
@@ -79,8 +81,22 @@ func securityHeaders(next http.Handler) http.Handler {
 
 type userKey struct{}
 
-// requireUser resolves the session cookie and passes the user to the handler, or answers 401.
+// requireUser resolves the session cookie and passes the user to the handler, or answers 401. An
+// account whose password an administrator set gets 403 auth.password_change_required until the
+// user changes it, before any role check, so the console can send them to the change.
 func (s *Server) requireUser(next func(http.ResponseWriter, *http.Request, auth.User)) http.Handler {
+	return s.requireSession(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		if user.MustChangePassword {
+			WriteErrorCode(w, http.StatusForbidden, "auth.password_change_required", "请先修改密码")
+			return
+		}
+		next(w, r, user)
+	})
+}
+
+// requireSession is requireUser without the password change check, for the few routes an account
+// that must change its password still needs.
+func (s *Server) requireSession(next func(http.ResponseWriter, *http.Request, auth.User)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(sessionCookie)
 		if err != nil {
@@ -178,7 +194,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, user aut
 		WriteErrorCode(w, http.StatusBadRequest, code, message)
 		return
 	}
-	cookie, _ := r.Cookie(sessionCookie) // requireUser has just read it
+	cookie, _ := r.Cookie(sessionCookie) // requireSession has just read it
 	err := s.auth.ChangePassword(r.Context(), user, cookie.Value, body.CurrentPassword, body.NewPassword)
 	if errors.Is(err, auth.ErrWrongPassword) {
 		s.audit(r, user.Username, "password.change.failed")

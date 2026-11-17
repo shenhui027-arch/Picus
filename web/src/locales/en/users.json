@@ -29,7 +29,9 @@
     "active": "Active",
     "disabled": "Disabled",
     "initialPassword": "Initial password",
-    "initialPasswordTip": "Still on the initial password; prompted to change it at next sign-in",
+    "initialPasswordTip": "Still on the factory password; prompted to change it at sign-in",
+    "mustChangePassword": "Password change required",
+    "mustChangePasswordTip": "An admin set this password; it must be changed at next sign-in",
     "sessions": "Active sessions: {{count}}"
   },
   "menu": {
@@ -44,7 +46,7 @@
     "displayName": "Display name",
     "role": "Role",
     "roleTip": "Viewer: read only. Operator: day-to-day work such as taking and handling incidents. Admin: also changes platform settings and manages users.",
-    "initialPassword": "Initial password",
+    "temporaryPassword": "Temporary password",
     "newPassword": "New password",
     "cancel": "Cancel",
     "save": "Save"
@@ -90,7 +92,8 @@
     "self_forbidden": "You can't do this to your own account",
     "last_admin": "At least one active admin must remain",
     "invalid_display_name": "The display name can't contain control characters",
-    "reserved_username": "This username is reserved by the system; choose another"
+    "reserved_username": "This username is reserved by the system; choose another",
+    "password_factory": "The factory password cannot be used as a reset password"
   },
   "unbindIm": {
     "title": "Remove the {{platform}} binding of {{user}}?",

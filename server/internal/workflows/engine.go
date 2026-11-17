@@ -90,6 +90,21 @@ type newRun struct {
 	onBehalfOfID *int64
 }
 
+func delegateRestricted(ctx context.Context, db querier, userID *int64) (bool, error) {
+	if userID == nil {
+		return false, nil
+	}
+	var restricted bool
+	err := db.QueryRow(ctx, `SELECT disabled OR must_change_password FROM users WHERE id = $1`, *userID).Scan(&restricted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read workflow delegate: %w", err)
+	}
+	return restricted, nil
+}
+
 // createRun files a run in tx. Under an advisory transaction lock on the workflow:
 //   - dedupeKey set and a run of this workflow with the same key is unfinished, or was created
 //     within the definition's dedupe window: created = false, nothing is written;
@@ -804,7 +819,14 @@ func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) out
 		return outcome{err: errRunNotFound}
 	}
 	if err == nil {
-		req, existing, err = m.deps.Actions.ProposeFromWorkflow(callCtx, p, origin)
+		restricted, checkErr := delegateRestricted(callCtx, m.pool, run.onBehalfOfID)
+		if checkErr != nil {
+			err = checkErr
+		} else if restricted {
+			return failed("on_behalf_restricted", map[string]any{"on_behalf_of": run.onBehalfOf})
+		} else {
+			req, existing, err = m.deps.Actions.ProposeFromWorkflow(callCtx, p, origin)
+		}
 	}
 	var refusal *actions.Error
 	if errors.As(err, &refusal) {
@@ -895,10 +917,18 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 			if w.NextRunAt == nil {
 				continue
 			}
-			_, _, err = m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition, trigger: triggerPayload{Type: TriggerSchedule},
-				dedupeKey: "schedule:" + w.NextRunAt.UTC().Format(time.RFC3339), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID})
+			restricted, err := delegateRestricted(ctx, tx, w.enabledByID)
 			if err != nil {
 				return err
+			}
+			if restricted {
+				m.log.Warn("skip workflow schedule for restricted delegate", "workflow", id, "on_behalf_of", w.EnabledBy)
+			} else {
+				_, _, err = m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition, trigger: triggerPayload{Type: TriggerSchedule},
+					dedupeKey: "schedule:" + w.NextRunAt.UTC().Format(time.RFC3339), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID})
+				if err != nil {
+					return err
+				}
 			}
 			if _, err := tx.Exec(ctx, `UPDATE workflows SET next_run_at = now() + make_interval(mins => $2) WHERE id = $1`,
 				id, w.Trigger.IntervalMinutes); err != nil {

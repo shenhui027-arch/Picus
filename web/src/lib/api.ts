@@ -66,7 +66,25 @@ export function apiError(status: number, payload: unknown): ApiError {
   if (typeof body.error !== 'string') return new ApiError(status, '', 'request.failed');
   // `params` holds the values the server's sentence was built from (a store's name, its own wording, a number).
   const params = body.params && typeof body.params === 'object' ? (body.params as Record<string, unknown>) : undefined;
-  return new ApiError(status, body.error, typeof body.code === 'string' ? body.code : undefined, params);
+  const error = new ApiError(status, body.error, typeof body.code === 'string' ? body.code : undefined, params);
+  if (isPasswordChangeRequired(error)) passwordChangeListeners.forEach(listener => listener());
+  return error;
+}
+
+const passwordChangeListeners = new Set<() => void>();
+
+/** Whether the server refused the call because the account must change its password first. */
+export function isPasswordChangeRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'auth.password_change_required';
+}
+
+/**
+ * Calls `listener` whenever a response says the account must change its password first. Every
+ * request made through `api`, `download` or `apiError` is seen, whoever made it. Returns the unsubscribe.
+ */
+export function onPasswordChangeRequired(listener: () => void): () => void {
+  passwordChangeListeners.add(listener);
+  return () => passwordChangeListeners.delete(listener);
 }
 
 /** Downloads a file the API serves with the session cookie (a plain link would not carry the login of an API route that wants one) and hands it to the browser as `filename`. */

@@ -8,6 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"picus/internal/actions"
+	"picus/internal/auth"
 )
 
 // Window is a terminal window as the console shows it: one approved terminal request, id being the
@@ -220,14 +223,27 @@ func insertWindow(ctx context.Context, db querier, n newWindow) error {
 	return nil
 }
 
-// endWindow marks an active window ended; false when it was not active.
-func endWindow(ctx context.Context, db querier, id int64, reason, by string) (bool, error) {
-	tag, err := db.Exec(ctx, `UPDATE terminal_windows w SET ended_at = now(), end_reason = $2, ended_by = $3
+// endWindow ends an active window and its request, and writes the audit in tx; false when inactive.
+func endWindow(ctx context.Context, tx pgx.Tx, id int64, reason, by string) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE terminal_windows w SET ended_at = now(), end_reason = $2, ended_by = $3
 		WHERE w.request_id = $1 AND `+windowActive, id, reason, by)
 	if err != nil {
 		return false, fmt.Errorf("end terminal window: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	if err := actions.EndTerminalWindow(ctx, tx, id, reason, by); err != nil {
+		return false, err
+	}
+	w, err := getWindow(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	return true, auth.AuditDetailIn(ctx, tx, by, "terminal.window.end", windowTarget(id), map[string]any{
+		"device": w.DeviceName, "device_id": w.DeviceID, "username": w.Username, "approved_by": w.ApprovedBy, "reason": reason,
+		"sessions": w.SessionCount, "transfers": w.TransferCount, "transferred_bytes": w.TransferredBytes,
+	})
 }
 
 // transferCounts is the condition, on terminal_transfers aliased t, of a transfer that uses up its
