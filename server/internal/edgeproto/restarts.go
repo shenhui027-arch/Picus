@@ -146,7 +146,10 @@ type RestartRecord struct {
 	// counter jumped by more than one).
 	Missed int `json:"missed,omitempty"`
 	// GaveUp: the service manager stopped restarting it (start limit hit).
-	GaveUp    bool   `json:"gave_up,omitempty"`
+	GaveUp bool `json:"gave_up,omitempty"`
+	// Self identifies the Edge's own systemd unit. Device connection state already represents its
+	// downtime, so this record is kept without opening an incident or starting an investigation.
+	Self      bool   `json:"self,omitempty"`
 	Source    string `json:"source"`    // RestartPassive, RestartHook, RestartBackfill
 	Precision string `json:"precision"` // Precision*
 }

@@ -195,7 +195,9 @@ func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string
 }
 
 // edgeRecord turns an Edge's record into a Record of device d: the object key of its form, the
-// device id, Attrs host (d.Name), and image, runtime, ports when set. Abnormal by abnormal().
+// device id, Attrs host (d.Name), and image, runtime, ports when set. Abnormal by abnormal(), except
+// for the Edge's own systemd unit: its downtime is already represented by device connection state,
+// so its records are kept without opening incidents or starting investigations.
 func edgeRecord(d devices.Device, r edgeproto.RestartRecord) Record {
 	out := Record{ObjectKey: r.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + r.Object, Form: r.Form,
 		DeviceID: &d.ID, Name: r.Name, Attrs: map[string]any{"host": d.Name}, DownAt: r.DownAt, UpAt: r.UpAt,
@@ -211,6 +213,9 @@ func edgeRecord(d devices.Device, r edgeproto.RestartRecord) Record {
 		out.Attrs["ports"] = r.Ports
 	}
 	out.Abnormal = abnormal(out)
+	if r.Self {
+		out.Abnormal = false
+	}
 	return out
 }
 

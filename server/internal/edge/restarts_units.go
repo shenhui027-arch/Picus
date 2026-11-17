@@ -25,7 +25,8 @@ type unitProps struct {
 // unitPoller compares property snapshots without reading the clock or running commands; at is when
 // the snapshot was taken. The first snapshot after loading saved starts is backfill; new units only
 // establish a baseline, as does the first start of a unit that had never run. Unlisted units keep
-// their baselines for 24 hours. A give-up without an exit time is dated at, an upper bound.
+// their baselines for 24 hours unless watchUnits confirms their removal first. A give-up without
+// an exit time is dated at, an upper bound.
 type unitPoller struct {
 	units    map[string]unitProps
 	backfill bool
@@ -120,12 +121,53 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 	return records
 }
 
+// unitsGone returns the Ids whose LoadState is not-found. Each fixed systemctl command uses LANG=C,
+// a five-second deadline and at most one hundred units. Any failed batch discards the whole result.
+func unitsGone(ctx context.Context, units []string) []string {
+	path := journalProgram("systemctl")
+	if path == "" {
+		return nil
+	}
+	var gone []string
+	for len(units) > 0 {
+		batch := units[:min(100, len(units))]
+		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		args := append([]string{"show", "-p", "Id", "-p", "LoadState", "--"}, batch...)
+		cmd := exec.CommandContext(callCtx, path, args...)
+		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+		data, err := cmd.Output()
+		cancel()
+		if err != nil {
+			return nil
+		}
+		units = units[len(batch):]
+		for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
+			var id, state string
+			for _, line := range strings.Split(block, "\n") {
+				key, value, _ := strings.Cut(line, "=")
+				switch key {
+				case "Id":
+					id = value
+				case "LoadState":
+					state = value
+				}
+			}
+			if id != "" && state == "not-found" {
+				gone = append(gone, id)
+			}
+		}
+	}
+	return gone
+}
+
 // watchUnits polls every fifteen seconds when journal access is unavailable. Each fixed systemctl
 // command uses LANG=C and a five-second deadline; show reads at most one hundred units at a time.
 // Properties expose no pending restart or replay, so they never hold the catch-up watermark.
 // Saved starts recover only the last run per unit across Edge downtime, always with unknown trigger.
 // After a restart, only the persisted baseline can recover records, so it must never advance past
 // records the server has not yet taken. Dirty baselines are saved only when all records were taken.
+// Unlisted units confirmed not-found are reported removed and lose their baselines immediately.
+// Records for the Edge's own systemd unit are marked Self before buffering.
 func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *slog.Logger, why string) {
 	l.mu.Lock()
 	o := l.observers[edgeproto.FormSystemd]
@@ -147,6 +189,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		m.units[id] = unit
 	}
 	path := journalProgram("systemctl")
+	ownUnit := selfUnit()
 	read := func(args ...string) ([]byte, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -177,10 +220,12 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			return err
 		}
 		var names []string
+		listed := map[string]bool{}
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) > 0 && !strings.HasSuffix(fields[0], "@.service") {
 				names = append(names, fields[0])
+				listed[fields[0]] = true
 			}
 		}
 		var units []unitProps
@@ -223,10 +268,22 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 				}
 			}
 		}
-		for _, r := range m.look(time.Now().UTC(), units) {
+		var missing []string
+		for id := range m.units {
+			if !listed[id] {
+				missing = append(missing, id)
+			}
+		}
+		at := time.Now().UTC()
+		for _, id := range unitsGone(ctx, missing) {
+			l.removed(edgeproto.FormSystemd, id, at)
+			delete(m.units, id)
+		}
+		for _, r := range m.look(at, units) {
 			if r.Source == edgeproto.RestartPassive {
 				r.Ports = showUnit(ctx, r.Object).ports
 			}
+			r.Self = r.Object == ownUnit
 			l.add(r)
 			dirty = true
 		}

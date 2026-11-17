@@ -21,6 +21,7 @@ package restarts
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -160,7 +161,8 @@ func (m *Module) loop() {
 	}
 }
 
-// round pulls the Edges and the clusters side by side, and prunes once every pruneEvery.
+// round pulls the Edges and the clusters side by side, settles stable loops after both finish,
+// and prunes once every pruneEvery.
 func (m *Module) round(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -170,6 +172,9 @@ func (m *Module) round(ctx context.Context) {
 		go func() { defer wg.Done(); m.pullKube(ctx, k) }()
 	}
 	wg.Wait()
+	if ctx.Err() == nil {
+		m.settleStable(ctx)
+	}
 	if ctx.Err() == nil && time.Since(m.lastPrune) >= pruneEvery {
 		if err := m.prune(ctx); err != nil {
 			if ctx.Err() == nil {
@@ -177,6 +182,57 @@ func (m *Module) round(ctx context.Context) {
 			}
 		} else {
 			m.lastPrune = time.Now()
+		}
+	}
+}
+
+// settleStable resolves an object's open loop incidents together once its latest run has lasted
+// at least LoopWindow and the whole stretch is observed. Missing coverage never proves stability.
+func (m *Module) settleStable(ctx context.Context) {
+	list, err := stableLoopIncidents(ctx, m.pool, m.opts.Config.LoopWindow)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("恢复已稳定对象的事件失败", "error", err)
+		}
+		return
+	}
+	byObject := map[string][]stableLoop{}
+	for _, item := range list {
+		byObject[item.ObjectKey] = append(byObject[item.ObjectKey], item)
+	}
+	now := time.Now().UTC()
+	for objectKey, loops := range byObject {
+		if ctx.Err() != nil {
+			return
+		}
+		upAt := loops[0].UpAt
+		coverage, err := m.Coverage(ctx, upAt, now, []ObjectRef{{Key: objectKey}})
+		if err != nil {
+			if ctx.Err() == nil {
+				m.log.Warn("恢复已稳定对象的事件失败", "object", objectKey, "error", err)
+			}
+			continue
+		}
+		// Watched, and caught up past a full window after the start: no later crash can still be in flight.
+		if coverage.State != CoverageObserved || coverage.Through == nil || coverage.Through.Before(upAt.Add(m.opts.Config.LoopWindow)) {
+			continue
+		}
+		minutes := int(now.Sub(upAt) / time.Minute)
+		duration := fmt.Sprintf("%d 分", minutes)
+		if minutes >= 60 {
+			duration = fmt.Sprintf("%d 小时 %d 分", minutes/60, minutes%60)
+		}
+		text := "对象已连续稳定运行 " + duration + "，事件自动恢复"
+		err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			for _, item := range loops {
+				if err := m.incidents.ResolveSystem(ctx, tx, item.IncidentID, text, !m.opts.Config.Loop.Notify); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil && ctx.Err() == nil {
+			m.log.Warn("恢复已稳定对象的事件失败", "object", objectKey, "error", err)
 		}
 	}
 }

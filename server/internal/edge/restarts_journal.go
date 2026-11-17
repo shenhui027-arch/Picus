@@ -554,6 +554,26 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 	return time.UnixMicro(stamp).UTC(), true
 }
 
+// selfUnit reads the service at the leaf of the Edge's legacy systemd or unified cgroup path.
+// An unreadable cgroup file or a path whose leaf is not a .service unit yields an empty name.
+func selfUnit() string {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 || parts[1] != "name=systemd" && !(parts[0] == "0" && parts[1] == "") {
+			continue
+		}
+		unit := filepath.Base(parts[2])
+		if strings.HasSuffix(unit, ".service") {
+			return unit
+		}
+	}
+	return ""
+}
+
 // watchJournal follows the journal until ctx ends. It reports systemdObserver(); without journal
 // access it reports the Edge's downtime as a systemd gap and runs watchUnits instead. It returns
 // without watching when systemd is absent or unsupported. It atomically writes the chosen mode and
@@ -574,7 +594,9 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 // time. --no-tail reads all retained entries even with systemd 219's follow mode. Replay holds coverage
 // at that resume time until an entry reaches that journalctl start time or five seconds pass without
 // a new entry. Scheduled and recent pending tracks hold coverage at their oldest down time,
-// recalculated every thirty seconds even without entries.
+// recalculated every thirty seconds even without entries. Every sixty seconds, units that produced
+// records in this process are checked for removal; confirmed not-found units are reported removed.
+// Records for the Edge's own systemd unit are marked Self before buffering.
 func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev restartState, log *slog.Logger) {
 	o := systemdObserver()
 	mode := o.Mode
@@ -629,11 +651,15 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 		self, _ = filepath.EvalSymlinks(executable)
 	}
 	m := newJournalMachine()
+	ownUnit := selfUnit()
+	recorded := map[string]bool{}
 	last := from
 	cursor := ""
 	wait := 5 * time.Second
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
+	goneTick := time.NewTicker(60 * time.Second)
+	defer goneTick.Stop()
 	for ctx.Err() == nil {
 		replayFrom := last
 		replaying := !replayFrom.IsZero()
@@ -722,6 +748,16 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 						hold = replayFrom
 					}
 					l.hold(edgeproto.FormSystemd, hold)
+				case <-goneTick.C:
+					units := make([]string, 0, len(recorded))
+					for unit := range recorded {
+						units = append(units, unit)
+					}
+					now := time.Now().UTC()
+					for _, unit := range unitsGone(ctx, units) {
+						l.removed(edgeproto.FormSystemd, unit, now)
+						delete(recorded, unit)
+					}
 				case line, open := <-lines:
 					if !open {
 						break readLoop
@@ -750,7 +786,9 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 								}
 								record.Ports = details.ports
 							}
+							record.Self = record.Object == ownUnit
 							l.add(record)
+							recorded[record.Object] = true
 						}
 					}
 					hold := m.oldest(time.Now().UTC())

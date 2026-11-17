@@ -251,16 +251,16 @@ func TestBareProcessRestart(t *testing.T) {
 	proc := func(pid int32, started time.Time) processSeen {
 		return processSeen{Signature: "proc:aa", Name: "worker", PID: pid, Started: started, Ports: []uint16{9000}}
 	}
-	if r := m.look(t0, []processSeen{proc(100, t0.Add(-time.Hour)), proc(101, t0.Add(-time.Hour))}); len(r) != 0 {
+	if r, _ := m.look(t0, []processSeen{proc(100, t0.Add(-time.Hour)), proc(101, t0.Add(-time.Hour))}); len(r) != 0 {
 		t.Fatalf("first look: %+v", r)
 	}
-	if r := m.look(t0.Add(15*time.Second), []processSeen{proc(101, t0.Add(-time.Hour)), proc(100, t0.Add(-time.Hour))}); len(r) != 0 {
+	if r, _ := m.look(t0.Add(15*time.Second), []processSeen{proc(101, t0.Add(-time.Hour)), proc(100, t0.Add(-time.Hour))}); len(r) != 0 {
 		t.Fatalf("the same workers listed in another order are no restart: %+v", r)
 	}
-	if r := m.look(t0.Add(30*time.Second), nil); len(r) != 0 {
+	if r, _ := m.look(t0.Add(30*time.Second), nil); len(r) != 0 {
 		t.Fatalf("gone: %+v", r)
 	}
-	r := m.look(t0.Add(45*time.Second), []processSeen{proc(300, t0.Add(40*time.Second))})
+	r, _ := m.look(t0.Add(45*time.Second), []processSeen{proc(300, t0.Add(40*time.Second))})
 	if len(r) != 1 || r[0].Precision != edgeproto.PrecisionDownBound || !sameTime(r[0].DownAt, at(30*time.Second)) || !sameTime(r[0].UpAt, at(40*time.Second)) {
 		t.Fatalf("restart: %+v", r)
 	}

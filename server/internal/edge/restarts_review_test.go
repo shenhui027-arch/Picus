@@ -180,10 +180,10 @@ func TestBareProcessRepresentativeChangeIsNoRestart(t *testing.T) {
 		return processSeen{Signature: "proc:bb", Name: "srv", PID: pid, Started: started, Ports: []uint16{80}}
 	}
 	m.look(t0, []processSeen{proc(10, t0.Add(-2*time.Hour)), proc(11, t0.Add(-time.Hour))})
-	if r := m.look(t0.Add(15*time.Second), []processSeen{proc(11, t0.Add(-time.Hour))}); len(r) != 0 {
+	if r, _ := m.look(t0.Add(15*time.Second), []processSeen{proc(11, t0.Add(-time.Hour))}); len(r) != 0 {
 		t.Fatalf("the oldest worker leaving is no restart: %+v", r)
 	}
-	if r := m.look(t0.Add(30*time.Second), []processSeen{proc(12, t0.Add(20*time.Second))}); len(r) != 1 {
+	if r, _ := m.look(t0.Add(30*time.Second), []processSeen{proc(12, t0.Add(20*time.Second))}); len(r) != 1 {
 		t.Fatalf("every old process gone and a new one there is a restart: %+v", r)
 	}
 }
