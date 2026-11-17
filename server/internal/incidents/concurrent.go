@@ -174,7 +174,9 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT
 			(SELECT count(*) FROM fault_group_members WHERE group_id = $1 AND incident_id <> $2),
-			(SELECT count(*) FROM fault_group_exclusions WHERE incident_id = $2 AND group_id = $3),
+			(SELECT count(*) FROM fault_group_members gm JOIN fault_group_exclusions x
+			   ON x.incident_a = LEAST($2::bigint, gm.incident_id) AND x.incident_b = GREATEST($2::bigint, gm.incident_id)
+			  WHERE gm.group_id = $3),
 			EXISTS (SELECT 1 FROM fault_groups WHERE id = $3)`, self.GroupID, incidentID, groupID).Scan(&others, &excluded, &exists); err != nil {
 			return fmt.Errorf("check fault groups: %w", err)
 		}
