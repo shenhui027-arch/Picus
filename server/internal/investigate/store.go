@@ -29,18 +29,24 @@ type Settings struct {
 	MaxPerHour    int      `json:"max_per_hour"` // automatic investigations started in any hour, at most
 	AllowPropose  bool     `json:"allow_propose"`
 	// UsedThisHour is read-only: automatic investigations of the last hour that count against
-	// MaxPerHour. Skipped and failed ones do not, nor any queued again after a passing failure of the
-	// model: what did not get an answer does not use up the budget.
+	// MaxPerHour, each once however often it was queued again. Skipped ones do not, nor those that
+	// failed before the model was ever asked (budgetExempt), unless an earlier attempt had asked it
+	// (model_retries > 0): a report queued again, then skipped or failed so, has spent already.
 	UsedThisHour int `json:"used_this_hour"`
 }
+
+// budgetExempt are the reason codes of the failures that come before the first request to the model
+// (investigate: the incident could not be read, no model is set), so cost nothing.
+var budgetExempt = []string{"incident_unreadable", "no_model"}
 
 func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 	var s Settings
 	err := db.QueryRow(ctx, `SELECT enabled, severities, max_concurrent, use_mcp, max_per_hour, allow_propose,
 		(SELECT count(*) FROM investigation_reports
-		  WHERE trigger = 'auto' AND status NOT IN ('skipped', 'failed') AND model_retries = 0
+		  WHERE trigger = 'auto' AND (status <> 'skipped' OR model_retries > 0)
+		    AND NOT (status = 'failed' AND reason_code = ANY($1) AND model_retries = 0)
 		    AND created_at > now() - interval '1 hour')
-		FROM investigation_settings WHERE id = 1`).
+		FROM investigation_settings WHERE id = 1`, budgetExempt).
 		Scan(&s.Enabled, &s.Severities, &s.MaxConcurrent, &s.UseMCP, &s.MaxPerHour, &s.AllowPropose, &s.UsedThisHour)
 	if err != nil {
 		return s, fmt.Errorf("read investigation settings: %w", err)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -116,22 +117,37 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	default:
 		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
 	}
-	if found, ok := t.steadyRange(resp.Items, resp.Warnings); ok {
-		return concluded(out, summary, normalConclusion("query_promql", quoted(query), t.span(win), "Prometheus", found))
+	if found, ok := t.steadyRange(query, win, resp.Step, resp.Items, resp.Warnings); ok {
+		return concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), "Prometheus", found))
 	}
 	return result(out, summary)
 }
 
-// steadyRange judges the series of a range query: nothing wrong when every series has a value at
-// every point, none strays from its median by more than Verdicts.MetricDeviation, and Prometheus
-// warned of nothing. found says so with the number of series and the values seen, for the conclusion.
-func (t *toolset) steadyRange(items []promSeries, warnings []string) (found string, ok bool) {
-	if t.verdicts.Off || len(items) == 0 || len(warnings) > 0 {
+// steadyRange judges the series of a range query: no sudden change when every series covers the
+// whole window at every step, none strays from its median by more than Verdicts.MetricDeviation, and
+// Prometheus warned of nothing. It says nothing of whether the values themselves are healthy (a
+// target down all along is steady at 0), and the conclusion says so. It does not judge a raw counter
+// (a series of _total, _count, _sum or _bucket not passed through rate, irate or increase): a counter
+// only grows, and how fast is the thing to see. found says what was seen, for the conclusion.
+func (t *toolset) steadyRange(query string, win window, step int, items []promSeries, warnings []string) (found string, ok bool) {
+	if t.verdicts.Off || len(items) == 0 || len(warnings) > 0 || step <= 0 || rawCounter(query, items) {
 		return "", false
 	}
+	// Prometheus evaluates at start, start+step, … up to end, each looking back a few minutes, so a
+	// series scraped all along has a value at every one of them; it returns only the steps it has a
+	// value for, so a series that starts late, stops early or misses even one step came or went in
+	// the window (often at its end, where the fault is). No slack: every step, the first at start.
+	stepMS := int64(step) * 1000
+	startMS, endMS := win.start.UnixMilli(), win.end.UnixMilli()
+	want := int((endMS-startMS)/stepMS) + 1
+	lastMS := startMS + int64(want-1)*stepMS
 	lo, hi := math.Inf(1), math.Inf(-1)
 	for _, item := range items {
-		values := make([]float64, 0, len(item.Points))
+		if !everyStep(item.Points, want, startMS, lastMS) {
+			return "", false // a series that came or went may be the very thing to see
+		}
+		n := len(item.Points)
+		values := make([]float64, 0, n)
 		for _, p := range item.Points {
 			if p[0] == nil || p[1] == nil || math.IsNaN(*p[1]) || math.IsInf(*p[1], 0) {
 				return "", false // a gap may be the very thing to see
@@ -143,8 +159,41 @@ func (t *toolset) steadyRange(items []promSeries, warnings []string) (found stri
 			return "", false
 		}
 	}
-	return fmt.Sprintf("%d 条序列均平稳（每个点偏离本序列中位数不超过 %s），取值 %s",
+	return fmt.Sprintf("%d 条序列均覆盖整个时间窗，每个点偏离本序列中位数不超过 %s，取值 %s",
 		len(items), percent(t.verdicts.MetricDeviation), rangeText(lo, hi)), true
+}
+
+// everyStep reports whether points has a value at every step of the window: want points, the first
+// at startMS and the last at lastMS (timestamps in whole milliseconds, compared as such).
+func everyStep(points [][2]*float64, want int, startMS, lastMS int64) bool {
+	n := len(points)
+	if n == 0 || n != want || points[0][0] == nil || points[n-1][0] == nil {
+		return false
+	}
+	return int64(math.Round(*points[0][0])) == startMS && int64(math.Round(*points[n-1][0])) == lastMS
+}
+
+// rateOf matches the functions that turn a counter into how fast it grows.
+var rateOf = regexp.MustCompile(`\b(rate|irate|increase)\s*\(`)
+
+// counterName matches a metric name a counter (or the parts of a histogram or summary) goes by.
+var counterName = regexp.MustCompile(`[A-Za-z_:][A-Za-z0-9_:]*(_total|_count|_sum|_bucket)\b`)
+
+// rawCounter reports a query that reads a counter as it is rather than how fast it grows: it names
+// one, or a series it returned is named like one, and it has no rate, irate or increase.
+func rawCounter(query string, items []promSeries) bool {
+	if rateOf.MatchString(query) {
+		return false
+	}
+	if counterName.MatchString(query) {
+		return true
+	}
+	for _, item := range items {
+		if counterName.MatchString(item.Labels["__name__"]) {
+			return true
+		}
+	}
+	return false
 }
 
 // promSeries is one series of a range query as the metrics route returns it.

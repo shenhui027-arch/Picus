@@ -39,11 +39,11 @@ func runWith(t *testing.T, f *fakeModules, v Verdicts, name, args string) (agent
 // The four cases a query can end in are told apart: data and nothing wrong, no data, the source
 // down, the query wrong (or not allowed). Only the first two are conclusions; the others fail.
 func TestFourOutcomesOfAQuery(t *testing.T) {
-	series := `{"items":[` + flatSeries(`{"instance":"a"}`, 0.4, 0.05, 60) + `,` + flatSeries(`{"instance":"b"}`, 0.6, 0.1, 60) + `],"step":15,"warnings":[]}`
+	series := `{"items":[` + flatSeries(`{"instance":"a"}`, 0.4, 0.05, 61) + `,` + flatSeries(`{"instance":"b"}`, 0.6, 0.1, 61) + `],"step":15,"warnings":[]}`
 	args := `{"query":"avg by (instance) (rate(cpu[5m]))","lookback_minutes":15}`
 
 	normal, _ := mustRun(t, newFake(map[string]reply{promRange: ok(series)}), "query_promql", args)
-	for _, want := range []string{"query_promql：", "`avg by (instance) (rate(cpu[5m]))`", "2026-11-13 09:45:00–10:00:00 +08:00", "Prometheus", "无异常", "2 条序列均平稳", "50%", "0.35–0.7"} {
+	for _, want := range []string{"query_promql：", "`avg by (instance) (rate(cpu[5m]))`", "2026-11-13 09:45:00–10:00:00 +08:00", "Prometheus", "未见突变/波动", "2 条序列均覆盖整个时间窗", "50%", "0.35–0.7", "盲区：只看了波动，没有判断取值本身是否正常"} {
 		if !strings.Contains(normal.Conclusion, want) {
 			t.Errorf("normal conclusion %q lacks %q", normal.Conclusion, want)
 		}
@@ -87,11 +87,80 @@ func TestPromQLRangeOnlyConcludesSteadySeries(t *testing.T) {
 		t.Errorf("verdicts off: %q %v", res.Conclusion, err)
 	}
 	// The deviation is a setting: 10% makes a ±20% wobble no longer steady.
-	body := `{"items":[` + flatSeries(`{}`, 1, 0.2, 10) + `],"step":15}`
-	res, _ = runWith(t, newFake(map[string]reply{promRange: ok(body)}), Verdicts{MetricDeviation: 0.1}, "query_promql", `{"query":"x"}`)
+	body := `{"items":[` + flatSeries(`{}`, 1, 0.2, 61) + `],"step":15}`
+	const window = `{"query":"x","lookback_minutes":15}`
+	if res, _ := runWith(t, newFake(map[string]reply{promRange: ok(body)}), DefaultVerdicts(), "query_promql", window); res.Conclusion == "" {
+		t.Errorf("50%% deviation did not conclude a ±20%% wobble")
+	}
+	res, _ = runWith(t, newFake(map[string]reply{promRange: ok(body)}), Verdicts{MetricDeviation: 0.1}, "query_promql", window)
 	if res.Conclusion != "" {
 		t.Errorf("10%% deviation concluded %q", res.Conclusion)
 	}
+}
+
+// A metric that stays put is "no sudden change", never "nothing wrong": a target down all along or
+// an error rate at 100% throughout is steady, and the conclusion says its level was not judged.
+func TestSteadyMetricIsNotCalledHealthy(t *testing.T) {
+	for name, c := range map[string]struct{ query, body string }{
+		"down all along": {`up{job="x"}`, flatSeries(`{"job":"x"}`, 0, 0, 61)},
+		"errors at 100%": {`sum(rate(errors[5m])) / sum(rate(requests[5m]))`, flatSeries(`{}`, 1, 0, 61)},
+		"disk at 99%":    {`disk_used_ratio`, flatSeries(`{}`, 0.99, 0.001, 61)},
+	} {
+		args, _ := json.Marshal(map[string]any{"query": c.query, "lookback_minutes": 15})
+		res, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[` + c.body + `],"step":15}`)}), "query_promql", string(args))
+		if !strings.Contains(res.Conclusion, "未见突变/波动") || !strings.Contains(res.Conclusion, "没有判断取值本身是否正常") || strings.Contains(res.Conclusion, "无异常") {
+			t.Errorf("%s: %q", name, res.Conclusion)
+		}
+	}
+}
+
+// What the steady rule cannot judge is given in full: a series that came or went within the window,
+// one with steps missing, and a raw counter read without rate, irate or increase.
+func TestSteadyNeedsWholeWindowAndNoRawCounter(t *testing.T) {
+	late := testNow.Add(-5 * time.Minute).Unix()
+	shifted := func(startUnix int64, n int) string {
+		points := make([]string, n)
+		for i := range points {
+			points[i] = fmt.Sprintf("[%d,1]", (startUnix+int64(i)*15)*1000)
+		}
+		return `{"labels":{"instance":"b"},"points":[` + strings.Join(points, ",") + `]}`
+	}
+	for name, c := range map[string]struct{ query, body string }{
+		"appeared midway":      {`up`, flatSeries(`{"instance":"a"}`, 1, 0, 61) + `,` + shifted(late, 20)},
+		"vanished midway":      {`up`, shifted(testNow.Add(-15*time.Minute).Unix(), 30)},
+		"steps missing":        {`up`, shiftedEvery(testNow.Add(-15*time.Minute).Unix(), 60, 2)},
+		"one step missing":     {`up`, withoutStep(30)},
+		"last step missing":    {`up`, withoutStep(60)},
+		"first step missing":   {`up`, withoutStep(0)},
+		"raw counter by query": {`http_requests_total{service="a"}`, flatSeries(`{}`, 120, 20, 61)},
+		"raw counter by name":  {`{job="a"}`, flatSeries(`{"__name__":"http_requests_total"}`, 120, 20, 61)},
+		"histogram buckets":    {`sum by (le) (latency_seconds_bucket)`, flatSeries(`{"le":"0.5"}`, 120, 20, 61)},
+	} {
+		args, _ := json.Marshal(map[string]any{"query": c.query, "lookback_minutes": 15})
+		res, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[` + c.body + `],"step":15}`)}), "query_promql", string(args))
+		if res.Conclusion != "" {
+			t.Errorf("%s: concluded %q", name, res.Conclusion)
+		}
+	}
+	// Every step there: judged.
+	if whole, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[` + withoutStep(-1) + `],"step":15}`)}), "query_promql", `{"query":"up","lookback_minutes":15}`); whole.Conclusion == "" {
+		t.Error("a series with every step was not judged")
+	}
+	// The same counter through rate is judged.
+	args, _ := json.Marshal(map[string]any{"query": `sum(rate(http_requests_total[5m]))`, "lookback_minutes": 15})
+	res, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[` + flatSeries(`{}`, 120, 20, 61) + `],"step":15}`)}), "query_promql", string(args))
+	if !strings.Contains(res.Conclusion, "未见突变/波动") {
+		t.Errorf("a rate was not judged: %q", res.Conclusion)
+	}
+}
+
+// shiftedEvery is a series of 1s from startUnix with n points, every 15 s × every steps.
+func shiftedEvery(startUnix int64, n, every int) string {
+	points := make([]string, 0, n)
+	for i := 0; i < n; i += every {
+		points = append(points, fmt.Sprintf("[%d,1]", (startUnix+int64(i)*15)*1000))
+	}
+	return `{"labels":{},"points":[` + strings.Join(points, ",") + `]}`
 }
 
 func logLines(levels ...string) string {
@@ -225,10 +294,10 @@ func TestServiceOverviewConcludesWhenAllOK(t *testing.T) {
 func TestConclusionIsShort(t *testing.T) {
 	var items []string
 	for i := range 200 {
-		items = append(items, flatSeries(fmt.Sprintf(`{"instance":"host-%d","job":"node"}`, i), 50, 1, 60))
+		items = append(items, flatSeries(fmt.Sprintf(`{"instance":"host-%d","job":"node"}`, i), 50, 1, 61))
 	}
-	res, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[` + strings.Join(items, ",") + `],"step":15}`)}), "query_promql", `{"query":"x"}`)
-	if !strings.Contains(res.Conclusion, "200 条序列均平稳") || len(res.Conclusion) > 400 || len(res.Content) < 4*len(res.Conclusion) {
+	res, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[` + strings.Join(items, ",") + `],"step":15}`)}), "query_promql", `{"query":"x","lookback_minutes":15}`)
+	if !strings.Contains(res.Conclusion, "200 条序列均覆盖整个时间窗") || len(res.Conclusion) > 400 || len(res.Content) < 4*len(res.Conclusion) {
 		t.Errorf("conclusion of %d bytes for %d bytes of detail: %q", len(res.Conclusion), len(res.Content), res.Conclusion)
 	}
 }
@@ -307,4 +376,16 @@ func TestOverviewVerdict(t *testing.T) {
 	if got := ts.overviewVerdict(out, silent, map[string]int{}, fault); !strings.Contains(got, "无数据") {
 		t.Errorf("no lines: %q", got)
 	}
+}
+
+// withoutStep is a steady series over the whole 15-minute window (61 steps of 15 s) with step i missing.
+func withoutStep(i int) string {
+	start := testNow.Add(-15 * time.Minute).Unix()
+	var points []string
+	for k := range 61 {
+		if k != i {
+			points = append(points, fmt.Sprintf("[%d,1]", (start+int64(k)*15)*1000))
+		}
+	}
+	return `{"labels":{},"points":[` + strings.Join(points, ",") + `]}`
 }

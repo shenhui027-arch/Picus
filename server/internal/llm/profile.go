@@ -215,10 +215,11 @@ func (b *clientBase) replayFrom(req Request) int {
 }
 
 // currentTurn is the index of the first message of the turn in progress: the one after the last
-// user message (tool results are not user messages), 0 when there is none.
+// user message (tool results are not user messages, nor is what a person added mid-run: Steer), 0
+// when there is none.
 func currentTurn(messages []Message) int {
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == RoleUser {
+		if messages[i].Role == RoleUser && !messages[i].Steer {
 			return i + 1
 		}
 	}

@@ -80,6 +80,6 @@ func (r *run) steer(l *loop) *outcome {
 		return nil
 	}
 	text := strings.Join(notes, "\n\n")
-	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: fmt.Sprintf(msgSteer, text)})
+	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: fmt.Sprintf(msgSteer, text), Steer: true})
 	return r.record(l, Step{Kind: StepSteer, Name: "补充", Text: text, Status: StepOK, Summary: firstLine(text)})
 }

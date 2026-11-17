@@ -13,8 +13,8 @@ import (
 // not be reached, answered with a server error, throttled, broke off its answer or timed out, or the
 // server stopped under the run. It goes back to queued with a time it may start again, backing off,
 // a few times at most; only when those are used up is it failed. A model that answers but cannot
-// conclude (inconclusive) is not tried again, nor is any other failure. Retries and failures do not
-// use up the hourly budget of automatic investigations (loadSettings).
+// conclude (inconclusive) is not tried again, nor is any other failure. A report queued again is the
+// same report and counts once against the hourly budget of automatic investigations (loadSettings).
 
 const (
 	// DefaultModelRetries and DefaultModelRetryBackoff apply unless SetModelRetries says otherwise.
