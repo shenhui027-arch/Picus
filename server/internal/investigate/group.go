@@ -64,16 +64,21 @@ type groupReport struct {
 	Status     string
 	CreatedAt  time.Time
 	FinishedAt *time.Time
+	GroupID    int64
 }
 
 func (r groupReport) active() bool {
 	return r.Status == StatusQueued || r.Status == StatusInvestigating
 }
 
-// groupReports lists the automatic and follow-up reports of the group or its incidents, newest first.
+// groupReports lists automatic and follow-up reports, newest first. Reports belong to the group
+// they were queued for; only reports with no group or a deleted group follow their incident's current
+// group. A zero groupID looks up reports by incident only.
 func groupReports(ctx context.Context, db llm.Querier, groupID int64, incidentIDs []int64) ([]groupReport, error) {
-	rows, err := db.Query(ctx, `SELECT id, incident_id, trigger, status, created_at, finished_at FROM investigation_reports
-		WHERE (incident_id = ANY($1) OR ($2 <> 0 AND group_id = $2)) AND trigger IN ('auto', 'followup') ORDER BY id DESC`, incidentIDs, groupID)
+	rows, err := db.Query(ctx, `SELECT id, incident_id, trigger, status, created_at, finished_at, group_id FROM investigation_reports
+		WHERE trigger IN ('auto', 'followup') AND CASE WHEN $2 = 0 THEN incident_id = ANY($1)
+		ELSE group_id = $2 OR (incident_id = ANY($1) AND (group_id = 0 OR NOT EXISTS (SELECT 1 FROM fault_groups g WHERE g.id = investigation_reports.group_id))) END
+		ORDER BY id DESC`, incidentIDs, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("list group reports: %w", err)
 	}
@@ -82,6 +87,15 @@ func groupReports(ctx context.Context, db llm.Querier, groupID int64, incidentID
 		return nil, fmt.Errorf("list group reports: %w", err)
 	}
 	return out, nil
+}
+
+// reportGroupID reads the group a report was queued for.
+func reportGroupID(ctx context.Context, db llm.Querier, reportID int64) (int64, error) {
+	var groupID int64
+	if err := db.QueryRow(ctx, `SELECT group_id FROM investigation_reports WHERE id = $1`, reportID).Scan(&groupID); err != nil {
+		return 0, fmt.Errorf("read report group: %w", err)
+	}
+	return groupID, nil
 }
 
 func memberIDs(g *incidents.Group) []int64 {
@@ -126,7 +140,9 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 		return err
 	}
 	if change.Kind == incidents.ChangeRegrouped {
-		reports = slices.DeleteFunc(reports, func(r groupReport) bool { return r.IncidentID == inc.ID })
+		reports = slices.DeleteFunc(reports, func(r groupReport) bool {
+			return r.IncidentID == inc.ID && r.GroupID != group.ID
+		})
 	}
 	if i := slices.IndexFunc(reports, groupReport.active); i >= 0 {
 		active := reports[i]
@@ -276,10 +292,16 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 		return false, err
 	}
 	var used int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_reports WHERE (incident_id = ANY($1) OR group_id = $2) AND trigger = 'followup' AND status <> 'skipped'
-		AND id > COALESCE((SELECT max(id) FROM investigation_reports WHERE (incident_id = ANY($1) OR group_id = $2) AND trigger = 'auto' AND status <> 'skipped'), 0)`,
-		memberIDs(group), group.ID).Scan(&used); err != nil {
-		return false, fmt.Errorf("count follow-ups: %w", err)
+	for _, r := range reports {
+		if r.Status == StatusSkipped {
+			continue
+		}
+		if r.Trigger == "auto" {
+			break
+		}
+		if r.Trigger == triggerFollowup {
+			used++
+		}
 	}
 	if used >= m.maxFollowups {
 		return false, nil
@@ -630,7 +652,15 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 	if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) {
 		return
 	}
-	g, err := m.incidents.GroupOf(ctx, report.IncidentID)
+	gid, err := reportGroupID(ctx, m.pool, reportID)
+	if err != nil {
+		return
+	}
+	// The group it was queued for, or (that group merged away, or none recorded) its incident's.
+	g, err := m.incidents.GroupByID(ctx, gid)
+	if err == nil && g == nil {
+		g, err = m.incidents.GroupOf(ctx, report.IncidentID)
+	}
 	if err != nil || g == nil {
 		return
 	}
@@ -644,7 +674,7 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 		return
 	}
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		group, err := m.incidents.GroupIn(ctx, tx, report.IncidentID)
+		group, err := m.incidents.GroupByIDIn(ctx, tx, g.ID)
 		if err != nil || group == nil {
 			return err
 		}

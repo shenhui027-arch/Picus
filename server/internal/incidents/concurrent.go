@@ -278,3 +278,8 @@ func (s *Service) MoveToGroupIn(ctx context.Context, tx pgx.Tx, incidentID, grou
 func (s *Service) GroupByID(ctx context.Context, groupID int64) (*Group, error) {
 	return s.groupByID(ctx, s.pool, groupID)
 }
+
+// GroupByIDIn is GroupByID inside the caller's transaction.
+func (s *Service) GroupByIDIn(ctx context.Context, tx pgx.Tx, groupID int64) (*Group, error) {
+	return s.groupByID(ctx, tx, groupID)
+}

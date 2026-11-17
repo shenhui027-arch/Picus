@@ -586,3 +586,40 @@ func TestAMovedIncidentsOwnReportIsNotTheGroups(t *testing.T) {
 		return false
 	})
 }
+
+// An incident taken out of a group and moved back keeps the group's own reports: the fault still
+// going on is not admitted as a new round.
+func TestMovingAnIncidentBackKeepsTheGroupsRound(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	host := unique("node")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	settled(t, a)
+	alert(t, "DiskErrors", now.Add(time.Second), false, "host", host)
+	if r := settled(t, a); r.Trigger != triggerFollowup {
+		t.Fatalf("follow-up: %+v", r)
+	}
+	group := groupIDOfIncident(t, a)
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", a), map[string]string{}); status != http.StatusOK {
+		t.Fatalf("remove: %d %s", status, body)
+	}
+	alone := groupIDOfIncident(t, a)
+	waitUntil(t, "the investigation of the incident on its own", func() bool {
+		for _, r := range groupReportsOf(t, a) {
+			if r.GroupID == alone && !r.active() {
+				return true
+			}
+		}
+		return false
+	})
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", a), map[string]int64{"group_id": group}); status != http.StatusOK {
+		t.Fatalf("move back: %d %s", status, body)
+	}
+	var rounds int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM investigation_reports WHERE group_id = $1 AND trigger = 'auto'`, group).Scan(&rounds); err != nil {
+		t.Fatal(err)
+	}
+	if rounds != 1 {
+		t.Fatalf("automatic investigations of the group: %d, want 1", rounds)
+	}
+}
