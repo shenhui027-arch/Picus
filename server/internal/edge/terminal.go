@@ -198,30 +198,18 @@ const (
 	capSetuid = 7
 )
 
-// missingCaps returns the names of the capabilities the CapEff line of /proc/self/status lacks.
-func missingCaps(status string) ([]string, error) {
-	sc := bufio.NewScanner(strings.NewReader(status))
-	for sc.Scan() {
-		hex, ok := strings.CutPrefix(sc.Text(), "CapEff:")
-		if !ok {
-			continue
+// missingCaps returns the names of the capabilities the effective set eff lacks.
+func missingCaps(eff uint64) []string {
+	var missing []string
+	for _, c := range []struct {
+		bit  uint
+		name string
+	}{{capSetuid, "CAP_SETUID"}, {capSetgid, "CAP_SETGID"}, {capKill, "CAP_KILL"}} {
+		if eff&(1<<c.bit) == 0 {
+			missing = append(missing, c.name)
 		}
-		eff, err := strconv.ParseUint(strings.TrimSpace(hex), 16, 64)
-		if err != nil {
-			return nil, fmt.Errorf("无法解析 CapEff：%w", err)
-		}
-		var missing []string
-		for _, c := range []struct {
-			bit  uint
-			name string
-		}{{capSetuid, "CAP_SETUID"}, {capSetgid, "CAP_SETGID"}, {capKill, "CAP_KILL"}} {
-			if eff&(1<<c.bit) == 0 {
-				missing = append(missing, c.name)
-			}
-		}
-		return missing, nil
 	}
-	return nil, errors.New("/proc/self/status 里没有 CapEff")
+	return missing
 }
 
 // shellProcess is a shell running on a pty.

@@ -5,6 +5,7 @@ package edge
 import (
 	"os"
 	"os/exec"
+	"os/user"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,10 @@ func TestRunAs(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
 	}
+	nobody, err := user.Lookup("nobody")
+	if err != nil {
+		t.Skip(err)
+	}
 	before := capsOf(readFile(t, "/proc/self/status"))
 	for _, mode := range []string{"drop", "keep"} {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestRunAs$")
@@ -34,7 +39,8 @@ func TestRunAs(t *testing.T) {
 			t.Fatalf("%s: %v\n%s", mode, err, out)
 		}
 		status := string(out)
-		for _, want := range []string{"Uid:\t65534\t65534\t65534\t65534", "Gid:\t65534\t65534\t65534\t65534"} {
+		u, g := nobody.Uid, nobody.Gid // 65534 on most systems, 99 on older Red Hat ones
+		for _, want := range []string{"Uid:\t" + u + "\t" + u + "\t" + u + "\t" + u, "Gid:\t" + g + "\t" + g + "\t" + g + "\t" + g} {
 			if !strings.Contains(status, want) {
 				t.Errorf("%s: no %q in\n%s", mode, want, status)
 			}

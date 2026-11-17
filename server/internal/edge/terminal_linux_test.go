@@ -280,8 +280,8 @@ func TestRealShellAsAnotherUser(t *testing.T) {
 		tt.send(edgeproto.TypeTermOpen, "t1", openAs(cfg))
 		tt.expectOpened("t1")
 		var out strings.Builder
-		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("sleep 300 & echo U=$(id -u) G=$(id -g) JOB=$!; grep ^Cap /proc/$$/status; echo E''ND\n")})
-		re := regexp.MustCompile(`U=(\d+) G=(\d+) JOB=(\d+)[\s\S]*\nEND\r?\n`)
+		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("sleep 300 & echo U=$(id -u) G=$(id -g) JOB=$! TTY=$(stat -c %u $(tty)); command grep ^Cap /proc/$$/status; echo E''ND\n")})
+		re := regexp.MustCompile(`U=(\d+) G=(\d+) JOB=(\d+) TTY=(\d+)[\s\S]*\nEND\r?\n`)
 		var m []string
 		deadline := time.Now().Add(10 * time.Second)
 		for m == nil && time.Now().Before(deadline) {
@@ -297,8 +297,12 @@ func TestRealShellAsAnotherUser(t *testing.T) {
 		if m[1] != strconv.Itoa(int(cfg.uid)) || m[2] != strconv.Itoa(int(cfg.gid)) {
 			t.Errorf("shell runs as %s:%s, want %d:%d", m[1], m[2], cfg.uid, cfg.gid)
 		}
+		if m[4] != m[1] {
+			t.Errorf("the shell's terminal belongs to %s, not to the shell's user %s", m[4], m[1])
+		}
+		// A kernel before 4.3 has no CapAmb line.
 		caps := regexp.MustCompile(`(Cap(?:Inh|Prm|Eff|Amb)):\s*([0-9a-f]{16})`).FindAllStringSubmatch(out.String(), -1)
-		if len(caps) != 4 {
+		if len(caps) < 3 {
 			t.Fatalf("capability lines %q in %q", caps, out.String())
 		}
 		for _, c := range caps {
