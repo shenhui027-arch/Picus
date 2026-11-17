@@ -326,7 +326,11 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 	out := make([]relatedEntry, 0, len(in.Related))
 	for i, e := range in.Related {
 		e.Item = i + 1
-		if e.IncidentIDs != nil {
+		if e.IncidentIDs != nil && (len(e.IncidentIDs) == 0 || e.SignalID != "" || e.IncidentID != 0) {
+			// Kept whole to be sent back: an empty list, or one mixed with another field.
+			e.IncidentID, e.Batch = 0, true
+			out = append(out, e)
+		} else if e.IncidentIDs != nil {
 			for _, id := range e.IncidentIDs {
 				entry := e
 				entry.IncidentID, entry.Batch = id, true
@@ -372,6 +376,10 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 	seen := map[int64]bool{}
 	seenSignals := map[string]bool{}
 	for _, e := range entries {
+		if e.Batch && e.IncidentID == 0 {
+			bad("第 %d 条 related 的 incident_ids 不能为空，也不能和 incident_id、signal_id 同填", e.Item)
+			continue
+		}
 		if e.Batch && (e.Relation != RelationUnrelated && e.Relation != RelationUnknown || required[e.IncidentID]) {
 			bad("第 %d 条 related 用 incident_ids 归并的只能是组外的 unrelated 或 unknown；组内成员和 cause、symptom 要逐条写", e.Item)
 		}
@@ -691,7 +699,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	seen, seenSignals := map[int64]bool{}, map[string]bool{}
 	valid := make([]relatedEntry, 0, len(entries))
 	for _, e := range entries {
-		if e.Batch && (e.Relation != RelationUnrelated && e.Relation != RelationUnknown || inGroup[e.IncidentID]) {
+		if e.Batch && (e.IncidentID == 0 || e.Relation != RelationUnrelated && e.Relation != RelationUnknown || inGroup[e.IncidentID]) {
 			continue
 		}
 		duplicate := e.IncidentID != 0 && seen[e.IncidentID] || e.SignalID != "" && seenSignals[e.SignalID]

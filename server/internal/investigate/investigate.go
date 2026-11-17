@@ -484,6 +484,12 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
 		}
 		if err := pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
+			// The groups' lock before the report's row, as every change of the groups takes them.
+			if m.incidents != nil {
+				if err := m.incidents.LockGroupsIn(saveCtx, tx); err != nil {
+					return err
+				}
+			}
 			if err := saveFinished(saveCtx, tx, reportID, f); err != nil {
 				return err
 			}
@@ -629,13 +635,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 }
 
 // anchorToPrimary moves a finished group report to the current primary when the run saw it,
-// keeping the incident it actually investigated in its reason params.
+// keeping the incident it actually investigated in its reason params. tx holds the groups' lock.
 func (m *Module) anchorToPrimary(ctx context.Context, tx pgx.Tx, reportID int64) error {
 	if m.incidents == nil {
 		return nil
-	}
-	if err := m.incidents.LockGroupsIn(ctx, tx); err != nil {
-		return err
 	}
 	report, err := getReport(ctx, tx, reportID)
 	if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) {
