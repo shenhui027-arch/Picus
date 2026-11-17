@@ -54,7 +54,7 @@ func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 type passwordFlags struct{ initial, mustChange bool }
 
 func TestMustChangePasswordMigration(t *testing.T) {
-	const version = 20261210100000
+	const version = 20261220091000
 	ctx := context.Background()
 	provider, db := migrationProvider(t)
 	if _, err := provider.UpTo(ctx, version-1); err != nil {
