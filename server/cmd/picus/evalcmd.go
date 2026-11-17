@@ -205,12 +205,12 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	var base *investeval.Outcome
 	if *baseline != "" {
-		b, err := investeval.ReadOutcome(*baseline)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
+		// A baseline that cannot be read leaves the comparison out; the results of this run are kept.
+		if b, err := investeval.ReadOutcome(*baseline); err != nil {
+			fmt.Fprintf(stderr, "读不到基线结果，汇总里不做对比（之后可用 eval compare）：%v\n", err)
+		} else {
+			base = &b
 		}
-		base = &b
 	}
 	if err := investeval.Write(*out, outcome, base); err != nil {
 		fmt.Fprintln(stderr, err)
