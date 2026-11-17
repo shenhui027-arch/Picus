@@ -22,7 +22,7 @@ import (
 
 // The systemd watcher follows the system journal:
 //
-//	journalctl -f -o json -q --no-pager [--since "<local time>"] _PID=1 + SYSLOG_IDENTIFIER=picus-edge
+//	journalctl -f -o json -q --no-pager [--since "<local time>"] _PID=1 + _EXE=<edge executable>
 //
 // Only two kinds of entries count. The service manager's own (trusted field _PID=1) name the unit in
 // UNIT=; newer systemd adds MESSAGE_ID and structured fields (EXIT_CODE, EXIT_STATUS, UNIT_RESULT,
@@ -41,11 +41,10 @@ import (
 //	stopping (a stop job)    "Stopping <description>..."   MESSAGE_ID de5b426a63be47a7b6ac3eaac82e2f6f
 //	started                  "Started <description>."      MESSAGE_ID 39f53479d3a045ac8e11786248231fbf
 //
-// The other kind is the picus restart hook's line (restarthook.go), which reaches the journal on
-// the unit's own output stream: SYSLOG_IDENTIFIER=picus-edge, a MESSAGE starting with
-// restartHookPrefix, and the unit it names must be the trusted _SYSTEMD_UNIT of the entry (anyone
-// may write "picus-edge" lines; only systemd decides _SYSTEMD_UNIT). The Edge's own log lines carry
-// the same identifier and are skipped by the prefix.
+// The other kind is the picus restart hook's line (restarthook.go), sent to journald's native
+// socket: MESSAGE starts with restartHookPrefix, the trusted _EXE must name the Edge's own
+// executable after resolving symlinks, and the unit it names must be the trusted _SYSTEMD_UNIT.
+// When that executable cannot be resolved, only the service manager's entries are read.
 //
 // Only .service units count. The journal must be readable by the Edge's user: the installer adds it
 // to the systemd-journal group (programs the Edge starts hold none of its capabilities).
@@ -74,6 +73,7 @@ type journalEntry struct {
 	Cursor      string          `json:"__CURSOR"`
 	Realtime    string          `json:"__REALTIME_TIMESTAMP"` // microseconds since the epoch
 	PID         string          `json:"_PID"`
+	Exe         string          `json:"_EXE"`
 	Unit        string          `json:"UNIT"`
 	SystemdUnit string          `json:"_SYSTEMD_UNIT"`
 	Identifier  string          `json:"SYSLOG_IDENTIFIER"`
@@ -133,16 +133,16 @@ func (e journalEntry) messageText() string {
 // classifyJournal reads one entry. ok is false for entries that say nothing about a .service unit
 // (other units, other messages, hook lines that fail the trust check, the Edge's own log lines).
 // It never looks at the clock: at is the entry's __REALTIME_TIMESTAMP.
-func classifyJournal(e journalEntry) (ev journalEvent, ok bool) {
+func classifyJournal(e journalEntry, self string) (ev journalEvent, ok bool) {
 	stamp, err := strconv.ParseInt(e.Realtime, 10, 64)
 	if err != nil {
 		return ev, false
 	}
 	ev.at = time.UnixMicro(stamp).UTC()
 	text := e.messageText()
-	if e.Identifier == "picus-edge" && strings.HasPrefix(text, restartHookPrefix) {
+	if strings.HasPrefix(text, restartHookPrefix) {
 		hook, valid := parseRestartHookLine(text)
-		if !valid || hook.unit != e.SystemdUnit {
+		if !valid || self == "" || e.Exe != self || hook.unit != e.SystemdUnit {
 			return ev, false
 		}
 		ev.unit, ev.code, ev.status, ev.result = hook.unit, hook.code, hook.status, hook.result
@@ -164,6 +164,9 @@ func classifyJournal(e journalEntry) (ev journalEvent, ok bool) {
 	case e.MessageID == journalStoppingID:
 		ev.kind = journalStopping
 	case e.ExitCode != "":
+		if !strings.Contains(strings.ToLower(text), "main process") {
+			return ev, false
+		}
 		ev.kind, ev.code, ev.status = journalExited, e.ExitCode, e.ExitStatus
 	case e.UnitResult != "":
 		ev.kind, ev.result = journalResult, e.UnitResult
@@ -234,6 +237,7 @@ type unitTrack struct {
 	restarts    *int
 	hook        bool // the restart hook reported the stop
 	backfill    bool // learned from entries older than the watcher
+	downBound   bool // only the restart scheduling time was observed
 }
 
 // journalMachine turns classified entries into restart records, one unit at a time. Pure: the
@@ -244,6 +248,17 @@ type journalMachine struct {
 
 func newJournalMachine() *journalMachine { return &journalMachine{units: map[string]*unitTrack{}} }
 
+// oldest returns the earliest pending down time, or zero when no unit is pending.
+func (m *journalMachine) oldest() time.Time {
+	var oldest time.Time
+	for _, t := range m.units {
+		if oldest.IsZero() || t.downAt.Before(oldest) {
+			oldest = t.downAt
+		}
+	}
+	return oldest
+}
+
 // feed applies one event and returns the record it completes, if any. backfill marks events from
 // entries older than the watcher.
 //
@@ -253,24 +268,34 @@ func newJournalMachine() *journalMachine { return &journalMachine{units: map[str
 //     and fill exit code, signal (numbers mapped to names: HUP INT QUIT ILL TRAP ABRT BUS FPE KILL
 //     USR1 SEGV USR2 PIPE ALRM TERM), reason (code exited 0 -> success, exited n -> exit-code,
 //     killed -> signal, dumped -> core-dump; a result word, watchdog and OOM take precedence over
-//     what the exit code says). A hook stop marks hook.
-//   - scheduled: marks scheduled (auto) and keeps the counter.
+//     what the exit code says). A hook stop marks hook; one without result, code and status is
+//     ignored without changing tracks.
+//   - scheduled: marks scheduled (auto) and keeps the counter. With no track, its time bounds the
+//     unknown down time and the completed record has PrecisionDownBound.
 //   - gave up: completes a record with GaveUp, reason start-limit-hit when nothing better is
 //     known, no UpAt; the track ends.
 //   - started / hook start: with a track, completes a record DownAt = track.downAt, UpAt = ev.at,
-//     trigger auto when scheduled, manual when stopping (and not scheduled), unknown otherwise; an
-//     unknown one is only kept when it came back within unitPendingFor. Source hook when the
+//     trigger auto when scheduled, manual when stopping (and not scheduled), unknown otherwise.
+//     Pending tracks follow the expiry rules below. Source hook when the
 //     track or the event came from the hook, backfill when backfill, passive otherwise; the
 //     track ends. Without a track, nothing (a plain start). A hook start followed by the service
 //     manager's own "Started" makes one record, not two.
 //
-// Tracks without a scheduled restart older than unitPendingFor (by ev.at), and any older than an
-// hour, are dropped on every call. Records are FormSystemd, Object and Name the unit, PrecisionExact.
+// Tracks without a scheduled restart older than unitPendingFor (by ev.at) are dropped, except the
+// current unit gets up to 24 hours for a scheduling, started, hook start or gave-up event. Scheduled
+// tracks also get 24 hours. Other tracks are capped at an hour. Records are FormSystemd, Object and
+// Name the unit, PrecisionExact unless only a down-time bound was observed.
 func (m *journalMachine) feed(ev journalEvent, backfill bool) (edgeproto.RestartRecord, bool) {
-	// A stop that no start follows soon was a stop, not a restart; a scheduled restart comes within
-	// RestartSec, which is short in practice.
+	if ev.kind == journalHookStop && ev.result == "" && ev.code == "" && ev.status == "" {
+		return edgeproto.RestartRecord{}, false
+	}
 	for unit, t := range m.units {
-		if age := ev.at.Sub(t.downAt); age > unitPendingFor && !t.scheduled || age > time.Hour {
+		continuing := unit == ev.unit && (ev.kind == journalScheduled || ev.kind == journalStarted || ev.kind == journalHookStart || ev.kind == journalGaveUp)
+		limit := time.Hour
+		if t.scheduled || continuing {
+			limit = 24 * time.Hour
+		}
+		if age := ev.at.Sub(t.downAt); age > limit || age > unitPendingFor && !t.scheduled && !continuing {
 			delete(m.units, unit)
 		}
 	}
@@ -279,7 +304,7 @@ func (m *journalMachine) feed(ev journalEvent, backfill bool) (edgeproto.Restart
 		if ev.kind == journalStarted || ev.kind == journalHookStart || ev.kind == journalNone {
 			return edgeproto.RestartRecord{}, false
 		}
-		t = &unitTrack{downAt: ev.at, backfill: backfill}
+		t = &unitTrack{downAt: ev.at, backfill: backfill, downBound: ev.kind == journalScheduled}
 		m.units[ev.unit] = t
 	}
 	t.backfill = t.backfill || backfill
@@ -346,6 +371,9 @@ func (m *journalMachine) feed(ev journalEvent, backfill bool) (edgeproto.Restart
 	r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: ev.unit, Name: ev.unit, DownAt: &t.downAt,
 		ExitCode: t.exitCode, Signal: t.signal, Reason: t.reason, Restarts: t.restarts,
 		Trigger: edgeproto.TriggerUnknown, Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionExact}
+	if t.downBound {
+		r.Precision = edgeproto.PrecisionDownBound
+	}
 	if t.scheduled {
 		r.Trigger = edgeproto.TriggerAuto
 	} else if t.stopping {
@@ -429,7 +457,8 @@ func showUnit(ctx context.Context, unit string) unitDetails {
 // systemdObserver says whether the journal can be followed here: unsupported_os off Linux,
 // not_applicable without systemd (/run/systemd/system is not a directory), journal_missing without
 // journalctl in journalDirs, journal_denied when system.journal exists under /var/log/journal/* or
-// /run/log/journal/* but none of them can be opened for reading. Hooks reports whether
+// /run/log/journal/* but none of them can be opened for reading, or when a journalctl probe cannot
+// read any service-manager entries. Hooks reports whether
 // /etc/systemd/system/service.d/picus-restart-hook.conf or any
 // /etc/systemd/system/*.service.d/picus-restart-hook.conf exists.
 func systemdObserver() edgeproto.RestartObserver {
@@ -448,7 +477,8 @@ func systemdObserver() edgeproto.RestartObserver {
 			o.Hooks = true
 		}
 	}
-	if journalProgram("journalctl") == "" {
+	path := journalProgram("journalctl")
+	if path == "" {
 		o.Reason = edgeproto.ObserverJournalMissing
 		return o
 	}
@@ -467,8 +497,45 @@ func systemdObserver() edgeproto.RestartObserver {
 		o.Reason = edgeproto.ObserverJournalDenied
 		return o
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-q", "-n", "1", "-o", "json", "--no-pager", "_PID=1")
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+	data, err := cmd.Output()
+	if err != nil {
+		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, "读取系统服务日志失败："+err.Error()
+		return o
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, "看不到系统服务的日志"
+		return o
+	}
 	o.Observable = true
 	return o
+}
+
+// journalOldest reads the oldest entry still present in the journal.
+func journalOldest(ctx context.Context, path string) (time.Time, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-o", "json", "-q", "--no-pager")
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return time.Time{}, false
+	}
+	line, err := restartStreamLine(bufio.NewReader(stdout))
+	cancel()
+	_ = cmd.Wait()
+	var entry journalEntry
+	if err != nil || json.Unmarshal(line, &entry) != nil {
+		return time.Time{}, false
+	}
+	stamp, err := strconv.ParseInt(entry.Realtime, 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.UnixMicro(stamp).UTC(), true
 }
 
 // watchJournal follows the journal until ctx ends. It reports systemdObserver() and returns when it
@@ -481,41 +548,39 @@ func systemdObserver() edgeproto.RestartObserver {
 // started again after a doubling wait (from 5 seconds) capped at journalRetryMax, --since the last
 // entry read; the observer is observable again as soon as journalctl is running.
 //
-// When from is not zero and the oldest entry the journal still holds (journalctl -o json -q, first
-// line, then stopped) is newer than from, the stretch from..oldest is reported as a
-// journal_rotated gap of the systemd form.
+// Before every start, a nonzero resume time is checked against journalOldest and a missing stretch
+// is reported as a journal_rotated gap. Replay holds coverage at that resume time until an entry
+// reaches started or five seconds pass without a new entry; pending tracks then hold coverage at
+// their oldest down time.
 func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.Logger) {
 	o := systemdObserver()
 	l.observe(o)
 	if !o.Observable {
+		l.hold(edgeproto.FormSystemd, time.Time{})
 		return
 	}
 	path := journalProgram("journalctl")
 	started := time.Now().UTC()
-	if !from.IsZero() {
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		cmd := exec.CommandContext(probeCtx, path, "-o", "json", "-q", "--no-pager")
-		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
-		if stdout, err := cmd.StdoutPipe(); err == nil && cmd.Start() == nil {
-			line, err := restartStreamLine(bufio.NewReader(stdout))
-			var e journalEntry
-			if err == nil && json.Unmarshal(line, &e) == nil {
-				if stamp, err := strconv.ParseInt(e.Realtime, 10, 64); err == nil {
-					oldest := time.UnixMicro(stamp).UTC()
-					if oldest.After(from) {
-						l.gap(edgeproto.RestartGap{Form: edgeproto.FormSystemd, From: from, To: oldest, Reason: "journal_rotated"})
-					}
-				}
-			}
-			cancel()
-			_ = cmd.Wait()
-		}
-		cancel()
+	self := ""
+	if executable, err := os.Executable(); err == nil {
+		self, _ = filepath.EvalSymlinks(executable)
 	}
 	m := newJournalMachine()
 	last := from
 	wait := 5 * time.Second
 	for ctx.Err() == nil {
+		replayFrom := last
+		replaying := !replayFrom.IsZero()
+		if replaying {
+			hold := m.oldest()
+			if hold.IsZero() || replayFrom.Before(hold) {
+				hold = replayFrom
+			}
+			l.hold(edgeproto.FormSystemd, hold)
+			if oldest, ok := journalOldest(ctx, path); ok && oldest.After(last) {
+				l.gap(edgeproto.RestartGap{Form: edgeproto.FormSystemd, From: last, To: oldest, Reason: "journal_rotated"})
+			}
+		}
 		args := []string{"-f", "-o", "json", "-q", "--no-pager"}
 		if last.IsZero() {
 			args = append(args, "-n", "0")
@@ -523,7 +588,10 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 			// Whole seconds: systemd 219 reads no fraction here. The second read again is harmless.
 			args = append(args, "--since", last.Local().Format("2006-01-02 15:04:05"))
 		}
-		args = append(args, "_PID=1", "+", "SYSLOG_IDENTIFIER=picus-edge")
+		args = append(args, "_PID=1")
+		if self != "" {
+			args = append(args, "+", "_EXE="+self)
+		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 		stdout, err := cmd.StdoutPipe()
@@ -546,31 +614,75 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 				line, _, _ := strings.Cut(string(data), "\n")
 				errors <- strings.TrimSpace(line)
 			}()
-			reader := bufio.NewReader(stdout)
-			for {
-				line, readErr := restartStreamLine(reader)
-				if readErr != nil {
-					break
-				}
-				var entry journalEntry
-				if len(line) == 0 || json.Unmarshal(line, &entry) != nil {
-					continue
-				}
-				if stamp, err := strconv.ParseInt(entry.Realtime, 10, 64); err == nil {
-					last = time.UnixMicro(stamp).UTC()
-				}
-				if ev, ok := classifyJournal(entry); ok {
-					if record, ok := m.feed(ev, ev.at.Before(started)); ok {
-						if !ev.at.Before(started) {
-							details := showUnit(ctx, ev.unit)
-							if record.Restarts == nil {
-								record.Restarts = details.restarts
-							}
-							record.Ports = details.ports
-						}
-						l.add(record)
+			lines := make(chan []byte)
+			go func() {
+				defer close(lines)
+				reader := bufio.NewReader(stdout)
+				for {
+					line, readErr := restartStreamLine(reader)
+					if readErr != nil {
+						return
+					}
+					select {
+					case lines <- line:
+					case <-ctx.Done():
+						return
 					}
 				}
+			}()
+			var replayTimer *time.Timer
+			var idle <-chan time.Time
+			if replaying {
+				replayTimer = time.NewTimer(5 * time.Second)
+				idle = replayTimer.C
+			}
+		readLoop:
+			for {
+				select {
+				case <-ctx.Done():
+					break readLoop
+				case <-idle:
+					replaying, idle = false, nil
+					l.hold(edgeproto.FormSystemd, m.oldest())
+				case line, open := <-lines:
+					if !open {
+						break readLoop
+					}
+					var entry journalEntry
+					if len(line) == 0 || json.Unmarshal(line, &entry) != nil {
+						continue
+					}
+					if stamp, err := strconv.ParseInt(entry.Realtime, 10, 64); err == nil {
+						last = time.UnixMicro(stamp).UTC()
+						if replaying && !last.Before(started) {
+							replaying, idle = false, nil
+							replayTimer.Stop()
+						}
+					}
+					if replaying {
+						replayTimer.Reset(5 * time.Second)
+					}
+					if ev, ok := classifyJournal(entry, self); ok {
+						if record, ok := m.feed(ev, ev.at.Before(started)); ok {
+							if !ev.at.Before(started) {
+								details := showUnit(ctx, ev.unit)
+								if record.Restarts == nil {
+									record.Restarts = details.restarts
+								}
+								record.Ports = details.ports
+							}
+							l.add(record)
+						}
+					}
+					hold := m.oldest()
+					if replaying && (hold.IsZero() || replayFrom.Before(hold)) {
+						hold = replayFrom
+					}
+					l.hold(edgeproto.FormSystemd, hold)
+				}
+			}
+			if replayTimer != nil {
+				replayTimer.Stop()
 			}
 			detail = <-errors
 			err = cmd.Wait()

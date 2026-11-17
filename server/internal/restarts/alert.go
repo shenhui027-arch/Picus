@@ -25,7 +25,7 @@ import (
 //     group key); otherwise a new one is opened (group key "restarts:loop:<object key>:<record id>").
 //
 // Notify false opens the incident quietly (no notification). Records older than incidentAge when
-// they arrive, and manual or clean ones, raise nothing.
+// they arrive, and manual or clean non-automatic exits, raise nothing.
 
 // raiseOrSettle raises a new record; for one already stored it resolves the single incident it
 // raised while it had not come back yet, once a report says it did.
@@ -44,7 +44,7 @@ func (m *Module) raise(ctx context.Context, tx pgx.Tx, r Record) error {
 	if !r.Abnormal || r.At().Before(time.Now().Add(-incidentAge)) {
 		return nil
 	}
-	count, err := abnormalSince(ctx, tx, r.ObjectKey, r.At().Add(-m.opts.Config.LoopWindow))
+	count, err := abnormalSince(ctx, tx, r.ObjectKey, r.At().Add(-m.opts.Config.LoopWindow), r.At())
 	if err != nil {
 		return err
 	}
@@ -55,21 +55,11 @@ func (m *Module) raise(ctx context.Context, tx pgx.Tx, r Record) error {
 		return err
 	}
 	if last != 0 {
-		readCtx, cancel := context.WithTimeout(ctx, callTimeout)
-		inc, err := m.incidents.Incident(readCtx, last)
-		cancel()
+		inc, err := m.incidents.IncidentIn(ctx, tx, last)
 		if err != nil && !errors.Is(err, incidents.ErrNotFound) {
 			return err
 		}
-		if errors.Is(err, incidents.ErrNotFound) {
-			// A loop opened by an earlier record in this transaction is not visible through the pool.
-			var first int64
-			if err := tx.QueryRow(ctx, `SELECT min(id) FROM restart_records
-				WHERE object_key = $1 AND incident_id = $2 AND incident_kind = 'loop'`, r.ObjectKey, last).Scan(&first); err != nil {
-				return err
-			}
-			loop, group = true, fmt.Sprintf("restarts:loop:%s:%d", r.ObjectKey, first)
-		} else if inc.Status == incidents.StatusFiring || inc.Status == incidents.StatusAcknowledged {
+		if inc.Status == incidents.StatusFiring || inc.Status == incidents.StatusAcknowledged {
 			loop, group = true, inc.GroupKey
 		}
 	}

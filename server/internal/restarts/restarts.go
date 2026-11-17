@@ -50,6 +50,7 @@ type Kube interface {
 // Topology is what the module needs from package topology.
 type Topology interface {
 	ResolveNodes(ctx context.Context, refs []topology.NodeRef) (map[topology.NodeRef]int64, error)
+	RestartScopes(ctx context.Context, ids []int64) (map[int64]topology.RestartScope, error)
 }
 
 // Incidents is what the module needs from package incidents.
@@ -57,6 +58,7 @@ type Incidents interface {
 	Open(ctx context.Context, tx pgx.Tx, in incidents.NewIncident) (incidents.Incident, error)
 	ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text string, quiet bool) error
 	Incident(ctx context.Context, id int64) (incidents.Incident, error)
+	IncidentIn(ctx context.Context, tx pgx.Tx, id int64) (incidents.Incident, error)
 }
 
 const (

@@ -90,11 +90,12 @@ func linkIncident(ctx context.Context, tx pgx.Tx, recordID, incidentID int64, ki
 }
 
 // abnormalSince counts the abnormal records of an object whose time (COALESCE(up_at, down_at)) is
-// at or after since, plus their Missed.
-func abnormalSince(ctx context.Context, q db, objectKey string, since time.Time) (int, error) {
+// within [since, until], plus their Missed.
+func abnormalSince(ctx context.Context, q db, objectKey string, since, until time.Time) (int, error) {
 	var count int
 	err := q.QueryRow(ctx, `SELECT COALESCE(sum(1::bigint + missed), 0) FROM restart_records
-		WHERE object_key = $1 AND abnormal AND COALESCE(up_at, down_at) >= $2`, objectKey, since).Scan(&count)
+		WHERE object_key = $1 AND abnormal AND COALESCE(up_at, down_at) >= $2
+		AND COALESCE(up_at, down_at) <= $3`, objectKey, since, until).Scan(&count)
 	return count, err
 }
 

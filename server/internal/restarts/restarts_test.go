@@ -85,6 +85,10 @@ func (e *edge) Call(_ context.Context, _ int64, method string, params any) (json
 
 type noNodes struct{}
 
+func (noNodes) RestartScopes(context.Context, []int64) (map[int64]topology.RestartScope, error) {
+	return map[int64]topology.RestartScope{}, nil
+}
+
 func (noNodes) ResolveNodes(context.Context, []topology.NodeRef) (map[topology.NodeRef]int64, error) {
 	return map[topology.NodeRef]int64{}, nil
 }
@@ -298,13 +302,20 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 	}
 }
 
-// The Edge dropped records from a full buffer: the stretch is a gap, not a quiet one.
+// The Edge dropped records from a full buffer and says which stretch they covered: that stretch is
+// a gap, not a quiet one.
 func TestLostRecordsAreAGap(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	lost := false
 	f := e.online(func(edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
-		return edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Observers: observedAll, Lost: lost}, nil
+		answer := edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Observers: observedAll, Lost: lost}
+		if lost {
+			for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
+				answer.Gaps = append(answer.Gaps, edgeproto.RestartGap{Form: form, From: *ago(50 * time.Minute), To: *ago(40 * time.Minute), Reason: "buffer_lost"})
+			}
+		}
+		return answer, nil
 	})
 	if err := e.m.pullEdge(ctx, f.device); err != nil {
 		t.Fatal(err)

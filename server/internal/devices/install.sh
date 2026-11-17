@@ -23,8 +23,9 @@
 # logs of every service). --restart-hooks <list> (off by default; units, a trailing *, or "all")
 # also installs the picus restart hook into those units: a drop-in picus-restart-hook.conf beside
 # each unit (one service.d drop-in for "all" on systemd 244+) whose ExecStartPost=/ExecStopPost=
-# lines record each start and stop in the journal; the units themselves are not edited. Running the
-# script without --restart-hooks removes every hook drop-in again.
+# lines send each start and stop directly to the native journal socket, falling back to standard
+# output if that fails; the units themselves are not edited. Hooks require systemd 232 or later for
+# exit results. Running the script without --restart-hooks removes every hook drop-in again.
 # The Edge always holds CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH to tell which process (on the host or
 # in a container) holds each listening socket: whoever takes the Edge process over can read any file
 # and inspect any process. Nothing the Edge starts holds them.
@@ -328,7 +329,8 @@ cleanup_pty_probe() {
 }
 
 TMP=$(mktemp)
-trap 'cleanup_pty_probe; rm -f "$TMP"' EXIT
+RESTART_BACKUP=""
+trap 'cleanup_pty_probe; rm -f "$TMP"; if [ -n "$RESTART_BACKUP" ]; then rm -rf "$RESTART_BACKUP"; fi' EXIT
 
 echo "下载 picus-edge（$ARCH）"
 curl -fsSL "$SERVER/api/v1/devices/edge/download/$ARCH" -o "$TMP"
@@ -569,6 +571,12 @@ else
   RESTART_NOTE="系统没有 systemd-journal 组，Edge 无法读取系统日志，控制台会将这台机器的服务显示为「无法观察重启」。"
 fi
 
+if [ -n "$RESTART_HOOKS" ] && [ "$SYSTEMD_VERSION" -lt 232 ]; then
+  RESTART_HOOKS=""
+  RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
+}systemd 低于 232 时钩子拿不到退出结果，已跳过；重启照常被动观察"
+fi
+
 RESTART_HOOKS=$(printf '%s\n' "$RESTART_HOOKS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 if [ "$RESTART_HOOKS" != all ]; then
   RESTART_HOOKS=$(normalize_list "$RESTART_HOOKS" unit)
@@ -624,48 +632,100 @@ fi
 remove_restart_hooks() {
   for restart_hook in /etc/systemd/system/service.d/picus-restart-hook.conf /etc/systemd/system/*.service.d/picus-restart-hook.conf; do
     if [ -e "$restart_hook" ] || [ -L "$restart_hook" ]; then
-      rm -f "$restart_hook"
+      rm -f "$restart_hook" || return 1
       rmdir "${restart_hook%/*}" 2>/dev/null || true
     fi
   done
+  return 0
 }
-remove_restart_hooks
-if [ -n "$RESTART_HOOKS" ]; then
-  cat > "$TMP" <<EOF
+
+# Keep the old paths, contents and links until the replacement has passed daemon-reload.
+backup_restart_hooks() {
+  RESTART_BACKUP=$(mktemp -d) || return 1
+  : > "$RESTART_BACKUP/paths" || return 1
+  : > "$RESTART_BACKUP/written" || return 1
+  for restart_hook in /etc/systemd/system/service.d/picus-restart-hook.conf /etc/systemd/system/*.service.d/picus-restart-hook.conf; do
+    if [ -e "$restart_hook" ] || [ -L "$restart_hook" ]; then
+      mkdir -p "$RESTART_BACKUP${restart_hook%/*}" || return 1
+      cp -pP "$restart_hook" "$RESTART_BACKUP$restart_hook" || return 1
+      printf '%s\n' "$restart_hook" >> "$RESTART_BACKUP/paths" || return 1
+    fi
+  done
+  return 0
+}
+
+# Record each destination before install, so a partially written file is removed on failure too.
+install_restart_hook() {
+  install -d -m 0755 "${1%/*}" || return 1
+  printf '%s\n' "$1" >> "$RESTART_BACKUP/written" || return 1
+  install -m 0644 "$TMP" "$1" || return 1
+}
+
+apply_restart_hooks() {
+  remove_restart_hooks || return 1
+  if [ -n "$RESTART_HOOKS" ]; then
+    cat > "$TMP" <<EOF || return 1
 # Written by the picus-edge installer (--restart-hooks): records each start and stop of this
 # service in the journal for Picus. Rerun the installer without --restart-hooks to remove it.
 [Service]
 ExecStartPost=-$BIN restart-hook start %n
 ExecStopPost=-$BIN restart-hook stop %n
 EOF
-  if [ "$RESTART_HOOKS" = all ] && [ "$SYSTEMD_VERSION" -ge 244 ]; then
-    install -d -m 0755 /etc/systemd/system/service.d
-    install -m 0644 "$TMP" /etc/systemd/system/service.d/picus-restart-hook.conf
-  else
-    restart_remaining=$RESTART_UNITS
-    while [ -n "$restart_remaining" ]; do
-      restart_unit=${restart_remaining%%,*}
-      case "$restart_remaining" in
-        *,*) restart_remaining=${restart_remaining#*,} ;;
-        *) restart_remaining="" ;;
-      esac
-      install -d -m 0755 "/etc/systemd/system/$restart_unit.d"
-      install -m 0644 "$TMP" "/etc/systemd/system/$restart_unit.d/picus-restart-hook.conf"
-    done
+    if [ "$RESTART_HOOKS" = all ] && [ "$SYSTEMD_VERSION" -ge 244 ]; then
+      install_restart_hook /etc/systemd/system/service.d/picus-restart-hook.conf || return 1
+    else
+      restart_remaining=$RESTART_UNITS
+      while [ -n "$restart_remaining" ]; do
+        restart_unit=${restart_remaining%%,*}
+        case "$restart_remaining" in
+          *,*) restart_remaining=${restart_remaining#*,} ;;
+          *) restart_remaining="" ;;
+        esac
+        install_restart_hook "/etc/systemd/system/$restart_unit.d/picus-restart-hook.conf" || return 1
+      done
+    fi
   fi
+  timeout 15 systemctl daemon-reload || return 1
+}
+
+restore_restart_hooks() {
+  restart_restore_failed=""
+  while IFS= read -r restart_hook; do
+    rm -f "$restart_hook" || restart_restore_failed=1
+    rmdir "${restart_hook%/*}" 2>/dev/null || true
+  done < "$RESTART_BACKUP/written" || restart_restore_failed=1
+  while IFS= read -r restart_hook; do
+    if ! mkdir -p "${restart_hook%/*}"; then
+      restart_restore_failed=1
+      continue
+    fi
+    if ! rm -f "$restart_hook" || ! cp -pP "$RESTART_BACKUP$restart_hook" "$restart_hook"; then
+      restart_restore_failed=1
+    fi
+  done < "$RESTART_BACKUP/paths" || restart_restore_failed=1
+  timeout 15 systemctl daemon-reload || restart_restore_failed=1
+  [ -z "$restart_restore_failed" ]
+}
+
+if ! backup_restart_hooks; then
+  echo "无法备份原来的重启钩子，未更改重启钩子。" >&2
+  exit 1
 fi
-if ! timeout 15 systemctl daemon-reload; then
-  remove_restart_hooks
-  timeout 15 systemctl daemon-reload || true
-  echo "重新加载 systemd 配置失败，重启钩子已全部移除，没有留下已安装的钩子。" >&2
+if ! apply_restart_hooks; then
+  if restore_restart_hooks; then
+    echo "重启钩子安装失败，已恢复原来的钩子" >&2
+  else
+    echo "重启钩子安装失败，恢复原来的钩子时也发生错误。" >&2
+  fi
   exit 1
 fi
 if [ -n "$RESTART_HOOKS" ]; then
   RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
 }重启钩子已覆盖 $RESTART_COUNT 个服务单元，将在各单元下一次启动、停止时生效；daemon-reload 不会重启服务，服务原有的单元文件没有改动。不带 --restart-hooks 重新运行安装脚本即可移除。"
 fi
-# SELinux: the hook runs the picus-edge binary (bin_t) in the unit's own domain and only writes to
-# the standard output systemd gave the unit; a domain not allowed to run it fails the "-" line only.
+# SELinux: the hook runs the picus-edge binary (bin_t) in the unit's own domain and sends to the
+# native journal socket, falling back to standard output if that is denied. A domain not allowed
+# to execute the binary fails the "-" line only.
 
 
 # BEGIN render_unit (the server's tests run this function on its own)

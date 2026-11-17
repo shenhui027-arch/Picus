@@ -64,7 +64,7 @@
     "count_only": "Only the count moved"
   },
   "precisionHint": {
-    "down_upper_bound": "A process without a supervisor: it is only known to have been gone by this time",
+    "down_upper_bound": "Only known to be gone by this time; the exact moment was not seen. Bare processes are looked at every 15 seconds, and several restarts in between count as one",
     "count_only": "Only the restart count went up; the down time is unknown, the up time is when this run started"
   },
   "form": {
@@ -94,7 +94,11 @@
       "gap_edge_down": "a stretch while the Edge was not running",
       "gap_journal_rotated": "the journal was rotated and cannot be read back",
       "gap_stream_failed": "a stretch while the event stream was broken",
-      "gap_buffer_lost": "a stretch whose records were dropped from a full buffer"
+      "gap_buffer_lost": "a stretch whose records were dropped from a full buffer",
+      "read_failed": "cannot read the listening processes",
+      "list_truncated": "too many objects in the cluster; only part was read",
+      "gap_pull_failed": "the cluster could not be read",
+      "retention": "older than the retention; records were cleaned up"
     }
   },
   "mark": {

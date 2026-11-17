@@ -19,9 +19,10 @@ type ClusterRestarts struct {
 	Containers []ContainerRestarts
 }
 
-// ContainerRestarts is one (non-init) container of one pod.
+// ContainerRestarts is one regular container or native sidecar of one pod.
 type ContainerRestarts struct {
 	Namespace, Pod, Container, Node string
+	PodUID                          string
 	// WorkloadKind and WorkloadName are the workload owning the pod (a Deployment through its
 	// ReplicaSet, a CronJob through its Job), as the pod list resolves it; empty for a pod no
 	// controller owns.
@@ -69,11 +70,12 @@ func (m *Module) Restarts(ctx context.Context) ([]ClusterRestarts, error) {
 			for j := range pods.l.items {
 				pod := pods.l.items[j].withOwner(owners)
 				for _, c := range pod.Containers {
-					if c.Init {
+					if c.Init && !c.Sidecar {
 						continue
 					}
 					it := ContainerRestarts{Namespace: pod.Namespace, Pod: pod.Name, Container: c.Name, Node: pod.Node,
-						Restarts: c.Restarts, State: c.State, StartedAt: c.StartedAt, LastTermination: c.LastTermination}
+						PodUID: pods.l.items[j].uid, Restarts: c.Restarts, State: c.State,
+						StartedAt: c.StartedAt, LastTermination: c.LastTermination}
 					if c.State == "waiting" {
 						it.Waiting = c.Reason
 					}

@@ -64,7 +64,7 @@
     "count_only": "僅見次數變化"
   },
   "precisionHint": {
-    "down_upper_bound": "沒有守護者的程序：只知道它在這個時間之前已經不在了",
+    "down_upper_bound": "只知道它在這個時間之前已經不在了，確切的掛掉時間沒看到；裸程序每 15 秒檢視一次，其間的多次重啟只記一次",
     "count_only": "只看到重啟次數增加，掛掉時間不知道；拉起時間是這次執行的開始時間"
   },
   "form": {
@@ -94,7 +94,11 @@
       "gap_edge_down": "Edge 沒有執行的時段",
       "gap_journal_rotated": "系統日誌已輪轉，讀不回",
       "gap_stream_failed": "事件流中斷的時段",
-      "gap_buffer_lost": "記錄積壓過多被丟棄的時段"
+      "gap_buffer_lost": "記錄積壓過多被丟棄的時段",
+      "read_failed": "讀不到監聽程序",
+      "list_truncated": "叢集物件太多，只讀到一部分",
+      "gap_pull_failed": "讀不到叢集的時段",
+      "retention": "早於保留期，記錄已清理"
     }
   },
   "mark": {

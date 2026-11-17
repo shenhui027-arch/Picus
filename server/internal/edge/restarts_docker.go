@@ -19,7 +19,7 @@ import (
 // The container watcher, on only when the owner turned container collection on, on the same socket
 // (containers.go). For the Docker Engine API (Docker, Podman) it follows
 //
-//	GET /events?since=<unix>&filters={"type":["container"],"event":["kill","oom","die","stop","start"]}
+//	GET /events?since=<unix>&filters={"type":["container"],"event":["kill","oom","die","stop","start","destroy"]}
 //
 // and turns each container's events into records:
 //
@@ -89,24 +89,30 @@ func newContainerMachine(runtime string) *containerMachine {
 //     stopped (reason "stopped" when the exit code was 0 or the signal TERM/KILL of the stop),
 //     auto otherwise; Name and Image from the attributes, Runtime m.runtime, Source backfill when
 //     backfill else passive, PrecisionExact. An auto one counts in autoSeen. Without a track nothing.
+//   - destroy: forgets the track and its autoSeen count.
 //
-// Tracks that were not stopped and are older than containerPendingFor (by event time) are dropped.
+// Tracks older than containerPendingFor (by event time) are dropped; stopped tracks last one hour.
 func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.RestartRecord, bool) {
 	if ev.Type != "container" || ev.Actor.Attributes["io.kubernetes.pod.name"] != "" {
 		return edgeproto.RestartRecord{}, false
 	}
 	switch ev.Action {
-	case "kill", "oom", "die", "stop", "start":
+	case "kill", "oom", "die", "stop", "start", "destroy":
 	default:
 		return edgeproto.RestartRecord{}, false
 	}
 	at := time.Unix(0, ev.TimeNano).UTC()
 	for id, t := range m.tracks {
-		if !t.stopped && at.Sub(t.downAt) > containerPendingFor {
+		if !t.stopped && at.Sub(t.downAt) > containerPendingFor || t.stopped && at.Sub(t.downAt) > time.Hour {
 			delete(m.tracks, id)
 		}
 	}
 	id, attrs := ev.Actor.ID, ev.Actor.Attributes
+	if ev.Action == "destroy" {
+		delete(m.tracks, id)
+		delete(m.autoSeen, id)
+		return edgeproto.RestartRecord{}, false
+	}
 	t := m.tracks[id]
 	if t == nil {
 		if ev.Action == "start" {
@@ -123,6 +129,7 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 		t.oom = true
 	case "die":
 		t.downAt = at
+		t.oom = t.oom || attrs["oomKilled"] == "true"
 		if n, err := strconv.Atoi(attrs["exitCode"]); err == nil {
 			t.exitCode = &n
 			if t.signal == "" && n > 128 && n <= 143 {
@@ -162,6 +169,54 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 	return edgeproto.RestartRecord{}, false
 }
 
+// waiting returns containers whose automatic restart has not completed before olderThan.
+func (m *containerMachine) waiting(olderThan time.Time) []string {
+	var ids []string
+	for id, t := range m.tracks {
+		if !t.stopped && t.downAt.Before(olderThan) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// gaveUp completes a pending automatic restart without an UpAt and forgets its track.
+func (m *containerMachine) gaveUp(id, name, image string) (edgeproto.RestartRecord, bool) {
+	t := m.tracks[id]
+	if t == nil {
+		return edgeproto.RestartRecord{}, false
+	}
+	delete(m.tracks, id)
+	r := edgeproto.RestartRecord{Form: edgeproto.FormContainer, Object: id, Name: name, Image: image,
+		Runtime: m.runtime, DownAt: &t.downAt, ExitCode: t.exitCode, Signal: t.signal, GaveUp: true,
+		Trigger: edgeproto.TriggerAuto, Reason: edgeproto.ReasonUnknown, Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionExact}
+	switch {
+	case t.oom:
+		r.Reason = edgeproto.ReasonOOMKill
+	case t.signal != "":
+		r.Reason = edgeproto.ReasonSignal
+	case t.exitCode != nil && *t.exitCode == 0:
+		r.Reason = edgeproto.ReasonSuccess
+	case t.exitCode != nil:
+		r.Reason = edgeproto.ReasonExitCode
+	}
+	if t.backfill {
+		r.Source = edgeproto.RestartBackfill
+	}
+	return r, true
+}
+
+// oldest is the earliest pending automatic restart, or zero when none is pending.
+func (m *containerMachine) oldest() time.Time {
+	var oldest time.Time
+	for _, t := range m.tracks {
+		if !t.stopped && (oldest.IsZero() || t.downAt.Before(oldest)) {
+			oldest = t.downAt
+		}
+	}
+	return oldest
+}
+
 // containerCount is one container's restart counter as inspect gives it.
 type containerCount struct {
 	ID, Name, Image string
@@ -172,14 +227,21 @@ type containerCount struct {
 
 // reconcile compares counters with the last ones (known, by id) and returns the count-only records
 // for restarts the events missed, and the counters to remember. A container not in known is only
-// remembered. For one whose counter rose by d with s auto records seen (autoSeen, then reset), d-s
+// remembered. For one whose counter rose by d with s auto records seen (autoSeen, then cleared), d-s
 // > 0 makes one record: UpAt StartedAt, no DownAt, trigger auto, reason unknown, Restarts the
 // counter, Missed d-s-1, Source passive (backfill when backfill), PrecisionCountOnly. Kubernetes
-// containers are skipped. Containers no longer listed are forgotten.
-func (m *containerMachine) reconcile(now []containerCount, known map[string]int, backfill bool) ([]edgeproto.RestartRecord, map[string]int) {
+// containers are skipped. A start newer than at minus ten seconds keeps its old counter and
+// autoSeen so that live events can arrive first. Containers no longer listed are forgotten.
+func (m *containerMachine) reconcile(now []containerCount, known map[string]int, backfill bool, at time.Time) ([]edgeproto.RestartRecord, map[string]int) {
 	out, next := []edgeproto.RestartRecord{}, map[string]int{}
 	for _, c := range now {
 		if c.Kubernetes {
+			continue
+		}
+		if c.StartedAt.After(at.Add(-10 * time.Second)) {
+			if old, ok := known[c.ID]; ok {
+				next[c.ID] = old
+			}
 			continue
 		}
 		next[c.ID] = c.Restarts
@@ -195,8 +257,8 @@ func (m *containerMachine) reconcile(now []containerCount, known map[string]int,
 				out = append(out, r)
 			}
 		}
+		delete(m.autoSeen, c.ID)
 	}
-	m.autoSeen = map[string]int{}
 	return out, next
 }
 
@@ -279,13 +341,16 @@ func containerObserver(ctx context.Context, cfg ContainerConfig) (edgeproto.Rest
 // it), and every containerCountEvery (the first time 30 seconds after the start, so the replayed
 // events are counted first) reconciles the counters, storing them in the state. A broken stream
 // turns the observer to stream_failed and is reopened after a doubling wait (5 s to 1 min) since the
-// last event's time; the counters cover what it missed. backfill = the event is older than the
-// watcher's start. A live (not backfill) record gets Restarts from a quick inspect of the container.
+// last event's time; the interruption is a gap and counters cover missed restarts. backfill = the
+// event is older than the watcher's start. A live record gets Restarts and, within five seconds of
+// its event time, UpAt from inspect. Pending restarts hold the catch-up watermark; replay holds it
+// at from until a live event arrives or no event has arrived for five seconds. Counter checks also
+// inspect pending restarts older than thirty seconds for exhausted restart policies.
 func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cfg ContainerConfig, from time.Time, log *slog.Logger) {
 	o, socket, name := containerObserver(ctx, cfg)
 	l.observe(o)
-	// A runtime that does not answer yet (starting, restarting) is asked again.
-	for o.Reason == edgeproto.ObserverStreamFailed {
+	// A missing runtime or one that does not answer yet is asked again.
+	for o.Reason == edgeproto.ObserverStreamFailed || o.Reason == edgeproto.ObserverRuntimeNotFound {
 		select {
 		case <-ctx.Done():
 			return
@@ -295,9 +360,19 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		l.observe(o)
 	}
 	if !o.Observable {
+		l.hold(edgeproto.FormContainer, time.Time{})
 		return
 	}
 	started := time.Now().UTC()
+	replaying := !from.IsZero()
+	var replayTimer *time.Timer
+	var replayIdle <-chan time.Time
+	if replaying {
+		l.hold(edgeproto.FormContainer, from)
+		replayTimer = time.NewTimer(5 * time.Second)
+		replayIdle = replayTimer.C
+		defer replayTimer.Stop()
+	}
 	if from.IsZero() {
 		from = started
 	}
@@ -314,7 +389,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		defer close(done)
 		last, wait := from, 5*time.Second
 		for streamCtx.Err() == nil {
-			filters := `{"type":["container"],"event":["kill","oom","die","stop","start"]}`
+			filters := `{"type":["container"],"event":["kill","oom","die","stop","start","destroy"]}`
 			q := url.Values{"since": {strconv.FormatInt(last.Unix(), 10)}, "filters": {filters}}
 			req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, "http://docker/events?"+q.Encode(), nil)
 			var resp *http.Response
@@ -376,39 +451,74 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	first := true
+	var lastEvent, interruptedAt, interruptedFrom time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case ev := <-events:
-			backfill := time.Unix(0, ev.TimeNano).Before(started)
+			lastEvent = time.Unix(0, ev.TimeNano).UTC()
+			backfill := lastEvent.Before(started)
+			if replaying {
+				if !backfill {
+					replaying, replayIdle = false, nil
+					replayTimer.Stop()
+				} else {
+					replayTimer.Reset(5 * time.Second)
+				}
+			}
 			if r, ok := m.feed(ev, backfill); ok {
 				if !backfill {
 					inspectCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 					var detail struct {
 						Restarts int `json:"RestartCount"`
+						State    struct {
+							StartedAt time.Time `json:"StartedAt"`
+						} `json:"State"`
 					}
 					if dockerGet(inspectCtx, client, "/containers/"+url.PathEscape(r.Object)+"/json", &detail) == nil {
 						r.Restarts = &detail.Restarts
+						if delta := detail.State.StartedAt.Sub(*r.UpAt); delta >= -5*time.Second && delta <= 5*time.Second {
+							r.UpAt = &detail.State.StartedAt
+						}
 					}
 					stop()
 				}
 				l.add(r)
 			}
+			pending := m.oldest()
+			if replaying && (pending.IsZero() || from.Before(pending)) {
+				pending = from
+			}
+			l.hold(edgeproto.FormContainer, pending)
 		case err := <-failures:
 			o.Observable, o.Reason, o.Detail = err == nil, "", ""
 			if err != nil {
 				o.Reason, o.Detail = edgeproto.ObserverStreamFailed, err.Error()
+				if interruptedAt.IsZero() {
+					interruptedAt = time.Now().UTC()
+					interruptedFrom = lastEvent
+					if interruptedFrom.IsZero() {
+						interruptedFrom = interruptedAt
+					}
+				}
+			} else if !interruptedAt.IsZero() {
+				l.gap(edgeproto.RestartGap{Form: edgeproto.FormContainer, From: interruptedFrom, To: time.Now().UTC(), Reason: "stream_failed"})
+				interruptedAt, interruptedFrom = time.Time{}, time.Time{}
 			}
 			l.observe(o)
+		case <-replayIdle:
+			replaying, replayIdle = false, nil
+			l.hold(edgeproto.FormContainer, m.oldest())
 		case <-timer.C:
+			at := time.Now().UTC()
 			counts, err := dockerCounts(ctx, socket)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Warn("读取容器重启计数失败", "error", err)
 				}
 			} else {
-				records, next := m.reconcile(counts, known, first)
+				records, next := m.reconcile(counts, known, first, at)
 				for _, r := range records {
 					l.add(r)
 				}
@@ -417,6 +527,51 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					log.Warn("保存容器重启计数失败", "error", err)
 				}
 			}
+			for _, id := range m.waiting(at.Add(-30 * time.Second)) {
+				inspectCtx, stop := context.WithTimeout(ctx, containersDeadline)
+				var detail struct {
+					Name         string `json:"Name"`
+					RestartCount int    `json:"RestartCount"`
+					Config       struct {
+						Image string `json:"Image"`
+					} `json:"Config"`
+					State struct {
+						Running    bool `json:"Running"`
+						Restarting bool `json:"Restarting"`
+					} `json:"State"`
+					HostConfig struct {
+						RestartPolicy struct {
+							Name              string `json:"Name"`
+							MaximumRetryCount int    `json:"MaximumRetryCount"`
+						} `json:"RestartPolicy"`
+					} `json:"HostConfig"`
+				}
+				err := dockerGet(inspectCtx, client, "/containers/"+url.PathEscape(id)+"/json", &detail)
+				stop()
+				if err != nil {
+					if strings.HasPrefix(err.Error(), "404 ") {
+						delete(m.tracks, id)
+					}
+					continue
+				}
+				policy := detail.HostConfig.RestartPolicy
+				exit := m.tracks[id].exitCode
+				// No policy, or on-failure after a clean exit: an ordinary exit, nothing will restart it.
+				if policy.Name == "" || policy.Name == "no" ||
+					policy.Name == "on-failure" && !detail.State.Running && !detail.State.Restarting && exit != nil && *exit == 0 {
+					delete(m.tracks, id)
+				} else if !detail.State.Running && !detail.State.Restarting && policy.Name == "on-failure" && policy.MaximumRetryCount > 0 && detail.RestartCount >= policy.MaximumRetryCount {
+					if r, ok := m.gaveUp(id, strings.TrimPrefix(detail.Name, "/"), detail.Config.Image); ok {
+						r.Restarts = &detail.RestartCount
+						l.add(r)
+					}
+				}
+			}
+			pending := m.oldest()
+			if replaying && (pending.IsZero() || from.Before(pending)) {
+				pending = from
+			}
+			l.hold(edgeproto.FormContainer, pending)
 			timer.Reset(containerCountEvery)
 		}
 	}

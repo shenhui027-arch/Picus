@@ -1,0 +1,78 @@
+package restarts
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"picus/internal/edgeproto"
+	"picus/internal/kube"
+)
+
+// A clean exit the restart policy brought back is abnormal; one a person or a timer ran is not.
+func TestAbnormalCleanExit(t *testing.T) {
+	for _, c := range []struct {
+		trigger string
+		want    bool
+	}{{"auto", true}, {"unknown", false}, {"manual", false}} {
+		if got := abnormal(Record{Reason: "success", Trigger: c.trigger}); got != c.want {
+			t.Errorf("success/%s: abnormal %v, want %v", c.trigger, got, c.want)
+		}
+	}
+}
+
+// A pod recreated under the same name starts its counter again; a truncated list forgets nobody.
+func TestKubeRecordsPodUIDAndTruncation(t *testing.T) {
+	up := time.Now().UTC().Add(-time.Minute)
+	item := kube.ContainerRestarts{Namespace: "ns", Pod: "db-0", Container: "main", PodUID: "uid-2", Restarts: 2, State: "running", StartedAt: &up}
+	prev := kubeCursor{Containers: map[string]kubeSeen{"ns/db-0/main": {Restarts: 12, UID: "uid-1", Open: true}, "ns/other/main": {Restarts: 1}}}
+	out, next := kubeRecords(kube.ClusterRestarts{ClusterID: 1, Containers: []kube.ContainerRestarts{item}}, prev, true)
+	if len(out) != 1 || *out[0].Restarts != 2 || out[0].Missed != 1 || next.Containers["ns/db-0/main"].UID != "uid-2" {
+		t.Fatalf("records %+v, next %+v", out, next)
+	}
+	if _, kept := next.Containers["ns/other/main"]; kept {
+		t.Fatal("a complete list forgets containers no longer listed")
+	}
+	_, next = kubeRecords(kube.ClusterRestarts{ClusterID: 1, Truncated: true, Containers: []kube.ContainerRestarts{item}}, prev, true)
+	if _, kept := next.Containers["ns/other/main"]; !kept {
+		t.Fatal("a truncated list keeps the counters it did not return")
+	}
+}
+
+// Through moves only once every page is in, and coverage reports it; a window before the retained
+// history is a gap.
+func TestThroughAndRetention(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	first, last := *ago(10 * time.Minute), *ago(time.Minute)
+	f := e.online(func(p edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
+		if p.After == 0 {
+			return edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{crash(1, ago(30*time.Minute), ago(29*time.Minute))},
+				More: true, Through: first, Observers: observedAll}, nil
+		}
+		return edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Through: last, Observers: observedAll}, nil
+	})
+	if err := e.m.pullEdge(ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	var cursor edgeCursor
+	if _, _, err := loadCursor(ctx, testPool, deviceHost(e.deviceID), &cursor); err != nil || !cursor.Through.Equal(last) || cursor.After != 1 {
+		t.Fatalf("cursor %+v, %v", cursor, err)
+	}
+	c, err := e.m.Coverage(ctx, time.Now().Add(-time.Hour), time.Now(), []ObjectRef{{DeviceID: e.deviceID}})
+	if err != nil || c.Through == nil || !c.Through.Equal(last) {
+		t.Fatalf("coverage %+v, %v", c, err)
+	}
+	old := time.Now().Add(-time.Duration(e.m.opts.Config.RetentionDays+1) * 24 * time.Hour)
+	c, err = e.m.Coverage(ctx, old, old.Add(time.Hour), []ObjectRef{{DeviceID: e.deviceID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retention := false
+	for _, g := range c.Missing {
+		retention = retention || g.Reason == "retention"
+	}
+	if !retention || c.State == CoverageObserved {
+		t.Fatalf("coverage before the retention: %+v", c)
+	}
+}

@@ -109,14 +109,17 @@ func (m *Module) RestartsBetween(ctx context.Context, from, to time.Time, object
 
 // Coverage says whether [from, to) was watched for the objects. The hosts and forms that matter:
 // a Key's own (from the key), a DeviceID's three forms (systemd, container, process), a ClusterID's
-// pod form, and for a NodeID the hosts and forms of the records linked to it (none known: it adds
-// nothing). An observer that is not_applicable does not matter (nothing of that form can restart
+// pod form, and for a NodeID its topology scope and the hosts and forms of the records linked to
+// it. An observer that is not_applicable does not matter (nothing of that form can restart
 // there). For each that matters, it is missing when: there is no observer row or the observer is
 // not observable now (Reason the observer's), the window starts before first_observed_at
 // (not_observed_yet), a gap overlaps the window ("gap:<reason>", with its From and To), or the
-// host's cursor was last pulled more than two pull intervals before to (not_pulled). HostName comes from the devices list and
-// the records' host attribute. State: unknown when nothing matters, observed when nothing is
-// missing, unobservable when every one that matters is missing, partial otherwise.
+// host's cursor was last pulled more than two pull intervals before to (not_pulled). A window
+// starting before the retention boundary also has a retention gap per needed form. Through is the
+// oldest catch-up time of the needed hosts with cursors: the Edge's Through (pulled_at for older
+// Edges), or pulled_at for a cluster. HostName comes from the devices list and the records' host
+// attribute. State: unknown when nothing matters, observed when nothing is missing, unobservable
+// when every one that matters is missing, partial otherwise.
 func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []ObjectRef) (Coverage, error) {
 	out := Coverage{State: CoverageUnknown, Missing: []CoverageGap{}}
 	if len(objects) == 0 {
@@ -155,6 +158,19 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 		}
 	}
 	if len(nodes) > 0 {
+		scopes, err := m.topology.RestartScopes(ctx, nodes)
+		if err != nil {
+			return out, err
+		}
+		for _, scope := range scopes {
+			for _, form := range scope.Forms {
+				if form == FormPod {
+					needed[[2]string{clusterHost(scope.ClusterID), form}] = true
+				} else {
+					needed[[2]string{deviceHost(scope.DeviceID), form}] = true
+				}
+			}
+		}
 		rows, err := m.pool.Query(ctx, `SELECT DISTINCT device_id, cluster_id, form, COALESCE(attrs->>'host', '')
 			FROM restart_records WHERE node_id = ANY($1::bigint[])`, nodes)
 		if err != nil {
@@ -203,21 +219,44 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 		hosts = append(hosts, host)
 	}
 	rows, err := m.pool.Query(ctx, `SELECT o.host, o.form, o.observable, o.reason, o.detail, o.hooks,
-		o.first_observed_at, o.checked_at, c.pulled_at FROM restart_observers o
-		LEFT JOIN restart_cursors c ON c.scope = o.host WHERE o.host = ANY($1::text[])`, hosts)
+		o.first_observed_at, o.checked_at FROM restart_observers o WHERE o.host = ANY($1::text[])`, hosts)
 	if err != nil {
 		return out, err
 	}
 	observers := map[[2]string]Observer{}
-	pulled := map[string]*time.Time{}
 	for rows.Next() {
 		var o Observer
-		var at *time.Time
-		if err := rows.Scan(&o.Host, &o.Form, &o.Observable, &o.Reason, &o.Detail, &o.Hooks, &o.FirstObservedAt, &o.CheckedAt, &at); err != nil {
+		if err := rows.Scan(&o.Host, &o.Form, &o.Observable, &o.Reason, &o.Detail, &o.Hooks, &o.FirstObservedAt, &o.CheckedAt); err != nil {
 			rows.Close()
 			return out, err
 		}
-		observers[[2]string{o.Host, o.Form}], pulled[o.Host] = o, at
+		observers[[2]string{o.Host, o.Form}] = o
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	rows, err = m.pool.Query(ctx, `SELECT scope, state, pulled_at FROM restart_cursors WHERE scope = ANY($1::text[])`, hosts)
+	if err != nil {
+		return out, err
+	}
+	pulled := map[string]*time.Time{}
+	for rows.Next() {
+		var host string
+		var cursor edgeCursor
+		var at time.Time
+		if err := rows.Scan(&host, &cursor, &at); err != nil {
+			rows.Close()
+			return out, err
+		}
+		pulled[host] = &at
+		through := at
+		if strings.HasPrefix(host, "device:") && !cursor.Through.IsZero() {
+			through = cursor.Through
+		}
+		if out.Through == nil || through.Before(*out.Through) {
+			out.Through = &through
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -270,6 +309,7 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 		names[deviceHost(d.ID)] = d.Name
 	}
 	matters, missing := 0, 0
+	retained := time.Now().UTC().Add(-time.Duration(m.opts.Config.RetentionDays) * 24 * time.Hour)
 	for _, key := range forms {
 		o, exists := observers[key]
 		if exists && o.Reason == "not_applicable" {
@@ -279,6 +319,9 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 		before := len(out.Missing)
 		add := func(reason, detail string, start, end *time.Time) {
 			out.Missing = append(out.Missing, CoverageGap{Host: key[0], HostName: names[key[0]], Form: key[1], Reason: reason, Detail: detail, From: start, To: end})
+		}
+		if from.Before(retained) {
+			add("retention", "", &from, &retained)
 		}
 		if !exists {
 			add("not_observed_yet", "", nil, nil)
@@ -292,7 +335,7 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 				g.HostName = names[key[0]]
 				out.Missing = append(out.Missing, g)
 			}
-			// A host read within the last two pulls is caught up: what it holds since is at most that old.
+			// State uses the last successful pull; Through separately reports unfinished observation.
 			if at := pulled[key[0]]; at == nil || at.Before(to.Add(-2*pullInterval)) {
 				add("not_pulled", "", at, &to)
 			}

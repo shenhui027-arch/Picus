@@ -3,7 +3,9 @@ package edge
 import (
 	"fmt"
 	"io"
+	"net"
 	"strings"
+	"time"
 )
 
 // The picus restart hook. The owner may install it into chosen units (install.sh --restart-hooks):
@@ -14,11 +16,12 @@ import (
 //	ExecStopPost=-/usr/local/bin/picus-edge restart-hook stop %n
 //
 // ExecStopPost= runs after every stop, a crash included; the leading "-" keeps a failing hook from
-// failing the service. The hook prints one line to its standard output, which systemd hands to the
-// journal under the unit (trusted _SYSTEMD_UNIT), so the line is kept even while the Edge is not
-// running and every one of many quick restarts is recorded. systemd 232+ gives ExecStopPost= the
-// result in SERVICE_RESULT, EXIT_CODE and EXIT_STATUS; on older ones the line carries only the
-// phase and the Edge takes the rest from the service manager's own messages.
+// failing the service. The hook sends its line directly to journald's native socket, which records
+// the sender's trusted _EXE and _SYSTEMD_UNIT independently of the unit's output settings. It stays
+// alive briefly after sending so journald can read those fields; only a failed send falls back to
+// standard output. The line is kept even while the Edge is not running. systemd 232+ gives
+// ExecStopPost= the result in SERVICE_RESULT, EXIT_CODE and EXIT_STATUS; a stop line without any
+// result fields is ignored by the watcher.
 
 // RestartHookCommand is the first argument that makes picus-edge the restart hook.
 const RestartHookCommand = "restart-hook"
@@ -26,8 +29,12 @@ const RestartHookCommand = "restart-hook"
 // restartHookPrefix starts every hook line.
 const restartHookPrefix = "picus-restart-hook "
 
-// RunRestartHook prints the hook line for args (phase "start" or "stop", then the unit name) and
-// returns the exit status: 0, or 2 for bad arguments (nothing printed). The line is
+var journalSocket = "/run/systemd/journal/socket"
+var restartHookLinger = 200 * time.Millisecond
+
+// RunRestartHook sends the hook line for args (phase "start" or "stop", then the unit name) to
+// journald, falling back to out on a failed send. It returns 0, or 2 for bad arguments (nothing
+// sent or printed). The line is
 //
 //	picus-restart-hook phase=stop unit=nginx.service result=signal code=killed status=KILL
 //
@@ -43,6 +50,14 @@ func RunRestartHook(args []string, getenv func(string) string, out io.Writer) in
 			line += " " + field.key + "=" + value
 		}
 	}
+	if conn, err := net.Dial("unixgram", journalSocket); err == nil {
+		_, err = conn.Write([]byte("MESSAGE=" + line + "\nSYSLOG_IDENTIFIER=picus-restart-hook\nPRIORITY=6\n"))
+		_ = conn.Close()
+		if err == nil {
+			time.Sleep(restartHookLinger)
+			return 0
+		}
+	}
 	fmt.Fprintln(out, line)
 	return 0
 }
@@ -52,7 +67,7 @@ type restartHookLine struct {
 	phase, unit, result, code, status string
 }
 
-// parseRestartHookLine reads a line RunRestartHook printed; ok is false for anything else.
+// parseRestartHookLine reads a line RunRestartHook emitted; ok is false for anything else.
 func parseRestartHookLine(text string) (restartHookLine, bool) {
 	var line restartHookLine
 	if !strings.HasPrefix(text, restartHookPrefix) {
@@ -100,7 +115,7 @@ func restartUnitName(unit string) bool {
 		return false
 	}
 	for _, c := range unit {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("@_.:-", c)) {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("@_.:-\\", c)) {
 			return false
 		}
 	}

@@ -3,6 +3,7 @@ package restarts
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -19,8 +20,9 @@ import (
 
 // edgeCursor is where the server stands with one Edge (restart_cursors.state).
 type edgeCursor struct {
-	Epoch string `json:"epoch"`
-	After uint64 `json:"after"`
+	Epoch   string    `json:"epoch"`
+	After   uint64    `json:"after"`
+	Through time.Time `json:"through"`
 }
 
 // kubeCursor is the restart counters of one cluster as last read (restart_cursors.state).
@@ -30,7 +32,8 @@ type kubeCursor struct {
 }
 
 type kubeSeen struct {
-	Restarts int32 `json:"restarts"`
+	Restarts int32  `json:"restarts"`
+	UID      string `json:"uid,omitempty"`
 	// Open: the last record has no up time yet (the container was waiting); it is reported again,
 	// with the up time, once the container runs.
 	Open bool `json:"open,omitempty"`
@@ -72,54 +75,68 @@ func (m *Module) pullEdges(ctx context.Context) {
 
 // pullEdge reads one Edge up to date: up to maxPullsPerRound calls of restarts.list (callTimeout
 // each) from the stored cursor while the answer says More. Each answer is stored in one
-// transaction: every record (edgeRecord, linkNode, insertRecord, then raise for a new one), the
-// observers (saveObservers), the gaps (saveGaps), a buffer_lost gap of every form when Lost (from
-// the previous pulled_at to the oldest record of the answer, or now), and the cursor (Epoch, last
-// Seq; pulled_at = now).
+// transaction after records and topology links are prepared: records, observers, gaps, and the
+// cursor (Epoch, last Seq, Through once the last page is in; pulled_at = now). The transaction serializes this host and
+// discards the answer if another collector has moved its cursor while the call was in flight.
 //
 // An "unsupported method" error stores edge_outdated observers for the three forms (detail the Edge
 // version) and touches the cursor's pulled_at, so that coverage says why; any other call error is
 // returned and stores nothing.
 func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	host := deviceHost(d.ID)
-	var cursor edgeCursor
-	pulledAt, _, err := loadCursor(ctx, m.pool, host, &cursor)
-	if err != nil {
-		return err
-	}
 	for range maxPullsPerRound {
+		var cursor edgeCursor
+		pulledAt, found, err := loadCursor(ctx, m.pool, host, &cursor)
+		if err != nil {
+			return err
+		}
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		raw, err := m.devices.Call(callCtx, d.ID, edgeproto.MethodRestartsList,
 			edgeproto.RestartsListParams{Epoch: cursor.Epoch, After: cursor.After})
 		cancel()
-		if err != nil {
+		var answer edgeproto.RestartsList
+		outdated := err != nil
+		if outdated {
 			if !strings.HasPrefix(err.Error(), "unsupported method") {
 				return err
 			}
-			return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-				observers := []edgeproto.RestartObserver{}
-				for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
-					observers = append(observers, edgeproto.RestartObserver{Form: form, Reason: "edge_outdated", Detail: d.EdgeVersion})
-				}
-				if err := saveObservers(ctx, tx, host, observers); err != nil {
-					return err
-				}
-				return touchCursor(ctx, tx, host)
-			})
-		}
-		var answer edgeproto.RestartsList
-		if err := json.Unmarshal(raw, &answer); err != nil {
+			for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
+				answer.Observers = append(answer.Observers, edgeproto.RestartObserver{Form: form, Reason: "edge_outdated", Detail: d.EdgeVersion})
+			}
+		} else if err := json.Unmarshal(raw, &answer); err != nil {
 			return err
 		}
 		next := cursor
 		if answer.Epoch != next.Epoch {
 			next = edgeCursor{Epoch: answer.Epoch}
 		}
-		now := time.Now().UTC()
+		// Through holds once every page is in: until then the earlier mark stands.
+		next.Through = cursor.Through
+		if !answer.More {
+			next.Through = answer.Through
+		}
+		records := make([]Record, 0, len(answer.Records))
+		for _, item := range answer.Records {
+			r := edgeRecord(d, item)
+			m.linkNode(ctx, &r)
+			records = append(records, r)
+			next.After = item.Seq
+		}
+		advanced := false
 		err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-			for _, item := range answer.Records {
-				r := edgeRecord(d, item)
-				m.linkNode(ctx, &r)
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('restarts:' || $1))`, host); err != nil {
+				return err
+			}
+			var current edgeCursor
+			currentAt, currentFound, err := loadCursor(ctx, tx, host, &current)
+			if err != nil {
+				return err
+			}
+			if currentFound != found || !currentAt.Equal(pulledAt) || current != cursor {
+				advanced = true
+				return nil
+			}
+			for _, r := range records {
 				stored, fresh, err := insertRecord(ctx, tx, r)
 				if err != nil {
 					return err
@@ -127,37 +144,22 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 				if err := m.raiseOrSettle(ctx, tx, stored, fresh); err != nil {
 					return err
 				}
-				next.After = item.Seq
 			}
 			if err := saveObservers(ctx, tx, host, answer.Observers); err != nil {
 				return err
 			}
-			gaps := append([]edgeproto.RestartGap{}, answer.Gaps...)
-			if answer.Lost {
-				until := now
-				for _, item := range answer.Records {
-					at := item.UpAt
-					if at == nil {
-						at = item.DownAt
-					}
-					if at != nil && at.Before(until) {
-						until = *at
-					}
-				}
-				for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
-					gaps = append(gaps, edgeproto.RestartGap{Form: form, From: pulledAt, To: until, Reason: "buffer_lost"})
-				}
-			}
-			if err := saveGaps(ctx, tx, host, gaps); err != nil {
+			if err := saveGaps(ctx, tx, host, answer.Gaps); err != nil {
 				return err
+			}
+			if outdated {
+				return touchCursor(ctx, tx, host)
 			}
 			return saveCursor(ctx, tx, host, next)
 		})
 		if err != nil {
 			return err
 		}
-		cursor, pulledAt = next, now
-		if !answer.More {
+		if advanced || outdated || !answer.More {
 			break
 		}
 	}
@@ -256,11 +258,44 @@ func (m *Module) linkNode(ctx context.Context, r *Record) {
 	}
 }
 
-// pullKube reads every cluster through k and stores, per cluster in one transaction, the records
-// kubeRecords makes (linkNode, insertRecord, raise for a new one), the pod observer (observable
-// unless the cluster could not be read: then its reason code, and nothing else changes), and the
-// cursor (pulled_at = now). Clusters no longer configured lose their observers and cursors.
+// pullKube snapshots cursors before reading clusters, then prepares records and topology links
+// before serializing each cluster's writes in one transaction. A changed cursor discards the
+// batch. Failed reads save the observer and a gap
+// since the last pull; successful reads also store records and advance the cursor. A truncated
+// list keeps unseen counters and marks the observer unobservable. Removed clusters are forgotten.
 func (m *Module) pullKube(ctx context.Context, k Kube) {
+	rows, err := m.pool.Query(ctx, `SELECT scope, state, pulled_at FROM restart_cursors WHERE starts_with(scope, 'kube:')`)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("读取集群重启游标失败", "error", err)
+		}
+		return
+	}
+	cursors := map[string]kubeCursor{}
+	pulled := map[string]time.Time{}
+	for rows.Next() {
+		var host string
+		var data []byte
+		var at time.Time
+		if err = rows.Scan(&host, &data, &at); err != nil {
+			break
+		}
+		var cursor kubeCursor
+		if err = json.Unmarshal(data, &cursor); err != nil {
+			break
+		}
+		cursors[host], pulled[host] = cursor, at
+	}
+	rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("读取集群重启游标失败", "error", err)
+		}
+		return
+	}
 	clusters, err := k.Restarts(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -272,20 +307,41 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 	for _, c := range clusters {
 		host := clusterHost(c.ClusterID)
 		keep = append(keep, host)
-		err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-			o := edgeproto.RestartObserver{Form: FormPod, Observable: c.Err == nil}
-			if c.Err != nil {
-				o.Reason = c.Err.Code
-				return saveObservers(ctx, tx, host, []edgeproto.RestartObserver{o})
+		prev, found := cursors[host]
+		pulledAt := pulled[host]
+		records, next := kubeRecords(c, prev, found)
+		for i := range records {
+			m.linkNode(ctx, &records[i])
+		}
+		o := edgeproto.RestartObserver{Form: FormPod, Observable: c.Err == nil && !c.Truncated}
+		if c.Err != nil {
+			o.Reason = c.Err.Code
+		} else if c.Truncated {
+			o.Reason = "list_truncated"
+		}
+		now := time.Now().UTC()
+		err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('restarts:' || $1))`, host); err != nil {
+				return err
 			}
-			var prev kubeCursor
-			_, found, err := loadCursor(ctx, tx, host, &prev)
+			var current kubeCursor
+			currentAt, currentFound, err := loadCursor(ctx, tx, host, &current)
 			if err != nil {
 				return err
 			}
-			records, next := kubeRecords(c, prev, found)
+			if currentFound != found || !currentAt.Equal(pulledAt) || !maps.Equal(current.Containers, prev.Containers) {
+				return nil
+			}
+			if c.Err != nil {
+				if err := saveObservers(ctx, tx, host, []edgeproto.RestartObserver{o}); err != nil {
+					return err
+				}
+				if !pulledAt.IsZero() {
+					return saveGaps(ctx, tx, host, []edgeproto.RestartGap{{Form: FormPod, From: pulledAt, To: now, Reason: "pull_failed"}})
+				}
+				return nil
+			}
 			for _, r := range records {
-				m.linkNode(ctx, &r)
 				stored, fresh, err := insertRecord(ctx, tx, r)
 				if err != nil {
 					return err
@@ -315,7 +371,7 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 // time a cluster is read: every counter is only remembered, nothing is recorded (the restarts
 // before are not known well enough to alert on). After that, for each container:
 //
-//   - not seen before (a pod created since the last read): as if its counter went up from 0.
+//   - not seen before, or the pod UID changed: as if its counter went up from 0.
 //   - counter went up by d: one record. DownAt = LastTermination.FinishedAt, UpAt = StartedAt when
 //     running (else nil, and Open), ExitCode and Signal from LastTermination, Reason from its
 //     reason (OOMKilled -> oom-kill, Completed -> success, a signal -> signal, Error or anything
@@ -326,13 +382,19 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 //     fills it in), Open cleared.
 //
 // A record needs DownAt or UpAt; one that would have neither is not made. Containers no longer
-// listed are forgotten.
+// listed are forgotten unless the list was truncated, in which case their old counters remain.
 func kubeRecords(c kube.ClusterRestarts, prev kubeCursor, found bool) ([]Record, kubeCursor) {
 	out, next := []Record{}, kubeCursor{Containers: map[string]kubeSeen{}}
+	if c.Truncated {
+		maps.Copy(next.Containers, prev.Containers)
+	}
 	for _, item := range c.Containers {
 		key := item.Namespace + "/" + item.Pod + "/" + item.Container
 		old := prev.Containers[key]
-		seen := kubeSeen{Restarts: item.Restarts}
+		if old.UID != "" && old.UID != item.PodUID {
+			old = kubeSeen{}
+		}
+		seen := kubeSeen{Restarts: item.Restarts, UID: item.PodUID}
 		delta := int(item.Restarts - old.Restarts)
 		pending := delta == 0 && old.Open
 		if found && (delta > 0 || pending) {

@@ -20,10 +20,13 @@ func pid1(unit string, offset time.Duration, message string, fields map[string]s
 	return e
 }
 
-// hookEntry is a restart hook line as it reaches the journal from the unit's own output.
+// testSelf stands for the Edge's own executable, as journald records it in _EXE.
+const testSelf = "/usr/local/bin/picus-edge"
+
+// hookEntry is a restart hook line as journald records it from the hook: _EXE the Edge's binary.
 func hookEntry(systemdUnit string, offset time.Duration, line string) journalEntry {
 	raw, _ := json.Marshal(line)
-	return journalEntry{PID: "4242", SystemdUnit: systemdUnit, Identifier: "picus-edge",
+	return journalEntry{PID: "4242", SystemdUnit: systemdUnit, Exe: testSelf, Identifier: "picus-restart-hook",
 		Realtime: strconv.FormatInt(t0.Add(offset).UnixMicro(), 10), Message: raw}
 }
 
@@ -32,7 +35,7 @@ func replay(entries []journalEntry, backfill bool) []edgeproto.RestartRecord {
 	m := newJournalMachine()
 	var out []edgeproto.RestartRecord
 	for _, e := range entries {
-		ev, ok := classifyJournal(e)
+		ev, ok := classifyJournal(e, testSelf)
 		if !ok {
 			continue
 		}
@@ -145,10 +148,10 @@ func TestJournalGaveUp(t *testing.T) {
 func TestJournalHookTrustAndMerge(t *testing.T) {
 	unit := "api.service"
 	stop := "picus-restart-hook phase=stop unit=api.service result=signal code=killed status=SEGV"
-	if _, ok := classifyJournal(hookEntry("evil.service", 0, stop)); ok {
+	if _, ok := classifyJournal(hookEntry("evil.service", 0, stop), testSelf); ok {
 		t.Fatal("a hook line under another unit must not count")
 	}
-	if _, ok := classifyJournal(hookEntry("picus-edge.service", 0, `{"level":"INFO","msg":"tunnel connected"}`)); ok {
+	if _, ok := classifyJournal(hookEntry("picus-edge.service", 0, `{"level":"INFO","msg":"tunnel connected"}`), testSelf); ok {
 		t.Fatal("the Edge's own log lines must not count")
 	}
 	got := replay([]journalEntry{
@@ -225,11 +228,11 @@ func TestContainerEvents(t *testing.T) {
 func TestContainerCountsFillWhatEventsMissed(t *testing.T) {
 	m := newContainerMachine("docker")
 	first := []containerCount{{ID: "c1", Name: "web", Restarts: 2, StartedAt: t0}}
-	if records, known := m.reconcile(first, nil, false); len(records) != 0 || known["c1"] != 2 {
+	if records, known := m.reconcile(first, nil, false, t0.Add(time.Hour)); len(records) != 0 || known["c1"] != 2 {
 		t.Fatalf("first look: %+v %v", records, known)
 	}
 	later := []containerCount{{ID: "c1", Name: "web", Restarts: 5, StartedAt: t0.Add(time.Minute)}}
-	records, known := m.reconcile(later, map[string]int{"c1": 2}, false)
+	records, known := m.reconcile(later, map[string]int{"c1": 2}, false, t0.Add(time.Hour))
 	if len(records) != 1 || records[0].Precision != edgeproto.PrecisionCountOnly || records[0].Missed != 2 || records[0].DownAt != nil ||
 		!sameTime(records[0].UpAt, at(time.Minute)) || known["c1"] != 5 {
 		t.Fatalf("records = %+v, known %v", records, known)

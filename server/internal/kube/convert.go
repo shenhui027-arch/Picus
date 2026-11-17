@@ -252,6 +252,7 @@ func (o owners) of(namespace string, controller *OwnerRef) *OwnerRef {
 // lists, resolved when the view is served) and the facts the details, services and ownership need.
 type podItem struct {
 	view       Pod
+	uid        string
 	controller *OwnerRef
 	labels     map[string]string
 	conditions []Condition
@@ -302,9 +303,10 @@ func containerView(name, image string, init bool, st *corev1.ContainerStatus) Co
 }
 
 // podItemOf builds a podItem from a pod and the Status cell the API server computed for it in the
-// Table answer ("" when the answer had none). Containers lists init containers first (Init: true)
-// and takes State, Reason, Message, ExitCode, StartedAt and LastTermination from the container
-// statuses; messages are cut to 500 characters. Environment variables, volumes and anything naming
+// Table answer ("" when the answer had none). Containers lists init containers first (Init: true,
+// Sidecar: true when their restart policy is Always) and takes State, Reason, Message, ExitCode,
+// StartedAt and LastTermination from the container statuses; messages are cut to 500 characters.
+// Environment variables, volumes and anything naming
 // a Secret are not copied.
 func podItemOf(p *corev1.Pod, status string) podItem {
 	statuses := map[string]*corev1.ContainerStatus{}
@@ -316,7 +318,9 @@ func podItemOf(p *corev1.Pod, status string) podItem {
 	}
 	containers := make([]Container, 0, len(p.Spec.InitContainers)+len(p.Spec.Containers))
 	for _, c := range p.Spec.InitContainers {
-		containers = append(containers, containerView(c.Name, c.Image, true, statuses["init/"+c.Name]))
+		v := containerView(c.Name, c.Image, true, statuses["init/"+c.Name])
+		v.Sidecar = c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways
+		containers = append(containers, v)
 	}
 	ready := 0
 	var restarts int32
@@ -346,7 +350,7 @@ func podItemOf(p *corev1.Pod, status string) podItem {
 	}
 	view.Health = podHealth(&view, p.DeletionTimestamp != nil)
 
-	it := podItem{view: view, controller: controllerOf(p.OwnerReferences), labels: copyLabels(p.Labels),
+	it := podItem{view: view, uid: string(p.UID), controller: controllerOf(p.OwnerReferences), labels: copyLabels(p.Labels),
 		conditions: make([]Condition, 0, len(p.Status.Conditions))}
 	for _, c := range p.Status.Conditions {
 		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))

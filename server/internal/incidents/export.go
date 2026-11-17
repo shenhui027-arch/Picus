@@ -22,6 +22,11 @@ func (s *Service) Incident(ctx context.Context, id int64) (Incident, error) {
 	return getIncident(ctx, s.pool, id)
 }
 
+// IncidentIn returns one incident as visible inside tx.
+func (s *Service) IncidentIn(ctx context.Context, tx pgx.Tx, id int64) (Incident, error) {
+	return getIncident(ctx, tx, id)
+}
+
 // NewIncident is an incident raised by a person or another module rather than by an alert.
 type NewIncident struct {
 	GroupKey, Title, Description, Severity, Service string

@@ -40,7 +40,7 @@ func (t *toolset) getRestarts() agent.Tool {
 			"即使几秒内就恢复了。每条有挂掉时间 down_at、拉起时间 up_at、中断时长、原因 reason（exit-code 非零退出、signal 被信号终止、core-dump、"+
 			"oom-kill、watchdog、timeout、start-limit-hit 被放弃拉起、success 正常退出、stopped 被停止）、退出码与信号、触发方式 trigger（auto 自动拉起、"+
 			"manual 人为、unknown）、累计次数、来源 source（passive 被动观察、hook 钩子、backfill 补记、kube）和精度 precision（exact、"+
-			"down_upper_bound 挂掉时间只是上界、count_only 只看到次数变化）。coverage 说明这段时间是否在观察中：observed 时没有记录就是确认没有重启；"+
+			"down_upper_bound 挂掉时间只是上界、count_only 只看到次数变化）。coverage 说明这段时间是否在观察中，through 是已追平的时间：observed 时没有记录可确认截至 through 没有重启；"+
 			"partial 或 unobservable 时没有记录不代表没有重启，missing 列出哪台主机的哪种对象看不到、为什么。"+
 			"何时用：告警或故障时间附近，确认相关服务是否崩溃重启过（重启快的话指标和存活检查可能看不出）。",
 		restartsSchema, t.runRestarts)
@@ -50,9 +50,9 @@ func (t *toolset) getRestarts() agent.Tool {
 // user error naming it), calls GET /api/v1/restarts with the window and filters, and gives the
 // model at most maxRestartItems records (newest first; total and truncated when cut) with times in
 // the clock's zone, downtime in seconds, and the coverage. With no records it concludes in one
-// sentence: coverage observed -> "<span> <subject> 确认没有重启记录（已在观察中）"; otherwise ->
-// "<span> <subject> 没有重启记录，但这段时间无法完整观察：<host form reason …>", the missing items worded
-// briefly (unknown coverage: "无法判断是否在观察中").
+// sentence: observed coverage confirms no restart, limited to Through when the window ends over
+// two minutes later. Missing coverage keeps the conclusion qualified by the host, form and reason;
+// unknown coverage says the observation status cannot be determined.
 func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
 		timeArgs
@@ -130,6 +130,13 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 	if err := t.get(ctx, user, "/api/v1/restarts", q, &response); err != nil {
 		return agent.ToolResult{}, err
 	}
+	var through time.Time
+	if text := kubeStr(response.Coverage, "through"); text != "" {
+		if at, err := time.Parse(time.RFC3339, text); err == nil {
+			through = at
+			response.Coverage["through"] = t.formatTime(at)
+		}
+	}
 	for _, item := range response.Items {
 		for key, value := range item {
 			item[key] = t.leaf(key, value)
@@ -163,7 +170,9 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 		reasons := map[string]string{"not_applicable": "不适用", "unsupported_os": "系统不支持", "journal_missing": "缺少 journalctl",
 			"journal_denied": "无日志读取权限", "stream_failed": "观察流中断", "events_unsupported": "运行时不支持事件流",
 			"runtime_not_found": "未找到容器运行时", "edge_outdated": "Edge 版本过旧", "not_observed_yet": "尚未开始观察", "not_pulled": "记录尚未拉取",
-			"gap:edge_down": "Edge 曾停机", "gap:journal_rotated": "历史日志已轮换", "gap:stream_failed": "观察流曾中断", "gap:buffer_lost": "缓冲记录已丢失"}
+			"read_failed": "读取失败", "list_truncated": "Pod 列表不完整", "retention": "记录已超出保留期",
+			"gap:edge_down": "Edge 曾停机", "gap:journal_rotated": "历史日志已轮换", "gap:stream_failed": "观察流曾中断", "gap:buffer_lost": "缓冲记录已丢失",
+			"gap:pull_failed": "记录曾拉取失败"}
 		var missing []string
 		for _, value := range kubeList(response.Coverage, "missing") {
 			gap, _ := value.(map[string]any)
@@ -184,6 +193,8 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 			why = strings.Join(missing, "；")
 		}
 		conclusion = t.span(w) + " " + subject + " 没有重启记录，但这段时间无法完整观察：" + why
+	} else if !through.IsZero() && w.end.Sub(through) > 2*time.Minute {
+		conclusion = t.span(w) + " " + subject + " 截至 " + t.formatTime(through) + " 确认没有重启记录，之后的记录还没取到"
 	}
 	return concluded(out, summary, conclusion)
 }

@@ -54,9 +54,11 @@ type restartLog struct {
 	records []edgeproto.RestartRecord // Seq order, at most edgeproto.MaxRestartBuffer
 	// dropped is the highest Seq dropped from the front of a full buffer; 0 when none was.
 	dropped   uint64
+	taken     uint64                               // highest Seq the server has confirmed under this epoch
 	observers map[string]edgeproto.RestartObserver // by form
 	gaps      []edgeproto.RestartGap               // oldest first, at most edgeproto.MaxRestartGaps
-	// acked is called with the time of a restarts.list that confirmed the server has every record
+	holds     map[string]time.Time                 // earliest unfinished or replayed time, by form
+	// acked is called with Through when restarts.list confirms the server has every record
 	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
 	// under mu (watchRestarts sets it while the tunnel may already ask).
 	acked func(at time.Time)
@@ -66,22 +68,62 @@ type restartLog struct {
 func newRestartLog() *restartLog {
 	var epoch [8]byte
 	rand.Read(epoch[:])
-	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{}}
+	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{}, holds: map[string]time.Time{}}
 }
 
 // add appends r under the next Seq (overwriting r.Seq), dropping the oldest record when the buffer
-// is full.
+// is full. Dropping an unconfirmed record adds or extends its form's buffer_lost gap.
 func (l *restartLog) add(r edgeproto.RestartRecord) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seq++
 	r.Seq = l.seq
 	if len(l.records) == edgeproto.MaxRestartBuffer {
-		l.dropped = l.records[0].Seq
+		lost := l.records[0]
+		l.dropped = lost.Seq
+		if lost.Seq > l.taken {
+			g := edgeproto.RestartGap{Form: lost.Form, Reason: "buffer_lost"}
+			if lost.DownAt != nil {
+				g.From, g.To = *lost.DownAt, *lost.DownAt
+			}
+			if lost.UpAt != nil {
+				if g.From.IsZero() || lost.UpAt.Before(g.From) {
+					g.From = *lost.UpAt
+				}
+				if g.To.IsZero() || lost.UpAt.After(g.To) {
+					g.To = *lost.UpAt
+				}
+			}
+			if n := len(l.gaps); n > 0 && l.gaps[n-1].Form == g.Form && l.gaps[n-1].Reason == g.Reason {
+				last := &l.gaps[n-1]
+				if g.From.Before(last.From) {
+					last.From = g.From
+				}
+				if g.To.After(last.To) {
+					last.To = g.To
+				}
+			} else if len(l.gaps) == edgeproto.MaxRestartGaps {
+				copy(l.gaps, l.gaps[1:])
+				l.gaps[len(l.gaps)-1] = g
+			} else {
+				l.gaps = append(l.gaps, g)
+			}
+		}
 		copy(l.records, l.records[1:])
 		l.records[len(l.records)-1] = r
 	} else {
 		l.records = append(l.records, r)
+	}
+}
+
+// hold marks the earliest time whose records a form may still produce; zero clears the hold.
+func (l *restartLog) hold(form string, since time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if since.IsZero() {
+		delete(l.holds, form)
+	} else {
+		l.holds[form] = since
 	}
 }
 
@@ -109,12 +151,22 @@ func (l *restartLog) gap(g edgeproto.RestartGap) {
 // follow. Lost is set when a record after p.After was dropped (p.After < dropped, same epoch), or,
 // for a new epoch, when anything was dropped. Observers are sorted by form; Gaps are all of them.
 // Records, Observers and Gaps are never nil. When the server has every record (same epoch,
-// p.After == the last Seq) it calls acked(now) outside the lock.
+// p.After == the last Seq) it calls acked(Through) outside the lock. Through is the earliest of
+// now and the active holds: every record before it is already buffered, across all result pages.
 func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList {
 	l.mu.Lock()
 	out := edgeproto.RestartsList{Epoch: l.epoch, Records: []edgeproto.RestartRecord{},
 		Observers: []edgeproto.RestartObserver{}, Gaps: append([]edgeproto.RestartGap{}, l.gaps...)}
 	same := p.Epoch == l.epoch
+	if same && p.After > l.taken {
+		l.taken = p.After
+	}
+	out.Through = time.Now().UTC()
+	for _, since := range l.holds {
+		if !since.IsZero() && since.Before(out.Through) {
+			out.Through = since
+		}
+	}
 	out.Lost = l.dropped > 0 && (!same || p.After < l.dropped)
 	for _, r := range l.records {
 		if same && r.Seq <= p.After {
@@ -134,7 +186,7 @@ func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList
 	l.mu.Unlock()
 	sort.Slice(out.Observers, func(i, j int) bool { return out.Observers[i].Form < out.Observers[j].Form })
 	if complete && acked != nil {
-		acked(time.Now().UTC())
+		acked(out.Through)
 	}
 	return out
 }
@@ -152,6 +204,8 @@ func (l *restartLog) method(_ context.Context, raw json.RawMessage) (any, error)
 
 // restartState is what restarts.json holds.
 type restartState struct {
+	// Since is the first startup time recorded on this machine and never moves forward.
+	Since time.Time `json:"since"`
 	// Alive is the last time this Edge was known running (written every restartAliveEvery).
 	Alive time.Time `json:"alive"`
 	// Acked is a time before which the server had taken every record of the last epoch.
@@ -227,33 +281,50 @@ func (s *restartStore) update(fn func(*restartState)) error {
 }
 
 // resumeFrom is where the journal and the event stream are read back from after a start: a margin
-// before the earlier of Alive and Acked; zero when the Edge never ran here before (nothing is read back).
+// before the earlier of Alive and Acked (Since before any acknowledgement); zero when the Edge
+// never ran here before (nothing is read back).
 func (st restartState) resumeFrom() time.Time {
 	if st.Alive.IsZero() {
 		return time.Time{}
 	}
 	from := st.Alive
-	if !st.Acked.IsZero() && st.Acked.Before(from) {
-		from = st.Acked
+	acked := st.Acked
+	if acked.IsZero() {
+		acked = st.Since
+	}
+	if acked.Before(from) {
+		from = acked
 	}
 	return from.Add(-restartReplayMargin)
 }
 
 // watchRestarts runs the restart watchers until ctx ends. It loads the state file from dir, reports
-// the Edge's own downtime (prev.Alive to now) as an edge_down gap of the process form (bare
-// processes cannot be read back), starts watchJournal, watchContainers (with containers) and
-// watchProcesses, and every restartAliveEvery writes Alive = now. acked moves Acked forward.
+// the Edge's own downtime (prev.Alive to now) as an edge_down gap of the process and container
+// forms (bare processes and removed containers cannot be read back), starts watchJournal,
+// watchContainers (with containers) and watchProcesses, and every restartAliveEvery writes
+// Alive = now. Replay holds are installed before acked can move Acked forward.
 func watchRestarts(ctx context.Context, l *restartLog, dir string, containers ContainerConfig, log *slog.Logger) {
 	store := loadRestartState(dir)
 	prev, now := store.get(), time.Now().UTC()
+	if prev.Since.IsZero() {
+		prev.Since = now
+	}
 	if !prev.Alive.IsZero() && prev.Alive.Before(now) {
 		l.gap(edgeproto.RestartGap{Form: edgeproto.FormProcess, From: prev.Alive, To: now, Reason: "edge_down"})
+		l.gap(edgeproto.RestartGap{Form: edgeproto.FormContainer, From: prev.Alive, To: now, Reason: "edge_down"})
 	}
 	save := func(fn func(*restartState)) {
 		if err := store.update(fn); err != nil {
 			log.Warn("保存重启观察状态失败", "error", err)
 		}
 	}
+	save(func(st *restartState) {
+		st.Since = prev.Since
+		st.Alive = now
+	})
+	from := prev.resumeFrom()
+	l.hold(edgeproto.FormSystemd, from)
+	l.hold(edgeproto.FormContainer, from)
 	l.mu.Lock()
 	l.acked = func(at time.Time) {
 		save(func(st *restartState) {
@@ -263,13 +334,11 @@ func watchRestarts(ctx context.Context, l *restartLog, dir string, containers Co
 		})
 	}
 	l.mu.Unlock()
-	from := prev.resumeFrom()
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() { defer wg.Done(); watchJournal(ctx, l, from, log) }()
 	go func() { defer wg.Done(); watchContainers(ctx, l, store, containers, from, log) }()
 	go func() { defer wg.Done(); watchProcesses(ctx, l) }()
-	save(func(st *restartState) { st.Alive = now })
 	tick := time.NewTicker(restartAliveEvery)
 	defer tick.Stop()
 	for {

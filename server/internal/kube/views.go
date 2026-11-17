@@ -218,6 +218,7 @@ type Container struct {
 	Name     string `json:"name"`
 	Image    string `json:"image"`
 	Init     bool   `json:"init,omitempty"`
+	Sidecar  bool   `json:"sidecar,omitempty"`
 	Ready    bool   `json:"ready"`
 	Restarts int32  `json:"restarts"`
 	State    string `json:"state"` // "running", "waiting", "terminated", "" when the kubelet has not reported yet

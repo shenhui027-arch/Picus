@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"runtime"
 	"sort"
@@ -21,8 +22,9 @@ import (
 // The bare-process watcher: a listening process that no service manager or container runtime owns
 // (started from a shell, nohup, a script's loop) has nobody to report its restarts. Every
 // processEvery the watcher lists the TCP listeners with their processes and keys each process by
-// a signature: its executable, its command line and its sorted listening ports. When a signature it
-// knew is listed again under a new PID or a new start time, the process restarted: one record
+// a signature: its executable, its command line and its sorted listening addresses. A restart is
+// recorded only when none of the signature's previously seen (PID, start time) pairs remains and
+// new processes are present: one record
 // with trigger unknown, reason unknown, DownAt the first look that missed the old process (or the
 // new process's start, whichever is earlier: an upper bound), UpAt the new process's start,
 // PrecisionDownBound. A signature missing for longer than processForget is forgotten (stopped,
@@ -38,7 +40,7 @@ const (
 
 // processSeen is one listening process at one look.
 type processSeen struct {
-	Signature string // "proc:" + 16 hex characters of a SHA-256 of executable, command line, ports
+	Signature string // "proc:" + 16 hex characters of a SHA-256 of executable, command line, addresses
 	Name      string // the process name (javaProgram for a JVM), as the topology collector names it
 	PID       int32
 	Started   time.Time // the process's start time
@@ -47,10 +49,8 @@ type processSeen struct {
 
 // processTrack is the last known state of one signature.
 type processTrack struct {
-	pid      int32
-	started  time.Time
-	missedAt time.Time // first look without it; zero while it is there
-	seenAt   time.Time
+	members  map[int32]time.Time // every PID and start time present in the last successful look
+	missedAt time.Time           // first look without it; zero while it is there
 }
 
 // processMachine compares looks. Pure: the time of each look is given.
@@ -63,23 +63,33 @@ func newProcessMachine() *processMachine { return &processMachine{known: map[str
 // look applies one look taken at `at` and returns the restart records it reveals.
 func (m *processMachine) look(at time.Time, seen []processSeen) []edgeproto.RestartRecord {
 	out := []edgeproto.RestartRecord{}
-	present := make(map[string]bool, len(seen))
 	for key, t := range m.known {
 		if !t.missedAt.IsZero() && at.Sub(t.missedAt) > processForget {
 			delete(m.known, key)
 		}
 	}
-	// Workers that share the listening socket of their parent carry its signature: the process is
-	// the one that started first.
-	first := map[string]processSeen{}
+	// Workers sharing a listening socket have one signature. Replacing its representative while
+	// another previously seen worker remains does not mean the whole process group restarted.
+	groups := map[string][]processSeen{}
 	for _, p := range seen {
-		if q, ok := first[p.Signature]; !ok || p.Started.Before(q.Started) || p.Started.Equal(q.Started) && p.PID < q.PID {
-			first[p.Signature] = p
-		}
+		groups[p.Signature] = append(groups[p.Signature], p)
 	}
-	for _, p := range first {
-		present[p.Signature] = true
-		if old := m.known[p.Signature]; old != nil && (old.pid != p.PID || !old.started.Equal(p.Started)) {
+	for signature, workers := range groups {
+		p := workers[0]
+		members := make(map[int32]time.Time, len(workers))
+		old, remains := m.known[signature], false
+		for _, worker := range workers {
+			members[worker.PID] = worker.Started
+			if worker.Started.Before(p.Started) || worker.Started.Equal(p.Started) && worker.PID < p.PID {
+				p = worker
+			}
+			if old != nil {
+				if started, ok := old.members[worker.PID]; ok && started.Equal(worker.Started) {
+					remains = true
+				}
+			}
+		}
+		if old != nil && !remains {
 			down := old.missedAt
 			if down.IsZero() || p.Started.Before(down) {
 				down = p.Started
@@ -89,10 +99,10 @@ func (m *processMachine) look(at time.Time, seen []processSeen) []edgeproto.Rest
 				Name: p.Name, Ports: p.Ports, DownAt: &down, UpAt: &up, Reason: edgeproto.ReasonUnknown,
 				Trigger: edgeproto.TriggerUnknown, Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionDownBound})
 		}
-		m.known[p.Signature] = &processTrack{pid: p.PID, started: p.Started, seenAt: at}
+		m.known[signature] = &processTrack{members: members}
 	}
 	for key, t := range m.known {
-		if !present[key] && t.missedAt.IsZero() {
+		if len(groups[key]) == 0 && t.missedAt.IsZero() {
 			t.missedAt = at
 		}
 	}
@@ -124,29 +134,31 @@ func bareCgroup(content string) bool {
 }
 
 // listBareProcesses lists the TCP listeners (gopsutil, as the topology collector does), groups their
-// ports by PID, keeps the processes whose cgroup is bare, and builds their signatures (executable
-// from /proc/<pid>/exe, command line, start time). A process it cannot read is left out.
-func listBareProcesses(ctx context.Context) []processSeen {
+// listening addresses by PID, keeps the processes whose cgroup is bare, and builds their signatures
+// (executable from /proc/<pid>/exe, command line, addresses). A process it cannot read is left out;
+// a failed listener list or a timed-out look returns an error instead of a partial look.
+func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out := []processSeen{}
 	connections, err := psnet.ConnectionsWithContext(ctx, "tcp")
 	if err != nil {
-		return out
+		return nil, err
 	}
-	ports := map[int32]map[uint16]bool{}
+	listeners := map[int32]map[string]uint16{}
 	for _, c := range connections {
 		if c.Status == "LISTEN" && c.Pid > 0 && c.Laddr.Port > 0 && c.Laddr.Port <= 65535 {
-			if ports[c.Pid] == nil {
-				ports[c.Pid] = map[uint16]bool{}
+			if listeners[c.Pid] == nil {
+				listeners[c.Pid] = map[string]uint16{}
 			}
-			ports[c.Pid][uint16(c.Laddr.Port)] = true
+			address := net.JoinHostPort(c.Laddr.IP, strconv.FormatUint(uint64(c.Laddr.Port), 10))
+			listeners[c.Pid][address] = uint16(c.Laddr.Port)
 		}
 	}
 	names := newProcessNames(ctx)
-	for pid, set := range ports {
-		if ctx.Err() != nil {
-			break
+	for pid, set := range listeners {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		base := "/proc/" + strconv.FormatInt(int64(pid), 10)
 		cg, err := os.ReadFile(base + "/cgroup")
@@ -173,21 +185,32 @@ func listBareProcesses(ctx context.Context) []processSeen {
 		if name == "" {
 			continue
 		}
-		list := make([]uint16, 0, len(set))
-		for port := range set {
+		addresses := make([]string, 0, len(set))
+		ports := map[uint16]bool{}
+		for address, port := range set {
+			addresses = append(addresses, address)
+			ports[port] = true
+		}
+		sort.Strings(addresses)
+		list := make([]uint16, 0, len(ports))
+		for port := range ports {
 			list = append(list, port)
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i] < list[j] })
 		h := sha256.New()
-		fmt.Fprintf(h, "%s\x00%s\x00%v", exe, strings.Join(args, "\x00"), list)
+		fmt.Fprintf(h, "%s\x00%s\x00%v", exe, strings.Join(args, "\x00"), addresses)
 		out = append(out, processSeen{Signature: "proc:" + hex.EncodeToString(h.Sum(nil)[:8]), Name: name,
 			PID: pid, Started: time.UnixMilli(started).UTC(), Ports: list})
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Signature < out[j].Signature })
-	return out
+	return out, nil
 }
 
-// watchProcesses looks every processEvery until ctx ends; observable on Linux, unsupported_os elsewhere.
+// watchProcesses looks every processEvery until ctx ends; observable on Linux, unsupported_os
+// elsewhere. A failed look marks it read_failed and leaves the machine's last successful look intact.
 func watchProcesses(ctx context.Context, l *restartLog) {
 	o := edgeproto.RestartObserver{Form: edgeproto.FormProcess, Observable: runtime.GOOS == "linux"}
 	if !o.Observable {
@@ -201,10 +224,16 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 	tick := time.NewTicker(processEvery)
 	defer tick.Stop()
 	for {
-		seen := listBareProcesses(ctx)
-		for _, r := range m.look(time.Now().UTC(), seen) {
-			l.add(r)
+		seen, err := listBareProcesses(ctx)
+		if err != nil {
+			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, firstLine(err.Error())
+		} else {
+			o.Observable, o.Reason, o.Detail = true, "", ""
+			for _, r := range m.look(time.Now().UTC(), seen) {
+				l.add(r)
+			}
 		}
+		l.observe(o)
 		select {
 		case <-ctx.Done():
 			return

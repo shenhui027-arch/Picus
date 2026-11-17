@@ -64,7 +64,7 @@
     "count_only": "仅见次数变化"
   },
   "precisionHint": {
-    "down_upper_bound": "没有守护者的进程：只知道它在这个时间之前已经不在了",
+    "down_upper_bound": "只知道它在这个时间之前已经不在了，确切的挂掉时间没看到；裸进程每 15 秒查看一次，其间的多次重启只记一次",
     "count_only": "只看到重启次数增加，挂掉时间不知道；拉起时间是这次运行的开始时间"
   },
   "form": {
@@ -94,7 +94,11 @@
       "gap_edge_down": "Edge 没有运行的时段",
       "gap_journal_rotated": "系统日志已轮转，读不回",
       "gap_stream_failed": "事件流中断的时段",
-      "gap_buffer_lost": "记录积压过多被丢弃的时段"
+      "gap_buffer_lost": "记录积压过多被丢弃的时段",
+      "read_failed": "读不到监听进程",
+      "list_truncated": "集群对象太多，只读到一部分",
+      "gap_pull_failed": "读不到集群的时段",
+      "retention": "早于保留期，记录已清理"
     }
   },
   "mark": {

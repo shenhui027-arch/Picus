@@ -70,7 +70,8 @@ const (
 	PrecisionCountOnly = "count_only"
 )
 
-// Observer reason codes: why a form cannot be observed on this machine.
+// Observer reason codes: why a form cannot be observed on this machine. The server also uses
+// list_truncated when a pod list reaches its limit.
 const (
 	ObserverNotApplicable   = "not_applicable"     // nothing of this form here (no systemd, container collection off)
 	ObserverJournalDenied   = "journal_denied"     // the Edge's user may not read the system journal (not in systemd-journal)
@@ -79,6 +80,7 @@ const (
 	ObserverEventsMissing   = "events_unsupported" // the runtime has no event stream (CRI): only counter changes are seen
 	ObserverRuntimeNotFound = "runtime_not_found"
 	ObserverUnsupportedOS   = "unsupported_os"
+	ObserverReadFailed      = "read_failed" // listening processes could not be listed
 )
 
 type RestartsListParams struct {
@@ -93,6 +95,9 @@ type RestartsList struct {
 	More    bool            `json:"more"` // more records follow the last one; ask again
 	// Lost is set when records the server had not received yet were dropped from the full buffer.
 	Lost bool `json:"lost"`
+	// Through is the time before which every record is already buffered. Taking this page and all
+	// following pages catches the server up to Through, even while an observer is replaying history.
+	Through time.Time `json:"through"`
 	// Observers says, per form, whether this Edge can observe it right now.
 	Observers []RestartObserver `json:"observers"`
 	// Gaps are the stretches of this epoch, and of the Edge's downtime before it, in which a form
@@ -106,7 +111,7 @@ type RestartRecord struct {
 	Form string `json:"form"`
 	// Object identifies it on this machine and is stable across restarts: the unit name
 	// ("nginx.service"), the container's full id, or for a process "proc:" plus a digest of its
-	// executable, command line and listening ports (the command line itself never leaves the machine).
+	// executable, command line and listening addresses (the command line itself never leaves the machine).
 	Object string `json:"object"`
 	// Name is for people: the unit, the container's name, the process name.
 	Name string `json:"name"`
@@ -150,5 +155,5 @@ type RestartGap struct {
 	Form   string    `json:"form"`
 	From   time.Time `json:"from"`
 	To     time.Time `json:"to"`
-	Reason string    `json:"reason"` // edge_down, journal_rotated, stream_failed, buffer_lost
+	Reason string    `json:"reason"` // edge_down, journal_rotated, stream_failed, buffer_lost; pull_failed on the server
 }

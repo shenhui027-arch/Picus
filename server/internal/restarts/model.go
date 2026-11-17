@@ -42,7 +42,7 @@ type Record struct {
 	GaveUp     bool   `json:"gave_up"`
 	Source     string `json:"source"`
 	Precision  string `json:"precision"`
-	// Abnormal: it went down by itself (not stopped by a person, not a clean exit), or was given up on.
+	// Abnormal: it went down by itself (including a clean exit restarted automatically), or was given up on.
 	Abnormal     bool      `json:"abnormal"`
 	IncidentID   *int64    `json:"incident_id"`
 	IncidentKind string    `json:"incident_kind"` // "", "single", "loop"
@@ -58,9 +58,9 @@ func (r Record) At() time.Time {
 }
 
 // abnormal says whether a record calls for an incident: given up, or down by itself (trigger not
-// manual and a reason other than a clean exit or a stop).
+// manual and a reason other than a stop or a clean exit without an automatic restart).
 func abnormal(r Record) bool {
-	return r.GaveUp || r.Trigger != "manual" && r.Reason != "success" && r.Reason != "stopped"
+	return r.GaveUp || r.Trigger != "manual" && r.Reason != "stopped" && (r.Reason != "success" || r.Trigger == "auto")
 }
 
 // Object keys. A device's forms live under it; a pod under its cluster.
@@ -97,7 +97,8 @@ type Observer struct {
 	Host       string `json:"host"`
 	Form       string `json:"form"`
 	Observable bool   `json:"observable"`
-	// Reason is an edgeproto.Observer* code, "edge_outdated", or a cluster's read failure code.
+	// Reason is an edgeproto.Observer* code, "edge_outdated", a cluster's read failure code, or
+	// "list_truncated" when a pod list is incomplete.
 	Reason          string     `json:"reason"`
 	Detail          string     `json:"detail"`
 	Hooks           bool       `json:"hooks"`
@@ -106,11 +107,14 @@ type Observer struct {
 }
 
 // Coverage says whether a window was watched for some objects: "observed" (every host and form
-// that matters was watched the whole window, so no record means no restart), "partial",
-// "unobservable" (none was), or "unknown" (the objects lead to no host).
+// that matters was watched the whole window), "partial", "unobservable" (none was), or "unknown"
+// (the objects lead to no host).
 type Coverage struct {
 	State   string        `json:"state"`
 	Missing []CoverageGap `json:"missing"`
+	// Through is the earliest catch-up time of the required hosts that have a cursor. Records
+	// after it may still be in flight even when State is observed.
+	Through *time.Time `json:"through,omitempty"`
 }
 
 // CoverageGap is one host and form not watched for (part of) the window.
@@ -118,9 +122,10 @@ type CoverageGap struct {
 	Host     string `json:"host"`
 	HostName string `json:"host_name"`
 	Form     string `json:"form"`
-	// Reason: the observer's reason code; "gap:<reason>" for a stretch the Edge reported
-	// (edge_down, journal_rotated, stream_failed, buffer_lost); "not_observed_yet" when the window
-	// starts before the form was first observable; "not_pulled" when the host was not read after the
+	// Reason: the observer's reason code; "gap:<reason>" for a stretch the Edge or server reported
+	// (edge_down, journal_rotated, stream_failed, buffer_lost, pull_failed); "retention" before the
+	// retained history; "not_observed_yet" when the window starts before the form was first
+	// observable; "not_pulled" when the host was not read after the
 	// window ended (an offline Edge, a cluster that cannot be read).
 	Reason string     `json:"reason"`
 	Detail string     `json:"detail,omitempty"`
