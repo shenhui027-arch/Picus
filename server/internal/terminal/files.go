@@ -164,18 +164,26 @@ type transferRun struct {
 	m    *Module
 	win  Window
 	user auth.User
-	t    Transfer
+	t    Transfer        // t.Path is the path for people and records (edgeproto.DisplayPath of raw)
+	raw  string          // the path as bytes, as the Edge works on it
 	ctx  context.Context // ends at the window's expiry, its end, Stop, or the client leaving
 	h    []func()        // what done undoes
 	// release gives the transfer's place back, once; nil until it has one.
 	release func()
 }
 
+// opened takes the path the Edge resolved, if it named one.
+func (tr *transferRun) opened(o edgeproto.FileOpened) {
+	if p := edgeproto.RawPath(o.Path, o.PathRaw); p != "" && validPath(p, false) {
+		tr.raw, tr.t.Path = p, edgeproto.DisplayPath(p)
+	}
+}
+
 // newTransfer starts the record of a transfer that passed the checks of the request itself.
 func (m *Module) newTransfer(r *http.Request, win Window, user auth.User, direction, p string, overwrite bool) *transferRun {
-	return &transferRun{m: m, win: win, user: user, ctx: r.Context(), t: Transfer{
+	return &transferRun{m: m, win: win, user: user, ctx: r.Context(), raw: p, t: Transfer{
 		WindowID: win.ID, DeviceID: win.DeviceID, DeviceName: win.DeviceName, Username: user.Username, UserID: user.ID,
-		Direction: direction, Path: p, Overwrite: overwrite, StartedAt: time.Now(),
+		Direction: direction, Path: edgeproto.DisplayPath(p), Overwrite: overwrite, StartedAt: time.Now(),
 	}}
 }
 
@@ -400,17 +408,16 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 	}
 	defer tr.done()
 	id := tr.t.ID
+	wirePath, wireRaw := edgeproto.WirePath(tr.raw)
 	stream, opened, err := m.devs.OpenFile(tr.ctx, tr.win.DeviceID, edgeproto.FileOpen{
 		Window: strconv.FormatInt(tr.win.ID, 10), RemainingSeconds: remainingSeconds(tr.win), User: tr.win.LoginUser, Shell: tr.win.Shell,
-		Op: edgeproto.FileOpDownload, Path: tr.t.Path})
+		Op: edgeproto.FileOpDownload, Path: wirePath, PathRaw: wireRaw})
 	if err != nil {
 		tr.refuse(w, tr.failure(err))
 		return
 	}
 	defer stream.Close()
-	if opened.Path != "" {
-		tr.t.Path = opened.Path
-	}
+	tr.opened(opened)
 	if refusal := overLimits(r.Context(), m, tr.win, scope, opened.Size); refusal != "" {
 		stream.Close()
 		tr.refuse(w, refusal)
@@ -420,7 +427,7 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 	header := w.Header()
 	header.Set("Content-Type", "application/octet-stream")
 	header.Set("Content-Length", strconv.FormatInt(opened.Size, 10))
-	header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(tr.t.Path)}))
+	header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": edgeproto.DisplayPath(path.Base(tr.raw))}))
 	header.Set("Cache-Control", "no-store")
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("X-Picus-Transfer-Id", strconv.FormatInt(id, 10))
@@ -491,17 +498,16 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, user auth.User) 
 	}
 	defer tr.done()
 	// The Edge says whether it takes the file before a byte of the body is read.
+	wirePath, wireRaw := edgeproto.WirePath(tr.raw)
 	stream, opened, err := m.devs.OpenFile(tr.ctx, tr.win.DeviceID, edgeproto.FileOpen{
 		Window: strconv.FormatInt(tr.win.ID, 10), RemainingSeconds: remainingSeconds(tr.win), User: tr.win.LoginUser, Shell: tr.win.Shell,
-		Op: edgeproto.FileOpUpload, Path: tr.t.Path, Size: size, Overwrite: tr.t.Overwrite})
+		Op: edgeproto.FileOpUpload, Path: wirePath, PathRaw: wireRaw, Size: size, Overwrite: tr.t.Overwrite})
 	if err != nil {
 		tr.refuse(w, tr.failure(err))
 		return
 	}
 	defer stream.Close()
-	if opened.Path != "" {
-		tr.t.Path = opened.Path
-	}
+	tr.opened(opened)
 	tr.liftDeadlines(w)
 
 	sum := sha256.New()
@@ -628,9 +634,10 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 	ctx, cancelDeadline := context.WithDeadline(ctx, win.ExpiresAt)
 	defer cancelDeadline()
 	tr := &transferRun{m: m, win: win, user: user, ctx: ctx}
+	wirePath, wireRaw := edgeproto.WirePath(p)
 	stream, opened, err := m.devs.OpenFile(ctx, win.DeviceID, edgeproto.FileOpen{
 		Window: strconv.FormatInt(win.ID, 10), RemainingSeconds: remainingSeconds(win), User: win.LoginUser, Shell: win.Shell,
-		Op: edgeproto.FileOpList, Path: p})
+		Op: edgeproto.FileOpList, Path: wirePath, PathRaw: wireRaw})
 	if err != nil {
 		result := tr.failure(err)
 		if result == edgeproto.FileReasonScopeChanged {
@@ -673,9 +680,14 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		}
 		entries = append(entries, e)
 	}
-	shown := opened.Path
+	shown := edgeproto.RawPath(opened.Path, opened.PathRaw)
 	if shown == "" {
 		shown = p
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"path": shown, "entries": entries, "truncated": closed.Truncated})
+	shownPath, shownRaw := edgeproto.WirePath(shown)
+	body := map[string]any{"path": shownPath, "entries": entries, "truncated": closed.Truncated}
+	if shownRaw != nil {
+		body["path_raw"] = shownRaw // the bytes of a path that is not UTF-8, base64
+	}
+	httpapi.WriteJSON(w, http.StatusOK, body)
 }

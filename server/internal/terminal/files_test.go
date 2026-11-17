@@ -147,6 +147,54 @@ func TestTransfersThatWork(t *testing.T) {
 	}
 }
 
+// A path that is not UTF-8 (GBK here) reaches the Edge byte for byte, and is recorded and audited
+// in its readable rendering; a listing hands raw names on as they came.
+func TestTransfersOfRawPaths(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	e.devs.set(func(f *fakeDevices) {
+		f.content = []byte("gbk")
+		f.listing = []edgeproto.FileEntry{{Name: `\xD6\xD0.txt`, NameRaw: []byte("\xd6\xd0.txt"), Kind: "file", Size: 3, Mode: "-rw-r--r--"}}
+	})
+
+	listing := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files?path=/data/%%FF", id), ``, alice)
+	entry := listing["entries"].([]any)[0].(map[string]any)
+	if listing["path"] != `/data/\xFF` || listing["path_raw"] != "L2RhdGEv/w==" || entry["name_raw"] != "1tAudHh0" {
+		t.Fatalf("listing %v", listing)
+	}
+	if open := e.devs.lastFile(t).open; open.Path != `/data/\xFF` || string(open.PathRaw) != "/data/\xff" {
+		t.Fatalf("list asked for %+v", open)
+	}
+
+	resp := e.startDownload(alice, id, "/data/%D6%D0.txt")
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(got) != "gbk" {
+		t.Fatalf("downloaded %q", got)
+	}
+	if open := e.devs.lastFile(t).open; string(edgeproto.RawPath(open.Path, open.PathRaw)) != "/data/\xd6\xd0.txt" {
+		t.Fatalf("download asked for %+v", open)
+	}
+	eventually(t, func() bool { list := e.transfers(id); return len(list) == 1 && list[0].Result != resultRunning })
+	if down := e.lastTransfer(id); down.Result != resultDone || down.Path != `/data/\xD6\xD0.txt` {
+		t.Fatalf("download %+v", down)
+	}
+
+	status, _ := e.upload(alice, id, "/data/%80.bin", bytes.NewReader([]byte("x")), 1, map[string]string{})
+	if status != http.StatusCreated {
+		t.Fatalf("upload %d", status)
+	}
+	if open := e.devs.lastFile(t).open; string(open.PathRaw) != "/data/\x80.bin" {
+		t.Fatalf("upload asked for %+v", open)
+	}
+	rows := e.audit("terminal.transfer")
+	if len(rows) != 2 || rows[0].detail["path"] != `/data/\xD6\xD0.txt` || rows[1].detail["path"] != `/data/\x80.bin` {
+		t.Fatalf("audit %+v", rows)
+	}
+}
+
 func TestTransferRefusals(t *testing.T) {
 	withoutWatcher(t) // a direction switched off would end the window before the refusal is seen
 	e := newEnv(t, Options{})

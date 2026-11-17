@@ -17,6 +17,9 @@ import (
 
 const filesSupported = true
 
+// helperTermGrace is how long a helper asked to stop gets before it is killed.
+const helperTermGrace = 500 * time.Millisecond
+
 // startFileHelper starts the Edge's own binary as a file helper of cfg's terminal user.
 func startFileHelper(cfg TerminalConfig) (*helperProcess, error) {
 	exe, err := os.Executable()
@@ -51,13 +54,14 @@ func spawnFileHelper(exe string, cfg TerminalConfig) (*helperProcess, error) {
 		return nil, err
 	}
 	cmd := &exec.Cmd{
-		Path:        exe,
-		Args:        []string{"picus-edge", FileHelperCommand},
-		Env:         []string{},
-		Dir:         "/",
-		Stdin:       inR,
-		Stdout:      outW,
-		SysProcAttr: &syscall.SysProcAttr{Setsid: true},
+		Path:   exe,
+		Args:   []string{"picus-edge", FileHelperCommand},
+		Env:    []string{},
+		Dir:    "/",
+		Stdin:  inR,
+		Stdout: outW,
+		// Should the Edge die, the helper gets SIGTERM and removes its temporary file.
+		SysProcAttr: &syscall.SysProcAttr{Setsid: true, Pdeathsig: syscall.SIGTERM},
 	}
 	if uint32(os.Geteuid()) != cfg.uid {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: cfg.uid, Gid: cfg.gid, Groups: cfg.groups}
@@ -90,6 +94,12 @@ func spawnFileHelper(exe string, cfg TerminalConfig) (*helperProcess, error) {
 			select {
 			case <-exited:
 			default:
+				// SIGTERM first: an upload's helper removes its temporary file on it.
+				_ = syscall.Kill(pid, syscall.SIGTERM)
+				select {
+				case <-exited:
+				case <-time.After(helperTermGrace):
+				}
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}

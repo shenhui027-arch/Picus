@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiError } from '../../../lib/api';
+import { fromWire, toQuery } from './rawpath';
 
 /**
  * The network layer of the terminal workspace: the window, its files, its transfers and the address
@@ -72,7 +73,10 @@ export interface WindowDetail extends TerminalWindow {
 }
 
 export interface FileEntry {
+  /** The name as a console path string (rawpath.ts): bytes that are not UTF-8 are kept as they are. */
   name: string;
+  /** Base64 of the name when it is not UTF-8; folded into `name` on arrival. */
+  name_raw?: string;
   kind: 'file' | 'dir' | 'link' | 'other';
   /** What a link points at; '' when it is broken. */
   link_kind?: 'file' | 'dir' | 'other' | '';
@@ -83,8 +87,9 @@ export interface FileEntry {
 }
 
 export interface FileListing {
-  /** The absolute directory listed (the home directory resolved when none was asked for). */
+  /** The absolute directory listed (the home directory resolved when none was asked for), as a console path string. */
   path: string;
+  path_raw?: string;
   entries: FileEntry[];
   truncated: boolean;
 }
@@ -118,7 +123,10 @@ export function useEndWindow(id: number) {
 export function useFiles(id: number, path: string, enabled: boolean) {
   return useQuery({
     queryKey: ['terminal', 'files', id, path],
-    queryFn: () => api<FileListing>(`${base(id)}/files?path=${encodeURIComponent(path)}`),
+    queryFn: async () => {
+      const listing = await api<FileListing>(`${base(id)}/files?path=${toQuery(path)}`);
+      return { ...listing, path: fromWire(listing.path, listing.path_raw), entries: listing.entries.map(entry => ({ ...entry, name: fromWire(entry.name, entry.name_raw) })) };
+    },
     enabled,
     retry: false,
     staleTime: 5_000,
@@ -170,7 +178,7 @@ function reasonOf(error: ApiError): string {
 export function uploadFile(id: number, path: string, file: File, overwrite: boolean, onProgress: (progress: Progress) => void, signal: AbortSignal): Promise<Transfer> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/api/v1${base(id)}/upload?path=${encodeURIComponent(path)}${overwrite ? '&overwrite=true' : ''}`);
+    xhr.open('POST', `/api/v1${base(id)}/upload?path=${toQuery(path)}${overwrite ? '&overwrite=true' : ''}`);
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = event => onProgress({ loaded: event.loaded, total: event.lengthComputable ? event.total : file.size });
@@ -197,7 +205,7 @@ export function uploadFile(id: number, path: string, file: File, overwrite: bool
 export async function downloadFile(id: number, path: string, onProgress: (progress: Progress) => void, signal: AbortSignal): Promise<{ blob: Blob; transferId: number | null }> {
   let response: Response;
   try {
-    response = await fetch(`/api/v1${base(id)}/download?path=${encodeURIComponent(path)}`, { credentials: 'same-origin', signal });
+    response = await fetch(`/api/v1${base(id)}/download?path=${toQuery(path)}`, { credentials: 'same-origin', signal });
   } catch {
     throw new TransferError(signal.aborted ? 'cancelled' : 'network');
   }

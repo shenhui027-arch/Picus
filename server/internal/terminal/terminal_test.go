@@ -391,7 +391,7 @@ func (f *fakeDevices) OpenFile(_ context.Context, deviceID int64, open edgeproto
 		return nil, edgeproto.FileOpened{}, fmt.Errorf("unexpected open %d %+v", deviceID, open)
 	}
 	file := &memFile{open: open, closed: make(chan struct{}), hold: f.hold, finishGate: f.finishGate, finishing: f.finishing, finishErr: f.finishErr}
-	opened := edgeproto.FileOpened{Path: open.Path}
+	opened := edgeproto.FileOpened{Path: open.Path, PathRaw: open.PathRaw}
 	switch open.Op {
 	case edgeproto.FileOpDownload:
 		for rest := f.content; len(rest) > 0; {
