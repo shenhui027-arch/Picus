@@ -31,6 +31,7 @@
 package edge
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -94,7 +96,7 @@ type Agent struct {
 	// Containers is the owner's switch for listing this machine's containers; the zero value
 	// collects none.
 	Containers ContainerConfig
-	// StateDir holds the restart watchers' small state file (restarts.go); empty keeps it in memory.
+	// StateDir holds restart watcher state and the upload ledger; empty keeps them in memory.
 	StateDir string
 
 	// restarts holds the restart records until the server pulls them; set by defaults together
@@ -108,6 +110,8 @@ type Agent struct {
 	spawn spawnFunc
 	// fileSpawn starts a file helper as the terminal user; nil selects startFileHelper.
 	fileSpawn helperSpawnFunc
+	// uploads records in-progress uploads across tunnels and restarts; initialized by Run.
+	uploads *uploadLedger
 	// wins is the Edge's clock for terminal windows; it outlives every tunnel.
 	wins *windowTable
 	// maxInFlight caps the requests handled at once; default 8.
@@ -174,9 +178,49 @@ func (a *Agent) defaults() {
 // credential revoked (returns ErrRevoked).
 func (a *Agent) Run(ctx context.Context) error {
 	a.defaults()
+	a.uploads = newUploadLedger(a.StateDir)
 	wsURL, err := tunnelURL(a.Server, a.Insecure)
 	if err != nil {
 		return err
+	}
+	if a.Terminal.Enabled && a.Terminal.AllowUpload {
+		deleted, skipped := 0, 0
+		// Only recorded uploads are considered. The terminal-user helper verifies the temporary
+		// name, regular-file type and ownership; it never scans or removes the user's own files.
+		for _, e := range a.uploads.entries() {
+			p := path.Join(edgeproto.RawPath(e.Dir.Path, e.Dir.PathRaw), e.Temp)
+			var status helperStatus
+			reason := ""
+			proc, err := a.fileSpawn(a.Terminal)
+			if err != nil {
+				reason = err.Error()
+			} else {
+				cleanupCtx, cancel := context.WithTimeout(ctx, edgeproto.FileOpenTimeout)
+				stop := context.AfterFunc(cleanupCtx, proc.kill)
+				wirePath, wireRaw := edgeproto.WirePath(p)
+				req, _ := json.Marshal(helperRequest{Op: helperOpCleanup, Path: wirePath, PathRaw: wireRaw})
+				if _, err := proc.stdin.Write(append(req, '\n')); err != nil {
+					reason = err.Error()
+				} else {
+					status, reason = readStatus(bufio.NewReader(proc.stdout))
+				}
+				stop()
+				cancel()
+				proc.kill()
+			}
+			a.uploads.clear(e)
+			switch {
+			case reason != "":
+				skipped++
+				a.Log.Warn("跳过上传临时文件清理", "path", edgeproto.DisplayPath(p), "reason", reason)
+			case status.Count == 1:
+				deleted++
+			default:
+				skipped++
+				a.Log.Info("跳过上传临时文件清理", "path", edgeproto.DisplayPath(p), "reason", "文件已不存在")
+			}
+		}
+		a.Log.Info("上传临时文件清理完成", "deleted", deleted, "skipped", skipped)
 	}
 	if a.Insecure {
 		a.Log.Warn("使用 --insecure：设备凭据在明文连接上传输，仅限可信内网")
@@ -272,7 +316,7 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	// Terminals die with the tunnel: once reqCtx ends every shell is killed, and the session does
 	// not return (and reconnect) before they are.
 	rq.terms = newTerminals(reqCtx, a.Terminal, a.spawn, a.wins, t, a.Log)
-	rq.files = newFileStreams(reqCtx, a.Terminal, a.fileSpawn, a.wins, t, a.Log)
+	rq.files = newFileStreams(reqCtx, a.Terminal, a.fileSpawn, a.wins, a.uploads, t, a.Log)
 	defer func() { stopReq(); rq.terms.wait(); rq.files.wait() }()
 	go func() {
 		err := a.readLoop(readCtx, t, rq)

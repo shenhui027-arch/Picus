@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -43,6 +45,7 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 		return 1
 	}
 	var reason string
+	var status helperStatus
 	switch req.Op {
 	case edgeproto.FileOpList:
 		reason = helperList(bw, p)
@@ -50,6 +53,45 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 		reason = helperDownload(bw, p)
 	case edgeproto.FileOpUpload:
 		reason = helperUpload(br, bw, p, req.Size, req.Overwrite)
+	case helperOpCleanup:
+		// Only clean a recorded upload's temporary name, never the user's own files: the
+		// name must match our format and be a regular file owned by the terminal user.
+		base := path.Base(p)
+		if ok, _ := regexp.MatchString(`^\..+\.[0-9a-f]{16}\.picus-part$`, base); !ok {
+			reason = edgeproto.FileReasonInvalidPath
+			break
+		}
+		dfd, err := unix.Open(path.Dir(p), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENOENT) {
+			break
+		}
+		if err != nil {
+			reason = errReason(err)
+			break
+		}
+		defer unix.Close(dfd)
+		var st unix.Stat_t
+		if err := unix.Fstatat(dfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if !errors.Is(err, unix.ENOENT) {
+				reason = errReason(err)
+			}
+			break
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+			reason = edgeproto.FileReasonNotRegular
+			break
+		}
+		if st.Uid != uint32(os.Getuid()) {
+			reason = edgeproto.FileReasonPermission
+			break
+		}
+		if err := unix.Unlinkat(dfd, base, 0); err != nil {
+			if !errors.Is(err, unix.ENOENT) {
+				reason = errReason(err)
+			}
+		} else {
+			status.Count = 1
+		}
 	default:
 		reason = edgeproto.FileReasonIO
 	}
@@ -60,7 +102,7 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 		writeHelperStatus(bw, helperStatus{Error: reason})
 		return 1
 	}
-	writeHelperStatus(bw, helperStatus{})
+	writeHelperStatus(bw, status)
 	return 0
 }
 
@@ -231,6 +273,7 @@ func tempName(base string) string {
 }
 
 func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, overwrite bool) string {
+	parent := os.Getppid()
 	dir, base := path.Dir(p), path.Base(p)
 	if base == "/" || base == "." || base == ".." || size < 0 {
 		return edgeproto.FileReasonInvalidPath
@@ -258,20 +301,30 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 		return errReason(err)
 	}
 	tmp := tempName(base)
-	// tmpMu guards tmpLive, whether the temporary name still exists: a signal (the Edge's unit
-	// stopping, the Edge gone: Pdeathsig) removes it before the helper goes.
+	// tmpMu guards tmpLive, whether the temporary name still exists. Signals and a changed parent
+	// remove it before the helper exits; the parent check works independently of Pdeathsig.
 	var tmpMu sync.Mutex
 	tmpLive := false
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, unix.SIGTERM, unix.SIGHUP, unix.SIGINT)
 	defer signal.Stop(sigs)
 	go func() {
-		<-sigs
-		tmpMu.Lock()
-		if tmpLive {
-			_ = unix.Unlinkat(dfd, tmp, 0)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sigs:
+			case <-ticker.C:
+				if os.Getppid() == parent {
+					continue
+				}
+			}
+			tmpMu.Lock()
+			if tmpLive {
+				_ = unix.Unlinkat(dfd, tmp, 0)
+			}
+			os.Exit(1)
 		}
-		os.Exit(1)
 	}()
 	tmpMu.Lock()
 	fd, err := unix.Openat(dfd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
@@ -300,7 +353,7 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 			return errReason(err)
 		}
 	}
-	writeHelperStatus(bw, helperStatus{})
+	writeHelperStatus(bw, helperStatus{Temp: tmp})
 
 	buf := make([]byte, 64<<10)
 	for remaining := size; remaining > 0; {

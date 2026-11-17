@@ -467,6 +467,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               panes={pane}
               windowOver={over}
               recorded={win.recorded}
+              onEndWindow={win.can_end && !over ? () => setEndAsk(true) : undefined}
               onFocusPane={id => focusPane(tab.id, id)}
               onClosePane={id => closePane(tab.id, id)}
               onToggleMaximize={id => toggleMaximize(tab.id, id)}
