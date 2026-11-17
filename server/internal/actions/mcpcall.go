@@ -55,10 +55,13 @@ type MCPExecutor interface {
 // UseMCP sets the executor at startup.
 func (m *Module) UseMCP(x MCPExecutor) { m.mcp = x }
 
-// OnMCPResult sets the result hook at startup.
-func (m *Module) OnMCPResult(hook func(ctx context.Context, req Request)) { m.onMCPResult = hook }
+// OnResult sets, at startup, the hook told of every request that comes to an end (succeeded, failed,
+// unknown, or never run: rejected, expired, cancelled), an external call or an action run by an Edge;
+// a terminal window is not one. It is called after the outcome is committed.
+func (m *Module) OnResult(hook func(ctx context.Context, req Request)) { m.onResult = hook }
 
-// ProposeMCPCall files a pending request, reusing the same call for the same requester.
+// ProposeMCPCall files a pending request, reusing the same call for the same requester; a
+// conversation's call reuses only one filed from that conversation (see findPending).
 func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (Request, bool, error) {
 	if o.Kind != OriginConversation && o.Kind != OriginWorkflow {
 		return Request{}, false, fmt.Errorf("unknown mcp proposal origin %q", o.Kind)
@@ -102,8 +105,9 @@ func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (R
 			WHERE status = 'pending' AND expires_at > now() AND action = $1
 			AND external->>'server_id' = $2 AND external->>'tool' = $3
 			AND external_arguments = $4::jsonb AND requested_by = $5 AND external->>'connection' = $6
+			AND ($7::text = 'workflow' OR origin_kind = $7 AND origin_id IS NOT DISTINCT FROM $8::bigint)
 			ORDER BY id LIMIT 1 FOR UPDATE`, ActionMCPCall, strconv.FormatInt(p.Call.ServerID, 10), p.Call.Tool,
-			p.RawArguments, n.requestedBy, p.Call.Connection))
+			p.RawArguments, n.requestedBy, p.Call.Connection, o.Kind, n.originID))
 		if err == nil {
 			existing = true
 			return nil

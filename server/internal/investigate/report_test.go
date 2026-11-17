@@ -887,3 +887,39 @@ func TestCandidateObjectsAreDecoded(t *testing.T) {
 		t.Fatalf("cut short: %v", objects)
 	}
 }
+
+// An action of the report may point at a request only one the run's propose_action filed.
+func TestActionRequestIDMustBeFiled(t *testing.T) {
+	steps := append(slices.Clone(runSteps), agent.Step{ID: 30, Kind: agent.StepTool, Name: "propose_action", Status: agent.StepOK, Ref: "E5",
+		Result: `[E5] 工具 propose_action 的结果：{"request_id": 12, "status": "pending"}`})
+	with := func(id int64) json.RawMessage {
+		return args(map[string]any{"actions": []map[string]any{{"kind": "approval", "title": "重启 api", "request_id": id}}})
+	}
+	if err := check(with(12), steps); err != nil {
+		t.Fatalf("a filed request was refused: %v", err)
+	}
+	if err := check(with(13), steps); err == nil || !strings.Contains(err.Error(), "request_id 13") {
+		t.Fatalf("a request the run did not file was taken: %v", err)
+	}
+	out := settle(agent.Result{Status: agent.StatusCompleted, Final: with(12)}, steps)
+	if len(out.actions) != 1 || out.actions[0].RequestID != 12 {
+		t.Fatalf("actions %+v", out.actions)
+	}
+}
+
+// The request a propose_action result names is read from its JSON: one given back as the same
+// proposal still waiting (existing) is the run's too, and a request id elsewhere in the result (a
+// step's command) is not taken for it. A result cut short is still read.
+func TestProposedRequestsReadTheResult(t *testing.T) {
+	step := func(id int64, ref, result string) agent.Step {
+		return agent.Step{ID: id, Kind: agent.StepTool, Name: "propose_action", Status: agent.StepOK, Ref: ref, Result: result}
+	}
+	steps := []agent.Step{
+		step(1, "E1", `[E1] 工具 propose_action 的结果：{"request_id": 12, "existing": true, "steps": [{"exec": ["echo", "\"request_id\": 99"]}], "note": "同样的候选已经在等待审批"}`),
+		step(2, "E2", `[E2] 工具 propose_action 的结果：{"request_id": 14, "status": "pen`),
+		{ID: 3, Kind: agent.StepTool, Name: "propose_action", Status: agent.StepError, Ref: "E3", Result: `{"request_id": 15}`},
+	}
+	if got := proposedRequests(steps); !slices.Equal(got, []int64{12, 14}) {
+		t.Fatalf("proposed %v", got)
+	}
+}

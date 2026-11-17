@@ -23,6 +23,25 @@ export interface SuggestedAction {
   kind: ActionKind;
   title: string;
   command?: string;
+  /** The approval request propose_action filed for it in the run, if any. */
+  request_id?: number;
+}
+
+/** An approval request the investigation filed, with what became of it (read when the report is shown). */
+export interface ActionResult {
+  id: number;
+  action: string;
+  device?: string;
+  status: string;
+  /** The server's wording, in Chinese; shown when the status is not one this console words. */
+  status_text: string;
+  error_code?: string;
+  exit_code?: number;
+  /** The end of the output. */
+  output?: string;
+  output_cut?: boolean;
+  created_at: string;
+  finished_at?: string;
 }
 
 /** One investigation report; mirrors the server's JSON. */
@@ -45,6 +64,8 @@ export interface Report {
   rca_agreement?: '' | 'top' | 'lower' | 'outside' | 'no_candidates';
   /** The object of the first candidate the root cause was compared with; '' when it was not compared. */
   rca_top_object?: string;
+  /** The approval requests the investigation filed, newest first, with what became of them. */
+  action_results?: ActionResult[];
   /** The runs of the attempts before the one `run_id` points at, oldest first. */
   earlier_runs?: number[];
   /** Clues people added during earlier attempts, or while it waited to be tried again, oldest first; the next attempt starts with them. */

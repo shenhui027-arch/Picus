@@ -160,14 +160,18 @@ func insertRequest(ctx context.Context, db querier, n newRequest) (Request, erro
 }
 
 // findPending returns a still-pending request for the same device, action and params. Workflow
-// proposals also require the same requester and version author, including their known ids.
+// proposals also require the same requester and version author, including their known ids. Any
+// other proposal (a conversation's, an investigation's) reuses only one filed from that same place:
+// what became of a request goes back to where it was filed (the notice, get_action_status, the
+// report), so a request taken over from elsewhere would leave the second place without word of it.
 func findPending(ctx context.Context, db querier, n newRequest) (Request, bool, error) {
 	r, err := scanRequest(db.QueryRow(ctx, `SELECT `+selectColumns(true)+` FROM action_requests
 		 WHERE status = 'pending' AND expires_at > now() AND device_id = $1 AND action = $2 AND params = $3::jsonb
-		 AND ($4::text <> 'workflow' OR (requested_by = $5 AND origin_author = $6
-		 AND requested_by_id IS NOT DISTINCT FROM $7::bigint AND origin_author_id IS NOT DISTINCT FROM $8::bigint))
+		 AND CASE WHEN $4::text = 'workflow' THEN requested_by = $5 AND origin_author = $6
+		     AND requested_by_id IS NOT DISTINCT FROM $7::bigint AND origin_author_id IS NOT DISTINCT FROM $8::bigint
+		 ELSE origin_kind = $9 AND origin_id IS NOT DISTINCT FROM $10::bigint END
 		 ORDER BY id LIMIT 1 FOR UPDATE`, n.deviceID, n.action, n.params, n.source,
-		n.requestedBy, n.originAuthor, n.requestedByID, n.originAuthorID))
+		n.requestedBy, n.originAuthor, n.requestedByID, n.originAuthorID, n.originKind, n.originID))
 	if errors.Is(err, errNotFound) {
 		return r, false, nil
 	}

@@ -208,7 +208,7 @@ func run(log *slog.Logger, path string) error {
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
 			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}
-		tools := []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals)}
+		tools := []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals), agenttools.ActionStatus(actionsModule, origin, 0)}
 		write, err := mcpModule.WriteTools(ctx, origin, ask)
 		if err != nil {
 			log.Warn("load mcp write tools", "conversation", conversationID, "error", err)
@@ -217,17 +217,33 @@ func run(log *slog.Logger, path string) error {
 		}
 		return tools
 	})
-	actionsModule.OnMCPResult(func(ctx context.Context, req actions.Request) {
-		if req.OriginKind == actions.OriginConversation && req.OriginID != nil {
-			if err := assistantModule.PostNotice(ctx, *req.OriginID, mcp.ResultNote(req)); err != nil {
-				log.Warn("post mcp result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)
+	// What became of an action goes back to the conversation that proposed it, as a notice the model
+	// reads on the next turn; a report reads its actions live (investigate.SetActionReader). The notice
+	// leaves output and error text out of history; get_action_status reads them under the caller's
+	// current permissions. It is best effort: a notice lost to a crash or a failed write is not sent
+	// again; get_action_status and the approvals page tell.
+	actionsModule.OnResult(func(ctx context.Context, req actions.Request) {
+		if req.OriginKind != actions.OriginConversation || req.OriginID == nil {
+			return
+		}
+		req = actions.WithoutOutput(req)
+		note := actions.ResultNote(req)
+		if req.Action == actions.ActionMCPCall {
+			note = actions.NoticePrefix + mcp.ResultNote(req)
+			if req.Status == actions.StatusUnknown {
+				note += "\n\n" + actions.UnknownAdvice
 			}
+			note += "\n\n" + actions.OutputHint
+		}
+		if err := assistantModule.PostNotice(ctx, *req.OriginID, note); err != nil {
+			log.Warn("post action result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)
 		}
 	})
-	investigateModule.SetActionProposals(func(reportID int64, requestedBy string) agent.Tool {
-		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
-			OnBehalfOf: requestedBy}, agenttools.MaxActionProposals)
+	investigateModule.SetActionProposals(func(reportID, incidentID int64, requestedBy string) []agent.Tool {
+		origin := actions.Origin{Kind: actions.OriginInvestigation, ID: reportID, OnBehalfOf: requestedBy}
+		return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals), agenttools.ActionStatus(actionsModule, origin, incidentID)}
 	})
+	investigateModule.SetActionReader(actionsModule)
 	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL}, log)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

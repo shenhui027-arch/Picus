@@ -101,7 +101,7 @@ func idParam(w http.ResponseWriter, raw, code, message string) (int64, bool) {
 
 func target(r Report) string { return fmt.Sprintf("investigation:%d incident:%d", r.ID, r.IncidentID) }
 
-func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) get(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := idParam(w, r.PathValue("id"), "investigate.report_not_found", "报告不存在")
 	if !ok {
 		return
@@ -116,13 +116,14 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	m.withRetry(&report)
+	m.withActions(r.Context(), &report, user)
 	httpapi.WriteJSON(w, http.StatusOK, report)
 }
 
-func (m *Module) getTwo(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) getTwo(w http.ResponseWriter, r *http.Request, user auth.User) {
 	switch a, b := r.PathValue("a"), r.PathValue("b"); {
 	case a == "incident":
-		m.forIncident(w, r, b)
+		m.forIncident(w, r, b, user)
 	case b == "related":
 		m.related(w, r, a)
 	case b == "steps":
@@ -132,7 +133,7 @@ func (m *Module) getTwo(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 }
 
-func (m *Module) forIncident(w http.ResponseWriter, r *http.Request, raw string) {
+func (m *Module) forIncident(w http.ResponseWriter, r *http.Request, raw string, user auth.User) {
 	incidentID, ok := idParam(w, raw, "investigate.incident_not_found", "事件不存在")
 	if !ok {
 		return
@@ -152,6 +153,7 @@ func (m *Module) forIncident(w http.ResponseWriter, r *http.Request, raw string)
 		}
 		report = &latest
 		m.withRetry(report)
+		m.withActions(ctx, report, user)
 	}
 	settings, err := loadSettings(ctx, m.pool)
 	if err != nil {

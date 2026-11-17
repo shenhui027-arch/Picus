@@ -15,7 +15,7 @@ import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { CopyButton, Expand } from '../mcp/parts';
 import {
   fetchReportStep, isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById, useUnreview,
-  type ActionKind, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
+  type ActionKind, type ActionResult, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
@@ -276,24 +276,69 @@ function Gaps({ report, gaps }: { report: Report; gaps: string[] }) {
   );
 }
 
+const resultTone: Record<string, Tone> = {
+  succeeded: 'ok', failed: 'bad', unknown: 'warn', pending: 'info', approved: 'info', running: 'info',
+  rejected: 'neutral', expired: 'neutral', cancelled: 'neutral',
+};
+
+/** What became of an approval request the investigation filed: status and reason, exit code, the end of the output. */
+function ActionOutcome({ result }: { result: ActionResult }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'actions.result' });
+  const status = t(`status.${result.status}`, { defaultValue: '' });
+  const reason = result.error_code ? t(`reason.${result.error_code}`, { defaultValue: result.error_code }) : '';
+  return (
+    <span className="flex min-w-0 flex-col gap-1">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+        <Link to={`/approvals?scope=all&id=${result.id}`} className="font-mono text-accent-fg hover:underline">#{result.id}</Link>
+        <Badge tone={resultTone[result.status] ?? 'neutral'}>{status || result.status_text}</Badge>
+        {status && reason && <span>{reason}</span>}
+        {result.exit_code !== undefined && result.exit_code !== null && <span>{t('exitCode', { code: result.exit_code })}</span>}
+        {result.device && <span className="font-mono text-code-fg">{result.device}</span>}
+      </span>
+      {result.output && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-dim">{t(result.output_cut ? 'outputTail' : 'output')}</summary>
+          <pre className="m-0 mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-panel-2 px-2 py-1.5 font-mono text-code-fg">{result.output}</pre>
+        </details>
+      )}
+    </span>
+  );
+}
+
 function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'actions' });
   const actions = report.actions ?? [];
-  if (actions.length === 0) return null;
+  const results = report.action_results ?? [];
+  // Requests the run filed that no suggestion points at are listed after the suggestions.
+  const linked = new Set(actions.map(action => action.request_id).filter(id => id !== undefined));
+  const unlinked = results.filter(result => !linked.has(result.id));
+  if (actions.length === 0 && unlinked.length === 0) return null;
   return (
     <div>
       <Heading tone={tone}>{t('title')}<Truncated report={report} field="actions" /></Heading>
       <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px] leading-[22px]">
-        {actions.map((action, index) => (
-          <li key={index} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-            <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
-            <span>{action.title}<Truncated report={report} field={`actions[${index}].title`} /></span>
-            {action.command && <code className="min-w-0 max-w-full break-all rounded bg-panel-2 px-2 font-mono text-xs leading-[22px] text-code-fg">{action.command}</code>}
-            <Truncated report={report} field={`actions[${index}].command`} />
+        {actions.map((action, index) => {
+          const result = action.request_id === undefined ? undefined : results.find(item => item.id === action.request_id);
+          return (
+            <li key={index} className="flex flex-col gap-1">
+              <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
+                <span>{action.title}<Truncated report={report} field={`actions[${index}].title`} /></span>
+                {action.command && <code className="min-w-0 max-w-full break-all rounded bg-panel-2 px-2 font-mono text-xs leading-[22px] text-code-fg">{action.command}</code>}
+                <Truncated report={report} field={`actions[${index}].command`} />
+              </span>
+              {result && <ActionOutcome result={result} />}
+            </li>
+          );
+        })}
+        {unlinked.map(result => (
+          <li key={`request-${result.id}`} className="flex flex-col gap-1">
+            <span className="font-mono text-xs text-code-fg">{result.action}</span>
+            <ActionOutcome result={result} />
           </li>
         ))}
       </ul>
-      <p className="m-0 mt-2 text-xs text-dim">{t('notice')}</p>
+      <p className="m-0 mt-2 text-xs text-dim">{t(results.length > 0 ? 'noticeFiled' : 'notice')}</p>
     </div>
   );
 }
