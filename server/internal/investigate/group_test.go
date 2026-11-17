@@ -475,3 +475,57 @@ func TestTheLaterOfTwoWaitingInvestigationsGivesWay(t *testing.T) {
 		t.Fatal("a finished investigation of this round should still cover it")
 	}
 }
+
+// A person moving an incident into a group whose investigation is over is the same as it joining:
+// followed up when it lies outside what was looked at.
+func TestMovingAnIncidentInByHandIsFollowedUp(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	host, other := unique("node"), unique("billing")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	first := settled(t, a)
+	x := alert(t, "ErrorRate", now, false, "service", other, "severity", "warning")
+	var groupID int64
+	if err := testPool.QueryRow(context.Background(), `SELECT group_id FROM fault_group_members WHERE incident_id = $1`, a).Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", x), map[string]int64{"group_id": groupID}); status != http.StatusOK {
+		t.Fatalf("move: %d %s", status, body)
+	}
+	if r := settled(t, a); r.ID == first.ID || r.Trigger != triggerFollowup {
+		t.Fatalf("no follow-up after the move: %+v", r)
+	}
+}
+
+// Accepting a proposal to add an incident to the group is refused once someone moved the incident
+// since it was judged.
+func TestStaleAttachProposalIsRefused(t *testing.T) {
+	setup(t, nil)
+	ctx := context.Background()
+	host, other := unique("node"), unique("billing")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	x := alert(t, "ErrorRate", now, false, "service", other, "severity", "warning")
+	y := alert(t, "Latency", now, false, "service", unique("search"), "severity", "warning")
+	groupOf := func(id int64) (g int64) {
+		if err := testPool.QueryRow(ctx, `SELECT group_id FROM fault_group_members WHERE incident_id = $1`, id).Scan(&g); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	var report int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'auto', 'inconclusive') RETURNING id`, a).Scan(&report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, effect, source_group)
+		VALUES ($1, $2, $3, false, 'cause', '先出错', 'suggest_attach', $4)`, report, x, groupOf(a), groupOf(x)); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", x), map[string]int64{"group_id": groupOf(y)}); status != http.StatusOK {
+		t.Fatalf("move: %d %s", status, body)
+	}
+	status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/related/%d/accept", report, x), map[string]string{})
+	if status != http.StatusConflict || !strings.Contains(string(body), "group_changed") || groupOf(x) != groupOf(y) {
+		t.Fatalf("stale accept: %d %s", status, body)
+	}
+}

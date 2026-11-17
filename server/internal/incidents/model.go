@@ -73,6 +73,10 @@ const (
 	ChangeCreated  ChangeKind = "created"  // a new incident was opened by an alert
 	ChangeReopened ChangeKind = "reopened" // a resolved incident fired again
 	ChangeResolved ChangeKind = "resolved" // its alerts all recovered, or someone marked it resolved
+
+	// ChangeRegrouped is a person's move of an incident into another fault group, or out of its group.
+	// It goes to the regroup hooks only (OnRegroup), not to the change hooks: it is no news to notify.
+	ChangeRegrouped ChangeKind = "regrouped"
 )
 
 // Change is what a Hook receives: what happened and the incident as it is afterwards.

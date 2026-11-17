@@ -101,8 +101,8 @@ func member(g *incidents.Group, id int64) *incidents.GroupMember {
 	return nil
 }
 
-// onGroupChange is onChange for an incident opened or reopened: it runs inside the transaction that
-// made the change, so it only writes rows and queues jobs.
+// onGroupChange is onChange for an incident opened, reopened or regrouped: it runs inside the
+// transaction that made the change, so it only writes rows and queues jobs.
 func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
 	inc := change.Incident
 	var group *incidents.Group
@@ -142,7 +142,7 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	// A new member of a group already investigated, or one that came back while the rest of its group
 	// is still going on, is the same fault: followed up, within the limit. One that came back to a group
 	// that had ended is a new fault, admitted afresh.
-	if done != nil && (change.Kind == incidents.ChangeCreated || othersGoingOn(group, inc.ID)) {
+	if done != nil && (change.Kind == incidents.ChangeCreated || change.Kind == incidents.ChangeRegrouped || othersGoingOn(group, inc.ID)) {
 		_, err := m.followUp(ctx, tx, group, inc, *done)
 		return err
 	}

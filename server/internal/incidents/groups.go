@@ -537,8 +537,22 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 	if to != self.GroupID {
 		auditTarget = fmt.Sprintf("incident:%d group:%d->%d", id, self.GroupID, to)
 	}
-	return auth.AuditDetailIn(ctx, tx, user.Username, "incident.group_"+action, auditTarget,
-		map[string]any{"from_group": self.GroupID, "to_group": to})
+	if err := auth.AuditDetailIn(ctx, tx, user.Username, "incident.group_"+action, auditTarget,
+		map[string]any{"from_group": self.GroupID, "to_group": to}); err != nil {
+		return err
+	}
+	if action == "move" || action == "remove" {
+		inc, err := getIncident(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		for _, hook := range s.regroupHooks {
+			if err := hook(ctx, tx, Change{Kind: ChangeRegrouped, Incident: inc}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // exclude records that a person took the incident apart from every other member of the group, one

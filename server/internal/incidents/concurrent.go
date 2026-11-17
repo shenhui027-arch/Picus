@@ -201,19 +201,25 @@ func ids2(incs []Incident) []int64 {
 // of another fault would break that one) and a person has not taken it out of this group; attached
 // says whether it was.
 // A person undoes it like any membership: by taking the incident out again.
-func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string) (attached bool, err error) {
+// then runs in the same transaction, whether the incident was attached or not, so what the caller
+// records of it commits or rolls back together with the move.
+func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string,
+	then func(tx pgx.Tx, attached bool) error) (attached bool, err error) {
 	f := s.fuser(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
 			return fmt.Errorf("lock fault groups: %w", err)
 		}
 		selfs, err := loadItems(ctx, tx, `i.id = $1`, incidentID)
-		if err != nil || len(selfs) == 0 {
+		if err != nil {
 			return err
+		}
+		if len(selfs) == 0 {
+			return then(tx, false)
 		}
 		self := selfs[0]
 		if self.GroupID == groupID || self.GroupID != 0 && self.Source != SourceAuto {
-			return nil
+			return then(tx, false)
 		}
 		var others, excluded int
 		var exists bool
@@ -226,7 +232,7 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			return fmt.Errorf("check fault groups: %w", err)
 		}
 		if others > 0 || excluded > 0 || !exists {
-			return nil
+			return then(tx, false)
 		}
 		reasons := []Reason{{Code: "investigation", Params: map[string]any{"report": reportID, "relation": relation}}}
 		if err := s.join(ctx, tx, incidentID, groupID, SourceInvestigation, nil, 0, reasons, "", self.StartedAt); err != nil {
@@ -238,8 +244,11 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 		if err := s.leftBehind(ctx, tx, f, self.GroupID, incidentID, "", nil); err != nil {
 			return err
 		}
+		if err := addTimeline(ctx, tx, incidentID, "ai", "", fmt.Sprintf("调查报告 #%d 判断它与故障组 #%d 相关，已并入（可移出）", reportID, groupID)); err != nil {
+			return err
+		}
 		attached = true
-		return addTimeline(ctx, tx, incidentID, "ai", "", fmt.Sprintf("调查报告 #%d 判断它与故障组 #%d 相关，已并入（可移出）", reportID, groupID))
+		return then(tx, true)
 	})
 	return attached, err
 }
@@ -261,8 +270,8 @@ func (s *Service) MoveToGroup(ctx context.Context, incidentID, groupID int64, us
 }
 
 // MoveToGroupIn is MoveToGroup inside the caller's transaction, likewise.
-func (s *Service) MoveToGroupIn(ctx context.Context, tx pgx.Tx, incidentID, groupID int64, user auth.User) error {
-	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "move", groupID, 0, user)
+func (s *Service) MoveToGroupIn(ctx context.Context, tx pgx.Tx, incidentID, groupID, expectedGroup int64, user auth.User) error {
+	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "move", groupID, expectedGroup, user)
 }
 
 // GroupByID returns a fault group by its id with all its members; nil when it no longer exists.

@@ -659,6 +659,12 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	}
 	for _, e := range valid {
 		effect := ""
+		var sourceGroup int64
+		incidentID := e.IncidentID
+		if e.SignalID != "" {
+			incidentID = 0
+		}
+		refs, _ := json.Marshal(orEmpty(e.Refs))
 		switch {
 		case view.GroupID == 0 || e.SignalID != "":
 			// A signal is only judged; it has no membership to change.
@@ -666,35 +672,46 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			effect = "suggest_remove"
 		case !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom):
 			effect = "suggest_attach"
-			if m.incidents != nil && run.prefetched(e.IncidentID) {
+			if m.incidents != nil {
 				inc, incErr := m.incidents.Incident(ctx, e.IncidentID)
-				group, groupErr := m.incidents.GroupOf(ctx, view.Investigated)
-				reports, reportsErr := groupReports(ctx, m.pool, []int64{e.IncidentID})
-				if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
-					reportsErr == nil && !slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status == StatusInvestigating }) {
-					attached, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation)
-					if err != nil {
-						m.log.Warn("attach incident judged related", "report", reportID, "incident", e.IncidentID, "error", err)
-					} else if attached {
-						effect = "attached"
-						if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET status = 'skipped', reason_code = 'covered', reason = $2, finished_at = now()
-							WHERE incident_id = $1 AND trigger IN ('auto', 'followup') AND status = 'queued'`,
-							e.IncidentID, fmt.Sprintf("已并入故障组 #%d，由该组的调查覆盖", view.GroupID)); err != nil {
-							m.log.Warn("skip covered investigation", "report", reportID, "incident", e.IncidentID, "error", err)
+				sourceGroup = inc.GroupID
+				if run.prefetched(e.IncidentID) {
+					group, groupErr := m.incidents.GroupOf(ctx, view.Investigated)
+					reports, reportsErr := groupReports(ctx, m.pool, []int64{e.IncidentID})
+					if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
+						reportsErr == nil && !slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status == StatusInvestigating }) {
+						_, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation, func(tx pgx.Tx, attached bool) error {
+							if attached {
+								effect = "attached"
+							}
+							if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
+								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
+								reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
+								e.Relation, clip(e.Reason, maxText), string(refs), effect, sourceGroup); err != nil {
+								return fmt.Errorf("save related judgment: %w", err)
+							}
+							if attached {
+								if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET status = 'skipped', reason_code = 'covered', reason = $2, finished_at = now()
+									WHERE incident_id = $1 AND trigger IN ('auto', 'followup') AND status = 'queued'`,
+									e.IncidentID, fmt.Sprintf("已并入故障组 #%d，由该组的调查覆盖", view.GroupID)); err != nil {
+									return fmt.Errorf("skip covered investigation: %w", err)
+								}
+							}
+							return nil
+						})
+						if err == nil {
+							continue
 						}
+						m.log.Warn("attach incident judged related", "report", reportID, "incident", e.IncidentID, "error", err)
+						effect = "suggest_attach"
 					}
 				}
 			}
 		}
-		incidentID := e.IncidentID
-		if e.SignalID != "" {
-			incidentID = 0
-		}
-		refs, _ := json.Marshal(orEmpty(e.Refs))
-		if _, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
+		if _, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
 			reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
-			e.Relation, clip(e.Reason, maxText), string(refs), effect); err != nil {
+			e.Relation, clip(e.Reason, maxText), string(refs), effect, sourceGroup); err != nil {
 			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "signal", e.SignalID, "error", err)
 		}
 	}
@@ -800,18 +817,18 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 	allowed := map[string][]string{"accept": {"suggest_remove", "suggest_attach"}, "dismiss": {"suggest_remove", "suggest_attach"}, "revert": {"attached"}}[action]
 	decision := map[string]string{"accept": "accepted", "dismiss": "dismissed", "revert": "reverted"}[action]
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		var groupID int64
+		var groupID, sourceGroup int64
 		var effect string
-		if err := tx.QueryRow(ctx, `SELECT group_id, effect FROM investigation_related
+		if err := tx.QueryRow(ctx, `SELECT group_id, source_group, effect FROM investigation_related
 			WHERE report_id = $1 AND incident_id = $2 AND signal_id = '' AND decision = '' AND effect = ANY($3) FOR UPDATE`,
-			id, incidentID, allowed).Scan(&groupID, &effect); err != nil {
+			id, incidentID, allowed).Scan(&groupID, &sourceGroup, &effect); err != nil {
 			return err
 		}
 		if m.incidents != nil && action != "dismiss" {
 			var err error
 			switch {
 			case action == "accept" && effect == "suggest_attach":
-				err = m.incidents.MoveToGroupIn(ctx, tx, incidentID, groupID, user)
+				err = m.incidents.MoveToGroupIn(ctx, tx, incidentID, groupID, sourceGroup, user)
 			default:
 				err = m.incidents.RemoveFromGroupIn(ctx, tx, incidentID, groupID, user)
 			}

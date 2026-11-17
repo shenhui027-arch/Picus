@@ -160,14 +160,15 @@ func (m *Module) SetActionProposals(build func(reportID int64, requestedBy strin
 func (m *Module) Watch(incidentService *incidents.Service) {
 	m.incidents = incidentService
 	incidentService.OnChange(m.onChange)
+	incidentService.OnRegroup(m.onChange)
 }
 
 const autoLock = 0x70_69_63_75_73_69_6e_76 // "picusinv": serializes automatic investigation admission.
 
-// onChange runs inside the transaction that opened or reopened the incident: it only writes rows and
-// queues jobs.
+// onChange runs inside the transaction that opened, reopened or regrouped the incident: it only
+// writes rows and queues jobs.
 func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
-	if change.Kind != incidents.ChangeCreated && change.Kind != incidents.ChangeReopened {
+	if change.Kind != incidents.ChangeCreated && change.Kind != incidents.ChangeReopened && change.Kind != incidents.ChangeRegrouped {
 		return nil
 	}
 	return m.onGroupChange(ctx, tx, change)
