@@ -307,8 +307,19 @@ fi
 BIN=/usr/local/bin/picus-edge
 STATE=/var/lib/picus-edge
 USER_NAME=picus-edge
+
+# Both the probe path and the EXIT trap clean up any probe unit that was written.
+cleanup_pty_probe() {
+  if [ -f /run/systemd/system/picus-edge-ptyprobe.service ]; then
+    timeout 15 systemctl stop picus-edge-ptyprobe.service >/dev/null 2>&1 || true
+    systemctl reset-failed picus-edge-ptyprobe.service >/dev/null 2>&1 || true
+    rm -f /run/systemd/system/picus-edge-ptyprobe.service
+    timeout 15 systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+}
+
 TMP=$(mktemp)
-trap 'rm -f "$TMP"' EXIT
+trap 'cleanup_pty_probe; rm -f "$TMP"' EXIT
 
 echo "下载 picus-edge（$ARCH）"
 curl -fsSL "$SERVER/api/v1/devices/edge/download/$ARCH" -o "$TMP"
@@ -331,9 +342,11 @@ install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
 PRIVATE_DEVICES=yes
 if [ -n "$ALLOW_TERMINAL" ]; then
   # Check whether the service user can open the private devpts master on this machine.
+  install -d -m 0755 /run/systemd/system
   cat > /run/systemd/system/picus-edge-ptyprobe.service <<EOF
 [Service]
 Type=oneshot
+TimeoutStartSec=10
 User=$USER_NAME
 PrivateDevices=yes
 ExecStart=/bin/sh -c 'exec 3<>/dev/ptmx'
@@ -342,9 +355,7 @@ EOF
   if ! timeout 15 systemctl start picus-edge-ptyprobe.service >/dev/null 2>&1; then
     PRIVATE_DEVICES=no
   fi
-  systemctl reset-failed picus-edge-ptyprobe.service >/dev/null 2>&1 || true
-  rm -f /run/systemd/system/picus-edge-ptyprobe.service
-  systemctl daemon-reload
+  cleanup_pty_probe
 fi
 
 # The token is spent here and never written to disk; the service starts from the stored credential.
@@ -613,7 +624,8 @@ if [ -n "$ACTION_HELPER" ]; then
   systemctl start picus-edge-restart.socket
 fi
 systemctl enable picus-edge.service
-RESTARTED_AT=$(date -u +%s)
+# Discard the previous terminal check so only this startup can supply the result.
+rm -f "$STATE/terminal.json"
 systemctl restart picus-edge.service
 if [ -n "$ACTION_UNITS" ]; then
   echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
@@ -661,7 +673,7 @@ fi
 if [ -n "$ALLOW_TERMINAL" ]; then
   TERMINAL_CHECKED=""
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if [ -f "$STATE/terminal.json" ] && [ "$(stat -c %Y "$STATE/terminal.json")" -ge "$RESTARTED_AT" ]; then
+    if [ -f "$STATE/terminal.json" ]; then
       unavailable=$(sed -n 's/.*"unavailable"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/terminal.json")
       if [ -z "$unavailable" ]; then
         echo "终端：可用"

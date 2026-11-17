@@ -125,21 +125,25 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 	return p, nil
 }
 
-// probePty opens and closes a pty pair with the same owner as spawnShell.
+// probePty opens and closes a pty pair with the same owner as spawnShell on its own OS thread.
+// The goroutine never unlocks it: exiting destroys the thread even if openPty fails to restore
+// its fsuid, keeping the caller's file system identity unchanged.
 func probePty(cfg TerminalConfig) error {
 	owner := -1
 	if uint32(os.Geteuid()) != cfg.uid && cfg.uid != 0 {
 		owner = int(cfg.uid)
 	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	master, tty, err := openPty(owner)
-	if err != nil {
-		return err
-	}
-	master.Close()
-	tty.Close()
-	return nil
+	result := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		master, tty, err := openPty(owner)
+		if err == nil {
+			master.Close()
+			tty.Close()
+		}
+		result <- err
+	}()
+	return <-result
 }
 
 // openPty opens a new pty pair the way every Linux since 2.6 allows: /dev/ptmx gives the master,

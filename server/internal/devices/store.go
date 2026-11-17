@@ -362,7 +362,10 @@ func changedGrants(old, new edgeproto.HostFacts) []string {
 		compare("actions", old.Scope, new.Scope)
 	}
 	if old.Terminal != nil && new.Terminal != nil {
-		compare("terminal", old.Terminal, new.Terminal)
+		before, after := *old.Terminal, *new.Terminal
+		// Unavailable is runtime state, not authorization.
+		before.Unavailable, after.Unavailable = "", ""
+		compare("terminal", before, after)
 	}
 	if old.Containers != nil && new.Containers != nil {
 		if old.Containers.Enabled != new.Containers.Enabled || old.Containers.Configured != new.Containers.Configured {
