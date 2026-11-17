@@ -5,7 +5,7 @@
     "queued": "排隊中",
     "retrying": "排隊重試中",
     "investigating": "調查中",
-    "pending": "待人確認",
+    "pending": "待確認",
     "confirmed": "已確認",
     "rejected": "已否定",
     "inconclusive": "未能得出結論",
@@ -163,7 +163,7 @@
     "incident_not_found": "事件不存在",
     "no_model": "還沒有配置事件調查用的預設模型，請先在「設定 → 模型」裡指定",
     "busy": "這個事件已有一次調查在排隊或進行中",
-    "not_pending": "只有「待人確認」的報告可以確認或否定，這份報告的狀態已經變了，請重新整理"
+    "not_pending": "只有「待確認」的報告可以確認或否定，這份報告的狀態已經變了，請重新整理"
   },
   "logEvidence": {
     "open": "在日誌頁開啟",
