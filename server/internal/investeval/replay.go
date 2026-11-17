@@ -35,11 +35,15 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 	type key struct{ tool, args string }
 	answers := map[key][]Call{}
 	recorded := map[string]bool{}
+	files := map[string]bool{} // the tools whose calls filed approval requests
 	prefetch := map[string]Call{}
 	for _, c := range s.Calls {
 		k := key{c.Tool, canonical(c.Args)}
 		answers[k] = append(answers[k], c)
 		recorded[c.Tool] = true
+		if c.Approval != "" {
+			files[c.Tool] = true
+		}
 		if c.Prefetch {
 			prefetch[c.Tool] = c
 		}
@@ -90,7 +94,7 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 		tools = append(tools, agent.Tool{
 			Name: name, Description: "（录制中的工具，评测里没有它的产品定义）", Brief: "录制中的工具 " + name,
 			Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", ReadOnly: true,
-			Resident: []string{agent.RoleInvestigation}, Run: answer(name),
+			Resident: []string{agent.RoleInvestigation}, FilesApproval: files[name], Run: answer(name),
 		})
 	}
 	return environment{

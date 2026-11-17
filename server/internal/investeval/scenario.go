@@ -105,6 +105,9 @@ type Call struct {
 	// Prefetch marks a call the system made itself before the model's first turn. Its arguments
 	// carry the time the investigation ran, to the second, so a replay serves it by tool name.
 	Prefetch bool `json:"prefetch,omitempty"`
+	// Approval is what the step recorded of the approval request the call filed (agent.Step.Approval);
+	// "" for a tool that files none. A replayed tool that filed one is marked so again.
+	Approval string `json:"approval,omitempty"`
 }
 
 const (

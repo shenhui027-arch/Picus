@@ -232,3 +232,26 @@ func TestSimulatedSiteHasNothingElse(t *testing.T) {
 		}
 	}
 }
+
+// A replayed call that filed an approval request is marked as one again.
+func TestApprovalMarkReplays(t *testing.T) {
+	s := recorded()
+	s.Calls = append(s.Calls, Call{Tool: "propose_action", Args: json.RawMessage(`{"action":"restart"}`), Content: `{"request":5}`, Approval: agent.ApprovalAwaiting})
+	model := llmtest.NewFunc(func(call int, _ llm.Request) llmtest.Step {
+		if call == 0 {
+			return llmtest.Tools(llmtest.Call("p", "propose_action", map[string]any{"action": "restart"}))
+		}
+		return llmtest.Tools(llmtest.Call("x", investigate.SubmitName, map[string]any{"conclusion": "inconclusive"}))
+	})
+	var got string
+	RunOne(context.Background(), s, Options{Model: model, ModelName: "scripted", onSteps: func(_ agent.Result, steps []agent.Step) {
+		for _, st := range steps {
+			if st.Name == "propose_action" {
+				got = st.Approval
+			}
+		}
+	}})
+	if got != agent.ApprovalAwaiting {
+		t.Fatalf("approval mark: %q", got)
+	}
+}
