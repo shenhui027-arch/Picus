@@ -34,6 +34,7 @@ type Config struct {
 	Topology      Topology      `yaml:"topology"`
 	Terminal      Terminal      `yaml:"terminal"`
 	Investigation Investigation `yaml:"investigation"`
+	Agent         Agent         `yaml:"agent"`
 	Knowledge     Knowledge     `yaml:"knowledge"`
 	Edge          Edge          `yaml:"edge"`
 	Features      Features      `yaml:"features"`
@@ -128,6 +129,30 @@ type Terminal struct {
 // the report stays, with the calls its evidence and candidates point at.
 type Investigation struct {
 	ProcessRetentionDays int `yaml:"process_retention_days"`
+	// An investigation that fails because the model could not be reached for a passing reason (down,
+	// a server error, throttled, an answer cut off or timed out) is queued again ModelRetries times at
+	// most, ModelRetryBackoff later, doubling each time. 0 retries fails it at once.
+	ModelRetries      int           `yaml:"model_retries"`
+	ModelRetryBackoff time.Duration `yaml:"model_retry_backoff"`
+}
+
+// Agent tunes the tool-calling loop shared by the assistant, the investigations and the workflows.
+type Agent struct {
+	// ToolConcurrency read-only tool calls of one model turn run at once, at most; 1 runs them in turn.
+	ToolConcurrency int `yaml:"tool_concurrency"`
+	// Verdicts are the rules by which a query that found nothing wrong is given to the model as one
+	// sentence instead of its whole result.
+	Verdicts AgentVerdicts `yaml:"verdicts"`
+}
+
+type AgentVerdicts struct {
+	Enabled bool `yaml:"enabled"`
+	// A metric series is steady when no point strays further than this percentage from its median.
+	MetricDeviationPercent int `yaml:"metric_deviation_percent"`
+	// Log lines at warn or worse (or reading like an error) tolerated before a result is not normal.
+	LogWarnLines int `yaml:"log_warn_lines"`
+	// Failed traces tolerated before a result is not normal.
+	TraceErrors int `yaml:"trace_errors"`
 }
 
 type Knowledge struct {
@@ -216,7 +241,8 @@ func Defaults() Config {
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, StaleAfter: 10 * time.Minute},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
-		Investigation: Investigation{ProcessRetentionDays: 90},
+		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute},
+		Agent:         Agent{ToolConcurrency: 4, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5},
@@ -402,10 +428,18 @@ func (c *Config) finish() error {
 			bad("%s 应为正整数：%d", key, value)
 		}
 	}
+	if c.Investigation.ModelRetryBackoff < 0 {
+		bad("investigation.model_retry_backoff 不能为负：%s", c.Investigation.ModelRetryBackoff)
+	}
 	for _, n := range []struct {
 		key           string
 		value, lo, hi int
 	}{
+		{"investigation.model_retries", c.Investigation.ModelRetries, 0, 10},
+		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},
+		{"agent.verdicts.metric_deviation_percent", c.Agent.Verdicts.MetricDeviationPercent, 1, 1000},
+		{"agent.verdicts.log_warn_lines", c.Agent.Verdicts.LogWarnLines, 0, 1000000},
+		{"agent.verdicts.trace_errors", c.Agent.Verdicts.TraceErrors, 0, 1000000},
 		{"knowledge.embedding.batch", c.Knowledge.Embedding.Batch, 1, 128},
 		{"knowledge.embedding.concurrency", c.Knowledge.Embedding.Concurrency, 1, 4},
 		{"knowledge.trace_intervals", c.Knowledge.TraceIntervals, 1, 40},

@@ -124,15 +124,49 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 			SpanCount: item.SpanCount, ErrorSpans: item.ErrorCount, HasError: item.ErrorCount > 0, Services: item.Services,
 		})
 	}
+	subject := "全部服务的调用链"
+	if service != "" {
+		subject = "服务 " + service + " 的调用链"
+	}
+	var filters []string
+	if a.Status != "" {
+		filters = append(filters, "status="+a.Status)
+	}
+	if a.MinDurationMS != nil {
+		filters = append(filters, fmt.Sprintf("耗时超过 %d ms", *a.MinDurationMS))
+	}
+	if len(filters) > 0 {
+		subject += "（" + strings.Join(filters, "，") + "）"
+	}
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内没有符合条件的调用链。可能是这段时间没有这样的请求，或服务没有上报调用链；这里无法区分。"
-		return result(out, "没有匹配的调用链")
+		if t.verdicts.Off {
+			return result(out, "没有匹配的调用链")
+		}
+		return concluded(out, "没有匹配的调用链", noDataConclusion("query_traces", subject, t.span(win), "Tempo",
+			"没有符合条件的调用链", "可能是这段时间没有这样的请求，或服务没有上报调用链。"))
 	}
 	summary := fmt.Sprintf("%d 条调用链", len(resp.Items))
 	if out.ErrorOnes > 0 {
 		summary += fmt.Sprintf("，其中 %d 条含错误", out.ErrorOnes)
 	}
-	return result(out, summary)
+	// Traces asked for by duration or as the ok ones are the answer itself, not a sample to judge.
+	if t.verdicts.Off || out.ErrorOnes > t.verdicts.TraceErrors || a.MinDurationMS != nil || a.Status == "ok" {
+		return result(out, summary)
+	}
+	lo, hi := resp.Items[0].DurationMs, resp.Items[0].DurationMs
+	for _, item := range resp.Items {
+		lo, hi = min(lo, item.DurationMs), max(hi, item.DurationMs)
+	}
+	found := fmt.Sprintf("返回的 %d 条调用链都没有出错的 span，耗时 %s ms（只看了是否出错，没有和平时的耗时对比）", len(resp.Items), rangeText(lo, hi))
+	if out.ErrorOnes > 0 {
+		found = fmt.Sprintf("返回的 %d 条调用链里含错误的只有 %d 条，未超过阈值 %d 条，耗时 %s ms（没有和平时的耗时对比）", len(resp.Items), out.ErrorOnes, t.verdicts.TraceErrors, rangeText(lo, hi))
+	}
+	var blind []string
+	if len(resp.Items) >= limit {
+		blind = append(blind, fmt.Sprintf("只取了最新的 %d 条，这段时间里可能还有更多调用链没有检查", limit))
+	}
+	return concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), "Tempo", found, blind...))
 }
 
 const traceSchema = `{

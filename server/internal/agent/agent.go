@@ -79,8 +79,14 @@ func (t Tool) ResidentFor(role string) bool { return slices.Contains(t.Resident,
 
 // ToolResult is what a call produced.
 type ToolResult struct {
-	Content string // what the model reads: text or JSON
+	Content string // what the model reads: text or JSON; the detail when Conclusion is set
 	Summary string // one short line for people, e.g. "42 台主机，41 台在线"
+	// Conclusion, when set, is all the model is given of the call: one sentence, decided by the tool
+	// in code, saying that the query found nothing wrong (or found no data) and over what it looked:
+	// what, which source, the time window, how many series, lines or traces. Content is then the
+	// detail: kept with the step for people and for read_result, never sent to the model unasked.
+	// A tool leaves it empty whenever it found something worth reading, or cannot tell.
+	Conclusion string
 	// EndRun ends the run after this call, as completed with the text so far: the tool handed the
 	// turn back to the person (ask_user). Only the coordinator ends this way; calls the model asked
 	// for in the same turn after this one are not carried out.
@@ -257,8 +263,11 @@ type Step struct {
 	// only, empty in lists.
 	FullResult string `json:"full_result,omitempty"`
 	Truncated  bool   `json:"truncated"`
-	Status     string `json:"status"`
-	Error      string `json:"error"`
+	// Concluded is set when the model was given only the conclusion of the tool (ToolResult.Conclusion):
+	// Result holds that sentence and FullResult the detail.
+	Concluded bool   `json:"concluded"`
+	Status    string `json:"status"`
+	Error     string `json:"error"`
 	// Ref is the handle ("E1", "E2", ...) of every tool call that was carried out, successful or
 	// failed (Status says which), unique within the run. The model cites evidence by it, so every
 	// cited fact, and every reported failure, maps back to a real call.

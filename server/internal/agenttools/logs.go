@@ -17,6 +17,7 @@ const (
 	defaultLogLimit = 50
 	maxLogLineRunes = 500
 	noLogsNote      = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
+	noLogsCaveat    = "可能是选择器的标签或关键字不对、这段时间确实没有日志，或日志还没有进入 Loki。"
 )
 
 const logqlSchema = `{
@@ -112,7 +113,11 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	out.Returned = len(resp.Items)
 	if len(resp.Items) == 0 {
 		out.Note = noLogsNote
-		return result(out, "没有匹配的日志")
+		if t.verdicts.Off {
+			return result(out, "没有匹配的日志")
+		}
+		return concluded(out, "没有匹配的日志", noDataConclusion("query_logql", quoted(query), t.span(win), "Loki",
+			"没有匹配的日志", noLogsCaveat))
 	}
 	out.CommonLabels = map[string]string{}
 	for _, key := range shownLabels {
@@ -164,6 +169,27 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	}
 	if n := out.LevelCounts["fatal"] + out.LevelCounts["critical"]; n > 0 {
 		summary += fmt.Sprintf("、fatal 级 %d 行", n)
+	}
+	// A query that looks for something in the text has its answer in the lines; only a plain look at
+	// a stream is judged, and only on the lines it returned.
+	if !t.verdicts.Off && !lineFilter(query) {
+		var suspect int64
+		for _, item := range resp.Items {
+			if suspectLine(item.Level, item.Line) {
+				suspect++
+			}
+		}
+		if suspect <= t.verdicts.LogWarnLines {
+			found := fmt.Sprintf("返回的 %d 行里没有 warn 及以上级别、也没有读起来像报错的日志", len(resp.Items))
+			if suspect > 0 {
+				found = fmt.Sprintf("返回的 %d 行里 warn 及以上或像报错的只有 %d 行，未超过阈值 %d 行", len(resp.Items), suspect, t.verdicts.LogWarnLines)
+			}
+			var blind []string
+			if out.HasMore {
+				blind = append(blind, fmt.Sprintf("只看了最新的 %d 行，这段时间里还有更多行没有检查", len(resp.Items)))
+			}
+			return concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), "Loki", found, blind...))
+		}
 	}
 	return result(out, summary)
 }

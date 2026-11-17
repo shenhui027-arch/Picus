@@ -48,6 +48,22 @@ interface SamplesData {
 }
 
 /** The JSON a log tool handed the model: after the header line, before any "not fully given" note. Null when it does not parse. */
+/**
+ * The data of a tool step: its whole result when the model was given only the tool's conclusion
+ * (`concluded`), else what the model was given.
+ */
+export function parseStep<T>(step: Pick<Step, 'result' | 'concluded' | 'full_result'>): T | null {
+  if (step.concluded && step.full_result) {
+    try {
+      const value: unknown = JSON.parse(step.full_result);
+      return value && typeof value === 'object' ? (value as T) : null;
+    } catch {
+      return null;
+    }
+  }
+  return step.result ? parseResult<T>(step.result) : null;
+}
+
 export function parseResult<T>(result: string): T | null {
   const newline = result.indexOf('\n');
   if (newline < 0) return null;
@@ -154,8 +170,8 @@ export function LogEvidence({ step }: { step: Step }) {
   const isOverview = step.name === 'log_overview';
   const isSamples = step.name === 'log_samples';
   const data = useMemo(
-    () => (step.status === 'ok' && (isOverview || isSamples) && step.result ? parseResult<OverviewData & SamplesData>(step.result) : null),
-    [step.status, step.result, isOverview, isSamples],
+    () => (step.status === 'ok' && (isOverview || isSamples) ? parseStep<OverviewData & SamplesData>(step) : null),
+    [step, isOverview, isSamples],
   );
   if (!data) return null;
   if (isOverview) return <Overview data={data} />;

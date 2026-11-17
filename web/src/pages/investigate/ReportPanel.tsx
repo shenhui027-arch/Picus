@@ -109,12 +109,14 @@ function StepDetail({ step }: { step: Step }) {
         <span className="font-mono text-muted">{step.name}</span> · {t(`step.${step.status}`, { defaultValue: step.status })}
         {step.duration_ms > 0 && ` · ${formatSpan(step.duration_ms)}`}
         {step.truncated && ` · ${t('truncated')}`}
+        {step.concluded && ` · ${t('concluded')}`}
       </p>
       {args && <Block title={t('arguments')}>{args}</Block>}
       <LogEvidence step={step} />
       <RcaEvidence step={step} />
       {step.error && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
-      {step.result ? <Block title={t('result')}>{step.result}</Block> : <p className="m-0 text-[13px] text-dim">{t('noResult')}</p>}
+      {step.result ? <Block title={t(step.concluded ? 'conclusion' : 'result')}>{step.result}</Block> : <p className="m-0 text-[13px] text-dim">{t('noResult')}</p>}
+      {step.concluded && step.full_result && <Block title={t('detail')}>{step.full_result}</Block>}
     </div>
   );
 }

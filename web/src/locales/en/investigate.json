@@ -92,6 +92,9 @@
   "result": "Result (what the model saw)",
   "noResult": "Nothing was returned.",
   "truncated": "result truncated",
+  "conclusion": "Conclusion (what the model saw)",
+  "detail": "Detail (the whole result, fetched by the model only when needed)",
+  "concluded": "model given the conclusion only",
   "fieldTruncated": "truncated",
   "fieldTruncatedHint": "Longer than a report keeps; the rest was not saved",
   "step": {

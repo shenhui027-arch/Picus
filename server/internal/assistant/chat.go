@@ -590,7 +590,7 @@ func forward(s *stream, e agent.Event) {
 		s.send("thinking", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
 	case agent.EventStepStart, agent.EventStepEnd:
 		step := publicStep(*e.Step)
-		step.Result = ""
+		step.Result, step.FullResult = "", "" // fetched with the step when its row is opened
 		s.send(e.Type, map[string]any{"step": step})
 	case agent.EventNotice:
 		s.send("notice", map[string]string{"message": e.Message})

@@ -71,7 +71,18 @@ function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: Lo
     );
   }
   const result = step.result || loaded.data?.result || '';
-  if (result) return <Block title={title}>{result}</Block>;
+  const concluded = step.concluded || loaded.data?.concluded;
+  const detail = concluded ? step.full_result || loaded.data?.full_result || '' : '';
+  if (result && detail) {
+    // The model read only the tool's conclusion; people see the detail beneath it.
+    return (
+      <>
+        <Block title={t('steps.conclusion')}>{result}</Block>
+        <Block title={t('steps.detail')}>{detail}</Block>
+      </>
+    );
+  }
+  if (result) return <Block title={concluded ? t('steps.conclusion') : title}>{result}</Block>;
   return empty ? <p className="m-0 text-[13px] text-dim">{empty}</p> : null;
 }
 
@@ -108,6 +119,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
         <span className={`shrink-0 leading-5 ${delegate ? 'text-[13px] font-medium' : 'font-mono text-[12.5px] text-fg'}`}>{step.name}</span>
         <span className={`min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
         {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">{t('steps.truncated')}</span>}
+        {step.concluded && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim">{t('steps.concluded')}</span>}
         {step.status !== 'running' && step.duration_ms >= 100 && <span className="shrink-0 text-xs tabular-nums text-dim">{seconds(step.duration_ms)}</span>}
         <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-base transition-transform group-hover:text-muted ${open ? 'rotate-90' : ''}`} />
       </button>

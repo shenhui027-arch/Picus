@@ -233,7 +233,11 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	}
 	if out.Total == 0 && comps.Total == 0 {
 		out.Note = "没有发现任何服务：还没有服务上报调用链或日志，或数据源没有数据。"
-		return result(out, "没有发现服务")
+		if t.verdicts.Off {
+			return result(out, "没有发现服务")
+		}
+		return concluded(out, "没有发现服务", noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
+			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", resp.Warnings...))
 	}
 
 	var summary string
@@ -267,6 +271,49 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			summary = part
 		} else {
 			summary += "；另有 " + part
+		}
+	}
+	// Nothing wrong: every traced service and each of its dependencies ok (idle is not: a service that
+	// stops being called may be the fault), no component failing its liveness, no warning of missing data.
+	// A component is listed when its liveness failed, or when it is the one asked for.
+	askedComponent := want != "" && out.Total == 0 && len(comps.Listed) == 1
+	componentsFine := len(comps.Listed) == 0 || askedComponent && comps.Listed[0].Liveness == "up"
+	if !t.verdicts.Off && len(resp.Warnings) == 0 && componentsFine {
+		healthy, deps := true, 0
+		names := make([]string, 0, len(out.Services))
+		for _, s := range out.Services {
+			healthy = healthy && s.Status == "ok"
+			for _, d := range s.Dependencies {
+				healthy = healthy && d.Status == "ok"
+				deps++
+			}
+			names = append(names, s.Name)
+		}
+		if healthy {
+			const listed = 30
+			var found string
+			subject := "全部服务"
+			switch {
+			case askedComponent:
+				subject, found = "组件 "+comps.Listed[0].Name, "未接入调用链，存活检查为 up"
+			case want != "":
+				subject, found = "服务 "+names[0], "状态为 ok"
+			case len(names) == 0:
+				found = "没有接入调用链的服务"
+			default:
+				found = fmt.Sprintf("%d 个服务（%s%s）状态均为 ok", len(names), strings.Join(names[:min(len(names), listed)], "、"), moreSuffix(len(names), listed))
+			}
+			if deps > 0 {
+				found += fmt.Sprintf("，它们的 %d 个下游依赖也都是 ok", deps)
+			}
+			var blind []string
+			if want == "" && comps.Total > 0 {
+				found += fmt.Sprintf("；%d 个未接入调用链的组件没有存活检查失败的", comps.Total)
+				if n := comps.LivenessCounts["unknown"]; n > 0 {
+					blind = append(blind, fmt.Sprintf("%d 个组件的存活判断不了", n))
+				}
+			}
+			return concluded(out, summary, normalConclusion("get_service_overview", subject, t.span(win), "服务监控，请求量与错误率取最近的统计窗口", found, blind...))
 		}
 	}
 	return result(out, summary)

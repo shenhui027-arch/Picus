@@ -90,6 +90,9 @@
   "result": "結果（模型看到的內容）",
   "noResult": "沒有返回內容。",
   "truncated": "結果已截斷",
+  "conclusion": "結論（模型看到的內容）",
+  "detail": "明細（工具的完整結果，模型需要時才取回）",
+  "concluded": "只給了模型結論",
   "fieldTruncated": "已截斷",
   "fieldTruncatedHint": "超出報告能儲存的長度或條數，其餘部分沒有儲存",
   "step": {

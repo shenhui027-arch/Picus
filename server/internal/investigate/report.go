@@ -462,6 +462,10 @@ func check(args json.RawMessage, steps []agent.Step) error {
 // hold; ok is true when there is none.
 func foreignID(finding string, step agent.Step) (id string, ok bool) {
 	ids := mentionedIDs(step.Result)
+	if step.Concluded {
+		// The model was given the conclusion; the IDs of the detail it may fetch count as well.
+		ids = append(ids, mentionedIDs(step.FullResult)...)
+	}
 	for _, id := range mentionedIDs(finding) {
 		if !slices.Contains(ids, id) {
 			return id, false

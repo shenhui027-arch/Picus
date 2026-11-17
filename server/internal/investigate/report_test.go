@@ -680,3 +680,22 @@ func TestFailedRunKeepsItsReasonCode(t *testing.T) {
 		}
 	}
 }
+
+// A call the tool reduced to a conclusion ("nothing wrong found") is a successful call: the report
+// may cite it as ruled out, and IDs from its detail count as held by it.
+func TestConcludedCallIsCitable(t *testing.T) {
+	steps := []agent.Step{
+		{ID: 10, Kind: agent.StepModel, Status: agent.StepOK},
+		{ID: 11, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%"},
+		{ID: 12, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E2", Concluded: true,
+			Result:     "[E2] 工具 log_overview 的结论（引用号 E2）：\nlog_overview：服务 db 在 … 无异常。",
+			FullResult: `{"templates":[{"id":"T-0a1b2c","change":"steady"}]}`},
+	}
+	submission := args(map[string]any{"evidence": []map[string]string{
+		{"ref": "E1", "finding": "CPU 98%"},
+		{"ref": "E2", "finding": "db 的日志与基线相比无变化，已排除；模板 T-0a1b2c 一直存在"},
+	}})
+	if err := submitTool("zh-CN").Check(submission, steps); err != nil {
+		t.Fatalf("a concluded call was refused as evidence: %v", err)
+	}
+}
