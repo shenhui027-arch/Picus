@@ -44,22 +44,16 @@ func (groupNoteArgs) Kind() string { return "investigation_group_note" }
 type groupNoteWorker struct{ m *Module }
 
 func (w groupNoteWorker) Work(ctx context.Context, job *jobs.Job[groupNoteArgs]) error {
-	group, err := w.m.incidents.GroupOf(ctx, job.Args.IncidentID)
-	if err != nil {
-		return err
-	}
 	report, err := getReport(ctx, w.m.pool, job.Args.ReportID)
 	if err != nil {
 		return err
 	}
-	gid, err := reportGroupID(ctx, w.m.pool, job.Args.ReportID)
+	group, err := w.m.reportGroup(ctx, nil, report)
 	if err != nil {
 		return err
 	}
-	// Moved to another group since it joined: not this investigation's any more. The investigation is
-	// of the group it was queued for, or (that group merged away, or none recorded) of the group its
-	// incident is in.
-	if group == nil || group.ID != gid && member(group, report.IncidentID) == nil {
+	// Moved to another group since it joined: not this investigation's any more.
+	if group == nil || member(group, job.Args.IncidentID) == nil {
 		return nil
 	}
 	kind := incidents.ChangeCreated

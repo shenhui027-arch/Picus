@@ -98,6 +98,32 @@ func reportGroupID(ctx context.Context, db llm.Querier, reportID int64) (int64, 
 	return groupID, nil
 }
 
+// reportGroup is the group a group investigation is of: the one it was queued for, or (that group
+// merged away, or none recorded) the one its incident is in now. tx may be nil.
+func (m *Module) reportGroup(ctx context.Context, tx pgx.Tx, report Report) (*incidents.Group, error) {
+	var db llm.Querier = m.pool
+	if tx != nil {
+		db = tx
+	}
+	gid, err := reportGroupID(ctx, db, report.ID)
+	if err != nil {
+		return nil, err
+	}
+	var g *incidents.Group
+	if tx != nil {
+		g, err = m.incidents.GroupByIDIn(ctx, tx, gid)
+	} else {
+		g, err = m.incidents.GroupByID(ctx, gid)
+	}
+	if err != nil || g != nil {
+		return g, err
+	}
+	if tx != nil {
+		return m.incidents.GroupIn(ctx, tx, report.IncidentID)
+	}
+	return m.incidents.GroupOf(ctx, report.IncidentID)
+}
+
 func memberIDs(g *incidents.Group) []int64 {
 	out := make([]int64, 0, len(g.Members))
 	for _, m := range g.Members {
@@ -652,31 +678,19 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 	if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) {
 		return
 	}
-	gid, err := reportGroupID(ctx, m.pool, reportID)
-	if err != nil {
-		return
-	}
-	// The group it was queued for, or (that group merged away, or none recorded) its incident's.
-	g, err := m.incidents.GroupByID(ctx, gid)
-	if err == nil && g == nil {
-		g, err = m.incidents.GroupOf(ctx, report.IncidentID)
-	}
-	if err != nil || g == nil {
-		return
-	}
-	var late []incidents.GroupMember
-	for _, gm := range g.Members {
-		if !looked(report, gm) {
-			late = append(late, gm)
-		}
-	}
-	if len(late) == 0 {
-		return
-	}
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		group, err := m.incidents.GroupByIDIn(ctx, tx, g.ID)
+		group, err := m.reportGroup(ctx, tx, report)
 		if err != nil || group == nil {
 			return err
+		}
+		var late []incidents.GroupMember
+		for _, gm := range group.Members {
+			if !looked(report, gm) {
+				late = append(late, gm)
+			}
+		}
+		if len(late) == 0 {
+			return nil
 		}
 		reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
 		if err != nil || slices.ContainsFunc(reports, groupReport.active) {
