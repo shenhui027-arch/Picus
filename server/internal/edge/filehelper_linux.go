@@ -258,15 +258,10 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 		return errReason(err)
 	}
 	tmp := tempName(base)
-	fd, err := unix.Openat(dfd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
-	if err != nil {
-		return errReason(err)
-	}
-	f := os.NewFile(uintptr(fd), tmp)
 	// tmpMu guards tmpLive, whether the temporary name still exists: a signal (the Edge's unit
 	// stopping, the Edge gone: Pdeathsig) removes it before the helper goes.
 	var tmpMu sync.Mutex
-	tmpLive := true
+	tmpLive := false
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, unix.SIGTERM, unix.SIGHUP, unix.SIGINT)
 	defer signal.Stop(sigs)
@@ -278,6 +273,16 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 		}
 		os.Exit(1)
 	}()
+	tmpMu.Lock()
+	fd, err := unix.Openat(dfd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+	if err == nil {
+		tmpLive = true
+	}
+	tmpMu.Unlock()
+	if err != nil {
+		return errReason(err)
+	}
+	f := os.NewFile(uintptr(fd), tmp)
 	placed := false
 	defer func() {
 		if !placed {

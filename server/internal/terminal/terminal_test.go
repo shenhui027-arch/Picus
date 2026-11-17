@@ -486,7 +486,7 @@ func withoutWatcher(t *testing.T) {
 	t.Cleanup(func() { checkEvery = saved })
 }
 
-var fullScope = edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
+var fullScope = edgeproto.TerminalScope{Enabled: true, RawPaths: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
 	MaxFileBytes: 1 << 20, MaxWindowBytes: 4 << 20}
 
 func newEnv(t *testing.T, opts Options) *env {

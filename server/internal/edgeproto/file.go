@@ -79,6 +79,7 @@ const (
 	FileLegacyWindow   = 512 << 10
 	FileMaxStreams     = 4
 	FileListMax        = 5000
+	FileEntryMax       = 4096 // maximum bytes of one FileEntry JSON line, excluding the newline
 	FileOpenTimeout    = 10 * time.Second
 	FileDefaultMaxFile = 100 << 20
 	FileDefaultMaxAll  = 1 << 30
@@ -138,9 +139,10 @@ type FileOpened struct {
 }
 
 // FileFlow is the frame size and the window a sender uses toward a peer that named chunk.
+// A peer's frame declaration below the legacy size is not accepted.
 func FileFlow(chunk int) (maxChunk int, window int) {
 	switch {
-	case chunk <= 0:
+	case chunk < FileLegacyChunk:
 		return FileLegacyChunk, FileLegacyWindow
 	case chunk >= FileMaxChunk:
 		return FileMaxChunk, FileWindow
