@@ -240,16 +240,7 @@ func TestLateJoinersAreFollowedUpWithinALimit(t *testing.T) {
 		t.Fatalf("first: %+v", first)
 	}
 
-	// The same object under another rule: inside what was looked at, so only counted.
-	inside := alert(t, "Restarts", now.Add(time.Second), false, "instance", db(1), "replicaset", cluster, "namespace", "data")
-	if v := viewOf(t, a); v.Report.ID != first.ID || v.Group == nil || v.Group.JoinedAfter != 1 {
-		t.Fatalf("after an inside joiner: %+v %+v", v.Report, v.Group)
-	}
-	if v := viewOf(t, inside); v.Group == nil || v.Group.JoinedLate == nil || v.Group.CoveredBy != nil || v.Group.JoinedLate.ReportID != first.ID {
-		t.Fatalf("inside joiner: %+v", v.Group)
-	}
-
-	// Other members of the cluster: outside, followed up twice, then no more.
+	// Members joining after it, which it did not see: followed up twice, then no more.
 	var followups []Report
 	for n := 2; n <= 4; n++ {
 		alert(t, "RoleChanged", now.Add(time.Duration(n)*time.Second), false, "instance", db(n), "replicaset", cluster, "namespace", "data")
@@ -342,26 +333,6 @@ func TestGroupSeverityDecides(t *testing.T) {
 	}
 	if got := len(groupReportsOf(t, low, high)); got != 2 {
 		t.Fatalf("reports: %d", got)
-	}
-}
-
-func TestInScope(t *testing.T) {
-	r := Report{RootCause: "主库 db-1 磁盘满", Gaps: []string{"没查 cache"}}
-	for _, c := range []struct {
-		inc  incidents.Incident
-		want bool
-	}{
-		{incidents.Incident{Object: "db-1:5432"}, true},
-		{incidents.Incident{Object: "DB-1"}, true},
-		{incidents.Incident{Service: "cache"}, false}, // only named as not looked at
-		{incidents.Incident{Object: "db-10:5432"}, false},
-		{incidents.Incident{Service: "rapid-db-1"}, false},
-		{incidents.Incident{Object: "db-2:5432"}, false},
-		{incidents.Incident{}, true},
-	} {
-		if got := inScope(r, c.inc); got != c.want {
-			t.Errorf("%+v: got %v", c.inc, got)
-		}
 	}
 }
 
@@ -621,5 +592,51 @@ func TestMovingAnIncidentBackKeepsTheGroupsRound(t *testing.T) {
 	}
 	if rounds != 1 {
 		t.Fatalf("automatic investigations of the group: %d, want 1", rounds)
+	}
+}
+
+// A group's investigation that finishes after another incident became the primary, and saw it, is
+// the primary's: the incident it ran on is kept.
+func TestReportEndsOnTheGroupsPrimary(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free)
+	model := llmtest.NewFunc(func(n int, req llm.Request) llmtest.Step {
+		if n == 0 {
+			close(started)
+			<-release
+			return call("query_promql", map[string]any{})
+		}
+		return gapsOnly("主机")
+	})
+	setup(t, model)
+	host := unique("node")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "DiskErrors", now, false, "host", host, "severity", "error")
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the investigation did not start")
+	}
+	b := alert(t, "HostDown", now.Add(10*time.Second), false, "host", host, "severity", "critical")
+	waitUntil(t, "the note to reach the run", func() bool {
+		testModule.mu.Lock()
+		defer testModule.mu.Unlock()
+		for _, run := range testModule.runs {
+			run.mu.Lock()
+			injected := slices.Contains(run.injected, b)
+			run.mu.Unlock()
+			if injected {
+				return true
+			}
+		}
+		return false
+	})
+	free()
+	r := settled(t, b)
+	if investigated, _ := r.ReasonParams["investigated"].(float64); int64(investigated) != a {
+		t.Fatalf("report: %+v", r)
 	}
 }

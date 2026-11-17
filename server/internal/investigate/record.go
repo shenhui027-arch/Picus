@@ -55,12 +55,17 @@ func ReadRecord(ctx context.Context, db llm.Querier, api http.Handler, steps Ste
 		return Record{}, fmt.Errorf("调查报告 %d 的过程已过保留期被清理，无法导出", id)
 	}
 	m := &Module{api: api}
-	detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
+	// A group report moved to the group's primary at its end was run on the incident it names here.
+	investigated := report.IncidentID
+	if id, ok := report.ReasonParams["investigated"].(float64); ok {
+		investigated = int64(id)
+	}
+	detail, status, err := m.readIncident(ctx, investigator, investigated)
 	if err != nil {
 		return Record{}, err
 	}
 	if status != http.StatusOK {
-		return Record{}, fmt.Errorf("读不到事件 %d（HTTP %d）", report.IncidentID, status)
+		return Record{}, fmt.Errorf("读不到事件 %d（HTTP %d）", investigated, status)
 	}
 	list, err := steps.Steps(ctx, *report.RunID)
 	if err != nil {

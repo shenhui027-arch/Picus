@@ -228,6 +228,7 @@ type FusionWeights struct {
 	Calls       int `yaml:"calls"`        // one calls or depends on the other
 	CoLocated   int `yaml:"co_located"`   // both run on one host
 	Network     int `yaml:"network"`      // linked over the network (a host and its switch)
+	SameService int `yaml:"same_service"` // a service-wide incident naming no object and an incident of that service
 	PeerLabel   int `yaml:"peer_label"`   // members of one group by a peer label
 	SharedLabel int `yaml:"shared_label"` // per shared label
 	SharedMax   int `yaml:"shared_max"`   // at most, over all shared labels
@@ -365,7 +366,7 @@ func Defaults() Config {
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
 			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
-			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60,
+			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 5 * time.Minute},
 		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},

@@ -92,7 +92,7 @@ investigation:
   impact_objects: 3
 
 # 故障组：新事件或重开的事件与「正在进行或恢复不到 window」的事件比较关联度，分数达到 threshold 就并入同一个故障组。
-# 同一对象、拓扑关系（运行于、调用/依赖、同主机、共同依赖、网络相连）、同组标签取最强的一项，再加上相同标签与时间接近的分数。
+# 同一对象、拓扑关系（运行于、调用/依赖、同主机、共同依赖、网络相连）、同一服务（不指明对象的服务级告警）、同组标签取最强的一项，再加上相同标签与时间接近的分数。
 fusion:
   # 开始时间相差超过 window 的两个事件，拓扑和同组标签的关系只算一半分。
   window: 10m
@@ -112,6 +112,7 @@ fusion:
     calls: 70
     co_located: 60
     network: 60
+    same_service: 60
     peer_label: 40
     shared_label: 10
     shared_max: 20

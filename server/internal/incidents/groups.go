@@ -171,9 +171,10 @@ func (f fuser) locate(items []*fusionItem) {
 const excludedBy = `x.incident_a = LEAST($1, gm.incident_id) AND x.incident_b = GREATEST($1, gm.incident_id)`
 
 // fuse places an incident just opened or reopened into a fault group: the group of the incident it
-// is most related to, or a group of its own. A reopened incident stays where it is while its group
-// is still going on, and always when a person or an investigation put it there. f was made before
-// the transaction took any lock (Service.fuser).
+// is most related to in a group with another firing or acknowledged member, or a group of its own.
+// Recently recovered members still provide evidence for an active group. A reopened incident stays
+// where it is while its group is still going on, and always when a person or an investigation put
+// it there. f was made before the transaction took any lock (Service.fuser).
 func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopened bool) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
 		return fmt.Errorf("lock fault groups: %w", err)
@@ -201,6 +202,8 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopen
 	// A group holding any incident a person took apart from this one is never where the rules put it.
 	candidates, err := queryItems(ctx, tx, `WHERE i.id <> $1 AND m.group_id <> $2
 		AND (i.status IN ('firing', 'acknowledged') OR (i.status = 'resolved' AND i.resolved_at > now() - make_interval(secs => $3)))
+		AND EXISTS (SELECT 1 FROM fault_group_members gm JOIN incidents active ON active.id = gm.incident_id
+		            WHERE gm.group_id = m.group_id AND active.id <> $1 AND active.status IN ('firing', 'acknowledged'))
 		AND NOT EXISTS (SELECT 1 FROM fault_group_members gm JOIN fault_group_exclusions x ON `+excludedBy+`
 		                 WHERE gm.group_id = m.group_id)
 		ORDER BY began DESC, i.id DESC LIMIT $4`, id, self.GroupID, seconds(s.fusion.Window), maxCandidates)

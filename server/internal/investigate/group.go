@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,9 +28,9 @@ import (
 //   - none yet: the group is admitted (enabled, severity by the group's most severe member, not only
 //     flapping members, a model, the hourly budget) and queued to start after the convergence wait;
 //   - waiting or running: nothing is queued; a running one is told about the new member, as data;
-//   - finished: the report says so (members joined after it); when the new member lies outside what
-//     it looked at, or the group's primary changed, it is followed up, a few times at most, with the
-//     earlier conclusion as background. Follow-ups do not count against the hourly budget.
+//   - finished: a new member the report did not see is followed up when the group's severity allows automatic
+//     investigation, or when the group's primary changed, a few times at most, with the earlier
+//     conclusion as background. Follow-ups do not count against the hourly budget.
 //
 // A reopened incident whose group has no investigation waiting or running is admitted again: the
 // earlier investigation was of an earlier episode. Manual investigations are not limited by any of
@@ -301,11 +299,11 @@ func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Gro
 	return true, m.queue.InsertTx(ctx, tx, runArgs{ReportID: id}, &jobs.InsertOpts{MaxAttempts: insertOpts.MaxAttempts, ScheduledAt: at})
 }
 
-// followUp handles an incident that joined a group whose investigation is over: it is investigated
-// again when the newcomer lies outside what the report looked at or made another incident the
-// primary, while follow-ups are left for the group's current round (since its latest automatic
-// investigation) and the hourly budget of automatic investigations is not used up. A failed report is
-// not followed up: that would be a retry outside the budget.
+// followUp handles an incident that joined a group whose investigation is over: a newcomer the
+// report did not see is followed up once when the group's severity allows automatic investigation, or when
+// the group's primary changed. Follow-ups must remain in the current round (since its latest
+// automatic investigation), and the hourly budget must not be used up. A failed report is not
+// followed up: that would be a retry outside the budget.
 func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group, inc incidents.Incident, last groupReport) (bool, error) {
 	if m.maxFollowups == 0 || last.Status == StatusFailed {
 		return false, nil
@@ -336,19 +334,20 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if err != nil {
 		return false, err
 	}
-	why := ""
-	primary := member(group, group.PrimaryID)
-	switch {
-	case group.PrimaryID != last.IncidentID && (primary == nil || !looked(report, *primary)):
-		why = "primary_changed"
-	case !inScope(report, inc):
-		why = "out_of_scope"
-	default:
-		return false, nil
-	}
 	settings, err := loadSettings(ctx, tx)
 	if err != nil || !settings.Enabled {
 		return false, err
+	}
+	why := ""
+	primary := member(group, group.PrimaryID)
+	gm := member(group, inc.ID)
+	switch {
+	case group.PrimaryID != last.IncidentID && (primary == nil || !looked(report, *primary)):
+		why = "primary_changed"
+	case (gm == nil || !looked(report, *gm)) && (slices.Contains(settings.Severities, activeSeverity(group)) || m.wide(group)):
+		why = "joined_after"
+	default:
+		return false, nil
 	}
 	if ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation); err != nil || !ok {
 		return false, err
@@ -357,60 +356,6 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 		return false, err
 	}
 	return m.queueGroup(ctx, tx, group, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": inc.ID})
-}
-
-// inScope says whether a report looked at the incident's object: its name, or its service's, appears
-// as a whole word in what the report concluded, ruled out or cites (not in its gaps: a gap names
-// what was not looked at). An incident naming no object is taken as covered: there is nothing to tell
-// it by.
-func inScope(r Report, inc incidents.Incident) bool {
-	var names []string
-	for _, n := range []string{inc.Object, inc.Service} {
-		if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
-			names = append(names, n)
-			host := n
-			if strings.Contains(n, "://") {
-				if u, err := url.Parse(n); err == nil {
-					host = u.Hostname()
-				}
-			} else if h, _, err := net.SplitHostPort(n); err == nil {
-				host = h
-			}
-			if host != "" && host != n {
-				names = append(names, host)
-			}
-		}
-	}
-	if len(names) == 0 {
-		return true
-	}
-	looked, _ := json.Marshal([]any{r.RootCause, r.NoFault, r.Object, r.Evidence, r.RuledOut})
-	text := strings.ToLower(string(looked))
-	for _, n := range names {
-		if containsWord(text, n) {
-			return true
-		}
-	}
-	return false
-}
-
-// containsWord finds name in text with no name character right before or after it, so db-1 is not
-// found in db-10, nor api in rapid-api.
-func containsWord(text, name string) bool {
-	nameChar := func(b byte) bool {
-		return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b == '.' || b == '-'
-	}
-	for from := 0; ; {
-		i := strings.Index(text[from:], name)
-		if i < 0 {
-			return false
-		}
-		start, end := from+i, from+i+len(name)
-		if (start == 0 || !nameChar(text[start-1])) && (end == len(text) || !nameChar(text[end])) {
-			return true
-		}
-		from = start + 1
-	}
 }
 
 // over says whether what an automatic investigation would look at has ended: the incident, or, for
@@ -521,7 +466,7 @@ func groupMessage(d incidentDetail, previous *Report, why string, loc *time.Loca
 		}
 	}
 	if previous != nil {
-		reason := map[string]string{"primary_changed": "故障组的主事件变了", "out_of_scope": "新加入的事件不在上一份报告的排查范围内"}[why]
+		reason := map[string]string{"primary_changed": "故障组的主事件变了", "joined_after": "故障组在上次调查完成后加入了新成员，上次调查没有看过它"}[why]
 		fmt.Fprintf(&b, "\n这是对故障组的补充调查（%s）。上一份调查报告 #%d（状态 %s）", reason, previous.ID, previous.Status)
 		if conclusion := conclusionText(*previous); conclusion != "" {
 			fmt.Fprintf(&b, "的结论：%s", clip(conclusion, maxDescription))

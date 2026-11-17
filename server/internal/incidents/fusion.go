@@ -144,8 +144,8 @@ func samePeerScope(a, b map[string]string) bool {
 	return scopeOf(a) == scopeOf(b)
 }
 
-// pair scores how related a and b are. The strongest of the object, topology and peer signals
-// counts, the shared labels and closeness in time add to it. A topology or peer relation between
+// pair scores how related a and b are. The strongest of the object, topology, service and peer signals
+// counts, the shared labels and closeness in time add to it. A topology, service or peer relation between
 // incidents whose current episodes started more than the window apart counts half: an incident that
 // has gone on for long is not to draw in everything near it that starts alerting later.
 func (f fuser) pair(a, b *fusionItem) relation {
@@ -180,6 +180,10 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		}
 	} else if !same {
 		r.unknown = true
+	}
+	if service := strings.TrimSpace(a.Service); (a.Object.Kind == "" || b.Object.Kind == "") &&
+		service != "" && strings.EqualFold(service, strings.TrimSpace(b.Service)) {
+		consider(weigh(w.SameService), Reason{Code: "same_service"})
 	}
 	peer := "" // the peer label that counted
 	if !same {
@@ -376,6 +380,8 @@ func ReasonText(r Reason) string {
 		return "（" + strings.Join(names, " → ") + "）"
 	}
 	switch r.Code {
+	case "same_service":
+		return "同一服务（不指明对象的服务级告警）"
 	case "same_object":
 		return "同一对象"
 	case LinkSameNode:

@@ -130,6 +130,7 @@
     },
     "reason": {
       "same_object": "同一对象",
+      "same_service": "同一服务",
       "same_node": "拓扑上是同一节点：{{path}}",
       "runs_on": "运行于：{{path}}",
       "calls": "调用依赖：{{path}}",

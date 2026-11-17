@@ -485,8 +485,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 		if err := saveFinished(saveCtx, m.pool, reportID, f); err != nil {
 			m.log.Error("record investigation outcome", "report", reportID, "error", err)
-		} else if f.runID != nil {
-			m.lateJoiners(saveCtx, reportID) // members that joined while it ran but were never passed to it (group.go)
+		} else {
+			if err := m.anchorToPrimary(saveCtx, reportID); err != nil {
+				m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
+			}
+			if f.runID != nil {
+				m.lateJoiners(saveCtx, reportID) // members that joined while it ran but were never passed to it (group.go)
+			}
 		}
 	}()
 	fail := func(code, reason string) {
@@ -616,6 +621,34 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	}
 	runID := res.RunID
 	f.runID, f.toolCalls, f.durationMS = &runID, res.ToolCalls, res.Duration.Milliseconds()
+}
+
+// anchorToPrimary moves a finished group report to the current primary when the run saw it,
+// keeping the incident it actually investigated in its reason params.
+func (m *Module) anchorToPrimary(ctx context.Context, reportID int64) error {
+	if m.incidents == nil {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		report, err := getReport(ctx, tx, reportID)
+		if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) {
+			return err
+		}
+		group, err := m.reportGroup(ctx, tx, report)
+		if err != nil || group == nil {
+			return err
+		}
+		primary := member(group, group.PrimaryID)
+		if primary == nil || group.PrimaryID == report.IncidentID || !looked(report, *primary) {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET incident_id = $2,
+			reason_params = reason_params || jsonb_build_object('investigated', $3::bigint) WHERE id = $1`,
+			reportID, group.PrimaryID, report.IncidentID); err != nil {
+			return fmt.Errorf("anchor investigation %d to the group's primary: %w", reportID, err)
+		}
+		return nil
+	})
 }
 
 type incidentDetail struct {
