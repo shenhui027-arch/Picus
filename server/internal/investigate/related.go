@@ -117,7 +117,8 @@ func (r *concurrentRun) shown() (incidents map[int64]bool, signals map[string]bo
 	return incidents, signals
 }
 
-// shownOutside lists incidents shown outside the group, excluding any view's members and system notes.
+// shownOutside lists incidents shown outside the group, excluding the latest view's members and
+// incidents passed in system notes.
 func (r *concurrentRun) shownOutside() map[int64]bool {
 	outside := map[int64]bool{}
 	if r == nil {
@@ -130,8 +131,8 @@ func (r *concurrentRun) shownOutside() map[int64]bool {
 			outside[a.ID] = true
 		}
 	}
-	for _, v := range r.views {
-		for _, a := range v.InGroup {
+	if len(r.views) > 0 {
+		for _, a := range r.views[len(r.views)-1].InGroup {
 			delete(outside, a.ID)
 		}
 	}
@@ -328,7 +329,7 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 		if e.IncidentIDs != nil {
 			for _, id := range e.IncidentIDs {
 				entry := e
-				entry.IncidentID, entry.SignalID, entry.Batch = id, "", true
+				entry.IncidentID, entry.Batch = id, true
 				out = append(out, entry)
 			}
 		} else {
@@ -376,7 +377,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 		}
 		switch {
 		case e.SignalID != "" && e.IncidentID != 0:
-			bad("第 %d 条 related 只能填 incident_id 或 signal_id 其中一个", e.Item)
+			bad("第 %d 条 related 的 incident_id、incident_ids、signal_id 只能填其中一个", e.Item)
 		case e.SignalID != "":
 			if !knownSignals[e.SignalID] {
 				bad("第 %d 条 related 的信号 %q 不在本次 concurrent_alerts 的结果里", e.Item, e.SignalID)

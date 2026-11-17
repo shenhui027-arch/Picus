@@ -263,16 +263,6 @@ func countFiring(ctx context.Context, tx pgx.Tx, id int64, severity, title, desc
 	return nil
 }
 
-// refreshIdentity gives a reopened incident the labels and identity of its current alerts.
-func refreshIdentity(ctx context.Context, tx pgx.Tx, id int64, labels map[string]string, service, rule string, object Object) error {
-	_, err := tx.Exec(ctx, `UPDATE incidents SET labels = $2, service = $3, rule = $4, object_kind = $5, object = $6 WHERE id = $1`,
-		id, labels, service, rule, object.Kind, object.Name)
-	if err != nil {
-		return fmt.Errorf("refresh incident identity: %w", err)
-	}
-	return nil
-}
-
 func setStatus(ctx context.Context, tx pgx.Tx, id int64, status string) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE incidents

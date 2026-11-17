@@ -144,6 +144,17 @@ func samePeerScope(a, b map[string]string) bool {
 	return scopeOf(a) == scopeOf(b)
 }
 
+// scopeConflict says whether both incidents name different values for any scope label.
+func scopeConflict(a, b map[string]string) bool {
+	for _, label := range scopeLabels {
+		av, bv := strings.TrimSpace(a[label]), strings.TrimSpace(b[label])
+		if av != "" && bv != "" && !strings.EqualFold(av, bv) {
+			return true
+		}
+	}
+	return false
+}
+
 // pair scores how related a and b are. The strongest of the object, topology, service and peer signals
 // counts, the shared labels and closeness in time add to it. A topology, service or peer relation between
 // incidents whose current episodes started more than the window apart counts half: an incident that
@@ -181,8 +192,9 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	} else if !same {
 		r.unknown = true
 	}
-	if service := strings.TrimSpace(a.Service); (a.Object.Kind == "" || b.Object.Kind == "") &&
-		service != "" && strings.EqualFold(service, strings.TrimSpace(b.Service)) {
+	if service := strings.TrimSpace(a.Service); (a.Object.Kind == "" && len(objectParts(a.Labels)) == 0 ||
+		b.Object.Kind == "" && len(objectParts(b.Labels)) == 0) &&
+		service != "" && strings.EqualFold(service, strings.TrimSpace(b.Service)) && !scopeConflict(a.Labels, b.Labels) {
 		consider(weigh(w.SameService), Reason{Code: "same_service"})
 	}
 	peer := "" // the peer label that counted

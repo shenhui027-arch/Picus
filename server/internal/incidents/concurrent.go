@@ -283,3 +283,11 @@ func (s *Service) GroupByID(ctx context.Context, groupID int64) (*Group, error) 
 func (s *Service) GroupByIDIn(ctx context.Context, tx pgx.Tx, groupID int64) (*Group, error) {
 	return s.groupByID(ctx, tx, groupID)
 }
+
+// LockGroupsIn serializes fault group changes inside the caller's transaction.
+func (s *Service) LockGroupsIn(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
+		return fmt.Errorf("lock fault groups: %w", err)
+	}
+	return nil
+}

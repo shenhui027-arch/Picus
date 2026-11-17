@@ -186,7 +186,7 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	// is still going on, is the same fault: followed up, within the limit. One that came back to a group
 	// that had ended is a new fault, admitted afresh.
 	if done != nil && (change.Kind == incidents.ChangeCreated || change.Kind == incidents.ChangeRegrouped || othersGoingOn(group, inc.ID)) {
-		_, err := m.followUp(ctx, tx, group, inc, *done)
+		_, err := m.followUp(ctx, tx, group, inc, change.Kind == incidents.ChangeReopened, *done)
 		return err
 	}
 	// Nothing ran for the group yet (or only skips): admit the group. A group already decided is not
@@ -299,12 +299,12 @@ func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Gro
 	return true, m.queue.InsertTx(ctx, tx, runArgs{ReportID: id}, &jobs.InsertOpts{MaxAttempts: insertOpts.MaxAttempts, ScheduledAt: at})
 }
 
-// followUp handles an incident that joined a group whose investigation is over: a newcomer the
-// report did not see is followed up once when the group's severity allows automatic investigation, or when
-// the group's primary changed. Follow-ups must remain in the current round (since its latest
-// automatic investigation), and the hourly budget must not be used up. A failed report is not
-// followed up: that would be a retry outside the budget.
-func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group, inc incidents.Incident, last groupReport) (bool, error) {
+// followUp handles an incident that joined or reopened in a group whose investigation is over: a
+// member whose current episode the report did not see is followed up when the group's severity
+// allows automatic investigation, or when the group's primary changed. Follow-ups must remain in
+// the current round (since its latest automatic investigation), and the hourly budget must not be
+// used up. A failed report is not followed up: that would be a retry outside the budget.
+func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group, inc incidents.Incident, reopened bool, last groupReport) (bool, error) {
 	if m.maxFollowups == 0 || last.Status == StatusFailed {
 		return false, nil
 	}
@@ -344,7 +344,7 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	switch {
 	case group.PrimaryID != last.IncidentID && (primary == nil || !looked(report, *primary)):
 		why = "primary_changed"
-	case (gm == nil || !looked(report, *gm)) && (slices.Contains(settings.Severities, activeSeverity(group)) || m.wide(group)):
+	case (reopened || gm == nil || !looked(report, *gm)) && (slices.Contains(settings.Severities, activeSeverity(group)) || m.wide(group)):
 		why = "joined_after"
 	default:
 		return false, nil
@@ -646,7 +646,7 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 			if last < 0 {
 				return nil
 			}
-			if queued, err := m.followUp(ctx, tx, group, gm.Incident, reports[last]); err != nil || queued {
+			if queued, err := m.followUp(ctx, tx, group, gm.Incident, false, reports[last]); err != nil || queued {
 				return err
 			}
 		}

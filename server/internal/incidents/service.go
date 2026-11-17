@@ -194,9 +194,6 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			if err := startEpisode(ctx, tx, inc.ID, alert.startedAt(time.Now())); err != nil {
 				return err
 			}
-			if err := refreshIdentity(ctx, tx, inc.ID, payload.labels(group), alert.service(), group.rule, group.object); err != nil {
-				return err
-			}
 			inc.Status = StatusFiring
 			changeKind = ChangeReopened
 		}
