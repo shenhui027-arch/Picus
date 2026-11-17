@@ -74,7 +74,8 @@
     "reconnect": "Open a new shell",
     "close": "Close pane",
     "separator": "── new shell ──",
-    "endWindow": "End window"
+    "endWindow": "End window",
+    "windowStillOpen": "The window is still open: you can connect again."
   },
   "close": {
     "paneTitle": "Close this pane?",
@@ -231,7 +232,7 @@
     "uncertain": "No result from the machine; the file may have been written"
   },
   "end": {
-    "exit": "The shell exited. The window is still open: you can connect again.",
+    "exit": "The shell exited",
     "client_closed": "Disconnected",
     "connection_lost": "Connection lost",
     "idle_timeout": "Closed after a long time without input",

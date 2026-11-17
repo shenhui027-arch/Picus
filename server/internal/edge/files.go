@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,11 +33,11 @@ import (
 //	        helperCommit. Closing stdin before helperCommit asks the helper to abort: it removes
 //	        its temporary file and exits.
 //	stdout  one helperStatus line: Error set (and nothing follows), or the go-ahead (download:
-//	        Size; list: Count and Truncated; upload: Temp, the temporary base name). Then a
+//	        Size; list: Count and Truncated; upload: Temp, the ASCII temporary base name). Then a
 //	        download's Size raw bytes, or a list's Count FileEntry JSON lines, and finally another
 //	        helperStatus line: empty for success (an upload: the file is in place), or Error.
 //	        An internal cleanup returns a single status: Count is 1 when a file was removed, 0
-//	        when it was already absent, or Error when skipped.
+//	        when it was already absent, or Error when cleanup failed (the ledger entry is kept).
 const FileHelperCommand = "file-helper"
 
 type helperRequest struct {
@@ -60,7 +61,6 @@ const (
 	// helperOpCleanup is local to the Edge; the tunnel never accepts it as a file operation.
 	helperOpCleanup = "cleanup"
 	// helperStatusMax and helperEntryMax bound the lines the Edge reads from a helper.
-	// A temporary base name can contain JSON escapes of up to six bytes per byte.
 	helperStatusMax = 6*255 + 256
 	helperEntryMax  = edgeproto.FileEntryMax
 	// abortGrace is how long an aborted upload's helper gets to remove its temporary file
@@ -69,6 +69,9 @@ const (
 	// commitWait bounds the wait for a committed upload's final status.
 	commitWait = 5 * time.Second
 )
+
+// uploadTempNamePattern is shared by upload bookkeeping and startup cleanup.
+var uploadTempNamePattern = regexp.MustCompile(`^\.[A-Za-z0-9._-]{0,64}\.[0-9a-f]{16}\.picus-part$`)
 
 // States of fileStream.commit.
 const (
@@ -556,9 +559,13 @@ func (s *fileStream) work() (res fileResult) {
 			return
 		}
 		st, reason := readStatus(br)
-		if s.op == edgeproto.FileOpUpload && reason == "" && st.Temp != "" {
-			temp = st.Temp
-			m.uploads.add(path.Dir(s.path), temp)
+		if s.op == edgeproto.FileOpUpload && reason == "" {
+			if uploadTempNamePattern.MatchString(st.Temp) {
+				temp = st.Temp
+				m.uploads.add(path.Dir(s.path), temp)
+			} else {
+				m.log.Warn("上传临时文件名无效，未记入账本", "stream", s.id, "temp", st.Temp)
+			}
 		}
 		hdrc <- header{st, reason}
 	}()

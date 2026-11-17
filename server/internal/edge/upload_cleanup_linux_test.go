@@ -134,3 +134,16 @@ func TestFileHelperParentGoneRemovesTemporary(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// Whatever the uploaded name (non-UTF-8 bytes, a newline, a long Chinese name), the temporary
+// name is ASCII, survives JSON as is and is one the cleanup accepts.
+func TestUploadTempNameIsCleanable(t *testing.T) {
+	for _, base := range []string{"a\xff.bin", "a\nb.txt", strings.Repeat("中", 67), ""} {
+		name := tempName(base)
+		raw, _ := json.Marshal(helperStatus{Temp: name})
+		var back helperStatus
+		if err := json.Unmarshal(raw, &back); err != nil || back.Temp != name || !uploadTempNamePattern.MatchString(name) {
+			t.Errorf("%q -> %q (%v)", base, name, err)
+		}
+	}
+}

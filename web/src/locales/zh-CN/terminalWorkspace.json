@@ -74,7 +74,8 @@
     "reconnect": "开一个新 shell",
     "close": "关闭窗格",
     "separator": "── 新的 shell ──",
-    "endWindow": "结束时间窗"
+    "endWindow": "结束时间窗",
+    "windowStillOpen": "时间窗仍有效，可以重新连接。"
   },
   "close": {
     "paneTitle": "关闭这个窗格？",
@@ -231,7 +232,7 @@
     "uncertain": "没等到机器的结果，文件可能已写入"
   },
   "end": {
-    "exit": "shell 已退出。时间窗仍有效，可以重新连接。",
+    "exit": "shell 已退出",
     "client_closed": "已断开",
     "connection_lost": "连接中断",
     "idle_timeout": "长时间没有输入，已自动断开",

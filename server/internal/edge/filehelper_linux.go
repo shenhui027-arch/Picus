@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -54,10 +53,13 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 	case edgeproto.FileOpUpload:
 		reason = helperUpload(br, bw, p, req.Size, req.Overwrite)
 	case helperOpCleanup:
-		// Only clean a recorded upload's temporary name, never the user's own files: the
-		// name must match our format and be a regular file owned by the terminal user.
+		// Only clean a recorded upload's temporary name: it must match our format and
+		// identify a regular file owned by the terminal user.
+		// The check and unlink may race with replacement. Cleanup runs as the terminal
+		// user; anyone able to replace the entry already has directory write access and
+		// could delete it themselves. Sticky-directory ownership rules still apply to unlink.
 		base := path.Base(p)
-		if ok, _ := regexp.MatchString(`^\..+\.[0-9a-f]{16}\.picus-part$`, base); !ok {
+		if !uploadTempNamePattern.MatchString(base) {
 			reason = edgeproto.FileReasonInvalidPath
 			break
 		}
@@ -266,10 +268,18 @@ func helperDownload(bw *bufio.Writer, p string) string {
 }
 
 // tempName is the name an upload is written under before it is put in place.
+// Its ASCII-only format survives JSON and ledger round trips without loss and can be
+// matched strictly during cleanup.
 func tempName(base string) string {
+	safe := []byte(base[:min(len(base), 64)])
+	for i, c := range safe {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			safe[i] = '_'
+		}
+	}
 	var r [8]byte
 	_, _ = rand.Read(r[:])
-	return "." + base[:min(len(base), 200)] + "." + hex.EncodeToString(r[:]) + ".picus-part"
+	return "." + string(safe) + "." + hex.EncodeToString(r[:]) + ".picus-part"
 }
 
 func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, overwrite bool) string {
