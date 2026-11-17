@@ -1,7 +1,6 @@
 package discover
 
 import (
-	"slices"
 	"strings"
 	"time"
 
@@ -36,8 +35,8 @@ func ContainersState(seen edgeproto.HostObservation) (state, reason, detail stri
 }
 
 // hostContainers makes a node for each container the Edge listed, running on the host, and ties
-// the traced services whose host.name is one of those containers (its short id or its pod name)
-// to it. It records the collection state on the host either way.
+// the traced services whose host.name names one of those containers (see ContainerNames) to it and
+// to the host. It records the collection state on the host either way.
 func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, services []ServiceHost) {
 	state, reason, detail := ContainersState(seen)
 	if state != ContainersCollected {
@@ -46,7 +45,6 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 	}
 	self.Attrs[AttrContainers] = map[string]any{"state": state, "count": len(seen.Containers), "dropped": seen.Truncated["containers"]}
 
-	byHostName := map[string][]string{} // lower-case host name -> container refs
 	for _, c := range seen.Containers {
 		if c.ID == "" {
 			continue
@@ -65,17 +63,19 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		}
 		b.node(Node{Ref: ref, Kind: KindContainer, Key: c.ID, Owner: self.Ref, Name: name, Attrs: attrs})
 		b.edge(ref, self.Ref, RunsOn, map[string]any{"via": "runtime"})
-		names := []string{strings.ToLower(c.ID[:min(len(c.ID), containerIDPrefix)]), strings.ToLower(c.Pod)}
-		for _, n := range names {
-			if n != "" && !slices.Contains(byHostName[n], ref) {
-				byHostName[n] = append(byHostName[n], ref)
-			}
-		}
 	}
 
 	for _, h := range services {
-		refs := byHostName[strings.ToLower(strings.TrimSpace(h.Host))]
-		if len(refs) == 0 || h.Service == "" {
+		if h.Service == "" {
+			continue
+		}
+		var refs []string
+		for _, c := range seen.Containers {
+			if c.ID != "" && NewContainerNames([]string{c.ID}, []string{c.Pod}).Has(h.Host) {
+				refs = append(refs, "ct:"+c.ID)
+			}
+		}
+		if len(refs) == 0 {
 			continue
 		}
 		key := ServiceKey(h.Namespace, h.Environment, h.Service)
@@ -85,19 +85,48 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		for _, ref := range refs {
 			b.edge(svc, ref, RunsOn, map[string]any{"via": "trace", "host_name": h.Host})
 		}
+		b.edge(svc, self.Ref, RunsOn, map[string]any{"via": "container", "host_name": h.Host})
 	}
 }
 
-// ContainerHostNames are the names a process inside one of these containers may report as its
-// host.name: the short id and the pod name, lower case.
-func ContainerHostNames(containers []edgeproto.Container) []string {
-	var out []string
-	for _, c := range containers {
-		for _, n := range []string{c.ID[:min(len(c.ID), containerIDPrefix)], c.Pod} {
-			if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
-				out = append(out, n)
-			}
+// ContainerNames are the names a process inside a known container may report as its host.name: a
+// container's full id, a prefix of it at least 12 characters long (Docker makes the 12-character
+// short id a container's host name, which the OpenTelemetry SDKs report), or the name of its pod.
+// A container's own name is not one of them: anybody may name a container after a real host.
+type ContainerNames struct {
+	ids  []string        // lower case
+	pods map[string]bool // lower case
+}
+
+// NewContainerNames indexes the full ids and the pod names of some containers; empty ones are skipped.
+func NewContainerNames(ids, pods []string) ContainerNames {
+	n := ContainerNames{pods: map[string]bool{}}
+	for _, id := range ids {
+		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
+			n.ids = append(n.ids, id)
 		}
 	}
-	return out
+	for _, pod := range pods {
+		if pod = strings.ToLower(strings.TrimSpace(pod)); pod != "" {
+			n.pods[pod] = true
+		}
+	}
+	return n
+}
+
+// Has says whether host names one of the containers.
+func (n ContainerNames) Has(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return false
+	}
+	if n.pods[h] {
+		return true
+	}
+	for _, id := range n.ids {
+		if h == id || (len(h) >= containerIDPrefix && strings.HasPrefix(id, h)) {
+			return true
+		}
+	}
+	return false
 }

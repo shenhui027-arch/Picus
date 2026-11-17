@@ -84,9 +84,6 @@ type Module struct {
 	// the traces source to tell pods from machines without asking the clusters itself.
 	podsMu sync.Mutex
 	pods   map[int64]map[string]bool
-	// containerNames are, per device, the names a process in one of its containers may report as
-	// host.name (short id, name, pod), as its Edge last listed them; guarded by podsMu.
-	containerNames map[int64][]string
 
 	mu      sync.Mutex
 	running bool // a discovery round is in progress

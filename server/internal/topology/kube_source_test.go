@@ -75,7 +75,7 @@ func TestKubeSource(t *testing.T) {
 	if e.count(`SELECT count(*) FROM topology_runs WHERE scope = '2' AND error_params->>'resource' = 'pods' AND notes = '[]'::jsonb`) != 1 {
 		t.Fatal("the reason's parameters are not stored in error_params")
 	}
-	if !e.mod.podNames()["web-1"] {
+	if !e.mod.containerNames(context.Background()).Has("web-1") {
 		t.Fatal("pod names not remembered")
 	}
 
@@ -87,7 +87,7 @@ func TestKubeSource(t *testing.T) {
 	if !r.OK || r.Error != nil || r.Nodes != got["1"].Nodes || len(r.Notes) != 1 || r.Notes[0].Code != "retry_later" {
 		t.Fatalf("busy cluster: %+v", r)
 	}
-	if !e.mod.podNames()["web-1"] {
+	if !e.mod.containerNames(context.Background()).Has("web-1") {
 		t.Fatal("a busy cluster lost its pod names")
 	}
 
