@@ -256,6 +256,8 @@ func (a *applier) run(ctx context.Context) error {
 				if len(key) == 3 {
 					container = key[2]
 				}
+				oldContainer, _ := old.Attrs[discover.AttrContainerID].(string)
+				hostProcess := len(key) == 2 && oldContainer == ""
 				var into int64
 				matches := 0
 				for id, n := range current {
@@ -282,7 +284,8 @@ func (a *applier) run(ctx context.Context) error {
 				}
 				reason := "superseded by the instance of the same process"
 				ephemeral := port >= discover.EphemeralPortFloor && !discover.DefaultPort(subtype, port)
-				if into == 0 && ephemeral {
+				// The ephemeral-port fallback only joins host processes, including its sole current candidate.
+				if into == 0 && ephemeral && hostProcess {
 					matches = 0
 					for id, n := range current {
 						if n.Attrs[discover.AttrSubtype] == subtype {
@@ -291,6 +294,8 @@ func (a *applier) run(ctx context.Context) error {
 						}
 					}
 					if matches != 1 {
+						into = 0
+					} else if containerID, _ := current[into].Attrs[discover.AttrContainerID].(string); containerID != "" {
 						into = 0
 					}
 					reason = "an ephemeral port of a process with a main instance"
@@ -309,16 +314,19 @@ func (a *applier) run(ctx context.Context) error {
 							break
 						}
 					}
-					if !ephemeral {
+					if !ephemeral || !hostProcess {
 						continue
 					}
+					// Edge does not report container listener read failures, so only host processes may be transient.
 					deleted, err := a.tx.Exec(ctx,
 						`DELETE FROM topology_nodes n WHERE n.id = $1
 						 AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'edge'
 						             AND s.last_seen_at - n.created_at < $2 * interval '1 second')
 						 AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'edge')
+						 AND NOT EXISTS (SELECT 1 FROM topology_edges e WHERE e.from_id = n.id AND e.to_id = $3
+						                 AND e.relation = 'runs_on' AND e.source = 'edge' AND e.detail ? 'container')
 						 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks k WHERE k.node_id = n.id)`,
-						old.ID, (2 * a.interval).Seconds())
+						old.ID, (2 * a.interval).Seconds(), hostID)
 					if err != nil {
 						return fmt.Errorf("remove transient middleware: %w", err)
 					}

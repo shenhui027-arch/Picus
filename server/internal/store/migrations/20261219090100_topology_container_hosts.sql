@@ -1,8 +1,10 @@
 -- +goose Up
 -- The previous identity cleanup kept unmatched 12-digit container ids because they can be valid
 -- host names. Remove the remaining automatic root hosts only when every alias is a 12- or 64-digit
--- hexadecimal host name and their sole source is weak traces: other reporters named them, but
--- they never reported themselves. Managed and manual hosts are excluded.
+-- hexadecimal host name and their sole source is weak traces last seen more than one hour ago.
+-- Real machines can also have 12-digit hexadecimal host names and be weakly identified only by
+-- traces; keep them while traces still mention them. A real machine removed here is recreated
+-- when seen again. Managed and manual hosts are excluded.
 -- Exactly one container matching an id prefix, pod or own host name receives the host's relations
 -- through the previous migration's merge routine; several matches leave the host alone, and no
 -- match removes it. The transferred machine aliases and current node presence are removed, while
@@ -62,7 +64,8 @@ BEGIN
            AND EXISTS (SELECT 1 FROM topology_aliases a WHERE a.node_id = n.id AND a.type = 'hostname')
            AND NOT EXISTS (SELECT 1 FROM topology_aliases a WHERE a.node_id = n.id
                             AND (a.type <> 'hostname' OR a.value !~ '^([0-9a-f]{12}|[0-9a-f]{64})$'))
-           AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id)
+           AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces'
+                        AND s.last_seen_at < now() - interval '1 hour')
            AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND (s.source <> 'traces' OR NOT s.weak))
          ORDER BY n.id
     LOOP

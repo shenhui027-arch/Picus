@@ -223,6 +223,7 @@ func (h *sourceHealth) unavailable(source, scope, reporter string) string {
 
 // present judges the presence of every node and edge of g. Managed hosts ignore registration by
 // devices and are unknown while their device is offline unless another source besides Edge sees them.
+// Registration never advances their last sighting or invalidates an offline acknowledgement.
 func (g *graph) present(snap snapshot, h *sourceHealth) {
 	byID := make(map[int64]*nodeRow, len(snap.nodes))
 	for i := range snap.nodes {
@@ -264,8 +265,16 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 		fresh, otherFresh := !n.stale, false
 		if deviceID > 0 {
 			fresh = false
+			p.LastSeen = nil
 			for _, s := range n.row.Sources {
-				if s.Source != string(discover.SourceDevices) && !s.LastSeen.Before(snap.now.Add(-h.window(s.Source))) {
+				if s.Source == string(discover.SourceDevices) {
+					continue
+				}
+				if p.LastSeen == nil || s.LastSeen.After(*p.LastSeen) {
+					lastSeen := s.LastSeen
+					p.LastSeen = &lastSeen
+				}
+				if !s.LastSeen.Before(snap.now.Add(-h.window(s.Source))) {
 					fresh = true
 					otherFresh = otherFresh || s.Source != string(discover.SourceEdge)
 				}

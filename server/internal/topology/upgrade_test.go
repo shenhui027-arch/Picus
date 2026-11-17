@@ -119,11 +119,14 @@ func TestMigrationRemovesContainerIDHosts(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.exec(`INSERT INTO topology_aliases (type, value, node_id) VALUES ('hostname', $1, $2)`, name, id)
-		e.exec(`INSERT INTO topology_node_sources (node_id, source, weak) VALUES ($1, 'traces', $2)`, id, weak)
+		e.exec(`INSERT INTO topology_node_sources (node_id, source, weak, last_seen_at) VALUES ($1, 'traces', $2, now() - interval '2 hours')`, id, weak)
 		return id
 	}
 	named := machine("3cdfdd4deb21", true)
 	reported := machine("49004814f8b8", false)
+	// Still mentioned by traces: it may be a real machine with such a name.
+	current := machine("d586c01c2b91", true)
+	e.exec(`UPDATE topology_node_sources SET last_seen_at = now() WHERE node_id = $1`, current)
 	var managed, container int64
 	if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name, attrs) VALUES ('host', 'device:9', 'node-9', '{"device_id": 9}') RETURNING id`).Scan(&managed); err != nil {
 		t.Fatal(err)
@@ -145,6 +148,9 @@ func TestMigrationRemovesContainerIDHosts(t *testing.T) {
 	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, named) != 0 || e.count(`SELECT count(*) FROM topology_presence WHERE object = 'node:' || $1::bigint`, named) != 0 {
 		t.Error("a container id only others named is removed with its presence")
 	}
+	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, current) != 1 {
+		t.Error("a name traces still mention stays")
+	}
 	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, reported) != 1 {
 		t.Error("a machine that reported itself stays")
 	}
@@ -154,5 +160,18 @@ func TestMigrationRemovesContainerIDHosts(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM audit_log WHERE action IN ('topology.migrate.remove', 'topology.migrate.merge')`); n != 2 {
 		t.Errorf("audits %d, want 2 (and none from the second run)", n)
+	}
+}
+
+// A second instance of the same program on a high port is an instance, not a tool.
+func TestHighPortSecondInstanceStays(t *testing.T) {
+	e := setup(t)
+	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 8, Name: "cache-01"}, edgeproto.HostObservation{Listeners: []edgeproto.Listener{
+		{Protocol: "tcp", Address: "0.0.0.0", Port: 6379, PID: 1, Process: "redis-server"},
+		{Protocol: "tcp", Address: "0.0.0.0", Port: 40000, PID: 2, Process: "redis-server"},
+	}}, nil))
+	host := e.keyNode("device:8")
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE kind = 'middleware' AND owner_id = $1 AND attrs->>'subtype' = 'redis'`, host); n != 2 {
+		t.Fatalf("redis instances %d, want 2", n)
 	}
 }

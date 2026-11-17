@@ -630,6 +630,7 @@ systemctl restart picus-edge.service
 if [ -n "$ACTION_UNITS" ]; then
   echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
   # Expand wildcard scopes against installed and loaded units, excluding uninstantiated templates.
+  # Skip matches denied by actioncatalog.DeniedUnit so they cannot reject the whole authorization check.
   # Keep each matching pattern beside its unit so both authorization paths report where it came from.
   # Case patterns inside $(...) take the leading parenthesis: bash 4.2 (CentOS 7) misparses them otherwise.
   CHECK_ENTRIES=$(printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r pattern; do
@@ -639,7 +640,16 @@ if [ -n "$ACTION_UNITS" ]; then
            loaded_units=$(systemctl list-units --all --type=service --no-legend --plain 2>/dev/null); then
           matches=$(printf '%s\n%s\n' "$unit_files" "$loaded_units" | awk '{print $1}' | sort -u | while IFS= read -r unit; do
             case "$unit" in (*@.service) continue ;; esac
-            case "$unit" in ($pattern) printf 'check %s %s\n' "$unit" "$pattern" ;; esac
+            case "$unit" in
+              ($pattern)
+                case "$(printf '%s' "$unit" | tr '[:upper:]' '[:lower:]')" in
+                  (systemd-*|dbus*|getty@*|picus-edge*|emergency.service|rescue.service)
+                    printf 'skip %s: Edge 不会重启这类系统单元 （匹配 %s）\n' "$unit" "$pattern"
+                    ;;
+                  (*) printf 'check %s %s\n' "$unit" "$pattern" ;;
+                esac
+                ;;
+            esac
           done)
           if [ -n "$matches" ]; then
             printf '%s\n' "$matches"

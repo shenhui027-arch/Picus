@@ -149,7 +149,9 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 // cluster port) is one instance, keyed by its main port, with the others in AttrListenPorts.
 // Collectors and tools (an exporter, a management console) are marked on their sockets and are
 // no instance of the middleware they are about. A separate process on only non-default ephemeral
-// ports is also a tool when another instance of its subtype listens on a default port on this host.
+// ports is also a tool when another instance of its subtype listens on a default port on this host
+// and its main socket's process name differs from every such instance's main process name.
+// High-port instances with the same process name remain instances.
 //
 // A socket inside a container's own network namespace (Listener.Container) is the host's socket
 // on every port the runtime publishes it on (the container list says which), as that is where it
@@ -199,6 +201,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 		groups[key] = append(groups[key], r)
 	}
 	var ls, inside []recognized
+	originals := map[edgeproto.Listener][]recognized{}
 	for _, key := range order {
 		var visible []recognized
 		for _, r := range groups[key] {
@@ -212,6 +215,9 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 		}
 		if len(visible) > 0 {
 			ls = append(ls, visible...)
+			for _, r := range visible {
+				originals[r.Listener] = groups[key]
+			}
 		} else {
 			inside = append(inside, groups[key]...)
 		}
@@ -225,17 +231,22 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 	})
 	visibleInstances, insideInstances := instances(ls), instances(inside)
 	allInstances := append(visibleInstances, insideInstances...)
-	withDefault := map[string]bool{}
+	withDefault := map[string]map[string]bool{}
 	for _, group := range allInstances {
 		for _, l := range group {
 			if DefaultPort(l.rec.Subtype, l.own) {
-				withDefault[l.rec.Subtype] = true
+				if withDefault[l.rec.Subtype] == nil {
+					withDefault[l.rec.Subtype] = map[string]bool{}
+				}
+				withDefault[l.rec.Subtype][group[0].Process] = true
+				break
 			}
 		}
 	}
 	tools := map[edgeproto.Listener]bool{}
 	for _, group := range allInstances {
-		if !withDefault[group[0].rec.Subtype] {
+		defaultProcesses := withDefault[group[0].rec.Subtype]
+		if len(defaultProcesses) == 0 || defaultProcesses[group[0].Process] {
 			continue
 		}
 		ephemeral := true
@@ -280,7 +291,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			continue
 		}
 		key := main.Protocol + "/" + strconv.Itoa(int(main.Port))
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", main.rec.Subtype, host.Name, main.Port), group, names)
+		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", main.rec.Subtype, host.Name, main.Port), group, originals[main.Listener], names)
 	}
 	for _, group := range insideInstances {
 		main := group[0]
@@ -292,7 +303,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			where = name
 		}
 		key := main.Protocol + "/" + strconv.Itoa(int(main.Port)) + "/" + main.Container
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", main.rec.Subtype, where, main.Port), group, names)
+		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", main.rec.Subtype, where, main.Port), group, group, names)
 	}
 }
 
@@ -343,14 +354,15 @@ func instances(ls []recognized) [][]recognized {
 // listenerMiddleware adds the middleware node of a process's sockets (group, the main one first),
 // running on the host and, for sockets of a container, on the container too when the container
 // list has it. Container instances carry their full container id, its name when listed, and their
-// own ports in the main socket's protocol, in addition to their reachable listening ports.
-func listenerMiddleware(b *builder, self *Node, ref, key, name string, group []recognized, names map[string]string) {
+// own ports in the main socket's protocol from original, before publication, including unpublished
+// ports. Host processes clear container attributes so a former container's identity cannot linger.
+func listenerMiddleware(b *builder, self *Node, ref, key, name string, group, original []recognized, names map[string]string) {
 	l := group[0]
 	addr := l.Address + ":" + strconv.Itoa(int(l.Port))
 	if a, ok := parseIP(l.Address); ok {
 		addr = netip.AddrPortFrom(a, l.Port).String()
 	}
-	var ports, containerPorts []int
+	var ports []int
 	for _, s := range group {
 		// The ports of the main socket's protocol: the instance's key and every consumer read them as such.
 		if s.Protocol != l.Protocol {
@@ -359,17 +371,17 @@ func listenerMiddleware(b *builder, self *Node, ref, key, name string, group []r
 		if !slices.Contains(ports, int(s.Port)) {
 			ports = append(ports, int(s.Port))
 		}
-		if l.Container != "" && !slices.Contains(containerPorts, s.own) {
-			containerPorts = append(containerPorts, s.own)
-		}
 	}
-	attrs := map[string]any{AttrSubtype: l.rec.Subtype, AttrAddress: addr, AttrListenPorts: ports}
+	containerPorts := []int{}
 	if l.Container != "" {
-		attrs[AttrContainerID], attrs[AttrContainerPorts] = l.Container, containerPorts
-		if name := names[l.Container]; name != "" {
-			attrs[AttrContainerName] = name
+		for _, s := range original {
+			if s.Protocol == l.Protocol && !slices.Contains(containerPorts, s.own) {
+				containerPorts = append(containerPorts, s.own)
+			}
 		}
 	}
+	attrs := map[string]any{AttrSubtype: l.rec.Subtype, AttrAddress: addr, AttrListenPorts: ports,
+		AttrContainerID: l.Container, AttrContainerName: names[l.Container], AttrContainerPorts: containerPorts}
 	b.node(Node{Ref: ref, Kind: KindMiddleware, Key: key, Owner: self.Ref, Name: name,
 		Attrs: attrs})
 	detail := map[string]any{"via": "listen", "port": int(l.Port), "process": l.Process}
