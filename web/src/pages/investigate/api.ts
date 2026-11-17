@@ -40,6 +40,8 @@ export interface ActionResult {
   /** The end of the output. */
   output?: string;
   output_cut?: boolean;
+  /** What the Edge or the external service said of a failure, apart from the output. */
+  error_text?: string;
   created_at: string;
   finished_at?: string;
 }

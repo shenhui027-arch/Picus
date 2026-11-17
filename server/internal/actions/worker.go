@@ -15,6 +15,7 @@ import (
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 	"picus/internal/jobs"
+	"picus/internal/redact"
 )
 
 const (
@@ -109,6 +110,10 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 		}
 	}
 	cancel()
+	// What the run printed is masked before it is stored, so every reader (the approvals page, the
+	// notice to the conversation, get_action_status, a report, the MCP note) sees it masked.
+	o.output, _ = redact.String(o.output)
+	o.errorText, _ = redact.String(o.errorText)
 
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()

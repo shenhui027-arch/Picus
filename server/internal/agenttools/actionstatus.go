@@ -77,7 +77,7 @@ func ActionStatus(reader ActionReader, origin actions.Origin, incidentID int64) 
 			show := func(r actions.Request, limit int) actions.Outcome {
 				o := actions.OutcomeOf(r, limit)
 				if hideOutput {
-					o.Output, o.OutputCut = "", false
+					o.Output, o.OutputCut, o.ErrorText = "", false, ""
 				}
 				return o
 			}
