@@ -59,6 +59,11 @@ type Tool struct {
 	// on every turn. A run playing either role without being listed here sees only the Brief and
 	// loads the tool with load_tools when it needs it; a run playing no role gets every tool in full.
 	Resident []string
+	// ReadOnly says a call only reads and needs no other call of the same turn, so it may run at the
+	// same time as them. The calls of a turn that are all read-only run together (at most
+	// Engine.SetToolConcurrency at once); a single other call makes the whole turn run one by one, in
+	// order. Unset, the safe default, means one by one.
+	ReadOnly bool
 	// Run carries out one call. args is valid JSON. An error is shown to the model as a failed
 	// call; return a *UserError for failures the model should read and react to (bad query, data
 	// source down, nothing found) and any other error for the unexpected.

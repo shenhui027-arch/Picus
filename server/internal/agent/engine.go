@@ -27,14 +27,23 @@ type Engine struct {
 	describe func(error) (llm.Reason, string)
 	// wait sleeps before a model call is sent again; false when ctx ended first.
 	wait func(ctx context.Context, d time.Duration) bool
+	// concurrency is how many read-only calls of one turn run at once.
+	concurrency int
 }
+
+// DefaultToolConcurrency is how many read-only calls of one turn run at once unless set otherwise.
+const DefaultToolConcurrency = 4
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Engine{pool: pool, log: log, now: time.Now, describe: llm.Explain, wait: sleep}
+	return &Engine{pool: pool, log: log, now: time.Now, describe: llm.Explain, wait: sleep, concurrency: DefaultToolConcurrency}
 }
+
+// SetToolConcurrency sets how many read-only calls of one turn run at once; 1 runs every call in
+// turn. Call it before the first Run.
+func (e *Engine) SetToolConcurrency(n int) { e.concurrency = max(n, 1) }
 
 // SetClock replaces the clock. The prompts tell the model what time it is, so the server passes
 // a clock in the time zone of the site. Call it before the first Run.
@@ -366,6 +375,35 @@ func (r *run) loop(l *loop) outcome {
 		}
 
 		l.messages = append(l.messages, assistantMessage(resp, calls))
+		if r.concurrent(l, calls) {
+			if out, stopped := r.interrupted(l); stopped {
+				out.text = lastText
+				return out
+			}
+			reminders := make([]string, len(calls))
+			for i, call := range calls {
+				reminders[i] = l.repeated(call)
+			}
+			replies, dones, stop := r.callBatch(l, calls)
+			if stop != nil {
+				if stop.text == "" {
+					stop.text = lastText
+				}
+				return *stop
+			}
+			// Back into the history in the order the model asked, whatever order they finished in.
+			for i, reply := range replies {
+				if reminders[i] != "" {
+					reply.Text += "\n\n" + reminders[i]
+				}
+				l.messages = append(l.messages, reply)
+				if dones[i] != nil {
+					dones[i].message = len(l.messages) - 1
+					l.results = append(l.results, *dones[i])
+				}
+			}
+			continue
+		}
 		for _, call := range calls {
 			if out, stopped := r.interrupted(l); stopped {
 				out.text = lastText
@@ -619,6 +657,29 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 	if call.Name == readResultToolName && len(l.tools) > 0 {
 		return r.readResult(l, call)
 	}
+	p, reply, stop := r.prepare(l, call)
+	if p == nil {
+		return reply, nil, stop
+	}
+	started := time.Now()
+	res, runErr, timedOut := r.execute(p.tool, p.args)
+	return r.finish(l, p, res, runErr, timedOut, time.Since(started))
+}
+
+// pending is a call of a run tool that passed every check and has its step and ref, about to run.
+type pending struct {
+	call  llm.ToolCall
+	tool  Tool
+	args  json.RawMessage
+	idx   int // of its step in run.steps
+	order int // of the call in its turn
+}
+
+// prepare does everything before a run tool is carried out, in the order of the calls of a turn:
+// the call is counted, refused when the run has no such tool, it is not loaded or its arguments do
+// not pass, and otherwise given its ref and a started step. p is nil when the call is not to be
+// carried out: reply then answers it, and stop is set when the run has to end.
+func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message, stop *outcome) {
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	r.countToolCall(l)
 	tool, inRun := r.tools[call.Name]
@@ -628,28 +689,118 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 			hint = msgLoadableHint
 		}
 		reply.Text, reply.IsError = fmt.Sprintf(msgNoSuchTool, call.Name, strings.Join(r.available(l), "、"), hint), true
-		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+		return nil, reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepDenied, Error: "本次运行没有这个工具", Result: reply.Text})
 	}
 	if l.waiting(call.Name) {
 		reply.Text, reply.IsError = fmt.Sprintf(msgNotLoaded, call.Name, call.Name), true
-		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+		return nil, reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: "工具还没有加载", Result: reply.Text})
 	}
 	args, refused, stop := r.arguments(l, call, StepTool, tool.Schema)
 	if refused != nil {
-		return *refused, nil, stop
+		return nil, *refused, stop
 	}
 	r.refs++
 	idx, err := r.begin(Step{Kind: StepTool, Name: call.Name, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
 	if err != nil {
 		out := r.storeFailed(err)
-		return reply, nil, &out
+		return nil, reply, &out
 	}
-	started := time.Now()
-	res, runErr, timedOut := r.execute(tool, args)
-	step := &r.steps[idx]
-	step.DurationMS = time.Since(started).Milliseconds()
+	return &pending{call: call, tool: tool, args: args, idx: idx}, reply, nil
+}
+
+// concurrent reports whether the calls of a turn may run at the same time: there are at least two,
+// the engine runs more than one at once, and every one is a read-only tool of the run. Anything
+// else (the final tool, a delegation, load_tools, read_result, which may read a result of the same
+// turn, a tool not marked read-only) has the whole turn run in order. A name the run does not have
+// holds nothing back: it is refused before anything runs.
+func (r *run) concurrent(l *loop, calls []llm.ToolCall) bool {
+	if r.e.concurrency <= 1 || len(calls) < 2 {
+		return false
+	}
+	for _, call := range calls {
+		switch {
+		case l.final != nil && call.Name == l.final.Name,
+			len(l.specialists) > 0 && call.Name == delegateToolName,
+			call.Name == LoadToolsName, call.Name == readResultToolName:
+			return false
+		}
+		if tool, ok := r.tools[call.Name]; ok && !tool.ReadOnly {
+			return false
+		}
+	}
+	return true
+}
+
+// callBatch carries out the read-only calls of one turn at the same time, Engine.concurrency at
+// most. Everything that has to be in order is: each call is checked, given its ref and its step in
+// the order the model asked, and the replies come back in that order too. Only the running is
+// concurrent, and each step is closed (and announced) as its call finishes. A call that fails, times
+// out or panics fails alone; when the run is cancelled or out of time every call still running is
+// told through its context. stop is the first, in the order of the calls, that ends the run.
+func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, dones []*result, stop *outcome) {
+	replies, dones = make([]llm.Message, len(calls)), make([]*result, len(calls))
+	var ready []*pending
+	for i, call := range calls {
+		p, reply, stop := r.prepare(l, call)
+		if stop != nil {
+			// The record failed before anything ran: the steps begun so far are closed as not carried out.
+			for _, p := range ready {
+				r.steps[p.idx].Status, r.steps[p.idx].Error = StepError, msgStoreFailed
+				_ = r.end(p.idx, true)
+			}
+			return nil, nil, stop
+		}
+		if p == nil {
+			replies[i] = reply
+			continue
+		}
+		p.order = i
+		ready = append(ready, p)
+	}
+
+	type ran struct {
+		p        *pending
+		res      ToolResult
+		err      error
+		timedOut bool
+		took     time.Duration
+	}
+	finished := make(chan ran, len(ready))
+	slots := make(chan struct{}, r.e.concurrency)
+	for _, p := range ready {
+		go func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			started := time.Now()
+			res, err, timedOut := r.execute(p.tool, p.args)
+			finished <- ran{p, res, err, timedOut, time.Since(started)}
+		}()
+	}
+	stops := make([]*outcome, len(calls))
+	// Steps are closed here, one at a time, as their calls come back: only this goroutine writes the
+	// record and sends events.
+	for range ready {
+		f := <-finished
+		replies[f.p.order], dones[f.p.order], stops[f.p.order] = r.finish(l, f.p, f.res, f.err, f.timedOut, f.took)
+	}
+	for _, s := range stops {
+		if s != nil {
+			return replies, dones, s
+		}
+	}
+	return replies, dones, nil
+}
+
+// finish closes the step of a call that was carried out, from what it returned, and makes the reply
+// the model is given. done carries the step's ref and summary for compression; stop is set when the
+// run has to end.
+func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut bool, took time.Duration) (reply llm.Message, done *result, stop *outcome) {
+	call := p.call
+	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+	step := &r.steps[p.idx]
+	step.DurationMS = took.Milliseconds()
 
 	var userErr *UserError
 	switch {
@@ -728,7 +879,7 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 	if step.Status != StepOK {
 		done.summary = "调用失败：" + step.Error
 	}
-	if err := r.end(idx, true); err != nil && stop == nil {
+	if err := r.end(p.idx, true); err != nil && stop == nil {
 		out := r.storeFailed(err)
 		stop = &out
 	}
@@ -756,6 +907,9 @@ func (p panicError) Error() string { return fmt.Sprintf("tool panicked: %v", p.v
 // execute runs a tool under its timeout. It does not wait past the timeout for a tool that ignores
 // its context; the call is abandoned and its result dropped when it finally returns.
 func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool) {
+	if err := r.ctx.Err(); err != nil {
+		return ToolResult{}, err, false // the run ended while the call waited for its turn
+	}
 	tctx, cancel := context.WithTimeout(r.ctx, r.limits.ToolTimeout)
 	defer cancel()
 	type answer struct {
