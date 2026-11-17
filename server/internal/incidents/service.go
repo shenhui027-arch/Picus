@@ -16,12 +16,13 @@ import (
 
 // Service receives alerts, merges them into incidents and runs the people-facing actions.
 type Service struct {
-	pool     *pgxpool.Pool
-	cfg      config.Config
-	fusion   config.Fusion
-	topology Topology // nil: relations in the topology are unknown
-	log      *slog.Logger
-	hooks    []Hook
+	pool         *pgxpool.Pool
+	cfg          config.Config
+	fusion       config.Fusion
+	topology     Topology // nil: relations in the topology are unknown
+	log          *slog.Logger
+	hooks        []Hook
+	regroupHooks []Hook
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *slog.Logger) *Service {
@@ -37,6 +38,10 @@ func (s *Service) UseTopology(t Topology) { s.topology = t }
 
 // OnChange registers a hook. Call it at startup, before the server takes requests.
 func (s *Service) OnChange(hook Hook) { s.hooks = append(s.hooks, hook) }
+
+// OnRegroup registers a hook run when a person moves an incident between fault groups (Change of kind
+// ChangeRegrouped, the incident as it is afterwards), inside that transaction. Call it at startup.
+func (s *Service) OnRegroup(hook Hook) { s.regroupHooks = append(s.regroupHooks, hook) }
 
 // conflictError is an action the incident's state does not allow; its text is shown to the user
 // and its code lets the console translate it.

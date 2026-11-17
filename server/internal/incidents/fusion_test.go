@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/auth"
 	"picus/internal/config"
 )
@@ -749,11 +751,11 @@ func TestInvestigationDoesNotMoveAPlacedIncident(t *testing.T) {
 	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", disk.ID), `{}`, operator); rec.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 	}
-	attached, err := e.service.AttachByInvestigation(context.Background(), disk.ID, other.GroupID, 1, "cause")
+	attached, err := e.service.AttachByInvestigation(context.Background(), disk.ID, other.GroupID, 1, "cause", noThen)
 	if err != nil || attached {
 		t.Fatalf("placed incident moved: %v %v", attached, err)
 	}
-	if attached, err := e.service.AttachByInvestigation(context.Background(), other.ID, cpu.GroupID, 1, "cause"); err != nil || !attached {
+	if attached, err := e.service.AttachByInvestigation(context.Background(), other.ID, cpu.GroupID, 1, "cause", noThen); err != nil || !attached {
 		t.Fatalf("automatic incident not attached: %v %v", attached, err)
 	}
 }
@@ -793,5 +795,32 @@ func TestLateRedeliveryToAnOlderIncidentOpensNothing(t *testing.T) {
 	e.mustSend(old)
 	if items := e.all(); len(items) != 1 || items[0].ID != legacy || items[0].Status != StatusResolved {
 		t.Fatalf("incidents: %+v", items)
+	}
+}
+
+func noThen(pgx.Tx, bool) error { return nil }
+
+// A person's move of an incident between groups goes to the regroup hooks, never to the change hooks
+// (it is no news to notify); setting the primary goes to neither.
+func TestRegroupHooks(t *testing.T) {
+	e := newEnv(t, testToken)
+	operator := e.login("ops", "operator")
+	var regrouped []Change
+	e.service.OnRegroup(func(_ context.Context, _ pgx.Tx, c Change) error { regrouped = append(regrouped, c); return nil })
+	defer func() { e.service.regroupHooks = nil }()
+	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Minute), "host", "node-1"))
+	disk := e.incidentOf("DiskFull", "node-1")
+	before := len(e.changes.kinds())
+	for _, action := range []string{"remove", "primary"} {
+		if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/group/%s", disk.ID, action), `{}`, operator); rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", action, rec.Code, rec.Body)
+		}
+	}
+	if len(regrouped) != 1 || regrouped[0].Kind != ChangeRegrouped || regrouped[0].Incident.ID != disk.ID || regrouped[0].Incident.GroupID == 0 {
+		t.Fatalf("regroup hooks: %+v", regrouped)
+	}
+	if len(e.changes.kinds()) != before {
+		t.Fatal("a regroup reached the change hooks")
 	}
 }

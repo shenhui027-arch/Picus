@@ -95,6 +95,7 @@ func TestFusionJudgments(t *testing.T) {
 		return judge(rel(ids.b, RelationUnrelated, "磁盘告警与主机宕机无关", "E1"), rel(ids.outside, RelationCause, "计费服务先出错", "E1"))
 	})
 	setup(t, model)
+	endEarlierIncidents(t)
 	testModule.noConcurrentPrefetch = false
 	testModule.SetGrouping(500*time.Millisecond, 500*time.Millisecond, DefaultMaxFollowups)
 	ids.outside = alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", elsewhere, "severity", "warning")
@@ -302,5 +303,19 @@ func TestFitViewKeepsTheBudget(t *testing.T) {
 	}
 	if !slices.ContainsFunc(v.InGroup, func(a alertView) bool { return a.ID == 1 }) || !slices.ContainsFunc(v.InGroup, func(a alertView) bool { return a.ID == 2 }) {
 		t.Fatal("the primary or the investigated incident was cut")
+	}
+}
+
+// endEarlierIncidents moves what earlier tests left a day back and closes it, so the concurrent
+// alerts of this test are its own and not cut away by the outside limit.
+func endEarlierIncidents(t *testing.T) {
+	t.Helper()
+	for _, sql := range []string{
+		`UPDATE incident_episodes SET ended_at = COALESCE(ended_at, started_at) - interval '1 day', started_at = started_at - interval '1 day'`,
+		`UPDATE incidents SET status = 'closed', closed_at = now() WHERE status <> 'closed'`,
+	} {
+		if _, err := testPool.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

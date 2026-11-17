@@ -72,7 +72,7 @@ func viewOf(t *testing.T, incidentID int64) groupView {
 // groupReportsOf lists the automatic and follow-up reports of the incidents, newest first.
 func groupReportsOf(t *testing.T, ids ...int64) []groupReport {
 	t.Helper()
-	reports, err := groupReports(context.Background(), testPool, ids)
+	reports, err := groupReports(context.Background(), testPool, 0, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,5 +473,153 @@ func TestTheLaterOfTwoWaitingInvestigationsGivesWay(t *testing.T) {
 	}
 	if !superseded(ctx, testPool, Report{ID: second, CreatedAt: time.Now().Add(-time.Minute)}, d, log) {
 		t.Fatal("a finished investigation of this round should still cover it")
+	}
+}
+
+// A person moving an incident into a group whose investigation is over is the same as it joining:
+// followed up when it lies outside what was looked at.
+func TestMovingAnIncidentInByHandIsFollowedUp(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	host, other := unique("node"), unique("billing")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	first := settled(t, a)
+	x := alert(t, "ErrorRate", now, false, "service", other, "severity", "warning")
+	var groupID int64
+	if err := testPool.QueryRow(context.Background(), `SELECT group_id FROM fault_group_members WHERE incident_id = $1`, a).Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", x), map[string]int64{"group_id": groupID}); status != http.StatusOK {
+		t.Fatalf("move: %d %s", status, body)
+	}
+	if r := settled(t, a); r.ID == first.ID || r.Trigger != triggerFollowup {
+		t.Fatalf("no follow-up after the move: %+v", r)
+	}
+}
+
+// Accepting a proposal to add an incident to the group is refused once someone moved the incident
+// since it was judged.
+func TestStaleAttachProposalIsRefused(t *testing.T) {
+	setup(t, nil)
+	ctx := context.Background()
+	host, other := unique("node"), unique("billing")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	x := alert(t, "ErrorRate", now, false, "service", other, "severity", "warning")
+	y := alert(t, "Latency", now, false, "service", unique("search"), "severity", "warning")
+	groupOf := func(id int64) (g int64) {
+		if err := testPool.QueryRow(ctx, `SELECT group_id FROM fault_group_members WHERE incident_id = $1`, id).Scan(&g); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	var report int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'auto', 'inconclusive') RETURNING id`, a).Scan(&report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, effect, source_group)
+		VALUES ($1, $2, $3, false, 'cause', '先出错', 'suggest_attach', $4)`, report, x, groupOf(a), groupOf(x)); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", x), map[string]int64{"group_id": groupOf(y)}); status != http.StatusOK {
+		t.Fatalf("move: %d %s", status, body)
+	}
+	status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/related/%d/accept", report, x), map[string]string{})
+	if status != http.StatusConflict || !strings.Contains(string(body), "group_changed") || groupOf(x) != groupOf(y) {
+		t.Fatalf("stale accept: %d %s", status, body)
+	}
+}
+
+func groupIDOfIncident(t *testing.T, id int64) (g int64) {
+	t.Helper()
+	if err := testPool.QueryRow(context.Background(), `SELECT group_id FROM fault_group_members WHERE incident_id = $1`, id).Scan(&g); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// Follow-ups are counted for the group, not for its members of the moment: taking the incident that
+// carries them out of the group does not hand out new ones.
+func TestFollowUpsStayCountedWhenTheirIncidentLeaves(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("other") }))
+	testModule.SetGrouping(0, 0, 1)
+	host := unique("node")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	settled(t, a)
+	alert(t, "DiskErrors", now.Add(time.Second), false, "host", host)
+	if r := settled(t, a); r.Trigger != triggerFollowup {
+		t.Fatalf("first follow-up: %+v", r)
+	}
+	group := groupIDOfIncident(t, a)
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", a), map[string]string{}); status != http.StatusOK {
+		t.Fatalf("remove: %d %s", status, body)
+	}
+	alert(t, "HighLoad", now.Add(2*time.Second), false, "host", host)
+	var followups int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM investigation_reports WHERE group_id = $1 AND trigger = 'followup'`, group).Scan(&followups); err != nil {
+		t.Fatal(err)
+	}
+	if followups != 1 {
+		t.Fatalf("follow-ups of the group: %d, want 1", followups)
+	}
+}
+
+// An incident moved into a group brings its own report along, but that report is not the group's:
+// the group's investigation is followed up for it.
+func TestAMovedIncidentsOwnReportIsNotTheGroups(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("other") }))
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", unique("node"), "severity", "error")
+	first := settled(t, a)
+	x := alert(t, "ErrorRate", now, false, "service", unique("billing"), "severity", "critical")
+	settled(t, x)
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", x), map[string]int64{"group_id": groupIDOfIncident(t, a)}); status != http.StatusOK {
+		t.Fatalf("move: %d %s", status, body)
+	}
+	waitUntil(t, "a follow-up of the group", func() bool {
+		for _, r := range groupReportsOf(t, a, x) {
+			if r.Trigger == triggerFollowup && r.ID > first.ID {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// An incident taken out of a group and moved back keeps the group's own reports: the fault still
+// going on is not admitted as a new round.
+func TestMovingAnIncidentBackKeepsTheGroupsRound(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	host := unique("node")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	settled(t, a)
+	alert(t, "DiskErrors", now.Add(time.Second), false, "host", host)
+	if r := settled(t, a); r.Trigger != triggerFollowup {
+		t.Fatalf("follow-up: %+v", r)
+	}
+	group := groupIDOfIncident(t, a)
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", a), map[string]string{}); status != http.StatusOK {
+		t.Fatalf("remove: %d %s", status, body)
+	}
+	alone := groupIDOfIncident(t, a)
+	waitUntil(t, "the investigation of the incident on its own", func() bool {
+		for _, r := range groupReportsOf(t, a) {
+			if r.GroupID == alone && !r.active() {
+				return true
+			}
+		}
+		return false
+	})
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", a), map[string]int64{"group_id": group}); status != http.StatusOK {
+		t.Fatalf("move back: %d %s", status, body)
+	}
+	var rounds int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM investigation_reports WHERE group_id = $1 AND trigger = 'auto'`, group).Scan(&rounds); err != nil {
+		t.Fatal(err)
+	}
+	if rounds != 1 {
+		t.Fatalf("automatic investigations of the group: %d, want 1", rounds)
 	}
 }
