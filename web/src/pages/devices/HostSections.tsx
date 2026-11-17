@@ -4,6 +4,7 @@ import { formatAgo } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useRemoveDevice, type Device } from './api';
+import { RestartObservers } from '../restarts/Observers';
 import { ScopeBadges } from '../terminal/parts';
 import { formatAt, formatBytes } from './format';
 import { currentMetrics } from './status';
@@ -255,6 +256,8 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
             </dd>
           </div>
         ))}
+        <dt className="text-muted">{t('restarts')}</dt>
+        <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><RestartObservers deviceId={device.id} /></dd>
       </dl>
     </Section>
   );

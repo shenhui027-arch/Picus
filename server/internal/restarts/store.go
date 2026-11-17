@@ -124,6 +124,21 @@ func linkIncident(ctx context.Context, tx pgx.Tx, recordID, incidentID int64, ki
 	return err
 }
 
+// objectIncidents returns the distinct firing or acknowledged incident links of an object's records.
+func objectIncidents(ctx context.Context, q db, objectKey string) ([]Record, error) {
+	rows, err := q.Query(ctx, `SELECT DISTINCT r.incident_id, r.incident_kind FROM restart_records r
+		JOIN incidents i ON i.id = r.incident_id
+		WHERE r.object_key = $1 AND i.status IN ('firing', 'acknowledged') ORDER BY r.incident_id`, objectKey)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Record, error) {
+		var r Record
+		err := row.Scan(&r.IncidentID, &r.IncidentKind)
+		return r, err
+	})
+}
+
 // abnormalSince counts the abnormal records of an object whose time (COALESCE(up_at, down_at)) is
 // within [since, until], plus their Missed.
 func abnormalSince(ctx context.Context, q db, objectKey string, since, until time.Time) (int, error) {

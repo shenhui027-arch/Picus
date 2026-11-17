@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/incidents"
 	"picus/internal/kube"
 )
 
@@ -103,5 +104,36 @@ func TestContainerCountAndEventAreOneRestart(t *testing.T) {
 	got := e.records(t)
 	if len(got) != 1 || got[0].Precision != edgeproto.PrecisionExact || got[0].Signal != "KILL" || got[0].Restarts == nil || *got[0].Restarts != 4 {
 		t.Fatalf("records %+v", got)
+	}
+}
+
+// A container the runtime deleted settles the incidents its restarts raised.
+func TestRemovedContainerResolvesItsIncidents(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	removed := false
+	rec := edgeproto.RestartRecord{Seq: 1, Form: edgeproto.FormContainer, Object: "c9", Name: "tmp", DownAt: ago(time.Minute),
+		Signal: "KILL", Reason: edgeproto.ReasonSignal, Trigger: edgeproto.TriggerAuto, GaveUp: true,
+		Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionExact}
+	f := e.online(func(p edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
+		answer := edgeproto.RestartsList{Epoch: "e1", Observers: observedAll, Records: []edgeproto.RestartRecord{rec}[p.After:]}
+		if removed {
+			answer.Removed = []edgeproto.RestartRemoved{{Form: edgeproto.FormContainer, Object: "c9", At: time.Now().UTC()}}
+		}
+		return answer, nil
+	})
+	if err := e.m.pullEdge(ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	got := e.records(t)
+	if len(got) != 1 || e.incident(t, got[0]).Status != incidents.StatusFiring {
+		t.Fatalf("records %+v", got)
+	}
+	removed = true
+	if err := e.m.pullEdge(ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	if inc := e.incident(t, e.records(t)[0]); inc.Status != incidents.StatusResolved {
+		t.Fatalf("incident %s, want resolved once the container is gone", inc.Status)
 	}
 }

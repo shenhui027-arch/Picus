@@ -1,0 +1,275 @@
+package edge
+
+import (
+	"context"
+	"log/slog"
+	"maps"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"picus/internal/edgeproto"
+)
+
+// unitProps is one service's main-process and restart state from systemctl show.
+type unitProps struct {
+	id                  string
+	start, exit         time.Time
+	seen                time.Time // last listed snapshot time
+	code, status        int
+	restarts            *int
+	activeState, result string
+}
+
+// unitPoller compares property snapshots without reading the clock or running commands; at is when
+// the snapshot was taken. The first snapshot after loading saved starts is backfill; new units only
+// establish a baseline, as does the first start of a unit that had never run. Unlisted units keep
+// their baselines for 24 hours. A give-up without an exit time is dated at, an upper bound.
+type unitPoller struct {
+	units    map[string]unitProps
+	backfill bool
+}
+
+func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRecord {
+	var records []edgeproto.RestartRecord
+	next := make(map[string]unitProps, len(units))
+	for _, unit := range units {
+		unit.seen = at
+		// Keep this run's exit properties even when its start is unchanged, for the next start.
+		next[unit.id] = unit
+		previous, seen := m.units[unit.id]
+		if !seen {
+			continue
+		}
+		r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit.id, Name: unit.id,
+			Restarts: unit.restarts, Trigger: edgeproto.TriggerUnknown, Reason: edgeproto.ReasonUnknown,
+			Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionCountOnly}
+		if !previous.start.IsZero() && !unit.start.IsZero() && !unit.start.Equal(previous.start) {
+			up := unit.start
+			r.UpAt = &up
+			// Exit properties must belong to the previous run, not one that started and exited
+			// between these snapshots. A new main process can also clear the old exit properties.
+			var exited unitProps
+			if !previous.exit.IsZero() && !previous.exit.Before(previous.start) {
+				exited = previous
+			} else if !unit.exit.IsZero() && !unit.exit.Before(previous.start) && !unit.exit.After(unit.start) {
+				exited = unit
+			}
+			if !exited.exit.IsZero() {
+				down := exited.exit
+				r.DownAt = &down
+				r.Precision = edgeproto.PrecisionExact
+			}
+			switch exited.code {
+			case 1:
+				status := exited.status
+				r.ExitCode = &status
+				r.Reason = edgeproto.ReasonExitCode
+				if status == 0 {
+					r.Reason = edgeproto.ReasonSuccess
+				}
+			case 2, 3:
+				r.Signal = restartSignal(strconv.Itoa(exited.status))
+				r.Reason = edgeproto.ReasonSignal
+				if exited.code == 3 {
+					r.Reason = edgeproto.ReasonCoreDump
+				}
+			}
+			if m.backfill {
+				r.Source = edgeproto.RestartBackfill
+			} else if unit.restarts != nil && previous.restarts != nil {
+				switch delta := *unit.restarts - *previous.restarts; {
+				case delta > 0:
+					r.Trigger, r.Missed = edgeproto.TriggerAuto, delta-1
+				case delta == 0:
+					r.Trigger = edgeproto.TriggerManual
+				}
+			}
+			records = append(records, r)
+		}
+		// Saved starts carry no prior ActiveState, so the first snapshot cannot prove a transition.
+		if previous.activeState != "" && previous.activeState != "failed" && unit.activeState == "failed" &&
+			(unit.result == "start-limit" || unit.result == "start-limit-hit") {
+			r.UpAt, r.DownAt = nil, nil
+			r.ExitCode, r.Signal = nil, ""
+			switch unit.code {
+			case 1:
+				status := unit.status
+				r.ExitCode = &status
+			case 2, 3:
+				r.Signal = restartSignal(strconv.Itoa(unit.status))
+			}
+			r.Reason, r.GaveUp = edgeproto.ReasonStartLimit, true
+			r.Trigger, r.Missed = edgeproto.TriggerUnknown, 0
+			r.Source, r.Precision = edgeproto.RestartPassive, edgeproto.PrecisionCountOnly
+			down, precision := at, edgeproto.PrecisionDownBound
+			if !unit.exit.IsZero() {
+				down, precision = unit.exit, edgeproto.PrecisionExact
+			}
+			r.DownAt, r.Precision = &down, precision
+			records = append(records, r)
+		}
+	}
+	for id, unit := range m.units {
+		if _, listed := next[id]; !listed && at.Sub(unit.seen) <= 24*time.Hour {
+			next[id] = unit
+		}
+	}
+	m.units, m.backfill = next, false
+	return records
+}
+
+// watchUnits polls every fifteen seconds when journal access is unavailable. Each fixed systemctl
+// command uses LANG=C and a five-second deadline; show reads at most one hundred units at a time.
+// Properties expose no pending restart or replay, so they never hold the catch-up watermark.
+// Saved starts recover only the last run per unit across Edge downtime, always with unknown trigger.
+// After a restart, only the persisted baseline can recover records, so it must never advance past
+// records the server has not yet taken. Dirty baselines are saved only when all records were taken.
+func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *slog.Logger, why string) {
+	l.mu.Lock()
+	o := l.observers[edgeproto.FormSystemd]
+	l.mu.Unlock()
+	o.Form, o.Observable, o.Reason, o.Mode = edgeproto.FormSystemd, true, "", "properties"
+	o.Detail = "系统日志读不了（" + why + "），按单元属性观察：挂掉与拉起时间精确到秒，同一单元两次查看之间的多次重启在 systemd 235 以前只记一次"
+	l.observe(o)
+	l.hold(edgeproto.FormSystemd, time.Time{})
+
+	starts := store.get().Units
+	m := unitPoller{units: map[string]unitProps{}, backfill: true}
+	// Saved starts have no last-seen time; restored units get a fresh 24-hour retention window.
+	seenAt := time.Now().UTC()
+	for id, stamp := range starts {
+		unit := unitProps{id: id, seen: seenAt}
+		if stamp != 0 {
+			unit.start = time.Unix(stamp, 0).UTC()
+		}
+		m.units[id] = unit
+	}
+	path := journalProgram("systemctl")
+	read := func(args ...string) ([]byte, error) {
+		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(callCtx, path, args...)
+		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+		return cmd.Output()
+	}
+	parseTime := func(value string) time.Time {
+		if value == "" || value == "n/a" {
+			return time.Time{}
+		}
+		// Drop systemctl's timezone abbreviation and interpret wall time in the host's zone.
+		// Known limit: during the repeated hour at a DST fallback, starts at the same wall second
+		// cannot be distinguished.
+		if end := strings.LastIndexByte(value, ' '); end >= 0 {
+			value = value[:end]
+		}
+		at, err := time.ParseInLocation("Mon 2006-01-02 15:04:05", value, time.Local)
+		if err != nil {
+			return time.Time{}
+		}
+		return at.UTC()
+	}
+	dirty := false
+	poll := func() error {
+		data, err := read("list-units", "--type=service", "--all", "--no-legend", "--plain")
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && !strings.HasSuffix(fields[0], "@.service") {
+				names = append(names, fields[0])
+			}
+		}
+		var units []unitProps
+		for len(names) > 0 {
+			batch := names[:min(100, len(names))]
+			args := []string{"show", "-p", "Id", "-p", "ExecMainStartTimestamp", "-p", "ExecMainExitTimestamp",
+				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "Result", "--"}
+			data, err := read(append(args, batch...)...)
+			if err != nil {
+				return err
+			}
+			names = names[len(batch):]
+			for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
+				var unit unitProps
+				for _, line := range strings.Split(block, "\n") {
+					key, value, _ := strings.Cut(line, "=")
+					switch key {
+					case "Id":
+						unit.id = value
+					case "ExecMainStartTimestamp":
+						unit.start = parseTime(value)
+					case "ExecMainExitTimestamp":
+						unit.exit = parseTime(value)
+					case "ExecMainCode":
+						unit.code, _ = strconv.Atoi(value)
+					case "ExecMainStatus":
+						unit.status, _ = strconv.Atoi(value)
+					case "NRestarts":
+						if n, err := strconv.Atoi(value); err == nil {
+							unit.restarts = &n
+						}
+					case "ActiveState":
+						unit.activeState = value
+					case "Result":
+						unit.result = value
+					}
+				}
+				if unit.id != "" {
+					units = append(units, unit)
+				}
+			}
+		}
+		for _, r := range m.look(time.Now().UTC(), units) {
+			if r.Source == edgeproto.RestartPassive {
+				r.Ports = showUnit(ctx, r.Object).ports
+			}
+			l.add(r)
+			dirty = true
+		}
+		next := make(map[string]int64, len(m.units))
+		for id, unit := range m.units {
+			if unit.start.IsZero() {
+				next[id] = 0
+			} else {
+				next[id] = unit.start.Unix()
+			}
+		}
+		if !maps.Equal(starts, next) {
+			starts = next
+			dirty = true
+		}
+		if dirty && l.allTaken() {
+			if err := store.update(func(st *restartState) { st.Units = starts }); err != nil {
+				return err
+			}
+			dirty = false
+		}
+		return nil
+	}
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	watching := o.Detail
+	for ctx.Err() == nil {
+		// A failed read means nothing was watched this round: say so until a read works again.
+		err := poll()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			log.Warn("读取或保存系统服务重启属性失败", "error", err)
+			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, firstLine(err.Error())
+		} else {
+			o.Observable, o.Reason, o.Detail = true, "", watching
+		}
+		l.observe(o)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}

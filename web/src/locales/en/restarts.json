@@ -116,5 +116,11 @@
     "bad_query": "Bad query parameters"
   },
   "capped_other": "Showing the latest {{count}} of {{total}}",
-  "capped_one": "Showing the latest {{count}} of {{total}}"
+  "capped_one": "Showing the latest {{count}} of {{total}}",
+  "observers": {
+    "on": "watched",
+    "reduced": "unit properties only",
+    "off": "not watched",
+    "none": "Not reported yet"
+  }
 }

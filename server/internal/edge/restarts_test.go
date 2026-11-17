@@ -207,7 +207,8 @@ func TestContainerEvents(t *testing.T) {
 	// docker kill on a container with a restart policy: the policy brought it back.
 	got := feed(ev("kill", "c1", 0, map[string]string{"signal": "9"}), ev("die", "c1", 10*time.Millisecond, map[string]string{"exitCode": "137"}),
 		ev("start", "c1", 600*time.Millisecond, nil))
-	if len(got) != 1 || got[0].Trigger != edgeproto.TriggerAuto || got[0].Reason != edgeproto.ReasonSignal || got[0].Signal != "KILL" ||
+	// Who brought it back is settled from the restart counter afterwards (settle).
+	if len(got) != 1 || got[0].Trigger != edgeproto.TriggerUnknown || got[0].Reason != edgeproto.ReasonSignal || got[0].Signal != "KILL" ||
 		!sameTime(got[0].DownAt, at(10*time.Millisecond)) || !sameTime(got[0].UpAt, at(600*time.Millisecond)) || got[0].Name != "web" {
 		t.Errorf("kill + policy: %+v", got)
 	}

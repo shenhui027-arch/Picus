@@ -17,12 +17,14 @@ import (
 
 // Restart records (edgeproto/restarts.go): every time a systemd service, a container or a bare
 // listening process on this machine goes down and comes back, the Edge keeps one record, however
-// fast it came back, so a crash that restart policy hides between two looks is never silent.
+// fast it came back when the event source is readable. Unit properties provide a polling fallback
+// without journal access; before systemd 235, several restarts between polls appear as one.
 //
 // Three watchers run for the Agent's whole life, independent of the tunnel:
 //
 //	restarts_journal.go   the system journal: the service manager's own messages about units, and the
 //	                      lines of the picus restart hook (restarthook.go) where the owner installed it
+//	restarts_units.go     service unit properties when the system journal cannot be read
 //	restarts_docker.go    the Docker Engine API's event stream (Docker, Podman), when the owner
 //	                      turned container collection on; restart counters fill in what events miss
 //	restarts_process.go   the listening processes no service manager or runtime owns
@@ -57,6 +59,7 @@ type restartLog struct {
 	taken     uint64                               // highest Seq the server has confirmed under this epoch
 	observers map[string]edgeproto.RestartObserver // by form
 	gaps      []edgeproto.RestartGap               // oldest first, at most edgeproto.MaxRestartGaps
+	removals  []edgeproto.RestartRemoved           // oldest first, at most edgeproto.MaxRestartGaps
 	holds     map[string]time.Time                 // earliest unfinished or replayed time, by form
 	// acked is called with Through when restarts.list confirms the server has every record
 	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
@@ -118,6 +121,13 @@ func (l *restartLog) add(r edgeproto.RestartRecord) {
 	}
 }
 
+// allTaken reports whether the server has confirmed every record under this epoch.
+func (l *restartLog) allTaken() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.taken >= l.seq
+}
+
 // hold marks the earliest time whose records a form may still produce; zero clears the hold.
 func (l *restartLog) hold(form string, since time.Time) {
 	l.mu.Lock()
@@ -148,17 +158,31 @@ func (l *restartLog) gap(g edgeproto.RestartGap) {
 	}
 }
 
+// removed remembers a deleted object, keeping the newest edgeproto.MaxRestartGaps entries.
+func (l *restartLog) removed(form, object string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := edgeproto.RestartRemoved{Form: form, Object: object, At: at}
+	if len(l.removals) == edgeproto.MaxRestartGaps {
+		copy(l.removals, l.removals[1:])
+		l.removals[len(l.removals)-1] = r
+	} else {
+		l.removals = append(l.removals, r)
+	}
+}
+
 // list answers restarts.list. Under the same epoch it returns the records after p.After; under
 // another (or "") every record. At most edgeproto.MaxRestartsPerCall records, More when others
 // follow. Lost is set when a record after p.After was dropped (p.After < dropped, same epoch), or,
-// for a new epoch, when anything was dropped. Observers are sorted by form; Gaps are all of them.
-// Records, Observers and Gaps are never nil. When the server has every record (same epoch,
-// p.After == the last Seq) it calls acked(Through) outside the lock. Through is the earliest of
+// for a new epoch, when anything was dropped. Observers are sorted by form; Gaps and Removed are
+// the whole lists. Records, Observers, Gaps and Removed are never nil. When the server has every
+// record (same epoch, p.After == the last Seq) it calls acked(Through) outside the lock. Through is the earliest of
 // now and the active holds: every record before it is already buffered, across all result pages.
 func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList {
 	l.mu.Lock()
 	out := edgeproto.RestartsList{Epoch: l.epoch, Records: []edgeproto.RestartRecord{},
-		Observers: []edgeproto.RestartObserver{}, Gaps: append([]edgeproto.RestartGap{}, l.gaps...)}
+		Observers: []edgeproto.RestartObserver{}, Gaps: append([]edgeproto.RestartGap{}, l.gaps...),
+		Removed: append([]edgeproto.RestartRemoved{}, l.removals...)}
 	same := p.Epoch == l.epoch
 	if same && p.After > l.taken {
 		l.taken = p.After
@@ -214,6 +238,9 @@ type restartState struct {
 	Acked time.Time `json:"acked"`
 	// Containers are the restart counters last seen, by container id.
 	Containers map[string]int `json:"containers,omitempty"`
+	// Units are main-process start times in Unix seconds, by service unit, saved only after every
+	// record was taken. Recently unloaded units keep their baselines too.
+	Units map[string]int64 `json:"units,omitempty"`
 }
 
 // restartStore keeps restartState in memory and in the state file. An empty dir keeps it in memory
@@ -240,7 +267,7 @@ func loadRestartState(dir string) *restartStore {
 	return s
 }
 
-// get returns a copy of the state (Containers copied too).
+// get returns a copy of the state, including the Containers and Units maps.
 func (s *restartStore) get() restartState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -249,6 +276,12 @@ func (s *restartStore) get() restartState {
 		st.Containers = make(map[string]int, len(s.st.Containers))
 		for id, n := range s.st.Containers {
 			st.Containers[id] = n
+		}
+	}
+	if st.Units != nil {
+		st.Units = make(map[string]int64, len(s.st.Units))
+		for unit, start := range s.st.Units {
+			st.Units[unit] = start
 		}
 	}
 	return st
@@ -303,6 +336,7 @@ func (st restartState) resumeFrom() time.Time {
 // watchRestarts runs the restart watchers until ctx ends. It loads the state file from dir, reports
 // the Edge's own downtime (prev.Alive to now) as an edge_down gap of the process and container
 // forms (bare processes and removed containers cannot be read back), starts watchJournal,
+// which also reports that gap for systemd when only unit properties are available,
 // watchContainers (with containers) and watchProcesses, and every restartAliveEvery writes
 // Alive = now. Replay holds are installed before acked can move Acked forward.
 func watchRestarts(ctx context.Context, l *restartLog, dir string, containers ContainerConfig, log *slog.Logger) {
@@ -338,7 +372,7 @@ func watchRestarts(ctx context.Context, l *restartLog, dir string, containers Co
 	l.mu.Unlock()
 	var wg sync.WaitGroup
 	wg.Add(3)
-	go func() { defer wg.Done(); watchJournal(ctx, l, from, log) }()
+	go func() { defer wg.Done(); watchJournal(ctx, l, store, prev, log) }()
 	go func() { defer wg.Done(); watchContainers(ctx, l, store, containers, from, log) }()
 	go func() { defer wg.Done(); watchProcesses(ctx, l) }()
 	tick := time.NewTicker(restartAliveEvery)

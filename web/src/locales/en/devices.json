@@ -399,7 +399,8 @@
     "privileged": "Root-equivalent",
     "noRuntime": "Runtime did not answer",
     "noSocket": "No socket found",
-    "unavailable": "Unavailable"
+    "unavailable": "Unavailable",
+    "restarts": "Restart records"
   },
   "service": {
     "list": "Services",

@@ -97,6 +97,8 @@ func (a *applier) resolve(id int64) int64 {
 // Remaining host instances seen for less than two discovery periods are removed when every port is
 // non-default and ephemeral. Reclassification and transient removal only delete Edge-exclusive nodes
 // nobody kept offline. Presence rows of merged or removed nodes are deleted.
+// A complete runtime list includes stopped containers; missing automatic containers and their
+// host-owned middleware are removed immediately.
 func (a *applier) run(ctx context.Context) error {
 	var roots, owned []discover.Node
 	for _, n := range a.obs.Nodes {
@@ -214,12 +216,56 @@ func (a *applier) run(ctx context.Context) error {
 	}
 	if a.obs.Source == discover.SourceEdge {
 		for _, host := range a.obs.Nodes {
-			// Only a full list of the host's listeners says what is missing from it.
-			if host.Kind != discover.KindHost || host.Attrs[discover.AttrDeviceID] == nil ||
-				host.Attrs[discover.AttrListenersMissing] != false || host.Attrs[discover.AttrListenersTruncated] == true {
+			if host.Kind != discover.KindHost || host.Attrs[discover.AttrDeviceID] == nil {
 				continue
 			}
 			hostID := a.resolve(a.refs[host.Ref])
+			containers, _ := host.Attrs[discover.AttrContainers].(map[string]any)
+			// Only a list the runtime gave in full says a container is gone.
+			if dropped, _ := containers["dropped"].(int); containers["state"] == discover.ContainersCollected && dropped == 0 {
+				currentContainers := make([]string, 0)
+				for _, n := range a.obs.Nodes {
+					if n.Kind == discover.KindContainer && n.Owner != "" && a.resolve(a.refs[n.Owner]) == hostID {
+						currentContainers = append(currentContainers, n.Key)
+					}
+				}
+				// The runtime lists stopped containers too: absence proves deletion, not just a stop.
+				// Container-owned children cascade; host-owned middleware keeps the container ID in its key.
+				rows, err := a.tx.Query(ctx,
+					`WITH missing_containers AS (
+					   SELECT key FROM topology_nodes
+					    WHERE owner_id = $1 AND kind = 'container' AND NOT manual AND key <> ALL($2::text[])
+					 )
+					 DELETE FROM topology_nodes n
+					  WHERE n.owner_id = $1
+					    AND ((n.kind = 'container' AND n.key IN (SELECT key FROM missing_containers))
+					      OR (n.kind = 'middleware' AND split_part(n.key, '/', 3) IN (SELECT key FROM missing_containers)))
+					 RETURNING n.id, n.kind, n.key, n.name`, hostID, currentContainers)
+				if err != nil {
+					return fmt.Errorf("清理已删除的容器节点：%w", err)
+				}
+				removed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
+					var n nodeRow
+					err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.Name)
+					return n, err
+				})
+				if err != nil {
+					return err
+				}
+				for _, old := range removed {
+					if _, err := a.tx.Exec(ctx, `DELETE FROM topology_presence WHERE object = $1`, nodeObject(old.ID)); err != nil {
+						return fmt.Errorf("清理容器节点在线状态：%w", err)
+					}
+					detail := map[string]any{"kind": old.Kind, "name": old.Name, "key": old.Key, "reason": "the container runtime no longer lists it"}
+					if err := auth.AuditDetailIn(ctx, a.tx, "system", "topology.container_removed", fmt.Sprintf("topology_node/%d", old.ID), detail); err != nil {
+						return fmt.Errorf("记录容器清理审计：%w", err)
+					}
+				}
+			}
+			// Only a full list of the host's listeners says what is missing from it.
+			if host.Attrs[discover.AttrListenersMissing] != false || host.Attrs[discover.AttrListenersTruncated] == true {
+				continue
+			}
 			current := map[int64]discover.Node{}
 			currentIDs := make([]int64, 0)
 			for _, n := range a.obs.Nodes {

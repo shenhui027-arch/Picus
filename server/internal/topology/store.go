@@ -307,9 +307,12 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 	return nodes, edges, nil
 }
 
-// syncContainers makes the containers of host match a list its Edge just reported in full: those
-// not in keep (runtime ids) go. An empty keep removes them all.
-func (s *store) syncContainers(ctx context.Context, hostID int64, keep []string) error {
+// syncContainers makes the containers of host match a complete Edge list: those not in keep
+// (runtime ids) go. An empty keep removes them all. A truncated list (dropped > 0) deletes nothing.
+func (s *store) syncContainers(ctx context.Context, hostID int64, keep []string, dropped int) error {
+	if dropped > 0 {
+		return nil
+	}
 	if keep == nil {
 		keep = []string{}
 	}

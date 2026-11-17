@@ -116,5 +116,11 @@
     "bad_query": "查詢引數不正確"
   },
   "capped_other": "只列出最近 {{count}} 條，共 {{total}} 條",
-  "capped_one": "只列出最近 {{count}} 條，共 {{total}} 條"
+  "capped_one": "只列出最近 {{count}} 條，共 {{total}} 條",
+  "observers": {
+    "on": "可觀察",
+    "reduced": "僅單元屬性",
+    "off": "不可觀察",
+    "none": "還沒上報"
+  }
 }

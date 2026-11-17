@@ -3,9 +3,10 @@ package edgeproto
 import "time"
 
 // Restart records: every time a systemd service, a container or a bare process on this machine went
-// down and came back, the Edge keeps one record, however fast it came back. The Edge watches on its
-// own (the journal, the container runtime's event stream, its listening processes) and keeps the
-// records in memory under a sequence number; the server pulls them:
+// down and came back, the Edge keeps a record. Without journal access, unit properties can only
+// reveal the last run between polls, with counters counting missed restarts on systemd 235+.
+// The Edge watches on its own (the journal or unit properties, the container runtime's event stream,
+// its listening processes) and keeps the records in memory under a sequence number; the server pulls them:
 //
 //	restarts.list   RestartsListParams -> RestartsList
 //
@@ -56,9 +57,9 @@ const (
 
 // Where a record came from.
 const (
-	RestartPassive  = "passive"  // watched live: the journal, the runtime's event stream
+	RestartPassive  = "passive"  // watched live: the journal, unit properties, the runtime's event stream
 	RestartHook     = "hook"     // written by the picus restart hook the owner installed into the unit
-	RestartBackfill = "backfill" // read back after the Edge was not running: journal entries, runtime events
+	RestartBackfill = "backfill" // read back after the Edge was not running: journal entries, properties, runtime events
 )
 
 // How exact the times of a record are.
@@ -66,7 +67,7 @@ const (
 	PrecisionExact = "exact" // both times as the service manager or the runtime recorded them
 	// PrecisionDownBound: DownAt is only the moment the Edge noticed (an upper bound); UpAt is exact.
 	PrecisionDownBound = "down_upper_bound"
-	// PrecisionCountOnly: only a restart counter moved; DownAt is unknown, UpAt is the current run's start.
+	// PrecisionCountOnly: a counter or start time changed; DownAt is unknown, UpAt is the current run's start.
 	PrecisionCountOnly = "count_only"
 )
 
@@ -103,6 +104,16 @@ type RestartsList struct {
 	// Gaps are the stretches of this epoch, and of the Edge's downtime before it, in which a form
 	// could not be observed. The whole list every time, newest MaxRestartGaps.
 	Gaps []RestartGap `json:"gaps"`
+	// Removed are objects confirmed deleted during this epoch. The whole list every time,
+	// keeping the newest MaxRestartGaps entries.
+	Removed []RestartRemoved `json:"removed"`
+}
+
+// RestartRemoved is an object the runtime confirmed no longer exists.
+type RestartRemoved struct {
+	Form   string    `json:"form"`
+	Object string    `json:"object"`
+	At     time.Time `json:"at"`
 }
 
 // RestartRecord is one down-and-up of one object. A time the Edge does not know is nil.
@@ -146,6 +157,7 @@ type RestartObserver struct {
 	Observable bool   `json:"observable"`
 	Reason     string `json:"reason,omitempty"` // Observer* code when not observable
 	Detail     string `json:"detail,omitempty"`
+	Mode       string `json:"mode,omitempty"` // "journal" or "properties" for systemd
 	// Hooks: the picus restart hook is installed (systemd only).
 	Hooks bool `json:"hooks,omitempty"`
 }

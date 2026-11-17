@@ -399,7 +399,8 @@
     "privileged": "等同 root",
     "noRuntime": "运行时未应答",
     "noSocket": "未找到套接字",
-    "unavailable": "不可用"
+    "unavailable": "不可用",
+    "restarts": "重启记录"
   },
   "service": {
     "list": "服务",
