@@ -874,3 +874,16 @@ func TestCitesCall(t *testing.T) {
 		}
 	}
 }
+
+// An object name with characters JSON escapes is read as it is, so the report compares the real name.
+func TestCandidateObjectsAreDecoded(t *testing.T) {
+	result := `[E3] 工具 get_rca_candidates 的结果：{"verdict":"candidates","candidates":[{"id":"C1","object":"svc\"blue"},{"id":"C2","object":"db"}]}` + "\n（附加说明）"
+	ids, objects, verdict := readCandidates(result)
+	if len(ids) != 2 || objects["C1"] != `svc"blue` || verdict != "candidates" {
+		t.Fatalf("ids %v, objects %v, verdict %q", ids, objects, verdict)
+	}
+	// Cut short, the JSON does not decode: the fallback unquotes the name too.
+	if _, objects, _ := readCandidates(result[:strings.Index(result, `"db"`)]); objects["C1"] != `svc"blue` {
+		t.Fatalf("cut short: %v", objects)
+	}
+}

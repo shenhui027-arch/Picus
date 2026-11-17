@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -285,7 +286,7 @@ func origin(step agent.Step, byRef map[string]agent.Step) agent.Step {
 var (
 	candidateIDPattern      = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"`)
 	candidateVerdictPattern = regexp.MustCompile(`"verdict"\s*:\s*"([^"]*)"`)
-	candidateObjectPattern  = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"\s*,\s*"object"\s*:\s*"([^"]*)"`)
+	candidateObjectPattern  = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"\s*,\s*"object"\s*:\s*"((?:[^"\\]|\\.)*)"`)
 	reportIDPattern         = regexp.MustCompile(`C[0-9]+|T-[0-9a-f]{6}`)
 )
 
@@ -331,6 +332,26 @@ func isCandidatesCall(s agent.Step) bool {
 // each, and its verdict.
 func readCandidates(result string) (ids []string, objects map[string]string, verdict string) {
 	objects = map[string]string{}
+	if i := strings.IndexByte(result, '{'); i >= 0 {
+		var v struct {
+			Verdict    string `json:"verdict"`
+			Candidates []struct {
+				ID     string `json:"id"`
+				Object string `json:"object"`
+			} `json:"candidates"`
+		}
+		if err := json.NewDecoder(strings.NewReader(result[i:])).Decode(&v); err == nil {
+			for _, candidate := range v.Candidates {
+				if !slices.Contains(ids, candidate.ID) {
+					ids = append(ids, candidate.ID)
+				}
+				if candidate.Object != "" {
+					objects[candidate.ID] = candidate.Object
+				}
+			}
+			return ids, objects, v.Verdict
+		}
+	}
 	if match := candidateVerdictPattern.FindStringSubmatch(result); match != nil {
 		verdict = match[1]
 	}
@@ -340,7 +361,9 @@ func readCandidates(result string) (ids []string, objects map[string]string, ver
 		}
 	}
 	for _, match := range candidateObjectPattern.FindAllStringSubmatch(result, -1) {
-		objects[match[1]] = match[2]
+		if object, err := strconv.Unquote(`"` + match[2] + `"`); err == nil {
+			objects[match[1]] = object
+		}
 	}
 	return ids, objects, verdict
 }
