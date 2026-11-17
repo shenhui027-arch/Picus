@@ -43,14 +43,15 @@ export function serviceCallsQuery(service: string, namespace = '', environment =
 /** Requests into something the service graph sees as a server (a database, a cache, an external system), by caller. */
 export const serverCallsQuery = (name: string) => `sum by (client) (rate(traces_service_graph_request_total{server=${quoted(name)}}[5m]))`;
 
-/** One name the service graph knows an instance by, and the environment of its callers when known. */
-export interface ServerTarget { name: string; environment?: string }
+/** One name the service graph knows an instance by, and the environment of its callers and its db.system when known. */
+export interface ServerTarget { name: string; environment?: string; system?: string }
 
 /** Requests into one instance, by caller: every name it goes by, each in its callers' environment. */
 export function instanceCallsQuery(targets: ServerTarget[]): string {
   const series = targets.map(target => {
     const environment = target.environment ? `,client_deployment_environment=${quoted(target.environment)}` : '';
-    return `rate(traces_service_graph_request_total{server=${quoted(target.name)}${environment}}[5m])`;
+    const system = target.system ? `,client_db_system=${quoted(target.system)}` : '';
+    return `rate(traces_service_graph_request_total{server=${quoted(target.name)}${environment}${system}}[5m])`;
   });
   return `sum by (client) (${series.join(' or ')})`;
 }

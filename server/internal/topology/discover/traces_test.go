@@ -55,16 +55,16 @@ func TestFromServiceGraph(t *testing.T) {
 	}
 	mustEdge(t, o, search, legacy, Calls)
 
-	mysql := byKey(t, o, KindMiddleware, "prod/mysql-orders")
+	mysql := byKey(t, o, KindMiddleware, "prod/mysql-orders/mysql//")
 	if mysql.Attrs[AttrSubtype] != "mysql" {
 		t.Errorf("db subtype = %v", mysql.Attrs[AttrSubtype])
 	}
 	mustEdge(t, o, order, mysql, DependsOn)
-	topic := byKey(t, o, KindMiddleware, "prod/orders-topic")
+	topic := byKey(t, o, KindMiddleware, "prod/orders-topic/messaging//")
 	if topic.Attrs[AttrSubtype] != "messaging" {
 		t.Errorf("messaging subtype = %v", topic.Attrs[AttrSubtype])
 	}
-	if redis := byKey(t, o, KindMiddleware, "prod/redis"); redis.Attrs[AttrSubtype] != "database" {
+	if redis := byKey(t, o, KindMiddleware, "prod/redis/database//"); redis.Attrs[AttrSubtype] != "database" {
 		t.Errorf("database without db.system: subtype = %v", redis.Attrs[AttrSubtype])
 	}
 	stripe := byKey(t, o, KindExternal, "prod/api.stripe.com")
@@ -140,4 +140,39 @@ func TestServiceKeysDoNotCollide(t *testing.T) {
 			t.Fatalf("missing %q in %v", want, keys)
 		}
 	}
+}
+
+// Two databases reached through one address (a load balancer's) are two peers, told apart by kind
+// and port; calls that agree on all of it are one peer.
+func TestTracedPeersAreKeyedByKindAddressAndPort(t *testing.T) {
+	g := ServiceGraph{
+		Services: []Service{{Name: "orders", Environment: "prod"}, {Name: "billing", Environment: "prod"}},
+		Calls: []Call{
+			{Client: "orders", ClientEnvironment: "prod", Server: "10.0.0.100", ConnectionType: "database", DBSystem: "mysql", ServerAddress: "10.0.0.100", ServerPort: 3307, Rate: 1},
+			{Client: "billing", ClientEnvironment: "prod", Server: "10.0.0.100", ConnectionType: "database", DBSystem: "mysql", ServerAddress: "10.0.0.100", ServerPort: 3307, Rate: 1},
+			{Client: "orders", ClientEnvironment: "prod", Server: "10.0.0.100", ConnectionType: "database", DBSystem: "redis", ServerAddress: "10.0.0.100", ServerPort: 6380, Rate: 1},
+			{Client: "orders", ClientEnvironment: "prod", Server: "10.0.0.100", ConnectionType: "database", DBSystem: "redis", Rate: 1}, // no address
+		},
+	}
+	o := derive(t, func() Observation { return FromServiceGraph(g) })
+	mysql := byKey(t, o, KindMiddleware, "prod/10.0.0.100/mysql/10.0.0.100/3307")
+	redis := byKey(t, o, KindMiddleware, "prod/10.0.0.100/redis/10.0.0.100/6380")
+	bare := byKey(t, o, KindMiddleware, "prod/10.0.0.100/redis//")
+	if mysql.Name != "10.0.0.100" || mysql.Attrs[AttrSubtype] != "mysql" || redis.Name != "10.0.0.100" || redis.Attrs[AttrSubtype] != "redis" {
+		t.Errorf("mysql %+v, redis %+v", mysql, redis)
+	}
+	if eps := mysql.Attrs[AttrPeerEndpoints].([]map[string]any); len(eps) != 1 || eps[0]["port"] != 3307 || mysql.Attrs[AttrPeerUnaddressed] != false {
+		t.Errorf("mysql endpoints %v", mysql.Attrs)
+	}
+	if eps := bare.Attrs[AttrPeerEndpoints].([]map[string]any); len(eps) != 0 || bare.Attrs[AttrPeerUnaddressed] != true || bare.Name != "10.0.0.100" {
+		t.Errorf("unaddressed peer %+v", bare)
+	}
+	if n := len(nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware })); n != 3 {
+		t.Errorf("middleware nodes = %d, want 3", n)
+	}
+	orders := byKey(t, o, KindService, ServiceKey("", "prod", "orders"))
+	billing := byKey(t, o, KindService, ServiceKey("", "prod", "billing"))
+	mustEdge(t, o, orders, mysql, DependsOn)
+	mustEdge(t, o, billing, mysql, DependsOn)
+	mustEdge(t, o, orders, redis, DependsOn)
 }

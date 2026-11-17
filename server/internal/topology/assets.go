@@ -306,12 +306,12 @@ func (m *Module) loadAssets(ctx context.Context) (*Assets, error) {
 }
 
 // joinTraced shows a middleware node known only from traces as the instance an Edge found
-// listening, only when every call leaves no doubt which one it is. It only changes what the
-// resource pages show; nothing is stored:
+// listening, only when its calls leave no doubt which one it is. It only changes what the
+// resource pages show; nothing is stored. A traced node is one per address and port (see
+// discover.FromServiceGraph), so several may stand for one instance:
 //
-//	every call to it carried server.address and server.port (discover.AttrPeerUnaddressed is false);
-//	every address is an IP alias or a host name alias of exactly one host, the same host for all,
-//	  and every port is the same; an address that only means something where the caller is
+//	its calls carried server.address and server.port (discover.AttrPeerUnaddressed is false);
+//	the address is an IP alias or a host name alias of exactly one host; an address that only means something where the caller is
 //	  (peerScoped) never counts, nor does one no host has as an alias (a pod IP, a service VIP);
 //	that host's Edge still sees a tcp listener on that port, recognized as the same middleware
 //	  (a call without db.system is "database" and matches nothing);

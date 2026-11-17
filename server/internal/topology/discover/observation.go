@@ -153,8 +153,9 @@ const (
 	AttrAddress     = "address"     // management address ("ip:port") of an SNMP device, "ip:port" of a middleware instance
 	AttrDiscovered  = "discovered"  // true on a machine nobody manages: found only through others' reports
 
-	// On a middleware node found from traces: the server.address and server.port its calls carried
-	// ([]{"address", "port"}, as Tempo reported them), and whether some calls carried no address.
+	// On a middleware node found from traces: the server.address and server.port its calls carried, which
+	// are part of its identity ([]{"address", "port"} with at most one entry, as Tempo reported it), and
+	// whether its calls carried no address.
 	// Set in full by every traces run.
 	AttrPeerEndpoints = "peer_endpoints"
 	// AttrSeriesEnvironment is the client_deployment_environment the service graph series of those
