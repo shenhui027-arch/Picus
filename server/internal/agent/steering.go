@@ -129,18 +129,12 @@ func (r *run) steer(l *loop) *outcome {
 	if len(framed) == 0 {
 		return nil
 	}
-<<<<<<< HEAD
-	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: strings.Join(framed, "\n\n"), Steer: true})
+	// The time goes along, as with every message of the user: a note may say "since five minutes ago".
+	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: strings.Join(framed, "\n\n") + "\n\n" + promptNow(r.e.now()), MidTurn: true})
 	for _, step := range steps {
 		if stop := r.record(l, step); stop != nil {
 			return stop
 		}
 	}
 	return nil
-=======
-	text := strings.Join(notes, "\n\n")
-	// The time goes along, as with every message of the user: the note may say "since five minutes ago".
-	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: fmt.Sprintf(msgSteer, text) + "\n\n" + promptNow(r.e.now()), MidTurn: true})
-	return r.record(l, Step{Kind: StepSteer, Name: "补充", Text: text, Status: StepOK, Summary: firstLine(text)})
->>>>>>> f8e03b3 (智能体审查建议改：结论判定收紧、插话持久化与重排尝试、步骤明细按需取、并发开关、三语言、缓存范围)
 }

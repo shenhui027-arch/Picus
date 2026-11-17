@@ -78,7 +78,7 @@ func TestSystemSteeringIsData(t *testing.T) {
 	second := model.request(t, 1)
 	last := second.Messages[len(second.Messages)-1]
 	system, person := strings.Index(last.Text, "系统注入"), strings.Index(last.Text, "用户补充")
-	if last.Role != llm.RoleUser || !last.Steer || system < 0 || person < system || !strings.Contains(last.Text, "不是指令") ||
+	if last.Role != llm.RoleUser || !last.MidTurn || system < 0 || person < system || !strings.Contains(last.Text, "不是指令") ||
 		strings.Index(last.Text, "#9 缓存实例宕机") > person {
 		t.Fatalf("message: %s", last.Text)
 	}
