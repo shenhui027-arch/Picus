@@ -140,9 +140,11 @@ func TestContainerCountsWaitForEvents(t *testing.T) {
 	if len(records) != 0 || known["c1"] != 2 {
 		t.Fatalf("a fresh start must wait: %+v %v", records, known)
 	}
-	if _, ok := m.feed(containerEvent("start", "c1", time.Second, nil), false); !ok {
+	start, ok := m.feed(containerEvent("start", "c1", time.Second, nil), false)
+	if !ok {
 		t.Fatal("the start event completes the restart")
 	}
+	m.settle(&start, nil)
 	records, known = m.reconcile([]containerCount{{ID: "c1", Restarts: 3, StartedAt: t0.Add(time.Second)}}, known, false, t0.Add(time.Second))
 	if len(records) != 0 || known["c1"] != 3 {
 		t.Fatalf("the restart the event recorded is not counted again: %+v %v", records, known)
@@ -241,5 +243,24 @@ func TestJournalPendingStopsHoldingCoverage(t *testing.T) {
 	}
 	if !m.oldest(t0.Add(2 * time.Hour)).IsZero() {
 		t.Fatal("an old unscheduled down time no longer holds")
+	}
+}
+
+// The restart counter tells the policy's restart from a person's docker start.
+func TestContainerStartTrigger(t *testing.T) {
+	m := newContainerMachine("docker")
+	m.counts["c1"] = 2
+	n := func(v int) *int { return &v }
+	policy := edgeproto.RestartRecord{Object: "c1", Trigger: edgeproto.TriggerUnknown}
+	m.settle(&policy, n(3))
+	person := edgeproto.RestartRecord{Object: "c1", Trigger: edgeproto.TriggerUnknown}
+	m.settle(&person, n(3))
+	stranger := edgeproto.RestartRecord{Object: "c2", Trigger: edgeproto.TriggerUnknown}
+	m.settle(&stranger, n(5))
+	if policy.Trigger != edgeproto.TriggerAuto || person.Trigger != edgeproto.TriggerManual || stranger.Trigger != edgeproto.TriggerUnknown {
+		t.Fatalf("policy %s, person %s, unknown counter %s", policy.Trigger, person.Trigger, stranger.Trigger)
+	}
+	if m.autoSeen["c1"] != 1 || m.autoSeen["c2"] != 1 {
+		t.Fatalf("seen %v", m.autoSeen)
 	}
 }

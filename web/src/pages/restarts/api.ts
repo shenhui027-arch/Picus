@@ -114,6 +114,26 @@ export function byObject(items: RestartRecord[] | null | undefined): Map<string,
   return out;
 }
 
+/** Whether one form of a host can be watched for restarts, as the Edge last said. */
+export interface RestartObserver {
+  host: string;
+  form: RestartForm;
+  observable: boolean;
+  /** Why not, when not observable: an observer reason code. */
+  reason: string;
+  detail: string;
+  hooks: boolean;
+}
+
+/** How a device's services, containers and processes are watched for restarts. */
+export function useRestartObservers(deviceId: number) {
+  return useQuery({
+    queryKey: ['restarts', 'observers', deviceId],
+    queryFn: () => api<{ items: RestartObserver[] | null }>(`/restarts/observers?device_id=${deviceId}`),
+    ...poll,
+  });
+}
+
 /** How often each object restarted in the last `hours`; the topology marks and the home page read it. */
 export function useRestartSummary(hours = 24) {
   return useQuery({ queryKey: ['restarts', 'summary', hours], queryFn: () => api<RestartSummary>(`/restarts/summary?hours=${hours}`), ...poll });

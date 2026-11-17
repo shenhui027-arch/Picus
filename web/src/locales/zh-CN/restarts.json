@@ -116,5 +116,11 @@
     "bad_query": "查询参数不正确"
   },
   "capped_other": "只列出最近 {{count}} 条，共 {{total}} 条",
-  "capped_one": "只列出最近 {{count}} 条，共 {{total}} 条"
+  "capped_one": "只列出最近 {{count}} 条，共 {{total}} 条",
+  "observers": {
+    "on": "可观察",
+    "reduced": "仅单元属性",
+    "off": "不可观察",
+    "none": "还没上报"
+  }
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -46,8 +47,9 @@ import (
 // executable after resolving symlinks, and the unit it names must be the trusted _SYSTEMD_UNIT.
 // When that executable cannot be resolved, only the service manager's entries are read.
 //
-// Only .service units count. The journal must be readable by the Edge's user: the installer adds it
-// to the systemd-journal group (programs the Edge starts hold none of its capabilities).
+// Only .service units count. The installer adds the Edge user to the systemd-journal group;
+// when the journal is still unreadable, restarts_units.go polls the unit properties instead.
+// Programs the Edge starts hold none of its capabilities.
 
 const (
 	// journalStartedID and journalStoppingID are MESSAGE_IDs of the service manager's job messages.
@@ -460,7 +462,8 @@ func showUnit(ctx context.Context, unit string) unitDetails {
 // not_applicable without systemd (/run/systemd/system is not a directory), journal_missing without
 // journalctl in journalDirs, journal_denied when system.journal exists under /var/log/journal/* or
 // /run/log/journal/* but none of them can be opened for reading, or when a journalctl probe cannot
-// read any service-manager entries. Hooks reports whether
+// read any service-manager entries. Detail names the first unreadable file or the probe's first
+// stderr line (its exit status when stderr is empty). Hooks reports whether
 // /etc/systemd/system/service.d/picus-restart-hook.conf or any
 // /etc/systemd/system/*.service.d/picus-restart-hook.conf exists.
 func systemdObserver() edgeproto.RestartObserver {
@@ -481,10 +484,11 @@ func systemdObserver() edgeproto.RestartObserver {
 	}
 	path := journalProgram("journalctl")
 	if path == "" {
-		o.Reason = edgeproto.ObserverJournalMissing
+		o.Reason, o.Detail = edgeproto.ObserverJournalMissing, "找不到 journalctl"
 		return o
 	}
 	found, readable := false, false
+	unreadable := ""
 	for _, pattern := range []string{"/var/log/journal/*/system.journal", "/run/log/journal/*/system.journal"} {
 		files, _ := filepath.Glob(pattern)
 		for _, file := range files {
@@ -492,11 +496,13 @@ func systemdObserver() edgeproto.RestartObserver {
 			if f, err := os.Open(file); err == nil {
 				f.Close()
 				readable = true
+			} else if unreadable == "" {
+				unreadable = "打不开 " + file + "：" + err.Error()
 			}
 		}
 	}
 	if found && !readable {
-		o.Reason = edgeproto.ObserverJournalDenied
+		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, unreadable
 		return o
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -505,7 +511,14 @@ func systemdObserver() edgeproto.RestartObserver {
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 	data, err := cmd.Output()
 	if err != nil {
-		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, "读取系统服务日志失败："+err.Error()
+		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, err.Error()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			line, _, _ := strings.Cut(string(exit.Stderr), "\n")
+			if line = strings.TrimSpace(line); line != "" {
+				o.Detail = line
+			}
+		}
 		return o
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
@@ -513,6 +526,7 @@ func systemdObserver() edgeproto.RestartObserver {
 		return o
 	}
 	o.Observable = true
+	o.Mode = "journal"
 	return o
 }
 
@@ -540,8 +554,10 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 	return time.UnixMicro(stamp).UTC(), true
 }
 
-// watchJournal follows the journal until ctx ends. It reports systemdObserver() and returns when it
-// is not observable. Otherwise it starts journalctl (fixed program and arguments, no shell; --since
+// watchJournal follows the journal until ctx ends. It reports systemdObserver(); without journal
+// access it reports the Edge's downtime as a systemd gap and runs watchUnits instead. It returns
+// without watching when systemd is absent or unsupported. Otherwise it starts journalctl
+// (fixed program and arguments, no shell; --since
 // the local time of from, or the watcher's start when from is zero), reads it line by line
 // (lines over 1 MiB are skipped), classifies each entry, feeds the machine (backfill = the entry is
 // older than the moment the watcher started), and adds the records, a live one first completed
@@ -557,13 +573,22 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 // at that resume time until an entry reaches that journalctl start time or five seconds pass without
 // a new entry. Scheduled and recent pending tracks hold coverage at their oldest down time,
 // recalculated every thirty seconds even without entries.
-func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.Logger) {
+func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev restartState, log *slog.Logger) {
 	o := systemdObserver()
 	l.observe(o)
 	if !o.Observable {
+		if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {
+			now := time.Now().UTC()
+			if !prev.Alive.IsZero() && prev.Alive.Before(now) {
+				l.gap(edgeproto.RestartGap{Form: edgeproto.FormSystemd, From: prev.Alive, To: now, Reason: "edge_down"})
+			}
+			watchUnits(ctx, l, store, log, o.Detail)
+			return
+		}
 		l.hold(edgeproto.FormSystemd, time.Time{})
 		return
 	}
+	from := prev.resumeFrom()
 	path := journalProgram("journalctl")
 	started := time.Now().UTC()
 	self := ""
