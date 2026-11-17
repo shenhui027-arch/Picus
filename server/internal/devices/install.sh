@@ -629,46 +629,84 @@ rm -f "$STATE/terminal.json"
 systemctl restart picus-edge.service
 if [ -n "$ACTION_UNITS" ]; then
   echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
-  if [ "$SYSTEMD_VERSION" -lt 226 ]; then
-    set -- check-actions --action-units "$ACTION_UNITS"
-    [ -z "$ACTION_HELPER" ] || set -- "$@" --action-helper "$ACTION_HELPER"
-    if command -v runuser >/dev/null 2>&1; then
-      runuser -u "$USER_NAME" -- "$BIN" "$@" > "$TMP" 2>&1 || true
-    elif command -v su >/dev/null 2>&1; then
-      su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@" > "$TMP" 2>&1 || true
+  # Expand wildcard scopes against installed and loaded units, excluding uninstantiated templates.
+  # Skip matches denied by actioncatalog.DeniedUnit so they cannot reject the whole authorization check.
+  # Keep each matching pattern beside its unit so both authorization paths report where it came from.
+  # Case patterns inside $(...) take the leading parenthesis: bash 4.2 (CentOS 7) misparses them otherwise.
+  CHECK_ENTRIES=$(printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r pattern; do
+    case "$pattern" in
+      (*\*)
+        if unit_files=$(systemctl list-unit-files --type=service --no-legend 2>/dev/null) &&
+           loaded_units=$(systemctl list-units --all --type=service --no-legend --plain 2>/dev/null); then
+          matches=$(printf '%s\n%s\n' "$unit_files" "$loaded_units" | awk '{print $1}' | sort -u | while IFS= read -r unit; do
+            case "$unit" in (*@.service) continue ;; esac
+            case "$unit" in
+              ($pattern)
+                case "$(printf '%s' "$unit" | tr '[:upper:]' '[:lower:]')" in
+                  (systemd-*|dbus*|getty@*|picus-edge*|emergency.service|rescue.service)
+                    printf 'skip %s: Edge 不会重启这类系统单元 （匹配 %s）\n' "$unit" "$pattern"
+                    ;;
+                  (*) printf 'check %s %s\n' "$unit" "$pattern" ;;
+                esac
+                ;;
+            esac
+          done)
+          if [ -n "$matches" ]; then
+            printf '%s\n' "$matches"
+          else
+            printf 'none %s: 当前没有匹配的单元\n' "$pattern"
+          fi
+        else
+          printf 'unknown %s: 无法列出服务单元\n' "$pattern"
+        fi
+        ;;
+      (*.service) printf 'check %s\n' "$pattern" ;;
+      (*) printf 'check %s.service\n' "$pattern" ;;
+    esac
+  done)
+  CHECK_UNITS=$(printf '%s\n' "$CHECK_ENTRIES" | awk '$1 == "check" && !seen[$2]++ {if (n++) printf ","; printf "%s", $2} END {print ""}')
+  : > "$TMP"
+  if [ -n "$CHECK_UNITS" ]; then
+    if [ "$SYSTEMD_VERSION" -lt 226 ]; then
+      set -- check-actions --action-units "$CHECK_UNITS"
+      [ -z "$ACTION_HELPER" ] || set -- "$@" --action-helper "$ACTION_HELPER"
+      if command -v runuser >/dev/null 2>&1; then
+        runuser -u "$USER_NAME" -- "$BIN" "$@" > "$TMP" 2>&1 || true
+      elif command -v su >/dev/null 2>&1; then
+        su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@" > "$TMP" 2>&1 || true
+      else
+        printf '%s\n' "unknown: 找不到 runuser 或 su，无法以 $USER_NAME 检查授权" > "$TMP"
+      fi
     else
-      printf '%s\n' "unknown: 找不到 runuser 或 su，无法以 $USER_NAME 检查授权" > "$TMP"
-    fi
-  else
-    # Only root may supply polkit details; check the Edge process rather than the installer.
-    pid=$(systemctl show -p MainPID picus-edge.service)
-    pid=${pid#MainPID=}
-    if [ -z "$pid" ] || [ "$pid" = 0 ]; then
-      printf '%s\n' "unknown: picus-edge.service 主进程未运行，无法检查授权" > "$TMP"
-    else
-      printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
-        case "$unit" in
-          *\*) printf 'unknown %s: wildcard\n' "$unit"; continue ;;
-          *.service) ;;
-          *) unit=$unit.service ;;
-        esac
-        code=0
-        pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
-          --detail unit "$unit" --detail verb restart >/dev/null 2>&1 || code=$?
-        case "$code" in
-          0) printf 'ok %s\n' "$unit" ;;
-          1 | 2 | 3) printf 'denied %s\n' "$unit" ;;
-          *) printf 'unknown %s: pkcheck exited %s\n' "$unit" "$code" ;;
-        esac
-      done > "$TMP"
+      # Only root may supply polkit details; check the Edge process rather than the installer.
+      pid=$(systemctl show -p MainPID picus-edge.service)
+      pid=${pid#MainPID=}
+      if [ -z "$pid" ] || [ "$pid" = 0 ]; then
+        printf '%s\n' "unknown: picus-edge.service 主进程未运行，无法检查授权" > "$TMP"
+      else
+        printf '%s\n' "$CHECK_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
+          code=0
+          pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
+            --detail unit "$unit" --detail verb restart >/dev/null 2>&1 || code=$?
+          case "$code" in
+            0) printf 'ok %s\n' "$unit" ;;
+            1 | 2 | 3) printf 'denied %s\n' "$unit" ;;
+            *) printf 'unknown %s: 授权检查退出码为 %s\n' "$unit" "$code" ;;
+          esac
+        done > "$TMP"
+      fi
     fi
   fi
-  while IFS= read -r line; do
-    printf '  %s\n' "$line"
+  { printf '%s\n' "$CHECK_ENTRIES" | sed '/^check /d'; cat "$TMP"; } | while IFS= read -r line; do
+    unit=${line#* }
+    unit=${unit%% *}
+    unit=${unit%:}
+    matches=$(printf '%s\n' "$CHECK_ENTRIES" | awk -v unit="$unit" '$1 == "check" && $2 == unit && $3 != "" {printf "（匹配 %s）", $3}')
+    printf '  %s%s\n' "$line" "${matches:+ $matches}"
     case "$line" in
       denied\ *) echo "    授权被拒绝，对该单元执行重启动作会失败，请检查本机的服务重启授权。" ;;
     esac
-  done < "$TMP"
+  done
 fi
 if [ -n "$ALLOW_TERMINAL" ]; then
   TERMINAL_CHECKED=""

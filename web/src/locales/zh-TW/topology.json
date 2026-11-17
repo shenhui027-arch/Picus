@@ -252,6 +252,7 @@
     "stale": "已斷開",
     "manual": "手動新增",
     "ownedBy": "屬於 {{name}}",
+    "inContainer": "在容器 {{name}} 裡",
     "impact": "影響面",
     "impactLoading": "正在計算影響面",
     "impactFailed": "影響面計算失敗：{{message}}",

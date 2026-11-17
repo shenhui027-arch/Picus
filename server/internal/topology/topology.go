@@ -70,7 +70,6 @@ type Module struct {
 
 	interval     time.Duration // traces, devices, edge; 0: no background discovery
 	snmpInterval time.Duration
-	staleAfter   time.Duration
 	// freshness and freshnessFactor set the sources' windows (staleAfterFor).
 	freshness       map[string]time.Duration
 	freshnessFactor int
@@ -99,17 +98,27 @@ type Module struct {
 	wg     sync.WaitGroup
 }
 
-// New starts the background discovery loop unless cfg.Topology.Interval is 0.
+// New starts the background discovery loop unless cfg.Topology.Interval is 0 and warns when the
+// unused legacy stale_after setting is positive, reporting the effective source windows.
 func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, devicesModule Devices, telemetryModule Telemetry,
 	incidentService Incidents, cfg config.Config, log *slog.Logger) *Module {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Module{
-		store: &store{pool: pool}, auth: authService, box: box,
+		store: &store{pool: pool, interval: cfg.Topology.Interval}, auth: authService, box: box,
 		devices: devicesModule, telemetry: telemetryModule, incidents: incidentService, log: log,
-		interval: cfg.Topology.Interval, snmpInterval: cfg.Topology.SNMPInterval, staleAfter: cfg.Topology.StaleAfter,
+		interval: cfg.Topology.Interval, snmpInterval: cfg.Topology.SNMPInterval,
 		freshness: cfg.Topology.Freshness.BySource(), freshnessFactor: cfg.Topology.FreshnessFactor,
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
+	}
+	if cfg.Topology.StaleAfter > 0 {
+		log.Warn("topology.stale_after 已不再作为新鲜度窗口的下限，窗口按来源周期计算；要放宽某个来源请设置 topology.freshness.<来源>",
+			"stale_after", cfg.Topology.StaleAfter,
+			"edge", m.staleAfterFor(string(discover.SourceEdge)),
+			"traces", m.staleAfterFor(string(discover.SourceTraces)),
+			"kube", m.staleAfterFor(string(discover.SourceKube)),
+			"snmp", m.staleAfterFor(string(discover.SourceSNMP)),
+			"devices", m.staleAfterFor(string(discover.SourceDevices)))
 	}
 	if m.interval > 0 {
 		m.wg.Add(1)
@@ -172,10 +181,10 @@ func (m *Module) Stop(ctx context.Context) {
 
 // staleAfterFor is the freshness window of source: how long what it saw stays current. It is the
 // window configured for the source, else freshnessFactor of its runs (so one slow run does not
-// disconnect anything), and never less than staleAfter.
+// disconnect anything). The legacy stale_after setting no longer sets a lower bound.
 func (m *Module) staleAfterFor(source string) time.Duration {
 	if w, ok := m.freshness[source]; ok && w > 0 {
-		return max(m.staleAfter, w)
+		return w
 	}
 	interval := m.interval
 	if source == string(discover.SourceSNMP) {
@@ -184,5 +193,5 @@ func (m *Module) staleAfterFor(source string) time.Duration {
 	if interval <= 0 {
 		interval = time.Minute // discovery off: what was seen stays current for a while, then its sources are overdue
 	}
-	return max(m.staleAfter, time.Duration(max(m.freshnessFactor, 1))*interval)
+	return time.Duration(max(m.freshnessFactor, 1)) * interval
 }

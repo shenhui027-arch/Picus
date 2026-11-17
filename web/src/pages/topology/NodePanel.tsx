@@ -144,7 +144,10 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
   usePageSubject(subject);
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
-  const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', address].filter(Boolean).join(' · ');
+  // An instance a container publishes on the host says which container it runs in.
+  const containerId = typeof node.attrs?.container_id === 'string' ? node.attrs.container_id : '';
+  const container = typeof node.attrs?.container_name === 'string' ? node.attrs.container_name : containerId.slice(0, 12);
+  const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', container ? t('panel.inContainer', { name: container }) : '', address].filter(Boolean).join(' · ');
   const summary = detail.summary ?? [];
   const deletable = canOperate && (node.manual || node.stale || node.discovered);
   const desired = typeof node.attrs?.desired === 'number' ? node.attrs.desired : null;

@@ -252,6 +252,7 @@
     "stale": "Disconnected",
     "manual": "Manual",
     "ownedBy": "On {{name}}",
+    "inContainer": "In container {{name}}",
     "impact": "Impact",
     "impactLoading": "Working out the impact",
     "impactFailed": "Couldn't work out the impact: {{message}}",
