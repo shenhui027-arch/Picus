@@ -1,12 +1,13 @@
 import './i18n';
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, StrictMode, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './app/AppShell';
 import { allNavItems } from './app/nav';
-import { onPasswordChangeRequired, usePasswordPromptSkipped, useMe } from './lib/session';
+import { isPasswordChangeRequired } from './lib/api';
+import { followPasswordChangeRequired, usePasswordPromptSkipped, useMe } from './lib/session';
 import { isBuilt, pages } from './app/pages';
 import { ComingPage } from './pages/ComingPage';
 import { PasswordPrompt } from './pages/account/PasswordPrompt';
@@ -14,11 +15,11 @@ import { LoginPage } from './pages/login/LoginPage';
 import { Toaster, TooltipProvider } from './ui';
 import './styles.css';
 
-// Any call refused with auth.password_change_required (the password was reset while signed in elsewhere, say) leads to the change.
-const queryClient: QueryClient = new QueryClient({
-  queryCache: new QueryCache({ onError: error => onPasswordChangeRequired(queryClient, error) }),
-  mutationCache: new MutationCache({ onError: error => onPasswordChangeRequired(queryClient, error) }),
+// Retrying a call refused until the password is changed only delays the change page; anything else keeps React Query's three retries.
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: (failures, error) => !isPasswordChangeRequired(error) && failures < 3 } },
 });
+followPasswordChangeRequired(queryClient);
 
 // The component gallery is a development aid; the condition is a compile-time constant, so production builds drop the import.
 const Gallery = import.meta.env.DEV ? lazy(() => import('./ui/Gallery').then(module => ({ default: module.Gallery }))) : null;

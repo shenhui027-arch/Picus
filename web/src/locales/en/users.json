@@ -46,7 +46,7 @@
     "displayName": "Display name",
     "role": "Role",
     "roleTip": "Viewer: read only. Operator: day-to-day work such as taking and handling incidents. Admin: also changes platform settings and manages users.",
-    "initialPassword": "Initial password",
+    "temporaryPassword": "Temporary password",
     "newPassword": "New password",
     "cancel": "Cancel",
     "save": "Save"

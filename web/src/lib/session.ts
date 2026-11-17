@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api, ApiError } from './api';
+import { api, ApiError, onPasswordChangeRequired } from './api';
 import { assistantDock } from './assistantDock';
 
 export interface User {
@@ -91,13 +91,11 @@ export function useChangePassword() {
 }
 
 /**
- * For the query client's error hooks: when the server refuses a call because the password must be
- * changed first, the cached user says so, and the app shows the change instead of the console.
+ * From now on, any response saying the password must be changed first (a reset while this tab was
+ * open, say) marks the cached user, and the app shows the change instead of the console.
  */
-export function onPasswordChangeRequired(client: QueryClient, error: unknown) {
-  if (error instanceof ApiError && error.code === 'auth.password_change_required') {
-    client.setQueryData<User | null>(meKey, user => (user ? { ...user, must_change_password: true } : user));
-  }
+export function followPasswordChangeRequired(client: QueryClient) {
+  return onPasswordChangeRequired(() => client.setQueryData<User | null>(meKey, user => (user ? { ...user, must_change_password: true } : user)));
 }
 
 export interface ComponentStatus {

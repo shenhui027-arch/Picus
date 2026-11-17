@@ -46,7 +46,7 @@
     "displayName": "显示名",
     "role": "角色",
     "roleTip": "只读：只能查看。运维：日常操作，如认领、处理事件。管理员：另可修改平台配置、管理用户。",
-    "initialPassword": "初始密码",
+    "temporaryPassword": "临时密码",
     "newPassword": "新密码",
     "cancel": "取消",
     "save": "保存"

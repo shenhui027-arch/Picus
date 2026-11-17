@@ -38,6 +38,11 @@ func userFromContext(next func(http.ResponseWriter, *http.Request, auth.User)) h
 			WriteError(w, http.StatusUnauthorized, "内部调用没有指明用户")
 			return
 		}
+		// The same refusal requireUser makes, in case a caller names such an account.
+		if user.MustChangePassword {
+			WriteErrorCode(w, http.StatusForbidden, "auth.password_change_required", "请先修改密码")
+			return
+		}
 		next(w, r, user)
 	})
 }

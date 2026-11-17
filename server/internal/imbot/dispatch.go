@@ -112,6 +112,10 @@ func (m *Module) handleMessage(ctx context.Context, in inMessage) {
 	}
 	command := strings.ToLower(in.Text)
 	b, user, bound, err := m.bindingOf(ctx, in.Platform, in.UserID)
+	if errors.Is(err, errPasswordChangeRequired) {
+		m.reply(ctx, in.Platform, to, text(lang, "password_change_required"))
+		return
+	}
 	if err != nil {
 		m.logUnexpected("look up IM identity", err)
 		m.reply(ctx, in.Platform, to, text(lang, "failed"))
@@ -207,6 +211,9 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 		return missing
 	}
 	b, user, bound, err := m.bindingOf(ctx, in.Platform, in.UserID)
+	if errors.Is(err, errPasswordChangeRequired) {
+		return actionResult{Toast: text(lang, "password_change_required")}
+	}
 	if err != nil {
 		m.logUnexpected("look up IM action identity", err)
 		return actionResult{Toast: text(lang, "failed")}

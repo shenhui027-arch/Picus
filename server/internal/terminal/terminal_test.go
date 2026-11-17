@@ -1267,6 +1267,9 @@ func TestEndingAWindowEndsEverythingInIt(t *testing.T) {
 		{"requester demoted", windowUserRevoked, "system", func(e *env, id int64) {
 			e.exec(`UPDATE users SET role = 'viewer' WHERE username = 'alice'`)
 		}},
+		{"requester password reset", windowUserRevoked, "system", func(e *env, id int64) {
+			e.exec(`UPDATE users SET must_change_password = TRUE WHERE username = 'alice'`)
+		}},
 		{"administrator", windowTerminated, "root", func(e *env, id int64) {
 			got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", id), ``, e.cookies["root"])
 			if got["status"] != "ended" || got["end_reason"] != windowTerminated || got["active_sessions"] != float64(0) {

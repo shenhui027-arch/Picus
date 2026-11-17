@@ -157,11 +157,12 @@ func (m *Module) check(ctx context.Context) error {
 	return nil
 }
 
-// userMayUse reports whether the account is still an enabled user with at least the operator role.
+// userMayUse reports whether the account is still an enabled user with at least the operator role,
+// and is not waiting to replace a password an administrator set (a reset ends its windows too).
 func userMayUse(users []auth.UserRow, id int64) bool {
 	for _, u := range users {
 		if u.ID == id {
-			return !u.Disabled && u.Can("operator")
+			return !u.Disabled && !u.MustChangePassword && u.Can("operator")
 		}
 	}
 	return false
