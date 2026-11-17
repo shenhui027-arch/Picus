@@ -9,7 +9,7 @@ import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import type { Report } from './api';
-import { parseResult } from './LogEvidence';
+import { parseStep } from './LogEvidence';
 import { Truncated } from './Truncated';
 
 interface Support { signal?: string; text?: string; trace_ids?: string[]; template_ids?: string[]; query?: string }
@@ -249,7 +249,7 @@ function Sections({ data }: { data: CandidatesData }) {
 /** In the report body, under the root cause: the ranked candidates, which one the report chose, and what was ruled out. `step` is the newest successful candidates call of the investigation. */
 export function RcaCandidates({ report, step, headingClass }: { report: Report; step: Step | null | undefined; headingClass: string }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const data = useMemo(() => (step?.result ? parseResult<CandidatesData>(step.result) : null), [step]);
+  const data = useMemo(() => (step ? parseStep<CandidatesData>(step) : null), [step]);
   if (!data) return null;
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
@@ -386,7 +386,7 @@ function CandidateSummary({ data }: { data: CandidatesData }) {
 /** For the three root-cause tools, a compact view of what they found, shown inside the step that ran them. */
 export function RcaEvidence({ step }: { step: Step }) {
   const known = step.name === 'get_rca_candidates' || step.name === 'service_anomalies' || step.name === 'trace_error_summary';
-  const data = useMemo(() => (step.status === 'ok' && known && step.result ? parseResult<CandidatesData & AnomaliesData & TracesData>(step.result) : null), [step.status, step.result, known]);
+  const data = useMemo(() => (step.status === 'ok' && known ? parseStep<CandidatesData & AnomaliesData & TracesData>(step) : null), [step, known]);
   if (!data) return null;
   if (step.name === 'get_rca_candidates') return <CandidateSummary data={data} />;
   if (step.name === 'service_anomalies') return <Anomalies data={data} />;

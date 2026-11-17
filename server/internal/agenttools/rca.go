@@ -669,10 +669,65 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	out.Normal = normal
 	sort.Strings(out.Normal)
 	out.Missing = rcaCompactBlindSpots(out.Missing)
+	verdict := t.anomaliesVerdict(a, fault, out)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	return result(out, fmt.Sprintf("%d 个服务的指标起点与状态变化", len(resp.Services)))
+	summary := fmt.Sprintf("%d 个服务的指标起点与状态变化", len(resp.Services))
+	if verdict != "" {
+		return concluded(out, summary, verdict)
+	}
+	return result(out, summary)
+}
+
+// anomaliesVerdict is the conclusion of a comparison that found no object, edge or resource with an
+// anomaly or a change of state; "" when it found one. Objects whose data was missing or too short to
+// judge are no evidence either way: they are named as blind spots, and when nothing at all could be
+// judged the conclusion says there is no data.
+func (t *toolset) anomaliesVerdict(a rcaArgs, fault window, out rcaAnomaliesOutput) string {
+	if t.verdicts.Off || len(out.Edges) > 0 || len(out.Changes) > 0 {
+		return ""
+	}
+	var unjudged []string
+	for _, row := range out.Services {
+		if row.Status == rca.StatusAnomalous {
+			return ""
+		}
+		unjudged = append(unjudged, row.Service+"（"+rcaStatusText(row.Status)+"）")
+	}
+	for _, row := range out.Resources {
+		if row.Status == rca.StatusAnomalous {
+			return ""
+		}
+		unjudged = append(unjudged, row.Object+"（"+rcaStatusText(row.Status)+"）")
+	}
+	var blind []string
+	if len(unjudged) > 0 {
+		blind = append(blind, "无法判断的对象："+strings.Join(unjudged, "、"))
+	}
+	blind = append(blind, out.Missing...)
+	blind = append(blind, out.Incomplete...)
+	source := fmt.Sprintf("指标，对照基线 %s 至 %s", out.Baseline.Start, out.Baseline.End)
+	if len(out.Normal) == 0 {
+		return noDataConclusion("service_anomalies", rcaSubject(a.Service), t.span(fault), source,
+			"没有一个对象的指标可以判断", "可能是指标没有采集、基线不足，或服务没有上报调用链。", blind...)
+	}
+	found := fmt.Sprintf("%d 个对象（%s）的请求量、错误率、P99 与资源指标都没有异常起点或状态变化", len(out.Normal), strings.Join(out.Normal[:min(len(out.Normal), 12)], "、"))
+	if len(out.Normal) > 12 {
+		found = fmt.Sprintf("%d 个对象（%s 等）的请求量、错误率、P99 与资源指标都没有异常起点或状态变化", len(out.Normal), strings.Join(out.Normal[:12], "、"))
+	}
+	return normalConclusion("service_anomalies", rcaSubject(a.Service), t.span(fault), source, found, blind...)
+}
+
+// rcaStatusText words a status that is neither normal nor anomalous.
+func rcaStatusText(status string) string {
+	switch status {
+	case rca.StatusMissing:
+		return "数据缺失"
+	case rca.StatusInsufficient:
+		return "基线不足"
+	}
+	return status
 }
 
 // Keep recurring symptoms alongside an anomalous representative and missing own span metrics: repeated faults remain diagnostically relevant.
@@ -886,7 +941,7 @@ func rcaErrorRows(rows []rca.ErrorStat) []rcaErrorOutput {
 
 // Client/server wait gaps must remain visible in the brief, since waiting between services is not either service's own work.
 func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
-	a, _, q, err := t.rcaRequest(raw)
+	a, fault, q, err := t.rcaRequest(raw)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -911,10 +966,47 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		}
 		out.Slow = append(out.Slow, rcaSlowOutput{row.Service, row.Operation, row.Peer, row.Gap, number(float64(row.SlowMedian) / float64(time.Millisecond)), normal, row.NormalKnown, number(row.Share), rcaExampleIDs(row.TraceIDs)})
 	}
+	verdict := t.traceSummaryVerdict(a, fault, resp)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	return result(out, fmt.Sprintf("抽样 %d 条出错、%d 条慢调用链，%d 条故障前基线对照", resp.Failed, resp.Slow, resp.Normal))
+	summary := fmt.Sprintf("抽样 %d 条出错、%d 条慢调用链，%d 条故障前基线对照", resp.Failed, resp.Slow, resp.Normal)
+	if verdict != "" {
+		return concluded(out, summary, verdict)
+	}
+	return result(out, summary)
+}
+
+// rcaSubject names what an RCA tool looked at, for a conclusion.
+func rcaSubject(service string) string {
+	if service == "" {
+		return "全部服务"
+	}
+	return "服务 " + service + " 及其上下游"
+}
+
+// traceSummaryVerdict is the conclusion of a trace summary that sampled no failed and no slow trace
+// in the fault window (or none at all); "" when it found something. What it could not sample goes
+// with it as blind spots.
+func (t *toolset) traceSummaryVerdict(a rcaArgs, fault window, resp telemetry.RCATracesResponse) string {
+	if t.verdicts.Off || resp.Failed > t.verdicts.TraceErrors || resp.Slow > 0 || len(resp.Errors) > 0 || len(resp.Slows) > 0 {
+		return ""
+	}
+	blind := append(slices.Clone(resp.Incomplete), resp.Missing...)
+	source := fmt.Sprintf("Tempo，分片抽样 %d 片、取回 %d 条", resp.Sampling.Slices, resp.Sampling.Fetched)
+	if resp.Failed+resp.Slow+resp.Normal == 0 {
+		return noDataConclusion("trace_error_summary", rcaSubject(a.Service), t.span(fault), source,
+			"没有抽样到任何调用链", "可能是这段时间没有请求，或服务没有上报调用链。", blind...)
+	}
+	slow := "慢调用按平台规则判定"
+	if s := resp.Sampling.SlowThresholdMS; s != nil {
+		slow = fmt.Sprintf("慢调用阈值 %v ms", number(*s))
+	}
+	found := fmt.Sprintf("抽样到的 %d 条调用链里没有出错的、也没有慢调用（%s）", resp.Failed+resp.Slow+resp.Normal, slow)
+	if resp.Failed > 0 {
+		found = fmt.Sprintf("抽样到的 %d 条调用链里出错的只有 %d 条，未超过阈值 %d 条，没有慢调用（%s）", resp.Failed+resp.Slow+resp.Normal, resp.Failed, t.verdicts.TraceErrors, slow)
+	}
+	return normalConclusion("trace_error_summary", rcaSubject(a.Service), t.span(fault), source, found, blind...)
 }
 
 func (out *rcaTracesOutput) fit() error {

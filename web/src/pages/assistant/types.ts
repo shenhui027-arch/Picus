@@ -14,6 +14,10 @@ export interface Step {
   /** What the model was given (already cut to the limit). Empty in lists and streams: fetch the step for it. */
   result: string;
   truncated: boolean;
+  /** The model was given only the tool's one-sentence conclusion (`result`); `full_result` is the detail. */
+  concluded?: boolean;
+  /** The whole result: in lists for a concluded step, and when the step is fetched on its own. */
+  full_result?: string;
   status: 'running' | 'ok' | 'error' | 'denied' | string;
   error: string;
   ref: string;

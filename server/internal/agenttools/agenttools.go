@@ -35,12 +35,18 @@ type Topology interface {
 	Impact(ctx context.Context, user auth.User, node string) (json.RawMessage, error)
 }
 
-// Builtin returns the read-only tools backed by the platform's own modules. api is httpapi.ReadOnly(...).
+// Builtin returns the read-only tools backed by the platform's own modules, judging their results
+// by the default rules. api is httpapi.ReadOnly(...).
 func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.Tool {
+	return BuiltinWith(api, topology, now, DefaultVerdicts())
+}
+
+// BuiltinWith is Builtin with the rules by which a query result is reduced to a conclusion.
+func BuiltinWith(api http.Handler, topology Topology, now func() time.Time, verdicts Verdicts) []agent.Tool {
 	if now == nil {
 		now = time.Now
 	}
-	t := &toolset{api: api, topology: topology, now: now, templates: newTemplateCache()}
+	t := &toolset{api: api, topology: topology, now: now, templates: newTemplateCache(), verdicts: verdicts.withDefaults()}
 	return []agent.Tool{
 		t.queryPromQL(),
 		t.queryLogQL(),
@@ -73,6 +79,7 @@ type toolset struct {
 	topology  Topology
 	now       func() time.Time
 	templates *templateCache
+	verdicts  Verdicts
 }
 
 // declaration is what a run sees of a tool it has not loaded, and the roles that always get the
@@ -168,7 +175,7 @@ func (t *toolset) get(ctx context.Context, user auth.User, path string, query ur
 			Code  string `json:"code"`
 		}
 		if json.Unmarshal(rec.Body.Bytes(), &body) == nil && body.Error != "" {
-			return &routeError{UserError: &agent.UserError{Message: body.Error}, status: rec.Code, code: body.Code}
+			return &routeError{UserError: &agent.UserError{Message: failureKind(rec.Code) + body.Error}, status: rec.Code, code: body.Code}
 		}
 		return fmt.Errorf("internal route %s answered %d without a reason", path, rec.Code)
 	}
@@ -176,6 +183,21 @@ func (t *toolset) get(ctx context.Context, user auth.User, path string, query ur
 		return fmt.Errorf("internal route %s answered something unreadable: %w", path, err)
 	}
 	return nil
+}
+
+// failureKind leads the reason a route gave for a failure with what kind it is, so neither the model
+// nor a person can take a failed query for one that found nothing: the source could not answer, the
+// query was wrong, or the user may not read it.
+func failureKind(status int) string {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return "权限不足："
+	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
+		return "查询有误："
+	case status >= http.StatusInternalServerError:
+		return "数据源不可用："
+	}
+	return ""
 }
 
 type routeError struct {

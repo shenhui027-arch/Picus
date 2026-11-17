@@ -226,7 +226,45 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 		out.OtherServices.Count += out.Services[i].Count
 		out.Services = out.Services[:i]
 	}
-	return result(out, fmt.Sprintf("共 %d 行，error %d 行，%d 个服务", resp.Total, errors, k))
+	summary := fmt.Sprintf("共 %d 行，error %d 行，%d 个服务", resp.Total, errors, k)
+	if t.verdicts.Off {
+		return result(out, summary)
+	}
+	if resp.Total == 0 {
+		return concluded(out, summary, noDataConclusion("log_stats", quoted(selector), t.span(w), "Loki", "没有日志", noLogsCaveat))
+	}
+	var warnPlus, unknown int64
+	for _, level := range resp.Levels {
+		switch {
+		case logWarnPlus(level.Level):
+			warnPlus += level.Count
+		case level.Level == "" || strings.EqualFold(level.Level, "unknown"):
+			unknown += level.Count
+		}
+	}
+	gaps := 0
+	for _, p := range resp.Points {
+		var n int64
+		for _, c := range p.Counts {
+			n += c
+		}
+		if n == 0 {
+			gaps++
+		}
+	}
+	// A stream that falls silent may be the fault itself, so a gap in the timeline is never normal.
+	if warnPlus > t.verdicts.LogWarnLines || gaps > 0 || len(resp.Points) == 0 {
+		return result(out, summary)
+	}
+	found := fmt.Sprintf("共 %d 行、%d 个服务，没有 warn 及以上级别的日志，%d 个时间桶都有日志、没有中断", resp.Total, k, len(resp.Points))
+	if warnPlus > 0 {
+		found = fmt.Sprintf("共 %d 行、%d 个服务，warn 及以上只有 %d 行，未超过阈值 %d 行，%d 个时间桶都有日志、没有中断", resp.Total, k, warnPlus, t.verdicts.LogWarnLines, len(resp.Points))
+	}
+	var blind []string
+	if unknown > 0 {
+		blind = append(blind, fmt.Sprintf("有 %d 行日志没有级别，按级别看不出其中有没有报错", unknown))
+	}
+	return concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), "Loki", found, blind...))
 }
 
 func logJSONSize(v any) (int, error) {
@@ -746,6 +784,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if resp.Lines.Fault.Severe == 0 && resp.Lines.Fault.Other == 0 {
 		out.BlindSpots = append(out.BlindSpots, "故障时间窗里这个范围没有任何日志：可能是选择器不对、日志没有采集，或服务已经不再输出日志——这里无法区分。")
 	}
+	verdict := t.overviewVerdict(out, resp, changes, fault)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -764,7 +803,62 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if singles > 0 {
 		summary += fmt.Sprintf("；不可归并的流里有 %d 条只出现一次的原文", singles)
 	}
+	if verdict != "" {
+		return concluded(out, summary, verdict)
+	}
 	return result(out, summary)
+}
+
+// overviewVerdict is the conclusion of a log overview that found no change: no template new, surged,
+// gone or unreadable against the baseline, and no stream that could not be merged showing anything
+// at warn or worse that the baseline did not, or a line seen only once. "" when there is something
+// to read. The blind spots of the overview go with it, all but the one every overview has.
+func (t *toolset) overviewVerdict(out logOverviewOutput, resp logRouteOverview, changes map[string]int, fault window) string {
+	if t.verdicts.Off {
+		return ""
+	}
+	var blind []string
+	for _, b := range out.BlindSpots {
+		if !strings.HasPrefix(b, "只看了日志") && !strings.HasPrefix(b, "故障时间窗里这个范围没有任何日志") {
+			blind = append(blind, b)
+		}
+	}
+	subject := quoted(out.Scope.Selector)
+	if len(out.Scope.Services) > 0 {
+		subject = fmt.Sprintf("%d 个服务（%s）", len(out.Scope.Services), strings.Join(out.Scope.Services[:min(len(out.Scope.Services), 8)], "、"))
+		if len(out.Scope.Services) > 8 {
+			subject = fmt.Sprintf("%d 个服务（%s 等）", len(out.Scope.Services), strings.Join(out.Scope.Services[:8], "、"))
+		}
+	}
+	source := "Loki，无基线"
+	if n := len(out.BaselineWindows); n > 0 {
+		source = fmt.Sprintf("Loki，对照基线 %s 至 %s", out.BaselineWindows[0].Start, out.BaselineWindows[n-1].End)
+	}
+	lines := resp.Lines.Fault.Severe + resp.Lines.Fault.Other
+	if lines == 0 {
+		return noDataConclusion("log_overview", subject, t.span(fault), source, "故障窗里这个范围没有任何日志",
+			"可能是选择器不对、日志没有采集，或服务已经不再输出日志。", blind...)
+	}
+	if changes["new"]+changes["surge"]+changes["gone"]+changes["unseen"]+changes["unread"] > 0 || len(out.BaselineWindows) == 0 {
+		return ""
+	}
+	for _, item := range out.Unmerged {
+		if len(item.Singles) > 0 || logWarnPlus(item.Level) && item.Lines > item.BaselineLines {
+			return ""
+		}
+	}
+	templates := len(resp.Templates) + resp.Rest.Templates
+	found := fmt.Sprintf("故障窗 %d 行（warn 及以上 %d 行）归并为 %d 个模板，与基线相比没有新出现、突增或消失的模板", lines, resp.Lines.Fault.Severe, templates)
+	steadyWarn := 0
+	for _, item := range resp.Templates {
+		if item.Change == "steady" && logWarnPlus(item.Level) {
+			steadyWarn++
+		}
+	}
+	if steadyWarn > 0 {
+		found += fmt.Sprintf("；其中 %d 个 warn 及以上的模板在基线里同样存在、行数持平", steadyWarn)
+	}
+	return normalConclusion("log_overview", subject, t.span(fault), source, found, blind...)
 }
 
 // Progressive shrinking preserves counts and caveats before sacrificing evidence detail.

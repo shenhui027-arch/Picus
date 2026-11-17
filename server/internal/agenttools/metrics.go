@@ -67,12 +67,9 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	q := url.Values{"query": {query}}
 	win.values(q)
 	var resp struct {
-		Items []struct {
-			Labels map[string]string `json:"labels"`
-			Points [][2]*float64     `json:"points"`
-		} `json:"items"`
-		Step     int      `json:"step"`
-		Warnings []string `json:"warnings"`
+		Items    []promSeries `json:"items"`
+		Step     int          `json:"step"`
+		Warnings []string     `json:"warnings"`
 	}
 	if err := t.get(ctx, user, "/api/v1/telemetry/metrics/query_range", q, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -92,7 +89,11 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	}{Mode: "range", Query: query, Window: win.out(), StepSeconds: resp.Step, SeriesTotal: len(resp.Items), Warnings: resp.Warnings, Series: []seriesView{}}
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内该查询没有返回序列。可能是指标名或标签不存在、这个时间段没有采集到数据，或标签过滤过严；这里无法区分，需要换条件再查。"
-		return result(out, "没有数据")
+		if t.verdicts.Off {
+			return result(out, "没有数据")
+		}
+		return concluded(out, "没有数据", noDataConclusion("query_promql", quoted(query), t.span(win), "Prometheus",
+			"没有返回任何序列", "可能是指标名或标签不对、这段时间没有采集到，或过滤过严，需要换条件再查。"))
 	}
 	var latestMax *float64
 	for i, item := range resp.Items {
@@ -115,7 +116,41 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	default:
 		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
 	}
+	if found, ok := t.steadyRange(resp.Items, resp.Warnings); ok {
+		return concluded(out, summary, normalConclusion("query_promql", quoted(query), t.span(win), "Prometheus", found))
+	}
 	return result(out, summary)
+}
+
+// steadyRange judges the series of a range query: nothing wrong when every series has a value at
+// every point, none strays from its median by more than Verdicts.MetricDeviation, and Prometheus
+// warned of nothing. found says so with the number of series and the values seen, for the conclusion.
+func (t *toolset) steadyRange(items []promSeries, warnings []string) (found string, ok bool) {
+	if t.verdicts.Off || len(items) == 0 || len(warnings) > 0 {
+		return "", false
+	}
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, item := range items {
+		values := make([]float64, 0, len(item.Points))
+		for _, p := range item.Points {
+			if p[0] == nil || p[1] == nil || math.IsNaN(*p[1]) || math.IsInf(*p[1], 0) {
+				return "", false // a gap may be the very thing to see
+			}
+			values = append(values, *p[1])
+			lo, hi = math.Min(lo, *p[1]), math.Max(hi, *p[1])
+		}
+		if !steady(values, t.verdicts.MetricDeviation) {
+			return "", false
+		}
+	}
+	return fmt.Sprintf("%d 条序列均平稳（每个点偏离本序列中位数不超过 %s），取值 %s",
+		len(items), percent(t.verdicts.MetricDeviation), rangeText(lo, hi)), true
+}
+
+// promSeries is one series of a range query as the metrics route returns it.
+type promSeries struct {
+	Labels map[string]string `json:"labels"`
+	Points [][2]*float64     `json:"points"`
 }
 
 // seriesView is one series boiled down to what a model can reason about.
@@ -211,7 +246,11 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	}{Mode: "instant", Query: query, At: at.Format(time.RFC3339), Total: len(resp.Items), Warnings: resp.Warnings, Items: []item{}}
 	if len(resp.Items) == 0 {
 		out.Note = "这个时刻该查询没有返回数据。可能是指标名或标签不存在、该时刻附近没有采集到数据，或标签过滤过严；这里无法区分。"
-		return result(out, "没有数据")
+		if t.verdicts.Off {
+			return result(out, "没有数据")
+		}
+		return concluded(out, "没有数据", fmt.Sprintf("query_promql：%s 在 %s（Prometheus，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
+			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00")))
 	}
 	var latestMax *float64
 	for i, it := range resp.Items {

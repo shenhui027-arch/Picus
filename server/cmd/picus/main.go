@@ -137,7 +137,10 @@ func run(log *slog.Logger, path string) error {
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
 	telemetryModule.SetLocation(siteZone)
 	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule, kubeModule)
-	builtinTools := agenttools.Builtin(readAPI, topologyModule, siteNow)
+	// A query that found nothing wrong reaches the model as one sentence; the detail stays with the step.
+	builtinTools := agenttools.BuiltinWith(readAPI, topologyModule, siteNow, agenttools.Verdicts{
+		Off: !cfg.Agent.Verdicts.Enabled, MetricDeviation: float64(cfg.Agent.Verdicts.MetricDeviationPercent) / 100,
+		LogWarnLines: int64(cfg.Agent.Verdicts.LogWarnLines), TraceErrors: cfg.Agent.Verdicts.TraceErrors})
 	skillsModule := skills.New(pool, log)
 	if err := skillsModule.Seed(ctx); err != nil {
 		return err
