@@ -10,8 +10,9 @@ import (
 
 // Instances written before instances were grouped by process are taken care of once the host's
 // listeners are read in full: a host port joins the host instance that owns it (not a container's
-// instance with the same inside port), another port of the same program joins its instance, and
-// what today's rules no longer call that middleware is removed. Each change is audited.
+// instance with the same inside port), and what today's rules no longer call that middleware is
+// removed. A port of a program that still runs as that middleware stays for a person: nothing tells
+// an extra port of it from an independent instance that stopped. Each change is audited.
 func TestLegacyInstancesAfterUpgrade(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
@@ -59,7 +60,10 @@ func TestLegacyInstancesAfterUpgrade(t *testing.T) {
 	exporter := legacy("tcp/9308", "kafka", "kafka_exporter", 9308, "")
 
 	observe()
-	for name, id := range map[string]int64{"host port": hostPort, "election port": election, "web ui": ui, "exporter": exporter} {
+	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, election) != 1 {
+		t.Error("a port of a program still running as that middleware stays for a person to confirm")
+	}
+	for name, id := range map[string]int64{"host port": hostPort, "web ui": ui, "exporter": exporter} {
 		if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, id) != 0 {
 			t.Errorf("%s node %d is still there", name, id)
 		}
@@ -72,8 +76,8 @@ func TestLegacyInstancesAfterUpgrade(t *testing.T) {
 	if err := e.pool.QueryRow(ctx, `SELECT key FROM topology_nodes WHERE id = $1`, into).Scan(&key); err != nil || key != "tcp/80" {
 		t.Fatalf("the host port joined %q (%v), want the host's nginx", key, err)
 	}
-	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'topology.supersede'`); n != 2 {
-		t.Errorf("supersede audits %d, want 2", n)
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'topology.supersede'`); n != 1 {
+		t.Errorf("supersede audits %d, want 1", n)
 	}
 	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'topology.reclassified'`); n != 2 {
 		t.Errorf("reclassified audits %d, want 2", n)

@@ -89,9 +89,10 @@ func (a *applier) resolve(id int64) int64 {
 // list (neither missing nor truncated), missing automatic middleware children merge into a unique
 // instance of the same subtype and protocol that now owns their port. Host-visible ports only match
 // host-visible instances; container-local ports preserve container identity.
-// Legacy children without listen_ports next merge into a unique current instance with the same
-// subtype, container and process name, or are removed if current listener rules no longer recognize
-// them as that middleware.
+// Legacy children without listen_ports whose program no longer runs as that middleware here (same
+// subtype, container and process name) are removed when the current listener rules no longer
+// recognize their recorded process, port and image as it; while the program still runs as it, they
+// stay for a person to confirm (an extra port of it, or an independent instance that stopped).
 // A non-default ephemeral host port may instead merge into the host's sole current instance of its subtype.
 // Remaining host instances seen for less than two discovery periods are removed when every port is
 // non-default and ephemeral. Reclassification and transient removal only delete Edge-exclusive nodes
@@ -303,8 +304,11 @@ func (a *applier) run(ctx context.Context) error {
 					if err == nil {
 						process, _ := listener["process"].(string)
 						processContainer, _ := listener["container"].(string)
+						// The same program still runs as this middleware (in the same container, or on the
+						// host): the old port may be an independent instance that stopped, or an extra port
+						// of a running one; nothing proves which, so it stays for a person to confirm.
 						if process != "" {
-							matches = 0
+							running := false
 							for id, n := range current {
 								containerID, _ := n.Attrs[discover.AttrContainerID].(string)
 								if n.Attrs[discover.AttrSubtype] != subtype || containerID != processContainer {
@@ -313,19 +317,17 @@ func (a *applier) run(ctx context.Context) error {
 								for _, e := range a.obs.Edges {
 									if e.Relation == discover.RunsOn && a.resolve(a.refs[e.From]) == id &&
 										a.resolve(a.refs[e.To]) == hostID && e.Detail["process"] == process {
-										into = id
-										matches++
+										running = true
 										break
 									}
 								}
 							}
-							if matches != 1 {
-								into = 0
-							} else {
-								reason = "a port of the same program, recorded before instances were grouped by process"
+							if running {
+								continue
 							}
 						}
-						if into == 0 {
+						// Without the recorded process there is nothing to judge it by.
+						if process != "" {
 							listenerPort := port
 							if p, ok := listener["port"].(float64); ok {
 								listenerPort = int(p)
@@ -341,18 +343,7 @@ func (a *applier) run(ctx context.Context) error {
 								}
 							}
 							recognized = discover.RecognizeListener(discover.ListenerSignals{Process: process, Port: listenerPort, Image: image})
-							// A port that alone says little may still be this middleware's when the same
-							// process is recognized as it on another socket this round.
-							still := false
-							listeners, _ := host.Attrs["listeners"].([]map[string]any)
-							for _, l := range listeners {
-								c, _ := l["container"].(string)
-								if l["process"] == process && c == processContainer && l[discover.AttrRole] == discover.RoleMiddleware && l[discover.AttrSubtype] == subtype {
-									still = true
-									break
-								}
-							}
-							if !still && (recognized.Role != discover.RoleMiddleware || recognized.Subtype != subtype) {
+							if recognized.Role != discover.RoleMiddleware || recognized.Subtype != subtype {
 								action, reason = "topology.reclassified", "no longer recognized as this middleware by the current rules"
 							}
 						}
