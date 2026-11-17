@@ -254,7 +254,7 @@ func TestSimulatedSiteHasNothingElse(t *testing.T) {
 	}
 	env := simEnvironment(s, sim, func() time.Time { return s.Now }, agenttools.Verdicts{})
 	defer env.close()
-	for name, args := range map[string]string{"query_devices": `{}`, "query_kube": `{"action":"overview"}`, "search_knowledge": `{"query":"超时"}`, "query_incidents": `{}`} {
+	for name, args := range map[string]string{"query_devices": `{}`, "query_kube": `{"action":"overview"}`, "search_knowledge": `{"query":"超时"}`, "query_incidents": `{}`, "find_definition": `{"name":"Run"}`} {
 		for _, tool := range env.tools {
 			if tool.Name != name {
 				continue
