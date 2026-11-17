@@ -83,6 +83,7 @@ type Module struct {
 	edgeSlots sync.Map // device id -> chan struct{}
 
 	assets assetsCache // the resource pages' reading of the graph
+	fusion fusionCache // the view fault groups read (fusion.go)
 
 	// pods are the pod names (lower case) of each cluster as the kube source last read them, for
 	// the traces source to tell pods from machines without asking the clusters itself.

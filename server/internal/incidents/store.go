@@ -22,13 +22,14 @@ var errNotFound = errors.New("incident not found")
 const incidentColumns = `i.id, i.group_key, i.title, i.description, i.severity, i.status, i.service,
 	i.assignee, i.assignee_name, i.labels, i.alert_count,
 	(SELECT count(*) FROM incident_alerts a WHERE a.incident_id = i.id AND a.status = 'firing'),
-	i.started_at, i.last_seen_at, i.resolved_at, i.closed_at`
+	i.started_at, i.last_seen_at, i.resolved_at, i.closed_at, i.rule, i.object_kind, i.object,
+	COALESCE((SELECT m.group_id FROM fault_group_members m WHERE m.incident_id = i.id), 0)`
 
 func scanIncident(row pgx.Row) (Incident, error) {
 	var inc Incident
 	err := row.Scan(&inc.ID, &inc.GroupKey, &inc.Title, &inc.Description, &inc.Severity, &inc.Status, &inc.Service,
 		&inc.Assignee, &inc.AssigneeName, &inc.Labels, &inc.AlertCount, &inc.FiringCount,
-		&inc.StartedAt, &inc.LastSeenAt, &inc.ResolvedAt, &inc.ClosedAt)
+		&inc.StartedAt, &inc.LastSeenAt, &inc.ResolvedAt, &inc.ClosedAt, &inc.Rule, &inc.ObjectKind, &inc.Object, &inc.GroupID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Incident{}, errNotFound
 	}
@@ -47,14 +48,14 @@ func getIncident(ctx context.Context, q db, id int64) (Incident, error) {
 
 // lockIncident loads an incident and holds its row until the transaction ends.
 func lockIncident(ctx context.Context, tx pgx.Tx, id int64) (Incident, error) {
-	return scanIncident(tx.QueryRow(ctx, `SELECT `+incidentColumns+` FROM incidents i WHERE i.id = $1 FOR UPDATE`, id))
+	return scanIncident(tx.QueryRow(ctx, `SELECT `+incidentColumns+` FROM incidents i WHERE i.id = $1 FOR NO KEY UPDATE`, id))
 }
 
 // lockOpenIncident finds the incident of a group key that is not closed; found is false when there is none.
 func lockOpenIncident(ctx context.Context, tx pgx.Tx, groupKey, legacyKey string) (inc Incident, found bool, err error) {
 	inc, err = scanIncident(tx.QueryRow(ctx,
 		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key IN ($1, $2) AND i.status <> 'closed'
-		 ORDER BY (i.group_key = $1) DESC LIMIT 1 FOR UPDATE`, groupKey, legacyKey))
+		 ORDER BY (i.group_key = $1) DESC LIMIT 1 FOR NO KEY UPDATE`, groupKey, legacyKey))
 	if errors.Is(err, errNotFound) {
 		return Incident{}, false, nil
 	}
@@ -119,14 +120,40 @@ func addTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, 
 func createIncident(ctx context.Context, tx pgx.Tx, inc Incident) (int64, error) {
 	var id int64
 	err := tx.QueryRow(ctx,
-		`INSERT INTO incidents (group_key, title, description, severity, status, service, labels, started_at, last_seen_at)
-		 VALUES ($1, $2, $3, $4, 'firing', $5, $6, $7, now()) RETURNING id`,
-		inc.GroupKey, inc.Title, inc.Description, inc.Severity, inc.Service, inc.Labels, inc.StartedAt,
+		`INSERT INTO incidents (group_key, title, description, severity, status, service, labels, started_at, last_seen_at, rule, object_kind, object)
+		 VALUES ($1, $2, $3, $4, 'firing', $5, $6, $7, now(), $8, $9, $10) RETURNING id`,
+		inc.GroupKey, inc.Title, inc.Description, inc.Severity, inc.Service, inc.Labels, inc.StartedAt, inc.Rule, inc.ObjectKind, inc.Object,
 	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create incident: %w", err)
 	}
-	return id, nil
+	return id, startEpisode(ctx, tx, id, inc.StartedAt)
+}
+
+// startEpisode records that the incident started firing (it was opened or reopened) at began.
+func startEpisode(ctx context.Context, tx pgx.Tx, id int64, began time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO incident_episodes (incident_id, group_key, started_at)
+		SELECT id, group_key, $2 FROM incidents WHERE id = $1`, id, began)
+	if err != nil {
+		return fmt.Errorf("start episode: %w", err)
+	}
+	return nil
+}
+
+// endEpisode records that the incident stopped firing (it recovered or was closed): at the end its
+// alerts reported, else now. Both ends of an episode are the alerts' own times where known, so how
+// long it lasted does not depend on how late the notifications came.
+func endEpisode(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
+	var end *time.Time
+	if !at.IsZero() {
+		end = &at
+	}
+	_, err := tx.Exec(ctx, `UPDATE incident_episodes SET ended_at = GREATEST(started_at, COALESCE($2, clock_timestamp()))
+		WHERE incident_id = $1 AND ended_at IS NULL`, id, end)
+	if err != nil {
+		return fmt.Errorf("end episode: %w", err)
+	}
+	return nil
 }
 
 // closedHasAlert reports whether a closed incident already holds this firing of the alert or a
@@ -211,14 +238,18 @@ func touchIncident(ctx context.Context, tx pgx.Tx, id int64) error {
 }
 
 // countFiring adds one firing to the incident, raises its severity if the alert is more severe,
-// and reopens it when it was resolved.
-func countFiring(ctx context.Context, tx pgx.Tx, id int64, severity string) error {
+// and reopens it when it was resolved. A reopened incident takes the title, description and severity
+// of the alert that reopened it: the earlier episode's say nothing about this one.
+func countFiring(ctx context.Context, tx pgx.Tx, id int64, severity, title, description string) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE incidents
-		    SET alert_count = alert_count + 1, last_seen_at = now(), severity = LEAST(severity, $2),
+		    SET alert_count = alert_count + 1, last_seen_at = now(),
+		        severity = CASE WHEN status = 'resolved' THEN $2 ELSE LEAST(severity, $2) END,
+		        title = CASE WHEN status = 'resolved' AND $3 <> '' THEN $3 ELSE title END,
+		        description = CASE WHEN status = 'resolved' AND $4 <> '' THEN $4 ELSE description END,
 		        status = CASE WHEN status = 'resolved' THEN 'firing' ELSE status END,
 		        resolved_at = CASE WHEN status = 'resolved' THEN NULL ELSE resolved_at END
-		  WHERE id = $1`, id, severity)
+		  WHERE id = $1`, id, severity, title, description)
 	if err != nil {
 		return fmt.Errorf("count firing: %w", err)
 	}

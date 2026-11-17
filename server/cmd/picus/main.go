@@ -124,6 +124,7 @@ func run(log *slog.Logger, path string) error {
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
 	topologyModule.UseKube(kubeModule)
+	incidentService.UseTopology(topologyModule)
 	telemetryModule.SetSockets(topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)

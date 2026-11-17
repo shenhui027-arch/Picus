@@ -54,6 +54,9 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if err := addTimeline(ctx, tx, id, "system", "", text); err != nil {
 		return Incident{}, err
 	}
+	if err := s.fuse(ctx, tx, id, false); err != nil {
+		return Incident{}, err
+	}
 	if inc, err = getIncident(ctx, tx, id); err != nil {
 		return Incident{}, err
 	}
@@ -79,6 +82,11 @@ func ConflictCode(err error) (string, bool) {
 		return conflict.code, true
 	}
 	return "", false
+}
+
+// GroupOf returns the fault group of an incident, with all its members and its log; nil when it has none.
+func (s *Service) GroupOf(ctx context.Context, incidentID int64) (*Group, error) {
+	return s.groupOf(ctx, s.pool, incidentID)
 }
 
 // Timeline returns the incident's history, newest first.

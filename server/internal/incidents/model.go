@@ -30,6 +30,10 @@ type Incident struct {
 	Assignee     string            `json:"assignee"`      // username; empty while nobody owns it
 	AssigneeName string            `json:"assignee_name"` // display name at the time of acknowledging
 	Labels       map[string]string `json:"labels"`
+	Rule         string            `json:"rule"`        // the alert rule it is about; empty when it merges the old way
+	ObjectKind   string            `json:"object_kind"` // what it is about (identity.go); empty when not known
+	Object       string            `json:"object"`
+	GroupID      int64             `json:"group_id"`     // its fault group; 0 only while it is being created
 	AlertCount   int               `json:"alert_count"`  // how many times an alert fired into this incident
 	FiringCount  int               `json:"firing_count"` // alerts firing right now
 	StartedAt    time.Time         `json:"started_at"`

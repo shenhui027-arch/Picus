@@ -2,6 +2,7 @@ package incidents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -15,15 +16,24 @@ import (
 
 // Service receives alerts, merges them into incidents and runs the people-facing actions.
 type Service struct {
-	pool  *pgxpool.Pool
-	cfg   config.Config
-	log   *slog.Logger
-	hooks []Hook
+	pool     *pgxpool.Pool
+	cfg      config.Config
+	fusion   config.Fusion
+	topology Topology // nil: relations in the topology are unknown
+	log      *slog.Logger
+	hooks    []Hook
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *slog.Logger) *Service {
-	return &Service{pool: pool, cfg: cfg, log: log}
+	fusion := cfg.Fusion
+	if fusion.Threshold == 0 { // a configuration not read from a file (tests)
+		fusion = config.Defaults().Fusion
+	}
+	return &Service{pool: pool, cfg: cfg, fusion: fusion, log: log}
 }
+
+// UseTopology lets fault groups see how the objects of incidents relate. Call it at startup.
+func (s *Service) UseTopology(t Topology) { s.topology = t }
 
 // OnChange registers a hook. Call it at startup, before the server takes requests.
 func (s *Service) OnChange(hook Hook) { s.hooks = append(s.hooks, hook) }
@@ -37,7 +47,21 @@ func (e conflictError) Error() string { return e.text }
 // ingest applies one Alertmanager notification. Each group key commits on its own, so a failure
 // leaves earlier groups applied; Alertmanager retries the whole body and the repeats are no-ops.
 func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
-	for _, group := range payload.groups() {
+	groups, err := payload.groups(func(alert webhookAlert, older []string) (string, error) {
+		// Only an incident still going on: one that recovered is not reopened under its old key.
+		var key string
+		err := s.pool.QueryRow(ctx, `SELECT i.group_key FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
+			WHERE a.fingerprint = $1 AND i.group_key = ANY($2) AND i.status IN ('firing', 'acknowledged') LIMIT 1`,
+			alert.Fingerprint, older).Scan(&key)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil
+		}
+		return key, err
+	})
+	if err != nil {
+		return fmt.Errorf("route alerts: %w", err)
+	}
+	for _, group := range groups {
 		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			return s.ingestGroup(ctx, tx, payload, group)
 		}); err != nil {
@@ -56,9 +80,20 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 	if err != nil {
 		return err
 	}
+	if group.identity != "" && (!found || inc.Status == StatusResolved) {
+		// The older incident ended meanwhile: the alerts go by their rule and object after all.
+		group.key, group.legacyKey, group.identity = group.identity, group.identity, ""
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, group.key); err != nil {
+			return fmt.Errorf("lock group key: %w", err)
+		}
+		if inc, found, err = lockOpenIncident(ctx, tx, group.key, group.key); err != nil {
+			return err
+		}
+	}
 	var changes []Change
 	var changeKind ChangeKind
 	recovered := false
+	var recoveredAt time.Time // the latest end a recovering alert reported
 	for _, alert := range group.alerts {
 		if alert.Status == "resolved" {
 			if !found {
@@ -70,6 +105,9 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			}
 			if wasFiring {
 				recovered = true
+				if alert.EndsAt.After(recoveredAt) {
+					recoveredAt = alert.EndsAt
+				}
 				if err := addTimeline(ctx, tx, inc.ID, "alert", "", alert.name()+TimelineRecoveredSuffix); err != nil {
 					return err
 				}
@@ -87,8 +125,9 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 		}
 		if !found {
 			id, err := createIncident(ctx, tx, Incident{
-				GroupKey: group.key, Title: payload.title(alert), Description: payload.description(alert),
-				Severity: alert.severity(), Service: alert.service(), Labels: payload.CommonLabels, StartedAt: alert.startedAt(time.Now()),
+				GroupKey: group.key, Title: payload.title(group, alert), Description: payload.description(group, alert),
+				Severity: alert.severity(), Service: alert.service(), Labels: payload.labels(group), StartedAt: alert.startedAt(time.Now()),
+				Rule: group.rule, ObjectKind: group.object.Kind, Object: group.object.Name,
 			})
 			if err != nil {
 				return err
@@ -123,7 +162,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			}
 			continue
 		}
-		if err := countFiring(ctx, tx, inc.ID, alert.severity()); err != nil {
+		if err := countFiring(ctx, tx, inc.ID, alert.severity(), payload.title(group, alert), payload.description(group, alert)); err != nil {
 			return err
 		}
 		if err := addTimeline(ctx, tx, inc.ID, "alert", "", alert.firedText()); err != nil {
@@ -133,12 +172,18 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineReopened); err != nil {
 				return err
 			}
+			if err := startEpisode(ctx, tx, inc.ID, alert.startedAt(time.Now())); err != nil {
+				return err
+			}
 			inc.Status = StatusFiring
 			changeKind = ChangeReopened
 		}
 	}
 
 	if changeKind != "" {
+		if err := s.fuse(ctx, tx, inc.ID, changeKind == ChangeReopened); err != nil {
+			return err
+		}
 		if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
 			return err
 		}
@@ -150,6 +195,9 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			return err
 		}
 		if (inc.Status == StatusFiring || inc.Status == StatusAcknowledged) && inc.FiringCount == 0 {
+			if err := endEpisode(ctx, tx, inc.ID, recoveredAt); err != nil {
+				return err
+			}
 			if err := setStatus(ctx, tx, inc.ID, StatusResolved); err != nil {
 				return err
 			}
@@ -225,6 +273,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			case StatusClosed:
 				return conflictError{"closed_cannot_resolve", "事件已关闭，不能标记为已恢复"}
 			}
+			if err := endEpisode(ctx, tx, id, time.Time{}); err != nil {
+				return err
+			}
 			if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
 				return err
 			}
@@ -232,6 +283,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		case "close":
 			if inc.Status == StatusClosed {
 				return conflictError{"already_closed", "事件已经关闭"}
+			}
+			if err := endEpisode(ctx, tx, id, time.Time{}); err != nil {
+				return err
 			}
 			if err := setStatus(ctx, tx, id, StatusClosed); err != nil {
 				return err

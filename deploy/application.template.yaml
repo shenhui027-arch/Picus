@@ -85,6 +85,34 @@ investigation:
   # 同一份报告连续两次被退回时立即停止。
   max_report_rejections: 5
 
+# 故障组：新事件或重开的事件与「正在进行或恢复不到 window」的事件比较关联度，分数达到 threshold 就并入同一个故障组。
+# 同一对象、拓扑关系（运行于、调用/依赖、同主机、共同依赖、网络相连）、同组标签取最强的一项，再加上相同标签与时间接近的分数。
+fusion:
+  window: 10m
+  # 拓扑上几跳以内算相关（1–4）。
+  hops: 2
+  threshold: 50
+  # 值相同就说明是同一组成员（集群、副本集）的标签。
+  peer_labels: [cluster, cluster_name, replicaset, replica_set, statefulset, deployment]
+  # 只加少量分的辅助标签。
+  shared_labels: [instance, job, namespace, cluster, env, environment]
+  weights:
+    same_object: 100
+    same_node: 100
+    runs_on: 80
+    calls: 70
+    co_located: 60
+    network: 60
+    peer_label: 40
+    shared_label: 10
+    shared_max: 20
+    close_in_time: 10
+    per_hop: 15
+  # 同一规则同一对象在 flapping_lookback 内触发至少 flapping_count 次、典型持续不超过 flapping_duration 的，标为反复自愈。
+  flapping_lookback: 24h
+  flapping_count: 3
+  flapping_duration: 5m
+
 agent:
   # 模型一次要求的多个只读工具调用最多同时执行几个（1–16，1 为逐个执行）。
   tool_concurrency: 4
