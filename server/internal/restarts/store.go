@@ -139,6 +139,41 @@ func objectIncidents(ctx context.Context, q db, objectKey string) ([]Record, err
 	})
 }
 
+// stableLoop pairs an open loop incident with its object's latest up time.
+type stableLoop struct {
+	ObjectKey  string
+	UpAt       time.Time
+	IncidentID int64
+}
+
+// stableLoopIncidents returns each distinct open loop incident whose object's latest record is
+// up and at least window old, including a given-up record whose up time was later filled in.
+// Coverage must still confirm the whole run was watched, and pending objects must be excluded.
+func stableLoopIncidents(ctx context.Context, q db, window time.Duration) ([]stableLoop, error) {
+	rows, err := q.Query(ctx, `WITH open_loops AS (
+		SELECT DISTINCT r.object_key, r.incident_id FROM restart_records r
+		JOIN incidents i ON i.id = r.incident_id
+		WHERE r.incident_kind = 'loop' AND i.status IN ('firing', 'acknowledged')
+	), latest AS (
+		SELECT DISTINCT ON (object_key) object_key, up_at FROM restart_records
+		WHERE object_key IN (SELECT object_key FROM open_loops)
+		ORDER BY object_key, COALESCE(up_at, down_at) DESC, id DESC
+	)
+	SELECT l.object_key, l.up_at, o.incident_id FROM latest l
+	JOIN open_loops o ON o.object_key = l.object_key
+	WHERE l.up_at IS NOT NULL
+		AND l.up_at <= now() - $1::double precision * interval '1 second'
+	ORDER BY l.object_key, o.incident_id`, window.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (stableLoop, error) {
+		var item stableLoop
+		err := row.Scan(&item.ObjectKey, &item.UpAt, &item.IncidentID)
+		return item, err
+	})
+}
+
 // abnormalSince counts the abnormal records of an object whose time (COALESCE(up_at, down_at)) is
 // within [since, until], plus their Missed.
 func abnormalSince(ctx context.Context, q db, objectKey string, since, until time.Time) (int, error) {

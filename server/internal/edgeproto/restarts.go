@@ -107,6 +107,14 @@ type RestartsList struct {
 	// Removed are objects confirmed deleted during this epoch. The whole list every time,
 	// keeping the newest MaxRestartGaps entries.
 	Removed []RestartRemoved `json:"removed"`
+	// Pending are objects currently down and still waiting to come back. The whole list every time.
+	Pending []RestartPending `json:"pending"`
+}
+
+// RestartPending is an object whose restart has not completed yet.
+type RestartPending struct {
+	Form   string `json:"form"`
+	Object string `json:"object"`
 }
 
 // RestartRemoved is an object the runtime confirmed no longer exists.
@@ -146,7 +154,10 @@ type RestartRecord struct {
 	// counter jumped by more than one).
 	Missed int `json:"missed,omitempty"`
 	// GaveUp: the service manager stopped restarting it (start limit hit).
-	GaveUp    bool   `json:"gave_up,omitempty"`
+	GaveUp bool `json:"gave_up,omitempty"`
+	// Self identifies the Edge's own systemd unit. Device connection state already represents its
+	// downtime, so this record is kept without opening an incident or starting an investigation.
+	Self      bool   `json:"self,omitempty"`
 	Source    string `json:"source"`    // RestartPassive, RestartHook, RestartBackfill
 	Precision string `json:"precision"` // Precision*
 }

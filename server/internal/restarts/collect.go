@@ -80,6 +80,7 @@ func (m *Module) pullEdges(ctx context.Context) {
 // resolutions on the last page only, observers, gaps, and the
 // cursor (Epoch, last Seq, Through once the last page is in; pulled_at = now). The transaction serializes this host and
 // discards the answer if another collector has moved its cursor while the call was in flight.
+// After the last page commits, its pending objects replace this host's in-memory set.
 //
 // An "unsupported method" error stores edge_outdated observers for the three forms (detail the Edge
 // version) and touches the cursor's pulled_at, so that coverage says why; any other call error is
@@ -150,7 +151,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			if !answer.More {
 				for _, item := range answer.Removed {
 					key := item.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + item.Object
-					if err := m.resolveRemoved(ctx, tx, key); err != nil {
+					if err := m.resolveRemoved(ctx, tx, key, item.At); err != nil {
 						return err
 					}
 				}
@@ -169,6 +170,16 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		if err != nil {
 			return err
 		}
+		if !advanced && !outdated && !answer.More {
+			pending := make(map[string]bool, len(answer.Pending))
+			for _, item := range answer.Pending {
+				key := item.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + item.Object
+				pending[key] = true
+			}
+			m.mu.Lock()
+			m.pending[host] = pending
+			m.mu.Unlock()
+		}
 		if advanced || outdated || !answer.More {
 			break
 		}
@@ -176,8 +187,17 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	return nil
 }
 
-// resolveRemoved settles every active incident linked to a removed object's records.
-func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string) error {
+// resolveRemoved settles every active incident linked to a removed object's records, unless
+// a record after at shows that the object has reappeared.
+func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string, at time.Time) error {
+	var reappeared bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restart_records
+		WHERE object_key = $1 AND COALESCE(up_at, down_at) > $2)`, objectKey, at).Scan(&reappeared); err != nil {
+		return err
+	}
+	if reappeared {
+		return nil
+	}
 	list, err := objectIncidents(ctx, tx, objectKey)
 	if err != nil {
 		return err
@@ -195,7 +215,9 @@ func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string
 }
 
 // edgeRecord turns an Edge's record into a Record of device d: the object key of its form, the
-// device id, Attrs host (d.Name), and image, runtime, ports when set. Abnormal by abnormal().
+// device id, Attrs host (d.Name), and image, runtime, ports when set. Abnormal by abnormal(), except
+// for the Edge's own systemd unit: its downtime is already represented by device connection state,
+// so its records are kept without opening incidents or starting investigations.
 func edgeRecord(d devices.Device, r edgeproto.RestartRecord) Record {
 	out := Record{ObjectKey: r.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + r.Object, Form: r.Form,
 		DeviceID: &d.ID, Name: r.Name, Attrs: map[string]any{"host": d.Name}, DownAt: r.DownAt, UpAt: r.UpAt,
@@ -211,6 +233,9 @@ func edgeRecord(d devices.Device, r edgeproto.RestartRecord) Record {
 		out.Attrs["ports"] = r.Ports
 	}
 	out.Abnormal = abnormal(out)
+	if r.Self {
+		out.Abnormal = false
+	}
 	return out
 }
 
@@ -392,7 +417,7 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 				key := item.Namespace + "/" + item.Pod + "/" + item.Container
 				old := prev.Containers[key]
 				if old.UID != "" && old.UID != item.PodUID || item.Restarts < old.Restarts {
-					if err := m.resolveRemoved(ctx, tx, podKey(c.ClusterID, item.Namespace, item.Pod, item.Container)); err != nil {
+					if err := m.resolveRemoved(ctx, tx, podKey(c.ClusterID, item.Namespace, item.Pod, item.Container), now); err != nil {
 						return err
 					}
 				}
@@ -412,7 +437,7 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 						continue
 					}
 					objectKey := FormPod + "/" + strconv.FormatInt(c.ClusterID, 10) + "/" + key
-					if err := m.resolveRemoved(ctx, tx, objectKey); err != nil {
+					if err := m.resolveRemoved(ctx, tx, objectKey, now); err != nil {
 						return err
 					}
 				}

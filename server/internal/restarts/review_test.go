@@ -137,3 +137,50 @@ func TestRemovedContainerResolvesItsIncidents(t *testing.T) {
 		t.Fatalf("incident %s, want resolved once the container is gone", inc.Status)
 	}
 }
+
+// A crash loop's incident settles once the service has run a full loop window since its last
+// restart, watched the whole time and caught up; while the host is not watched it stays open.
+func TestLoopIncidentSettlesWhenStable(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var batch []edgeproto.RestartRecord
+	watched := true
+	f := e.online(func(edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
+		observers := observedAll
+		if !watched {
+			observers = []edgeproto.RestartObserver{{Form: edgeproto.FormSystemd, Reason: edgeproto.ObserverJournalDenied}}
+		}
+		return edgeproto.RestartsList{Epoch: "e1", Records: batch, Observers: observers, Through: time.Now().UTC()}, nil
+	})
+	for i := range 4 {
+		start := time.Duration(38-i) * time.Minute
+		batch = []edgeproto.RestartRecord{crash(uint64(i+1), ago(start), ago(start-5*time.Second))}
+		if err := e.m.pullEdge(ctx, f.device); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch = nil
+	if _, err := testPool.Exec(ctx, `UPDATE restart_observers SET first_observed_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	loop := e.records(t)[0]
+	if loop.IncidentKind != "loop" || e.incident(t, loop).Status != incidents.StatusFiring {
+		t.Fatalf("no open loop: %+v", loop)
+	}
+	watched = false
+	if err := e.m.pullEdge(ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	e.m.settleStable(ctx)
+	if e.incident(t, loop).Status != incidents.StatusFiring {
+		t.Fatal("a host that cannot be watched proves nothing")
+	}
+	watched = true
+	if err := e.m.pullEdge(ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	e.m.settleStable(ctx)
+	if inc := e.incident(t, loop); inc.Status != incidents.StatusResolved {
+		t.Fatalf("incident %s, want resolved after a stable window", inc.Status)
+	}
+}

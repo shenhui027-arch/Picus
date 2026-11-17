@@ -36,6 +36,7 @@ import (
 // A small state file in the state directory (restarts.json) carries, across Edge restarts, when the
 // Edge was last running and up to when the server had taken every record: the journal and the event
 // stream are read back from there, and what cannot be read back is reported as a gap.
+// Journal-observed units are also kept there so later removal checks survive Edge restarts.
 
 const (
 	restartStateFile = "restarts.json"
@@ -61,6 +62,7 @@ type restartLog struct {
 	gaps      []edgeproto.RestartGap               // oldest first, at most edgeproto.MaxRestartGaps
 	removals  []edgeproto.RestartRemoved           // oldest first, at most edgeproto.MaxRestartGaps
 	holds     map[string]time.Time                 // earliest unfinished or replayed time, by form
+	pendings  map[string][]string                  // objects still waiting to come back, by form
 	// acked is called with Through when restarts.list confirms the server has every record
 	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
 	// under mu (watchRestarts sets it while the tunnel may already ask).
@@ -71,7 +73,8 @@ type restartLog struct {
 func newRestartLog() *restartLog {
 	var epoch [8]byte
 	rand.Read(epoch[:])
-	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{}, holds: map[string]time.Time{}}
+	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{},
+		holds: map[string]time.Time{}, pendings: map[string][]string{}}
 }
 
 // add appends r under the next Seq (overwriting r.Seq), dropping the oldest record when the buffer
@@ -139,6 +142,13 @@ func (l *restartLog) hold(form string, since time.Time) {
 	}
 }
 
+// pending replaces the objects of form that are down and still waiting to come back.
+func (l *restartLog) pending(form string, objects []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pendings[form] = append([]string(nil), objects...)
+}
+
 // observe replaces what is known of o.Form.
 func (l *restartLog) observe(o edgeproto.RestartObserver) {
 	l.mu.Lock()
@@ -174,15 +184,16 @@ func (l *restartLog) removed(form, object string, at time.Time) {
 // list answers restarts.list. Under the same epoch it returns the records after p.After; under
 // another (or "") every record. At most edgeproto.MaxRestartsPerCall records, More when others
 // follow. Lost is set when a record after p.After was dropped (p.After < dropped, same epoch), or,
-// for a new epoch, when anything was dropped. Observers are sorted by form; Gaps and Removed are
-// the whole lists. Records, Observers, Gaps and Removed are never nil. When the server has every
-// record (same epoch, p.After == the last Seq) it calls acked(Through) outside the lock. Through is the earliest of
-// now and the active holds: every record before it is already buffered, across all result pages.
+// for a new epoch, when anything was dropped. Observers are sorted by form, Pending by form and
+// object; Gaps, Removed and Pending are the whole lists. Records, Observers, Gaps, Removed and
+// Pending are never nil. When the server has every record (same epoch, p.After == the last Seq),
+// it calls acked(Through) outside the lock. Through is the earliest of now and the active holds:
+// every record before it is already buffered, across all result pages.
 func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList {
 	l.mu.Lock()
 	out := edgeproto.RestartsList{Epoch: l.epoch, Records: []edgeproto.RestartRecord{},
 		Observers: []edgeproto.RestartObserver{}, Gaps: append([]edgeproto.RestartGap{}, l.gaps...),
-		Removed: append([]edgeproto.RestartRemoved{}, l.removals...)}
+		Removed: append([]edgeproto.RestartRemoved{}, l.removals...), Pending: []edgeproto.RestartPending{}}
 	same := p.Epoch == l.epoch
 	if same && p.After > l.taken {
 		l.taken = p.After
@@ -207,10 +218,21 @@ func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList
 	for _, o := range l.observers {
 		out.Observers = append(out.Observers, o)
 	}
+	for form, objects := range l.pendings {
+		for _, object := range objects {
+			out.Pending = append(out.Pending, edgeproto.RestartPending{Form: form, Object: object})
+		}
+	}
 	acked := l.acked
 	complete := same && p.After == l.seq
 	l.mu.Unlock()
 	sort.Slice(out.Observers, func(i, j int) bool { return out.Observers[i].Form < out.Observers[j].Form })
+	sort.Slice(out.Pending, func(i, j int) bool {
+		if out.Pending[i].Form != out.Pending[j].Form {
+			return out.Pending[i].Form < out.Pending[j].Form
+		}
+		return out.Pending[i].Object < out.Pending[j].Object
+	})
 	if complete && acked != nil {
 		acked(out.Through)
 	}
@@ -241,6 +263,8 @@ type restartState struct {
 	// Units are main-process start times in Unix seconds, by service unit, saved only after every
 	// record was taken. Recently unloaded units keep their baselines too.
 	Units map[string]int64 `json:"units,omitempty"`
+	// Recorded are journal-observed units kept across restarts for removal checks.
+	Recorded []string `json:"recorded,omitempty"`
 }
 
 // restartStore keeps restartState in memory and in the state file. An empty dir keeps it in memory
@@ -267,7 +291,7 @@ func loadRestartState(dir string) *restartStore {
 	return s
 }
 
-// get returns a copy of the state, including the Containers and Units maps.
+// get returns a copy of the state, including the Containers and Units maps and Recorded slice.
 func (s *restartStore) get() restartState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -284,6 +308,7 @@ func (s *restartStore) get() restartState {
 			st.Units[unit] = start
 		}
 	}
+	st.Recorded = append([]string(nil), s.st.Recorded...)
 	return st
 }
 

@@ -21,7 +21,9 @@ package restarts
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -93,8 +95,9 @@ type Module struct {
 	opts      Options
 	log       *slog.Logger
 
-	mu   sync.Mutex
-	kube Kube // nil: no clusters; guarded by mu
+	mu      sync.Mutex
+	kube    Kube                       // nil: no clusters; guarded by mu
+	pending map[string]map[string]bool // object keys waiting to come back, by host; guarded by mu
 
 	lastPrune time.Time // touched by the loop only
 
@@ -110,7 +113,7 @@ func New(pool *pgxpool.Pool, devicesModule Devices, topologyModule Topology, inc
 		opts.Location = time.UTC
 	}
 	m := &Module{pool: pool, devices: devicesModule, topology: topologyModule, incidents: incidentService, opts: opts, log: log,
-		ctx: ctx, cancel: cancel}
+		pending: map[string]map[string]bool{}, ctx: ctx, cancel: cancel}
 	if opts.Interval > 0 {
 		m.wg.Add(1)
 		go m.loop()
@@ -160,7 +163,8 @@ func (m *Module) loop() {
 	}
 }
 
-// round pulls the Edges and the clusters side by side, and prunes once every pruneEvery.
+// round pulls the Edges and the clusters side by side, settles stable loops after both finish,
+// and prunes once every pruneEvery.
 func (m *Module) round(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -170,6 +174,9 @@ func (m *Module) round(ctx context.Context) {
 		go func() { defer wg.Done(); m.pullKube(ctx, k) }()
 	}
 	wg.Wait()
+	if ctx.Err() == nil {
+		m.settleStable(ctx)
+	}
 	if ctx.Err() == nil && time.Since(m.lastPrune) >= pruneEvery {
 		if err := m.prune(ctx); err != nil {
 			if ctx.Err() == nil {
@@ -177,6 +184,71 @@ func (m *Module) round(ctx context.Context) {
 			}
 		} else {
 			m.lastPrune = time.Now()
+		}
+	}
+}
+
+// settleStable resolves an object's open loop incidents together once its latest run has lasted
+// at least LoopWindow, its host reports no pending restart for it, and the whole stretch is observed.
+// Coverage also requires a successful host pull within two pull intervals; stale data never proves stability.
+func (m *Module) settleStable(ctx context.Context) {
+	list, err := stableLoopIncidents(ctx, m.pool, m.opts.Config.LoopWindow)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("恢复已稳定对象的事件失败", "error", err)
+		}
+		return
+	}
+	byObject := map[string][]stableLoop{}
+	for _, item := range list {
+		byObject[item.ObjectKey] = append(byObject[item.ObjectKey], item)
+	}
+	now := time.Now().UTC()
+	for objectKey, loops := range byObject {
+		if ctx.Err() != nil {
+			return
+		}
+		parts := strings.SplitN(objectKey, "/", 3)
+		host := "device:" + parts[1]
+		if parts[0] == FormPod {
+			host = "kube:" + parts[1]
+		}
+		// An Edge not pulled since this server started has said nothing about what it is waiting on.
+		m.mu.Lock()
+		waiting, known := m.pending[host]
+		pending := waiting[objectKey]
+		m.mu.Unlock()
+		if pending || !known && parts[0] != FormPod {
+			continue
+		}
+		upAt := loops[0].UpAt
+		coverage, err := m.Coverage(ctx, upAt, now, []ObjectRef{{Key: objectKey}})
+		if err != nil {
+			if ctx.Err() == nil {
+				m.log.Warn("恢复已稳定对象的事件失败", "object", objectKey, "error", err)
+			}
+			continue
+		}
+		// Coverage must be current and caught up past a full window; Pending excludes unfinished restarts.
+		if coverage.State != CoverageObserved || coverage.Through == nil || coverage.Through.Before(upAt.Add(m.opts.Config.LoopWindow)) {
+			continue
+		}
+		minutes := int(now.Sub(upAt) / time.Minute)
+		duration := fmt.Sprintf("%d 分", minutes)
+		if minutes >= 60 {
+			duration = fmt.Sprintf("%d 小时 %d 分", minutes/60, minutes%60)
+		}
+		text := "对象已连续稳定运行 " + duration + "，事件自动恢复"
+		err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			for _, item := range loops {
+				if err := m.incidents.ResolveSystem(ctx, tx, item.IncidentID, text, !m.opts.Config.Loop.Notify); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil && ctx.Err() == nil {
+			m.log.Warn("恢复已稳定对象的事件失败", "object", objectKey, "error", err)
 		}
 	}
 }
