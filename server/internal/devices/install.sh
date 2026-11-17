@@ -127,8 +127,7 @@ normalize_list() (
     [ -n "$item" ] || continue
     case "$kind" in
       unit)
-        # Backslashes are valid in systemd-escaped unit names.
-        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9@_.:\\-]*\*?$'; then
+        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9@_.:-]*\*?$'; then
           echo "服务单元格式不正确：$item" >&2
           exit 2
         fi

@@ -81,3 +81,27 @@ func TestThroughAndRetention(t *testing.T) {
 		t.Fatalf("coverage before the retention: %+v", c)
 	}
 }
+
+// The counter check (up time = State.StartedAt) and the event (up time = its publication) of one
+// container run are one record, whichever arrives first, and raise one incident.
+func TestContainerCountAndEventAreOneRestart(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	started := ago(time.Minute)
+	event := started.Add(300 * time.Millisecond)
+	count := 4
+	byCount := edgeproto.RestartRecord{Seq: 1, Form: edgeproto.FormContainer, Object: "c1", Name: "web", UpAt: started, Restarts: &count,
+		Reason: edgeproto.ReasonUnknown, Trigger: edgeproto.TriggerAuto, Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionCountOnly}
+	byEvent := edgeproto.RestartRecord{Seq: 2, Form: edgeproto.FormContainer, Object: "c1", Name: "web", DownAt: ago(2 * time.Minute), UpAt: &event,
+		Signal: "KILL", Reason: edgeproto.ReasonSignal, Trigger: edgeproto.TriggerAuto, Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionExact}
+	f := e.online(func(p edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
+		return edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{byCount, byEvent}[p.After:], Observers: observedAll}, nil
+	})
+	if err := e.m.pullEdge(ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	got := e.records(t)
+	if len(got) != 1 || got[0].Precision != edgeproto.PrecisionExact || got[0].Signal != "KILL" || got[0].Restarts == nil || *got[0].Restarts != 4 {
+		t.Fatalf("records %+v", got)
+	}
+}

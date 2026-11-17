@@ -232,10 +232,12 @@ type containerCount struct {
 // remembered. For one whose counter rose by d with s auto records seen (autoSeen, then cleared), d-s
 // > 0 makes one record: UpAt StartedAt, no DownAt, trigger auto, reason unknown, Restarts the
 // counter, Missed d-s-1, Source passive (backfill when backfill), PrecisionCountOnly. Kubernetes
-// containers are skipped. at is how far the event stream has been processed (the watcher's start
-// before any event, or now while disconnected). A start newer than at keeps its old counter and
-// autoSeen so that its events can arrive first. Containers no longer listed are forgotten.
-func (m *containerMachine) reconcile(now []containerCount, known map[string]int, backfill bool, at time.Time) ([]edgeproto.RestartRecord, map[string]int) {
+// containers are skipped. waitAfter is the later of the event stream's processed time (the watcher's
+// start before any event, or the check time while disconnected) and thirty seconds before the check.
+// Only a start newer than both keeps its old counter and autoSeen so that its events can arrive
+// first; older starts use the counter even if the connected stream lost their events.
+// Containers no longer listed are forgotten.
+func (m *containerMachine) reconcile(now []containerCount, known map[string]int, backfill bool, waitAfter time.Time) ([]edgeproto.RestartRecord, map[string]int) {
 	out, next := []edgeproto.RestartRecord{}, map[string]int{}
 	listed := map[string]bool{}
 	for _, c := range now {
@@ -243,7 +245,7 @@ func (m *containerMachine) reconcile(now []containerCount, known map[string]int,
 		if c.Kubernetes {
 			continue
 		}
-		if c.StartedAt.After(at) {
+		if c.StartedAt.After(waitAfter) {
 			if old, ok := known[c.ID]; ok {
 				next[c.ID] = old
 			}
@@ -531,21 +533,24 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			replaying, replayIdle = false, nil
 			l.hold(edgeproto.FormContainer, m.oldest())
 		case <-timer.C:
-			at := time.Now().UTC()
+			now := time.Now().UTC()
 			counts, err := dockerCounts(ctx, socket)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Warn("读取容器重启计数失败", "error", err)
 				}
 			} else {
-				processedAt := time.Now().UTC()
+				waitAfter := time.Now().UTC()
 				if o.Observable {
-					processedAt = lastEvent
-					if processedAt.IsZero() {
-						processedAt = started
+					waitAfter = lastEvent
+					if waitAfter.IsZero() {
+						waitAfter = started
+					}
+					if recent := now.Add(-30 * time.Second); waitAfter.Before(recent) {
+						waitAfter = recent
 					}
 				}
-				records, next := m.reconcile(counts, known, first, processedAt)
+				records, next := m.reconcile(counts, known, first, waitAfter)
 				for _, r := range records {
 					l.add(r)
 				}
@@ -554,7 +559,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					log.Warn("保存容器重启计数失败", "error", err)
 				}
 			}
-			for _, id := range m.waiting(at.Add(-30 * time.Second)) {
+			for _, id := range m.waiting(now.Add(-30 * time.Second)) {
 				inspectCtx, stop := context.WithTimeout(ctx, containersDeadline)
 				var detail struct {
 					Name         string `json:"Name"`

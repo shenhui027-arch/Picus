@@ -22,7 +22,7 @@ import (
 
 // The systemd watcher follows the system journal:
 //
-//	journalctl -f -o json -q --no-pager [--since "<local time>" | --after-cursor <cursor>] _PID=1 + _EXE=<edge executable>
+//	journalctl -f --no-tail -o json -q --no-pager [--since "<local time>" | --after-cursor <cursor>] _PID=1 + _EXE=<edge executable>
 //
 // Only two kinds of entries count. The service manager's own (trusted field _PID=1) name the unit in
 // UNIT=; newer systemd adds MESSAGE_ID and structured fields (EXIT_CODE, EXIT_STATUS, UNIT_RESULT,
@@ -57,6 +57,8 @@ const (
 	journalFailedID = "be02cf6855d2428ba40df7e9d022f03d"
 	// unitPendingFor is how long an unscheduled down time holds coverage and survives unrelated
 	// events. Scheduled restarts and continuation events for the same unit keep a 24-hour window.
+	// Known limit: with RestartSec over one hour, an Edge restart after this hold expires during the
+	// wait can lose the real down time; recovery then uses the restart scheduling time as its upper bound.
 	unitPendingFor = time.Hour
 	// journalRetryMax caps the wait before following the journal again after journalctl ended.
 	journalRetryMax = time.Minute
@@ -550,10 +552,11 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 // soon as journalctl is running.
 //
 // Before every start, a nonzero resume time is checked against journalOldest and a missing stretch
-// is reported as a journal_rotated gap. Replay holds coverage at that resume time until an entry
-// reaches that journalctl start time or five seconds pass without a new entry. Scheduled and recent
-// pending tracks hold coverage at their oldest down time, recalculated every thirty seconds even
-// without entries.
+// is reported as a journal_rotated gap, discarding the cursor so this start uses --since the resume
+// time. --no-tail reads all retained entries even with systemd 219's follow mode. Replay holds coverage
+// at that resume time until an entry reaches that journalctl start time or five seconds pass without
+// a new entry. Scheduled and recent pending tracks hold coverage at their oldest down time,
+// recalculated every thirty seconds even without entries.
 func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.Logger) {
 	o := systemdObserver()
 	l.observe(o)
@@ -584,13 +587,14 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 			l.hold(edgeproto.FormSystemd, hold)
 			if oldest, ok := journalOldest(ctx, path); ok && oldest.After(last) {
 				l.gap(edgeproto.RestartGap{Form: edgeproto.FormSystemd, From: last, To: oldest, Reason: "journal_rotated"})
+				cursor = ""
 			}
 		}
-		args := []string{"-f", "-o", "json", "-q", "--no-pager"}
+		args := []string{"-f", "--no-tail", "-o", "json", "-q", "--no-pager"}
 		if cursor != "" {
 			args = append(args, "--after-cursor", cursor)
 		} else {
-			// Whole seconds: systemd 219 reads no fraction here. Reconnects use the cursor when present.
+			// Whole seconds: systemd 219 reads no fraction here. Reconnects use the cursor unless rotated.
 			since := last
 			if since.IsZero() {
 				since = started

@@ -263,8 +263,8 @@ func (m *Module) linkNode(ctx context.Context, r *Record) {
 // before serializing each cluster's writes in one transaction. A changed cursor discards the
 // batch. An unobservable previous snapshot saves a gap since the last pull, including on recovery;
 // failed reads also save that gap and the observer. Successful reads store records and advance the
-// cursor. A truncated list keeps unseen counters and marks the observer unobservable. Removed
-// clusters are forgotten.
+// cursor. A truncated list keeps unseen counters, marks the observer unobservable, and saves a gap
+// since the last pull even when that previous snapshot was observable. Removed clusters are forgotten.
 func (m *Module) pullKube(ctx context.Context, k Kube) {
 	rows, err := m.pool.Query(ctx, `SELECT scope, state, pulled_at FROM restart_cursors WHERE starts_with(scope, 'kube:')`)
 	if err != nil {
@@ -340,9 +340,9 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 			if currentFound != found || !currentAt.Equal(pulledAt) || !maps.Equal(current.Containers, prev.Containers) {
 				return nil
 			}
-			if !old.Observable && !pulledAt.IsZero() {
+			if (c.Truncated || !old.Observable) && !pulledAt.IsZero() {
 				reason := "pull_failed"
-				if old.Reason == "list_truncated" {
+				if c.Truncated || old.Reason == "list_truncated" {
 					reason = "list_truncated"
 				}
 				if err := saveGaps(ctx, tx, host, []edgeproto.RestartGap{{Form: FormPod, From: pulledAt, To: now, Reason: reason}}); err != nil {

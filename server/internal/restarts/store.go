@@ -24,14 +24,50 @@ const recordColumns = `id, object_key, form, device_id, cluster_id, name, node_i
 // insertRecord stores r unless the same restart is already there, and returns the stored row and
 // whether it is new.
 //
-// Same restart: the same object and up time, or the same object and down time while the stored
-// one has no up time. A report of a restart that is already stored only fills in what the stored
-// row lacks (up time, down time, exit code, signal, restarts, node; a better precision exact >
-// down_upper_bound > count_only; a hook source over a passive one) and never makes it new, so a
-// record is raised at most once. In order: an UPDATE of the row (object, down_at, up_at NULL) when r
-// has both times; then INSERT ... ON CONFLICT on the matching partial unique index DO UPDATE,
-// RETURNING the row and whether it was inserted (xmax = 0).
+// Container count checks use State.StartedAt while events use their publication time; these differ
+// by milliseconds to seconds for the same run. First merge reports for the same container with up
+// times within two seconds and opposite count-only precision: an event replaces the count-only
+// details but keeps missed and any value it lacks; a count-only report only fills restarts and
+// missed of an event row. A row already at the exact up time is left to the unique-index path.
+//
+// Other duplicates: the same object and up time, or the same object and down time while the stored
+// one has no up time. These only fill in what the stored row lacks (up time, down time, exit code,
+// signal, restarts, node; a better precision exact > down_upper_bound > count_only; a hook source
+// over a passive one) and never make it new, so a record is raised at most once. The remaining path
+// updates the row (object, down_at, up_at NULL) when r has both times, then uses INSERT ... ON CONFLICT
+// on the matching partial unique index DO UPDATE, RETURNING the row and whether it was inserted (xmax = 0).
 func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error) {
+	var out Record
+	if r.Form == FormContainer && r.UpAt != nil {
+		set := `down_at = COALESCE($3, down_at), up_at = $2, exit_code = COALESCE($4, exit_code), signal = $5, reason = $6,
+			trigger = $7, source = $8, precision = $9, restarts = COALESCE($10, restarts), abnormal = $11`
+		match := `precision = 'count_only'`
+		args := []any{r.ObjectKey, r.UpAt, r.DownAt, r.ExitCode, r.Signal, r.Reason, r.Trigger, r.Source, r.Precision, r.Restarts, r.Abnormal}
+		if r.Precision == edgeproto.PrecisionCountOnly {
+			set = `restarts = COALESCE(restarts, $3), missed = GREATEST(missed, $4)`
+			match = `precision <> 'count_only'`
+			args = []any{r.ObjectKey, r.UpAt, r.Restarts, r.Missed}
+		}
+		// A row already at exactly this up time is the same restart for the unique index below; moving
+		// another row onto that time would collide with it.
+		query := `WITH changed AS (UPDATE restart_records SET ` + set + `
+			WHERE id = (SELECT id FROM restart_records WHERE object_key = $1 AND ` + match + `
+				AND up_at BETWEEN $2::timestamptz - interval '2 seconds' AND $2::timestamptz + interval '2 seconds'
+				ORDER BY abs(extract(epoch FROM up_at - $2::timestamptz)), id LIMIT 1)
+			AND NOT EXISTS (SELECT 1 FROM restart_records WHERE object_key = $1 AND up_at = $2::timestamptz)
+			RETURNING ` + recordColumns + `) SELECT to_jsonb(changed) FROM changed`
+		err := tx.QueryRow(ctx, query, args...).Scan(&out)
+		if err == nil {
+			if out.DownAt != nil && out.UpAt != nil {
+				ms := out.UpAt.Sub(*out.DownAt).Milliseconds()
+				out.DowntimeMS = &ms
+			}
+			return out, false, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Record{}, false, err
+		}
+	}
 	args := []any{r.ObjectKey, r.Form, r.DeviceID, r.ClusterID, r.Name, r.NodeID, r.Attrs, r.DownAt, r.UpAt,
 		r.ExitCode, r.Signal, r.Reason, r.Trigger, r.Restarts, r.Missed, r.GaveUp, r.Source, r.Precision, r.Abnormal}
 	fill := `down_at = COALESCE(restart_records.down_at, $8), up_at = COALESCE(restart_records.up_at, $9),
@@ -42,7 +78,6 @@ func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error
 			(CASE restart_records.precision WHEN 'exact' THEN 3 WHEN 'down_upper_bound' THEN 2 ELSE 1 END)
 			THEN $18 ELSE restart_records.precision END,
 		source = CASE WHEN restart_records.source = 'passive' AND $17::text = 'hook' THEN $17 ELSE restart_records.source END`
-	var out Record
 	if r.DownAt != nil && r.UpAt != nil {
 		query := `WITH changed AS (UPDATE restart_records SET up_at = $3,
 			exit_code = COALESCE(exit_code, $4), signal = CASE WHEN signal = '' THEN $5 ELSE signal END,
