@@ -10,7 +10,7 @@ import (
 // cleanupMigration is the Up part of the one-off cleanup of old identities, as goose runs it.
 func cleanupMigration(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../store/migrations/20261211090000_topology_identity_cleanup.sql")
+	raw, err := os.ReadFile("../store/migrations/20261212090000_topology_identity_cleanup.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
