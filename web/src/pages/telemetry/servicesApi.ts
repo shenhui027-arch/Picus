@@ -2,7 +2,7 @@ import { api } from '../../lib/api';
 import { queryString, type TimeRange } from './common';
 
 /** `unknown` = this service's trace metrics stopped updating or its request rate is missing. */
-export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'unknown' | 'untraced';
+export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'unknown';
 
 export interface ServiceDependency {
   name: string;
@@ -12,31 +12,60 @@ export interface ServiceDependency {
   status: 'ok' | 'degraded' | 'down' | 'idle' | 'unknown';
 }
 
+/** A service with trace metrics: identified by namespace, environment and name together. */
 export interface ServiceSummary {
-  /** A traced service is identified by namespace, environment and name together. */
   name: string;
   namespace: string;
   /** `deployment.environment`; "demo" marks data from the bundled demo load. */
   environment: string;
-  source: 'traces' | 'scrape' | 'logs';
   status: ServiceStatus;
   /** Why the status is what it is, as a code with its values; absent when ok. `reason` is the server's own sentence, the fallback. */
   reason: string;
   reason_code?: string;
   reason_params?: Record<string, unknown>;
-  /** Null without trace metrics or when data is missing; a fresh idle service has rps = 0. */
+  /** Null when data is missing; a fresh idle service has rps = 0. */
   rps: number | null;
   /** Null when data is missing or there are no requests. */
   error_rate: number | null;
   p99_seconds: number | null;
   instances: number | null;
-  /** Error ratio (0-1) for this identity as [unix ms, ratio]; empty when not traced. */
+  /** Error ratio (0-1) for this identity as [unix ms, ratio]. */
   trend: [number, number][];
   dependencies: ServiceDependency[];
-  /** Only for services without traces; `unknown` when neither a scrape nor an Edge can say. */
-  liveness: 'up' | 'partial' | 'down' | 'unknown' | '';
-  /** The evidence behind liveness; empty for traced services. */
+}
+
+export type Liveness = 'up' | 'partial' | 'down' | 'unknown';
+
+/** A name without trace metrics: a Prometheus scrape job or a log stream's service_name. */
+export interface ServiceComponent {
+  name: string;
+  /** "demo" for the bundled demo load's logs, else "". */
+  environment: string;
+  /** What shows it exists: a scrape job, logs, a listening process of its name; in that order. */
+  evidence: ('scrape' | 'logs' | 'process')[];
+  /** `unknown` when neither a scrape nor an Edge can say. */
+  liveness: Liveness;
   checks: LivenessCheck[];
+  reason: string;
+  reason_code?: string;
+  reason_params?: Record<string, unknown>;
+  /** How its logs were collected: in a pod, a container, or from the machine (journal, syslog, files); "" when unknown. */
+  runtime: 'pod' | 'container' | 'host' | '';
+  /** Only a machine's journal knows it, and nothing else: a part of the machine's own system. */
+  host_system: boolean;
+  /** Machines and addresses it was seen on; `device_id` is set for a machine with an Edge. */
+  places: { name: string; device_id?: number }[];
+  /** The middleware instance (topology node) it is, when its socket or process says so. */
+  middleware: { id: number; name: string }[];
+}
+
+export interface ComponentCounts {
+  total: number;
+  down: number;
+  partial: number;
+  up: number;
+  unknown: number;
+  host_system: number;
 }
 
 export interface LivenessCheck {
@@ -53,6 +82,8 @@ export interface LivenessCheck {
 export interface ServicesResult {
   items: ServiceSummary[];
   total: number;
+  components: ServiceComponent[];
+  component_counts: ComponentCounts;
   /** Length of the window rps, error rate and p99 are computed over. */
   window_seconds: number;
   /** What the page should warn about, as codes with their values; `warnings` holds the server's own sentences, in the same order. */

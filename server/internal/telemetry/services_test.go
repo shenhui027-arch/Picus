@@ -120,16 +120,16 @@ func TestEdgeStatus(t *testing.T) {
 
 func TestSortServices(t *testing.T) {
 	items := []serviceItem{
-		{Name: "a-idle", Status: "idle"}, {Name: "b-logs", Status: "untraced"}, {Name: "c-ok", Status: "ok"},
+		{Name: "a-idle", Status: "idle"}, {Name: "c-ok", Status: "ok"},
 		{Name: "d-unknown", Status: "unknown"}, {Name: "a-unknown", Status: "unknown"}, {Name: "e-degraded", Status: "degraded"},
-		{Name: "z-dead", Status: "untraced", Liveness: "down"}, {Name: "f-down", Status: "down"},
+		{Name: "f-down", Status: "down"},
 	}
 	sortServices(items)
 	var got []string
 	for _, item := range items {
 		got = append(got, item.Name)
 	}
-	want := "f-down e-degraded a-unknown d-unknown c-ok a-idle z-dead b-logs"
+	want := "f-down e-degraded a-unknown d-unknown c-ok a-idle"
 	if strings.Join(got, " ") != want {
 		t.Errorf("order = %v, want %s", got, want)
 	}
@@ -261,20 +261,18 @@ func lokiFixture(demoStatus int, demoBody string) *httptest.Server {
 const demoLabelValues = `{"status":"success","data":["demo-worker","shop-web"]}`
 
 type serviceResult struct {
-	Name         string          `json:"name"`
-	Namespace    string          `json:"namespace"`
-	Environment  *string         `json:"environment"`
-	Source       string          `json:"source"`
-	Status       string          `json:"status"`
-	Reason       string          `json:"reason"`
-	RPS          *float64        `json:"rps"`
-	ErrorRate    *float64        `json:"error_rate"`
-	P99          *float64        `json:"p99_seconds"`
-	Instances    *int            `json:"instances"`
-	Trend        [][2]*float64   `json:"trend"`
-	Dependencies []dependency    `json:"dependencies"`
-	Liveness     string          `json:"liveness"`
-	Checks       []livenessCheck `json:"checks"`
+	Name         string        `json:"name"`
+	Namespace    string        `json:"namespace"`
+	Environment  *string       `json:"environment"`
+	Source       string        `json:"source"`
+	Status       string        `json:"status"`
+	Reason       string        `json:"reason"`
+	RPS          *float64      `json:"rps"`
+	ErrorRate    *float64      `json:"error_rate"`
+	P99          *float64      `json:"p99_seconds"`
+	Instances    *int          `json:"instances"`
+	Trend        [][2]*float64 `json:"trend"`
+	Dependencies []dependency  `json:"dependencies"`
 }
 
 type fakeSockets struct {
@@ -285,9 +283,27 @@ type fakeSockets struct {
 func (f fakeSockets) HostSockets(context.Context) ([]HostSockets, error) { return f.hosts, f.err }
 
 type servicesResponse struct {
-	Items    []serviceResult `json:"items"`
-	Total    int             `json:"total"`
-	Warnings []string        `json:"warnings"`
+	Items           []serviceResult `json:"items"`
+	Total           int             `json:"total"`
+	Components      []componentItem `json:"components"`
+	ComponentCounts componentCounts `json:"component_counts"`
+	Warnings        []string        `json:"warnings"`
+}
+
+func (r servicesResponse) components() map[string]componentItem {
+	out := map[string]componentItem{}
+	for _, c := range r.Components {
+		out[c.Name] = c
+	}
+	return out
+}
+
+func (r servicesResponse) componentOrder() string {
+	var order []string
+	for _, c := range r.Components {
+		order = append(order, c.Name+":"+c.Liveness)
+	}
+	return strings.Join(order, " ")
 }
 
 func (r servicesResponse) byName() map[string]serviceResult {
@@ -333,9 +349,16 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	defer loki.Close()
 
 	out := getServices(t, newModule(prom.URL, loki.URL, ""))
-	wantOrder := "order-api:down pay-api:degraded shop-web:degraded idle-svc:idle legacy:untraced cron-runner:untraced demo-worker:untraced node:untraced"
+	wantOrder := "order-api:down pay-api:degraded shop-web:degraded idle-svc:idle"
 	if got := out.order(); got != wantOrder {
 		t.Fatalf("order = %s", got)
+	}
+	// Names without traces are listed apart, failed liveness first.
+	if got := out.componentOrder(); got != "legacy:down cron-runner:unknown demo-worker:unknown node:up" {
+		t.Fatalf("components = %s", got)
+	}
+	if c := out.ComponentCounts; c != (componentCounts{Total: 4, Down: 1, Up: 1, Unknown: 2}) || out.Total != 4 {
+		t.Errorf("counts = %+v, total = %d", c, out.Total)
 	}
 	if len(out.Warnings) != 0 {
 		t.Errorf("warnings = %v", out.Warnings)
@@ -378,29 +401,39 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 		t.Errorf("idle-svc = %+v", idle)
 	}
 
-	legacy, node, logs, demo := byName["legacy"], byName["node"], byName["cron-runner"], byName["demo-worker"]
-	if legacy.Source != "scrape" || legacy.Liveness != "down" || legacy.Reason != "只有存活检查：抓取失败" || legacy.RPS != nil || legacy.Namespace != "" {
+	components := out.components()
+	legacy, node, logs, demo := components["legacy"], components["node"], components["cron-runner"], components["demo-worker"]
+	if fmt.Sprint(legacy.Evidence) != "[scrape]" || legacy.Liveness != "down" || legacy.Reason != "只有存活检查：抓取失败" ||
+		fmt.Sprint(legacy.Places) != "[{HOST-B:9200 0}]" {
 		t.Errorf("legacy = %+v", legacy)
 	}
-	if node.Liveness != "up" || node.Reason != "只有存活检查：存活" {
+	// node is a scrape job and a log name: one component with both.
+	if node.Liveness != "up" || node.Reason != "只有存活检查：存活" || fmt.Sprint(node.Evidence) != "[scrape logs]" {
 		t.Errorf("node = %+v", node)
 	}
-	if logs.Source != "logs" || logs.Reason != "只有日志，未接入调用链" || logs.Liveness != "unknown" {
+	if fmt.Sprint(logs.Evidence) != "[logs]" || logs.Reason != "只有日志，未接入调用链" || logs.Liveness != "unknown" {
 		t.Errorf("cron-runner = %+v", logs)
 	}
-	if _, listed := byName["unknown_service"]; listed {
-		t.Error("unknown_service must not be listed")
+	// A traced service is never also a component, whatever else knows its name.
+	for _, name := range []string{"unknown_service", "shop-web"} {
+		if _, listed := components[name]; listed {
+			t.Errorf("%s must not be a component", name)
+		}
 	}
 
 	// Traced services retain their span metrics identity; log-only ones use Loki's demo
 	// streams, while scrape-only ones have no environment.
-	for name, want := range map[string]string{"shop-web": "demo", "order-api": "demo", "pay-api": "prod", "idle-svc": "",
-		"demo-worker": "demo", "cron-runner": "", "node": "", "legacy": ""} {
+	for name, want := range map[string]string{"shop-web": "demo", "order-api": "demo", "pay-api": "prod", "idle-svc": ""} {
 		if got := env(byName[name]); got != want {
 			t.Errorf("%s environment = %q, want %q", name, got, want)
 		}
 	}
-	if demo.Source != "logs" {
+	for name, want := range map[string]string{"demo-worker": "demo", "cron-runner": "", "node": "", "legacy": ""} {
+		if got := components[name].Environment; got != want {
+			t.Errorf("%s environment = %q, want %q", name, got, want)
+		}
+	}
+	if fmt.Sprint(demo.Evidence) != "[logs]" {
 		t.Errorf("demo-worker = %+v", demo)
 	}
 }
@@ -416,14 +449,14 @@ func TestUntracedLivenessUsesEdgeSockets(t *testing.T) {
 		Listeners: []Socket{{"tcp", "0.0.0.0", 80, "nginx"}, {"tcp", "::", 8080, "java"}, {"tcp", "127.0.0.1", 7000, "Cron-Runner"}}}
 	hostB := HostSockets{DeviceID: 2, Host: "host-b", Names: []string{"host-b"}, Fresh: true, Listeners: []Socket{{"tcp", "10.0.0.2", 9200, "legacy-exporter"}}}
 
-	run := func(s Sockets) map[string]serviceResult {
+	run := func(s Sockets) map[string]componentItem {
 		m := newModule(prom.URL, loki.URL, "")
 		if s != nil {
 			m.SetSockets(s)
 		}
-		return getServices(t, m).byName()
+		return getServices(t, m).components()
 	}
-	check := func(item serviceResult, liveness string, want ...livenessCheck) {
+	check := func(item componentItem, liveness string, want ...livenessCheck) {
 		t.Helper()
 		if item.Liveness != liveness || fmt.Sprint(item.Checks) != fmt.Sprint(want) {
 			t.Errorf("%s = %s %v, want %s %v", item.Name, item.Liveness, item.Checks, liveness, want)
@@ -499,7 +532,7 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 			if len(out.Warnings) != 1 || out.Warnings[0] != tc.warning {
 				t.Errorf("warnings = %v", out.Warnings)
 			}
-			wantOrder := "idle-svc:unknown order-api:unknown pay-api:unknown shop-web:unknown legacy:untraced cron-runner:untraced demo-worker:untraced node:untraced"
+			wantOrder := "idle-svc:unknown order-api:unknown pay-api:unknown shop-web:unknown"
 			if got := out.order(); got != wantOrder {
 				t.Fatalf("order = %s", got)
 			}
@@ -524,7 +557,7 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 			if env(shop) != "demo" || shop.Namespace != "电商" {
 				t.Errorf("shop-web labels = %+v", shop)
 			}
-			legacy, cron := byName["legacy"], byName["cron-runner"]
+			legacy, cron := out.components()["legacy"], out.components()["cron-runner"]
 			if legacy.Liveness != "down" || legacy.Reason != "只有存活检查：抓取失败" || cron.Reason != "只有日志，未接入调用链" {
 				t.Errorf("untraced services must not change: %+v %+v", legacy, cron)
 			}
@@ -632,11 +665,11 @@ func TestServicesSurviveLokiFailureWithOneWarning(t *testing.T) {
 	prom := httptest.NewServer(promFixture(fresh))
 	defer prom.Close()
 	out := getServices(t, newModule(prom.URL, closedServerURL(), ""))
-	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Loki 查询失败，只有日志的服务没有列出：连不上 Loki：连接被拒绝") {
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Loki 查询失败，只有日志的组件没有列出：连不上 Loki：连接被拒绝") {
 		t.Errorf("warnings = %v", out.Warnings)
 	}
-	if out.Total != 6 {
-		t.Errorf("total = %d, want the 4 traced and 2 scraped services", out.Total)
+	if out.Total != 4 || out.componentOrder() != "legacy:down node:up" {
+		t.Errorf("total = %d, components = %s, want the 4 traced services and the 2 scrape jobs", out.Total, out.componentOrder())
 	}
 
 	out = getServices(t, newModule(prom.URL, "", ""))
@@ -649,11 +682,11 @@ func TestServicesSurviveLokiFailureWithOneWarning(t *testing.T) {
 	loki := lokiFixture(500, "boom")
 	defer loki.Close()
 	out = getServices(t, newModule(prom.URL, loki.URL, ""))
-	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Loki 查询失败，只有日志的服务没有列出：") {
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Loki 查询失败，只有日志的组件没有列出：") {
 		t.Errorf("demo lookup failure warnings = %v", out.Warnings)
 	}
-	if out.Total != 6 {
-		t.Errorf("total = %d, want no log-only services", out.Total)
+	if out.Total != 4 || len(out.Components) != 2 {
+		t.Errorf("total = %d, components = %s, want no log-only components", out.Total, out.componentOrder())
 	}
 }
 
@@ -671,10 +704,8 @@ func TestServicesWithoutTraceMetricsSaySo(t *testing.T) {
 	if !found {
 		t.Errorf("warnings = %v", out.Warnings)
 	}
-	for _, item := range out.Items {
-		if item.Source != "scrape" {
-			t.Errorf("unexpected traced service %+v", item)
-		}
+	if len(out.Items) != 0 || out.componentOrder() != "legacy:down node:up shop-web:up" {
+		t.Errorf("items = %v, components = %s", out.Items, out.componentOrder())
 	}
 }
 

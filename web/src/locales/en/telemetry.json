@@ -21,20 +21,16 @@
   "services": {
     "title": "Services",
     "empty": "No services found yet",
-    "hint": "Sorted by severity. Requests, errors and latency come from traces over the last {{minutes}} minutes; services without tracing show only scrape or log status.",
+    "hint": "Sorted by severity. Requests, errors and latency come from traces over the last {{minutes}} minutes.",
     "status": {
       "ok": "Healthy",
       "degraded": "Degraded",
       "down": "Down",
       "idle": "Idle",
-      "unknown": "No data",
-      "untraced": "Not traced"
+      "unknown": "No data"
     },
     "stats": {
       "services": "Services",
-      "including": "including {{notes}}",
-      "separator": ", ",
-      "untraced": "{{count}} not traced",
       "unknown": "{{count}} with no data"
     },
     "search": {
@@ -53,11 +49,9 @@
       "dependencies": "Dependencies"
     },
     "noMatch": "No matching services",
+    "noTraced": "No service sends traces yet",
     "onlyAbnormal": "Abnormal only · {{count}}",
     "rate": "{{value}} req/s",
-    "notConnected": "Not connected",
-    "scrape": "Scraped by Prometheus",
-    "logsOnly": "Logs only",
     "liveness": {
       "up": "Alive",
       "partial": "Partly failing",
@@ -65,9 +59,21 @@
       "unknown": "Unknown",
       "evidence": "Evidence",
       "check": {
-        "scrape": { "ok": "Scrape of {{instance}} succeeded", "fail": "Scrape of {{instance}} failed", "unknown": "Scrape of {{instance}} has no result" },
-        "port": { "ok": "Port {{port}} is listening", "fail": "Port {{port}} is not listening", "unknown": "Port {{port}} can't be judged" },
-        "process": { "ok": "Listening on port {{port}}", "fail": "No process is listening", "unknown": "Process can't be judged" }
+        "scrape": {
+          "ok": "Scrape of {{instance}} succeeded",
+          "fail": "Scrape of {{instance}} failed",
+          "unknown": "Scrape of {{instance}} has no result"
+        },
+        "port": {
+          "ok": "Port {{port}} is listening",
+          "fail": "Port {{port}} is not listening",
+          "unknown": "Port {{port}} can't be judged"
+        },
+        "process": {
+          "ok": "Listening on port {{port}}",
+          "fail": "No process is listening",
+          "unknown": "Process can't be judged"
+        }
       },
       "reason": {
         "host_unmanaged": "No host with an Edge matches this address",
@@ -79,13 +85,53 @@
         "loopback_only": "The port listens only on the loopback address, so a scrape target cannot reach it"
       }
     },
+    "components": {
+      "title": "Other discovered components",
+      "subtitle": "Not traced",
+      "label": "Components without traces",
+      "counts": {
+        "abnormal": "Failing",
+        "up": "Alive",
+        "unknown": "Unknown"
+      },
+      "table": {
+        "component": "Component",
+        "evidence": "Seen in",
+        "liveness": "Liveness",
+        "places": "Where",
+        "links": "Links"
+      },
+      "evidence": {
+        "scrape": "Prometheus scrape",
+        "logs": "Logs",
+        "process": "Same-name process"
+      },
+      "runtime": {
+        "pod": "Pod",
+        "container": "Container",
+        "host": "Host process"
+      },
+      "hostSystem": "Host system components",
+      "noMatch": "No matching components",
+      "alert_one": "{{count}} component without traces is failing its liveness check",
+      "alert_other": "{{count}} components without traces are failing their liveness checks",
+      "middleware": "The middleware instance it is",
+      "logs": "Logs",
+      "metrics": "Scrape metrics",
+      "onboard": {
+        "action": "Send traces",
+        "title": "Send traces with OpenTelemetry",
+        "serviceName": "service name",
+        "note": "4318 is the default OTLP HTTP port; see the user manual, \"Service monitoring → Sending traces\", for the full steps.",
+        "copy": "Copy the variables"
+      }
+    },
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
     "sparkline": {
       "empty": "No trend data",
       "label": "{{name}} error rate trend"
     },
     "dependencies": {
-      "unknown": "Unknown",
       "none": "No downstream",
       "allOk_one": "All healthy ({{count}})",
       "allOk_other": "All healthy ({{count}})",
@@ -114,7 +160,7 @@
       "no_trace_metrics": "No trace metrics yet: Tempo's metrics-generator isn't writing traces_spanmetrics_* series to Prometheus, or no service has sent traces.",
       "trace_metrics_stale": "Trace metrics haven't updated for {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
       "ambiguous_callers": "Some services share a name and the service-graph metrics carry no namespace or environment labels, so their callers can't be told apart and those calls are left out of the dependencies. Set dimensions and enable_client_server_prefix under service_graphs in Tempo.",
-      "loki_failed": "The Loki query failed, so log-only services aren't listed: {{error}}"
+      "loki_failed": "The Loki query failed, so log-only components aren't listed: {{error}}"
     }
   },
   "metrics": {

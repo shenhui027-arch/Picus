@@ -1,0 +1,234 @@
+import { useState, type ReactNode } from 'react';
+import { Activity, ChevronRight, Database, FileText, Plug } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { Button, Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
+import { CopyButton, Expand } from '../mcp/parts';
+import { componentAbnormal, groupComponents } from './components';
+import { logsHref, metricsHref, quoted, serviceLogQuery } from './links';
+import type { ComponentCounts, LivenessCheck, ServiceComponent } from './servicesApi';
+
+export const componentsAnchor = 'service-components';
+
+const livenessTones: Record<ServiceComponent['liveness'], Tone> = { up: 'ok', partial: 'warn', down: 'bad', unknown: 'neutral' };
+const checkClasses: Record<LivenessCheck['state'], string> = { ok: 'text-muted', fail: 'text-bad', unknown: 'text-dim' };
+
+/** Liveness of a component; the popover lists what it was judged from. An unknown one is quiet text, not a badge. */
+function Liveness({ component }: { component: ServiceComponent }) {
+  const { t } = useTranslation('telemetry');
+  const checkText = (check: LivenessCheck) =>
+    [
+      t(`services.liveness.check.${check.kind}.${check.state}`, { instance: check.instance, port: check.port }),
+      check.process,
+      check.host,
+      check.reason && t(`services.liveness.reason.${check.reason}`),
+    ].filter(Boolean).join(' · ');
+  const label = t(`services.liveness.${component.liveness}`);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={`${label} · ${t('services.liveness.evidence')}`} className="motion-fast -mx-1 rounded px-1 text-left transition-colors hover:bg-panel-2">
+          {component.liveness === 'unknown' ? <span className="text-xs text-dim">{label}</span> : <StatusPill tone={livenessTones[component.liveness]}>{label}</StatusPill>}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-80">
+        <ul className="flex flex-col gap-1.5">
+          {component.checks.map((check, index) => (
+            <li key={index} className={`break-words leading-5 ${checkClasses[check.state]}`}>{checkText(check)}</li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+const maxShownPlaces = 2;
+
+function Places({ places }: { places: ServiceComponent['places'] }) {
+  if (places.length === 0) return <span className="text-dim">—</span>;
+  const shown = places.slice(0, maxShownPlaces);
+  const more = places.length - shown.length;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+      {shown.map(place => (
+        place.device_id ? (
+          <Link key={place.name} to={`/devices/hosts/${place.device_id}`} className="motion-fast truncate font-mono text-xs text-fg transition-colors hover:text-accent-fg">{place.name}</Link>
+        ) : (
+          <span key={place.name} className="truncate font-mono text-xs text-muted">{place.name}</span>
+        )
+      ))}
+      {more > 0 && (
+        <Tooltip content={places.map(place => place.name).join(', ')}>
+          <span className="rounded bg-panel-2 px-1 text-[11px] leading-4 text-muted">+{more}</span>
+        </Tooltip>
+      )}
+    </span>
+  );
+}
+
+function Evidence({ component }: { component: ServiceComponent }) {
+  const { t } = useTranslation('telemetry');
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {component.evidence.map(kind => (
+        <span key={kind} className="rounded border border-line px-1.5 text-[11px] leading-[18px] text-muted">{t(`services.components.evidence.${kind}`)}</span>
+      ))}
+      {component.runtime && <span className="text-[11px] text-dim">{t(`services.components.runtime.${component.runtime}`)}</span>}
+    </span>
+  );
+}
+
+const iconLink = 'motion-fast inline-flex size-7 items-center justify-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg';
+
+function Row({ component, quiet = false }: { component: ServiceComponent; quiet?: boolean }) {
+  const { t } = useTranslation('telemetry');
+  const abnormal = componentAbnormal(component);
+  return (
+    <div role="row" className={`grid min-h-10 items-center border-t border-panel-2 py-1 pl-4 pr-2 ${columns} ${abnormal ? 'bg-bad-soft/40 shadow-[inset_2px_0_0_var(--color-bad)]' : ''}`}>
+      <div role="cell" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className={`truncate font-mono text-[13px] ${abnormal ? 'font-semibold text-fg' : quiet ? 'text-muted' : 'text-fg/90'}`}>{component.name}</span>
+        {component.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
+        {component.middleware.map(mw => (
+          <Tooltip key={mw.id} content={t('services.components.middleware')}>
+            <Link to={`/devices/middleware/${mw.id}`} className="motion-fast inline-flex items-center gap-1 rounded bg-accent-soft px-1.5 font-mono text-[11px] leading-[18px] text-accent-text transition-[filter] hover:brightness-125">
+              <Database size={11} aria-hidden />
+              {mw.name}
+            </Link>
+          </Tooltip>
+        ))}
+      </div>
+      <div role="cell"><Evidence component={component} /></div>
+      <div role="cell"><Liveness component={component} /></div>
+      <div role="cell" className="min-w-0"><Places places={component.places} /></div>
+      <div role="cell" className="flex justify-end">
+        {component.evidence.includes('scrape') && (
+          <Tooltip content={t('services.components.metrics')}>
+            <Link to={metricsHref(`up{job=${quoted(component.name)}}`)} aria-label={t('services.components.metrics')} className={iconLink}><Activity size={14} aria-hidden /></Link>
+          </Tooltip>
+        )}
+        {component.evidence.includes('logs') && (
+          <Tooltip content={t('services.components.logs')}>
+            <Link to={logsHref(serviceLogQuery(component.name))} aria-label={t('services.components.logs')} className={iconLink}><FileText size={14} aria-hidden /></Link>
+          </Tooltip>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Literal class names so Tailwind can see them; the header and every group share the columns.
+const columns = 'grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_88px_minmax(150px,1.1fr)_64px] gap-x-3';
+
+/** Where to send traces: the two variables an OpenTelemetry SDK reads. */
+function Onboard() {
+  const { t } = useTranslation('telemetry');
+  const lines = [`OTEL_SERVICE_NAME=<${t('services.components.onboard.serviceName')}>`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://${window.location.hostname}:4318`];
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm"><Plug size={13} aria-hidden />{t('services.components.onboard.action')}</Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex w-[min(440px,calc(100vw-32px))] flex-col gap-2.5">
+        <p className="font-semibold">{t('services.components.onboard.title')}</p>
+        <pre className="whitespace-pre-wrap break-all rounded-md border border-line bg-bg px-2.5 py-2 font-mono text-xs leading-5 text-fg">{lines.join('\n')}</pre>
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-xs leading-5 text-dim">{t('services.components.onboard.note')}</p>
+          <CopyButton text={lines.join('\n')} label={t('services.components.onboard.copy')} />
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function Tally({ tone, label, value }: { tone: string; label: string; value: number }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-xs ${value > 0 ? 'text-muted' : 'text-dim'}`}>
+      <span aria-hidden className={`size-1.5 rounded-full ${value > 0 ? tone : 'bg-line-strong'}`} />
+      {label}
+      <Count value={value} className={`font-semibold ${value > 0 ? 'text-fg' : ''}`} />
+    </span>
+  );
+}
+
+/**
+ * The names the stores know that have no trace metrics, apart from the services: folded by
+ * default, open on its own when a liveness check failed, those rows pinned on top. A machine's
+ * own system parts come last, behind one more click.
+ */
+export function ServiceComponents({ items, counts, search, onlyAbnormal }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean }) {
+  const { t } = useTranslation('telemetry');
+  const [open, setOpen] = useState<boolean | null>(null);
+  const [hostOpen, setHostOpen] = useState<boolean | null>(null);
+  const groups = groupComponents(items, { search, onlyAbnormal });
+  const searching = search.trim() !== '';
+  const matched = groups.abnormal.length + groups.rest.length + groups.hostSystem.length;
+  const shown = open ?? (groups.abnormal.length > 0 || (searching && matched > 0));
+  const hostShown = hostOpen ?? (searching && groups.hostSystem.length > 0);
+  const abnormal = counts.down + counts.partial;
+  const panel = `${componentsAnchor}-list`;
+
+  let body: ReactNode;
+  if (matched === 0) body = <p className="border-t border-panel-2 px-4 py-6 text-center text-[13px] text-muted">{t('services.components.noMatch')}</p>;
+  else {
+    body = (
+      <div className="overflow-x-auto">
+        <div role="table" aria-label={t('services.components.label')} className="min-w-[760px] text-[13px] leading-5">
+          <div role="row" className={`grid border-t border-panel-2 pl-4 pr-2 py-2 text-xs text-muted ${columns}`}>
+            <span role="columnheader">{t('services.components.table.component')}</span>
+            <span role="columnheader">{t('services.components.table.evidence')}</span>
+            <span role="columnheader">{t('services.components.table.liveness')}</span>
+            <span role="columnheader">{t('services.components.table.places')}</span>
+            <span role="columnheader" className="sr-only">{t('services.components.table.links')}</span>
+          </div>
+          <div role="rowgroup">
+            {[...groups.abnormal, ...groups.rest].map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} />)}
+          </div>
+          {groups.hostSystem.length > 0 && (
+            <div role="rowgroup">
+              <div role="row" className="border-t border-panel-2">
+                <div role="cell">
+                  <button
+                    type="button" aria-expanded={hostShown} aria-controls={`${panel}-host`}
+                    onClick={() => setHostOpen(!hostShown)}
+                    className="motion-fast flex w-full items-center gap-2 py-2 pl-4 pr-2 text-left text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+                  >
+                    <ChevronRight size={13} aria-hidden className={`motion-base transition-transform ${hostShown ? 'rotate-90' : ''}`} />
+                    {t('services.components.hostSystem')}
+                    <Count value={groups.hostSystem.length} className="text-dim" />
+                  </button>
+                </div>
+              </div>
+              <Expand open={hostShown} id={`${panel}-host`}>
+                {groups.hostSystem.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} quiet />)}
+              </Expand>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <section id={componentsAnchor} className={`scroll-mt-4 rounded-[10px] border bg-panel ${abnormal > 0 ? 'border-bad-line' : 'border-line'}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2 pl-2 pr-3">
+        <button
+          type="button" aria-expanded={shown} aria-controls={panel}
+          onClick={() => setOpen(!shown)}
+          className="motion-fast group flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-panel-2"
+        >
+          <ChevronRight size={15} aria-hidden className={`motion-base shrink-0 text-muted transition-transform ${shown ? 'rotate-90' : ''}`} />
+          <span className="text-sm font-semibold">{t('services.components.title')}</span>
+          <span className="text-xs text-dim">{t('services.components.subtitle')}</span>
+          <Count value={counts.total} className="rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 text-muted" />
+        </button>
+        <span className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+          <Tally tone="bg-bad" label={t('services.components.counts.abnormal')} value={abnormal} />
+          <Tally tone="bg-ok" label={t('services.components.counts.up')} value={counts.up} />
+          <Tally tone="bg-dim" label={t('services.components.counts.unknown')} value={counts.unknown} />
+        </span>
+        <span className="ml-auto"><Onboard /></span>
+      </div>
+      <Expand open={shown} id={panel}>{body}</Expand>
+    </section>
+  );
+}

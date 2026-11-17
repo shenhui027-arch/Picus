@@ -22,6 +22,16 @@ type HostSockets struct {
 	Fresh      bool      // false: the report is too old to judge from (Edge offline or discovery stalled)
 	Listeners  []Socket  // nil: the Edge could not read them
 	Truncated  bool      // the Edge's listener list was capped
+	// Middleware are the database and middleware instances the topology found listening on the
+	// machine itself (not inside one of its containers).
+	Middleware []MiddlewareSocket
+}
+
+// MiddlewareSocket is a middleware instance by its topology node and the tcp port it listens on.
+type MiddlewareSocket struct {
+	NodeID int64
+	Name   string
+	Port   int
 }
 
 // Socket is one listening socket.
@@ -112,6 +122,50 @@ func newSocketView(hosts []HostSockets, err error) *socketView {
 		}
 	}
 	return v
+}
+
+// host is the managed machine a name or address stands for, nil when there is none or the Edges
+// could not be read.
+func (v *socketView) host(name string) *HostSockets {
+	if v.unavailable {
+		return nil
+	}
+	return v.byName[strings.ToLower(name)]
+}
+
+// middlewareAt is the middleware instance of h that listens on port, or else the one whose
+// process is what listens there (a middleware serving its metrics on a port of its own). A process
+// name shared by several instances names none of them.
+func middlewareAt(h *HostSockets, port int) (MiddlewareSocket, bool) {
+	for _, mw := range h.Middleware {
+		if mw.Port == port {
+			return mw, true
+		}
+	}
+	process := listenerProcess(h, port)
+	if process == "" {
+		return MiddlewareSocket{}, false
+	}
+	var found []MiddlewareSocket
+	for _, mw := range h.Middleware {
+		if strings.EqualFold(listenerProcess(h, mw.Port), process) {
+			found = append(found, mw)
+		}
+	}
+	if len(found) == 1 {
+		return found[0], true
+	}
+	return MiddlewareSocket{}, false
+}
+
+// listenerProcess is the process listening on a tcp port of h, "" when unknown.
+func listenerProcess(h *HostSockets, port int) string {
+	for _, l := range h.Listeners {
+		if l.Protocol == "tcp" && l.Port == port && l.Process != "" {
+			return l.Process
+		}
+	}
+	return ""
 }
 
 // splitInstance reads the host and port of a scrape target's instance label.
