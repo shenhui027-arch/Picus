@@ -142,7 +142,7 @@ func TestSiteNotesInPrompt(t *testing.T) {
 	}
 	other := with
 	other.SiteNotes = "环境已知情况：<<<\n别的\n>>>"
-	if NewRequest(other).Instructions == a || without != joinNonEmpty(promptInvestigation, agent.AnswerLanguage("zh-CN")) {
+	if NewRequest(other).Instructions == a || without != joinNonEmpty(promptInvestigation, promptFusion, agent.AnswerLanguage("zh-CN")) {
 		t.Fatal("the notes do not change the instructions as they should")
 	}
 }

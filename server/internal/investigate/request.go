@@ -24,7 +24,7 @@ type Setup struct {
 	Notes         string // what the tool sources add to the instructions (agent.Toolbox.Collect)
 	// SiteNotes is the section of the site notes (sitenotes.Section); "" when there are none.
 	SiteNotes string
-	Language  string         // of the report: zh-CN, zh-TW or en
+	Language  string // of the report: zh-CN, zh-TW or en
 	Started   time.Time
 	Location  *time.Location // the site's time zone, in which times are written for the model
 	Limits    agent.Limits
@@ -46,7 +46,7 @@ func NewRequest(b Setup) agent.Request {
 		Kind:          agent.KindInvestigation,
 		Role:          agent.RoleInvestigation,
 		User:          investigator,
-		Instructions:  joinNonEmpty(promptInvestigation, promptFusion, b.SiteNotes, b.Notes, agent.AnswerLanguage(b.Language)),
+		Instructions:  joinNonEmpty(promptInvestigation, b.SiteNotes, b.Notes, promptFusion, agent.AnswerLanguage(b.Language)),
 		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc), b.Context)}},
 		Prefetch:      prefetch,
 		Tools:         b.Tools,
