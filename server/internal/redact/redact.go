@@ -57,13 +57,16 @@ func BuiltinRules() []string {
 }
 
 // credentialWords end a key that names a credential. The key may have a prefix (db_password,
-// X-Api-Key, client_secret, tls.key) but must end there: max_tokens, secretName or sort_key do not.
+// X-Api-Key, client_secret, tls.key) but must end there: max_tokens, secretName or sort_key do not;
+// a dotted .key only after a name that says what key it is (tls.key, not routing.key).
 // pass, auth and sig count alone or after a separator only (DB_PASS, &sig=), never inside a word
 // (bypass, oauth, signal).
 const credentialWords = `(?:password|passwd|pwd|passphrase|secret|secret[_\-]?key|token|api[_\-]?key|access[_\-]?key|account[_\-]?key` +
-	`|(?:encryption|signing|master)[_\-]?key|private[_\-]?key|key[_\-]data|authorization|credentials?|cookie)`
+	`|(?:encryption|signing|master|ssh|client)[_\-]?key|private[_\-]?key|key[_\-]data|authorization|credentials?|cookie)`
 
-const keyAlternatives = `[A-Za-z0-9_.\-]{0,64}` + credentialWords + `|[A-Za-z0-9_.\-]{0,64}[_.\-](?:pass|auth)|[A-Za-z0-9_\-]{1,64}\.key|pass|auth|sig`
+// A dotted .key counts only after a name that says what key it is (tls.key, not routing.key).
+const keyAlternatives = `[A-Za-z0-9_.\-]{0,64}` + credentialWords + `|[A-Za-z0-9_.\-]{0,64}[_.\-](?:pass|auth)` +
+	`|(?:[A-Za-z0-9_\-]{0,48}[_.\-])?(?:tls|ssl|ssh|client|server|private|signing)\.key|pass|auth|sig`
 
 const keyName = `(?P<k>` + keyAlternatives + `)`
 
@@ -125,13 +128,21 @@ var builtins = []builtin{
 	{RuleKeyValue, `(?i)--` + keyName + `[ \t]+(?P<s>[^\s\-"'][^\s"']*)`, keyTriggers(flagFollows, flagStart), nil, false},
 	// requirepass value (a configuration file of a key-value store)
 	{RuleKeyValue, `(?i)(?:requirepass|masterauth)[ \t]+(?P<s>[^\s"']+)`, wordTriggers("requirepass", "masterauth"), nil, false},
+	// An environment variable as a container spec lists it: {"name":"DB_PASSWORD","value":"…"},
+	// or name: DB_PASSWORD / value: … in YAML.
+	{RuleKeyValue, `(?i)(?:"name"[ \t]*:[ \t]*"` + keyName + `"[ \t]*,[ \t]*"value"[ \t]*:[ \t]*"(?P<s>[^"\n]*)"` +
+		`|name:[ \t]*["']?` + keyName + `["']?[ \t]*\r?\n[ \t]*value:[ \t]*["']?(?P<s>[^\s"']+))`, keyTriggers(nameFollows, nameStart), nil, false},
+	// A user and password given on a command line: curl -u user:pass, mysql -ppass.
+	{RuleKeyValue, `(?:-u|--user)[ \t=]+[^\s:'"]+:(?P<s>[^\s'"]+)`, []trigger{{"-u ", spaceBefore, nil}, {"--user", spaceBefore, nil}}, nil, false},
+	{RuleKeyValue, `(?:mysql|mysqldump|mysqladmin)[^\n]{0,200}?[ \t]-p(?P<s>[^\s'"]+)`, wordTriggers("mysql"), nil, false},
 	{RuleBearer, `(?i)bearer[ \t]+(?P<s>[A-Za-z0-9\-._~+/]{8,}=*)`, wordTriggers("bearer"), tokenLike, false},
 	// The user may be empty (redis://:pass@host).
 	{RuleURLPass, `[A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@"'<>]*:(?P<s>[^\s@/"'<>]+)@`, []trigger{{"://", userinfoFollows, schemeStart}}, nil, false},
 	{RulePrivateKey, `-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?P<s>[\s\S]*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)`,
 		[]trigger{{"-----begin", privateKeyFollows, nil}}, nil, false},
 	// The same block base64-encoded, as Kubernetes secrets and kubeconfig keep it.
-	{RulePrivateKey, `LS0tLS1CRUdJTi[A-Za-z0-9+/]{16,}={0,2}`, wordTriggers("ls0tls1crudjti"), encodedPrivateKey, false},
+	// Folded over lines (base64 wraps at 76 columns), every line of it.
+	{RulePrivateKey, `LS0tLS1CRUdJTi[A-Za-z0-9+/]{16,}={0,2}(?:\r?\n[ \t]*[A-Za-z0-9+/]{16,}={0,2})*`, wordTriggers("ls0tls1crudjti"), encodedPrivateKey, false},
 	{RuleJWT, `eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`, wordTriggers("eyj"), nil, false},
 	{RuleCloudKey, `(?:` +
 		`(?:AKIA|ASIA)[0-9A-Z]{16}` + // AWS access key id
@@ -258,7 +269,7 @@ func (r *Redactor) Redact(s string) (string, int) {
 	for i := range r.rules {
 		if r.rules[i].triggers == nil {
 			for _, m := range r.rules[i].re.FindAllStringSubmatchIndex(s, -1) {
-				spans = r.rules[i].collect(s, 0, len(s), m, -1, -1, spans)
+				spans, _ = r.rules[i].collect(s, 0, len(s), m, -1, -1, spans)
 			}
 		}
 	}
@@ -353,14 +364,9 @@ func (r *Redactor) triggered(s string, spans []span) []span {
 		if m == nil {
 			continue
 		}
-		before := len(spans)
-		spans = ru.collect(s, c.start, c.end, m, c.key0, c.key1, spans)
-		if len(spans) > before {
-			covered = c.start + m[1]
-			if last := spans[len(spans)-1].to; last > covered {
-				covered = last
-			}
-		}
+		// What a match took up, masked or found not to be a secret (a path, a reference), is not
+		// tried again from the triggers inside it: each byte is read by the expressions about once.
+		spans, covered = ru.collect(s, c.start, c.end, m, c.key0, c.key1, spans)
 	}
 	return spans
 }
@@ -376,18 +382,26 @@ func (ru *rule) triggerOf(word string) trigger {
 }
 
 // collect adds the spans to replace of match m, found in s[from:end]; key0:key1 is the key when the
-// rule checked it apart (-1: the key group of m, if any).
-func (ru *rule) collect(s string, from, end int, m []int, key0, key1 int, out []span) []span {
+// rule checked it apart (-1: the key group of m, if any). consumed is where what the match took up
+// ends, its values run on to their own end included, whether they were masked or not.
+func (ru *rule) collect(s string, from, end int, m []int, key0, key1 int, out []span) (_ []span, consumed int) {
+	consumed = from + m[1]
 	if key0 < 0 && ru.key > 0 && m[2*ru.key] >= 0 {
 		key0, key1 = from+m[2*ru.key], from+m[2*ru.key+1]
 	}
 	if ru.block > 0 && m[2*ru.block] >= 0 {
-		// key: |  — the secret is the block of lines indented under the key.
+		// key: |  — the secret is the block of lines indented deeper than the key (the key's
+		// column, so "- password: |" in a list counts from the key, not the dash).
 		lineStart := strings.LastIndexByte(s[:from], '\n') + 1
-		if a, b := blockLines(s, from+m[1], indentOf(s[lineStart:])); a < b {
-			out = append(out, span{a, b, Placeholder})
+		indent := indentOf(s[lineStart:])
+		if key0 >= lineStart {
+			indent = key0 - lineStart
 		}
-		return out
+		if a, b := blockLines(s, from+m[1], indent); a < b {
+			out = append(out, span{a, b, Placeholder})
+			consumed = max(consumed, b)
+		}
+		return out, consumed
 	}
 	found := []span{{from + m[0], from + m[1], Placeholder}}
 	if len(ru.secret) > 0 {
@@ -408,17 +422,37 @@ func (ru *rule) collect(s string, from, end int, m []int, key0, key1 int, out []
 		key = strings.ToLower(s[key0:key1])
 	}
 	for _, sp := range found {
-		// A value cut by the end of the stretch it was tried on runs on to its own end.
+		// A value cut by the end of the stretch it was tried on runs on to its own end: a quoted one
+		// to its closing quote, a bare one to the first separator.
 		if sp.to == end && end < len(s) {
-			sp.to = valueEnd(s, end)
+			if sp.from > 0 && s[sp.from-1] == '"' {
+				sp.to = quotedEnd(s, end)
+			} else {
+				sp.to = valueEnd(s, end)
+			}
 		}
+		consumed = max(consumed, sp.to)
 		v := s[sp.from:sp.to]
-		if !secretLike(v) || ru.check != nil && !ru.check(v) || notASecret(key, v) {
+		if !secretLike(v) || ru.check != nil && !ru.check(v) || notASecret(s, key, key0, sp.from, v) {
 			continue
 		}
 		out = append(out, sp)
 	}
-	return out
+	return out, consumed
+}
+
+// quotedEnd is where a double-quoted value that runs past i closes: its unescaped quote, or the
+// end of the line.
+func quotedEnd(s string, i int) int {
+	for ; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"', '\n':
+			return i
+		}
+	}
+	return len(s)
 }
 
 // jsonKey reports a key (k0:k1) written in double quotes and followed by a colon, as JSON has it:
@@ -595,9 +629,11 @@ func encodedPrivateKey(v string) bool {
 }
 
 // notASecret reports the values of credential-named keys that are not credentials: PWD (the working
-// directory), the paging token of a listing (which the model needs to read on), and a secret's name
-// as a resource (secret="db-credentials" in a metric's labels).
-func notASecret(key, v string) bool {
+// directory), the paging token of a listing (which the model needs to read on), a secret's name as
+// a metric label has it (secret="db-credentials" in {…}), and what keys as short as pass, auth or
+// sig hold when they are not credentials (a count, a flag, a signal number). key0 is where the key
+// starts in s and at where the value does.
+func notASecret(s, key string, key0, at int, v string) bool {
 	switch {
 	case key == "pwd" || key == "oldpwd":
 		return strings.HasPrefix(v, "/") || strings.HasPrefix(v, "~")
@@ -608,23 +644,37 @@ func notASecret(key, v string) bool {
 			}
 		}
 	case key == "secret":
-		return resourceName(v)
+		return labelValue(s, key0, at) && resourceName(v)
+	case key == "pass" || key == "auth" || key == "sig":
+		return len(v) < 8 || strings.Trim(v, "0123456789") == ""
 	}
 	return false
 }
 
-// resourceName: lower-case letters and digits joined by dashes, as names of resources are.
+// labelValue reports a value written as a label of a metric: key="value" opened by { or , .
+func labelValue(s string, key0, at int) bool {
+	if key0 <= 0 || at < 2 || s[at-2:at] != `="` {
+		return false
+	}
+	before := strings.TrimRight(s[:key0], " ")
+	return strings.HasSuffix(before, "{") || strings.HasSuffix(before, ",")
+}
+
+// resourceName: lower-case words joined by dashes, as names of resources are, with at least one
+// letter beyond the hex digits, so a UUID or a hex string is never taken for one.
 func resourceName(v string) bool {
 	if !strings.Contains(v, "-") || strings.HasPrefix(v, "-") || strings.HasSuffix(v, "-") {
 		return false
 	}
+	word := false
 	for i := 0; i < len(v); i++ {
 		c := v[i]
 		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
 			return false
 		}
+		word = word || c >= 'g' && c <= 'z'
 	}
-	return true
+	return word
 }
 
 // asciiLower lower-cases the ASCII letters of s, keeping every byte where it is.
@@ -691,3 +741,27 @@ func SetDefault(r *Redactor) {
 // String masks s with the redactor of the process; for any package that stores or sends text it
 // did not write (an evaluation export, a notice).
 func String(s string) (string, int) { return Default().Redact(s) }
+
+// nameFollows: the word is in the name of an environment variable whose value comes next
+// ("name":"DB_PASSWORD","value":… or name: DB_PASSWORD then value: on the next line).
+func nameFollows(lower string, p int) bool {
+	k := keyStart(lower, p)
+	before := strings.TrimRight(lower[:k], " \t\"'")
+	return strings.HasSuffix(strings.TrimRight(strings.TrimSuffix(before, ":"), " \t\""), "name") && strings.HasSuffix(before, ":")
+}
+
+// nameStart is where the name of the environment variable the word is in is introduced: at
+// "name" (with its opening quote in JSON).
+func nameStart(lower string, p int) int {
+	before := lower[:keyStart(lower, p)]
+	i := strings.LastIndex(before, "name")
+	if i > 0 && lower[i-1] == '"' {
+		i--
+	}
+	return max(i, 0)
+}
+
+// spaceBefore: the word starts the text or follows a space, as a command-line flag does.
+func spaceBefore(lower string, p int) bool {
+	return p == 0 || lower[p-1] == ' ' || lower[p-1] == '\t'
+}

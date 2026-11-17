@@ -230,3 +230,54 @@ func TestPathologicalInputsStayFast(t *testing.T) {
 		}
 	}
 }
+
+// Cases from the second review round.
+func TestRedactsReviewRoundTwo(t *testing.T) {
+	pem := base64.StdEncoding.EncodeToString([]byte("-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("MIIEvgIBADANBgkqhkiG9w0BAQEFAASC", 6) + "\n-----END PRIVATE KEY-----\n"))
+	var folded []string
+	for i := 0; i < len(pem); i += 76 {
+		folded = append(folded, pem[i:min(len(pem), i+76)])
+	}
+	longQuoted := strings.Repeat("q", 5000)
+	for _, c := range []struct{ in, want string }{
+		{`{"clientId":"x","secret":"0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"}`, `{"clientId":"x","secret":"[REDACTED]"}`},
+		{`secret: s3cr3t-value`, `secret: [REDACTED]`},
+		{`secret=abc-def-ghi`, `secret=[REDACTED]`},
+		{"key: " + strings.Join(folded, "\n") + "\nnext: 1", "key: [REDACTED]\nnext: 1"},
+		{`{"password":"` + longQuoted + ` tail","n":1}`, `{"password":"[REDACTED]","n":1}`},
+		{"- password: |\n    l1\n  other: 1", "- password: |\n    [REDACTED]\n  other: 1"},
+		{`{"name":"DB_PASSWORD","value":"hunter2"}`, `{"name":"DB_PASSWORD","value":"[REDACTED]"}`},
+		{"- name: DB_PASSWORD\n  value: hunter2", "- name: DB_PASSWORD\n  value: [REDACTED]"},
+		{`curl -u admin:hunter2 https://h/`, `curl -u admin:[REDACTED] https://h/`},
+		{`mysql -h db -u app -phunter2 shop`, `mysql -h db -u app -p[REDACTED] shop`},
+		{`ssh_key: AAAAB3NzaC1yc2E client_key=abc123`, `ssh_key: [REDACTED] client_key=[REDACTED]`},
+	} {
+		got, n := Default().Redact(c.in)
+		if got != c.want || n == 0 {
+			t.Errorf("%.80q:\n got %.200q (%d)\nwant %.200q", c.in, got, n, c.want)
+		}
+	}
+	for _, in := range []string{
+		`"routing.key": "orders.created", "cache.key": "user:42"`,
+		`type=SECCOMP sig=11 pass: 42 auth: ok`,
+		`kube_secret_info{namespace="prod", secret="db-credentials"} 1`,
+		`{"name":"LOG_LEVEL","value":"info"}`,
+		`mysql -P 3306 -h db`,
+	} {
+		if got, n := Default().Redact(in); got != in || n != 0 {
+			t.Errorf("%q became %q (%d)", in, got, n)
+		}
+	}
+}
+
+// Values found not to be secrets are not read again from the triggers inside them.
+func TestHarmlessValuesStayFast(t *testing.T) {
+	for name, unit := range map[string]string{"pwd paths": "pwd=/", "references": "password=${", "masks": "token=***x"} {
+		text := strings.Repeat(unit, (1<<20)/len(unit))
+		start := time.Now()
+		Default().Redact(text)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: 1 MB took %s", name, took)
+		}
+	}
+}
