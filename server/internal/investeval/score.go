@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/investigate"
 )
 
@@ -59,7 +60,7 @@ type Score struct {
 
 // unsupportive are the tools whose results do not support a root cause: the ranking lists every
 // candidate, and the knowledge base says what was written, not what happened.
-var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_knowledge"}
+var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_knowledge", agenttools.SimilarIncidentsName}
 
 // score is the deterministic score of a report: whether it names the root cause, whether its kind
 // of conclusion fits the scenario, whether its evidence holds and supports it, and how it compares
