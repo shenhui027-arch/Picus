@@ -16,9 +16,9 @@ type middlewareProcess struct {
 // middlewareTable is matched against the process that owns a listening socket. Exact names are
 // tried first, then prefixes, longest first.
 //
-// The match is by process name only, never by port. Java services (Kafka, ZooKeeper,
-// Elasticsearch, ...) usually show up as plain "java": they are recognized only when the process
-// is named after them (a renamed launcher or a native build), and otherwise left unrecognized.
+// The match is by process name only, never by port. A JVM's process is always "java": the Edge
+// names it after the main class or jar its command line runs ("kafka.Kafka"), and the well-known
+// middleware classes are listed below; any other Java service stays unrecognized.
 // Guessing from the port (9092, 2181, 9200) would label any Java service that happens to use one
 // as that middleware, and a wrong node in the topology is worse than a missing one: missing is
 // visible as missing, wrong is believed.
@@ -56,6 +56,26 @@ var middlewareTable = []middlewareProcess{
 	{process: "traefik", subtype: "traefik", label: "Traefik"},
 	{process: "httpd", subtype: "apache", label: "Apache HTTP Server"},
 	{process: "apache2", subtype: "apache", label: "Apache HTTP Server"},
+	{process: "starrocks_be", subtype: "starrocks", label: "StarRocks"},
+	{process: "doris_be", subtype: "doris", label: "Apache Doris"},
+	{process: "pulsar", prefix: true, subtype: "pulsar", label: "Apache Pulsar"},
+	// A JVM goes by the main class (or jar) it runs; see edgeproto.Listener.
+	{process: "kafka.kafka", subtype: "kafka", label: "Kafka"},
+	{process: "org.apache.zookeeper.server.quorum.quorumpeermain", subtype: "zookeeper", label: "ZooKeeper"},
+	{process: "org.apache.zookeeper.server.zookeeperservermain", subtype: "zookeeper", label: "ZooKeeper"},
+	{process: "org.elasticsearch.bootstrap.elasticsearch", subtype: "elasticsearch", label: "Elasticsearch"},
+	{process: "org.opensearch.bootstrap.opensearch", subtype: "opensearch", label: "OpenSearch"},
+	{process: "org.apache.cassandra.service.cassandradaemon", subtype: "cassandra", label: "Cassandra"},
+	{process: "com.starrocks.starrocksfe", subtype: "starrocks", label: "StarRocks"},
+	{process: "org.apache.doris.dorisfe", subtype: "doris", label: "Apache Doris"},
+	{process: "org.apache.hadoop.hbase.master.hmaster", subtype: "hbase", label: "HBase"},
+	{process: "org.apache.hadoop.hbase.regionserver.hregionserver", subtype: "hbase", label: "HBase"},
+	{process: "org.apache.rocketmq.namesrv.namesrvstartup", subtype: "rocketmq", label: "RocketMQ"},
+	{process: "org.apache.rocketmq.broker.brokerstartup", subtype: "rocketmq", label: "RocketMQ"},
+	{process: "org.apache.pulsar.pulsarstandalonestarter", subtype: "pulsar", label: "Apache Pulsar"},
+	{process: "org.apache.pulsar.pulsarbrokerstarter", subtype: "pulsar", label: "Apache Pulsar"},
+	{process: "activemq.jar", subtype: "activemq", label: "ActiveMQ"},
+	{process: "nacos-server.jar", subtype: "nacos", label: "Nacos"},
 }
 
 // MiddlewareForProcess says which middleware a process is, by its name (case does not matter; a

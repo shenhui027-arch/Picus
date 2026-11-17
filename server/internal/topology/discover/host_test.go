@@ -1,7 +1,9 @@
 package discover
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,6 +275,91 @@ func TestFromHostContainers(t *testing.T) {
 		}
 		if got["state"] != tc.state || len(o.Nodes) != 1 || len(notesWithCode(o, "section_missing")) != tc.notes {
 			t.Errorf("missing %v: containers = %v, nodes = %d, notes = %v", tc.missing, got, len(o.Nodes), o.Notes)
+		}
+	}
+}
+
+// Middleware is recognized by its process wherever it runs: a bare process on the host, a JVM by
+// its main class, a Docker container on a bridge network (its socket counts as the host's on every
+// published port), a container whose port is not published, and a Kubernetes pod's container,
+// whose runtime (CRI) does not tell published ports.
+func TestFromHostMiddlewareWhereverItRuns(t *testing.T) {
+	docker := strings.Repeat("d", 64)
+	private := strings.Repeat("e", 64)
+	pod := strings.Repeat("f", 64)
+	seen := edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 5432, PID: 10, Process: "postgres"},
+			{Protocol: "tcp", Address: "::", Port: 9092, PID: 11, Process: "kafka.Kafka"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 16380, PID: 12, Process: "docker-proxy"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 6379, PID: 20, Process: "redis-server", Container: docker},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 3306, PID: 30, Process: "mysqld", Container: private},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 2181, PID: 40, Process: "org.apache.zookeeper.server.quorum.QuorumPeerMain", Container: pod},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 8080, PID: 41, Process: "app", Container: pod},
+		},
+		Containers: []edgeproto.Container{
+			{ID: docker, Name: "cache", Runtime: "docker", State: "running", Ports: []edgeproto.ContainerPort{
+				{Protocol: "tcp", HostIP: "0.0.0.0", HostPort: 16380, ContainerPort: 6379}, {Protocol: "tcp", HostIP: "::", HostPort: 16380, ContainerPort: 6379}}},
+			{ID: private, Name: "db", Runtime: "docker", State: "running", Ports: []edgeproto.ContainerPort{}},
+			{ID: pod, Name: "zk", Runtime: "containerd", State: "running", Pod: "zk-0", Namespace: "infra"},
+		},
+	}
+	o := derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
+	self := byKey(t, o, KindHost, DeviceKey(7))
+	for key, want := range map[string]string{
+		"tcp/5432": "postgresql", "tcp/9092": "kafka", "tcp/16380": "redis",
+		"tcp/3306/" + private: "mysql", "tcp/2181/" + pod: "zookeeper",
+	} {
+		n := byKey(t, o, KindMiddleware, key)
+		if n.Attrs[AttrSubtype] != want || n.Owner != self.Ref {
+			t.Errorf("%s: %+v, want %s on the host", key, n, want)
+		}
+		mustEdge(t, o, n, self, RunsOn)
+	}
+	if n := len(nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware })); n != 5 {
+		t.Errorf("middleware nodes = %d, want 5", n)
+	}
+	redis := byKey(t, o, KindMiddleware, "tcp/16380")
+	if redis.Name != "redis@DB-Host-07:16380" || redis.Attrs[AttrAddress] != "0.0.0.0:16380" {
+		t.Errorf("published redis = %+v", redis)
+	}
+	mustEdge(t, o, redis, byKey(t, o, KindContainer, docker), RunsOn)
+	if mysql := byKey(t, o, KindMiddleware, "tcp/3306/"+private); mysql.Name != "mysql@db:3306" {
+		t.Errorf("unpublished mysql = %+v", mysql)
+	}
+	mustEdge(t, o, byKey(t, o, KindMiddleware, "tcp/2181/"+pod), byKey(t, o, KindContainer, pod), RunsOn)
+
+	// The host's sockets: its own and the published one, never one only a container's networks reach.
+	var ports []string
+	for _, l := range self.Attrs["listeners"].([]map[string]any) {
+		ports = append(ports, fmt.Sprintf("%v:%v:%v", l["address"], l["port"], l["process"]))
+	}
+	got := strings.Join(ports, " ")
+	for _, want := range []string{"0.0.0.0:5432:postgres", ":::9092:kafka.Kafka", "0.0.0.0:16380:docker-proxy", "0.0.0.0:16380:redis-server", ":::16380:redis-server"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("listeners %q lack %q", got, want)
+		}
+	}
+	if strings.Contains(got, ":3306:") || strings.Contains(got, ":2181:") || strings.Contains(got, ":6379:") {
+		t.Errorf("listeners %q hold a socket only a container reaches", got)
+	}
+
+	// Without the container list the published port is not known: the socket stays the container's.
+	seen.Containers, seen.Missing = nil, map[string]string{"containers": edgeproto.MissingNotEnabled}
+	o = derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
+	if n := byKey(t, o, KindMiddleware, "tcp/6379/"+docker); n.Name != "redis@dddddddddddd:6379" {
+		t.Errorf("redis without the container list = %+v", n)
+	}
+}
+
+func TestMiddlewareForJavaPrograms(t *testing.T) {
+	for process, want := range map[string]string{
+		"kafka.Kafka": "kafka", "org.apache.zookeeper.server.quorum.QuorumPeerMain": "zookeeper",
+		"com.starrocks.StarRocksFE": "starrocks", "starrocks_be": "starrocks", "org.elasticsearch.bootstrap.Elasticsearch": "elasticsearch",
+		"java": "", "com.example.OrderService": "", "app.jar": "",
+	} {
+		if got, _, _ := MiddlewareForProcess(process); got != want {
+			t.Errorf("%s: %q, want %q", process, got, want)
 		}
 	}
 }

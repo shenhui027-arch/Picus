@@ -370,7 +370,8 @@
       "loopback_only": "只监听本机回环地址",
       "edge_unavailable": "读不到所在主机的 Edge 数据",
       "no_host": "不知道它在哪台主机上",
-      "not_tcp": "不是 TCP 服务，无法按监听端口判断"
+      "not_tcp": "不是 TCP 服务，无法按监听端口判断",
+      "in_container": "只在容器里监听，端口没有发布到主机（或没开容器采集看不到端口映射），无法按主机的监听端口判断"
     },
     "jump": {
       "metrics": "指标",

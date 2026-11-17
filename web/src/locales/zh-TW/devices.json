@@ -370,7 +370,8 @@
       "loopback_only": "只監聽本機迴環地址",
       "edge_unavailable": "讀不到所在主機的 Edge 資料",
       "no_host": "不知道它在哪台主機上",
-      "not_tcp": "不是 TCP 服務，無法按監聽埠判斷"
+      "not_tcp": "不是 TCP 服務，無法按監聽埠判斷",
+      "in_container": "只在容器裡監聽，埠沒有釋出到主機（或沒開容器採集看不到埠對映），無法按主機的監聽埠判斷"
     },
     "jump": {
       "metrics": "指標",

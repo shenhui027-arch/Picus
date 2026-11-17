@@ -79,13 +79,17 @@ type HostObservation struct {
 }
 
 // Listener is a socket accepting connections. PID is 0 and Process empty when the Edge may not
-// see the owner (it runs unprivileged and the socket belongs to another user).
+// see the owner (another user's socket, without the capabilities to inspect other processes).
+// Process is the process name; for a JVM, the main class or jar it runs ("kafka.Kafka").
 type Listener struct {
 	Protocol string `json:"protocol"` // "tcp" or "udp"
 	Address  string `json:"address"`  // bound IP; "0.0.0.0" or "::" for every interface
 	Port     uint16 `json:"port"`
 	PID      int32  `json:"pid"`
 	Process  string `json:"process"`
+	// Container is the full id of the container whose own network namespace the socket is in;
+	// Address and Port are then as seen inside the container. Empty for the host's own sockets.
+	Container string `json:"container,omitempty"`
 }
 
 // Connection is the established TCP connections to one peer, folded: outbound ones by peer

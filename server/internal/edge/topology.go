@@ -100,9 +100,12 @@ func (c *collector) sockets(ctx context.Context) {
 		}
 	}
 	names := newProcessNames(ctx)
-	listeners, dropped := buildListeners(socks, names.name, edgeproto.MaxListeners)
+	listeners, hostDropped := buildListeners(socks, names.name, edgeproto.MaxListeners)
+	// The host's own listeners first, then those inside its containers; one cap over both.
+	listeners = append(listeners, c.containerListeners(ctx, names)...)
+	listeners, dropped := capList(listeners, edgeproto.MaxListeners)
 	c.obs.Listeners = listeners
-	c.truncated("listeners", dropped)
+	c.truncated("listeners", hostDropped+dropped)
 	conns, dropped := foldConnections(socks, names.name, edgeproto.MaxConnections)
 	c.obs.Connections = conns
 	c.truncated("connections", dropped)
@@ -273,6 +276,14 @@ func (p *processNames) name(pid int32) string {
 	var name string
 	if pr, err := process.NewProcessWithContext(p.ctx, pid); err == nil {
 		name, _ = pr.NameWithContext(p.ctx)
+		// A JVM is named after what it runs; the rest of the command line is never kept.
+		if name == "java" {
+			if args, err := pr.CmdlineSliceWithContext(p.ctx); err == nil {
+				if program := javaProgram(args); program != "" {
+					name = program
+				}
+			}
+		}
 	}
 	p.cache[pid] = name
 	return name

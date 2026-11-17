@@ -29,6 +29,9 @@ const (
 	// Reasons of an unknown liveness that the port check does not have.
 	LivenessNoHost = "no_host" // known only from traces: no source says which machine it listens on
 	LivenessNotTCP = "not_tcp" // the port check only reads TCP listeners
+	// It listens inside a container and no port of the host leads to it (not published, or no
+	// container list to say so): the host's listening ports say nothing about it.
+	LivenessInContainer = "in_container"
 )
 
 // AssetNode is a node as the resource pages show it.
@@ -76,7 +79,8 @@ type MiddlewareInstance struct {
 	// Liveness is LivenessUp, LivenessDown or LivenessUnknown, from telemetry.PortChecker on the
 	// host and port: "ok" is up; "fail" is down, except that a listener bound to loopback only is
 	// up with the reason kept; "unknown" keeps its reason. Without a host it is unknown with
-	// LivenessNoHost, on a protocol other than tcp with LivenessNotTCP.
+	// LivenessNoHost, inside a container no host port leads to with LivenessInContainer, on a protocol
+	// other than tcp with LivenessNotTCP.
 	Liveness       string     `json:"liveness"`
 	LivenessReason string     `json:"liveness_reason"`
 	Sources        []string   `json:"sources"`
@@ -601,10 +605,13 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 		instance.Environment, _ = n.row.Attrs[discover.AttrSeriesEnvironment].(string)
 	}
 	instance.PeerEndpoints = peerEndpoints(n.row.Attrs)
+	inContainer := false
 	if n.row.OwnerID != 0 {
+		// "<protocol>/<port>", or "<protocol>/<port>/<container id>" for a socket only a container's networks reach.
 		if protocol, raw, ok := strings.Cut(n.row.Key, "/"); ok && protocol != "" {
+			raw, container, _ := strings.Cut(raw, "/")
 			if port, err := strconv.Atoi(raw); err == nil {
-				instance.Protocol, instance.Port = protocol, port
+				instance.Protocol, instance.Port, inContainer = protocol, port, container != ""
 			}
 		}
 	}
@@ -634,6 +641,8 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 	switch {
 	case instance.Host == nil:
 		instance.LivenessReason = LivenessNoHost
+	case inContainer:
+		instance.LivenessReason = LivenessInContainer
 	case instance.Protocol != "tcp":
 		instance.LivenessReason = LivenessNotTCP
 	default:

@@ -18,6 +18,9 @@
 # container runtime's socket (--container-socket, or the first of the usual places that exists). The
 # Edge joins the socket's group to reach it, and whoever can use that socket can usually do anything
 # the runtime can (for Docker, that amounts to root).
+# The Edge always holds CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH to tell which process (on the host or
+# in a container) holds each listening socket: whoever takes the Edge process over can read any file
+# and inspect any process. Nothing the Edge starts holds them.
 # The Edge only dials out to the server; nothing on this machine starts listening.
 # The server replaces the two placeholders below with the SHA-256 of the binaries it ships
 # (an empty string when it ships none for that architecture).
@@ -349,8 +352,14 @@ fi
 EXEC_ARGS=""
 RW_PATHS="$STATE"
 PRIVATE_TMP=yes
-CAPS=""
-CAPS_COMMENT=""
+# Telling which process holds a listening socket means reading other users' /proc/<pid>/fd:
+# CAP_DAC_READ_SEARCH lists those directories, CAP_SYS_PTRACE resolves their entries and a
+# process's network namespace (for the sockets inside containers). Without both, no database or
+# middleware on this machine is recognized. They also let whoever takes over the Edge process read any
+# file and inspect any process, as with the Kubernetes DaemonSet; nothing the Edge starts holds them.
+CAPS="CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
+CAPS_COMMENT="# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE map listening sockets to the processes (also inside containers) that hold them.
+"
 [ -z "$ALLOW_ACTIONS" ] || EXEC_ARGS="$EXEC_ARGS --allow-actions"
 [ -z "$UNITS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-units \"$ACTION_UNITS\""
 [ -z "$DIRS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-clean-dirs \"$ACTION_CLEAN_DIRS\""
@@ -405,9 +414,9 @@ if [ -n "$ACTION_CLEAN_DIRS" ]; then
     find "$dir" -type d -exec setfacl -d -m "u:$USER_NAME:rwX" {} +
     RW_PATHS="$RW_PATHS $dir"
     if [ -k "$dir" ]; then
-      CAPS=CAP_FOWNER
-      CAPS_COMMENT="# Removing other users' files from sticky directories requires CAP_FOWNER.
-"
+      case " $CAPS " in *" CAP_FOWNER "*) ;; *) CAPS="$CAPS CAP_FOWNER" ;; esac
+      case "$CAPS_COMMENT" in *CAP_FOWNER*) ;; *) CAPS_COMMENT="$CAPS_COMMENT# Removing other users' files from sticky directories requires CAP_FOWNER.
+" ;; esac
     fi
   done
 fi
@@ -522,5 +531,6 @@ systemctl daemon-reload
 systemctl enable picus-edge.service
 systemctl restart picus-edge.service
 echo "完成。这台机器很快会出现在控制台的「全部设备」里。"
+echo "picus-edge 持有 CAP_SYS_PTRACE 和 CAP_DAC_READ_SEARCH，用来识别监听端口属于哪个进程（含容器里的进程），从而识别数据库与中间件；能控制这个进程的人可以读任意文件、查看任意进程，它启动的程序都不持有这两项能力。"
 [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
 [ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"
