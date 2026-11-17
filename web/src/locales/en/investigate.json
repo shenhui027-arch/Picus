@@ -354,5 +354,14 @@
       "postmortem": "Postmortem"
     }
   },
-  "attempt": "Attempt {{n}}"
+  "attempt": "Attempt {{n}}",
+  "agreement": {
+    "top": "Matches the top candidate",
+    "topHint": "The root cause is the candidate the algorithm ranked first.",
+    "lower": "Not the top candidate",
+    "lowerHint": "The root cause is a candidate the algorithm ranked lower; the report says, with evidence, why the first one was ruled out.",
+    "outside": "Outside the candidates",
+    "outsideHint": "The root cause is none of the algorithm's candidates; the report says, with evidence, why the first one was ruled out.",
+    "topPick": "Algorithm's top pick: {{object}}"
+  }
 }

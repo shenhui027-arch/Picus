@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"picus/internal/agent"
@@ -28,6 +29,9 @@ func TestPurgeKeepsTheReportAndWhatItPointsAt(t *testing.T) {
 	old := settled(t, fire(t, "critical"))
 	testModels.set(llmtest.NewScripted(call("query_promql", nil), submit(conclusionRootCause, "api 内存耗尽", "E1")))
 	recent := settled(t, fire(t, "critical"))
+	if old.Agreement != AgreementNoCandidates {
+		t.Errorf("a root cause without candidates stored agreement %q", old.Agreement)
+	}
 	if old.Status != StatusPending || recent.Status != StatusPending || len(old.Evidence) == 0 {
 		t.Fatalf("reports: %+v / %+v", old, recent)
 	}
@@ -89,4 +93,30 @@ func latestReport(t *testing.T, id int64) Report {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// A report keeps the object of the first candidate it was compared with, so it still names the
+// algorithm's pick once the process is purged; rca_agreement takes only the values it knows.
+func TestReportKeepsTheComparedCandidate(t *testing.T) {
+	setup(t, llmtest.NewScripted(call("query_promql", nil), call(submitName, map[string]any{
+		"conclusion": conclusionRootCause, "root_cause": "mysql-orders 连接数打满", "candidate": "C2",
+		"refutation": "查过 order-api 的指标", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "order-api 的 CPU 一直正常 [E2]"}},
+		"evidence": []map[string]string{{"ref": "E2", "finding": "连接数打满"}}, "gaps": []string{}, "actions": []map[string]string{},
+	})))
+	ranked := agent.Static{{Name: candidatesTool, Description: "根因候选", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{"verdict":"candidates","candidates":[{"id":"C1","object":"order-api"},{"id":"C2","object":"mysql-orders"}]}`}, nil
+		}}}
+	testModule.toolbox = agent.Toolbox{fakeTools, ranked}
+	r := settled(t, fire(t, "critical"))
+	if r.Status != StatusPending || r.Agreement != AgreementLower || r.TopObject != "order-api" || r.Object != "mysql-orders" {
+		t.Fatalf("report: %s %q %q %q (%s)", r.Status, r.Agreement, r.TopObject, r.Object, r.Reason)
+	}
+	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/incident/%d", r.IncidentID), nil)
+	if !strings.Contains(string(body), `"rca_top_object":"order-api"`) {
+		t.Errorf("API leaves out rca_top_object: %s", body)
+	}
+	if _, err := testPool.Exec(context.Background(), `UPDATE investigation_reports SET rca_agreement = 'maybe' WHERE id = $1`, r.ID); err == nil {
+		t.Error("rca_agreement took a value it does not know")
+	}
 }

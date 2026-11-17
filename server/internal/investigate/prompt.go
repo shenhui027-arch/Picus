@@ -42,7 +42,7 @@ const promptInvestigation = `本次任务：调查一个告警事件，找出这
 
 结论：
 - 证据足以支持一个根因时，conclusion 设为 root_cause，root_cause 用一句话写清是什么出了问题、表现在哪个对象上。
-- 有根因候选时，candidate 写选中的候选编号（根因不在候选里就留空串），refutation 写为推翻排第一的候选查了什么、结果如何，ruled_out 写没选的候选为什么不是。
+- 有根因候选时，candidate 写选中的候选编号（根因不在候选里就留空串），refutation 写为推翻排第一的候选查了什么、结果如何，ruled_out 写没选的候选为什么不是。根因不是排第一的候选时，ruled_out 里必须有它的一条，理由要带支撑它的引用号（如 [E3]）。
 - 证据不足以支持一个根因时，把 conclusion 设为 inconclusive，并在 gaps 里写明还缺什么。这比硬给一个结论好：结论会由人确认，错误的根因会把处理引向错误的方向。
 
 建议操作：
