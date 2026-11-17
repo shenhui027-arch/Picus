@@ -66,6 +66,12 @@ func TestMigrationCleansOldIdentities(t *testing.T) {
 	node("middleware", "prod/legacy/mysql/10.0.0.7/1", "legacy", `{"subtype":"mysql"}`, nil, "traces")
 	node("middleware", "prod/legacy/redis/10.0.0.8/2", "legacy", `{"subtype":"redis"}`, nil, "traces")
 	edge(b, oldLegacy, "depends_on", "2026-10-05T00:00:00Z")
+	// Of its type, but at another address: not the same instance, it stays.
+	oldOther := node("middleware", "prod/db", "db", `{"subtype":"mysql","peer_endpoints":[{"address":"10.0.0.5","port":3306}]}`, nil, "traces")
+	node("middleware", "prod/db/mysql/10.0.0.6/3306", "db", `{"subtype":"mysql"}`, nil, "traces")
+	edge(a, oldOther, "depends_on", "2026-10-09T00:00:00Z")
+	// A port no port can be: no identity from it, and the migration goes on.
+	oldHuge := node("middleware", "prod/huge", "huge", `{"subtype":"mysql","peer_endpoints":[{"address":"10.0.0.4","port":2147483648}]}`, nil, "traces")
 
 	// Machines made of containers.
 	managed := node("host", "device:7", "docker-01", `{"device_id":7}`, nil, "edge")
@@ -77,9 +83,18 @@ func TestMigrationCleansOldIdentities(t *testing.T) {
 	byPod := node("host", "auto:2", "cart-7f9c", `{"discovered":true}`, nil, "traces")
 	alias(byPod, "cart-7f9c")
 	edge(b, byPod, "runs_on", "2026-10-07T00:00:00Z")
-	gone := node("host", "auto:3", "fedcba987654", `{"discovered":true}`, nil, "traces")
-	alias(gone, "fedcba987654")
+	// A full container id is no host name (a label holds at most 63 characters): it goes.
+	gone := node("host", "auto:3", strings.Repeat("e", 64), `{"discovered":true}`, nil, "traces")
+	alias(gone, strings.Repeat("e", 64))
 	edge(b, gone, "runs_on", "2026-10-08T00:00:00Z")
+	// A short one with no container may be a real machine's name: it stays.
+	shortHex := node("host", "auto:6", "fedcba987654", `{"discovered":true}`, nil, "traces")
+	alias(shortHex, "fedcba987654")
+	// A pod name two containers share says which of them it was no more than the other: it stays.
+	node("container", strings.Repeat("d", 64), "db", `{"pod":"db-0","hostname":""}`, managed, "edge")
+	node("container", strings.Repeat("9", 64), "db", `{"pod":"db-0","hostname":""}`, managed, "edge")
+	twoPods := node("host", "auto:7", "db-0", `{"discovered":true}`, nil, "traces")
+	alias(twoPods, "db-0")
 	realHost := node("host", "auto:4", "web-01", `{"discovered":true}`, nil, "traces")
 	alias(realHost, "web-01")
 	known := node("host", "auto:5", "aaaaaaaaaaaa", `{"discovered":true}`, nil, "traces", "snmp")
@@ -97,7 +112,11 @@ func TestMigrationCleansOldIdentities(t *testing.T) {
 			t.Errorf("%s is still there", name)
 		}
 	}
-	for name, id := range map[string]int64{"new orders-db": newDB, "cache": oldCache, "legacy": oldLegacy, "web-01": realHost, "known elsewhere": known} {
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE from_id = $1 AND to_id = $2 AND first_seen_at = '2026-10-04T00:00:00Z'`, a, vipDB); n != 1 {
+		t.Error("the covered relation lost the old instance's first sighting")
+	}
+	for name, id := range map[string]int64{"new orders-db": newDB, "cache": oldCache, "legacy": oldLegacy, "web-01": realHost, "known elsewhere": known,
+		"another address": oldOther, "impossible port": oldHuge, "short hex name": shortHex, "shared pod name": twoPods} {
 		if !exists(id) {
 			t.Errorf("%s went", name)
 		}

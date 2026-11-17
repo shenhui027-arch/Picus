@@ -153,8 +153,9 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 // A socket inside a container's own network namespace (Listener.Container) is the host's socket
 // on every port the runtime publishes it on (the container list says which), as that is where it
 // is reached; it is recorded and recognized as such, and its middleware also runs on the container.
-// Unpublished, or with no container list to tell, it is reachable inside the container's networks
-// only: its middleware is keyed by the container as well and not recorded among the host's sockets.
+// When any socket of a process is visible on the host, only those visible sockets identify its
+// instance. A process with no published socket is reachable inside the container's networks only:
+// its middleware is keyed by the container as well and not recorded among the host's sockets.
 func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation) {
 	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
 	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
@@ -175,21 +176,39 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			process[key] = recs[i]
 		}
 	}
-	var ls, inside []recognized
+	groups := map[string][]recognized{}
+	var order []string
 	for i, l := range seen.Listeners {
 		rec := recs[i]
 		if best, ok := process[l.Container+"/"+strconv.Itoa(int(l.PID))]; ok && l.PID > 0 && (rec.Role == "" || rec.Role == RoleUnidentified) {
 			rec = best
 		}
 		r := recognized{Listener: l, own: int(l.Port), rec: rec}
-		if l.Container == "" {
-			ls = append(ls, r)
-		} else if published := publishedListeners(seen.Containers, l); len(published) > 0 {
-			for _, p := range published {
-				ls = append(ls, recognized{Listener: p, own: r.own, rec: r.rec})
+		key := l.Container + "/" + strconv.Itoa(int(l.PID))
+		if l.PID == 0 {
+			key += "/" + strconv.Itoa(i)
+		}
+		if _, ok := groups[key]; !ok {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], r)
+	}
+	var ls, inside []recognized
+	for _, key := range order {
+		var visible []recognized
+		for _, r := range groups[key] {
+			if r.Container == "" {
+				visible = append(visible, r)
+			} else {
+				for _, p := range publishedListeners(seen.Containers, r.Listener) {
+					visible = append(visible, recognized{Listener: p, own: r.own, rec: r.rec})
+				}
 			}
+		}
+		if len(visible) > 0 {
+			ls = append(ls, visible...)
 		} else {
-			inside = append(inside, r)
+			inside = append(inside, groups[key]...)
 		}
 	}
 	slices.SortFunc(ls, func(x, y recognized) int {
@@ -297,7 +316,8 @@ func listenerMiddleware(b *builder, self *Node, ref, key, name string, group []r
 	}
 	var ports []int
 	for _, s := range group {
-		if !slices.Contains(ports, int(s.Port)) {
+		// The ports of the main socket's protocol: the instance's key and every consumer read them as such.
+		if s.Protocol == l.Protocol && !slices.Contains(ports, int(s.Port)) {
 			ports = append(ports, int(s.Port))
 		}
 	}

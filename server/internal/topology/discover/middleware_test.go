@@ -115,3 +115,23 @@ func TestFromHostRecognitionInEveryRuntime(t *testing.T) {
 }
 
 func str(v any) string { s, _ := v.(string); return s }
+
+// A container process with only some of its ports published is one instance, reached on the host;
+// its other ports are no instance of their own.
+func TestFromHostPartlyPublishedProcess(t *testing.T) {
+	c := strings.Repeat("a", 64)
+	seen := edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 5672, PID: 10, Process: "beam.smp", Container: c},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 15672, PID: 10, Process: "beam.smp", Container: c},
+			{Protocol: "udp", Address: "0.0.0.0", Port: 5672, PID: 10, Process: "beam.smp", Container: c},
+		},
+		Containers: []edgeproto.Container{{ID: c, Name: "mq", Image: "rabbitmq:3", Runtime: "docker", State: "running",
+			Ports: []edgeproto.ContainerPort{{Protocol: "tcp", HostIP: "0.0.0.0", HostPort: 5672, ContainerPort: 5672}}}},
+	}
+	o := derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
+	mw := nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware })
+	if len(mw) != 1 || mw[0].Key != "tcp/5672" || !slices.Equal(mw[0].Attrs[AttrListenPorts].([]int), []int{5672}) {
+		t.Fatalf("middleware %+v", mw)
+	}
+}

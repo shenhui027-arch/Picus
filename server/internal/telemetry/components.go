@@ -62,8 +62,9 @@ type componentItem struct {
 	HostSystem bool                  `json:"host_system"`
 	Places     []componentPlace      `json:"places"`
 	Middleware []componentMiddleware `json:"middleware"`
-	// Monitors are the middleware instances on the same machine an exporter or a console of this
-	// component is about, MonitorsKind their subtypes (also when no instance is known).
+	// Monitors are the middleware instances an exporter or a console of this component is about,
+	// only when exactly one instance of that subtype is on its machine. MonitorsKind also keeps
+	// subtypes whose instance is not known.
 	Monitors     []componentMiddleware `json:"monitors,omitempty"`
 	MonitorsKind []string              `json:"monitors_kind,omitempty"`
 }
@@ -111,12 +112,16 @@ func (c *componentItem) at(h *HostSockets, port int) {
 		if mw, ok := middlewareAt(h, port); ok {
 			c.addMiddleware(mw)
 		}
-		// An exporter or a console is its own component; it is marked with the instances it is about.
+		// Without connection evidence, a subtype identifies an instance only when it is unique here.
 		if s, ok := socketAt(h, port); ok && s.Monitors != "" {
+			var matches []componentMiddleware
 			for _, mw := range h.Middleware {
-				if mw.Subtype == s.Monitors && !slices.ContainsFunc(c.Monitors, func(m componentMiddleware) bool { return m.ID == mw.NodeID }) {
-					c.Monitors = append(c.Monitors, componentMiddleware{mw.NodeID, mw.Name})
+				if mw.Subtype == s.Monitors && !slices.ContainsFunc(matches, func(m componentMiddleware) bool { return m.ID == mw.NodeID }) {
+					matches = append(matches, componentMiddleware{mw.NodeID, mw.Name})
 				}
+			}
+			if len(matches) == 1 && !slices.ContainsFunc(c.Monitors, func(m componentMiddleware) bool { return m.ID == matches[0].ID }) {
+				c.Monitors = append(c.Monitors, matches[0])
 			}
 			if !slices.Contains(c.MonitorsKind, s.Monitors) {
 				c.MonitorsKind = append(c.MonitorsKind, s.Monitors)

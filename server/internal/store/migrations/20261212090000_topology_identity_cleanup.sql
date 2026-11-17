@@ -6,18 +6,19 @@
 -- 1. Middleware nodes of the traces source used to be identified by environment and peer name only
 --    ("<env>/<server>"); they are now identified by environment, name, type and the address and
 --    port the calls carry ("<env>/<server>/<type>/<address>/<port>"), so the old rows sit beside
---    the new ones as duplicates. An old row is merged into the new one it was: the one of its type
---    when there is one, else the one at the single address it recorded. Its relations move over
---    (or fold into the same relation already there, keeping the earliest first sighting) and so
---    does its sighting by each source. An old row with no new one yet is given the new identity
---    in place when its type and address say what it is. One that matches several, and whose
---    relations all exist on them already, goes; any other stays as it is.
+--    the new ones as duplicates. An old row is merged only into its exact new identity: its type
+--    and single endpoint with a valid port, or its type and an explicit lack of any endpoint. Its
+--    relations move over (or fold into the same relation already there, keeping the earliest first
+--    sighting) and so does its sighting by each source. An old row with no new one yet is given
+--    that identity in place. If its relations all exist on candidates already, their earliest first
+--    sightings are kept before the old row goes; any other stays as it is.
 --
 -- 2. Before an Edge's container list was taken into account, the traces source took a container's
 --    id for the name of a machine. Machines that only the traces source knows and whose every
 --    host name is a container id (12 or 64 hexadecimal digits) or the pod or own host name of a
---    container an Edge listed are no machines: their relations move to that container when one is
---    known, and the machine goes.
+--    container an Edge listed are no machines: their relations move only when exactly one container
+--    matches. Several matches leave the machine alone. With no match, only names of 64 hexadecimal
+--    digits can be removed: they exceed a host name label's 63-character limit; 12-digit names stay.
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION pg_temp.topology_merge_node(old_id BIGINT, into_id BIGINT, take_sources BOOLEAN) RETURNS INTEGER
@@ -62,7 +63,6 @@ DO $$
 DECLARE
     old RECORD;
     candidates BIGINT[];
-    same_type BIGINT[];
     target BIGINT;
     endpoint JSONB;
     new_key TEXT;
@@ -79,20 +79,18 @@ BEGIN
         SELECT array_agg(c.id ORDER BY c.id) INTO candidates FROM topology_nodes c
          WHERE c.kind = 'middleware' AND c.owner_id IS NULL AND c.id <> old.id
            AND left(c.key, length(old.key) + 1) = old.key || '/' AND c.key ~ '^[^/]*/[^/]*/[^/]*/[^/]*/[^/]*$';
-        SELECT array_agg(c.id ORDER BY c.id) INTO same_type FROM topology_nodes c
-         WHERE c.id = ANY(COALESCE(candidates, '{}')) AND c.attrs->>'subtype' IS NOT DISTINCT FROM old.attrs->>'subtype';
         endpoint := CASE WHEN jsonb_typeof(old.attrs->'peer_endpoints') = 'array' AND jsonb_array_length(old.attrs->'peer_endpoints') = 1
                          THEN old.attrs->'peer_endpoints'->0 END;
         new_key := NULL;
-        IF old.attrs->>'subtype' IS NOT NULL AND (endpoint IS NOT NULL OR old.attrs->'peer_unaddressed' = 'true'::jsonb) THEN
+        IF old.attrs->>'subtype' IS NOT NULL AND (CASE WHEN endpoint IS NOT NULL THEN
+                CASE WHEN endpoint->>'port' ~ '^[0-9]{1,5}$' THEN (endpoint->>'port')::INTEGER BETWEEN 1 AND 65535 ELSE false END
+            ELSE old.attrs->'peer_unaddressed' = 'true'::jsonb AND COALESCE(old.attrs->'peer_endpoints', '[]'::jsonb) = '[]'::jsonb END) THEN
             new_key := old.key || '/' || replace(replace(old.attrs->>'subtype', '%', '%25'), '/', '%2F') || '/' ||
                        replace(replace(lower(COALESCE(endpoint->>'address', '')), '%', '%25'), '/', '%2F') || '/' ||
-                       CASE WHEN COALESCE((endpoint->>'port')::INTEGER, 0) > 0 THEN endpoint->>'port' ELSE '' END;
+                       COALESCE(endpoint->>'port', '');
         END IF;
         target := NULL;
-        IF cardinality(same_type) = 1 THEN
-            target := same_type[1];
-        ELSIF new_key IS NOT NULL THEN
+        IF new_key IS NOT NULL THEN
             SELECT c.id INTO target FROM topology_nodes c WHERE c.id = ANY(COALESCE(candidates, '{}')) AND c.key = new_key;
         END IF;
 
@@ -111,9 +109,19 @@ BEGIN
                    AND ((e.from_id = old.id AND k.from_id = ANY(candidates) AND k.to_id = e.to_id)
                      OR (e.to_id = old.id AND k.to_id = ANY(candidates) AND k.from_id = e.from_id))))
         THEN
+            UPDATE topology_edges k SET first_seen_at = LEAST(k.first_seen_at, covered.first_seen_at)
+              FROM (
+                SELECT k.id, min(e.first_seen_at) AS first_seen_at
+                  FROM topology_edges e JOIN topology_edges k ON k.relation = e.relation AND k.source = e.source
+                   AND ((e.from_id = old.id AND k.from_id = ANY(candidates) AND k.to_id = e.to_id)
+                     OR (e.to_id = old.id AND k.to_id = ANY(candidates) AND k.from_id = e.from_id))
+                 WHERE e.from_id = old.id OR e.to_id = old.id
+                 GROUP BY k.id
+              ) covered WHERE k.id = covered.id;
+            GET DIAGNOSTICS moved = ROW_COUNT;
             DELETE FROM topology_nodes WHERE id = old.id;
             INSERT INTO audit_log (actor, action, target, detail) VALUES ('system', 'topology.migrate.remove', 'topology_node/' || old.id,
-                jsonb_build_object('kind', 'middleware', 'name', old.name, 'key', old.key, 'covered_by', to_jsonb(candidates),
+                jsonb_build_object('kind', 'middleware', 'name', old.name, 'key', old.key, 'covered_by', to_jsonb(candidates), 'relations', moved,
                                    'reason', 'every relation is also held by the instances of the new identity'));
         END IF;
     END LOOP;
@@ -125,6 +133,7 @@ DO $$
 DECLARE
     h RECORD;
     container BIGINT;
+    container_count INTEGER;
     moved INTEGER;
 BEGIN
     FOR h IN
@@ -143,15 +152,17 @@ BEGIN
              WHERE v.name !~ '^([0-9a-f]{12}|[0-9a-f]{64})$'
                AND NOT EXISTS (SELECT 1 FROM topology_nodes c WHERE c.kind = 'container' AND c.owner_id IS NOT NULL
                                   AND (lower(c.attrs->>'pod') = v.name OR lower(c.attrs->>'hostname') = v.name)));
-        SELECT c.id INTO container FROM topology_nodes c, unnest(h.names) AS v(name)
+        SELECT min(c.id), count(*) INTO container, container_count FROM topology_nodes c
          WHERE c.kind = 'container' AND c.owner_id IS NOT NULL
-           AND (left(c.key, length(v.name)) = v.name OR lower(c.attrs->>'pod') = v.name OR lower(c.attrs->>'hostname') = v.name)
-         ORDER BY c.id LIMIT 1;
+           AND EXISTS (SELECT 1 FROM unnest(h.names) AS v(name)
+                        WHERE left(c.key, length(v.name)) = v.name OR lower(c.attrs->>'pod') = v.name OR lower(c.attrs->>'hostname') = v.name);
+        CONTINUE WHEN container_count > 1;
         IF container IS NOT NULL THEN
             moved := pg_temp.topology_merge_node(h.id, container, false);
             -- A container keeps the aliases of no machine.
             DELETE FROM topology_aliases WHERE node_id = container AND type = 'hostname' AND value = ANY(h.names);
         ELSE
+            CONTINUE WHEN EXISTS (SELECT 1 FROM unnest(h.names) AS v(name) WHERE v.name !~ '^[0-9a-f]{64}$');
             SELECT count(*) INTO moved FROM topology_edges WHERE from_id = h.id OR to_id = h.id;
             DELETE FROM topology_nodes WHERE id = h.id;
         END IF;
