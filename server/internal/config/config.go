@@ -169,6 +169,9 @@ type Investigation struct {
 	// A finished group investigation is followed up at most MaxFollowups times when related incidents
 	// join the group later (outside what it looked at, or changing the primary).
 	MaxFollowups int `yaml:"max_followups"`
+	// A fault group spanning at least ImpactObjects distinct objects is investigated automatically
+	// whatever its severity (0: severity alone decides).
+	ImpactObjects int `yaml:"impact_objects"`
 }
 
 // Fusion decides which incidents belong to one fault group (package incidents, fusion.go). A new or
@@ -318,7 +321,7 @@ func Defaults() Config {
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
-			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2},
+			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3},
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
 			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
@@ -553,6 +556,7 @@ func (c *Config) finish() error {
 		{"investigation.model_retries", c.Investigation.ModelRetries, 0, 10},
 		{"investigation.max_report_rejections", c.Investigation.MaxReportRejections, 1, 20},
 		{"investigation.max_followups", c.Investigation.MaxFollowups, 0, 10},
+		{"investigation.impact_objects", c.Investigation.ImpactObjects, 0, 100},
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},
 		{"fusion.hops", c.Fusion.Hops, 1, 4},
 		{"fusion.threshold", c.Fusion.Threshold, 1, 1000},

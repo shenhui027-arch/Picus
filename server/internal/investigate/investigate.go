@@ -78,6 +78,7 @@ type Module struct {
 	incidents                  *incidents.Service
 	convergence, convergenceP1 time.Duration
 	maxFollowups               int
+	impactObjects              int // see SetImpactObjects
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
@@ -101,7 +102,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
 		retrying: map[int64]agent.Retry{}, steering: map[int64]*agent.Steering{}, retention: defaultRetention,
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
-		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups,
+		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
@@ -418,6 +419,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 		return
 	}
+	// Only this episode: a reopened incident's earlier fault is not this one (group.go).
+	detail.Timeline = thisEpisode(detail.Timeline)
 
 	client, model, err := m.models.Default(ctx, llm.PurposeInvestigation)
 	if errors.Is(err, llm.ErrNoModel) {

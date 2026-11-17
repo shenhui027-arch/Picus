@@ -196,6 +196,7 @@ func run(log *slog.Logger, path string) error {
 	// People's word on replies and reports: corrections of reports become cases, of replies site note candidates.
 	feedbackModule := feedback.New(pool, feedback.Deps{Conversations: assistantModule, Reports: investigateModule, Cases: knowledgeModule, Notes: siteNotesModule}, log)
 	investigateModule.SetGrouping(cfg.Investigation.ConvergenceWait, cfg.Investigation.ConvergenceWaitP1, cfg.Investigation.MaxFollowups)
+	investigateModule.SetImpactObjects(cfg.Investigation.ImpactObjects)
 	investigateModule.Watch(incidentService)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,

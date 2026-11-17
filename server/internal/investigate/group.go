@@ -37,6 +37,7 @@ const (
 	DefaultConvergenceWait   = 45 * time.Second
 	DefaultConvergenceWaitP1 = 20 * time.Second
 	DefaultMaxFollowups      = 2
+	DefaultImpactObjects     = 3
 
 	triggerFollowup = "followup"
 	// reasonConverging is the reason code of a group investigation waiting for related alerts.
@@ -152,7 +153,7 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, r
 	switch {
 	case !settings.Enabled:
 		skip.reasonCode, skip.reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
-	case !slices.Contains(settings.Severities, group.Severity):
+	case !slices.Contains(settings.Severities, group.Severity) && !m.wide(group):
 		skip.reasonCode, skip.reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", group.Severity)
 	case flapping:
 		skip.reasonCode, skip.reason = "flapping", "这是反复触发又很快自愈的告警，单独出现时不自动调查。需要时可以点「发起调查」"
@@ -466,4 +467,42 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 		}
 	}
 	return c, nil
+}
+
+// SetImpactObjects sets how many distinct objects a fault group must span to be investigated whatever
+// its severity (0: severity alone decides). Call it before the queue starts.
+func (m *Module) SetImpactObjects(n int) { m.impactObjects = max(n, 0) }
+
+// wide says whether the group spans enough distinct objects to be investigated even when none of its
+// incidents is severe enough on its own: many low-severity alerts on different objects at once
+// (latency, backlog, host load) are often one real fault.
+func (m *Module) wide(group *incidents.Group) bool {
+	if m.impactObjects == 0 {
+		return false
+	}
+	objects := map[string]bool{}
+	for _, gm := range group.Members {
+		key := gm.ObjectKind + ":" + strings.ToLower(gm.Object)
+		if gm.Object == "" {
+			key = "service:" + strings.ToLower(gm.Service)
+			if gm.Service == "" {
+				key = fmt.Sprintf("incident:%d", gm.ID)
+			}
+		}
+		objects[key] = true
+	}
+	return len(objects) >= m.impactObjects
+}
+
+// thisEpisode keeps the timeline entries of the episode under investigation: an incident that
+// recovered and fired again is a new fault, and what happened in the earlier one must not leak into
+// this investigation. The timeline is newest first; the episode begins with the alert that reopened
+// the incident, written just before the reopening line.
+func thisEpisode(timeline []incidents.TimelineEntry) []incidents.TimelineEntry {
+	for i, e := range timeline {
+		if e.Kind == "system" && e.Text == incidents.TimelineReopened {
+			return timeline[:min(i+2, len(timeline))]
+		}
+	}
+	return timeline
 }

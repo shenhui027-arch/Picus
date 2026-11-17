@@ -257,9 +257,17 @@ func TestLateJoinersAreFollowedUpWithinALimit(t *testing.T) {
 	}
 }
 
-// A reopened incident is investigated again: the earlier report was of an earlier episode.
+// A reopened incident is investigated again, and only this episode is told: the earlier fault's
+// timeline stays out of it.
 func TestReopenedIncidentIsInvestigatedAgain(t *testing.T) {
-	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("api") }))
+	var mu sync.Mutex
+	var messages []string
+	setup(t, llmtest.NewFunc(func(_ int, req llm.Request) llmtest.Step {
+		mu.Lock()
+		messages = append(messages, req.Messages[0].Text)
+		mu.Unlock()
+		return gapsOnly("api")
+	}))
 	service := unique("checkout")
 	start := time.Now().Add(-time.Hour)
 	a := alert(t, "ErrorRate", start, false, "service", service, "severity", "critical")
@@ -269,6 +277,32 @@ func TestReopenedIncidentIsInvestigatedAgain(t *testing.T) {
 	waitUntil(t, "a second report", func() bool { return len(groupReportsOf(t, a)) == 2 })
 	if again := settled(t, a); again.ID == first.ID || again.Trigger != "auto" {
 		t.Fatalf("again: %+v", again)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(messages) != 2 || !strings.Contains(messages[0], "事件创建") || strings.Contains(messages[1], "事件创建") ||
+		strings.Contains(messages[1], "全部告警已恢复") || !strings.Contains(messages[1], "事件重开") {
+		t.Fatalf("second investigation was told the earlier episode:\n%s", messages[len(messages)-1])
+	}
+}
+
+// Many low-severity alerts on different objects at once are investigated as one fault even though
+// none of them is severe enough on its own.
+func TestWideGroupIsInvestigatedWhateverItsSeverity(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("queue") }))
+	cluster := unique("queue")
+	now := time.Now().Add(-time.Minute)
+	first := alert(t, "Backlog", now, false, "instance", "q-1."+cluster+":9092", "cluster", cluster, "severity", "warning")
+	if r := settled(t, first); r.Status != StatusSkipped || r.ReasonCode != "severity_off" {
+		t.Fatalf("one object: %+v", r)
+	}
+	alert(t, "Backlog", now.Add(time.Second), false, "instance", "q-2."+cluster+":9092", "cluster", cluster, "severity", "warning")
+	if got := len(groupReportsOf(t, first)); got != 1 {
+		t.Fatalf("two objects: %d reports", got)
+	}
+	alert(t, "Latency", now.Add(2*time.Second), false, "instance", "q-3."+cluster+":9092", "cluster", cluster, "severity", "warning")
+	if r := settled(t, first); r.Trigger != "auto" || r.Status == StatusSkipped {
+		t.Fatalf("three objects: %+v", r)
 	}
 }
 
