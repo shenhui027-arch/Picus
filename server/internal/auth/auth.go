@@ -55,10 +55,11 @@ func (u User) Can(minRole string) bool {
 }
 
 type Service struct {
-	pool           *pgxpool.Pool
-	limiter        *loginLimiter
-	onDisable      []func(ctx context.Context, tx pgx.Tx, actor, username string) error
-	onAdminRevoked []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	pool            *pgxpool.Pool
+	limiter         *loginLimiter
+	onDisable       []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	onAdminRevoked  []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	onPasswordReset []func(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
@@ -162,20 +163,37 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 		return "", User{}, ErrInvalidCredentials
 	}
 	s.limiter.reset(attempts)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", User{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var stored string
+	if err := tx.QueryRow(ctx,
+		`SELECT password_hash, disabled, initial_password, must_change_password FROM users WHERE id = $1 FOR UPDATE`, user.ID,
+	).Scan(&stored, &disabled, &user.InitialPassword, &user.MustChangePassword); err != nil {
+		return "", User{}, fmt.Errorf("lock user: %w", err)
+	}
+	if stored != hash || disabled {
+		return "", User{}, ErrInvalidCredentials
+	}
 	token, err := randomToken(32)
 	if err != nil {
 		return "", User{}, err
 	}
 	// Expired sessions are swept here rather than by a background task: logins are the only
 	// thing that adds rows, so the table cannot grow without this running.
-	if _, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
 		return "", User{}, fmt.Errorf("delete expired sessions: %w", err)
 	}
-	_, err = s.pool.Exec(ctx,
+	_, err = tx.Exec(ctx,
 		`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
 		hashToken(token), user.ID, time.Now().Add(sessionTTL))
 	if err != nil {
 		return "", User{}, fmt.Errorf("create session: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", User{}, err
 	}
 	return token, user, nil
 }

@@ -18,6 +18,8 @@ var (
 	ErrSelfForbidden = errors.New("not allowed on your own account")
 	// ErrLastAdmin means the change would leave no enabled administrator.
 	ErrLastAdmin = errors.New("the last enabled administrator cannot be changed this way")
+	// ErrFactoryPassword means a reset tried to reuse the factory password.
+	ErrFactoryPassword = errors.New("cannot reset to the factory password")
 )
 
 // UserRow is a user as the user management page lists it.
@@ -40,6 +42,12 @@ type UserChange struct {
 // so other modules can withdraw what that user holds. Register at startup, before serving.
 func (s *Service) OnUserDisabled(hook func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
 	s.onDisable = append(s.onDisable, hook)
+}
+
+// OnPasswordReset registers a hook that runs in the reset transaction after sessions are deleted.
+// An error from a hook rolls back the whole reset. Register at startup, before serving.
+func (s *Service) OnPasswordReset(hook func(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error) {
+	s.onPasswordReset = append(s.onPasswordReset, hook)
 }
 
 // OnAdminRevoked registers a hook inside the transaction that demotes or disables an active
@@ -227,6 +235,9 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 // ResetPassword sets a new password the user must change at next login (MustChangePassword), and
 // ends all their sessions. It is no longer the factory password, so InitialPassword goes off.
 func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, password string) error {
+	if password == defaultAdminPassword {
+		return ErrFactoryPassword
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
@@ -252,6 +263,11 @@ func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, passw
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 		return fmt.Errorf("end sessions: %w", err)
+	}
+	for _, hook := range s.onPasswordReset {
+		if err := hook(ctx, tx, actor.Username, id, username); err != nil {
+			return err
+		}
 	}
 	if err := AuditDetailIn(ctx, tx, actor.Username, "user.password.reset", username, nil); err != nil {
 		return fmt.Errorf("audit: %w", err)

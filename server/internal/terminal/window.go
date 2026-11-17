@@ -70,25 +70,30 @@ func scopeProblem(w Window, scope *edgeproto.TerminalScope) string {
 func (m *Module) void(ctx context.Context, id int64, reason, by string) (waits []chan struct{}, ok bool, err error) {
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var err error
-		if ok, err = endWindow(ctx, tx, id, reason, by); err != nil || !ok {
-			return err
-		}
-		if err := actions.EndTerminalWindow(ctx, tx, id, reason, by); err != nil {
-			return err
-		}
-		w, err := getWindow(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		return auth.AuditDetailIn(ctx, tx, by, "terminal.window.end", windowTarget(id), map[string]any{
-			"device": w.DeviceName, "device_id": w.DeviceID, "username": w.Username, "approved_by": w.ApprovedBy, "reason": reason,
-			"sessions": w.SessionCount, "transfers": w.TransferCount, "transferred_bytes": w.TransferredBytes,
-		})
+		ok, err = endWindow(ctx, tx, id, reason, by)
+		return err
 	})
 	if err != nil || !ok {
 		return nil, false, err
 	}
 	return m.signalEnded(id, reason, by), true, nil
+}
+
+// VoidWindowsOf ends the user's active windows in the password reset transaction. The watcher
+// signals running connections after the ended windows become visible on commit.
+func (m *Module) VoidWindowsOf(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error {
+	list, err := activeWindows(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, w := range list {
+		if w.UserID == userID {
+			if _, err := endWindow(ctx, tx, w.ID, windowUserRevoked, actor); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // voidQuietly is void for the places that refuse something anyway: a failure is only logged.
@@ -123,8 +128,24 @@ func (m *Module) watch(interval time.Duration) {
 	}
 }
 
-// check looks at every active window once. A lookup that fails voids nothing.
+// check signals running connections whose window ended, then looks at every active window once.
+// A lookup that fails voids nothing.
 func (m *Module) check(ctx context.Context) error {
+	m.mu.Lock()
+	ids := make([]int64, 0, len(m.windows))
+	for id := range m.windows {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		w, err := getWindow(ctx, m.pool, id)
+		if err != nil {
+			return err
+		}
+		if !w.active() {
+			m.signalEnded(id, w.EndReason, w.EndedBy)
+		}
+	}
 	list, err := activeWindows(ctx, m.pool)
 	if err != nil || len(list) == 0 {
 		return err

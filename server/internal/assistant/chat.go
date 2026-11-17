@@ -221,7 +221,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	active := m.replies.track(id, cancel)
+	active := m.replies.track(id, user.ID, cancel)
 	defer m.replies.untrack(active)
 
 	turn, err := begin(ctx, model.Name)

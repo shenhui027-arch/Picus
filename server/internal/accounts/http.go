@@ -220,6 +220,8 @@ func (m *Module) failed(w http.ResponseWriter, r *http.Request, err error) bool 
 		httpapi.WriteErrorCode(w, http.StatusConflict, "users.username_taken", "用户名已被使用")
 	case errors.Is(err, auth.ErrSelfForbidden):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "users.self_forbidden", "不能对自己的账号执行这个操作")
+	case errors.Is(err, auth.ErrFactoryPassword):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "users.password_factory", "不能把口令重置为出厂口令")
 	case errors.Is(err, auth.ErrLastAdmin):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "users.last_admin", "系统至少要保留一个可用的管理员")
 	default:

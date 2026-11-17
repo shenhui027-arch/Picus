@@ -182,6 +182,8 @@ func run(log *slog.Logger, path string) error {
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
 	siteNotesModule := sitenotes.New(pool, log)
 	assistantModule.SetSiteNotes(siteNotesModule.Section)
+	authService.OnPasswordReset(terminalModule.VoidWindowsOf)
+	authService.OnPasswordReset(assistantModule.StopRepliesOf)
 	assistantModule.SetLanguage(cfg.Server.ReportLanguage)
 	wireTrace(knowledgeModule, assistantModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM

@@ -67,6 +67,10 @@ func TestResetPasswordMustBeChangedAndIsNotTheFactoryPassword(t *testing.T) {
 	if !ops.MustChangePassword || ops.InitialPassword {
 		t.Fatalf("new account: %+v", ops)
 	}
+	// The factory password is no reset password: the startup check tells the factory account by it.
+	if err := service.ResetPassword(ctx, actor, ops.ID, defaultAdminPassword); !errors.Is(err, ErrFactoryPassword) {
+		t.Fatalf("reset to the factory password: %v", err)
+	}
 
 	token, user, err := service.Login(ctx, "ops", "secret-1", "10.0.0.2")
 	if err != nil {

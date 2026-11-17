@@ -92,7 +92,8 @@
     "self_forbidden": "不能對自己做這個操作",
     "last_admin": "至少要保留一個啟用的管理員",
     "invalid_display_name": "顯示名不能包含控制字元",
-    "reserved_username": "這個使用者名稱是系統保留的，請換一個"
+    "reserved_username": "這個使用者名稱是系統保留的，請換一個",
+    "password_factory": "不能把口令重置為出廠口令"
   },
   "unbindIm": {
     "title": "解除 {{user}} 的 {{platform}} 繫結？",
