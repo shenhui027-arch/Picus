@@ -147,6 +147,9 @@ type requester struct {
 // else is refused.
 const MaxReason = maxReason
 
+// MaxReasonFull is how many characters of an AI proposal's reason are kept in Request.ReasonFull.
+const MaxReasonFull = maxReasonFull
+
 // ProposeFromAI files a pending request the AI suggests. A still-pending request for the same device, action and params is returned instead of a new one (existing = true).
 //
 // The requester is the person the AI worked for, so asking the AI to propose does not get around

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/actions"
@@ -139,7 +140,12 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 			}
 			if req.ReasonFull != "" {
 				out["reason_shortened"] = true
-				out["reason_note"] = fmt.Sprintf("原因超过 %d 字，审批单上显示前 %d 字，全文附在审批单详情里。", actions.MaxReason, actions.MaxReason)
+				if utf8.RuneCountInString(a.Reason) > actions.MaxReasonFull {
+					out["reason_full_cut"] = true
+					out["reason_note"] = fmt.Sprintf("原因超过 %d 字，审批单上显示前 %d 字，详情里也只保留前 %d 字；完整依据请写在给用户的回答里。", actions.MaxReason, actions.MaxReason, actions.MaxReasonFull)
+				} else {
+					out["reason_note"] = fmt.Sprintf("原因超过 %d 字，审批单上显示前 %d 字，全文附在审批单详情里。", actions.MaxReason, actions.MaxReason)
+				}
 			}
 			return result(out, summary)
 		},

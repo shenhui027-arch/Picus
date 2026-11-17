@@ -116,4 +116,14 @@ func TestProposeActionTellsWhatTheRequestNeeds(t *testing.T) {
 		!strings.Contains(res.Summary, "当前没有可用的审批人") || !strings.Contains(res.Content, `"reason_shortened":true`) {
 		t.Fatalf("nobody to approve: %s / %s %v", res.Content, res.Summary, err)
 	}
+	if strings.Contains(res.Content, "reason_full_cut") {
+		t.Errorf("a reason within the whole-reason limit is marked cut: %s", res.Content)
+	}
+
+	// A reason past what the details keep is not called whole there.
+	long, _ := json.Marshal(map[string]any{"action": "files.cleanup", "device_id": 3, "reason": strings.Repeat("长", actions.MaxReasonFull+1)})
+	res, err = alone.Run(context.Background(), op, long)
+	if err != nil || !strings.Contains(res.Content, `"reason_full_cut":true`) || strings.Contains(res.Content, "全文附在") {
+		t.Fatalf("a reason cut in the details too: %s %v", res.Content, err)
+	}
 }
