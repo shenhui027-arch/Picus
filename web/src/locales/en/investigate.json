@@ -41,6 +41,7 @@
   "related": {
     "title": "Concurrent alerts",
     "outside": "outside the group",
+    "signal": "concurrent signal (e.g. a restart)",
     "relation": {
       "cause": "Cause",
       "symptom": "Symptoms of the same cause",

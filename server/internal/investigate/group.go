@@ -534,6 +534,12 @@ func seenMembers(d incidentDetail, steps []agent.Step) []int64 {
 			seen[gm.ID] = true
 		}
 	}
+	// Everything the concurrent alerts showed it, in the group or not (related.go).
+	if view, _, ok := lastConcurrent(steps); ok {
+		for _, a := range append(slices.Clone(view.InGroup), view.Outside...) {
+			seen[a.ID] = true
+		}
+	}
 	for _, s := range steps {
 		if s.Kind != agent.StepSteer || s.Name != agent.SteerSystemName {
 			continue

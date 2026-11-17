@@ -20,10 +20,19 @@ function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number;
     <li className="ui-reveal flex flex-col gap-1 border-t border-panel-2 py-2 first:border-t-0">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {inc && <SeverityBadge severity={inc.severity} />}
-        <Link to={`/incidents/${item.incident_id}`} className="min-w-0 font-medium text-fg hover:underline">
-          {inc ? inc.title : `#${item.incident_id}`}
-        </Link>
-        <span className="text-xs text-dim">#{item.incident_id}{inc?.object ? ` · ${inc.object}` : ''}{!item.in_group && ` · ${t('related.outside')}`}</span>
+        {item.signal_id ? (
+          <>
+            <span className="min-w-0 font-medium text-fg">{item.subject || item.signal_id}</span>
+            <span className="text-xs text-dim">{t('related.signal')}</span>
+          </>
+        ) : (
+          <>
+            <Link to={`/incidents/${item.incident_id}`} className="min-w-0 font-medium text-fg hover:underline">
+              {inc ? inc.title : `#${item.incident_id}`}
+            </Link>
+            <span className="text-xs text-dim">#{item.incident_id}{inc?.object ? ` · ${inc.object}` : ''}{!item.in_group && ` · ${t('related.outside')}`}</span>
+          </>
+        )}
         {item.effect && <span className="text-xs text-muted">{t(`related.effect.${item.effect}`)}</span>}
         {item.decision && <span className="text-xs text-dim">{t(`related.decision.${item.decision}`, { name: item.decided_by_name })}</span>}
       </span>
@@ -64,7 +73,7 @@ export function RelatedAlerts({ reportId, canOperate, heading }: { reportId: num
                 {t(`related.relation.${relation}`)} <span className="text-dim">{group.length}</span>
               </h4>
               <ul className="text-[13px]">
-                {group.map(item => <Row key={item.incident_id} item={item} reportId={reportId} canOperate={canOperate} />)}
+                {group.map(item => <Row key={`${item.incident_id}-${item.signal_id}`} item={item} reportId={reportId} canOperate={canOperate} />)}
               </ul>
             </section>
           );

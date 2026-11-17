@@ -190,7 +190,7 @@ func TestNoConcurrentAlertsIsOneSentence(t *testing.T) {
 	settled(t, id)
 	mu.Lock()
 	defer mu.Unlock()
-	if !strings.Contains(first, "除本事件外没有其他告警或事件") {
+	if !strings.Contains(first, "除本事件外没有其他告警") {
 		t.Fatalf("first request:\n%s", first)
 	}
 }
@@ -198,5 +198,55 @@ func TestNoConcurrentAlertsIsOneSentence(t *testing.T) {
 func TestDelegateBriefNamesTheGroup(t *testing.T) {
 	if delegateBrief(incidentDetail{}) != "" {
 		t.Fatal("brief without a group")
+	}
+}
+
+type fakeSignals struct{ asked []string }
+
+func (f *fakeSignals) Signals(_ context.Context, from, to time.Time, objects []string) ([]Signal, error) {
+	f.asked = objects
+	up := from.Add(31 * time.Minute)
+	return []Signal{{ID: "restart:7", Kind: "restart", Object: "worker-svc", At: from.Add(30 * time.Minute), EndAt: &up,
+		Summary: "进程被杀后 10 秒内被拉起", Cause: "killed by signal 9"}}, nil
+}
+
+// Signals that are not alerts (a restart) come with the concurrent alerts and can be judged by id;
+// an unknown id is sent back.
+func TestSignalsAreShownAndJudged(t *testing.T) {
+	var mu sync.Mutex
+	var first string
+	model := llmtest.NewFunc(func(n int, req llm.Request) llmtest.Step {
+		mu.Lock()
+		if first == "" {
+			first = allText(req)
+		}
+		mu.Unlock()
+		if n == 0 {
+			return judge(map[string]any{"signal_id": "restart:99", "relation": RelationCause, "reason": "猜的", "refs": []string{}})
+		}
+		return judge(map[string]any{"signal_id": "restart:7", "relation": RelationSymptom, "reason": "被拉起的进程是受影响的一方", "refs": []string{"E1"}})
+	})
+	setup(t, model)
+	signals := &fakeSignals{}
+	testModule.noConcurrentPrefetch = false
+	testModule.SetSignals(signals)
+	defer testModule.SetSignals(nil)
+	service := unique("worker-svc")
+	id := alert(t, "ErrorRate", time.Now().Add(-time.Minute), false, "service", service, "severity", "critical")
+	report := settled(t, id)
+	mu.Lock()
+	text := first
+	mu.Unlock()
+	if !strings.Contains(text, `"signals"`) || !strings.Contains(text, "restart:7") || !strings.Contains(text, "killed by signal 9") {
+		t.Fatalf("first request lacks the signal")
+	}
+	if !strings.Contains(strings.Join(signals.asked, ","), service) {
+		t.Fatalf("signal source asked about %v", signals.asked)
+	}
+	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/related", report.ID), nil)
+	items := decode[relatedView](t, body).Items
+	if status != http.StatusOK || len(items) != 1 || items[0].SignalID != "restart:7" || items[0].IncidentID != 0 ||
+		items[0].Relation != RelationSymptom || !strings.Contains(items[0].Subject, "worker-svc") {
+		t.Fatalf("judgments: %d %s", status, body)
 	}
 }

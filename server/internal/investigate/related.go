@@ -55,25 +55,28 @@ const promptFusion = `同期告警（融合分析）：
 - 时间上先发生不等于原因；规则归组只说明可能相关，不说明因果；拓扑上依赖关系的方向、指标和日志的先后才是依据。
 - 标为反复自愈（flapping）的告警是环境里经常出现又很快恢复的抖动，默认不当作根因或前置信号，除非本次有独立证据表明它这次不同。
 - 组外的告警如果你认为相关，也要写进 related 说出来；组内你认为无关的，标 unrelated 并说明依据（系统不会自动移出，由人确认）。
+- 同期告警结果里的 signals 是告警之外的事实信号（例如进程、容器、Pod 退出后被重新拉起的记录：挂掉与拉起时间、原因、是否人为）。进程确实退出过是事实，不要因为恢复得快就按反复自愈的抖动降权；但它在时间上靠前也不等于是根因，要用依赖关系和其他证据判断。与本次故障有关的信号也写进 related（用 signal_id）。
 - 提交 submit_report 时在 related 里逐条交代：故障组内除本次调查的事件外，每个成员都必须有一条（判断不了就写 unknown 和缺什么）；incident_id 只能取同期告警结果里出现过的事件编号。`
 
 // relatedEntry is one judgment in submit_report.
 type relatedEntry struct {
 	IncidentID int64    `json:"incident_id"`
+	SignalID   string   `json:"signal_id"` // instead of incident_id: a concurrent signal (a restart, ...)
 	Relation   string   `json:"relation"`
 	Reason     string   `json:"reason"`
 	Refs       []string `json:"refs"`
 }
 
 const relatedDescription = `
-- related：同期告警的判断，格式为 [{"incident_id":12,"relation":"symptom","reason":"…","refs":["E3"]}]。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了，reason 写缺什么）；reason 用 {{language}} 写依据；refs 可选，是支撑这条判断的引用号。故障组内除本次调查的事件外每个成员都要有一条；incident_id 必须出现在本次 concurrent_alerts 的结果里。`
+- related：同期告警的判断，格式为 [{"incident_id":12,"relation":"symptom","reason":"…","refs":["E3"]}]。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了，reason 写缺什么）；reason 用 {{language}} 写依据；refs 可选，是支撑这条判断的引用号。故障组内除本次调查的事件外每个成员都要有一条；incident_id 必须出现在本次 concurrent_alerts 的结果里。交代 signals 里的信号（如重启记录）时用 {"signal_id":"…"} 代替 incident_id。`
 
 var relatedSchema = map[string]any{
 	"type": "array", "description": "同期告警的判断：组内每个成员（本次调查的事件除外）一条，组外认为相关的也写",
 	"items": map[string]any{
-		"type": "object", "additionalProperties": false, "required": []string{"incident_id", "relation", "reason"},
+		"type": "object", "additionalProperties": false, "required": []string{"relation", "reason"},
 		"properties": map[string]any{
-			"incident_id": map[string]any{"type": "integer", "description": "concurrent_alerts 结果里的事件编号"},
+			"incident_id": map[string]any{"type": "integer", "description": "concurrent_alerts 结果里的事件编号；交代信号时不填"},
+			"signal_id":   map[string]any{"type": "string", "description": "concurrent_alerts 结果里 signals 的 id；交代事件时不填"},
 			"relation":    map[string]any{"type": "string", "enum": relations, "description": "symptom、cause、unrelated 或 unknown"},
 			"reason":      map[string]any{"type": "string", "description": "依据；unknown 时写还缺什么"},
 			"refs":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "支撑这条判断的引用号，如 E3"},
@@ -123,7 +126,47 @@ type concurrentView struct {
 	InGroup        []alertView `json:"in_group"`
 	Outside        []alertView `json:"outside"`
 	OutsideOmitted int         `json:"outside_omitted,omitempty"`
-	Note           string      `json:"note"`
+	// Signals are the other facts of the window that are not alerts (a process or container that
+	// exited and was started again, ...), earliest first.
+	Signals        []signalView `json:"signals,omitempty"`
+	SignalsOmitted int          `json:"signals_omitted,omitempty"`
+	Note           string       `json:"note"`
+}
+
+// Signal is one fact of the fault window that is not an alert, from a SignalSource: a restart of a
+// process, container or pod (it died, and was started again), or another kind later. ID is stable
+// within the source, so a judgment can name it.
+type Signal struct {
+	ID      string     `json:"id"`
+	Kind    string     `json:"kind"`   // e.g. "restart"
+	Object  string     `json:"object"` // what it happened to, by name
+	At      time.Time  `json:"at"`     // when it happened (a restart: when it died)
+	EndAt   *time.Time `json:"end_at"` // when it was over (a restart: when it was up again); nil when not
+	Summary string     `json:"summary"`
+	Cause   string     `json:"cause"`  // why, as the source knows it
+	Manual  bool       `json:"manual"` // a person did it
+}
+
+// SignalSource finds the signals of a window about the given objects (names as incidents carry them).
+type SignalSource interface {
+	Signals(ctx context.Context, from, to time.Time, objects []string) ([]Signal, error)
+}
+
+// SetSignals adds a source of concurrent signals. Call it before the queue starts.
+func (m *Module) SetSignals(s SignalSource) { m.signals = s }
+
+// maxSignals is how many signals the concurrent alerts list.
+const maxSignals = 30
+
+type signalView struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Object  string `json:"object"`
+	At      string `json:"at"`
+	EndAt   string `json:"end_at,omitempty"`
+	Summary string `json:"summary"`
+	Cause   string `json:"cause,omitempty"`
+	Manual  bool   `json:"manual,omitempty"`
 }
 
 type alertView struct {
@@ -186,10 +229,21 @@ func checkRelated(args json.RawMessage, steps []agent.Step) []string {
 	for _, a := range append(slices.Clone(view.InGroup), view.Outside...) {
 		known[a.ID] = true
 	}
+	knownSignals := map[string]bool{}
+	for _, s := range view.Signals {
+		knownSignals[s.ID] = true
+	}
 	byRef, _ := citable(steps)
 	seen := map[int64]bool{}
 	for i, e := range entries {
-		if !known[e.IncidentID] {
+		switch {
+		case e.SignalID != "" && e.IncidentID != 0:
+			bad("第 %d 条 related 只能填 incident_id 或 signal_id 其中一个", i+1)
+		case e.SignalID != "":
+			if !knownSignals[e.SignalID] {
+				bad("第 %d 条 related 的信号 %q 不在本次 concurrent_alerts 的结果里", i+1, e.SignalID)
+			}
+		case !known[e.IncidentID]:
 			bad("第 %d 条 related 的事件 #%d 不在本次 concurrent_alerts 的结果里", i+1, e.IncidentID)
 		}
 		if !slices.Contains(relations, e.Relation) {
@@ -259,10 +313,21 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time) a
 				return agent.ToolResult{}, err
 			}
 			view := concurrentViewOf(c, inc.ID, m.loc)
+			if m.signals != nil {
+				signals, err := m.signals.Signals(ctx, from, to, objectsOf(c))
+				if err != nil {
+					// The alerts stand on their own; say what could not be read.
+					view.Note += "同期的其他信号（如进程、容器重启记录）这次没能读取：" + err.Error() + "。"
+				} else {
+					view.Signals, view.SignalsOmitted = signalViews(signals, m.loc)
+				}
+			}
 			raw, _ := json.Marshal(view)
-			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条", len(view.InGroup), len(view.Outside)+view.OutsideOmitted)}
-			if len(view.Outside) == 0 && view.OutsideOmitted == 0 && !slices.ContainsFunc(view.InGroup, func(a alertView) bool { return a.ID != inc.ID }) {
-				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警或事件。", view.Window[0], view.Window[1])
+			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条，其他信号 %d 条",
+				len(view.InGroup), len(view.Outside)+view.OutsideOmitted, len(view.Signals)+view.SignalsOmitted)}
+			if len(view.Outside) == 0 && view.OutsideOmitted == 0 && len(view.Signals) == 0 &&
+				!slices.ContainsFunc(view.InGroup, func(a alertView) bool { return a.ID != inc.ID }) {
+				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警、事件或信号。", view.Window[0], view.Window[1])
 			}
 			return result, nil
 		},
@@ -336,7 +401,9 @@ func topologyText(l incidents.Link) string {
 // Judgment is one stored judgment of an investigation about a concurrent incident, with what came of it.
 type Judgment struct {
 	ReportID   int64    `json:"report_id"`
-	IncidentID int64    `json:"incident_id"`
+	IncidentID int64    `json:"incident_id"` // 0 for a signal
+	SignalID   string   `json:"signal_id"`   // a concurrent signal judged instead of an incident
+	Subject    string   `json:"subject"`     // what the signal was
 	GroupID    int64    `json:"group_id"`
 	InGroup    bool     `json:"in_group"` // was a member of the group when judged
 	Relation   string   `json:"relation"`
@@ -364,10 +431,15 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	for _, a := range view.InGroup {
 		inGroup[a.ID] = true
 	}
+	subjects := map[string]string{}
+	for _, s := range view.Signals {
+		subjects[s.ID] = strings.TrimSpace(s.Object + " " + s.Summary)
+	}
 	for _, e := range entries {
 		effect := ""
 		switch {
-		case view.GroupID == 0:
+		case view.GroupID == 0 || e.SignalID != "":
+			// A signal is only judged; it has no membership to change.
 		case inGroup[e.IncidentID] && e.Relation == RelationUnrelated:
 			effect = "suggest_remove"
 		case !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom):
@@ -381,22 +453,27 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 				}
 			}
 		}
+		incidentID := e.IncidentID
+		if e.SignalID != "" {
+			incidentID = 0
+		}
 		refs, _ := json.Marshal(orEmpty(e.Refs))
-		if _, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, refs, effect)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (report_id, incident_id) DO NOTHING`,
-			reportID, e.IncidentID, view.GroupID, inGroup[e.IncidentID], e.Relation, clip(e.Reason, maxText), string(refs), effect); err != nil {
-			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "error", err)
+		if _, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
+			reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
+			e.Relation, clip(e.Reason, maxText), string(refs), effect); err != nil {
+			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "signal", e.SignalID, "error", err)
 		}
 	}
 }
 
-const judgmentColumns = `report_id, incident_id, group_id, in_group, relation, reason, refs, effect, decision, decided_by_name, decided_at, created_at`
+const judgmentColumns = `report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, decision, decided_by_name, decided_at, created_at`
 
 func scanJudgments(rows pgx.Rows) ([]Judgment, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Judgment, error) {
 		var j Judgment
 		var refs []byte
-		err := row.Scan(&j.ReportID, &j.IncidentID, &j.GroupID, &j.InGroup, &j.Relation, &j.Reason, &refs, &j.Effect, &j.Decision, &j.DecidedByName, &j.DecidedAt, &j.CreatedAt)
+		err := row.Scan(&j.ReportID, &j.IncidentID, &j.SignalID, &j.Subject, &j.GroupID, &j.InGroup, &j.Relation, &j.Reason, &refs, &j.Effect, &j.Decision, &j.DecidedByName, &j.DecidedAt, &j.CreatedAt)
 		if err == nil {
 			err = json.Unmarshal(refs, &j.Refs)
 		}
@@ -437,6 +514,9 @@ func (m *Module) related(w http.ResponseWriter, r *http.Request, raw string) {
 	for i := range items {
 		if m.incidents == nil {
 			break
+		}
+		if items[i].IncidentID == 0 {
+			continue
 		}
 		if inc, err := m.incidents.Incident(r.Context(), items[i].IncidentID); err == nil {
 			items[i].Incident = &inc
@@ -483,7 +563,7 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 		return
 	}
 	ctx := r.Context()
-	rows, err := m.pool.Query(ctx, `SELECT `+judgmentColumns+` FROM investigation_related WHERE report_id = $1 AND incident_id = $2`, id, incidentID)
+	rows, err := m.pool.Query(ctx, `SELECT `+judgmentColumns+` FROM investigation_related WHERE report_id = $1 AND incident_id = $2 AND signal_id = ''`, id, incidentID)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -522,7 +602,7 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 	}
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE investigation_related SET decision = $3, decided_by = $4, decided_by_name = $5, decided_at = now()
-			WHERE report_id = $1 AND incident_id = $2`, id, incidentID, decision, user.Username, firstNonEmpty(user.DisplayName, user.Username)); err != nil {
+			WHERE report_id = $1 AND incident_id = $2 AND signal_id = ''`, id, incidentID, decision, user.Username, firstNonEmpty(user.DisplayName, user.Username)); err != nil {
 			return err
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "investigation.related_"+action, fmt.Sprintf("investigation:%d incident:%d", id, incidentID))
@@ -569,4 +649,40 @@ func delegateBrief(d incidentDetail) string {
 	}
 	b.WriteString("只需完成委派给你的子任务，不必判断这些事件之间的关系。")
 	return b.String()
+}
+
+// objectsOf names the objects of the concurrent alerts, for the signal source to look up.
+func objectsOf(c incidents.ConcurrentAlerts) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, it := range append(slices.Clone(c.InGroup), c.Outside...) {
+		for _, name := range []string{it.Object, it.Service} {
+			if name = strings.TrimSpace(name); name != "" && !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// signalViews orders the signals earliest first, keeping maxSignals of them: the earliest, since the
+// first sign of a fault is the one that matters; omitted counts the rest.
+func signalViews(signals []Signal, loc *time.Location) (views []signalView, omitted int) {
+	signals = slices.Clone(signals)
+	slices.SortStableFunc(signals, func(a, b Signal) int { return a.At.Compare(b.At) })
+	if len(signals) > maxSignals {
+		omitted = len(signals) - maxSignals
+		signals = signals[:maxSignals]
+	}
+	views = []signalView{}
+	for _, s := range signals {
+		v := signalView{ID: s.ID, Kind: s.Kind, Object: s.Object, At: s.At.In(loc).Format(time.RFC3339),
+			Summary: clip(s.Summary, maxTimelineText), Cause: clip(s.Cause, maxTimelineText), Manual: s.Manual}
+		if s.EndAt != nil {
+			v.EndAt = s.EndAt.In(loc).Format(time.RFC3339)
+		}
+		views = append(views, v)
+	}
+	return views, omitted
 }

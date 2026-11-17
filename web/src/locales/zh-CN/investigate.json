@@ -40,6 +40,7 @@
   "related": {
     "title": "同期告警",
     "outside": "组外",
+    "signal": "同期信号（如重启记录）",
     "relation": {
       "cause": "起因",
       "symptom": "同一根因的表现",
