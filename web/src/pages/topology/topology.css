@@ -65,6 +65,12 @@
     outline-color var(--motion-fast) var(--ease-smooth);
 }
 
+/* A node's restart mark sits beside its box: it fades with the node. */
+.topo-mark {
+  opacity: calc(var(--topo-rest, 1) * var(--topo-dim, 1));
+  transition: opacity var(--motion-base) var(--ease-smooth);
+}
+
 .topo-ring-bad { --topo-ring: var(--color-bad); }
 .topo-ring-warn { --topo-ring: var(--color-warn); }
 /* Presence. Gone: greyed, dashed, the badge says so. Kept offline: fainter still, no longer asking for

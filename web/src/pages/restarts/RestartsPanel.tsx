@@ -33,13 +33,16 @@ export function reasonText(record: RestartRecord, t: T): string {
 /** The tone of a record: abnormal ones stand out, a person's restart does not. */
 export const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : record.abnormal ? 'warn' : 'neutral');
 
-/** Why some of the window could not be watched, one short line per host and form. */
+/** Why some of the window could not be watched, one short line per host and form; the same line once. */
 export function coverageLines(coverage: Coverage, t: T): string[] {
-  return (coverage.missing ?? []).map(gap => {
+  const lines = (coverage.missing ?? []).map(gap => {
     const code = gap.reason.replace(':', '_') || 'unreported';
-    const reason = t(`restarts:coverage.reason.${code}`, { defaultValue: gap.detail || gap.reason });
+    // A cluster that could not be read says so with the cluster's own reason codes.
+    const keys = gap.form === 'pod' ? [`restarts:coverage.reason.${code}`, `errors:kube.reason.${gap.reason}`] : [`restarts:coverage.reason.${code}`];
+    const reason = t(keys, { defaultValue: gap.detail || gap.reason, resource: 'Pod', status: gap.detail ?? '' });
     return t('restarts:coverage.line', { host: gap.host_name || gap.host, form: t(`restarts:form.${gap.form}`), reason });
   });
+  return [...new Set(lines)];
 }
 
 const dotFill: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
@@ -52,8 +55,10 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
   const down = record.down_at
     ? (record.precision === 'down_upper_bound' ? t('row.downBefore', { time: clock(record.down_at) }) : t('row.down', { time: clock(record.down_at) }))
     : t('row.downUnknown');
-  const up = record.up_at ? t('row.up', { time: clock(record.up_at) }) : t('row.notUp');
-  const trigger = record.gave_up ? t('trigger.gaveUp') : t(`trigger.${record.trigger}`);
+  // Not back and not given up on: it is still down, whoever will bring it back.
+  const stillDown = !record.up_at && !record.gave_up;
+  const up = record.up_at ? t('row.up', { time: clock(record.up_at) }) : t(stillDown ? 'row.stillDown' : 'row.notUp');
+  const trigger = record.gave_up ? t('trigger.gaveUp') : stillDown ? t('row.stillDown') : t(`trigger.${record.trigger}`);
   const precision = record.precision === 'exact' ? '' : t(`precision.${record.precision}`);
   const tone = recordTone(record);
   return (
@@ -80,10 +85,10 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
           <span className="tabular-nums">{down}</span>
           <span aria-hidden className="text-dim">→</span>
           <span className="tabular-nums">{up}</span>
-          {record.downtime_ms !== null && <span className="tabular-nums text-dim">· {t('row.downtime', { duration: downtimeText(record.downtime_ms, t) })}</span>}
+          {record.downtime_ms !== null && <span className="tabular-nums text-dim">· {t(record.precision === 'down_upper_bound' ? 'row.downtimeAtLeast' : 'row.downtime', { duration: downtimeText(record.downtime_ms, t) })}</span>}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
-          <Badge tone={record.gave_up ? 'bad' : record.trigger === 'manual' ? 'neutral' : 'info'}>{trigger}</Badge>
+          <Badge tone={record.gave_up ? 'bad' : stillDown ? 'warn' : record.trigger === 'manual' ? 'neutral' : 'info'}>{trigger}</Badge>
           <Tooltip content={t(`sourceHint.${record.source}`)}>
             <span tabIndex={0} className="rounded text-xs text-dim outline-offset-2">{t(`source.${record.source}`)}</span>
           </Tooltip>
@@ -142,6 +147,7 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
             <ol aria-label={t('title')}>
               {shown.map(record => <Row key={record.id} record={record} arrived={arrived(record.id)} timezone={timezone} />)}
             </ol>
+            {data.total > items.length && <p className="px-4 pt-1 text-xs text-dim">{t('capped', { count: items.length, total: data.total })}</p>}
             {items.length > previewRows && (
               <Button size="sm" className="mx-4 mt-1 w-fit" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
                 {expanded ? t('showLess') : t('showAll', { count: items.length })}

@@ -37,7 +37,9 @@
     "total_other": "累計 {{count}} 次",
     "missed_one": "另有 {{count}} 次沒看到細節",
     "missed_other": "另有 {{count}} 次沒看到細節",
-    "incident": "事件 #{{id}}"
+    "incident": "事件 #{{id}}",
+    "stillDown": "仍中斷",
+    "downtimeAtLeast": "中斷至少 {{duration}}"
   },
   "trigger": {
     "auto": "自動拉起",
@@ -54,7 +56,7 @@
   "sourceHint": {
     "passive": "Edge 從系統日誌或容器執行時的事件流裡看到的，不改動主機配置",
     "hook": "由安裝在服務單元裡的 Picus 重啟鉤子記下",
-    "backfill": "Edge 不線上或沒執行時發生，之後從系統日誌或事件流裡讀回",
+    "backfill": "Edge 離線或沒有執行時發生，之後從系統日誌或事件流裡讀回",
     "kube": "從 Kubernetes 的容器重啟次數和上次終止狀態推導"
   },
   "precision": {
@@ -108,5 +110,7 @@
   },
   "errors": {
     "bad_query": "查詢引數不正確"
-  }
+  },
+  "capped_other": "只列出最近 {{count}} 條，共 {{total}} 條",
+  "capped_one": "只列出最近 {{count}} 條，共 {{total}} 條"
 }

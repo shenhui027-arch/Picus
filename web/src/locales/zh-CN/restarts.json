@@ -37,7 +37,9 @@
     "total_other": "累计 {{count}} 次",
     "missed_one": "另有 {{count}} 次没看到细节",
     "missed_other": "另有 {{count}} 次没看到细节",
-    "incident": "事件 #{{id}}"
+    "incident": "事件 #{{id}}",
+    "stillDown": "仍中断",
+    "downtimeAtLeast": "中断至少 {{duration}}"
   },
   "trigger": {
     "auto": "自动拉起",
@@ -108,5 +110,7 @@
   },
   "errors": {
     "bad_query": "查询参数不正确"
-  }
+  },
+  "capped_other": "只列出最近 {{count}} 条，共 {{total}} 条",
+  "capped_one": "只列出最近 {{count}} 条，共 {{total}} 条"
 }

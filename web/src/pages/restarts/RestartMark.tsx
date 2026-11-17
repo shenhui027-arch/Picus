@@ -15,16 +15,18 @@ export interface MarkData {
   last: RestartRecord;
 }
 
-/** The marks of a list of records, newest first; null when there are none. */
+/** The marks of a list of records, newest first; null when there are none. A record stands for itself and the restarts it missed, as in the summary. */
 export function markOf(records: RestartRecord[] | undefined): MarkData | null {
   if (!records || records.length === 0) return null;
-  return { count: records.length, abnormal: records.some(record => record.abnormal), last: records[0] };
+  const count = records.reduce((sum, record) => sum + 1 + record.missed, 0);
+  return { count, abnormal: records.some(record => record.abnormal), last: records[0] };
 }
 
 /** The one line that says how the last restart went: why, and when it went down and came back. */
 function lastLine(record: RestartRecord, t: ReturnType<typeof useTranslation>['t'], timezone: string | undefined): string {
-  const time = (value: string | null) => (value ? formatClock(value, timezone, true) : '?');
-  return t('mark.last', { reason: reasonText(record, t), down: time(record.down_at), up: record.up_at ? time(record.up_at) : t('row.notUp') });
+  const down = record.down_at ? formatClock(record.down_at, timezone, true) : t('row.downUnknown');
+  const up = record.up_at ? formatClock(record.up_at, timezone, true) : t(record.gave_up ? 'row.notUp' : 'row.stillDown');
+  return t('mark.last', { reason: reasonText(record, t), down, up });
 }
 
 /**
@@ -32,9 +34,10 @@ function lastLine(record: RestartRecord, t: ReturnType<typeof useTranslation>['t
  * of them was abnormal. Hover tells the last one.
  */
 export function RestartMark({ mark, days, className }: { mark: MarkData | null; /** The window the mark covers; the last 24 hours when not given. */ days?: number; className?: string }) {
-  const { t } = useTranslation('restarts');
+  // Marks sit inside pages that do not load this namespace: wait for it here rather than suspend the page.
+  const { t, ready } = useTranslation('restarts', { useSuspense: false });
   const timezone = useTimezone();
-  if (!mark) return null;
+  if (!mark || !ready) return null;
   const label = days ? t('mark.labelDays', { count: mark.count, days }) : t('mark.label', { count: mark.count });
   const last = lastLine(mark.last, t, timezone);
   return (
@@ -55,6 +58,9 @@ export function RestartMark({ mark, days, className }: { mark: MarkData | null; 
   );
 }
 
+/** When a record last moved, in ms; 0 when neither time is known. */
+const lastAt = (record: RestartRecord) => Date.parse(record.up_at ?? record.down_at ?? '') || 0;
+
 /** The topology's marks by node id; empty outside the topology page. */
 export const NodeMarks = createContext<Map<number, MarkData>>(new Map());
 
@@ -66,7 +72,7 @@ export function useNodeMarks(): Map<number, MarkData> {
     for (const object of summary?.objects ?? []) {
       if (object.node_id === null) continue;
       const seen = marks.get(object.node_id);
-      const newer = !seen || (object.last.up_at ?? object.last.down_at ?? '') > (seen.last.up_at ?? seen.last.down_at ?? '');
+      const newer = !seen || lastAt(object.last) > lastAt(seen.last);
       marks.set(object.node_id, {
         count: (seen?.count ?? 0) + object.count,
         abnormal: (seen?.abnormal ?? false) || object.abnormal > 0,

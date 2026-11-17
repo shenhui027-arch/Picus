@@ -121,16 +121,16 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
           <span className="absolute -top-2 right-1.5 rounded border border-line-strong bg-panel-2 px-1 text-[10px] leading-[14px] text-muted">{t('node.unmanagedBadge')}</span>
         )}
       </button>
-      <NodeRestartMark id={node.id} motion={data} />
+      <NodeRestartMark id={node.id} motion={data} rest={`${presenceClass[state]?.split(' ')[0] ?? ''} ${gone ? '' : rest}`} />
     </>
   );
 });
 
 /** The node's "restarted lately" mark, on its lower right edge, outside the button so it has its own hover. */
-function NodeRestartMark({ id, motion }: { id: number; motion: Motion }) {
+function NodeRestartMark({ id, motion, rest }: { id: number; motion: Motion; /** The node's fading classes, so the mark fades with it. */ rest: string }) {
   const mark = useContext(NodeMarks).get(id);
   if (!mark) return null;
-  return <RestartMark mark={mark} className={`absolute -bottom-2 right-1.5 z-[1] ${motionClass(motion)}`} />;
+  return <RestartMark mark={mark} className={`topo-mark absolute -bottom-2 right-1.5 z-[1] ${rest} ${motionClass(motion)}`} />;
 }
 
 /** A collapsed layer: one box standing for all its nodes, ringed by the worst status among them. */

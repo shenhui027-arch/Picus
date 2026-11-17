@@ -37,12 +37,14 @@
     "total_other": "{{count}} in total",
     "missed_one": "{{count}} more without detail",
     "missed_other": "{{count}} more without detail",
-    "incident": "Incident #{{id}}"
+    "incident": "Incident #{{id}}",
+    "stillDown": "still down",
+    "downtimeAtLeast": "down at least {{duration}}"
   },
   "trigger": {
     "auto": "Auto-restarted",
     "manual": "Manual",
-    "unknown": "Restarted by unknown",
+    "unknown": "Unknown trigger",
     "gaveUp": "Given up"
   },
   "source": {
@@ -108,5 +110,7 @@
   },
   "errors": {
     "bad_query": "Bad query parameters"
-  }
+  },
+  "capped_other": "Showing the latest {{count}} of {{total}}",
+  "capped_one": "Showing the latest {{count}} of {{total}}"
 }
