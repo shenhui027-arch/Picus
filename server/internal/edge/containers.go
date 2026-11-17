@@ -154,6 +154,7 @@ func capContainers(list []edgeproto.Container, budget int) (kept []edgeproto.Con
 		c.Image = capContainerString(c.Image)
 		c.Pod = capContainerString(c.Pod)
 		c.Namespace = capContainerString(c.Namespace)
+		c.Hostname = capContainerString(c.Hostname)
 		c.Runtime = capContainerString(c.Runtime)
 		if len(c.Ports) > edgeproto.MaxContainerPorts {
 			c.Ports = c.Ports[:edgeproto.MaxContainerPorts]

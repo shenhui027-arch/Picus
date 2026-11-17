@@ -278,22 +278,22 @@ func (s *store) syncContainers(ctx context.Context, hostID int64, keep []string)
 	})
 }
 
-// containers returns the runtime ids and the pod names of the containers the Edges listed.
-func (s *store) containers(ctx context.Context) (ids, pods []string, err error) {
+// containers returns the runtime ids, and the pod names and own host names, of the containers the Edges listed.
+func (s *store) containers(ctx context.Context) (ids, names []string, err error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT key, COALESCE(attrs->>'pod', '') FROM topology_nodes WHERE kind = 'container' AND owner_id IS NOT NULL AND NOT manual`)
+		`SELECT key, COALESCE(attrs->>'pod', ''), COALESCE(attrs->>'hostname', '') FROM topology_nodes WHERE kind = 'container' AND owner_id IS NOT NULL AND NOT manual`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list containers: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, pod string
-		if err := rows.Scan(&id, &pod); err != nil {
+		var id, pod, hostname string
+		if err := rows.Scan(&id, &pod, &hostname); err != nil {
 			return nil, nil, fmt.Errorf("list containers: %w", err)
 		}
-		ids, pods = append(ids, id), append(pods, pod)
+		ids, names = append(ids, id), append(names, pod, hostname)
 	}
-	return ids, pods, rows.Err()
+	return ids, names, rows.Err()
 }
 
 // forgetTracedHosts deletes the machines that only the traces source knows, as one of these host

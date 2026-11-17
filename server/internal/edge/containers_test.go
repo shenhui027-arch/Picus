@@ -43,9 +43,9 @@ func TestCollectContainers(t *testing.T) {
 				{"Id":"ccc","Names":["/k8s_POD_api-1"],"Image":"pause:3.9","State":"running","Ports":[],
 				 "Labels":{"io.kubernetes.docker.type":"podsandbox"}}]`)
 		case "/containers/bbb/json":
-			fmt.Fprint(w, `{"State":{"StartedAt":"2026-11-14T08:00:00.5Z"}}`)
+			fmt.Fprint(w, `{"State":{"StartedAt":"2026-11-14T08:00:00.5Z"},"Config":{"Hostname":"Web-Frontend"}}`)
 		case "/containers/aaa/json":
-			fmt.Fprint(w, `{"State":{"StartedAt":"0001-01-01T00:00:00Z"}}`)
+			fmt.Fprint(w, `{"State":{"StartedAt":"0001-01-01T00:00:00Z"},"Config":{"Hostname":"aaa"}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -67,11 +67,11 @@ func TestCollectContainers(t *testing.T) {
 	web, app := obs.Containers[0], obs.Containers[1] // running first
 	started := time.Date(2026, 11, 14, 8, 0, 0, 500_000_000, time.UTC)
 	if web.Name != "web" || web.Image != "nginx:1.27" || web.State != "running" || web.Runtime != "docker" ||
-		web.StartedAt == nil || !web.StartedAt.Equal(started) ||
+		web.StartedAt == nil || !web.StartedAt.Equal(started) || web.Hostname != "web-frontend" ||
 		len(web.Ports) != 1 || web.Ports[0] != (edgeproto.ContainerPort{Protocol: "tcp", HostIP: "0.0.0.0", HostPort: 8080, ContainerPort: 80}) {
 		t.Errorf("web = %+v", web)
 	}
-	if app.Name != "app" || app.Pod != "api-1" || app.Namespace != "shop" || app.State != "exited" || app.StartedAt != nil || app.Ports == nil {
+	if app.Name != "app" || app.Pod != "api-1" || app.Namespace != "shop" || app.State != "exited" || app.StartedAt != nil || app.Ports == nil || app.Hostname != "" {
 		t.Errorf("app = %+v", app)
 	}
 	if len(writes) != 0 {
@@ -100,5 +100,20 @@ func TestCollectContainers(t *testing.T) {
 	}
 	if kept, dropped := capContainers(many[:20], 0); len(kept) != 0 || dropped != 20 {
 		t.Errorf("no budget: kept %d, dropped %d", len(kept), dropped)
+	}
+}
+
+func TestOwnHostname(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	for _, c := range []struct{ hostname, machine, want string }{
+		{"Cart-1", "docker-01", "cart-1"},
+		{id[:12], "docker-01", ""},                 // the default
+		{"docker-01", "docker-01.example.com", ""}, // on the host's network
+		{"DOCKER-01.example.com", "docker-01", ""},
+		{"", "docker-01", ""},
+	} {
+		if got := ownHostname(c.hostname, id, c.machine); got != c.want {
+			t.Errorf("%q on %q: %q, want %q", c.hostname, c.machine, got, c.want)
+		}
 	}
 }

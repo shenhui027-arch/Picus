@@ -50,7 +50,8 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 			continue
 		}
 		ref := "ct:" + c.ID
-		attrs := map[string]any{AttrImage: c.Image, AttrContainerState: c.State, AttrRuntime: c.Runtime, AttrPod: c.Pod, AttrNamespace: c.Namespace}
+		attrs := map[string]any{AttrImage: c.Image, AttrContainerState: c.State, AttrRuntime: c.Runtime, AttrPod: c.Pod, AttrNamespace: c.Namespace,
+			AttrContainerHostname: c.Hostname}
 		if c.StartedAt != nil {
 			attrs[AttrStartedAt] = c.StartedAt.UTC().Format(time.RFC3339)
 		}
@@ -71,7 +72,7 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		}
 		var refs []string
 		for _, c := range seen.Containers {
-			if c.ID != "" && NewContainerNames([]string{c.ID}, []string{c.Pod}).Has(h.Host) {
+			if c.ID != "" && NewContainerNames([]string{c.ID}, []string{c.Pod, c.Hostname}).Has(h.Host) {
 				refs = append(refs, "ct:"+c.ID)
 			}
 		}
@@ -90,25 +91,28 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 }
 
 // ContainerNames are the names a process inside a known container may report as its host.name: a
-// container's full id, a prefix of it at least 12 characters long (Docker makes the 12-character
-// short id a container's host name, which the OpenTelemetry SDKs report), or the name of its pod.
-// A container's own name is not one of them: anybody may name a container after a real host.
+// container's full id, a prefix of it at least 12 characters long (Docker, containerd, CRI-O and
+// Podman make the 12-character short id a container's host name by default, which the
+// OpenTelemetry SDKs report), the host name the runtime was told to give it instead, or the name of
+// its pod (a pod's host name). A container's own name is not one of them: it is no host name, and
+// anybody may name a container after a real host.
 type ContainerNames struct {
-	ids  []string        // lower case
-	pods map[string]bool // lower case
+	ids   []string        // lower case
+	names map[string]bool // host names and pod names, lower case
 }
 
-// NewContainerNames indexes the full ids and the pod names of some containers; empty ones are skipped.
-func NewContainerNames(ids, pods []string) ContainerNames {
-	n := ContainerNames{pods: map[string]bool{}}
+// NewContainerNames indexes the full ids, and the host names and pod names, of some containers;
+// empty ones are skipped.
+func NewContainerNames(ids, names []string) ContainerNames {
+	n := ContainerNames{names: map[string]bool{}}
 	for _, id := range ids {
 		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
 			n.ids = append(n.ids, id)
 		}
 	}
-	for _, pod := range pods {
-		if pod = strings.ToLower(strings.TrimSpace(pod)); pod != "" {
-			n.pods[pod] = true
+	for _, name := range names {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+			n.names[name] = true
 		}
 	}
 	return n
@@ -120,7 +124,7 @@ func (n ContainerNames) Has(host string) bool {
 	if h == "" {
 		return false
 	}
-	if n.pods[h] {
+	if n.names[h] {
 		return true
 	}
 	for _, id := range n.ids {

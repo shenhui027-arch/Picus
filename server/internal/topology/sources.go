@@ -248,7 +248,8 @@ func (m *Module) runTraces(ctx context.Context) {
 }
 
 // containerNames are the names a process in a container or pod may report as host.name: the pods
-// the kube source last read, over every cluster, and the containers the Edges listed, as stored.
+// the kube source last read, over every cluster, and the ids, pods and own host names of the
+// containers the Edges listed, as stored.
 // It reads no cluster and asks no Edge, so a hung one never holds up the traces source; a failed
 // read of the stored containers is logged and leaves only the pods.
 func (m *Module) containerNames(ctx context.Context) discover.ContainerNames {
@@ -260,11 +261,11 @@ func (m *Module) containerNames(ctx context.Context) discover.ContainerNames {
 		}
 	}
 	m.podsMu.Unlock()
-	ids, podsOfContainers, err := m.store.containers(ctx)
+	ids, stored, err := m.store.containers(ctx)
 	if err != nil {
 		m.log.Warn("list containers for traced host names", "error", err)
 	}
-	return discover.NewContainerNames(ids, append(pods, podsOfContainers...))
+	return discover.NewContainerNames(ids, append(pods, stored...))
 }
 
 // rememberPods keeps the pod names of the clusters read this round, and forgets clusters no longer

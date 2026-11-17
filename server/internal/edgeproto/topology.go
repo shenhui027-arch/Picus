@@ -122,6 +122,9 @@ type Container struct {
 	// Pod and Namespace name the Kubernetes pod the container belongs to; empty outside Kubernetes.
 	Pod       string `json:"pod,omitempty"`
 	Namespace string `json:"namespace,omitempty"`
+	// Hostname is the host name the runtime gave the container, which its processes report as
+	// theirs; empty when it is the short id (the default) or this machine's own name (host network).
+	Hostname string `json:"hostname,omitempty"`
 }
 
 // ContainerPort maps a port of the host to a port of the container. HostPort is 0 for a port the

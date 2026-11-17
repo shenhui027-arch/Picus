@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,12 +37,14 @@ func TestTracedContainerIDsAreNoMachines(t *testing.T) {
 		Name: other, Aliases: []discover.Alias{{Type: discover.AliasHostname, Value: other}}}}})
 
 	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 7, Name: "docker-01"}, edgeproto.HostObservation{
-		Listeners:  []edgeproto.Listener{},
-		Containers: []edgeproto.Container{{ID: id, Name: "web", Runtime: "docker", State: "running"}, {ID: other + "00", Name: "x", State: "running"}},
+		Listeners: []edgeproto.Listener{},
+		Containers: []edgeproto.Container{{ID: id, Name: "web", Runtime: "docker", State: "running"}, {ID: other + "00", Name: "x", State: "running"},
+			{ID: strings.Repeat("c", 64), Name: "cart", State: "running", Hostname: "cart-1"}},
 	}, nil))
-	e.telemetry.hosts = append(e.telemetry.hosts, telemetry.ServiceHost{Service: "api", Host: id}, telemetry.ServiceHost{Service: "db", Host: other})
+	e.telemetry.hosts = append(e.telemetry.hosts, telemetry.ServiceHost{Service: "api", Host: id}, telemetry.ServiceHost{Service: "db", Host: other},
+		telemetry.ServiceHost{Service: "api", Host: "Cart-1"})
 	e.mod.runTraces(ctx)
-	if hostNamed(id[:12]) != 0 || hostNamed(id) != 0 {
+	if hostNamed(id[:12]) != 0 || hostNamed(id) != 0 || hostNamed("cart-1") != 0 {
 		t.Error("a known container's id is still a machine")
 	}
 	if hostNamed("db-01") != 1 || hostNamed(other) != 1 {
