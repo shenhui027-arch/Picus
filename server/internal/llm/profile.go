@@ -177,10 +177,11 @@ func FixedPrefix(c Client) bool {
 	return ok && f.FixedPrefix()
 }
 
-// CachesPrefix reports whether the service caches the start of requests and says how much of each
-// it served from there (catalog.Cache.HitField), as DeepSeek does on its own: a request whose start
-// changes (a tool added in the middle of a run) is read afresh, at the full price, from that point.
-func (b *clientBase) CachesPrefix() bool { return b.profile.Cache.HitField != "" }
+// CachesPrefix reports whether the service caches the start of requests on its own
+// (catalog.Cache.Automatic), as DeepSeek and OpenAI do: a request whose start changes (a tool added in
+// the middle of a run) is read afresh, at the full price, from that point. Reporting cache hits
+// (HitField) is not enough: a service that caches only what the request marks is not one.
+func (b *clientBase) CachesPrefix() bool { return b.profile.Cache.Automatic }
 
 // PrefixCacher is a Client that can say whether its service caches prefixes.
 type PrefixCacher interface{ CachesPrefix() bool }
@@ -215,11 +216,11 @@ func (b *clientBase) replayFrom(req Request) int {
 }
 
 // currentTurn is the index of the first message of the turn in progress: the one after the last
-// user message (tool results are not user messages, nor is what a person added mid-run: Steer), 0
-// when there is none.
+// user message (tool results are not user messages, nor are those added mid-run: MidTurn), 0 when
+// there is none.
 func currentTurn(messages []Message) int {
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == RoleUser && !messages[i].Steer {
+		if messages[i].Role == RoleUser && !messages[i].MidTurn {
 			return i + 1
 		}
 	}

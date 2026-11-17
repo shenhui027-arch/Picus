@@ -256,13 +256,20 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	if warnPlus > t.verdicts.LogWarnLines || gaps > 0 || len(resp.Points) == 0 {
 		return result(out, summary)
 	}
-	found := fmt.Sprintf("共 %d 行、%d 个服务，没有 warn 及以上级别的日志，%d 个时间桶都有日志、没有中断", resp.Total, k, len(resp.Points))
+	found := fmt.Sprintf("共 %d 行、%d 个服务，没有 warn 及以上级别的日志，%d 个时间桶（全部服务合计）都有日志、没有中断", resp.Total, k, len(resp.Points))
 	if warnPlus > 0 {
-		found = fmt.Sprintf("共 %d 行、%d 个服务，warn 及以上只有 %d 行，未超过阈值 %d 行，%d 个时间桶都有日志、没有中断", resp.Total, k, warnPlus, t.verdicts.LogWarnLines, len(resp.Points))
+		found = fmt.Sprintf("共 %d 行、%d 个服务，warn 及以上只有 %d 行，未超过阈值 %d 行，%d 个时间桶（全部服务合计）都有日志、没有中断", resp.Total, k, warnPlus, t.verdicts.LogWarnLines, len(resp.Points))
 	}
 	var blind []string
 	if unknown > 0 {
 		blind = append(blind, fmt.Sprintf("有 %d 行日志没有级别，按级别看不出其中有没有报错", unknown))
+	}
+	// The timeline counts all streams together: one service, or one instance of a service, falling
+	// silent hides behind the rest. A single service may still run as several instances.
+	if k > 1 {
+		blind = append(blind, fmt.Sprintf("只检查了 %d 个服务（含各自全部实例）合计的日志有没有中断，没有逐个服务、逐个实例检查；某个服务或某个实例停止输出日志时合计可能看不出", k))
+	} else {
+		blind = append(blind, "只检查了该服务全部实例合计的日志有没有中断，没有逐个实例检查；服务有多个实例时某个实例停止输出日志会被合计掩盖")
 	}
 	return concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), "Loki", found, blind...))
 }

@@ -15,6 +15,8 @@
   "evidenceGapCount": "Evidence {{evidence}} · Gaps {{gaps}}",
   "runSummary_one": "Took {{span}} · {{count}} tool call · {{ago}}",
   "runSummary_other": "Took {{span}} · {{count}} tool calls · {{ago}}",
+  "runSummaryTokens_one": "Took {{span}} · {{count}} tool call · {{input}} in / {{output}} out tokens · {{ago}}",
+  "runSummaryTokens_other": "Took {{span}} · {{count}} tool calls · {{input}} in / {{output}} out tokens · {{ago}}",
   "waited": "Waiting {{span}}",
   "investigated": "Investigating for {{span}}",
   "modelName": "Model {{name}}",
@@ -175,7 +177,9 @@
       "max_tokens": "The model's output hit the length limit and was cut off, so no complete report was submitted. The evidence gathered is below; you can analyze again.",
       "final_rejected": "The reports the model submitted were sent back by validation too many times, so the investigation stopped. The evidence gathered is below; you can analyze again.",
       "model_inconclusive": "The model judged the evidence insufficient to determine a root cause"
-    }
+    },
+    "requeued_one": " (queued again once)",
+    "requeued_other": " (queued again {{count}} times)"
   },
   "auto": {
     "title": "Auto investigation",
@@ -219,7 +223,10 @@
     "candidate_too_long": "Merged, the site notes would be {{size}} bytes, over the limit of {{max}}; shorten them first",
     "candidate_not_found": "This correction no longer exists",
     "candidate_handled": "This correction was already handled; refresh",
-    "notes_conflict": "Someone changed the site notes while you were editing; refresh and edit again"
+    "notes_conflict": "Someone changed the site notes while you were editing; refresh and edit again",
+    "not_running": "This investigation is not running, so no clue can be added",
+    "steer_invalid": "A clue can't be empty or longer than {{max}} characters",
+    "steer_full": "An investigation waiting to be tried again keeps at most {{max}} clues and {{chars}} characters in all; this one doesn't fit"
   },
   "logEvidence": {
     "open": "Open in Logs",
@@ -346,5 +353,6 @@
       "rejected": "Rejected before",
       "postmortem": "Postmortem"
     }
-  }
+  },
+  "attempt": "Attempt {{n}}"
 }

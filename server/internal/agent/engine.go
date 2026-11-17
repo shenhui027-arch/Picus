@@ -363,7 +363,7 @@ func (r *run) loop(l *loop) outcome {
 		if blank && l.blankCuts < maxBlankCuts {
 			// All of the output went into thinking: there is nothing to end on, so the model goes on,
 			// told to think less. The turn goes back as any other, its thinking by the replay rules.
-			l.messages = append(l.messages, assistantMessage(resp, nil), llm.Message{Role: llm.RoleUser, Text: msgBlankCutOff})
+			l.messages = append(l.messages, assistantMessage(resp, nil), llm.Message{Role: llm.RoleUser, Text: msgBlankCutOff, MidTurn: true})
 			continue
 		}
 

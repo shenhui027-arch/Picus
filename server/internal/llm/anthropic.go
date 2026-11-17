@@ -344,6 +344,12 @@ func anthropicMessages(in []Message, replayFrom int) []anthropic.MessageParam {
 	for i, m := range in {
 		switch m.Role {
 		case RoleAssistant:
+			if m.Text == "" && len(m.ToolCalls) == 0 {
+				// An answer that went all into thinking says nothing and calls nothing: it goes without its
+				// thinking too, which the API takes only beside content, and the user message after it
+				// (MidTurn) joins the tool results before it.
+				continue
+			}
 			var blocks []anthropic.ContentBlockParamUnion
 			if i >= replayFrom && m.Reasoning != nil {
 				blocks = append(blocks, thoughtBlocks(m.Reasoning.State)...)

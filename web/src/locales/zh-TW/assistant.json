@@ -59,7 +59,8 @@
     "nothing_to_compact": "沒有可壓縮的較早對話",
     "compact_failed": "模型沒有寫出可用的摘要，請稍後再試",
     "compact_canceled": "壓縮已取消，對話沒有改動",
-    "compacting_busy": "正在壓縮對話，請稍候"
+    "compacting_busy": "正在壓縮對話，請稍候",
+    "not_running": "這個對話現在沒有正在生成的回覆，請直接傳送新訊息"
   },
   "composer": {
     "steer": "補充",
@@ -74,7 +75,8 @@
     "noModel": "還沒有可用的模型",
     "setup": "去設定",
     "askAdmin": "還沒有可用的模型，請聯絡管理員配置",
-    "modelsFailed": "讀不到模型列表：{{error}}"
+    "modelsFailed": "讀不到模型列表：{{error}}",
+    "steerFailed": "補充的內容沒有送達"
   },
   "model": {
     "label": "選擇模型",

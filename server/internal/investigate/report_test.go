@@ -682,12 +682,12 @@ func TestFailedRunKeepsItsReasonCode(t *testing.T) {
 }
 
 // A call the tool reduced to a conclusion ("nothing wrong found") is a successful call: the report
-// may cite it as ruled out, and IDs from its detail count as held by it.
+// may cite it as ruled out, and IDs from its detail count as held by it once the model read them.
 func TestConcludedCallIsCitable(t *testing.T) {
 	steps := []agent.Step{
-		{ID: 10, Kind: agent.StepModel, Status: agent.StepOK},
-		{ID: 11, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%"},
-		{ID: 12, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E2", Concluded: true,
+		{ID: 10, Seq: 1, Kind: agent.StepModel, Status: agent.StepOK},
+		{ID: 11, Seq: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%"},
+		{ID: 12, Seq: 3, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E2", Concluded: true,
 			Result:     "[E2] 工具 log_overview 的结论（引用号 E2）：\nlog_overview：服务 db 在 … 无异常。",
 			FullResult: `{"templates":[{"id":"T-0a1b2c","change":"steady"}]}`},
 	}
@@ -695,7 +695,46 @@ func TestConcludedCallIsCitable(t *testing.T) {
 		{"ref": "E1", "finding": "CPU 98%"},
 		{"ref": "E2", "finding": "db 的日志与基线相比无变化，已排除；模板 T-0a1b2c 一直存在"},
 	}})
-	if err := submitTool("zh-CN").Check(submission, steps); err != nil {
+	// The model never fetched the detail: the template ID could only be a guess.
+	if err := submitTool("zh-CN").Check(submission, steps); err == nil || !strings.Contains(err.Error(), "T-0a1b2c") {
+		t.Fatalf("an ID of an unread detail was taken: %v", err)
+	}
+	read := func(id int64, seq int, ref, result string) agent.Step {
+		return agent.Step{ID: id, Seq: seq, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: fmt.Sprintf("E%d", seq),
+			Arguments: json.RawMessage(`{"ref":"` + ref + `"}`), Result: result}
+	}
+	// A read of another ref does not count.
+	if err := submitTool("zh-CN").Check(submission, append(slices.Clone(steps), read(13, 4, "E1", `T-0a1b2c`))); err == nil {
+		t.Fatal("a read of another ref made the ID count")
+	}
+	// Read after the call: the ID counts, and the conclusion alone stands as evidence.
+	if err := submitTool("zh-CN").Check(submission, append(slices.Clone(steps), read(13, 4, "E2", `{"templates":[{"id":"T-0a1b2c"}]}`))); err != nil {
+		t.Fatalf("a concluded call was refused as evidence after its detail was read: %v", err)
+	}
+	plain := args(map[string]any{"evidence": []map[string]string{{"ref": "E1", "finding": "CPU 98%"}, {"ref": "E2", "finding": "db 的日志与基线相比无变化，已排除"}}})
+	if err := submitTool("zh-CN").Check(plain, steps); err != nil {
 		t.Fatalf("a concluded call was refused as evidence: %v", err)
+	}
+}
+
+// Of a result cut short the model saw the head; IDs past it count once it read further with
+// read_result, as with a concluded call.
+func TestTruncatedCallCountsPagesRead(t *testing.T) {
+	steps := []agent.Step{
+		{ID: 10, Seq: 1, Kind: agent.StepModel, Status: agent.StepOK},
+		{ID: 11, Seq: 2, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E1", Truncated: true,
+			Result:     `{"templates":[{"id":"T-0a1b2c","change":"new"}` + "\n…（结果过长已截断，用 read_result 读取后续）",
+			FullResult: `{"templates":[{"id":"T-0a1b2c","change":"new"},{"id":"T-9f8e7d","change":"surge"}]}`},
+	}
+	submission := args(map[string]any{"evidence": []map[string]string{
+		{"ref": "E1", "finding": "模板 T-0a1b2c 新出现，模板 T-9f8e7d 突增"},
+	}})
+	if err := submitTool("zh-CN").Check(submission, steps); err == nil || !strings.Contains(err.Error(), "T-9f8e7d") {
+		t.Fatalf("an ID past the head was taken unread: %v", err)
+	}
+	read := agent.Step{ID: 12, Seq: 3, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E2",
+		Arguments: json.RawMessage(`{"ref":"E1"}`), Result: `{"id":"T-9f8e7d","change":"surge"}`}
+	if err := submitTool("zh-CN").Check(submission, append(slices.Clone(steps), read)); err != nil {
+		t.Fatalf("an ID read with read_result after a truncated call was refused: %v", err)
 	}
 }

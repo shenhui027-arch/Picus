@@ -59,7 +59,8 @@
     "nothing_to_compact": "There is no earlier conversation to compact",
     "compact_failed": "The model did not write a usable summary; try again later",
     "compact_canceled": "Compaction was canceled; the conversation is unchanged",
-    "compacting_busy": "The conversation is being compacted; please wait"
+    "compacting_busy": "The conversation is being compacted; please wait",
+    "not_running": "No reply is being written in this conversation now; send it as a new message"
   },
   "composer": {
     "steer": "Add",
@@ -74,7 +75,8 @@
     "noModel": "No model is available yet",
     "setup": "Set up",
     "askAdmin": "No model is available yet; ask an administrator to add one",
-    "modelsFailed": "Could not read the model list: {{error}}"
+    "modelsFailed": "Could not read the model list: {{error}}",
+    "steerFailed": "What you added was not handed over"
   },
   "model": {
     "label": "Choose model",

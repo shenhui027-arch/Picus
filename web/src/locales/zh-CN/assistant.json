@@ -59,7 +59,8 @@
     "nothing_to_compact": "没有可压缩的较早对话",
     "compact_failed": "模型没有写出可用的摘要，请稍后再试",
     "compact_canceled": "压缩已取消，对话没有改动",
-    "compacting_busy": "正在压缩对话，请稍候"
+    "compacting_busy": "正在压缩对话，请稍候",
+    "not_running": "这个对话现在没有正在生成的回复，请直接发送新消息"
   },
   "composer": {
     "steer": "补充",
@@ -74,7 +75,8 @@
     "noModel": "还没有可用的模型",
     "setup": "去设置",
     "askAdmin": "还没有可用的模型，请联系管理员配置",
-    "modelsFailed": "读不到模型列表：{{error}}"
+    "modelsFailed": "读不到模型列表：{{error}}",
+    "steerFailed": "补充的内容没有送达"
   },
   "model": {
     "label": "选择模型",

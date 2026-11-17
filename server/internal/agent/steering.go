@@ -129,7 +129,8 @@ func (r *run) steer(l *loop) *outcome {
 	if len(framed) == 0 {
 		return nil
 	}
-	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: strings.Join(framed, "\n\n"), Steer: true})
+	// The time goes along, as with every message of the user: a note may say "since five minutes ago".
+	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: strings.Join(framed, "\n\n") + "\n\n" + promptNow(r.e.now()), MidTurn: true})
 	for _, step := range steps {
 		if stop := r.record(l, step); stop != nil {
 			return stop

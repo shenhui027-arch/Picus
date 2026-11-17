@@ -54,18 +54,30 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 	return s, nil
 }
 
+// reportColumns are the columns of a report as scanReport reads them. tool_calls and duration_ms
+// are stored for the last attempt; the runs of the earlier ones add theirs (a run the server
+// stopped under has no end, so it lasts until the end of its last step), and the tokens of all
+// attempts are added up from their runs. The table is named in full, so the columns can follow the
+// RETURNING of an INSERT or UPDATE too.
 const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
-	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, actions, tool_calls, duration_ms,
+	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, actions,
+	tool_calls + (SELECT COALESCE(sum(ar.tool_calls), 0)::int FROM agent_runs ar WHERE ar.id = ANY(investigation_reports.earlier_runs)),
+	duration_ms + (SELECT COALESCE(sum(extract(epoch FROM COALESCE(ar.ended_at,
+	                   (SELECT max(s.started_at + s.duration_ms * interval '1 millisecond') FROM agent_steps s WHERE s.run_id = ar.id),
+	                   ar.started_at) - ar.started_at) * 1000), 0)::bigint
+	                 FROM agent_runs ar WHERE ar.id = ANY(investigation_reports.earlier_runs)),
 	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params, process_purged_at,
-	model_retries, retry_at`
+	model_retries, retry_at, earlier_runs, steer_notes,
+	(SELECT COALESCE(sum(ar.input_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
+	(SELECT COALESCE(sum(ar.output_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id)))`
 
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
-	var ruledOut, evidence, gaps, actions, traceResume, truncated, reasonParams []byte
+	var ruledOut, evidence, gaps, actions, traceResume, truncated, reasonParams, steerNotes []byte
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
 		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt,
-		&r.ModelRetries, &r.RetryAt)
+		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.InputTokens, &r.OutputTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -75,7 +87,7 @@ func scanReport(row pgx.Row) (Report, error) {
 	for _, part := range []struct {
 		raw  []byte
 		into any
-	}{{ruledOut, &r.RuledOut}, {evidence, &r.Evidence}, {gaps, &r.Gaps}, {actions, &r.Actions}, {traceResume, &r.TraceResume}, {truncated, &r.TruncatedFields}, {reasonParams, &r.ReasonParams}} {
+	}{{ruledOut, &r.RuledOut}, {evidence, &r.Evidence}, {gaps, &r.Gaps}, {actions, &r.Actions}, {traceResume, &r.TraceResume}, {truncated, &r.TruncatedFields}, {reasonParams, &r.ReasonParams}, {steerNotes, &r.SteerNotes}} {
 		if err := json.Unmarshal(part.raw, part.into); err != nil {
 			return r, fmt.Errorf("decode report %d: %w", r.ID, err)
 		}

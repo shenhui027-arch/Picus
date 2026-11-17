@@ -156,7 +156,7 @@ func run(log *slog.Logger, path string) error {
 	if err := skillsModule.Seed(ctx); err != nil {
 		return err
 	}
-	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.Features.MCPAllowStdio, PublicURL: cfg.Server.PublicURL}, log)
+	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.Features.MCPAllowStdio, PublicURL: cfg.Server.PublicURL, SerialReads: !cfg.Agent.MCPConcurrentReads}, log)
 	mcpModule.UseApprovals(actionsModule)
 	actionsModule.UseMCP(mcpModule)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)

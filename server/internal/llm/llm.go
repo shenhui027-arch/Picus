@@ -31,10 +31,11 @@ type Message struct {
 	// whose earlier answers come back without it, so it is sent back as it came where the model's
 	// profile says so.
 	Reasoning *Reasoning
-	// Steer marks a user message added in the middle of a run (agent steering), after the results of
-	// a turn's calls: it does not start a new turn, so the thinking of the answers before it still
-	// goes back where the profile replays within the turn only (currentTurn).
-	Steer bool
+	// MidTurn marks a user message the agent loop adds in the middle of a run: what a person added
+	// while it went (steering), or the platform's reminder after an answer that went all into
+	// thinking. It does not start a new turn, so the thinking of the answers before it still goes back
+	// where the profile replays within the turn only (currentTurn).
+	MidTurn bool
 }
 
 // Reasoning is the thinking of one answer. Text is what a person may read; State is what the

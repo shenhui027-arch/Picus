@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import type { PageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, Tooltip } from '../../ui';
+import { Button, EmptyState, Tooltip, toast } from '../../ui';
 import { Composer, type ComposerSettings } from './Composer';
 import { MessageList, type ShownMessage } from './MessageList';
 import { conversationKey, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useConversation } from './api';
@@ -360,14 +360,15 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     setLiveState(previous => previous && { ...previous, live: stopLocally(previous.live) });
   }
 
-  // Adds the text in the box to the reply being written; it stays in the box if the reply has ended meanwhile.
+  // Adds the text in the box to the reply being written; it stays in the box, and the user is told, if
+  // the reply has ended meanwhile or the note was refused.
   function steer() {
     const target = sendingRef.current;
     const content = draft.trim();
     if (!target || target === 'pending' || content === '') return;
     void steerReply(target, content).then(
       () => setDraft(current => (current.trim() === content ? '' : current)),
-      () => undefined,
+      (error: unknown) => toast({ title: t('composer.steerFailed'), description: error instanceof Error ? error.message : undefined, tone: 'bad' }),
     );
   }
 

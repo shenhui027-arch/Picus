@@ -91,7 +91,12 @@ type Thinking struct {
 
 // Cache says where a service reports prompt caching and thinking in its usage: field paths in the
 // usage object, dot separated ("prompt_tokens_details.cached_tokens"); "" when it does not.
+// Automatic says the service caches the start of requests on its own, with nothing in the request
+// asking for it (DeepSeek, OpenAI): a run then keeps its tools fixed so that every turn starts the
+// same (llm.StableTools). A service that reports cache hits only when the request marks what to cache
+// (Anthropic's cache_control, which Picus does not send) is not automatic.
 type Cache struct {
+	Automatic     bool   `json:"automatic,omitempty"`
 	HitField      string `json:"hit_field,omitempty"`
 	WriteField    string `json:"write_field,omitempty"`
 	ThinkingField string `json:"thinking_field,omitempty"`

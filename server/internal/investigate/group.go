@@ -454,7 +454,7 @@ func (m *Module) addSystemSteer(reportID int64, note string) bool {
 	m.mu.Lock()
 	s := m.steering[reportID]
 	m.mu.Unlock()
-	return s != nil && s.AddSystem(note)
+	return s != nil && s.steering.AddSystem(note)
 }
 
 // joinedNote tells a running investigation about an incident that joined (or came back to) its group.

@@ -138,7 +138,9 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 				return m.run(ctx, id, args)
 			},
 		}
-		t.ReadOnly = kind != "write" // the server declared it read-only, or an administrator marked it read
+		// The server declared it read-only, or an administrator marked it read; the configuration may
+		// still keep its calls from running at once (Options.SerialReads).
+		t.ReadOnly = kind != "write" && !m.opts.SerialReads
 		if kind == "write" {
 			t.MinRole = "operator"
 			t.Description = fmt.Sprintf("来自外部 MCP 服务「%s」的写工具。调用它不会执行任何东西，只会生成一张待审批单；另一位有权限的人在审批页批准后，平台才按这次的参数执行一次。提出之后要告诉用户：尚未执行，正在等待审批。%s", server, description)

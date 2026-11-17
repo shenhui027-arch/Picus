@@ -14,6 +14,7 @@
   },
   "evidenceGapCount": "依据 {{evidence}} 项 · 缺口 {{gaps}} 项",
   "runSummary_other": "用时 {{span}} · {{count}} 次工具调用 · {{ago}}",
+  "runSummaryTokens_other": "用时 {{span}} · {{count}} 次工具调用 · 输入 {{input}} / 输出 {{output}} tokens · {{ago}}",
   "waited": "已等待 {{span}}",
   "investigated": "已调查 {{span}}",
   "modelName": "模型 {{name}}",
@@ -173,7 +174,8 @@
       "max_tokens": "模型的输出触到长度上限被截断，没能提交完整报告。下面是调查中取得的依据，可以重新分析。",
       "final_rejected": "模型提交的报告多次没有通过校验，调查已停止。下面是调查中取得的依据，可以重新分析。",
       "model_inconclusive": "模型判断证据不足以确定根因"
-    }
+    },
+    "requeued": "（已自动重新排队 {{count}} 次）"
   },
   "auto": {
     "title": "自动调查",
@@ -217,7 +219,10 @@
     "candidate_too_long": "并入后环境说明有 {{size}} 字节，超过上限 {{max}} 字节，请先精简",
     "candidate_not_found": "这条更正已不存在",
     "candidate_handled": "这条更正已经处理过了，请刷新",
-    "notes_conflict": "环境说明在你编辑期间被别人改过了，请刷新后再改"
+    "notes_conflict": "环境说明在你编辑期间被别人改过了，请刷新后再改",
+    "not_running": "这份调查现在没有在进行，不能补充线索",
+    "steer_invalid": "补充的线索不能为空，且不超过 {{max}} 个字",
+    "steer_full": "等待重试的调查最多保留 {{max}} 条、共 {{chars}} 字的补充线索，已经放不下这条了"
   },
   "logEvidence": {
     "open": "在日志页打开",
@@ -341,5 +346,6 @@
       "rejected": "曾被否定",
       "postmortem": "复盘"
     }
-  }
+  },
+  "attempt": "第 {{n}} 次尝试"
 }

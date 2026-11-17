@@ -6,11 +6,12 @@
       "hosts": ["api.deepseek.com"],
       "defaults": {
         "max_output_field": "max_tokens",
-        "cache": {"hit_field": "prompt_cache_hit_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
+        "cache": {"automatic": true, "hit_field": "prompt_cache_hit_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
         "_sources": [
           {"fields": "replay", "url": "https://api-docs.deepseek.com/guides/thinking_mode", "checked": "2026-11-15", "note": "with tools, reasoning_content of all earlier turns must be passed back, else 400"},
           {"fields": "replay", "checked": "2026-11-16", "note": "2026-11-16 实测（deepseek-flash）：历史里纯文字的助手消息不带 reasoning_content、请求带工具时没有 400（旧会话继续提问、新会话多轮都正常）；「带 tool_calls 却缺思考内容」未能构造，未验证。"},
-          {"fields": "cache", "url": "https://api-docs.deepseek.com/api/create-chat-completion", "checked": "2026-11-15"}
+          {"fields": "cache", "url": "https://api-docs.deepseek.com/api/create-chat-completion", "checked": "2026-11-15"},
+          {"fields": "cache", "url": "https://api-docs.deepseek.com/guides/kv_cache", "checked": "2026-11-17", "note": "context caching is on by default for every request; a repeated prefix is read from the cache"}
         ]
       },
       "models": [
@@ -41,8 +42,8 @@
       "defaults": {
         "replay": "never",
         "max_output_field": "max_completion_tokens",
-        "cache": {"hit_field": "prompt_tokens_details.cached_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
-        "_sources": [{"fields": "max_output_field", "url": "https://developers.openai.com/api/docs/api-reference/chat/create", "checked": "2026-11-15", "note": "max_tokens deprecated, not compatible with o-series"}]
+        "cache": {"automatic": true, "hit_field": "prompt_tokens_details.cached_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
+        "_sources": [{"fields": "cache", "url": "https://developers.openai.com/api/docs/guides/prompt-caching", "checked": "2026-11-17", "note": "prompts of 1024 tokens or more are cached automatically, no request field needed"}, {"fields": "max_output_field", "url": "https://developers.openai.com/api/docs/api-reference/chat/create", "checked": "2026-11-15", "note": "max_tokens deprecated, not compatible with o-series"}]
       },
       "models": [
         {"match": "gpt-4o", "context_window": 128000, "max_output": 16384,

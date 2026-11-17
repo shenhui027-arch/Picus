@@ -91,7 +91,7 @@ type Module struct {
 	// Only this process runs the investigation, and a restart ends it, so it is not stored.
 	retrying map[int64]agent.Retry
 	// steering holds, by report, what people add to the investigation running in this process.
-	steering map[int64]*agent.Steering
+	steering map[int64]*steerSession
 	runs     map[int64]*concurrentRun // concurrent alerts and injected members of each running report
 
 	// Investigations run under ctx, outside the job that started them; Stop cancels it and waits.
@@ -106,7 +106,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
-		retrying: map[int64]agent.Retry{}, steering: map[int64]*agent.Steering{}, retention: defaultRetention,
+		retrying: map[int64]agent.Retry{}, steering: map[int64]*steerSession{}, retention: defaultRetention,
 		runs:       map[int64]*concurrentRun{},
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
@@ -351,29 +351,46 @@ func (m *Module) follow(reportID int64, e agent.Event, end bool) {
 	}
 }
 
+// steerSession is the steering of a running investigation with the clues passed to it, in order.
+type steerSession struct {
+	steering *agent.Steering
+	notes    []SteerNote
+}
+
 // openSteering starts taking clues for the report while its run goes.
 func (m *Module) openSteering(reportID int64) *agent.Steering {
-	s := &agent.Steering{}
+	s := &steerSession{steering: &agent.Steering{}}
 	m.mu.Lock()
 	m.steering[reportID] = s
 	m.mu.Unlock()
-	return s
+	return s.steering
 }
 
-// closeSteering stops taking clues for the report and returns those the run never took.
-func (m *Module) closeSteering(reportID int64, s *agent.Steering) []string {
+// closeSteering stops taking clues for the report and returns every clue passed to its run, each as
+// it came (who, when, what), and those of them the run never took. The run takes clues in the order
+// they came, so those it never took are the last ones passed.
+func (m *Module) closeSteering(reportID int64) (passed, late []SteerNote) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.steering[reportID]
 	delete(m.steering, reportID)
-	m.mu.Unlock()
-	return s.Close()
+	if s == nil {
+		return nil, nil
+	}
+	untaken := s.steering.Close()
+	return s.notes, slices.Clone(s.notes[len(s.notes)-min(len(untaken), len(s.notes)):])
 }
 
 // addSteer passes a clue to the run of the report; false when none is going on here.
-func (m *Module) addSteer(reportID int64, note string) bool {
+func (m *Module) addSteer(reportID int64, note SteerNote) bool {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	s := m.steering[reportID]
-	m.mu.Unlock()
-	return s != nil && s.Add(note)
+	if s == nil || !s.steering.Add(note.String()) {
+		return false
+	}
+	s.notes = append(s.notes, note)
+	return true
 }
 
 func (m *Module) openRun(reportID int64) *concurrentRun {
@@ -434,6 +451,8 @@ func (m *Module) queueNext(ctx context.Context) {
 func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	started := time.Now()
 	var f finished
+	// The clues passed to the run, and those of them that came after it last asked the model.
+	var passed, late []SteerNote
 	defer func() {
 		if f.runID == nil {
 			f.durationMS = time.Since(started).Milliseconds()
@@ -441,7 +460,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
 		if cause := retryCause(f.outcome, ctx.Err() != nil); cause != "" {
-			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason)
+			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, f.runID, passed)
 			if err != nil {
 				m.log.Error("queue investigation again", "report", reportID, "error", err)
 			}
@@ -453,6 +472,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 				f.reason += fmt.Sprintf("（已自动重试 %d 次）", used)
 				f.reasonParams = withParam(f.reasonParams, "requeued", used)
 			}
+		}
+		if len(late) > 0 {
+			said := make([]string, len(late))
+			for i, n := range late {
+				said[i] = n.String()
+			}
+			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
 		}
 		if err := saveFinished(saveCtx, m.pool, reportID, f); err != nil {
 			m.log.Error("record investigation outcome", "report", reportID, "error", err)
@@ -525,16 +551,18 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run))
 	}
 	language := m.language
-	if report, err := getReport(ctx, m.pool, reportID); err == nil && agent.KnownLanguage(report.Language) {
-		language = report.Language
+	var clues string // of earlier attempts, which the first message carries
+	if report, err := getReport(ctx, m.pool, reportID); err == nil {
+		if agent.KnownLanguage(report.Language) {
+			language = report.Language
+		}
+		clues = earlierClues(report.SteerNotes, m.loc)
 	}
 	var recorded bool
 	defer m.follow(reportID, agent.Event{}, true)
 	steering := m.openSteering(reportID)
 	defer func() {
-		if late := m.closeSteering(reportID, steering); len(late) > 0 {
-			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(late, "；"))
-		}
+		passed, late = m.closeSteering(reportID)
 	}()
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes,
 		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
@@ -553,6 +581,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			m.log.Warn("link investigation run", "report", reportID, "error", err)
 		}
 	}
+	req.History[0].Text += clues
 	res, err := m.runner.Run(agenttools.WithIncident(ctx, incidentID), req)
 	if err != nil {
 		m.log.Error("start investigation run", "report", reportID, "error", err)

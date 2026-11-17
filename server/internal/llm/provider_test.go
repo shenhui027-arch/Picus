@@ -1290,9 +1290,9 @@ func TestAnthropicReplaysThinkingWithinTheTurnOnly(t *testing.T) {
 		t.Fatalf("an earlier turn's answer went back with its thinking: %v", content)
 	}
 
-	// What a person adds mid-run (Steer) does not start a new turn: the tool loop's answers keep
+	// What a person adds mid-run (MidTurn) does not start a new turn: the tool loop's answers keep
 	// their thinking, and the note goes after the tool results in the same user message.
-	req.Messages = append(req.Messages, Message{Role: RoleUser, Text: "重点看 web-2", Steer: true})
+	req.Messages = append(req.Messages, Message{Role: RoleUser, Text: "重点看 web-2", MidTurn: true})
 	body, _ = chatOnce(t, anthropicTextStream, anthropicWith(profile), req)
 	for i, sig := range map[int]string{3: "sig-1", 5: "sig-2"} {
 		if get(t, body, "messages", i, "content", 0, "signature") != sig {
@@ -1307,7 +1307,7 @@ func TestAnthropicReplaysThinkingWithinTheTurnOnly(t *testing.T) {
 		t.Fatalf("the note is not after the tool result: %v", last)
 	}
 	// A plain user message does start a new turn.
-	req.Messages[len(req.Messages)-1].Steer = false
+	req.Messages[len(req.Messages)-1].MidTurn = false
 	body, _ = chatOnce(t, anthropicTextStream, anthropicWith(profile), req)
 	if content := get(t, body, "messages", 5, "content").([]any); get(t, content, 0, "type") == "thinking" {
 		t.Fatalf("an earlier turn's answer went back with its thinking: %v", content)
@@ -1361,7 +1361,7 @@ func TestReplayFromFollowsTheProfile(t *testing.T) {
 		t.Errorf("no user message: from %d", got)
 	}
 	// A note added mid-run is not a user message that starts a turn.
-	steered := append(slices.Clone(messages), Message{Role: RoleUser, Text: "补充", Steer: true})
+	steered := append(slices.Clone(messages), Message{Role: RoleUser, Text: "补充", MidTurn: true})
 	if got := b.replayFrom(Request{Messages: steered}); got != 3 {
 		t.Errorf("a note started a turn: from %d", got)
 	}
@@ -1426,5 +1426,52 @@ func TestShortKeysAreNotMasked(t *testing.T) {
 	}
 	if got := providerMessage(`{"error":{"message":"key sk-12345678 rejected"}}`, "sk-12345678"); got != "key *** rejected" {
 		t.Errorf("provider message: %q", got)
+	}
+}
+
+// Only a service that caches the start of requests on its own keeps a run's tools fixed: reporting
+// cache hits is not enough (Anthropic counts them only for what a request marks, which Picus does not).
+func TestCachesPrefixOnlyWhereAutomatic(t *testing.T) {
+	for _, c := range []struct {
+		kind, baseURL, model string
+		want                 bool
+	}{
+		{KindOpenAI, "https://api.deepseek.com", "deepseek-flash", true},
+		{KindOpenAI, "https://api.openai.com/v1", "gpt-4o", true},
+		{KindAnthropic, "", "claude-opus-5-5", false},
+		{KindOpenAI, "http://gateway.internal/v1", "some-model", false},
+	} {
+		p := profileOf(c.kind, c.baseURL, c.model)
+		if got := (&clientBase{profile: p}).CachesPrefix(); got != c.want {
+			t.Errorf("%s %s: caches prefix %v (cache %+v)", c.baseURL, c.model, got, p.Cache)
+		}
+	}
+}
+
+// An answer that went all into thinking, and the platform's reminder after it (MidTurn), leave the
+// tool loop's turn whole: the answer with the call keeps its thinking, the empty answer goes, and the
+// reminder joins the tool result in one user message.
+func TestAnthropicBlankAnswerAndReminderKeepTheTurn(t *testing.T) {
+	profile := profileOf(KindAnthropic, "", "claude-opus-5-5")
+	thought := func(sig string) *Reasoning {
+		return &Reasoning{Text: "想", State: json.RawMessage(`[{"type":"thinking","thinking":"想","signature":"` + sig + `"}]`)}
+	}
+	req := toolRequest()
+	req.Reasoning = ReasoningMedium
+	req.Messages = []Message{
+		{Role: RoleUser, Text: "查一下 web-1"},
+		{Role: RoleAssistant, Reasoning: thought("sig-1"), ToolCalls: []ToolCall{{ID: "toolu_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-1"}`)}}},
+		{Role: RoleTool, ToolCallID: "toolu_1", Text: "cpu 90%"},
+		{Role: RoleAssistant, Reasoning: thought("sig-blank")},
+		{Role: RoleUser, Text: "少想一点，直接回答", MidTurn: true},
+	}
+	body, _ := chatOnce(t, anthropicTextStream, anthropicWith(profile), req)
+	messages := get(t, body, "messages").([]any)
+	if len(messages) != 3 || get(t, body, "messages", 1, "content", 0, "signature") != "sig-1" {
+		t.Fatalf("the turn was cut: %v", messages)
+	}
+	last := get(t, body, "messages", 2, "content").([]any)
+	if len(last) != 2 || get(t, last, 0, "type") != "tool_result" || get(t, last, 1, "text") != "少想一点，直接回答" {
+		t.Fatalf("the reminder is not after the tool result: %v", last)
 	}
 }

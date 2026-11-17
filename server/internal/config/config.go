@@ -237,6 +237,10 @@ type FusionWeights struct {
 type Agent struct {
 	// ToolConcurrency read-only tool calls of one model turn run at once, at most; 1 runs them in turn.
 	ToolConcurrency int `yaml:"tool_concurrency"`
+	// MCPConcurrentReads lets the read-only tools of external MCP servers run at once like the built-in
+	// ones; false runs each of their calls alone, for a server or a data source behind it that does not
+	// take several queries at once.
+	MCPConcurrentReads bool `yaml:"mcp_concurrent_reads"`
 	// Verdicts are the rules by which a query that found nothing wrong is given to the model as one
 	// sentence instead of its whole result.
 	Verdicts AgentVerdicts `yaml:"verdicts"`
@@ -346,7 +350,7 @@ func Defaults() Config {
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 5 * time.Minute},
-		Agent: Agent{ToolConcurrency: 4, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
+		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5},

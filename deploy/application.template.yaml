@@ -123,8 +123,11 @@ fusion:
   flapping_duration: 5m
 
 agent:
-  # 模型一次要求的多个只读工具调用最多同时执行几个（1–16，1 为逐个执行）。
+  # 模型一次要求的多个只读工具调用最多同时执行几个（1–16，1 为逐个执行）。同时执行的查询会同时打到
+  # Prometheus、Loki、Tempo：数据源规格小或经常超时时调小。
   tool_concurrency: 4
+  # 外部 MCP 服务的只读工具是否也同时执行；它或它背后的系统扛不住并发查询时设为 false，逐个执行。
+  mcp_concurrent_reads: true
   verdicts:
     # 查询没发现问题时只给模型一句结论（查了什么、时间窗、条数），明细留在步骤里按需取回。
     enabled: true

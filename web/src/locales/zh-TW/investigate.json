@@ -14,6 +14,7 @@
   },
   "evidenceGapCount": "依據 {{evidence}} 項 · 缺口 {{gaps}} 項",
   "runSummary_other": "用時 {{span}} · {{count}} 次工具呼叫 · {{ago}}",
+  "runSummaryTokens_other": "用時 {{span}} · {{count}} 次工具呼叫 · 輸入 {{input}} / 輸出 {{output}} tokens · {{ago}}",
   "waited": "已等待 {{span}}",
   "investigated": "已調查 {{span}}",
   "modelName": "模型 {{name}}",
@@ -173,7 +174,8 @@
       "max_tokens": "模型的輸出觸到長度上限被截斷，沒能提交完整報告。下面是調查中取得的依據，可以重新分析。",
       "final_rejected": "模型提交的報告多次沒有通過校驗，調查已停止。下面是調查中取得的依據，可以重新分析。",
       "model_inconclusive": "模型判斷證據不足以確定根因"
-    }
+    },
+    "requeued": "（已自動重新排隊 {{count}} 次）"
   },
   "auto": {
     "title": "自動調查",
@@ -217,7 +219,10 @@
     "candidate_too_long": "併入後環境說明有 {{size}} 位元組，超過上限 {{max}} 位元組，請先精簡",
     "candidate_not_found": "這條更正已不存在",
     "candidate_handled": "這條更正已經處理過了，請重新整理",
-    "notes_conflict": "環境說明在你編輯期間被別人改過了，請重新整理後再改"
+    "notes_conflict": "環境說明在你編輯期間被別人改過了，請重新整理後再改",
+    "not_running": "這份調查現在沒有在進行，不能補充線索",
+    "steer_invalid": "補充的線索不能為空，且不超過 {{max}} 個字",
+    "steer_full": "等待重試的調查最多保留 {{max}} 條、共 {{chars}} 字的補充線索，已經放不下這條了"
   },
   "logEvidence": {
     "open": "在日誌頁開啟",
@@ -341,5 +346,6 @@
       "rejected": "曾被否定",
       "postmortem": "復盤"
     }
-  }
+  },
+  "attempt": "第 {{n}} 次嘗試"
 }

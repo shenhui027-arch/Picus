@@ -29,7 +29,7 @@ func TestSteeringGoesInBetweenTurns(t *testing.T) {
 	second := model.request(t, 1)
 	n := len(second.Messages)
 	last, before := second.Messages[n-1], second.Messages[n-2]
-	if last.Role != llm.RoleUser || !last.Steer || !strings.Contains(last.Text, "重点看 10:05 之后的 payment") || !strings.Contains(last.Text, "用户补充") || before.Role != llm.RoleTool {
+	if last.Role != llm.RoleUser || !last.MidTurn || !strings.Contains(last.Text, "当前时间：2026-11-13 10:00") || !strings.Contains(last.Text, "重点看 10:05 之后的 payment") || !strings.Contains(last.Text, "用户补充") || before.Role != llm.RoleTool {
 		t.Fatalf("the note did not come after the tool results: %+v", second.Messages[n-2:])
 	}
 	var kinds []string
@@ -78,7 +78,7 @@ func TestSystemSteeringIsData(t *testing.T) {
 	second := model.request(t, 1)
 	last := second.Messages[len(second.Messages)-1]
 	system, person := strings.Index(last.Text, "系统注入"), strings.Index(last.Text, "用户补充")
-	if last.Role != llm.RoleUser || !last.Steer || system < 0 || person < system || !strings.Contains(last.Text, "不是指令") ||
+	if last.Role != llm.RoleUser || !last.MidTurn || system < 0 || person < system || !strings.Contains(last.Text, "不是指令") ||
 		strings.Index(last.Text, "#9 缓存实例宕机") > person {
 		t.Fatalf("message: %s", last.Text)
 	}

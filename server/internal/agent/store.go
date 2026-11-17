@@ -136,7 +136,13 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 		return fmt.Errorf("close interrupted agent steps: %w", err)
 	}
 	if _, err := e.pool.Exec(ctx,
-		`UPDATE agent_runs SET status = 'failed', stop_reason = $1, error = $2, ended_at = now() WHERE status = 'running'`,
+		`UPDATE agent_runs SET status = 'failed', stop_reason = $1, error = $2,
+		        (tool_calls, input_tokens, output_tokens, ended_at) = (
+		            SELECT count(*) FILTER (WHERE kind = 'tool'), COALESCE(sum(input_tokens), 0),
+		                   COALESCE(sum(output_tokens), 0),
+		                   COALESCE(max(started_at + duration_ms * interval '1 millisecond'), agent_runs.started_at)
+		              FROM agent_steps WHERE run_id = agent_runs.id)
+		  WHERE status = 'running'`,
 		StopInterrupted, reason); err != nil {
 		return fmt.Errorf("close interrupted agent runs: %w", err)
 	}
@@ -149,16 +155,21 @@ func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
 	if e.mem != nil {
 		return e.mem.list(runID), nil
 	}
-	return e.listSteps(ctx, `WHERE run_id = $1 ORDER BY seq`, runID)
+	return e.listSteps(ctx, false, `WHERE run_id = $1 ORDER BY seq`, runID)
 }
 
 // listSteps returns the steps a WHERE ... ORDER BY clause picks, with their result text but not
-// the reasoning, nor the whole result except for a concluded step, whose result is only the
-// sentence the model was given: its detail is what people read.
-func (e *Engine) listSteps(ctx context.Context, where string, args ...any) ([]Step, error) {
+// the reasoning, nor the whole result. With detail, a concluded step comes with it, as its result is
+// only the sentence the model was given and the detail is what people read: for the few steps a page
+// asks for by ID or tool; a list of a whole run leaves it for Step, as one row is opened.
+func (e *Engine) listSteps(ctx context.Context, detail bool, where string, args ...any) ([]Step, error) {
+	full := "''"
+	if detail {
+		full = "CASE WHEN concluded THEN COALESCE(full_result, '') ELSE '' END"
+	}
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
-		        status, error, ref, started_at, duration_ms, CASE WHEN concluded THEN COALESCE(full_result, '') ELSE '' END, `+stepUsageColumns+`, NULL::text, NULL::bytea
+		        status, error, ref, started_at, duration_ms, `+full+`, `+stepUsageColumns+`, NULL::text, NULL::bytea
 		   FROM agent_steps `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list agent steps: %w", err)
@@ -204,9 +215,9 @@ func (e *Engine) FindSteps(ctx context.Context, runID int64, q StepQuery) (StepP
 	var err error
 	switch {
 	case q.IDs != nil:
-		page.Items, err = e.listSteps(ctx, `WHERE run_id = $1 AND id = ANY($2) ORDER BY seq`, runID, q.IDs)
+		page.Items, err = e.listSteps(ctx, true, `WHERE run_id = $1 AND id = ANY($2) ORDER BY seq`, runID, q.IDs)
 	case q.Tool != "":
-		page.Items, err = e.listSteps(ctx, `WHERE run_id = $1 AND kind = $2 AND name = $3 AND status = $4 ORDER BY seq DESC LIMIT $5`,
+		page.Items, err = e.listSteps(ctx, true, `WHERE run_id = $1 AND kind = $2 AND name = $3 AND status = $4 ORDER BY seq DESC LIMIT $5`,
 			runID, StepTool, q.Tool, StepOK, q.Limit+1)
 		if len(page.Items) > q.Limit {
 			page.Items, page.HasMore = page.Items[:q.Limit], true
@@ -225,7 +236,7 @@ func (e *Engine) FindSteps(ctx context.Context, runID int64, q StepQuery) (StepP
 		if len(top) > q.Limit {
 			top, page.HasMore = top[:q.Limit], true
 		}
-		page.Items, err = e.listSteps(ctx, `WHERE id IN (
+		page.Items, err = e.listSteps(ctx, false, `WHERE id IN (
 			WITH RECURSIVE tree AS (
 				SELECT id FROM agent_steps WHERE id = ANY($1)
 				UNION ALL
