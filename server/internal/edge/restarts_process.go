@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	psnet "github.com/shirou/gopsutil/v4/net"
@@ -49,7 +51,7 @@ type processSeen struct {
 
 // processTrack is the last known state of one signature.
 type processTrack struct {
-	members  map[int32]time.Time // every PID and start time present in the last successful look
+	members  map[int32]time.Time // every PID and start time present in the last look
 	missedAt time.Time           // first look without it; zero while it is there
 }
 
@@ -135,8 +137,9 @@ func bareCgroup(content string) bool {
 
 // listBareProcesses lists the TCP listeners (gopsutil, as the topology collector does), groups their
 // listening addresses by PID, keeps the processes whose cgroup is bare, and builds their signatures
-// (executable from /proc/<pid>/exe, command line, addresses). A process it cannot read is left out;
-// a failed listener list or a timed-out look returns an error instead of a partial look.
+// (executable from /proc/<pid>/exe, command line, addresses). Unreadable processes are left out;
+// errors other than ENOENT and ESRCH return a partial look and their count. A failed listener list
+// or a timed-out look returns nil and an error.
 func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -156,17 +159,27 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 		}
 	}
 	names := newProcessNames(ctx)
+	unreadable := 0
 	for pid, set := range listeners {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		base := "/proc/" + strconv.FormatInt(int64(pid), 10)
 		cg, err := os.ReadFile(base + "/cgroup")
-		if err != nil || !bareCgroup(string(cg)) {
+		if err != nil {
+			if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ESRCH) {
+				unreadable++
+			}
+			continue
+		}
+		if !bareCgroup(string(cg)) {
 			continue
 		}
 		exe, err := os.Readlink(base + "/exe")
 		if err != nil {
+			if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ESRCH) {
+				unreadable++
+			}
 			continue
 		}
 		p, err := process.NewProcessWithContext(ctx, pid)
@@ -175,10 +188,16 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 		}
 		args, err := p.CmdlineSliceWithContext(ctx)
 		if err != nil {
+			if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ESRCH) {
+				unreadable++
+			}
 			continue
 		}
 		started, err := p.CreateTimeWithContext(ctx)
 		if err != nil {
+			if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ESRCH) {
+				unreadable++
+			}
 			continue
 		}
 		name := names.name(pid)
@@ -206,11 +225,15 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Signature < out[j].Signature })
+	if unreadable > 0 {
+		return out, fmt.Errorf("%d 个监听进程读不到", unreadable)
+	}
 	return out, nil
 }
 
 // watchProcesses looks every processEvery until ctx ends; observable on Linux, unsupported_os
-// elsewhere. A failed look marks it read_failed and leaves the machine's last successful look intact.
+// elsewhere. A partial look still updates the machine but marks the observer read_failed. Only a
+// failed listener list or a timed-out look leaves the machine's previous look intact.
 func watchProcesses(ctx context.Context, l *restartLog) {
 	o := edgeproto.RestartObserver{Form: edgeproto.FormProcess, Observable: runtime.GOOS == "linux"}
 	if !o.Observable {
@@ -226,9 +249,11 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 	for {
 		seen, err := listBareProcesses(ctx)
 		if err != nil {
-			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, firstLine(err.Error())
+			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, err.Error()
 		} else {
 			o.Observable, o.Reason, o.Detail = true, "", ""
+		}
+		if seen != nil {
 			for _, r := range m.look(time.Now().UTC(), seen) {
 				l.add(r)
 			}

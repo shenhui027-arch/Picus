@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 )
@@ -31,16 +32,23 @@ const restartHookPrefix = "picus-restart-hook "
 
 var journalSocket = "/run/systemd/journal/socket"
 var restartHookLinger = 200 * time.Millisecond
+var parentPID = os.Getppid
 
 // RunRestartHook sends the hook line for args (phase "start" or "stop", then the unit name) to
-// journald, falling back to out on a failed send. It returns 0, or 2 for bad arguments (nothing
-// sent or printed). The line is
+// journald, falling back to out on a failed send. It returns 0, or 2 for bad arguments or a caller
+// not directly spawned by systemd (nothing sent or printed). The line is
 //
 //	picus-restart-hook phase=stop unit=nginx.service result=signal code=killed status=KILL
 //
 // with result, code and status only when getenv gives SERVICE_RESULT, EXIT_CODE, EXIT_STATUS; a
 // value that is not made of letters, digits, '-' and '_' is left out.
 func RunRestartHook(args []string, getenv func(string) string, out io.Writer) int {
+	// ExecStartPost and ExecStopPost are spawned directly by systemd. This blocks programs inside
+	// a unit from directly calling the hook to forge records. They can already crash and restart their own
+	// unit; any forgery's impact is limited to that unit.
+	if parentPID() != 1 {
+		return 2
+	}
 	if len(args) != 2 || (args[0] != "start" && args[0] != "stop") || !restartUnitName(args[1]) {
 		return 2
 	}

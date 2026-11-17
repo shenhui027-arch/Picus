@@ -87,7 +87,7 @@ func TestRestartLogLostAndThrough(t *testing.T) {
 		l.add(rec(time.Duration(i) * time.Second))
 	}
 	out := l.list(edgeproto.RestartsListParams{})
-	if len(out.Gaps) != 1 || out.Gaps[0].Reason != "buffer_lost" || !out.Gaps[0].From.Equal(t0) || !out.Gaps[0].To.Equal(t0.Add(time.Second)) {
+	if len(out.Gaps) != 1 || out.Gaps[0].Reason != "buffer_lost" || !out.Gaps[0].From.Equal(t0) || !out.Gaps[0].To.Equal(t0.Add(2*time.Second)) {
 		t.Fatalf("gaps = %+v", out.Gaps)
 	}
 	// Records the server confirmed are dropped without a gap.
@@ -134,7 +134,8 @@ func containerEvent(action, id string, offset time.Duration, attrs map[string]st
 func TestContainerCountsWaitForEvents(t *testing.T) {
 	m := newContainerMachine("docker")
 	m.feed(containerEvent("die", "c1", 0, map[string]string{"exitCode": "1"}), false)
-	look := t0.Add(5 * time.Second)
+	// The stream has handled events up to the die; the counter already shows the start.
+	look := t0
 	records, known := m.reconcile([]containerCount{{ID: "c1", Restarts: 3, StartedAt: t0.Add(time.Second)}}, map[string]int{"c1": 2}, false, look)
 	if len(records) != 0 || known["c1"] != 2 {
 		t.Fatalf("a fresh start must wait: %+v %v", records, known)
@@ -142,7 +143,7 @@ func TestContainerCountsWaitForEvents(t *testing.T) {
 	if _, ok := m.feed(containerEvent("start", "c1", time.Second, nil), false); !ok {
 		t.Fatal("the start event completes the restart")
 	}
-	records, known = m.reconcile([]containerCount{{ID: "c1", Restarts: 3, StartedAt: t0.Add(time.Second)}}, known, false, t0.Add(time.Minute))
+	records, known = m.reconcile([]containerCount{{ID: "c1", Restarts: 3, StartedAt: t0.Add(time.Second)}}, known, false, t0.Add(time.Second))
 	if len(records) != 0 || known["c1"] != 3 {
 		t.Fatalf("the restart the event recorded is not counted again: %+v %v", records, known)
 	}
@@ -194,9 +195,9 @@ func TestRestartHookNativeSocket(t *testing.T) {
 		t.Skip("unix datagram sockets unavailable:", err)
 	}
 	defer conn.Close()
-	oldSocket, oldLinger := journalSocket, restartHookLinger
-	journalSocket, restartHookLinger = socket, 0
-	defer func() { journalSocket, restartHookLinger = oldSocket, oldLinger }()
+	oldSocket, oldLinger, oldParent := journalSocket, restartHookLinger, parentPID
+	journalSocket, restartHookLinger, parentPID = socket, 0, func() int { return 1 }
+	defer func() { journalSocket, restartHookLinger, parentPID = oldSocket, oldLinger, oldParent }()
 	var out bytes.Buffer
 	env := map[string]string{"SERVICE_RESULT": "signal", "EXIT_CODE": "killed", "EXIT_STATUS": "SEGV"}
 	if code := RunRestartHook([]string{"stop", `db\x2d1.service`}, func(k string) string { return env[k] }, &out); code != 0 {
@@ -216,5 +217,29 @@ func TestRestartHookNativeSocket(t *testing.T) {
 	journalSocket = filepath.Join(dir, "missing.sock")
 	if RunRestartHook([]string{"start", "db.service"}, func(string) string { return "" }, &out); !strings.HasPrefix(out.String(), restartHookPrefix) {
 		t.Fatalf("fallback output %q", out.String())
+	}
+}
+
+// Only systemd starts the hook: a program of the unit calling it directly sends nothing.
+func TestRestartHookNeedsSystemdAsParent(t *testing.T) {
+	old := parentPID
+	defer func() { parentPID = old }()
+	parentPID = func() int { return 4242 }
+	var out bytes.Buffer
+	if code := RunRestartHook([]string{"stop", "app.service"}, func(string) string { return "signal" }, &out); code != 2 || out.Len() != 0 {
+		t.Fatalf("exit %d, output %q", code, out.String())
+	}
+}
+
+// A unit left down without a scheduled restart stops holding the catch-up mark after a while.
+func TestJournalPendingStopsHoldingCoverage(t *testing.T) {
+	m := newJournalMachine()
+	ev, _ := classifyJournal(pid1("dead.service", 0, "dead.service: main process exited, code=exited, status=1/FAILURE", nil), testSelf)
+	m.feed(ev, false)
+	if !m.oldest(t0.Add(time.Minute)).Equal(t0) {
+		t.Fatal("a fresh down time holds")
+	}
+	if !m.oldest(t0.Add(2 * time.Hour)).IsZero() {
+		t.Fatal("an old unscheduled down time no longer holds")
 	}
 }

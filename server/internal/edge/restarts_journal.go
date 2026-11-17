@@ -22,7 +22,7 @@ import (
 
 // The systemd watcher follows the system journal:
 //
-//	journalctl -f -o json -q --no-pager [--since "<local time>"] _PID=1 + _EXE=<edge executable>
+//	journalctl -f -o json -q --no-pager [--since "<local time>" | --after-cursor <cursor>] _PID=1 + _EXE=<edge executable>
 //
 // Only two kinds of entries count. The service manager's own (trusted field _PID=1) name the unit in
 // UNIT=; newer systemd adds MESSAGE_ID and structured fields (EXIT_CODE, EXIT_STATUS, UNIT_RESULT,
@@ -55,10 +55,9 @@ const (
 	journalStoppingID = "de5b426a63be47a7b6ac3eaac82e2f6f"
 	// journalFailedID is a start job that failed ("Failed to start <description>.").
 	journalFailedID = "be02cf6855d2428ba40df7e9d022f03d"
-	// unitPendingFor is how long a unit that went down without a restart scheduled waits for a
-	// start that would make it a restart; after it, it is forgotten (a failed timer run, a unit
-	// stopped and left stopped).
-	unitPendingFor = 10 * time.Minute
+	// unitPendingFor is how long an unscheduled down time holds coverage and survives unrelated
+	// events. Scheduled restarts and continuation events for the same unit keep a 24-hour window.
+	unitPendingFor = time.Hour
 	// journalRetryMax caps the wait before following the journal again after journalctl ended.
 	journalRetryMax = time.Minute
 )
@@ -240,19 +239,20 @@ type unitTrack struct {
 	downBound   bool // only the restart scheduling time was observed
 }
 
-// journalMachine turns classified entries into restart records, one unit at a time. Pure: the
-// times come from the entries.
+// journalMachine turns classified entries into restart records, one unit at a time. Pure: event
+// and coverage times are supplied by the caller.
 type journalMachine struct {
 	units map[string]*unitTrack
 }
 
 func newJournalMachine() *journalMachine { return &journalMachine{units: map[string]*unitTrack{}} }
 
-// oldest returns the earliest pending down time, or zero when no unit is pending.
-func (m *journalMachine) oldest() time.Time {
+// oldest returns the earliest scheduled or still-recent pending down time, or zero when none is
+// pending. A unit left down without a scheduled restart stops holding coverage after unitPendingFor.
+func (m *journalMachine) oldest(now time.Time) time.Time {
 	var oldest time.Time
 	for _, t := range m.units {
-		if oldest.IsZero() || t.downAt.Before(oldest) {
+		if (t.scheduled || t.downAt.After(now.Add(-unitPendingFor))) && (oldest.IsZero() || t.downAt.Before(oldest)) {
 			oldest = t.downAt
 		}
 	}
@@ -283,19 +283,19 @@ func (m *journalMachine) oldest() time.Time {
 //
 // Tracks without a scheduled restart older than unitPendingFor (by ev.at) are dropped, except the
 // current unit gets up to 24 hours for a scheduling, started, hook start or gave-up event. Scheduled
-// tracks also get 24 hours. Other tracks are capped at an hour. Records are FormSystemd, Object and
-// Name the unit, PrecisionExact unless only a down-time bound was observed.
+// tracks also get 24 hours. Records are FormSystemd, Object and Name the unit, PrecisionExact unless
+// only a down-time bound was observed.
 func (m *journalMachine) feed(ev journalEvent, backfill bool) (edgeproto.RestartRecord, bool) {
 	if ev.kind == journalHookStop && ev.result == "" && ev.code == "" && ev.status == "" {
 		return edgeproto.RestartRecord{}, false
 	}
 	for unit, t := range m.units {
 		continuing := unit == ev.unit && (ev.kind == journalScheduled || ev.kind == journalStarted || ev.kind == journalHookStart || ev.kind == journalGaveUp)
-		limit := time.Hour
+		limit := unitPendingFor
 		if t.scheduled || continuing {
 			limit = 24 * time.Hour
 		}
-		if age := ev.at.Sub(t.downAt); age > limit || age > unitPendingFor && !t.scheduled && !continuing {
+		if ev.at.Sub(t.downAt) > limit {
 			delete(m.units, unit)
 		}
 	}
@@ -540,18 +540,20 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 
 // watchJournal follows the journal until ctx ends. It reports systemdObserver() and returns when it
 // is not observable. Otherwise it starts journalctl (fixed program and arguments, no shell; --since
-// the local time of from when from is not zero, else no history: "-n 0"), reads it line by line
+// the local time of from, or the watcher's start when from is zero), reads it line by line
 // (lines over 1 MiB are skipped), classifies each entry, feeds the machine (backfill = the entry is
 // older than the moment the watcher started), and adds the records, a live one first completed
 // with showUnit (NRestarts only when the record has none; ports). When journalctl ends, the
 // observer turns to stream_failed (with the first line of its standard error) and journalctl is
-// started again after a doubling wait (from 5 seconds) capped at journalRetryMax, --since the last
-// entry read; the observer is observable again as soon as journalctl is running.
+// started again after a doubling wait (from 5 seconds) capped at journalRetryMax, --after-cursor the
+// last entry read, falling back to --since without a cursor. The observer is observable again as
+// soon as journalctl is running.
 //
 // Before every start, a nonzero resume time is checked against journalOldest and a missing stretch
 // is reported as a journal_rotated gap. Replay holds coverage at that resume time until an entry
-// reaches started or five seconds pass without a new entry; pending tracks then hold coverage at
-// their oldest down time.
+// reaches that journalctl start time or five seconds pass without a new entry. Scheduled and recent
+// pending tracks hold coverage at their oldest down time, recalculated every thirty seconds even
+// without entries.
 func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.Logger) {
 	o := systemdObserver()
 	l.observe(o)
@@ -567,12 +569,15 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 	}
 	m := newJournalMachine()
 	last := from
+	cursor := ""
 	wait := 5 * time.Second
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
 	for ctx.Err() == nil {
 		replayFrom := last
 		replaying := !replayFrom.IsZero()
 		if replaying {
-			hold := m.oldest()
+			hold := m.oldest(time.Now().UTC())
 			if hold.IsZero() || replayFrom.Before(hold) {
 				hold = replayFrom
 			}
@@ -582,11 +587,15 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 			}
 		}
 		args := []string{"-f", "-o", "json", "-q", "--no-pager"}
-		if last.IsZero() {
-			args = append(args, "-n", "0")
+		if cursor != "" {
+			args = append(args, "--after-cursor", cursor)
 		} else {
-			// Whole seconds: systemd 219 reads no fraction here. The second read again is harmless.
-			args = append(args, "--since", last.Local().Format("2006-01-02 15:04:05"))
+			// Whole seconds: systemd 219 reads no fraction here. Reconnects use the cursor when present.
+			since := last
+			if since.IsZero() {
+				since = started
+			}
+			args = append(args, "--since", since.Local().Format("2006-01-02 15:04:05"))
 		}
 		args = append(args, "_PID=1")
 		if self != "" {
@@ -599,6 +608,7 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 		if err == nil {
 			stderr, err = cmd.StderrPipe()
 		}
+		replayUntil := time.Now().UTC()
 		if err == nil {
 			err = cmd.Start()
 		}
@@ -643,7 +653,13 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 					break readLoop
 				case <-idle:
 					replaying, idle = false, nil
-					l.hold(edgeproto.FormSystemd, m.oldest())
+					l.hold(edgeproto.FormSystemd, m.oldest(time.Now().UTC()))
+				case <-tick.C:
+					hold := m.oldest(time.Now().UTC())
+					if replaying && (hold.IsZero() || replayFrom.Before(hold)) {
+						hold = replayFrom
+					}
+					l.hold(edgeproto.FormSystemd, hold)
 				case line, open := <-lines:
 					if !open {
 						break readLoop
@@ -652,9 +668,10 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 					if len(line) == 0 || json.Unmarshal(line, &entry) != nil {
 						continue
 					}
+					cursor = entry.Cursor
 					if stamp, err := strconv.ParseInt(entry.Realtime, 10, 64); err == nil {
 						last = time.UnixMicro(stamp).UTC()
-						if replaying && !last.Before(started) {
+						if replaying && !last.Before(replayUntil) {
 							replaying, idle = false, nil
 							replayTimer.Stop()
 						}
@@ -674,7 +691,7 @@ func watchJournal(ctx context.Context, l *restartLog, from time.Time, log *slog.
 							l.add(record)
 						}
 					}
-					hold := m.oldest()
+					hold := m.oldest(time.Now().UTC())
 					if replaying && (hold.IsZero() || replayFrom.Before(hold)) {
 						hold = replayFrom
 					}

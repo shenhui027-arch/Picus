@@ -72,7 +72,8 @@ func newRestartLog() *restartLog {
 }
 
 // add appends r under the next Seq (overwriting r.Seq), dropping the oldest record when the buffer
-// is full. Dropping an unconfirmed record adds or extends its form's buffer_lost gap.
+// is full. Dropping an unconfirmed record adds or extends its form's buffer_lost gap, ending one
+// second after its latest time so a query starting at that time includes the loss.
 func (l *restartLog) add(r edgeproto.RestartRecord) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -94,6 +95,7 @@ func (l *restartLog) add(r edgeproto.RestartRecord) {
 					g.To = *lost.UpAt
 				}
 			}
+			g.To = g.To.Add(time.Second)
 			if n := len(l.gaps); n > 0 && l.gaps[n-1].Form == g.Form && l.gaps[n-1].Reason == g.Reason {
 				last := &l.gaps[n-1]
 				if g.From.Before(last.From) {

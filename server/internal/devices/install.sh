@@ -127,7 +127,8 @@ normalize_list() (
     [ -n "$item" ] || continue
     case "$kind" in
       unit)
-        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9@_.:-]*\*?$'; then
+        # Backslashes are valid in systemd-escaped unit names.
+        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9@_.:\\-]*\*?$'; then
           echo "服务单元格式不正确：$item" >&2
           exit 2
         fi
@@ -721,7 +722,8 @@ if ! apply_restart_hooks; then
 fi
 if [ -n "$RESTART_HOOKS" ]; then
   RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
-}重启钩子已覆盖 $RESTART_COUNT 个服务单元，将在各单元下一次启动、停止时生效；daemon-reload 不会重启服务，服务原有的单元文件没有改动。不带 --restart-hooks 重新运行安装脚本即可移除。"
+}重启钩子已覆盖 $RESTART_COUNT 个服务单元，将在各单元下一次启动、停止时生效；daemon-reload 不会重启服务，服务原有的单元文件没有改动。不带 --restart-hooks 重新运行安装脚本即可移除。
+服务若同时禁止本地套接字（RestrictAddressFamilies 不含 AF_UNIX）并丢弃标准输出，钩子记不下来，这些服务仍按被动观察记录。"
 fi
 # SELinux: the hook runs the picus-edge binary (bin_t) in the unit's own domain and sends to the
 # native journal socket, falling back to standard output if that is denied. A domain not allowed

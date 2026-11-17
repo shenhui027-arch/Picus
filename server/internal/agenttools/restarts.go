@@ -193,7 +193,7 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 			why = strings.Join(missing, "；")
 		}
 		conclusion = t.span(w) + " " + subject + " 没有重启记录，但这段时间无法完整观察：" + why
-	} else if !through.IsZero() && w.end.Sub(through) > 2*time.Minute {
+	} else if !through.IsZero() && w.end.After(through) {
 		conclusion = t.span(w) + " " + subject + " 截至 " + t.formatTime(through) + " 确认没有重启记录，之后的记录还没取到"
 	}
 	return concluded(out, summary, conclusion)

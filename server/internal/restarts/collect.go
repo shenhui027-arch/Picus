@@ -3,6 +3,7 @@ package restarts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strconv"
 	"strings"
@@ -260,9 +261,10 @@ func (m *Module) linkNode(ctx context.Context, r *Record) {
 
 // pullKube snapshots cursors before reading clusters, then prepares records and topology links
 // before serializing each cluster's writes in one transaction. A changed cursor discards the
-// batch. Failed reads save the observer and a gap
-// since the last pull; successful reads also store records and advance the cursor. A truncated
-// list keeps unseen counters and marks the observer unobservable. Removed clusters are forgotten.
+// batch. An unobservable previous snapshot saves a gap since the last pull, including on recovery;
+// failed reads also save that gap and the observer. Successful reads store records and advance the
+// cursor. A truncated list keeps unseen counters and marks the observer unobservable. Removed
+// clusters are forgotten.
 func (m *Module) pullKube(ctx context.Context, k Kube) {
 	rows, err := m.pool.Query(ctx, `SELECT scope, state, pulled_at FROM restart_cursors WHERE starts_with(scope, 'kube:')`)
 	if err != nil {
@@ -324,6 +326,12 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('restarts:' || $1))`, host); err != nil {
 				return err
 			}
+			var old edgeproto.RestartObserver
+			err := tx.QueryRow(ctx, `SELECT observable, reason FROM restart_observers WHERE host = $1 AND form = $2`,
+				host, FormPod).Scan(&old.Observable, &old.Reason)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 			var current kubeCursor
 			currentAt, currentFound, err := loadCursor(ctx, tx, host, &current)
 			if err != nil {
@@ -331,6 +339,15 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 			}
 			if currentFound != found || !currentAt.Equal(pulledAt) || !maps.Equal(current.Containers, prev.Containers) {
 				return nil
+			}
+			if !old.Observable && !pulledAt.IsZero() {
+				reason := "pull_failed"
+				if old.Reason == "list_truncated" {
+					reason = "list_truncated"
+				}
+				if err := saveGaps(ctx, tx, host, []edgeproto.RestartGap{{Form: FormPod, From: pulledAt, To: now, Reason: reason}}); err != nil {
+					return err
+				}
 			}
 			if c.Err != nil {
 				if err := saveObservers(ctx, tx, host, []edgeproto.RestartObserver{o}); err != nil {
@@ -371,7 +388,8 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 // time a cluster is read: every counter is only remembered, nothing is recorded (the restarts
 // before are not known well enough to alert on). After that, for each container:
 //
-//   - not seen before, or the pod UID changed: as if its counter went up from 0.
+//   - not seen before, the pod UID changed, or the counter fell: as if its counter went up from 0,
+//     with no open record carried over. A falling counter also covers pre-upgrade cursors without UID.
 //   - counter went up by d: one record. DownAt = LastTermination.FinishedAt, UpAt = StartedAt when
 //     running (else nil, and Open), ExitCode and Signal from LastTermination, Reason from its
 //     reason (OOMKilled -> oom-kill, Completed -> success, a signal -> signal, Error or anything
@@ -391,7 +409,7 @@ func kubeRecords(c kube.ClusterRestarts, prev kubeCursor, found bool) ([]Record,
 	for _, item := range c.Containers {
 		key := item.Namespace + "/" + item.Pod + "/" + item.Container
 		old := prev.Containers[key]
-		if old.UID != "" && old.UID != item.PodUID {
+		if old.UID != "" && old.UID != item.PodUID || item.Restarts < old.Restarts {
 			old = kubeSeen{}
 		}
 		seen := kubeSeen{Restarts: item.Restarts, UID: item.PodUID}

@@ -3,6 +3,7 @@ package edge
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -167,6 +168,9 @@ func TestJournalHookTrustAndMerge(t *testing.T) {
 }
 
 func TestRestartHookLine(t *testing.T) {
+	oldSocket, oldParent := journalSocket, parentPID
+	journalSocket, parentPID = filepath.Join(t.TempDir(), "none.sock"), func() int { return 1 }
+	defer func() { journalSocket, parentPID = oldSocket, oldParent }()
 	env := map[string]string{"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "1; rm -rf /"}
 	var out bytes.Buffer
 	if code := RunRestartHook([]string{"stop", "pay.service"}, func(k string) string { return env[k] }, &out); code != 0 {

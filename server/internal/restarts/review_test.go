@@ -33,6 +33,11 @@ func TestKubeRecordsPodUIDAndTruncation(t *testing.T) {
 	if _, kept := next.Containers["ns/other/main"]; kept {
 		t.Fatal("a complete list forgets containers no longer listed")
 	}
+	// A counter that went back is a recreated pod too (cursors from before the UID was kept).
+	legacy := kubeCursor{Containers: map[string]kubeSeen{"ns/db-0/main": {Restarts: 12}}}
+	if out, _ := kubeRecords(kube.ClusterRestarts{ClusterID: 1, Containers: []kube.ContainerRestarts{item}}, legacy, true); len(out) != 1 || *out[0].Restarts != 2 {
+		t.Fatalf("legacy cursor: %+v", out)
+	}
 	_, next = kubeRecords(kube.ClusterRestarts{ClusterID: 1, Truncated: true, Containers: []kube.ContainerRestarts{item}}, prev, true)
 	if _, kept := next.Containers["ns/other/main"]; !kept {
 		t.Fatal("a truncated list keeps the counters it did not return")
