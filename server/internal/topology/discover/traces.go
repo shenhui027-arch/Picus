@@ -3,6 +3,7 @@ package discover
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -151,19 +152,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 					subtype = "messaging"
 				}
 			}
-			key := joinKey(from.Environment, c.Server)
-			to := "mw:" + key
-			n := b.node(Node{Ref: to, Kind: KindMiddleware, Key: key, Name: c.Server,
-				Attrs: map[string]any{AttrSubtype: subtype, AttrSeriesEnvironment: c.ClientEnvironment,
-					AttrPeerEndpoints: []map[string]any{}, AttrPeerUnaddressed: false}})
-			if c.ClientEnvironment == "" {
-				n.Attrs[AttrSeriesEnvironment] = "" // some series do not carry it: filtering on it would miss them
-			}
-			peerEndpoint(n, c)
-			if cur := n.Attrs[AttrSubtype]; c.DBSystem != "" && (cur == "database" || cur == "messaging") {
-				n.Attrs[AttrSubtype] = c.DBSystem // a call that knows db.system beats one that does not
-			}
-			b.edge(service(from), to, DependsOn, detail())
+			b.edge(service(from), middlewareNode(b, from.Environment, subtype, c), DependsOn, detail())
 		case "virtual_node":
 			if c.VirtualNode != "server" {
 				continue // an untraced caller ("user"): nothing of ours to draw
@@ -207,32 +196,29 @@ func FromServiceGraph(g ServiceGraph) Observation {
 	return b.finish()
 }
 
-// maxPeerEndpoints caps the addresses kept on one middleware node.
-const maxPeerEndpoints = 20
-
-// peerEndpoint records on n where the call says the peer is: its server.address and server.port as
-// the series carries them, or, when it carries no address, that some calls do not say. The node is
-// identified by its name as always; package topology reads these to tie it to an instance an Edge
-// found, and only when every call names the same machine and port.
-func peerEndpoint(n *Node, c Call) {
-	if strings.TrimSpace(c.ServerAddress) == "" {
-		n.Attrs[AttrPeerUnaddressed] = true
-		return
+// middlewareNode adds the database or messaging peer a call from environment reaches and returns
+// its Ref. A peer is identified by its name, its kind (db.system, else "database" or "messaging")
+// and the server.address and server.port the call carries, so two services behind one address (a
+// load balancer's) or one name at two addresses stay apart. Calls that carry no address make a node
+// of their own; package topology ties only an addressed node to an instance an Edge found.
+func middlewareNode(b *builder, environment, subtype string, c Call) string {
+	address := strings.TrimSpace(c.ServerAddress)
+	port := ""
+	if c.ServerPort > 0 {
+		port = strconv.Itoa(c.ServerPort)
 	}
-	endpoints := n.Attrs[AttrPeerEndpoints].([]map[string]any)
-	for _, e := range endpoints {
-		if e["address"] == c.ServerAddress && e["port"] == c.ServerPort {
-			return
-		}
+	key := joinKey(environment, c.Server, subtype, strings.ToLower(address), port)
+	ref := "mw:" + key
+	endpoints := []map[string]any{}
+	if address != "" {
+		endpoints = append(endpoints, map[string]any{"address": address, "port": c.ServerPort})
 	}
-	if len(endpoints) < maxPeerEndpoints {
-		endpoints = append(endpoints, map[string]any{"address": c.ServerAddress, "port": c.ServerPort})
-		// In a fixed order, so the same addresses read the same every run.
-		slices.SortFunc(endpoints, func(x, y map[string]any) int {
-			return cmp.Or(strings.Compare(x["address"].(string), y["address"].(string)), cmp.Compare(x["port"].(int), y["port"].(int)))
-		})
-		n.Attrs[AttrPeerEndpoints] = endpoints
-	} else {
-		n.Attrs[AttrPeerUnaddressed] = true // more than kept: what was dropped is unknown
+	// The name stays the service graph's server label: the console queries the calls by it.
+	n := b.node(Node{Ref: ref, Kind: KindMiddleware, Key: key, Name: c.Server,
+		Attrs: map[string]any{AttrSubtype: subtype, AttrSeriesEnvironment: c.ClientEnvironment,
+			AttrPeerEndpoints: endpoints, AttrPeerUnaddressed: address == ""}})
+	if c.ClientEnvironment == "" {
+		n.Attrs[AttrSeriesEnvironment] = "" // some series do not carry it: filtering on it would miss them
 	}
+	return ref
 }

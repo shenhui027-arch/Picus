@@ -181,7 +181,10 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   const hostName = instance.host ? (device ? hostNameOf(device) : instance.host.name) : '';
   // The service graph knows the instance by its traced name (in its callers' environment when the series carry it); a joined one by the names of the traced nodes it stands for.
   const joined = instance.joined ?? [];
-  const targets = (joined.length > 0 ? joined : [instance]).map(item => ({ name: item.name, environment: item.environment }));
+  // Several kinds of peer can share a name (one address in front of a database and a cache): the kind tells their calls apart.
+  const targets = (joined.length > 0 ? joined : [instance]).map(item => ({
+    name: item.name, environment: item.environment, system: item.subtype === 'database' || item.subtype === 'messaging' ? '' : item.subtype,
+  }));
   return (
     <div className="flex flex-wrap gap-2">
       <JumpLink to={traced ? metricsHref(instanceCallsQuery(targets)) : null} reason={t('middleware.jump.metricsNone')}>

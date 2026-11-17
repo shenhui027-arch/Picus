@@ -18,8 +18,8 @@ import (
 
 // When a middleware node known from traces is shown as the instance an Edge found listening
 // (Assets.joinTraced), and every way it is not. Each instance reads "name host=<host>
-// joined=<n> deps=<names>". The node's identity never depends on the addresses: its key is the
-// environment and the peer name as always.
+// joined=<n> deps=<names>". A traced node is one per peer name, kind, address and port, so each
+// address called is a node of its own and is joined, or not, on its own.
 func TestTracedInstanceJoin(t *testing.T) {
 	orders := discover.Service{Name: "orders", Environment: "prod"}
 	billing := discover.Service{Name: "billing", Environment: "prod"}
@@ -27,13 +27,14 @@ func TestTracedInstanceJoin(t *testing.T) {
 		return discover.Call{Client: from.Name, ClientEnvironment: from.Environment, Server: peer, ConnectionType: "database",
 			DBSystem: system, ServerAddress: address, ServerPort: port, Rate: 1}
 	}
-	joined := func(deps string) []string {
-		return []string{"mysql@db-01:3306 host=db-01 joined=1 deps=" + deps, "redis@db-02:6379 host=db-02 joined=0 deps="}
+	joinedN := func(n int, deps string, traced ...string) []string {
+		return append(traced, fmt.Sprintf("mysql@db-01:3306 host=db-01 joined=%d deps=%s", n, deps), "redis@db-02:6379 host=db-02 joined=0 deps=")
 	}
-	apart := func(traced string) []string {
-		return []string{traced, "mysql@db-01:3306 host=db-01 joined=0 deps=", "redis@db-02:6379 host=db-02 joined=0 deps="}
+	joined := func(deps string) []string { return joinedN(1, deps) }
+	apart := func(traced ...string) []string {
+		return append(traced, "mysql@db-01:3306 host=db-01 joined=0 deps=", "redis@db-02:6379 host=db-02 joined=0 deps=")
 	}
-	// 21 addresses of db-01 on 3306 (an alias each): one more than a node keeps.
+	// 21 addresses of db-01 on 3306 (an alias each).
 	var manyAddresses []discover.Call
 	for i := range 21 {
 		manyAddresses = append(manyAddresses, call(orders, "mysql-orders", "mysql", fmt.Sprintf("10.0.1.%d", i+1), 3306))
@@ -53,12 +54,12 @@ func TestTracedInstanceJoin(t *testing.T) {
 			want:  joined("billing,orders")},
 		{name: "host name alias and IP of that host, same port",
 			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "DB-01.corp.", 3306), call(billing, "mysql-orders", "mysql", "10.0.0.5", 3306)},
-			want:  joined("billing,orders")},
+			want:  joinedN(2, "billing,orders")},
 		{name: "no address", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "", 0)},
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "some calls without an address",
 			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306), call(billing, "mysql-orders", "mysql", "", 0)},
-			want:  apart("mysql-orders host= joined=0 deps=billing,orders")},
+			want:  joinedN(1, "orders", "mysql-orders host= joined=0 deps=billing")},
 		{name: "loopback", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "127.0.0.1", 3306)},
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "short name", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "db-01", 3306)},
@@ -71,7 +72,7 @@ func TestTracedInstanceJoin(t *testing.T) {
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "addresses of two hosts",
 			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306), call(billing, "mysql-orders", "mysql", "10.0.0.6", 3306)},
-			want:  apart("mysql-orders host= joined=0 deps=billing,orders")},
+			want:  joinedN(1, "orders", "mysql-orders host= joined=0 deps=billing")},
 		{name: "another port", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3307)},
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "an address two hosts have", twoHosts: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
@@ -90,8 +91,8 @@ func TestTracedInstanceJoin(t *testing.T) {
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "IPv6 link-local", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "fe80::1", 3306)},
 			want: apart("mysql-orders host= joined=0 deps=orders")},
-		{name: "more addresses than are kept", calls: manyAddresses,
-			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "many addresses of the host, one node each", calls: manyAddresses,
+			want: joinedN(21, "orders")},
 		{name: "a traced node not seen lately", staleTraced: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "a listener bound to loopback only", bound: "127.0.0.1", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
@@ -135,9 +136,6 @@ func TestTracedInstanceJoin(t *testing.T) {
 			o := discover.FromServiceGraph(discover.ServiceGraph{Services: []discover.Service{orders, billing}, Calls: c.calls})
 			ids := map[string]int64{}
 			for i, n := range o.Nodes {
-				if n.Kind == discover.KindMiddleware && n.Key != "prod/"+n.Name {
-					t.Errorf("node key %q: the addresses changed the identity", n.Key)
-				}
 				id := int64(100 + i)
 				ids[n.Ref] = id
 				attrs := map[string]any{}
