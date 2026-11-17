@@ -26,4 +26,10 @@ type ActionResult struct {
 	Truncated  bool   `json:"truncated"`   // Output was cut at the cap
 	TimedOut   bool   `json:"timed_out"`   // the run hit the action's timeout
 	DurationMS int64  `json:"duration_ms"` // of the whole run
+	// Reason says why the run failed when the Edge can tell more than the exit code: ActionReason*.
+	Reason string `json:"reason,omitempty"`
 }
+
+// ActionReasonUnitNotAuthorized: the machine does not let the Edge restart that unit (no polkit rule
+// that matches, or the restart helper refused it).
+const ActionReasonUnitNotAuthorized = "unit_not_authorized"

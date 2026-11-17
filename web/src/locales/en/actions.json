@@ -211,6 +211,7 @@
     "edge_refused": "The Edge refused to run it: {{reason}}",
     "interrupted": "The platform was interrupted during the run, so the result is unknown; it was not retried, so nothing runs twice.",
     "exit_nonzero": "It did not complete (exit code {{code}}); see the output below. Steps after the failure did not run.",
+    "unit_not_authorized": "This machine does not let the Edge restart this service. Reinstall the Edge with this unit in --action-units; on systemd before 226 the installer sets up a restart helper for it.",
     "unknown": "The run failed.",
     "unknownTitle": "The request reached the device but no result came back. It may have run: check on the machine.",
     "no_answer": "The device disconnected or timed out before answering; no result arrived.",

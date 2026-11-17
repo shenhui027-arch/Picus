@@ -81,6 +81,8 @@ type Agent struct {
 	Log        *slog.Logger
 	// Scope is what the machine's owner lets the platform do here; the zero value allows nothing.
 	Scope actioncatalog.Scope
+	// RestartHelper is the restart helper's socket (--action-helper), "" for none.
+	RestartHelper string
 	// Kube forwards read-only requests to the Kubernetes API the owner configured (--kube-api); nil
 	// answers kube.get with edgeproto.KubeErrNotConfigured.
 	Kube *KubeProxy
@@ -131,7 +133,7 @@ func (a *Agent) defaults() {
 	}
 	if a.methods == nil {
 		a.methods = DefaultMethods()
-		ex := &Executor{Scope: a.Scope, Log: a.Log}
+		ex := &Executor{Scope: a.Scope, Log: a.Log, RestartHelper: a.RestartHelper}
 		a.methods[edgeproto.MethodActionRun] = ex.RunAction
 		a.methods[edgeproto.MethodInspectRun] = ex.RunInspection
 		kube := a.Kube

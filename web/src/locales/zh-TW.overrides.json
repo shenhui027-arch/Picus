@@ -92,5 +92,8 @@
   },
   "workflows": {
     "condition.right": "比較對象"
+  },
+  "actions": {
+    "failure.unit_not_authorized": "這台主機沒有授權 Edge 重啟這個服務。請在 --action-units 裡加上該單元後重新安裝 Edge；systemd 226 以前，安裝指令碼會為它裝好重啟輔助程式。"
   }
 }

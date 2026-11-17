@@ -189,7 +189,7 @@ if ! command -v useradd >/dev/null 2>&1; then
   echo "找不到 useradd，无法创建专用用户 picus-edge。请先安装 shadow-utils（或 passwd）软件包。" >&2
   exit 1
 fi
-if [ -n "$ACTION_UNITS" ] && [ ! -d /etc/polkit-1 ] && ! command -v pkaction >/dev/null 2>&1; then
+if [ -n "$ACTION_UNITS" ] && [ "$SYSTEMD_VERSION" -ge 226 ] && [ ! -d /etc/polkit-1 ] && ! command -v pkaction >/dev/null 2>&1; then
   echo "restart 需要 polkit 授权，没有 polkit 无法以非 root 重启服务。请先安装 polkit。" >&2
   exit 1
 fi
@@ -365,7 +365,50 @@ CAPS_COMMENT="# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE map listening sockets to 
 [ -z "$DIRS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-clean-dirs \"$ACTION_CLEAN_DIRS\""
 [ -z "$CERTS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --inspect-cert-targets \"$INSPECT_CERT_TARGETS\""
 
-if [ -n "$ACTION_UNITS" ]; then
+ACTION_HELPER=""
+# Stop the socket and all connection instances before replacing or removing the old allowlist.
+systemctl stop picus-edge-restart.socket >/dev/null 2>&1 || true
+systemctl stop 'picus-edge-restart@*.service' >/dev/null 2>&1 || true
+if [ -n "$ACTION_UNITS" ] && [ "$SYSTEMD_VERSION" -lt 226 ]; then
+  cat > "$TMP" <<EOF
+[Unit]
+Description=Picus Edge restart helper socket
+
+[Socket]
+ListenStream=/run/picus-edge-restart.sock
+SocketUser=$USER_NAME
+SocketGroup=$USER_NAME
+SocketMode=0600
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+  install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-restart.socket
+  cat > "$TMP" <<EOF
+[Unit]
+Description=Picus Edge restart helper
+
+[Service]
+ExecStart=$BIN restart-helper --action-units "$ACTION_UNITS"
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=read-only
+ProtectSystem=full
+EOF
+  install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-restart@.service
+  ACTION_HELPER=/run/picus-edge-restart.sock
+  EXEC_ARGS="$EXEC_ARGS --action-helper $ACTION_HELPER"
+else
+  systemctl disable picus-edge-restart.socket >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/picus-edge-restart.socket /etc/systemd/system/picus-edge-restart@.service
+fi
+
+if [ -n "$ACTION_UNITS" ] && [ "$SYSTEMD_VERSION" -ge 226 ]; then
   install -d -m 0755 /etc/polkit-1/rules.d
   {
     cat <<'EOF'
@@ -539,8 +582,63 @@ render_unit() {
 render_unit "$SYSTEMD_VERSION" > /etc/systemd/system/picus-edge.service
 
 systemctl daemon-reload
+if [ -n "$ACTION_HELPER" ]; then
+  systemctl enable picus-edge-restart.socket
+  systemctl start picus-edge-restart.socket
+fi
 systemctl enable picus-edge.service
 systemctl restart picus-edge.service
+if [ -n "$ACTION_UNITS" ]; then
+  echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
+  if [ "$SYSTEMD_VERSION" -lt 226 ]; then
+    set -- check-actions --action-units "$ACTION_UNITS"
+    [ -z "$ACTION_HELPER" ] || set -- "$@" --action-helper "$ACTION_HELPER"
+    if command -v runuser >/dev/null 2>&1; then
+      runuser -u "$USER_NAME" -- "$BIN" "$@" > "$TMP" 2>&1 || true
+    elif command -v su >/dev/null 2>&1; then
+      su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@" > "$TMP" 2>&1 || true
+    else
+      printf '%s\n' "unknown: 找不到 runuser 或 su，无法以 $USER_NAME 检查授权" > "$TMP"
+    fi
+  else
+    # Only root may supply polkit details; check the Edge process rather than the installer.
+    pid=$(systemctl show -p MainPID picus-edge.service)
+    pid=${pid#MainPID=}
+    if [ -z "$pid" ] || [ "$pid" = 0 ]; then
+      printf '%s\n' "unknown: picus-edge.service 主进程未运行，无法检查授权" > "$TMP"
+    else
+      printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
+        case "$unit" in
+          *\*) printf 'unknown %s: wildcard\n' "$unit"; continue ;;
+          *.service) ;;
+          *) unit=$unit.service ;;
+        esac
+        code=0
+        pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
+          --detail unit "$unit" --detail verb restart >/dev/null 2>&1 || code=$?
+        case "$code" in
+          0) printf 'ok %s\n' "$unit" ;;
+          1 | 2 | 3) printf 'denied %s\n' "$unit" ;;
+          *) printf 'unknown %s: pkcheck exited %s\n' "$unit" "$code" ;;
+        esac
+      done > "$TMP"
+    fi
+  fi
+  while IFS= read -r line; do
+    printf '  %s\n' "$line"
+    case "$line" in
+      denied\ *) echo "    授权被拒绝，对该单元执行重启动作会失败，请检查本机的服务重启授权。" ;;
+    esac
+  done < "$TMP"
+fi
+MISSING_HARDENING=""
+if [ "$SYSTEMD_VERSION" -lt 232 ]; then
+  MISSING_HARDENING="ProtectSystem=strict ProtectKernelTunables ProtectKernelModules ProtectControlGroups"
+fi
+[ "$SYSTEMD_VERSION" -ge 233 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }RestrictNamespaces"
+[ "$SYSTEMD_VERSION" -ge 235 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }LockPersonality"
+[ "$SYSTEMD_VERSION" -ge 242 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }RestrictSUIDSGID"
+[ -z "$MISSING_HARDENING" ] || echo "systemd $SYSTEMD_VERSION 不支持以下加固项，未写入单元：$MISSING_HARDENING"
 echo "完成。这台机器很快会出现在控制台的「全部设备」里。"
 echo "picus-edge 持有 CAP_SYS_PTRACE 和 CAP_DAC_READ_SEARCH，用来识别监听端口属于哪个进程（含容器里的进程），从而识别数据库与中间件；能控制这个进程的人可以读任意文件、查看任意进程，它启动的程序都不持有这两项能力。"
 [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
