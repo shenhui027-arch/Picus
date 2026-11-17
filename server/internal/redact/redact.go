@@ -124,16 +124,16 @@ var builtins = []builtin{
 	{RuleKeyValue, `(?i)(?:\\?["'])?[ \t]*(?:=>|[:=])[ \t]*\[?[ \t]*` + value, keyTriggers(keyFollows, nil), nil, true},
 	// <password>value</password>
 	{RuleKeyValue, `(?i)<` + keyName + `>(?P<s>[^<\n]+)</`, keyTriggers(xmlFollows, xmlStart), nil, false},
-	// --password value (a command line)
-	{RuleKeyValue, `(?i)--` + keyName + `[ \t]+(?P<s>[^\s\-"'][^\s"']*)`, keyTriggers(flagFollows, flagStart), nil, false},
+	// --password value, --password "value", --password 'value' (a command line)
+	{RuleKeyValue, `(?i)--` + keyName + `[ \t]+(?:"(?P<s>(?:[^"\\\n]|\\.)*)"?|'(?P<s>[^'\n]*)'?|(?P<s>[^\s\-"'][^\s"']*))`, keyTriggers(flagFollows, flagStart), nil, false},
 	// requirepass value (a configuration file of a key-value store)
 	{RuleKeyValue, `(?i)(?:requirepass|masterauth)[ \t]+(?P<s>[^\s"']+)`, wordTriggers("requirepass", "masterauth"), nil, false},
 	// An environment variable as a container spec lists it: {"name":"DB_PASSWORD","value":"…"},
 	// or name: DB_PASSWORD / value: … in YAML.
 	{RuleKeyValue, `(?i)(?:"name"[ \t]*:[ \t]*"` + keyName + `"[ \t]*,[ \t]*"value"[ \t]*:[ \t]*"(?P<s>[^"\n]*)"` +
 		`|name:[ \t]*["']?` + keyName + `["']?[ \t]*\r?\n[ \t]*value:[ \t]*["']?(?P<s>[^\s"']+))`, keyTriggers(nameFollows, nameStart), nil, false},
-	// A user and password given on a command line: curl -u user:pass, mysql -ppass.
-	{RuleKeyValue, `(?:-u|--user)[ \t=]+[^\s:'"]+:(?P<s>[^\s'"]+)`, []trigger{{"-u ", spaceBefore, nil}, {"--user", spaceBefore, nil}}, nil, false},
+	// A user and password given on a command line: curl -u user:pass (also quoted), mysql -ppass.
+	{RuleKeyValue, `(?:-u|--user)[ \t=]+(?:"[^\s:"]+:(?P<s>(?:[^"\\\n]|\\.)*)"?|'[^\s:']+:(?P<s>[^'\n]*)'?|[^\s:'"]+:(?P<s>[^\s'"]+))`, []trigger{{"-u ", spaceBefore, nil}, {"--user", spaceBefore, nil}}, nil, false},
 	{RuleKeyValue, `(?:mysql|mysqldump|mysqladmin)[^\n]{0,200}?[ \t]-p(?P<s>[^\s'"]+)`, wordTriggers("mysql"), nil, false},
 	{RuleBearer, `(?i)bearer[ \t]+(?P<s>[A-Za-z0-9\-._~+/]{8,}=*)`, wordTriggers("bearer"), tokenLike, false},
 	// The user may be empty (redis://:pass@host).
@@ -403,6 +403,10 @@ func (ru *rule) collect(s string, from, end int, m []int, key0, key1 int, out []
 		}
 		return out, consumed
 	}
+	key := ""
+	if key0 >= 0 {
+		key = strings.ToLower(s[key0:key1])
+	}
 	found := []span{{from + m[0], from + m[1], Placeholder}}
 	if len(ru.secret) > 0 {
 		found = found[:0]
@@ -411,22 +415,21 @@ func (ru *rule) collect(s string, from, end int, m []int, key0, key1 int, out []
 				continue
 			}
 			sp := span{from + m[2*g], from + m[2*g+1], Placeholder}
+			if g == ru.bare && cookieHeader(s, key, key1) {
+				sp.to = headerEnd(s, sp.from)
+			}
 			if g == ru.bare && jsonKey(s, key0, key1, sp.from) {
 				sp.with = quotedPlaceholder
 			}
 			found = append(found, sp)
 		}
 	}
-	key := ""
-	if key0 >= 0 {
-		key = strings.ToLower(s[key0:key1])
-	}
 	for _, sp := range found {
 		// A value cut by the end of the stretch it was tried on runs on to its own end: a quoted one
 		// to its closing quote, a bare one to the first separator.
 		if sp.to == end && end < len(s) {
-			if sp.from > 0 && s[sp.from-1] == '"' {
-				sp.to = quotedEnd(s, end)
+			if sp.from > 0 && (s[sp.from-1] == '"' || s[sp.from-1] == '\'') {
+				sp.to = quotedEnd(s, end, s[sp.from-1])
 			} else {
 				sp.to = valueEnd(s, end)
 			}
@@ -441,16 +444,31 @@ func (ru *rule) collect(s string, from, end int, m []int, key0, key1 int, out []
 	return out, consumed
 }
 
-// quotedEnd is where a double-quoted value that runs past i closes: its unescaped quote, or the
-// end of the line.
-func quotedEnd(s string, i int) int {
+// quotedEnd is where a quoted value that runs past i closes: its closing quote or the end of the
+// line. Only double-quoted values have backslash escapes.
+func quotedEnd(s string, i int, quote byte) int {
 	for ; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			i++
-		case '"', '\n':
+		if s[i] == quote || s[i] == '\n' {
 			return i
 		}
+		if quote == '"' && s[i] == '\\' {
+			i++
+		}
+	}
+	return len(s)
+}
+
+// cookieHeader reports a Cookie or Set-Cookie header (the key right before its colon, not a quoted
+// key): its value is all of the cookies, to the end of the header.
+func cookieHeader(s, key string, key1 int) bool {
+	return (key == "cookie" || key == "set-cookie") && key1 < len(s) && s[key1] == ':'
+}
+
+// headerEnd is where a header value ends: a line break, or a quote or backslash that closes the
+// argument or string the header is written in.
+func headerEnd(s string, i int) int {
+	if j := strings.IndexAny(s[i:], "\r\n\"'\\"); j >= 0 {
+		return i + j
 	}
 	return len(s)
 }
@@ -581,9 +599,11 @@ func flagStart(lower string, p int) int {
 	return max(0, k-2)
 }
 
-// userinfoFollows: an @ comes before the end of the authority of the URL.
+// userinfoFollows: an @ comes before the end of the authority of the URL, within the window the
+// expression is tried on. Each :// has its own /, so scans of adjacent triggers do not overlap:
+// the total cost is linear.
 func userinfoFollows(lower string, p int) bool {
-	for i, end := p+3, min(len(lower), p+3+256); i < end; i++ {
+	for i, end := p+3, min(len(lower), p+windowAfter); i < end; i++ {
 		switch lower[i] {
 		case '@':
 			return true
@@ -628,25 +648,26 @@ func encodedPrivateKey(v string) bool {
 	return err == nil && strings.Contains(string(decoded), "PRIVATE KEY")
 }
 
+// pagingTokenKeys are complete paging-token key names, without underscores or dashes.
+var pagingTokenKeys = []string{"nexttoken", "nextpagetoken", "pagetoken", "continuationtoken", "synctoken", "resumetoken"}
+
+// statusWords are explicit status values for pass, auth and sig.
+var statusWords = []string{"ok", "yes", "no", "on", "off", "enabled", "disabled", "success", "failed"}
+
 // notASecret reports the values of credential-named keys that are not credentials: PWD (the working
-// directory), the paging token of a listing (which the model needs to read on), a secret's name as
-// a metric label has it (secret="db-credentials" in {…}), and what keys as short as pass, auth or
-// sig hold when they are not credentials (a count, a flag, a signal number). key0 is where the key
-// starts in s and at where the value does.
+// directory), paging tokens with complete key names, a secret's name as a metric label has it
+// (secret="db-credentials" in {…}), and only counts or status words for pass, auth and sig.
+// key0 is where the key starts in s and at where the value does.
 func notASecret(s, key string, key0, at int, v string) bool {
 	switch {
 	case key == "pwd" || key == "oldpwd":
 		return strings.HasPrefix(v, "/") || strings.HasPrefix(v, "~")
 	case strings.HasSuffix(key, "token"):
-		for _, p := range []string{"next", "page", "continuation", "cursor", "sync", "resume"} {
-			if strings.HasPrefix(key, p) {
-				return true
-			}
-		}
+		return slices.Contains(pagingTokenKeys, strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
 	case key == "secret":
 		return labelValue(s, key0, at) && resourceName(v)
 	case key == "pass" || key == "auth" || key == "sig":
-		return len(v) < 8 || strings.Trim(v, "0123456789") == ""
+		return strings.Trim(v, "0123456789") == "" || slices.Contains(statusWords, strings.ToLower(v))
 	}
 	return false
 }

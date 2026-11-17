@@ -281,3 +281,33 @@ func TestHarmlessValuesStayFast(t *testing.T) {
 		}
 	}
 }
+
+// Cases from the third review round: exemptions that let credentials through, a Cookie header
+// with several cookies, quoted command-line credentials, values running past the scanned stretch.
+func TestRedactsReviewRoundThree(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{`page_access_token=EAA-example-123456789`, `page_access_token=[REDACTED]`},
+		{`pass=hunter2 auth=x1`, `pass=[REDACTED] auth=[REDACTED]`},
+		{`Cookie: theme=light; SID=abcdef0123456789`, `Cookie: [REDACTED]`},
+		{"< Set-Cookie: SID=abc123; Path=/; HttpOnly\r\nX: 1", "< Set-Cookie: [REDACTED]\r\nX: 1"},
+		{`curl -H 'Cookie: a=b; sid=c' https://h/`, `curl -H 'Cookie: [REDACTED]' https://h/`},
+		{`redis-cli --pass "s3cr3t-value" PING`, `redis-cli --pass "[REDACTED]" PING`},
+		{`curl -u 'admin:hunter2' https://h/`, `curl -u 'admin:[REDACTED]' https://h/`},
+		{`curl --user "admin:hun\"ter2" x`, `curl --user "admin:[REDACTED]" x`},
+		{`redis://u:` + strings.Repeat("a", 300) + `@h/`, `redis://u:[REDACTED]@h/`},
+		{`password='` + strings.Repeat("a", 5000) + ` tailX9' next`, `password='[REDACTED]' next`},
+	} {
+		got, n := Default().Redact(c.in)
+		if got != c.want || n == 0 {
+			t.Errorf("%.80q:\n got %.200q (%d)\nwant %.200q", c.in, got, n, c.want)
+		}
+	}
+	for _, in := range []string{
+		`pass: 3 auth: disabled sig=11 pass=OK`,
+		`{"nextToken": "AAAA1234bbbb", "page_token": "x1", "sync_token": "y2"}`,
+	} {
+		if got, n := Default().Redact(in); got != in || n != 0 {
+			t.Errorf("%q became %q (%d)", in, got, n)
+		}
+	}
+}

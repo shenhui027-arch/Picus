@@ -710,7 +710,9 @@ func (m *Module) runAI(ctx context.Context, cfg AIConfig, timeout time.Duration)
 			if err != nil {
 				return failed("skill_unavailable", map[string]any{"skill": cfg.Skill})
 			}
-			instructions += "\n\n" + result.Content
+			// Skill text is masked like tool results before it enters the model's system prompt.
+			content, _ := redact.String(result.Content)
+			instructions += "\n\n" + content
 			loaded = true
 			break
 		}
