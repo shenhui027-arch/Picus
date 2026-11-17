@@ -121,6 +121,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
         <span className={`min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
         {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">{t('steps.truncated')}</span>}
         {step.concluded && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim">{t('steps.concluded')}</span>}
+        {(step.redacted ?? 0) > 0 && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim" title={t('steps.redactedHint')}>{t('steps.redacted', { count: step.redacted })}</span>}
         {step.status !== 'running' && step.duration_ms >= 100 && <span className="shrink-0 text-xs tabular-nums text-dim">{seconds(step.duration_ms)}</span>}
         <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-base transition-transform group-hover:text-muted ${open ? 'rotate-90' : ''}`} />
       </button>

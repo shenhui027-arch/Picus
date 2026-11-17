@@ -397,3 +397,12 @@ func TestToolNoteKeepsWhatTheUserAdded(t *testing.T) {
 		t.Fatal("a reply with no steps has a note")
 	}
 }
+
+// What a page shows is masked like a tool result; the user's message is not touched here.
+func TestPageContextIsRedacted(t *testing.T) {
+	c := pageContext{Kind: "metric_query", ID: `up{job="x"} # https://admin:hunter2@prom:9090`, Name: "password=abc"}
+	framed := c.framed()
+	if strings.Contains(framed, "hunter2") || strings.Contains(framed, "password=abc") || !strings.Contains(framed, `up{job=\"x\"}`) {
+		t.Fatalf("framed %s", framed)
+	}
+}

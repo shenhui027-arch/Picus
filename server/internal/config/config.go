@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"picus/internal/redact"
 )
 
 // DefaultPath is where the platform container finds the file.
@@ -244,6 +246,22 @@ type Agent struct {
 	// Verdicts are the rules by which a query that found nothing wrong is given to the model as one
 	// sentence instead of its whole result.
 	Verdicts AgentVerdicts `yaml:"verdicts"`
+	// Redaction masks credentials in what tools return, before the model reads it and before it is
+	// stored (package redact).
+	Redaction AgentRedaction `yaml:"redaction"`
+}
+
+// AgentRedaction chooses the rules of redact.Config: the built-in ones, less those disabled, and
+// patterns of one's own (their first group is masked, else the whole match).
+type AgentRedaction struct {
+	BuiltinRules  bool     `yaml:"builtin_rules"`
+	DisabledRules []string `yaml:"disabled_rules"`
+	Patterns      []string `yaml:"patterns"`
+}
+
+// Config is the redact.Config the section describes.
+func (r AgentRedaction) Config() redact.Config {
+	return redact.Config{Builtin: r.BuiltinRules, Disabled: r.DisabledRules, Patterns: r.Patterns}
 }
 
 type AgentVerdicts struct {
@@ -350,7 +368,7 @@ func Defaults() Config {
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 5 * time.Minute},
-		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
+		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5},
@@ -495,6 +513,9 @@ var (
 func (c *Config) finish() error {
 	var errs []string
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+	if _, err := redact.New(c.Agent.Redaction.Config()); err != nil {
+		bad("agent.redaction 有误：%v", err)
+	}
 
 	c.Server.PublicURL = strings.TrimRight(c.Server.PublicURL, "/")
 	if !httpURL(c.Server.PublicURL) {

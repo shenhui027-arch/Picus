@@ -38,6 +38,7 @@ import (
 	"picus/internal/mcp"
 	"picus/internal/notify"
 	"picus/internal/postmortem"
+	"picus/internal/redact"
 	"picus/internal/restarts"
 	"picus/internal/secrets"
 	"picus/internal/sitenotes"
@@ -178,6 +179,14 @@ func run(log *slog.Logger, path string) error {
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
+	// Credentials in tool results, action output and page context are masked as configured; the
+	// process default serves whatever else stores or sends such text.
+	redactor, err := redact.New(cfg.Agent.Redaction.Config())
+	if err != nil {
+		return err
+	}
+	redact.SetDefault(redactor)
+	agentEngine.SetRedactor(redactor)
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
 	siteNotesModule := sitenotes.New(pool, log)
@@ -235,6 +244,8 @@ func run(log *slog.Logger, path string) error {
 			}
 			note += "\n\n" + actions.OutputHint
 		}
+		// Output is masked like any tool result before it reaches the model.
+		note, _ = redact.String(note)
 		if err := assistantModule.PostNotice(ctx, *req.OriginID, note); err != nil {
 			log.Warn("post action result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)
 		}

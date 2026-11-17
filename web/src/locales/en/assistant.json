@@ -193,7 +193,10 @@
     "empty": "Nothing was returned",
     "retry": "Retry",
     "retried_one": "Retried once",
-    "retried_other": "Retried {{count}} times"
+    "retried_other": "Retried {{count}} times",
+    "redacted_one": "1 secret masked",
+    "redacted_other": "{{count}} secrets masked",
+    "redactedHint": "Passwords, tokens and keys in what the tool returned were masked before the model read it and before it was stored."
   },
   "activity": {
     "thinking": "Thinking…",

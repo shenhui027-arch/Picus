@@ -136,6 +136,14 @@ agent:
     # 日志里 warn 及以上（或无级别但像报错）的行数超过它就不算正常；调用链里出错的条数同理。
     log_warn_lines: 0
     trace_errors: 0
+  redaction:
+    # 工具结果（内置和外部 MCP 工具）、动作输出、页面上下文在交给模型和落库之前脱敏：口令、令牌、密钥类键值，
+    # Bearer、URL 里的口令、私钥块、JWT、常见云平台和代码托管的密钥格式。用户自己输入的消息不动。
+    builtin_rules: true
+    # 关掉其中几条内置规则：key_value、bearer、url_password、private_key、jwt、cloud_key。
+    disabled_rules: []
+    # 追加自己的正则（Go 语法）：有分组时替换第一个分组，否则替换整段匹配。例如 - 'emp-(\d{6})'
+    patterns: []
 
 knowledge:
   embedding:

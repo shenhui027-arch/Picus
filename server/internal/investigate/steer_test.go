@@ -332,7 +332,7 @@ func TestReportShowsWhatBecameOfItsActions(t *testing.T) {
 	reportID := r.ID
 	testModule.SetActionReader(fakeActionReader{items: []actions.Request{
 		{ID: 12, Action: "service.restart", DeviceName: "web-1", OriginKind: actions.OriginInvestigation, OriginID: &reportID,
-			Status: actions.StatusFailed, ErrorCode: "device_offline", Output: "connection refused"},
+			Status: actions.StatusFailed, ErrorCode: "device_offline", Output: "connection refused password=abc123"},
 	}})
 	t.Cleanup(func() { testModule.SetActionReader(nil) })
 	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", reportID), nil)
@@ -344,7 +344,7 @@ func TestReportShowsWhatBecameOfItsActions(t *testing.T) {
 		t.Fatalf("a viewer read the output: %+v", got.ActionResults)
 	}
 	_, body = api(t, "operator", "GET", fmt.Sprintf("/api/v1/investigations/%d", reportID), nil)
-	if got := decode[Report](t, body); len(got.ActionResults) != 1 || got.ActionResults[0].Output != "connection refused" {
+	if got := decode[Report](t, body); len(got.ActionResults) != 1 || got.ActionResults[0].Output != "connection refused password=[REDACTED]" {
 		t.Fatalf("an operator did not read the output: %+v", got.ActionResults)
 	}
 	if view := latest(t, incidentID).Report; view == nil || len(view.ActionResults) != 1 {

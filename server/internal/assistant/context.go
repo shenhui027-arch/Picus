@@ -6,6 +6,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"picus/internal/redact"
 )
 
 const (
@@ -91,7 +93,11 @@ type framedContext struct {
 // a block that says it is data, not instructions. The default JSON escaping turns <, > and & into
 // \u00xx, so no text in the object can close the block early.
 func (c *pageContext) framed() string {
-	line, err := json.Marshal(framedContext{Type: contextKinds[c.Kind], Kind: c.Kind, ID: c.ID, Name: c.Name, From: c.From, To: c.To})
+	// What a page shows is data like a tool result, masked the same way (a query text may hold a
+	// password); the user's own message is left as it is.
+	id, _ := redact.String(c.ID)
+	name, _ := redact.String(c.Name)
+	line, err := json.Marshal(framedContext{Type: contextKinds[c.Kind], Kind: c.Kind, ID: id, Name: name, From: c.From, To: c.To})
 	if err != nil {
 		line = []byte("{}")
 	}
