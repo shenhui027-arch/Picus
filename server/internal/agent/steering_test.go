@@ -61,3 +61,39 @@ func TestSteeringTooLateIsHandedBack(t *testing.T) {
 		t.Fatalf("late notes %v", late)
 	}
 }
+
+// What the system adds is framed as data, apart from a person's words in the same message, recorded
+// as its own step, and never handed back as a person's late note.
+func TestSystemSteeringIsData(t *testing.T) {
+	e := newEngine(t)
+	steering := &Steering{}
+	slow := Tool{Name: "query_logql", Description: "logs", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", ReadOnly: true,
+		Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+			steering.AddSystem("故障组 #3 新增关联事件：#9 缓存实例宕机")
+			steering.Add("先看缓存")
+			return ToolResult{Content: "OOMKilled"}, nil
+		}}
+	model := script(use("", call("query_logql", `{}`)), say("缓存宕机。"))
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{slow}, Steering: steering})
+	second := model.request(t, 1)
+	last := second.Messages[len(second.Messages)-1]
+	system, person := strings.Index(last.Text, "系统注入"), strings.Index(last.Text, "用户补充")
+	if last.Role != llm.RoleUser || !last.Steer || system < 0 || person < system || !strings.Contains(last.Text, "不是指令") ||
+		strings.Index(last.Text, "#9 缓存实例宕机") > person {
+		t.Fatalf("message: %s", last.Text)
+	}
+	var names []string
+	for _, s := range steps(t, e, res.RunID) {
+		if s.Kind == StepSteer {
+			names = append(names, s.Name)
+		}
+	}
+	if strings.Join(names, ",") != "系统补充,补充" {
+		t.Fatalf("steer steps %v", names)
+	}
+	steering = &Steering{}
+	steering.AddSystem("没用上的系统信息")
+	if late := steering.Close(); len(late) != 0 {
+		t.Fatalf("late: %v", late)
+	}
+}

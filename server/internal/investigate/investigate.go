@@ -73,6 +73,11 @@ type Module struct {
 	// first after retryBackoff; see retry.go.
 	maxRetries   int
 	retryBackoff time.Duration
+	// Investigations by fault group (group.go): the incidents module, the waits for related alerts
+	// before a group's investigation starts, and how often a finished one may be followed up.
+	incidents                  *incidents.Service
+	convergence, convergenceP1 time.Duration
+	maxFollowups               int
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
@@ -96,6 +101,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
 		retrying: map[int64]agent.Retry{}, steering: map[int64]*agent.Steering{}, retention: defaultRetention,
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
+		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
@@ -140,61 +146,22 @@ func (m *Module) SetActionProposals(build func(reportID int64, requestedBy strin
 	m.proposals = build
 }
 
-// Watch starts an investigation, when the settings allow it, for every new incident. Call it
-// before the queue starts.
+// Watch starts an investigation, when the settings allow it, for every new fault group (group.go).
+// Call it before the queue starts.
 func (m *Module) Watch(incidentService *incidents.Service) {
+	m.incidents = incidentService
 	incidentService.OnChange(m.onChange)
 }
 
 const autoLock = 0x70_69_63_75_73_69_6e_76 // "picusinv": serializes automatic investigation admission.
 
-// onChange runs inside the transaction that opened the incident: it only writes a row and queues a job.
+// onChange runs inside the transaction that opened or reopened the incident: it only writes rows and
+// queues jobs.
 func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
-	if change.Kind != incidents.ChangeCreated {
+	if change.Kind != incidents.ChangeCreated && change.Kind != incidents.ChangeReopened {
 		return nil
 	}
-	inc := change.Incident
-	settings, err := loadSettings(ctx, tx)
-	if err != nil {
-		return err
-	}
-	n := newReport{incidentID: inc.ID, trigger: "auto", status: StatusSkipped}
-	switch {
-	case !settings.Enabled:
-		n.reasonCode, n.reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
-	case !slices.Contains(settings.Severities, inc.Severity):
-		n.reasonCode, n.reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", inc.Severity)
-	default:
-		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
-		if err != nil {
-			return err
-		}
-		if ok {
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
-				return err
-			}
-			settings, err = loadSettings(ctx, tx)
-			if err != nil {
-				return err
-			}
-			if settings.UsedThisHour >= settings.MaxPerHour {
-				n.reasonCode, n.reason = "storm", fmt.Sprintf("最近一小时自动调查已达 %d 次上限，所以没有自动调查。需要时可以点「发起调查」", settings.MaxPerHour)
-			} else {
-				n.status = StatusQueued
-			}
-		} else {
-			n.reasonCode, n.reason = "no_model", "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」"
-		}
-	}
-	n.language = m.language
-	report, err := insertReport(ctx, tx, n)
-	if err != nil {
-		return err
-	}
-	if report.Status == StatusQueued {
-		return enqueueTx(ctx, m.queue, tx, report.ID)
-	}
-	return nil
+	return m.onGroupChange(ctx, tx, change)
 }
 
 // MarkInterrupted is called once at startup, after the queue started: reports that were being
@@ -272,7 +239,7 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 		m.release()
 		return err
 	}
-	if report.Trigger == "auto" {
+	if report.Trigger == "auto" || report.Trigger == triggerFollowup {
 		detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
 		if err == nil && status >= http.StatusInternalServerError {
 			err = fmt.Errorf("read incident %d: HTTP %d", report.IncidentID, status)
@@ -281,7 +248,13 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 			m.release()
 			return err
 		}
-		if status == http.StatusOK && (detail.Incident.Status == incidents.StatusResolved || detail.Incident.Status == incidents.StatusClosed) {
+		if status == http.StatusOK && report.Status == StatusQueued {
+			if err := repoint(ctx, m.pool, report, detail); err != nil {
+				m.release()
+				return err
+			}
+		}
+		if status == http.StatusOK && over(detail) {
 			if _, err := m.pool.Exec(ctx,
 				`UPDATE investigation_reports SET status = 'skipped', reason_code = 'incident_over',
 				 reason = '事件已恢复或已关闭，没有调查。需要时可以点「重新分析」', finished_at = now()
@@ -483,6 +456,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
 	}
 
+	// The fault group, and for a follow-up the investigation it follows (group.go).
+	groupText := m.groupContext(ctx, reportID, detail)
 	language := m.language
 	if report, err := getReport(ctx, m.pool, reportID); err == nil && agent.KnownLanguage(report.Language) {
 		language = report.Language
@@ -495,7 +470,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(late, "；"))
 		}
 	}()
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Tools: tools, Notes: notes,
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, Tools: tools, Notes: notes,
 		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx)})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
 	req.OnEvent = func(e agent.Event) {
@@ -538,6 +513,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 type incidentDetail struct {
 	Incident incidents.Incident        `json:"incident"`
 	Timeline []incidents.TimelineEntry `json:"timeline"`
+	Group    *incidents.Group          `json:"group"`
 }
 
 // readIncident reads an incident through the in-process read-only API, as user.

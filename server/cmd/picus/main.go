@@ -195,6 +195,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetCaseStore(knowledgeModule)
 	// People's word on replies and reports: corrections of reports become cases, of replies site note candidates.
 	feedbackModule := feedback.New(pool, feedback.Deps{Conversations: assistantModule, Reports: investigateModule, Cases: knowledgeModule, Notes: siteNotesModule}, log)
+	investigateModule.SetGrouping(cfg.Investigation.ConvergenceWait, cfg.Investigation.ConvergenceWaitP1, cfg.Investigation.MaxFollowups)
 	investigateModule.Watch(incidentService)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,

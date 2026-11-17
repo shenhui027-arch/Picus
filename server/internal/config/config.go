@@ -162,6 +162,13 @@ type Investigation struct {
 	// MaxReportRejections is how many submitted reports may be sent back by validation before the
 	// investigation stops with what it has; the same report sent back twice in a row stops it at once.
 	MaxReportRejections int `yaml:"max_report_rejections"`
+	// An automatic investigation of a fault group waits ConvergenceWait (ConvergenceWaitP1 when the
+	// group holds a P1) before it starts, so the related alerts arriving meanwhile are in it.
+	ConvergenceWait   time.Duration `yaml:"convergence_wait"`
+	ConvergenceWaitP1 time.Duration `yaml:"convergence_wait_p1"`
+	// A finished group investigation is followed up at most MaxFollowups times when related incidents
+	// join the group later (outside what it looked at, or changing the primary).
+	MaxFollowups int `yaml:"max_followups"`
 }
 
 // Fusion decides which incidents belong to one fault group (package incidents, fusion.go). A new or
@@ -310,7 +317,8 @@ func Defaults() Config {
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
-		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5},
+		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
+			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2},
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
 			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
@@ -532,6 +540,9 @@ func (c *Config) finish() error {
 			bad("%s 应大于 0：%s", key, value)
 		}
 	}
+	if c.Investigation.ConvergenceWait < 0 || c.Investigation.ConvergenceWaitP1 < 0 {
+		bad("investigation.convergence_wait 与 convergence_wait_p1 不能为负")
+	}
 	if c.Investigation.ModelRetryBackoff < 0 {
 		bad("investigation.model_retry_backoff 不能为负：%s", c.Investigation.ModelRetryBackoff)
 	}
@@ -541,6 +552,7 @@ func (c *Config) finish() error {
 	}{
 		{"investigation.model_retries", c.Investigation.ModelRetries, 0, 10},
 		{"investigation.max_report_rejections", c.Investigation.MaxReportRejections, 1, 20},
+		{"investigation.max_followups", c.Investigation.MaxFollowups, 0, 10},
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},
 		{"fusion.hops", c.Fusion.Hops, 1, 4},
 		{"fusion.threshold", c.Fusion.Threshold, 1, 1000},

@@ -92,6 +92,11 @@ func (s *Service) GroupOf(ctx context.Context, incidentID int64) (*Group, error)
 	return s.groupOf(ctx, s.pool, incidentID)
 }
 
+// GroupIn is GroupOf inside a transaction: a change hook sees the group as the change left it.
+func (s *Service) GroupIn(ctx context.Context, tx pgx.Tx, incidentID int64) (*Group, error) {
+	return s.groupOf(ctx, tx, incidentID)
+}
+
 // Timeline returns the incident's history, newest first.
 func (s *Service) Timeline(ctx context.Context, id int64) ([]TimelineEntry, error) {
 	return listTimeline(ctx, s.pool, id)
