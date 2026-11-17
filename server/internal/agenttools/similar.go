@@ -105,7 +105,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 
 	// Only the cases written from an incident (source=case): a document someone filed as a case by
 	// hand has no incident to be similar to.
-	q := url.Values{"q": {out.Searched}, "type": {"case"}, "source": {"case"}, "page_size": {strconv.Itoa(similarSearch)}, "page": {"1"}, "wait_ms": {"3000"}}
+	q := url.Values{"q": {strings.Join(terms, " ")}, "type": {"case"}, "source": {"case"}, "page_size": {strconv.Itoa(similarSearch)}, "page": {"1"}, "wait_ms": {"3000"}}
 	var resp struct {
 		Items []struct {
 			Document struct {

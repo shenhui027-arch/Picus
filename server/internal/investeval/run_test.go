@@ -252,7 +252,7 @@ func TestExportScrubsRecordedCalls(t *testing.T) {
 	if !json.Valid(c.Args) || !json.Valid([]byte(c.Content)) || !strings.Contains(c.Content, "<ok>") {
 		t.Errorf("not kept as JSON as given: %s %s", c.Args, c.Content)
 	}
-	if len(out.Incomplete) != 1 || !strings.Contains(out.Incomplete[0], "1 条人工补充") {
+	if !slices.ContainsFunc(out.Incomplete, func(s string) bool { return strings.Contains(s, "1 条人工补充") }) {
 		t.Errorf("incomplete: %v", out.Incomplete)
 	}
 }
@@ -267,5 +267,23 @@ func TestWrappedModelKeepsPrefix(t *testing.T) {
 	m := askedModel{Client: prefixModel{NewRules()}, asked: new(atomic.Bool)}
 	if !llm.FixedPrefix(m) || !llm.StableTools(m) {
 		t.Fatal("the wrapper hides the model's prefix")
+	}
+}
+
+// A secret is masked whatever its type, a person field only when it is a person's name, names a
+// review template carries go, and a JSON text nothing in which needs masking stays byte for byte.
+func TestScrubKeepsWhatItNeedNotChange(t *testing.T) {
+	got := scrub(DefaultRedact, `{"password":123456,"owner":{"kind":"Deployment","name":"cart"},"content":"- 来源：事件 #10 的调查报告 #20，确认人 张三"}`)
+	for _, want := range []string{`"password":"***"`, `"owner":{"kind":"Deployment","name":"cart"}`, "确认人 已隐去"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("scrubbed %s, want %s in it", got, want)
+		}
+	}
+	if strings.Contains(got, "123456") || strings.Contains(got, "张三") {
+		t.Errorf("scrubbed %s", got)
+	}
+	untouched := `{"b": "a\/<", "n": 9007199254740993, "a": 1e+09}`
+	if got := scrub(DefaultRedact, untouched); got != untouched {
+		t.Errorf("unchanged JSON rewritten: %s", got)
 	}
 }

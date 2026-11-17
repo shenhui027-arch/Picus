@@ -87,9 +87,9 @@ type Module struct {
 	pool *pgxpool.Pool
 	deps Deps
 	log  *slog.Logger
-	// giveMu makes one Give at a time, so two first submissions of the same feedback cannot both see
-	// none before them and file the same candidate twice; caseMu makes one keepCase at a time. The
-	// deployment is a single process; neither holds a database connection while waiting.
+	// giveMu serializes Give's transactions, so two first submissions cannot both see no feedback
+	// before them and file the same candidate twice; caseMu serializes keepCase. The deployment is a
+	// single process; neither holds a database connection while waiting.
 	giveMu, caseMu sync.Mutex
 }
 
@@ -287,6 +287,19 @@ func kindOf(report bool) kind {
 // Give records user's feedback on a report (report) or a reply, replacing what they gave before,
 // and keeps or withdraws what its correction leaves. The caller has checked that user may.
 func (m *Module) Give(ctx context.Context, user auth.User, report bool, id int64, useful bool, correction string) (Feedback, error) {
+	f, err := m.save(ctx, user, report, id, useful, correction)
+	if err != nil {
+		return Feedback{}, err
+	}
+	if report {
+		// Done every time, unchanged or not, so that giving it again repairs a case that failed to be kept.
+		m.keepCase(ctx, user, f.ID, id)
+	}
+	return f, nil
+}
+
+// save stores the feedback, and what it proposes for the site notes, in one transaction, under giveMu.
+func (m *Module) save(ctx context.Context, user auth.User, report bool, id int64, useful bool, correction string) (Feedback, error) {
 	m.giveMu.Lock()
 	defer m.giveMu.Unlock()
 	k := kindOf(report)
@@ -327,10 +340,6 @@ func (m *Module) Give(ctx context.Context, user auth.User, report bool, id int64
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Feedback{}, err
-	}
-	if report {
-		// Done every time, unchanged or not, so that giving it again repairs a case that failed to be kept.
-		m.keepCase(ctx, user, f.ID, id)
 	}
 	return f, nil
 }

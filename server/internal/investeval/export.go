@@ -27,6 +27,7 @@ var (
 	secretKey  = regexp.MustCompile(`(?i)` + secretWords)
 	bearer     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`)
 	userinfo   = regexp.MustCompile(`(://[^/\s:@]+:)[^/\s@]+@`)
+	reviewer   = regexp.MustCompile(`(确认人|否定人)\s*[^\s，。；、"\n]+`)
 )
 
 // SecretName reports whether a key (a label name, a parameter name) names a secret, so that its
@@ -98,9 +99,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		Incident: rec.Incident, Timeline: slices.Clone(rec.Timeline), Language: r.Language,
 	}
 	s.SiteNotes = redact(rec.SiteNotes)
-	if s.SiteNotes != "" {
-		s.Incomplete = append(s.Incomplete, "环境说明取自导出时，不一定是调查当时的")
-	}
+	s.Incomplete = append(s.Incomplete, "环境说明取自导出时，不一定是调查当时的")
 	if r.StartedAt != nil {
 		s.Now = *r.StartedAt
 		s.Timezone = r.StartedAt.Location().String()
@@ -234,28 +233,33 @@ func firstNonEmpty(values ...string) string {
 var prefetchTools = []string{"log_overview", "get_rca_candidates", agenttools.SimilarIncidentsName}
 
 // personFields name people in a recorded result (assignees, reviewers, the actors of a timeline):
-// their values are emptied on export.
+// their string values are emptied on export.
 var personFields = []string{"assignee", "assignee_name", "actor", "reviewed_by", "reviewed_by_name", "requested_by",
 	"created_by", "created_by_name", "handled_by", "owner", "username", "display_name"}
 
 // scrub is what an export keeps of a recorded text (a tool's arguments, result, conclusion or
-// summary). JSON is copied in its original key order, with secrets masked, personFields emptied
-// and names removed from handover texts. Any other text goes through redact whole.
+// summary). JSON is copied in its original key order, with secrets masked, personFields' strings
+// emptied and names removed from handover and review texts. Unchanged JSON is kept as it came;
+// any other text goes through redact whole.
 func scrub(redact Redactor, text string) string {
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
 	var b strings.Builder
-	if !scrubValue(dec, &b, redact, "") {
+	changed := false
+	if !scrubValue(dec, &b, redact, "", &changed) {
 		return redact(text)
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return redact(text)
 	}
+	if !changed {
+		return text
+	}
 	return b.String()
 }
 
 // scrubValue copies the next JSON value in key order; false means it was not valid JSON.
-func scrubValue(dec *json.Decoder, b *strings.Builder, redact Redactor, key string) bool {
+func scrubValue(dec *json.Decoder, b *strings.Builder, redact Redactor, key string, changed *bool) bool {
 	token, err := dec.Token()
 	if err != nil {
 		return false
@@ -277,18 +281,40 @@ func scrubValue(dec *json.Decoder, b *strings.Builder, redact Redactor, key stri
 					return false
 				}
 				field = name.(string)
-				writeScrubString(b, redact(field))
+				redacted := redact(field)
+				if redacted != field {
+					*changed = true
+				}
+				writeScrubString(b, redacted)
 				b.WriteByte(':')
-				if slices.Contains(personFields, field) {
-					var ignored json.RawMessage
-					if err := dec.Decode(&ignored); err != nil {
+				if SecretName(field) {
+					var raw json.RawMessage
+					if err := dec.Decode(&raw); err != nil {
 						return false
 					}
-					b.WriteString(`""`)
+					writeScrubString(b, "***")
+					*changed = *changed || string(raw) != `"***"`
+					continue
+				}
+				if slices.Contains(personFields, field) {
+					var raw json.RawMessage
+					if err := dec.Decode(&raw); err != nil {
+						return false
+					}
+					if raw[0] == '"' {
+						b.WriteString(`""`)
+						*changed = *changed || string(raw) != `""`
+					} else {
+						cleaned := scrub(redact, string(raw))
+						if cleaned != string(raw) {
+							*changed = true
+						}
+						b.WriteString(cleaned)
+					}
 					continue
 				}
 			}
-			if !scrubValue(dec, b, redact, field) {
+			if !scrubValue(dec, b, redact, field, changed) {
 				return false
 			}
 		}
@@ -301,7 +327,11 @@ func scrubValue(dec *json.Decoder, b *strings.Builder, redact Redactor, key stri
 		}
 		b.WriteRune(rune(closing))
 	case string:
-		writeScrubString(b, withoutHandoverName(redactValue(redact, key, value)))
+		cleaned := withoutReviewer(withoutHandoverName(redactValue(redact, key, value)))
+		if cleaned != value {
+			*changed = true
+		}
+		writeScrubString(b, cleaned)
 	case json.Number:
 		b.WriteString(value.String())
 	case bool:
@@ -334,4 +364,8 @@ func withoutHandoverName(text string) string {
 		}
 	}
 	return text
+}
+
+func withoutReviewer(text string) string {
+	return reviewer.ReplaceAllString(text, "$1 已隐去")
 }

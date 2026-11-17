@@ -203,14 +203,25 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	excluded := 0
 	if incidentID, ok := IncidentOf(ctx); ok {
 		kept := resp.Items[:0]
-		for _, item := range resp.Items {
-			if id := item.Document.IncidentID; id != nil && *id == incidentID {
-				excluded++
-				continue
+		page := resp
+		for n := 1; ; n++ {
+			for _, item := range page.Items {
+				if id := item.Document.IncidentID; id != nil && *id == incidentID {
+					excluded++
+					continue
+				}
+				kept = append(kept, item)
 			}
-			kept = append(kept, item)
+			if len(kept) >= limit || n >= 3 || n*limit >= resp.Total {
+				break
+			}
+			q.Set("page", strconv.Itoa(n+1))
+			page.Items = nil
+			if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &page); err != nil {
+				return agent.ToolResult{}, err
+			}
 		}
-		resp.Items = kept
+		resp.Items = kept[:min(len(kept), limit)]
 		resp.Total -= excluded
 	}
 
