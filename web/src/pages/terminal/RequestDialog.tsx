@@ -72,16 +72,18 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
   );
 }
 
-/** The device's "request a terminal" button: a secondary action, disabled (with the reason on hover) for a machine that has not opened one. */
+/** The device's "request a terminal" button: a secondary action, disabled (with the reason on hover) for a machine that has not opened one or cannot open one now. */
 export function RequestTerminal({ device }: { device: Device }) {
   const { t } = useTranslation('terminal', { keyPrefix: 'request' });
   const [open, setOpen] = useState(false);
   // Each opening starts a fresh form, so the last request's text and result are not still there.
   const [round, setRound] = useState(0);
-  const enabled = !!device.facts.terminal?.enabled;
+  const terminal = device.facts.terminal;
+  const enabled = !!terminal?.enabled && !terminal.unavailable;
   const button = <Button disabled={!enabled}><TerminalSquare size={14} aria-hidden />{t('open')}</Button>;
   if (!enabled) {
-    return <Tooltip content={t('notEnabled')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{button}</span></Tooltip>;
+    const why = terminal?.enabled ? t('unavailable', { reason: terminal.unavailable }) : t('notEnabled');
+    return <Tooltip content={why}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{button}</span></Tooltip>;
   }
   return (
     <Dialog open={open} onOpenChange={next => { if (next) setRound(round + 1); setOpen(next); }}>

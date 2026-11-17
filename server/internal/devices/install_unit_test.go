@@ -17,7 +17,7 @@ var unitDirectives = map[string]int{
 	"ProtectKernelTunables": 232, "ProtectKernelModules": 232, "ProtectControlGroups": 232,
 	"RestrictNamespaces": 233, "LockPersonality": 235, "RestrictSUIDSGID": 242, "SupplementaryGroups": 1,
 	"TasksMax": 227, "MemoryMax": 231, "MemoryLimit": 1, "CapabilityBoundingSet": 1,
-	"AmbientCapabilities": 229, "RestrictAddressFamilies": 211,
+	"AmbientCapabilities": 229, "RestrictAddressFamilies": 211, "DevicePolicy": 1, "DeviceAllow": 1,
 }
 
 // renderUnit runs install.sh's render_unit on its own with these variables.
@@ -35,7 +35,7 @@ func renderUnit(t *testing.T, version string, vars map[string]string) string {
 	}
 	var b strings.Builder
 	b.WriteString("set -eu\n")
-	for _, name := range []string{"USER_NAME", "BIN", "STATE", "EXEC_ARGS", "RW_PATHS", "PRIVATE_TMP", "CAPS", "CAPS_COMMENT", "GROUPS_LINE", "LIMITS"} {
+	for _, name := range []string{"USER_NAME", "BIN", "STATE", "EXEC_ARGS", "RW_PATHS", "PRIVATE_TMP", "PRIVATE_DEVICES", "CAPS", "CAPS_COMMENT", "GROUPS_LINE", "LIMITS"} {
 		b.WriteString(name + "='" + vars[name] + "'\n")
 	}
 	b.WriteString(script[begin:end] + "\nrender_unit " + version + "\n")
@@ -63,7 +63,11 @@ func directives(t *testing.T, unit string) map[string]string {
 				t.Fatalf("not a directive: %q", line)
 			}
 			if _, dup := out[name]; dup {
-				t.Fatalf("%s set twice", name)
+				// DeviceAllow= is the one directive given once per device.
+				if name != "DeviceAllow" {
+					t.Fatalf("%s set twice", name)
+				}
+				value = out[name] + "; " + value
 			}
 			out[name] = value
 		}
@@ -76,7 +80,7 @@ func directives(t *testing.T, unit string) map[string]string {
 func TestInstallUnitFitsSystemd(t *testing.T) {
 	vars := map[string]string{
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",
-		"EXEC_ARGS": ` --allow-terminal --terminal-user "ops"`, "RW_PATHS": "/var/lib/picus-edge -/home/ops", "PRIVATE_TMP": "yes",
+		"EXEC_ARGS": ` --allow-terminal --terminal-user "ops"`, "RW_PATHS": "/var/lib/picus-edge -/home/ops", "PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes",
 		"CAPS": "CAP_SETUID CAP_SETGID CAP_KILL", "CAPS_COMMENT": "# The terminal.\n", "GROUPS_LINE": "SupplementaryGroups=docker\n", "LIMITS": "1",
 	}
 	for _, version := range []int{0, 219, 228, 229, 231, 232, 237, 241, 242, 252, 256} {
@@ -133,7 +137,7 @@ func TestInstallUnitFitsSystemd(t *testing.T) {
 // it is for: before 229 the switch's CAP_SETUID and CAP_SETGID come on top of the terminal's own.
 func TestInstallUnitNamesEachCapabilityOnce(t *testing.T) {
 	vars := map[string]string{
-		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge", "RW_PATHS": "/var/lib/picus-edge", "PRIVATE_TMP": "yes",
+		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge", "RW_PATHS": "/var/lib/picus-edge", "PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes",
 		"CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL CAP_FOWNER",
 	}
 	const want = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL"
@@ -149,5 +153,21 @@ func TestInstallUnitNamesEachCapabilityOnce(t *testing.T) {
 	vars["CAPS"] = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
 	if d := directives(t, renderUnit(t, "219", vars)); d["CapabilityBoundingSet"] != "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID" {
 		t.Errorf("219 without the terminal: %s", d["CapabilityBoundingSet"])
+	}
+}
+
+// Where the service's private /dev cannot hand out a pty (systemd 219 mounts its devpts with
+// ptmxmode=000), the installer's probe turns PrivateDevices off; a closed device policy then lets
+// the Edge reach only the standard pseudo devices and ptys of the host's /dev.
+func TestInstallUnitWithoutPrivateDevices(t *testing.T) {
+	vars := map[string]string{
+		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge", "RW_PATHS": "/var/lib/picus-edge",
+		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "no", "CAPS": "CAP_SETUID CAP_SETGID CAP_KILL",
+	}
+	for _, version := range []string{"219", "252"} {
+		d := directives(t, renderUnit(t, version, vars))
+		if d["PrivateDevices"] != "no" || d["DevicePolicy"] != "closed" || d["DeviceAllow"] != "/dev/ptmx rw; char-pts rw" {
+			t.Errorf("systemd %s: %v", version, d)
+		}
 	}
 }

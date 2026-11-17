@@ -19,8 +19,11 @@ type Scope struct {
 // Reasons Scope.Check gives.
 const (
 	ReasonActionsDisabled = "actions_disabled"
-	ReasonUnitNotAllowed  = "unit_not_allowed"
-	ReasonDirNotAllowed   = "dir_not_allowed"
+	// ReasonUnitNotAllowed means the unit is absent from this Edge's restart allowlist
+	// (--action-units at installation, reported in facts). The server rejects the proposal
+	// without creating an approval; host authorization failures during execution are unit_not_authorized.
+	ReasonUnitNotAllowed = "unit_not_allowed"
+	ReasonDirNotAllowed  = "dir_not_allowed"
 )
 
 // ParseScope builds a Scope from comma-separated lists, validating every entry. Blank entries are skipped.

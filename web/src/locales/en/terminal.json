@@ -200,7 +200,8 @@
     "doneText": "Request submitted. The window starts when another operator approves it.",
     "close": "Close",
     "toApprovals": "Go to Approvals",
-    "note": "Another operator must approve; the window starts then."
+    "note": "Another operator must approve; the window starts then.",
+    "unavailable": "Terminals do not work on this machine: {{reason}}"
   },
   "open": {
     "title": "Remote terminal",

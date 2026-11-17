@@ -857,6 +857,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"asks not to be recorded", alice, `{"device_id":3,"reason":"x","record":false}`, "request.invalid_json", on, http.StatusBadRequest},
 		{"closed by its owner", alice, ok, "terminal.not_enabled_on_device", &edgeproto.TerminalScope{}, http.StatusBadRequest},
 		{"an Edge without terminals", alice, ok, "terminal.not_enabled_on_device", nil, http.StatusBadRequest},
+		{"no pty on that machine", alice, ok, "terminal.unavailable_on_device", &edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Unavailable: "打不开伪终端"}, http.StatusBadRequest},
 	} {
 		e.devs.setScope(c.scope)
 		if got := e.expect(c.status, "POST", "/api/v1/terminal/requests", c.body, c.cookie); got["code"] != c.code {

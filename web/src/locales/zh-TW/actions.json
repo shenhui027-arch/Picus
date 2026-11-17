@@ -135,7 +135,7 @@
       "closed": "未開放動作",
       "refused": {
         "actions_disabled": "這台機器未開放動作",
-        "unit_not_allowed": "這台機器不允許重啟這個服務",
+        "unit_not_allowed": "這個服務不在這台機器 Edge 的可重啟清單裡（安裝時的 --action-units），平台不會提出重啟",
         "dir_not_allowed": "這台機器不允許清理這個目錄"
       }
     }
@@ -210,7 +210,7 @@
     "edge_refused": "Edge 拒絕執行：{{reason}}",
     "interrupted": "執行過程中平台中斷，結果未知；為避免重複執行，沒有重試。",
     "exit_nonzero": "沒有成功完成（退出碼 {{code}}），原因見下方輸出；出錯之後的步驟沒有執行。",
-    "unit_not_authorized": "這台主機沒有授權 Edge 重啟這個服務。請在 --action-units 裡加上該單元後重新安裝 Edge；systemd 226 以前，安裝指令碼會為它裝好重啟輔助程式。",
+    "unit_not_authorized": "這個服務在可重啟清單裡，但主機系統沒有授權 Edge 重啟它（polkit 規則或重啟輔助程式拒絕）。重新執行安裝指令碼可以修復授權，安裝輸出會逐個列出檢查結果。",
     "unknown": "執行失敗。",
     "unknownTitle": "請求已發給裝置但沒有收到結果，可能已執行，請到機器上確認。",
     "no_answer": "裝置在回答之前斷開或超時，平台沒有收到執行結果。",
@@ -367,7 +367,7 @@
     "unknown_action": "這台機器的 Edge 不認識這個動作，可能需要升級",
     "invalid_params": "引數「{{param}}」不合法",
     "catalog_mismatch": "Edge 算出的步驟與批准時看到的不一致，為安全起見沒有執行（平台與 Edge 版本可能不一致）",
-    "unit_not_allowed": "這台機器不允許重啟這個服務",
+    "unit_not_allowed": "這個服務不在這台機器 Edge 的可重啟清單裡（安裝時的 --action-units），平台不會提出重啟",
     "dir_not_allowed": "這台機器不允許清理這個目錄",
     "private_tmp": "Edge 執行在獨立的臨時目錄裡，看不到真正的 /tmp，沒有執行",
     "unsupported_platform": "這台機器的系統不支援這個動作",

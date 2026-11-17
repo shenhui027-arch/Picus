@@ -93,6 +93,9 @@ type TerminalScope struct {
 	Enabled bool   `json:"enabled"`
 	User    string `json:"user"`  // the system user every shell runs as
 	Shell   string `json:"shell"` // absolute path of the shell
+	// Unavailable is a human-readable reason an enabled terminal cannot open on this machine now;
+	// an empty string means it is available.
+	Unavailable string `json:"unavailable,omitempty"`
 	// Privileged: the user is root, or in a group that amounts to root on the host (docker, lxd,
 	// disk, gid 0 ...). The owner had to say --terminal-allow-root for the Edge to start this way.
 	Privileged bool `json:"privileged,omitempty"`

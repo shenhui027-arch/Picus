@@ -12,6 +12,8 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 	return nil, errors.New("terminals are only supported on Linux")
 }
 
+func probePty(cfg TerminalConfig) error { return nil }
+
 // ClearInheritableCaps has nothing to do where there are no Linux capabilities.
 func ClearInheritableCaps() error { return nil }
 

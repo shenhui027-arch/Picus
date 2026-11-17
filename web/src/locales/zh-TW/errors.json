@@ -140,7 +140,9 @@
     "transfer_protocol": "裝置應答異常",
     "transfer_terminal_disabled": "這台機器沒有開放終端",
     "transfer_unsupported_platform": "這台機器的系統不支援",
-    "transfer_invalid_request": "裝置認為請求不完整"
+    "transfer_invalid_request": "裝置認為請求不完整",
+    "unavailable_on_device": "這台主機的終端不可用：{{reason}}",
+    "transfer_path_parent": "路徑裡不能有 .."
   },
   "actions": {
     "terminal_not_requester": "只有申請人本人能開啟這個終端",

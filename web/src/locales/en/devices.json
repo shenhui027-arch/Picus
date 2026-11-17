@@ -398,7 +398,8 @@
     "containers": "Containers",
     "privileged": "Root-equivalent",
     "noRuntime": "Runtime did not answer",
-    "noSocket": "No socket found"
+    "noSocket": "No socket found",
+    "unavailable": "Unavailable"
   },
   "service": {
     "list": "Services",

@@ -38,6 +38,8 @@ export interface DeviceFacts {
   terminal?: { enabled: boolean; user: string; shell: string; /** The user is root or in a group that is as good as root. */ privileged?: boolean;
     /** Which directions of file transfer the owner opened, and the limits (0 or missing = not reported). */
     upload?: boolean; download?: boolean; max_file_bytes?: number; max_window_bytes?: number;
+    /** Why the Edge cannot open a terminal on this machine right now (it checks on every report); empty when it can. */
+    unavailable?: string;
   } | null;
   /** Whether the owner turned container collection on, the socket in use and the runtime answering there (empty when none); missing from an Edge too old to report it. */
   containers?: { enabled: boolean; socket?: string; runtime?: string } | null;

@@ -88,6 +88,10 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.not_enabled_on_device", "这台机器未开放终端")
 		return
 	}
+	if scope.Unavailable != "" {
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "terminal.unavailable_on_device", "这台主机的终端不可用："+scope.Unavailable, map[string]any{"reason": scope.Unavailable})
+		return
+	}
 	if (body.Upload && !scope.Upload) || (body.Download && !scope.Download) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.transfer_not_enabled", "这台机器未开放这个方向的文件传输")
 		return

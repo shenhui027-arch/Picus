@@ -11,6 +11,8 @@ import "picus/internal/actioncatalog"
 // A refusal comes back as the response's error, one of these stable codes: actions_disabled,
 // unknown_action, invalid_params:<name>, catalog_mismatch, unit_not_allowed, dir_not_allowed,
 // private_tmp, unsupported_platform, invalid_request, busy.
+// unit_not_allowed means the unit is absent from this Edge's restart allowlist (--action-units at
+// installation, reported in facts). The server rejects it at proposal time without creating an approval.
 const MethodActionRun = "action.run"
 
 type ActionRunParams struct {
@@ -30,6 +32,7 @@ type ActionResult struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// ActionReasonUnitNotAuthorized: the machine does not let the Edge restart that unit (no polkit rule
-// that matches, or the restart helper refused it).
+// ActionReasonUnitNotAuthorized: the unit is in this Edge's restart allowlist, but the host does not
+// let the Edge restart it (the polkit rule or restart helper refuses). Only the Edge reports this
+// reason, at execution time.
 const ActionReasonUnitNotAuthorized = "unit_not_authorized"

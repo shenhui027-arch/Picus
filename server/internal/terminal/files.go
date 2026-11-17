@@ -99,9 +99,35 @@ func transferStatus(result string) (int, string) {
 	return http.StatusBadGateway, "terminal.transfer_" + result
 }
 
+var transferMessages = map[string]string{
+	resultLimitReached:                   "这个时间窗的传输次数已用完",
+	edgeproto.FileReasonTransferDisabled: "这台机器没有开放文件传输",
+	edgeproto.FileReasonScopeChanged:     "这台机器的设置变了，传输已停止",
+	edgeproto.FileReasonExpired:          "时间窗已到期",
+	edgeproto.FileReasonTooMany:          "这个时间窗里同时进行的传输太多",
+	edgeproto.FileReasonInvalidPath:      "路径不合法",
+	edgeproto.FileReasonNotFound:         "文件或目录不存在",
+	edgeproto.FileReasonPermission:       "登录用户没有这个路径的权限",
+	edgeproto.FileReasonNotRegular:       "只能传输普通文件",
+	edgeproto.FileReasonExists:           "已有同名文件",
+	edgeproto.FileReasonTooLarge:         "文件超过这台机器允许的大小",
+	edgeproto.FileReasonWindowQuota:      "这个时间窗的传输总量已用完",
+	edgeproto.FileReasonNoSpace:          "机器上没有剩余空间",
+	edgeproto.FileReasonSizeMismatch:     "大小不符，传输已丢弃",
+	edgeproto.FileReasonIO:               "读写文件失败",
+	edgeproto.FileReasonProtocol:         "设备应答异常",
+	edgeproto.FileReasonDisabled:         "这台机器没有开放终端",
+	edgeproto.FileReasonUnsupported:      "这台机器的系统不支持",
+	edgeproto.FileReasonBadRequest:       "设备认为请求不完整",
+}
+
 func writeTransferError(w http.ResponseWriter, result string) {
 	status, code := transferStatus(result)
-	httpapi.WriteErrorParams(w, status, code, "文件传输未完成", map[string]any{"reason": result})
+	message := transferMessages[result]
+	if message == "" {
+		message = "文件传输未完成：" + result
+	}
+	httpapi.WriteErrorParams(w, status, code, message, map[string]any{"reason": result})
 }
 
 // fileWindow reads the window of a file operation and checks what does not depend on the
@@ -126,13 +152,28 @@ func (m *Module) fileWindow(w http.ResponseWriter, r *http.Request, user auth.Us
 	return win, true
 }
 
-// validPath: absolute, clean, without NUL and not too long; "" (the home directory) only where
-// allowed. The Edge checks it again; this only keeps nonsense from reaching it.
-func validPath(p string, allowEmpty bool) bool {
-	if p == "" {
-		return allowEmpty
+// validPath returns "" for an absolute, clean path without NUL or excess length; an empty path
+// (the home directory) is accepted only where allowed. Refusals are "parent" for a ".." segment,
+// "relative" for a non-absolute path, or "invalid" otherwise. The Edge checks the path again.
+func validPath(p string, allowEmpty bool) string {
+	if p == "" && allowEmpty {
+		return ""
 	}
-	return len(p) <= edgeproto.FileMaxPath && !strings.ContainsRune(p, 0) && path.IsAbs(p) && path.Clean(p) == p
+	if len(p) > edgeproto.FileMaxPath || strings.ContainsRune(p, 0) {
+		return "invalid"
+	}
+	for _, segment := range strings.Split(p, "/") {
+		if segment == ".." {
+			return "parent"
+		}
+	}
+	if !path.IsAbs(p) {
+		return "relative"
+	}
+	if path.Clean(p) != p {
+		return "invalid"
+	}
+	return ""
 }
 
 // deviceScope is the device's current terminal scope, or the result that refuses a transfer.
@@ -175,7 +216,7 @@ type transferRun struct {
 
 // opened takes the path the Edge resolved, if it named one.
 func (tr *transferRun) opened(o edgeproto.FileOpened) {
-	if p := edgeproto.RawPath(o.Path, o.PathRaw); p != "" && validPath(p, false) {
+	if p := edgeproto.RawPath(o.Path, o.PathRaw); p != "" && validPath(p, false) == "" {
 		tr.raw, tr.t.Path = p, edgeproto.DisplayPath(p)
 	}
 }
@@ -335,8 +376,15 @@ func (m *Module) begin(w http.ResponseWriter, r *http.Request, user auth.User, d
 		return nil, nil, false
 	}
 	p := r.URL.Query().Get("path")
-	if !validPath(p, false) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.transfer_invalid_path", "路径必须是绝对路径")
+	if reason := validPath(p, false); reason != "" {
+		code, message := "terminal.transfer_invalid_path", "路径不合法"
+		switch reason {
+		case "parent":
+			code, message = "terminal.transfer_path_parent", "路径里不能有 .."
+		case "relative":
+			message = "路径必须是绝对路径"
+		}
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, code, message)
 		return nil, nil, false
 	}
 	if direction == directionUpload && size < 0 {
@@ -583,8 +631,15 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	p := r.URL.Query().Get("path")
-	if !validPath(p, true) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.transfer_invalid_path", "路径必须是绝对路径")
+	if reason := validPath(p, true); reason != "" {
+		code, message := "terminal.transfer_invalid_path", "路径不合法"
+		switch reason {
+		case "parent":
+			code, message = "terminal.transfer_path_parent", "路径里不能有 .."
+		case "relative":
+			message = "路径必须是绝对路径"
+		}
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, code, message)
 		return
 	}
 	if !win.Upload && !win.Download {

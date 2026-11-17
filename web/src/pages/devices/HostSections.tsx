@@ -189,7 +189,7 @@ export function RemoveDevice({ device, onRemoved }: { device: Device; onRemoved:
   );
 }
 
-type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean; extra?: ReactNode };
+type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean; /** Granted, but the machine cannot do it now. */ unavailable?: string; extra?: ReactNode };
 
 /**
  * The Edge itself: its version against the platform's, and what the machine's owner lets the platform do there,
@@ -210,6 +210,7 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
       state: terminal.enabled ? 'on' : 'off',
       detail: terminal.enabled ? terminal.user : undefined,
       privileged: terminal.enabled && terminal.privileged,
+      unavailable: terminal.enabled ? terminal.unavailable : undefined,
       // File transfer rides on the terminal: its directions and the Edge's own limits.
       extra: terminal.enabled && (terminal.upload || terminal.download) && (
         <>
@@ -244,6 +245,11 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
             <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {grant.state === 'unknown' ? <span className="text-dim">{t('unknown')}</span> : <Badge tone={tone(key, grant.state)}>{t(grant.state)}</Badge>}
               {grant.privileged && <Badge tone="bad">{t('privileged')}</Badge>}
+              {grant.unavailable && (
+                <Tooltip content={grant.unavailable}>
+                  <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="bad">{t('unavailable')}</Badge></span>
+                </Tooltip>
+              )}
               {grant.detail && <span className="min-w-0 break-all font-mono text-xs text-muted">{grant.detail}</span>}
               {grant.extra}
             </dd>
