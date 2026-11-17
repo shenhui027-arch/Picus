@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/edgeproto"
 )
@@ -39,6 +40,7 @@ const FileHelperCommand = "file-helper"
 type helperRequest struct {
 	Op        string `json:"op"`
 	Path      string `json:"path"`
+	PathRaw   []byte `json:"path_raw,omitempty"` // the path's bytes when they are not valid UTF-8 (edgeproto.WirePath)
 	Size      int64  `json:"size,omitempty"`
 	Overwrite bool   `json:"overwrite,omitempty"`
 }
@@ -54,7 +56,7 @@ const (
 	helperCommit = "commit\n"
 	// helperStatusMax and helperEntryMax bound the lines the Edge reads from a helper.
 	helperStatusMax = 512
-	helperEntryMax  = 4096
+	helperEntryMax  = edgeproto.FileEntryMax
 	// abortGrace is how long an aborted upload's helper gets to remove its temporary file
 	// before it is killed.
 	abortGrace = 2 * time.Second
@@ -149,7 +151,17 @@ func validEntry(e edgeproto.FileEntry) bool {
 	if e.LinkKind != "" && (e.Kind != "link" || e.LinkKind == "link" || !entryKinds[e.LinkKind]) {
 		return false
 	}
-	return e.Name != "" && len(e.Name) <= 255 && e.Name != "." && e.Name != ".." && !strings.ContainsAny(e.Name, "/\x00")
+	if e.NameRaw != nil {
+		// The raw name is the name; the string is its rendering and must be exactly that.
+		raw := string(e.NameRaw)
+		return validName(raw) && !utf8.ValidString(raw) && e.Name == edgeproto.DisplayPath(raw)
+	}
+	return validName(e.Name) && utf8.ValidString(e.Name)
+}
+
+// validName: one path element of at most 255 bytes.
+func validName(n string) bool {
+	return n != "" && len(n) <= 255 && n != "." && n != ".." && !strings.ContainsAny(n, "/\x00")
 }
 
 // validFilePath: absolute, clean, no NUL, bounded; "" only for a list (the home directory). "/"
@@ -256,7 +268,7 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 		reason = edgeproto.FileReasonScopeChanged
 	case !allowed:
 		reason = edgeproto.FileReasonTransferDisabled
-	case !validFilePath(req.Op, req.Path):
+	case !validFilePath(req.Op, edgeproto.RawPath(req.Path, req.PathRaw)):
 		reason = edgeproto.FileReasonInvalidPath
 	case req.Op == edgeproto.FileOpUpload && req.Size > m.cfg.MaxFileBytes:
 		reason = edgeproto.FileReasonTooLarge
@@ -267,7 +279,7 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 		m.refuseLogged(env.ID, req, reason)
 		return
 	}
-	p := req.Path
+	p := edgeproto.RawPath(req.Path, req.PathRaw)
 	if p == "" {
 		p = m.cfg.home
 		if p == "" {
@@ -293,11 +305,18 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 	}
 	s := &fileStream{
 		m: m, id: env.ID, op: req.Op, path: p, size: req.Size, overwrite: req.Overwrite, win: w,
+		inWindow:  edgeproto.FileLegacyWindow,
 		input:     make(chan fileChunk, edgeproto.TermInputQueue),
 		failc:     make(chan string, 1),
 		acked:     make(chan struct{}, 1),
 		stopped:   make(chan struct{}),
 		committed: make(chan struct{}),
+	}
+	s.chunk, s.window = edgeproto.FileFlow(req.Chunk)
+	if req.Chunk > 0 {
+		// A server that names its chunk paces its upload by the one the Edge names.
+		_, in := edgeproto.FileFlow(edgeproto.FileMaxChunk)
+		s.inWindow = int64(in)
 	}
 	if req.Op == edgeproto.FileOpUpload {
 		if !m.wins.reserve(w, req.Size, m.cfg.MaxWindowBytes) {
@@ -315,7 +334,7 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 }
 
 func (m *fileStreams) refuseLogged(id string, req edgeproto.FileOpen, reason string) {
-	m.log.Info("file transfer refused", "stream", id, "window", req.Window, "op", req.Op, "path", req.Path, "result", reason)
+	m.log.Info("file transfer refused", "stream", id, "window", req.Window, "op", req.Op, "path", edgeproto.DisplayPath(edgeproto.RawPath(req.Path, req.PathRaw)), "result", reason)
 	m.refuse(id, reason)
 }
 
@@ -334,7 +353,11 @@ type fileStream struct {
 	size      int64  // upload: as declared
 	overwrite bool
 	win       *window
-	reserved  int64 // counted against the window's quota at the start
+	// chunk and window pace what the Edge sends (FileFlow of the server's Chunk); inWindow is the
+	// window the server keeps toward the Edge, which paces the Edge's upload acks.
+	chunk, window int
+	inWindow      int64
+	reserved      int64 // counted against the window's quota at the start
 
 	input   chan fileChunk
 	failc   chan string
@@ -414,6 +437,13 @@ func (s *fileStream) data(payload json.RawMessage) {
 	}
 }
 
+// opened tells the server the operation runs: the path worked on, a download's size, and the
+// largest frame the Edge accepts.
+func (s *fileStream) opened(size int64) bool {
+	p, raw := edgeproto.WirePath(s.path)
+	return s.send(edgeproto.TypeFileOpened, edgeproto.FileOpened{Path: p, PathRaw: raw, Size: size, Chunk: edgeproto.FileMaxChunk})
+}
+
 func (s *fileStream) send(typ string, payload any) bool {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
@@ -456,7 +486,7 @@ func (s *fileStream) run() {
 	if closeFrame != nil && m.ctx.Err() == nil {
 		_ = m.t.write(m.ctx, edgeproto.TypeFileClose, s.id, closeFrame)
 	}
-	m.log.Info("file transfer ended", "stream", s.id, "window", s.win.id, "op", s.op, "path", s.path,
+	m.log.Info("file transfer ended", "stream", s.id, "window", s.win.id, "op", s.op, "path", edgeproto.DisplayPath(s.path),
 		"bytes", moved, "result", res.reason, "duration", time.Since(started).Round(time.Millisecond).String())
 	m.wg.Done()
 }
@@ -478,9 +508,10 @@ func (s *fileStream) work() (res fileResult) {
 		close(s.stopped)
 		if s.op == edgeproto.FileOpUpload && res.reason != edgeproto.FileReasonDone {
 			// Ask the helper to abort: it removes its temporary file. The Edge never removes it
-			// itself, as that would be done with the Edge's privileges. Known limit: a helper that
-			// does not exit within abortGrace (stopped by its user, or stuck on a hung disk) is
-			// killed and may leave its ".<name>.<random>.picus-part" file behind.
+			// itself, as that would be done with the Edge's privileges. A helper that does not
+			// exit within abortGrace gets SIGTERM, on which it removes the file too, and then
+			// SIGKILL. Known limit: one stopped by its user or stuck on a hung disk may still leave
+			// its ".<name>.<random>.picus-part" file behind.
 			_ = proc.stdin.Close()
 			select {
 			case <-proc.exited:
@@ -493,7 +524,8 @@ func (s *fileStream) work() (res fileResult) {
 	ended := func(r string) fileResult { return fileResult{reason: r} }
 
 	br := bufio.NewReaderSize(proc.stdout, edgeproto.FileMaxChunk)
-	reqLine, _ := json.Marshal(helperRequest{Op: s.op, Path: s.path, Size: s.size, Overwrite: s.overwrite})
+	wirePath, wireRaw := edgeproto.WirePath(s.path)
+	reqLine, _ := json.Marshal(helperRequest{Op: s.op, Path: wirePath, PathRaw: wireRaw, Size: s.size, Overwrite: s.overwrite})
 	type header struct {
 		st     helperStatus
 		reason string
@@ -540,18 +572,18 @@ func (s *fileStream) work() (res fileResult) {
 			return ended(edgeproto.FileReasonWindowQuota)
 		}
 		s.reserved = size
-		s.send(edgeproto.TypeFileOpened, edgeproto.FileOpened{Path: s.path, Size: size})
+		s.opened(size)
 		helpers.Add(1)
 		go func() { defer helpers.Done(); done <- s.pumpFile(br, size) }()
 	case edgeproto.FileOpList:
 		if hdr.st.Count < 0 || hdr.st.Count > edgeproto.FileListMax {
 			return ended(edgeproto.FileReasonIO)
 		}
-		s.send(edgeproto.TypeFileOpened, edgeproto.FileOpened{Path: s.path})
+		s.opened(0)
 		helpers.Add(1)
 		go func() { defer helpers.Done(); done <- s.pumpList(br, hdr.st.Count, hdr.st.Truncated) }()
 	case edgeproto.FileOpUpload:
-		s.send(edgeproto.TypeFileOpened, edgeproto.FileOpened{Path: s.path})
+		s.opened(0)
 		sum := sha256.New()
 		helpers.Add(2)
 		go func() {
@@ -591,7 +623,7 @@ func (s *fileStream) work() (res fileResult) {
 			case <-t.C:
 				// No final status in time: the helper is killed, and the file may or may not be in
 				// place. Report the unknown outcome explicitly as uncertain.
-				m.log.Warn("committed upload gave no final status; the file may or may not be in place", "stream", s.id, "path", s.path)
+				m.log.Warn("committed upload gave no final status; the file may or may not be in place", "stream", s.id, "path", edgeproto.DisplayPath(s.path))
 				return ended(edgeproto.FileReasonUncertain)
 			}
 		}
@@ -631,7 +663,7 @@ func (s *fileStream) work() (res fileResult) {
 func (s *fileStream) waitRoom(n int64) (room int64, ok bool) {
 	for {
 		s.mu.Lock()
-		room = edgeproto.FileWindow - s.unacked
+		room = int64(s.window) - s.unacked
 		s.mu.Unlock()
 		if room >= n {
 			return room, true
@@ -652,11 +684,11 @@ func (s *fileStream) sendData(b []byte) bool {
 	return s.send(edgeproto.TypeFileData, edgeproto.FileData{Data: b})
 }
 
-// pumpFile relays exactly size bytes of a download, keeping at most FileWindow unacknowledged:
+// pumpFile relays exactly size bytes of a download, keeping at most s.window unacknowledged:
 // with the window full it stops reading, so the helper blocks rather than the tunnel.
 func (s *fileStream) pumpFile(br *bufio.Reader, size int64) fileResult {
 	sum := sha256.New()
-	buf := make([]byte, edgeproto.FileMaxChunk)
+	buf := make([]byte, s.chunk)
 	for remaining := size; remaining > 0; {
 		room, ok := s.waitRoom(1)
 		if !ok {
@@ -687,7 +719,7 @@ func (s *fileStream) pumpFile(br *bufio.Reader, size int64) fileResult {
 }
 
 // pumpList relays count directory entries, each checked and encoded again by the Edge, packed as
-// JSON lines into frames of at most FileMaxChunk bytes.
+// JSON lines into frames of at most s.chunk bytes.
 func (s *fileStream) pumpList(br *bufio.Reader, count int, truncated bool) fileResult {
 	var chunk []byte
 	var total int64
@@ -711,7 +743,7 @@ func (s *fileStream) pumpList(br *bufio.Reader, count int, truncated bool) fileR
 		}
 		out, _ := json.Marshal(e)
 		out = append(out, '\n')
-		if len(chunk)+len(out) > edgeproto.FileMaxChunk && !flush() {
+		if len(chunk)+len(out) > s.chunk && !flush() {
 			return fileResult{reason: edgeproto.FileReasonCancelled}
 		}
 		chunk = append(chunk, out...)
@@ -766,7 +798,7 @@ func (s *fileStream) feed(stdin io.WriteCloser, sum io.Writer) {
 				_ = stdin.Close()
 				return
 			}
-			if pending >= edgeproto.FileWindow/4 || len(s.input) == 0 {
+			if pending >= s.inWindow/4 || len(s.input) == 0 {
 				sendAck()
 			}
 		case <-s.stopped:

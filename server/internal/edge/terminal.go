@@ -43,7 +43,7 @@ func (c TerminalConfig) scope() *edgeproto.TerminalScope {
 	if !c.Enabled {
 		return &edgeproto.TerminalScope{}
 	}
-	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged,
+	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
 }
 

@@ -48,8 +48,8 @@ type FileStream interface {
 	Read(ctx context.Context) ([]byte, error)
 	// Ack tells the Edge that n bytes returned by Read have been dealt with, so it may send more.
 	Ack(ctx context.Context, n int) error
-	// Write sends bytes of an upload, in frames of at most edgeproto.FileMaxChunk, and blocks while
-	// edgeproto.FileWindow bytes are unacknowledged by the Edge. It fails with what ended the stream.
+	// Write sends bytes of an upload, in frames no larger than the Edge accepts, and blocks while
+	// the window that goes with them is unacknowledged (edgeproto.FileFlow). It fails with what ended the stream.
 	Write(ctx context.Context, data []byte) error
 	// Finish marks the end of an upload's data and waits for the Edge to put the file in place:
 	// the returned FileClosed has Reason "done" on success. Anything else is the error.

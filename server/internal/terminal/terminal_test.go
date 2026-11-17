@@ -391,7 +391,7 @@ func (f *fakeDevices) OpenFile(_ context.Context, deviceID int64, open edgeproto
 		return nil, edgeproto.FileOpened{}, fmt.Errorf("unexpected open %d %+v", deviceID, open)
 	}
 	file := &memFile{open: open, closed: make(chan struct{}), hold: f.hold, finishGate: f.finishGate, finishing: f.finishing, finishErr: f.finishErr}
-	opened := edgeproto.FileOpened{Path: open.Path}
+	opened := edgeproto.FileOpened{Path: open.Path, PathRaw: open.PathRaw}
 	switch open.Op {
 	case edgeproto.FileOpDownload:
 		for rest := f.content; len(rest) > 0; {
@@ -486,7 +486,7 @@ func withoutWatcher(t *testing.T) {
 	t.Cleanup(func() { checkEvery = saved })
 }
 
-var fullScope = edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
+var fullScope = edgeproto.TerminalScope{Enabled: true, RawPaths: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
 	MaxFileBytes: 1 << 20, MaxWindowBytes: 4 << 20}
 
 func newEnv(t *testing.T, opts Options) *env {
