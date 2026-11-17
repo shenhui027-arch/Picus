@@ -176,6 +176,9 @@ type run struct {
 	contextTokens int // of the last turn of the coordinator
 	contextParts  ContextParts
 	reasoning     *llm.Reasoning // of the coordinator turn the text comes from
+
+	finalRejections int    // calls of the final tool sent back so far
+	lastRejected    string // the last call of the final tool, in the form sameCall gives, when it was sent back
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -987,17 +990,31 @@ func storableArgs(raw json.RawMessage) json.RawMessage {
 }
 
 // callFinal handles a call of the final tool. final is set when the arguments passed the schema and
-// Check; otherwise the reply says why and the model may correct itself as often as the time of the
-// run allows. Submissions are not counted as tool calls.
+// Check; otherwise the reply says why and the model may correct itself, until Limits.MaxFinalRejections
+// calls were sent back, or one is sent back with the same arguments as the one sent back before it:
+// then the run ends as StopFinalRejected, that call recorded as sent back like the others.
+// Submissions are not counted as tool calls.
 func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final json.RawMessage, stop *outcome) {
+	reject := func(stop *outcome) *outcome {
+		if stop != nil {
+			return stop
+		}
+		key := sameCall(call.Name, call.Arguments)
+		r.finalRejections++
+		if key == r.lastRejected || r.finalRejections >= r.limits.MaxFinalRejections {
+			stop = &outcome{status: StatusLimit, stop: StopFinalRejected}
+		}
+		r.lastRejected = key
+		return stop
+	}
 	args, refused, stop := r.arguments(l, call, StepTool, l.final.Schema)
 	if refused != nil {
-		return *refused, nil, stop
+		return *refused, nil, reject(stop)
 	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	if err := r.check(l.final, args); err != nil {
 		reply.Text, reply.IsError = fmt.Sprintf("结论未通过校验：%s。请改正后重新调用 %s。", err.Error(), call.Name), true
-		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepError, Error: err.Error(), Result: reply.Text})
+		return reply, nil, reject(r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepError, Error: err.Error(), Result: reply.Text}))
 	}
 	reply.Text = "结论已提交。"
 	if stop := r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepOK, Summary: "提交结论", Result: reply.Text}); stop != nil {

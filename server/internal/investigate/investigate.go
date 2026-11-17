@@ -128,6 +128,10 @@ func (m *Module) SetRetention(d time.Duration) {
 	}
 }
 
+// SetReportRejections sets how many submitted reports an investigation may have sent back before it
+// stops with what it has (agent.Limits.MaxFinalRejections; 0 keeps the default). Call it before the queue starts.
+func (m *Module) SetReportRejections(n int) { m.limits.MaxFinalRejections = n }
+
 // SetLanguage sets the language reports are written in when no person asked for one.
 func (m *Module) SetLanguage(language string) { m.language = language }
 

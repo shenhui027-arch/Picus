@@ -8,34 +8,44 @@ import (
 
 // DefaultLimits gives the limits of a run of the given kind. Chat answers a person who is waiting,
 // so it is held shorter; an investigation runs in the background and may dig further; a workflow
-// step has at most fifteen minutes. There is no cap on turns or calls: the total time is the one
-// limit that stops a run. Every tool only queries, and a query gets a minute. Tool results are kept to a dozen KB or so because local models often
+// step has at most fifteen minutes. There is no cap on turns or calls: the total time is what stops
+// a run, beside the final tool sent back too often. Every tool only queries, and a query gets a minute. Tool results are kept to a dozen KB or so because local models often
 // have small context windows and a single oversized log query would otherwise crowd out everything
 // else.
 func DefaultLimits(kind string) Limits {
 	if kind == KindWorkflow {
 		return Limits{
-			MaxDuration:    15 * time.Minute,
-			MaxResultBytes: 12 << 10,
-			ToolTimeout:    toolTimeout,
+			MaxDuration:        15 * time.Minute,
+			MaxResultBytes:     12 << 10,
+			ToolTimeout:        toolTimeout,
+			MaxFinalRejections: DefaultFinalRejections,
 		}
 	}
 	if kind == KindInvestigation {
 		return Limits{
-			MaxDuration:    15 * time.Minute,
-			MaxResultBytes: 16 << 10,
-			ToolTimeout:    toolTimeout,
+			MaxDuration:        15 * time.Minute,
+			MaxResultBytes:     16 << 10,
+			ToolTimeout:        toolTimeout,
+			MaxFinalRejections: DefaultFinalRejections,
 		}
 	}
 	return Limits{
-		MaxDuration:    5 * time.Minute,
-		MaxResultBytes: 12 << 10,
-		ToolTimeout:    toolTimeout,
+		MaxDuration:        5 * time.Minute,
+		MaxResultBytes:     12 << 10,
+		ToolTimeout:        toolTimeout,
+		MaxFinalRejections: DefaultFinalRejections,
 	}
 }
 
 // toolTimeout is how long one tool call may take by default.
 const toolTimeout = time.Minute
+
+// DefaultFinalRejections is how many calls of the final tool may be sent back unless set otherwise,
+// whatever the kind. A model that can correct itself fixes what Check names (a citation that does
+// not match a call, a missing field) in one or two tries; five leaves room for a few separate
+// mistakes in one report, while a model that cannot fix it is stopped after a handful of turns
+// instead of going round until the total time runs out.
+const DefaultFinalRejections = 5
 
 // withDefaults fills every zero (or negative) field from the defaults of the kind.
 func (l Limits) withDefaults(kind string) Limits {
@@ -53,9 +63,10 @@ func (l Limits) withDefaults(kind string) Limits {
 		return v
 	}
 	return Limits{
-		MaxDuration:    pickDur(l.MaxDuration, d.MaxDuration),
-		MaxResultBytes: pickInt(l.MaxResultBytes, d.MaxResultBytes),
-		ToolTimeout:    pickDur(l.ToolTimeout, d.ToolTimeout),
+		MaxDuration:        pickDur(l.MaxDuration, d.MaxDuration),
+		MaxResultBytes:     pickInt(l.MaxResultBytes, d.MaxResultBytes),
+		ToolTimeout:        pickDur(l.ToolTimeout, d.ToolTimeout),
+		MaxFinalRejections: pickInt(l.MaxFinalRejections, d.MaxFinalRejections),
 	}
 }
 
