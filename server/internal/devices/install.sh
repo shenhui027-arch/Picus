@@ -178,6 +178,10 @@ if ! command -v systemctl >/dev/null 2>&1; then
   echo "这台机器没有 systemd，安装脚本只支持 systemd。" >&2
   exit 1
 fi
+# The systemd version decides which directives the unit uses: an older systemd warns about the ones
+# it does not know ("Unknown lvalue") and leaves them out, which would quietly loosen the sandbox.
+SYSTEMD_VERSION=$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 }' | sed 's/[^0-9].*//')
+[ -n "$SYSTEMD_VERSION" ] || SYSTEMD_VERSION=0
 if ! command -v useradd >/dev/null 2>&1; then
   echo "找不到 useradd，无法创建专用用户 picus-edge。请先安装 shadow-utils（或 passwd）软件包。" >&2
   exit 1
@@ -443,10 +447,10 @@ if [ -n "$ALLOW_TERMINAL" ]; then
   # The shells live in this unit's cgroup: these caps hold for the whole service (the Edge itself
   # needs a few dozen tasks and tens of MB), so a fork bomb or a runaway program in a terminal hits
   # them instead of taking the host down.
-  LIMITS="# Bounds for everything the terminal starts, which runs inside this service.
-TasksMax=512
-MemoryMax=1G
-"
+  LIMITS=1
+  TASKS_LIMIT="512 个进程、"
+  # TasksMax= came with systemd 227.
+  [ "$SYSTEMD_VERSION" -ge 227 ] || TASKS_LIMIT=""
   UPLOAD_STATE=未开启
   DOWNLOAD_STATE=未开启
   [ -z "$TERMINAL_UPLOAD" ] || UPLOAD_STATE=已开启
@@ -456,46 +460,63 @@ MemoryMax=1G
 - 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
 - picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
 - shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，
-  但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 512 个进程、1G 内存。
+  但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 ${TASKS_LIMIT}1G 内存。
 - 文件传输：上传$UPLOAD_STATE，下载$DOWNLOAD_STATE；开启的方向以 $TERMINAL_USER 的身份读写文件，只在审批的时间窗内。
 要放宽或关闭，由这台机器的主人修改 /etc/systemd/system/picus-edge.service 或重新运行安装脚本。"
 fi
 
-cat > /etc/systemd/system/picus-edge.service <<EOF
-[Unit]
-Description=Picus Edge
-After=network-online.target
-Wants=network-online.target
 
-[Service]
-User=$USER_NAME
-Group=$USER_NAME
-ExecStart=$BIN run --state-dir $STATE$EXEC_ARGS
-Restart=always
-RestartSec=5
-# Exit status 3 means the platform no longer knows this machine; restarting would not help.
-RestartPreventExitStatus=3
-NoNewPrivileges=yes
-ProtectSystem=strict
-ReadWritePaths=$RW_PATHS
-# read-only, not yes: yes replaces /home with an empty directory, so a separate /home partition's usage could not be read.
-ProtectHome=read-only
-PrivateTmp=$PRIVATE_TMP
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictSUIDSGID=yes
-RestrictNamespaces=yes
-LockPersonality=yes
-${GROUPS_LINE}${LIMITS}${CAPS_COMMENT}CapabilityBoundingSet=$CAPS
-AmbientCapabilities=$CAPS
-# AF_NETLINK is how the network interfaces are listed.
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# BEGIN render_unit (the server's tests run this function on its own)
+# render_unit <systemd version> prints the unit from USER_NAME, BIN, STATE, EXEC_ARGS, RW_PATHS,
+# PRIVATE_TMP, CAPS, CAPS_COMMENT, GROUPS_LINE and LIMITS, using only directives that version knows.
+#   229+: AmbientCapabilities= hands CAPS to the picus-edge user. Before 229 there is no way to give a
+#         non-root service capabilities, so the Edge starts as root inside a bounding set of CAPS plus
+#         CAP_SETUID and CAP_SETGID and switches to picus-edge itself (--run-as) before anything else.
+#   232+: ProtectSystem=strict and ReadWritePaths= (everything read-only but RW_PATHS), and the
+#         kernel protections. Before: ProtectSystem=full (/usr, /boot, /etc read-only) and
+#         ReadWriteDirectories=; elsewhere the picus-edge user's own rights decide what it may write.
+render_unit() {
+  v=$1
+  printf '%s\n' "[Unit]" "Description=Picus Edge" "After=network-online.target" "Wants=network-online.target" "" "[Service]"
+  if [ "$v" -ge 229 ]; then
+    printf '%s\n' "User=$USER_NAME" "Group=$USER_NAME" "ExecStart=$BIN run --state-dir $STATE$EXEC_ARGS"
+  else
+    printf '%s\n' "# This systemd cannot hand capabilities to a non-root service: the Edge starts as root within" \
+      "# CapabilityBoundingSet below and switches to $USER_NAME before it does anything else." \
+      "ExecStart=$BIN run --run-as $USER_NAME --state-dir $STATE$EXEC_ARGS"
+  fi
+  printf '%s\n' "Restart=always" "RestartSec=5" \
+    "# Exit status 3 means the platform no longer knows this machine; restarting would not help." \
+    "RestartPreventExitStatus=3" "NoNewPrivileges=yes"
+  if [ "$v" -ge 232 ]; then
+    printf '%s\n' "ProtectSystem=strict" "ReadWritePaths=$RW_PATHS"
+  else
+    printf '%s\n' "ProtectSystem=full" "ReadWriteDirectories=$RW_PATHS"
+  fi
+  printf '%s\n' "# read-only, not yes: yes replaces /home with an empty directory, so a separate /home partition's usage could not be read." \
+    "ProtectHome=read-only" "PrivateTmp=$PRIVATE_TMP" "PrivateDevices=yes"
+  [ "$v" -lt 232 ] || printf '%s\n' "ProtectKernelTunables=yes" "ProtectKernelModules=yes" "ProtectControlGroups=yes"
+  [ "$v" -lt 233 ] || printf '%s\n' "RestrictNamespaces=yes"
+  [ "$v" -lt 235 ] || printf '%s\n' "LockPersonality=yes"
+  [ "$v" -lt 242 ] || printf '%s\n' "RestrictSUIDSGID=yes"
+  printf '%s' "$GROUPS_LINE"
+  if [ -n "$LIMITS" ]; then
+    printf '%s\n' "# Bounds for everything the terminal starts, which runs inside this service."
+    [ "$v" -lt 227 ] || printf '%s\n' "TasksMax=512"
+    if [ "$v" -ge 231 ]; then printf '%s\n' "MemoryMax=1G"; else printf '%s\n' "MemoryLimit=1G"; fi
+  fi
+  printf '%s' "$CAPS_COMMENT"
+  if [ "$v" -ge 229 ]; then
+    printf '%s\n' "CapabilityBoundingSet=$CAPS" "AmbientCapabilities=$CAPS"
+  else
+    printf '%s\n' "CapabilityBoundingSet=${CAPS:+$CAPS }CAP_SETUID CAP_SETGID"
+  fi
+  printf '%s\n' "# AF_NETLINK is how the network interfaces are listed." \
+    "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK" "" "[Install]" "WantedBy=multi-user.target"
+}
+# END render_unit
 
-[Install]
-WantedBy=multi-user.target
-EOF
+render_unit "$SYSTEMD_VERSION" > /etc/systemd/system/picus-edge.service
 
 systemctl daemon-reload
 systemctl enable picus-edge.service
