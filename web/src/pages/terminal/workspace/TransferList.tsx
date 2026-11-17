@@ -6,6 +6,7 @@ import { toast, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import type { Transfer } from './api';
 import { BarButton } from './bits';
+import { displayPath } from './rawpath';
 import type { TransferItem, TransferQueue } from './transfers';
 import { copyText, formatBytes } from './util';
 
@@ -27,7 +28,7 @@ function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; 
     <li className="ui-reveal flex flex-col gap-1 px-3 py-2">
       <div className="flex min-w-0 items-center gap-2">
         <Icon size={13} aria-label={t(`transfers.${item.direction}`)} className={cx('shrink-0', failed ? 'text-bad' : item.state === 'done' ? 'text-ok' : 'text-dim')} />
-        <span className="min-w-0 flex-1 truncate font-mono text-xs" title={item.path}>{item.name}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs" title={displayPath(item.path)}>{item.name}</span>
         {running || item.state === 'queued' ? (
           <BarButton label={t('transfers.cancel')} className="size-6" onClick={() => queue.cancel(item.key)}><X size={12} aria-hidden /></BarButton>
         ) : failed || item.state === 'cancelled' ? (

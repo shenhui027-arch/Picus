@@ -1,6 +1,11 @@
 package edgeproto
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
 
 // # File streams
 //
@@ -36,10 +41,16 @@ import "time"
 //   - one file is at most TerminalScope.MaxFileBytes, a window moves at most MaxWindowBytes in all;
 //   - at most FileMaxStreams file streams at once on an Edge.
 //
-// Flow control. A file.data frame carries at most FileMaxChunk bytes. The sender keeps at most
-// FileWindow bytes unacknowledged and then waits for a file.ack. The receiver acknowledges only
-// what it has dealt with, so a slow disk or a slow browser slows the sender instead of piling
+// Flow control. Each side names in its first frame (FileOpen.Chunk, FileOpened.Chunk) the largest
+// file.data frame it accepts; a peer that names none is from before 256 KiB frames and takes
+// FileLegacyChunk. A sender uses FileFlow of what its peer named: frames of at most that chunk,
+// at most that window unacknowledged, and then it waits for a file.ack. The receiver acknowledges
+// only what it has dealt with, so a slow disk or a slow browser slows the sender instead of piling
 // bytes up in between. A sender that overruns the window breaks the protocol.
+//
+// Paths are bytes. A path or a name that is not valid UTF-8 cannot travel as a JSON string, so it
+// travels in the *Raw field (base64) instead and the string holds a readable rendering
+// (DisplayPath); a reader takes the *Raw field whenever it is set.
 //
 // End. A download or a list ends with the Edge's file.close "done" (Bytes, SHA256 of the file
 // bytes sent; Truncated for a list cut at FileListMax). An upload ends with the Edge's file.close
@@ -62,8 +73,10 @@ const (
 )
 
 const (
-	FileMaxChunk       = 32 << 10
-	FileWindow         = 512 << 10
+	FileMaxChunk       = 256 << 10 // what this version accepts and names in Chunk
+	FileWindow         = 2 << 20   // the window that goes with FileMaxChunk
+	FileLegacyChunk    = 32 << 10  // a peer that names no Chunk
+	FileLegacyWindow   = 512 << 10
 	FileMaxStreams     = 4
 	FileListMax        = 5000
 	FileOpenTimeout    = 10 * time.Second
@@ -105,17 +118,70 @@ type FileOpen struct {
 	User             string `json:"user"`
 	Shell            string `json:"shell"`
 
-	Op   string `json:"op"`
-	Path string `json:"path"`
+	Op      string `json:"op"`
+	Path    string `json:"path"`
+	PathRaw []byte `json:"path_raw,omitempty"` // the path's bytes when they are not valid UTF-8
 	// Upload only: the exact number of bytes that will follow, and whether an existing regular
 	// file of that name may be replaced.
 	Size      int64 `json:"size,omitempty"`
 	Overwrite bool  `json:"overwrite,omitempty"`
+	// Chunk is the largest file.data frame the server accepts (0: FileLegacyChunk).
+	Chunk int `json:"chunk,omitempty"`
 }
 
 type FileOpened struct {
-	Path string `json:"path"`           // the absolute path the Edge works on (the home directory resolved)
-	Size int64  `json:"size,omitempty"` // download: the file's size; exactly that many bytes follow
+	Path    string `json:"path"`               // the absolute path the Edge works on (the home directory resolved)
+	PathRaw []byte `json:"path_raw,omitempty"` // its bytes when they are not valid UTF-8
+	Size    int64  `json:"size,omitempty"`     // download: the file's size; exactly that many bytes follow
+	// Chunk is the largest file.data frame the Edge accepts (0: FileLegacyChunk).
+	Chunk int `json:"chunk,omitempty"`
+}
+
+// FileFlow is the frame size and the window a sender uses toward a peer that named chunk.
+func FileFlow(chunk int) (maxChunk int, window int) {
+	switch {
+	case chunk <= 0:
+		return FileLegacyChunk, FileLegacyWindow
+	case chunk >= FileMaxChunk:
+		return FileMaxChunk, FileWindow
+	}
+	return chunk, max(FileLegacyWindow, 8*chunk)
+}
+
+// RawPath returns p as a string of bytes: raw when it is set, else p.
+func RawPath(p string, raw []byte) string {
+	if raw != nil {
+		return string(raw)
+	}
+	return p
+}
+
+// WirePath splits a path of bytes into what goes in the JSON fields: the string itself when it is
+// valid UTF-8, else its DisplayPath and the bytes.
+func WirePath(p string) (string, []byte) {
+	if utf8.ValidString(p) {
+		return p, nil
+	}
+	return DisplayPath(p), []byte(p)
+}
+
+// DisplayPath renders a path of bytes as valid UTF-8 for people, records and logs: each byte that is
+// not part of a UTF-8 character becomes \xNN, and a backslash stays as it is.
+func DisplayPath(p string) string {
+	if utf8.ValidString(p) {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); {
+		r, size := utf8.DecodeRuneInString(p[i:])
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&b, `\x%02X`, p[i])
+		} else {
+			b.WriteString(p[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
 }
 
 // FileData carries raw bytes (base64 in JSON), at most FileMaxChunk of them.
@@ -137,8 +203,9 @@ type FileClose struct {
 
 // FileEntry is one name in a listed directory.
 type FileEntry struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"` // "file", "dir", "link" or "other" (device, pipe, socket)
+	Name    string `json:"name"`               // DisplayPath of the name
+	NameRaw []byte `json:"name_raw,omitempty"` // the name's bytes when they are not valid UTF-8
+	Kind    string `json:"kind"`               // "file", "dir", "link" or "other" (device, pipe, socket)
 	// LinkKind is what a link points at: "file", "dir", "other", or "" when it is broken.
 	LinkKind string `json:"link_kind,omitempty"`
 	Size     int64  `json:"size"`

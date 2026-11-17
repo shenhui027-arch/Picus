@@ -19,6 +19,7 @@ func (h *hub) openFile(ctx context.Context, deviceID int64, open edgeproto.FileO
 		return nil, edgeproto.FileOpened{}, ErrNotConnected
 	}
 	id := "f" + strconv.FormatUint(h.nextID.Add(1), 10)
+	open.Chunk = edgeproto.FileMaxChunk
 	frame, err := edgeproto.Encode(edgeproto.TypeFileOpen, id, open)
 	if err != nil {
 		return nil, edgeproto.FileOpened{}, err
@@ -27,6 +28,7 @@ func (h *hub) openFile(ctx context.Context, deviceID int64, open edgeproto.FileO
 		id: id, sess: sess, opened: make(chan edgeproto.FileOpened, 1),
 		notify: make(chan struct{}, 1), acked: make(chan struct{}, 1), done: make(chan struct{}),
 	}
+	st.chunk, st.window = edgeproto.FileFlow(0)
 	sess.mu.Lock()
 	if sess.ended {
 		sess.mu.Unlock()
@@ -74,10 +76,12 @@ type fileStream struct {
 
 	mu      sync.Mutex
 	queue   [][]byte
-	queued  int   // bytes in queue
-	unacked int   // upload bytes sent and not yet acknowledged
-	err     error // why the stream ended; nil while it runs
-	done    chan struct{}
+	queued  int // bytes in queue
+	unacked int // upload bytes sent and not yet acknowledged
+	// chunk and window pace an upload: FileFlow of the Chunk the Edge named in file.opened.
+	chunk, window int
+	err           error // why the stream ended; nil while it runs
+	done          chan struct{}
 }
 
 // handleFile takes a file.* frame from the tunnel's read loop. Unknown streams are already over,
@@ -96,6 +100,9 @@ func (s *session) handleFile(envelope edgeproto.Envelope) {
 			st.violation()
 			return
 		}
+		st.mu.Lock()
+		st.chunk, st.window = edgeproto.FileFlow(opened.Chunk)
+		st.mu.Unlock()
 		select {
 		case st.opened <- opened:
 		default: // a repeated file.opened changes nothing
@@ -266,7 +273,7 @@ func (st *fileStream) Write(ctx context.Context, data []byte) error {
 			st.mu.Unlock()
 			return err
 		}
-		room := edgeproto.FileWindow - st.unacked
+		room := st.window - st.unacked
 		if room <= 0 {
 			st.mu.Unlock()
 			select {
@@ -278,7 +285,7 @@ func (st *fileStream) Write(ctx context.Context, data []byte) error {
 				return ctx.Err()
 			}
 		}
-		n := min(len(data), edgeproto.FileMaxChunk, room)
+		n := min(len(data), st.chunk, room)
 		// Reserve the bytes before sending, since the Edge may acknowledge the frame immediately.
 		st.unacked += n
 		st.mu.Unlock()

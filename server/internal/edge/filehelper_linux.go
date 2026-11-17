@@ -10,7 +10,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"path"
+	"strings"
+	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -24,23 +28,28 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 	br := bufio.NewReaderSize(in, 64<<10)
 	bw := bufio.NewWriterSize(out, 64<<10)
 	defer bw.Flush()
-	line, err := readLine(br, 2*edgeproto.FileMaxPath+256)
+	// A path that is not UTF-8 comes as its rendering (up to 4 bytes a byte) and in base64.
+	line, err := readLine(br, 8*edgeproto.FileMaxPath+256)
 	if err != nil {
 		return 2
 	}
 	var req helperRequest
-	if decodeStrict(line, &req) != nil || !path.IsAbs(req.Path) || path.Clean(req.Path) != req.Path {
+	var p string
+	if decodeStrict(line, &req) == nil {
+		p = edgeproto.RawPath(req.Path, req.PathRaw)
+	}
+	if p == "" || !path.IsAbs(p) || path.Clean(p) != p || strings.ContainsRune(p, 0) {
 		writeHelperStatus(bw, helperStatus{Error: edgeproto.FileReasonInvalidPath})
 		return 1
 	}
 	var reason string
 	switch req.Op {
 	case edgeproto.FileOpList:
-		reason = helperList(bw, req.Path)
+		reason = helperList(bw, p)
 	case edgeproto.FileOpDownload:
-		reason = helperDownload(bw, req.Path)
+		reason = helperDownload(bw, p)
 	case edgeproto.FileOpUpload:
-		reason = helperUpload(br, bw, req.Path, req.Size, req.Overwrite)
+		reason = helperUpload(br, bw, p, req.Size, req.Overwrite)
 	default:
 		reason = edgeproto.FileReasonIO
 	}
@@ -161,7 +170,10 @@ func helperList(bw *bufio.Writer, dir string) string {
 		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
 			continue // gone meanwhile
 		}
-		e := edgeproto.FileEntry{Name: name, Kind: kindOf(st.Mode), Size: st.Size, Mode: modeString(st.Mode), MTime: int64(st.Mtim.Sec)}
+		e := edgeproto.FileEntry{Name: edgeproto.DisplayPath(name), Kind: kindOf(st.Mode), Size: st.Size, Mode: modeString(st.Mode), MTime: int64(st.Mtim.Sec)}
+		if !utf8.ValidString(name) {
+			e.NameRaw = []byte(name)
+		}
 		if e.Kind == "link" {
 			var target unix.Stat_t
 			if unix.Fstatat(fd, name, &target, 0) == nil {
@@ -251,11 +263,29 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 		return errReason(err)
 	}
 	f := os.NewFile(uintptr(fd), tmp)
+	// tmpMu guards tmpLive, whether the temporary name still exists: a signal (the Edge's unit
+	// stopping, the Edge gone: Pdeathsig) removes it before the helper goes.
+	var tmpMu sync.Mutex
+	tmpLive := true
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, unix.SIGTERM, unix.SIGHUP, unix.SIGINT)
+	defer signal.Stop(sigs)
+	go func() {
+		<-sigs
+		tmpMu.Lock()
+		if tmpLive {
+			_ = unix.Unlinkat(dfd, tmp, 0)
+		}
+		os.Exit(1)
+	}()
 	placed := false
 	defer func() {
 		if !placed {
 			f.Close()
+			tmpMu.Lock()
 			_ = unix.Unlinkat(dfd, tmp, 0)
+			tmpLive = false
+			tmpMu.Unlock()
 		}
 	}()
 	// A private file must not become world-readable by being replaced. Ownership is not kept: the
@@ -291,12 +321,17 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 		f = nil
 		return errReason(err)
 	}
+	tmpMu.Lock()
+	defer tmpMu.Unlock()
+	tmpLive = false
+	placed = true // closed, and below either in place or removed
 	if overwrite {
 		err = unix.Renameat(dfd, tmp, dfd, base)
 	} else {
+		// renameat2 came with Linux 3.15; an older kernel (ENOSYS) or a filesystem without
+		// RENAME_NOREPLACE (EINVAL) gets a hard link, which fails on an existing name too.
 		err = unix.Renameat2(dfd, tmp, dfd, base, unix.RENAME_NOREPLACE)
 		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
-			// The filesystem cannot rename without replacing: a hard link fails on an existing name too.
 			if err = unix.Linkat(dfd, tmp, dfd, base, 0); err == nil {
 				_ = unix.Unlinkat(dfd, tmp, 0)
 			}
@@ -304,9 +339,7 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 	}
 	if err != nil {
 		_ = unix.Unlinkat(dfd, tmp, 0)
-		placed = true // closed and removed already
 		return errReason(err)
 	}
-	placed = true
 	return ""
 }

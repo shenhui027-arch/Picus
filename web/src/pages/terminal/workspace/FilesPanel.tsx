@@ -7,6 +7,7 @@ import { cx } from '../../../ui/cx';
 import { useTimezone } from '../../incidents/time';
 import { joinPath, parentPath, useFiles, type FileEntry, type WindowDetail } from './api';
 import { BarButton } from './bits';
+import { displayName, displayPath, editablePath, parseTyped } from './rawpath';
 import type { TransferItem, TransferQueue } from './transfers';
 import { TransferList } from './TransferList';
 import { formatBytes } from './util';
@@ -36,7 +37,7 @@ function Breadcrumb({ path, onGo, onEdit }: { path: string; onGo: (path: string)
           return (
             <li key={target} className="flex shrink-0 items-center">
               {index > 0 && <span aria-hidden className="text-line-strong">/</span>}
-              <button type="button" aria-current={last ? 'location' : undefined} onClick={() => onGo(target)} className={cx('max-w-[160px] truncate rounded px-1 py-0.5 hover:bg-panel-2', last ? 'text-fg' : 'text-dim hover:text-fg')}>{part}</button>
+              <button type="button" aria-current={last ? 'location' : undefined} onClick={() => onGo(target)} className={cx('max-w-[160px] truncate rounded px-1 py-0.5 hover:bg-panel-2', last ? 'text-fg' : 'text-dim hover:text-fg')}>{displayName(part)}</button>
             </li>
           );
         })}
@@ -108,7 +109,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
   function download(entry: FileEntry) {
     if (!mayDownload || !isFile(entry)) return;
     const target = joinPath(current, entry.name);
-    if (check('download', entry.name, target, entry.size)) queue.download(target, entry.name, entry.size);
+    if (check('download', displayName(entry.name), target, entry.size)) queue.download(target, displayName(entry.name), entry.size);
   }
 
   // The server found the name taken after all: the same question, then the same upload with overwrite.
@@ -160,11 +161,11 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
           <input
             autoFocus
             aria-label={t('files.path')}
-            defaultValue={current}
+            defaultValue={editablePath(current)}
             spellCheck={false}
             onFocus={event => event.currentTarget.select()}
             onKeyDown={event => {
-              if (event.key === 'Enter') { setPath(event.currentTarget.value.trim() || '/'); setEditing(false); }
+              if (event.key === 'Enter') { setPath(parseTyped(event.currentTarget.value.trim()) || '/'); setEditing(false); }
               if (event.key === 'Escape') { event.stopPropagation(); setEditing(false); }
             }}
             onBlur={() => setEditing(false)}
@@ -202,7 +203,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
           <div
             ref={listRef}
             role="listbox"
-            aria-label={current}
+            aria-label={displayPath(current)}
             tabIndex={0}
             aria-activedescendant={rowId(cursor)}
             className="ui-swap h-full overflow-y-auto py-1 outline-none"
@@ -246,12 +247,12 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
                 >
                   <span className="relative flex min-w-0 flex-1 items-center gap-2">
                     <EntryIcon entry={entry} />
-                    <span title={entry.name} className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{entry.name}</span>
+                    <span title={displayName(entry.name)} className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{displayName(entry.name)}</span>
                     {canDownload && (
                       <button
                         type="button"
                         tabIndex={-1}
-                        aria-label={t('files.download', { name: entry.name })}
+                        aria-label={t('files.download', { name: displayName(entry.name) })}
                         onClick={event => { event.stopPropagation(); download(entry); }}
                         className="motion-fast absolute right-0 grid size-5 place-items-center rounded bg-panel-2 text-muted opacity-0 transition-opacity hover:text-fg group-hover:opacity-100 group-aria-selected:opacity-100"
                       >
@@ -274,7 +275,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
         >
           <span className="flex max-w-[80%] flex-col items-center gap-1 text-center text-[13px] text-accent-text">
             <Upload size={18} aria-hidden />
-            <span className="break-all font-mono text-xs">{current}</span>
+            <span className="break-all font-mono text-xs">{displayPath(current)}</span>
           </span>
         </div>
         {notice && <p role="status" className="ui-reveal absolute inset-x-2 bottom-2 rounded-md border border-warn/40 bg-warn-soft px-2.5 py-1.5 text-xs text-warn">{notice}</p>}

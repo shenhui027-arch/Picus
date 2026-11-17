@@ -276,7 +276,7 @@ func TestFileUploadAndDownload(t *testing.T) {
 	data := make([]byte, 3*edgeproto.FileWindow+12345)
 	_, _ = rand.Read(data)
 	cfg := fileTerminal(dir)
-	cfg.MaxFileBytes = 4 << 20
+	cfg.MaxFileBytes, cfg.MaxWindowBytes = 16<<20, 64<<20
 	fileScript(t, cfg, realHelper().spawn, func(tt *termTunnel) {
 		// Full-size frames: they must get through the tunnel's read limit.
 		closed := tt.upload("u1", fupload(dir+"/f", int64(len(data)), false), data, edgeproto.FileMaxChunk)
@@ -593,8 +593,10 @@ func TestFileStreamLimit(t *testing.T) {
 // past the window breaks the protocol, and the tunnel's read loop never blocks on it.
 func TestFileUploadOverrun(t *testing.T) {
 	sp := &pipeSpawner{body: stuck(`{}`)}
-	fileScript(t, fileTerminal(t.TempDir()), sp.spawn, func(tt *termTunnel) {
-		tt.send(edgeproto.TypeFileOpen, "u1", fupload("/x", 1<<20, false))
+	cfg := fileTerminal(t.TempDir())
+	cfg.MaxFileBytes, cfg.MaxWindowBytes = 16<<20, 64<<20
+	fileScript(t, cfg, sp.spawn, func(tt *termTunnel) {
+		tt.send(edgeproto.TypeFileOpen, "u1", fupload("/x", 8<<20, false))
 		if env := tt.next(); env.Type != edgeproto.TypeFileOpened {
 			t.Fatalf("got %s", env.Type)
 		}
