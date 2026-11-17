@@ -181,6 +181,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
+	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
 	investigateModule.Watch(incidentService)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,

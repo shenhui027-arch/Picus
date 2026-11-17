@@ -66,6 +66,10 @@ type Module struct {
 	booted    time.Time
 	proposals func(reportID int64, requestedBy string) agent.Tool
 	retention time.Duration // how long the process of a finished investigation is kept; see purge.go
+	// An investigation failed by a passing model failure is queued again maxRetries times at most,
+	// first after retryBackoff; see retry.go.
+	maxRetries   int
+	retryBackoff time.Duration
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
@@ -86,6 +90,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
 		retrying: map[int64]agent.Retry{}, retention: defaultRetention,
+		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
@@ -94,8 +99,9 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	return m
 }
 
-// Stop ends the investigations in flight: each is recorded as failed because the server stopped,
-// with the evidence it had gathered, and can be started again by a person.
+// Stop ends the investigations in flight: each is queued again while it has retries left (see
+// retry.go), and otherwise recorded as failed because the server stopped, with the evidence it had
+// gathered, to be started again by a person.
 func (m *Module) Stop(ctx context.Context) {
 	m.cancel()
 	done := make(chan struct{})
@@ -183,10 +189,14 @@ func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chang
 }
 
 // MarkInterrupted is called once at startup, after the queue started: reports that were being
-// investigated when the server last stopped are failed (nothing runs them any more), and every
-// report still queued is queued again, since its job may have been dropped while it waited for a
-// free slot. A duplicate job does nothing: only one job can claim a report.
+// investigated when the server last stopped are queued again while they have retries left, as a run
+// the server stops is (retry.go), and failed otherwise (nothing runs them any more); then every
+// report queued is queued again, at the time its retry is due, since its job may have been dropped
+// while it waited for a free slot. A duplicate job does nothing: only one job can claim a report.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
+	if err := m.requeueInterrupted(ctx); err != nil {
+		return err
+	}
 	rows, err := m.pool.Query(ctx,
 		`UPDATE investigation_reports
 		    SET status = 'failed', reason_code = 'interrupted', reason = '服务重启中断，可重新分析', finished_at = now()
@@ -223,17 +233,17 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 		}
 	}
 
-	rows, err = m.pool.Query(ctx, `SELECT id FROM investigation_reports WHERE status = 'queued' ORDER BY id`)
+	queued, err := queuedReports(ctx, m.pool)
 	if err != nil {
-		return fmt.Errorf("list queued investigations: %w", err)
+		return err
 	}
-	queued, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return fmt.Errorf("list queued investigations: %w", err)
-	}
-	for _, id := range queued {
-		if err := enqueue(ctx, m.queue, id); err != nil {
-			return fmt.Errorf("queue investigation %d: %w", id, err)
+	for _, q := range queued {
+		err := enqueue(ctx, m.queue, q.ID)
+		if q.RetryAt != nil && q.RetryAt.After(time.Now()) {
+			err = enqueueAt(ctx, m.queue, q.ID, *q.RetryAt)
+		}
+		if err != nil {
+			return fmt.Errorf("queue investigation %d: %w", q.ID, err)
 		}
 	}
 	return nil
@@ -344,7 +354,8 @@ func (m *Module) queueNext(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
 	var id int64
-	err := m.pool.QueryRow(ctx, `SELECT id FROM investigation_reports WHERE status = 'queued' ORDER BY id LIMIT 1`).Scan(&id)
+	err := m.pool.QueryRow(ctx, `SELECT id FROM investigation_reports
+		WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= now()) ORDER BY id LIMIT 1`).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
 	}
@@ -366,6 +377,20 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
+		if cause := retryCause(f.outcome, ctx.Err() != nil); cause != "" {
+			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason)
+			if err != nil {
+				m.log.Error("queue investigation again", "report", reportID, "error", err)
+			}
+			if queued {
+				return
+			}
+			if used > 0 {
+				// Retries used up: the failure stands, saying how often it was tried again.
+				f.reason += fmt.Sprintf("（已自动重试 %d 次）", used)
+				f.reasonParams = withParam(f.reasonParams, "requeued", used)
+			}
+		}
 		if err := saveFinished(saveCtx, m.pool, reportID, f); err != nil {
 			m.log.Error("record investigation outcome", "report", reportID, "error", err)
 		}

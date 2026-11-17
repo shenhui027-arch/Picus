@@ -70,6 +70,10 @@ type Report struct {
 	// Retry is set while the model call of a running investigation waits to be sent again; it is
 	// known to the process running it only, and gone once the call goes through or the run ends.
 	Retry *agent.Retry `json:"retry,omitempty"`
+	// ModelRetries is how often the investigation was queued again after the model was briefly
+	// unavailable or the server stopped under it; RetryAt is when the latest such retry may start.
+	ModelRetries int        `json:"model_retries"`
+	RetryAt      *time.Time `json:"retry_at"`
 }
 
 // Evidence is one fact backed by one successful tool call of the run.

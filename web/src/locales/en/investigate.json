@@ -3,6 +3,7 @@
   "noAutoTitle": "No automatic investigation",
   "status": {
     "queued": "Queued",
+    "retrying": "Queued to retry",
     "investigating": "Investigating",
     "pending": "Awaiting review",
     "confirmed": "Confirmed",
@@ -34,6 +35,10 @@
   "start": "Investigate",
   "rerun": "Analyze again",
   "queuedNote": "Queued. It starts when the investigations ahead of it finish.",
+  "retryNote": {
+    "model": "The model was briefly unavailable; starting again at {{time}} (retry {{attempt}} of {{max}}).",
+    "interrupted": "The server stopped during the investigation; it is queued again (retry {{attempt}} of {{max}})."
+  },
   "investigatingNote": "Gathering evidence…",
   "rootCause": "Root cause",
   "rejectedRootCause": "Rejected root cause candidate",

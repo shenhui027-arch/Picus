@@ -374,6 +374,8 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
   const complete = status === 'pending' || status === 'confirmed' || status === 'rejected';
   const ran = !active && status !== 'skipped';
   const absolute = (iso: string) => formatClock(iso, timezone, true);
+  // Queued again after the model was briefly unavailable, or the server stopped under the run.
+  const retrying = status === 'queued' && report.reason_code === 'retry_scheduled';
   const window = formatWindow(report.window_start, report.window_end, timezone);
   const title = status === 'skipped' ? t('noAutoTitle') : t('title');
   const reason = reasonOf(report);
@@ -394,7 +396,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
       <header className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 ${style.head}`}>
         {active ? <Loader size={18} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={18} aria-hidden className={style.icon} />}
         <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
-        {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(`status.${status}`)}</Badge>}
+        {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
         {ran && (evidence.length > 0 || gaps.length > 0) && <span className="text-xs text-muted">{t('evidenceGapCount', { evidence: evidence.length, gaps: gaps.length })}</span>}
         {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
         {ran && (
@@ -439,7 +441,15 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
           </>
         )}
 
-        {status === 'queued' && <p className="m-0 text-[13px] text-muted">{t('queuedNote')}</p>}
+        {status === 'queued' && (
+          <p className="m-0 text-[13px] text-muted">
+            {retrying
+              ? t(report.reason_params?.cause === 'interrupted' ? 'retryNote.interrupted' : 'retryNote.model', {
+                  attempt: report.reason_params?.attempt, max: report.reason_params?.max, time: report.retry_at ? absolute(report.retry_at) : '',
+                })
+              : t('queuedNote')}
+          </p>
+        )}
         {status === 'investigating' && <Investigating retry={report.retry} />}
 
         {(status === 'inconclusive' || status === 'failed') && reason && <p className={`m-0 text-[13px] leading-5 ${status === 'failed' ? 'text-bad-text' : ''}`}>{reason}</p>}

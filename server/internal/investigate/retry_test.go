@@ -1,0 +1,159 @@
+package investigate
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
+)
+
+// throttled is a model failure the run does not wait out (the service asks for longer than it
+// waits), so the run fails at once with llm.rate_limited, a passing failure.
+func throttled() llmtest.Step {
+	return llmtest.Fail(&llm.Error{Status: http.StatusTooManyRequests, Detail: "slow down", RetryAfter: 2 * time.Minute})
+}
+
+func TestRetryCause(t *testing.T) {
+	cases := []struct {
+		o        outcome
+		stopping bool
+		want     string
+	}{
+		{outcome{status: StatusFailed, reasonCode: "llm.unreachable"}, false, "llm.unreachable"},
+		{outcome{status: StatusFailed, reasonCode: "llm.server_error"}, false, "llm.server_error"},
+		{outcome{status: StatusFailed, reasonCode: "llm.rate_limited"}, false, "llm.rate_limited"},
+		{outcome{status: StatusFailed, reasonCode: "llm.truncated"}, false, "llm.truncated"},
+		{outcome{status: StatusFailed, reasonCode: "llm.timeout"}, false, "llm.timeout"},
+		{outcome{status: StatusFailed, reasonCode: "llm.key_rejected"}, false, ""},
+		{outcome{status: StatusFailed, reasonCode: "llm.quota_exceeded"}, false, ""},
+		{outcome{status: StatusFailed, reasonCode: "no_answer"}, false, ""},
+		{outcome{status: StatusFailed, reasonCode: "cancelled"}, true, causeInterrupted},
+		{outcome{status: StatusFailed, reasonCode: "cancelled"}, false, ""},
+		{outcome{status: StatusInconclusive, reasonCode: "model_inconclusive"}, false, ""},
+		{outcome{status: StatusPending}, false, ""},
+	}
+	for _, c := range cases {
+		if got := retryCause(c.o, c.stopping); got != c.want {
+			t.Errorf("%+v stopping=%v: %q, want %q", c.o, c.stopping, got, c.want)
+		}
+	}
+	m := &Module{retryBackoff: 2 * time.Minute}
+	if m.retryDelay(1) != 2*time.Minute || m.retryDelay(2) != 4*time.Minute || m.retryDelay(9) != time.Hour {
+		t.Errorf("backoff %s %s %s", m.retryDelay(1), m.retryDelay(2), m.retryDelay(9))
+	}
+}
+
+// A run the model could not finish for a passing reason is queued again with a backoff, shows as
+// queued to retry, and does not use up the hourly budget; once its retries are used up it fails.
+func TestPassingModelFailureIsQueuedAgain(t *testing.T) {
+	setup(t, llmtest.NewScripted(call("query_promql", nil), throttled()))
+	testModule.SetModelRetries(1, time.Hour) // the job is not due within the test
+	ctx := context.Background()
+	incidentID := fire(t, "critical")
+
+	var r Report
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if got := latest(t, incidentID).Report; got != nil && got.Status == StatusQueued && got.ReasonCode == reasonRetryScheduled {
+			r = *got
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not queued again: %+v", latest(t, incidentID).Report)
+		}
+	}
+	if r.ModelRetries != 1 || r.RetryAt == nil || r.RetryAt.Before(time.Now().Add(55*time.Minute)) ||
+		r.ReasonParams["attempt"] != float64(1) || r.ReasonParams["max"] != float64(1) || r.ReasonParams["cause"] != "llm.rate_limited" ||
+		!strings.Contains(r.Reason, "60 分钟后第 1 次自动重试（最多 1 次）") {
+		t.Fatalf("queued again as %+v", r)
+	}
+	_, body := api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
+	if s := decode[Settings](t, body); s.UsedThisHour != 0 {
+		t.Fatalf("a retried investigation used up the budget: %+v", s)
+	}
+	// Not before its time: a job that comes early does not claim it.
+	testModule.start(ctx, r.ID)
+	if got := latest(t, incidentID).Report; got.Status != StatusQueued {
+		t.Fatalf("started before its retry was due: %+v", got)
+	}
+
+	// Due now, and failing again: the retries are used up and the failure stands, saying so.
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET retry_at = now() WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	testModels.set(llmtest.NewScripted(throttled()))
+	if err := testModule.start(ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	failed := settled(t, incidentID)
+	if failed.ID != r.ID || failed.Status != StatusFailed || failed.ReasonCode != "llm.rate_limited" ||
+		!strings.Contains(failed.Reason, "（已自动重试 1 次）") || failed.ReasonParams["requeued"] != float64(1) || failed.ModelRetries != 1 {
+		t.Fatalf("after the last retry: %+v", failed)
+	}
+	_, body = api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
+	if s := decode[Settings](t, body); s.UsedThisHour != 0 {
+		t.Fatalf("a failed investigation used up the budget: %+v", s)
+	}
+}
+
+// A model that answers but cannot conclude is not tried again, retries or not.
+func TestInconclusiveIsNotRetried(t *testing.T) {
+	model := llmtest.NewScripted(call("query_promql", nil), submit(conclusionInconclusive, ""))
+	setup(t, model)
+	testModule.SetModelRetries(2, time.Hour)
+	r := settled(t, fire(t, "critical"))
+	if r.Status != StatusInconclusive || r.ModelRetries != 0 || model.Calls() != 2 {
+		t.Fatalf("report %+v after %d model calls", r, model.Calls())
+	}
+}
+
+// Only automatic investigations that got (or are getting) an answer count against the hourly budget.
+func TestHourlyBudgetLeavesOutFailedAndRetried(t *testing.T) {
+	setup(t, nil)
+	if _, err := testPool.Exec(context.Background(), `INSERT INTO investigation_reports (incident_id, trigger, status, model_retries) VALUES
+		(1, 'auto', 'inconclusive', 0), (2, 'auto', 'pending', 0), (3, 'auto', 'skipped', 0), (4, 'auto', 'failed', 0),
+		(5, 'auto', 'queued', 1), (6, 'auto', 'pending', 2), (7, 'manual', 'pending', 0), (8, 'auto', 'investigating', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSettings(context.Background(), testPool)
+	if err != nil || s.UsedThisHour != 3 {
+		t.Fatalf("used %d, want 3 (inconclusive, pending, investigating): %v", s.UsedThisHour, err)
+	}
+}
+
+// At startup, a report the server stopped under is queued again while it has retries left, and
+// failed with what it had gathered once they are used up.
+func TestMarkInterruptedQueuesAgainWithinRetries(t *testing.T) {
+	setup(t, nil)
+	testModule.SetModelRetries(1, time.Hour)
+	ctx := context.Background()
+	again, spent := fire(t, "critical"), fire(t, "critical") // skipped: no model yet
+	var againID, spentID int64
+	for _, row := range []struct {
+		incident int64
+		retries  int
+		id       *int64
+	}{{again, 0, &againID}, {spent, 1, &spentID}} {
+		if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, started_at, model_retries)
+			VALUES ($1, 'auto', 'investigating', now() - interval '1 hour', $2) RETURNING id`, row.incident, row.retries).Scan(row.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	model := llmtest.NewScripted(submit(conclusionInconclusive, ""))
+	testModels.set(model)
+	if err := testModule.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", spentID), nil)
+	if r := decode[Report](t, body); r.Status != StatusFailed || !strings.Contains(r.Reason, "服务重启中断") {
+		t.Fatalf("out of retries: %+v", r)
+	}
+	r := settled(t, again)
+	if r.ID != againID || r.Status != StatusInconclusive || r.ModelRetries != 1 || model.Calls() != 1 {
+		t.Fatalf("queued again and run: %+v", r)
+	}
+}

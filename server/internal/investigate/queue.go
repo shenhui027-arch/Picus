@@ -2,6 +2,7 @@ package investigate
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -35,4 +36,9 @@ func enqueueTx(ctx context.Context, queue *jobs.Queue, tx pgx.Tx, reportID int64
 
 func enqueue(ctx context.Context, queue *jobs.Queue, reportID int64) error {
 	return queue.Insert(ctx, runArgs{ReportID: reportID}, insertOpts)
+}
+
+// enqueueAt queues the job of a report that may not start before at (a retry).
+func enqueueAt(ctx context.Context, queue *jobs.Queue, reportID int64, at time.Time) error {
+	return queue.Insert(ctx, runArgs{ReportID: reportID}, &jobs.InsertOpts{MaxAttempts: insertOpts.MaxAttempts, ScheduledAt: at})
 }
