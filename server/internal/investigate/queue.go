@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/incidents"
 	"picus/internal/jobs"
 )
 
@@ -28,6 +29,34 @@ type worker struct{ m *Module }
 
 func (w worker) Work(ctx context.Context, job *jobs.Job[runArgs]) error {
 	return w.m.start(ctx, job.Args.ReportID)
+}
+
+// groupNoteArgs passes an incident that joined (or came back to) a group to that group's running
+// investigation, once the transaction that made the change has committed.
+type groupNoteArgs struct {
+	ReportID   int64 `json:"report_id"`
+	IncidentID int64 `json:"incident_id"`
+	Reopened   bool  `json:"reopened"`
+}
+
+func (groupNoteArgs) Kind() string { return "investigation_group_note" }
+
+type groupNoteWorker struct{ m *Module }
+
+func (w groupNoteWorker) Work(ctx context.Context, job *jobs.Job[groupNoteArgs]) error {
+	group, err := w.m.incidents.GroupOf(ctx, job.Args.IncidentID)
+	if err != nil || group == nil {
+		return nil
+	}
+	kind := incidents.ChangeCreated
+	if job.Args.Reopened {
+		kind = incidents.ChangeReopened
+	}
+	note := joinedNote(group, job.Args.IncidentID, kind, w.m.loc)
+	if w.m.addSystemSteer(job.Args.ReportID, note) {
+		w.m.inject(job.Args.ReportID, job.Args.IncidentID)
+	}
+	return nil
 }
 
 func enqueueTx(ctx context.Context, queue *jobs.Queue, tx pgx.Tx, reportID int64) error {

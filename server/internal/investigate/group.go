@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -126,7 +128,7 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	if i := slices.IndexFunc(reports, groupReport.active); i >= 0 {
 		active := reports[i]
 		if active.Status == StatusInvestigating && active.IncidentID != inc.ID {
-			m.addSystemSteer(active.ID, joinedNote(group, inc.ID, change.Kind, m.loc))
+			return m.queue.InsertTx(ctx, tx, groupNoteArgs{ReportID: active.ID, IncidentID: inc.ID, Reopened: change.Kind == incidents.ChangeReopened}, insertOpts)
 		}
 		return nil
 	}
@@ -263,6 +265,13 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if m.maxFollowups == 0 || last.Status == StatusFailed {
 		return false, nil
 	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
+		return false, err
+	}
+	reports, err := groupReports(ctx, tx, memberIDs(group))
+	if err != nil || slices.ContainsFunc(reports, groupReport.active) {
+		return false, err
+	}
 	var used int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_reports WHERE incident_id = ANY($1) AND trigger = 'followup' AND status <> 'skipped'
 		AND id > COALESCE((SELECT max(id) FROM investigation_reports WHERE incident_id = ANY($1) AND trigger = 'auto' AND status <> 'skipped'), 0)`,
@@ -293,9 +302,6 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation); err != nil || !ok {
 		return false, err
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
-		return false, err
-	}
 	if settings, err = loadSettings(ctx, tx); err != nil || settings.UsedThisHour >= settings.MaxPerHour {
 		return false, err
 	}
@@ -311,7 +317,15 @@ func inScope(r Report, inc incidents.Incident) bool {
 	for _, n := range []string{inc.Object, inc.Service} {
 		if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
 			names = append(names, n)
-			if host, _, ok := strings.Cut(n, ":"); ok && host != "" {
+			host := n
+			if strings.Contains(n, "://") {
+				if u, err := url.Parse(n); err == nil {
+					host = u.Hostname()
+				}
+			} else if h, _, err := net.SplitHostPort(n); err == nil {
+				host = h
+			}
+			if host != "" && host != n {
 				names = append(names, host)
 			}
 		}
@@ -367,13 +381,13 @@ func over(d incidentDetail) bool {
 
 // repoint moves a waiting group investigation to the group's primary when it changed during the
 // wait, unless the new primary already has an investigation waiting or running.
-func repoint(ctx context.Context, db llm.Querier, r Report, d incidentDetail) error {
-	if d.Group == nil || d.Group.PrimaryID == 0 || d.Group.PrimaryID == r.IncidentID {
+func repoint(ctx context.Context, db llm.Querier, r Report, primaryID int64) error {
+	if primaryID == 0 || primaryID == r.IncidentID {
 		return nil
 	}
 	_, err := db.Exec(ctx, `UPDATE investigation_reports SET incident_id = $2 WHERE id = $1 AND status = 'queued'
 		AND NOT EXISTS (SELECT 1 FROM investigation_reports o WHERE o.incident_id = $2 AND o.status IN ('queued', 'investigating'))`,
-		r.ID, d.Group.PrimaryID)
+		r.ID, primaryID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return nil
@@ -542,6 +556,9 @@ func seenMembers(d incidentDetail, steps []agent.Step, run *concurrentRun, final
 				seen[a.ID] = true
 			}
 		}
+		for _, id := range run.injected {
+			seen[id] = true
+		}
 		run.mu.Unlock()
 	}
 	shown, _ := run.shown()
@@ -648,8 +665,8 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 	}
 }
 
-// superseded says whether, for a group investigation about to start, an earlier one of the same group
-// is also waiting or running (two groups merged while both waited): the later one gives way. A failed
+// superseded says whether an earlier investigation of the group is waiting, running, or finished
+// after this one was queued (two groups merged while both waited): the later one gives way. A failed
 // lookup lets it run.
 func superseded(ctx context.Context, db llm.Querier, r Report, d incidentDetail, log *slog.Logger) bool {
 	if d.Group == nil || len(d.Group.Members) <= 1 {
@@ -660,7 +677,10 @@ func superseded(ctx context.Context, db llm.Querier, r Report, d incidentDetail,
 		log.Warn("look for an earlier investigation of the group", "report", r.ID, "error", err)
 		return false
 	}
-	return slices.ContainsFunc(reports, func(other groupReport) bool { return other.ID < r.ID && other.active() })
+	return slices.ContainsFunc(reports, func(other groupReport) bool {
+		return other.ID < r.ID && other.Status != StatusSkipped &&
+			(other.active() || other.FinishedAt != nil && other.FinishedAt.After(r.CreatedAt))
+	})
 }
 
 // coverage is what the console shows about an incident's group next to its investigations.

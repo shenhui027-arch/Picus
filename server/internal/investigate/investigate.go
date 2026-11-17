@@ -91,6 +91,7 @@ type Module struct {
 	retrying map[int64]agent.Retry
 	// steering holds, by report, what people add to the investigation running in this process.
 	steering map[int64]*agent.Steering
+	runs     map[int64]*concurrentRun // concurrent alerts and injected members of each running report
 
 	// Investigations run under ctx, outside the job that started them; Stop cancels it and waits.
 	ctx    context.Context
@@ -105,11 +106,13 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
 		retrying: map[int64]agent.Retry{}, steering: map[int64]*agent.Steering{}, retention: defaultRetention,
+		runs: map[int64]*concurrentRun{},
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
+	jobs.AddWorker(queue, groupNoteWorker{m: m})
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{m: m})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
 	return m
@@ -246,6 +249,21 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 	}
 	if report.Trigger == "auto" || report.Trigger == triggerFollowup {
 		detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
+		if err == nil && status < http.StatusInternalServerError && report.Status == StatusQueued {
+			if id, ok := report.ReasonParams["group"].(float64); ok && id != 0 && (detail.Group == nil || detail.Group.ID != int64(id)) {
+				var group *incidents.Group
+				group, err = m.incidents.GroupByID(ctx, int64(id))
+				if err == nil && group != nil && group.PrimaryID != 0 && group.PrimaryID != report.IncidentID {
+					err = repoint(ctx, m.pool, report, group.PrimaryID)
+					if err == nil {
+						report, err = getReport(ctx, m.pool, reportID)
+					}
+					if err == nil {
+						detail, status, err = m.readIncident(ctx, investigator, report.IncidentID)
+					}
+				}
+			}
+		}
 		if err == nil && status >= http.StatusInternalServerError {
 			err = fmt.Errorf("read incident %d: HTTP %d", report.IncidentID, status)
 		}
@@ -253,8 +271,8 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 			m.release()
 			return err
 		}
-		if status == http.StatusOK && report.Status == StatusQueued {
-			if err := repoint(ctx, m.pool, report, detail); err != nil {
+		if status == http.StatusOK && report.Status == StatusQueued && detail.Group != nil {
+			if err := repoint(ctx, m.pool, report, detail.Group.PrimaryID); err != nil {
 				m.release()
 				return err
 			}
@@ -354,6 +372,31 @@ func (m *Module) addSteer(reportID int64, note string) bool {
 	s := m.steering[reportID]
 	m.mu.Unlock()
 	return s != nil && s.Add(note)
+}
+
+func (m *Module) openRun(reportID int64) *concurrentRun {
+	run := &concurrentRun{}
+	m.mu.Lock()
+	m.runs[reportID] = run
+	m.mu.Unlock()
+	return run
+}
+
+func (m *Module) closeRun(reportID int64) {
+	m.mu.Lock()
+	delete(m.runs, reportID)
+	m.mu.Unlock()
+}
+
+// inject records, for the run of the report, an incident a system note passed to it: it may be
+// judged and must be accounted for.
+func (m *Module) inject(reportID, incidentID int64) {
+	m.mu.Lock()
+	run := m.runs[reportID]
+	m.mu.Unlock()
+	if run != nil {
+		run.inject(incidentID)
+	}
 }
 
 // withRetry adds to a report the retry its run waits for, if any.
@@ -474,7 +517,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	// The fault group, and for a follow-up the investigation it follows (group.go); the concurrent
 	// alerts, looked up before the model is first asked (related.go).
 	groupText := m.groupContext(ctx, reportID, detail)
-	run := &concurrentRun{}
+	run := m.openRun(reportID)
+	defer m.closeRun(reportID)
 	if !m.noConcurrentPrefetch {
 		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run))
 	}
@@ -525,7 +569,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps, run, res.Final))
 		if res.Final != nil {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			m.saveRelated(saveCtx, reportID, res.Final, steps, run)
+			if unaccounted := m.saveRelated(saveCtx, reportID, res.Final, steps, run); unaccounted > 0 {
+				f.gaps = append(f.gaps, fmt.Sprintf("融合分析不完整：有 %d 个故障组成员调查没有交代，已记为判断不了", unaccounted))
+			}
 			cancel()
 		}
 	}
