@@ -350,6 +350,8 @@ export function useDecideJudgment(reportId: number) {
       void client.invalidateQueries({ queryKey: ['incidents'] });
     },
   });
+}
+
 /** One step of an investigation with its detail, as a row of the process is opened (the pages leave out the detail of concluded calls). */
 export async function fetchReportStep(reportId: number, stepId: number): Promise<Step> {
   const step = (await api<StepPage>(`/investigations/${reportId}/steps?ids=${stepId}`)).items[0];
