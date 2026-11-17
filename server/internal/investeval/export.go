@@ -3,6 +3,7 @@ package investeval
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -96,6 +97,10 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		Name: fmt.Sprintf("report-%d", r.ID), Source: SourceRecorded, Kind: "录制的调查：" + redact(rec.Incident.Title),
 		Incident: rec.Incident, Timeline: slices.Clone(rec.Timeline), Language: r.Language,
 	}
+	s.SiteNotes = redact(rec.SiteNotes)
+	if s.SiteNotes != "" {
+		s.Incomplete = append(s.Incomplete, "环境说明取自导出时，不一定是调查当时的")
+	}
 	if r.StartedAt != nil {
 		s.Now = *r.StartedAt
 		s.Timezone = r.StartedAt.Location().String()
@@ -113,12 +118,8 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	for i := range s.Timeline {
 		e := &s.Timeline[i]
 		e.Text, e.Actor = redact(e.Text), ""
-		// "从 <previous> 接手了事件": the name of the previous owner goes too.
-		if action, note, noted := strings.Cut(e.Text, "："); e.Kind == "human" && strings.HasSuffix(action, incidents.TimelineTakenOver) {
-			e.Text = incidents.TimelineTakenOver
-			if noted {
-				e.Text += "：" + note
-			}
+		if e.Kind == "human" {
+			e.Text = withoutHandoverName(e.Text)
 		}
 	}
 
@@ -139,12 +140,15 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		s.Truth = Truth{Expect: ExpectUnknown, From: "unreviewed"}
 	}
 
-	prefetched := 0
+	prefetched, steering := 0, 0
 	for _, step := range rec.Steps {
+		if step.Kind == agent.StepSteer {
+			steering++
+		}
 		if step.Kind != agent.StepTool || slices.Contains(engineTools, step.Name) || step.Status == agent.StepDenied || step.Status == agent.StepRunning {
 			continue
 		}
-		c := Call{Tool: step.Name, Args: json.RawMessage(redact(canonical(step.Arguments))), Summary: redact(step.Summary)}
+		c := Call{Tool: step.Name, Args: json.RawMessage(canonical(json.RawMessage(scrub(redact, canonical(step.Arguments))))), Summary: scrub(redact, step.Summary)}
 		c.Approval = step.Approval
 		// The calls the system made itself come first, under no delegate step, numbered prefetch_<n>.
 		if step.ParentStepID == nil && prefetched < 3 && slices.Contains(prefetchTools, step.Name) && step.Seq == prefetched+1 {
@@ -154,15 +158,18 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		body := stripHeader(step.Result)
 		switch {
 		case step.Status != agent.StepOK:
-			c.Failed, c.Content = true, redact(firstNonEmpty(body, step.Error))
+			c.Failed, c.Content = true, scrub(redact, firstNonEmpty(body, step.Error))
 		case step.Concluded:
-			c.Conclusion, c.Content = redact(stripDetailNote(body)), redact(step.FullResult)
+			c.Conclusion, c.Content = scrub(redact, stripDetailNote(body)), scrub(redact, step.FullResult)
 		case step.FullResult != "":
-			c.Content = redact(step.FullResult)
+			c.Content = scrub(redact, step.FullResult)
 		default:
-			c.Content = redact(body)
+			c.Content = scrub(redact, body)
 		}
 		s.Calls = append(s.Calls, c)
+	}
+	if steering > 0 {
+		s.Incomplete = append(s.Incomplete, fmt.Sprintf("调查中收到 %d 条人工补充，回放不包含", steering))
 	}
 
 	original := r
@@ -225,3 +232,106 @@ func firstNonEmpty(values ...string) string {
 
 // prefetchTools are the tools an investigation calls itself before the model's first turn.
 var prefetchTools = []string{"log_overview", "get_rca_candidates", agenttools.SimilarIncidentsName}
+
+// personFields name people in a recorded result (assignees, reviewers, the actors of a timeline):
+// their values are emptied on export.
+var personFields = []string{"assignee", "assignee_name", "actor", "reviewed_by", "reviewed_by_name", "requested_by",
+	"created_by", "created_by_name", "handled_by", "owner", "username", "display_name"}
+
+// scrub is what an export keeps of a recorded text (a tool's arguments, result, conclusion or
+// summary). JSON is copied in its original key order, with secrets masked, personFields emptied
+// and names removed from handover texts. Any other text goes through redact whole.
+func scrub(redact Redactor, text string) string {
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	var b strings.Builder
+	if !scrubValue(dec, &b, redact, "") {
+		return redact(text)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return redact(text)
+	}
+	return b.String()
+}
+
+// scrubValue copies the next JSON value in key order; false means it was not valid JSON.
+func scrubValue(dec *json.Decoder, b *strings.Builder, redact Redactor, key string) bool {
+	token, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	switch value := token.(type) {
+	case json.Delim:
+		if value != '{' && value != '[' {
+			return false
+		}
+		b.WriteRune(rune(value))
+		for i := 0; dec.More(); i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			field := key
+			if value == '{' {
+				name, err := dec.Token()
+				if err != nil {
+					return false
+				}
+				field = name.(string)
+				writeScrubString(b, redact(field))
+				b.WriteByte(':')
+				if slices.Contains(personFields, field) {
+					var ignored json.RawMessage
+					if err := dec.Decode(&ignored); err != nil {
+						return false
+					}
+					b.WriteString(`""`)
+					continue
+				}
+			}
+			if !scrubValue(dec, b, redact, field) {
+				return false
+			}
+		}
+		closing := json.Delim(']')
+		if value == '{' {
+			closing = '}'
+		}
+		if _, err := dec.Token(); err != nil {
+			return false
+		}
+		b.WriteRune(rune(closing))
+	case string:
+		writeScrubString(b, withoutHandoverName(redactValue(redact, key, value)))
+	case json.Number:
+		b.WriteString(value.String())
+	case bool:
+		if value {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
+	case nil:
+		b.WriteString("null")
+	}
+	return true
+}
+
+// writeScrubString writes a JSON string without HTML escaping or a trailing newline.
+func writeScrubString(b *strings.Builder, text string) {
+	var quoted strings.Builder
+	enc := json.NewEncoder(&quoted)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(text)
+	b.WriteString(strings.TrimSuffix(quoted.String(), "\n"))
+}
+
+// withoutHandoverName removes the previous owner's name from a timeline's handover text.
+func withoutHandoverName(text string) string {
+	if action, note, noted := strings.Cut(text, "："); strings.HasSuffix(action, incidents.TimelineTakenOver) {
+		text = incidents.TimelineTakenOver
+		if noted {
+			text += "：" + note
+		}
+	}
+	return text
+}

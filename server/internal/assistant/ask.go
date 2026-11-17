@@ -91,7 +91,7 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 	}
 	asker := capped(user, turn.conversation)
 	in := runInput{client: client, model: model, tools: tools, language: req.Language,
-		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(req.Language) + "\n\n" + req.Instructions)}
+		instructions: strings.TrimSpace(m.instructionsFor(ctx, instructions, req.Language) + "\n\n" + req.Instructions)}
 	if err := m.prepareHistory(ctx, asker, turn, asked, &in, nil); err != nil {
 		m.abandon(turn, ctx.Err() != nil)
 		return AskResult{}, err

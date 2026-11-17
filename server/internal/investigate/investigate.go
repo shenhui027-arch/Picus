@@ -65,7 +65,8 @@ type Module struct {
 	language  string // of automatic investigations, and of manual ones that named none
 	booted    time.Time
 	proposals func(reportID int64, requestedBy string) agent.Tool
-	cases     CaseStore // where reviewed reports are kept; nil keeps none
+	cases     CaseStore  // where reviewed reports are kept; nil keeps none
+	caseSync  sync.Mutex // one review, undo or case save at a time: see syncCase
 	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
 	siteNotes func(context.Context) string
 	retention time.Duration // how long the process of a finished investigation is kept; see purge.go
@@ -551,7 +552,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			m.log.Warn("link investigation run", "report", reportID, "error", err)
 		}
 	}
-	res, err := m.runner.Run(ctx, req)
+	res, err := m.runner.Run(agenttools.WithIncident(ctx, incidentID), req)
 	if err != nil {
 		m.log.Error("start investigation run", "report", reportID, "error", err)
 		fail("internal", "服务器内部错误")

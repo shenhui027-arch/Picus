@@ -200,6 +200,20 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		}
 	}
 
+	excluded := 0
+	if incidentID, ok := IncidentOf(ctx); ok {
+		kept := resp.Items[:0]
+		for _, item := range resp.Items {
+			if id := item.Document.IncidentID; id != nil && *id == incidentID {
+				excluded++
+				continue
+			}
+			kept = append(kept, item)
+		}
+		resp.Items = kept
+		resp.Total -= excluded
+	}
+
 	type hit struct {
 		DocumentID  int64  `json:"document_id"`
 		Ref         string `json:"ref"`
@@ -313,6 +327,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		}
 	}
 	var notes []string
+	if excluded > 0 {
+		notes = append(notes, fmt.Sprintf("已排除本事件自己的 %d 条案例", excluded))
+	}
 	if len(dropped) > 0 {
 		filter := strings.Join(dropped, "、")
 		if len(resp.Items) > 0 {

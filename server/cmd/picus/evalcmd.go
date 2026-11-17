@@ -26,6 +26,7 @@ import (
 	"picus/internal/investeval"
 	"picus/internal/investigate"
 	"picus/internal/llm"
+	"picus/internal/sitenotes"
 )
 
 // evalCommand evaluates investigations end to end (package investeval). It is part of this binary,
@@ -126,7 +127,11 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *history {
 		for i := range scenarios {
 			if scenarios[i].Source == investeval.SourceSim {
-				scenarios[i] = investeval.WithHistory(scenarios[i])
+				scenarios[i], err = investeval.WithHistory(scenarios[i])
+				if err != nil {
+					fmt.Fprintln(stderr, err)
+					return 1
+				}
 			}
 		}
 	}
@@ -173,6 +178,10 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		if previous.History != *history {
 			fmt.Fprintln(stderr, "--merge 的结果与这次运行一个带 --history、一个不带，不能合并")
+			return 2
+		}
+		if previous.Model != *modelName || previous.Effort != *effort {
+			fmt.Fprintln(stderr, "--merge 的结果与这次运行的模型或思考强度不同，不能合并")
 			return 2
 		}
 	}
@@ -377,6 +386,12 @@ func evalExport(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	notes, err := sitenotes.New(pool, log).Load(ctx)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	rec.SiteNotes = notes.Content
 	s := investeval.Export(rec, investeval.DefaultRedact)
 	if err := investeval.Save(*out, s); err != nil {
 		fmt.Fprintln(stderr, err)

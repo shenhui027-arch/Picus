@@ -816,7 +816,7 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 	useKnowledge := body.UseKnowledge == nil || *body.UseKnowledge
 	in := runInput{client: client, model: model, language: body.Language,
 		tools:        m.replyTools(ctx, collected, asker, id, last, useKnowledge, &asking{fixed: m.cursorQuestions}),
-		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(body.Language))}
+		instructions: m.instructionsFor(ctx, instructions, body.Language)}
 	in.history, _ = fit(previous, turns, "", -1)
 	if in.loaded, err = m.runner.Loaded(ctx, priorRuns(prior)); err != nil {
 		return compaction{}, err

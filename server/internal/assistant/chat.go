@@ -268,7 +268,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	}
 
 	in := runInput{client: client, model: model, tools: tools, language: opts.Language,
-		instructions: strings.TrimSpace(m.notesSection(ctx) + "\n\n" + instructions + "\n\n" + agent.AnswerLanguage(opts.Language)), reasoning: opts.Reasoning,
+		instructions: m.instructionsFor(ctx, instructions, opts.Language), reasoning: opts.Reasoning,
 		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: active.steering}
 	var reply Message
 	if err := m.prepareHistory(ctx, asker, turn, content, &in, func() {

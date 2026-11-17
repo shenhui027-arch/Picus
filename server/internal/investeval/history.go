@@ -29,7 +29,20 @@ type HistoryCase struct {
 // named the alerting service while nothing had changed. It is the upper bound of what history can
 // do: the history is right. The question keeps its name, so a run with history compares with one
 // without.
-func WithHistory(s Scenario) Scenario {
+func WithHistory(s Scenario) (Scenario, error) {
+	if s.Source == SourceSim && s.Incident.ID == 0 {
+		built, _, err := Simulate(s.Sim.Class, s.Sim.Seed, s.Sim.End)
+		if err != nil {
+			return s, err
+		}
+		s.Incident, s.Timeline, s.Now, s.Timezone = built.Incident, built.Timeline, built.Now, built.Timezone
+		if s.Truth.Expect == "" {
+			s.Truth = built.Truth
+		}
+	}
+	if s.Truth.Expect == ExpectRootCause && len(s.Truth.Objects) == 0 {
+		return s, fmt.Errorf("题目 %s 的 truth.objects 为空，不能加历史", s.Name)
+	}
 	past := s.Incident
 	past.ID = s.Incident.ID + 900
 	past.StartedAt = s.Incident.StartedAt.Add(-72 * time.Hour)
@@ -46,11 +59,11 @@ func WithHistory(s Scenario) Scenario {
 		r.RootCause = fmt.Sprintf("%s 出现故障", s.Incident.Service)
 		r.ReviewNote = "不是故障：这个告警只是平时就有的波动（阈值附近抖动或周期性尖峰），没有任何对象发生状态变化，不需要处理"
 	default:
-		return s
+		return s, nil
 	}
 	title, markdown := investigate.CaseMarkdown(r, past, s.Location())
 	s.History = append(s.History, HistoryCase{Rejected: r.Status == investigate.StatusRejected, IncidentID: past.ID, ReportID: r.ID, Title: title, Content: markdown})
-	return s
+	return s, nil
 }
 
 // knowledgeHistory serves the knowledge search of a question: its history cases, to any search of

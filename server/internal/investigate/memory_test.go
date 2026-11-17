@@ -146,3 +146,42 @@ func TestSiteNotesInPrompt(t *testing.T) {
 		t.Fatal("the notes do not change the instructions as they should")
 	}
 }
+
+// Two reports of one incident confirmed: the case kept is the newest confirmation's, even when the
+// older one's sync comes late; undoing the newer brings back the older one's.
+func TestNewestConfirmationKeepsTheCase(t *testing.T) {
+	setup(t, nil)
+	cases := &fakeCases{}
+	testModule.SetCaseStore(cases)
+	defer testModule.SetCaseStore(nil)
+	incidentID := fire(t, "P3")
+	seed := func() int64 {
+		var id int64
+		if err := testPool.QueryRow(context.Background(), `INSERT INTO investigation_reports (incident_id, trigger, status, root_cause, object)
+			VALUES ($1, 'manual', 'pending', 'db-main 连接耗尽', 'db-main') RETURNING id`, incidentID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	older, newer := seed(), seed()
+	last := func() int64 {
+		cases.mu.Lock()
+		defer cases.mu.Unlock()
+		return cases.saved[len(cases.saved)-1].ReportID
+	}
+	for _, id := range []int64{older, newer} {
+		if status, _ := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/confirm", id), map[string]string{}); status != http.StatusOK {
+			t.Fatalf("confirm %d: %d", id, status)
+		}
+	}
+	testModule.syncCase(context.Background(), auth.User{Username: "operator"}, older) // the older review's sync, late
+	if got := last(); got != newer {
+		t.Fatalf("case kept for report %d, want the newer %d", got, newer)
+	}
+	if status, _ := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/unreview", newer), nil); status != http.StatusOK {
+		t.Fatalf("undo: %d", status)
+	}
+	if got := last(); got != older {
+		t.Fatalf("after the undo the case is report %d's, want %d's", got, older)
+	}
+}

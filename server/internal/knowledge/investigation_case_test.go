@@ -247,3 +247,31 @@ func TestFeedbackCases(t *testing.T) {
 		}
 	}
 }
+
+// An investigation does not find its own incident's cases when it searches the knowledge base.
+func TestSearchLeavesOutTheInvestigatedIncident(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	user := auth.User{Username: "operator"}
+	for _, c := range []InvestigationCase{
+		{ReportID: 21, IncidentID: 5, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：pg-orders 连接耗尽\n"},
+		{ReportID: 22, IncidentID: 6, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：优惠服务超时\n"},
+	} {
+		if _, err := e.module.SaveInvestigationCase(ctx, user, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var search agent.Tool
+	for _, tool := range agenttools.Builtin(httpapi.ReadOnly(e.module), nil, nil) {
+		if tool.Name == "search_knowledge" {
+			search = tool
+		}
+	}
+	res, err := search.Run(agenttools.WithIncident(ctx, 5), auth.User{Username: "picus-investigator", Role: "viewer"}, json.RawMessage(`{"query":"checkout-api"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Content, `"incident_id":5`) || !strings.Contains(res.Content, `"incident_id":6`) || !strings.Contains(res.Content, "已排除本事件自己的 1 条案例") {
+		t.Fatalf("search: %s", res.Content)
+	}
+}

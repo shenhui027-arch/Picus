@@ -31,39 +31,81 @@ const (
 	caseActions  = 4
 )
 
-// remember keeps a reviewed report in the knowledge base, after its review was committed. What it
-// cannot keep is logged: the review stands either way.
-func (m *Module) remember(ctx context.Context, user auth.User, report Report) {
+// syncCase brings what a report left in the knowledge base in line with the review it has now.
+// Every review, every undo and every case save of an investigation goes through it, one at a time
+// (caseSync): the report is read under the lock, so a request that lost a race cannot bring back an
+// undone conclusion, or remove the case of a later review. The deployment is a single process, so
+// a process lock is enough, and it holds no database connection while the knowledge module takes
+// its own. What it cannot keep is logged: the review stands either way.
+//
+// Under the lock, for the report as stored now:
+//   - its own case is withdrawn first;
+//   - rejected with a note: its rejection experience is saved;
+//   - then the incident's newest confirmed report (by reviewed_at), this one or another, has its
+//     case saved (SaveInvestigationCase gives way the incident's other confirmed cases): so a late
+//     sync of an older confirmation cannot replace a newer one, and an undo brings back the case
+//     the undone confirmation had replaced.
+func (m *Module) syncCase(ctx context.Context, user auth.User, reportID int64) {
 	if m.cases == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	// A report reviewed again leaves only what its latest review says.
+	m.caseSync.Lock()
+	defer m.caseSync.Unlock()
+	report, err := getReport(ctx, m.pool, reportID)
+	if err != nil {
+		m.log.Warn("read report for investigation case", "report", reportID, "error", err)
+		return
+	}
 	if err := m.cases.WithdrawInvestigationCase(ctx, user, report.ID); err != nil {
 		m.log.Warn("withdraw investigation case", "report", report.ID, "error", err)
 	}
-	if report.Status == StatusRejected && strings.TrimSpace(report.ReviewNote) == "" {
-		return // nothing to learn from a rejection that says no more
+	if report.Status == StatusRejected && strings.TrimSpace(report.ReviewNote) != "" {
+		if err := m.saveCaseOf(ctx, user, report); err != nil {
+			m.log.Warn("save investigation case", "report", report.ID, "error", err)
+		}
 	}
-	if report.Status != StatusConfirmed && report.Status != StatusRejected {
+	// The incident's confirmed case is always its newest confirmed report's, whichever report this
+	// sync is for: a confirmation, an undo, or a late sync of an older review.
+	latest, ok, err := m.latestConfirmed(ctx, report.IncidentID)
+	if err != nil {
+		m.log.Warn("read latest confirmed investigation", "incident", report.IncidentID, "error", err)
 		return
 	}
+	if ok {
+		if err := m.saveCaseOf(ctx, user, latest); err != nil {
+			m.log.Warn("save investigation case", "report", latest.ID, "error", err)
+		}
+	}
+}
+
+// saveCaseOf saves the case of a reviewed report (confirmed, or rejected with a note): the incident
+// is read as the investigation reads it, and the Markdown is caseMarkdown's.
+func (m *Module) saveCaseOf(ctx context.Context, user auth.User, report Report) error {
 	detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
-	if err != nil || status != http.StatusOK {
-		m.log.Warn("read incident for investigation case", "report", report.ID, "status", status, "error", err)
-		return
+	if err != nil {
+		return err
 	}
-	// Reviewed again or undone meanwhile: what is kept is for the review that stands now.
-	if now, err := getReport(ctx, m.pool, report.ID); err != nil || now.Status != report.Status || !sameTime(now.ReviewedAt, report.ReviewedAt) {
-		return
+	if status != http.StatusOK {
+		return fmt.Errorf("read incident %d: HTTP %d", report.IncidentID, status)
 	}
 	title, markdown := caseMarkdown(report, detail, m.loc)
-	if _, err := m.cases.SaveInvestigationCase(ctx, user, knowledge.InvestigationCase{
+	_, err = m.cases.SaveInvestigationCase(ctx, user, knowledge.InvestigationCase{
 		ReportID: report.ID, IncidentID: report.IncidentID, Rejected: report.Status == StatusRejected, Title: title, Markdown: markdown,
-	}); err != nil {
-		m.log.Warn("save investigation case", "report", report.ID, "error", err)
+	})
+	return err
+}
+
+// latestConfirmed is the newest confirmed report of incident, by reviewed_at; ok is false when there
+// is none.
+func (m *Module) latestConfirmed(ctx context.Context, incidentID int64) (report Report, ok bool, err error) {
+	report, err = scanReport(m.pool.QueryRow(ctx, `SELECT `+reportColumns+` FROM investigation_reports
+		WHERE status = 'confirmed' AND incident_id = $1 ORDER BY reviewed_at DESC, id DESC LIMIT 1`, incidentID))
+	if errors.Is(err, errNotFound) {
+		return Report{}, false, nil
 	}
+	return report, err == nil, err
 }
 
 // caseMarkdown writes a reviewed report as one section: the features of the incident a later
@@ -136,13 +178,7 @@ func (m *Module) undoReview(w http.ResponseWriter, r *http.Request, user auth.Us
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	if m.cases != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
-		if err := m.cases.WithdrawInvestigationCase(ctx, user, id); err != nil {
-			m.log.Warn("withdraw investigation case", "report", id, "error", err)
-		}
-		cancel()
-	}
+	m.syncCase(r.Context(), user, id)
 	httpapi.WriteJSON(w, http.StatusOK, report)
 }
 
@@ -191,11 +227,4 @@ func (m *Module) notesSection(ctx context.Context) string {
 // kind): the title and the Markdown. An evaluation writes the history of its questions with it.
 func CaseMarkdown(r Report, inc incidents.Incident, loc *time.Location) (title, markdown string) {
 	return caseMarkdown(r, incidentDetail{Incident: inc}, loc)
-}
-
-func sameTime(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Equal(*b)
 }

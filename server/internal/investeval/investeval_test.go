@@ -290,7 +290,9 @@ func TestHistoryPrefetch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s = WithHistory(s)
+		if s, err = WithHistory(s); err != nil {
+			t.Fatal(err)
+		}
 		env := simEnvironment(s, sim, func() time.Time { return s.Now }, agenttools.Verdicts{})
 		var similar agent.Tool
 		for _, tool := range env.tools {

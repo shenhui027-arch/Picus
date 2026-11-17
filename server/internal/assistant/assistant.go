@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -106,4 +107,11 @@ func (m *Module) notesSection(ctx context.Context) string {
 		return ""
 	}
 	return m.siteNotes(ctx)
+}
+
+// instructionsFor is the system prompt instructions of a run of the assistant, the same for every
+// entry (the console, the IM bot's Ask, the compaction of a conversation): the site notes at their
+// fixed place, then base (what the tool sources add), then the answer language.
+func (m *Module) instructionsFor(ctx context.Context, base, language string) string {
+	return strings.TrimSpace(m.notesSection(ctx) + "\n\n" + base + "\n\n" + agent.AnswerLanguage(language))
 }
