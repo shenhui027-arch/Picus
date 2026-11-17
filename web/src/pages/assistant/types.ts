@@ -20,6 +20,8 @@ export interface Step {
   concluded?: boolean;
   /** A call of a tool that files approval requests: 'awaiting' when it filed one, 'not_filed' when it failed. */
   approval?: '' | 'awaiting' | 'not_filed';
+  /** How many credentials were masked in what the tool returned, before the model read it and before it was stored. */
+  redacted?: number;
   /** The whole result: in lists for a concluded step, and when the step is fetched on its own. */
   full_result?: string;
   status: 'running' | 'ok' | 'error' | 'denied' | string;

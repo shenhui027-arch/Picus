@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/llm"
+	"picus/internal/redact"
 )
 
 // Engine runs agent loops and keeps their record.
@@ -31,6 +32,8 @@ type Engine struct {
 	concurrency int
 	// mem, when set, keeps the record of runs in memory instead of pool (NewMemory).
 	mem *memoryRecord
+	// redactor masks credentials in what tools return; nil: the process default (redact.Default).
+	redactor *redact.Redactor
 }
 
 // DefaultToolConcurrency is how many read-only calls of one turn run at once unless set otherwise.
@@ -46,6 +49,21 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 // SetToolConcurrency sets how many read-only calls of one turn run at once; 1 runs every call in
 // turn. Call it before the first Run.
 func (e *Engine) SetToolConcurrency(n int) { e.concurrency = max(n, 1) }
+
+// SetRedactor sets the redactor of what tools return, as the configuration describes it. Call it
+// before the first Run; without it the process default applies.
+func (e *Engine) SetRedactor(r *redact.Redactor) { e.redactor = r }
+
+// redact masks the credentials in s, adding how many to n.
+func (e *Engine) redact(s string, n *int) string {
+	r := e.redactor
+	if r == nil {
+		r = redact.Default()
+	}
+	out, k := r.Redact(s)
+	*n += k
+	return out
+}
 
 // SetClock replaces the clock. The prompts tell the model what time it is, so the server passes
 // a clock in the time zone of the site. Call it before the first Run.
@@ -814,7 +832,18 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 	step := &r.steps[p.idx]
 	step.DurationMS = took.Milliseconds()
 
+	// Credentials in what the tool returned, its failure message included, are masked here, before
+	// the model reads any of it and before the step is stored: every tool goes through here,
+	// built-in or external, the first calls made for the run (Prefetch) too.
 	var userErr *UserError
+	res.Content = r.e.redact(res.Content, &step.Redacted)
+	res.Conclusion = r.e.redact(res.Conclusion, &step.Redacted)
+	res.Summary = r.e.redact(res.Summary, &step.Redacted)
+	if errors.As(runErr, &userErr) {
+		masked := *userErr
+		masked.Message = r.e.redact(masked.Message, &step.Redacted)
+		runErr = &masked
+	}
 	switch {
 	case r.callerCtx.Err() != nil:
 		step.Status, step.Error = StepError, msgCancelled
@@ -836,7 +865,7 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		}
 		reply.Text, reply.IsError = formatResult(msgToolFailed, step.Ref, call.Name, content, cut, len(message)), true
 	case runErr != nil:
-		r.e.log.Error("agent tool failed", "run", r.id, "tool", call.Name, "err", runErr)
+		r.e.log.Error("agent tool failed", "run", r.id, "tool", call.Name, "err", r.e.redact(runErr.Error(), new(int)))
 		step.Status, step.Error = StepError, "工具内部出错"
 		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, msgInternalToolError), true
 	case strings.TrimSpace(res.Conclusion) != "":

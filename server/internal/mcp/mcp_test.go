@@ -77,11 +77,11 @@ func exposedTools() []agent.Tool {
 	return []agent.Tool{
 		{Name: "whoami", Description: "who is calling", Schema: object, MinRole: "viewer",
 			Run: func(_ context.Context, u auth.User, _ json.RawMessage) (agent.ToolResult, error) {
-				return agent.ToolResult{Content: u.Username + " " + u.Role}, nil
+				return agent.ToolResult{Content: u.Username + " " + u.Role + " api_key=k-998877"}, nil
 			}},
 		{Name: "bad_query", Description: "always a user error", Schema: object, MinRole: "viewer",
 			Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
-				return agent.ToolResult{}, &agent.UserError{Message: "查询语法错误"}
+				return agent.ToolResult{}, &agent.UserError{Message: "查询语法错误（postgres://app:hunter2@db/x）"}
 			}},
 		{Name: "boom", Description: "unexpected failure", Schema: object, MinRole: "viewer",
 			Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
@@ -714,13 +714,13 @@ func TestPicusServesItsReadOnlyToolsToTokenHolders(t *testing.T) {
 		}
 	}
 	who, err := session.CallTool(ctx, &sdk.CallToolParams{Name: "whoami"})
-	if err != nil || who.IsError || who.Content[0].(*sdk.TextContent).Text != "mcp:ci viewer" {
+	if err != nil || who.IsError || who.Content[0].(*sdk.TextContent).Text != "mcp:ci viewer api_key=[REDACTED]" {
 		t.Errorf("whoami: %+v, %v", who, err)
 	}
 	for tool, want := range map[string]string{"bad_query": "查询语法错误", "boom": "工具执行失败"} {
 		res, err := session.CallTool(ctx, &sdk.CallToolParams{Name: tool})
 		text := res.Content[0].(*sdk.TextContent).Text
-		if err != nil || !res.IsError || !strings.Contains(text, want) || strings.Contains(text, "secret internal detail") {
+		if err != nil || !res.IsError || !strings.Contains(text, want) || strings.Contains(text, "secret internal detail") || strings.Contains(text, "hunter2") {
 			t.Errorf("%s: %+v, %v", tool, res, err)
 		}
 	}

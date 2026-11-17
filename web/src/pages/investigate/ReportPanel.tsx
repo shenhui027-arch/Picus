@@ -295,10 +295,10 @@ function ActionOutcome({ result }: { result: ActionResult }) {
         {result.exit_code !== undefined && result.exit_code !== null && <span>{t('exitCode', { code: result.exit_code })}</span>}
         {result.device && <span className="font-mono text-code-fg">{result.device}</span>}
       </span>
-      {result.output && (
+      {(result.output || result.error_text) && (
         <details className="text-xs">
           <summary className="cursor-pointer text-dim">{t(result.output_cut ? 'outputTail' : 'output')}</summary>
-          <pre className="m-0 mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-panel-2 px-2 py-1.5 font-mono text-code-fg">{result.output}</pre>
+          <pre className="m-0 mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-panel-2 px-2 py-1.5 font-mono text-code-fg">{[result.error_text, result.output].filter(Boolean).join('\n')}</pre>
         </details>
       )}
     </span>

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"picus/internal/agent"
+	"picus/internal/incidents"
 	"picus/internal/llm"
 )
 
@@ -921,5 +922,15 @@ func TestProposedRequestsReadTheResult(t *testing.T) {
 	}
 	if got := proposedRequests(steps); !slices.Equal(got, []int64{12, 14}) {
 		t.Fatalf("proposed %v", got)
+	}
+}
+
+// What monitoring wrote into an alert is masked before the model reads it.
+func TestIncidentMessageIsRedacted(t *testing.T) {
+	d := incidentDetail{Incident: incidents.Incident{ID: 7, Title: "db down", Severity: "critical", Status: "firing",
+		Description: "connection postgres://app:hunter2@db:5432/x refused", Labels: map[string]string{"api_key": "k-998877", "service": "db"}}}
+	got := incidentMessage(d, time.UTC)
+	if strings.Contains(got, "hunter2") || strings.Contains(got, "k-998877") || !strings.Contains(got, "service=db") || !strings.Contains(got, "db down") {
+		t.Fatalf("message %s", got)
 	}
 }

@@ -191,7 +191,9 @@
     "resultFailed": "读取结果失败：{{error}}",
     "empty": "没有返回内容",
     "retry": "重试",
-    "retried": "已重试 {{count}} 次"
+    "retried": "已重试 {{count}} 次",
+    "redacted": "已脱敏 {{count}} 处",
+    "redactedHint": "工具返回内容里的口令、令牌、密钥在交给模型和保存之前已替换为占位。"
   },
   "activity": {
     "thinking": "正在思考…",

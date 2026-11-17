@@ -634,3 +634,26 @@ func TestAIPromptWrapsReferencesAsData(t *testing.T) {
 		t.Errorf("MaxDuration %v, want the step's 600 seconds", req.Limits.MaxDuration)
 	}
 }
+
+// The text of the skill an AI step loads is masked before it joins the instructions.
+func TestAISkillTextIsRedacted(t *testing.T) {
+	runner := &fakeRunner{}
+	loadSkill := agent.Tool{Name: "load_skill", MinRole: "viewer", Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+		return agent.ToolResult{Content: "connect with password=hunter2"}, nil
+	}}
+	e := newEnvWith(t, func(_ *env, d *Deps) {
+		d.Models, d.Runner, d.Skills = fakeModels{}, runner, agent.Static{loadSkill}
+	})
+	w := e.create(Definition{
+		Trigger: Trigger{Type: TriggerManual},
+		Steps:   []Step{{ID: "a", Type: StepAI, Config: cfg(AIConfig{Prompt: "x", Skill: "db"})}},
+		Edges:   []Edge{{From: TriggerNode, To: "a"}},
+	})
+	e.start(e.runManually(w).ID, RunSucceeded)
+	if len(runner.reqs) != 1 {
+		t.Fatalf("%d agent runs", len(runner.reqs))
+	}
+	if got := runner.reqs[0].Instructions; strings.Contains(got, "hunter2") || !strings.Contains(got, "password=[REDACTED]") {
+		t.Errorf("instructions %q", got)
+	}
+}

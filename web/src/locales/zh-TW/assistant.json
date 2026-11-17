@@ -191,7 +191,9 @@
     "resultFailed": "讀取結果失敗：{{error}}",
     "empty": "沒有返回內容",
     "retry": "重試",
-    "retried": "已重試 {{count}} 次"
+    "retried": "已重試 {{count}} 次",
+    "redacted": "已脫敏 {{count}} 處",
+    "redactedHint": "工具返回內容裡的口令、權杖、金鑰在交給模型和儲存之前已替換為佔位。"
   },
   "activity": {
     "thinking": "正在思考…",

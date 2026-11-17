@@ -190,3 +190,26 @@ func TestShippedFilesParse(t *testing.T) {
 		}
 	}
 }
+
+// Redaction is on with the built-in rules unless the file says otherwise; patterns are a list, and a
+// pattern or rule name that is wrong is named.
+func TestRedactionSettings(t *testing.T) {
+	cfg, err := Parse(nil)
+	if err != nil || !cfg.Agent.Redaction.BuiltinRules || len(cfg.Agent.Redaction.Patterns) != 0 {
+		t.Fatalf("defaults %+v %v", cfg.Agent.Redaction, err)
+	}
+	cfg, err = Parse([]byte("agent:\n  redaction:\n    disabled_rules: [jwt]\n    patterns:\n      - 'emp-(\\d{6})'\n"))
+	if err != nil || !cfg.Agent.Redaction.BuiltinRules || cfg.Agent.Redaction.DisabledRules[0] != "jwt" || cfg.Agent.Redaction.Patterns[0] != `emp-(\d{6})` {
+		t.Fatalf("set %+v %v", cfg.Agent.Redaction, err)
+	}
+	for yaml, want := range map[string]string{
+		"agent:\n  redaction:\n    patterns: ['(']\n":        "agent.redaction",
+		"agent:\n  redaction:\n    disabled_rules: [nope]\n": "nope",
+		"agent:\n  redaction:\n    patterns: abc\n":          "agent.redaction.patterns 应为一组值",
+		"agent:\n  redaction:\n    builtin_rules: maybe\n":   "agent.redaction.builtin_rules",
+	} {
+		if _, err := Parse([]byte(yaml)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", yaml, err, want)
+		}
+	}
+}

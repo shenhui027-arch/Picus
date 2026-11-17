@@ -5,6 +5,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/redact"
 )
 
 // ActionReader lists the requests an investigation filed; *actions.Module satisfies it.
@@ -35,8 +36,11 @@ func (m *Module) withActions(ctx context.Context, r *Report, user auth.User) {
 	}
 	for _, item := range items {
 		o := actions.OutcomeOf(item, maxActionOutput)
+		// Stored output is masked already; requests from before that are masked here.
+		o.Output, _ = redact.String(o.Output)
+		o.ErrorText, _ = redact.String(o.ErrorText)
 		if !user.Can("operator") {
-			o.Output, o.OutputCut = "", false
+			o.Output, o.OutputCut, o.ErrorText = "", false, ""
 		}
 		r.ActionResults = append(r.ActionResults, o)
 	}
