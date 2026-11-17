@@ -21,21 +21,17 @@
   "services": {
     "title": "服務監控",
     "empty": "還沒有發現任何服務",
-    "hint": "按異常程度排序。請求量、錯誤率和延遲來自呼叫鏈，按最近 {{minutes}} 分鐘計算；沒有接入呼叫鏈的服務只顯示抓取存活或日誌來源。",
+    "hint": "按異常程度排序。請求量、錯誤率和延遲來自呼叫鏈，按最近 {{minutes}} 分鐘計算。",
     "status": {
       "ok": "正常",
       "degraded": "受影響",
       "down": "故障",
       "idle": "無流量",
-      "unknown": "資料缺失",
-      "untraced": "未接入呼叫鏈"
+      "unknown": "資料缺失"
     },
     "stats": {
       "services": "服務",
-      "including": "其中 {{notes}}",
-      "separator": "，",
-      "untraced": "{{count}} 個未接入呼叫鏈",
-      "unknown": "{{count}} 個數據缺失"
+      "unknown": "其中 {{count}} 個數據缺失"
     },
     "search": {
       "label": "搜尋服務",
@@ -53,11 +49,9 @@
       "dependencies": "依賴"
     },
     "noMatch": "沒有符合條件的服務",
+    "noTraced": "還沒有服務接入呼叫鏈",
     "onlyAbnormal": "只看異常 · {{count}}",
     "rate": "{{value}} 次/秒",
-    "notConnected": "未接入",
-    "scrape": "Prometheus 抓取",
-    "logsOnly": "只有日誌",
     "liveness": {
       "up": "存活",
       "partial": "部分異常",
@@ -91,13 +85,53 @@
         "loopback_only": "埠只監聽在本機迴環地址，抓取目標連不到"
       }
     },
+    "components": {
+      "title": "其他發現的元件",
+      "subtitle": "未接入呼叫鏈",
+      "label": "未接入呼叫鏈的元件",
+      "counts": {
+        "abnormal": "異常",
+        "up": "存活",
+        "unknown": "未知"
+      },
+      "table": {
+        "component": "元件",
+        "evidence": "來源",
+        "liveness": "存活",
+        "places": "所在",
+        "links": "跳轉"
+      },
+      "evidence": {
+        "scrape": "Prometheus 抓取",
+        "logs": "日誌",
+        "process": "同名程序"
+      },
+      "runtime": {
+        "pod": "Pod",
+        "container": "容器",
+        "host": "主機程序"
+      },
+      "hostSystem": "主機系統元件",
+      "noMatch": "沒有符合條件的元件",
+      "alert_one": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
+      "alert_other": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
+      "middleware": "對應的中介軟體例項",
+      "logs": "看日誌",
+      "metrics": "看抓取指標",
+      "onboard": {
+        "action": "接入呼叫鏈",
+        "title": "用 OpenTelemetry 上報呼叫鏈",
+        "serviceName": "服務名",
+        "note": "4318 是預設的 OTLP HTTP 埠；完整步驟見使用手冊「服務監控 → 接入呼叫鏈」。",
+        "copy": "複製環境變數"
+      }
+    },
     "instancesHint": "例項數來自呼叫鏈上報的 service.instance.id",
     "sparkline": {
       "empty": "沒有趨勢資料",
       "label": "{{name}} 錯誤率趨勢"
     },
     "dependencies": {
-      "unknown": "未知",
       "none": "無下游",
       "allOk_one": "全部正常（{{count}} 個）",
       "allOk_other": "全部正常（{{count}} 個）",
@@ -126,7 +160,7 @@
       "no_trace_metrics": "還沒有呼叫鏈指標：Tempo 的 metrics-generator 沒有向 Prometheus 寫入 traces_spanmetrics_* 序列，或還沒有服務上報呼叫鏈",
       "trace_metrics_stale": "呼叫鏈指標已經 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
       "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",
-      "loki_failed": "Loki 查詢失敗，只有日誌的服務沒有列出：{{error}}"
+      "loki_failed": "Loki 查詢失敗，只有日誌的元件沒有列出：{{error}}"
     }
   },
   "metrics": {

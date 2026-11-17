@@ -261,11 +261,18 @@ func TestGetTraceKeepsFailedAndSlowestSpansWhenThereAreMany(t *testing.T) {
 }
 
 const servicesBody = `{"items":[
- {"name":"checkout","namespace":"shop","environment":"prod","source":"traces","status":"down","reason":"错误率 12.0%","rps":42.5,"error_rate":0.12,"p99_seconds":2.5,"instances":3,"trend":[[1,2]],"dependencies":[{"name":"payments","status":"down"},{"name":"redis","status":"ok"}],"liveness":""},
+ {"name":"checkout","namespace":"shop","environment":"prod","source":"traces","status":"down","reason":"错误率 12.0%","rps":42.5,"error_rate":0.12,"p99_seconds":2.5,"instances":3,"trend":[[1,2]],"dependencies":[{"name":"payments","status":"down"},{"name":"redis","status":"ok"}]},
  {"name":"payments","source":"traces","status":"down","reason":"错误率 30.0%","rps":10,"error_rate":0.3,"p99_seconds":null,"instances":2,"trend":[],"dependencies":[]},
- {"name":"search","source":"traces","status":"idle","reason":"最近 5 分钟没有请求","rps":0,"error_rate":null,"p99_seconds":null,"instances":null,"trend":[],"dependencies":[]},
- {"name":"batch","source":"logs","status":"untraced","reason":"只有日志","rps":null,"error_rate":null,"p99_seconds":null,"instances":null,"trend":[],"dependencies":[],"liveness":"active"}
- ],"total":4,"window_seconds":300,"warnings":["还没有调用链指标"]}`
+ {"name":"search","source":"traces","status":"idle","reason":"最近 5 分钟没有请求","rps":0,"error_rate":null,"p99_seconds":null,"instances":null,"trend":[],"dependencies":[]}
+ ],"total":3,
+ "components":[
+ {"name":"db-exporter","environment":"","evidence":["scrape"],"liveness":"down","reason":"只有存活检查：抓取失败","runtime":"","host_system":false,
+  "checks":[{"kind":"port","state":"unknown","instance":"node-1:9500","reason":"edge_stale"},{"kind":"scrape","state":"fail","instance":"node-1:9500"}],
+  "places":[{"name":"node-1","device_id":3}],"middleware":[{"id":7,"name":"db@node-1:5500"}]},
+ {"name":"batch","environment":"","evidence":["logs"],"liveness":"unknown","reason":"只有日志，未接入调用链","runtime":"container","host_system":false,"checks":[],"places":[],"middleware":[]},
+ {"name":"timerd","environment":"","evidence":["logs"],"liveness":"unknown","reason":"只有日志，未接入调用链","runtime":"host","host_system":true,"checks":[],"places":[{"name":"node-1"}],"middleware":[]},
+ {"name":"node","environment":"","evidence":["scrape"],"liveness":"up","reason":"只有存活检查：存活","runtime":"","host_system":false,"checks":[],"places":[],"middleware":[]}
+ ],"window_seconds":300,"warnings":["还没有调用链指标"]}`
 
 func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 	f := newFake(map[string]reply{servicesAPI: ok(servicesBody)})
@@ -276,7 +283,7 @@ func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 		t.Errorf("window = %v", q)
 	}
 	services := asList(t, out["services"])
-	if len(services) != 4 || out["total"] != float64(4) {
+	if len(services) != 3 || out["total"] != float64(3) {
 		t.Fatalf("services = %v", out["services"])
 	}
 	first := asMap(t, services[0])
@@ -294,7 +301,7 @@ func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 		t.Errorf("an undefined figure must stay null, got %v", search)
 	}
 	counts := asMap(t, out["status_counts"])
-	if counts["down"] != float64(2) || counts["idle"] != float64(1) || counts["untraced"] != float64(1) {
+	if counts["down"] != float64(2) || counts["idle"] != float64(1) || len(counts) != 2 {
 		t.Errorf("counts = %v", counts)
 	}
 	if w := asList(t, out["warnings"]); len(w) != 1 {
@@ -303,7 +310,26 @@ func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 	if out["rate_window_seconds"] != float64(300) {
 		t.Errorf("rate window = %v", out["rate_window_seconds"])
 	}
-	if res.Summary != "4 个服务：down 2、idle 1、untraced 1" {
+
+	// Components are counted; only the failed ones are listed, with the evidence first.
+	comps := asMap(t, out["components"])
+	if comps["total"] != float64(4) || comps["host_system"] != float64(1) || fmt.Sprint(comps["liveness_counts"]) != "map[down:1 unknown:2 up:1]" {
+		t.Errorf("components = %v", comps)
+	}
+	listed := asList(t, comps["listed"])
+	if len(listed) != 1 {
+		t.Fatalf("listed = %v", listed)
+	}
+	exporter := asMap(t, listed[0])
+	checks := asList(t, exporter["checks"])
+	if exporter["name"] != "db-exporter" || fmt.Sprint(exporter["places"]) != "[node-1]" || fmt.Sprint(exporter["middleware"]) != "[db@node-1:5500]" ||
+		len(checks) != 2 || asMap(t, checks[0])["state"] != "fail" {
+		t.Errorf("db-exporter = %v", exporter)
+	}
+	if !strings.Contains(fmt.Sprint(comps["note"]), "其余 3 个组件") {
+		t.Errorf("note = %v", comps["note"])
+	}
+	if res.Summary != "3 个服务：down 2、idle 1；另有 4 个未接入调用链的组件（liveness down 1、up 1、unknown 2）" {
 		t.Errorf("summary = %q", res.Summary)
 	}
 }
@@ -318,6 +344,16 @@ func TestServiceOverviewSingleServiceAndMiss(t *testing.T) {
 		t.Errorf("summary = %q", res.Summary)
 	}
 
+	// A component asked for by name is listed whatever its liveness.
+	res, out = mustRun(t, newFake(map[string]reply{servicesAPI: ok(servicesBody)}), "get_service_overview", `{"service":"timerd"}`)
+	listed := asList(t, asMap(t, out["components"])["listed"])
+	if len(asList(t, out["services"])) != 0 || len(listed) != 1 || asMap(t, listed[0])["host_system"] != true {
+		t.Errorf("out = %v", out)
+	}
+	if res.Summary != "组件 timerd：未接入调用链（liveness unknown 1）" {
+		t.Errorf("summary = %q", res.Summary)
+	}
+
 	_, err := run(t, newFake(map[string]reply{servicesAPI: ok(servicesBody)}), nil, "get_service_overview", `{"service":"nope"}`)
-	wantUserError(t, err, "没有找到服务「nope」，当前发现的服务有：checkout、payments、search、batch")
+	wantUserError(t, err, "没有找到服务「nope」，当前发现的服务和组件有：checkout、payments、search、db-exporter、batch、timerd、node")
 }

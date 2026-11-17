@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	"picus/internal/telemetry"
@@ -62,6 +63,11 @@ func (m *Module) HostSockets(ctx context.Context) ([]telemetry.HostSockets, erro
 				address, _ := l["address"].(string)
 				process, _ := l["process"].(string)
 				h.Listeners = append(h.Listeners, telemetry.Socket{Protocol: protocol, Address: address, Port: int(attrInt(l, "port")), Process: process})
+			}
+		}
+		for _, mw := range n.Middleware {
+			if port, err := strconv.Atoi(strings.TrimPrefix(mw.Key, "tcp/")); err == nil {
+				h.Middleware = append(h.Middleware, telemetry.MiddlewareSocket{NodeID: mw.ID, Name: mw.Name, Port: port})
 			}
 		}
 		out = append(out, h)

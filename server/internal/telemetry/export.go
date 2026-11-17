@@ -142,8 +142,8 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
-	items, _ := m.assembleServices(data)
-	out := make([]ServiceState, 0, len(items))
+	items, components, _ := m.assembleServices(data)
+	out := make([]ServiceState, 0, len(items)+len(components))
 	for _, item := range items {
 		var down []string
 		for _, dep := range item.Dependencies {
@@ -155,6 +155,9 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 			Name: item.Name, Namespace: item.Namespace, Environment: item.Environment, Source: item.Source,
 			Status: item.Status, RPS: item.RPS, ErrorRate: item.ErrorRate, P99Seconds: item.P99Seconds, Instances: item.Instances, DownDependencies: down,
 		})
+	}
+	for _, c := range components {
+		out = append(out, ServiceState{Name: c.Name, Environment: c.Environment, Source: c.source(), Status: statusUntraced})
 	}
 	return out, nil
 }

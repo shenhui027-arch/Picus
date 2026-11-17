@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { RefreshCw, Search } from 'lucide-react';
+import { ArrowDown, RefreshCw, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, Popover, PopoverContent, PopoverTrigger, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
 import { formatDuration, formatPercent, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
-import { fetchServices, type LivenessCheck, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
+import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
+import { componentsAnchor, ServiceComponents } from './ServiceComponents';
 import { useServiceEntries } from '../devices/api';
 import { ServiceDetail } from '../devices/ServiceDetail';
 
@@ -35,7 +36,6 @@ const statusTones: Record<ServiceStatus, Tone> = {
   down: 'bad',
   idle: 'neutral',
   unknown: 'warn',
-  untraced: 'neutral',
 };
 
 /** What "abnormal only" keeps: the services that are down or degraded (the home page counts the same). */
@@ -78,7 +78,6 @@ const maxListedDependencies = 3;
 
 function Dependencies({ service }: { service: ServiceSummary }) {
   const { t } = useTranslation('telemetry');
-  if (service.status === 'untraced') return <span className="text-dim">{t('services.dependencies.unknown')}</span>;
   const all = service.dependencies;
   if (all.length === 0) return <span className="text-dim">{t('services.dependencies.none')}</span>;
   const label = (dependency: ServiceDependency) => [dependency.name, dependency.namespace, dependency.environment].filter(Boolean).join(' · ');
@@ -107,41 +106,9 @@ function Dependencies({ service }: { service: ServiceSummary }) {
   );
 }
 
-const livenessTones: Record<NonNullable<ServiceSummary['liveness']>, Tone> = { up: 'ok', partial: 'warn', down: 'bad', unknown: 'neutral', '': 'neutral' };
-const checkClasses: Record<LivenessCheck['state'], string> = { ok: 'text-muted', fail: 'text-bad', unknown: 'text-dim' };
-
-/** Liveness of a service without traces; the popover lists what it was judged from. */
-function Liveness({ service }: { service: ServiceSummary }) {
-  const { t } = useTranslation('telemetry');
-  const checkText = (check: LivenessCheck) =>
-    [
-      t(`services.liveness.check.${check.kind}.${check.state}`, { instance: check.instance, port: check.port }),
-      check.process,
-      check.host,
-      check.reason && t(`services.liveness.reason.${check.reason}`),
-    ].filter(Boolean).join(' · ');
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button type="button" aria-label={t('services.liveness.evidence')} className="motion-fast rounded transition-opacity hover:opacity-80">
-          <StatusPill tone={livenessTones[service.liveness]}>{t(`services.liveness.${service.liveness || 'unknown'}`)}</StatusPill>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-80">
-        <ul className="flex flex-col gap-1.5">
-          {service.checks.map((check, index) => (
-            <li key={index} className={`break-words leading-5 ${checkClasses[check.state]}`}>{checkText(check)}</li>
-          ))}
-        </ul>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 function Metric({ value, service, children }: { value: number | null; service: ServiceSummary; children: string }) {
-  const { t } = useTranslation('telemetry');
-  // A traced service can still lack a value (e.g. no latency histogram); only non-traced rows are "not connected".
-  if (value === null) return <Td className="text-right text-dim">{service.source === 'traces' ? '—' : t('services.notConnected')}</Td>;
+  // A traced service can still lack a value (e.g. no latency histogram).
+  if (value === null) return <Td className="text-right text-dim">—</Td>;
   return <Td className={`text-right ${emphasis[service.status] ?? ''}`}>{children}</Td>;
 }
 
@@ -190,10 +157,9 @@ export function ServicesPage() {
   }, [data, search, namespace, onlyAbnormal]);
 
   const count = (status: ServiceStatus) => (data?.items ?? []).filter(item => item.status === status).length;
-  const untraced = count('untraced');
   const unknown = count('unknown');
   const down = count('down');
-  const notes = [untraced > 0 && t('services.stats.untraced', { count: untraced }), unknown > 0 && t('services.stats.unknown', { count: unknown })].filter(Boolean);
+  const failedComponents = data ? data.component_counts.down + data.component_counts.partial : 0;
   const rate = (rps: number) => t('services.rate', { value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }) });
 
   return (
@@ -220,7 +186,7 @@ export function ServicesPage() {
         <Panel>
           <div className="p-4"><Skeleton height={160} /></div>
         </Panel>
-      ) : data.items.length === 0 ? (
+      ) : data.items.length === 0 && data.components.length === 0 ? (
         <Panel>
           <EmptyState title={t('services.empty')} action={<Button onClick={refresh}>{t('common.refresh')}</Button>} />
         </Panel>
@@ -230,7 +196,7 @@ export function ServicesPage() {
             <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
               <span className="text-xs text-muted">{t('services.stats.services')}</span>
               <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums">{formatNumber(data.total)}</p>
-              {notes.length > 0 && <p className="text-xs text-dim">{t('services.stats.including', { notes: notes.join(t('services.stats.separator')) })}</p>}
+              {unknown > 0 && <p className="text-xs text-dim">{t('services.stats.unknown', { count: unknown })}</p>}
             </div>
             <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
               <span className="text-xs text-muted">{t('services.status.ok')}</span>
@@ -257,7 +223,7 @@ export function ServicesPage() {
               onClick={() => setOnlyAbnormal(!onlyAbnormal)}
               className={`motion-fast h-8 rounded-lg border px-3 text-[13px] transition-colors ${onlyAbnormal ? 'border-accent-fg bg-accent-soft font-semibold text-accent-fg' : 'border-line-strong bg-panel font-medium text-fg hover:bg-panel-2'}`}
             >
-              {t('services.onlyAbnormal', { count: data.items.filter(abnormal).length })}
+              {t('services.onlyAbnormal', { count: data.items.filter(abnormal).length + (namespace ? 0 : failedComponents) })}
             </button>
             {['', ...namespaces].map(name => {
               const active = namespace === name;
@@ -276,6 +242,18 @@ export function ServicesPage() {
             <span className="ml-auto"><InfoTip>{t('services.hint', { minutes: data.window_seconds / 60 })}</InfoTip></span>
           </div>
 
+          {failedComponents > 0 && !namespace && (
+            <button
+              type="button"
+              onClick={() => document.getElementById(componentsAnchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="motion-fast group flex items-center gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-left text-[13px] text-bad-text transition-[filter] hover:brightness-125"
+            >
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-bad" />
+              <span className="min-w-0 flex-1">{t('services.components.alert', { count: failedComponents })}</span>
+              <ArrowDown size={14} aria-hidden className="motion-fast shrink-0 transition-transform group-hover:translate-y-0.5" />
+            </button>
+          )}
+
           {data.warnings.length > 0 && (
             <div role="status" className="rounded-lg border border-line px-3 py-2 text-xs leading-5 text-warn">
               {data.warning_details.map((warning, i) => (
@@ -284,6 +262,9 @@ export function ServicesPage() {
             </div>
           )}
 
+          {data.items.length === 0 ? (
+            <Panel><EmptyState title={t('services.noTraced')} /></Panel>
+          ) : (
           <Panel className="overflow-x-auto">
             <Table aria-label={t('services.table.label')} className="min-w-[860px] tabular-nums">
               <THead>
@@ -305,34 +286,23 @@ export function ServicesPage() {
                   </Tr>
                 )}
                 {visible.map(service => (
-                  <Tr key={JSON.stringify([service.environment, service.namespace, service.name, service.source])} className="group align-top">
+                  <Tr key={JSON.stringify([service.environment, service.namespace, service.name])} className="group align-top">
                     <Td>
                       <div className="flex items-center gap-1.5">
-                        {service.source === 'traces' && pages.has(identityKey(service.name, service.namespace, service.environment)) ? (
+                        {pages.has(identityKey(service.name, service.namespace, service.environment)) ? (
                           <Link to={`/services/${pages.get(identityKey(service.name, service.namespace, service.environment))}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
-                        ) : (service.source === 'traces' || service.source === 'scrape') && service.status !== 'untraced' ? (
-                          <Link to={`/traces?service=${encodeURIComponent(service.name)}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         ) : (
-                          <span className="font-mono text-[13px] font-medium">{service.name}</span>
+                          <Link to={`/traces?service=${encodeURIComponent(service.name)}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         )}
                         {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
-                        {service.source === 'traces' && (
-                          <GrafanaLink compact source="prometheus" range={range}
-                            query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
-                        )}
+                        <GrafanaLink compact source="prometheus" range={range}
+                          query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
                         {/* Beside the name, not at the row's end: the table scrolls sideways on narrow screens. */}
                         <span className="-my-1 [@media(hover:hover)]:opacity-0 motion-fast transition-opacity [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
                           <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
                         </span>
                       </div>
-                      <span className="text-xs text-muted">
-                        {[service.namespace, service.environment].filter(Boolean).join(' · ')}
-                        {(service.namespace || service.environment) && service.source !== 'traces' && ' · '}
-                        {service.source === 'scrape' && t('services.scrape')}
-                        {service.source === 'logs' && (
-                          <Link to={`/logs?q=${encodeURIComponent(`{service_name="${service.name}"}`)}`} className="text-accent-fg hover:underline">{t('services.logsOnly')}</Link>
-                        )}
-                      </span>
+                      <span className="text-xs text-muted">{[service.namespace, service.environment].filter(Boolean).join(' · ')}</span>
                     </Td>
                     <Td>
                       <StatusPill tone={statusTones[service.status]}>{t(`services.status.${service.status}`)}</StatusPill>
@@ -343,9 +313,7 @@ export function ServicesPage() {
                     <Metric value={service.p99_seconds} service={service}>{service.p99_seconds === null ? '' : formatDuration(service.p99_seconds * 1000)}</Metric>
                     <Td><Sparkline service={service} /></Td>
                     <Td>
-                      {service.liveness ? (
-                        <Liveness service={service} />
-                      ) : service.instances === null ? (
+                      {service.instances === null ? (
                         <Tooltip content={t('services.instancesHint')}><span className="text-dim">—</span></Tooltip>
                       ) : (
                         formatNumber(service.instances)
@@ -357,6 +325,11 @@ export function ServicesPage() {
               </TBody>
             </Table>
           </Panel>
+          )}
+
+          {data.components.length > 0 && !namespace && (
+            <ServiceComponents items={data.components} counts={data.component_counts} search={search} onlyAbnormal={onlyAbnormal} />
+          )}
         </>
       )}
     </Page>

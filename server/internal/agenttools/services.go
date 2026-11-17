@@ -17,20 +17,100 @@ const serviceOverviewSchema = `{
   "additionalProperties": false,
   "properties": {
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "发现服务时往前看多少分钟，默认 60。请求量、错误率、延迟始终是最近 5 分钟的值。"},
-    "service": {"type": "string", "description": "只看这一个服务（按名称精确匹配，不区分大小写）；不填则列出全部。"}
+    "service": {"type": "string", "description": "只看这一个服务或组件（按名称精确匹配，不区分大小写）；不填则列出全部服务和异常的组件。"}
   }
 }`
 
 func (t *toolset) getServiceOverview() agent.Tool {
 	return tool("get_service_overview",
 		brief("要看各服务现在是否健康时用：返回健康状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
-		"服务监控概览：每个服务的健康状态（ok 正常、degraded 降级、down 故障、idle 最近没有请求、unknown 指标已停止更新、untraced 只有日志或主机指标、没有调用链）及原因，"+
+		"服务监控概览。services 是接入了调用链的服务：健康状态（ok 正常、degraded 降级、down 故障、idle 最近没有请求、unknown 指标已停止更新）及原因，"+
 			"最近 5 分钟的请求量（rps，次/秒）、错误率（error_rate，0 到 1 的比例）、P99 延迟（p99_seconds，秒）、实例数，以及它调用的下游依赖和各自状态。"+
-			"未接入调用链的服务另有 liveness：up 存活、partial 部分异常、down 无响应、unknown 判断不了；partial 和 unknown 都不是正常，checks 列出判断依据。"+
 			"没有请求时错误率和延迟为 null（未定义），不是 0。"+
-			"何时用：调查开始时先看哪些服务异常、故障可能从哪个下游传来。参数：service 可选，只看一个服务；lookback_minutes 可选，默认 60。"+
+			"components 是没有调用链、只有日志或 Prometheus 抓取的组件：只给数量、按存活（liveness：up 存活、partial 部分异常、down 无响应、unknown 判断不了）的计数，"+
+			"和存活检查失败（down、partial）的那些（listed，含 checks 判断依据、所在主机、对应的中间件实例）；其余的不逐个列出，要看某一个用 service 参数。"+
+			"何时用：调查开始时先看哪些服务异常、故障可能从哪个下游传来。参数：service 可选，只看一个服务或组件；lookback_minutes 可选，默认 60。"+
 			"指标数据缺失时 warnings 会说明（例如 Tempo 的指标生成器没有写入），此时状态是 unknown 而不是正常。",
 		serviceOverviewSchema, t.runServiceOverview)
+}
+
+// overviewCheck is one piece of evidence behind a component's liveness.
+type overviewCheck struct {
+	Kind     string `json:"kind"`
+	State    string `json:"state"`
+	Instance string `json:"instance,omitempty"`
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Process  string `json:"process,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// overviewComponent is a component as /telemetry/services lists it.
+type overviewComponent struct {
+	Name        string          `json:"name"`
+	Environment string          `json:"environment"`
+	Evidence    []string        `json:"evidence"`
+	Liveness    string          `json:"liveness"`
+	Checks      []overviewCheck `json:"checks"`
+	Reason      string          `json:"reason"`
+	Runtime     string          `json:"runtime"`
+	HostSystem  bool            `json:"host_system"`
+	Places      []struct {
+		Name string `json:"name"`
+	} `json:"places"`
+	Middleware []struct {
+		Name string `json:"name"`
+	} `json:"middleware"`
+}
+
+const (
+	maxComponentChecks = 5
+	maxComponentPlaces = 5
+)
+
+// componentOut is a component as the model reads it.
+type componentOut struct {
+	Name        string          `json:"name"`
+	Liveness    string          `json:"liveness"`
+	Reason      string          `json:"reason,omitempty"`
+	Evidence    []string        `json:"evidence"`
+	Environment string          `json:"environment,omitempty"`
+	Runtime     string          `json:"runtime,omitempty"`
+	HostSystem  bool            `json:"host_system,omitempty"`
+	Places      []string        `json:"places,omitempty"`
+	Middleware  []string        `json:"middleware,omitempty"`
+	Checks      []overviewCheck `json:"checks,omitempty"`
+}
+
+func newComponentOut(c overviewComponent) componentOut {
+	checks := c.Checks
+	sort.SliceStable(checks, func(i, j int) bool { return checks[i].State == "fail" && checks[j].State != "fail" })
+	if len(checks) > maxComponentChecks {
+		checks = checks[:maxComponentChecks]
+	}
+	out := componentOut{Name: c.Name, Liveness: c.Liveness, Reason: c.Reason, Evidence: c.Evidence, Environment: c.Environment,
+		Runtime: c.Runtime, HostSystem: c.HostSystem, Checks: checks}
+	for i, p := range c.Places {
+		if i == maxComponentPlaces {
+			out.Places = append(out.Places, fmt.Sprintf("等共 %d 处", len(c.Places)))
+			break
+		}
+		out.Places = append(out.Places, p.Name)
+	}
+	for _, mw := range c.Middleware {
+		out.Middleware = append(out.Middleware, mw.Name)
+	}
+	return out
+}
+
+// componentsOut tells the model about the components: counts, and only the ones it must look at.
+type componentsOut struct {
+	Total          int            `json:"total"`
+	LivenessCounts map[string]int `json:"liveness_counts"`
+	HostSystem     int            `json:"host_system,omitempty"`
+	// Listed are the components whose liveness failed, or the one asked for by name.
+	Listed []componentOut `json:"listed"`
+	Note   string         `json:"note,omitempty"`
 }
 
 func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -47,36 +127,25 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	}
 	q := url.Values{}
 	win.values(q)
-	type check struct {
-		Kind     string `json:"kind"`
-		State    string `json:"state"`
-		Instance string `json:"instance,omitempty"`
-		Host     string `json:"host,omitempty"`
-		Port     int    `json:"port,omitempty"`
-		Process  string `json:"process,omitempty"`
-		Reason   string `json:"reason,omitempty"`
-	}
 	var resp struct {
 		Items []struct {
 			Name         string   `json:"name"`
 			Namespace    string   `json:"namespace"`
 			Environment  string   `json:"environment"`
-			Source       string   `json:"source"`
 			Status       string   `json:"status"`
 			Reason       string   `json:"reason"`
 			RPS          *float64 `json:"rps"`
 			ErrorRate    *float64 `json:"error_rate"`
 			P99Seconds   *float64 `json:"p99_seconds"`
 			Instances    *int     `json:"instances"`
-			Liveness     string   `json:"liveness"`
-			Checks       []check  `json:"checks"`
 			Dependencies []struct {
 				Name   string `json:"name"`
 				Status string `json:"status"`
 			} `json:"dependencies"`
 		} `json:"items"`
-		WindowSeconds int      `json:"window_seconds"`
-		Warnings      []string `json:"warnings"`
+		Components    []overviewComponent `json:"components"`
+		WindowSeconds int                 `json:"window_seconds"`
+		Warnings      []string            `json:"warnings"`
 	}
 	if err := t.get(ctx, user, "/api/v1/telemetry/services", q, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -96,23 +165,20 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		Instances    *int         `json:"instances"`
 		Namespace    string       `json:"namespace,omitempty"`
 		Environment  string       `json:"environment,omitempty"`
-		Source       string       `json:"source,omitempty"`
-		Liveness     string       `json:"liveness,omitempty"`
-		Checks       []check      `json:"checks,omitempty"`
 		Dependencies []dependency `json:"dependencies,omitempty"`
 	}
 	out := struct {
-		Window         windowOut      `json:"window"`
-		RateWindowSec  int            `json:"rate_window_seconds"`
-		Total          int            `json:"total"`
-		StatusCounts   map[string]int `json:"status_counts"`
-		LivenessCounts map[string]int `json:"liveness_counts"`
-		Services       []service      `json:"services"`
-		Warnings       []string       `json:"warnings,omitempty"`
-		Note           string         `json:"note,omitempty"`
+		Window        windowOut      `json:"window"`
+		RateWindowSec int            `json:"rate_window_seconds"`
+		Total         int            `json:"total"`
+		StatusCounts  map[string]int `json:"status_counts"`
+		Services      []service      `json:"services"`
+		Components    componentsOut  `json:"components"`
+		Warnings      []string       `json:"warnings,omitempty"`
+		Note          string         `json:"note,omitempty"`
 	}{
-		Window: win.out(), RateWindowSec: resp.WindowSeconds, StatusCounts: map[string]int{},
-		LivenessCounts: map[string]int{"down": 0, "partial": 0}, Services: []service{}, Warnings: resp.Warnings,
+		Window: win.out(), RateWindowSec: resp.WindowSeconds, StatusCounts: map[string]int{}, Services: []service{}, Warnings: resp.Warnings,
+		Components: componentsOut{LivenessCounts: map[string]int{}, Listed: []componentOut{}},
 	}
 
 	want := strings.TrimSpace(a.Service)
@@ -122,28 +188,39 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		if want != "" && !strings.EqualFold(item.Name, want) {
 			continue
 		}
-		sort.SliceStable(item.Checks, func(i, j int) bool {
-			return item.Checks[i].State == "fail" && item.Checks[j].State != "fail"
-		})
-		if len(item.Checks) > 5 {
-			item.Checks = item.Checks[:5]
-		}
 		s := service{
 			Name: item.Name, Status: item.Status, Reason: item.Reason, RPS: numberPtr(item.RPS), ErrorRate: numberPtr(item.ErrorRate),
-			P99Seconds: numberPtr(item.P99Seconds), Instances: item.Instances, Namespace: item.Namespace,
-			Environment: item.Environment, Source: item.Source, Liveness: item.Liveness, Checks: item.Checks,
+			P99Seconds: numberPtr(item.P99Seconds), Instances: item.Instances, Namespace: item.Namespace, Environment: item.Environment,
 		}
 		for _, d := range item.Dependencies {
 			s.Dependencies = append(s.Dependencies, dependency{d.Name, d.Status})
 		}
 		out.Services = append(out.Services, s)
 		out.StatusCounts[item.Status]++
-		if item.Liveness == "down" || item.Liveness == "partial" {
-			out.LivenessCounts[item.Liveness]++
-		}
 	}
 	out.Total = len(out.Services)
-	if want != "" && out.Total == 0 {
+
+	comps := &out.Components
+	for _, c := range resp.Components {
+		names = append(names, c.Name)
+		if want != "" && !strings.EqualFold(c.Name, want) {
+			continue
+		}
+		comps.Total++
+		comps.LivenessCounts[c.Liveness]++
+		if c.HostSystem {
+			comps.HostSystem++
+		}
+		// Normal and unjudgeable ones are only counted: the model gets the conclusion, not the list.
+		if want != "" || c.Liveness == "down" || c.Liveness == "partial" {
+			comps.Listed = append(comps.Listed, newComponentOut(c))
+		}
+	}
+	if rest := comps.Total - len(comps.Listed); rest > 0 {
+		comps.Note = fmt.Sprintf("其余 %d 个组件只有日志或 Prometheus 抓取、没有调用链，存活或判断不了，未逐个列出；要看某一个用 service 参数。", rest)
+	}
+
+	if want != "" && out.Total == 0 && comps.Total == 0 {
 		if len(names) == 0 {
 			return agent.ToolResult{}, userError("没有找到服务「%s」：当前没有发现任何服务", want)
 		}
@@ -152,26 +229,45 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		if len(shown) > listed {
 			shown = shown[:listed]
 		}
-		return agent.ToolResult{}, userError("没有找到服务「%s」，当前发现的服务有：%s%s", want, strings.Join(shown, "、"), moreSuffix(len(names), listed))
+		return agent.ToolResult{}, userError("没有找到服务「%s」，当前发现的服务和组件有：%s%s", want, strings.Join(shown, "、"), moreSuffix(len(names), listed))
 	}
-	if out.Total == 0 {
+	if out.Total == 0 && comps.Total == 0 {
 		out.Note = "没有发现任何服务：还没有服务上报调用链或日志，或数据源没有数据。"
 		return result(out, "没有发现服务")
 	}
-	summary := fmt.Sprintf("%d 个服务", out.Total)
-	var parts []string
-	for _, status := range []string{"down", "degraded", "unknown", "ok", "idle", "untraced"} {
-		if n := out.StatusCounts[status]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", status, n))
+
+	var summary string
+	if out.Total > 0 || want == "" {
+		summary = fmt.Sprintf("%d 个服务", out.Total)
+		var parts []string
+		for _, status := range []string{"down", "degraded", "unknown", "ok", "idle"} {
+			if n := out.StatusCounts[status]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s %d", status, n))
+			}
+		}
+		if len(parts) > 0 {
+			summary += "：" + strings.Join(parts, "、")
 		}
 	}
-	for _, liveness := range []string{"down", "partial"} {
-		if n := out.LivenessCounts[liveness]; n > 0 {
-			parts = append(parts, fmt.Sprintf("liveness %s %d", liveness, n))
+	if comps.Total > 0 {
+		part := fmt.Sprintf("%d 个未接入调用链的组件", comps.Total)
+		if want != "" && out.Total == 0 {
+			part = fmt.Sprintf("组件 %s：未接入调用链", comps.Listed[0].Name)
 		}
-	}
-	if len(parts) > 0 {
-		summary += "：" + strings.Join(parts, "、")
+		var parts []string
+		for _, liveness := range []string{"down", "partial", "up", "unknown"} {
+			if n := comps.LivenessCounts[liveness]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s %d", liveness, n))
+			}
+		}
+		if len(parts) > 0 {
+			part += "（liveness " + strings.Join(parts, "、") + "）"
+		}
+		if summary == "" {
+			summary = part
+		} else {
+			summary += "；另有 " + part
+		}
 	}
 	return result(out, summary)
 }

@@ -168,10 +168,6 @@ type serviceItem struct {
 	Instances    *int           `json:"instances"`
 	Trend        []point        `json:"trend"`
 	Dependencies []dependency   `json:"dependencies"`
-	// Liveness is set only for services without traces: "up", "partial", "down" or "unknown".
-	Liveness string `json:"liveness"`
-	// Checks is the evidence behind Liveness; empty for traced services.
-	Checks []livenessCheck `json:"checks"`
 }
 
 // because records why the item has its status.
@@ -217,6 +213,8 @@ type fetched struct {
 	lokiErr    error
 	demoNames  map[string]bool
 	demoErr    error
+	streams    []map[string]string // label sets of the log streams with a service_name
+	streamsErr error
 }
 
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -236,8 +234,11 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	items, warnings := m.assembleServices(data)
+	items, components, warnings := m.assembleServices(data)
+	// items are the traced services; components the names without traces, apart.
 	body := list(items)
+	body["components"] = components
+	body["component_counts"] = countComponents(components)
 	body["window_seconds"] = int(rateWindow.Seconds())
 	// The sentences stay for callers that read them (the agent's tools); the details are the same
 	// warnings as codes with their values.
@@ -250,7 +251,9 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, withSockets bool) (*fetched, error) {
+// fetchServices reads the stores; detailed adds what only the page shows: the Edges' sockets and
+// the log streams' labels.
+func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, detailed bool) (*fetched, error) {
 	k := serverKinds
 	win := promDuration(int(rateWindow.Seconds()))
 	trendStep := max(60, (tr.seconds()+29)/30)
@@ -322,9 +325,13 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, w
 	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
 
 	// The Edges' sockets only refine liveness, so their failure must not fail the request either.
-	if withSockets {
+	if detailed {
 		group.Go(func() error {
 			data.sockets, data.socketsErr = m.readSockets(ctx)
+			return nil
+		})
+		group.Go(func() error {
+			data.streams, data.streamsErr = m.lokiStreams(ctx, tr)
 			return nil
 		})
 	}
@@ -408,7 +415,8 @@ func warningDetails(warnings []cause) []warningDetail {
 	return details
 }
 
-func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
+// assembleServices judges the traced services and lists the components without traces apart.
+func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem, []cause) {
 	warnings := []cause{}
 	traced := map[serviceIdentity]bool{}
 	for _, s := range data.all {
@@ -513,7 +521,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
 		status, reason := withDownstream(v.status, v.reason, deps)
 		item := serviceItem{
 			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status,
-			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps, Checks: []livenessCheck{},
+			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps,
 		}
 		item.because(reason)
 		if n, ok := data.instances[id]; ok {
@@ -529,73 +537,16 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
 		items = append(items, item)
 	}
 
-	sockets := newSocketView(data.sockets, data.socketsErr)
-	jobs := make([]string, 0, len(data.up))
-	for job := range data.up {
-		jobs = append(jobs, job)
-	}
-	sort.Strings(jobs)
-	scraped := map[string]bool{}
-	for _, job := range jobs {
-		if len(byName[job]) > 0 {
-			continue
-		}
-		scraped[job] = true
-		instances := data.up[job]
-		sort.Slice(instances, func(i, j int) bool { return instances[i].Instance < instances[j].Instance })
-		liveness, checks := sockets.judgeScrape(instances)
-		reasons := map[string]cause{
-			"up":      {text: "只有存活检查：存活", code: "liveness_up"},
-			"partial": {text: "只有存活检查：部分异常", code: "liveness_partial"},
-			"down":    {text: "只有存活检查：抓取失败", code: "liveness_down"},
-		}
-		item := untraced(job, "scrape", reasons[liveness], liveness, "")
-		item.Checks = checks
-		items = append(items, item)
-	}
-
-	// Both calls go to the same Loki, so one outage is reported once. Log-only services are left
-	// out rather than listed with an environment that may be wrong.
-	lokiErr := data.lokiErr
-	if lokiErr == nil {
-		lokiErr = data.demoErr
-	}
-	if lokiErr != nil {
-		_, code, message, params := m.classify(lokiSource, lokiErr)
-		m.log.Warn("telemetry upstream failed", "source", lokiSource.name, "error", lokiErr)
-		warnings = append(warnings, cause{"Loki 查询失败，只有日志的服务没有列出：" + message, "loki_failed", map[string]any{"error_code": code, "error_params": params, "error": message}})
-	} else {
-		for _, name := range data.logNames {
-			if name == "unknown_service" || len(byName[name]) > 0 || scraped[name] {
-				continue
-			}
-			environment := ""
-			if data.demoNames[name] {
-				environment = demoEnvironment
-			}
-			liveness, checks, seen := sockets.judgeProcess(name)
-			reason := cause{text: "只有日志，未接入调用链", code: "logs_only"}
-			if seen {
-				reason = cause{text: "只有日志；在装了 Edge 的主机上看到同名进程在监听，但无法确认就是这个服务", code: "liveness_process_seen"}
-			}
-			item := untraced(name, "logs", reason, liveness, environment)
-			item.Checks = checks
-			items = append(items, item)
-		}
-	}
-
 	sortServices(items)
-	return items, warnings
+	components, more := m.assembleComponents(data, byName, newSocketView(data.sockets, data.socketsErr))
+	return items, components, append(warnings, more...)
 }
 
-// sortServices puts the most abnormal first; among untraced services, failed liveness first.
+// sortServices puts the most abnormal first.
 func sortServices(items []serviceItem) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if ra, rb := statusRank(a.Status), statusRank(b.Status); ra != rb {
-			return ra < rb
-		}
-		if ra, rb := livenessRank(a.Liveness), livenessRank(b.Liveness); ra != rb {
 			return ra < rb
 		}
 		if a.Name != b.Name {
@@ -606,15 +557,6 @@ func sortServices(items []serviceItem) {
 		}
 		return a.Environment < b.Environment
 	})
-}
-
-func untraced(name, source string, reason cause, liveness, environment string) serviceItem {
-	item := serviceItem{
-		Name: name, Environment: environment, Source: source, Status: statusUntraced, Liveness: liveness,
-		Trend: []point{}, Dependencies: []dependency{}, Checks: []livenessCheck{},
-	}
-	item.because(reason)
-	return item
 }
 
 func livenessRank(liveness string) int {

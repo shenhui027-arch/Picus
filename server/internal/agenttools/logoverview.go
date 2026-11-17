@@ -254,8 +254,20 @@ func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs
 				Name string `json:"name"`
 			} `json:"dependencies"`
 		} `json:"items"`
+		Components []struct {
+			Name string `json:"name"`
+		} `json:"components"`
 	}
 	err := t.get(ctx, user, "/api/v1/telemetry/services", nil, &resp)
+	// A component without traces has no dependencies, but it is known.
+	for _, c := range resp.Components {
+		resp.Items = append(resp.Items, struct {
+			Name         string `json:"name"`
+			Dependencies []struct {
+				Name string `json:"name"`
+			} `json:"dependencies"`
+		}{Name: c.Name})
+	}
 	index := make(map[string]int)
 	for i, item := range resp.Items {
 		index[strings.ToLower(item.Name)] = i

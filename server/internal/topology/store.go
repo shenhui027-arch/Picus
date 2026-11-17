@@ -134,12 +134,24 @@ type hostSocketsRow struct {
 	Attrs      map[string]any
 	ObservedAt *time.Time
 	Now        time.Time
+	Middleware []hostMiddlewareRow
 }
 
-// hostSockets reads managed hosts with their Edge sighting and the database clock.
+// hostMiddlewareRow is a middleware node listening on a tcp port of the host itself.
+type hostMiddlewareRow struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Key  string `json:"key"` // tcp/<port>
+}
+
+// hostSockets reads managed hosts with their Edge sighting, the middleware listening on them and
+// the database clock.
 func (s *store) hostSockets(ctx context.Context) ([]hostSocketsRow, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT n.id, n.name, n.attrs, s.last_seen_at, now()
+		`SELECT n.id, n.name, n.attrs, s.last_seen_at, now(),
+		        COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name, 'key', m.key) ORDER BY m.id)
+		                    FROM topology_nodes m
+		                   WHERE m.owner_id = n.id AND m.kind = 'middleware' AND m.key ~ '^tcp/[0-9]+$'), '[]'::jsonb)
 		   FROM topology_nodes n
 		   LEFT JOIN topology_node_sources s ON s.node_id = n.id AND s.source = 'edge'
 		  WHERE n.kind = 'host' AND n.owner_id IS NULL AND n.attrs ? 'device_id'
