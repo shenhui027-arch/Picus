@@ -27,7 +27,7 @@ func typicalSources(latency time.Duration) http.Handler {
 	series := func(n int, value func(series, i int) float64) string {
 		items := make([]string, n)
 		for s := range items {
-			points := make([]string, 240)
+			points := make([]string, 241)
 			for i := range points {
 				points[i] = fmt.Sprintf("[%d,%g]", start.Add(time.Duration(i)*15*time.Second).UnixMilli(), value(s, i))
 			}

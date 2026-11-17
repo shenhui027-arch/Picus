@@ -30,7 +30,8 @@ type Settings struct {
 	AllowPropose  bool     `json:"allow_propose"`
 	// UsedThisHour is read-only: automatic investigations of the last hour that count against
 	// MaxPerHour, each once however often it was queued again. Skipped ones do not, nor those that
-	// failed before the model was ever asked (budgetExempt): they used nothing.
+	// failed before the model was ever asked (budgetExempt), unless an earlier attempt had asked it
+	// (model_retries > 0): a report queued again, then skipped or failed so, has spent already.
 	UsedThisHour int `json:"used_this_hour"`
 }
 
@@ -42,8 +43,8 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 	var s Settings
 	err := db.QueryRow(ctx, `SELECT enabled, severities, max_concurrent, use_mcp, max_per_hour, allow_propose,
 		(SELECT count(*) FROM investigation_reports
-		  WHERE trigger = 'auto' AND status <> 'skipped'
-		    AND NOT (status = 'failed' AND reason_code = ANY($1))
+		  WHERE trigger = 'auto' AND (status <> 'skipped' OR model_retries > 0)
+		    AND NOT (status = 'failed' AND reason_code = ANY($1) AND model_retries = 0)
 		    AND created_at > now() - interval '1 hour')
 		FROM investigation_settings WHERE id = 1`, budgetExempt).
 		Scan(&s.Enabled, &s.Severities, &s.MaxConcurrent, &s.UseMCP, &s.MaxPerHour, &s.AllowPropose, &s.UsedThisHour)

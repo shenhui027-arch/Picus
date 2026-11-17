@@ -119,12 +119,14 @@ func TestHourlyBudgetCountsRetriedAndFailedOnce(t *testing.T) {
 		(1, 'auto', 'inconclusive', 0, ''), (2, 'auto', 'pending', 0, ''), (3, 'auto', 'skipped', 0, 'storm'),
 		(4, 'auto', 'failed', 0, 'llm.key_rejected'), (5, 'auto', 'queued', 1, 'retry_scheduled'), (6, 'auto', 'pending', 2, ''),
 		(7, 'manual', 'pending', 0, ''), (8, 'auto', 'investigating', 0, ''), (9, 'auto', 'failed', 2, 'llm.rate_limited'),
-		(10, 'auto', 'failed', 0, 'no_model'), (11, 'auto', 'failed', 0, 'incident_unreadable')`); err != nil {
+		(10, 'auto', 'failed', 0, 'no_model'), (11, 'auto', 'failed', 0, 'incident_unreadable'),
+		(12, 'auto', 'skipped', 1, 'incident_over'), (13, 'auto', 'failed', 1, 'incident_unreadable')`); err != nil {
 		t.Fatal(err)
 	}
+	// 12 and 13 asked the model on an earlier attempt: skipped or failed early later, they still count.
 	s, err := loadSettings(context.Background(), testPool)
-	if err != nil || s.UsedThisHour != 7 {
-		t.Fatalf("used %d, want 7 (1, 2, 4, 5, 6, 8, 9): %v", s.UsedThisHour, err)
+	if err != nil || s.UsedThisHour != 9 {
+		t.Fatalf("used %d, want 9 (1, 2, 4, 5, 6, 8, 9, 12, 13): %v", s.UsedThisHour, err)
 	}
 }
 
