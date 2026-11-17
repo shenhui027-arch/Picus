@@ -74,7 +74,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
     const all = files.data?.entries ?? [];
     return all
       .filter(entry => hidden || !entry.name.startsWith('.'))
-      .sort((a, b) => kindOrder(a) - kindOrder(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+      .sort((a, b) => kindOrder(a) - kindOrder(b) || displayName(a.name).localeCompare(displayName(b.name), undefined, { numeric: true, sensitivity: 'base' }));
   }, [files.data, hidden]);
 
   useEffect(() => { setCursor(0); }, [current, hidden]);

@@ -56,7 +56,7 @@ const (
 	helperCommit = "commit\n"
 	// helperStatusMax and helperEntryMax bound the lines the Edge reads from a helper.
 	helperStatusMax = 512
-	helperEntryMax  = 4096
+	helperEntryMax  = edgeproto.FileEntryMax
 	// abortGrace is how long an aborted upload's helper gets to remove its temporary file
 	// before it is killed.
 	abortGrace = 2 * time.Second

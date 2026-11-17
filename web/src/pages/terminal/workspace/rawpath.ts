@@ -73,13 +73,14 @@ export function displayPath(path: string): string {
   return hasEscape(path) ? path.split('/').map(displayName).join('/') : path;
 }
 
-/** The path as typed in the path field: bytes that are not UTF-8 as \xNN, which parseTyped reads back. */
+/** The path as typed in the path field: bytes that are not UTF-8 as \xNN and a backslash doubled, so parseTyped reads it back exactly. */
 export function editablePath(path: string): string {
-  return hasEscape(path) ? asHex(path) : path;
+  return [...path].map(char => (char === '\\' ? '\\\\' : asHex(char))).join('');
 }
 
+/** Reads a typed path: \xNN (80 to FF, either case) is that byte, \\ a backslash; any other backslash stays as typed. */
 export function parseTyped(text: string): string {
-  return text.replace(/\\x([89A-F][0-9A-F])/g, (_, hex: string) => String.fromCharCode(escapeBase + parseInt(hex, 16)));
+  return text.replace(/\\(\\|x[89a-f][0-9a-f])/gi, (_, what: string) => (what === '\\' ? '\\' : String.fromCharCode(escapeBase + parseInt(what.slice(1), 16))));
 }
 
 /** Decodes the UTF-8 character at i: its code point and length, or -1 when the bytes there are not one. */

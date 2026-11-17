@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -57,7 +58,7 @@ const (
 	resultUncertain        = "uncertain"         // an upload's end never came back: the file may be in place
 
 	listTimeout  = 30 * time.Second
-	maxListBytes = 8 << 20 // what a listing may take in all, FileListMax entries with long names
+	maxListBytes = edgeproto.FileListMax * (edgeproto.FileEntryMax + 1) // FileListMax JSON lines, each with its newline
 )
 
 // finishWait is how long an upload whose bytes are all sent waits for the Edge's result; a
@@ -303,6 +304,9 @@ func (tr *transferRun) record(result string, n int64, sum string, extra map[stri
 			"direction": tr.t.Direction, "path": tr.t.Path, "bytes": n, "sha256": sum, "result": result,
 			"device": tr.win.DeviceName, "device_id": tr.win.DeviceID, "window": tr.win.ID, "overwrite": tr.t.Overwrite,
 		}
+		if !utf8.ValidString(tr.raw) {
+			detail["path_raw"] = []byte(tr.raw)
+		}
 		for k, v := range extra {
 			detail[k] = v
 		}
@@ -348,6 +352,9 @@ func (m *Module) begin(w http.ResponseWriter, r *http.Request, user auth.User, d
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return nil, nil, false
+	}
+	if refusal == "" && !utf8.ValidString(p) && !scope.RawPaths {
+		refusal = edgeproto.FileReasonUnsupported
 	}
 	if refusal == "" && size >= 0 {
 		refusal = overLimits(r.Context(), m, win, scope, size)
@@ -584,10 +591,13 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		writeTransferError(w, resultNotApproved)
 		return
 	}
-	_, refusal, err := m.deviceScope(r.Context(), win, "")
+	scope, refusal, err := m.deviceScope(r.Context(), win, "")
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
+	}
+	if refusal == "" && !utf8.ValidString(p) && !scope.RawPaths {
+		refusal = edgeproto.FileReasonUnsupported
 	}
 	if refusal != "" {
 		writeTransferError(w, refusal)

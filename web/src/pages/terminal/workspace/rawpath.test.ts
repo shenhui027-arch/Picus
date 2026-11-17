@@ -35,3 +35,11 @@ describe('remote paths are bytes', () => {
     expect(parseTyped(editablePath(path))).toBe(path);
   });
 });
+
+describe('the path field', () => {
+  it('keeps a literal backslash apart from an escaped byte', () => {
+    const literal = '/data/\\xC0';
+    expect(parseTyped(editablePath(literal))).toBe(literal);
+    expect(parseTyped('/a/\\xd6\\xd0')).toBe(fromBytes(Uint8Array.from([0x2f, 0x61, 0x2f, 0xd6, 0xd0])));
+  });
+});
