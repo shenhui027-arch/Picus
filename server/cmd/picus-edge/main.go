@@ -92,6 +92,7 @@ func run(args []string) int {
 	allowDownload := fs.Bool("terminal-allow-download", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD") == "true", "允许在终端审批的时间窗内从这台机器下载文件，需要 --allow-terminal。文件以终端用户的身份读取，能读哪些由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD=true）")
 	collectContainers := fs.Bool("collect-containers", os.Getenv("PICUS_EDGE_COLLECT_CONTAINERS") == "true", "只读列出这台机器上的容器：名称、镜像、状态、启动时间、端口映射、所属 Pod；不启停容器，不读日志和环境变量。需要 Edge 能连容器运行时的本地套接字，而能连这个套接字的进程在多数运行时上等同于拥有该运行时的全部权限。默认不采集（环境变量 PICUS_EDGE_COLLECT_CONTAINERS=true）")
 	containerSocket := fs.String("container-socket", os.Getenv("PICUS_EDGE_CONTAINER_SOCKET"), "容器运行时套接字的绝对路径，需要 --collect-containers；默认依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置（环境变量 PICUS_EDGE_CONTAINER_SOCKET）")
+	runAs := fs.String("run-as", "", "以 root 启动后立即切换到这个系统用户，只保留启动时被授予的能力（不开终端时连 CAP_SETUID、CAP_SETGID 也交出）；供不支持 AmbientCapabilities 的 systemd（229 以前）使用，安装脚本会自动加上")
 	maxFileDefault, ok1 := envInt("PICUS_EDGE_TERMINAL_MAX_FILE_MB", edgeproto.FileDefaultMaxFile>>20)
 	maxWindowDefault, ok2 := envInt("PICUS_EDGE_TERMINAL_MAX_WINDOW_MB", edgeproto.FileDefaultMaxAll>>20)
 	maxFileMB := fs.Int64("terminal-max-file-mb", maxFileDefault, "上传或下载的单个文件最大多少 MB（环境变量 PICUS_EDGE_TERMINAL_MAX_FILE_MB）")
@@ -116,6 +117,13 @@ func run(args []string) int {
 	var kube *edge.KubeProxy
 	var terminal edge.TerminalConfig
 	if cmd == "run" {
+		// First of all: nothing below may run as root.
+		if *runAs != "" {
+			if err := edge.RunAs(*runAs, *allowTerminal); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return exitFailure
+			}
+		}
 		var err error
 		scope, err = actioncatalog.ParseScope(*allowActions, *units, *dirs, *certs)
 		if err != nil {

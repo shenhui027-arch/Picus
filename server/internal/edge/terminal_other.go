@@ -14,3 +14,6 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 
 // ClearInheritableCaps has nothing to do where there are no Linux capabilities.
 func ClearInheritableCaps() error { return nil }
+
+// RunAs is for systemd on Linux only.
+func RunAs(string, bool) error { return errors.New("--run-as 只支持 Linux") }
