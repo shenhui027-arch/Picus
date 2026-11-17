@@ -173,3 +173,39 @@ func TestCommittedSaveIsCurrentWithoutAnotherQuery(t *testing.T) {
 		t.Fatalf("current after save: %s", got)
 	}
 }
+
+// A test names the first thing to fix: no address before anything about the sign-in, and a body
+// without auth_type means no sign-in. None of these reach the database.
+func TestTestNamesTheRealProblem(t *testing.T) {
+	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for _, c := range []struct{ body, code string }{
+		{`{}`, "datasources.url_required"},
+		{`{"auth_type":"basic"}`, "datasources.url_required"},
+		{`{"auth_type":"bogus","url":"  "}`, "datasources.url_required"},
+		{`{"url":"ftp://x"}`, "datasources.invalid_url"},
+		{`{"url":"http://prom:9090","auth_type":"bogus"}`, "datasources.invalid_auth"},
+		{`{"url":"http://prom:9090","auth_type":"basic"}`, "datasources.username_required"},
+	} {
+		rec := send(s.test, http.MethodPost, "prometheus", c.body)
+		var got struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Code != c.code {
+			t.Errorf("%s: %d %s, want 400 %s", c.body, rec.Code, rec.Body.String(), c.code)
+		}
+	}
+}
+
+func TestTestWithoutAuthTypeProbesWithoutSignIn(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusTeapot)
+		}
+	}))
+	defer upstream.Close()
+	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	rec := send(s.test, http.MethodPost, "prometheus", `{"url":"`+upstream.URL+`"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+}
