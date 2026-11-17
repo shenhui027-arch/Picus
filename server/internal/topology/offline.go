@@ -61,34 +61,39 @@ func rawObjects(g *graph) []presenceObject {
 // recordPresence writes what changed since the last round to the presence timeline: objects whose
 // state changed, objects new to it, and objects that went (pruned, or gone from a snapshot).
 func (m *Module) recordPresence(ctx context.Context) error {
-	g, snap, _, _, err := m.loadGraph(ctx, false, true)
-	if err != nil {
-		return err
-	}
-	batch := &pgx.Batch{}
-	current := map[string]bool{}
-	for _, o := range rawObjects(g) {
-		current[o.object] = true
-		prev, known := snap.states[o.object]
-		if known && prev.State == o.state && prev.Reason == o.reason {
-			continue
+	data, _ := m.statusFor(ctx)
+	return m.store.inTx(ctx, func(tx pgx.Tx) error {
+		g, snap, err := m.graphIn(ctx, tx, data, false, true)
+		if err != nil {
+			return err
 		}
-		queuePresence(batch, o, prev.State, "")
-	}
-	for object, prev := range snap.states {
-		if current[object] {
-			continue
+		batch := &pgx.Batch{}
+		current := map[string]bool{}
+		for _, o := range rawObjects(g) {
+			current[o.object] = true
+			// Seen again: the decision to keep it offline is spent, and with it its shelter from pruning.
+			if _, kept := snap.acks[o.object]; kept && o.state == presenceOnline {
+				batch.Queue(`DELETE FROM topology_offline_acks WHERE object = $1`, o.object)
+			}
+			prev, known := snap.states[o.object]
+			if known && prev.State == o.state && prev.Reason == o.reason {
+				continue
+			}
+			queuePresence(batch, o, prev.State, "")
 		}
-		batch.Queue(`INSERT INTO topology_presence_changes (object, node_id, from_id, to_id, relation, name, from_state, to_state)
-			SELECT object, node_id, from_id, to_id, relation,
-			       COALESCE((SELECT c.name FROM topology_presence_changes c WHERE c.object = p.object ORDER BY c.id DESC LIMIT 1), p.object),
-			       $2, 'removed' FROM topology_presence p WHERE p.object = $1`, object, prev.State)
-		batch.Queue(`DELETE FROM topology_presence WHERE object = $1`, object)
-	}
-	if batch.Len() == 0 {
-		return nil
-	}
-	return pgx.BeginTxFunc(ctx, m.store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		for object, prev := range snap.states {
+			if current[object] {
+				continue
+			}
+			batch.Queue(`INSERT INTO topology_presence_changes (object, node_id, from_id, to_id, relation, name, from_state, to_state)
+				SELECT object, node_id, from_id, to_id, relation,
+				       COALESCE((SELECT c.name FROM topology_presence_changes c WHERE c.object = p.object ORDER BY c.id DESC LIMIT 1), p.object),
+				       $2, 'removed' FROM topology_presence p WHERE p.object = $1`, object, prev.State)
+			batch.Queue(`DELETE FROM topology_presence WHERE object = $1`, object)
+		}
+		if batch.Len() == 0 {
+			return nil
+		}
 		return tx.SendBatch(ctx, batch).Close()
 	})
 }
@@ -276,12 +281,11 @@ func offlineCounts(g *graph) map[string]int {
 	for _, item := range offline(g, presenceDisconnected) {
 		counts[item.Type+"s"]++
 	}
+	// Counted as the list of what is kept shows it: a node with what goes with it is one.
+	counts["known_offline"] = len(offline(g, presenceKnownOffline))
 	for _, id := range g.order {
-		switch g.nodes[id].presence.State {
-		case presenceUnknown:
+		if g.nodes[id].presence.State == presenceUnknown {
 			counts["unknown"]++
-		case presenceKnownOffline:
-			counts["known_offline"]++
 		}
 	}
 	return counts
@@ -314,74 +318,66 @@ func (m *Module) confirmHandler(w http.ResponseWriter, r *http.Request, user aut
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_objects", fmt.Sprintf("一次确认 1 到 %d 个对象", maxConfirm))
 		return
 	}
-	g, _, _, _, err := m.loadGraph(r.Context(), false, true)
+	data, _ := m.statusFor(r.Context())
+	done := []string{}
+	refused := []confirmRefusal{}
+	err := m.store.inTx(r.Context(), func(tx pgx.Tx) error {
+		g, _, err := m.graphIn(r.Context(), tx, data, false, true)
+		if err != nil {
+			return err
+		}
+		objects := map[string]presenceObject{}
+		for _, o := range rawObjects(g) {
+			objects[o.object] = o
+		}
+		batch := &pgx.Batch{}
+		kept := map[string]presenceObject{}
+		seen := map[string]bool{}
+		for _, object := range req.Objects {
+			if seen[object] {
+				continue
+			}
+			seen[object] = true
+			o, ok := objects[object]
+			switch {
+			case !ok:
+				refused = append(refused, confirmRefusal{object, "not_found"})
+				continue
+			case o.state != presenceDisconnected && !(req.Action == "remove" && o.state == presenceKnownOffline):
+				refused = append(refused, confirmRefusal{object, "not_disconnected"})
+				continue
+			case req.Action == "remove" && o.managed:
+				refused = append(refused, confirmRefusal{object, "managed"})
+				continue
+			}
+			done = append(done, object)
+			target, detail := "topology_edge/"+object, map[string]any{"name": o.name, "last_seen_at": o.lastSeen, "relation": o.relation}
+			if o.nodeID != 0 {
+				n := g.nodes[o.nodeID]
+				target, detail = fmt.Sprintf("topology_node/%d", o.nodeID), map[string]any{"name": o.name, "kind": n.kind(), "last_seen_at": o.lastSeen}
+			}
+			if req.Action == "remove" {
+				queueRemoval(batch, g, o, user.Username)
+			} else {
+				for _, k := range keptWith(g, o) {
+					kept[k.object] = k
+				}
+			}
+			if err := auth.AuditDetailIn(r.Context(), tx, user.Username, "topology.offline."+req.Action, target, detail); err != nil {
+				return err
+			}
+		}
+		for _, k := range kept {
+			queueKeep(batch, k, user.Username)
+		}
+		if batch.Len() == 0 {
+			return nil
+		}
+		return tx.SendBatch(r.Context(), batch).Close()
+	})
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
-	}
-	objects := map[string]presenceObject{}
-	for _, o := range rawObjects(g) {
-		objects[o.object] = o
-	}
-	var done []string
-	refused := []confirmRefusal{}
-	batch := &pgx.Batch{}
-	audits := []func(tx pgx.Tx) error{}
-	seen := map[string]bool{}
-	for _, object := range req.Objects {
-		if seen[object] {
-			continue
-		}
-		seen[object] = true
-		o, ok := objects[object]
-		switch {
-		case !ok:
-			refused = append(refused, confirmRefusal{object, "not_found"})
-			continue
-		case o.state != presenceDisconnected && !(req.Action == "remove" && o.state == presenceKnownOffline):
-			refused = append(refused, confirmRefusal{object, "not_disconnected"})
-			continue
-		case req.Action == "remove" && o.managed:
-			refused = append(refused, confirmRefusal{object, "managed"})
-			continue
-		}
-		done = append(done, object)
-		target, detail := "topology_edge/"+object, map[string]any{"name": o.name, "last_seen_at": o.lastSeen, "relation": o.relation}
-		if o.nodeID != 0 {
-			n := g.nodes[o.nodeID]
-			target, detail = fmt.Sprintf("topology_node/%d", o.nodeID), map[string]any{"name": o.name, "kind": n.kind(), "last_seen_at": o.lastSeen}
-		}
-		if req.Action == "remove" {
-			queueRemoval(batch, g, o, user.Username)
-		} else {
-			for _, k := range keptWith(g, o) {
-				queueKeep(batch, k, user.Username)
-			}
-		}
-		action := "topology.offline." + req.Action
-		audits = append(audits, func(tx pgx.Tx) error {
-			return auth.AuditDetailIn(r.Context(), tx, user.Username, action, target, detail)
-		})
-	}
-	if len(done) > 0 {
-		err := pgx.BeginTxFunc(r.Context(), m.store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			if err := tx.SendBatch(r.Context(), batch).Close(); err != nil {
-				return err
-			}
-			for _, audit := range audits {
-				if err := audit(tx); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			httpapi.Fail(m.log, w, r, err)
-			return
-		}
-	}
-	if done == nil {
-		done = []string{}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"done": done, "refused": refused})
 }
@@ -429,6 +425,9 @@ func queueRemoval(batch *pgx.Batch, g *graph, o presenceObject, actor string) {
 		n := g.nodes[o.nodeID]
 		batch.Queue(`INSERT INTO topology_removals (kind, key, name, removed_by) VALUES ($1, $2, $3, $4)`,
 			n.kind(), nodeRemovalKey(n.row), o.name, actor)
+		batch.Queue(`INSERT INTO topology_removals (kind, key, name, removed_by)
+			SELECT $2, 'alias:' || type || ':' || value, $3, $4 FROM topology_aliases WHERE node_id = $1`,
+			o.nodeID, n.kind(), o.name, actor)
 		batch.Queue(`DELETE FROM topology_nodes WHERE id = $1 AND NOT manual`, o.nodeID)
 	} else {
 		batch.Queue(`INSERT INTO topology_removals (kind, key, name, removed_by) VALUES ('edge', $1, $2, $3)`, edgeRemovalKey(o.object), o.name, actor)
@@ -475,12 +474,17 @@ func (m *Module) changesHandler(w http.ResponseWriter, r *http.Request, _ auth.U
 		return
 	}
 	object := strings.TrimSpace(q.Get("object"))
-	changes, err := m.store.presenceChanges(r.Context(), after, node, object, limit)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	cursor, err := m.store.presenceCursor(r.Context())
+	var changes []presenceChange
+	var cursor int64
+	err = pgx.BeginTxFunc(r.Context(), m.store.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		changes, err = m.store.presenceChanges(r.Context(), tx, after, node, object, limit)
+		if err != nil {
+			return err
+		}
+		cursor, err = m.store.presenceCursor(r.Context(), tx)
+		return err
+	})
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -497,7 +501,7 @@ func cmpOr(s, fallback string) string {
 
 // presenceChanges reads the timeline after id, of a node (its own changes and its relations') or
 // of one object, or all; the last limit of them when a node or object is asked, else the first.
-func (s *store) presenceChanges(ctx context.Context, after, node int64, object string, limit int) ([]presenceChange, error) {
+func (s *store) presenceChanges(ctx context.Context, tx pgx.Tx, after, node int64, object string, limit int) ([]presenceChange, error) {
 	query := `SELECT id, object, node_id, from_id, to_id, relation, name, from_state, to_state, reason, actor, at
 		FROM topology_presence_changes WHERE id > $1
 		  AND ($2::bigint = 0 OR node_id = $2 OR from_id = $2 OR to_id = $2)
@@ -507,7 +511,7 @@ func (s *store) presenceChanges(ctx context.Context, after, node int64, object s
 	} else {
 		query += ` ORDER BY id LIMIT $4`
 	}
-	rows, err := s.pool.Query(ctx, query, after, node, object, limit)
+	rows, err := tx.Query(ctx, query, after, node, object, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list presence changes: %w", err)
 	}
@@ -515,9 +519,9 @@ func (s *store) presenceChanges(ctx context.Context, after, node int64, object s
 }
 
 // presenceCursor is the id of the latest presence change, 0 before the first.
-func (s *store) presenceCursor(ctx context.Context) (int64, error) {
+func (s *store) presenceCursor(ctx context.Context, tx pgx.Tx) (int64, error) {
 	var id int64
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM topology_presence_changes`).Scan(&id)
+	err := tx.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM topology_presence_changes`).Scan(&id)
 	return id, err
 }
 
@@ -529,16 +533,18 @@ type Relation struct {
 	To       string   `json:"to"`
 	Relation string   `json:"relation"`
 	Sources  []string `json:"sources"`
-	// Recorded is true when the presence timeline says the relation was online then; false when
-	// only its first and last sightings say so (before the timeline began, or between rounds).
+	// Recorded is true for a deleted relation that the presence timeline had online then; false
+	// when the remaining edge rows' first and last sightings say it held.
 	Recorded bool `json:"recorded"`
 }
 
 // RelationsAt is the topology's relations as they held at a moment, for telling whether two
 // things were related when something happened. A relation held then when a source saw it within
-// its freshness window of that moment (between its first and last sighting), unless the presence
-// timeline says it was disconnected, kept offline or removed by then; one removed since, that the
-// timeline had online then, is still listed. Manual relations always hold.
+// its freshness window of that moment (between its first and last sighting). The last timeline
+// entry by then can rule it out as disconnected, kept offline or removed only when that entry is
+// no earlier than the edge rows' latest sighting; an online entry does not override remaining
+// rows. A deleted relation is listed only if its last entry by then was online. Manual relations
+// always hold.
 //
 // Limits: the first and last sightings do not say whether a relation went away in between and
 // came back, and before the timeline began (this version) only they speak; relations removed
@@ -555,13 +561,11 @@ func (m *Module) RelationsAt(ctx context.Context, at time.Time) ([]Relation, err
 	type held struct {
 		rel           Relation
 		valid, manual bool
+		lastSeen      time.Time
 	}
 	byObject := map[string]*held{}
 	var order []string
 	for _, e := range snap.edges {
-		if e.FirstSeen.After(at) {
-			continue
-		}
 		object := edgeObject(e.From, e.To, e.Relation)
 		h := byObject[object]
 		if h == nil {
@@ -569,21 +573,28 @@ func (m *Module) RelationsAt(ctx context.Context, at time.Time) ([]Relation, err
 			byObject[object] = h
 			order = append(order, object)
 		}
+		if e.FirstSeen.After(at) {
+			continue
+		}
+		if e.LastSeen.After(h.lastSeen) {
+			h.lastSeen = e.LastSeen
+		}
 		h.manual = h.manual || e.Source == string(discover.SourceManual)
 		if e.Source == string(discover.SourceManual) || !e.LastSeen.Before(at.Add(-m.staleAfterFor(e.Source))) {
 			h.valid = true
 			h.rel.Sources = append(h.rel.Sources, e.Source)
 		}
 	}
-	// The timeline's word at that moment overrides the sightings.
-	rows, err := m.store.pool.Query(ctx, `SELECT DISTINCT ON (object) object, from_id, to_id, relation, name, to_state
+	// Remaining rows need an offline entry at least as new as their last sighting; deleted ones need an online entry.
+	rows, err := m.store.pool.Query(ctx, `SELECT DISTINCT ON (object) object, from_id, to_id, relation, name, to_state, at
 		FROM topology_presence_changes WHERE from_id IS NOT NULL AND at <= $1 ORDER BY object, id DESC`, at)
 	if err != nil {
 		return nil, fmt.Errorf("read presence timeline: %w", err)
 	}
 	var object, relation, name, state string
 	var from, to int64
-	if _, err := pgx.ForEachRow(rows, []any{&object, &from, &to, &relation, &name, &state}, func() error {
+	var changedAt time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&object, &from, &to, &relation, &name, &state, &changedAt}, func() error {
 		h := byObject[object]
 		switch state {
 		case presenceOnline:
@@ -592,10 +603,10 @@ func (m *Module) RelationsAt(ctx context.Context, at time.Time) ([]Relation, err
 				h = &held{rel: Relation{FromID: from, From: a, ToID: to, To: b, Relation: relation, Sources: []string{}}}
 				byObject[object] = h
 				order = append(order, object)
+				h.valid, h.rel.Recorded = true, true
 			}
-			h.valid, h.rel.Recorded = true, true
 		case presenceDisconnected, presenceKnownOffline, "removed":
-			if h != nil && !h.manual {
+			if h != nil && !h.manual && !changedAt.Before(h.lastSeen) {
 				h.valid = false
 			}
 		}

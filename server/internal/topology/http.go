@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
@@ -127,6 +129,17 @@ func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, 
 	g.judge(data)
 	g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
 	return g, snap, warnings, data, nil
+}
+
+func (m *Module) graphIn(ctx context.Context, tx pgx.Tx, data statusData, fold, containers bool) (*graph, snapshot, error) {
+	snap, err := loadIn(ctx, tx)
+	if err != nil {
+		return nil, snap, err
+	}
+	g := build(snap, m.staleAfterFor, fold, containers)
+	g.judge(data)
+	g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
+	return g, snap, nil
 }
 
 func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -267,12 +280,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	raw := build(snap, m.staleAfterFor, false, true)
 	raw.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
 	body["offline"] = offlineCounts(raw)
-	cursor, err := m.store.presenceCursor(r.Context())
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	body["presence_cursor"] = cursor
+	body["presence_cursor"] = snap.cursor
 	body["warnings"] = warnings
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }

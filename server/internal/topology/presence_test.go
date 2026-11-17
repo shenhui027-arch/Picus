@@ -325,11 +325,23 @@ func TestRelationsAt(t *testing.T) {
 	if has(at(0), redis, host) || has(at(3*time.Hour), redis, host) {
 		t.Error("before its first sighting or long after its last it did not")
 	}
-	// The timeline says it went at 70 minutes: overruled.
+	// A disconnection older than the last sighting says nothing; one after it does.
+	object := edgeObject(redis, host, "runs_on")
 	e.exec(`INSERT INTO topology_presence_changes (object, from_id, to_id, relation, name, from_state, to_state, at)
-		VALUES ($1, $2, $3, 'runs_on', 'redis → db-01', 'online', 'disconnected', now() - interval '70 minutes')`, edgeObject(redis, host, "runs_on"), redis, host)
-	if has(at(65*time.Minute), redis, host) {
-		t.Error("the timeline had it disconnected")
+		VALUES ($1, $2, $3, 'runs_on', 'redis → db-01', 'online', 'disconnected', now() - interval '70 minutes')`, object, redis, host)
+	if !has(at(59*time.Minute), redis, host) {
+		t.Error("a disconnection before the last sighting overruled it")
+	}
+	e.exec(`INSERT INTO topology_presence_changes (object, from_id, to_id, relation, name, from_state, to_state, at)
+		VALUES ($1, $2, $3, 'runs_on', 'redis → db-01', 'online', 'disconnected', now() - interval '59 minutes')`, object, redis, host)
+	if has(at(58*time.Minute), redis, host) {
+		t.Error("the timeline had it disconnected after its last sighting")
+	}
+	// An old "online" on the timeline does not keep a relation alive past its sightings.
+	e.exec(`INSERT INTO topology_presence_changes (object, from_id, to_id, relation, name, from_state, to_state, at)
+		VALUES ($1, $2, $3, 'runs_on', 'redis → db-01', 'disconnected', 'online', now() - interval '30 minutes')`, object, redis, host)
+	if has(at(0), redis, host) {
+		t.Error("an old online record outlived the sightings")
 	}
 	// A relation removed since, online on the timeline then.
 	e.exec(`INSERT INTO topology_presence_changes (object, from_id, to_id, relation, name, from_state, to_state, at) VALUES
@@ -346,5 +358,64 @@ func TestRelationsAt(t *testing.T) {
 	}
 	if has(at(5*time.Minute), 900, 901) {
 		t.Error("after its removal")
+	}
+}
+
+// An Edge that answered but could not read the listening sockets has not seen the middleware go:
+// unknown. A cluster that fails says nothing about what another one reports, and the other way round.
+func TestPresenceUnknownWhenTheReadWasPartialOrAnotherReporterFailed(t *testing.T) {
+	e, host, redis := presenceEnv(t)
+	e.age(redis, "edge", 10*time.Minute)
+	e.exec(`UPDATE topology_nodes SET attrs = attrs || '{"listeners_missing": true}' WHERE id = $1`, host)
+	if n, _, _ := e.presence(redis); n.State != presenceUnknown || n.Reason != unknownSourcePartial {
+		t.Errorf("listeners not read: %+v", n)
+	}
+
+	e.apply(discover.Observation{Source: discover.SourceKube, Reporter: "prod", Nodes: []discover.Node{{Ref: "w", Kind: discover.KindWorkload,
+		Key: "kube:1/shop/Deployment/web", Name: "web", Attrs: map[string]any{discover.AttrKubeClusterID: 1}}}})
+	var w int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT id FROM topology_nodes WHERE kind = 'workload'`).Scan(&w); err != nil {
+		t.Fatal(err)
+	}
+	e.age(w, "kube", 10*time.Minute)
+	e.run("kube", "1", "prod", 0, false)
+	e.run("kube", "2", "test", 0, true)
+	if n, _, _ := e.presence(w); n.State != presenceUnknown || n.Reason != unknownSourceFailed {
+		t.Errorf("its cluster failing, another fine: %+v", n)
+	}
+	e.run("kube", "1", "prod", 0, true)
+	if n, _, _ := e.presence(w); n.State != presenceDisconnected {
+		t.Errorf("its cluster fine: %+v", n)
+	}
+}
+
+// Kept offline stays kept while nobody can look, and is not pruned; seen again, the keep is spent.
+func TestKeptOfflineSurvivesUnknownAndPruning(t *testing.T) {
+	e, host, redis := presenceEnv(t)
+	ctx := context.Background()
+	e.age(redis, "edge", 5*time.Minute)
+	e.do("POST", "/api/v1/topology/offline/confirm", "operator", confirmRequest{"keep", []string{nodeObject(redis)}}, nil)
+	e.devices.mu.Lock()
+	e.devices.list = []devices.Device{{ID: 7, Name: "db-01", Status: "offline"}}
+	e.devices.mu.Unlock()
+	if n, edge, _ := e.presence(redis); n.State != presenceKnownOffline || edge.State != presenceKnownOffline {
+		t.Fatalf("kept, Edge offline: %+v %+v", n, edge)
+	}
+	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '30 days' WHERE from_id = $1`, redis)
+	if _, _, err := e.mod.store.prune(ctx, 7*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT count(*) FROM topology_edges WHERE from_id = $1 AND to_id = $2`, redis, host) != 1 {
+		t.Error("a kept relation was pruned")
+	}
+	e.devices.mu.Lock()
+	e.devices.list = []devices.Device{{ID: 7, Name: "db-01", Status: "online"}}
+	e.devices.mu.Unlock()
+	e.age(redis, "edge", 0)
+	if err := e.mod.recordPresence(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT count(*) FROM topology_offline_acks WHERE object = $1`, nodeObject(redis)) != 0 {
+		t.Error("the keep outlived the node being seen again")
 	}
 }

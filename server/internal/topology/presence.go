@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 //   - unknown: not seen lately, but a source that saw it cannot look now (its Edge is offline, the
 //     source's last run failed or is overdue, discovery is off). Not being able to look is not
 //     having looked and found nothing.
-//   - known_offline: disconnected, and a person chose to keep it as such. It is no longer asked
+//   - known_offline: disconnected or unknown, and a person chose to keep it as such. It is no longer asked
 //     about, until a source sees it again.
 const (
 	presenceOnline       = "online"
@@ -35,6 +36,7 @@ const (
 	unknownEdgeOffline   = "edge_offline"   // the Edge that reported it is offline
 	unknownSourceFailed  = "source_failed"  // the source's last run failed
 	unknownSourceStalled = "source_stalled" // the source has not run within its window
+	unknownSourcePartial = "source_partial" // the source could not read the full list this round
 )
 
 // rediscoveredFor is how long something a person removed, once found again, is marked as new.
@@ -82,6 +84,9 @@ func edgeRemovalKey(object string) string { return object }
 
 // loadPresence reads, within the snapshot's transaction, what presence is judged from.
 func loadPresence(ctx context.Context, tx pgx.Tx, snap *snapshot) error {
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM topology_presence_changes`).Scan(&snap.cursor); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT source, scope, label, started_at, finished_at, ok, error_code FROM topology_runs`)
 	if err != nil {
 		return err
@@ -129,8 +134,22 @@ func loadPresence(ctx context.Context, tx pgx.Tx, snap *snapshot) error {
 		return err
 	}
 	var removed time.Time
-	_, err = pgx.ForEachRow(rows, []any{&object, &removed}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&object, &removed}, func() error {
 		snap.removals[object] = removed
+		return nil
+	}); err != nil {
+		return err
+	}
+	snap.aliasKeys = map[int64][]string{}
+	rows, err = tx.Query(ctx, `SELECT a.node_id, 'alias:' || a.type || ':' || a.value
+		FROM topology_aliases a JOIN topology_nodes n ON n.id = a.node_id
+		WHERE n.created_at > now() - interval '24 hours'`)
+	if err != nil {
+		return err
+	}
+	var nodeID int64
+	_, err = pgx.ForEachRow(rows, []any{&nodeID, &object}, func() error {
+		snap.aliasKeys[nodeID] = append(snap.aliasKeys[nodeID], object)
 		return nil
 	})
 	return err
@@ -153,9 +172,18 @@ func newSourceHealth(snap snapshot, window func(string) time.Duration, devs map[
 	return h
 }
 
-// unavailable is why source cannot look at what scope (an Edge's device id, "" for any) or
+// unavailable is why source cannot look at what scope (a device, cluster or profile id; "" for any) or
 // reporter (the label of the run: a device, cluster or profile name; "" for any) reported, or "".
 func (h *sourceHealth) unavailable(source, scope, reporter string) string {
+	// An Edge named by its reporter is the device of its run, so its connection state counts too.
+	if source == string(discover.SourceEdge) && scope == "" && reporter != "" {
+		for _, r := range h.runs[source] {
+			if r.Label == reporter {
+				scope, reporter = r.Scope, ""
+				break
+			}
+		}
+	}
 	if source == string(discover.SourceEdge) && scope != "" && h.devices != nil {
 		if id, err := strconv.ParseInt(scope, 10, 64); err == nil {
 			if d, ok := h.devices[id]; !ok || d.Status != "online" {
@@ -207,6 +235,26 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 		}
 		return ""
 	}
+	edgePartial := map[int64]bool{}
+	for _, row := range snap.nodes {
+		if row.Kind != string(discover.KindMiddleware) && row.Kind != string(discover.KindContainer) {
+			continue
+		}
+		for host := byID[row.OwnerID]; host != nil; host = byID[host.OwnerID] {
+			if attrInt(host.Attrs, discover.AttrDeviceID) <= 0 {
+				continue
+			}
+			if row.Kind == string(discover.KindMiddleware) {
+				edgePartial[row.ID] = host.Attrs[discover.AttrListenersMissing] == true
+			} else {
+				containers, _ := host.Attrs[discover.AttrContainers].(map[string]any)
+				edgePartial[row.ID] = containers["state"] != discover.ContainersCollected
+			}
+			if edgePartial[row.ID] {
+				break
+			}
+		}
+	}
 	for _, id := range g.order {
 		n := g.nodes[id]
 		p := presenceView{Sources: []string{}, LastSeen: n.lastSeen}
@@ -222,21 +270,50 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 			p.State = presenceDisconnected
 			for _, s := range n.row.Sources {
 				p.Sources = append(p.Sources, s.Source)
-				scope := ""
-				if s.Source == string(discover.SourceEdge) {
-					scope = edgeScope(n.row)
+				scopes := []string{""}
+				switch s.Source {
+				case string(discover.SourceEdge):
+					scopes[0] = edgeScope(n.row)
+				case string(discover.SourceKube):
+					for row := n.row; row != nil; row = byID[row.OwnerID] {
+						if clusterID := attrInt(row.Attrs, discover.AttrKubeClusterID); clusterID > 0 {
+							scopes[0] = strconv.FormatInt(clusterID, 10)
+							break
+						}
+					}
+				case string(discover.SourceSNMP):
+					if profiles, _ := n.row.Attrs["snmp"].(map[string]any); len(profiles) > 0 {
+						scopes = scopes[:0]
+						for profileID := range profiles {
+							scopes = append(scopes, profileID)
+						}
+						sort.Strings(scopes)
+					}
 				}
-				if why := h.unavailable(s.Source, scope, ""); why != "" && p.Reason == "" {
+				why := ""
+				for _, scope := range scopes {
+					why = h.unavailable(s.Source, scope, "")
+					if why == "" {
+						break
+					}
+				}
+				if s.Source == string(discover.SourceEdge) && edgePartial[id] {
+					why = unknownSourcePartial
+				}
+				if why != "" && (p.Reason == "" || why == unknownSourcePartial) {
 					p.State, p.Reason = presenceUnknown, why
 				}
 			}
 		}
 		object := nodeObject(id)
-		if p.State == presenceDisconnected && acked(snap.acks, object, p.LastSeen) {
+		if (p.State == presenceDisconnected || p.State == presenceUnknown) && acked(snap.acks, object, p.LastSeen) {
 			p.State = presenceKnownOffline
 		}
-		if removed, ok := snap.removals[nodeRemovalKey(n.row)]; ok && n.row.CreatedAt.After(removed) && snap.now.Sub(n.row.CreatedAt) < rediscoveredFor {
-			p.New = true
+		for _, key := range append([]string{nodeRemovalKey(n.row)}, snap.aliasKeys[id]...) {
+			if removed, ok := snap.removals[key]; ok && n.row.CreatedAt.After(removed) && snap.now.Sub(n.row.CreatedAt) < rediscoveredFor {
+				p.New = true
+				break
+			}
 		}
 		p.Since = since(snap.states[object], p.State)
 		n.presence = p
@@ -263,23 +340,16 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 			p.State = presenceDisconnected
 			for _, s := range e.Sources {
 				p.Sources = append(p.Sources, s.Source)
-				scope := ""
-				if s.Source == string(discover.SourceEdge) && s.row != nil {
-					// The host side of an Edge's relation is the reporting machine.
-					if from := byID[s.row.From]; from != nil {
-						scope = edgeScope(from)
-					}
+				why := h.unavailable(s.Source, "", s.Reporter)
+				if s.Source == string(discover.SourceEdge) && s.row != nil && (edgePartial[s.row.From] || edgePartial[s.row.To]) {
+					why = unknownSourcePartial
 				}
-				reporter := s.Reporter
-				if scope != "" {
-					reporter = "" // the device id says it; its name may have changed
-				}
-				if why := h.unavailable(s.Source, scope, reporter); why != "" && p.Reason == "" {
+				if why != "" && (p.Reason == "" || why == unknownSourcePartial) {
 					p.State, p.Reason = presenceUnknown, why
 				}
 			}
 		}
-		if p.State == presenceDisconnected && len(objects) > 0 {
+		if (p.State == presenceDisconnected || p.State == presenceUnknown) && len(objects) > 0 {
 			all := true
 			for _, o := range objects {
 				all = all && acked(snap.acks, o, p.LastSeen)

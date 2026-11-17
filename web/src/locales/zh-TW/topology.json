@@ -547,7 +547,8 @@
     "reason": {
       "edge_offline": "Edge 離線，看不到",
       "source_failed": "來源查詢失敗，看不到",
-      "source_stalled": "來源沒有按時執行，看不到"
+      "source_stalled": "來源沒有按時執行，看不到",
+      "source_partial": "來源這一輪沒讀全，看不到"
     },
     "source": {
       "edge": "Edge",

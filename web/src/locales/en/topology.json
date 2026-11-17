@@ -547,7 +547,8 @@
     "reason": {
       "edge_offline": "Edge offline, cannot look",
       "source_failed": "Source failing, cannot look",
-      "source_stalled": "Source overdue, cannot look"
+      "source_stalled": "Source overdue, cannot look",
+      "source_partial": "Source read only in part, cannot look"
     },
     "source": {
       "edge": "Edge",
