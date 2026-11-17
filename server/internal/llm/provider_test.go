@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1288,6 +1289,29 @@ func TestAnthropicReplaysThinkingWithinTheTurnOnly(t *testing.T) {
 	if content := get(t, body, "messages", 1, "content").([]any); len(content) != 1 {
 		t.Fatalf("an earlier turn's answer went back with its thinking: %v", content)
 	}
+
+	// What a person adds mid-run (Steer) does not start a new turn: the tool loop's answers keep
+	// their thinking, and the note goes after the tool results in the same user message.
+	req.Messages = append(req.Messages, Message{Role: RoleUser, Text: "重点看 web-2", Steer: true})
+	body, _ = chatOnce(t, anthropicTextStream, anthropicWith(profile), req)
+	for i, sig := range map[int]string{3: "sig-1", 5: "sig-2"} {
+		if get(t, body, "messages", i, "content", 0, "signature") != sig {
+			t.Fatalf("a note cut the turn: tool round %d went back as %v", i, get(t, body, "messages", i))
+		}
+	}
+	if messages := get(t, body, "messages").([]any); len(messages) != 7 {
+		t.Fatalf("the note became a message of its own: %v", messages)
+	}
+	last := get(t, body, "messages", 6, "content").([]any)
+	if len(last) != 2 || get(t, last, 0, "type") != "tool_result" || get(t, last, 1, "type") != "text" || get(t, last, 1, "text") != "重点看 web-2" {
+		t.Fatalf("the note is not after the tool result: %v", last)
+	}
+	// A plain user message does start a new turn.
+	req.Messages[len(req.Messages)-1].Steer = false
+	body, _ = chatOnce(t, anthropicTextStream, anthropicWith(profile), req)
+	if content := get(t, body, "messages", 5, "content").([]any); get(t, content, 0, "type") == "thinking" {
+		t.Fatalf("an earlier turn's answer went back with its thinking: %v", content)
+	}
 }
 
 // Where the thinking of earlier answers starts going back, for each replay a profile may say; only
@@ -1335,6 +1359,11 @@ func TestReplayFromFollowsTheProfile(t *testing.T) {
 	}
 	if got := b.replayFrom(Request{Messages: messages[1:2]}); got != 0 {
 		t.Errorf("no user message: from %d", got)
+	}
+	// A note added mid-run is not a user message that starts a turn.
+	steered := append(slices.Clone(messages), Message{Role: RoleUser, Text: "补充", Steer: true})
+	if got := b.replayFrom(Request{Messages: steered}); got != 3 {
+		t.Errorf("a note started a turn: from %d", got)
 	}
 }
 

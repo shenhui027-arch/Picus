@@ -13,9 +13,10 @@ import (
 // Verdicts are the rules by which the query tools decide, in code, that a result shows nothing
 // wrong, so that the model is given one sentence instead of the detail (agent.ToolResult.Conclusion).
 // They look at the shape of the data only (how far the points of a series stray, the levels of log
-// lines, whether traces failed), never at the name of a service, host, port or metric. When a rule
-// cannot tell, the tool gives the detail as before: a conclusion is only ever "nothing found" or
-// "no data", each with what was looked at.
+// lines, whether traces failed), never at the name of a service, host, port or metric (beyond the
+// suffixes counters carry by convention). When a rule cannot tell, the tool gives the detail as
+// before: a conclusion is only ever "nothing found", "no data" or, for a metric, "no sudden change"
+// (which does not judge the level), each with what was looked at.
 type Verdicts struct {
 	// Off gives the model every result in full, as before conclusions existed.
 	Off bool
@@ -49,7 +50,15 @@ const (
 	conclusionNormal = "%s：%s 在 %s（%s）无异常：%s。"
 	conclusionNoData = "%s：%s 在 %s（%s）无数据：%s。没有数据不等于没有问题：%s"
 	conclusionBlind  = "盲区：%s。"
+	// conclusionSteady is for a metric: how much it moved, never whether its level is right.
+	conclusionSteady = "%s：%s 在 %s（%s）未见突变/波动：%s。"
+	blindLevel       = "只看了波动，没有判断取值本身是否正常（一直为 0 或一直 100% 也算平稳）"
 )
+
+// steadyConclusion says a metric query saw no sudden change, and that its level was not judged.
+func steadyConclusion(tool, subject, span, source, found string, blind ...string) string {
+	return withBlind(fmt.Sprintf(conclusionSteady, tool, subject, span, source, found), append([]string{blindLevel}, blind...))
+}
 
 // normalConclusion says a query found nothing wrong, with the blind spots it knows of.
 func normalConclusion(tool, subject, span, source, found string, blind ...string) string {
