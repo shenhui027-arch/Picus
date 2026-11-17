@@ -31,6 +31,20 @@ CREATE TABLE site_note_candidates (
 CREATE INDEX site_note_candidates_pending ON site_note_candidates (created_at) WHERE status = 'pending';
 CREATE INDEX site_note_candidates_feedback ON site_note_candidates (feedback_id);
 
+-- Feedback goes away with its reply (a retried reply, a deleted conversation), its report or its
+-- person as well as when taken back: whichever way, the candidates nobody handled go with it, so no
+-- correction of a conversation that is gone waits for an administrator. Handled ones stay.
+-- +goose StatementBegin
+CREATE FUNCTION ai_feedback_withdraw_candidates() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM site_note_candidates WHERE feedback_id = OLD.id AND status = 'pending';
+    RETURN OLD;
+END $$;
+-- +goose StatementEnd
+CREATE TRIGGER ai_feedback_withdraw_candidates BEFORE DELETE ON ai_feedback
+    FOR EACH ROW EXECUTE FUNCTION ai_feedback_withdraw_candidates();
+
 -- +goose Down
 DROP TABLE site_note_candidates;
 DROP TABLE ai_feedback;
+DROP FUNCTION ai_feedback_withdraw_candidates();

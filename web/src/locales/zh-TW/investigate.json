@@ -176,7 +176,8 @@
     "notes_invalid": "內容不是有效的文本",
     "candidate_too_long": "併入後環境說明有 {{size}} 位元組，超過上限 {{max}} 位元組，請先精簡",
     "candidate_not_found": "這條更正已不存在",
-    "candidate_handled": "這條更正已經處理過了，請重新整理"
+    "candidate_handled": "這條更正已經處理過了，請重新整理",
+    "notes_conflict": "環境說明在你編輯期間被別人改過了，請重新整理後再改"
   },
   "logEvidence": {
     "open": "在日誌頁開啟",
@@ -287,10 +288,11 @@
     "loading": "正在載入…",
     "loadFailed": "讀取環境說明失敗",
     "retry": "重試",
-    "candidates": "來自對話反饋的更正（{{count}}）",
+    "candidates": "來自對話回饋的更正（{{count}}）",
     "candidateFrom": "{{who}} · {{at}}",
     "merge": "併入",
-    "dismiss": "忽略"
+    "dismiss": "忽略",
+    "dirty": "先儲存或撤回上面的修改，再併入"
   },
   "pastCases": {
     "title": "參考的歷史案例",

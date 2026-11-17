@@ -1,10 +1,10 @@
-import { ThumbsDown, ThumbsUp } from 'lucide-react';
+import { PenLine, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useReplyFeedback, useReportFeedback, type Give } from './api';
-import { clickResult, correctionLength, MAX_CORRECTION, ratingOf, type Feedback, type Rating } from './state';
+import { clickResult, correctionLength, correctionToSend, MAX_CORRECTION, ratingOf, type Feedback, type Rating } from './state';
 
 interface Props {
   current: Feedback | null;
@@ -14,7 +14,11 @@ interface Props {
   onSend: (give: Give | null, onDone?: () => void) => void;
 }
 
-/** Useful / not useful thumbs; "not useful" opens an optional one-line correction beside them. */
+/**
+ * Useful / not useful thumbs. "Not useful" first opens an optional one-line correction beside them;
+ * it is sent once, when the box is submitted or closed. Once given, the correction can be opened
+ * again to edit it; the thumb given takes the feedback back.
+ */
 function Thumbs({ current, pending, error, onSend }: Props) {
   const { t } = useTranslation('feedback');
   const [open, setOpen] = useState(false);
@@ -22,18 +26,35 @@ function Thumbs({ current, pending, error, onSend }: Props) {
   const rating = ratingOf(current);
   const length = correctionLength(text);
 
+  function edit() {
+    setText(current && !current.useful ? current.correction : '');
+    setOpen(true);
+  }
+
+  function submit(value: string) {
+    const give = correctionToSend(current, value);
+    if (give) onSend(give, () => setOpen(false));
+    else setOpen(false);
+  }
+
+  // Closing the box gives "not useful" without a correction, unless it was an edit of one given.
+  function collapse() {
+    if (rating === 'not_useful') setOpen(false);
+    else submit('');
+  }
+
   function click(clicked: Rating) {
+    if (clicked === 'not_useful' && open) return collapse();
     const next = clickResult(rating, clicked);
-    setOpen(next === 'not_useful');
-    if (next === 'not_useful') setText(current?.correction ?? '');
-    onSend(next === 'take' ? null : { useful: next === 'useful', correction: '' });
+    if (next === 'not_useful') return edit();
+    setOpen(false);
+    onSend(next === 'take' ? null : { useful: true, correction: '' });
   }
 
   const thumb = (kind: Rating) => {
-    const on = rating === kind;
+    const on = rating === kind || (kind === 'not_useful' && open);
     const Icon = kind === 'useful' ? ThumbsUp : ThumbsDown;
-    const correction = on && !current?.useful ? current?.correction : '';
-    const label = on ? (correction ? t('undoWith', { correction }) : t('undo')) : t(kind === 'useful' ? 'useful' : 'notUseful');
+    const label = rating === kind ? t('undo') : t(kind === 'useful' ? 'useful' : 'notUseful');
     return (
       <Tooltip content={label}>
         <button
@@ -57,25 +78,37 @@ function Thumbs({ current, pending, error, onSend }: Props) {
     <span className="inline-flex flex-wrap items-center gap-1">
       {thumb('useful')}
       {thumb('not_useful')}
-      {open && rating === 'not_useful' && (
+      {rating === 'not_useful' && !open && (
+        <Tooltip content={current?.correction ? t('editWith', { correction: current.correction }) : t('edit')}>
+          <button
+            type="button"
+            aria-label={t('edit')}
+            onClick={edit}
+            className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-dim transition-[background-color,color] hover:bg-panel-2 hover:text-fg"
+          >
+            <PenLine size={12} aria-hidden />
+          </button>
+        </Tooltip>
+      )}
+      {open && (
         <form
           className="ui-reveal inline-flex items-center gap-1.5"
           onSubmit={event => {
             event.preventDefault();
-            onSend({ useful: false, correction: text.trim() }, () => setOpen(false));
+            submit(text);
           }}
         >
           <Input
             autoFocus
             value={text}
             onChange={event => setText(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); } }}
+            onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); collapse(); } }}
             aria-label={t('correction')}
             aria-invalid={length > MAX_CORRECTION || undefined}
             placeholder={t('correction')}
             className="h-7 w-56 sm:w-72"
           />
-          <Button type="submit" size="sm" variant="primary" className="h-7 px-2.5" disabled={pending || length === 0 || length > MAX_CORRECTION}>
+          <Button type="submit" size="sm" variant="primary" className="h-7 px-2.5" disabled={pending || length > MAX_CORRECTION}>
             {t('send')}
           </Button>
         </form>

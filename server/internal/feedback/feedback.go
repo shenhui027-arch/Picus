@@ -2,8 +2,8 @@
 // investigation report was useful or not, with an optional correction. It is stored in the
 // platform's PostgreSQL (table ai_feedback), one per person and object; giving it again replaces it.
 //
-// A correction is what people know better, so it is not left in the table: a "not useful" report
-// with a correction becomes a rejected-conclusion case in the knowledge base, which the
+// A correction is what people know better, so it is not left in the table: an operator's "not useful"
+// on a report with a correction becomes a rejected-conclusion case in the knowledge base, which the
 // similar_incidents tool of later investigations finds with its lesson; a "not useful" reply with a
 // correction becomes a candidate for the site notes, which an administrator merges or dismisses.
 // Taking the feedback back, or changing it, withdraws what it left.
@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
@@ -129,7 +130,10 @@ func scan(row pgx.Row) (Feedback, error) {
 	return f, err
 }
 
-var errNotFound = errors.New("feedback target not found")
+var (
+	errNotFound = errors.New("no feedback given")
+	errGone     = errors.New("feedback target deleted")
+)
 
 // visible reports whether user may give feedback on object id of kind k.
 func (m *Module) visible(ctx context.Context, user auth.User, k kind, id int64) (bool, error) {
@@ -240,6 +244,10 @@ func (m *Module) give(w http.ResponseWriter, r *http.Request, user auth.User, k 
 		return
 	}
 	f, err := m.Give(r.Context(), user, k == kindReport, id, *body.Useful, correction)
+	if errors.Is(err, errGone) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, k.code, k.missing)
+		return
+	}
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -289,6 +297,9 @@ func (m *Module) Give(ctx context.Context, user auth.User, report bool, id int64
 	f, err := scan(tx.QueryRow(ctx, `INSERT INTO ai_feedback (user_id, `+k.column+`, useful, correction) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (`+k.column+`, user_id) DO UPDATE SET useful = EXCLUDED.useful, correction = EXCLUDED.correction, updated_at = now()
 		RETURNING `+columns, user.ID, id, useful, correction))
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation
+		return Feedback{}, errGone // deleted since it was checked: a retried reply, a deleted conversation
+	}
 	if err != nil {
 		return Feedback{}, fmt.Errorf("save feedback: %w", err)
 	}
@@ -312,7 +323,7 @@ func (m *Module) Give(ctx context.Context, user auth.User, report bool, id int64
 	}
 	if report {
 		// Done every time, unchanged or not, so that giving it again repairs a case that failed to be kept.
-		m.keepCase(ctx, user, f)
+		m.keepCase(ctx, user, f.ID, id)
 	}
 	return f, nil
 }
@@ -349,39 +360,61 @@ func (m *Module) Take(ctx context.Context, user auth.User, report bool, id int64
 		return err
 	}
 	if report {
-		m.keepCase(ctx, user, Feedback{ID: feedbackID, ReportID: &id})
+		m.keepCase(ctx, user, feedbackID, id)
 	}
 	return nil
 }
 
 // keepCase makes the knowledge base hold what feedback on a report says now: the case of its
-// correction, or nothing. It runs after the feedback was committed; what it cannot do is logged,
-// and the feedback stands either way.
-func (m *Module) keepCase(ctx context.Context, user auth.User, f Feedback) {
-	if m.deps.Cases == nil || m.deps.Reports == nil || f.ReportID == nil {
+// correction, or nothing. It runs after the feedback was committed, one at a time for each
+// feedback, from the feedback as it is when its turn comes: two changes in quick succession leave
+// what the later says. What it cannot do is logged, and the feedback stands either way.
+//
+// Only an operator's correction becomes a case, as only operators review reports and add to the
+// knowledge base; anyone else's stays with the feedback.
+func (m *Module) keepCase(ctx context.Context, user auth.User, feedbackID, reportID int64) {
+	if m.deps.Cases == nil || m.deps.Reports == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	reportID := *f.ReportID
-	if f.learns() {
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		m.log.Warn("keep feedback case", "report", reportID, "feedback", feedbackID, "error", err)
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // nothing is written in it: it only holds the lock
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.feedback.case', $1))`, feedbackID); err != nil {
+		m.log.Warn("keep feedback case", "report", reportID, "feedback", feedbackID, "error", err)
+		return
+	}
+	var f Feedback
+	err = tx.QueryRow(ctx, `SELECT useful, correction FROM ai_feedback WHERE id = $1`, feedbackID).Scan(&f.Useful, &f.Correction)
+	gone := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !gone {
+		m.log.Warn("read feedback for its case", "report", reportID, "feedback", feedbackID, "error", err)
+		return
+	}
+	if !gone && f.learns() && user.Can("operator") {
 		who := user.DisplayName
 		if who == "" {
 			who = user.Username
 		}
 		c, ok, err := m.deps.Reports.CorrectionCase(ctx, reportID, f.Correction, who)
 		if err != nil {
-			m.log.Warn("build feedback case", "report", reportID, "feedback", f.ID, "error", err)
+			// Not known what the case would be: the one there stays rather than being lost.
+			m.log.Warn("build feedback case", "report", reportID, "feedback", feedbackID, "error", err)
+			return
 		}
 		if ok {
-			c.FeedbackID = f.ID
+			c.FeedbackID = feedbackID
 			if _, err := m.deps.Cases.SaveInvestigationCase(ctx, user, c); err != nil {
-				m.log.Warn("save feedback case", "report", reportID, "feedback", f.ID, "error", err)
+				m.log.Warn("save feedback case", "report", reportID, "feedback", feedbackID, "error", err)
 			}
 			return
 		}
 	}
-	if err := m.deps.Cases.WithdrawFeedbackCase(ctx, user, reportID, f.ID); err != nil {
-		m.log.Warn("withdraw feedback case", "report", reportID, "feedback", f.ID, "error", err)
+	if err := m.deps.Cases.WithdrawFeedbackCase(ctx, user, reportID, feedbackID); err != nil {
+		m.log.Warn("withdraw feedback case", "report", reportID, "feedback", feedbackID, "error", err)
 	}
 }

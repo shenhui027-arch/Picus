@@ -176,7 +176,8 @@
     "notes_invalid": "内容不是有效的文本",
     "candidate_too_long": "并入后环境说明有 {{size}} 字节，超过上限 {{max}} 字节，请先精简",
     "candidate_not_found": "这条更正已不存在",
-    "candidate_handled": "这条更正已经处理过了，请刷新"
+    "candidate_handled": "这条更正已经处理过了，请刷新",
+    "notes_conflict": "环境说明在你编辑期间被别人改过了，请刷新后再改"
   },
   "logEvidence": {
     "open": "在日志页打开",
@@ -290,7 +291,8 @@
     "candidates": "来自对话反馈的更正（{{count}}）",
     "candidateFrom": "{{who}} · {{at}}",
     "merge": "并入",
-    "dismiss": "忽略"
+    "dismiss": "忽略",
+    "dirty": "先保存或撤回上面的修改，再并入"
   },
   "pastCases": {
     "title": "参考的历史案例",

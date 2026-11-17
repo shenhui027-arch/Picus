@@ -35,3 +35,13 @@ export function byMessage(items: readonly Feedback[] | undefined): Map<number, F
   for (const item of items ?? []) if (item.message_id !== undefined) map.set(item.message_id, item);
   return map;
 }
+
+/**
+ * What submitting the correction box sends: "not useful" with the correction, or nothing when it is
+ * already what was given (an edit that changed nothing).
+ */
+export function correctionToSend(current: Feedback | null | undefined, text: string): { useful: false; correction: string } | null {
+  const correction = text.trim();
+  if (current && !current.useful && current.correction === correction) return null;
+  return { useful: false, correction };
+}

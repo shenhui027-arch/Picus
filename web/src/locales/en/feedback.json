@@ -1,7 +1,8 @@
 {
   "useful": "Useful",
   "notUseful": "Not useful",
-  "undoWith": "Correction: {{correction}} (click to take back)",
+  "edit": "Edit the correction",
+  "editWith": "Correction: {{correction}} (click to edit)",
   "undo": "Take back feedback",
   "correction": "What was wrong (optional)",
   "send": "Send",

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -62,6 +63,7 @@ type similarCase struct {
 	Lesson     string   `json:"lesson,omitempty"`
 	Content    string   `json:"content"`
 	score      int
+	at         time.Time // when the case was saved
 }
 
 func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -136,14 +138,15 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		// The whole case, not the section the search hit: a postmortem keeps its features, its root
 		// cause and its lessons in different sections.
 		var doc struct {
-			Title    string `json:"title"`
-			ReportID int64  `json:"report_id"`
-			Body     string `json:"body"`
+			Title      string    `json:"title"`
+			ReportID   int64     `json:"report_id"`
+			Body       string    `json:"body"`
+			ImportedAt time.Time `json:"imported_at"`
 		}
 		if err := t.get(ctx, user, "/api/v1/knowledge/documents/"+strconv.FormatInt(d.ID, 10), nil, &doc); err != nil {
 			continue // removed since the search, or unreadable: left out
 		}
-		c.Title, c.ReportID = doc.Title, doc.ReportID
+		c.Title, c.ReportID, c.at = doc.Title, doc.ReportID, doc.ImportedAt
 		fields := caseFields(doc.Body)
 		// The features a case shares with this incident, each compared whole: what makes it similar.
 		if alertname != "" && fields["告警名"] == alertname {
@@ -178,6 +181,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 	if len(out.Cases) == 0 {
 		return nothing()
 	}
+	out.Cases = oneRejectionPerReport(out.Cases)
 	slices.SortStableFunc(out.Cases, func(x, y similarCase) int { return y.score - x.score })
 	out.Cases = out.Cases[:min(len(out.Cases), similarMax)]
 	// The result stays well under what the engine gives the model whole, so it is never cut and the
@@ -193,6 +197,42 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		kinds[c.Kind]++
 	}
 	return result(out, fmt.Sprintf("相似历史 %d 条（已确认 %d、被否定 %d、复盘 %d）", len(out.Cases), kinds["confirmed"], kinds["rejected"], kinds["postmortem"]))
+}
+
+// oneRejectionPerReport leaves one rejected case for each report: its review and people's "not
+// useful" feedback may each have rejected the same conclusion. The one kept is the latest, with the
+// best score of them. A report that also has a confirmed case was borne out in the end: its
+// rejection goes after the confirmation.
+func oneRejectionPerReport(cases []similarCase) []similarCase {
+	kept := map[int64]int{}      // report -> index in out of its rejected case
+	confirmed := map[int64]int{} // report -> score of its confirmed case
+	out := make([]similarCase, 0, len(cases))
+	for _, c := range cases {
+		if c.Kind == "confirmed" && c.ReportID != 0 {
+			confirmed[c.ReportID] = max(confirmed[c.ReportID], c.score)
+		}
+		if c.Kind != "rejected" || c.ReportID == 0 {
+			out = append(out, c)
+			continue
+		}
+		i, ok := kept[c.ReportID]
+		if !ok {
+			kept[c.ReportID] = len(out)
+			out = append(out, c)
+			continue
+		}
+		best := max(out[i].score, c.score)
+		if c.at.After(out[i].at) {
+			out[i] = c
+		}
+		out[i].score = best
+	}
+	for i, c := range out {
+		if s, ok := confirmed[c.ReportID]; ok && c.Kind == "rejected" && c.score >= s {
+			out[i].score = s - 1
+		}
+	}
+	return out
 }
 
 // caseFields reads the "- name：value" lines a case document starts its items with

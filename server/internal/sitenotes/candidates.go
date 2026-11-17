@@ -65,12 +65,16 @@ func (m *Module) WithdrawIn(ctx context.Context, tx pgx.Tx, feedbackID int64) er
 	return nil
 }
 
-// Candidates lists the pending candidates, oldest first.
-func (m *Module) Candidates(ctx context.Context) ([]Candidate, error) {
+// Candidates lists the oldest pending candidates, at most maxCandidates, and how many are pending.
+func (m *Module) Candidates(ctx context.Context) ([]Candidate, int, error) {
+	var total int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM site_note_candidates WHERE status = 'pending'`).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count site note candidates: %w", err)
+	}
 	rows, err := m.pool.Query(ctx, `SELECT id, content, created_by, created_by_name, created_at, status FROM site_note_candidates
 		WHERE status = 'pending' ORDER BY created_at, id LIMIT $1`, maxCandidates)
 	if err != nil {
-		return nil, fmt.Errorf("list site note candidates: %w", err)
+		return nil, 0, fmt.Errorf("list site note candidates: %w", err)
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Candidate, error) {
 		var c Candidate
@@ -78,18 +82,18 @@ func (m *Module) Candidates(ctx context.Context) ([]Candidate, error) {
 		return c, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list site note candidates: %w", err)
+		return nil, 0, fmt.Errorf("list site note candidates: %w", err)
 	}
-	return items, nil
+	return items, max(total, len(items)), nil
 }
 
 func (m *Module) candidates(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	items, err := m.Candidates(r.Context())
+	items, total, err := m.Candidates(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }
 
 // Merge appends a pending candidate to the end of the notes and marks it merged; tooLong when the
@@ -109,11 +113,12 @@ func (m *Module) Merge(ctx context.Context, user auth.User, id int64) (Notes, er
 	if err != nil {
 		return Notes{}, err
 	}
+	// An item of its own, on one line: whatever a correction holds cannot pass for a heading or another item.
 	merged := strings.TrimSpace(current)
 	if merged != "" {
 		merged += "\n"
 	}
-	merged += strings.TrimSpace(content)
+	merged += "- " + strings.Join(strings.Fields(content), " ")
 	if len(merged) > MaxBytes {
 		return Notes{}, tooLong{size: len(merged)}
 	}

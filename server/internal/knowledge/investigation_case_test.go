@@ -205,6 +205,33 @@ func TestFeedbackCases(t *testing.T) {
 		t.Fatalf("case: %+v", c)
 	}
 
+	// A second person's correction of the same report, and the report confirmed after all: one
+	// rejection is shown, the latest, after the confirmation.
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET imported_at = now() - interval '1 hour' WHERE path = 'cases/investigation-feedback-21-3.md'`); err != nil {
+		t.Fatal(err)
+	}
+	later := strings.Replace(rejected, "是下游限流", "是 stock-api 限流", 1)
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, FeedbackID: 4, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: later}); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := "# 已确认的调查结论 · checkout-api 错误率过高\n\n- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 根因：checkout-api 发布引入缺陷\n"
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed}); err != nil {
+		t.Fatal(err)
+	}
+	out.Cases = nil
+	if res := ask(); json.Unmarshal([]byte(res.Content), &out) != nil || len(out.Cases) != 2 {
+		t.Fatalf("one rejection per report: %q %s", res.Conclusion, res.Content)
+	}
+	if out.Cases[0].Kind != "confirmed" || out.Cases[1].Kind != "rejected" || out.Cases[1].Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：是 stock-api 限流" {
+		t.Fatalf("cases: %+v", out.Cases)
+	}
+	if err := e.module.WithdrawInvestigationCase(ctx, user, 21); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 4); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 3); err != nil {
 		t.Fatal(err)
 	}

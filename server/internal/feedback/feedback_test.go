@@ -6,11 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -46,15 +48,19 @@ func TestMain(m *testing.M) {
 type reports struct {
 	pool     *pgxpool.Pool
 	incident incidents.Incident
+	failing  bool // the incident cannot be read
 }
 
-func (r reports) HasReport(ctx context.Context, id int64) (bool, error) {
+func (r *reports) HasReport(ctx context.Context, id int64) (bool, error) {
 	var ok bool
 	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM investigation_reports WHERE id = $1)`, id).Scan(&ok)
 	return ok, err
 }
 
-func (r reports) CorrectionCase(ctx context.Context, id int64, correction, by string) (knowledge.InvestigationCase, bool, error) {
+func (r *reports) CorrectionCase(ctx context.Context, id int64, correction, by string) (knowledge.InvestigationCase, bool, error) {
+	if r.failing {
+		return knowledge.InvestigationCase{}, false, errors.New("incident unreadable")
+	}
 	rep := investigate.Report{ID: id, Status: investigate.StatusRejected, ReviewNote: correction, ReviewedByName: by}
 	if err := r.pool.QueryRow(ctx, `SELECT incident_id, root_cause, object FROM investigation_reports WHERE id = $1`, id).
 		Scan(&rep.IncidentID, &rep.RootCause, &rep.Object); err != nil {
@@ -89,30 +95,39 @@ type env struct {
 	users    map[string]int64
 	notes    *sitenotes.Module
 	similar  agent.Tool
+	reports  *reports
 	incident incidents.Incident
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
+	base := os.Getenv("PICUS_TEST_DATABASE_URL")
+	if base == "" {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := store.Open(ctx, url)
+	// A database of its own, made afresh for each test: the counts below start at zero.
+	server, err := pgxpool.New(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "picus_test_feedback"
+	for _, statement := range []string{"DROP DATABASE IF EXISTS " + name + " WITH (FORCE)", "CREATE DATABASE " + name} {
+		if _, err := server.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.Close()
+	parsed, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.Path = "/" + name
+	pool, err := store.Open(ctx, parsed.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	for _, sql := range []string{
-		`TRUNCATE ai_feedback, site_note_candidates, assistant_conversations, investigation_reports, knowledge_chunks, knowledge_documents,
-			incidents, sessions, audit_log, users RESTART IDENTITY CASCADE`,
-		`UPDATE site_notes SET content = '', updated_by = '', updated_at = NULL WHERE id = 1`,
-	} {
-		if _, err := pool.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
-		}
-	}
 	buf := make([]byte, 16)
 	_, _ = rand.Read(buf)
 	password := hex.EncodeToString(buf)
@@ -135,15 +150,17 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, pool: pool, cookies: map[string]*http.Cookie{}, users: map[string]int64{}}
 	e.incident = incidents.Incident{Title: "orders-worker 队列积压", Service: "orders-worker",
 		Labels: map[string]string{"alertname": "QueueBacklogHigh", "service": "orders-worker"}, StartedAt: time.Now()}
+	e.reports = &reports{pool: pool, incident: e.incident}
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	e.notes = sitenotes.New(pool, log)
+	conversations := assistant.New(pool, nil, nil, nil, log)
 	module := New(pool, Deps{
-		Conversations: assistant.New(pool, nil, nil, nil, log),
-		Reports:       reports{pool: pool, incident: e.incident},
+		Conversations: conversations,
+		Reports:       e.reports,
 		Cases:         knowledgeModule,
 		Notes:         e.notes,
 	}, log)
-	e.handler = httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, pool.Ping, module, e.notes)
+	e.handler = httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, pool.Ping, module, e.notes, conversations)
 
 	api := httpapi.ReadOnly(knowledgeModule, incidentsOf{"9999": {"id": 9999, "title": "orders-worker 队列积压", "service": "orders-worker",
 		"labels":     map[string]string{"alertname": "QueueBacklogHigh", "service": "orders-worker"},
@@ -275,9 +292,18 @@ func TestReplyFeedback(t *testing.T) {
 	if items := decode[struct{ Items []Feedback }](t, body).Items; status != http.StatusOK || len(items) != 1 || items[0].Correction != correction {
 		t.Fatalf("list: %d %s", status, body)
 	}
-	status, body = e.do("viewer", http.MethodGet, "/api/v1/site-notes/candidates", nil)
-	candidates := decode[struct{ Items []sitenotes.Candidate }](t, body).Items
-	if status != http.StatusOK || len(candidates) != 1 || candidates[0].Content != correction || candidates[0].CreatedBy != "owner" || candidates[0].CreatedByName != "owner 名" {
+	// The candidates come from private conversations: only administrators see them.
+	for _, user := range []string{"viewer", "operator", "owner"} {
+		if status, _ := e.do(user, http.MethodGet, "/api/v1/site-notes/candidates", nil); status != http.StatusForbidden {
+			t.Fatalf("%s lists candidates: %d", user, status)
+		}
+	}
+	status, body = e.do("admin", http.MethodGet, "/api/v1/site-notes/candidates", nil)
+	list := decode[struct {
+		Items []sitenotes.Candidate
+		Total int
+	}](t, body)
+	if c := list.Items; status != http.StatusOK || list.Total != 1 || len(c) != 1 || c[0].Content != correction || c[0].CreatedBy != "owner" || c[0].CreatedByName != "owner 名" {
 		t.Fatalf("candidates: %d %s", status, body)
 	}
 	// The same feedback again proposes nothing more.
@@ -315,7 +341,7 @@ func TestReplyFeedback(t *testing.T) {
 		t.Fatalf("operator merge: %d", status)
 	}
 	status, body = e.do("admin", http.MethodPost, merge, nil)
-	if n := decode[sitenotes.Notes](t, body); status != http.StatusOK || n.Content != "夜间批处理会让 db-main 的 CPU 到 90%\n"+correction {
+	if n := decode[sitenotes.Notes](t, body); status != http.StatusOK || n.Content != "夜间批处理会让 db-main 的 CPU 到 90%\n- "+correction {
 		t.Fatalf("merge: %d %s", status, body)
 	}
 	if status, body := e.do("admin", http.MethodPost, merge, nil); status != http.StatusConflict || !strings.Contains(body, "investigate.candidate_handled") {
@@ -357,12 +383,98 @@ func TestReplyFeedback(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'site_notes.update' AND detail ? 'candidate'`); n != 1 {
 		t.Errorf("audit of the merge's notes update: %d", n)
 	}
-	e.notes.Save(ctx, auth.User{Username: "admin"}, "") //nolint:errcheck // other packages' tests start from empty notes
+
+	// A correction of several lines is merged as one item on one line.
+	if _, err := e.notes.Save(ctx, auth.User{Username: "admin"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.do("owner", http.MethodDelete, path, nil)
+	e.do("owner", http.MethodPut, path, map[string]any{"useful": false, "correction": "第一行\n## 不是标题\n- 也不是另一条"})
+	id = decode[struct{ Items []sitenotes.Candidate }](t, func() string { _, b := e.do("admin", http.MethodGet, "/api/v1/site-notes/candidates", nil); return b }()).Items[0].ID
+	status, body = e.do("admin", http.MethodPost, fmt.Sprintf("/api/v1/site-notes/candidates/%d/merge", id), nil)
+	if n := decode[sitenotes.Notes](t, body); status != http.StatusOK || n.Content != "- 第一行 ## 不是标题 - 也不是另一条" {
+		t.Fatalf("merge of several lines: %d %s", status, body)
+	}
 }
 
-// Feedback on a report: every viewer gives it; "not useful" with a correction is a rejected case
-// similar incidents find with its lesson, until it is changed or taken back. A report that
-// concluded no root cause keeps the correction only.
+// A platform notice and a reply still being written take no feedback.
+func TestReplyFeedbackTargets(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	conv, _, _ := e.conversation("owner")
+	for _, sql := range []string{
+		`INSERT INTO assistant_messages (conversation_id, role, content, notice) VALUES ($1, 'assistant', '', '已切换模型') RETURNING id`,
+		`INSERT INTO assistant_messages (conversation_id, role, content, model_name, status) VALUES ($1, 'assistant', '正在写', 'm', 'streaming') RETURNING id`,
+	} {
+		var id int64
+		if err := e.pool.QueryRow(ctx, sql, conv).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if status, body := e.do("owner", http.MethodPut, fmt.Sprintf("/api/v1/feedback/messages/%d", id), map[string]any{"useful": true}); status != http.StatusNotFound {
+			t.Fatalf("%s: %d %s", sql, status, body)
+		}
+	}
+}
+
+// A reply that goes away, retried or with its conversation, takes the candidates nobody handled
+// with it; a handled one stays.
+func TestCandidatesGoWithTheirReply(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	give := func(reply int64, correction string) {
+		t.Helper()
+		if status, body := e.do("owner", http.MethodPut, fmt.Sprintf("/api/v1/feedback/messages/%d", reply), map[string]any{"useful": false, "correction": correction}); status != http.StatusOK {
+			t.Fatalf("give: %d %s", status, body)
+		}
+	}
+	pendingOf := func(content string) int {
+		return e.count(`SELECT count(*) FROM site_note_candidates WHERE status = 'pending' AND content = $1`, content)
+	}
+
+	// A retry deletes the reply it replaces (assistant's retry runs this same statement in its transaction).
+	_, _, retried := e.conversation("owner")
+	give(retried, "重试前的更正")
+	if _, err := e.pool.Exec(ctx, `DELETE FROM assistant_messages WHERE id = $1`, retried); err != nil {
+		t.Fatal(err)
+	}
+	if n := pendingOf("重试前的更正"); n != 0 {
+		t.Fatalf("after the retry: %d pending", n)
+	}
+
+	// Deleting the conversation, through its own route.
+	conv, _, reply := e.conversation("owner")
+	_, _, handled := e.conversation("owner")
+	give(reply, "会话里的更正")
+	give(handled, "已经忽略的更正")
+	if _, err := e.pool.Exec(ctx, `UPDATE site_note_candidates SET status = 'dismissed', handled_by = 'admin', handled_at = now() WHERE content = '已经忽略的更正'`); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := e.do("owner", http.MethodDelete, fmt.Sprintf("/api/v1/assistant/conversations/%d", conv), nil); status != http.StatusNoContent {
+		t.Fatalf("delete conversation: %d %s", status, body)
+	}
+	if n := pendingOf("会话里的更正"); n != 0 {
+		t.Fatalf("after the conversation was deleted: %d pending", n)
+	}
+	if status, body := e.do("owner", http.MethodDelete, fmt.Sprintf("/api/v1/assistant/conversations/%d", e.conversationOf(handled)), nil); status != http.StatusNoContent {
+		t.Fatalf("delete conversation: %d %s", status, body)
+	}
+	if n := e.count(`SELECT count(*) FROM site_note_candidates WHERE content = '已经忽略的更正' AND status = 'dismissed' AND feedback_id IS NULL`); n != 1 {
+		t.Fatal("a handled candidate went with its reply")
+	}
+}
+
+func (e *env) conversationOf(message int64) int64 {
+	e.t.Helper()
+	var id int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT conversation_id FROM assistant_messages WHERE id = $1`, message).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// Feedback on a report: every viewer gives it; an operator's "not useful" with a correction is a
+// rejected case similar incidents find with its lesson, until it is changed or taken back; a
+// viewer's stays with the feedback. A report that concluded no root cause keeps the correction only.
 func TestReportFeedback(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -419,10 +531,15 @@ func TestReportFeedback(t *testing.T) {
 		return out
 	}
 
-	if status, body := e.do("viewer", http.MethodGet, path, nil); status != http.StatusOK || !strings.Contains(body, `"feedback":null`) {
+	if status, body := e.do("operator", http.MethodGet, path, nil); status != http.StatusOK || !strings.Contains(body, `"feedback":null`) {
 		t.Fatalf("none yet: %d %s", status, body)
 	}
-	status, body := e.do("viewer", http.MethodPut, path, map[string]any{"useful": false, "correction": "磁盘还有一半空间，是下游 stock-api 限流"})
+	// A viewer's correction is kept with the feedback, not written to the knowledge base.
+	status, body := e.do("viewer", http.MethodPut, path, map[string]any{"useful": false, "correction": "不是磁盘"})
+	if status != http.StatusOK || decode[Feedback](t, body).Correction != "不是磁盘" || len(cases()) != 0 {
+		t.Fatalf("viewer: %d %s %v", status, body, cases())
+	}
+	status, body = e.do("operator", http.MethodPut, path, map[string]any{"useful": false, "correction": "磁盘还有一半空间，是下游 stock-api 限流"})
 	f := decode[Feedback](t, body)
 	if status != http.StatusOK || f.ReportID == nil || *f.ReportID != report {
 		t.Fatalf("not useful: %d %s", status, body)
@@ -436,26 +553,34 @@ func TestReportFeedback(t *testing.T) {
 		out.Cases[0].Lesson != "上次判断「orders-worker 磁盘写满」被人否定了，原因是：磁盘还有一半空间，是下游 stock-api 限流" {
 		t.Fatalf("similar: %q %+v", conclusion, out)
 	}
-	if status, body := e.do("viewer", http.MethodGet, path, nil); status != http.StatusOK || decode[struct{ Feedback Feedback }](t, body).Feedback.ID != f.ID {
+	if status, body := e.do("operator", http.MethodGet, path, nil); status != http.StatusOK || decode[struct{ Feedback Feedback }](t, body).Feedback.ID != f.ID {
 		t.Fatalf("get: %d %s", status, body)
 	}
 	// Another person's feedback on the same report is their own, with its own case.
-	e.do("operator", http.MethodPut, path, map[string]any{"useful": false, "correction": "是 stock-api 限流"})
+	e.do("admin", http.MethodPut, path, map[string]any{"useful": false, "correction": "是 stock-api 限流"})
 	if got := cases(); len(got) != 2 {
 		t.Fatalf("two people's cases: %v", got)
 	}
-	e.do("operator", http.MethodDelete, path, nil)
+	e.do("admin", http.MethodDelete, path, nil)
+
+	// When the case cannot be written (the incident unreadable), the one there stays.
+	e.reports.failing = true
+	e.do("operator", http.MethodPut, path, map[string]any{"useful": false, "correction": "改过的更正"})
+	e.reports.failing = false
+	if got := cases(); len(got) != 1 || got[0] != want {
+		t.Fatalf("after a failed rewrite: %v", got)
+	}
 
 	// Changed to useful, the case goes; back to not useful, it returns; taken back, it goes for good.
-	e.do("viewer", http.MethodPut, path, map[string]any{"useful": true})
+	e.do("operator", http.MethodPut, path, map[string]any{"useful": true})
 	if got := cases(); len(got) != 0 {
 		t.Fatalf("after useful: %v", got)
 	}
-	e.do("viewer", http.MethodPut, path, map[string]any{"useful": false, "correction": "是下游 stock-api 限流"})
+	e.do("operator", http.MethodPut, path, map[string]any{"useful": false, "correction": "是下游 stock-api 限流"})
 	if got := cases(); len(got) != 1 || got[0] != want {
 		t.Fatalf("after not useful again: %v", got)
 	}
-	if status, _ := e.do("viewer", http.MethodDelete, path, nil); status != http.StatusNoContent {
+	if status, _ := e.do("operator", http.MethodDelete, path, nil); status != http.StatusNoContent {
 		t.Fatalf("take back: %d", status)
 	}
 	if got := cases(); len(got) != 0 {
@@ -466,14 +591,14 @@ func TestReportFeedback(t *testing.T) {
 	}
 
 	// No root cause: the correction is kept, nothing goes to the knowledge base.
-	status, body = e.do("viewer", http.MethodPut, fmt.Sprintf("/api/v1/feedback/reports/%d", inconclusive), map[string]any{"useful": false, "correction": "其实是限流"})
+	status, body = e.do("operator", http.MethodPut, fmt.Sprintf("/api/v1/feedback/reports/%d", inconclusive), map[string]any{"useful": false, "correction": "其实是限流"})
 	if status != http.StatusOK || decode[Feedback](t, body).Correction != "其实是限流" || len(cases()) != 0 {
 		t.Fatalf("inconclusive: %d %s %v", status, body, cases())
 	}
-	if status, _ := e.do("viewer", http.MethodPut, "/api/v1/feedback/reports/987654", map[string]any{"useful": true}); status != http.StatusNotFound {
+	if status, _ := e.do("operator", http.MethodPut, "/api/v1/feedback/reports/987654", map[string]any{"useful": true}); status != http.StatusNotFound {
 		t.Fatalf("missing report: %d", status)
 	}
-	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'feedback.withdraw' AND actor = 'viewer' AND target = $1`, fmt.Sprintf("investigation:%d", report)); n != 1 {
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'feedback.withdraw' AND actor = 'operator' AND target = $1`, fmt.Sprintf("investigation:%d", report)); n != 1 {
 		t.Fatalf("audit: %d", n)
 	}
 	// Feedback on reports proposes no site notes.
