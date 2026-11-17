@@ -3,6 +3,7 @@ package investeval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
+	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
 	"picus/internal/llm"
@@ -240,5 +243,27 @@ func TestScore(t *testing.T) {
 	}
 	if sc := score(rejected, investigate.Report{Status: investigate.StatusPending, Object: "cart"}, nil); sc.Scored {
 		t.Errorf("a new answer to a rejection is not scored: %+v", sc)
+	}
+}
+
+// The tools that read what a simulated site does not have answer that there is none, not fail.
+func TestSimulatedSiteHasNothingElse(t *testing.T) {
+	s, sim, err := Simulate("c01", 6, SimEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := simEnvironment(s, sim, func() time.Time { return s.Now }, agenttools.Verdicts{})
+	defer env.close()
+	for name, args := range map[string]string{"query_devices": `{}`, "query_kube": `{"action":"overview"}`, "search_knowledge": `{"query":"超时"}`, "query_incidents": `{}`} {
+		for _, tool := range env.tools {
+			if tool.Name != name {
+				continue
+			}
+			_, err := tool.Run(context.Background(), auth.User{Username: "eval", Role: "viewer"}, json.RawMessage(args))
+			var user *agent.UserError
+			if err != nil && !errors.As(err, &user) {
+				t.Errorf("%s failed inside: %v", name, err)
+			}
+		}
 	}
 }

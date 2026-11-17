@@ -192,11 +192,21 @@ func (st incidentStub) Register(r *httpapi.Router) {
 	})
 }
 
-// knowledgeStub is an empty knowledge base: a search finds nothing, as on a site that has not
-// filled one in.
+// knowledgeStub is what a simulated site has besides its telemetry: an empty knowledge base (a
+// search finds nothing), no managed devices and no Kubernetes clusters, answered as the product
+// answers a site that has none, so the tools say so instead of failing.
 type knowledgeStub struct{}
 
 func (knowledgeStub) Register(r *httpapi.Router) {
+	r.Handle("GET /api/v1/devices", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}, "total": 0})
+	})
+	r.Handle("GET /api/v1/devices/{id}", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+		httpapi.WriteError(w, http.StatusNotFound, "设备不存在")
+	})
+	r.Handle("GET /api/v1/kube/clusters", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+	})
 	r.Handle("GET /api/v1/knowledge/search", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}, "total": 0, "neighbors": []any{}})
 	})
