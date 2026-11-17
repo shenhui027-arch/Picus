@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -34,10 +33,13 @@ import (
 const RestartHelperCommand = "restart-helper"
 
 const (
+	// HelperRequestWait bounds how long a client that connects without sending a request may
+	// occupy one connection instance.
+	HelperRequestWait = 10 * time.Second
 	// helperRequestMax bounds the request line the helper reads.
 	helperRequestMax = 512
 	// helperOutputMax bounds the systemctl output the helper sends back.
-	helperOutputMax = 32 << 10
+	helperOutputMax = maxActionOutput
 	// helperRestartTimeout bounds the systemctl restart the helper runs.
 	helperRestartTimeout = 90 * time.Second
 	// exitNotAuthorized is the exit code a step gets when the machine refused to let the Edge
@@ -150,17 +152,19 @@ func notAuthorized(output string) bool {
 }
 
 // CheckActionsCommand is the hidden "picus-edge check-actions" command the installer runs as the
-// picus-edge user right after installing: it tells, for every unit the scope names exactly, whether
-// this machine will let the Edge restart it, without restarting anything.
+// picus-edge user when a restart helper is configured: it tells, for every unit the scope names
+// exactly, whether the helper will let the Edge restart it, without restarting anything.
 const CheckActionsCommand = "check-actions"
 
-// CheckActionUnits writes one line per unit of scope.Units to out: "ok <unit>", "denied <unit>",
-// or "unknown <unit>: <why>" (a wildcard pattern cannot be checked ahead: "unknown <pattern>:
-// wildcard"). With helper set it asks the restart helper (checkViaHelper); otherwise it asks polkit
-// about this process: pkcheck --action-id org.freedesktop.systemd1.manage-units --process <own pid>
-// --detail unit <unit> --detail verb restart (exit 0: ok; 1, 2 or 3: denied; pkcheck missing:
-// unknown). It returns 0 when none is denied, 1 otherwise.
+// CheckActionUnits asks the restart helper and writes one line per unit of scope.Units to out:
+// "ok <unit>", "denied <unit>", or "unknown <unit>: <why>" (a wildcard pattern cannot be checked
+// ahead: "unknown <pattern>: wildcard"). It returns 0 when none is denied, 1 otherwise.
+// With no helper it writes nothing and returns 0: the installer checks polkit as root against the
+// Edge process because only trusted callers may supply details.
 func CheckActionUnits(ctx context.Context, scope actioncatalog.Scope, helper string, out io.Writer) int {
+	if helper == "" {
+		return 0
+	}
 	result := 0
 	for _, unit := range scope.Units {
 		if strings.HasSuffix(unit, "*") {
@@ -168,25 +172,7 @@ func CheckActionUnits(ctx context.Context, scope actioncatalog.Scope, helper str
 			continue
 		}
 		checkCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-		var allowed bool
-		var err error
-		if helper != "" {
-			allowed, err = checkViaHelper(checkCtx, helper, unit)
-		} else {
-			output := &cappedBuffer{limit: helperOutputMax}
-			code, _ := runOne(checkCtx, []string{"pkcheck", "--action-id", "org.freedesktop.systemd1.manage-units",
-				"--process", strconv.Itoa(os.Getpid()), "--detail", "unit", unit, "--detail", "verb", "restart"}, output)
-			switch {
-			case checkCtx.Err() != nil:
-				err = checkCtx.Err()
-			case code == 0:
-				allowed = true
-			case code == 1 || code == 2 || code == 3:
-			default:
-				message, _ := output.result()
-				err = fmt.Errorf("pkcheck exited %d: %s", code, strings.Join(strings.Fields(message), " "))
-			}
-		}
+		allowed, err := checkViaHelper(checkCtx, helper, unit)
 		cancel()
 		switch {
 		case err != nil:

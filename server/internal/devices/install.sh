@@ -366,6 +366,9 @@ CAPS_COMMENT="# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE map listening sockets to 
 [ -z "$CERTS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --inspect-cert-targets \"$INSPECT_CERT_TARGETS\""
 
 ACTION_HELPER=""
+# Stop the socket and all connection instances before replacing or removing the old allowlist.
+systemctl stop picus-edge-restart.socket >/dev/null 2>&1 || true
+systemctl stop 'picus-edge-restart@*.service' >/dev/null 2>&1 || true
 if [ -n "$ACTION_UNITS" ] && [ "$SYSTEMD_VERSION" -lt 226 ]; then
   cat > "$TMP" <<EOF
 [Unit]
@@ -401,7 +404,6 @@ EOF
   ACTION_HELPER=/run/picus-edge-restart.sock
   EXEC_ARGS="$EXEC_ARGS --action-helper $ACTION_HELPER"
 else
-  systemctl stop picus-edge-restart.socket >/dev/null 2>&1 || true
   systemctl disable picus-edge-restart.socket >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/picus-edge-restart.socket /etc/systemd/system/picus-edge-restart@.service
 fi
@@ -588,14 +590,39 @@ systemctl enable picus-edge.service
 systemctl restart picus-edge.service
 if [ -n "$ACTION_UNITS" ]; then
   echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
-  set -- check-actions --action-units "$ACTION_UNITS"
-  [ -z "$ACTION_HELPER" ] || set -- "$@" --action-helper "$ACTION_HELPER"
-  if command -v runuser >/dev/null 2>&1; then
-    runuser -u "$USER_NAME" -- "$BIN" "$@" > "$TMP" 2>&1 || true
-  elif command -v su >/dev/null 2>&1; then
-    su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@" > "$TMP" 2>&1 || true
+  if [ "$SYSTEMD_VERSION" -lt 226 ]; then
+    set -- check-actions --action-units "$ACTION_UNITS"
+    [ -z "$ACTION_HELPER" ] || set -- "$@" --action-helper "$ACTION_HELPER"
+    if command -v runuser >/dev/null 2>&1; then
+      runuser -u "$USER_NAME" -- "$BIN" "$@" > "$TMP" 2>&1 || true
+    elif command -v su >/dev/null 2>&1; then
+      su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@" > "$TMP" 2>&1 || true
+    else
+      printf '%s\n' "unknown: 找不到 runuser 或 su，无法以 $USER_NAME 检查授权" > "$TMP"
+    fi
   else
-    printf '%s\n' "unknown: 找不到 runuser 或 su，无法以 $USER_NAME 检查授权" > "$TMP"
+    # Only root may supply polkit details; check the Edge process rather than the installer.
+    pid=$(systemctl show -p MainPID picus-edge.service)
+    pid=${pid#MainPID=}
+    if [ -z "$pid" ] || [ "$pid" = 0 ]; then
+      printf '%s\n' "unknown: picus-edge.service 主进程未运行，无法检查授权" > "$TMP"
+    else
+      printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
+        case "$unit" in
+          *\*) printf 'unknown %s: wildcard\n' "$unit"; continue ;;
+          *.service) ;;
+          *) unit=$unit.service ;;
+        esac
+        code=0
+        pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
+          --detail unit "$unit" --detail verb restart >/dev/null 2>&1 || code=$?
+        case "$code" in
+          0) printf 'ok %s\n' "$unit" ;;
+          1 | 2 | 3) printf 'denied %s\n' "$unit" ;;
+          *) printf 'unknown %s: pkcheck exited %s\n' "$unit" "$code" ;;
+        esac
+      done > "$TMP"
+    fi
   fi
   while IFS= read -r line; do
     printf '  %s\n' "$line"

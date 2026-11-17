@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/edge"
@@ -50,7 +51,16 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(exitUsage)
 		}
-		os.Exit(edge.RunRestartHelper(os.Stdin, os.Stdout, scope))
+		if err := syscall.SetNonblock(syscall.Stdin, true); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitFailure)
+		}
+		socket := os.NewFile(uintptr(syscall.Stdin), "socket")
+		if err := socket.SetReadDeadline(time.Now().Add(edge.HelperRequestWait)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitFailure)
+		}
+		os.Exit(edge.RunRestartHelper(socket, os.Stdout, scope))
 	}
 	os.Exit(run(os.Args[1:]))
 }
@@ -181,7 +191,7 @@ func run(args []string) int {
 	if cmd == edge.CheckActionsCommand {
 		return edge.CheckActionUnits(ctx, scope, *actionHelper, os.Stdout)
 	}
-	if cmd == "run" {
+	if cmd == "run" && *actionHelper != "" {
 		var checks bytes.Buffer
 		edge.CheckActionUnits(ctx, scope, *actionHelper, &checks)
 		for _, line := range strings.Split(checks.String(), "\n") {

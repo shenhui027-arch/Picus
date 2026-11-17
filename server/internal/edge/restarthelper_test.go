@@ -44,7 +44,7 @@ func TestRestartHelper(t *testing.T) {
 	socket := helperSocket(t, "app.service,web-*")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for unit, want := range map[string]bool{"app.service": true, "app": true, "web-1.service": true, "db.service": false, "picus-edge.service": false, "../x": false} {
+	for unit, want := range map[string]bool{"app.service": true, "app": true, "web-1.service": true, "db.service": false, "picus-edge.service": false, "../x": false, "app.service.service": false} {
 		if ok, err := checkViaHelper(ctx, socket, unit); err != nil || ok != want {
 			t.Errorf("check %s: %v %v, want %v", unit, ok, err, want)
 		}

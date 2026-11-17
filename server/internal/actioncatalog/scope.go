@@ -104,7 +104,8 @@ func (s Scope) AllowsUnit(unit string) bool {
 			}
 			continue
 		}
-		if unit == p || unit == p+serviceSuffix {
+		// Only add the suffix to bare names: app.service must not allow app.service.service.
+		if unit == p || !strings.HasSuffix(p, serviceSuffix) && unit == p+serviceSuffix {
 			return true
 		}
 	}
