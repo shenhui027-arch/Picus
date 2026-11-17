@@ -104,19 +104,6 @@ export interface IncidentFilter {
   page: number;
 }
 
-export function useIncidents(filter: IncidentFilter) {
-  const params = new URLSearchParams({ page: String(filter.page), page_size: String(pageSize) });
-  if (filter.status) params.set('status', filter.status);
-  if (filter.severity) params.set('severity', filter.severity);
-  return useQuery({
-    queryKey: ['incidents', 'list', filter],
-    queryFn: () => api<{ items: Incident[]; total: number }>(`/incidents?${params}`),
-    refetchInterval: refreshMs,
-    placeholderData: keepPreviousData,
-    retry: false,
-  });
-}
-
 /** Fault groups, newest activity first, filtered like the incident list. */
 export function useIncidentGroups(filter: IncidentFilter) {
   const params = new URLSearchParams({ page: String(filter.page), page_size: String(pageSize) });
