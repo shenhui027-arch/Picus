@@ -1,0 +1,16 @@
+{
+  "useful": "有用",
+  "notUseful": "沒用",
+  "undoWith": "更正：{{correction}}（點選撤銷）",
+  "undo": "撤銷反饋",
+  "correction": "哪裡不對（可選）",
+  "send": "提交",
+  "errors": {
+    "reply_not_found": "回答不存在",
+    "report_not_found": "報告不存在",
+    "conversation_not_found": "會話不存在",
+    "not_found": "還沒有給過反饋",
+    "invalid": "反饋內容無效",
+    "correction_too_long": "更正最多 {{max}} 字，現在是 {{size}} 字"
+  }
+}

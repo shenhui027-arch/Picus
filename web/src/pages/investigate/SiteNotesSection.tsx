@@ -66,6 +66,50 @@ function NotesForm({ saved, admin }: { saved: SiteNotes; admin: boolean }) {
   );
 }
 
+interface Candidate {
+  id: number;
+  content: string;
+  created_by: string;
+  created_by_name: string;
+  created_at: string;
+}
+
+/** Corrections people gave conversation replies, waiting for an administrator to merge them into the notes or dismiss them. */
+function Candidates({ admin }: { admin: boolean }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'notes' });
+  const client = useQueryClient();
+  const list = useQuery({ queryKey: ['site-notes', 'candidates'], queryFn: () => api<{ items: Candidate[] }>('/site-notes/candidates'), retry: false });
+  const act = useMutation({
+    mutationFn: ({ id, action }: { id: number; action: 'merge' | 'dismiss' }) => api<SiteNotes | undefined>(`/site-notes/candidates/${id}/${action}`, { method: 'POST' }),
+    onSuccess: notes => {
+      if (notes) client.setQueryData(['site-notes'], notes);
+      void client.invalidateQueries({ queryKey: ['site-notes', 'candidates'] });
+    },
+  });
+  const items = list.data?.items ?? [];
+  if (items.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2 border-t border-line px-4 py-4">
+      <h3 className="m-0 text-[13px] font-medium">{t('candidates', { count: items.length })}</h3>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {items.map(item => (
+          <li key={item.id} className="ui-reveal flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-line bg-panel-2 px-3 py-2 text-[13px]">
+            <p className="m-0 min-w-0 flex-1 whitespace-pre-wrap break-words">{item.content}</p>
+            <span className="text-xs text-dim">{t('candidateFrom', { who: item.created_by_name || item.created_by, at: new Date(item.created_at).toLocaleString() })}</span>
+            {admin && (
+              <span className="flex gap-1.5">
+                <Button size="sm" variant="primary" disabled={act.isPending} onClick={() => act.mutate({ id: item.id, action: 'merge' })}>{t('merge')}</Button>
+                <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate({ id: item.id, action: 'dismiss' })}>{t('dismiss')}</Button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {act.isError && <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{act.error.message}</p>}
+    </div>
+  );
+}
+
 /** Settings → site notes: what the agent is told about this environment in every conversation, investigation and workflow AI step. */
 export function SiteNotesSection() {
   const { t } = useTranslation('investigate', { keyPrefix: 'notes' });
@@ -85,6 +129,7 @@ export function SiteNotesSection() {
           </EmptyState>
         )}
         {notes.data && <NotesForm key={notes.data.updated_at ?? ''} saved={notes.data} admin={admin} />}
+        {notes.data && <Candidates admin={admin} />}
       </Panel>
     </div>
   );

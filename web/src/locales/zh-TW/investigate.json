@@ -173,7 +173,10 @@
     "not_pending": "只有「待確認」的報告可以確認或否定，這份報告的狀態已經變了，請重新整理",
     "not_reviewed": "只有已確認或已否定的報告可以撤銷，這份報告的狀態已經變了，請重新整理",
     "notes_too_long": "環境說明超過長度上限，請精簡後再儲存",
-    "notes_invalid": "內容不是有效的文本"
+    "notes_invalid": "內容不是有效的文本",
+    "candidate_too_long": "併入後環境說明有 {{size}} 位元組，超過上限 {{max}} 位元組，請先精簡",
+    "candidate_not_found": "這條更正已不存在",
+    "candidate_handled": "這條更正已經處理過了，請重新整理"
   },
   "logEvidence": {
     "open": "在日誌頁開啟",
@@ -283,7 +286,11 @@
     "saved": "已儲存",
     "loading": "正在載入…",
     "loadFailed": "讀取環境說明失敗",
-    "retry": "重試"
+    "retry": "重試",
+    "candidates": "來自對話反饋的更正（{{count}}）",
+    "candidateFrom": "{{who}} · {{at}}",
+    "merge": "併入",
+    "dismiss": "忽略"
   },
   "pastCases": {
     "title": "參考的歷史案例",

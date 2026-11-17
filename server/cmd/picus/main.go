@@ -24,6 +24,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/devices"
+	"picus/internal/feedback"
 	"picus/internal/home"
 	"picus/internal/httpapi"
 	"picus/internal/imbot"
@@ -190,6 +191,8 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
 	investigateModule.SetSiteNotes(siteNotesModule.Section)
 	investigateModule.SetCaseStore(knowledgeModule)
+	// People's word on replies and reports: corrections of reports become cases, of replies site note candidates.
+	feedbackModule := feedback.New(pool, feedback.Deps{Conversations: assistantModule, Reports: investigateModule, Cases: knowledgeModule, Notes: siteNotesModule}, log)
 	investigateModule.Watch(incidentService)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
@@ -274,6 +277,7 @@ func run(log *slog.Logger, path string) error {
 		mcpModule,
 		investigateModule,
 		siteNotesModule,
+		feedbackModule,
 		topologyModule,
 		sources,
 		accounts.New(authService, log),

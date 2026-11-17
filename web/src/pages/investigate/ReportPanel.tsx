@@ -10,6 +10,7 @@ import { failureText, retryParams } from '../assistant/retry';
 import { ProcessTurns } from './ProcessTurns';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
+import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { CopyButton, Expand } from '../mcp/parts';
 import {
   isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById, useUnreview,
@@ -447,6 +448,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
             </span>
           </Tooltip>
         )}
+        {(complete || status === 'inconclusive') && <ReportFeedback reportId={report.id} />}
         {canOperate && (
           <span className={`flex flex-wrap items-center gap-2 ${ran ? '' : 'ml-auto'}`}>
             {status === 'pending' && (

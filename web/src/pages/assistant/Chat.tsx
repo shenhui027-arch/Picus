@@ -390,6 +390,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   } else {
     body = (
       <MessageList
+        conversationId={id === undefined || !/^\d+$/.test(id) ? undefined : Number(id)}
         messages={messages}
         liveId={live?.assistant.id ?? (tail.length > 0 ? -2 : null)}
         notices={live?.notices ?? []}

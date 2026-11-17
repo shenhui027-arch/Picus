@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
@@ -45,6 +46,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Module { return &Module{pool: po
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/site-notes", "viewer", m.get)
 	r.Handle("PUT /api/v1/site-notes", "admin", m.put)
+	r.Handle("GET /api/v1/site-notes/candidates", "viewer", m.candidates)
+	r.Handle("POST /api/v1/site-notes/candidates/{id}/merge", "admin", m.merge)
+	r.Handle("POST /api/v1/site-notes/candidates/{id}/dismiss", "admin", m.dismiss)
 }
 
 // Load reads the notes.
@@ -123,13 +127,22 @@ func (m *Module) Save(ctx context.Context, user auth.User, content string) (Note
 		return Notes{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	n, err := saveIn(ctx, tx, user, content, map[string]any{"bytes": len(content)})
+	if err != nil {
+		return Notes{}, err
+	}
+	return n, tx.Commit(ctx)
+}
+
+// saveIn replaces the notes in tx, with an audit record carrying detail.
+func saveIn(ctx context.Context, tx pgx.Tx, user auth.User, content string, detail map[string]any) (Notes, error) {
 	n := Notes{MaxBytes: MaxBytes}
 	if err := tx.QueryRow(ctx, `UPDATE site_notes SET content = $1, updated_by = $2, updated_at = now() WHERE id = 1
 		RETURNING content, updated_by, updated_at`, content, user.Username).Scan(&n.Content, &n.UpdatedBy, &n.UpdatedAt); err != nil {
 		return Notes{}, fmt.Errorf("save site notes: %w", err)
 	}
-	if err := auth.AuditDetailIn(ctx, tx, user.Username, "site_notes.update", "site_notes", map[string]any{"bytes": len(content)}); err != nil {
+	if err := auth.AuditDetailIn(ctx, tx, user.Username, "site_notes.update", "site_notes", detail); err != nil {
 		return Notes{}, err
 	}
-	return n, tx.Commit(ctx)
+	return n, nil
 }
