@@ -48,10 +48,12 @@ func (e conflictError) Error() string { return e.text }
 // leaves earlier groups applied; Alertmanager retries the whole body and the repeats are no-ops.
 func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
 	groups, err := payload.groups(func(alert webhookAlert, older []string) (string, error) {
-		// Only an incident still going on: one that recovered is not reopened under its old key.
+		// Only an incident not closed whose copy of this alert is still firing: what the alert does next
+		// (recover, repeat, fire again) belongs there, whatever a person marked the incident meanwhile.
+		// Once its copy recovered, the alert goes by its rule and object, so the older incident is not reopened.
 		var key string
 		err := s.pool.QueryRow(ctx, `SELECT i.group_key FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
-			WHERE a.fingerprint = $1 AND i.group_key = ANY($2) AND i.status IN ('firing', 'acknowledged') LIMIT 1`,
+			WHERE a.fingerprint = $1 AND a.status = 'firing' AND i.group_key = ANY($2) AND i.status <> 'closed' LIMIT 1`,
 			alert.Fingerprint, older).Scan(&key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil
@@ -61,9 +63,19 @@ func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
 	if err != nil {
 		return fmt.Errorf("route alerts: %w", err)
 	}
+	// The topology is read before any transaction: reading it borrows another connection, which must
+	// not happen while this one holds the fault groups' lock.
+	// A body of recoveries only opens nothing and needs no topology.
+	f := fuser{cfg: s.fusion}
+	for _, alert := range payload.Alerts {
+		if alert.Status != "resolved" {
+			f = s.fuser(ctx)
+			break
+		}
+	}
 	for _, group := range groups {
 		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			return s.ingestGroup(ctx, tx, payload, group)
+			return s.ingestGroup(ctx, tx, f, payload, group)
 		}); err != nil {
 			return fmt.Errorf("group %q: %w", group.key, err)
 		}
@@ -71,7 +83,7 @@ func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
 	return nil
 }
 
-func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPayload, group alertGroup) error {
+func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload webhookPayload, group alertGroup) error {
 	// The legacy key also serialises groups sharing an incident opened before the upgrade.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, group.legacyKey); err != nil {
 		return fmt.Errorf("lock group key: %w", err)
@@ -80,8 +92,10 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 	if err != nil {
 		return err
 	}
-	if group.identity != "" && (!found || inc.Status == StatusResolved) {
-		// The older incident ended meanwhile: the alerts go by their rule and object after all.
+	if group.identity != "" && !found {
+		// The older incident was closed meanwhile: the alerts go by their rule and object after all. One
+		// still there, even marked recovered by a person, keeps them: classifyFiring tells a repeat
+		// from a new firing.
 		group.key, group.legacyKey, group.identity = group.identity, group.identity, ""
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, group.key); err != nil {
 			return fmt.Errorf("lock group key: %w", err)
@@ -181,7 +195,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 	}
 
 	if changeKind != "" {
-		if err := s.fuse(ctx, tx, inc.ID, changeKind == ChangeReopened); err != nil {
+		if err := s.fuse(ctx, tx, f, inc.ID, changeKind == ChangeReopened); err != nil {
 			return err
 		}
 		if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
@@ -195,7 +209,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			return err
 		}
 		if (inc.Status == StatusFiring || inc.Status == StatusAcknowledged) && inc.FiringCount == 0 {
-			if err := endEpisode(ctx, tx, inc.ID, recoveredAt); err != nil {
+			if err := endEpisode(ctx, tx, inc.ID, recoveredAt, endedByAlert); err != nil {
 				return err
 			}
 			if err := setStatus(ctx, tx, inc.ID, StatusResolved); err != nil {
@@ -273,7 +287,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			case StatusClosed:
 				return conflictError{"closed_cannot_resolve", "事件已关闭，不能标记为已恢复"}
 			}
-			if err := endEpisode(ctx, tx, id, time.Time{}); err != nil {
+			if err := endEpisode(ctx, tx, id, time.Time{}, endedByManual); err != nil {
 				return err
 			}
 			if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
@@ -284,7 +298,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if inc.Status == StatusClosed {
 				return conflictError{"already_closed", "事件已经关闭"}
 			}
-			if err := endEpisode(ctx, tx, id, time.Time{}); err != nil {
+			if err := endEpisode(ctx, tx, id, time.Time{}, endedByManual); err != nil {
 				return err
 			}
 			if err := setStatus(ctx, tx, id, StatusClosed); err != nil {

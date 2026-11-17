@@ -29,11 +29,17 @@ var objectLabels = []struct {
 }{
 	{ObjectPod, []string{"pod", "pod_name"}, true},
 	{ObjectWorkload, []string{"deployment", "statefulset", "daemonset"}, true},
-	{ObjectService, []string{"service", "service_name"}, false},
+	{ObjectService, []string{"service", "service_name"}, true},
 	{ObjectHost, []string{"host", "hostname", "host_name", "nodename", "node"}, false},
 	{ObjectInstance, []string{"instance"}, false},
 	{ObjectDevice, []string{"device"}, false},
 }
+
+// The labels that scope an object's name: the same name in another cluster or namespace is another object.
+const (
+	clusterLabel   = "cluster"
+	namespaceLabel = "namespace"
+)
 
 // Object is what an alert points at.
 type Object struct {
@@ -49,34 +55,81 @@ func (o Object) Key() string {
 	return o.Kind + ":" + strings.ToLower(o.Name)
 }
 
-// objectOf works out what the labels point at; Kind is empty when nothing tells.
-func objectOf(labels map[string]string) Object {
+// objectPart is one kind of object an alert names, by the first label of that kind it carries.
+type objectPart struct {
+	kind  string
+	value string // as the label gives it, without any namespace
+}
+
+// objectParts lists every kind of object the labels name, most specific first.
+func objectParts(labels map[string]string) []objectPart {
+	var out []objectPart
 	for _, k := range objectLabels {
 		for _, label := range k.labels {
-			value := strings.TrimSpace(labels[label])
-			if value == "" {
-				continue
+			if value := strings.TrimSpace(labels[label]); value != "" {
+				out = append(out, objectPart{kind: k.kind, value: value})
+				break
 			}
-			if k.scoped {
-				if ns := strings.TrimSpace(labels["namespace"]); ns != "" {
-					value = ns + "/" + value
-				}
-			}
-			return Object{Kind: k.kind, Name: value}
 		}
 	}
-	return Object{}
+	return out
+}
+
+func scopedKind(kind string) bool {
+	for _, k := range objectLabels {
+		if k.kind == kind {
+			return k.scoped
+		}
+	}
+	return false
+}
+
+// objectOf works out what the labels point at: the most specific object they name. Kind is empty
+// when nothing tells.
+func objectOf(labels map[string]string) Object {
+	parts := objectParts(labels)
+	if len(parts) == 0 {
+		return Object{}
+	}
+	value := parts[0].value
+	if scopedKind(parts[0].kind) {
+		if ns := strings.TrimSpace(labels[namespaceLabel]); ns != "" {
+			value = ns + "/" + value
+		}
+	}
+	return Object{Kind: parts[0].kind, Name: value}
+}
+
+// bareName is the object's name without the namespace objectOf put in front of it.
+func bareName(o Object, labels map[string]string) string {
+	if ns := strings.TrimSpace(labels[namespaceLabel]); ns != "" && scopedKind(o.Kind) {
+		return strings.TrimPrefix(o.Name, ns+"/")
+	}
+	return o.Name
 }
 
 // ruleOf names the alert rule; empty when the alert carries no name.
 func ruleOf(labels map[string]string) string { return strings.TrimSpace(labels["alertname"]) }
 
-// identityKey is the group key of an incident about one rule on one object; empty when either is unknown.
-func identityKey(rule string, object Object) string {
-	if rule == "" || object.Kind == "" {
+// identityKey is the group key of an incident about one rule on one object; empty when either is
+// unknown. It holds the cluster and namespace the alert is in and every kind of object it names, not
+// only the most specific: a coarse label (an exporter's own service label, say) shared by alerts
+// about different machines must not make them one incident.
+func identityKey(rule string, labels map[string]string) string {
+	parts := objectParts(labels)
+	if rule == "" || len(parts) == 0 {
 		return ""
 	}
-	encoded, _ := json.Marshal([]string{rule, object.Key()})
+	fields := []string{rule}
+	for _, scope := range []string{clusterLabel, namespaceLabel} {
+		if v := strings.TrimSpace(labels[scope]); v != "" {
+			fields = append(fields, scope+"="+strings.ToLower(v))
+		}
+	}
+	for _, p := range parts {
+		fields = append(fields, p.kind+"="+strings.ToLower(p.value))
+	}
+	encoded, _ := json.Marshal(fields)
 	return "obj:" + string(encoded)
 }
 

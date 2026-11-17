@@ -168,10 +168,16 @@ type Investigation struct {
 // reopened incident joins the group of the most related incident that is going on or recovered less
 // than Window ago, when the score of their relation reaches Threshold; otherwise it is a group of its own.
 type Fusion struct {
-	Window    time.Duration `yaml:"window"`    // how long after recovering an incident still draws related ones; also "close in time"
+	// Window is how long after recovering an incident still draws related ones, and what "close in time"
+	// is: a topology or peer relation between incidents that started further apart counts half.
+	Window    time.Duration `yaml:"window"`
 	Hops      int           `yaml:"hops"`      // topology hops within which two objects count as related
 	Threshold int           `yaml:"threshold"` // the score at which two incidents are one fault
-	// PeerLabels name a group of peers (a cluster, a replica set): two objects carrying the same value are members of one group.
+	// MergeThreshold is the score at which an incident related to more than one group merges the others
+	// into the one it joins; under Threshold it acts as Threshold.
+	MergeThreshold int `yaml:"merge_threshold"`
+	// PeerLabels name a group of peers (a replica set, a workload): two objects carrying the same value, in the same
+	// namespace and cluster (both labels equal or both absent), are members of one group.
 	PeerLabels []string `yaml:"peer_labels"`
 	// SharedLabels only add a little each: they say the two are near each other, not that they are one fault.
 	SharedLabels []string      `yaml:"shared_labels"`
@@ -305,8 +311,8 @@ func Defaults() Config {
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5},
-		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50,
-			PeerLabels:   []string{"cluster", "cluster_name", "replicaset", "replica_set", "statefulset", "deployment"},
+		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
+			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
 			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
@@ -538,6 +544,7 @@ func (c *Config) finish() error {
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},
 		{"fusion.hops", c.Fusion.Hops, 1, 4},
 		{"fusion.threshold", c.Fusion.Threshold, 1, 1000},
+		{"fusion.merge_threshold", c.Fusion.MergeThreshold, 1, 1000},
 		{"fusion.flapping_count", c.Fusion.FlappingCount, 2, 1000},
 		{"agent.verdicts.metric_deviation_percent", c.Agent.Verdicts.MetricDeviationPercent, 1, 1000},
 		{"agent.verdicts.log_warn_lines", c.Agent.Verdicts.LogWarnLines, 0, 1000000},

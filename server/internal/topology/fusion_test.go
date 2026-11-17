@@ -1,10 +1,12 @@
 package topology
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
 	"picus/internal/incidents"
+	"picus/internal/topology/discover"
 )
 
 // fusionFixture: two applications of services on hosts behind one switch, a database on a host,
@@ -42,7 +44,9 @@ func fusionFixture() *fusionView {
 	f.edge(111, 9, 10, "belongs_to", nil, 0)
 	f.edge(112, 12, 11, "belongs_to", nil, 0)
 	f.edge(113, 13, 11, "belongs_to", nil, 0)
-	return &fusionView{g: build(f.snap, staleAfter, true, true)}
+	f.snap.nodes[3].Attrs[discover.AttrAddress] = "0.0.0.0:5432" // pg
+	f.snap.nodes[11].Attrs[discover.AttrKubeNamespace] = "jobs"  // wl-1
+	return newFusionView(build(f.snap, staleAfter, true, true), nil)
 }
 
 func TestFusionLinks(t *testing.T) {
@@ -62,7 +66,8 @@ func TestFusionLinks(t *testing.T) {
 		{"service on its host", 9, 6, incidents.LinkRunsOn, 1, 1, []string{"worker", "host-b"}},
 		{"host under a service", 5, 2, incidents.LinkRunsOn, 1, -1, []string{"host-a", "api"}},
 		{"middleware under a service", 4, 3, incidents.LinkCalls, 1, -1, []string{"pg", "db-svc"}},
-		{"host under the middleware's caller", 7, 3, incidents.LinkRunsOn, 2, -1, []string{"host-db", "pg", "db-svc"}},
+		// Runs-on and depends-on on one walk: as close as the looser of the two.
+		{"host under the middleware's caller", 7, 3, incidents.LinkCalls, 2, -1, []string{"host-db", "pg", "db-svc"}},
 		{"two services on one host", 1, 2, incidents.LinkCalls, 1, 1, []string{"web", "api"}},
 		{"host and its switch", 6, 8, incidents.LinkNetwork, 1, 1, []string{"host-b", "sw1"}},
 		{"switch and a service on a host behind it", 8, 9, incidents.LinkNetwork, 2, -1, []string{"sw1", "host-b", "worker"}},
@@ -70,6 +75,10 @@ func TestFusionLinks(t *testing.T) {
 		got := v.Link([]int64{c.a}, []int64{c.b}, 2)
 		if got.Kind != c.kind || got.Hops != c.hops || got.Toward != c.toward || !reflect.DeepEqual(got.Path, c.path) {
 			t.Errorf("%s: got %+v", c.name, got)
+		}
+		// Asked again, the view answers from memory, the same.
+		if again := v.Link([]int64{c.a}, []int64{c.b}, 2); !reflect.DeepEqual(again, got) {
+			t.Errorf("%s again: got %+v", c.name, again)
 		}
 	}
 
@@ -84,7 +93,7 @@ func TestFusionLinks(t *testing.T) {
 	f.edge(11, 2, 3, "runs_on", nil, 0)
 	f.edge(12, 5, 4, "depends_on", nil, 0)
 	f.edge(13, 2, 4, "depends_on", nil, 0)
-	v2 := &fusionView{g: build(f.snap, staleAfter, true, true)}
+	v2 := newFusionView(build(f.snap, staleAfter, true, true), nil)
 	if got := v2.Link([]int64{1}, []int64{2}, 2); got.Kind != incidents.LinkCoLocated || got.Toward != 0 {
 		t.Errorf("co-located: %+v", got)
 	}
@@ -114,21 +123,67 @@ func TestFusionLinks(t *testing.T) {
 	}
 }
 
+// A node reached first on a walk that went down is reached again, later, on one that did not: only
+// the second may go on up.
+func TestFusionLinkVisitsEachWay(t *testing.T) {
+	f := newFixture()
+	f.node(1, "service", "s", 0)
+	f.node(2, "service", "x", 0)
+	f.node(3, "service", "m", 0)
+	f.node(4, "service", "t", 0)
+	f.edge(10, 1, 2, "calls", nil, 0) // s calls x
+	f.edge(11, 2, 3, "calls", nil, 0) // x calls m
+	f.edge(12, 3, 1, "calls", nil, 0) // m calls s: from s, m is one step down
+	f.edge(13, 3, 4, "calls", nil, 0) // m calls t
+	v := newFusionView(build(f.snap, staleAfter, true, true), nil)
+	got := v.Link([]int64{1}, []int64{4}, 3)
+	if got.Kind != incidents.LinkCalls || got.Hops != 3 || got.Toward != 1 || !reflect.DeepEqual(got.Path, []string{"s", "x", "m", "t"}) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// What nearly everything depends on is no common dependency: two of its callers are not related
+// through it, though each is related to it.
+func TestFusionLinkSkipsBusyDependencies(t *testing.T) {
+	f := newFixture()
+	f.node(1, "middleware", "registry", 0)
+	for i := int64(2); i <= 2+maxSharedDependents; i++ {
+		f.node(i, "service", fmt.Sprintf("svc-%d", i), 0)
+		f.edge(100+i, i, 1, "depends_on", nil, 0)
+	}
+	v := newFusionView(build(f.snap, staleAfter, true, true), nil)
+	if got := v.Link([]int64{2}, []int64{3}, 2); got.Kind != "" {
+		t.Errorf("through a busy dependency: %+v", got)
+	}
+	if got := v.Link([]int64{2}, []int64{1}, 2); got.Kind != incidents.LinkCalls || got.Hops != 1 {
+		t.Errorf("to the dependency itself: %+v", got)
+	}
+}
+
 func TestFusionLocate(t *testing.T) {
 	v := fusionFixture()
-	v.aliases = []aliasRow{{NodeID: 6, Type: "ip", Value: "10.0.0.6"}}
+	v.aliases = []aliasRow{{NodeID: 6, Type: "ip", Value: "10.0.0.6"}, {NodeID: 7, Type: "ip", Value: "10.0.0.7"}}
 	for _, c := range []struct {
-		name   string
-		labels map[string]string
-		want   []int64
+		name                  string
+		kind, namespace, what string
+		want                  []int64
 	}{
-		{"service", map[string]string{"service": "api"}, []int64{2}},
-		{"instance by address", map[string]string{"instance": "10.0.0.6:9100"}, []int64{6}},
-		{"node name", map[string]string{"nodename": "host-db"}, []int64{7}},
-		{"workload", map[string]string{"deployment": "wl-2", "namespace": "x"}, []int64{13}},
-		{"nothing known", map[string]string{"service": "elsewhere"}, nil},
+		{"service", incidents.ObjectService, "", "api", []int64{2}},
+		{"service in a namespace", incidents.ObjectService, "shop", "api", []int64{2}},
+		{"host by name", incidents.ObjectHost, "", "host-db", []int64{7}},
+		{"host by address", incidents.ObjectHost, "", "10.0.0.6", []int64{6}},
+		{"instance of a host", incidents.ObjectInstance, "", "10.0.0.6:9100", []int64{6}},
+		{"instance of a middleware", incidents.ObjectInstance, "", "10.0.0.7:5432", []int64{4}},
+		{"instance by host name", incidents.ObjectInstance, "", "host-db:5432", []int64{4}},
+		{"workload", incidents.ObjectWorkload, "x", "wl-2", []int64{13}},
+		{"workload in its namespace", incidents.ObjectWorkload, "jobs", "wl-1", []int64{12}},
+		{"workload in another namespace", incidents.ObjectWorkload, "web", "wl-1", nil},
+		// A pod is not in the stored graph; its node or instance labels do not stand for it.
+		{"pod", incidents.ObjectPod, "x", "api-7d9f", nil},
+		{"a host is not a service", incidents.ObjectService, "", "host-a", nil},
+		{"nothing known", incidents.ObjectService, "", "elsewhere", nil},
 	} {
-		got := v.Locate("", c.labels)
+		got := v.Locate(c.kind, c.namespace, c.what)
 		if len(got) == 0 && len(c.want) == 0 {
 			continue
 		}

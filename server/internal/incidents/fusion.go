@@ -17,7 +17,7 @@ import (
 //
 // The signals are generic: the same object, how the objects relate in the topology (one runs on the
 // other, calls or depends on it, both rely on one host or dependency, a network link), peer labels
-// naming one cluster or replica set, a few shared labels and closeness in time. Every membership
+// naming one replica set or workload, a few shared labels and closeness in time. Every membership
 // keeps why it was made.
 
 // Link kinds a TopologyView reports.
@@ -40,10 +40,12 @@ type Link struct {
 	Path   []string // node names from the first object to the second
 }
 
-// TopologyView is the topology as fusion reads it at one moment.
+// TopologyView is the topology as fusion reads it at one moment. Concurrent rounds share one.
 type TopologyView interface {
-	// Locate returns the nodes an incident's service and labels name; none when nothing matches.
-	Locate(service string, labels map[string]string) []int64
+	// Locate returns the nodes that are the object itself: kind is one of the Object kinds, name its
+	// name without namespace, namespace the alert's ("" when it has none). None when the object is
+	// not in the topology or its kind is not located (a pod): its relations are then unknown.
+	Locate(kind, namespace, name string) []int64
 	// Link is the closest relation between any node of a and any node of b within maxHops.
 	Link(a, b []int64, maxHops int) Link
 }
@@ -62,25 +64,59 @@ type Reason struct {
 
 // fusionItem is an incident as fusion weighs it.
 type fusionItem struct {
-	ID        int64
-	GroupID   int64
-	Source    string // its membership's source; "" before it has one
-	GroupKey  string
+	ID       int64
+	GroupID  int64
+	Source   string // its membership's source; "" before it has one
+	GroupKey string
+	Object   Object // what it is about; Kind empty when it merges the old way
+	// ObjectKey is the object within its cluster: the same name in another cluster is another object.
 	ObjectKey string
 	Service   string
 	Labels    map[string]string
 	Severity  string
 	Status    string
-	StartedAt time.Time
+	StartedAt time.Time // the start of its current episode
 	Flap      Flapping
 
 	nodes []int64 // in the topology; nil: not found there
 }
 
+// derive fills in what follows from the incident's object and labels.
+func (it *fusionItem) derive() {
+	if it.Labels == nil {
+		it.Labels = map[string]string{}
+	}
+	it.ObjectKey = it.Object.Key()
+	if it.ObjectKey != "" {
+		if c := strings.ToLower(strings.TrimSpace(it.Labels[clusterLabel])); c != "" {
+			it.ObjectKey += "@" + c
+		}
+	}
+}
+
+// sameObject is whether a and b are about one object: the same most specific object in the same
+// cluster, and no other kind of object both name differs (a service label an exporter puts on the
+// alerts of every machine it watches does not make two machines one object).
+func (it *fusionItem) sameObject(b *fusionItem) bool {
+	if it.ObjectKey == "" || it.ObjectKey != b.ObjectKey {
+		return false
+	}
+	other := map[string]string{}
+	for _, p := range objectParts(b.Labels) {
+		other[p.kind] = strings.ToLower(p.value)
+	}
+	for _, p := range objectParts(it.Labels) {
+		if v, ok := other[p.kind]; ok && v != strings.ToLower(p.value) {
+			return false
+		}
+	}
+	return true
+}
+
 // Flapping is how often the incident's rule and object fired lately.
 type Flapping struct {
 	Count          int  `json:"count"`           // times it started within the lookback, this one included
-	TypicalSeconds int  `json:"typical_seconds"` // the median of how long those that ended lasted; 0 when none ended
+	TypicalSeconds int  `json:"typical_seconds"` // the median of how long those that recovered by themselves lasted; 0 when none did
 	Flapping       bool `json:"flapping"`
 }
 
@@ -98,36 +134,56 @@ type relation struct {
 	unknown bool
 }
 
+// samePeerScope is whether equal values of a peer label name one group: a replica set is named
+// within its namespace and cluster, so both must be the same, or both absent.
+func samePeerScope(a, b map[string]string) bool {
+	return a[namespaceLabel] == b[namespaceLabel] && a[clusterLabel] == b[clusterLabel]
+}
+
 // pair scores how related a and b are. The strongest of the object, topology and peer signals
-// counts, the shared labels and closeness in time add to it.
+// counts, the shared labels and closeness in time add to it. A topology or peer relation between
+// incidents whose current episodes started more than the window apart counts half: an incident that
+// has gone on for long is not to draw in everything near it that starts alerting later.
 func (f fuser) pair(a, b *fusionItem) relation {
 	w := f.cfg.Weights
 	var r relation
 	structural := 0
 	var strongest Reason
-	consider := func(score int, reason Reason) {
+	consider := func(score int, reason Reason) bool {
 		if score > structural {
 			structural, strongest = score, reason
+			return true
 		}
+		return false
 	}
-	if a.ObjectKey != "" && a.ObjectKey == b.ObjectKey {
+	gap := a.StartedAt.Sub(b.StartedAt).Abs()
+	far := gap > f.cfg.Window
+	weigh := func(score int) int {
+		if far {
+			return score / 2
+		}
+		return score
+	}
+	same := a.sameObject(b)
+	if same {
 		consider(w.SameObject, Reason{Code: "same_object"})
 	}
 	if f.view != nil && len(a.nodes) > 0 && len(b.nodes) > 0 {
 		if link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops); link.Kind != "" {
-			score := f.linkScore(link)
-			if score > structural {
+			if consider(weigh(f.linkScore(link)), Reason{Code: link.Kind, Params: map[string]any{"hops": link.Hops, "path": link.Path}}) {
 				r.toward = link.Toward
 			}
-			consider(score, Reason{Code: link.Kind, Params: map[string]any{"hops": link.Hops, "path": link.Path}})
 		}
-	} else if a.ObjectKey == "" || a.ObjectKey != b.ObjectKey {
+	} else if !same {
 		r.unknown = true
 	}
-	if a.ObjectKey != b.ObjectKey || a.ObjectKey == "" {
+	peer := "" // the peer label that counted
+	if !same {
 		for _, label := range f.cfg.PeerLabels {
-			if v := a.Labels[label]; v != "" && v == b.Labels[label] {
-				consider(w.PeerLabel, Reason{Code: "peer_label", Params: map[string]any{"label": label, "value": v}})
+			if v := a.Labels[label]; v != "" && v == b.Labels[label] && samePeerScope(a.Labels, b.Labels) {
+				if consider(weigh(w.PeerLabel), Reason{Code: "peer_label", Params: map[string]any{"label": label, "value": v}}) {
+					peer = label
+				}
 				break
 			}
 		}
@@ -143,7 +199,11 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	r.reasons = append(r.reasons, strongest)
 	var shared []string
 	for _, label := range f.cfg.SharedLabels {
-		if v := a.Labels[label]; v != "" && v == b.Labels[label] && !slices.Contains(shared, label) {
+		// A peer label that already counted does not count again as a shared one.
+		if label == peer || slices.Contains(shared, label) {
+			continue
+		}
+		if v := a.Labels[label]; v != "" && v == b.Labels[label] {
 			shared = append(shared, label)
 		}
 	}
@@ -151,7 +211,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		r.score += min(len(shared)*w.SharedLabel, w.SharedMax)
 		r.reasons = append(r.reasons, Reason{Code: "shared_labels", Params: map[string]any{"labels": shared}})
 	}
-	if gap := a.StartedAt.Sub(b.StartedAt).Abs(); gap <= f.cfg.Window {
+	if !far {
 		r.score += w.CloseInTime
 		r.reasons = append(r.reasons, Reason{Code: "close_in_time", Params: map[string]any{"seconds": int(gap.Seconds())}})
 	}
@@ -197,9 +257,9 @@ func (f fuser) choose(inc *fusionItem, candidates []*fusionItem, groupStart map[
 	return all[0], true
 }
 
-// related is, for every group the incident is related enough to, its best relation there: the group
-// it joins first, then the others it ties to that group (they merge, so that the order alerts
-// arrive in does not decide which of them end up together).
+// related is, for every group the incident is related enough to, its best relation there, the best
+// first (as better orders them). The incident joins the first; fuse merges into it those of the
+// others it relates to at the merge threshold or above.
 func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map[int64]time.Time) []choice {
 	best := map[int64]choice{}
 	for _, c := range candidates {
@@ -242,21 +302,27 @@ func better(a, b choice, groupStart map[int64]time.Time) bool {
 // as the cause: alert rules wait for their condition to hold a while, and not all for as long.
 const causeLag = 2 * time.Minute
 
+// maxPairwise is the most members a group may have for its primary to be chosen by how they depend
+// on each other; a larger group (an alert storm) is decided by severity and start alone.
+const maxPairwise = 50
+
 // primary picks the member most likely to be the cause: the one the most other members depend on
 // (and that did not start alerting clearly after them), then the most severe, then the earliest.
 // A flapping member is the primary only when every member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	cause := map[int64]int{}
-	for i, a := range members {
-		for _, b := range members[i+1:] {
-			switch rel := f.pair(a, b); rel.toward {
-			case 1: // a depends on b
-				if !b.StartedAt.After(a.StartedAt.Add(causeLag)) {
-					cause[b.ID]++
-				}
-			case -1:
-				if !a.StartedAt.After(b.StartedAt.Add(causeLag)) {
-					cause[a.ID]++
+	if len(members) <= maxPairwise {
+		for i, a := range members {
+			for _, b := range members[i+1:] {
+				switch rel := f.pair(a, b); rel.toward {
+				case 1: // a depends on b
+					if !b.StartedAt.After(a.StartedAt.Add(causeLag)) {
+						cause[b.ID]++
+					}
+				case -1:
+					if !a.StartedAt.After(b.StartedAt.Add(causeLag)) {
+						cause[a.ID]++
+					}
 				}
 			}
 		}

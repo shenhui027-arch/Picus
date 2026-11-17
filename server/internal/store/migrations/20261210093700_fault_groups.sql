@@ -7,6 +7,10 @@ ALTER TABLE incidents
     ADD COLUMN object_kind TEXT NOT NULL DEFAULT '',
     ADD COLUMN object      TEXT NOT NULL DEFAULT '';
 
+-- The incidents a new one is weighed against: those going on, and those recovered a short while ago.
+CREATE INDEX incidents_active ON incidents (started_at DESC) WHERE status IN ('firing', 'acknowledged');
+CREATE INDEX incidents_recently_resolved ON incidents (resolved_at DESC) WHERE status = 'resolved';
+
 -- One row per time an incident started firing: its creation and every reopening. Counts how often
 -- the same rule and object fired lately and how long it lasted, to tell a flapping alert.
 CREATE TABLE incident_episodes (
@@ -14,12 +18,18 @@ CREATE TABLE incident_episodes (
     incident_id BIGINT NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
     group_key   TEXT NOT NULL,
     started_at  TIMESTAMPTZ NOT NULL,
-    ended_at    TIMESTAMPTZ
+    ended_at    TIMESTAMPTZ,
+    -- alert: its alerts recovered; manual: a person resolved or closed the incident. Only the first
+    -- says how long the condition lasted.
+    ended_by    TEXT CHECK (ended_by IN ('alert', 'manual'))
 );
 CREATE INDEX incident_episodes_key ON incident_episodes (group_key, started_at DESC);
 CREATE INDEX incident_episodes_incident ON incident_episodes (incident_id, id DESC);
-INSERT INTO incident_episodes (incident_id, group_key, started_at, ended_at)
-SELECT id, group_key, started_at, COALESCE(resolved_at, closed_at) FROM incidents;
+-- Who ended an existing incident is not recorded: a recovered one counts as ended by its alerts.
+INSERT INTO incident_episodes (incident_id, group_key, started_at, ended_at, ended_by)
+SELECT id, group_key, started_at, COALESCE(resolved_at, closed_at),
+       CASE WHEN resolved_at IS NOT NULL THEN 'alert' WHEN closed_at IS NOT NULL THEN 'manual' END
+  FROM incidents;
 
 -- A fault group strings together the incidents of one fault. Every incident is in exactly one;
 -- most groups hold a single incident.
@@ -45,14 +55,17 @@ CREATE TABLE fault_group_members (
 );
 CREATE INDEX fault_group_members_group ON fault_group_members (group_id);
 
--- A person took the incident out of the group: the rules never put it back there.
+-- A person took two incidents apart (one out of the group the other is in): the rules never put them
+-- together again, whichever groups they are in later. The smaller id first.
 CREATE TABLE fault_group_exclusions (
-    incident_id BIGINT NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
-    group_id    BIGINT NOT NULL REFERENCES fault_groups (id) ON DELETE CASCADE,
-    actor       TEXT NOT NULL,
-    at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (incident_id, group_id)
+    incident_a BIGINT NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
+    incident_b BIGINT NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
+    actor      TEXT NOT NULL,
+    at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (incident_a, incident_b),
+    CHECK (incident_a < incident_b)
 );
+CREATE INDEX fault_group_exclusions_b ON fault_group_exclusions (incident_b);
 
 -- What happened to a group: members joining and leaving, the primary changing and why.
 CREATE TABLE fault_group_log (
@@ -74,9 +87,17 @@ SELECT id, id, 'auto', created_at FROM incidents;
 SELECT setval(pg_get_serial_sequence('fault_groups', 'id'), GREATEST((SELECT max(id) FROM fault_groups), 1));
 
 -- +goose Down
+-- The code before this computes group keys from groupLabels and never the "obj:" keys of rule and
+-- object: an incident still open under such a key would stay open for ever (no alert finds it again)
+-- and its alerts would open a second incident beside it. Those incidents are closed instead, so the
+-- older code starts from incidents it can find.
+UPDATE incidents SET status = 'closed', closed_at = COALESCE(closed_at, now())
+ WHERE group_key LIKE 'obj:%' AND status <> 'closed';
 DROP TABLE fault_group_log;
 DROP TABLE fault_group_exclusions;
 DROP TABLE fault_group_members;
 DROP TABLE fault_groups;
 DROP TABLE incident_episodes;
+DROP INDEX incidents_recently_resolved;
+DROP INDEX incidents_active;
 ALTER TABLE incidents DROP COLUMN object, DROP COLUMN object_kind, DROP COLUMN rule;

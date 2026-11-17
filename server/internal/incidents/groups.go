@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,35 +64,40 @@ type GroupLog struct {
 // itemColumns read an incident as fusion weighs it: began is the start of its current episode.
 const itemColumns = `i.id, COALESCE(m.group_id, 0), COALESCE(m.source, ''), i.group_key, i.object_kind, i.object, i.service,
 	i.labels, i.severity, i.status,
-	COALESCE((SELECT max(e.started_at) FROM incident_episodes e WHERE e.incident_id = i.id), i.started_at)`
+	COALESCE((SELECT max(e.started_at) FROM incident_episodes e WHERE e.incident_id = i.id), i.started_at) AS began`
 
 func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
 	defer rows.Close()
 	var out []*fusionItem
 	for rows.Next() {
 		var it fusionItem
-		var kind, name string
-		if err := rows.Scan(&it.ID, &it.GroupID, &it.Source, &it.GroupKey, &kind, &name, &it.Service,
+		if err := rows.Scan(&it.ID, &it.GroupID, &it.Source, &it.GroupKey, &it.Object.Kind, &it.Object.Name, &it.Service,
 			&it.Labels, &it.Severity, &it.Status, &it.StartedAt); err != nil {
 			return nil, fmt.Errorf("scan fusion item: %w", err)
 		}
-		it.ObjectKey = Object{Kind: kind, Name: name}.Key()
-		if it.Labels == nil {
-			it.Labels = map[string]string{}
-		}
+		it.derive()
 		out = append(out, &it)
 	}
 	return out, rows.Err()
 }
 
-func loadItems(ctx context.Context, q db, where string, args ...any) ([]*fusionItem, error) {
+// queryItems reads the incidents the rest of the statement (WHERE, ORDER BY, LIMIT) picks.
+func queryItems(ctx context.Context, q db, rest string, args ...any) ([]*fusionItem, error) {
 	rows, err := q.Query(ctx, `SELECT `+itemColumns+` FROM incidents i
-		LEFT JOIN fault_group_members m ON m.incident_id = i.id WHERE `+where+` ORDER BY i.id`, args...)
+		LEFT JOIN fault_group_members m ON m.incident_id = i.id `+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("load fusion items: %w", err)
 	}
 	return scanItems(rows)
 }
+
+func loadItems(ctx context.Context, q db, where string, args ...any) ([]*fusionItem, error) {
+	return queryItems(ctx, q, `WHERE `+where+` ORDER BY i.id`, args...)
+}
+
+// maxCandidates is how many of the incidents going on or recovered lately a new incident is weighed
+// against at most: the latest to start, which an alert storm's new incidents are most likely related to.
+const maxCandidates = 500
 
 func seconds(d time.Duration) float64 { return d.Seconds() }
 
@@ -101,8 +107,10 @@ func (s *Service) loadFlapping(ctx context.Context, q db, items []*fusionItem) e
 	for _, it := range items {
 		keys = append(keys, it.GroupKey)
 	}
+	// Every start counts, but only an episode the alerts ended tells how long the condition lasts: one a
+	// person resolved or closed ended when they got to it.
 	rows, err := q.Query(ctx, `SELECT group_key, count(*),
-		percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at - started_at)) FILTER (WHERE ended_at IS NOT NULL)
+		percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at - started_at)) FILTER (WHERE ended_at IS NOT NULL AND ended_by = 'alert')
 		FROM incident_episodes e WHERE group_key = ANY($1)
 		  AND started_at > (SELECT max(started_at) FROM incident_episodes x WHERE x.group_key = e.group_key) - make_interval(secs => $2)
 		GROUP BY group_key`, keys, seconds(s.fusion.FlappingLookback))
@@ -134,6 +142,7 @@ func (s *Service) loadFlapping(ctx context.Context, q db, items []*fusionItem) e
 }
 
 // fuser reads the topology once for a round of fusion; an unreadable topology leaves relations unknown.
+// Call it before taking the fault groups' lock: it may read the database on a connection of its own.
 func (s *Service) fuser(ctx context.Context) fuser {
 	f := fuser{cfg: s.fusion}
 	if s.topology == nil {
@@ -153,16 +162,20 @@ func (f fuser) locate(items []*fusionItem) {
 		return
 	}
 	for _, it := range items {
-		if it.nodes == nil {
-			it.nodes = f.view.Locate(it.Service, it.Labels)
+		if it.nodes == nil && it.Object.Kind != "" {
+			it.nodes = f.view.Locate(it.Object.Kind, strings.TrimSpace(it.Labels[namespaceLabel]), bareName(it.Object, it.Labels))
 		}
 	}
 }
 
+// excludedBy is the condition that incident $1 and the member gm.incident_id were taken apart by a person.
+const excludedBy = `x.incident_a = LEAST($1, gm.incident_id) AND x.incident_b = GREATEST($1, gm.incident_id)`
+
 // fuse places an incident just opened or reopened into a fault group: the group of the incident it
 // is most related to, or a group of its own. A reopened incident stays where it is while its group
-// is still going on, and always when a person or an investigation put it there.
-func (s *Service) fuse(ctx context.Context, tx pgx.Tx, id int64, reopened bool) error {
+// is still going on, and always when a person or an investigation put it there. f was made before
+// the transaction took any lock (Service.fuser).
+func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopened bool) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
 		return fmt.Errorf("lock fault groups: %w", err)
 	}
@@ -171,7 +184,6 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, id int64, reopened bool) 
 		return err
 	}
 	self := selfs[0]
-	f := s.fuser(ctx)
 	if self.GroupID != 0 && reopened {
 		if self.Source != SourceAuto {
 			return s.refreshPrimary(ctx, tx, f, self.GroupID)
@@ -187,10 +199,12 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, id int64, reopened bool) 
 		}
 	}
 
-	candidates, err := loadItems(ctx, tx, `i.id <> $1 AND m.group_id IS NOT NULL AND m.group_id <> $2 AND i.status <> 'closed'
-		AND (i.status IN ('firing', 'acknowledged') OR i.resolved_at > now() - make_interval(secs => $3))
-		AND NOT EXISTS (SELECT 1 FROM fault_group_exclusions x WHERE x.incident_id = $1 AND x.group_id = m.group_id)
-		AND i.id IN (SELECT id FROM incidents ORDER BY id DESC LIMIT 1000)`, id, self.GroupID, seconds(s.fusion.Window))
+	// A group holding any incident a person took apart from this one is never where the rules put it.
+	candidates, err := queryItems(ctx, tx, `WHERE i.id <> $1 AND m.group_id <> $2
+		AND (i.status IN ('firing', 'acknowledged') OR (i.status = 'resolved' AND i.resolved_at > now() - make_interval(secs => $3)))
+		AND NOT EXISTS (SELECT 1 FROM fault_group_members gm JOIN fault_group_exclusions x ON `+excludedBy+`
+		                 WHERE gm.group_id = m.group_id)
+		ORDER BY began DESC, i.id DESC LIMIT $4`, id, self.GroupID, seconds(s.fusion.Window), maxCandidates)
 	if err != nil {
 		return err
 	}
@@ -212,11 +226,19 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, id int64, reopened bool) 
 	picks := f.related(self, candidates, groupStart)
 	switch {
 	case len(picks) > 0:
+		// The incident joins the group it relates to most strongly (equal scores: the group that started
+		// first, then the smaller ids), not simply the oldest one: a weak tie to an old group must not
+		// pull it, and the groups it bridges, away from where it clearly belongs. The other groups it
+		// relates to strongly enough, at the merge threshold, are merged into that one, so the order
+		// alerts arrive in does not decide which incidents end up together.
 		pick := picks[0]
 		if err := s.join(ctx, tx, id, pick.groupID, SourceAuto, &pick.relatedTo, pick.rel.score, pick.rel.reasons, "", self.StartedAt); err != nil {
 			return err
 		}
 		for _, other := range picks[1:] {
+			if other.rel.score < f.cfg.MergeThreshold {
+				continue
+			}
 			if err := s.merge(ctx, tx, f, self, other, pick.groupID, candidates); err != nil {
 				return err
 			}
@@ -244,17 +266,31 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, id int64, reopened bool) 
 
 // merge moves into target the members of the group other names, which the incident self ties to
 // target: each member it relates to directly with that relation, the others as brought along by it.
-// Members a person placed, and those a person took out of target, stay where they are.
+// A group a person or an investigation put a member into is left whole: the rules do not take apart
+// what was decided there. A member a person took apart from any member of target stays where it is.
 func (s *Service) merge(ctx context.Context, tx pgx.Tx, f fuser, self *fusionItem, other choice, target int64, candidates []*fusionItem) error {
-	rows, err := tx.Query(ctx, `SELECT m.incident_id FROM fault_group_members m WHERE m.group_id = $1 AND m.source = 'auto'
-		AND NOT EXISTS (SELECT 1 FROM fault_group_exclusions x WHERE x.incident_id = m.incident_id AND x.group_id = $2) ORDER BY m.incident_id`,
-		other.groupID, target)
+	var decided bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fault_group_members WHERE group_id = $1 AND source <> 'auto')`,
+		other.groupID).Scan(&decided); err != nil {
+		return fmt.Errorf("check merged group: %w", err)
+	}
+	if decided {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT m.incident_id FROM fault_group_members m WHERE m.group_id = $2
+		AND NOT EXISTS (SELECT 1 FROM fault_group_members t JOIN fault_group_exclusions x
+		                    ON x.incident_a = LEAST(m.incident_id, t.incident_id) AND x.incident_b = GREATEST(m.incident_id, t.incident_id)
+		                 WHERE t.group_id = $1)
+		ORDER BY m.incident_id`, target, other.groupID)
 	if err != nil {
 		return fmt.Errorf("load merged members: %w", err)
 	}
 	moving, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil {
 		return fmt.Errorf("load merged members: %w", err)
+	}
+	if len(moving) == 0 {
+		return nil
 	}
 	byID := map[int64]*fusionItem{}
 	for _, c := range candidates {
@@ -368,7 +404,9 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 	if err := s.loadFlapping(ctx, tx, members); err != nil {
 		return err
 	}
-	f.locate(members)
+	if len(members) <= maxPairwise { // a larger group does not weigh its members against each other
+		f.locate(members)
+	}
 	top, why := f.primary(members)
 	if current != nil && *current == top.ID {
 		return nil
@@ -398,10 +436,12 @@ var errGroupNotFound = errors.New("fault group not found")
 
 // regroup runs a person's correction of an incident's group: "remove" takes it out into a group of
 // its own, "move" puts it into group target, "primary" makes it its group's primary. The rules
-// respect it afterwards: an incident taken out of a group is never put back by them, one a person
-// placed is not moved by them, and a primary a person chose stays while it is a member.
+// respect it afterwards: an incident taken out of a group is never put together with its members
+// again by them, one a person placed is not moved by them, and a primary a person chose stays while
+// it is a member.
 func (s *Service) regroup(ctx context.Context, id int64, action string, target int64, user auth.User) error {
 	actor := firstNonEmpty(user.DisplayName, user.Username)
+	f := s.fuser(ctx) // before the transaction: see Service.fuser
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
 			return fmt.Errorf("lock fault groups: %w", err)
@@ -421,8 +461,8 @@ func (s *Service) regroup(ctx context.Context, id int64, action string, target i
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM fault_group_members WHERE group_id = $1 AND incident_id <> $2`, self.GroupID, id).Scan(&others); err != nil {
 			return fmt.Errorf("count fault group: %w", err)
 		}
-		f := s.fuser(ctx)
 		var text string
+		to := self.GroupID // the group it is in afterwards, for the audit
 		switch action {
 		case "remove":
 			if others == 0 {
@@ -438,6 +478,7 @@ func (s *Service) regroup(ctx context.Context, id int64, action string, target i
 			if err := s.leftBehind(ctx, tx, f, self.GroupID, id, actor, map[string]any{"to": newID}); err != nil {
 				return err
 			}
+			to = newID
 			text = fmt.Sprintf("把事件移出故障组 #%d", self.GroupID)
 		case "move":
 			if target == self.GroupID {
@@ -455,7 +496,9 @@ func (s *Service) regroup(ctx context.Context, id int64, action string, target i
 					return err
 				}
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM fault_group_exclusions WHERE incident_id = $1 AND group_id = $2`, id, target); err != nil {
+			// A person putting it together with the members of target undoes taking it apart from them.
+			if _, err := tx.Exec(ctx, `DELETE FROM fault_group_exclusions x USING fault_group_members gm
+				WHERE gm.group_id = $2 AND `+excludedBy, id, target); err != nil {
 				return fmt.Errorf("clear exclusion: %w", err)
 			}
 			if err := s.join(ctx, tx, id, target, SourceManual, nil, 0, []Reason{{Code: "manual"}}, actor, self.StartedAt); err != nil {
@@ -467,6 +510,7 @@ func (s *Service) regroup(ctx context.Context, id int64, action string, target i
 			if err := s.leftBehind(ctx, tx, f, self.GroupID, id, actor, map[string]any{"to": target}); err != nil {
 				return err
 			}
+			to = target
 			text = fmt.Sprintf("把事件并入故障组 #%d", target)
 		case "primary":
 			if _, err := tx.Exec(ctx, `UPDATE fault_groups SET primary_incident_id = $2, primary_pinned = true WHERE id = $1`, self.GroupID, id); err != nil {
@@ -482,12 +526,23 @@ func (s *Service) regroup(ctx context.Context, id int64, action string, target i
 		if err := addTimeline(ctx, tx, id, "human", actor, text); err != nil {
 			return err
 		}
-		return auth.AuditIn(ctx, tx, user.Username, "incident.group_"+action, fmt.Sprintf("incident:%d", id))
+		auditTarget := fmt.Sprintf("incident:%d group:%d", id, self.GroupID)
+		if to != self.GroupID {
+			auditTarget = fmt.Sprintf("incident:%d group:%d->%d", id, self.GroupID, to)
+		}
+		return auth.AuditDetailIn(ctx, tx, user.Username, "incident.group_"+action, auditTarget,
+			map[string]any{"from_group": self.GroupID, "to_group": to})
 	})
 }
 
+// exclude records that a person took the incident apart from every other member of the group, one
+// pair each (the smaller id first): the rules never put it together with any of them again, in
+// whatever group either ends up.
 func exclude(ctx context.Context, tx pgx.Tx, id, groupID int64, actor string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO fault_group_exclusions (incident_id, group_id, actor) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, id, groupID, actor)
+	_, err := tx.Exec(ctx, `INSERT INTO fault_group_exclusions (incident_a, incident_b, actor)
+		SELECT LEAST($1, incident_id), GREATEST($1, incident_id), $3 FROM fault_group_members
+		 WHERE group_id = $2 AND incident_id <> $1
+		ON CONFLICT DO NOTHING`, id, groupID, actor)
 	if err != nil {
 		return fmt.Errorf("record exclusion: %w", err)
 	}

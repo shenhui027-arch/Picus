@@ -140,16 +140,23 @@ func startEpisode(ctx context.Context, tx pgx.Tx, id int64, began time.Time) err
 	return nil
 }
 
+// How an episode ended: its alerts recovered, or a person resolved or closed the incident. Only the
+// first says how long the condition lasted.
+const (
+	endedByAlert  = "alert"
+	endedByManual = "manual"
+)
+
 // endEpisode records that the incident stopped firing (it recovered or was closed): at the end its
 // alerts reported, else now. Both ends of an episode are the alerts' own times where known, so how
 // long it lasted does not depend on how late the notifications came.
-func endEpisode(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
+func endEpisode(ctx context.Context, tx pgx.Tx, id int64, at time.Time, by string) error {
 	var end *time.Time
 	if !at.IsZero() {
 		end = &at
 	}
-	_, err := tx.Exec(ctx, `UPDATE incident_episodes SET ended_at = GREATEST(started_at, COALESCE($2, clock_timestamp()))
-		WHERE incident_id = $1 AND ended_at IS NULL`, id, end)
+	_, err := tx.Exec(ctx, `UPDATE incident_episodes SET ended_at = GREATEST(started_at, COALESCE($2, clock_timestamp())), ended_by = $3
+		WHERE incident_id = $1 AND ended_at IS NULL`, id, end, by)
 	if err != nil {
 		return fmt.Errorf("end episode: %w", err)
 	}
