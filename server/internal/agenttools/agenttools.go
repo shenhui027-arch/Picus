@@ -100,6 +100,7 @@ func tool(name string, decl declaration, description, schema string, run func(co
 		Name: name, Brief: decl.brief, Resident: decl.resident,
 		Description: description, Schema: json.RawMessage(schema),
 		MinRole: "viewer", Source: "builtin", Run: run,
+		ReadOnly: true, // every built-in tool only reads, through GET routes
 	}
 }
 

@@ -56,6 +56,7 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 		Schema:      json.RawMessage(loadSkillSchema),
 		MinRole:     "viewer",
 		Source:      "skill",
+		ReadOnly:    true, // it reads the text of a skill
 		Run:         m.runLoadSkill,
 	}
 	return []agent.Tool{tool}, note.String(), nil

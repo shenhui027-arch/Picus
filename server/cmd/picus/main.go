@@ -167,6 +167,7 @@ func run(log *slog.Logger, path string) error {
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
+	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
 	assistantModule.SetLanguage(cfg.Server.ReportLanguage)
 	wireTrace(knowledgeModule, assistantModule)
