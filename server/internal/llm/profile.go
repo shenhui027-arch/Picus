@@ -177,6 +177,24 @@ func FixedPrefix(c Client) bool {
 	return ok && f.FixedPrefix()
 }
 
+// CachesPrefix reports whether the service caches the start of requests and says how much of each
+// it served from there (catalog.Cache.HitField), as DeepSeek does on its own: a request whose start
+// changes (a tool added in the middle of a run) is read afresh, at the full price, from that point.
+func (b *clientBase) CachesPrefix() bool { return b.profile.Cache.HitField != "" }
+
+// PrefixCacher is a Client that can say whether its service caches prefixes.
+type PrefixCacher interface{ CachesPrefix() bool }
+
+// StableTools reports whether the tools of a run of c are best fixed on its first turn and never
+// changed: the model checks the prefix (FixedPrefix), or its service caches it (CachesPrefix).
+func StableTools(c Client) bool {
+	if FixedPrefix(c) {
+		return true
+	}
+	p, ok := c.(PrefixCacher)
+	return ok && p.CachesPrefix()
+}
+
 // replayFrom is where the thinking of earlier answers starts going back with this request, as the
 // model's profile says: an assistant message at index i of req.Messages goes back with its thinking
 // when i >= replayFrom; len(req.Messages) when none does.

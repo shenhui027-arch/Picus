@@ -77,3 +77,31 @@ func TestFixedPrefixRewritesNothing(t *testing.T) {
 		}
 	}
 }
+
+// caching is a model whose service caches the start of requests on its own (llm.CachesPrefix).
+type caching struct{ *fakeModel }
+
+func (caching) CachesPrefix() bool { return true }
+
+// A service that caches prefixes gets every tool in full from the first turn, with no load_tools, so
+// no turn of the run changes the start of the request.
+func TestCachedPrefixKeepsTheTools(t *testing.T) {
+	e := newEngine(t)
+	var b counter
+	model := caching{script(use("", call("tool_b", `{}`)), say("好。"))}
+	res := mustRun(t, e, context.Background(), Request{Kind: KindChat, User: viewer, Model: model, Role: RoleAssistant, Tools: loadingTools(&b)})
+	if res.Status != StatusCompleted || b.n() != 1 {
+		t.Fatalf("result %+v, tool_b ran %d times", res, b.n())
+	}
+	first, second := model.request(t, 0), model.request(t, 1)
+	names := strings.Join(toolNames(first.Tools), ",")
+	if !strings.Contains(names, "tool_b") || strings.Contains(names, LoadToolsName) || strings.Contains(first.System, "可按需加载") {
+		t.Fatalf("tools %s", names)
+	}
+	if !reflect.DeepEqual(first.Tools, second.Tools) || first.System != second.System {
+		t.Fatal("the prefix changed between turns")
+	}
+	if llm.StableTools(script()) || !llm.StableTools(model) || !llm.StableTools(checking{script()}) {
+		t.Fatal("StableTools")
+	}
+}

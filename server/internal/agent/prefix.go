@@ -32,8 +32,9 @@ func (r *run) coordinator() *loop {
 		finalPrompt = fmt.Sprintf(promptFinal, r.req.Final.Name)
 	}
 	role := r.req.Role
-	if llm.FixedPrefix(r.req.Model) {
-		// Loading would change the tools in the middle of a run: every tool is in full from the start.
+	if llm.StableTools(r.req.Model) {
+		// Loading would change the tools in the middle of a run, which a model that checks its prefix
+		// refuses and a service that caches it reads afresh: every tool is in full from the start.
 		role = ""
 	}
 	loadable := r.declare(l, role, r.req.Loaded)
