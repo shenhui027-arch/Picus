@@ -39,6 +39,9 @@ func argsParam(raw json.RawMessage) any {
 }
 
 func (e *Engine) insertRun(ctx context.Context, req Request, started time.Time) (int64, error) {
+	if e.mem != nil {
+		return e.mem.insertRun(), nil
+	}
 	ctx, cancel := detached(ctx)
 	defer cancel()
 	var userID *int64
@@ -57,6 +60,9 @@ func (e *Engine) insertRun(ctx context.Context, req Request, started time.Time) 
 }
 
 func (e *Engine) finishRun(ctx context.Context, res Result, ended time.Time) error {
+	if e.mem != nil {
+		return nil
+	}
 	ctx, cancel := detached(ctx)
 	defer cancel()
 	parts, err := json.Marshal(res.ContextParts)
@@ -76,6 +82,10 @@ func (e *Engine) finishRun(ctx context.Context, res Result, ended time.Time) err
 }
 
 func (e *Engine) insertStep(ctx context.Context, s *Step) error {
+	if e.mem != nil {
+		e.mem.insertStep(s)
+		return nil
+	}
 	ctx, cancel := detached(ctx)
 	defer cancel()
 	err := e.pool.QueryRow(ctx,
@@ -91,6 +101,10 @@ func (e *Engine) insertStep(ctx context.Context, s *Step) error {
 }
 
 func (e *Engine) updateStep(ctx context.Context, s Step) error {
+	if e.mem != nil {
+		e.mem.updateStep(s)
+		return nil
+	}
 	ctx, cancel := detached(ctx)
 	defer cancel()
 	reasoningText, reasoningState := ReasoningParams(s.Reasoning)
@@ -129,6 +143,9 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 // Steps returns the recorded steps of a run in the order they happened, those of the specialists
 // included (their ParentStepID points at the delegate step they ran under).
 func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
+	if e.mem != nil {
+		return e.mem.list(runID), nil
+	}
 	return e.listSteps(ctx, `WHERE run_id = $1 ORDER BY seq`, runID)
 }
 
@@ -241,6 +258,12 @@ func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) 
 
 // Step returns one step with its result. A missing step is ErrNoStep.
 func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
+	if e.mem != nil {
+		if s, ok := e.mem.step(id); ok {
+			return s, nil
+		}
+		return Step{}, ErrNoStep
+	}
 	s, err := scanStep(e.pool.QueryRow(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
 		        status, error, ref, started_at, duration_ms, COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state

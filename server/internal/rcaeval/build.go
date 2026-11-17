@@ -592,6 +592,13 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	sort.Strings(sc.Datastores)
 	sc.Hosts = append([]string(nil), t.hosts...)
 	sort.Strings(sc.Hosts)
+	sc.OnHost = map[string][]string{}
+	for _, h := range sc.Hosts {
+		for _, n := range t.onHost(h) {
+			sc.OnHost[h] = append(sc.OnHost[h], n.name)
+		}
+		sort.Strings(sc.OnHost[h])
+	}
 	for _, f := range p.faults {
 		sc.Faults = append(sc.Faults, *f)
 	}

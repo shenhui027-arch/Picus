@@ -1,5 +1,6 @@
 // Package rcaeval is the evaluation set of the troubleshooting algorithm (root cause candidates,
-// anomaly onsets, trace error summaries; docs/设计/排障算法.md). Nothing in the product imports it.
+// anomaly onsets, trace error summaries; docs/设计/排障算法.md), and the simulated questions of the
+// end-to-end investigation evaluation (package investeval, `picus eval`); nothing else imports it.
 //
 // The scenarios are generated without reference to the algorithm's thresholds or windows, so they
 // are not drawn as "what an anomaly should look like". A small discrete-event
@@ -70,6 +71,7 @@ type Scenario struct {
 	Services   []string // every service (they serve spans or write logs)
 	Datastores []string
 	Hosts      []string
+	OnHost     map[string][]string // the services and datastores with an instance on each host
 	Edges      []Edge
 
 	LokiDown      bool

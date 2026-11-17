@@ -14,3 +14,5 @@ bin/
 dist/
 rageval-out*
 chunkeval-out*
+eval-results/
+.evaltmp/

@@ -1,0 +1,345 @@
+package investeval
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Run files.
+const (
+	ResultsFile = "results.json"
+	SummaryFile = "summary.md"
+)
+
+// Outcome is a whole evaluation run: how it was asked and every result.
+type Outcome struct {
+	Model    string    `json:"model"`
+	Effort   string    `json:"effort,omitempty"`
+	Judge    string    `json:"judge,omitempty"`
+	Started  time.Time `json:"started"`
+	Finished time.Time `json:"finished"`
+	Results  []Result  `json:"results"`
+	Summary  Summary   `json:"summary"`
+}
+
+// Summary is the totals of a run.
+type Summary struct {
+	Questions    int `json:"questions"`
+	Errors       int `json:"errors"`        // could not be asked at all
+	Failed       int `json:"failed"`        // the run failed (model unreachable, time out without a report)
+	RootCauseQs  int `json:"root_cause_qs"` // questions with a root cause to find, scored
+	Hits         int `json:"hits"`
+	Partials     int `json:"partials"`
+	NoneQs       int `json:"none_qs"` // questions with nothing to find
+	FalsePos     int `json:"false_positives"`
+	RejectedRep  int `json:"rejected_again"`
+	Unscored     int `json:"unscored"`
+	WithTop      int `json:"with_top"` // questions where the algorithm gave a first candidate
+	Agree        int `json:"agree"`
+	ModelRight   int `json:"model_right"` // disagreed with the first candidate and was right
+	AlgoRight    int `json:"algo_right"`  // disagreed and the first candidate was right
+	BothWrong    int `json:"both_wrong"`
+	RootReports  int `json:"root_reports"` // reports that name a root cause
+	ValidRefs    int `json:"valid_refs"`   // of them, with every citation valid
+	SupportRefs  int `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
+	SupportBase  int `json:"support_base"`
+	ToolCalls    int `json:"tool_calls"`
+	Concluded    int `json:"concluded_calls"`
+	FailedCalls  int `json:"failed_calls"`
+	Rejected     int `json:"rejected_drafts"`
+	Retries      int `json:"model_retries"`
+	Unrecorded   int `json:"unrecorded"`
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+	CacheRead    int `json:"cache_read_tokens"`
+
+	HitRate       float64 `json:"hit_rate"`        // points / questions with a root cause (partial counts half)
+	FalsePosRate  float64 `json:"false_pos_rate"`  // false positives / questions with nothing to find
+	AgreementRate float64 `json:"agreement_rate"`  // agree / questions with a first candidate
+	CacheHitRate  float64 `json:"cache_hit_rate"`  // cache read / input
+	ConcludedRate float64 `json:"concluded_share"` // concluded calls / successful calls
+
+	Turns    Spread `json:"turns"`
+	Calls    Spread `json:"calls"`
+	Input    Spread `json:"input_tokens_per_q"`
+	Output   Spread `json:"output_tokens_per_q"`
+	Duration Spread `json:"duration_s"`
+}
+
+// Spread is a distribution over the questions.
+type Spread struct {
+	P50 float64 `json:"p50"`
+	P90 float64 `json:"p90"`
+	Max float64 `json:"max"`
+	Sum float64 `json:"sum"`
+}
+
+func spread(values []float64) Spread {
+	if len(values) == 0 {
+		return Spread{}
+	}
+	v := slices.Clone(values)
+	slices.Sort(v)
+	at := func(q float64) float64 { return v[int(math.Ceil(q*float64(len(v))))-1] }
+	var sum float64
+	for _, x := range v {
+		sum += x
+	}
+	return Spread{P50: at(0.5), P90: at(0.9), Max: v[len(v)-1], Sum: sum}
+}
+
+// Summarize adds up the results.
+func Summarize(results []Result) Summary {
+	var s Summary
+	var points float64
+	var turns, calls, input, output, duration []float64
+	ok := 0
+	for _, r := range results {
+		s.Questions++
+		if r.Error != "" {
+			s.Errors++
+			continue
+		}
+		sc, m := r.Score, r.Usage
+		if sc.Conclusion == "failed" {
+			s.Failed++
+		}
+		if !sc.Scored {
+			s.Unscored++
+		}
+		switch {
+		case r.Truth.Expect == ExpectRootCause && sc.Scored:
+			s.RootCauseQs++
+			points += sc.Points
+		case r.Truth.Expect == ExpectNone:
+			s.NoneQs++
+		}
+		switch sc.Verdict {
+		case VerdictHit:
+			s.Hits++
+		case VerdictPartial:
+			s.Partials++
+		case VerdictFalsePositive:
+			s.FalsePos++
+		case VerdictRejectedAgain:
+			s.RejectedRep++
+		}
+		if sc.AlgoTop != "" {
+			s.WithTop++
+		}
+		switch sc.Agreement {
+		case AgreeSame:
+			s.Agree++
+		case AgreeModelRight:
+			s.ModelRight++
+		case AgreeAlgoRight:
+			s.AlgoRight++
+		case AgreeBothWrong:
+			s.BothWrong++
+		}
+		if sc.Conclusion == "root_cause" {
+			s.RootReports++
+			if sc.EvidenceValid {
+				s.ValidRefs++
+			}
+		}
+		if r.Truth.Expect == ExpectRootCause && sc.Conclusion == "root_cause" {
+			s.SupportBase++
+			if sc.EvidenceSupports {
+				s.SupportRefs++
+			}
+		}
+		s.ToolCalls += m.ToolCalls
+		s.Concluded += m.ConcludedCalls
+		s.FailedCalls += m.FailedCalls
+		s.Rejected += m.RejectedDrafts
+		s.Retries += m.ModelRetries
+		s.Unrecorded += m.Unrecorded
+		s.InputTokens += m.InputTokens
+		s.OutputTokens += m.OutputTokens
+		s.CacheRead += m.CacheReadTokens
+		ok += m.ToolCalls - m.FailedCalls
+		turns = append(turns, float64(m.Turns))
+		calls = append(calls, float64(m.ToolCalls))
+		input = append(input, float64(m.InputTokens))
+		output = append(output, float64(m.OutputTokens))
+		duration = append(duration, float64(m.DurationMS)/1000)
+	}
+	s.HitRate = ratio(points, s.RootCauseQs)
+	s.FalsePosRate = ratio(float64(s.FalsePos), s.NoneQs)
+	s.AgreementRate = ratio(float64(s.Agree), s.WithTop)
+	s.CacheHitRate = ratio(float64(s.CacheRead), s.InputTokens)
+	s.ConcludedRate = ratio(float64(s.Concluded), ok)
+	s.Turns, s.Calls, s.Input, s.Output, s.Duration = spread(turns), spread(calls), spread(input), spread(output), spread(duration)
+	return s
+}
+
+func ratio(a float64, b int) float64 {
+	if b <= 0 {
+		return 0
+	}
+	return a / float64(b)
+}
+
+// Write stores the run in dir: the detail as JSON and the summary as Markdown. baseline, when not
+// nil, is a previous run the summary compares with.
+func Write(dir string, o Outcome, baseline *Outcome) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	o.Summary = Summarize(o.Results)
+	if err := writeJSON(filepath.Join(dir, ResultsFile), o); err != nil {
+		return err
+	}
+	md := Markdown(o)
+	if baseline != nil {
+		md += "\n" + Compare(*baseline, o)
+	}
+	return os.WriteFile(filepath.Join(dir, SummaryFile), []byte(md), 0o644)
+}
+
+// ReadOutcome reads a run stored by Write: its directory or its results.json.
+func ReadOutcome(path string) (Outcome, error) {
+	var o Outcome
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		path = filepath.Join(path, ResultsFile)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return o, err
+	}
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return o, fmt.Errorf("%s: %w", path, err)
+	}
+	o.Summary = Summarize(o.Results)
+	return o, nil
+}
+
+func pct(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
+
+// Markdown is the summary of a run, in Chinese.
+func Markdown(o Outcome) string {
+	s := Summarize(o.Results)
+	var b strings.Builder
+	fmt.Fprintf(&b, "## 调查评测：%s\n\n", o.Model)
+	if o.Effort != "" {
+		fmt.Fprintf(&b, "思考强度 %s；", o.Effort)
+	}
+	fmt.Fprintf(&b, "%d 题，开始于 %s，用时 %s。\n\n", s.Questions, o.Started.Format(time.RFC3339), o.Finished.Sub(o.Started).Round(time.Second))
+	b.WriteString("| 指标 | 值 |\n|---|---|\n")
+	fmt.Fprintf(&b, "| 根因命中率（部分命中算半） | %s（%d 题中命中 %d、部分命中 %d） |\n", pct(s.HitRate), s.RootCauseQs, s.Hits, s.Partials)
+	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s（%d/%d） |\n", pct(s.FalsePosRate), s.FalsePos, s.NoneQs)
+	fmt.Fprintf(&b, "| 与算法第一候选一致率 | %s（%d/%d；不一致时模型对 %d、算法对 %d、都不对 %d） |\n", pct(s.AgreementRate), s.Agree, s.WithTop, s.ModelRight, s.AlgoRight, s.BothWrong)
+	fmt.Fprintf(&b, "| 依据引用全部有效 | %d/%d 份根因报告 |\n", s.ValidRefs, s.RootReports)
+	fmt.Fprintf(&b, "| 依据支撑真实根因 | %d/%d 份（有根因的题） |\n", s.SupportRefs, s.SupportBase)
+	if s.RejectedRep > 0 || s.Unscored > 0 {
+		fmt.Fprintf(&b, "| 重复被驳回的结论 / 未判定 | %d / %d |\n", s.RejectedRep, s.Unscored)
+	}
+	fmt.Fprintf(&b, "| 运行失败 / 无法出题 | %d / %d |\n", s.Failed, s.Errors)
+	fmt.Fprintf(&b, "| 工具调用（失败、结论型） | %d（失败 %d，结论型占成功的 %s） |\n", s.ToolCalls, s.FailedCalls, pct(s.ConcludedRate))
+	fmt.Fprintf(&b, "| 草稿被校验退回 / 模型重试 / 未录制调用 | %d / %d / %d |\n", s.Rejected, s.Retries, s.Unrecorded)
+	fmt.Fprintf(&b, "| 输入 / 输出 / 缓存命中 token | %d / %d / %d（缓存命中率 %s） |\n", s.InputTokens, s.OutputTokens, s.CacheRead, pct(s.CacheHitRate))
+	b.WriteString("\n| 每题分布 | P50 | P90 | 最大 |\n|---|---|---|---|\n")
+	for _, row := range []struct {
+		name string
+		v    Spread
+	}{{"轮数", s.Turns}, {"工具调用", s.Calls}, {"输入 token", s.Input}, {"输出 token", s.Output}, {"耗时（秒）", s.Duration}} {
+		fmt.Fprintf(&b, "| %s | %.0f | %.0f | %.0f |\n", row.name, row.v.P50, row.v.P90, row.v.Max)
+	}
+
+	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 调用 | 输入 token | 耗时 | 原因 |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	for _, r := range o.Results {
+		if r.Error != "" {
+			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(r.Error))
+			continue
+		}
+		sc, m := r.Score, r.Usage
+		judged := verdictText[sc.Verdict]
+		if r.Judge != nil && r.Judge.Score > 0 {
+			judged += fmt.Sprintf("（评审 %d/5）", r.Judge.Score)
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(orDash(sc.Object)),
+			judged, cell(dash(sc.AlgoTop)), m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(strings.Join(sc.Reasons, "；")))
+	}
+	return b.String()
+}
+
+var verdictText = map[string]string{
+	VerdictHit: "命中", VerdictPartial: "部分命中", VerdictMiss: "未命中", VerdictFalsePositive: "误报",
+	VerdictCorrectNone: "正确（无根因）", VerdictRejectedAgain: "重复驳回结论", VerdictUnscored: "未判定",
+}
+
+func cell(s string) string {
+	s = strings.ReplaceAll(s, "|", "\\|")
+	return strings.ReplaceAll(s, "\n", " ")
+}
+
+// Compare is how run b fares against run a, question by question (matched by name), in Chinese.
+func Compare(a, b Outcome) string {
+	sa, sb := Summarize(a.Results), Summarize(b.Results)
+	var out strings.Builder
+	fmt.Fprintf(&out, "## 与基线对比：%s → %s\n\n", a.Model, b.Model)
+	out.WriteString("| 指标 | 基线 | 本次 |\n|---|---|---|\n")
+	fmt.Fprintf(&out, "| 根因命中率 | %s | %s |\n", pct(sa.HitRate), pct(sb.HitRate))
+	fmt.Fprintf(&out, "| 误报率 | %s | %s |\n", pct(sa.FalsePosRate), pct(sb.FalsePosRate))
+	fmt.Fprintf(&out, "| 与算法一致率 | %s | %s |\n", pct(sa.AgreementRate), pct(sb.AgreementRate))
+	fmt.Fprintf(&out, "| 每题输入 token（P50） | %.0f | %.0f |\n", sa.Input.P50, sb.Input.P50)
+	fmt.Fprintf(&out, "| 缓存命中率 | %s | %s |\n", pct(sa.CacheHitRate), pct(sb.CacheHitRate))
+	fmt.Fprintf(&out, "| 每题工具调用（P50） | %.0f | %.0f |\n", sa.Calls.P50, sb.Calls.P50)
+	fmt.Fprintf(&out, "| 每题耗时 P50（秒） | %.0f | %.0f |\n", sa.Duration.P50, sb.Duration.P50)
+	fmt.Fprintf(&out, "| 未录制调用 | %d | %d |\n", sa.Unrecorded, sb.Unrecorded)
+
+	before := map[string]Result{}
+	for _, r := range a.Results {
+		before[r.Name] = r
+	}
+	var better, worse, changed []string
+	for _, r := range b.Results {
+		old, ok := before[r.Name]
+		if !ok {
+			continue
+		}
+		line := fmt.Sprintf("%s：%s → %s", r.Name, describe(old), describe(r))
+		switch {
+		case r.Score.Points > old.Score.Points:
+			better = append(better, line)
+		case r.Score.Points < old.Score.Points:
+			worse = append(worse, line)
+		case describe(old) != describe(r):
+			changed = append(changed, line)
+		}
+	}
+	list := func(title string, items []string) {
+		fmt.Fprintf(&out, "\n**%s（%d）**\n\n", title, len(items))
+		if len(items) == 0 {
+			out.WriteString("- 无\n")
+		}
+		for _, item := range items {
+			out.WriteString("- " + item + "\n")
+		}
+	}
+	list("变好", better)
+	list("变坏", worse)
+	list("得分不变、结论有变", changed)
+	return out.String()
+}
+
+func describe(r Result) string {
+	if r.Error != "" {
+		return "无法出题"
+	}
+	return fmt.Sprintf("%s %s", verdictText[r.Score.Verdict], orDash(r.Score.Object))
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "—"
+	}
+	return s
+}
