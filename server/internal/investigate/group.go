@@ -277,8 +277,9 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 		return false, err
 	}
 	why := ""
+	primary := member(group, group.PrimaryID)
 	switch {
-	case group.PrimaryID != last.IncidentID:
+	case group.PrimaryID != last.IncidentID && (primary == nil || !looked(report, *primary)):
 		why = "primary_changed"
 	case !inScope(report, inc):
 		why = "out_of_scope"
@@ -527,17 +528,26 @@ const paramSeen = "seen"
 
 // seenMembers lists the members a run was told about: the group in its first message (listed or not:
 // the model could look up the rest), and every incident a system note passed to it while it ran.
-func seenMembers(d incidentDetail, steps []agent.Step) []int64 {
+func seenMembers(d incidentDetail, steps []agent.Step, run *concurrentRun, final json.RawMessage) []int64 {
 	seen := map[int64]bool{d.Incident.ID: true}
 	if d.Group != nil {
 		for _, gm := range d.Group.Members {
 			seen[gm.ID] = true
 		}
 	}
-	// Everything the concurrent alerts showed it, in the group or not (related.go).
-	if view, _, ok := lastConcurrent(steps); ok {
-		for _, a := range append(slices.Clone(view.InGroup), view.Outside...) {
-			seen[a.ID] = true
+	if run != nil {
+		run.mu.Lock()
+		for _, v := range run.views {
+			for _, a := range v.InGroup {
+				seen[a.ID] = true
+			}
+		}
+		run.mu.Unlock()
+	}
+	shown, _ := run.shown()
+	for _, e := range decodeRelated(final) {
+		if shown[e.IncidentID] {
+			seen[e.IncidentID] = true
 		}
 	}
 	for _, s := range steps {

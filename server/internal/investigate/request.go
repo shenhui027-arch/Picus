@@ -19,6 +19,7 @@ type Setup struct {
 	Context  string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
 	// DelegateBrief is told to every specialist the run delegates to: the fault group in brief (related.go).
 	DelegateBrief string
+	Concurrent    *concurrentRun
 	Tools         []agent.Tool
 	Notes         string // what the tool sources add to the instructions (agent.Toolbox.Collect)
 	// SiteNotes is the section of the site notes (sitenotes.Section); "" when there are none.
@@ -49,7 +50,7 @@ func NewRequest(b Setup) agent.Request {
 		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc), b.Context)}},
 		Prefetch:      prefetch,
 		Tools:         b.Tools,
-		Final:         withRelated(submitTool(b.Language), b.Language),
+		Final:         withRelated(submitTool(b.Language), b.Language, b.Concurrent),
 		DelegateBrief: b.DelegateBrief,
 		Limits:        b.Limits,
 	}

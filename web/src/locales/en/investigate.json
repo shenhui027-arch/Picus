@@ -61,7 +61,8 @@
     "acceptRemove": "Take out",
     "acceptAttach": "Add to group",
     "dismiss": "Keep as is",
-    "revert": "Undo"
+    "revert": "Undo",
+    "stale": "Someone has since moved this incident between groups"
   },
   "group": {
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",

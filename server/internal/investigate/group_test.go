@@ -420,7 +420,7 @@ func TestFollowUpRespectsTheHourlyBudget(t *testing.T) {
 func TestSeenMembersAndLooked(t *testing.T) {
 	g := &incidents.Group{ID: 1, PrimaryID: 1, MemberCount: 2, Members: []incidents.GroupMember{{Incident: incidents.Incident{ID: 1}}, {Incident: incidents.Incident{ID: 2}}}}
 	steps := []agent.Step{{Kind: agent.StepSteer, Name: agent.SteerSystemName, Text: "故障组 #1 新增关联事件：\n#7 磁盘告警（P3）"}, {Kind: agent.StepSteer, Name: "补充", Text: "#9 人写的"}}
-	seen := seenMembers(incidentDetail{Incident: incidents.Incident{ID: 1}, Group: g}, steps)
+	seen := seenMembers(incidentDetail{Incident: incidents.Incident{ID: 1}, Group: g}, steps, nil, nil)
 	if fmt.Sprint(seen) != "[1 2 7]" {
 		t.Fatalf("seen: %v", seen)
 	}

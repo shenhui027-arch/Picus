@@ -718,3 +718,42 @@ func TestChooseIsDeterministic(t *testing.T) {
 		slices.Reverse(candidates)
 	}
 }
+
+// A reopened incident shows in the concurrent alerts with the episode of the window, not its first
+// firing, and how many times it fired.
+func TestConcurrentShowsTheEpisodeOfTheWindow(t *testing.T) {
+	e := newEnv(t, testToken)
+	a := firing("ErrorRate", "fp1", t0, "service", "checkout")
+	e.mustSend(a)
+	e.mustSend(resolved(a))
+	later := t0.Add(2 * time.Hour)
+	e.mustSend(firing("ErrorRate", "fp1", later, "service", "checkout"))
+	inc := e.incidentOf("ErrorRate", "checkout")
+	c, err := e.service.Concurrent(context.Background(), inc.ID, later.Add(-30*time.Minute), later.Add(10*time.Minute), 30)
+	if err != nil || len(c.InGroup) != 1 {
+		t.Fatalf("concurrent: %+v %v", c, err)
+	}
+	if it := c.InGroup[0]; !it.EpisodeStart.Equal(later.Truncate(time.Microsecond)) || it.Episodes != 2 {
+		t.Fatalf("episode: start %v, %d episodes", it.EpisodeStart, it.Episodes)
+	}
+}
+
+// An investigation does not move an incident a person placed.
+func TestInvestigationDoesNotMoveAPlacedIncident(t *testing.T) {
+	e := newEnv(t, testToken)
+	operator := e.login("ops", "operator")
+	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Minute), "host", "node-1"))
+	e.mustSend(firing("Other", "fp3", t0, "host", "node-9"))
+	cpu, disk, other := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1"), e.incidentOf("Other", "node-9")
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", disk.ID), `{}`, operator); rec.Code != http.StatusOK {
+		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+	attached, err := e.service.AttachByInvestigation(context.Background(), disk.ID, other.GroupID, 1, "cause")
+	if err != nil || attached {
+		t.Fatalf("placed incident moved: %v %v", attached, err)
+	}
+	if attached, err := e.service.AttachByInvestigation(context.Background(), other.ID, cpu.GroupID, 1, "cause"); err != nil || !attached {
+		t.Fatalf("automatic incident not attached: %v %v", attached, err)
+	}
+}

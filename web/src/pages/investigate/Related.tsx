@@ -13,8 +13,10 @@ function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number;
   const { t } = useTranslation('investigate');
   const decide = useDecideJudgment(reportId);
   const inc = item.incident;
-  const pending = item.decision === '' && (item.effect === 'suggest_remove' || item.effect === 'suggest_attach');
-  const revertible = item.decision === '' && item.effect === 'attached';
+  // A proposal about where the incident is goes stale once someone moved it: no buttons then.
+  const stale = !!inc && (item.effect === 'suggest_attach' ? inc.group_id === item.group_id : inc.group_id !== item.group_id);
+  const pending = item.decision === '' && !stale && (item.effect === 'suggest_remove' || item.effect === 'suggest_attach');
+  const revertible = item.decision === '' && !stale && item.effect === 'attached';
   const act = (action: 'accept' | 'dismiss' | 'revert') => decide.mutate({ incidentId: item.incident_id, action });
   return (
     <li className="ui-reveal flex flex-col gap-1 border-t border-panel-2 py-2 first:border-t-0">
@@ -35,6 +37,7 @@ function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number;
         )}
         {item.effect && <span className="text-xs text-muted">{t(`related.effect.${item.effect}`)}</span>}
         {item.decision && <span className="text-xs text-dim">{t(`related.decision.${item.decision}`, { name: item.decided_by_name })}</span>}
+        {!item.decision && stale && item.effect !== '' && <span className="text-xs text-dim">{t('related.stale')}</span>}
       </span>
       <span className="break-words text-[13px] leading-5 text-muted">{item.reason}{item.refs.length > 0 && <span className="text-dim"> [{item.refs.join(', ')}]</span>}</span>
       {canOperate && (pending || revertible) && (

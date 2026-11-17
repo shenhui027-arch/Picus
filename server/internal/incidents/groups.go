@@ -440,7 +440,7 @@ var errGroupNotFound = errors.New("fault group not found")
 // respect it afterwards: an incident taken out of a group is never put together with its members
 // again by them, one a person placed is not moved by them, and a primary a person chose stays while
 // it is a member.
-func (s *Service) regroup(ctx context.Context, id int64, action string, target int64, user auth.User) error {
+func (s *Service) regroup(ctx context.Context, id int64, action string, target, expected int64, user auth.User) error {
 	actor := firstNonEmpty(user.DisplayName, user.Username)
 	f := s.fuser(ctx) // before the transaction: see Service.fuser
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -455,6 +455,9 @@ func (s *Service) regroup(ctx context.Context, id int64, action string, target i
 			return errNotFound
 		}
 		self := selfs[0]
+		if expected != 0 && self.GroupID != expected {
+			return conflictError{"group_changed", "事件已不在故障组里，这条建议已过时"}
+		}
 		if self.GroupID == 0 {
 			return errGroupNotFound
 		}

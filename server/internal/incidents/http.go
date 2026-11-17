@@ -82,7 +82,7 @@ func (s *Service) groupAction(w http.ResponseWriter, r *http.Request, user auth.
 		return
 	}
 	var conflict conflictError
-	switch err := s.regroup(r.Context(), id, action, body.GroupID, user); {
+	switch err := s.regroup(r.Context(), id, action, body.GroupID, 0, user); {
 	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 	case errors.Is(err, errGroupNotFound):

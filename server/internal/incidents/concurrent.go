@@ -3,6 +3,7 @@ package incidents
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -19,8 +20,11 @@ import (
 // ConcurrentItem is one incident that fired in the window.
 type ConcurrentItem struct {
 	Incident
-	InGroup bool `json:"in_group"`
-	Primary bool `json:"primary"`
+	EpisodeStart time.Time  `json:"episode_start"` // the start of its episode in the window (the latest that began by To)
+	EpisodeEnd   *time.Time `json:"episode_end"`
+	Episodes     int        `json:"episodes"` // how many times it started firing, this one included
+	InGroup      bool       `json:"in_group"`
+	Primary      bool       `json:"primary"`
 	// Link is how its object relates to the primary's; nil when the topology does not know either,
 	// or for the primary itself. LinkKnown tells "no relation found" (true, Link nil) from "unknown".
 	Link      *Link    `json:"link"`
@@ -53,35 +57,72 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 		return out, err
 	}
 	members := map[int64]GroupMember{}
-	var memberIDs []int64
 	if group != nil {
 		out.GroupID, out.PrimaryID = group.ID, group.PrimaryID
-		for _, m := range group.Members {
-			members[m.ID] = m
-			memberIDs = append(memberIDs, m.ID)
-		}
 	} else {
 		out.PrimaryID = incidentID
-		memberIDs = []int64{incidentID}
 	}
 	if out.PrimaryID == 0 {
 		out.PrimaryID = incidentID
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+incidentColumns+` FROM incidents i
-		WHERE i.id = ANY($1) OR EXISTS (SELECT 1 FROM incident_episodes e WHERE e.incident_id = i.id
+	rows, err := s.pool.Query(ctx, `SELECT `+incidentColumns+`, m.related_to, COALESCE(m.reasons, '[]'::jsonb)
+		FROM incidents i LEFT JOIN fault_group_members m ON m.incident_id = i.id
+		WHERE m.group_id = $1 OR ($1 = 0 AND i.id = $2)`, out.GroupID, incidentID)
+	if err != nil {
+		return out, fmt.Errorf("list concurrent group members: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Incident, error) {
+		var m GroupMember
+		var reasons []byte
+		inc, err := scanIncident(rowFunc(func(dest ...any) error {
+			return row.Scan(append(dest, &m.RelatedTo, &reasons)...)
+		}))
+		if err != nil {
+			return inc, err
+		}
+		if err := json.Unmarshal(reasons, &m.Reasons); err != nil {
+			return inc, err
+		}
+		members[inc.ID] = m
+		return inc, nil
+	})
+	if err != nil {
+		return out, fmt.Errorf("list concurrent group members: %w", err)
+	}
+	memberIDs := ids2(found)
+	rows, err = s.pool.Query(ctx, `SELECT `+incidentColumns+` FROM incidents i
+		WHERE NOT (i.id = ANY($1)) AND EXISTS (SELECT 1 FROM incident_episodes e WHERE e.incident_id = i.id
 		      AND e.started_at <= $3 AND COALESCE(e.ended_at, 'infinity') >= $2)
 		ORDER BY i.id DESC LIMIT 2000`, memberIDs, from, to)
 	if err != nil {
 		return out, fmt.Errorf("list concurrent incidents: %w", err)
 	}
-	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Incident, error) { return scanIncident(row) })
+	outside, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Incident, error) { return scanIncident(row) })
 	if err != nil {
 		return out, fmt.Errorf("list concurrent incidents: %w", err)
 	}
+	found = append(found, outside...)
 	if len(found) == 0 {
 		return out, nil
 	}
-	items, err := loadItems(ctx, s.pool, `i.id = ANY($1)`, ids2(found))
+	ids := ids2(found)
+	rows, err = s.pool.Query(ctx, `SELECT i.id, COALESCE(e.started_at, i.started_at), e.ended_at, COALESCE(e.episodes, 0)
+		FROM incidents i LEFT JOIN LATERAL (
+			SELECT started_at, ended_at, count(*) OVER () AS episodes FROM incident_episodes
+			WHERE incident_id = i.id AND started_at <= $2 ORDER BY started_at DESC, id DESC LIMIT 1
+		) e ON true WHERE i.id = ANY($1)`, ids, to)
+	if err != nil {
+		return out, fmt.Errorf("read concurrent episodes: %w", err)
+	}
+	episodes := map[int64]ConcurrentItem{}
+	var episode ConcurrentItem
+	if _, err := pgx.ForEachRow(rows, []any{&episode.ID, &episode.EpisodeStart, &episode.EpisodeEnd, &episode.Episodes}, func() error {
+		episodes[episode.ID] = episode
+		return nil
+	}); err != nil {
+		return out, fmt.Errorf("read concurrent episodes: %w", err)
+	}
+	items, err := loadItems(ctx, s.pool, `i.id = ANY($1)`, ids)
 	if err != nil {
 		return out, err
 	}
@@ -92,6 +133,7 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 	f.locate(items)
 	byID := map[int64]*fusionItem{}
 	for _, it := range items {
+		it.StartedAt = episodes[it.ID].EpisodeStart
 		byID[it.ID] = it
 	}
 	primary := byID[out.PrimaryID]
@@ -100,7 +142,8 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 		if it == nil {
 			continue
 		}
-		c := ConcurrentItem{Incident: inc, Primary: inc.ID == out.PrimaryID, Flapping: it.Flap, Reasons: []Reason{}}
+		c := episodes[inc.ID]
+		c.Incident, c.Primary, c.Flapping, c.Reasons = inc, inc.ID == out.PrimaryID, it.Flap, []Reason{}
 		if primary != nil && !c.Primary {
 			if f.view != nil && len(it.nodes) > 0 && len(primary.nodes) > 0 {
 				c.LinkKnown = true
@@ -125,18 +168,18 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 	}
 	// The most related outside the group first, then the closest in time to the primary.
 	anchor := from
-	if primary != nil {
-		anchor = primary.StartedAt
+	if episode, ok := episodes[out.PrimaryID]; ok {
+		anchor = episode.EpisodeStart
 	}
 	slices.SortStableFunc(out.Outside, func(a, b ConcurrentItem) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(gap(a.StartedAt, anchor), gap(b.StartedAt, anchor)), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(gap(a.EpisodeStart, anchor), gap(b.EpisodeStart, anchor)), cmp.Compare(a.ID, b.ID))
 	})
 	if len(out.Outside) > limit {
 		out.OutsideOmitted = len(out.Outside) - limit
 		out.Outside = out.Outside[:limit]
 	}
 	byStart := func(a, b ConcurrentItem) int {
-		return cmp.Or(a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(a.EpisodeStart.Compare(b.EpisodeStart), cmp.Compare(a.ID, b.ID))
 	}
 	slices.SortStableFunc(out.InGroup, byStart)
 	slices.SortStableFunc(out.Outside, byStart)
@@ -154,8 +197,9 @@ func ids2(incs []Incident) []int64 {
 }
 
 // AttachByInvestigation puts an incident into a group because an investigation judged it related.
-// It is done only while the incident is alone in its group (taking one out of another fault would
-// break that one) and a person has not taken it out of this group; attached says whether it was.
+// It is done only while the incident has no group or is alone in an automatic group (taking one out
+// of another fault would break that one) and a person has not taken it out of this group; attached
+// says whether it was.
 // A person undoes it like any membership: by taking the incident out again.
 func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string) (attached bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -167,7 +211,7 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			return err
 		}
 		self := selfs[0]
-		if self.GroupID == groupID {
+		if self.GroupID == groupID || self.GroupID != 0 && self.Source != SourceAuto {
 			return nil
 		}
 		var others, excluded int
@@ -201,11 +245,11 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 }
 
 // RemoveFromGroup takes an incident out of its group for a person, as the console's "remove" does.
-func (s *Service) RemoveFromGroup(ctx context.Context, incidentID int64, user auth.User) error {
-	return s.regroup(ctx, incidentID, "remove", 0, user)
+func (s *Service) RemoveFromGroup(ctx context.Context, incidentID, expectedGroup int64, user auth.User) error {
+	return s.regroup(ctx, incidentID, "remove", 0, expectedGroup, user)
 }
 
 // MoveToGroup puts an incident into another group for a person, as the console's "move" does.
 func (s *Service) MoveToGroup(ctx context.Context, incidentID, groupID int64, user auth.User) error {
-	return s.regroup(ctx, incidentID, "move", groupID, user)
+	return s.regroup(ctx, incidentID, "move", groupID, 0, user)
 }

@@ -60,7 +60,8 @@
     "acceptRemove": "確認移出",
     "acceptAttach": "確認併入",
     "dismiss": "保持不變",
-    "revert": "撤銷併入"
+    "revert": "撤銷併入",
+    "stale": "已有人調整過這個事件所在的故障組"
   },
   "group": {
     "coveredBy": "由故障組 #{{group}} 的調查覆蓋，見<link>主事件 #{{incident}}</link>",

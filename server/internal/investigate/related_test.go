@@ -2,8 +2,10 @@ package investigate
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -162,8 +164,24 @@ func TestFusionJudgments(t *testing.T) {
 	if status, _ := api(t, "operator", "POST", path(ids.outside, "revert"), map[string]string{}); status != http.StatusConflict {
 		t.Fatalf("revert twice: %d", status)
 	}
+	// A proposal about an incident someone has since moved is stale: refused, and still open.
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", ids.outside), map[string]int64{"group_id": group}); status != http.StatusOK {
+		t.Fatalf("move back: %d %s", status, body)
+	}
+	if _, err := testPool.Exec(context.Background(), `UPDATE investigation_related SET decision = '' WHERE report_id = $1 AND incident_id = $2`, report.ID, ids.outside); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", ids.outside), map[string]string{}); status != http.StatusOK {
+		t.Fatalf("remove by hand: %d", status)
+	}
+	if status, body := api(t, "operator", "POST", path(ids.outside, "revert"), map[string]string{}); status != http.StatusConflict || !strings.Contains(string(body), "group_changed") {
+		t.Fatalf("stale revert: %d %s", status, body)
+	}
+	if j := judgmentsOf(t, report.ID)[ids.outside]; j.Decision != "" {
+		t.Fatalf("a refused decision was kept: %+v", j)
+	}
 	judged = judgmentsOf(t, report.ID)
-	if judged[ids.b].Decision != "accepted" || judged[ids.outside].Decision != "reverted" || judged[ids.outside].DecidedByName == "" {
+	if judged[ids.b].Decision != "accepted" || judged[ids.outside].DecidedByName != "" {
 		t.Fatalf("decisions: %+v", judged)
 	}
 	all, err := testModule.Judgments(context.Background(), time.Now().Add(-time.Hour), 100)
@@ -248,5 +266,41 @@ func TestSignalsAreShownAndJudged(t *testing.T) {
 	if status != http.StatusOK || len(items) != 1 || items[0].SignalID != "restart:7" || items[0].IncidentID != 0 ||
 		items[0].Relation != RelationSymptom || !strings.Contains(items[0].Subject, "worker-svc") {
 		t.Fatalf("judgments: %d %s", status, body)
+	}
+}
+
+// Judging the same incident twice, or the investigated incident itself, is sent back.
+func TestRelatedRefusesDuplicatesAndItself(t *testing.T) {
+	run := &concurrentRun{}
+	run.add(concurrentView{Investigated: 1, InGroup: []alertView{{ID: 1}, {ID: 2}}, Outside: []alertView{{ID: 3}}}, true)
+	args, _ := json.Marshal(map[string]any{"related": []map[string]any{
+		rel(2, RelationSymptom, "同因"), rel(2, RelationCause, "又写一次"), rel(1, RelationUnrelated, "自身"),
+	}})
+	problems := strings.Join(checkRelated(args, nil, run), "；")
+	if !strings.Contains(problems, "#2 重复出现") || !strings.Contains(problems, "不要判断本次调查的事件自身") {
+		t.Fatalf("problems: %s", problems)
+	}
+}
+
+// The concurrent alerts are cut to fit the budget, the least related outside first, and the primary
+// and the investigated incident are kept; what was cut is counted.
+func TestFitViewKeepsTheBudget(t *testing.T) {
+	long := strings.Repeat("长", 80)
+	v := concurrentView{PrimaryID: 1, Investigated: 2, Window: [2]string{"2026-11-13T10:00:00+08:00", "2026-11-13T11:00:00+08:00"}}
+	scores := map[int64]int{}
+	for i := int64(1); i <= 40; i++ {
+		v.InGroup = append(v.InGroup, alertView{ID: i, Title: long, StartedAt: "2026-11-13T10:05:00+08:00", Topology: long, Grouping: long})
+	}
+	for i := int64(100); i < 140; i++ {
+		v.Outside = append(v.Outside, alertView{ID: i, Title: long, StartedAt: "2026-11-13T10:05:00+08:00", Topology: long})
+		scores[i] = int(i)
+	}
+	fitView(&v, scores)
+	raw, _ := json.Marshal(v)
+	if len(raw) > concurrentBudget || len(v.Outside) != 0 || v.OutsideOmitted != 40 || v.InGroupOmitted == 0 {
+		t.Fatalf("size %d, outside %d (%d omitted), in group omitted %d", len(raw), len(v.Outside), v.OutsideOmitted, v.InGroupOmitted)
+	}
+	if !slices.ContainsFunc(v.InGroup, func(a alertView) bool { return a.ID == 1 }) || !slices.ContainsFunc(v.InGroup, func(a alertView) bool { return a.ID == 2 }) {
+		t.Fatal("the primary or the investigated incident was cut")
 	}
 }

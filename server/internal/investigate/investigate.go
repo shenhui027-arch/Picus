@@ -474,8 +474,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	// The fault group, and for a follow-up the investigation it follows (group.go); the concurrent
 	// alerts, looked up before the model is first asked (related.go).
 	groupText := m.groupContext(ctx, reportID, detail)
+	run := &concurrentRun{}
 	if !m.noConcurrentPrefetch {
-		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline)))
+		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run))
 	}
 	language := m.language
 	if report, err := getReport(ctx, m.pool, reportID); err == nil && agent.KnownLanguage(report.Language) {
@@ -490,7 +491,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 	}()
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes,
-		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx)})
+		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)
@@ -521,10 +522,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
 		f.outcome = settle(res, steps)
-		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps))
+		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps, run, res.Final))
 		if res.Final != nil {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			m.saveRelated(saveCtx, reportID, res.Final, steps)
+			m.saveRelated(saveCtx, reportID, res.Final, steps, run)
 			cancel()
 		}
 	}

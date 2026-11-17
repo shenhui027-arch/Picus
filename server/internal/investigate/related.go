@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,6 +38,87 @@ const (
 	// maxOutside is how many incidents outside the group the result lists, the most related kept.
 	maxOutside = 30
 )
+
+// concurrentBudget is how many bytes of JSON the concurrent alerts may take: the engine cuts a
+// result past its limit (16 KiB for investigations) and the model would see part of it.
+const concurrentBudget = 12000
+
+// concurrentRun keeps, for one investigation run, every concurrent_alerts result as the model was
+// given it, and how often the related judgments were sent back.
+type concurrentRun struct {
+	mu       sync.Mutex
+	calls    int              // concurrent_alerts calls begun; the first is the prefetch
+	views    []concurrentView // the successful ones, in call order
+	prefetch *concurrentView  // the prefetch's, when it succeeded
+	rejected int              // submissions sent back for their related judgments
+}
+
+// begin counts a call and says whether it is the first (the prefetch).
+func (r *concurrentRun) begin() (first bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls++
+	return r.calls == 1
+}
+
+func (r *concurrentRun) add(v concurrentView, first bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.views = append(r.views, v)
+	if first {
+		r.prefetch = &v
+	}
+}
+
+// latest is the last view; ok is false when there was none (r may be nil).
+func (r *concurrentRun) latest() (concurrentView, bool) {
+	if r == nil {
+		return concurrentView{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.views) == 0 {
+		return concurrentView{}, false
+	}
+	return r.views[len(r.views)-1], true
+}
+
+// shown lists every incident and signal any view showed: the ids a judgment may name.
+func (r *concurrentRun) shown() (incidents map[int64]bool, signals map[string]bool) {
+	incidents, signals = map[int64]bool{}, map[string]bool{}
+	if r == nil {
+		return incidents, signals
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, v := range r.views {
+		for _, a := range v.InGroup {
+			incidents[a.ID] = true
+		}
+		for _, a := range v.Outside {
+			incidents[a.ID] = true
+		}
+		for _, s := range v.Signals {
+			signals[s.ID] = true
+		}
+	}
+	return incidents, signals
+}
+
+// prefetched says whether the prefetch showed the incident: what the model widened the window to
+// see is never put into the group by itself.
+func (r *concurrentRun) prefetched(id int64) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.prefetch == nil {
+		return false
+	}
+	return slices.ContainsFunc(r.prefetch.InGroup, func(a alertView) bool { return a.ID == id }) ||
+		slices.ContainsFunc(r.prefetch.Outside, func(a alertView) bool { return a.ID == id })
+}
 
 // Relations an investigation may judge an incident to have to its fault.
 const (
@@ -85,7 +167,7 @@ var relatedSchema = map[string]any{
 }
 
 // withRelated adds the related field and its check to submit_report.
-func withRelated(final *agent.FinalTool, language string) *agent.FinalTool {
+func withRelated(final *agent.FinalTool, language string, run *concurrentRun) *agent.FinalTool {
 	var schema map[string]any
 	if err := json.Unmarshal(final.Schema, &schema); err == nil {
 		if props, ok := schema["properties"].(map[string]any); ok {
@@ -108,7 +190,17 @@ func withRelated(final *agent.FinalTool, language string) *agent.FinalTool {
 				problems = append(problems, err.Error())
 			}
 		}
-		problems = append(problems, checkRelated(args, steps)...)
+		related := checkRelated(args, steps, run)
+		if len(problems) == 0 && len(related) > 0 && run != nil {
+			run.mu.Lock()
+			if run.rejected >= 3 {
+				run.mu.Unlock()
+				return nil
+			}
+			run.rejected++
+			run.mu.Unlock()
+		}
+		problems = append(problems, related...)
 		if len(problems) > 0 {
 			return errors.New(strings.Join(problems, "；"))
 		}
@@ -125,6 +217,7 @@ type concurrentView struct {
 	Window         [2]string   `json:"window"`
 	InGroup        []alertView `json:"in_group"`
 	Outside        []alertView `json:"outside"`
+	InGroupOmitted int         `json:"in_group_omitted,omitempty"`
 	OutsideOmitted int         `json:"outside_omitted,omitempty"`
 	// Signals are the other facts of the window that are not alerts (a process or container that
 	// exited and was started again, ...), earliest first.
@@ -177,30 +270,11 @@ type alertView struct {
 	Object     string `json:"object,omitempty"`
 	StartedAt  string `json:"started_at"`
 	ResolvedAt string `json:"resolved_at,omitempty"`
+	Episode    int    `json:"episode,omitempty"`
 	Primary    bool   `json:"primary,omitempty"`
 	Topology   string `json:"topology,omitempty"`
 	Grouping   string `json:"grouping,omitempty"`
 	Flapping   string `json:"flapping,omitempty"`
-}
-
-// lastConcurrent reads the last successful concurrent_alerts call of the run.
-func lastConcurrent(steps []agent.Step) (concurrentView, string, bool) {
-	for i := len(steps) - 1; i >= 0; i-- {
-		s := steps[i]
-		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != concurrentTool {
-			continue
-		}
-		// The stored result leads with the line that framed it for the model ("[E1] 工具 … 的结果：").
-		i := strings.Index(s.Result, "{")
-		if i < 0 {
-			continue
-		}
-		var v concurrentView
-		if json.NewDecoder(strings.NewReader(s.Result[i:])).Decode(&v) == nil {
-			return v, s.Ref, true
-		}
-	}
-	return concurrentView{}, "", false
 }
 
 func decodeRelated(args json.RawMessage) []relatedEntry {
@@ -214,9 +288,9 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 // checkRelated lists what is wrong with the related judgments: a member of the group not accounted
 // for, an incident the concurrent alerts did not show, a relation that is not one of the four, an
 // empty reason, a ref that is no successful call of the run.
-func checkRelated(args json.RawMessage, steps []agent.Step) []string {
+func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) []string {
 	entries := decodeRelated(args)
-	view, _, ok := lastConcurrent(steps)
+	view, ok := run.latest()
 	var problems []string
 	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 	if !ok {
@@ -225,16 +299,10 @@ func checkRelated(args json.RawMessage, steps []agent.Step) []string {
 		}
 		return problems
 	}
-	known := map[int64]bool{}
-	for _, a := range append(slices.Clone(view.InGroup), view.Outside...) {
-		known[a.ID] = true
-	}
-	knownSignals := map[string]bool{}
-	for _, s := range view.Signals {
-		knownSignals[s.ID] = true
-	}
+	known, knownSignals := run.shown()
 	byRef, _ := citable(steps)
 	seen := map[int64]bool{}
+	seenSignals := map[string]bool{}
 	for i, e := range entries {
 		switch {
 		case e.SignalID != "" && e.IncidentID != 0:
@@ -245,6 +313,21 @@ func checkRelated(args json.RawMessage, steps []agent.Step) []string {
 			}
 		case !known[e.IncidentID]:
 			bad("第 %d 条 related 的事件 #%d 不在本次 concurrent_alerts 的结果里", i+1, e.IncidentID)
+		}
+		if e.IncidentID != 0 {
+			if e.IncidentID == view.Investigated {
+				bad("第 %d 条 related 不要判断本次调查的事件自身", i+1)
+			}
+			if seen[e.IncidentID] {
+				bad("第 %d 条 related 的事件 #%d 重复出现", i+1, e.IncidentID)
+			}
+			seen[e.IncidentID] = true
+		}
+		if e.SignalID != "" {
+			if seenSignals[e.SignalID] {
+				bad("第 %d 条 related 的信号 %q 重复出现", i+1, e.SignalID)
+			}
+			seenSignals[e.SignalID] = true
 		}
 		if !slices.Contains(relations, e.Relation) {
 			bad("第 %d 条 related 的 relation 只能是 symptom、cause、unrelated 或 unknown", i+1)
@@ -257,7 +340,6 @@ func checkRelated(args json.RawMessage, steps []agent.Step) []string {
 				bad("第 %d 条 related 引用的 %q 不是本次运行里成功工具调用的引用号", i+1, ref)
 			}
 		}
-		seen[e.IncidentID] = true
 	}
 	var missing []string
 	for _, a := range view.InGroup {
@@ -272,7 +354,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step) []string {
 }
 
 // concurrentAlertsTool lists the concurrent alerts of the incident under investigation.
-func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time) agent.Tool {
+func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, run *concurrentRun) agent.Tool {
 	return agent.Tool{
 		Name:        concurrentTool,
 		Brief:       "列出这次故障前后的同期告警和事件：故障组内与组外、拓扑关系、关联原因、是否反复自愈。",
@@ -285,6 +367,7 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time) a
 		Resident: []string{agent.RoleInvestigation},
 		ReadOnly: true,
 		Run: func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			first := run.begin()
 			var in struct {
 				Before int `json:"before_minutes"`
 				After  int `json:"after_minutes"`
@@ -313,19 +396,27 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time) a
 				return agent.ToolResult{}, err
 			}
 			view := concurrentViewOf(c, inc.ID, m.loc)
+			signalsRead := true
 			if m.signals != nil {
 				signals, err := m.signals.Signals(ctx, from, to, objectsOf(c))
 				if err != nil {
+					signalsRead = false
 					// The alerts stand on their own; say what could not be read.
 					view.Note += "同期的其他信号（如进程、容器重启记录）这次没能读取：" + err.Error() + "。"
 				} else {
 					view.Signals, view.SignalsOmitted = signalViews(signals, m.loc)
 				}
 			}
+			scores := map[int64]int{}
+			for _, it := range c.Outside {
+				scores[it.ID] = it.Score
+			}
+			fitView(&view, scores)
 			raw, _ := json.Marshal(view)
+			run.add(view, first)
 			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条，其他信号 %d 条",
-				len(view.InGroup), len(view.Outside)+view.OutsideOmitted, len(view.Signals)+view.SignalsOmitted)}
-			if len(view.Outside) == 0 && view.OutsideOmitted == 0 && len(view.Signals) == 0 &&
+				len(view.InGroup)+view.InGroupOmitted, len(view.Outside)+view.OutsideOmitted, len(view.Signals)+view.SignalsOmitted)}
+			if signalsRead && view.InGroupOmitted == 0 && len(view.Outside) == 0 && view.OutsideOmitted == 0 && len(view.Signals) == 0 &&
 				!slices.ContainsFunc(view.InGroup, func(a alertView) bool { return a.ID != inc.ID }) {
 				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警、事件或信号。", view.Window[0], view.Window[1])
 			}
@@ -351,17 +442,77 @@ func concurrentViewOf(c incidents.ConcurrentAlerts, investigated int64, loc *tim
 	return v
 }
 
+// fitView drops what least matters until the view fits concurrentBudget: incidents outside the group
+// first, the least related first (lowest score, then furthest in time from the primary), then members
+// of the group other than the primary and the investigated incident, furthest in time first; it
+// counts what it dropped in OutsideOmitted and InGroupOmitted and says so in Note.
+func fitView(v *concurrentView, scores map[int64]int) {
+	anchor, _ := time.Parse(time.RFC3339, v.Window[0])
+	for _, a := range v.InGroup {
+		if a.ID == v.PrimaryID {
+			anchor, _ = time.Parse(time.RFC3339, a.StartedAt)
+			break
+		}
+	}
+	distance := func(a alertView) time.Duration {
+		at, _ := time.Parse(time.RFC3339, a.StartedAt)
+		return at.Sub(anchor).Abs()
+	}
+	note := v.Note
+	outside, inGroup := v.OutsideOmitted, v.InGroupOmitted
+	for {
+		v.Note = note
+		if v.OutsideOmitted > outside || v.InGroupOmitted > inGroup {
+			v.Note += fmt.Sprintf("为控制结果大小，另省略组外 %d 条、组内 %d 条；未列出的组内成员无需在 related 中交代。",
+				v.OutsideOmitted-outside, v.InGroupOmitted-inGroup)
+		}
+		raw, _ := json.Marshal(v)
+		if len(raw) <= concurrentBudget {
+			return
+		}
+		if len(v.Outside) > 0 {
+			last := 0
+			for i, a := range v.Outside {
+				b := v.Outside[last]
+				if scores[a.ID] < scores[b.ID] || scores[a.ID] == scores[b.ID] && distance(a) > distance(b) {
+					last = i
+				}
+			}
+			v.Outside = slices.Delete(v.Outside, last, last+1)
+			v.OutsideOmitted++
+			continue
+		}
+		last := -1
+		for i, a := range v.InGroup {
+			if a.ID == v.PrimaryID || a.ID == v.Investigated {
+				continue
+			}
+			if last < 0 || distance(a) > distance(v.InGroup[last]) {
+				last = i
+			}
+		}
+		if last < 0 {
+			return
+		}
+		v.InGroup = slices.Delete(v.InGroup, last, last+1)
+		v.InGroupOmitted++
+	}
+}
+
 func alertViewOf(it incidents.ConcurrentItem, loc *time.Location) alertView {
-	a := alertView{ID: it.ID, Title: clip(it.Title, maxTimelineText), Severity: it.Severity, Status: it.Status,
-		StartedAt: it.StartedAt.In(loc).Format(time.RFC3339), Primary: it.Primary}
+	a := alertView{ID: it.ID, Title: clip(it.Title, 80), Severity: it.Severity, Status: it.Status,
+		StartedAt: it.EpisodeStart.In(loc).Format(time.RFC3339), Primary: it.Primary}
+	if it.Episodes > 1 {
+		a.Episode = it.Episodes
+	}
 	switch {
 	case it.Rule != "" || it.Object != "":
 		a.Object = it.Rule + "@" + it.Object
 	case it.Service != "":
 		a.Object = "服务 " + it.Service
 	}
-	if it.ResolvedAt != nil {
-		a.ResolvedAt = it.ResolvedAt.In(loc).Format(time.RFC3339)
+	if it.EpisodeEnd != nil {
+		a.ResolvedAt = it.EpisodeEnd.In(loc).Format(time.RFC3339)
 	}
 	switch {
 	case it.Primary:
@@ -384,8 +535,11 @@ func alertViewOf(it incidents.ConcurrentItem, loc *time.Location) alertView {
 }
 
 func topologyText(l incidents.Link) string {
+	if l.Kind == incidents.LinkSameNode {
+		return "同一节点：" + strings.Join(l.Path, " → ")
+	}
 	kind := map[string]string{
-		incidents.LinkSameNode: "同一节点", incidents.LinkRunsOn: "运行于", incidents.LinkCalls: "调用/依赖",
+		incidents.LinkRunsOn: "运行于", incidents.LinkCalls: "调用/依赖",
 		incidents.LinkCoLocated: "同一主机", incidents.LinkSharedDependency: "共同依赖", incidents.LinkNetwork: "网络相连",
 	}[l.Kind]
 	text := fmt.Sprintf("%s，%d 跳：%s", kind, l.Hops, strings.Join(l.Path, " → "))
@@ -421,9 +575,9 @@ type Judgment struct {
 }
 
 // saveRelated stores the judgments of a run's accepted submission and carries out what they entail.
-func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step) {
+func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun) {
 	entries := decodeRelated(final)
-	view, _, ok := lastConcurrent(steps)
+	view, ok := run.latest()
 	if len(entries) == 0 || !ok {
 		return
 	}
@@ -432,10 +586,43 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		inGroup[a.ID] = true
 	}
 	subjects := map[string]string{}
-	for _, s := range view.Signals {
-		subjects[s.ID] = strings.TrimSpace(s.Object + " " + s.Summary)
+	run.mu.Lock()
+	for _, v := range run.views {
+		for _, s := range v.Signals {
+			subjects[s.ID] = strings.TrimSpace(s.Object + " " + s.Summary)
+		}
 	}
+	run.mu.Unlock()
+	known, knownSignals := run.shown()
+	byRef, _ := citable(steps)
+	seen, seenSignals := map[int64]bool{}, map[string]bool{}
 	for _, e := range entries {
+		duplicate := e.IncidentID != 0 && seen[e.IncidentID] || e.SignalID != "" && seenSignals[e.SignalID]
+		if e.IncidentID != 0 {
+			seen[e.IncidentID] = true
+		}
+		if e.SignalID != "" {
+			seenSignals[e.SignalID] = true
+		}
+		if duplicate || e.SignalID != "" && e.IncidentID != 0 {
+			continue
+		}
+		if e.SignalID != "" {
+			if !knownSignals[e.SignalID] {
+				continue
+			}
+		} else {
+			if !known[e.IncidentID] || e.IncidentID == view.Investigated {
+				continue
+			}
+		}
+		if !slices.Contains(relations, e.Relation) || strings.TrimSpace(e.Reason) == "" ||
+			slices.ContainsFunc(e.Refs, func(ref string) bool {
+				_, ok := byRef[ref]
+				return !ok
+			}) {
+			continue
+		}
 		effect := ""
 		switch {
 		case view.GroupID == 0 || e.SignalID != "":
@@ -444,12 +631,23 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			effect = "suggest_remove"
 		case !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom):
 			effect = "suggest_attach"
-			if m.incidents != nil {
-				attached, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation)
-				if err != nil {
-					m.log.Warn("attach incident judged related", "report", reportID, "incident", e.IncidentID, "error", err)
-				} else if attached {
-					effect = "attached"
+			if m.incidents != nil && run.prefetched(e.IncidentID) {
+				inc, incErr := m.incidents.Incident(ctx, e.IncidentID)
+				group, groupErr := m.incidents.GroupOf(ctx, view.Investigated)
+				reports, reportsErr := groupReports(ctx, m.pool, []int64{e.IncidentID})
+				if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
+					reportsErr == nil && !slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status == StatusInvestigating }) {
+					attached, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation)
+					if err != nil {
+						m.log.Warn("attach incident judged related", "report", reportID, "incident", e.IncidentID, "error", err)
+					} else if attached {
+						effect = "attached"
+						if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET status = 'skipped', reason_code = 'covered', reason = $2, finished_at = now()
+							WHERE incident_id = $1 AND trigger IN ('auto', 'followup') AND status = 'queued'`,
+							e.IncidentID, fmt.Sprintf("已并入故障组 #%d，由该组的调查覆盖", view.GroupID)); err != nil {
+							m.log.Warn("skip covered investigation", "report", reportID, "incident", e.IncidentID, "error", err)
+						}
+					}
 				}
 			}
 		}
@@ -563,48 +761,44 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 		return
 	}
 	ctx := r.Context()
-	rows, err := m.pool.Query(ctx, `SELECT `+judgmentColumns+` FROM investigation_related WHERE report_id = $1 AND incident_id = $2 AND signal_id = ''`, id, incidentID)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	found, err := scanJudgments(rows)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	if len(found) == 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.judgment_not_found", "没有这条判断")
-		return
-	}
-	j := found[0]
 	allowed := map[string][]string{"accept": {"suggest_remove", "suggest_attach"}, "dismiss": {"suggest_remove", "suggest_attach"}, "revert": {"attached"}}[action]
-	if j.Decision != "" || !slices.Contains(allowed, j.Effect) {
+	decision := map[string]string{"accept": "accepted", "dismiss": "dismissed", "revert": "reverted"}[action]
+	var groupID int64
+	var effect string
+	err := m.pool.QueryRow(ctx, `UPDATE investigation_related SET decision = $3, decided_by = $4, decided_by_name = $5, decided_at = now()
+		WHERE report_id = $1 AND incident_id = $2 AND signal_id = '' AND decision = '' AND effect = ANY($6)
+		RETURNING group_id, effect`, id, incidentID, decision, user.Username, firstNonEmpty(user.DisplayName, user.Username), allowed).Scan(&groupID, &effect)
+	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.judgment_decided", "这条判断已经处理过，或不能这样处理")
 		return
 	}
-	decision := map[string]string{"accept": "accepted", "dismiss": "dismissed", "revert": "reverted"}[action]
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	if m.incidents != nil && action != "dismiss" {
 		switch {
-		case action == "accept" && j.Effect == "suggest_attach":
-			err = m.incidents.MoveToGroup(ctx, incidentID, j.GroupID, user)
+		case action == "accept" && effect == "suggest_attach":
+			err = m.incidents.MoveToGroup(ctx, incidentID, groupID, user)
 		default:
-			err = m.incidents.RemoveFromGroup(ctx, incidentID, user)
-		}
-		if code, isConflict := incidents.ConflictCode(err); isConflict {
-			httpapi.WriteErrorCode(w, http.StatusConflict, "incidents."+code, err.Error())
-			return
+			err = m.incidents.RemoveFromGroup(ctx, incidentID, groupID, user)
 		}
 		if err != nil {
-			httpapi.Fail(m.log, w, r, err)
+			if _, resetErr := m.pool.Exec(ctx, `UPDATE investigation_related SET decision = '', decided_by = '', decided_by_name = '', decided_at = NULL
+				WHERE report_id = $1 AND incident_id = $2 AND signal_id = ''`, id, incidentID); resetErr != nil {
+				m.log.Error("reset related decision", "report", id, "incident", incidentID, "error", resetErr)
+			}
+			if code, isConflict := incidents.ConflictCode(err); isConflict {
+				httpapi.WriteErrorCode(w, http.StatusConflict, "incidents."+code, err.Error())
+			} else if errors.Is(err, incidents.ErrNotFound) || errors.Is(err, incidents.ErrGroupNotFound) {
+				httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.judgment_stale", "事件或故障组已不存在")
+			} else {
+				httpapi.Fail(m.log, w, r, err)
+			}
 			return
 		}
 	}
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE investigation_related SET decision = $3, decided_by = $4, decided_by_name = $5, decided_at = now()
-			WHERE report_id = $1 AND incident_id = $2 AND signal_id = ''`, id, incidentID, decision, user.Username, firstNonEmpty(user.DisplayName, user.Username)); err != nil {
-			return err
-		}
 		return auth.AuditIn(ctx, tx, user.Username, "investigation.related_"+action, fmt.Sprintf("investigation:%d incident:%d", id, incidentID))
 	})
 	if err != nil {
