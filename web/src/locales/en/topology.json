@@ -29,7 +29,8 @@
     "incidentOnly": "Only this incident",
     "incidentTitle": "Incident #{{id}}: {{title}}",
     "interfaces": "Interfaces",
-    "containers": "Containers"
+    "containers": "Containers",
+    "showOffline": "Show disconnected"
   },
   "chip": {
     "app": "Apps",
@@ -231,7 +232,7 @@
     "snmp_cdp": "CDP neighbors of {{reporter}}",
     "snmp_fdb": "Forwarding table of {{reporter}}",
     "seen": "{{what}}, {{age}}",
-    "stale": "{{what}}: expired, last seen {{age}}",
+    "stale": "{{what}}: no longer seen, last seen {{age}}",
     "unknownTime": "at an unknown time",
     "unknown": "Unknown source",
     "kube": "Cluster {{reporter}}",
@@ -248,7 +249,7 @@
     "failed": "Couldn't load this node",
     "gone": "This node no longer exists",
     "deselect": "Deselect",
-    "stale": "Expired",
+    "stale": "Disconnected",
     "manual": "Manual",
     "ownedBy": "On {{name}}",
     "impact": "Impact",
@@ -335,7 +336,8 @@
     "flow": "Calls & dependencies",
     "deploy": "Runs on",
     "link": "Network link",
-    "stale": "Expired"
+    "offline": "Disconnected",
+    "unknown": "Unverifiable"
   },
   "newNode": {
     "title": "New node",
@@ -528,5 +530,80 @@
     "snmp_target_too_large": "The subnet is too large. IPv4 allows /22 at most.",
     "snmp_target_not_private": "Scan targets must be private addresses",
     "stopping": "The server is shutting down. Try again shortly."
+  },
+  "presence": {
+    "state": {
+      "online": "Online",
+      "disconnected": "Disconnected",
+      "unknown": "Cannot verify",
+      "known_offline": "Known offline"
+    },
+    "badge": {
+      "disconnected": "Offline",
+      "unknown": "Unknown",
+      "known_offline": "Known offline",
+      "new": "New"
+    },
+    "reason": {
+      "edge_offline": "Edge offline, cannot look",
+      "source_failed": "Source failing, cannot look",
+      "source_stalled": "Source overdue, cannot look"
+    },
+    "source": {
+      "edge": "Edge",
+      "traces": "Traces",
+      "kube": "Kubernetes",
+      "snmp": "SNMP",
+      "devices": "Device list",
+      "manual": "Manual"
+    },
+    "lastSeen": "Last seen {{age}}",
+    "lastSeenAt": "Last seen",
+    "neverSeen": "Never seen",
+    "new": "Found again after being removed",
+    "timeline": "Presence history",
+    "change": {
+      "online": "Online",
+      "disconnected": "Disconnected",
+      "unknown": "Cannot verify",
+      "known_offline": "Kept as known offline",
+      "removed": "Removed"
+    },
+    "relationChange": "{{name}}: {{state}}"
+  },
+  "offline": {
+    "entry_one": "{{count}} disconnected, to confirm",
+    "entry_other": "{{count}} disconnected, to confirm",
+    "title": "Disconnected nodes and relations",
+    "tab": {
+      "disconnected": "To confirm",
+      "known": "Known offline"
+    },
+    "picked_one": "{{count}} selected",
+    "picked_other": "{{count}} selected",
+    "pickAll": "Select all",
+    "keep": "Keep as known offline",
+    "remove": "Remove",
+    "removeTitle_one": "Remove {{count}} item?",
+    "removeTitle_other": "Remove {{count}} items?",
+    "removeText": "They leave the topology, with what they hold and the relations touching them. If found again they come back, marked as new.",
+    "managedSkipped_one": "{{count}} managed machine is not removed; handle it under Devices.",
+    "managedSkipped_other": "{{count}} managed machines are not removed; handle them under Devices.",
+    "done": {
+      "remove_one": "{{count}} item removed",
+      "remove_other": "{{count}} items removed",
+      "keep_one": "{{count}} item kept as known offline",
+      "keep_other": "{{count}} items kept as known offline"
+    },
+    "refused_one": "{{count}} item skipped: its state changed, or it cannot be removed here",
+    "refused_other": "{{count}} items skipped: their state changed, or they cannot be removed here",
+    "failed": "Could not load",
+    "emptyTitle": "Nothing disconnected to confirm",
+    "emptyHelp": "A node or relation shows up here once its sources stop seeing it for longer than their freshness window.",
+    "emptyKept": "Nothing kept as known offline",
+    "managed": "Managed",
+    "lastSeen": "Last seen",
+    "with_one": "with {{count}} more",
+    "with_other": "with {{count}} more"
   }
 }

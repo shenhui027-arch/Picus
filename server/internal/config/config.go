@@ -109,12 +109,36 @@ type GrafanaSource struct {
 	PublicURL string `yaml:"public_url"` // the address the browser can reach; URL is what the server probes
 }
 
-// Topology discovery. Interval paces the traces, devices and Edge sources; 0 turns background
-// discovery off. A source's observations go stale after the larger of StaleAfter and three of its intervals.
+// Topology discovery. Interval paces the traces, devices, Edge and cluster sources; 0 turns background
+// discovery off. A node or relation a source no longer reports is disconnected once that source's
+// freshness window has passed: Freshness[source] when set, else FreshnessFactor runs of the source,
+// and never less than StaleAfter.
 type Topology struct {
-	Interval     time.Duration `yaml:"interval"`
-	SNMPInterval time.Duration `yaml:"snmp_interval"`
-	StaleAfter   time.Duration `yaml:"stale_after"`
+	Interval        time.Duration `yaml:"interval"`
+	SNMPInterval    time.Duration `yaml:"snmp_interval"`
+	StaleAfter      time.Duration `yaml:"stale_after"`
+	FreshnessFactor int           `yaml:"freshness_factor"`
+	Freshness       Freshness     `yaml:"freshness"`
+}
+
+// Freshness sets a source's freshness window outright; 0 leaves it at FreshnessFactor runs.
+type Freshness struct {
+	Edge    time.Duration `yaml:"edge"`
+	Traces  time.Duration `yaml:"traces"`
+	Kube    time.Duration `yaml:"kube"`
+	SNMP    time.Duration `yaml:"snmp"`
+	Devices time.Duration `yaml:"devices"`
+}
+
+// BySource is the windows set, by source name.
+func (f Freshness) BySource() map[string]time.Duration {
+	out := map[string]time.Duration{}
+	for source, window := range map[string]time.Duration{"edge": f.Edge, "traces": f.Traces, "kube": f.Kube, "snmp": f.SNMP, "devices": f.Devices} {
+		if window > 0 {
+			out[source] = window
+		}
+	}
+	return out
 }
 
 // Remote terminal: a session ends after IdleTimeout without keystrokes, its recording keeps at most
@@ -238,7 +262,7 @@ func Defaults() Config {
 	return Config{
 		Server:   Server{SiteName: "默认站点", Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
-		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, StaleAfter: 10 * time.Minute},
+		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute},
@@ -416,6 +440,15 @@ func (c *Config) finish() error {
 		"topology.snmp_interval": c.Topology.SNMPInterval, "topology.stale_after": c.Topology.StaleAfter} {
 		if value < 0 {
 			bad("%s 不能为负：%s", key, value)
+		}
+	}
+	if c.Topology.FreshnessFactor < 1 {
+		bad("topology.freshness_factor 至少为 1：%d", c.Topology.FreshnessFactor)
+	}
+	f := c.Topology.Freshness
+	for source, window := range map[string]time.Duration{"edge": f.Edge, "traces": f.Traces, "kube": f.Kube, "snmp": f.SNMP, "devices": f.Devices} {
+		if window < 0 {
+			bad("topology.freshness.%s 不能为负：%s", source, window)
 		}
 	}
 	if c.Terminal.IdleTimeout <= 0 {

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -33,12 +34,16 @@ type agentNode struct {
 	Hints      []*reason `json:"hints,omitempty"`
 	Stale      bool      `json:"stale"`
 	Discovered bool      `json:"discovered"`
+	// Presence is "online", "disconnected" (no longer seen), "unknown" (its source cannot look) or
+	// "known_offline"; LastSeen says when a source last saw it.
+	Presence string     `json:"presence"`
+	LastSeen *time.Time `json:"last_seen_at,omitempty"`
 }
 
 func agentNodeOf(n *gnode) agentNode {
 	v := presentNode(n)
 	return agentNode{ID: v.ID, Kind: v.Kind, Name: v.Name, Subtype: v.Subtype, Namespace: v.Namespace, Status: v.Status, Reason: v.Reason, Hints: v.Hints,
-		Stale: v.Stale, Discovered: v.Discovered}
+		Stale: v.Stale, Discovered: v.Discovered, Presence: v.Presence.State, LastSeen: v.Presence.LastSeen}
 }
 
 type agentSource struct {
@@ -54,6 +59,8 @@ type agentEdge struct {
 	Relation string        `json:"relation"`
 	Stale    bool          `json:"stale"`
 	Sources  []agentSource `json:"sources"`
+	Presence string        `json:"presence"`
+	LastSeen *time.Time    `json:"last_seen_at,omitempty"`
 }
 
 // Subgraph answers get_topology without impact: the overview of the whole graph when node is
@@ -86,7 +93,9 @@ func (m *Module) Subgraph(ctx context.Context, user auth.User, node string, dept
 	for _, x := range ids {
 		nodes = append(nodes, agentNodeOf(g.nodes[x]))
 	}
-	edges := []agentEdge{}
+	// Only relations seen now are dependencies; the others are listed apart, so that a disconnected
+	// or unverifiable relation is never taken for a live one.
+	edges, inactive := []agentEdge{}, []agentEdge{}
 	for _, e := range g.edges {
 		if !keep[e.From] || !keep[e.To] {
 			continue
@@ -95,9 +104,14 @@ func (m *Module) Subgraph(ctx context.Context, user auth.User, node string, dept
 		for _, s := range e.Sources {
 			sources = append(sources, agentSource{s.Source, s.Via})
 		}
-		edges = append(edges, agentEdge{g.nodes[e.From].row.Name, e.From, g.nodes[e.To].row.Name, e.To, e.Relation, e.Stale, sources})
+		edge := agentEdge{g.nodes[e.From].row.Name, e.From, g.nodes[e.To].row.Name, e.To, e.Relation, e.Stale, sources, e.presence.State, e.presence.LastSeen}
+		if e.presence.State == presenceOnline {
+			edges = append(edges, edge)
+		} else {
+			inactive = append(inactive, edge)
+		}
 	}
-	out["nodes"], out["edges"] = nodes, edges
+	out["nodes"], out["edges"], out["inactive_edges"] = nodes, edges, inactive
 	return json.Marshal(out)
 }
 
@@ -117,6 +131,7 @@ func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.
 		PathNames []string `json:"path_names"`
 		Stale     bool     `json:"stale"`
 		Redundant bool     `json:"redundant"`
+		Presence  string   `json:"presence"`
 	}
 	counts := newImpactCounts()
 	items := []item{}
@@ -126,7 +141,7 @@ func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.
 		for _, p := range x.path {
 			names = append(names, g.nodes[p].row.Name)
 		}
-		items = append(items, item{n.row.ID, n.row.Name, n.kind(), n.status, x.hops, x.via, names, x.stale, x.redundant})
+		items = append(items, item{n.row.ID, n.row.Name, n.kind(), n.status, x.hops, x.via, names, x.stale, x.redundant, n.presence.State})
 		if bucket := impactBucket(n.kind()); bucket != "" {
 			counts[bucket]++
 		}
@@ -149,8 +164,16 @@ func (g *graph) overview(warnings []*reason) map[string]any {
 		Status string `json:"status"`
 		Reason string `json:"reason_code,omitempty"`
 	}
+	// missing are the nodes no source sees now: disconnected, unknown or kept offline.
+	type missing struct {
+		Name     string     `json:"name"`
+		Kind     string     `json:"kind"`
+		Presence string     `json:"presence"`
+		LastSeen *time.Time `json:"last_seen_at"`
+	}
 	byKind := map[string]*kindList{}
 	problems := []abnormal{}
+	gone := []missing{}
 	for _, id := range g.order {
 		n := g.nodes[id]
 		list := byKind[n.kind()]
@@ -164,6 +187,9 @@ func (g *graph) overview(warnings []*reason) map[string]any {
 		} else {
 			list.Omitted++
 		}
+		if n.presence.State != presenceOnline && len(gone) < agentNamesPerKind {
+			gone = append(gone, missing{n.row.Name, n.kind(), n.presence.State, n.presence.LastSeen})
+		}
 		switch n.status {
 		case statusWarn, statusBad, statusOffline:
 			a := abnormal{Name: n.row.Name, Kind: n.kind(), Status: n.status}
@@ -173,7 +199,7 @@ func (g *graph) overview(warnings []*reason) map[string]any {
 			problems = append(problems, a)
 		}
 	}
-	return map[string]any{"total_nodes": len(g.order), "total_edges": len(g.edges), "kinds": byKind, "abnormal": problems, "warnings": warnings}
+	return map[string]any{"total_nodes": len(g.order), "total_edges": len(g.edges), "kinds": byKind, "abnormal": problems, "not_online": gone, "warnings": warnings}
 }
 
 // agentGraph checks the role once, loads the graph as the console shows it by default (interfaces

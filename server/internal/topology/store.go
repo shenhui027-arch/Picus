@@ -28,14 +28,15 @@ type store struct {
 
 // nodeRow is a stored node with when each source last saw it.
 type nodeRow struct {
-	ID      int64
-	Kind    string
-	Key     string
-	OwnerID int64 // 0: none
-	Name    string
-	Attrs   map[string]any
-	Manual  bool
-	Sources []sourceSeen
+	ID        int64
+	Kind      string
+	Key       string
+	OwnerID   int64 // 0: none
+	Name      string
+	Attrs     map[string]any
+	Manual    bool
+	CreatedAt time.Time
+	Sources   []sourceSeen
 }
 
 type sourceSeen struct {
@@ -45,13 +46,14 @@ type sourceSeen struct {
 }
 
 type edgeRow struct {
-	ID       int64
-	From     int64
-	To       int64
-	Relation string
-	Source   string
-	Detail   map[string]any
-	LastSeen time.Time
+	ID        int64
+	From      int64
+	To        int64
+	Relation  string
+	Source    string
+	Detail    map[string]any
+	LastSeen  time.Time
+	FirstSeen time.Time
 }
 
 type aliasRow struct {
@@ -65,6 +67,12 @@ type snapshot struct {
 	nodes []nodeRow
 	edges []edgeRow
 	now   time.Time
+	// What presence is judged from (presence.go): the sources' runs, people's decisions to keep
+	// disconnected objects, the states last recorded, and what people removed.
+	runs     []run
+	acks     map[string]*time.Time // object -> the last sighting it was acknowledged at
+	states   map[string]presenceRow
+	removals map[string]time.Time // removalKey -> when it was last removed
 }
 
 // load reads every node, source sighting and edge in one consistent snapshot. A few thousand
@@ -75,13 +83,13 @@ func (s *store) load(ctx context.Context) (snapshot, error) {
 		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&snap.now); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id, kind, key, COALESCE(owner_id, 0), name, attrs, manual FROM topology_nodes ORDER BY id`)
+		rows, err := tx.Query(ctx, `SELECT id, kind, key, COALESCE(owner_id, 0), name, attrs, manual, created_at FROM topology_nodes ORDER BY id`)
 		if err != nil {
 			return err
 		}
 		snap.nodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
 			var n nodeRow
-			err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual)
+			err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual, &n.CreatedAt)
 			return n, err
 		})
 		if err != nil {
@@ -105,12 +113,14 @@ func (s *store) load(ctx context.Context) (snapshot, error) {
 		}); err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at FROM topology_edges ORDER BY id`)
+		rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at, first_seen_at FROM topology_edges ORDER BY id`)
 		if err != nil {
 			return err
 		}
-		snap.edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edgeRow])
-		return err
+		if snap.edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edgeRow]); err != nil {
+			return err
+		}
+		return loadPresence(ctx, tx, &snap)
 	})
 	if err != nil {
 		return snap, fmt.Errorf("load topology: %w", err)

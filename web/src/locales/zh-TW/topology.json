@@ -29,7 +29,8 @@
     "incidentOnly": "只看與當前事件有關的",
     "incidentTitle": "事件 #{{id}}：{{title}}",
     "interfaces": "顯示介面",
-    "containers": "顯示容器"
+    "containers": "顯示容器",
+    "showOffline": "顯示已斷開"
   },
   "chip": {
     "app": "應用",
@@ -231,7 +232,7 @@
     "snmp_cdp": "{{reporter}} 的 CDP 鄰居表",
     "snmp_fdb": "{{reporter}} 的轉發表",
     "seen": "{{what}}，{{age}}",
-    "stale": "{{what}}：已過期，最後發現於 {{age}}",
+    "stale": "{{what}}：不再看到，最後看到於 {{age}}",
     "unknownTime": "未知時間",
     "unknown": "來源不明",
     "kube": "叢集 {{reporter}}",
@@ -248,7 +249,7 @@
     "failed": "節點讀取失敗",
     "gone": "這個節點已經不存在",
     "deselect": "取消選擇",
-    "stale": "已過期",
+    "stale": "已斷開",
     "manual": "手動新增",
     "ownedBy": "屬於 {{name}}",
     "impact": "影響面",
@@ -335,7 +336,8 @@
     "flow": "呼叫與依賴",
     "deploy": "部署於",
     "link": "網路連線",
-    "stale": "已過期"
+    "offline": "已斷開",
+    "unknown": "無法確認"
   },
   "newNode": {
     "title": "新增節點",
@@ -528,5 +530,80 @@
     "snmp_target_too_large": "網段太大，IPv4 最大 /22",
     "snmp_target_not_private": "掃描目標只允許私網地址",
     "stopping": "服務正在停止，稍後再試"
+  },
+  "presence": {
+    "state": {
+      "online": "線上",
+      "disconnected": "已斷開",
+      "unknown": "無法確認",
+      "known_offline": "已知下線"
+    },
+    "badge": {
+      "disconnected": "下線",
+      "unknown": "未知",
+      "known_offline": "已知下線",
+      "new": "新發現"
+    },
+    "reason": {
+      "edge_offline": "Edge 離線，看不到",
+      "source_failed": "來源查詢失敗，看不到",
+      "source_stalled": "來源沒有按時執行，看不到"
+    },
+    "source": {
+      "edge": "Edge",
+      "traces": "呼叫鏈",
+      "kube": "Kubernetes",
+      "snmp": "SNMP",
+      "devices": "裝置列表",
+      "manual": "手工"
+    },
+    "lastSeen": "最後看到 {{age}}",
+    "lastSeenAt": "最後看到",
+    "neverSeen": "從未看到",
+    "new": "移除後又被發現",
+    "timeline": "線上記錄",
+    "change": {
+      "online": "線上",
+      "disconnected": "斷開",
+      "unknown": "無法確認",
+      "known_offline": "確認為已知下線",
+      "removed": "已移除"
+    },
+    "relationChange": "{{name}}：{{state}}"
+  },
+  "offline": {
+    "entry_one": "{{count}} 個已斷開，待確認",
+    "entry_other": "{{count}} 個已斷開，待確認",
+    "title": "已斷開的節點與關係",
+    "tab": {
+      "disconnected": "待確認",
+      "known": "已知下線"
+    },
+    "picked_one": "已選 {{count}} 項",
+    "picked_other": "已選 {{count}} 項",
+    "pickAll": "全選",
+    "keep": "保留為已知下線",
+    "remove": "移除",
+    "removeTitle_one": "移除 {{count}} 項？",
+    "removeTitle_other": "移除 {{count}} 項？",
+    "removeText": "從拓撲裡刪掉，連同它們包含的和相連的關係。以後再被發現會重新出現，並標為新發現。",
+    "managedSkipped_one": "其中 {{count}} 台已納管的機器不會移除，可在裝置裡處理。",
+    "managedSkipped_other": "其中 {{count}} 台已納管的機器不會移除，可在裝置裡處理。",
+    "done": {
+      "remove_one": "已移除 {{count}} 項",
+      "remove_other": "已移除 {{count}} 項",
+      "keep_one": "{{count}} 項已標為已知下線",
+      "keep_other": "{{count}} 項已標為已知下線"
+    },
+    "refused_one": "{{count}} 項未處理：狀態已變化，或不能在這裡移除",
+    "refused_other": "{{count}} 項未處理：狀態已變化，或不能在這裡移除",
+    "failed": "讀取失敗",
+    "emptyTitle": "沒有待確認的下線",
+    "emptyHelp": "節點或關係超過所屬來源的新鮮度視窗沒再被看到時，會出現在這裡。",
+    "emptyKept": "沒有已知下線的物件",
+    "managed": "已納管",
+    "lastSeen": "最後看到",
+    "with_one": "連同 {{count}} 項",
+    "with_other": "連同 {{count}} 項"
   }
 }

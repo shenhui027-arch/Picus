@@ -5,12 +5,13 @@ import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, ToggleChips, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { useDiscovery, useGraph, useImpact, useInvalidateTopology, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
+import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
 import { TopologyCanvas } from './Canvas';
 import { codeText, formatAge, siteTime } from './format';
 import { layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
 import { NodePanel } from './NodePanel';
+import { OfflinePanel } from './OfflinePanel';
 import { viewGraph, viewShows, type ViewMode } from './view';
 
 const chipBase = 'motion-fast min-h-[30px] whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors';
@@ -110,6 +111,13 @@ export function TopologyPage() {
   const graph = useGraph(query);
   const impact = useImpact(selectedId);
   const data = graph.data;
+  // A round that changed what is seen refreshes the page at once.
+  usePresenceWatch(data?.presence_cursor);
+  const hideOffline = params.get('offline') === 'hide';
+  const [offlineOpen, setOfflineOpen] = useState(false);
+  const waiting = data ? data.offline.nodes + data.offline.edges : 0;
+  const anyGone = (data?.nodes ?? []).some(node => node.presence?.state === 'disconnected' || node.presence?.state === 'known_offline')
+    || (data?.edges ?? []).some(edge => edge.presence?.state === 'disconnected' || edge.presence?.state === 'known_offline');
 
   // The call flow unless the deployment view is asked for, or the URL points at what only it shows
   // (a machine selected from elsewhere, a machine filter), or the call flow would have nothing to show.
@@ -191,6 +199,18 @@ export function TopologyPage() {
       )}
     </span>
   );
+  // What waits for a person: quiet, one line; it only shows when there is something to decide.
+  const offlineEntry = data && waiting > 0 && (
+    <button
+      type="button"
+      onClick={() => setOfflineOpen(true)}
+      className="topo-pop motion-fast inline-flex h-[30px] items-center gap-2 rounded-full border border-warn/35 bg-warn-soft/40 px-3 text-[13px] text-warn transition-colors hover:border-warn/60 hover:bg-warn-soft/70"
+      data-shown="true"
+    >
+      <span aria-hidden className="size-1.5 rounded-full bg-warn" />
+      {t('offline.entry', { count: waiting })}
+    </button>
+  );
   const incidentUnmatched = incidentScope && data?.incident && (data.incident.matched ?? []).length === 0 ? data.incident : null;
   const warnings = data?.warnings ?? [];
 
@@ -201,6 +221,7 @@ export function TopologyPage() {
           title={t('page.title')}
           actions={
             <>
+              {offlineEntry}
               {discoveryLine}
               {/* Changing the topology is for operators and admins; a viewer gets no buttons that would only be refused. */}
               {canOperate && <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>}
@@ -247,6 +268,7 @@ export function TopologyPage() {
                 title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
               />
             )}
+            {anyGone && <FilterSwitch label={t('filter.showOffline')} checked={!hideOffline} onChange={checked => setParam('offline', checked ? null : 'hide')} />}
             {mode === 'infra' && (
               <>
                 <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setParam('containers', checked ? '1' : null)} />
@@ -309,6 +331,7 @@ export function TopologyPage() {
                   locate={locate}
                   onLocate={locateNode}
                   fitKey={fitKey}
+                  hideOffline={hideOffline}
                 />
               </div>
             )}
@@ -318,6 +341,7 @@ export function TopologyPage() {
       </div>
 
       <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => select(node.id)} />
+      <OfflinePanel open={offlineOpen} onClose={() => setOfflineOpen(false)} canOperate={canOperate} onSelect={locateNode} />
     </div>
   );
 }

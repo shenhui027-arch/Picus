@@ -46,6 +46,7 @@ type gnode struct {
 	hints []*reason
 	// kubeFresh: a cluster has reported the node recently.
 	kubeFresh bool
+	presence  presenceView
 }
 
 func (n *gnode) kind() string { return n.row.Kind }
@@ -72,6 +73,8 @@ type gedge struct {
 	FromPort string
 	ToPort   string
 	Sources  []edgeSource
+	presence presenceView
+	objects  []string // the relations (edgeObject) it shows: one, or several where interfaces or containers folded
 }
 
 func (e *gedge) other(id int64) int64 {

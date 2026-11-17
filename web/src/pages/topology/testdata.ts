@@ -17,7 +17,8 @@ export function sampleGraph(): { nodes: TopoNode[]; edges: TopoEdge[] } {
     ids.set(name, id);
     nodes.push({
       id, kind, name, subtype, layer: kindLayer[kind], status: 'ok', reason: null, stale: false, manual: false, discovered: false,
-      sources: ['traces'], last_seen_at: '2026-11-01T00:00:00Z', ...extra,
+      sources: ['traces'], last_seen_at: '2026-11-01T00:00:00Z',
+      presence: { state: 'online', since: null, last_seen_at: '2026-11-01T00:00:00Z', sources: ['traces'] }, ...extra,
     });
   };
   const edge = (relation: Relation, from: string, to: string, stale = false) => {
@@ -26,6 +27,7 @@ export function sampleGraph(): { nodes: TopoNode[]; edges: TopoEdge[] } {
     if (a === undefined || b === undefined) throw new Error(`unknown node ${a === undefined ? from : to}`);
     edges.push({
       id: `e${edges.length + 1}`, ids: [edges.length + 1], from: a, to: b, relation, stale, manual: false, last_seen_at: null, from_port: '', to_port: '', sources: null,
+      presence: { state: stale ? 'disconnected' : 'online', since: null, last_seen_at: null, sources: [] }, objects: [`edge:${a}:${b}:${relation}`],
     });
   };
   const status = (name: string, value: NodeStatus) => { nodes[(ids.get(name) ?? 0) - 1].status = value; };

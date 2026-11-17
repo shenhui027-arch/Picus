@@ -1,0 +1,323 @@
+package topology
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/devices"
+	"picus/internal/topology/discover"
+)
+
+// Presence: whether a node or relation is still being seen. Health (status) says how a thing is
+// doing; presence says whether the topology still knows it is there.
+//
+//   - online: a source saw it within that source's freshness window (Module.staleAfterFor), or a
+//     person entered it.
+//   - disconnected: every source that saw it is still working, and none has seen it within its
+//     window. It shows as such at once, with when and by what it was last seen.
+//   - unknown: not seen lately, but a source that saw it cannot look now (its Edge is offline, the
+//     source's last run failed or is overdue, discovery is off). Not being able to look is not
+//     having looked and found nothing.
+//   - known_offline: disconnected, and a person chose to keep it as such. It is no longer asked
+//     about, until a source sees it again.
+const (
+	presenceOnline       = "online"
+	presenceDisconnected = "disconnected"
+	presenceUnknown      = "unknown"
+	presenceKnownOffline = "known_offline"
+)
+
+// Why a presence is unknown.
+const (
+	unknownEdgeOffline   = "edge_offline"   // the Edge that reported it is offline
+	unknownSourceFailed  = "source_failed"  // the source's last run failed
+	unknownSourceStalled = "source_stalled" // the source has not run within its window
+)
+
+// rediscoveredFor is how long something a person removed, once found again, is marked as new.
+const rediscoveredFor = 24 * time.Hour
+
+// presenceView is the presence of a node or an edge as the console and the agent see it.
+type presenceView struct {
+	State string `json:"state"`
+	// Since is when it entered this state, as the presence timeline recorded it; null before the
+	// first round after it changed.
+	Since    *time.Time `json:"since"`
+	LastSeen *time.Time `json:"last_seen_at"`
+	// Sources are the sources that saw it; for a disconnected or unknown object, those whose window passed.
+	Sources []string `json:"sources"`
+	Reason  string   `json:"reason,omitempty"` // unknown: one of unknown*
+	// New marks a node or relation found again after a person removed it.
+	New bool `json:"new,omitempty"`
+}
+
+// presenceRow is the state last recorded for an object (topology_presence).
+type presenceRow struct {
+	State    string
+	Reason   string
+	Since    time.Time
+	LastSeen *time.Time
+}
+
+func nodeObject(id int64) string { return "node:" + strconv.FormatInt(id, 10) }
+
+// edgeObject names a relation by its two ends and kind; a connects edge is the same either way round.
+func edgeObject(from, to int64, relation string) string {
+	if relation == relationConnects && from > to {
+		from, to = to, from
+	}
+	return "edge:" + strconv.FormatInt(from, 10) + ":" + strconv.FormatInt(to, 10) + ":" + relation
+}
+
+// nodeRemovalKey and edgeRemovalKey identify what a person removed, so the same thing found
+// again (under a new id) is recognized.
+func nodeRemovalKey(n *nodeRow) string {
+	return "node:" + n.Kind + ":" + strconv.FormatInt(n.OwnerID, 10) + ":" + n.Key
+}
+
+func edgeRemovalKey(object string) string { return object }
+
+// loadPresence reads, within the snapshot's transaction, what presence is judged from.
+func loadPresence(ctx context.Context, tx pgx.Tx, snap *snapshot) error {
+	rows, err := tx.Query(ctx, `SELECT source, scope, label, started_at, finished_at, ok, error_code FROM topology_runs`)
+	if err != nil {
+		return err
+	}
+	var r run
+	var code string
+	if _, err := pgx.ForEachRow(rows, []any{&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code}, func() error {
+		item := r
+		if code != "" {
+			item.Error = &failure{Code: code}
+		}
+		snap.runs = append(snap.runs, item)
+		return nil
+	}); err != nil {
+		return err
+	}
+	snap.acks = map[string]*time.Time{}
+	rows, err = tx.Query(ctx, `SELECT object, last_seen_at FROM topology_offline_acks`)
+	if err != nil {
+		return err
+	}
+	var object string
+	var at *time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&object, &at}, func() error {
+		snap.acks[object] = at
+		return nil
+	}); err != nil {
+		return err
+	}
+	snap.states = map[string]presenceRow{}
+	rows, err = tx.Query(ctx, `SELECT object, state, reason, since, last_seen_at FROM topology_presence`)
+	if err != nil {
+		return err
+	}
+	var p presenceRow
+	if _, err := pgx.ForEachRow(rows, []any{&object, &p.State, &p.Reason, &p.Since, &p.LastSeen}, func() error {
+		snap.states[object] = p
+		return nil
+	}); err != nil {
+		return err
+	}
+	snap.removals = map[string]time.Time{}
+	rows, err = tx.Query(ctx, `SELECT key, max(removed_at) FROM topology_removals WHERE removed_at > now() - interval '30 days' GROUP BY key`)
+	if err != nil {
+		return err
+	}
+	var removed time.Time
+	_, err = pgx.ForEachRow(rows, []any{&object, &removed}, func() error {
+		snap.removals[object] = removed
+		return nil
+	})
+	return err
+}
+
+// sourceHealth says whether a source could look at what it reports, from its runs and, for the
+// Edge source, the devices' connection state.
+type sourceHealth struct {
+	now     time.Time
+	window  func(source string) time.Duration
+	runs    map[string][]run // by source
+	devices map[int64]devices.Device
+}
+
+func newSourceHealth(snap snapshot, window func(string) time.Duration, devs map[int64]devices.Device) *sourceHealth {
+	h := &sourceHealth{now: snap.now, window: window, runs: map[string][]run{}, devices: devs}
+	for _, r := range snap.runs {
+		h.runs[r.Source] = append(h.runs[r.Source], r)
+	}
+	return h
+}
+
+// unavailable is why source cannot look at what scope (an Edge's device id, "" for any) or
+// reporter (the label of the run: a device, cluster or profile name; "" for any) reported, or "".
+func (h *sourceHealth) unavailable(source, scope, reporter string) string {
+	if source == string(discover.SourceEdge) && scope != "" && h.devices != nil {
+		if id, err := strconv.ParseInt(scope, 10, 64); err == nil {
+			if d, ok := h.devices[id]; !ok || d.Status != "online" {
+				return unknownEdgeOffline
+			}
+		}
+	}
+	var matched []run
+	for _, r := range h.runs[source] {
+		if (scope == "" || r.Scope == scope) && (reporter == "" || r.Label == reporter) {
+			matched = append(matched, r)
+		}
+	}
+	if len(matched) == 0 {
+		if source == string(discover.SourceEdge) && (scope != "" || reporter != "") {
+			return unknownEdgeOffline // the Edge source only runs for the Edges that are online
+		}
+		return unknownSourceStalled
+	}
+	window := h.window(source)
+	reason := unknownSourceStalled
+	for _, r := range matched {
+		recent := r.FinishedAt != nil && !r.FinishedAt.Before(h.now.Add(-window))
+		if recent && r.OK {
+			return ""
+		}
+		if recent && !r.OK {
+			reason = unknownSourceFailed
+			if r.Error != nil && r.Error.Code == "device_offline" {
+				reason = unknownEdgeOffline
+			}
+		}
+	}
+	return reason
+}
+
+// present judges the presence of every node and edge of g.
+func (g *graph) present(snap snapshot, h *sourceHealth) {
+	byID := make(map[int64]*nodeRow, len(snap.nodes))
+	for i := range snap.nodes {
+		byID[snap.nodes[i].ID] = &snap.nodes[i]
+	}
+	// edgeScope is the device whose Edge reports a node: its own, or the managed host it sits on.
+	edgeScope := func(row *nodeRow) string {
+		for n, hops := row, 0; n != nil && hops < 8; n, hops = byID[n.OwnerID], hops+1 {
+			if id := attrInt(n.Attrs, discover.AttrDeviceID); id > 0 {
+				return strconv.FormatInt(id, 10)
+			}
+		}
+		return ""
+	}
+	for _, id := range g.order {
+		n := g.nodes[id]
+		p := presenceView{Sources: []string{}, LastSeen: n.lastSeen}
+		switch {
+		case n.row.Manual || !n.stale:
+			p.State = presenceOnline
+			for _, s := range n.row.Sources {
+				if !s.LastSeen.Before(snap.now.Add(-h.window(s.Source))) {
+					p.Sources = append(p.Sources, s.Source)
+				}
+			}
+		default:
+			p.State = presenceDisconnected
+			for _, s := range n.row.Sources {
+				p.Sources = append(p.Sources, s.Source)
+				scope := ""
+				if s.Source == string(discover.SourceEdge) {
+					scope = edgeScope(n.row)
+				}
+				if why := h.unavailable(s.Source, scope, ""); why != "" && p.Reason == "" {
+					p.State, p.Reason = presenceUnknown, why
+				}
+			}
+		}
+		object := nodeObject(id)
+		if p.State == presenceDisconnected && acked(snap.acks, object, p.LastSeen) {
+			p.State = presenceKnownOffline
+		}
+		if removed, ok := snap.removals[nodeRemovalKey(n.row)]; ok && n.row.CreatedAt.After(removed) && snap.now.Sub(n.row.CreatedAt) < rediscoveredFor {
+			p.New = true
+		}
+		p.Since = since(snap.states[object], p.State)
+		n.presence = p
+	}
+	for _, e := range g.edges {
+		p := presenceView{Sources: []string{}, LastSeen: e.LastSeen}
+		objects := []string{}
+		for _, s := range e.Sources {
+			if s.row != nil {
+				if o := edgeObject(s.row.From, s.row.To, s.row.Relation); len(objects) == 0 || objects[len(objects)-1] != o {
+					objects = append(objects, o)
+				}
+			}
+		}
+		switch {
+		case e.Manual || !e.Stale:
+			p.State = presenceOnline
+			for _, s := range e.Sources {
+				if !s.Stale && s.Source != string(discover.SourceManual) {
+					p.Sources = append(p.Sources, s.Source)
+				}
+			}
+		default:
+			p.State = presenceDisconnected
+			for _, s := range e.Sources {
+				p.Sources = append(p.Sources, s.Source)
+				scope := ""
+				if s.Source == string(discover.SourceEdge) && s.row != nil {
+					// The host side of an Edge's relation is the reporting machine.
+					if from := byID[s.row.From]; from != nil {
+						scope = edgeScope(from)
+					}
+				}
+				reporter := s.Reporter
+				if scope != "" {
+					reporter = "" // the device id says it; its name may have changed
+				}
+				if why := h.unavailable(s.Source, scope, reporter); why != "" && p.Reason == "" {
+					p.State, p.Reason = presenceUnknown, why
+				}
+			}
+		}
+		if p.State == presenceDisconnected && len(objects) > 0 {
+			all := true
+			for _, o := range objects {
+				all = all && acked(snap.acks, o, p.LastSeen)
+			}
+			if all {
+				p.State = presenceKnownOffline
+			}
+		}
+		for _, s := range e.Sources {
+			if s.row == nil {
+				continue
+			}
+			if removed, ok := snap.removals[edgeRemovalKey(edgeObject(s.row.From, s.row.To, s.row.Relation))]; ok &&
+				s.row.FirstSeen.After(removed) && snap.now.Sub(s.row.FirstSeen) < rediscoveredFor {
+				p.New = true
+			}
+		}
+		if len(objects) == 1 {
+			p.Since = since(snap.states[objects[0]], p.State)
+		}
+		e.presence = p
+		e.objects = objects
+	}
+}
+
+// acked says whether a person kept object as known offline at a last sighting no older than lastSeen.
+func acked(acks map[string]*time.Time, object string, lastSeen *time.Time) bool {
+	at, ok := acks[object]
+	if !ok {
+		return false
+	}
+	return lastSeen == nil || (at != nil && !at.Before(*lastSeen))
+}
+
+func since(row presenceRow, state string) *time.Time {
+	if row.State != state || row.Since.IsZero() {
+		return nil
+	}
+	at := row.Since
+	return &at
+}
