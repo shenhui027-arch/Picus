@@ -1,0 +1,261 @@
+package agenttools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+)
+
+// SimilarIncidentsName is the tool an investigation prefetches to find what people concluded about
+// incidents like this one before.
+const SimilarIncidentsName = "similar_incidents"
+
+// Case sources (knowledge.SourceConfirmed, knowledge.SourceRejected and the postmortem's): the
+// knowledge base is read through its API, so the names are repeated here.
+const (
+	sourceConfirmed  = "调查确认"
+	sourceRejected   = "调查驳回"
+	sourcePostmortem = "事件复盘"
+)
+
+const (
+	similarMax         = 4
+	similarSearch      = 8
+	similarContentRune = 600
+	similarLessonRune  = 300
+	// similarResultBytes bounds the whole result, under the engine's cut (agent.Limits.MaxResultBytes).
+	similarResultBytes = 8 << 10
+)
+
+const similarSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "incident_id": {"type": "integer", "description": "要找相似历史的事件编号"}
+  },
+  "required": ["incident_id"]
+}`
+
+func (t *toolset) similarIncidents() agent.Tool {
+	tool := knowledgeTool(SimilarIncidentsName,
+		brief("调查开始时找与这次事件相似的历史：人确认过的根因、被人否定过的结论和复盘案例。", agent.RoleInvestigation),
+		"按告警名、服务、标签和事件标题，在知识库的历史案例里找与这次事件最相近的几条：人确认过的调查结论（confirmed）、被人否定过的调查结论及更正（rejected）、事件复盘（postmortem）。"+
+			"每条给出类型、标题、所属事件、匹配上的特征和内容。历史案例只是参考线索，可以作为假设来源，但根因的依据不能只有它们，必须用本次的指标、日志、调用链核对。"+
+			"rejected 的意思是：上次这样判断被人否定了，lesson 写明原因，这次不要不加核对地得出同样的结论。没有相似案例时只返回一句结论。",
+		similarSchema, t.runSimilar)
+	return tool
+}
+
+type similarCase struct {
+	Kind       string   `json:"kind"` // confirmed | rejected | postmortem
+	Title      string   `json:"title"`
+	IncidentID int64    `json:"incident_id"`
+	ReportID   int64    `json:"report_id,omitempty"`
+	Matched    []string `json:"matched"`
+	Lesson     string   `json:"lesson,omitempty"`
+	Content    string   `json:"content"`
+	score      int
+}
+
+func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	var a struct {
+		IncidentID int64 `json:"incident_id"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return agent.ToolResult{}, err
+	}
+	var detail struct {
+		Incident incidentView `json:"incident"`
+	}
+	if err := t.get(ctx, user, "/api/v1/incidents/"+strconv.FormatInt(a.IncidentID, 10), nil, &detail); err != nil {
+		return agent.ToolResult{}, err
+	}
+	inc := detail.Incident
+	alertname := inc.Labels["alertname"]
+	terms := []string{}
+	for _, term := range append([]string{alertname, inc.Service}, strings.Fields(inc.Title)...) {
+		if term = strings.TrimSpace(term); term != "" && !slices.Contains(terms, term) {
+			terms = append(terms, term)
+		}
+	}
+	out := struct {
+		IncidentID int64         `json:"incident_id"`
+		Searched   string        `json:"searched"`
+		Cases      []similarCase `json:"cases"`
+		Note       string        `json:"note"`
+	}{IncidentID: inc.ID, Searched: strings.Join(terms, " "), Cases: []similarCase{},
+		Note: "历史案例只是参考线索：可以作为假设来源，根因依据必须有本次的工具结果。rejected 表示上次那样判断被人否定了。"}
+	nothing := func() (agent.ToolResult, error) {
+		return concluded(out, "没有相似的历史案例",
+			fmt.Sprintf("没有找到与事件 %d 相似的已确认案例、驳回经验或复盘案例（按告警名、服务和事件标题「%s」在知识库的历史案例里查找）。", inc.ID, out.Searched))
+	}
+	if len(terms) == 0 {
+		return nothing()
+	}
+
+	// Only the cases written from an incident (source=case): a document someone filed as a case by
+	// hand has no incident to be similar to.
+	q := url.Values{"q": {out.Searched}, "type": {"case"}, "source": {"case"}, "page_size": {strconv.Itoa(similarSearch)}, "page": {"1"}, "wait_ms": {"3000"}}
+	var resp struct {
+		Items []struct {
+			Document struct {
+				ID         int64  `json:"id"`
+				Source     string `json:"source"`
+				IncidentID *int64 `json:"incident_id"`
+			} `json:"document"`
+		} `json:"items"`
+	}
+	if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
+		return agent.ToolResult{}, err
+	}
+	seen := map[int64]bool{}
+	for rank, item := range resp.Items {
+		d := item.Document
+		if d.IncidentID == nil || *d.IncidentID == inc.ID || seen[d.ID] {
+			continue // not from an incident, or this very incident
+		}
+		seen[d.ID] = true
+		c := similarCase{IncidentID: *d.IncidentID, score: similarSearch - rank}
+		switch d.Source {
+		case sourceConfirmed:
+			c.Kind = "confirmed"
+		case sourceRejected:
+			c.Kind = "rejected"
+		case sourcePostmortem:
+			c.Kind = "postmortem"
+		default:
+			continue
+		}
+		// The whole case, not the section the search hit: a postmortem keeps its features, its root
+		// cause and its lessons in different sections.
+		var doc struct {
+			Title    string `json:"title"`
+			ReportID int64  `json:"report_id"`
+			Body     string `json:"body"`
+		}
+		if err := t.get(ctx, user, "/api/v1/knowledge/documents/"+strconv.FormatInt(d.ID, 10), nil, &doc); err != nil {
+			continue // removed since the search, or unreadable: left out
+		}
+		c.Title, c.ReportID = doc.Title, doc.ReportID
+		fields := caseFields(doc.Body)
+		// The features a case shares with this incident, each compared whole: what makes it similar.
+		if alertname != "" && fields["告警名"] == alertname {
+			c.Matched, c.score = append(c.Matched, "告警名 "+alertname), c.score+20
+		}
+		if inc.Service != "" && slices.Contains(splitList(fields["服务"]), inc.Service) {
+			c.Matched, c.score = append(c.Matched, "服务 "+inc.Service), c.score+10
+		}
+		labels := splitList(fields["标签"])
+		keys := make([]string, 0, len(inc.Labels))
+		for k := range inc.Labels {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if k == "alertname" || k == "service" {
+				continue
+			}
+			if pair := k + "=" + inc.Labels[k]; slices.Contains(labels, pair) {
+				c.Matched, c.score = append(c.Matched, "标签 "+pair), c.score+3
+			}
+		}
+		if len(c.Matched) == 0 {
+			continue // only a word in common: not similar enough to show
+		}
+		if c.Kind == "rejected" {
+			c.Lesson = clipRunes(rejectionLesson(fields), similarLessonRune)
+		}
+		c.Content = clipRunes(caseDigest(doc.Body), similarContentRune)
+		out.Cases = append(out.Cases, c)
+	}
+	if len(out.Cases) == 0 {
+		return nothing()
+	}
+	slices.SortStableFunc(out.Cases, func(x, y similarCase) int { return y.score - x.score })
+	out.Cases = out.Cases[:min(len(out.Cases), similarMax)]
+	// The result stays well under what the engine gives the model whole, so it is never cut and the
+	// console reads the same cases the model did.
+	for len(out.Cases) > 1 {
+		if raw, _ := json.Marshal(out); len(raw) <= similarResultBytes {
+			break
+		}
+		out.Cases = out.Cases[:len(out.Cases)-1]
+	}
+	kinds := map[string]int{}
+	for _, c := range out.Cases {
+		kinds[c.Kind]++
+	}
+	return result(out, fmt.Sprintf("相似历史 %d 条（已确认 %d、被否定 %d、复盘 %d）", len(out.Cases), kinds["confirmed"], kinds["rejected"], kinds["postmortem"]))
+}
+
+// caseFields reads the "- name：value" lines a case document starts its items with
+// (investigate.caseMarkdown, postmortem.caseDocument). Only lines that begin so count, and only the
+// first of each name: a title or a label that happens to contain such a phrase is not a field.
+func caseFields(body string) map[string]string {
+	fields := map[string]string{}
+	for _, line := range strings.Split(body, "\n") {
+		rest, ok := strings.CutPrefix(line, "- ")
+		if !ok {
+			continue
+		}
+		name, value, ok := strings.Cut(rest, "：")
+		if !ok || strings.ContainsAny(name, " ：") {
+			continue
+		}
+		if _, dup := fields[name]; !dup {
+			fields[name] = strings.TrimSpace(value)
+		}
+	}
+	return fields
+}
+
+// splitList splits a field that lists several values (services, labels).
+func splitList(value string) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == '，' || r == '、' || r == ',' }) {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// caseDigest is what of a case the model reads: an investigation case whole; of a postmortem, its
+// feature lines, root cause and lessons.
+func caseDigest(body string) string {
+	if !strings.Contains(body, "\n## ") {
+		return body
+	}
+	var b strings.Builder
+	for _, section := range strings.Split(body, "\n## ") {
+		heading, text, _ := strings.Cut(section, "\n")
+		switch strings.TrimSpace(heading) {
+		case "影响", "根因", "经验":
+			fmt.Fprintf(&b, "%s：%s\n", strings.TrimSpace(heading), strings.Join(strings.Fields(text), " "))
+		}
+	}
+	return b.String()
+}
+
+// rejectionLesson words a rejected conclusion the way the model is to read it.
+func rejectionLesson(fields map[string]string) string {
+	said, why := fields["当时的结论（已被人否定）"], fields["否定的原因与更正"]
+	if said == "" {
+		return ""
+	}
+	return fmt.Sprintf("上次判断「%s」被人否定了，原因是：%s", said, why)
+}
+
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}

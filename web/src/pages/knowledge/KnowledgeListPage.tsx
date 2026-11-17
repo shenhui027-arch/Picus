@@ -196,7 +196,7 @@ export function KnowledgeListPage() {
                         {doc.type === 'code' ? <Revision repoId={doc.repo_id} commit={doc.repo_commit} /> : doc.path}
                         <AttrTags doc={doc} />
                         {doc.incident_id != null && (
-                          <> · <Link to={`/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{t('list.incident', { id: doc.incident_id })}</Link></>
+                          <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
                         )}
                       </span>
                     </Td>

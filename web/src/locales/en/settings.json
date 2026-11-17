@@ -13,7 +13,8 @@
     "channels": "Notification channels",
     "discovery": "Network discovery",
     "kubernetes": "Kubernetes clusters",
-    "imbot": "IM bots"
+    "imbot": "IM bots",
+    "siteNotes": "Site notes"
   },
   "about": {
     "title": "About this platform",

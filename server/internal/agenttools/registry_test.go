@@ -40,7 +40,7 @@ func TestBuiltinDeclarations(t *testing.T) {
 	want := map[string][]string{
 		agent.RoleAssistant: {"search_knowledge", "read_knowledge", "query_promql", "get_service_overview"},
 		agent.RoleInvestigation: {"get_rca_candidates", "log_overview", "log_samples", "query_promql", "get_trace",
-			"get_service_overview", "search_knowledge", "read_knowledge"},
+			"get_service_overview", "search_knowledge", "read_knowledge", "similar_incidents"},
 	}
 	for _, role := range roles {
 		got, exp := slices.Sorted(slices.Values(resident[role])), slices.Sorted(slices.Values(want[role]))

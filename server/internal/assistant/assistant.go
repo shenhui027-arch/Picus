@@ -43,6 +43,8 @@ type Module struct {
 	toolbox agent.Toolbox
 	// proposals builds one reply's approval tools; nil leaves them out.
 	proposals func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool
+	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
+	siteNotes func(context.Context) string
 	// cursorQuestions words the questions asked about cursors; nil leaves them to the model.
 	cursorQuestions CursorQuestions
 	log             *slog.Logger
@@ -94,4 +96,14 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
 	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)
 	r.Handle("GET /api/v1/assistant/steps/{id}/thinking", "viewer", m.stepThinking)
+}
+
+// SetSiteNotes sets where the site notes come from (sitenotes.Module.Section). Call it before serving.
+func (m *Module) SetSiteNotes(section func(context.Context) string) { m.siteNotes = section }
+
+func (m *Module) notesSection(ctx context.Context) string {
+	if m.siteNotes == nil {
+		return ""
+	}
+	return m.siteNotes(ctx)
 }

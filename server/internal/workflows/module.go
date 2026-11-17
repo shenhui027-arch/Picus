@@ -55,8 +55,10 @@ type Incidents interface {
 
 // Deps is everything New needs besides the pool, the queue and the log.
 type Deps struct {
-	Tools     []agent.Tool // agenttools.Builtin: what a query step may call, and what the AI step is given
-	Skills    agent.Source // the skills module: its load_skill tool reads the skill an AI step names
+	Tools  []agent.Tool // agenttools.Builtin: what a query step may call, and what the AI step is given
+	Skills agent.Source // the skills module: its load_skill tool reads the skill an AI step names
+	// SiteNotes gives the section of the site notes for the system prompt of an AI step; nil gives none.
+	SiteNotes func(context.Context) string
 	Models    Models
 	Runner    Runner
 	Actions   Actions

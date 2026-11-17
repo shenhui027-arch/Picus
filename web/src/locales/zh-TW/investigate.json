@@ -86,7 +86,8 @@
     "someone": "有人",
     "noteSuffix": "：{{note}}",
     "confirmedBy": "<name>{{name}}</name> 於 {{when}} 確認",
-    "rejectedBy": "<name>{{name}}</name> 於 {{when}} 認為不是這個原因"
+    "rejectedBy": "<name>{{name}}</name> 於 {{when}} 認為不是這個原因",
+    "undo": "撤銷"
   },
   "stepMissing": "找不到這條依據對應的呼叫記錄",
   "stepsLoading": "正在讀取呼叫記錄…",
@@ -169,7 +170,10 @@
     "incident_not_found": "事件不存在",
     "no_model": "還沒有配置事件調查用的預設模型，請先在「設定 → 模型」裡指定",
     "busy": "這個事件已有一次調查在排隊或進行中",
-    "not_pending": "只有「待確認」的報告可以確認或否定，這份報告的狀態已經變了，請重新整理"
+    "not_pending": "只有「待確認」的報告可以確認或否定，這份報告的狀態已經變了，請重新整理",
+    "not_reviewed": "只有已確認或已否定的報告可以撤銷，這份報告的狀態已經變了，請重新整理",
+    "notes_too_long": "環境說明超過長度上限，請精簡後再儲存",
+    "notes_invalid": "內容不是有效的文本"
   },
   "logEvidence": {
     "open": "在日誌頁開啟",
@@ -267,5 +271,26 @@
     },
     "listSeparator": "、",
     "onsetHint": "這個對象在回溯範圍內最早出現變化的時刻，可能早於本次發作"
+  },
+  "notes": {
+    "title": "環境說明",
+    "label": "環境已知情況",
+    "placeholder": "已知的噪聲告警、常見誤判、環境約定……",
+    "adminOnly": "只有管理員可以修改環境說明。",
+    "size": "{{size}} / {{max}} 位元組",
+    "updated": "{{who}} 於 {{at}} 更新",
+    "save": "儲存",
+    "saved": "已儲存",
+    "loading": "正在載入…",
+    "loadFailed": "讀取環境說明失敗",
+    "retry": "重試"
+  },
+  "pastCases": {
+    "title": "參考的歷史案例",
+    "kind": {
+      "confirmed": "已確認",
+      "rejected": "曾被否定",
+      "postmortem": "復盤"
+    }
   }
 }

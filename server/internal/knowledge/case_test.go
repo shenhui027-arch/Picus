@@ -46,7 +46,9 @@ func TestSaveCaseIsFoundByServiceAndReplacedOnResave(t *testing.T) {
 		t.Fatal("CaseOf found a case for an incident without one")
 	}
 	// An upload cannot take the path of a case, or it would replace one and cut it from its incident.
-	if _, _, code := documentPath("Cases/incident-9.md"); code != "knowledge.reserved_path" {
-		t.Fatalf("uploading to a case path: code %q", code)
+	for _, reserved := range []string{"Cases/incident-9.md", "cases/investigation-123.md", "cases/Investigation-rejected-4.md"} {
+		if _, _, code := documentPath(reserved); code != "knowledge.reserved_path" {
+			t.Fatalf("uploading to %s: code %q", reserved, code)
+		}
 	}
 }

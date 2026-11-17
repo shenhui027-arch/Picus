@@ -432,7 +432,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			continue
 		}
 		source := origin(step, byRef)
-		if source.Name != "search_knowledge" && source.Name != "read_knowledge" {
+		if !reference(source.Name) {
 			onlyKnowledge = false
 			if source.Name != "get_rca_candidates" {
 				independent = true

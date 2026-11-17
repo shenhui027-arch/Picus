@@ -246,6 +246,9 @@ func (m *Module) attrVerified(value string) (string, bool) {
 func (m *Module) present(d Document) Document {
 	d.UpdatedAt = d.UpdatedAt.In(m.loc).Truncate(time.Second)
 	d.ImportedAt = d.ImportedAt.In(m.loc).Truncate(time.Second)
+	if d.Type == "case" {
+		d.ReportID = ReportOfPath(d.Path)
+	}
 	d.NeedsReview = d.RepoID == nil && d.UpdatedAt.Before(m.now().Add(-reviewAfter))
 	if d.VerifiedAt != nil {
 		if verified, err := time.ParseInLocation(time.DateOnly, *d.VerifiedAt, m.loc); err == nil {

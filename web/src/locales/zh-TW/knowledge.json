@@ -181,7 +181,8 @@
     },
     "delete": "刪除",
     "deleteNamed": "刪除 {{title}}",
-    "sourceImported": "匯入"
+    "sourceImported": "匯入",
+    "report": "調查報告 #{{id}}"
   },
   "document": {
     "notFound": "文件不存在，可能已被刪除",
@@ -192,7 +193,8 @@
     "owner": "維護人 {{owner}}",
     "importedBy": "由 {{user}} 於 {{time}} 匯入",
     "fromIncident": "事件 #{{id}} 的復盤",
-    "indexedAt": "{{time}} 索引"
+    "indexedAt": "{{time}} 索引",
+    "fromReport": "來自調查報告 #{{id}}"
   },
   "attrs": {
     "service": "服務",

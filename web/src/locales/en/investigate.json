@@ -87,7 +87,8 @@
     "someone": "Someone",
     "noteSuffix": ": {{note}}",
     "confirmedBy": "<name>{{name}}</name> confirmed this on {{when}}",
-    "rejectedBy": "<name>{{name}}</name> marked this as not the cause on {{when}}"
+    "rejectedBy": "<name>{{name}}</name> marked this as not the cause on {{when}}",
+    "undo": "Undo"
   },
   "stepMissing": "The tool call behind this evidence can't be found",
   "stepsLoading": "Loading the tool calls…",
@@ -171,7 +172,10 @@
     "incident_not_found": "Incident not found",
     "no_model": "No default model is set for incident investigations. Choose one in Settings → Models.",
     "busy": "An investigation for this incident is already queued or running",
-    "not_pending": "Only reports that need confirmation can be confirmed or rejected. This report has changed; refresh."
+    "not_pending": "Only reports that need confirmation can be confirmed or rejected. This report has changed; refresh.",
+    "not_reviewed": "Only a confirmed or rejected report can be undone; this report has changed, please refresh",
+    "notes_too_long": "The site notes are too long; shorten them and save again",
+    "notes_invalid": "The content is not valid text"
   },
   "logEvidence": {
     "open": "Open in Logs",
@@ -272,5 +276,26 @@
     },
     "listSeparator": ", ",
     "onsetHint": "When this object first changed within the lookback; it can be earlier than this occurrence"
+  },
+  "notes": {
+    "title": "Site notes",
+    "label": "Known facts about this environment",
+    "placeholder": "Known noisy alerts, common misjudgements, conventions…",
+    "adminOnly": "Only admins can change the site notes.",
+    "size": "{{size}} / {{max}} bytes",
+    "updated": "Updated by {{who}} at {{at}}",
+    "save": "Save",
+    "saved": "Saved",
+    "loading": "Loading…",
+    "loadFailed": "Could not load the site notes",
+    "retry": "Retry"
+  },
+  "pastCases": {
+    "title": "Past cases consulted",
+    "kind": {
+      "confirmed": "Confirmed",
+      "rejected": "Rejected before",
+      "postmortem": "Postmortem"
+    }
   }
 }

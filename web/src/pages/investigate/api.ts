@@ -275,3 +275,8 @@ export function useInvestigationSettings() {
 export function useSaveInvestigationSettings() {
   return useInvestigateMutation((input: InvestigationSettingsInput) => api<InvestigationSettings>('/investigations/settings', { method: 'PUT', body: input }));
 }
+
+/** Takes back the review of a report: it is pending again, and what it left in the knowledge base is withdrawn. */
+export function useUnreview(reportId: number) {
+  return useInvestigateMutation(() => api<Report>(`/investigations/${reportId}/unreview`, { method: 'POST', body: {} }));
+}

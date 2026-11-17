@@ -16,10 +16,12 @@ type Setup struct {
 	Timeline []incidents.TimelineEntry // newest first, as the incidents API lists it
 	Tools    []agent.Tool
 	Notes    string // what the tool sources add to the instructions (agent.Toolbox.Collect)
-	Language string // of the report: zh-CN, zh-TW or en
-	Started  time.Time
-	Location *time.Location // the site's time zone, in which times are written for the model
-	Limits   agent.Limits
+	// SiteNotes is the section of the site notes (sitenotes.Section); "" when there are none.
+	SiteNotes string
+	Language  string // of the report: zh-CN, zh-TW or en
+	Started   time.Time
+	Location  *time.Location // the site's time zone, in which times are written for the model
+	Limits    agent.Limits
 }
 
 // NewRequest is the run of an investigation: the instructions, the incident as the user message,
@@ -33,7 +35,7 @@ func NewRequest(b Setup) agent.Request {
 		Kind:         agent.KindInvestigation,
 		Role:         agent.RoleInvestigation,
 		User:         investigator,
-		Instructions: joinNonEmpty(promptInvestigation, b.Notes, agent.AnswerLanguage(b.Language)),
+		Instructions: joinNonEmpty(promptInvestigation, b.SiteNotes, b.Notes, agent.AnswerLanguage(b.Language)),
 		History:      []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc)}},
 		Prefetch:     opening(b.Incident, anchor(b.Incident, b.Timeline), b.Tools, b.Started, loc),
 		Tools:        b.Tools,

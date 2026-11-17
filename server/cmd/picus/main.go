@@ -38,6 +38,7 @@ import (
 	"picus/internal/notify"
 	"picus/internal/postmortem"
 	"picus/internal/secrets"
+	"picus/internal/sitenotes"
 	"picus/internal/skills"
 	"picus/internal/store"
 	"picus/internal/telemetry"
@@ -172,6 +173,8 @@ func run(log *slog.Logger, path string) error {
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	siteNotesModule := sitenotes.New(pool, log)
+	assistantModule.SetSiteNotes(siteNotesModule.Section)
 	assistantModule.SetLanguage(cfg.Server.ReportLanguage)
 	wireTrace(knowledgeModule, assistantModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
@@ -185,6 +188,8 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
+	investigateModule.SetSiteNotes(siteNotesModule.Section)
+	investigateModule.SetCaseStore(knowledgeModule)
 	investigateModule.Watch(incidentService)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
@@ -209,7 +214,7 @@ func run(log *slog.Logger, path string) error {
 		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
 			OnBehalfOf: requestedBy}, agenttools.MaxActionProposals)
 	})
-	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL}, log)
+	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL}, log)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -268,6 +273,7 @@ func run(log *slog.Logger, path string) error {
 		skillsModule,
 		mcpModule,
 		investigateModule,
+		siteNotesModule,
 		topologyModule,
 		sources,
 		accounts.New(authService, log),

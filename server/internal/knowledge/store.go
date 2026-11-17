@@ -49,6 +49,8 @@ type Document struct {
 	// IncidentID is the incident a case was written from; nil for every other document.
 	IncidentID  *int64 `json:"incident_id"`
 	CaseVersion *int64 `json:"-"`
+	// ReportID is the investigation report a case was saved from (SourceConfirmed, SourceRejected); 0 otherwise.
+	ReportID    int64  `json:"report_id,omitempty"`
 	RepoID      *int64 `json:"repo_id"`
 	RepoPath    string `json:"repo_path"`
 	RepoCommit  string `json:"repo_commit"`

@@ -106,6 +106,7 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	merge := flags.String("merge", "", "把这次的结果并入这个已有结果（只替换这次跑过的题），用于单独重跑失败的题")
 	baseline := flags.String("baseline", "", "与这个已有结果对比，写进汇总")
 	judgeName := flags.String("judge", "", "可选：用这个模型给报告文字打分（默认不评）")
+	history := flags.Bool("history", false, "给仿真题加一条相似的历史：有根因的题加一份确认过的同类案例，无故障的题加一份被驳回的误判；用于对比历史案例的作用")
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径；存在时取其中 agent.verdicts 的结论化阈值和 agent.tool_concurrency")
 	positional, err := parseInterleaved(flags, args)
 	if err != nil {
@@ -121,6 +122,13 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if *history {
+		for i := range scenarios {
+			if scenarios[i].Source == investeval.SourceSim {
+				scenarios[i] = investeval.WithHistory(scenarios[i])
+			}
+		}
 	}
 	if *only != "" {
 		want := strings.Split(*only, ",")
@@ -156,7 +164,19 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		*out = filepath.Join("eval-results", time.Now().Format("20060102-150405")+"-"+strings.ReplaceAll(*modelName, "/", "_"))
 	}
 
-	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, Started: time.Now()}
+	// A run merged into another must be asked the same way: with history or without.
+	if *merge != "" {
+		previous, err := investeval.ReadOutcome(*merge)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if previous.History != *history {
+			fmt.Fprintln(stderr, "--merge 的结果与这次运行一个带 --history、一个不带，不能合并")
+			return 2
+		}
+	}
+	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, History: *history, Started: time.Now()}
 	fmt.Fprintf(stdout, "共 %d 题，模型 %s，并发 %d\n", len(scenarios), *modelName, o.Concurrency)
 	results := investeval.Run(ctx, scenarios, o, func(r investeval.Result) {
 		line := r.Score.Verdict
@@ -197,12 +217,12 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	var base *investeval.Outcome
 	if *baseline != "" {
-		b, err := investeval.ReadOutcome(*baseline)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
+		// A baseline that cannot be read leaves the comparison out; the results of this run are kept.
+		if b, err := investeval.ReadOutcome(*baseline); err != nil {
+			fmt.Fprintf(stderr, "读不到基线结果，汇总里不做对比（之后可用 eval compare）：%v\n", err)
+		} else {
+			base = &b
 		}
-		base = &b
 	}
 	if err := investeval.Write(*out, outcome, base); err != nil {
 		fmt.Fprintln(stderr, err)

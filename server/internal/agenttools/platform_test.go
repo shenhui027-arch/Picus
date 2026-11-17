@@ -219,6 +219,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"query_promql":         {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
 		"query_logql":          {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
 		"log_stats":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"similar_incidents":    {`{"incident_id":12}`},
 		"log_overview":         {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
 		"log_samples":          {`{"id":"T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
 		"service_anomalies":    {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
@@ -290,7 +291,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 	calls := map[string]string{
 		"query_promql": `{"query":"up"}`, "query_logql": `{"query":"{a=\"b\"}"}`, "query_traces": `{}`,
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
-		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
+		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`, "similar_incidents": `{"incident_id":12}`,
 		"read_knowledge":  `{"ref":"K7:1@1a2b3c4d5e6f.3"}`,
 		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`,
 	}
@@ -305,8 +306,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
-	if len(seen) != 11 {
-		t.Fatalf("%d calls reached the modules, want 11", len(seen))
+	if len(seen) != 13 { // similar_incidents reads the incident, then searches
+		t.Fatalf("%d calls reached the modules, want 13", len(seen))
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {
@@ -373,7 +374,7 @@ func TestTraceVersionsPassesCoverageAndOmittedReferences(t *testing.T) {
 // knowledge base off, these are the tools that go.
 func TestKnowledgeToolsDeclareTheirCapability(t *testing.T) {
 	want := map[string]bool{"search_knowledge": true, "read_knowledge": true, "find_definition": true, "find_references": true,
-		"repo_versions": true, "version_commits": true, "commit_detail": true, "trace_versions": true}
+		"repo_versions": true, "version_commits": true, "commit_detail": true, "trace_versions": true, "similar_incidents": true}
 	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
 		if got := tool.Capability == agent.CapabilityKnowledge; got != want[tool.Name] {
 			t.Errorf("%s: knowledge capability %v, want %v", tool.Name, got, want[tool.Name])
