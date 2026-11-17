@@ -39,6 +39,7 @@
   "startOwn": "單獨調查這個事件",
   "group": {
     "coveredBy": "由故障組 #{{group}} 的調查覆蓋，見<link>主事件 #{{incident}}</link>",
+    "joinedLate": "在故障組 #{{group}} 的調查（<link>主事件 #{{incident}}</link>）開始之後才加入，那次調查沒有看到它",
     "joinedAfter_one": "這份報告之後，故障組新增了 {{count}} 個關聯事件",
     "joinedAfter_other": "這份報告之後，故障組新增了 {{count}} 個關聯事件"
   },

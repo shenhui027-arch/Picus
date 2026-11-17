@@ -89,6 +89,8 @@ export interface GroupCoverage {
   group_id: number;
   /** The group's latest investigation, of another member and newer than this incident's own. */
   covered_by: { report_id: number; incident_id: number; status: ReportStatus } | null;
+  /** That investigation when it never looked at this incident: it joined the group too late. */
+  joined_late: { report_id: number; incident_id: number; status: ReportStatus } | null;
   /** Members that joined the group after the shown report finished. */
   joined_after: number;
 }

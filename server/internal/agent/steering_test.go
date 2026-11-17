@@ -88,7 +88,7 @@ func TestSystemSteeringIsData(t *testing.T) {
 			names = append(names, s.Name)
 		}
 	}
-	if strings.Join(names, ",") != "系统补充,补充" {
+	if strings.Join(names, ",") != SteerSystemName+",补充" {
 		t.Fatalf("steer steps %v", names)
 	}
 	steering = &Steering{}

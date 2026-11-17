@@ -159,14 +159,14 @@ const TextSegment = memo(function TextSegment({ text, quiet, writing }: { text: 
   );
 });
 
-/** What a person added while the run was going, where the run took it in. */
-function SteerNote({ text }: { text: string }) {
+/** What a person added while the run was going, where the run took it in; `system` marks what the platform passed on (a related alert), which is data, not anyone's words. */
+function SteerNote({ text, system }: { text: string; system: boolean }) {
   const { t } = useTranslation('assistant');
   return (
-    <div className="ui-reveal flex items-start gap-2 self-end rounded-xl border border-line bg-panel-2 px-3 py-2 text-[13px] leading-5">
+    <div className={`ui-reveal flex items-start gap-2 rounded-xl border px-3 py-2 text-[13px] leading-5 ${system ? 'self-start border-dashed border-line-strong' : 'self-end border-line bg-panel-2'}`}>
       <CornerDownRight size={14} className="mt-0.5 shrink-0 text-dim" aria-hidden />
       <span className="min-w-0">
-        <span className="text-dim">{t('steps.steered')}</span>
+        <span className="text-dim">{t(system ? 'steps.systemSteered' : 'steps.steered')}</span>
         <span className="whitespace-pre-wrap break-words text-fg">{text}</span>
       </span>
     </div>
@@ -207,7 +207,7 @@ export function Steps({ steps, parent, loadStep, writing = false, turnErrors = f
     <>
       {groups.map((group, index) =>
         group[0].kind === 'steer' ? (
-          <SteerNote key={group[0].id} text={group[0].text} />
+          <SteerNote key={group[0].id} text={group[0].text} system={group[0].name === 'system'} />
         ) : group[0].kind === 'model' ? (
           failedTurn(group[0]) ? (
             <div key={group[0].id} className="flex flex-col gap-1.5">

@@ -40,6 +40,7 @@
   "startOwn": "Investigate this incident alone",
   "group": {
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
+    "joinedLate": "Joined after the investigation of fault group #{{group}} (<link>primary #{{incident}}</link>) started; that investigation did not see it",
     "joinedAfter_one": "{{count}} related incident joined the fault group after this report",
     "joinedAfter_other": "{{count}} related incidents joined the fault group after this report"
   },

@@ -83,6 +83,10 @@ func (s *Steering) Close() []string {
 	return late
 }
 
+// SteerSystemName is the Name of a steer step holding what the system passed on (AddSystem); a
+// person's note is named "补充".
+const SteerSystemName = "system"
+
 // StepSteer is a note added while the run was going; Text is the note. Name tells a person's
 // ("补充") from the system's ("系统补充").
 const StepSteer = "steer"
@@ -114,7 +118,7 @@ func (r *run) steer(l *loop) *outcome {
 	for _, part := range []struct {
 		notes       []string
 		frame, name string
-	}{{system, msgSystemSteer, "系统补充"}, {people, msgSteer, "补充"}} {
+	}{{system, msgSystemSteer, SteerSystemName}, {people, msgSteer, "补充"}} {
 		if len(part.notes) == 0 {
 			continue
 		}

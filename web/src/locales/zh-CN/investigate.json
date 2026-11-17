@@ -39,6 +39,7 @@
   "startOwn": "单独调查这个事件",
   "group": {
     "coveredBy": "由故障组 #{{group}} 的调查覆盖，见<link>主事件 #{{incident}}</link>",
+    "joinedLate": "在故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始之后才加入，那次调查没有看到它",
     "joinedAfter_one": "这份报告之后，故障组新增了 {{count}} 个关联事件",
     "joinedAfter_other": "这份报告之后，故障组新增了 {{count}} 个关联事件"
   },

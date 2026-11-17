@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/agent"
 	"picus/internal/incidents"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
@@ -86,10 +87,10 @@ func usedThisHour(t *testing.T) int {
 	return s.UsedThisHour
 }
 
-// gapsOnly submits an inconclusive report whose gaps name what it looked at.
+// gapsOnly submits an inconclusive report about the object it looked at.
 func gapsOnly(looked string) llmtest.Step {
 	return call(submitName, map[string]any{
-		"conclusion": conclusionInconclusive, "root_cause": "", "object": "",
+		"conclusion": conclusionInconclusive, "root_cause": "", "object": looked,
 		"window_start": "2026-11-13T09:55:00+08:00", "window_end": "2026-11-13T10:05:00+08:00",
 		"evidence": []any{}, "gaps": []string{"查了 " + looked + "，证据不足"}, "actions": []any{},
 	})
@@ -229,7 +230,7 @@ func TestLateJoinersAreFollowedUpWithinALimit(t *testing.T) {
 	if v := viewOf(t, a); v.Report.ID != first.ID || v.Group == nil || v.Group.JoinedAfter != 1 {
 		t.Fatalf("after an inside joiner: %+v %+v", v.Report, v.Group)
 	}
-	if v := viewOf(t, inside); v.Group == nil || v.Group.CoveredBy == nil || v.Group.CoveredBy.ReportID != first.ID {
+	if v := viewOf(t, inside); v.Group == nil || v.Group.JoinedLate == nil || v.Group.CoveredBy != nil || v.Group.JoinedLate.ReportID != first.ID {
 		t.Fatalf("inside joiner: %+v", v.Group)
 	}
 
@@ -337,12 +338,118 @@ func TestInScope(t *testing.T) {
 	}{
 		{incidents.Incident{Object: "db-1:5432"}, true},
 		{incidents.Incident{Object: "DB-1"}, true},
-		{incidents.Incident{Service: "cache"}, true},
+		{incidents.Incident{Service: "cache"}, false}, // only named as not looked at
+		{incidents.Incident{Object: "db-10:5432"}, false},
+		{incidents.Incident{Service: "rapid-db-1"}, false},
 		{incidents.Incident{Object: "db-2:5432"}, false},
 		{incidents.Incident{}, true},
 	} {
 		if got := inScope(r, c.inc); got != c.want {
 			t.Errorf("%+v: got %v", c.inc, got)
 		}
+	}
+}
+
+// A member coming back while the rest of its group still fires is the same fault: followed up within
+// the limit, not investigated afresh with the budget.
+func TestReopenInAGoingGroupIsAFollowUp(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("other") }))
+	host := unique("node")
+	now := time.Now().Add(-10 * time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	b := alert(t, "DiskErrors", now.Add(time.Second), false, "host", host, "severity", "critical")
+	settled(t, a)
+	alert(t, "DiskErrors", now.Add(time.Second), true, "host", host, "severity", "critical")
+	alert(t, "DiskErrors", now.Add(time.Minute), false, "host", host, "severity", "critical")
+	waitUntil(t, "the group to settle", func() bool {
+		r := groupReportsOf(t, a, b)
+		return len(r) > 0 && !r[0].active()
+	})
+	auto := 0
+	for _, r := range groupReportsOf(t, a, b) {
+		if r.Trigger == "auto" {
+			auto++
+		}
+	}
+	if auto != 1 || usedThisHour(t) != 1 {
+		t.Fatalf("auto reports %d, budget %d: %+v", auto, usedThisHour(t), groupReportsOf(t, a, b))
+	}
+}
+
+// A person's investigation already waiting on the primary does not make a new member fail to arrive:
+// the group investigation is simply not queued.
+func TestManualInvestigationOnThePrimaryDoesNotBlockAlerts(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	putSettings(t, map[string]any{"enabled": false})
+	host := unique("node")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	ctx := context.Background()
+	var manual int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'manual', 'queued') RETURNING id`, a).Scan(&manual); err != nil {
+		t.Fatal(err)
+	}
+	defer testPool.Exec(ctx, `UPDATE investigation_reports SET status = 'failed' WHERE id = $1`, manual) //nolint:errcheck
+	putSettings(t, map[string]any{"enabled": true})
+	b := alert(t, "DiskErrors", now.Add(time.Second), false, "host", host, "severity", "warning")
+	if b == 0 {
+		t.Fatal("the new member was not stored")
+	}
+	for _, r := range groupReportsOf(t, a, b) {
+		if r.active() {
+			t.Fatalf("a group investigation was queued beside the manual one: %+v", r)
+		}
+	}
+}
+
+// Follow-ups count against the hourly budget: none when it is used up.
+func TestFollowUpRespectsTheHourlyBudget(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("other") }))
+	putSettings(t, map[string]any{"max_per_hour": 1})
+	cluster := unique("store")
+	db := func(n int) string { return fmt.Sprintf("s-%d.%s:5432", n, cluster) }
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "InstanceDown", now, false, "instance", db(1), "statefulset", cluster, "namespace", "data", "severity", "critical")
+	first := settled(t, a)
+	alert(t, "RoleChanged", now.Add(time.Second), false, "instance", db(2), "statefulset", cluster, "namespace", "data")
+	if r := settled(t, a); r.ID != first.ID {
+		t.Fatalf("followed up over the budget: %+v", r)
+	}
+}
+
+func TestSeenMembersAndLooked(t *testing.T) {
+	g := &incidents.Group{ID: 1, PrimaryID: 1, MemberCount: 2, Members: []incidents.GroupMember{{Incident: incidents.Incident{ID: 1}}, {Incident: incidents.Incident{ID: 2}}}}
+	steps := []agent.Step{{Kind: agent.StepSteer, Name: agent.SteerSystemName, Text: "故障组 #1 新增关联事件：\n#7 磁盘告警（P3）"}, {Kind: agent.StepSteer, Name: "补充", Text: "#9 人写的"}}
+	seen := seenMembers(incidentDetail{Incident: incidents.Incident{ID: 1}, Group: g}, steps)
+	if fmt.Sprint(seen) != "[1 2 7]" {
+		t.Fatalf("seen: %v", seen)
+	}
+	started := time.Now()
+	r := Report{Status: StatusPending, StartedAt: &started, ReasonParams: map[string]any{paramSeen: []any{1.0, 7.0}}}
+	if !looked(r, incidents.GroupMember{Incident: incidents.Incident{ID: 7}}) || looked(r, incidents.GroupMember{Incident: incidents.Incident{ID: 2}}) {
+		t.Fatal("looked by the recorded members")
+	}
+	old := Report{Status: StatusPending, StartedAt: &started}
+	if looked(old, incidents.GroupMember{JoinedAt: started.Add(time.Second)}) || !looked(old, incidents.GroupMember{JoinedAt: started.Add(-time.Second)}) {
+		t.Fatal("looked by time for a report without the record")
+	}
+}
+
+// Of two investigations of one group both waiting (two groups merged), the later gives way.
+func TestTheLaterOfTwoWaitingInvestigationsGivesWay(t *testing.T) {
+	setup(t, nil)
+	ctx := context.Background()
+	var first, second int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, retry_at) VALUES (800001, 'auto', 'queued', now() + interval '1 hour') RETURNING id`).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, retry_at) VALUES (800002, 'auto', 'queued', now() + interval '1 hour') RETURNING id`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	defer testPool.Exec(ctx, `UPDATE investigation_reports SET status = 'failed' WHERE id IN ($1, $2)`, first, second) //nolint:errcheck
+	d := incidentDetail{Group: &incidents.Group{MemberCount: 2, Members: []incidents.GroupMember{{Incident: incidents.Incident{ID: 800001}}, {Incident: incidents.Incident{ID: 800002}}}}}
+	log := testModule.log
+	if superseded(ctx, testPool, Report{ID: first}, d, log) || !superseded(ctx, testPool, Report{ID: second}, d, log) {
+		t.Fatal("the later one should give way, the earlier not")
 	}
 }

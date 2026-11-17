@@ -590,14 +590,14 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
     return <ReportView key={older.data.id} report={older.data} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} />;
   }
 
-  // Another member's investigation, newer than this incident's own, covers it.
-  if (group?.covered_by) {
-    const covered = group.covered_by;
+  // Another member's investigation, newer than this incident's own, covers it; or it ran without it (joined too late).
+  if (group?.covered_by || group?.joined_late) {
+    const covered = (group.covered_by ?? group.joined_late)!;
     return (
       <NeutralBox title={t('title')}>
         <div className="flex flex-col items-start gap-2.5 px-4 py-4">
           <p className="m-0 text-[13px] leading-5 text-muted">
-            <Trans t={t} i18nKey="group.coveredBy" values={{ group: group.group_id, incident: covered.incident_id }}
+            <Trans t={t} i18nKey={group.covered_by ? 'group.coveredBy' : 'group.joinedLate'} values={{ group: group.group_id, incident: covered.incident_id }}
               components={{ link: <Link to={`/incidents/${covered.incident_id}`} className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg" /> }} />
             <span className="text-dim"> · {t(`status.${covered.status}`, { defaultValue: covered.status })}</span>
           </p>

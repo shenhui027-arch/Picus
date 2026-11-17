@@ -255,11 +255,17 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 				return err
 			}
 		}
-		if status == http.StatusOK && over(detail) {
+		if status == http.StatusOK && (over(detail) || superseded(ctx, m.pool, report, detail, m.log)) {
+			reason, code := "事件已恢复或已关闭，没有调查。需要时可以点「重新分析」", "incident_over"
+			if detail.Group != nil && detail.Group.MemberCount > 1 {
+				reason = "故障组内的事件已全部恢复或关闭，没有调查。需要时可以点「重新分析」"
+			}
+			if !over(detail) {
+				reason, code = "两个故障组合并了，由同组更早排队的调查覆盖", "merged"
+			}
 			if _, err := m.pool.Exec(ctx,
-				`UPDATE investigation_reports SET status = 'skipped', reason_code = 'incident_over',
-				 reason = '事件已恢复或已关闭，没有调查。需要时可以点「重新分析」', finished_at = now()
-				 WHERE id = $1 AND status = 'queued'`, reportID); err != nil {
+				`UPDATE investigation_reports SET status = 'skipped', reason_code = $2, reason = $3, finished_at = now()
+				 WHERE id = $1 AND status = 'queued'`, reportID, code, reason); err != nil {
 				m.release()
 				return err
 			}
@@ -401,6 +407,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 		if err := saveFinished(saveCtx, m.pool, reportID, f); err != nil {
 			m.log.Error("record investigation outcome", "report", reportID, "error", err)
+		} else if f.runID != nil {
+			m.lateJoiners(saveCtx, reportID) // members that joined while it ran but were never passed to it (group.go)
 		}
 	}()
 	fail := func(code, reason string) {
@@ -505,6 +513,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
 		f.outcome = settle(res, steps)
+		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps))
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)
