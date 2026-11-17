@@ -106,6 +106,16 @@ func (f fakeIncidents) Incident(_ context.Context, id int64) (incidents.Incident
 	return inc, nil
 }
 
+func (f fakeIncidents) Active(_ context.Context, limit int) (incidents.ActiveList, error) {
+	list := incidents.ActiveList{Items: []incidents.Incident{}}
+	for _, inc := range f {
+		if inc.Status == "firing" || inc.Status == "acknowledged" {
+			list.Items = append(list.Items, inc)
+		}
+	}
+	return list, nil
+}
+
 type env struct {
 	t         *testing.T
 	pool      *pgxpool.Pool
@@ -133,7 +143,8 @@ func setup(t *testing.T) *env {
 	t.Cleanup(pool.Close)
 	reset := func() {
 		for _, sql := range []string{
-			`DELETE FROM topology_nodes`, `DELETE FROM topology_runs`,
+			`DELETE FROM topology_nodes`, `DELETE FROM topology_runs`, `DELETE FROM topology_presence`,
+			`DELETE FROM topology_presence_changes`, `DELETE FROM topology_removals`,
 			`DELETE FROM topology_snmp_profiles`, `DELETE FROM audit_log WHERE action LIKE 'topology.%'`,
 			`DELETE FROM users WHERE username LIKE 'topotest-%'`,
 		} {

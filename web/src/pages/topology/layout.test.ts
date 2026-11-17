@@ -163,3 +163,17 @@ describe('routePath', () => {
     expect(routePath([{ x: 100, y: 0 }, { x: 0, y: 0 }]).arrow).toBe('M0,0L7,-3.5L7,3.5Z');
   });
 });
+
+describe('presence', () => {
+  // A node or relation that goes offline (or is hidden as such) stays where it is, and so does everything else.
+  it('does not move anything', () => {
+    const before = sampleFlow();
+    const graph = sampleGraph();
+    for (const node of graph.nodes.filter((_, index) => index % 3 === 0)) node.presence = { ...node.presence, state: 'disconnected', last_seen_at: '2026-11-01T00:00:00Z' };
+    for (const edge of graph.edges.filter((_, index) => index % 4 === 0)) edge.presence = { ...edge.presence, state: 'unknown', reason: 'edge_offline' };
+    const shown = viewGraph('flow', graph.nodes, graph.edges);
+    const view = buildView('flow', shown.nodes, shown.edges, new Set());
+    const after = layoutFlow(view.items, view.drawn, 10);
+    expect([...after.positions]).toEqual([...before.layout.positions]);
+  });
+});

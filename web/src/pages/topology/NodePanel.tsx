@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
-import { AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
+import { Ago, AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { hostCpuQuery, logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
-import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type NodeDetail, type TopoNode } from './api';
+import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type PresenceChange, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
-import { codeText, describeSource, impactSentence, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
+import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
 
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
@@ -71,7 +71,9 @@ function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: (id: nu
                 <span key={`${relation.peer.id}-${(relation.edge_ids ?? []).join(',')}`}>
                   <button type="button" onClick={() => onSelect(relation.peer.id)} className="break-all text-left font-mono text-xs text-fg hover:underline">{relation.peer.name}</button>
                   {ports && <span className="ml-1.5 font-mono text-xs text-dim">{ports}</span>}
-                  <span className={`block text-xs ${relation.stale ? 'text-warn' : 'text-muted'}`}>{origin}</span>
+                  <span className={`block text-xs ${relationTone(relation)}`}>
+                    {relation.presence?.state === 'unknown' && relation.presence.reason ? `${t(`presence.reason.${relation.presence.reason}`)} · ` : ''}{origin}
+                  </span>
                 </span>
               );
             })}
@@ -163,8 +165,11 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
       <div className="flex flex-col gap-1">
         <span className="flex flex-wrap items-center gap-1.5 text-xs leading-5">
           <span className={`rounded px-1.5 font-semibold ${layerChip[node.layer]}`}>{typeName(node.kind, node.subtype)}</span>
-          <Badge tone={statusTone[node.status]}>{t(`status.${node.status}`)}</Badge>
-          {node.stale && <Badge tone="warn">{t('panel.stale')}</Badge>}
+          {/* Health is of when it was last seen: shown only while it still is. */}
+          {(!node.presence || node.presence.state === 'online' || node.presence.state === 'unknown') && <Badge tone={statusTone[node.status]}>{t(`status.${node.status}`)}</Badge>}
+          {node.presence && node.presence.state !== 'online'
+            ? <Badge tone={node.presence.state === 'disconnected' ? 'warn' : 'neutral'}>{t(`presence.state.${node.presence.state}`)}</Badge>
+            : node.presence?.new ? <Badge tone="info">{t('presence.badge.new')}</Badge> : node.stale && <Badge tone="warn">{t('panel.stale')}</Badge>}
           {node.discovered && <span className="inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
           {node.manual && <Badge>{t('panel.manual')}</Badge>}
         </span>
@@ -173,6 +178,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
           <AskAssistant subject={subject} />
         </div>
         <p className="text-[13px] leading-5 text-muted">{line}</p>
+        {node.presence && node.presence.state !== 'online' && <PresenceLine node={node} />}
       </div>
 
       {summary.length > 0 && (
@@ -206,6 +212,8 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
         <h3 className={heading}>{t('panel.relations')}<InfoTip side="left">{t('help.relations')}</InfoTip></h3>
         <Relations detail={detail} onSelect={onSelect} />
       </div>
+
+      <Timeline id={node.id} />
 
       {(detail.links.device_id !== undefined || detail.links.service || metrics || middlewarePage || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
@@ -308,4 +316,57 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
       </div>
     </aside>
   );
+}
+
+/** When a node no longer seen was last seen, and by what; why, when nobody can look. */
+function PresenceLine({ node }: { node: TopoNode }) {
+  const { t } = useTranslation('topology');
+  const timezone = useTimezone();
+  const p = node.presence;
+  const by = listText((p.sources ?? []).map(source => t(`presence.source.${source}`)));
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 text-xs leading-5 text-muted">
+      {p.state === 'unknown' && p.reason && <span>{t(`presence.reason.${p.reason}`)} ·</span>}
+      {p.last_seen_at ? <>{t('presence.lastSeenAt')}<Ago at={p.last_seen_at} timezone={timezone} className="tabular-nums text-muted" /></> : t('presence.neverSeen')}
+      {by && <span>· {by}</span>}
+    </p>
+  );
+}
+
+const changeTone: Record<string, string> = {
+  online: 'bg-ok', disconnected: 'bg-warn', unknown: 'bg-dim', known_offline: 'bg-line-strong', removed: 'bg-bad',
+};
+
+/** The node's presence over time, and its relations': the latest few, newest first. */
+function Timeline({ id }: { id: number }) {
+  const { t } = useTranslation('topology');
+  const timezone = useTimezone();
+  const timeline = usePresenceTimeline(id);
+  const changes = [...(timeline.data?.changes ?? [])].reverse().filter(change => !(change.from_state === '' && change.to_state === 'online'));
+  if (changes.length === 0) return null;
+  return (
+    <div className={section}>
+      <h3 className={heading}>{t('presence.timeline')}</h3>
+      <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs leading-5">
+        {changes.slice(0, 8).map((change: PresenceChange) => (
+          <li key={change.id} className="flex items-start gap-2">
+            <span aria-hidden className={`mt-[7px] size-1.5 shrink-0 rounded-full ${changeTone[change.to_state] ?? 'bg-dim'}`} />
+            <span className="min-w-0 flex-1">
+              <span className="text-fg/90">{change.node_id === id ? t(`presence.change.${change.to_state}`) : t('presence.relationChange', { name: change.name, state: t(`presence.change.${change.to_state}`) })}</span>
+              {change.actor && <span className="text-dim"> · {change.actor}</span>}
+            </span>
+            <Ago at={change.at} timezone={timezone} className="shrink-0 tabular-nums text-dim" />
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/** A relation's evidence line: warn when it is no longer seen, faint when nobody can look. */
+function relationTone(relation: NonNullable<NodeDetail['relations']>[number]): string {
+  const state = relation.presence?.state ?? (relation.stale ? 'disconnected' : 'online');
+  if (state === 'disconnected' || state === 'known_offline') return 'text-warn';
+  if (state === 'unknown') return 'text-dim';
+  return 'text-muted';
 }

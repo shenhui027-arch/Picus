@@ -147,6 +147,10 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 			m.log.Info("pruned topology", "nodes", nodes, "edges", edges)
 		}
 	}
+	// What this round changed goes on the presence timeline, which the console polls.
+	if err := m.recordPresence(ctx); err != nil && ctx.Err() == nil {
+		m.log.Error("record topology presence", "error", err)
+	}
 }
 
 // outcome is what one run produced.

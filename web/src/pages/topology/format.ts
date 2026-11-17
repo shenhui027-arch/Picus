@@ -176,3 +176,8 @@ export function noteText(note: Coded): string {
       return codeText('note', note.code, params);
   }
 }
+
+/** Names joined as the language joins a list ("Edge and Traces", "Edge和调用链"). */
+export function listText(items: string[]): string {
+  return new Intl.ListFormat(i18n.language, { style: 'short', type: 'conjunction' }).format(items);
+}

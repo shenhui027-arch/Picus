@@ -31,7 +31,8 @@ func (t *toolset) getTopology() agent.Tool {
 		"查询拓扑：服务、主机、数据库等节点之间的依赖关系。默认返回某个节点周围的子图（节点与连线，depth 控制向外几跳，不给 node 则返回整张图的概览）；"+
 			"impact=true 时返回影响面，即哪些节点依赖它，离它最近的上游在前。"+
 			"何时用：判断故障可能从哪个下游传来、一个组件出问题会波及谁。"+
-			"返回里 stale 表示这条关系或节点的数据来源已有一段时间没再看到它，可能已不存在；discovered 表示被发现但未纳管的机器；"+
+			"返回里 presence 表示现在是否还看得到：online 在线；disconnected 已断开（来源仍在工作但不再看到它）；unknown 未知（来源本身看不了，如 Edge 离线）；known_offline 已被人确认下线。"+
+			"edges 只列在线的关系，inactive_edges 是断开或未知的关系，不能当成现在的依赖；discovered 表示被发现但未纳管的机器；"+
 			"影响面不在网络设备之间传递。查不到的依赖关系如实告诉用户，不要凭印象推测。",
 		topologySchema, t.runTopology)
 }

@@ -28,14 +28,15 @@ type store struct {
 
 // nodeRow is a stored node with when each source last saw it.
 type nodeRow struct {
-	ID      int64
-	Kind    string
-	Key     string
-	OwnerID int64 // 0: none
-	Name    string
-	Attrs   map[string]any
-	Manual  bool
-	Sources []sourceSeen
+	ID        int64
+	Kind      string
+	Key       string
+	OwnerID   int64 // 0: none
+	Name      string
+	Attrs     map[string]any
+	Manual    bool
+	CreatedAt time.Time
+	Sources   []sourceSeen
 }
 
 type sourceSeen struct {
@@ -45,13 +46,14 @@ type sourceSeen struct {
 }
 
 type edgeRow struct {
-	ID       int64
-	From     int64
-	To       int64
-	Relation string
-	Source   string
-	Detail   map[string]any
-	LastSeen time.Time
+	ID        int64
+	From      int64
+	To        int64
+	Relation  string
+	Source    string
+	Detail    map[string]any
+	LastSeen  time.Time
+	FirstSeen time.Time
 }
 
 type aliasRow struct {
@@ -65,6 +67,14 @@ type snapshot struct {
 	nodes []nodeRow
 	edges []edgeRow
 	now   time.Time
+	// What presence is judged from (presence.go): the sources' runs, people's decisions to keep
+	// disconnected objects, the states last recorded, and what people removed.
+	runs      []run
+	acks      map[string]*time.Time // object -> the last sighting it was acknowledged at
+	states    map[string]presenceRow
+	removals  map[string]time.Time // removalKey -> when it was last removed
+	cursor    int64
+	aliasKeys map[int64][]string // node -> alias removal keys for recently created nodes
 }
 
 // load reads every node, source sighting and edge in one consistent snapshot. A few thousand
@@ -72,48 +82,60 @@ type snapshot struct {
 func (s *store) load(ctx context.Context) (snapshot, error) {
 	var snap snapshot
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&snap.now); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `SELECT id, kind, key, COALESCE(owner_id, 0), name, attrs, manual FROM topology_nodes ORDER BY id`)
-		if err != nil {
-			return err
-		}
-		snap.nodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
-			var n nodeRow
-			err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual)
-			return n, err
-		})
-		if err != nil {
-			return err
-		}
-		index := make(map[int64]int, len(snap.nodes))
-		for i, n := range snap.nodes {
-			index[n.ID] = i
-		}
-		rows, err = tx.Query(ctx, `SELECT node_id, source, weak, last_seen_at FROM topology_node_sources ORDER BY node_id, source`)
-		if err != nil {
-			return err
-		}
-		var nodeID int64
-		var seen sourceSeen
-		if _, err := pgx.ForEachRow(rows, []any{&nodeID, &seen.Source, &seen.Weak, &seen.LastSeen}, func() error {
-			if i, ok := index[nodeID]; ok {
-				snap.nodes[i].Sources = append(snap.nodes[i].Sources, seen)
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at FROM topology_edges ORDER BY id`)
-		if err != nil {
-			return err
-		}
-		snap.edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edgeRow])
+		var err error
+		snap, err = loadIn(ctx, tx)
 		return err
 	})
 	if err != nil {
 		return snap, fmt.Errorf("load topology: %w", err)
+	}
+	return snap, nil
+}
+
+func loadIn(ctx context.Context, tx pgx.Tx) (snapshot, error) {
+	var snap snapshot
+	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&snap.now); err != nil {
+		return snap, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id, kind, key, COALESCE(owner_id, 0), name, attrs, manual, created_at FROM topology_nodes ORDER BY id`)
+	if err != nil {
+		return snap, err
+	}
+	snap.nodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
+		var n nodeRow
+		err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual, &n.CreatedAt)
+		return n, err
+	})
+	if err != nil {
+		return snap, err
+	}
+	index := make(map[int64]int, len(snap.nodes))
+	for i, n := range snap.nodes {
+		index[n.ID] = i
+	}
+	rows, err = tx.Query(ctx, `SELECT node_id, source, weak, last_seen_at FROM topology_node_sources ORDER BY node_id, source`)
+	if err != nil {
+		return snap, err
+	}
+	var nodeID int64
+	var seen sourceSeen
+	if _, err := pgx.ForEachRow(rows, []any{&nodeID, &seen.Source, &seen.Weak, &seen.LastSeen}, func() error {
+		if i, ok := index[nodeID]; ok {
+			snap.nodes[i].Sources = append(snap.nodes[i].Sources, seen)
+		}
+		return nil
+	}); err != nil {
+		return snap, err
+	}
+	rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at, first_seen_at FROM topology_edges ORDER BY id`)
+	if err != nil {
+		return snap, err
+	}
+	if snap.edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edgeRow]); err != nil {
+		return snap, err
+	}
+	if err := loadPresence(ctx, tx, &snap); err != nil {
+		return snap, err
 	}
 	return snap, nil
 }
@@ -250,8 +272,11 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`DELETE FROM topology_edges WHERE source <> 'manual'
-			 AND last_seen_at < now() - $1::double precision * interval '1 second'`, olderThan.Seconds())
+			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
+			 AND e.last_seen_at < now() - $1::double precision * interval '1 second'
+			 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.relation = e.relation
+			     AND ((a.from_id = e.from_id AND a.to_id = e.to_id)
+			          OR (e.relation = 'connects' AND a.from_id = e.to_id AND a.to_id = e.from_id)))`, olderThan.Seconds())
 		if err != nil {
 			return err
 		}
@@ -259,6 +284,7 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 		tag, err = tx.Exec(ctx,
 			`DELETE FROM topology_nodes n
 			 WHERE NOT n.manual
+			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
 			   AND ((n.owner_id IS NULL
 			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
 			              OR n.kind IN ('workload', 'cluster')

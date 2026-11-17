@@ -67,7 +67,11 @@
 
 .topo-ring-bad { --topo-ring: var(--color-bad); }
 .topo-ring-warn { --topo-ring: var(--color-warn); }
-.topo-rest-stale { --topo-rest: 0.55; }
+/* Presence. Gone: greyed, dashed, the badge says so. Kept offline: fainter still, no longer asking for
+   attention. Unknown (nobody can look): dotted, a little faint, colors kept. */
+.topo-presence-off { --topo-rest: 0.8; }
+.topo-presence-kept { --topo-rest: 0.5; }
+.topo-presence-unknown { --topo-rest: 0.85; }
 .topo-rest-offline { --topo-rest: 0.6; filter: grayscale(1); }
 
 /* Fades with the node when it leaves or arrives during a relayout. */
@@ -141,16 +145,33 @@
   stroke-dasharray: 2 4;
 }
 
-/* An expired relation: grey, sparse dashes and faded, whatever its kind. */
-.picus-topo .react-flow__edge.topo-stale .react-flow__edge-path {
+/* A relation no longer seen: grey, dashed and faded, whatever its kind; one nobody can look at: dotted. */
+.picus-topo .react-flow__edge.topo-off .react-flow__edge-path {
   stroke: var(--color-dim);
-  stroke-dasharray: 1 7;
-  opacity: 0.45;
+  stroke-dasharray: 5 5;
+  opacity: 0.5;
 }
 
-.picus-topo .react-flow__edge.topo-stale .topo-arrow {
+.picus-topo .react-flow__edge.topo-unk .react-flow__edge-path {
+  stroke: var(--color-dim);
+  stroke-dasharray: 1 5;
+  opacity: 0.6;
+}
+
+.picus-topo .react-flow__edge.topo-unk .topo-arrow {
   fill: var(--color-dim);
-  opacity: 0.45;
+  opacity: 0.6;
+}
+
+.picus-topo .react-flow__edge.topo-off .topo-arrow {
+  fill: var(--color-dim);
+  opacity: 0.5;
+}
+
+/* Hiding what is gone fades it where it stands (Canvas hiddenCss). */
+.picus-topo .react-flow__node,
+.picus-topo .react-flow__edge {
+  transition: opacity var(--motion-base) var(--ease-smooth);
 }
 
 /* Minimap nodes, one fill per layer. */

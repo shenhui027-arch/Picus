@@ -54,8 +54,17 @@ topology:
   # traces、设备、Edge 三个来源的发现间隔；0 关闭后台发现。
   interval: 1m
   snmp_interval: 5m
-  # 节点和连线多久没再被看到就显示为过期（实际取它与 3 倍来源间隔中较大的）。
-  stale_after: 10m
+  # 节点和连线超过所属来源的新鲜度窗口没再被看到，就显示为已断开；来源本身看不到（Edge 离线、查询失败）时显示为未知。
+  # 窗口默认是该来源上报间隔的 freshness_factor 倍（Edge、调用链、集群按 interval，SNMP 按 snmp_interval），
+  # 可在 freshness 里按来源单独指定（0 表示按倍数），stale_after 是所有窗口的下限（0 不设）。
+  freshness_factor: 3
+  freshness:
+    edge: 0s
+    traces: 0s
+    kube: 0s
+    snmp: 0s
+    devices: 0s
+  stale_after: 0s
 
 terminal:
   # 会话连续这么久没有键盘输入就自动结束。

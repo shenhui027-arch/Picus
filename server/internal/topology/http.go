@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
@@ -25,20 +27,21 @@ const maxNodeName = 120
 // nodeView is a node as the graph shows it. Nothing in it is worded: the console turns kinds,
 // subtypes, statuses and reason codes into text in the viewer's language.
 type nodeView struct {
-	ID         int64      `json:"id"`
-	Kind       string     `json:"kind"`
-	Name       string     `json:"name"`
-	Subtype    string     `json:"subtype"`
-	Namespace  string     `json:"namespace,omitempty"` // the Kubernetes namespace of a workload
-	Layer      string     `json:"layer"`
-	Status     string     `json:"status"`
-	Reason     *reason    `json:"reason"`
-	Hints      []*reason  `json:"hints,omitempty"` // more to tell that does not decide the status
-	Stale      bool       `json:"stale"`
-	Manual     bool       `json:"manual"`
-	Discovered bool       `json:"discovered"`
-	Sources    []string   `json:"sources"`
-	LastSeenAt *time.Time `json:"last_seen_at"`
+	ID         int64        `json:"id"`
+	Kind       string       `json:"kind"`
+	Name       string       `json:"name"`
+	Subtype    string       `json:"subtype"`
+	Namespace  string       `json:"namespace,omitempty"` // the Kubernetes namespace of a workload
+	Layer      string       `json:"layer"`
+	Status     string       `json:"status"`
+	Reason     *reason      `json:"reason"`
+	Hints      []*reason    `json:"hints,omitempty"` // more to tell that does not decide the status
+	Stale      bool         `json:"stale"`
+	Manual     bool         `json:"manual"`
+	Discovered bool         `json:"discovered"`
+	Sources    []string     `json:"sources"`
+	LastSeenAt *time.Time   `json:"last_seen_at"`
+	Presence   presenceView `json:"presence"`
 }
 
 func presentNode(n *gnode) nodeView {
@@ -47,7 +50,7 @@ func presentNode(n *gnode) nodeView {
 	return nodeView{
 		ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Subtype: subtype, Namespace: namespace, Layer: layers[n.kind()],
 		Status: n.status, Reason: n.reason, Hints: n.hints, Stale: n.stale, Manual: n.row.Manual, Discovered: n.discovered,
-		Sources: n.sources, LastSeenAt: n.lastSeen,
+		Sources: n.sources, LastSeenAt: n.lastSeen, Presence: n.presence,
 	}
 }
 
@@ -63,11 +66,14 @@ type edgeView struct {
 	FromPort   string       `json:"from_port"`
 	ToPort     string       `json:"to_port"`
 	Sources    []edgeSource `json:"sources"`
+	Presence   presenceView `json:"presence"`
+	// Objects are the relations it shows (presence.go), as a confirm names them.
+	Objects []string `json:"objects"`
 }
 
 func presentEdge(e *gedge) edgeView {
 	return edgeView{ID: e.ID, IDs: e.IDs, From: e.From, To: e.To, Relation: e.Relation, Stale: e.Stale, Manual: e.Manual,
-		LastSeenAt: e.LastSeen, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources}
+		LastSeenAt: e.LastSeen, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects}
 }
 
 // statusFor reads what node statuses are judged from, side by side. A source that cannot be read
@@ -121,7 +127,19 @@ func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, 
 	}
 	g := build(snap, m.staleAfterFor, fold, containers)
 	g.judge(data)
+	g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
 	return g, snap, warnings, data, nil
+}
+
+func (m *Module) graphIn(ctx context.Context, tx pgx.Tx, data statusData, fold, containers bool) (*graph, snapshot, error) {
+	snap, err := loadIn(ctx, tx)
+	if err != nil {
+		return nil, snap, err
+	}
+	g := build(snap, m.staleAfterFor, fold, containers)
+	g.judge(data)
+	g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
+	return g, snap, nil
 }
 
 func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -175,7 +193,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		}
 	}
 
-	g, _, warnings, _, err := m.loadGraph(r.Context(), q.Get("interfaces") != "1", q.Get("containers") == "1")
+	g, snap, warnings, data, err := m.loadGraph(r.Context(), q.Get("interfaces") != "1", q.Get("containers") == "1")
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -258,6 +276,11 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	body["applications"] = apps
 	body["discovery"] = map[string]any{"last_finished_at": lastFinished, "running": m.isRunning(), "unmanaged": unmanaged}
 	body["now"] = g.now
+	// The count is of everything, as the list of what waits (offlineHandler) has it, whatever this view folds.
+	raw := build(snap, m.staleAfterFor, false, true)
+	raw.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
+	body["offline"] = offlineCounts(raw)
+	body["presence_cursor"] = snap.cursor
 	body["warnings"] = warnings
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
@@ -280,6 +303,7 @@ type relationView struct {
 	Manual    bool         `json:"manual"`
 	EdgeIDs   []int64      `json:"edge_ids"`
 	Sources   []edgeSource `json:"sources"`
+	Presence  presenceView `json:"presence"`
 }
 
 type peerView struct {
@@ -288,10 +312,12 @@ type peerView struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Stale  bool   `json:"stale"`
+	// Presence is the peer's presence state.
+	Presence string `json:"presence"`
 }
 
 func peerOf(n *gnode) peerView {
-	return peerView{ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Status: n.status, Stale: n.stale}
+	return peerView{ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Status: n.status, Stale: n.stale, Presence: n.presence.State}
 }
 
 // summaryItem is one figure of a node's summary; the console labels and formats it.
@@ -349,7 +375,7 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 		relations = append(relations, relationView{
 			Relation: e.Relation, Direction: direction, Peer: peerOf(peer), FromPort: e.FromPort, ToPort: e.ToPort,
-			Stale: e.Stale, Manual: e.Manual, EdgeIDs: e.IDs, Sources: e.Sources,
+			Stale: e.Stale, Manual: e.Manual, EdgeIDs: e.IDs, Sources: e.Sources, Presence: e.presence,
 		})
 	}
 	links := map[string]any{}
@@ -382,6 +408,7 @@ func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*gr
 		}
 		g = build(snap, m.staleAfterFor, false, true)
 		g.judge(data)
+		g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
 	}
 	return g, data, true
 }

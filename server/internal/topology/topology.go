@@ -51,6 +51,7 @@ type Kube interface {
 // Incidents is what the topology needs from package incidents.
 type Incidents interface {
 	Incident(ctx context.Context, id int64) (incidents.Incident, error)
+	Active(ctx context.Context, limit int) (incidents.ActiveList, error)
 }
 
 // firstRunDelay leaves the server time to settle (Edges reconnect) before the first discovery round.
@@ -70,6 +71,9 @@ type Module struct {
 	interval     time.Duration // traces, devices, edge; 0: no background discovery
 	snmpInterval time.Duration
 	staleAfter   time.Duration
+	// freshness and freshnessFactor set the sources' windows (staleAfterFor).
+	freshness       map[string]time.Duration
+	freshnessFactor int
 
 	// Timeouts of the calls to Edges; tests shorten them.
 	observeTimeout time.Duration
@@ -102,6 +106,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		store: &store{pool: pool}, auth: authService, box: box,
 		devices: devicesModule, telemetry: telemetryModule, incidents: incidentService, log: log,
 		interval: cfg.Topology.Interval, snmpInterval: cfg.Topology.SNMPInterval, staleAfter: cfg.Topology.StaleAfter,
+		freshness: cfg.Topology.Freshness.BySource(), freshnessFactor: cfg.Topology.FreshnessFactor,
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
 	}
@@ -136,6 +141,9 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/topology/edges/{id}", "operator", m.deleteEdgeHandler)
 	r.Handle("GET /api/v1/topology/hosts/{device_id}/containers", "viewer", m.hostContainersHandler)
 	r.Handle("GET /api/v1/topology/discovery", "viewer", m.discoveryHandler)
+	r.Handle("GET /api/v1/topology/offline", "viewer", m.offlineHandler)
+	r.Handle("POST /api/v1/topology/offline/confirm", "operator", m.confirmHandler)
+	r.Handle("GET /api/v1/topology/presence/changes", "viewer", m.changesHandler)
 	r.Handle("POST /api/v1/topology/discovery/run", "operator", m.runHandler)
 	r.Handle("GET /api/v1/topology/snmp-profiles", "admin", m.listProfilesHandler)
 	r.Handle("POST /api/v1/topology/snmp-profiles", "admin", m.createProfileHandler)
@@ -161,12 +169,19 @@ func (m *Module) Stop(ctx context.Context) {
 	}
 }
 
-// staleAfterFor is how long an observation by source stays current: the configured window, but
-// never less than three runs of that source, so one slow or failed run does not grey the graph.
+// staleAfterFor is the freshness window of source: how long what it saw stays current. It is the
+// window configured for the source, else freshnessFactor of its runs (so one slow run does not
+// disconnect anything), and never less than staleAfter.
 func (m *Module) staleAfterFor(source string) time.Duration {
+	if w, ok := m.freshness[source]; ok && w > 0 {
+		return max(m.staleAfter, w)
+	}
 	interval := m.interval
 	if source == string(discover.SourceSNMP) {
 		interval = m.snmpInterval
 	}
-	return max(m.staleAfter, 3*interval)
+	if interval <= 0 {
+		interval = time.Minute // discovery off: what was seen stays current for a while, then its sources are overdue
+	}
+	return max(m.staleAfter, time.Duration(max(m.freshnessFactor, 1))*interval)
 }

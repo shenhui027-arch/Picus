@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { api, ApiError } from '../../lib/api';
 
 /** The node kinds the server knows. */
@@ -11,6 +12,21 @@ export type Relation = 'calls' | 'depends_on' | 'runs_on' | 'belongs_to' | 'conn
 export interface Coded {
   code: string;
   params?: Record<string, unknown> | null;
+}
+
+/** Whether a node or relation is still seen (the server's presence.go). */
+export type PresenceState = 'online' | 'disconnected' | 'unknown' | 'known_offline';
+
+export interface Presence {
+  state: PresenceState;
+  /** When it entered this state; null until the next round records it. */
+  since: string | null;
+  last_seen_at: string | null;
+  sources: string[] | null;
+  /** Why it is unknown: edge_offline, source_failed, source_stalled. */
+  reason?: string;
+  /** Found again after a person removed it. */
+  new?: boolean;
 }
 
 /** One source's evidence for an edge or relation. */
@@ -44,6 +60,7 @@ export interface TopoNode {
   sources: string[] | null;
   /** Null for manual nodes. */
   last_seen_at: string | null;
+  presence: Presence;
 }
 
 export interface TopoEdge {
@@ -58,6 +75,9 @@ export interface TopoEdge {
   from_port: string;
   to_port: string;
   sources: EdgeSource[] | null;
+  presence: Presence;
+  /** The relations it shows, as a confirmation names them. */
+  objects: string[] | null;
 }
 
 export interface Graph {
@@ -71,6 +91,10 @@ export interface Graph {
   /** The database clock; relative times are measured against it. */
   now: string;
   warnings: Coded[] | null;
+  /** What waits for a person, and what is unknown or kept offline, across the whole topology. */
+  offline: { nodes: number; edges: number; unknown: number; known_offline: number };
+  /** The latest presence change; the page polls for changes after it. */
+  presence_cursor: number;
 }
 
 export interface GraphQuery {
@@ -102,13 +126,14 @@ export interface NodeDetail {
   relations: {
     relation: Relation;
     direction: 'out' | 'in';
-    peer: { id: number; kind: NodeKind; name: string; status: NodeStatus; stale: boolean };
+    peer: { id: number; kind: NodeKind; name: string; status: NodeStatus; stale: boolean; presence: PresenceState };
     from_port: string;
     to_port: string;
     stale: boolean;
     manual: boolean;
     edge_ids: number[] | null;
     sources: EdgeSource[] | null;
+    presence: Presence;
   }[] | null;
   links: { device_id?: number; service?: string; kube_cluster_id?: number };
   now: string;
@@ -302,5 +327,88 @@ export function useDeleteSnmpProfile() {
   return useMutation({
     mutationFn: (id: number) => api<void>(`/topology/snmp-profiles/${id}`, { method: 'DELETE' }),
     onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
+  });
+}
+
+export interface OfflineItem {
+  object: string;
+  type: 'node' | 'edge';
+  id?: number;
+  kind?: NodeKind;
+  relation?: Relation;
+  name: string;
+  from?: { id: number; kind: NodeKind; name: string };
+  to?: { id: number; kind: NodeKind; name: string };
+  presence: Presence;
+  /** What goes with a node: what it holds and the relations touching it. */
+  with: number;
+  /** A machine with an Edge: it can be kept, not removed here. */
+  managed: boolean;
+  incidents: { id: number; title: string; severity: string; status: string }[] | null;
+}
+
+export interface OfflineList {
+  items: OfflineItem[] | null;
+  counts: Graph['offline'];
+}
+
+export function useOffline(state: 'disconnected' | 'known_offline', enabled: boolean) {
+  return useQuery({
+    queryKey: [...topologyKey, 'offline', state],
+    queryFn: () => api<OfflineList>(`/topology/offline?state=${state}`),
+    enabled,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useConfirmOffline() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { action: 'remove' | 'keep'; objects: string[] }) =>
+      api<{ done: string[] | null; refused: { object: string; reason: string }[] | null }>('/topology/offline/confirm', { method: 'POST', body: input }),
+    onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
+  });
+}
+
+export interface PresenceChange {
+  id: number;
+  object: string;
+  node_id: number | null;
+  from_id: number | null;
+  to_id: number | null;
+  relation: Relation | null;
+  name: string;
+  from_state: PresenceState | '';
+  to_state: PresenceState | 'removed';
+  reason: string;
+  actor: string;
+  at: string;
+}
+
+/**
+ * Watches the presence timeline after cursor: when a discovery round changed what is seen, the
+ * graph and what derives from it are read again at once instead of at the next 30-second refresh.
+ */
+export function usePresenceWatch(cursor: number | undefined) {
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: [...topologyKey, 'presence-watch', cursor],
+    queryFn: () => api<{ changes: PresenceChange[] | null; cursor: number }>(`/topology/presence/changes?after=${cursor}&limit=1`),
+    enabled: cursor !== undefined,
+    refetchInterval: 5_000,
+  });
+  const latest = query.data?.cursor;
+  useEffect(() => {
+    if (cursor !== undefined && latest !== undefined && latest > cursor) void client.invalidateQueries({ queryKey: topologyKey });
+  }, [cursor, latest, client]);
+}
+
+/** A node's presence timeline: its own changes and its relations', newest last. */
+export function usePresenceTimeline(id: number | null) {
+  return useQuery({
+    queryKey: [...topologyKey, 'presence-timeline', id],
+    queryFn: () => api<{ changes: PresenceChange[] | null; cursor: number }>(`/topology/presence/changes?node=${id}&limit=20`),
+    enabled: id !== null,
+    refetchInterval: 30_000,
   });
 }
