@@ -37,12 +37,12 @@ func typicalSources(latency time.Duration) http.Handler {
 	}
 	steadyCPU := series(8, func(s, i int) float64 { return 0.30 + 0.02*float64(s) + 0.01*float64(i%3) })
 	risingErrors := series(2, func(_, i int) float64 { return 0.001 + 0.0005*float64(i) })
-	lines := make([]string, 51)
+	lines := make([]string, 40) // all the window holds: fewer than the limit, so they are judged
 	for i := range lines {
 		lines[i] = fmt.Sprintf(`{"time":%d,"line":"POST /v1/pay order=%d amount=%d.00 status=200 took=%dms","level":"info","service":"payment","labels":{"host_name":"app-1","trace_id":"%032x"}}`,
 			compareNow.Add(-time.Duration(i)*time.Second).UnixMilli(), 9000+i, 10+i, 20+i%7, i+1)
 	}
-	traces := make([]string, 20)
+	traces := make([]string, 15) // fewer than the limit, likewise
 	for i := range traces {
 		traces[i] = fmt.Sprintf(`{"trace_id":"%032x","root_service":"gateway","root_name":"POST /v1/pay","start":%d,"duration_ms":%d,"span_count":%d,"error_count":0,"services":["gateway","payment","ledger"]}`,
 			i+100, compareNow.Add(-time.Duration(i)*time.Minute).UnixMilli(), 30+i, 6+i%3)

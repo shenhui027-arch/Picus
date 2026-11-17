@@ -1,10 +1,13 @@
 package investigate
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
@@ -49,3 +52,261 @@ func TestClueReachesARunningInvestigation(t *testing.T) {
 }
 
 func call0() llmtest.Step { return call("query_promql", nil) }
+
+// An investigation queued again after the model failed keeps what the attempt left: its run, filed as
+// an earlier attempt, and the clues people added to it (those its run took and one that came too
+// late for it), with those added while it waited; the next attempt starts with all of them.
+func TestCluesAndRunOutliveARetry(t *testing.T) {
+	started, proceed := make(chan struct{}), make(chan struct{})
+	failing, fail := make(chan struct{}), make(chan struct{})
+	model := llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
+		switch call {
+		case 0:
+			close(started)
+			<-proceed
+			return call0()
+		case 1:
+			close(failing)
+			<-fail
+		}
+		return throttled()
+	})
+	setup(t, model)
+	testModule.SetModelRetries(1, time.Hour)
+	incidentID := fire(t, "critical")
+	<-started
+	r := latest(t, incidentID).Report
+	steer := func(content string) int {
+		status, _ := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/steer", r.ID), map[string]string{"content": content})
+		return status
+	}
+	if status := steer("先看 ledger 的连接池"); status != http.StatusAccepted {
+		t.Fatalf("steer while running: %d", status)
+	}
+	// A second person in the same turn: the run takes both at once, as one step.
+	if status, body := api(t, "admin", "POST", fmt.Sprintf("/api/v1/investigations/%d/steer", r.ID), map[string]string{"content": "也看看 ledger 的慢查询"}); status != http.StatusAccepted {
+		t.Fatalf("second steer while running: %d %s", status, body)
+	}
+	close(proceed)
+	// The run took the first clue before asking the model again; this one comes while the model is
+	// asked for the last time, so the run never takes it.
+	<-failing
+	if status := steer("迟到的线索：看一下 DNS"); status != http.StatusAccepted {
+		t.Fatalf("steer while the model is asked: %d", status)
+	}
+	close(fail)
+	var queued Report
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if got := latest(t, incidentID).Report; got != nil && got.Status == StatusQueued && got.ReasonCode == reasonRetryScheduled {
+			queued = *got
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not queued again: %+v", latest(t, incidentID).Report)
+		}
+	}
+	if queued.RunID != nil || len(queued.EarlierRuns) != 1 || len(queued.SteerNotes) != 3 {
+		t.Fatalf("the attempt was not kept: run %v, earlier %v, notes %+v", queued.RunID, queued.EarlierRuns, queued.SteerNotes)
+	}
+	// Taken by the run in one step: each clue as it came, under its own author, at the time it came.
+	one, two := queued.SteerNotes[0], queued.SteerNotes[1]
+	if one.Text != "先看 ledger 的连接池" || one.Who == "" || one.At.IsZero() ||
+		two.Text != "也看看 ledger 的慢查询" || two.Who == "" || two.Who == one.Who || two.At.Before(one.At) {
+		t.Fatalf("clues taken by the run: %+v %+v", one, two)
+	}
+	var steerSteps int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_steps WHERE run_id = $1 AND kind = 'steer'`, queued.EarlierRuns[0]).Scan(&steerSteps); err != nil || steerSteps != 1 {
+		t.Fatalf("the run took the two clues in %d steps: %v", steerSteps, err)
+	}
+	// Too late for the run: kept as it came, the author apart, a "：" in the words left alone.
+	if late := queued.SteerNotes[2]; late.Text != "迟到的线索：看一下 DNS" || late.Who != one.Who || late.At.Before(two.At) {
+		t.Fatalf("clue too late for the run: %+v", late)
+	}
+	// Waiting to be tried again: a clue is kept for the next attempt.
+	if status := steer("payment 也看看"); status != http.StatusAccepted {
+		t.Fatalf("steer while queued again: %d", status)
+	}
+
+	var first llm.Request
+	testModels.set(llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
+		if call == 0 {
+			first = req
+		}
+		return submit(conclusionInconclusive, "")
+	}))
+	ctx := context.Background()
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET retry_at = now() WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testModule.start(ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := settled(t, incidentID)
+	opening := first.Messages[0].Text
+	for _, want := range []string{"ledger 的连接池", "看一下 DNS", "payment 也看看", "此前的调查尝试中断，期间（运行中或排队等重试时）",
+		queued.SteerNotes[0].At.In(testModule.loc).Format(time.RFC3339) + " " + queued.SteerNotes[0].Who + "：先看"} {
+		if !strings.Contains(opening, want) {
+			t.Fatalf("the next attempt did not start with %q: %s", want, opening)
+		}
+	}
+	if done.RunID == nil || len(done.EarlierRuns) != 1 || done.EarlierRuns[0] == *done.RunID || done.ModelRetries != 1 {
+		t.Fatalf("attempts: run %v, earlier %v, retries %d", done.RunID, done.EarlierRuns, done.ModelRetries)
+	}
+	// The report counts the tool calls and tokens of both attempts; the earlier one called a tool.
+	var lastCalls, earlierCalls int
+	var tokens int64
+	if err := testPool.QueryRow(ctx, `SELECT (SELECT tool_calls FROM investigation_reports WHERE id = $1),
+		(SELECT tool_calls FROM agent_runs WHERE id = $2),
+		(SELECT COALESCE(sum(input_tokens + output_tokens), 0) FROM agent_runs WHERE id = ANY($3))`,
+		r.ID, done.EarlierRuns[0], []int64{done.EarlierRuns[0], *done.RunID}).Scan(&lastCalls, &earlierCalls, &tokens); err != nil {
+		t.Fatal(err)
+	}
+	if earlierCalls < 1 || done.ToolCalls != lastCalls+earlierCalls || done.InputTokens+done.OutputTokens != tokens {
+		t.Fatalf("tool calls %d (last attempt %d, earlier %d), tokens %d+%d (runs %d)", done.ToolCalls, lastCalls, earlierCalls, done.InputTokens, done.OutputTokens, tokens)
+	}
+
+	// After the retention period the earlier attempt goes whole.
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET finished_at = now() - interval '91 days' WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testModule.purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM agent_steps WHERE run_id = $1`, done.EarlierRuns[0]).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("steps of the earlier attempt left: %d %v", left, err)
+	}
+}
+
+// A run the server stopped under is filed as an earlier attempt at startup, as one the model failed
+// is: the clues it took stay for the next attempt (the newest of them, within the bounds), which
+// starts with them.
+func TestInterruptedAttemptIsCarried(t *testing.T) {
+	setup(t, nil)
+	testModule.SetModelRetries(1, time.Hour)
+	ctx := context.Background()
+	incidentID := fire(t, "critical") // skipped: no model yet
+	var runID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO agent_runs (kind, status, tool_calls, input_tokens, output_tokens, started_at)
+		VALUES ('investigation', 'running', 3, 1000, 200, now() - interval '1 hour') RETURNING id`).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	stepAt := time.Now().Add(-50 * time.Minute).Truncate(time.Second)
+	if _, err := testPool.Exec(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, text, status, started_at)
+		VALUES ($1, 1, 'steer', '补充', 'operator：先看 ledger 的连接池', 'ok', $2)`, runID, stepAt); err != nil {
+		t.Fatal(err)
+	}
+	// As many clues as a report keeps came before: the oldest gives way to the one the run took.
+	old := make([]SteerNote, maxSteerNotes)
+	for i := range old {
+		old[i] = SteerNote{At: stepAt.Add(-time.Hour), Who: "admin", Text: fmt.Sprintf("旧线索 %02d", i)}
+	}
+	notes, _ := json.Marshal(old)
+	var id int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, started_at, run_id, steer_notes)
+		VALUES ($1, 'auto', 'investigating', now() - interval '1 hour', $2, $3) RETURNING id`, incidentID, runID, string(notes)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	var first llm.Request
+	testModels.set(llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
+		if call == 0 {
+			first = req
+		}
+		return submit(conclusionInconclusive, "")
+	}))
+	if err := testModule.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := settled(t, incidentID)
+	if r.ID != id || r.Status != StatusInconclusive || len(r.EarlierRuns) != 1 || r.EarlierRuns[0] != runID || r.RunID == nil || *r.RunID == runID {
+		t.Fatalf("the interrupted run was not filed as an earlier attempt: %+v", r)
+	}
+	if len(r.SteerNotes) != maxSteerNotes || r.SteerNotes[0].Text != "旧线索 01" {
+		t.Fatalf("not the newest %d clues: %+v", maxSteerNotes, r.SteerNotes)
+	}
+	if taken := r.SteerNotes[maxSteerNotes-1]; taken.Who != "operator" || taken.Text != "先看 ledger 的连接池" || !taken.At.Equal(stepAt) {
+		t.Fatalf("clue the interrupted run took: %+v", taken)
+	}
+	opening := first.Messages[0].Text
+	if !strings.Contains(opening, stepAt.In(testModule.loc).Format(time.RFC3339)+" operator：先看 ledger 的连接池") ||
+		!strings.Contains(opening, "旧线索 01") || strings.Contains(opening, "旧线索 00") {
+		t.Fatalf("the next attempt did not start with the clues kept: %s", opening)
+	}
+	// The earlier attempt's calls and tokens count in the report.
+	if r.ToolCalls < 3 || r.InputTokens < 1000 || r.OutputTokens < 200 {
+		t.Fatalf("earlier attempt not counted: %d calls, %d+%d tokens", r.ToolCalls, r.InputTokens, r.OutputTokens)
+	}
+	// The interrupted run never ended: it lasted until its last step, ten minutes in.
+	if r.DurationMS < (10*time.Minute - 2*time.Second).Milliseconds() {
+		t.Fatalf("interrupted attempt lasted %d ms", r.DurationMS)
+	}
+}
+
+// A report waiting to be tried again keeps clues up to a number and a total length; past them a clue
+// is refused with its own code, not taken silently.
+func TestCluesWhileQueuedAreBounded(t *testing.T) {
+	setup(t, nil)
+	ctx := context.Background()
+	incidentID := fire(t, "critical")
+	var id int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, retry_at)
+		VALUES ($1, 'auto', 'queued', $2, now() + interval '1 hour') RETURNING id`, incidentID, reasonRetryScheduled).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	steer := func(content string) (int, []byte) {
+		return api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/steer", id), map[string]string{"content": content})
+	}
+	for i := range maxSteerNotes {
+		if status, body := steer(fmt.Sprintf("线索 %d", i)); status != http.StatusAccepted {
+			t.Fatalf("clue %d: %d %s", i, status, body)
+		}
+	}
+	if status, body := steer("再来一条"); status != http.StatusConflict || !strings.Contains(string(body), "investigate.steer_full") {
+		t.Fatalf("clue past the number: %d %s", status, body)
+	}
+	// Few clues, but long: the total length bounds them too.
+	long, _ := json.Marshal([]SteerNote{{At: time.Now(), Who: "admin", Text: strings.Repeat("长", maxSteerNoteRunes-1)}})
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET steer_notes = $2 WHERE id = $1`, id, string(long)); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := steer("两字"); status != http.StatusConflict || !strings.Contains(string(body), "investigate.steer_full") {
+		t.Fatalf("clue past the length: %d %s", status, body)
+	}
+	if status, _ := steer("一"); status != http.StatusAccepted {
+		t.Fatalf("clue within the length: %d", status)
+	}
+	// Not waiting any more: nothing to add to, whatever it holds.
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET status = 'failed' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := steer("晚了"); status != http.StatusConflict || !strings.Contains(string(body), "investigate.not_running") {
+		t.Fatalf("clue for a finished report: %d %s", status, body)
+	}
+}
+
+// The clues an attempt starts with carry their time in the server's zone; past the bounds only the
+// newest are given, and the message says how many were left out.
+func TestEarlierCluesKeepTheNewest(t *testing.T) {
+	loc := time.FixedZone("UTC+8", 8*3600)
+	at := time.Date(2026, 3, 1, 2, 0, 0, 0, time.UTC)
+	if got := earlierClues(nil, loc); got != "" {
+		t.Fatalf("no clues: %q", got)
+	}
+	one := earlierClues([]SteerNote{{At: at, Who: "张三", Text: "先看 ledger"}}, loc)
+	if !strings.Contains(one, "- 2026-03-01T10:00:00+08:00 张三：先看 ledger") || strings.Contains(one, "省略") {
+		t.Fatalf("one clue: %q", one)
+	}
+	var many []SteerNote
+	for i := range maxSteerNotes + 3 {
+		many = append(many, SteerNote{At: at, Who: "a", Text: fmt.Sprintf("线索%02d", i)})
+	}
+	got := earlierClues(many, loc)
+	if strings.Contains(got, "线索02") || !strings.Contains(got, "线索03") || !strings.Contains(got, fmt.Sprintf("线索%02d", maxSteerNotes+2)) ||
+		!strings.Contains(got, "更早的 3 条线索") {
+		t.Fatalf("past the number: %q", got)
+	}
+	long := []SteerNote{{Who: "a", Text: "最早"}, {Who: "a", Text: strings.Repeat("长", maxSteerNoteRunes-2)}, {Who: "a", Text: "最新"}}
+	if got := earlierClues(long, loc); strings.Contains(got, "最早") || !strings.Contains(got, "最新") || !strings.Contains(got, "更早的 1 条线索") {
+		t.Fatalf("past the length: %.200q", got)
+	}
+}

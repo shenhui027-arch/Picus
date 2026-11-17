@@ -74,6 +74,32 @@ type Report struct {
 	// unavailable or the server stopped under it; RetryAt is when the latest such retry may start.
 	ModelRetries int        `json:"model_retries"`
 	RetryAt      *time.Time `json:"retry_at"`
+	// EarlierRuns are the runs of the attempts before the one RunID points at, oldest first: a report
+	// queued again starts a new run. Their steps are purged with the report.
+	EarlierRuns []int64 `json:"earlier_runs"`
+	// SteerNotes are the clues people added during earlier attempts (or while it waited to be tried
+	// again), oldest first, which the next attempt starts with; at most maxSteerNotes of them and
+	// maxSteerNoteRunes of text in all (retry.go).
+	SteerNotes []SteerNote `json:"steer_notes"`
+	// InputTokens and OutputTokens add up the model tokens of every attempt (EarlierRuns and RunID);
+	// ToolCalls and DurationMS likewise count the calls and the run time of every attempt.
+	InputTokens  int64 `json:"input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+}
+
+// SteerNote is a clue a person added to an investigation: when, who, and what they said.
+type SteerNote struct {
+	At   time.Time `json:"at"`
+	Who  string    `json:"who"`
+	Text string    `json:"text"`
+}
+
+// String is the note as the run is given it: signed, as a person says it in the middle of a run.
+func (n SteerNote) String() string {
+	if n.Who == "" {
+		return n.Text
+	}
+	return n.Who + "：" + n.Text
 }
 
 // Evidence is one fact backed by one successful tool call of the run.
@@ -438,7 +464,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 				independent = true
 			}
 		}
-		if id, ok := foreignID(e.Finding, step); !ok {
+		if id, ok := foreignID(e.Finding, step, steps); !ok {
 			bad("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", i+1, id, e.Ref)
 		}
 	}
@@ -463,12 +489,16 @@ func check(args json.RawMessage, steps []agent.Step) error {
 }
 
 // foreignID finds a candidate or template ID the finding names that the cited result does not
-// hold; ok is true when there is none.
-func foreignID(finding string, step agent.Step) (id string, ok bool) {
+// hold as the model saw it; ok is true when there is none. Of a concluded step the model saw the
+// conclusion, of a truncated one the head of the result, and of the rest only the pages it fetched
+// with read_result after it (steps, in the order they were taken): an ID it could only have guessed
+// does not count.
+func foreignID(finding string, step agent.Step, steps []agent.Step) (id string, ok bool) {
 	ids := mentionedIDs(step.Result)
-	if step.Concluded {
-		// The model was given the conclusion; the IDs of the detail it may fetch count as well.
-		ids = append(ids, mentionedIDs(step.FullResult)...)
+	if step.Concluded || step.Truncated {
+		for _, page := range readsOf(step, steps) {
+			ids = append(ids, mentionedIDs(page.Result)...)
+		}
 	}
 	for _, id := range mentionedIDs(finding) {
 		if !slices.Contains(ids, id) {
@@ -630,7 +660,7 @@ func fromDraft(out *outcome, steps []agent.Step) {
 			if !ok {
 				continue
 			}
-			if _, ok := foreignID(e.Finding, step); !ok {
+			if _, ok := foreignID(e.Finding, step, steps); !ok {
 				continue
 			}
 			item := evidenceOf(byRef, e.Ref, e.Finding)
@@ -823,4 +853,21 @@ func clipFields(out *outcome) []string {
 		clip(fmt.Sprintf("actions[%d].command", i), &out.actions[i].Command)
 	}
 	return cut
+}
+
+// readsOf are the successful read_result calls on step's ref taken after it.
+func readsOf(step agent.Step, steps []agent.Step) []agent.Step {
+	var pages []agent.Step
+	for _, s := range steps {
+		if s.Name != "read_result" || s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Seq <= step.Seq {
+			continue
+		}
+		var args struct {
+			Ref string `json:"ref"`
+		}
+		if json.Unmarshal(s.Arguments, &args) == nil && args.Ref == step.Ref {
+			pages = append(pages, s)
+		}
+	}
+	return pages
 }

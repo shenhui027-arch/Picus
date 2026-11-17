@@ -380,3 +380,20 @@ func TestNoCompactionWhenNoSummaryFits(t *testing.T) {
 		})
 	}
 }
+
+// What the user added while a reply was written goes into the history of later turns with the tools
+// that reply used: it shaped the reply. A specialist's own steps are not the user's words.
+func TestToolNoteKeepsWhatTheUserAdded(t *testing.T) {
+	parent := int64(1)
+	note := toolNote([]agent.Step{
+		{Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Summary: "12 行日志"},
+		{Kind: agent.StepSteer, Name: "补充", Status: agent.StepOK, Text: "重点看 payment"},
+		{Kind: agent.StepSteer, Name: "补充", Status: agent.StepOK, Text: "不是用户说的", ParentStepID: &parent},
+	})
+	if !strings.Contains(note, "（这一轮进行中用户补充过：重点看 payment）") || !strings.Contains(note, "query_logql：12 行日志") || strings.Contains(note, "不是用户说的") {
+		t.Fatalf("note %q", note)
+	}
+	if toolNote(nil) != "" {
+		t.Fatal("a reply with no steps has a note")
+	}
+}

@@ -41,6 +41,10 @@ export interface Report {
   model_retries?: number;
   /** When the latest such retry may start; with status `queued` and reason_code `retry_scheduled` it is waiting for it. */
   retry_at?: string | null;
+  /** The runs of the attempts before the one `run_id` points at, oldest first. */
+  earlier_runs?: number[];
+  /** Clues people added during earlier attempts, or while it waited to be tried again, oldest first; the next attempt starts with them. */
+  steer_notes?: SteerNote[];
   model_name: string;
   run_id: number | null;
   root_cause: string;
@@ -51,8 +55,12 @@ export interface Report {
   gaps: string[] | null;
   trace_resume: { repo: string; direction: 'back' | 'forward'; cursor: string; expires_at?: string; looked: number; planned: number }[];
   actions: SuggestedAction[] | null;
+  /** Tool calls and run time of every attempt, earlier ones included. */
   tool_calls: number;
   duration_ms: number;
+  /** Model tokens of every attempt; absent on servers from before they were added up. */
+  input_tokens?: number;
+  output_tokens?: number;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -69,6 +77,13 @@ export interface Report {
   truncated_fields?: string[];
   /** Set while the model call of a running investigation waits to be sent again. */
   retry?: Retry;
+}
+
+/** A clue a person added to an investigation: when, who, and what they said. */
+export interface SteerNote {
+  at: string;
+  who: string;
+  text: string;
 }
 
 export interface HistoryEntry {
@@ -335,4 +350,9 @@ export function useDecideJudgment(reportId: number) {
       void client.invalidateQueries({ queryKey: ['incidents'] });
     },
   });
+/** One step of an investigation with its detail, as a row of the process is opened (the pages leave out the detail of concluded calls). */
+export async function fetchReportStep(reportId: number, stepId: number): Promise<Step> {
+  const step = (await api<StepPage>(`/investigations/${reportId}/steps?ids=${stepId}`)).items[0];
+  if (!step) throw new Error(i18n.t('errors.step_not_found', { ns: 'assistant' }));
+  return step;
 }

@@ -57,7 +57,8 @@ function prettyArguments(value: unknown): string {
 /** The result of a finished step: the step's own, or the one `loadStep` fetches (once; the cache keeps it). */
 function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: LoadStep | undefined; title: string; empty?: string }) {
   const { t } = useTranslation('assistant');
-  const needsLoad = step.result === '' && loadStep !== undefined;
+  // A list of steps leaves out the detail of a concluded call, as it does the result of a long one.
+  const needsLoad = (step.result === '' || (step.concluded === true && !step.full_result)) && loadStep !== undefined;
   const loaded = useQuery({ queryKey: ['assistant', 'step', step.id], queryFn: () => loadStep!(step.id), enabled: needsLoad, staleTime: Infinity, retry: false });
   if (needsLoad && loaded.isPending) return <p role="status" className="m-0 text-[13px] text-dim">{t('steps.loadingResult')}</p>;
   if (needsLoad && loaded.isError) {

@@ -313,7 +313,15 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 					blind = append(blind, fmt.Sprintf("%d 个组件的存活判断不了", n))
 				}
 			}
-			return concluded(out, summary, normalConclusion("get_service_overview", subject, t.span(win), "服务监控，请求量与错误率取最近的统计窗口", found, blind...))
+			// The status is that of now, over the last rate window, not of the lookback: services are only
+			// found over that, and a fault that came and went within it does not show here.
+			now := "当前状态（最近的统计窗口"
+			if resp.WindowSeconds > 0 {
+				now = fmt.Sprintf("当前状态（最近 %d 秒统计", resp.WindowSeconds)
+			}
+			now += "，截至 " + win.end.In(t.location()).Format("2006-01-02 15:04:05 -07:00") + "）"
+			blind = append(blind, fmt.Sprintf("只反映当前状态，不说明 %s 这段时间里一直正常；这段时间只用来发现服务", t.span(win)))
+			return concluded(out, summary, normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...))
 		}
 	}
 	return result(out, summary)

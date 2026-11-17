@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"picus/internal/agent"
@@ -60,15 +61,30 @@ func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 	}
 	content := strings.TrimSpace(body.Content)
 	if content == "" || utf8.RuneCountInString(content) > agent.MaxSteerRunes {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "investigate.steer_invalid", fmt.Sprintf("补充的线索不能为空，且不超过 %d 个字", agent.MaxSteerRunes))
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "investigate.steer_invalid", fmt.Sprintf("补充的线索不能为空，且不超过 %d 个字", agent.MaxSteerRunes),
+			map[string]any{"max": agent.MaxSteerRunes})
 		return
 	}
 	who := user.DisplayName
 	if who == "" {
 		who = user.Username
 	}
-	if !m.addSteer(id, who+"："+content) {
-		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.not_running", "这份调查现在没有在进行，不能补充线索")
+	note := SteerNote{At: time.Now(), Who: who, Text: content}
+	if !m.addSteer(id, note) {
+		// Waiting to be tried again: the next attempt starts with it, within bounds.
+		kept, full, err := m.keepSteer(r.Context(), id, note)
+		switch {
+		case err != nil:
+			httpapi.Fail(m.log, w, r, err)
+		case kept:
+			w.WriteHeader(http.StatusAccepted)
+		case full:
+			httpapi.WriteErrorParams(w, http.StatusConflict, "investigate.steer_full",
+				fmt.Sprintf("等待重试的调查最多保留 %d 条、共 %d 字的补充线索，已经放不下这条了", maxSteerNotes, maxSteerNoteRunes),
+				map[string]any{"max": maxSteerNotes, "chars": maxSteerNoteRunes})
+		default:
+			httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.not_running", "这份调查现在没有在进行，不能补充线索")
+		}
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

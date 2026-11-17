@@ -716,7 +716,7 @@ func (t *toolset) anomaliesVerdict(a rcaArgs, fault window, out rcaAnomaliesOutp
 	if len(out.Normal) > 12 {
 		found = fmt.Sprintf("%d 个对象（%s 等）的请求量、错误率、P99 与资源指标都没有异常起点或状态变化", len(out.Normal), strings.Join(out.Normal[:12], "、"))
 	}
-	return normalConclusion("service_anomalies", rcaSubject(a.Service), t.span(fault), source, found, blind...)
+	return noChangeConclusion("service_anomalies", rcaSubject(a.Service), t.span(fault), source, found, blind...)
 }
 
 // rcaStatusText words a status that is neither normal nor anomalous.

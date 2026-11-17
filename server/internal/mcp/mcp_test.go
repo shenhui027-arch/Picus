@@ -412,6 +412,15 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 			t.Errorf("tool %s is malformed: %+v", n, tl)
 		}
 	}
+	// Read tools run at once with the other read-only calls of a turn, unless the configuration says not.
+	if !tools["mcp_fake_server_plain"].ReadOnly || !tools["mcp_fake_server_read_thing"].ReadOnly {
+		t.Errorf("read tools are not marked read-only: %+v", tools)
+	}
+	off.mod.opts.SerialReads = true
+	if serial := agentTools(t, off); serial["mcp_fake_server_plain"].ReadOnly || serial["mcp_fake_server_read_thing"].ReadOnly {
+		t.Errorf("serial reads still run at once: %+v", serial)
+	}
+	off.mod.opts.SerialReads = false
 	res, err := call(tools["mcp_fake_server_read_thing"], `{"q":"hello"}`)
 	if err != nil || res.Content != "read_thing:hello" || res.Summary == "" {
 		t.Fatalf("call: %+v, %v", res, err)

@@ -1,11 +1,11 @@
 import { useTranslation } from 'react-i18next';
 import { FailedCount, Fold, seconds, Spin, useFoldOpen, useOpenPref } from '../assistant/ActivityBlock';
 import { callsDuration, failedStep, groupTurns, type Turn } from '../assistant/activity';
-import { Steps } from '../assistant/StepRow';
+import { Steps, type LoadStep } from '../assistant/StepRow';
 import type { Step } from '../assistant/types';
 
 /** The calls of one turn, folded once the turn is over; the one still running stays open. */
-function TurnCalls({ turn, nested, running }: { turn: Turn; nested: Step[]; running: boolean }) {
+function TurnCalls({ turn, nested, running, loadStep }: { turn: Turn; nested: Step[]; running: boolean; loadStep?: LoadStep }) {
   const { t } = useTranslation('assistant');
   const [pref] = useOpenPref();
   const [open, toggle] = useFoldOpen(`turn:${turn.calls[0].id}`, running || pref);
@@ -25,7 +25,7 @@ function TurnCalls({ turn, nested, running }: { turn: Turn; nested: Step[]; runn
     <Fold open={open} onToggle={toggle} head={head}>
       {() => (
         <div className="mt-1 flex flex-col gap-2.5">
-          <Steps steps={nested.length > 0 ? [...turn.calls, ...nested] : turn.calls} parent={null} />
+          <Steps steps={nested.length > 0 ? [...turn.calls, ...nested] : turn.calls} parent={null} loadStep={loadStep} />
         </div>
       )}
     </Fold>
@@ -37,7 +37,7 @@ function TurnCalls({ turn, nested, running }: { turn: Turn; nested: Step[]; runn
  * finished turn fold into one line, and what a person added comes after them. While the run is going,
  * its latest turn is open.
  */
-export function ProcessTurns({ steps, active }: { steps: Step[]; active: boolean }) {
+export function ProcessTurns({ steps, active, loadStep }: { steps: Step[]; active: boolean; loadStep?: LoadStep }) {
   const turns = groupTurns(steps);
   const nested = steps.filter(step => (step.parent_step_id ?? null) !== null);
   const latest = turns[turns.length - 1];
@@ -49,7 +49,7 @@ export function ProcessTurns({ steps, active }: { steps: Step[]; active: boolean
         <div key={turn.key} className="flex flex-col gap-1.5">
           {!silent(turn.model) && <Steps steps={[turn.model!]} parent={null} turnErrors />}
           {turn.calls.length > 0 && (
-            <TurnCalls turn={turn} nested={nested} running={active && (turn === latest || turn.calls.some(step => step.status === 'running'))} />
+            <TurnCalls turn={turn} nested={nested} loadStep={loadStep} running={active && (turn === latest || turn.calls.some(step => step.status === 'running'))} />
           )}
           {turn.steers.length > 0 && <Steps steps={turn.steers} parent={null} />}
         </div>

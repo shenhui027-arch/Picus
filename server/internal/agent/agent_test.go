@@ -1071,7 +1071,7 @@ func TestThinkingCutOffGoesOn(t *testing.T) {
 				echoed.Reasoning == nil || echoed.Reasoning.Text != "先想想要查什么" {
 				return llm.Response{}, fmt.Errorf("turn sent back %+v", echoed)
 			}
-			if told.Role != llm.RoleUser || told.Text != msgBlankCutOff {
+			if told.Role != llm.RoleUser || told.Text != msgBlankCutOff || !told.MidTurn {
 				return llm.Response{}, fmt.Errorf("reminder %+v", told)
 			}
 			return use("", call("query_promql", `{}`))(req)

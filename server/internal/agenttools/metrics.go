@@ -155,7 +155,7 @@ func (t *toolset) steadyRange(query string, win window, step int, items []promSe
 			values = append(values, *p[1])
 			lo, hi = math.Min(lo, *p[1]), math.Max(hi, *p[1])
 		}
-		if !steady(values, t.verdicts.MetricDeviation) {
+		if !steady(values, t.verdicts.MetricDeviation) || rising(values) {
 			return "", false
 		}
 	}
@@ -321,4 +321,15 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 		summary += "，最大值 " + fmt.Sprint(number(*latestMax))
 	}
 	return result(out, summary)
+}
+
+// rising reports a series that never goes down and ends higher than it starts: shaped like a
+// counter read as it is, whatever its name, whose growth is the thing to see.
+func rising(values []float64) bool {
+	for i := 1; i < len(values); i++ {
+		if values[i] < values[i-1] {
+			return false
+		}
+	}
+	return len(values) > 1 && values[len(values)-1] > values[0]
 }

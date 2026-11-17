@@ -4,6 +4,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatAgo, formatClock } from '../../lib/format';
 import { useMe } from '../../lib/session';
+import { formatTokens } from '../../lib/tokens';
 import { Badge, Button, EmptyState, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip, type Tone } from '../../ui';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { failureText, retryParams } from '../assistant/retry';
@@ -13,7 +14,7 @@ import { useTimezone } from '../incidents/time';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { CopyButton, Expand } from '../mcp/parts';
 import {
-  isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById, useUnreview,
+  fetchReportStep, isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById, useUnreview,
   type ActionKind, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
@@ -35,7 +36,10 @@ function useReason() {
   const { t: tLlm } = useTranslation('llm', { useSuspense: false });
   return (report: Report) => {
     const params = report.reason_params ?? {};
-    return failureText(tLlm, tAssistant, report.reason_code, params, report.reason, code => t(`${report.status}.${code}`, { ...params, defaultValue: report.reason }));
+    const text = failureText(tLlm, tAssistant, report.reason_code, params, report.reason, code => t(`${report.status}.${code}`, { ...params, defaultValue: report.reason }));
+    // The server's own wording, standing in, already says how often it was queued again.
+    const requeued = params.requeued;
+    return typeof requeued === 'number' && requeued > 0 && text !== report.reason ? text + t('requeued', { count: requeued }) : text;
   };
 }
 
@@ -204,7 +208,7 @@ function EvidenceList({ report, items, steps, onOpen }: { report: Report; items:
 }
 
 /** The investigation in order, so a person can replay how the agent got where it did: the newest page, older ones on request. */
-function Process({ pages, active }: { pages: ReturnType<typeof useStepPages>; active: boolean }) {
+function Process({ reportId, pages, active }: { reportId: number; pages: ReturnType<typeof useStepPages>; active: boolean }) {
   const { t } = useTranslation('investigate');
   const steps = pages.data?.steps;
   const earlier = pages.data ? pages.data.total - pages.data.steps.length : 0;
@@ -228,7 +232,7 @@ function Process({ pages, active }: { pages: ReturnType<typeof useStepPages>; ac
         </button>
       )}
       {steps && steps.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
-      {steps && steps.length > 0 && <ProcessTurns steps={steps} active={active} />}
+      {steps && steps.length > 0 && <ProcessTurns steps={steps} active={active} loadStep={id => fetchReportStep(reportId, id)} />}
       {/* The calls of the whole run, once all of it is on the page. */}
       {steps && !active && !pages.hasEarlier && (
         <div className="flex text-xs text-dim">
@@ -440,12 +444,19 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         {active ? <Loader size={18} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={18} aria-hidden className={style.icon} />}
         <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
         {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
+        {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
         {ran && (evidence.length > 0 || gaps.length > 0) && <span className="text-xs text-muted">{t('evidenceGapCount', { evidence: evidence.length, gaps: gaps.length })}</span>}
         {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
         {ran && (
           <Tooltip content={absolute(finishedAt)}>
             <span className="text-xs text-dim sm:ml-auto">
-              {t('runSummary', { span: formatSpan(report.duration_ms), count: report.tool_calls, ago: formatAgo(finishedAt) })}
+              {t((report.input_tokens ?? 0) + (report.output_tokens ?? 0) > 0 ? 'runSummaryTokens' : 'runSummary', {
+                span: formatSpan(report.duration_ms),
+                count: report.tool_calls,
+                input: formatTokens(report.input_tokens ?? 0),
+                output: formatTokens(report.output_tokens ?? 0),
+                ago: formatAgo(finishedAt),
+              })}
             </span>
           </Tooltip>
         )}
@@ -498,7 +509,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           <p className="m-0 text-[13px] leading-5 text-muted">{t('group.joinedAfter', { count: joinedAfter })}</p>
         )}
         {status === 'investigating' && <Investigating retry={report.retry} />}
-        {status === 'investigating' && canOperate && <SteerBox reportId={report.id} />}
+        {(status === 'investigating' || retrying) && canOperate && <SteerBox reportId={report.id} />}
 
         {(status === 'inconclusive' || status === 'failed') && reason && <p className={`m-0 text-[13px] leading-5 ${status === 'failed' ? 'text-bad-text' : ''}`}>{reason}</p>}
 
@@ -553,7 +564,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
               {history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}
               {report.model_name && <span className="text-xs text-dim sm:ml-auto">{t('modelName', { name: report.model_name })}</span>}
             </div>
-            <Expand open={showProcess}>{purged ? <p className="m-0 text-[13px] text-dim">{t('processPurged')}</p> : <Process pages={pages} active={active} />}</Expand>
+            <Expand open={showProcess}>{purged ? <p className="m-0 text-[13px] text-dim">{t('processPurged')}</p> : <Process reportId={report.id} pages={pages} active={active} />}</Expand>
           </div>
         )}
         {status === 'skipped' && history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}

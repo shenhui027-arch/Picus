@@ -24,6 +24,9 @@ import (
 type Options struct {
 	AllowStdio bool   // features.mcp_allow_stdio: whether servers that run as a local process may be created and connected
 	PublicURL  string // server.public_url, may be empty; builds the address of Picus's own MCP server
+	// SerialReads (agent.mcp_concurrent_reads: false) runs every call of an external tool alone: its
+	// read-only tools are not marked agent.Tool.ReadOnly, so a turn that calls one runs in order.
+	SerialReads bool
 }
 
 const (

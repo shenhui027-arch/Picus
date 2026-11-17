@@ -73,8 +73,12 @@ func TestConclusionGoesToModelDetailStaysWithStep(t *testing.T) {
 			step = s
 		}
 	}
-	if !step.Concluded || step.Status != StepOK || step.Result != reply.Text || step.FullResult != detail || step.Truncated {
+	// A list of the run's steps leaves the detail out; the step read on its own, or by ID, has it.
+	if !step.Concluded || step.Status != StepOK || step.Result != reply.Text || step.FullResult != "" || step.Truncated {
 		t.Fatalf("stored step %+v", step)
+	}
+	if page, err := e.FindSteps(context.Background(), res.RunID, StepQuery{IDs: []int64{step.ID}}); err != nil || len(page.Items) != 1 || page.Items[0].FullResult != detail {
+		t.Fatalf("by id: %+v %v", page, err)
 	}
 	if one, err := e.Step(context.Background(), step.ID); err != nil || !one.Concluded || one.FullResult != detail {
 		t.Fatalf("Step: %+v %v", one, err)

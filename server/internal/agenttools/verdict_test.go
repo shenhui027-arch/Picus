@@ -135,6 +135,9 @@ func TestSteadyNeedsWholeWindowAndNoRawCounter(t *testing.T) {
 		"raw counter by query": {`http_requests_total{service="a"}`, flatSeries(`{}`, 120, 20, 61)},
 		"raw counter by name":  {`{job="a"}`, flatSeries(`{"__name__":"http_requests_total"}`, 120, 20, 61)},
 		"histogram buckets":    {`sum by (le) (latency_seconds_bucket)`, flatSeries(`{"le":"0.5"}`, 120, 20, 61)},
+		"summed counter":       {`sum(http_requests_total)`, flatSeries(`{}`, 120, 20, 61)},
+		"grouped counter":      {`sum by (service) (http_requests_total)`, flatSeries(`{"service":"a"}`, 120, 20, 61)},
+		"rising, any name":     {`process_uptime_seconds_gauge`, risingSeries(100, 61)},
 	} {
 		args, _ := json.Marshal(map[string]any{"query": c.query, "lookback_minutes": 15})
 		res, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[` + c.body + `],"step":15}`)}), "query_promql", string(args))
@@ -177,13 +180,32 @@ func logLines(levels ...string) string {
 
 func TestLogQLConcludesOnlyQuietPlainLooks(t *testing.T) {
 	quiet, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info", "info", "debug"))}), "query_logql", `{"query":"{service_name=\"checkout\"}"}`)
-	if !strings.Contains(quiet.Conclusion, "无异常") || !strings.Contains(quiet.Conclusion, "返回的 3 行") || !strings.Contains(quiet.Conclusion, "Loki") {
+	if !strings.Contains(quiet.Conclusion, "无异常") || !strings.Contains(quiet.Conclusion, "匹配的全部 3 行") || !strings.Contains(quiet.Conclusion, "Loki") {
 		t.Errorf("quiet logs: %q", quiet.Conclusion)
 	}
+	// Only a plain stream selector is judged; a | or ! inside the selector's values is no filter.
+	for _, query := range []string{`{service_name="a|b"}`, `{service_name!="checkout"}`, `{service_name=~"check.*", env!~"dev|qa"}`} {
+		args, _ := json.Marshal(map[string]string{"query": query})
+		if res, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info"))}), "query_logql", string(args)); res.Conclusion == "" {
+			t.Errorf("%s: not concluded", query)
+		}
+	}
+	accessLog := `{"items":[{"time":1,"line":"\"GET /pay HTTP/1.1\" 503 87","level":"info","service":"checkout","labels":{}}]}`
 	for name, c := range map[string]struct{ body, query string }{
 		"error level":         {logLines("info", "error"), `{service_name="checkout"}`},
 		"no level, reads bad": {logLines("info", "!"), `{service_name="checkout"}`},
+		"info but 5xx":        {accessLog, `{service_name="checkout"}`},
 		"line filter":         {logLines("info"), `{service_name="checkout"} |= "order 42"`},
+		"regex filter":        {logLines("info"), `{service_name="checkout"} |~ "order [0-9]+"`},
+		"json and level":      {logLines("info"), `{service_name="checkout"} | json | level="info"`},
+		"logfmt":              {logLines("info"), `{service_name="checkout"} | logfmt`},
+		"label filter":        {logLines("info"), `{service_name="checkout"} | status < 500`},
+		"drop then pick":      {logLines("info"), `{service_name="checkout"} != "healthz" | json`},
+		// Filters that drop lines remove exactly what a verdict looks for: no errors by design.
+		"drop errors":        {logLines("info"), `{service_name="checkout"} != "error"`},
+		"drop failure regex": {logLines("info"), `{service_name="checkout"} !~ "(?i)error|exception|timeout"`},
+		"drop health checks": {logLines("info"), `{service_name="checkout"} != "healthz"`},
+		"drop probes regex":  {logLines("info"), `{service_name="checkout"}!~"GET /(ready|live)"`},
 	} {
 		args, _ := json.Marshal(map[string]string{"query": c.query})
 		res, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(c.body)}), "query_logql", string(args))
@@ -195,10 +217,50 @@ func TestLogQLConcludesOnlyQuietPlainLooks(t *testing.T) {
 	if !strings.Contains(empty.Conclusion, "无数据") || !strings.Contains(empty.Conclusion, "没有数据不等于没有问题") {
 		t.Errorf("no lines: %q", empty.Conclusion)
 	}
-	// More lines than were returned: the conclusion says only the newest were looked at.
+	// More lines than were returned: the newest lines are no sample of the rest, so no conclusion.
 	more, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info", "info", "info"))}), "query_logql", `{"query":"{service_name=\"checkout\"}","limit":2}`)
-	if !strings.Contains(more.Conclusion, "盲区：只看了最新的 2 行") {
-		t.Errorf("has more: %q", more.Conclusion)
+	if more.Conclusion != "" {
+		t.Errorf("has more: concluded %q", more.Conclusion)
+	}
+}
+
+// Lines without a level read like a failure on the usual words as whole words (split at camel case
+// and at _), and on a 5xx where a status stands; ordinary lines, fields reporting nothing, paths,
+// settings and numbers that merely start with 5 do not.
+func TestErrorishLines(t *testing.T) {
+	for _, line := range []string{"upstream connection refused", "ERR_CONN_RESET", "container OOMKilled", "pod unhealthy", "GET /pay status=503",
+		"GET /pay 502 12ms", `"status":500,`, "upstream_timeout after 3s", "process killed by signal 9", "调用下游失败", "service crashed",
+		"java.net.ConnectionRefusedError: connect", "NullPointerException at Foo.bar", "errors=3", "err=connection reset",
+		`"GET /a HTTP/1.1" 502 157`, "status_code: 504", "code=500", "out of memory", "request timed out", "read timeout", "failed to dial",
+		// A word that only looks like a field reporting nothing, or like a setting.
+		"java.lang.NullPointerException: null", "TypeError: null is not an object", "Error: None of the upstream hosts are healthy",
+		"timeouts=3 retries=2", "Timeout: 5000ms exceeded", "timeout=5 exceeded",
+		// errno names, more forms of error, a / that is no path, words that come in phrases.
+		"connect ECONNREFUSED upstream:5432", "read ETIMEDOUT", "socket hang up ECONNRESET", "job errored", "erroring out",
+		"connection reset/refused by upstream", "rpc: context deadline exceeded", "write: broken pipe", "read: connection reset by peer"} {
+		if !suspectLine("", line) {
+			t.Errorf("%q does not read like a failure", line)
+		}
+	}
+	for _, line := range []string{"request served in 12ms", "GET /pay 200 512ms", "order 5003 created", "cache hit ratio 0.95", "took 520ms",
+		"errors=0", "err=<nil>", "err=nil", `"error":null`, "GET /api/v1/errors 200", "stderr", "interrupted", "failover", "joined room",
+		"connect timeout=30s configured", `"timeout_ms":500`, "limit=500", `{"duration_ms":523,`, `"GET /a HTTP/1.1" 200 512`, `"GET /a HTTP/1.1" 200 599`,
+		"errors=0 retries=2", `{"error":"","code":0}`, "error_count=0", `"errors":0}`, "failed: 0", "readTimeout=500ms", "timeout: 30s",
+		"GET api/v1/errors 200", "proxy to http://upstream/errors/latest", "path=/v1/failures 200"} {
+		if suspectLine("", line) {
+			t.Errorf("%q reads like a failure", line)
+		}
+	}
+	// An access log writes every request at info: a 5xx status counts at any level, other numbers do not.
+	for _, line := range []string{`"GET /a HTTP/1.1" 503 87`, "status=500 path=/pay"} {
+		if !suspectLine("info", line) {
+			t.Errorf("info %q is not suspect", line)
+		}
+	}
+	for _, line := range []string{`"GET /a HTTP/1.1" 200 512`, "limit=500", "request failed"} {
+		if suspectLine("info", line) {
+			t.Errorf("info %q is suspect", line)
+		}
 	}
 }
 
@@ -213,6 +275,15 @@ func TestLogStatsConcludesWithoutWarningsOrGaps(t *testing.T) {
 	quiet, _ := mustRun(t, newFake(map[string]reply{logStatsAPI: ok(stats(`[{"level":"info","count":280},{"level":"unknown","count":20}]`, 100, 100, 100))}), "log_stats", `{"service":"checkout"}`)
 	if !strings.Contains(quiet.Conclusion, "无异常") || !strings.Contains(quiet.Conclusion, "共 300 行") || !strings.Contains(quiet.Conclusion, "盲区：有 20 行日志没有级别") {
 		t.Errorf("quiet stats: %q", quiet.Conclusion)
+	}
+	// One service may run as several instances: the timeline is their sum, which the conclusion says.
+	if strings.Contains(quiet.Conclusion, "逐个服务") || !strings.Contains(quiet.Conclusion, "没有逐个实例检查；服务有多个实例时某个实例停止输出日志会被合计掩盖") {
+		t.Errorf("one service: %q", quiet.Conclusion)
+	}
+	// Several services: the timeline is their sum, instances and all, which the conclusion says.
+	several := strings.Replace(stats(`[{"level":"info","count":300}]`, 100, 100, 100), `"other_services":{"services":0,`, `"other_services":{"services":2,`, 1)
+	if res, _ := mustRun(t, newFake(map[string]reply{logStatsAPI: ok(several)}), "log_stats", `{"services":["checkout","payment","ledger"]}`); !strings.Contains(res.Conclusion, "只检查了 3 个服务（含各自全部实例）合计的日志有没有中断，没有逐个服务、逐个实例检查") || !strings.Contains(res.Conclusion, "某个实例停止输出日志") {
+		t.Errorf("several services: %q", res.Conclusion)
 	}
 	warn, _ := mustRun(t, newFake(map[string]reply{logStatsAPI: ok(stats(`[{"level":"info","count":290},{"level":"warn","count":10}]`, 100, 100, 100))}), "log_stats", `{"service":"checkout"}`)
 	if warn.Conclusion != "" {
@@ -242,6 +313,10 @@ func TestTraceSearchConcludesWithoutErrors(t *testing.T) {
 			t.Errorf("%s: concluded %q", name, res.Conclusion)
 		}
 	}
+	// As many traces as the limit: the newest ones say nothing of the rest.
+	if full, _ := mustRun(t, newFake(map[string]reply{traceSearch: ok(traces(0, 0, 0))}), "query_traces", `{"limit":3}`); full.Conclusion != "" {
+		t.Errorf("traces up to the limit concluded %q", full.Conclusion)
+	}
 	failed, _ := mustRun(t, newFake(map[string]reply{traceSearch: ok(traces(0, 2))}), "query_traces", `{}`)
 	if failed.Conclusion != "" {
 		t.Errorf("failed traces concluded %q", failed.Conclusion)
@@ -258,7 +333,8 @@ func TestServiceOverviewConcludesWhenAllOK(t *testing.T) {
 			`{"name":"payment","status":"` + status + `","rps":1,"error_rate":0,"p99_seconds":0.05}],"window_seconds":300,"warnings":` + warnings + `}`
 	}
 	quiet, _ := mustRun(t, newFake(map[string]reply{servicesAPI: ok(services("ok", "[]"))}), "get_service_overview", `{}`)
-	if !strings.Contains(quiet.Conclusion, "2 个服务（checkout、payment）状态均为 ok") || !strings.Contains(quiet.Conclusion, "1 个下游依赖") {
+	if !strings.Contains(quiet.Conclusion, "2 个服务（checkout、payment）状态均为 ok") || !strings.Contains(quiet.Conclusion, "1 个下游依赖") ||
+		!strings.Contains(quiet.Conclusion, "当前状态（最近 300 秒统计，截至 2026-11-13 10:00:00 +08:00）") || !strings.Contains(quiet.Conclusion, "只反映当前状态") {
 		t.Errorf("all ok: %q", quiet.Conclusion)
 	}
 	for name, body := range map[string]string{"degraded": services("degraded", "[]"), "idle": services("idle", "[]"), "warned": services("ok", `["Tempo 指标生成器没有写入"]`)} {
@@ -331,7 +407,7 @@ func TestAnomaliesVerdict(t *testing.T) {
 	quiet := rcaAnomaliesOutput{Normal: []string{"checkout", "payment", "host-a"}, Baseline: windowOut{"2026-11-13T08:30:00+08:00", "2026-11-13T09:30:00+08:00"},
 		Services: []rcaServiceOutput{{Service: "ledger", Status: rca.StatusMissing}}, Missing: []string{"主机资源指标整体缺失"}}
 	got := ts.anomaliesVerdict(rcaArgs{Service: "checkout"}, fault, quiet)
-	for _, want := range []string{"service_anomalies：", "无异常", "3 个对象（checkout、payment、host-a）", "无法判断的对象：ledger（数据缺失）", "主机资源指标整体缺失"} {
+	for _, want := range []string{"service_anomalies：", "相对基线未见变化", "只比较了与基线相比有没有变化", "3 个对象（checkout、payment、host-a）", "无法判断的对象：ledger（数据缺失）", "主机资源指标整体缺失"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q lacks %q", got, want)
 		}
@@ -386,6 +462,17 @@ func withoutStep(i int) string {
 		if k != i {
 			points = append(points, fmt.Sprintf("[%d,1]", (start+int64(k)*15)*1000))
 		}
+	}
+	return `{"labels":{},"points":[` + strings.Join(points, ",") + `]}`
+}
+
+// risingSeries is a series over the whole 15-minute window that only grows, a little at each step:
+// within any deviation of its median, but shaped like a counter.
+func risingSeries(from float64, n int) string {
+	start := testNow.Add(-15 * time.Minute).Unix()
+	points := make([]string, n)
+	for i := range points {
+		points[i] = fmt.Sprintf("[%d,%g]", (start+int64(i)*15)*1000, from+float64(i)*0.1)
 	}
 	return `{"labels":{},"points":[` + strings.Join(points, ",") + `]}`
 }

@@ -686,10 +686,22 @@ func (m *Module) usage(ctx context.Context, conversationID int64, window int, tr
 }
 
 // toolNote lists the tools an earlier reply used, with their one-line summaries, so a follow-up
-// question has the context without the full results.
+// question has the context without the full results, and what the user added while it ran: those
+// words shaped the reply and are part of the conversation.
+//
+// The note goes with the assistant message of that reply, on purpose, the user's added words too:
+// they are history that explains the reply, not a new question, and replayed as messages of their
+// own they would make two user messages in a row (the question, then the words added while it was
+// answered), which providers reject or merge.
 func toolNote(steps []agent.Step) string {
-	var notes []string
+	var notes, steers []string
 	for _, s := range steps {
+		if s.Kind == agent.StepSteer && s.ParentStepID == nil {
+			if text := strings.TrimSpace(s.Text); text != "" {
+				steers = append(steers, text)
+			}
+			continue
+		}
 		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || s.Name == agent.LoadToolsName || len(notes) >= maxToolNotes {
 			continue
 		}
@@ -702,10 +714,14 @@ func toolNote(steps []agent.Step) string {
 		}
 		notes = append(notes, note)
 	}
-	if len(notes) == 0 {
-		return ""
+	var out string
+	if len(steers) > 0 {
+		out += "\n\n（这一轮进行中用户补充过：" + strings.Join(steers, "；") + "）"
 	}
-	return "\n\n（这一轮调用过的工具：" + strings.Join(notes, "；") + "）"
+	if len(notes) > 0 {
+		out += "\n\n（这一轮调用过的工具：" + strings.Join(notes, "；") + "）"
+	}
+	return out
 }
 
 // writeTimeout bounds one write to the stream: a browser that stops reading must not hold the run.
