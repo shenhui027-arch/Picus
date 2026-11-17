@@ -906,3 +906,20 @@ func TestActionRequestIDMustBeFiled(t *testing.T) {
 		t.Fatalf("actions %+v", out.actions)
 	}
 }
+
+// The request a propose_action result names is read from its JSON: one given back as the same
+// proposal still waiting (existing) is the run's too, and a request id elsewhere in the result (a
+// step's command) is not taken for it. A result cut short is still read.
+func TestProposedRequestsReadTheResult(t *testing.T) {
+	step := func(id int64, ref, result string) agent.Step {
+		return agent.Step{ID: id, Kind: agent.StepTool, Name: "propose_action", Status: agent.StepOK, Ref: ref, Result: result}
+	}
+	steps := []agent.Step{
+		step(1, "E1", `[E1] 工具 propose_action 的结果：{"request_id": 12, "existing": true, "steps": [{"exec": ["echo", "\"request_id\": 99"]}], "note": "同样的候选已经在等待审批"}`),
+		step(2, "E2", `[E2] 工具 propose_action 的结果：{"request_id": 14, "status": "pen`),
+		{ID: 3, Kind: agent.StepTool, Name: "propose_action", Status: agent.StepError, Ref: "E3", Result: `{"request_id": 15}`},
+	}
+	if got := proposedRequests(steps); !slices.Equal(got, []int64{12, 14}) {
+		t.Fatalf("proposed %v", got)
+	}
+}

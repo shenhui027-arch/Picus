@@ -1057,19 +1057,36 @@ func citesCall(text string, byRef map[string]agent.Step) bool {
 	return false
 }
 
-// requestIDPattern reads the request a propose_action result names.
+// requestIDPattern reads the request a propose_action result names, when the result is not whole JSON.
 var requestIDPattern = regexp.MustCompile(`"request_id"\s*:\s*([0-9]+)`)
 
-// proposedRequests are the requests the successful propose_action calls of the run filed.
+// proposedRequests are the requests the successful propose_action calls of the run filed or were
+// given back (the same proposal still waiting, "existing"): either is the run's. A result is its
+// reference ("[E5] 工具 propose_action 的结果：") and a JSON object; the object is read, and only
+// where it does not parse (cut short) is the request id looked for in the text.
 func proposedRequests(steps []agent.Step) []int64 {
 	var ids []int64
+	add := func(id int64) {
+		if id > 0 && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
 	for _, s := range steps {
 		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "propose_action" {
 			continue
 		}
+		if start := strings.IndexByte(s.Result, '{'); start >= 0 {
+			var filed struct {
+				RequestID int64 `json:"request_id"`
+			}
+			if err := json.NewDecoder(strings.NewReader(s.Result[start:])).Decode(&filed); err == nil {
+				add(filed.RequestID)
+				continue
+			}
+		}
 		for _, match := range requestIDPattern.FindAllStringSubmatch(s.Result, -1) {
-			if id, err := strconv.ParseInt(match[1], 10, 64); err == nil && !slices.Contains(ids, id) {
-				ids = append(ids, id)
+			if id, err := strconv.ParseInt(match[1], 10, 64); err == nil {
+				add(id)
 			}
 		}
 	}

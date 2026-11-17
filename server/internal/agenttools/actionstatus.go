@@ -16,7 +16,7 @@ import (
 type ActionReader interface {
 	Request(ctx context.Context, id int64) (actions.Request, error)
 	ForOrigin(ctx context.Context, kind string, id int64, limit int) ([]actions.Request, error)
-	ForIncident(ctx context.Context, incidentID int64) ([]actions.Request, error)
+	RecentForIncident(ctx context.Context, incidentID int64, limit int) ([]actions.Request, error)
 }
 
 const (
@@ -35,18 +35,25 @@ const actionStatusSchema = `{
 }`
 
 // ActionStatus is the read-only tool that tells the model what became of the actions proposed where
-// it runs (the conversation, or the investigation and its incident): status, reason, exit code and
-// the end of the output, so it can check that a fix took. It reads requests of that origin (and, for
-// an investigation, of its incident) only. incidentID is 0 outside an investigation.
+// it runs (the conversation, or the investigation and its incident): status, reason, exit code and,
+// in a conversation, the end of the output, so it can check that a fix took. It reads requests of
+// that origin (and, for an investigation, of its incident) only. incidentID is 0 outside an
+// investigation.
+//
+// An investigation never gets the output: it runs as a stand-in user and reads requests others filed
+// for the incident (in their conversations, by hand, from workflows), and its steps are open to any
+// viewer, who may not read action output on the console.
 func ActionStatus(reader ActionReader, origin actions.Origin, incidentID int64) agent.Tool {
 	where := "本对话"
+	shows, cut := "退出码和输出的末尾。", "输出过长时只给末尾。"
 	if origin.Kind == actions.OriginInvestigation {
 		where = "本次调查和它的事件"
+		shows, cut = "退出码（不含输出）。", ""
 	}
 	return agent.Tool{
 		Name: "get_action_status",
-		Description: "查询" + where + "里提出的处置动作（审批单）现在怎样了：是否批准、是否执行、成功或失败、失败原因（设备离线、超时、退出码非零等）、退出码和输出的末尾。" +
-			"何时用：动作执行完、收到结果通知后，或用户问处置有没有生效时；查到执行成功后，还要再查相关指标或日志核实问题是否真的解决。参数：action_id 查一张；不填列出最近几张。输出过长时只给末尾。",
+		Description: "查询" + where + "里提出的处置动作（审批单）现在怎样了：是否批准、是否执行、成功或失败、失败原因（设备离线、超时、退出码非零等）、" + shows +
+			"何时用：动作执行完、收到结果通知后，或用户问处置有没有生效时；查到执行成功后，还要再查相关指标或日志核实问题是否真的解决；结果未知时不能当作成功或失败，要先查证。参数：action_id 查一张；不填列出最近几张。" + cut,
 		Brief:    "查询本对话或本次调查提出的处置动作的审批与执行结果。",
 		Schema:   json.RawMessage(actionStatusSchema),
 		MinRole:  "viewer",
@@ -61,7 +68,8 @@ func ActionStatus(reader ActionReader, origin actions.Origin, incidentID int64) 
 				return agent.ToolResult{}, err
 			}
 			// Below operator a person may not read action output on the console; nor through the model.
-			hideOutput := origin.Kind == actions.OriginConversation && !user.Can("operator")
+			// An investigation never reads it (see above).
+			hideOutput := origin.Kind != actions.OriginConversation || !user.Can("operator")
 			mine := func(r actions.Request) bool {
 				return r.OriginKind == origin.Kind && r.OriginID != nil && *r.OriginID == origin.ID ||
 					incidentID > 0 && r.IncidentID != nil && *r.IncidentID == incidentID
@@ -94,12 +102,12 @@ func ActionStatus(reader ActionReader, origin actions.Origin, incidentID int64) 
 				return agent.ToolResult{}, err
 			}
 			if incidentID > 0 {
-				more, err := reader.ForIncident(ctx, incidentID)
+				more, err := reader.RecentForIncident(ctx, incidentID, limit)
 				if err != nil {
 					return agent.ToolResult{}, err
 				}
 				for _, r := range more {
-					if !slices.ContainsFunc(items, func(x actions.Request) bool { return x.ID == r.ID }) && r.Action != actions.ActionTerminal {
+					if !slices.ContainsFunc(items, func(x actions.Request) bool { return x.ID == r.ID }) {
 						items = append(items, r)
 					}
 				}

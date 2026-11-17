@@ -118,16 +118,31 @@ func firstNonEmpty(values ...string) string {
 // maxNoteOutput bounds the output a note carries.
 const maxNoteOutput = 4 << 10
 
+// NoticePrefix opens every note the platform writes into a conversation. A note is stored as an
+// assistant message, so the prefix is what tells the model it did not say this itself.
+const NoticePrefix = "【平台通知】"
+
+// UnknownAdvice is what a note says of an outcome that is not known: it may or may not have run.
+const UnknownAdvice = "结果未知：不能当作成功，也不能当作失败；先查相关指标或日志确认它是否执行过、有没有生效。"
+
+// WithoutOutput is r without what the run printed (output and error text), for a reader who may not
+// see it: below operator, as on the approvals page.
+func WithoutOutput(r Request) Request {
+	r.Output, r.ErrorText, r.OutputTruncated = "", "", false
+	return r
+}
+
 // ResultNote is the platform's message to a conversation that an action it proposed has come to an
 // end: what ran where, how it ended, and the end of its output, marked off as data. It asks the reader
-// to check the effect before concluding. An external call has its own note (mcp.ResultNote).
+// to check the effect before concluding, and not to take an unknown outcome either way. An external
+// call has its own note (mcp.ResultNote).
 func ResultNote(r Request) string {
 	o := OutcomeOf(r, maxNoteOutput)
 	where := ""
 	if o.Device != "" {
 		where = fmt.Sprintf(" · 设备「%s」", o.Device)
 	}
-	note := fmt.Sprintf("动作 #%d · 「%s」%s · %s", o.ID, o.Action, where, o.StatusText)
+	note := fmt.Sprintf("%s动作 #%d · 「%s」%s · %s", NoticePrefix, o.ID, o.Action, where, o.StatusText)
 	if o.ExitCode != nil {
 		note += fmt.Sprintf(" · 退出码 %d", *o.ExitCode)
 	}
@@ -135,7 +150,10 @@ func ResultNote(r Request) string {
 		note += " · 审批人：" + o.DecidedBy
 	}
 	note += "。"
-	if r.Status == StatusSucceeded || r.Status == StatusUnknown || r.Status == StatusFailed && r.ErrorCode != reasonOffline && r.ErrorCode != reasonEdgeRefused {
+	switch {
+	case r.Status == StatusUnknown:
+		note += UnknownAdvice
+	case r.Status == StatusSucceeded || r.Status == StatusFailed && r.ErrorCode != reasonOffline && r.ErrorCode != reasonEdgeRefused:
 		note += "执行结束不等于问题解决：先查相关指标或日志核实效果，再下结论。"
 	}
 	if o.Output == "" {

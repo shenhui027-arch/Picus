@@ -534,10 +534,15 @@ func TestAIProposals(t *testing.T) {
 		first.OriginKind != OriginConversation || first.OriginID == nil || *first.OriginID != 41 || first.Status != StatusPending {
 		t.Fatalf("first %+v %v %v", first, existing, err)
 	}
-	// The same proposal again, from anywhere, gives back the one still waiting.
-	again, existing, err := e.module.ProposeFromAI(ctx, diag, Origin{Kind: OriginInvestigation, ID: 7})
+	// The same proposal again from the same conversation gives back the one still waiting.
+	again, existing, err := e.module.ProposeFromAI(ctx, diag, Origin{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice-old-name", OnBehalfOfID: aliceID})
 	if err != nil || !existing || again.ID != first.ID {
 		t.Fatalf("again %+v %v %v", again, existing, err)
+	}
+	// From anywhere else it is a request of its own, which tells that place what became of it.
+	elsewhere, existing, err := e.module.ProposeFromAI(ctx, diag, Origin{Kind: OriginInvestigation, ID: 7})
+	if err != nil || existing || elsewhere.ID == first.ID || elsewhere.OriginKind != OriginInvestigation {
+		t.Fatalf("elsewhere %+v %v %v", elsewhere, existing, err)
 	}
 	// Different parameters are a different request; nobody behind it makes the requester "ai".
 	other, existing, err := e.module.ProposeFromAI(ctx, Proposal{Action: "files.cleanup", DeviceID: 3, Reason: "磁盘",
@@ -548,7 +553,7 @@ func TestAIProposals(t *testing.T) {
 	if _, _, err := e.module.ProposeFromAI(ctx, diag, Origin{Kind: "chat"}); err == nil {
 		t.Fatal("unknown origin accepted")
 	}
-	if got := e.audit(); len(got) != 2 {
+	if got := e.audit(); len(got) != 3 {
 		t.Fatalf("audit %q", got)
 	}
 	if got := e.auditDetailOf("action.request"); got["origin_kind"] != OriginInvestigation || got["origin_id"] != 7.0 || got["source"] != "ai" {
@@ -910,6 +915,12 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 	if other, existing, err := e.module.ProposeMCPCall(context.Background(), moved, origin); err != nil || existing || other.ID == req.ID {
 		t.Fatalf("a call for the moved server reused the old one: %+v existing=%v err=%v", other, existing, err)
 	}
+	// The same call from another conversation of the same person is that conversation's own request.
+	otherChat := Origin{Kind: OriginConversation, ID: 13, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
+	if other, existing, err := e.module.ProposeMCPCall(context.Background(), p, otherChat); err != nil || existing || other.ID == req.ID ||
+		other.OriginID == nil || *other.OriginID != 13 {
+		t.Fatalf("another conversation reused the call: %+v existing=%v err=%v", other, existing, err)
+	}
 	if len(exec.calls) != 0 {
 		t.Fatal("proposing made the call")
 	}
@@ -962,11 +973,17 @@ func TestLocalActionResultsReachTheHook(t *testing.T) {
 		err    error
 		status string
 		says   []string
+		lacks  []string
 	}{
-		{name: "succeeded", result: edgeproto.ActionResult{Output: "removed 3 files"}, status: StatusSucceeded, says: []string{"执行成功", "退出码 0", "removed 3 files", "核实效果"}},
+		{name: "succeeded", result: edgeproto.ActionResult{Output: "removed 3 files"}, status: StatusSucceeded,
+			says: []string{NoticePrefix, "执行成功", "退出码 0", "removed 3 files", "核实效果"}, lacks: []string{"结果未知"}},
 		{name: "failed", result: edgeproto.ActionResult{ExitCode: 5, Output: "boom"}, status: StatusFailed, says: []string{"执行失败（命令以非零退出码结束）", "退出码 5", "boom"}},
 		{name: "timed out", result: edgeproto.ActionResult{ExitCode: -1, TimedOut: true}, status: StatusFailed, says: []string{"执行超时"}},
-		{name: "device offline", err: devices.ErrNotConnected, status: StatusFailed, says: []string{"设备离线，没有执行"}},
+		{name: "device offline", err: devices.ErrNotConnected, status: StatusFailed, says: []string{"设备离线，没有执行"}, lacks: []string{"核实效果"}},
+		// No answer: it may or may not have run, and the note says neither.
+		{name: "no answer", err: errors.New("connection reset"), status: StatusUnknown,
+			says:  []string{NoticePrefix, "结果未知", "没有收到 Edge 的回答", "不能当作成功，也不能当作失败", "是否执行过、有没有生效"},
+			lacks: []string{"执行结束不等于问题解决", "执行成功"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -991,9 +1008,17 @@ func TestLocalActionResultsReachTheHook(t *testing.T) {
 				t.Fatalf("told %+v", told)
 			}
 			note := ResultNote(told[0])
+			if !strings.HasPrefix(note, NoticePrefix) {
+				t.Errorf("note %q does not open with the platform's prefix", note)
+			}
 			for _, want := range tt.says {
 				if !strings.Contains(note, want) {
 					t.Errorf("note %q lacks %q", note, want)
+				}
+			}
+			for _, unwanted := range tt.lacks {
+				if strings.Contains(note, unwanted) {
+					t.Errorf("note %q says %q", note, unwanted)
 				}
 			}
 			listed, err := e.module.ForOrigin(context.Background(), OriginConversation, 41, 5)
@@ -1018,3 +1043,168 @@ func TestLocalActionResultsReachTheHook(t *testing.T) {
 		t.Fatalf("rejection told %+v", told)
 	}
 }
+
+// Where a proposal comes from is where its result goes: the same action proposed in two
+// conversations, or in an investigation and a conversation of the same incident, is a request for
+// each, found from its own place and told to its own. Asked again from the same place, the one still
+// waiting comes back.
+func TestProposalsAreReusedOnlyWhereTheyWereFiled(t *testing.T) {
+	e := newEnv(t)
+	e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	aliceID := e.userID("alice")
+	ctx := context.Background()
+	var told []Request
+	e.module.OnResult(func(_ context.Context, r Request) { told = append(told, r) })
+	diag := Proposal{Action: "diag.collect", DeviceID: 3, Reason: "AI 建议采集", IncidentID: 9}
+	origins := []Origin{
+		{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice", OnBehalfOfID: aliceID},
+		{Kind: OriginConversation, ID: 42, OnBehalfOf: "alice", OnBehalfOfID: aliceID},
+		{Kind: OriginInvestigation, ID: 7},
+	}
+	filed := map[int64]int64{} // request by origin id
+	for _, o := range origins {
+		req, existing, err := e.module.ProposeFromAI(ctx, diag, o)
+		if err != nil || existing {
+			t.Fatalf("%s %d: %+v existing=%v %v", o.Kind, o.ID, req, existing, err)
+		}
+		for id := range filed {
+			if filed[id] == req.ID {
+				t.Fatalf("%s %d reused the request of %d", o.Kind, o.ID, id)
+			}
+		}
+		filed[o.ID] = req.ID
+		if again, existing, err := e.module.ProposeFromAI(ctx, diag, o); err != nil || !existing || again.ID != req.ID {
+			t.Fatalf("%s %d again: %+v existing=%v %v", o.Kind, o.ID, again, existing, err)
+		}
+	}
+	for _, o := range origins {
+		e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", filed[o.ID]), `{}`, carol)
+		if err := e.module.execute(ctx, filed[o.ID]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(told) != len(origins) {
+		t.Fatalf("told %+v", told)
+	}
+	for i, o := range origins {
+		if r := told[i]; r.ID != filed[o.ID] || r.OriginKind != o.Kind || r.OriginID == nil || *r.OriginID != o.ID || r.Status != StatusSucceeded {
+			t.Errorf("%s %d was told %+v", o.Kind, o.ID, r)
+		}
+		listed, err := e.module.ForOrigin(ctx, o.Kind, o.ID, 5)
+		if err != nil || len(listed) != 1 || listed[0].ID != filed[o.ID] {
+			t.Errorf("%s %d lists %+v %v", o.Kind, o.ID, listed, err)
+		}
+	}
+	// The incident's latest requests come newest first, without output.
+	recent, err := e.module.RecentForIncident(ctx, 9, 2)
+	if err != nil || len(recent) != 2 || recent[0].ID != filed[7] || recent[1].ID != filed[42] || recent[0].Output != "" {
+		t.Fatalf("recent for incident %+v %v", recent, err)
+	}
+}
+
+// A withdrawn and an expired request are ends too: each is told once, and the note says nothing ran.
+func TestWithdrawnAndExpiredRequestsAreTold(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	ctx := context.Background()
+	var told []Request
+	e.module.OnResult(func(_ context.Context, r Request) { told = append(told, r) })
+	origin := Origin{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
+	withdrawn, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "diag.collect", DeviceID: 3, Reason: "采集"}, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiring, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "service.restart", DeviceID: 3, Reason: "重启",
+		Params: map[string]string{"unit": "nginx"}}, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/cancel", withdrawn.ID), ``, alice)
+	if _, err := testPool.Exec(ctx, `UPDATE action_requests SET expires_at = now() - interval '1 minute' WHERE id = $1`, expiring.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.module.expireDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(told) != 2 || told[0].ID != withdrawn.ID || told[0].Status != StatusCancelled || told[1].ID != expiring.ID || told[1].Status != StatusExpired {
+		t.Fatalf("told %+v", told)
+	}
+	for i, want := range []string{"已撤回，没有执行", "已过期，没有执行"} {
+		if note := ResultNote(told[i]); !strings.HasPrefix(note, NoticePrefix) || !strings.Contains(note, want) || strings.Contains(note, "核实效果") {
+			t.Errorf("note %q", note)
+		}
+	}
+}
+
+// A result is told once: a job that runs again finds the request ended, and a request a crashed
+// process left running is ended as unknown, and told, by the first attempt that finds it only.
+func TestAResultIsToldOnce(t *testing.T) {
+	e := newEnv(t)
+	e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	ctx := context.Background()
+	var told []Request
+	e.module.OnResult(func(_ context.Context, r Request) { told = append(told, r) })
+	origin := Origin{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
+
+	ran, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "diag.collect", DeviceID: 3, Reason: "采集"}, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", ran.ID), `{}`, carol)
+	for range 2 {
+		if err := e.module.execute(ctx, ran.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(told) != 1 || told[0].ID != ran.ID || told[0].Status != StatusSucceeded {
+		t.Fatalf("told %+v", told)
+	}
+
+	stuck, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "service.restart", DeviceID: 3, Reason: "重启",
+		Params: map[string]string{"unit": "nginx"}}, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", stuck.ID), `{}`, carol)
+	// The process that claimed it died mid-run.
+	if _, err := testPool.Exec(ctx, `UPDATE action_requests SET status = 'running', started_at = now() WHERE id = $1`, stuck.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.module.execute(ctx, stuck.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(told) != 2 || told[1].ID != stuck.ID || told[1].Status != StatusUnknown || told[1].ErrorCode != reasonInterrupted || e.devs.callCount() != 1 {
+		t.Fatalf("told %+v, edge called %d times", told, e.devs.callCount())
+	}
+	note := ResultNote(told[1])
+	for _, want := range []string{NoticePrefix, "执行中平台中断", "不能当作成功，也不能当作失败", "是否执行过、有没有生效"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note %q lacks %q", note, want)
+		}
+	}
+	if strings.Contains(note, "执行结束不等于问题解决") {
+		t.Errorf("an unknown outcome is worded as a run: %q", note)
+	}
+}
+
+// For a reader who may not see output, the note keeps how it ended and drops what the run printed.
+func TestResultNoteWithoutOutput(t *testing.T) {
+	r := Request{ID: 5, Action: "diag.collect", DeviceName: "web-1", Status: StatusFailed, ErrorCode: reasonExitNonzero,
+		ExitCode: ptrTo(5), Output: "printed-by-the-run", ErrorText: "error-of-the-run", OutputTruncated: true}
+	if full := ResultNote(r); !strings.Contains(full, "printed-by-the-run") || !strings.Contains(full, "error-of-the-run") {
+		t.Fatalf("full note %q", full)
+	}
+	bare := ResultNote(WithoutOutput(r))
+	if strings.Contains(bare, "printed-by-the-run") || strings.Contains(bare, "error-of-the-run") || strings.Contains(bare, "完整输出") ||
+		!strings.Contains(bare, "退出码 5") || !strings.Contains(bare, "命令以非零退出码结束") {
+		t.Fatalf("note without output %q", bare)
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }

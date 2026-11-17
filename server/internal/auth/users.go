@@ -74,6 +74,11 @@ func userRowByID(ctx context.Context, db rowQuerier, id int64) (UserRow, error) 
 	return u, err
 }
 
+// UserByID returns one account as it stands now; ErrUserNotFound when there is none.
+func (s *Service) UserByID(ctx context.Context, id int64) (UserRow, error) {
+	return userRowByID(ctx, s.pool, id)
+}
+
 // Users lists every account, oldest first.
 func (s *Service) Users(ctx context.Context) ([]UserRow, error) {
 	rows, err := s.pool.Query(ctx, userRowSelect+` ORDER BY u.id`)
