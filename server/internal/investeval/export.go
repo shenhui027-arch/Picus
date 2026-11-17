@@ -3,12 +3,12 @@ package investeval
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"strings"
 
 	"picus/internal/agent"
+	"picus/internal/incidents"
 	"picus/internal/investigate"
 )
 
@@ -16,12 +16,51 @@ import (
 // It is applied to every text an export writes.
 type Redactor func(string) string
 
+// secretWords are what a key naming a secret contains.
+const secretWords = `password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth`
+
 var (
 	// key=value, key: value and "key": "value", where the key names a secret.
-	secretPair = regexp.MustCompile(`(?i)("?[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth)[a-z0-9_.-]*"?\s*[:=]\s*)((?i:bearer|basic)\s+[^\s,;&"'}\]]+|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;&"'}\]]+)`)
+	secretPair = regexp.MustCompile(`(?i)("?[a-z0-9_.-]*(?:` + secretWords + `)[a-z0-9_.-]*"?\s*[:=]\s*)((?i:bearer|basic)\s+[^\s,;&"'}\]]+|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;&"'}\]]+)`)
+	secretKey  = regexp.MustCompile(`(?i)` + secretWords)
 	bearer     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`)
 	userinfo   = regexp.MustCompile(`(://[^/\s:@]+:)[^/\s@]+@`)
 )
+
+// SecretName reports whether a key (a label name, a parameter name) names a secret, so that its
+// value is masked whole, whatever it looks like.
+func SecretName(key string) bool { return secretKey.MatchString(key) }
+
+// redactValue is the value of key as exported: masked whole when the key names a secret, otherwise
+// through redact.
+func redactValue(redact Redactor, key, value string) string {
+	if SecretName(key) {
+		return "***"
+	}
+	return redact(value)
+}
+
+// redactAny masks the strings of a decoded JSON value, a string under a key that names a secret
+// whole.
+func redactAny(redact Redactor, key string, v any) any {
+	switch x := v.(type) {
+	case string:
+		return redactValue(redact, key, x)
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			out[redact(k)] = redactAny(redact, k, item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = redactAny(redact, key, item)
+		}
+		return out
+	}
+	return v
+}
 
 // DefaultRedact masks the values of key-value pairs whose key names a secret, bearer and basic
 // credentials, and the password of a URL. The product's own masking replaces it where it is set up
@@ -59,16 +98,27 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	if r.StartedAt != nil {
 		s.Now = *r.StartedAt
 		s.Timezone = r.StartedAt.Location().String()
+		// The incident as the investigation read it (ReadRecord does it already; once more is harmless).
+		s.Incident, s.Timeline = investigate.AsOf(s.Incident, s.Timeline, *r.StartedAt)
 	}
 	inc := &s.Incident
-	inc.Title, inc.Description = redact(inc.Title), redact(inc.Description)
-	inc.Labels = maps.Clone(inc.Labels)
+	inc.Title, inc.Description, inc.GroupKey = redact(inc.Title), redact(inc.Description), redact(inc.GroupKey)
+	inc.Assignee, inc.AssigneeName = "", "" // who people are does not leave the site
+	labels := make(map[string]string, len(inc.Labels))
 	for k, v := range inc.Labels {
-		inc.Labels[k] = redact(k + "=" + v)[len(k)+1:]
+		labels[redact(k)] = redactValue(redact, k, v)
 	}
+	inc.Labels = labels
 	for i := range s.Timeline {
-		s.Timeline[i].Text = redact(s.Timeline[i].Text)
-		s.Timeline[i].Actor = ""
+		e := &s.Timeline[i]
+		e.Text, e.Actor = redact(e.Text), ""
+		// "从 <previous> 接手了事件": the name of the previous owner goes too.
+		if action, note, noted := strings.Cut(e.Text, "："); e.Kind == "human" && strings.HasSuffix(action, incidents.TimelineTakenOver) {
+			e.Text = incidents.TimelineTakenOver
+			if noted {
+				e.Text += "：" + note
+			}
+		}
 	}
 
 	switch r.Status {
@@ -116,9 +166,16 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	original := r
 	original.RootCause, original.Refutation, original.ReviewNote = redact(r.RootCause), redact(r.Refutation), redact(r.ReviewNote)
 	original.Reason, original.ReviewedByName, original.RequestedBy = redact(r.Reason), "", ""
+	if r.ReasonParams != nil {
+		original.ReasonParams = redactAny(redact, "", r.ReasonParams).(map[string]any)
+	}
 	original.Evidence = slices.Clone(r.Evidence)
 	for i := range original.Evidence {
-		original.Evidence[i].Finding = redact(original.Evidence[i].Finding)
+		e := &original.Evidence[i]
+		e.Finding = redact(e.Finding)
+		if e.Source != nil {
+			e.Source = &investigate.EvidenceSource{Title: redact(e.Source.Title), Heading: redact(e.Source.Heading), Link: redact(e.Source.Link)}
+		}
 	}
 	original.Gaps = slices.Clone(r.Gaps)
 	for i := range original.Gaps {
@@ -128,6 +185,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	for i := range original.Actions {
 		original.Actions[i].Title, original.Actions[i].Command = redact(original.Actions[i].Title), redact(original.Actions[i].Command)
 	}
+	original.RuledOut = slices.Clone(r.RuledOut)
 	for i := range original.RuledOut {
 		original.RuledOut[i].Reason = redact(original.RuledOut[i].Reason)
 	}

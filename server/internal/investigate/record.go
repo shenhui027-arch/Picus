@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -72,5 +75,93 @@ func ReadRecord(ctx context.Context, db llm.Querier, api http.Handler, steps Ste
 		}
 		list[i].FullResult = whole.FullResult
 	}
-	return Record{Report: report, Incident: detail.Incident, Timeline: detail.Timeline, Steps: list}, nil
+	rec := Record{Report: report, Incident: detail.Incident, Timeline: detail.Timeline, Steps: list}
+	if report.StartedAt != nil {
+		// The incident as the investigation read it, not as it is now: what people wrote after it
+		// (often the very root cause) and a later reopening must not reach a replay.
+		rec.Incident, rec.Timeline = AsOf(rec.Incident, rec.Timeline, *report.StartedAt)
+	}
+	return rec, nil
+}
+
+// AsOf is an incident and its timeline (newest first, as the incidents API lists it) as they stood
+// at at: the lines written after it are dropped, and the status, the times and the counts are taken
+// back from the lines before it. What cannot be taken back is cleared rather than left at a later
+// value: a resolution or closing after at had not happened, and an alert was last seen at at the
+// latest. Applying it again changes nothing.
+func AsOf(inc incidents.Incident, timeline []incidents.TimelineEntry, at time.Time) (incidents.Incident, []incidents.TimelineEntry) {
+	var kept []incidents.TimelineEntry
+	for _, e := range timeline {
+		if !e.At.After(at) {
+			kept = append(kept, e)
+		}
+	}
+	// The kept lines from the oldest, replayed as the incidents module wrote them; lines of the same
+	// moment keep the order they were written in.
+	ordered := slices.Clone(kept)
+	slices.Reverse(ordered)
+	slices.SortStableFunc(ordered, func(a, b incidents.TimelineEntry) int { return a.At.Compare(b.At) })
+	status := incidents.StatusFiring
+	fired, firing := 0, 0
+	var resolved, closed *time.Time
+	for _, e := range ordered {
+		when := e.At
+		switch e.Kind {
+		case "alert":
+			if strings.HasSuffix(e.Text, incidents.TimelineRecoveredSuffix) {
+				firing = max(firing-1, 0)
+			} else {
+				fired++
+				firing++
+			}
+		case "system":
+			switch e.Text {
+			case incidents.TimelineReopened:
+				status, resolved = incidents.StatusFiring, nil
+			case incidents.TimelineAutoResolved:
+				status, resolved, firing = incidents.StatusResolved, &when, 0
+			}
+		case "human":
+			action, _, _ := strings.Cut(e.Text, "：")
+			switch {
+			case action == incidents.TimelineAcknowledged || strings.HasSuffix(action, incidents.TimelineTakenOver):
+				if status == incidents.StatusFiring {
+					status = incidents.StatusAcknowledged
+				}
+			case action == incidents.TimelineMarkedResolved && status != incidents.StatusClosed:
+				status, resolved = incidents.StatusResolved, &when
+			case action == incidents.TimelineClosed:
+				status, closed = incidents.StatusClosed, &when
+			}
+		}
+	}
+
+	if len(ordered) > 0 {
+		inc.Status = status
+	} else if inc.ClosedAt != nil && inc.ClosedAt.After(at) || inc.ResolvedAt != nil && inc.ResolvedAt.After(at) {
+		inc.Status = incidents.StatusFiring // no line to go by: it was not over yet
+	}
+	// A time that holds at at: the incident's own when it was by then, else the one the lines give.
+	asOf := func(current, replayed *time.Time, holds bool) *time.Time {
+		switch {
+		case !holds:
+			return nil
+		case current != nil && !current.After(at):
+			return current
+		}
+		return replayed
+	}
+	over := inc.Status == incidents.StatusResolved || inc.Status == incidents.StatusClosed
+	inc.ResolvedAt = asOf(inc.ResolvedAt, resolved, over)
+	inc.ClosedAt = asOf(inc.ClosedAt, closed, inc.Status == incidents.StatusClosed)
+	if inc.LastSeenAt.After(at) {
+		inc.LastSeenAt = at
+	}
+	if fired > 0 {
+		inc.AlertCount = min(inc.AlertCount, fired)
+		inc.FiringCount = min(inc.AlertCount, firing)
+	} else {
+		inc.FiringCount = min(inc.FiringCount, inc.AlertCount)
+	}
+	return inc, kept
 }

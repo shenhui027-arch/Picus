@@ -17,15 +17,18 @@ import (
 )
 
 // engineTools are carried out by the engine itself, so a recording never holds them and a replay
-// leaves them to the engine; submit_report is the end of the run, not a call to replay.
-var engineTools = []string{agent.LoadToolsName, "read_result", "delegate_task", "load_skill", investigate.SubmitName}
+// leaves them to the engine; submit_report is the end of the run, not a call to replay. load_skill
+// is not one of them: it is the skills module's tool, recorded and replayed like any other (with
+// the bare definition of a recorded tool, as the evaluation has no skills module).
+var engineTools = []string{agent.LoadToolsName, "read_result", "delegate_task", investigate.SubmitName}
 
 // MsgUnrecorded leads the error a replayed call gets when the recording has no such call.
 const MsgUnrecorded = "未录制"
 
 // replayEnvironment answers every call from the recording, by tool name and canonical arguments.
 // The tools are those the product has now (their descriptions and schemas are part of what is
-// evaluated); a tool of the recording the product no longer has keeps a bare definition. Calls with
+// evaluated); a tool of the recording the evaluation has no definition of (one the product dropped,
+// or one of a module the evaluation does not run, as load_skill) keeps a bare definition. Calls with
 // the same name and arguments are answered in the order they were recorded, the last answer again
 // once they are used up. A call the recording does not hold fails with MsgUnrecorded and is listed.
 func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Verdicts, asked *atomic.Bool) environment {
@@ -83,10 +86,11 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 		if slices.Contains(engineTools, name) || slices.ContainsFunc(tools, func(t agent.Tool) bool { return t.Name == name }) {
 			continue
 		}
+		// Resident: the recording called it without loading it first, so the replay lets it be called alike.
 		tools = append(tools, agent.Tool{
-			Name: name, Description: "（录制中的工具，产品里已没有它的说明）", Brief: "录制中的工具 " + name,
+			Name: name, Description: "（录制中的工具，评测里没有它的产品定义）", Brief: "录制中的工具 " + name,
 			Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", ReadOnly: true,
-			Run: answer(name),
+			Resident: []string{agent.RoleInvestigation}, Run: answer(name),
 		})
 	}
 	return environment{

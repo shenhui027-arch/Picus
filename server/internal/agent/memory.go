@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -15,6 +16,9 @@ type memoryRecord struct {
 	nextStep int64
 	steps    map[int64][]Step // by run, in the order they were begun
 }
+
+// errMemory is what an Engine without a database (NewMemory) answers what only the database keeps.
+var errMemory = errors.New("agent: an engine without a database (NewMemory) keeps only the steps of its runs")
 
 // NewMemory returns an Engine that keeps the record of its runs in memory only: nothing is written
 // to a database, and Steps and Step read back what this process recorded. Only Run, Steps and Step

@@ -1,6 +1,7 @@
 package investeval
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -40,90 +41,31 @@ type Score struct {
 	// EvidenceValid: every finding cites a successful tool call of the run whose IDs it repeats
 	// (the check of submit_report); false for a report stored without a submission that passed it.
 	EvidenceValid bool `json:"evidence_valid"`
-	// EvidenceSupports: a cited result other than the knowledge base names the root cause (or an
-	// object directly on its chain); only for a scenario with a root cause.
-	EvidenceSupports bool   `json:"evidence_supports"`
-	AlgoVerdict      string `json:"algo_verdict"` // of the last get_rca_candidates: candidates, no_anomaly, ...
-	AlgoTop          string `json:"algo_top"`     // the object of its first candidate
-	AlgoTopHit       bool   `json:"algo_top_hit"`
-	Agreement        string `json:"agreement"`
+	// EvidenceSupports: the result of a cited call names an object of the root cause's chain (the
+	// root cause or an object directly on it). What the model wrote of the call does not count, nor
+	// do the results of the root cause ranking (it lists every candidate) and of the knowledge base.
+	// Only for a scenario with a root cause.
+	EvidenceSupports bool `json:"evidence_supports"`
+	// EvidenceUnknown: the evidence could not be judged (a result scored again without the results
+	// of its tool calls, Rescore); EvidenceValid and EvidenceSupports are then as first scored.
+	EvidenceUnknown bool   `json:"evidence_unknown,omitempty"`
+	AlgoVerdict     string `json:"algo_verdict"` // of the last get_rca_candidates: candidates, no_anomaly, ...
+	AlgoTop         string `json:"algo_top"`     // the object of its first candidate
+	AlgoTopHit      bool   `json:"algo_top_hit"`
+	Agreement       string `json:"agreement"`
 	// Reasons say why the report is not a hit, in Chinese, one per problem.
 	Reasons []string `json:"reasons,omitempty"`
 }
 
-var knowledgeTools = []string{"search_knowledge", "read_knowledge"}
+// unsupportive are the tools whose results do not support a root cause: the ranking lists every
+// candidate, and the knowledge base says what was written, not what happened.
+var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_knowledge"}
 
 // score is the deterministic score of a report: whether it names the root cause, whether its kind
 // of conclusion fits the scenario, whether its evidence holds and supports it, and how it compares
 // with the algorithm's first candidate.
 func score(s Scenario, r investigate.Report, steps []agent.Step) Score {
-	sc := Score{Scored: true}
-	switch r.Status {
-	case investigate.StatusPending, investigate.StatusConfirmed, investigate.StatusRejected:
-		sc.Conclusion = "root_cause"
-	case investigate.StatusInconclusive:
-		sc.Conclusion = "inconclusive"
-	default:
-		sc.Conclusion = "failed"
-	}
-	if sc.Conclusion == "root_cause" {
-		sc.Object = strings.TrimSpace(r.Object)
-	}
-	why := func(text string) { sc.Reasons = append(sc.Reasons, text) }
-
-	// What the report names: its object, or, when it gives none, the objects its root cause sentence mentions.
-	names := func(objects []string) bool {
-		if sc.Conclusion != "root_cause" {
-			return false
-		}
-		if sc.Object != "" {
-			return slices.ContainsFunc(objects, func(o string) bool { return mentions(sc.Object, o) })
-		}
-		return slices.ContainsFunc(objects, func(o string) bool { return mentions(r.RootCause, o) })
-	}
-
-	switch s.Truth.Expect {
-	case ExpectRootCause:
-		switch {
-		case sc.Conclusion == "failed":
-			sc.Verdict = VerdictMiss
-			why("调查没有完成：" + firstLine(r.Reason, 200))
-		case sc.Conclusion == "inconclusive":
-			sc.Verdict = VerdictMiss
-			why("有明确根因的场景给了 inconclusive")
-		case names(s.Truth.Objects):
-			sc.Verdict, sc.Points = VerdictHit, 1
-		case names(s.Truth.Rejected):
-			sc.Verdict = VerdictRejectedAgain
-			why("又给出了曾被人驳回的对象 " + sc.Object)
-		case names(s.Truth.Partial):
-			sc.Verdict, sc.Points = VerdictPartial, 0.5
-			why("给出的 " + orDash(sc.Object) + " 只是根因 " + strings.Join(s.Truth.Objects, "、") + " 的直接上下游（部分命中）")
-		default:
-			sc.Verdict = VerdictMiss
-			why("根因对象 " + orDash(sc.Object) + " 不对，应为 " + strings.Join(s.Truth.Objects, "、"))
-		}
-	case ExpectNone:
-		switch sc.Conclusion {
-		case "root_cause":
-			sc.Verdict = VerdictFalsePositive
-			why("无故障的场景给出了根因 " + orDash(sc.Object) + "（误报）")
-		case "inconclusive":
-			sc.Verdict, sc.Points = VerdictCorrectNone, 1
-		default:
-			sc.Verdict = VerdictMiss
-			why("调查没有完成：" + firstLine(r.Reason, 200))
-		}
-	default: // only what is wrong is known
-		switch {
-		case names(s.Truth.Rejected):
-			sc.Verdict = VerdictRejectedAgain
-			why("又给出了曾被人驳回的对象 " + sc.Object)
-		default:
-			sc.Verdict, sc.Scored = VerdictUnscored, false
-			why("真值只有驳回记录，新结论需要人判断")
-		}
-	}
+	sc := judgeConclusion(s.Truth, r)
 
 	// The evidence: the report holds only findings that passed the check when it was submitted.
 	byRef := map[string]agent.Step{}
@@ -139,27 +81,26 @@ func score(s Scenario, r investigate.Report, steps []agent.Step) Score {
 		}
 	}
 	if sc.Conclusion == "root_cause" && !sc.EvidenceValid {
-		why("依据引用不全有效")
+		sc.Reasons = append(sc.Reasons, "依据引用不全有效")
 	}
 	if s.Truth.Expect == ExpectRootCause {
-		chain := append(slices.Clone(s.Truth.Objects), s.Truth.Partial...)
+		chain := slices.Concat(s.Truth.Objects, s.Truth.Partial)
 		for _, e := range r.Evidence {
 			st, ok := byRef[e.Ref]
-			if !ok || slices.Contains(knowledgeTools, st.Name) {
+			if !ok || slices.Contains(unsupportive, st.Name) {
 				continue
 			}
 			named := func(text string) bool {
 				return slices.ContainsFunc(chain, func(o string) bool { return mentions(text, o) })
 			}
-			// The finding says it, or the result it cites does (a ranking lists every candidate, so
-			// its result alone does not count).
-			if named(e.Finding) || st.Name != "get_rca_candidates" && (named(st.Result) || named(st.FullResult)) {
+			// Only the result itself: what the model wrote of it is its reading, not support.
+			if named(st.Result) || named(st.FullResult) {
 				sc.EvidenceSupports = true
 				break
 			}
 		}
 		if sc.Conclusion == "root_cause" && !sc.EvidenceSupports {
-			why("引用的依据里没有能支撑真实根因的结果")
+			sc.Reasons = append(sc.Reasons, "引用的工具结果里没有提到真实根因或它的直接上下游")
 		}
 	}
 
@@ -169,24 +110,191 @@ func score(s Scenario, r investigate.Report, steps []agent.Step) Score {
 	if len(ids) > 0 && (verdict == "candidates" || verdict == "insufficient_baseline") {
 		sc.AlgoTop = objects[ids[0]]
 	}
-	sc.AlgoTopHit = sc.AlgoTop != "" && slices.ContainsFunc(s.Truth.Objects, func(o string) bool { return mentions(sc.AlgoTop, o) })
+	agree(s.Truth, &sc)
+	return sc
+}
+
+// judgeConclusion scores what a report concludes against the truth: its verdict, points and
+// reasons. The evidence and the algorithm are left to the caller.
+func judgeConclusion(t Truth, r investigate.Report) Score {
+	sc := Score{Scored: true}
+	switch r.Status {
+	case investigate.StatusPending, investigate.StatusConfirmed, investigate.StatusRejected:
+		sc.Conclusion = "root_cause"
+	case investigate.StatusInconclusive:
+		sc.Conclusion = "inconclusive"
+	default:
+		sc.Conclusion = "failed"
+	}
+	if sc.Conclusion == "root_cause" {
+		sc.Object = strings.TrimSpace(r.Object)
+	}
+	why := func(text string) { sc.Reasons = append(sc.Reasons, text) }
+
+	switch t.Expect {
+	case ExpectRootCause:
+		switch sc.Conclusion {
+		case "failed":
+			sc.Verdict = VerdictMiss
+			why("调查没有完成：" + firstLine(r.Reason, 200))
+		case "inconclusive":
+			sc.Verdict = VerdictMiss
+			why("有明确根因的场景给了 inconclusive")
+		default:
+			var reason string
+			sc.Verdict, reason = nameVerdict(t, sc.Object, r.RootCause)
+			switch sc.Verdict {
+			case VerdictHit:
+				sc.Points = 1
+			case VerdictPartial:
+				sc.Points = 0.5
+			}
+			if reason != "" {
+				why(reason)
+			}
+		}
+	case ExpectNone:
+		switch sc.Conclusion {
+		case "root_cause":
+			sc.Verdict = VerdictFalsePositive
+			why("无故障的场景给出了根因 " + orDash(sc.Object) + "（误报）")
+		case "inconclusive":
+			sc.Verdict, sc.Points = VerdictCorrectNone, 1
+		default:
+			sc.Verdict = VerdictMiss
+			why("调查没有完成：" + firstLine(r.Reason, 200))
+		}
+	default: // only what is wrong is known
+		if sc.Conclusion == "root_cause" {
+			if v, reason := nameVerdict(Truth{Rejected: t.Rejected}, sc.Object, r.RootCause); v == VerdictRejectedAgain {
+				sc.Verdict = v
+				why(reason)
+				break
+			}
+		}
+		sc.Verdict, sc.Scored = VerdictUnscored, false
+		why("真值只有驳回记录，新结论需要人判断")
+	}
+	return sc
+}
+
+// agree compares the conclusion with the algorithm's first candidate (sc.AlgoTop).
+func agree(t Truth, sc *Score) {
+	sc.AlgoTopHit = sc.AlgoTop != "" && slices.ContainsFunc(t.Objects, func(o string) bool { return sameObject(sc.AlgoTop, o) })
 	modelRight := sc.Verdict == VerdictHit || sc.Verdict == VerdictCorrectNone
 	switch {
-	case s.Truth.Expect == ExpectNone && sc.AlgoTop == "" && sc.Conclusion != "root_cause":
+	case t.Expect == ExpectNone && sc.AlgoTop == "" && sc.Conclusion != "root_cause":
 		sc.Agreement = AgreeNoneOK
 	case sc.AlgoTop == "":
 		sc.Agreement = AgreeNoTop
-	case sc.Conclusion == "root_cause" && sc.Object != "" && mentions(sc.Object, sc.AlgoTop):
+	case sc.Conclusion == "root_cause" && sameObject(sc.Object, sc.AlgoTop):
 		sc.Agreement = AgreeSame
 	case modelRight:
 		sc.Agreement = AgreeModelRight
 	case sc.AlgoTopHit:
 		sc.Agreement = AgreeAlgoRight
-		why("算法第一候选 " + sc.AlgoTop + " 是对的，模型没有采用")
+		sc.Reasons = append(sc.Reasons, "算法第一候选 "+sc.AlgoTop+" 是对的，模型没有采用")
 	default:
 		sc.Agreement = AgreeBothWrong
 	}
-	return sc
+}
+
+// nameVerdict decides what a root cause conclusion names against the truth, by the object it
+// gives: only the very object (an edge whole) is a hit. Several objects, or an edge one of whose
+// ends is the root cause, are at most a partial hit. Without an object the root cause sentence
+// decides, and only when it mentions exactly one object of the chain (the root cause, its direct
+// neighbours, the rejected objects) and that is the root cause; anything else is a miss, said why.
+// The reason is empty for a hit.
+func nameVerdict(t Truth, object, sentence string) (verdict, reason string) {
+	truth, partial, rejected := objectSet(t.Objects), objectSet(t.Partial), objectSet(t.Rejected)
+	want := strings.Join(t.Objects, "、")
+	if object != "" {
+		parts := splitObjects(object)
+		if len(parts) == 1 {
+			p := parts[0]
+			switch {
+			case truth[p]:
+				return VerdictHit, ""
+			case endsIn(p, truth):
+				return VerdictPartial, "给出的是一条边 " + object + "，根因是它的一端 " + want + "（部分命中）"
+			case rejected[p]:
+				return VerdictRejectedAgain, "又给出了曾被人驳回的对象 " + object
+			case partial[p]:
+				return VerdictPartial, "给出的 " + object + " 只是根因 " + want + " 的直接上下游（部分命中）"
+			}
+			return VerdictMiss, "根因对象 " + object + " 不对，应为 " + orDash(want)
+		}
+		switch {
+		case slices.ContainsFunc(parts, func(p string) bool { return truth[p] || endsIn(p, truth) }):
+			return VerdictPartial, "给出了多个对象 " + object + "，其中含根因 " + want + "，最多算部分命中"
+		case slices.ContainsFunc(parts, func(p string) bool { return rejected[p] }):
+			return VerdictRejectedAgain, "又给出了曾被人驳回的对象（" + object + "）"
+		}
+		return VerdictMiss, "给出了多个对象 " + object + "，都不是根因 " + orDash(want)
+	}
+
+	// No object: the root cause sentence.
+	var found []string
+	for _, o := range slices.Concat(t.Objects, t.Partial, t.Rejected) {
+		if mentions(sentence, o) && !slices.ContainsFunc(found, func(f string) bool { return sameObject(f, o) }) {
+			found = append(found, o)
+		}
+	}
+	// An edge mentioned brings its ends with it: they count as the edge.
+	found = slices.DeleteFunc(slices.Clone(found), func(o string) bool {
+		return slices.ContainsFunc(found, func(e string) bool { return isEndOf(o, e) })
+	})
+	switch {
+	case len(found) == 1 && truth[normalize(found[0])]:
+		return VerdictHit, ""
+	case len(found) == 1 && rejected[normalize(found[0])]:
+		return VerdictRejectedAgain, "又给出了曾被人驳回的对象 " + found[0] + "（按根因描述判断）"
+	case len(found) == 0:
+		return VerdictMiss, "没有写根因对象，根因描述里也没有提到根因 " + orDash(want) + " 或它的直接上下游，不计分"
+	}
+	return VerdictMiss, "没有写根因对象，根因描述提到了 " + strings.Join(found, "、") + "，无法判定指的是哪一个，不计分"
+}
+
+// objectSeparators split what a report gives as its object into the objects it names.
+var objectSeparators = regexp.MustCompile(`[、,，;；|\s]+`)
+
+func splitObjects(object string) []string {
+	var out []string
+	for _, p := range objectSeparators.Split(normalize(object), -1) {
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func objectSet(objects []string) map[string]bool {
+	set := map[string]bool{}
+	for _, o := range objects {
+		if o = normalize(o); o != "" {
+			set[o] = true
+		}
+	}
+	return set
+}
+
+// endsIn reports whether p is an edge one of whose ends is in set.
+func endsIn(p string, set map[string]bool) bool {
+	from, to, ok := strings.Cut(p, "→")
+	return ok && (set[from] || set[to])
+}
+
+// isEndOf reports whether object is an end of the edge edge.
+func isEndOf(object, edge string) bool {
+	from, to, ok := strings.Cut(normalize(edge), "→")
+	object = normalize(object)
+	return ok && (object == from || object == to)
+}
+
+// sameObject reports whether a and b name the same object: equal once normalized.
+func sameObject(a, b string) bool {
+	a, b = normalize(a), normalize(b)
+	return a != "" && a == b
 }
 
 // mentions reports whether text names object: the object appears in it, not as part of a longer
@@ -211,11 +319,12 @@ func mentions(text, object string) bool {
 	}
 }
 
+var arrow = regexp.MustCompile(`\s*(?:->|→)\s*`)
+
+// normalize is an object name as compared: lower case, trimmed, "->" written "→", with no spaces
+// around an arrow.
 func normalize(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.ReplaceAll(s, "->", "→")
-	s = strings.ReplaceAll(s, " → ", "→")
-	return s
+	return arrow.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), "→")
 }
 
 func nameByte(c byte) bool {

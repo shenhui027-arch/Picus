@@ -30,34 +30,38 @@ type Outcome struct {
 
 // Summary is the totals of a run.
 type Summary struct {
-	Questions    int `json:"questions"`
-	Errors       int `json:"errors"`        // could not be asked at all
-	Failed       int `json:"failed"`        // the run failed (model unreachable, time out without a report)
-	RootCauseQs  int `json:"root_cause_qs"` // questions with a root cause to find, scored
-	Hits         int `json:"hits"`
-	Partials     int `json:"partials"`
-	NoneQs       int `json:"none_qs"` // questions with nothing to find
-	FalsePos     int `json:"false_positives"`
-	RejectedRep  int `json:"rejected_again"`
-	Unscored     int `json:"unscored"`
-	WithTop      int `json:"with_top"` // questions where the algorithm gave a first candidate
-	Agree        int `json:"agree"`
-	ModelRight   int `json:"model_right"` // disagreed with the first candidate and was right
-	AlgoRight    int `json:"algo_right"`  // disagreed and the first candidate was right
-	BothWrong    int `json:"both_wrong"`
-	RootReports  int `json:"root_reports"` // reports that name a root cause
-	ValidRefs    int `json:"valid_refs"`   // of them, with every citation valid
-	SupportRefs  int `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
-	SupportBase  int `json:"support_base"`
-	ToolCalls    int `json:"tool_calls"`
-	Concluded    int `json:"concluded_calls"`
-	FailedCalls  int `json:"failed_calls"`
-	Rejected     int `json:"rejected_drafts"`
-	Retries      int `json:"model_retries"`
-	Unrecorded   int `json:"unrecorded"`
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
-	CacheRead    int `json:"cache_read_tokens"`
+	Questions   int `json:"questions"`
+	Errors      int `json:"errors"`        // could not be asked at all
+	Cancelled   int `json:"cancelled"`     // stopped before done: left out of everything below
+	Failed      int `json:"failed"`        // the run failed (model unreachable, time out without a report)
+	RootCauseQs int `json:"root_cause_qs"` // questions with a root cause to find, scored
+	Hits        int `json:"hits"`
+	Partials    int `json:"partials"`
+	NoneQs      int `json:"none_qs"` // questions with nothing to find
+	FalsePos    int `json:"false_positives"`
+	RejectedRep int `json:"rejected_again"`
+	Unscored    int `json:"unscored"`
+	WithTop     int `json:"with_top"` // questions where the algorithm gave a first candidate
+	Agree       int `json:"agree"`
+	ModelRight  int `json:"model_right"` // disagreed with the first candidate and was right
+	AlgoRight   int `json:"algo_right"`  // disagreed and the first candidate was right
+	BothWrong   int `json:"both_wrong"`
+	RootReports int `json:"root_reports"` // reports that name a root cause
+	ValidRefs   int `json:"valid_refs"`   // of them, with every citation valid
+	SupportRefs int `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
+	SupportBase int `json:"support_base"`
+	// SupportUnknown are reports scored again without the results of their calls (Rescore): their
+	// evidence is in neither SupportRefs nor SupportBase.
+	SupportUnknown int `json:"support_unknown,omitempty"`
+	ToolCalls      int `json:"tool_calls"`
+	Concluded      int `json:"concluded_calls"`
+	FailedCalls    int `json:"failed_calls"`
+	Rejected       int `json:"rejected_drafts"`
+	Retries        int `json:"model_retries"`
+	Unrecorded     int `json:"unrecorded"`
+	InputTokens    int `json:"input_tokens"`
+	OutputTokens   int `json:"output_tokens"`
+	CacheRead      int `json:"cache_read_tokens"`
 
 	HitRate       float64 `json:"hit_rate"`        // points / questions with a root cause (partial counts half)
 	FalsePosRate  float64 `json:"false_pos_rate"`  // false positives / questions with nothing to find
@@ -102,6 +106,10 @@ func Summarize(results []Result) Summary {
 	ok := 0
 	for _, r := range results {
 		s.Questions++
+		if r.Cancelled {
+			s.Cancelled++
+			continue
+		}
 		if r.Error != "" {
 			s.Errors++
 			continue
@@ -149,7 +157,9 @@ func Summarize(results []Result) Summary {
 				s.ValidRefs++
 			}
 		}
-		if r.Truth.Expect == ExpectRootCause && sc.Conclusion == "root_cause" {
+		if r.Truth.Expect == ExpectRootCause && sc.Conclusion == "root_cause" && sc.EvidenceUnknown {
+			s.SupportUnknown++
+		} else if r.Truth.Expect == ExpectRootCause && sc.Conclusion == "root_cause" {
 			s.SupportBase++
 			if sc.EvidenceSupports {
 				s.SupportRefs++
@@ -236,15 +246,23 @@ func Markdown(o Outcome) string {
 	fmt.Fprintf(&b, "| 根因命中率（部分命中算半） | %s（%d 题中命中 %d、部分命中 %d） |\n", pct(s.HitRate), s.RootCauseQs, s.Hits, s.Partials)
 	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s（%d/%d） |\n", pct(s.FalsePosRate), s.FalsePos, s.NoneQs)
 	fmt.Fprintf(&b, "| 与算法第一候选一致率 | %s（%d/%d；不一致时模型对 %d、算法对 %d、都不对 %d） |\n", pct(s.AgreementRate), s.Agree, s.WithTop, s.ModelRight, s.AlgoRight, s.BothWrong)
-	fmt.Fprintf(&b, "| 依据引用全部有效 | %d/%d 份根因报告 |\n", s.ValidRefs, s.RootReports)
-	fmt.Fprintf(&b, "| 依据支撑真实根因 | %d/%d 份（有根因的题） |\n", s.SupportRefs, s.SupportBase)
+	if s.SupportUnknown > 0 && s.SupportBase == 0 {
+		fmt.Fprintf(&b, "| 依据支撑真实根因 | 重算时不可得（%d 份报告没有工具结果原文） |\n", s.SupportUnknown)
+	} else {
+		fmt.Fprintf(&b, "| 依据支撑真实根因（被引用的工具结果提到根因链上的对象） | %d/%d 份（有根因的题） |\n", s.SupportRefs, s.SupportBase)
+	}
 	if s.RejectedRep > 0 || s.Unscored > 0 {
 		fmt.Fprintf(&b, "| 重复被驳回的结论 / 未判定 | %d / %d |\n", s.RejectedRep, s.Unscored)
 	}
 	fmt.Fprintf(&b, "| 运行失败 / 无法出题 | %d / %d |\n", s.Failed, s.Errors)
+	if s.Cancelled > 0 {
+		fmt.Fprintf(&b, "| 已取消（不计入以上各项） | %d |\n", s.Cancelled)
+	}
 	fmt.Fprintf(&b, "| 工具调用（失败、结论型） | %d（失败 %d，结论型占成功的 %s） |\n", s.ToolCalls, s.FailedCalls, pct(s.ConcludedRate))
 	fmt.Fprintf(&b, "| 草稿被校验退回 / 模型重试 / 未录制调用 | %d / %d / %d |\n", s.Rejected, s.Retries, s.Unrecorded)
 	fmt.Fprintf(&b, "| 输入 / 输出 / 缓存命中 token | %d / %d / %d（缓存命中率 %s） |\n", s.InputTokens, s.OutputTokens, s.CacheRead, pct(s.CacheHitRate))
+	// Nearly always true: a report keeps its citations only when submit_report passed them.
+	fmt.Fprintf(&b, "| 依据引用全部有效（次要：通过提交校验的报告必然满足） | %d/%d 份根因报告 |\n", s.ValidRefs, s.RootReports)
 	b.WriteString("\n| 每题分布 | P50 | P90 | 最大 |\n|---|---|---|---|\n")
 	for _, row := range []struct {
 		name string
@@ -255,6 +273,10 @@ func Markdown(o Outcome) string {
 
 	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 调用 | 输入 token | 耗时 | 原因 |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range o.Results {
+		if r.Cancelled {
+			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | — | — | — | 评测中途被取消，不计分 |\n", r.Name, cell(r.Kind))
+			continue
+		}
 		if r.Error != "" {
 			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(r.Error))
 			continue
@@ -331,6 +353,9 @@ func Compare(a, b Outcome) string {
 }
 
 func describe(r Result) string {
+	if r.Cancelled {
+		return "已取消"
+	}
 	if r.Error != "" {
 		return "无法出题"
 	}

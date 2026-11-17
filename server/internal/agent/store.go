@@ -126,6 +126,9 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 // nothing is running them any more, and left as "running" they would look alive for ever. Call
 // it once at startup, before any run begins.
 func (e *Engine) MarkInterrupted(ctx context.Context) error {
+	if e.mem != nil {
+		return nil // nothing outlives the process
+	}
 	const reason = "服务重启时这次运行还没有结束，已中断。已取得的步骤保留。"
 	if _, err := e.pool.Exec(ctx,
 		`UPDATE agent_steps SET status = 'error', error = $1
@@ -191,6 +194,9 @@ type StepPage struct {
 
 // FindSteps answers q about run runID.
 func (e *Engine) FindSteps(ctx context.Context, runID int64, q StepQuery) (StepPage, error) {
+	if e.mem != nil {
+		return StepPage{}, errMemory
+	}
 	var page StepPage
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM agent_steps WHERE run_id = $1`, runID).Scan(&page.Total); err != nil {
 		return StepPage{}, fmt.Errorf("count agent steps: %w", err)
@@ -240,6 +246,9 @@ var ErrNoStep = errors.New("no such step")
 
 // Summaries returns the steps of the given runs without their result text, ordered by run and seq.
 func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) {
+	if e.mem != nil {
+		return nil, errMemory
+	}
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated, concluded, approval,
 		        status, error, ref, started_at, duration_ms, '', `+stepUsageColumns+`, NULL::text, NULL::bytea
@@ -304,6 +313,9 @@ func scanStep(row pgx.Row) (Step, error) {
 // Usage adds up the tokens of the given runs, and gives the context of the latest of them that
 // has finished with a recorded context; a run with no context does not blank the previous one.
 func (e *Engine) Usage(ctx context.Context, runIDs []int64) (Usage, error) {
+	if e.mem != nil {
+		return Usage{}, errMemory
+	}
 	var u Usage
 	var parts []byte
 	err := e.pool.QueryRow(ctx,
@@ -323,6 +335,12 @@ func (e *Engine) Usage(ctx context.Context, runIDs []int64) (Usage, error) {
 // DeleteRuns removes runs and their steps through db, which may be the transaction deleting the
 // conversation or report that owned them.
 func (e *Engine) DeleteRuns(ctx context.Context, db Execer, runIDs []int64) error {
+	if e.mem != nil {
+		for _, id := range runIDs {
+			e.Forget(id)
+		}
+		return nil
+	}
 	if len(runIDs) == 0 {
 		return nil
 	}
@@ -335,6 +353,9 @@ func (e *Engine) DeleteRuns(ctx context.Context, db Execer, runIDs []int64) erro
 // PruneSteps deletes the steps of run runID except keep and the steps they were taken under, so
 // what a kept step points back to stays whole. The run's own row and its totals stay.
 func (e *Engine) PruneSteps(ctx context.Context, runID int64, keep []int64) (int64, error) {
+	if e.mem != nil {
+		return 0, errMemory
+	}
 	tag, err := e.pool.Exec(ctx, `DELETE FROM agent_steps WHERE run_id = $1 AND id NOT IN (
 		WITH RECURSIVE kept AS (
 			SELECT id, parent_step_id FROM agent_steps WHERE run_id = $1 AND id = ANY($2)

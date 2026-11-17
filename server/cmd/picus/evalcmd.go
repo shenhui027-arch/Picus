@@ -35,12 +35,14 @@ import (
 //	picus eval run <场景目录|builtin[:c01/1,c03/2]> --model <rules|模型> [--effort E] [--out 目录] [--concurrency N]
 //	picus eval export <调查报告ID> --out <目录> [--config 文件]
 //	picus eval compare <结果A> <结果B>
+//	picus eval rescore <结果目录> [--out 目录]
 func evalCommand(args []string, stdout, stderr io.Writer) int {
 	usage := func() int {
 		fmt.Fprintln(stderr, `用法：
   picus eval run <场景目录|builtin[:c01/1,c03/2]> --model <rules|模型名> [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名]
   picus eval export <调查报告ID> --out <目录> [--config 文件]
-  picus eval compare <结果A> <结果B>`)
+  picus eval compare <结果A> <结果B>
+  picus eval rescore <结果目录> [--out 目录]`)
 		return 2
 	}
 	if len(args) == 0 {
@@ -53,6 +55,8 @@ func evalCommand(args []string, stdout, stderr io.Writer) int {
 		return evalRun(ctx, args[1:], stdout, stderr)
 	case "export":
 		return evalExport(ctx, args[1:], stdout, stderr)
+	case "rescore":
+		return evalRescore(args[1:], stdout, stderr)
 	case "compare":
 		if len(args) != 3 {
 			return usage()
@@ -102,7 +106,7 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	merge := flags.String("merge", "", "把这次的结果并入这个已有结果（只替换这次跑过的题），用于单独重跑失败的题")
 	baseline := flags.String("baseline", "", "与这个已有结果对比，写进汇总")
 	judgeName := flags.String("judge", "", "可选：用这个模型给报告文字打分（默认不评）")
-	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径；存在时取其中 agent.verdicts 的结论化阈值")
+	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径；存在时取其中 agent.verdicts 的结论化阈值和 agent.tool_concurrency")
 	positional, err := parseInterleaved(flags, args)
 	if err != nil {
 		return 2
@@ -127,13 +131,15 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	o := investeval.Options{ModelName: *modelName, Effort: *effort, Concurrency: max(*concurrency, 1), Log: log}
+	o := investeval.Options{ModelName: *modelName, Effort: *effort, Concurrency: max(*concurrency, 1), Log: log,
+		ToolConcurrency: agent.DefaultToolConcurrency}
 	if cfg, err := config.Load(*path); err == nil {
 		v := cfg.Agent.Verdicts
 		o.Verdicts = agenttools.Verdicts{Off: !v.Enabled, MetricDeviation: float64(v.MetricDeviationPercent) / 100,
 			LogWarnLines: int64(v.LogWarnLines), TraceErrors: v.TraceErrors}
+		o.ToolConcurrency = cfg.Agent.ToolConcurrency
 	} else if !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(stderr, "读配置文件 %s 失败，结论化阈值用默认值：%v\n", *path, err)
+		fmt.Fprintf(stderr, "读配置文件 %s 失败，结论化阈值和工具并发用默认值：%v\n", *path, err)
 	}
 	if o.Model, o.ContextWindow, err = evalModel(*modelName, *provider, *baseURL, *keyEnv, log); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -154,7 +160,10 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "共 %d 题，模型 %s，并发 %d\n", len(scenarios), *modelName, o.Concurrency)
 	results := investeval.Run(ctx, scenarios, o, func(r investeval.Result) {
 		line := r.Score.Verdict
-		if r.Error != "" {
+		switch {
+		case r.Cancelled:
+			line = "已取消"
+		case r.Error != "":
 			line = "无法出题：" + r.Error
 		}
 		fmt.Fprintf(stdout, "  %-14s %-14s 调用 %3d  输入 %7d token  %5.0fs\n", r.Name, line, r.Usage.ToolCalls, r.Usage.InputTokens, float64(r.Usage.DurationMS)/1000)
@@ -201,6 +210,43 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	s := investeval.Summarize(outcome.Results)
 	fmt.Fprintf(stdout, "命中率 %.0f%%，误报率 %.0f%%，与算法一致率 %.0f%%；结果在 %s\n", s.HitRate*100, s.FalsePosRate*100, s.AgreementRate*100, *out)
+	return 0
+}
+
+// evalRescore scores a stored run again by the current rules, from the reports and truths its
+// results.json keeps, and writes it with the comparison to the run as it was scored.
+func evalRescore(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("picus eval rescore", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	out := flags.String("out", "", "重算结果的目录；不写时为 <结果目录>/rescored")
+	positional, err := parseInterleaved(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "用法：picus eval rescore <结果目录> [--out 目录]")
+		return 2
+	}
+	old, err := investeval.ReadOutcome(positional[0])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *out == "" {
+		dir := positional[0]
+		if filepath.Base(dir) == investeval.ResultsFile {
+			dir = filepath.Dir(dir)
+		}
+		*out = filepath.Join(dir, "rescored")
+	}
+	fresh := investeval.Rescore(old)
+	if err := investeval.Write(*out, fresh, &old); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	a, b := old.Summary, fresh.Summary
+	fmt.Fprintf(stdout, "命中率 %.0f%% → %.0f%%，误报率 %.0f%% → %.0f%%，与算法一致率 %.0f%% → %.0f%%；依据是否支撑根因重算时不可得（保留原值）。结果在 %s\n",
+		a.HitRate*100, b.HitRate*100, a.FalsePosRate*100, b.FalsePosRate*100, a.AgreementRate*100, b.AgreementRate*100, *out)
 	return 0
 }
 

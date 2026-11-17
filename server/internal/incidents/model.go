@@ -41,6 +41,18 @@ type Incident struct {
 // TimelineReopened is the system line written when a resolved incident fires again.
 const TimelineReopened = "告警再次触发，事件重开"
 
+// The other lines that change the state of an incident, as the timeline holds them; an
+// investigation exported later reads its state at a given time back from them.
+const (
+	TimelineAutoResolved    = "全部告警已恢复，事件自动恢复" // system: every alert recovered
+	TimelineRecoveredSuffix = " 恢复"            // alert: "<alert> 恢复"
+	// Lines of a person's action, each followed by "：<note>" when they wrote one.
+	TimelineAcknowledged   = "认领了事件"
+	TimelineTakenOver      = "接手了事件" // "从 <previous> 接手了事件"
+	TimelineMarkedResolved = "标记为已恢复"
+	TimelineClosed         = "关闭了事件"
+)
+
 // TimelineEntry is one line of an incident's history.
 type TimelineEntry struct {
 	ID    int64     `json:"id"`

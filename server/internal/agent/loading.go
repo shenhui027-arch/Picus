@@ -181,6 +181,9 @@ func LoadedTools(steps []Step) []string {
 // Loaded reads what the coordinators of runIDs loaded, in order: the tools a conversation has loaded
 // in its earlier replies, those a summary now stands for included.
 func (e *Engine) Loaded(ctx context.Context, runIDs []int64) ([]string, error) {
+	if e.mem != nil {
+		return nil, errMemory
+	}
 	if len(runIDs) == 0 {
 		return nil, nil
 	}

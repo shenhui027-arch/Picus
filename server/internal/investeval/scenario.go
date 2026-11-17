@@ -70,7 +70,8 @@ type Truth struct {
 	// Objects are the root cause: naming one of them is a hit.
 	Objects []string `json:"objects"`
 	// Partial are objects directly on the causal chain of the root cause (its direct callers, the
-	// ends of a faulty edge, the services on a faulty host): naming one is a partial hit.
+	// ends of a faulty edge, the services on a faulty host): naming one is a partial hit. The
+	// service the alert fired on is not among them, unless it is the root cause itself.
 	Partial []string `json:"partial,omitempty"`
 	// Rejected are objects a person said are not the root cause: naming one again is a miss.
 	Rejected []string `json:"rejected,omitempty"`

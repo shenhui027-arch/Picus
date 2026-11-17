@@ -15,4 +15,5 @@ dist/
 rageval-out*
 chunkeval-out*
 eval-results/
+eval-cases/
 .evaltmp/

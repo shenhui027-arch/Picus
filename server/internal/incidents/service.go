@@ -70,7 +70,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			}
 			if wasFiring {
 				recovered = true
-				if err := addTimeline(ctx, tx, inc.ID, "alert", "", alert.name()+" 恢复"); err != nil {
+				if err := addTimeline(ctx, tx, inc.ID, "alert", "", alert.name()+TimelineRecoveredSuffix); err != nil {
 					return err
 				}
 			}
@@ -153,7 +153,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			if err := setStatus(ctx, tx, inc.ID, StatusResolved); err != nil {
 				return err
 			}
-			if err := addTimeline(ctx, tx, inc.ID, "system", "", "全部告警已恢复，事件自动恢复"); err != nil {
+			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineAutoResolved); err != nil {
 				return err
 			}
 			if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
@@ -193,7 +193,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if inc.Status == StatusClosed {
 				return conflictError{"closed_cannot_acknowledge", "事件已关闭，不能认领"}
 			}
-			text = "认领了事件"
+			text = TimelineAcknowledged
 			switch inc.Assignee {
 			case "":
 			case user.Username:
@@ -208,7 +208,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				if !takeover {
 					return conflictError{"assigned_to_other", "事件已由 " + previous + " 认领，要接手请确认"}
 				}
-				text = "从 " + previous + " 接手了事件"
+				text = "从 " + previous + " " + TimelineTakenOver
 				audit = "incident.takeover"
 			}
 			status := inc.Status
@@ -228,7 +228,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
 				return err
 			}
-			text = "标记为已恢复"
+			text = TimelineMarkedResolved
 		case "close":
 			if inc.Status == StatusClosed {
 				return conflictError{"already_closed", "事件已经关闭"}
@@ -236,7 +236,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := setStatus(ctx, tx, id, StatusClosed); err != nil {
 				return err
 			}
-			text = "关闭了事件"
+			text = TimelineClosed
 		default:
 			return fmt.Errorf("unknown action %q", action)
 		}

@@ -28,23 +28,31 @@ type BuiltinItem struct {
 	Cover string // what it covers in the set
 }
 
-// Builtin is the built-in set: one seed of twelve simulated classes, picked to cover a single
-// fault, a cascade, resources, a failing dependency, alerts with nothing behind them, missing data
-// and unrelated anomalies at the same time. The seed is 6 for every class: a seed the troubleshooting
-// algorithm was not tuned on (rcaeval.Seeds), so the algorithm baseline is not flattered; it was
-// fixed before any model ran on it.
+// Builtin is the built-in set: twelve simulated classes, picked to cover a single fault, a cascade,
+// resources, a failing dependency, alerts with nothing behind them, missing data and unrelated
+// anomalies at the same time; seeds the troubleshooting algorithm was not tuned on (rcaeval.Seeds
+// are 1 to 3).
+//
+// How the seeds were picked: every class was run with seeds 4 to 15 through the rule baseline
+// (--model rules: it adopts the algorithm's first candidate), and only whether that first
+// candidate is the root cause was looked at; no model was run in picking them. Where a class has
+// seeds the algorithm gets wrong, one of them is taken (the first candidate is another object, or
+// only an end of the root cause, or there is none), so the set tells what a model adds over the
+// algorithm: c06/15, c07/5, c08/9, c22/5 and c17/10, and c29/6, a false alarm the algorithm gives
+// a candidate for. The algorithm is right on every seed tried of c01, c03, c04, c11 and c13 (and
+// gives no candidate on any of c26): those keep seed 6, as before.
 var Builtin = []BuiltinItem{
 	{"c04", 6, "单点故障：告警服务自身发布后变慢"},
 	{"c03", 6, "单点故障：中间服务发布后报错，告警在上游"},
 	{"c01", 6, "级联故障：下游数据库报错，沿调用链传到入口"},
 	{"c11", 6, "级联故障：中间服务只变慢，报错的是它的上游"},
-	{"c06", 6, "资源类：主机磁盘写满"},
-	{"c07", 6, "资源类：内存泄漏，实例反复重启"},
-	{"c08", 6, "资源类：主机 CPU 饱和，同机服务一起变慢"},
-	{"c22", 6, "依赖故障：依赖完全不可用，调用方快速失败"},
+	{"c06", 15, "资源类：主机磁盘写满（算法第一候选是告警服务）"},
+	{"c07", 5, "资源类：内存泄漏，实例反复重启（算法第一候选是它的调用方）"},
+	{"c08", 9, "资源类：主机 CPU 饱和，同机服务一起变慢（算法第一候选是告警服务）"},
+	{"c22", 5, "依赖故障：依赖完全不可用，调用方快速失败（算法第一候选是通往它的边）"},
 	{"c26", 6, "无故障：告警只是在阈值附近抖动"},
-	{"c29", 6, "无故障：周期性的无害尖峰触发告警"},
-	{"c17", 6, "数据不全：日志源不可用"},
+	{"c29", 6, "无故障：周期性的无害尖峰触发告警（算法给出了候选）"},
+	{"c17", 10, "数据不全：日志源不可用（算法第一候选是无关服务）"},
 	{"c13", 6, "多个无关异常：无调用关系的服务同时出现更大的异常"},
 }
 
@@ -124,9 +132,10 @@ func fromSim(sc rcaeval.Scenario, end time.Time) Scenario {
 	}
 	s.Truth.Expect = ExpectRootCause
 	s.Truth.Objects = []string{sc.RootObject}
+	// The service the alert fired on is where the symptom shows: naming it is no partial hit.
 	var partial []string
 	add := func(name string) {
-		if name != "" && name != sc.RootObject && !slices.Contains(partial, name) {
+		if name != "" && name != sc.RootObject && name != sc.AlertService && !slices.Contains(partial, name) {
 			partial = append(partial, name)
 		}
 	}
@@ -171,7 +180,7 @@ func simEnvironment(s Scenario, sim *rcaeval.Scenario, now func() time.Time, ver
 	tm.SetLocation(s.Location())
 	api := httpapi.ReadOnly(tm, incidentStub{s}, knowledgeStub{})
 	return environment{
-		tools: agenttools.BuiltinWith(api, nil, now, verdicts),
+		tools: agenttools.BuiltinWith(api, simTopology{sim}, now, verdicts),
 		close: func() { ps.Close(); ts.Close(); ls.Close() },
 	}
 }

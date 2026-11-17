@@ -30,6 +30,9 @@ type Options struct {
 	Limits agent.Limits
 	// Concurrency is how many questions run at once; at least 1.
 	Concurrency int
+	// ToolConcurrency is how many read-only calls of one turn run at once (application.yaml
+	// agent.tool_concurrency); 0 is agent.DefaultToolConcurrency.
+	ToolConcurrency int
 	// Judge, when set, also has a model rate the wording of each report (judge.go). Off by default.
 	Judge     llm.Client
 	JudgeName string
@@ -47,14 +50,19 @@ type Result struct {
 	Truth   Truth     `json:"truth"`
 	Model   string    `json:"model"`
 	Started time.Time `json:"started"`
+	// Sim says how a simulated question is generated again (Rescore); nil for a recording.
+	Sim *SimSpec `json:"sim,omitempty"`
 	// Error is set when the question could not be asked at all (the scenario could not be built);
 	// a run that failed on the model is a report with status failed instead.
-	Error  string              `json:"error,omitempty"`
-	Report *investigate.Report `json:"report,omitempty"`
-	Score  Score               `json:"score"`
-	Usage  Metrics             `json:"metrics"`
-	Calls  []CallTrace         `json:"calls"`
-	Judge  *Judgement          `json:"judge,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Cancelled is set when the evaluation was stopped before the question was done; it is left
+	// out of the rates and the distributions.
+	Cancelled bool                `json:"cancelled,omitempty"`
+	Report    *investigate.Report `json:"report,omitempty"`
+	Score     Score               `json:"score"`
+	Usage     Metrics             `json:"metrics"`
+	Calls     []CallTrace         `json:"calls"`
+	Judge     *Judgement          `json:"judge,omitempty"`
 }
 
 // Metrics is what a run cost and how it went.
@@ -112,29 +120,36 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 			}
 		}()
 	}
+	sent := 0
 	for i := range scenarios {
 		if ctx.Err() != nil {
 			break
 		}
 		work <- i
+		sent++
 	}
 	close(work)
 	wg.Wait()
+	for i := sent; i < len(scenarios); i++ { // never started
+		s := scenarios[i]
+		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Cancelled: true}
+	}
 	return results
 }
 
 // RunOne asks one question: it runs the investigation the product would, on the scenario's tools,
 // and scores the report.
 func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
-	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Started: time.Now()}
+	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Started: time.Now(), Sim: s.Sim}
 	log := o.Log
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	// The run lives at the scenario's time: the clock starts at its Now and runs as the wall clock does.
-	began := time.Now()
+	// The run lives at the scenario's time, and its clock stands still there: the data ends at Now,
+	// and a tool's default "last N minutes" must read the same data however long the model takes.
+	// How long the run took is measured on the wall clock instead.
 	loc := s.Location()
-	now := func() time.Time { return s.Now.Add(time.Since(began)).In(loc) }
+	now := func() time.Time { return s.Now.In(loc) }
 	// Whether the model has been asked yet: the calls before it are the prefetch.
 	var asked atomic.Bool
 	model := askedModel{Client: o.Model, asked: &asked}
@@ -171,6 +186,9 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 
 	engine := agent.NewMemory(log)
 	engine.SetClock(now)
+	if o.ToolConcurrency > 0 {
+		engine.SetToolConcurrency(o.ToolConcurrency)
+	}
 	limits := o.Limits
 	if limits == (agent.Limits{}) {
 		limits = agent.DefaultLimits(agent.KindInvestigation)
@@ -182,7 +200,10 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Tools: env.tools,
 		Language: language, Started: now(), Location: loc, Limits: limits})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
+	began := time.Now()
 	res, err := engine.Run(ctx, req)
+	res.Duration = time.Since(began) // the engine's clock stood still
+	r.Cancelled = ctx.Err() != nil
 	if err != nil {
 		r.Error = "调查没能开始：" + err.Error()
 		return r

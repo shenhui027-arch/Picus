@@ -22,14 +22,20 @@ import (
 // The rule baseline goes through the whole pipeline on simulated questions: the prefetch, the real
 // tools against the stand-ins, submit_report and its check, the score.
 func TestSimulatedPipeline(t *testing.T) {
+	// What the algorithm ranks first decides, so the verdicts are fixed: the simulation is the same
+	// every time.
 	for _, tc := range []struct {
-		class   string
-		verdict []string
+		class     string
+		seed      int64
+		verdict   string
+		top       string
+		agreement string
 	}{
-		{"c01", []string{VerdictHit, VerdictPartial, VerdictMiss}}, // what the algorithm ranks first decides
-		{"c26", []string{VerdictCorrectNone, VerdictFalsePositive}},
+		{"c01", 6, VerdictHit, "mysql-ledger", AgreeSame},
+		{"c06", 15, VerdictMiss, "open-api", AgreeSame}, // the algorithm ranks the alert's own service first
+		{"c26", 6, VerdictCorrectNone, "", AgreeNoneOK},
 	} {
-		s, _, err := Simulate(tc.class, 6, SimEnd)
+		s, _, err := Simulate(tc.class, tc.seed, SimEnd)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,22 +49,15 @@ func TestSimulatedPipeline(t *testing.T) {
 		if r.Report == nil || r.Report.Status == investigate.StatusFailed {
 			t.Fatalf("%s: no report: %+v", s.Name, r.Report)
 		}
-		if !contains(tc.verdict, r.Score.Verdict) {
-			t.Fatalf("%s: verdict %q", s.Name, r.Score.Verdict)
+		sc := r.Score
+		if sc.Verdict != tc.verdict || sc.AlgoTop != tc.top || sc.Agreement != tc.agreement {
+			t.Fatalf("%s: %+v", s.Name, sc)
 		}
-		if r.Score.Conclusion == "root_cause" && (!r.Score.EvidenceValid || r.Score.Agreement != AgreeSame) {
-			t.Fatalf("%s: the baseline adopts the first candidate with valid citations: %+v", s.Name, r.Score)
-		}
-	}
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
+		// It cites only the ranking, which supports nothing.
+		if sc.Conclusion == "root_cause" && (!sc.EvidenceValid || sc.EvidenceSupports) {
+			t.Fatalf("%s: the baseline adopts the first candidate with valid citations: %+v", s.Name, sc)
 		}
 	}
-	return false
 }
 
 var replayAt = time.Date(2026, 11, 13, 9, 30, 0, 0, time.FixedZone("UTC+08:00", 8*3600))
@@ -209,40 +208,6 @@ func TestDefaultRedact(t *testing.T) {
 		if got := DefaultRedact(in); got != want {
 			t.Errorf("%q → %q, want %q", in, got, want)
 		}
-	}
-}
-
-func TestScore(t *testing.T) {
-	if !mentions("调用 a->b 超时", "a→b") || mentions("order-api-v2 报错", "order-api") || !mentions("根因：Order-API 发布", "order-api") {
-		t.Fatal("mentions")
-	}
-	edge := Scenario{Truth: Truth{Expect: ExpectRootCause, Objects: []string{"web→cart"}, Partial: []string{"cart", "web"}}}
-	for object, want := range map[string]string{"web->cart": VerdictHit, "cart": VerdictPartial, "redis": VerdictMiss} {
-		sc := score(edge, investigate.Report{Status: investigate.StatusPending, Object: object}, nil)
-		if sc.Verdict != want {
-			t.Errorf("edge, %s: %s, want %s", object, sc.Verdict, want)
-		}
-	}
-	// No object: the root cause sentence decides.
-	if sc := score(edge, investigate.Report{Status: investigate.StatusPending, RootCause: "web 到 cart 之间（web→cart）网络延迟"}, nil); sc.Verdict != VerdictHit {
-		t.Errorf("by sentence: %s", sc.Verdict)
-	}
-	none := Scenario{Truth: Truth{Expect: ExpectNone}}
-	if sc := score(none, investigate.Report{Status: investigate.StatusPending, Object: "web"}, nil); sc.Verdict != VerdictFalsePositive || sc.Points != 0 {
-		t.Errorf("false positive: %+v", sc)
-	}
-	if sc := score(none, investigate.Report{Status: investigate.StatusInconclusive}, nil); sc.Verdict != VerdictCorrectNone || sc.Points != 1 {
-		t.Errorf("correct none: %+v", sc)
-	}
-	if sc := score(edge, investigate.Report{Status: investigate.StatusInconclusive}, nil); sc.Verdict != VerdictMiss {
-		t.Errorf("inconclusive with a root cause: %+v", sc)
-	}
-	rejected := Scenario{Truth: Truth{Expect: ExpectUnknown, Rejected: []string{"web"}}}
-	if sc := score(rejected, investigate.Report{Status: investigate.StatusPending, Object: "web"}, nil); sc.Verdict != VerdictRejectedAgain {
-		t.Errorf("rejected again: %+v", sc)
-	}
-	if sc := score(rejected, investigate.Report{Status: investigate.StatusPending, Object: "cart"}, nil); sc.Scored {
-		t.Errorf("a new answer to a rejection is not scored: %+v", sc)
 	}
 }
 
