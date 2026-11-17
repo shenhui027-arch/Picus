@@ -59,6 +59,7 @@ export function SourceDrawer({ source, onClose }: { source: Source | null; onClo
 /** Which field an error code belongs to; the rest go under the form. */
 const fieldOf: Record<string, keyof Draft> = {
   'datasources.invalid_url': 'url',
+  'datasources.url_required': 'url',
   'datasources.username_required': 'username',
   'datasources.secret_required': 'secret',
   'datasources.secret_unreadable': 'secret',

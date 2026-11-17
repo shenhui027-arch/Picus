@@ -82,18 +82,20 @@ func kindOf(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return kind, true
 }
 
-// draftOf reads and checks the form body, and cleans the addresses.
-func draftOf(w http.ResponseWriter, r *http.Request, kind string) (Draft, bool) {
+// draftOf reads and checks the form body, and cleans the addresses: the address first, then the
+// sign-in, so an error names the first thing to fix. An empty address means "not configured",
+// unless needURL (a test has nothing to probe without one). A body without auth_type means no sign-in.
+func draftOf(w http.ResponseWriter, r *http.Request, kind string, needURL bool) (Draft, bool) {
 	var d Draft
 	if !httpapi.ReadJSON(w, r, &d) {
 		return d, false
 	}
-	if len(d.Username) > maxUsernameLength || len(d.Secret) > maxSecretLength {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_auth", "用户名或密钥太长")
-		return d, false
-	}
 	var ok bool
 	if d.URL, ok = cleanURL(w, d.URL); !ok {
+		return d, false
+	}
+	if needURL && d.URL == "" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.url_required", "请填写地址")
 		return d, false
 	}
 	if kind != "grafana" {
@@ -101,8 +103,13 @@ func draftOf(w http.ResponseWriter, r *http.Request, kind string) (Draft, bool) 
 	} else if d.PublicURL, ok = cleanURL(w, d.PublicURL); !ok {
 		return d, false
 	}
+	if len(d.Username) > maxUsernameLength || len(d.Secret) > maxSecretLength {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_auth", "用户名或密钥太长")
+		return d, false
+	}
 	switch d.AuthType {
-	case "none":
+	case "", "none":
+		d.AuthType = "none"
 		d.Username, d.Secret = "", ""
 	case "basic":
 		if d.Username == "" {
@@ -138,7 +145,7 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, actor auth.User) {
 	if !ok {
 		return
 	}
-	d, ok := draftOf(w, r, kind)
+	d, ok := draftOf(w, r, kind, false)
 	if !ok {
 		return
 	}
@@ -182,7 +189,7 @@ func (s *Service) test(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if !ok {
 		return
 	}
-	d, ok := draftOf(w, r, kind)
+	d, ok := draftOf(w, r, kind, true)
 	if !ok {
 		return
 	}

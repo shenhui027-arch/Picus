@@ -63,6 +63,7 @@
   "errors": {
     "unknown_kind": "沒有這種資料來源",
     "invalid_url": "地址不合法：只能是 http 或 https，不能帶使用者名稱、查詢引數或錨點",
+    "url_required": "請填寫地址",
     "invalid_auth": "認證方式不正確，或使用者名稱、金鑰太長",
     "username_required": "請填寫使用者名稱",
     "secret_required": "請填寫密碼或權杖",
