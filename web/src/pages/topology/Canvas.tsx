@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, use
 import { useTranslation } from 'react-i18next';
 import {
   Background, BackgroundVariant, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow,
-  type Edge, type Node, type NodeChange, type NodeProps,
+  type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { ChevronDown, ChevronRight, CircleHelp, Search } from 'lucide-react';
@@ -10,9 +10,10 @@ import { Tooltip } from '../../ui';
 import './topology.css';
 import type { Impact, Layer, NodeStatus, TopoEdge, TopoNode } from './api';
 import { subtitleOf, typeName } from './format';
-import { severity } from './labels';
-import { columnsFor, edgeFamily, edgeHandles, LABEL_X, layoutGraph, NODE_H, NODE_W, type Layout, type LayoutItem, type Placed } from './layout';
+import { layerOrder, severity } from './labels';
+import { columnsFor, edgeHandles, layoutBands, layoutFlow, NODE_H, NODE_W, routePath, type Layout, type Placed } from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
+import { buildView, groupKey, type ViewMode } from './view';
 
 /** Only stable callbacks travel by context; selection and highlight never do, so they re-render no node. */
 interface CanvasActions {
@@ -32,7 +33,6 @@ type GroupData = Motion & { layer: Layer; count: number; abnormal: number; statu
 type LabelData = { layer: Layer; collapsed: boolean };
 type FlowNode = Node<TopoNodeData, 'topo'> | Node<GroupData, 'group'> | Node<LabelData, 'layer'>;
 
-const groupKey = (layer: Layer) => `group-${layer}`;
 const layerOf = (node: FlowNode): Layer => (node.type === 'topo' ? node.data.node.layer : node.data.layer);
 
 // Literal class names so Tailwind can see them.
@@ -137,6 +137,20 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
 
 const nodeTypes = { topo: TopoNodeView, group: GroupNodeView, layer: LayerLabel };
 
+/** A call-flow edge: the curve the layout routed, ending in an arrowhead. */
+type RouteData = { line: string; arrow: string };
+const RouteEdge = memo(function RouteEdge({ data }: EdgeProps<Edge<RouteData, 'route'>>) {
+  if (!data) return null;
+  return (
+    <>
+      <path d={data.line} fill="none" className="react-flow__edge-path" />
+      <path d={data.arrow} className="topo-arrow" />
+    </>
+  );
+});
+
+const edgeTypes = { route: RouteEdge };
+
 /** Nodes stack above every edge, the highlighted ones included (those reach z-index 2 among the edges). */
 const nodeZ = 5;
 
@@ -164,32 +178,6 @@ function highlightOf(impact: Impact, edges: TopoEdge[]) {
     }
   }
   return { onPath, fault, lit };
-}
-
-/** The edges as drawn: rewired onto collapsed groups and de-duplicated, each keeping the ids it stands for. */
-interface DrawnEdge {
-  id: string;
-  source: string;
-  target: string;
-  family: 'flow' | 'deploy' | 'link';
-  ids: string[];
-}
-
-function drawnEdges(edges: TopoEdge[], keyOf: (id: number) => string | undefined): DrawnEdge[] {
-  const merged = new Map<string, DrawnEdge>();
-  for (const edge of edges) {
-    let source = keyOf(edge.from);
-    let target = keyOf(edge.to);
-    if (source === undefined || target === undefined || source === target) continue;
-    const family = edgeFamily(edge.relation);
-    // Network links have no direction, so A–B and B–A are the same line.
-    if (family === 'link' && source > target) [source, target] = [target, source];
-    const key = `${source}|${target}|${family}`;
-    const found = merged.get(key);
-    if (found) found.ids.push(edge.id);
-    else merged.set(key, { id: key, source, target, family, ids: [edge.id] });
-  }
-  return [...merged.values()];
 }
 
 /**
@@ -257,6 +245,7 @@ function planRelayout(previous: Layout, previousNodes: Map<string, FlowNode>, ne
 const byIds = (ids: Iterable<string>) => [...ids].map(id => `[data-id="${CSS.escape(id)}"]`).join(',');
 
 interface CanvasProps {
+  mode: ViewMode;
   nodes: TopoNode[];
   edges: TopoEdge[];
   selectedId: number | null;
@@ -283,7 +272,7 @@ export function TopologyCanvas(props: CanvasProps) {
   );
 }
 
-function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey }: CanvasProps) {
+function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey }: CanvasProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
@@ -302,28 +291,10 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
 
   // Collapsed layers become one group each; everything below works on canvas keys.
   const view = useMemo(() => {
-    const keyById = new Map<number, string>();
-    const layerOfKey = new Map<string, Layer>();
-    const items: LayoutItem[] = [];
-    const groupLayers = new Set<Layer>();
-    for (const node of shapeNodes) {
-      if (collapsed.has(node.layer)) {
-        keyById.set(node.id, groupKey(node.layer));
-        groupLayers.add(node.layer);
-      } else {
-        keyById.set(node.id, String(node.id));
-        layerOfKey.set(String(node.id), node.layer);
-        items.push({ key: String(node.id), layer: node.layer, kind: node.kind, name: node.name });
-      }
-    }
-    for (const layer of groupLayers) {
-      layerOfKey.set(groupKey(layer), layer);
-      items.push({ key: groupKey(layer), layer, kind: '', name: '' });
-    }
-    const drawn = drawnEdges(shapeEdges, id => keyById.get(id));
-    const layout = layoutGraph(items, drawn.map(edge => [edge.source, edge.target]), cols);
-    return { keyById, layerOfKey, drawn, layout };
-  }, [shapeNodes, shapeEdges, collapsed, cols]);
+    const built = buildView(mode, shapeNodes, shapeEdges, collapsed);
+    const layout = mode === 'flow' ? layoutFlow(built.items, built.drawn, cols) : layoutBands(built.items, built.drawn.map(edge => [edge.source, edge.target]), cols);
+    return { ...built, layout };
+  }, [mode, shapeNodes, shapeEdges, collapsed, cols]);
   const { keyById, layerOfKey, drawn, layout } = view;
 
   // A collapsed layer's count and worst status follow every refresh.
@@ -352,9 +323,9 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
       next.set(node.id, { look, node: chosen });
       result.push(chosen);
     };
-    for (const { layer, y } of layout.layers) {
+    for (const { layer, x, y } of layout.labels) {
       keep(String(collapsed.has(layer)), {
-        id: `layer-${layer}`, type: 'layer', position: { x: LABEL_X, y: y + 14 }, data: { layer, collapsed: collapsed.has(layer) },
+        id: `layer-${layer}`, type: 'layer', position: { x, y }, data: { layer, collapsed: collapsed.has(layer) },
         selectable: false, focusable: false, width: 110, height: 18,
       });
     }
@@ -425,12 +396,15 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
       const to = layout.positions.get(edge.target);
       if (!from || !to) return [];
       const stale = edge.ids.every(id => staleById.get(id));
-      const handles = edgeHandles(from, to);
       const className = `topo-edge topo-${edge.family}${stale ? ' topo-stale' : ''}`;
+      const route = layout.routes?.get(edge.id);
+      const shape: Edge = route
+        ? { id: edge.id, source: edge.source, target: edge.target, type: 'route', className, data: routePath(route) }
+        : { id: edge.id, source: edge.source, target: edge.target, ...edgeHandles(from, to), type: 'smoothstep', className };
       const old = edgeCache.current.get(edge.id);
-      const flowEdge = old && old.className === className && old.sourceHandle === handles.sourceHandle && old.targetHandle === handles.targetHandle && old.source === edge.source && old.target === edge.target
-        ? old
-        : { id: edge.id, source: edge.source, target: edge.target, ...handles, type: 'smoothstep', className };
+      const same = old && old.className === shape.className && old.sourceHandle === shape.sourceHandle && old.targetHandle === shape.targetHandle
+        && old.source === shape.source && old.target === shape.target && old.type === shape.type && old.data?.line === shape.data?.line;
+      const flowEdge = same ? old : shape;
       next.set(edge.id, flowEdge);
       return [flowEdge];
     });
@@ -473,6 +447,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
     const path = (ids: Set<string>, stroke: string, width: number, z: number) => (ids.size === 0 ? '' :
       `${scope} .react-flow__edge.topo-edge:is(${byIds(ids)}){opacity:1}` +
       `${scope} .react-flow__edge.topo-edge.topo-edge:is(${byIds(ids)}) .react-flow__edge-path{stroke:${stroke};stroke-width:${width};opacity:1}` +
+      `${scope} .react-flow__edge.topo-edge.topo-edge:is(${byIds(ids)}) .topo-arrow{fill:${stroke};opacity:1}` +
       `${scope} .react-flow__edges svg:has(> :is(${byIds(ids)})){z-index:${z}!important}`);
     css += path(affected, 'var(--color-warn)', 2, 1) + path(fault, 'var(--color-bad)', 3, 2);
     return css;
@@ -566,6 +541,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
           nodes={flowNodes}
           edges={flowEdges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           colorMode="dark"
           minZoom={0.1}
           maxZoom={2}
@@ -604,7 +580,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
           </Tooltip>
         </div>
         <ZoomButtons />
-        <Legend besideMinimap={nodes.length > 40} />
+        <Legend mode={mode} nodes={nodes} collapsed={collapsed} besideMinimap={nodes.length > 40} />
       </div>
     </CanvasContext.Provider>
   );
@@ -713,25 +689,59 @@ function ZoomButtons() {
   );
 }
 
-const legend = [
-  { key: 'fault', line: 'border-t-[3px] border-bad' },
-  { key: 'impact', line: 'border-t-2 border-warn' },
-  { key: 'flow', line: 'border-t-2 border-topo-edge' },
-  { key: 'deploy', line: 'border-t-2 border-dashed border-topo-edge' },
-  { key: 'link', line: 'border-t-2 border-dotted border-topo-edge' },
-  { key: 'stale', line: 'border-t-2 border-dotted border-dim opacity-50' },
-];
+const lines: Record<string, string> = {
+  fault: 'border-t-[3px] border-bad',
+  impact: 'border-t-2 border-warn',
+  flow: 'border-t-2 border-topo-edge',
+  deploy: 'border-t-2 border-dashed border-topo-edge',
+  link: 'border-t-2 border-dotted border-topo-edge',
+  stale: 'border-t-2 border-dotted border-dim opacity-50',
+};
+const legendLines: Record<ViewMode, string[]> = { flow: ['flow', 'fault', 'impact', 'stale'], infra: ['deploy', 'link', 'fault', 'impact', 'stale'] };
 
-function Legend({ besideMinimap }: { besideMinimap: boolean }) {
+// Literal class names so Tailwind can see them.
+const legendSwatch: Record<Layer, string> = {
+  application: 'border-topo-app-line bg-topo-app-bg',
+  service: 'border-topo-svc-line bg-topo-svc-bg',
+  workload: 'border-topo-wl-line bg-topo-wl-bg',
+  middleware: 'border-topo-mw-line bg-topo-mw-bg',
+  device: 'border-topo-dev-line bg-topo-dev-bg',
+  network: 'border-topo-net-line bg-topo-net-bg',
+};
+
+/** The layers on the canvas, each a switch that folds it into one box, then what the lines mean. */
+function Legend({ mode, nodes, collapsed, besideMinimap }: { mode: ViewMode; nodes: TopoNode[]; collapsed: Set<Layer>; besideMinimap: boolean }) {
   const { t } = useTranslation('topology');
+  const { onToggleLayer } = useContext(CanvasContext);
+  const present = new Set(nodes.map(node => node.layer));
   // Leaves room for the minimap in the bottom-right corner when it is shown.
   return (
-    <p className={`absolute bottom-4 left-16 z-10 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs leading-[18px] text-muted ${besideMinimap ? 'max-w-[calc(100%-19rem)]' : 'max-w-[calc(100%-5rem)]'}`}>
-      {legend.map(item => (
-        <span key={item.key} className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className={`h-0 w-[18px] ${item.line}`} />{t(`legend.${item.key}`)}
+    <div className={`absolute bottom-4 left-16 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs leading-[18px] text-muted ${besideMinimap ? 'max-w-[calc(100%-19rem)]' : 'max-w-[calc(100%-5rem)]'}`}>
+      <span className="-mx-1.5 flex flex-wrap items-center gap-1">
+        {layerOrder.filter(layer => present.has(layer)).map(layer => {
+          const folded = collapsed.has(layer);
+          const name = t(`layer.${layer}`);
+          return (
+            <button
+              key={layer}
+              type="button"
+              aria-pressed={!folded}
+              title={t(folded ? 'group.expand' : 'group.collapse', { layer: name })}
+              onClick={() => onToggleLayer(layer)}
+              className={`motion-fast inline-flex items-center gap-1.5 rounded px-1.5 transition-colors hover:bg-panel-2 hover:text-fg ${folded ? 'text-dim' : ''}`}
+            >
+              <span aria-hidden className={`size-2.5 rounded-[3px] border ${legendSwatch[layer]} ${folded ? 'opacity-40' : ''}`} />
+              <span className={folded ? 'line-through decoration-dim' : ''}>{name}</span>
+            </button>
+          );
+        })}
+      </span>
+      <span aria-hidden className="h-3.5 w-px bg-line" />
+      {legendLines[mode].map(key => (
+        <span key={key} className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className={`h-0 w-[18px] ${lines[key]}`} />{t(`legend.${key}`)}
         </span>
       ))}
-    </p>
+    </div>
   );
 }

@@ -15,6 +15,11 @@
     "scanning": "Scanning",
     "newNode": "New node"
   },
+  "view": {
+    "label": "View",
+    "flow": "Call flow",
+    "infra": "Deployment"
+  },
   "filter": {
     "application": "Application",
     "all": "All",

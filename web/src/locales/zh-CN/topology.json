@@ -15,6 +15,11 @@
     "scanning": "正在扫描",
     "newNode": "新建节点"
   },
+  "view": {
+    "label": "视图",
+    "flow": "调用链",
+    "infra": "部署"
+  },
   "filter": {
     "application": "业务系统",
     "all": "全部",
