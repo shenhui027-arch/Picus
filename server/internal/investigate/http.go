@@ -35,6 +35,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST "+base+"/{id}/reject", "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
 		m.review(w, req, user, StatusRejected, "investigation.reject")
 	})
+	r.Handle("POST "+base+"/{id}/unreview", "operator", m.undoReview)
 	r.Handle("POST "+base+"/{id}/steer", "operator", m.steer)
 }
 
@@ -313,6 +314,7 @@ func (m *Module) review(w http.ResponseWriter, r *http.Request, user auth.User, 
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
 	default:
+		m.remember(r.Context(), user, report)
 		httpapi.WriteJSON(w, http.StatusOK, report)
 	}
 }

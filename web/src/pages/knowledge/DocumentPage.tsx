@@ -86,9 +86,9 @@ export function DocumentPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {back}
-            {data.incident_id != null && (
-              <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>
-            )}
+            {data.incident_id != null && (data.report_id
+              ? <Link to={`/incidents/${data.incident_id}`} className={actionLink}>{t('document.fromReport', { id: data.report_id })}</Link>
+              : <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>)}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
             {canDelete && !code && <Button onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
           </div>

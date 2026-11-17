@@ -55,6 +55,8 @@ type Scenario struct {
 	Timezone string    `json:"timezone"`
 	Language string    `json:"language"`
 	Truth    Truth     `json:"truth"`
+	// History is what the knowledge base of a simulated question holds of earlier incidents (WithHistory).
+	History []HistoryCase `json:"history,omitempty"`
 	// Sim says how a simulated scenario is generated again; nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
 

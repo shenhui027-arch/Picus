@@ -61,6 +61,7 @@ func BuiltinWith(api http.Handler, topology Topology, now func() time.Time, verd
 		t.getServiceOverview(),
 		t.queryDevices(),
 		t.queryIncidents(),
+		t.similarIncidents(),
 		t.searchKnowledge(),
 		t.readKnowledge(),
 		t.findDefinition(),

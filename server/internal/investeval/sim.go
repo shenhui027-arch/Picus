@@ -178,7 +178,7 @@ func simEnvironment(s Scenario, sim *rcaeval.Scenario, now func() time.Time, ver
 		{Name: "Prometheus", URL: ps.URL}, {Name: "Tempo", URL: ts.URL}, {Name: "Loki", URL: ls.URL},
 	}}, quiet)
 	tm.SetLocation(s.Location())
-	api := httpapi.ReadOnly(tm, incidentStub{s}, knowledgeStub{})
+	api := httpapi.ReadOnly(tm, incidentStub{s}, knowledgeStub{}, knowledgeHistory{s})
 	return environment{
 		tools: agenttools.BuiltinWith(api, simTopology{sim}, now, verdicts),
 		close: func() { ps.Close(); ts.Close(); ls.Close() },
@@ -221,10 +221,4 @@ func (knowledgeStub) Register(r *httpapi.Router) {
 			httpapi.WriteError(w, http.StatusNotFound, "知识库没有接入代码仓库")
 		})
 	}
-	r.Handle("GET /api/v1/knowledge/search", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}, "total": 0, "neighbors": []any{}})
-	})
-	r.Handle("GET /api/v1/knowledge/repos", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}})
-	})
 }

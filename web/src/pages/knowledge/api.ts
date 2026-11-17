@@ -93,6 +93,8 @@ export interface KnowledgeDocument {
   needs_review: boolean;
   /** The incident a case was written from (its postmortem); null for every other document. */
   incident_id: number | null;
+  /** The investigation report an investigation case was saved from; absent for other documents. */
+  report_id?: number;
   /** The code repository a `code` document was indexed from; null for every other document. */
   repo_id: number | null;
   /** The file's path inside the repository. */

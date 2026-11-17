@@ -12,11 +12,13 @@ import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import {
-  isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById,
+  isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById, useUnreview,
   type ActionKind, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
+import { PastCases } from './PastCases';
+import { pastCasesOf } from './pastCaseData';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
 import { QuietMark, Truncated } from './Truncated';
 
@@ -386,6 +388,9 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
   const evidence = useMemo(() => report.evidence ?? [], [report.evidence]);
   // Never the whole run at once: the candidates call once it is over, the calls evidence points at when a row opens, the process a page at a time.
   const candidates = useLatestStep(report.id, 'get_rca_candidates', report.run_id !== null && !active && status !== 'skipped');
+  const similar = useLatestStep(report.id, 'similar_incidents', report.run_id !== null && !active && status !== 'skipped');
+  const pastCases = useMemo(() => pastCasesOf(similar.data), [similar.data]);
+  const unreview = useUnreview(report.id);
   const evidenceIds = useMemo(() => [...new Set(evidence.map(item => item.step_id).filter(id => id > 0))].sort((a, b) => a - b), [evidence]);
   const steps = useStepsById(report.id, evidenceIds, wantSteps);
   // A process deleted after the retention period is not asked for.
@@ -417,6 +422,13 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
         components={{ name: <span className="text-fg" /> }}
       />
       {report.review_note && t('review.noteSuffix', { note: report.review_note })}
+      {canOperate && (
+        <button
+          type="button" disabled={unreview.isPending} onClick={() => unreview.mutate()}
+          className="ml-2 text-[12px] text-accent-fg hover:underline disabled:opacity-60"
+        >{t('review.undo')}</button>
+      )}
+      {unreview.isError && <span role="alert" className="ml-2 text-[12px] text-bad">{unreview.error.message}</span>}
     </p>
   );
 
@@ -508,6 +520,13 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
           </div>
         )}
         {ran && evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
+
+        {pastCases.length > 0 && (
+          <div>
+            <Heading tone={tone}>{t('pastCases.title')}</Heading>
+            <PastCases cases={pastCases} />
+          </div>
+        )}
 
         {ran && <Gaps report={report} gaps={gaps} />}
         {ran && report.trace_resume?.filter(entry => !entry.expires_at || Date.parse(entry.expires_at) > Date.now()).map(entry => (

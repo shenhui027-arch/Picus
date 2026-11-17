@@ -15,6 +15,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/llm"
 	"picus/internal/rcaeval"
+	"picus/internal/sitenotes"
 )
 
 // Options say how the questions are asked.
@@ -28,6 +29,8 @@ type Options struct {
 	Verdicts agenttools.Verdicts
 	// Limits bound each run; the zero value is the product's for investigations.
 	Limits agent.Limits
+	// SiteNotes are the site notes every question is asked with (sitenotes.Section of them); "" for none.
+	SiteNotes string
 	// Concurrency is how many questions run at once; at least 1.
 	Concurrency int
 	// ToolConcurrency is how many read-only calls of one turn run at once (application.yaml
@@ -198,7 +201,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		language = agent.DefaultLanguage
 	}
 	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Tools: env.tools,
-		Language: language, Started: now(), Location: loc, Limits: limits})
+		Language: language, Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes)})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
 	began := time.Now()
 	res, err := engine.Run(ctx, req)

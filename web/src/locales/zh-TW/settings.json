@@ -13,7 +13,8 @@
     "channels": "通知管道",
     "discovery": "網路發現",
     "kubernetes": "Kubernetes 叢集",
-    "imbot": "IM 機器人"
+    "imbot": "IM 機器人",
+    "siteNotes": "環境說明"
   },
   "about": {
     "title": "關於這套平台",

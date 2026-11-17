@@ -86,7 +86,8 @@
     "someone": "有人",
     "noteSuffix": "：{{note}}",
     "confirmedBy": "<name>{{name}}</name> 于 {{when}} 确认",
-    "rejectedBy": "<name>{{name}}</name> 于 {{when}} 认为不是这个原因"
+    "rejectedBy": "<name>{{name}}</name> 于 {{when}} 认为不是这个原因",
+    "undo": "撤销"
   },
   "stepMissing": "找不到这条依据对应的调用记录",
   "stepsLoading": "正在读取调用记录…",
@@ -169,7 +170,10 @@
     "incident_not_found": "事件不存在",
     "no_model": "还没有配置事件调查用的默认模型，请先在「设置 → 模型」里指定",
     "busy": "这个事件已有一次调查在排队或进行中",
-    "not_pending": "只有「待确认」的报告可以确认或否定，这份报告的状态已经变了，请刷新"
+    "not_pending": "只有「待确认」的报告可以确认或否定，这份报告的状态已经变了，请刷新",
+    "not_reviewed": "只有已确认或已否定的报告可以撤销，这份报告的状态已经变了，请刷新",
+    "notes_too_long": "环境说明超过长度上限，请精简后再保存",
+    "notes_invalid": "内容不是有效的文本"
   },
   "logEvidence": {
     "open": "在日志页打开",
@@ -267,5 +271,26 @@
     },
     "listSeparator": "、",
     "onsetHint": "这个对象在回溯范围内最早出现变化的时刻，可能早于本次发作"
+  },
+  "notes": {
+    "title": "环境说明",
+    "label": "环境已知情况",
+    "placeholder": "已知的噪声告警、常见误判、环境约定……",
+    "adminOnly": "只有管理员可以修改环境说明。",
+    "size": "{{size}} / {{max}} 字节",
+    "updated": "{{who}} 于 {{at}} 更新",
+    "save": "保存",
+    "saved": "已保存",
+    "loading": "正在加载…",
+    "loadFailed": "读取环境说明失败",
+    "retry": "重试"
+  },
+  "pastCases": {
+    "title": "参考的历史案例",
+    "kind": {
+      "confirmed": "已确认",
+      "rejected": "曾被否定",
+      "postmortem": "复盘"
+    }
   }
 }

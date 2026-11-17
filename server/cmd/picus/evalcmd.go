@@ -106,6 +106,7 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	merge := flags.String("merge", "", "把这次的结果并入这个已有结果（只替换这次跑过的题），用于单独重跑失败的题")
 	baseline := flags.String("baseline", "", "与这个已有结果对比，写进汇总")
 	judgeName := flags.String("judge", "", "可选：用这个模型给报告文字打分（默认不评）")
+	history := flags.Bool("history", false, "给仿真题加一条相似的历史：有根因的题加一份确认过的同类案例，无故障的题加一份被驳回的误判；用于对比历史案例的作用")
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径；存在时取其中 agent.verdicts 的结论化阈值和 agent.tool_concurrency")
 	positional, err := parseInterleaved(flags, args)
 	if err != nil {
@@ -121,6 +122,13 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if *history {
+		for i := range scenarios {
+			if scenarios[i].Source == investeval.SourceSim {
+				scenarios[i] = investeval.WithHistory(scenarios[i])
+			}
+		}
 	}
 	if *only != "" {
 		want := strings.Split(*only, ",")

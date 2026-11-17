@@ -55,7 +55,7 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 // CaseOf returns the case document saved from an incident, if it still exists.
 func (m *Module) CaseOf(ctx context.Context, incidentID int64) (Document, bool, error) {
 	var d Document
-	err := m.store.pool.QueryRow(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE d.incident_id = $1 AND d.doc_type = 'case'`,
+	err := m.store.pool.QueryRow(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE d.incident_id = $1 AND d.doc_type = 'case' AND d.path LIKE '`+casePathPrefix+`%'`,
 		incidentID).Scan(documentFields(&d)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Document{}, false, nil

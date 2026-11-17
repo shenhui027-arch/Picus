@@ -65,6 +65,9 @@ type Module struct {
 	language  string // of automatic investigations, and of manual ones that named none
 	booted    time.Time
 	proposals func(reportID int64, requestedBy string) agent.Tool
+	cases     CaseStore // where reviewed reports are kept; nil keeps none
+	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
+	siteNotes func(context.Context) string
 	retention time.Duration // how long the process of a finished investigation is kept; see purge.go
 	// An investigation failed by a passing model failure is queued again maxRetries times at most,
 	// first after retryBackoff; see retry.go.
@@ -489,7 +492,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 	}()
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Tools: tools, Notes: notes,
-		Language: language, Started: started, Location: m.loc, Limits: m.limits})
+		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx)})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)

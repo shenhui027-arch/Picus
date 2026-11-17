@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/incidents"
 )
 
@@ -37,6 +38,7 @@ const promptInvestigation = `本次任务：调查一个告警事件，找出这
 - 文档带 needs_review 或很久没有更新（看 age_days 和 note）时，在引用它的那条依据里写明它可能过时。
 - 没查到不代表没有处理经验，只说明知识库里没有。
 - 引用知识库内容的依据，ref 用那次 read_knowledge（或 search_knowledge）的引用号，finding 写明是哪篇文档的哪一节说了什么，并标明「仅供参考」。根因的依据不能只有知识库内容。
+- 用户消息后面如果附有相似历史（similar_incidents 的结果），它同样只是参考：confirmed 是人确认过的根因，可以作为这次的假设来源，但要用本次的工具结果核对；rejected 是上次被人否定的判断，lesson 写了原因，这次要先排除同样的错误再下结论；根因的依据不能只有历史案例。引用时 finding 写明是哪次事件的案例，并标明「仅供参考」。
 
 结论：
 - 证据足以支持一个根因时，conclusion 设为 root_cause，root_cause 用一句话写清是什么出了问题、表现在哪个对象上。
@@ -155,6 +157,10 @@ func opening(inc incidents.Incident, began time.Time, tools []agent.Tool, now ti
 		}
 		raw, _ := json.Marshal(args)
 		out = append(out, agent.Prefetch{Name: candidatesTool, Arguments: raw})
+	}
+	if has(agenttools.SimilarIncidentsName) && inc.ID != 0 {
+		raw, _ := json.Marshal(map[string]any{"incident_id": inc.ID})
+		out = append(out, agent.Prefetch{Name: agenttools.SimilarIncidentsName, Arguments: raw})
 	}
 	return out
 }

@@ -43,7 +43,7 @@ func TestSimulatedPipeline(t *testing.T) {
 		if r.Error != "" {
 			t.Fatalf("%s: %s", s.Name, r.Error)
 		}
-		if r.Usage.Prefetched != 2 || len(r.Calls) < 3 || !r.Calls[0].Prefetch || !r.Calls[1].Prefetch {
+		if r.Usage.Prefetched != 3 || len(r.Calls) < 4 || !r.Calls[0].Prefetch || !r.Calls[2].Prefetch {
 			t.Fatalf("%s: the prefetch did not run first: %+v", s.Name, r.Calls)
 		}
 		if r.Report == nil || r.Report.Status == investigate.StatusFailed {
@@ -75,6 +75,7 @@ func recorded() Scenario {
 			{Tool: "log_overview", Args: json.RawMessage(`{"service":"api-gw","start":"2026-11-13T09:18:00+08:00","end":"2026-11-13T09:29:59+08:00"}`), Content: `{"templates":[]}`, Prefetch: true},
 			{Tool: "get_rca_candidates", Args: json.RawMessage(`{"service":"api-gw"}`), Prefetch: true,
 				Content: `{"verdict":"candidates","candidates":[{"id":"C1","object":"db-main","kind":"datastore"},{"id":"C2","object":"api-gw","kind":"service"}]}`},
+			{Tool: "similar_incidents", Args: json.RawMessage(`{"incident_id":7}`), Content: `{"cases":[]}`, Conclusion: "没有找到与事件 7 相似的历史案例", Prefetch: true},
 			{Tool: "query_promql", Args: json.RawMessage(`{"query":"up"}`), Content: `{"series":[{"labels":{"service":"db-main"},"last":0}]}`, Summary: "1 条序列"},
 			{Tool: "query_promql", Args: json.RawMessage(`{ "query" : "sum(rate(x[5m]))" }`), Content: `{"series":[{"labels":{},"last":1}]}`,
 				Conclusion: "查询在 Prometheus 上没有发现异常", Summary: "正常"},
@@ -96,7 +97,7 @@ func investigator() llm.Client {
 		return llmtest.Tools(llmtest.Call("d", investigate.SubmitName, map[string]any{
 			"conclusion": "root_cause", "candidate": "C1", "root_cause": "db-main 不可用，api-gw 调用它报错",
 			"refutation": "查了 up：db-main 为 0，没有推翻 C1",
-			"evidence":   []map[string]string{{"ref": "E2", "finding": "C1 是 db-main"}, {"ref": "E3", "finding": "db-main 的 up 为 0"}},
+			"evidence":   []map[string]string{{"ref": "E2", "finding": "C1 是 db-main"}, {"ref": "E4", "finding": "db-main 的 up 为 0"}},
 		}))
 	})
 }
@@ -110,7 +111,7 @@ func TestReplay(t *testing.T) {
 		t.Fatalf("score: %+v", r.Score)
 	}
 	// The prefetch is served by tool name although its time window differs; the third query was not recorded.
-	if r.Usage.Unrecorded != 1 || r.Usage.FailedCalls != 1 || r.Usage.ConcludedCalls != 1 || r.Usage.Prefetched != 2 {
+	if r.Usage.Unrecorded != 1 || r.Usage.FailedCalls != 1 || r.Usage.ConcludedCalls != 2 || r.Usage.Prefetched != 3 {
 		t.Fatalf("metrics: %+v", r.Usage)
 	}
 	var unrecorded CallTrace
@@ -158,7 +159,7 @@ func TestExportRoundTrip(t *testing.T) {
 	if c := byQuery[`query_promql {"query":"rate(errors[5m])"}`]; !c.Failed || !strings.HasPrefix(c.Content, MsgUnrecorded) {
 		t.Fatalf("failed call: %+v", c)
 	}
-	if len(out.Calls) != 5 || !out.Calls[0].Prefetch || !out.Calls[1].Prefetch || out.Calls[2].Prefetch {
+	if len(out.Calls) != 6 || !out.Calls[0].Prefetch || !out.Calls[2].Prefetch || out.Calls[3].Prefetch {
 		t.Fatalf("calls: %+v", out.Calls)
 	}
 
@@ -253,5 +254,61 @@ func TestApprovalMarkReplays(t *testing.T) {
 	}})
 	if got != agent.ApprovalAwaiting {
 		t.Fatalf("approval mark: %q", got)
+	}
+}
+
+// The system prompt of an investigation is byte for byte the same from one run to the next while the
+// site notes stay the same, so the model service's prefix cache holds; changing them changes it.
+func TestSystemPromptStable(t *testing.T) {
+	system := func(notes string) string {
+		var got string
+		model := llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
+			if call == 0 {
+				got = req.System
+			}
+			return llmtest.Tools(llmtest.Call("x", investigate.SubmitName, map[string]any{"conclusion": "inconclusive"}))
+		})
+		RunOne(context.Background(), recorded(), Options{Model: model, ModelName: "scripted", SiteNotes: notes})
+		return got
+	}
+	first, second := system("夜间批处理会让 db-main 的 CPU 到 90%"), system("夜间批处理会让 db-main 的 CPU 到 90%")
+	if first == "" || first != second || !strings.Contains(first, "环境已知情况") {
+		t.Fatalf("not stable:\n%s\n---\n%s", first, second)
+	}
+	if changed := system("db-main 每周日维护"); changed == first || !strings.Contains(changed, "每周日维护") {
+		t.Fatal("changed notes did not change the prompt")
+	}
+	if none := system(""); strings.Contains(none, "环境已知情况") {
+		t.Fatal("empty notes still added a section")
+	}
+}
+
+// With history, the prefetch finds the earlier confirmed case, and a rejection with its lesson.
+func TestHistoryPrefetch(t *testing.T) {
+	for _, class := range []string{"c01", "c26"} {
+		s, sim, err := Simulate(class, 6, SimEnd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s = WithHistory(s)
+		env := simEnvironment(s, sim, func() time.Time { return s.Now }, agenttools.Verdicts{})
+		var similar agent.Tool
+		for _, tool := range env.tools {
+			if tool.Name == agenttools.SimilarIncidentsName {
+				similar = tool
+			}
+		}
+		res, err := similar.Run(context.Background(), auth.User{Username: "eval", Role: "viewer"}, json.RawMessage(`{"incident_id":1}`))
+		env.close()
+		if err != nil || res.Conclusion != "" {
+			t.Fatalf("%s: %v %q", class, err, res.Conclusion)
+		}
+		want := `"kind":"confirmed"`
+		if class == "c26" {
+			want = `"lesson":"上次判断`
+		}
+		if !strings.Contains(res.Content, want) || !strings.Contains(res.Content, "告警名 ") {
+			t.Fatalf("%s: %s", class, res.Content)
+		}
 	}
 }

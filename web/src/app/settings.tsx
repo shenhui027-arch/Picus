@@ -21,6 +21,7 @@ export const settingsSections: SettingsSection[] = [
   { path: 'audit', label: 'settings:sections.audit', adminOnly: true, component: lazy(() => import('../pages/settings/AuditSection').then(module => ({ default: module.AuditSection }))) },
   { path: 'models', label: 'settings:sections.models', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
   { path: 'investigation', label: 'settings:sections.investigation', component: lazy(() => import('../pages/investigate/AutoSection').then(module => ({ default: module.AutoSection }))) },
+  { path: 'site-notes', label: 'settings:sections.siteNotes', component: lazy(() => import('../pages/investigate/SiteNotesSection').then(module => ({ default: module.SiteNotesSection }))) },
   { path: 'edge', label: 'settings:sections.edge', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
   { path: 'kubernetes', label: 'settings:sections.kubernetes', adminOnly: true, component: lazy(() => import('../pages/kube/ClustersSection').then(module => ({ default: module.ClustersSection }))) },
   { path: 'discovery', label: 'settings:sections.discovery', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },

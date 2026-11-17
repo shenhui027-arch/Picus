@@ -181,7 +181,8 @@
     },
     "delete": "Delete",
     "deleteNamed": "Delete {{title}}",
-    "sourceImported": "Imported"
+    "sourceImported": "Imported",
+    "report": "Investigation report #{{id}}"
   },
   "document": {
     "notFound": "This document doesn't exist. It may have been deleted.",
@@ -192,7 +193,8 @@
     "owner": "Owner {{owner}}",
     "importedBy": "Imported by {{user}} on {{time}}",
     "fromIncident": "Postmortem of incident #{{id}}",
-    "indexedAt": "Indexed {{time}}"
+    "indexedAt": "Indexed {{time}}",
+    "fromReport": "From investigation report #{{id}}"
   },
   "attrs": {
     "service": "Service",
