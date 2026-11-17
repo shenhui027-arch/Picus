@@ -1468,3 +1468,32 @@ func TestDelegatedTaskCarriesTheBrief(t *testing.T) {
 		t.Fatalf("specialist task: %s", task)
 	}
 }
+
+// A run the server stopped under keeps what its recorded steps add up to, and ends when its last
+// step did, not when the server came back.
+func TestMarkInterruptedSumsTheRecordedSteps(t *testing.T) {
+	e := newEngine(t)
+	ctx := context.Background()
+	started := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
+	var id int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO agent_runs (kind, status, started_at) VALUES ('investigation', 'running', $1) RETURNING id`, started).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, status, started_at, duration_ms, input_tokens, output_tokens) VALUES
+		($1, 1, 'model', 'model', 'ok', $2, 2000, 1000, 50), ($1, 2, 'tool', 'query_promql', 'ok', $2 + interval '3 minutes', 500, NULL, NULL),
+		($1, 3, 'tool', 'query_logql', 'running', $2 + interval '10 minutes', 0, NULL, NULL)`, id, started); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	var in, out int64
+	var ended time.Time
+	if err := testPool.QueryRow(ctx, `SELECT tool_calls, input_tokens, output_tokens, ended_at FROM agent_runs WHERE id = $1`, id).Scan(&calls, &in, &out, &ended); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || in != 1000 || out != 50 || !ended.Equal(started.Add(10*time.Minute)) {
+		t.Fatalf("calls %d, tokens %d+%d, ended %s", calls, in, out, ended)
+	}
+}

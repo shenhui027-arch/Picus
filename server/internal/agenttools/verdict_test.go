@@ -476,3 +476,17 @@ func risingSeries(from float64, n int) string {
 	}
 	return `{"labels":{},"points":[` + strings.Join(points, ",") + `]}`
 }
+
+// A line built to make the judgment slow is not judged at all: it is not called normal, quickly.
+func TestErrorishGivesUpOnLongLines(t *testing.T) {
+	line := strings.Repeat("/error", 200000)
+	start := time.Now()
+	if !errorish(line) {
+		t.Fatal("a line too long to judge was called normal")
+	}
+	short := strings.Repeat("/error", 1300) // just under the limit: judged, and still fast
+	errorish(short)
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("took %s", took)
+	}
+}

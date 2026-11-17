@@ -170,11 +170,17 @@ var (
 		`|\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/\S*\s+5\d\d(?:\D|$)`)
 )
 
+const maxJudgedLineBytes = 8 << 10
+
 // errorish reports whether a line reads like a failure: a failure word (but not a path segment such
 // as /api/errors, a field that reports nothing such as errors=0, or a timeout setting), a failure
 // phrase, or a 5xx status. A word matched by chance only costs a conclusion, a failure missed would
 // hide one; the exceptions are the shapes ordinary lines carry all the time.
+// Lines longer than maxJudgedLineBytes are not judged normal, so callers keep the detail.
 func errorish(line string) bool {
+	if len(line) > maxJudgedLineBytes {
+		return true
+	}
 	if status5xx.MatchString(line) || failurePhrases.MatchString(line) {
 		return true
 	}
@@ -228,16 +234,17 @@ func isTimeoutSetting(rest string) bool {
 	return valueEndPattern.MatchString(after)
 }
 
-// inPath reports whether the word at start sits in a URL path: the field it is part of (back to the
-// nearest space, quote, =, bracket or comma) starts with / or holds ://, or comes right after an
+// inPath reports whether the word at start sits in a URL path: the field it is part of (back at most
+// 256 bytes to a space, quote, =, bracket or comma) starts with / or holds ://, or comes right after an
 // HTTP method. /api/v1/errors is a path; connection reset/refused is not.
 func inPath(line string, start int) bool {
 	i := start
-	for i > 0 && !strings.ContainsRune(" \t\"'=([,", rune(line[i-1])) {
+	floor := max(0, start-256)
+	for i > floor && !strings.ContainsRune(" \t\"'=([,", rune(line[i-1])) {
 		i--
 	}
 	field := line[i:start]
-	return strings.HasPrefix(field, "/") || strings.Contains(field, "://") || httpMethodBefore.MatchString(line[:i])
+	return strings.HasPrefix(field, "/") || strings.Contains(field, "://") || httpMethodBefore.MatchString(line[max(0, i-16):i])
 }
 
 // letterWords splits a line into the byte ranges of its words: runs of ASCII letters, cut again at

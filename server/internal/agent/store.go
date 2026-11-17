@@ -136,7 +136,13 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 		return fmt.Errorf("close interrupted agent steps: %w", err)
 	}
 	if _, err := e.pool.Exec(ctx,
-		`UPDATE agent_runs SET status = 'failed', stop_reason = $1, error = $2, ended_at = now() WHERE status = 'running'`,
+		`UPDATE agent_runs SET status = 'failed', stop_reason = $1, error = $2,
+		        (tool_calls, input_tokens, output_tokens, ended_at) = (
+		            SELECT count(*) FILTER (WHERE kind = 'tool'), COALESCE(sum(input_tokens), 0),
+		                   COALESCE(sum(output_tokens), 0),
+		                   COALESCE(max(started_at + duration_ms * interval '1 millisecond'), agent_runs.started_at)
+		              FROM agent_steps WHERE run_id = agent_runs.id)
+		  WHERE status = 'running'`,
 		StopInterrupted, reason); err != nil {
 		return fmt.Errorf("close interrupted agent runs: %w", err)
 	}
