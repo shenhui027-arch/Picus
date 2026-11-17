@@ -136,10 +136,13 @@ export function TopologyPage() {
   const boxNodes = useMemo(() => visible.nodes.filter(node => boxSet.has(node.id)), [visible.nodes, boxSet]);
 
   const locateNode = useCallback((id: number) => {
-    const layer = visible.nodes.find(node => node.id === id)?.layer;
+    const target = visible.nodes.find(node => node.id === id);
+    const layer = target?.layer;
     setBoxIds([]);
     update(next => {
       next.set('node', String(id));
+      // Going to a node that is hidden as gone shows what is gone again.
+      if (target?.presence && (target.presence.state === 'disconnected' || target.presence.state === 'known_offline')) next.delete('offline');
       const layers = new Set(layerOrder.filter(item => (next.get('collapsed') ?? '').split(',').includes(item)));
       if (layer && layers.delete(layer)) writeCollapsed(next, layers);
     });

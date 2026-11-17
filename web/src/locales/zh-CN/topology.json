@@ -262,7 +262,7 @@
     "directLink": "直接连接",
     "via": "经 {{name}}",
     "redundant": "有冗余",
-    "viaStale": "经过期关系",
+    "viaStale": "经已断开的关系",
     "more_one": "还有 {{count}} 个未列出",
     "more_other": "还有 {{count}} 个未列出",
     "relations": "关系来源",
@@ -539,8 +539,8 @@
       "known_offline": "已知下线"
     },
     "badge": {
-      "disconnected": "下线",
-      "unknown": "未知",
+      "disconnected": "已断开",
+      "unknown": "无法确认",
       "known_offline": "已知下线",
       "new": "新发现"
     },

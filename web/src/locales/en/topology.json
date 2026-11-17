@@ -262,7 +262,7 @@
     "directLink": "linked",
     "via": "via {{name}}",
     "redundant": "redundant",
-    "viaStale": "via expired link",
+    "viaStale": "via a disconnected relation",
     "more_one": "{{count}} more not shown",
     "more_other": "{{count}} more not shown",
     "relations": "Relations",
@@ -535,12 +535,12 @@
     "state": {
       "online": "Online",
       "disconnected": "Disconnected",
-      "unknown": "Cannot verify",
+      "unknown": "Unverifiable",
       "known_offline": "Known offline"
     },
     "badge": {
-      "disconnected": "Offline",
-      "unknown": "Unknown",
+      "disconnected": "Disconnected",
+      "unknown": "Unverifiable",
       "known_offline": "Known offline",
       "new": "New"
     },
@@ -565,7 +565,7 @@
     "change": {
       "online": "Online",
       "disconnected": "Disconnected",
-      "unknown": "Cannot verify",
+      "unknown": "Unverifiable",
       "known_offline": "Kept as known offline",
       "removed": "Removed"
     },

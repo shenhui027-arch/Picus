@@ -9,7 +9,7 @@ import { useTimezone } from '../incidents/time';
 import { hostCpuQuery, logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type PresenceChange, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
-import { codeText, describeSource, impactSentence, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
+import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
 
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
@@ -71,7 +71,9 @@ function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: (id: nu
                 <span key={`${relation.peer.id}-${(relation.edge_ids ?? []).join(',')}`}>
                   <button type="button" onClick={() => onSelect(relation.peer.id)} className="break-all text-left font-mono text-xs text-fg hover:underline">{relation.peer.name}</button>
                   {ports && <span className="ml-1.5 font-mono text-xs text-dim">{ports}</span>}
-                  <span className={`block text-xs ${relation.stale ? 'text-warn' : 'text-muted'}`}>{origin}</span>
+                  <span className={`block text-xs ${relationTone(relation)}`}>
+                    {relation.presence?.state === 'unknown' && relation.presence.reason ? `${t(`presence.reason.${relation.presence.reason}`)} · ` : ''}{origin}
+                  </span>
                 </span>
               );
             })}
@@ -321,7 +323,7 @@ function PresenceLine({ node }: { node: TopoNode }) {
   const { t } = useTranslation('topology');
   const timezone = useTimezone();
   const p = node.presence;
-  const by = (p.sources ?? []).map(source => t(`presence.source.${source}`)).join('、');
+  const by = listText((p.sources ?? []).map(source => t(`presence.source.${source}`)));
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 text-xs leading-5 text-muted">
       {p.state === 'unknown' && p.reason && <span>{t(`presence.reason.${p.reason}`)} ·</span>}
@@ -340,7 +342,7 @@ function Timeline({ id }: { id: number }) {
   const { t } = useTranslation('topology');
   const timezone = useTimezone();
   const timeline = usePresenceTimeline(id);
-  const changes = [...(timeline.data?.changes ?? [])].reverse().filter(change => change.from_state !== '' || change.node_id === null);
+  const changes = [...(timeline.data?.changes ?? [])].reverse().filter(change => !(change.from_state === '' && change.to_state === 'online'));
   if (changes.length === 0) return null;
   return (
     <div className={section}>
@@ -359,4 +361,12 @@ function Timeline({ id }: { id: number }) {
       </ol>
     </div>
   );
+}
+
+/** A relation's evidence line: warn when it is no longer seen, faint when nobody can look. */
+function relationTone(relation: NonNullable<NodeDetail['relations']>[number]): string {
+  const state = relation.presence?.state ?? (relation.stale ? 'disconnected' : 'online');
+  if (state === 'disconnected' || state === 'known_offline') return 'text-warn';
+  if (state === 'unknown') return 'text-dim';
+  return 'text-muted';
 }

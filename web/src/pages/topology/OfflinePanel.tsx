@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { Ago, Button, ConfirmDialog, Drawer, EmptyState, Spinner, Tabs, TabsList, TabsTrigger, toast } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useConfirmOffline, useOffline, type OfflineItem } from './api';
-import { typeName } from './format';
+import { listText, typeName } from './format';
 
 type Tab = 'disconnected' | 'known_offline';
 
@@ -65,7 +65,7 @@ export function OfflinePanel({ open, onClose, canOperate, onSelect }: { open: bo
       footer={canOperate && items.length > 0 ? (
         <>
           <label className="mr-auto inline-flex items-center gap-2 text-[13px] text-muted">
-            <input type="checkbox" className="accent-accent" checked={all} onChange={event => setPicked(event.target.checked ? new Set(items.map(item => item.object)) : new Set())} />
+            <input type="checkbox" className="accent-accent" checked={all} ref={box => { if (box) box.indeterminate = picked.size > 0 && !all; }} onChange={event => setPicked(event.target.checked ? new Set(items.map(item => item.object)) : new Set())} />
             {picked.size > 0 ? t('offline.picked', { count: picked.size }) : t('offline.pickAll')}
           </label>
           {tab === 'disconnected' && (
@@ -138,7 +138,7 @@ function Row({ item, picked, canOperate, onPick, onSelect }: { item: OfflineItem
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
           {p.last_seen_at ? <span className="inline-flex items-center gap-1">{t('offline.lastSeen')}<Ago at={p.last_seen_at} timezone={timezone} className="tabular-nums text-muted" /></span> : <span>{t('presence.neverSeen')}</span>}
-          {(p.sources ?? []).length > 0 && <span>{(p.sources ?? []).map(source => t(`presence.source.${source}`)).join('、')}</span>}
+          {(p.sources ?? []).length > 0 && <span>{listText((p.sources ?? []).map(source => t(`presence.source.${source}`)))}</span>}
           {item.with > 0 && <span>{t('offline.with', { count: item.with })}</span>}
         </div>
         {(item.incidents ?? []).length > 0 && (

@@ -153,7 +153,13 @@
 }
 
 .picus-topo .react-flow__edge.topo-unk .react-flow__edge-path {
+  stroke: var(--color-dim);
   stroke-dasharray: 1 5;
+  opacity: 0.6;
+}
+
+.picus-topo .react-flow__edge.topo-unk .topo-arrow {
+  fill: var(--color-dim);
   opacity: 0.6;
 }
 

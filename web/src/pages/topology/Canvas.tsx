@@ -10,7 +10,7 @@ import { ChevronDown, ChevronRight, CircleHelp, Search } from 'lucide-react';
 import { Tooltip } from '../../ui';
 import './topology.css';
 import type { Impact, Layer, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
-import { formatAge, subtitleOf, typeName } from './format';
+import { formatAge, listText, subtitleOf, typeName } from './format';
 import { layerOrder, severity } from './labels';
 import { columnsFor, edgeHandles, layoutBands, layoutFlow, NODE_H, NODE_W, routePath, type Layout, type Placed } from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
@@ -69,6 +69,8 @@ function Underlay({ data, offset = false }: { data: Motion; offset?: boolean }) 
 
 // A node no longer seen loses its layer's color: grey, so it reads as absent at a glance.
 const goneColors = 'border-line-strong bg-panel text-muted';
+// No longer seen: disconnected, or kept as known offline.
+const goneState = (state: string | undefined) => state === 'disconnected' || state === 'known_offline';
 const presenceClass: Partial<Record<PresenceState, string>> = {
   disconnected: 'topo-presence-off border-dashed',
   known_offline: 'topo-presence-kept border-dashed',
@@ -80,7 +82,7 @@ function presenceLine(node: TopoNode, t: TFunction<'topology'>): string {
   const p = node.presence;
   if (!p || p.state === 'online') return p?.new ? t('presence.new') : '';
   const seen = p.last_seen_at ? t('presence.lastSeen', { age: formatAge(p.last_seen_at, new Date().toISOString()) }) : t('presence.neverSeen');
-  const by = (p.sources ?? []).map(source => t(`presence.source.${source}`)).join('、');
+  const by = listText((p.sources ?? []).map(source => t(`presence.source.${source}`)));
   const why = p.state === 'unknown' && p.reason ? t(`presence.reason.${p.reason}`) : '';
   return [t(`presence.state.${p.state}`), why, seen, by].filter(Boolean).join(' · ');
 }
@@ -94,7 +96,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
   const rest = node.status === 'offline' ? 'topo-rest-offline' : '';
   const subtitle = subtitleOf(node);
   const presence = presenceLine(node, t);
-  const gone = state === 'disconnected' || state === 'known_offline';
+  const gone = goneState(state);
   return (
     <>
       <Handles />
@@ -103,7 +105,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
         type="button"
         title={[node.name, subtitle, presence].filter(Boolean).join('\n')}
         onClick={() => onSelect(node.id)}
-        className={`${boxBase} ${gone ? goneColors : layerColors[node.layer]} ${presenceClass[state] ?? ''} ${ringClass[node.status] ?? ''} ${rest} ${boxed ? 'outline-accent-fg' : 'outline-transparent'} ${motionClass(data)}`}
+        className={`${boxBase} ${gone ? goneColors : layerColors[node.layer]} ${presenceClass[state] ?? ''} ${gone ? '' : `${ringClass[node.status] ?? ''} ${rest}`} ${boxed ? 'outline-accent-fg' : 'outline-transparent'} ${motionClass(data)}`}
       >
         <span className="block truncate font-mono text-[13px] font-medium leading-[18px]">{node.name}</span>
         <span className="block truncate text-[11px] leading-4 opacity-85">{subtitle}</span>
@@ -491,19 +493,24 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
     return css;
   }, [selectedId, highlight, keyById, drawn]);
 
+  // The nodes hidden while what is gone is hidden.
+  const hiddenIds = useMemo(() => (hideOffline ? nodes.filter(node => goneState(node.presence?.state)).map(node => node.id) : []), [hideOffline, nodes]);
   // What is no longer seen, hidden in place: a stylesheet fades it out and lets clicks through, and
   // the layout, made from every node, does not move.
   const hiddenCss = useMemo(() => {
     if (!hideOffline) return '';
-    const gone = (state: string | undefined) => state === 'disconnected' || state === 'known_offline';
-    const nodeKeys = nodes.filter(node => gone(node.presence?.state)).flatMap(node => keyById.get(node.id) ?? []);
-    const edgeKeys = drawn.filter(edge => edge.ids.every(id => gone(presenceById.get(id)))).map(edge => edge.id);
+    // A node folded into its layer's group is not hidden: the group stands for the rest of the layer too.
+    const nodeKeys = new Set(hiddenIds.flatMap(id => (keyById.get(id) === String(id) ? [String(id)] : [])));
+    // A line goes with what it joins: gone itself, or ending at a hidden node.
+    const edgeKeys = drawn.filter(edge => edge.ids.every(id => goneState(presenceById.get(id))) || nodeKeys.has(edge.source) || nodeKeys.has(edge.target)).map(edge => edge.id);
     const scope = '.picus-topo';
     let css = '';
-    if (nodeKeys.length) css += `${scope} .react-flow__node:is(${byIds(nodeKeys)}){opacity:0;pointer-events:none}`;
-    if (edgeKeys.length) css += `${scope} .react-flow__edge:is(${byIds(edgeKeys)}){opacity:0}`;
+    // visibility also takes it out of the tab order and the accessibility tree; it fades with opacity.
+    const hide = 'opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--motion-base) var(--ease-smooth),visibility 0s linear var(--motion-base)';
+    if (nodeKeys.size) css += `${scope} .react-flow__node:is(${byIds(nodeKeys)}){${hide}}`;
+    if (edgeKeys.length) css += `${scope} .react-flow__edge:is(${byIds(edgeKeys)}){${hide}}`;
     return css;
-  }, [hideOffline, nodes, drawn, keyById, presenceById]);
+  }, [hideOffline, hiddenIds, drawn, keyById, presenceById]);
 
   // The page's callbacks change identity with the URL; the nodes get fixed ones that forward to the latest.
   const latest = useRef({ onSelect, onToggleLayer });
@@ -518,7 +525,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
     for (const change of changes) {
       if (change.type !== 'select') continue;
       const id = Number(change.id);
-      if (!Number.isInteger(id) || (change.selected && !boxing.current) || change.selected === boxSelected.has(id)) continue;
+      // A hidden node is not picked up by a box drawn over its place.
+      if (!Number.isInteger(id) || (change.selected && (!boxing.current || hiddenIds.includes(id))) || change.selected === boxSelected.has(id)) continue;
       next ??= new Set(boxSelected);
       if (change.selected) next.add(id);
       else next.delete(id);
