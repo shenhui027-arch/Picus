@@ -219,33 +219,21 @@ func run(log *slog.Logger, path string) error {
 	})
 	// What became of an action goes back to the conversation that proposed it, as a notice the model
 	// reads on the next turn; a report reads its actions live (investigate.SetActionReader). The notice
-	// carries the output only while the conversation's owner may read it on the console (operator and
-	// up, now: a person demoted or disabled since gets none). It is best effort: a notice lost to a
-	// crash or a failed write is not sent again; get_action_status and the approvals page tell.
-	currentUser := func(ctx context.Context, id int64) (auth.User, error) {
-		u, err := authService.UserByID(ctx, id)
-		if err != nil || u.Disabled {
-			return auth.User{}, err
-		}
-		return u.User, nil
-	}
+	// leaves output and error text out of history; get_action_status reads them under the caller's
+	// current permissions. It is best effort: a notice lost to a crash or a failed write is not sent
+	// again; get_action_status and the approvals page tell.
 	actionsModule.OnResult(func(ctx context.Context, req actions.Request) {
 		if req.OriginKind != actions.OriginConversation || req.OriginID == nil {
 			return
 		}
-		seesOutput, err := assistantModule.OwnerCan(ctx, *req.OriginID, "operator", currentUser)
-		if err != nil {
-			log.Warn("read owner of conversation for an action result", "request", req.ID, "conversation", *req.OriginID, "error", err)
-		}
-		if !seesOutput {
-			req = actions.WithoutOutput(req)
-		}
+		req = actions.WithoutOutput(req)
 		note := actions.ResultNote(req)
 		if req.Action == actions.ActionMCPCall {
 			note = actions.NoticePrefix + mcp.ResultNote(req)
 			if req.Status == actions.StatusUnknown {
 				note += "\n\n" + actions.UnknownAdvice
 			}
+			note += "\n\n" + actions.OutputHint
 		}
 		if err := assistantModule.PostNotice(ctx, *req.OriginID, note); err != nil {
 			log.Warn("post action result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)

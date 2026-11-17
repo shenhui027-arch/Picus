@@ -1202,7 +1202,7 @@ func TestResultNoteWithoutOutput(t *testing.T) {
 	}
 	bare := ResultNote(WithoutOutput(r))
 	if strings.Contains(bare, "printed-by-the-run") || strings.Contains(bare, "error-of-the-run") || strings.Contains(bare, "完整输出") ||
-		!strings.Contains(bare, "退出码 5") || !strings.Contains(bare, "命令以非零退出码结束") {
+		!strings.Contains(bare, "退出码 5") || !strings.Contains(bare, "命令以非零退出码结束") || !strings.HasSuffix(bare, OutputHint) {
 		t.Fatalf("note without output %q", bare)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"picus/internal/auth"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
@@ -54,41 +53,5 @@ func TestNoticeReachesTheNextTurn(t *testing.T) {
 	}
 	if last := messages[len(messages)-1]; last.Role != llm.RoleUser || !strings.Contains(last.Text, "问二") {
 		t.Errorf("last message %+v", last)
-	}
-}
-
-// OwnerCan reads the owner of a conversation as they stand now, the conversation's role cap applied.
-func TestOwnerCan(t *testing.T) {
-	setup(t)
-	ctx := context.Background()
-	conv := newConversation(t, "olivia")
-	current := func(ctx context.Context, id int64) (auth.User, error) {
-		var u auth.User
-		err := testPool.QueryRow(ctx, `SELECT id, username, role FROM users WHERE id = $1`, id).Scan(&u.ID, &u.Username, &u.Role)
-		return u, err
-	}
-	if ok, err := testModule.OwnerCan(ctx, conv.ID, "operator", current); err != nil || !ok {
-		t.Fatalf("an operator's conversation: %v %v", ok, err)
-	}
-	demoted := func(ctx context.Context, id int64) (auth.User, error) {
-		u, err := current(ctx, id)
-		u.Role = "viewer"
-		return u, err
-	}
-	if ok, err := testModule.OwnerCan(ctx, conv.ID, "operator", demoted); err != nil || ok {
-		t.Fatalf("a demoted owner: %v %v", ok, err)
-	}
-	gone := func(context.Context, int64) (auth.User, error) { return auth.User{}, nil }
-	if ok, err := testModule.OwnerCan(ctx, conv.ID, "viewer", gone); err != nil || ok {
-		t.Fatalf("a disabled owner: %v %v", ok, err)
-	}
-	if _, err := testPool.Exec(ctx, `UPDATE assistant_conversations SET role_cap = 'viewer' WHERE id = $1`, conv.ID); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := testModule.OwnerCan(ctx, conv.ID, "operator", current); err != nil || ok {
-		t.Fatalf("a conversation capped at viewer: %v %v", ok, err)
-	}
-	if _, err := testModule.OwnerCan(ctx, conv.ID+1000, "operator", current); err == nil {
-		t.Error("a missing conversation was read")
 	}
 }

@@ -215,23 +215,3 @@ func (m *Module) PostNotice(ctx context.Context, conversationID int64, content s
 		return auth.AuditIn(ctx, tx, "system", "assistant.notice", target(conversationID))
 	})
 }
-
-// OwnerCan reports whether the owner of a conversation, as they stand now (lookup reads their
-// account; a disabled one has no role), holds at least role in it, the conversation's role cap
-// applied as in a reply. A notice to the conversation carries no more than its owner may read now.
-func (m *Module) OwnerCan(ctx context.Context, conversationID int64, role string, lookup func(ctx context.Context, userID int64) (auth.User, error)) (bool, error) {
-	var ownerID int64
-	var c Conversation
-	err := m.pool.QueryRow(ctx, `SELECT user_id, role_cap FROM assistant_conversations WHERE id = $1`, conversationID).Scan(&ownerID, &c.RoleCap)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, errNotFound
-	}
-	if err != nil {
-		return false, err
-	}
-	owner, err := lookup(ctx, ownerID)
-	if err != nil {
-		return false, err
-	}
-	return capped(owner, c).Can(role), nil
-}
