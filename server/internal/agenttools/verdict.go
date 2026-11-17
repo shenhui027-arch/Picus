@@ -58,6 +58,26 @@ const (
 	blindBaseline      = "只比较了与基线相比有没有变化，没有判断取值本身是否正常（基线期就一直异常，例如错误率一直 100%，也会判为未见变化）"
 )
 
+// The summaries a query tool gives a call that returned no data, whether or not its result is
+// reduced to a conclusion (Verdicts.Off): NoData reads them, so the switch of the conclusions does
+// not change whether a call counts as having observed anything.
+const (
+	summaryNoData     = "没有数据"
+	summaryNoLogs     = "没有匹配的日志"
+	summaryNoServices = "没有发现服务"
+	summaryNoTraces   = "没有匹配的调用链"
+)
+
+// NoData reads a step's Summary, written by the tool rather than the model, to recognize a query
+// that returned no data.
+func NoData(summary string) bool {
+	switch strings.TrimSpace(summary) {
+	case summaryNoData, summaryNoLogs, summaryNoServices, summaryNoTraces:
+		return true
+	}
+	return false
+}
+
 // steadyConclusion says a metric query saw no sudden change, and that its level was not judged.
 func steadyConclusion(tool, subject, span, source, found string, blind ...string) string {
 	return withBlind(fmt.Sprintf(conclusionSteady, tool, subject, span, source, found), append([]string{blindLevel}, blind...))

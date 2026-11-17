@@ -105,5 +105,6 @@
     "title": "放弃未保存的改动？",
     "text": "离开后这次的改动不会保留。",
     "confirm": "放弃改动"
-  }
+  },
+  "noFaultConclusion": "无故障：{{reason}}"
 }

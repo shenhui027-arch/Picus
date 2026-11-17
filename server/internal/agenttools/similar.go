@@ -305,7 +305,7 @@ func caseDigest(body string) string {
 		lines := strings.Split(body, "\n")
 		selected := make([]bool, len(lines))
 		ordered := make([]string, 0, len(lines))
-		for _, name := range []string{"根因", "根因对象", "当时的结论（已被人否定）", "否定的原因与更正", "关键证据", "处置建议"} {
+		for _, name := range []string{"结论", "根因", "根因对象", "当时的结论（已被人否定）", "否定的原因与更正", "关键证据", "处置建议"} {
 			for i, line := range lines {
 				if !strings.HasPrefix(line, "- "+name+"：") {
 					continue

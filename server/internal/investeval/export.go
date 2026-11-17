@@ -124,11 +124,15 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 
 	switch r.Status {
 	case investigate.StatusConfirmed:
-		s.Truth = Truth{Expect: ExpectRootCause, From: "confirmed", Note: redact(r.ReviewNote)}
-		if object := strings.TrimSpace(r.Object); object != "" {
-			s.Truth.Objects = []string{object}
+		if strings.TrimSpace(r.NoFault) != "" {
+			s.Truth = Truth{Expect: ExpectNone, From: "confirmed", Note: redact(r.ReviewNote)}
 		} else {
-			s.Truth.Expect = ExpectUnknown // confirmed without an object: the truth has to be written by hand
+			s.Truth = Truth{Expect: ExpectRootCause, From: "confirmed", Note: redact(r.ReviewNote)}
+			if object := strings.TrimSpace(r.Object); object != "" {
+				s.Truth.Objects = []string{object}
+			} else {
+				s.Truth.Expect = ExpectUnknown // confirmed without an object: the truth has to be written by hand
+			}
 		}
 	case investigate.StatusRejected:
 		s.Truth = Truth{Expect: ExpectUnknown, From: "rejected", Note: redact(r.ReviewNote)}
@@ -173,6 +177,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 
 	original := r
 	original.RootCause, original.Refutation, original.ReviewNote = redact(r.RootCause), redact(r.Refutation), redact(r.ReviewNote)
+	original.NoFault = redact(r.NoFault)
 	original.Reason, original.ReviewedByName, original.RequestedBy = redact(r.Reason), "", ""
 	if r.ReasonParams != nil {
 		original.ReasonParams = redactAny(redact, "", r.ReasonParams).(map[string]any)

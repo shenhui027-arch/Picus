@@ -141,9 +141,9 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内没有符合条件的调用链。可能是这段时间没有这样的请求，或服务没有上报调用链；这里无法区分。"
 		if t.verdicts.Off {
-			return result(out, "没有匹配的调用链")
+			return result(out, summaryNoTraces)
 		}
-		return concluded(out, "没有匹配的调用链", noDataConclusion("query_traces", subject, t.span(win), "Tempo",
+		return concluded(out, summaryNoTraces, noDataConclusion("query_traces", subject, t.span(win), "Tempo",
 			"没有符合条件的调用链", "可能是这段时间没有这样的请求，或服务没有上报调用链。"))
 	}
 	summary := fmt.Sprintf("%d 条调用链", len(resp.Items))

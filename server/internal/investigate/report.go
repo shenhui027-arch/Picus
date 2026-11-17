@@ -45,6 +45,9 @@ type Report struct {
 	ModelName string `json:"model_name"`
 	RunID     *int64 `json:"run_id"`
 	RootCause string `json:"root_cause"`
+	// NoFault is why the investigation found that the alert reflects no fault, in one sentence; set only
+	// for a report concluding no_fault, whose RootCause, Candidate, Object and Agreement are then empty.
+	NoFault   string `json:"no_fault"`
 	Candidate string `json:"candidate"`
 	// Agreement is how the root cause stands to the algorithm's candidates (AgreementTop, ...); "" without
 	// a root cause.
@@ -160,6 +163,10 @@ type Action struct {
 const (
 	conclusionRootCause    = "root_cause"
 	conclusionInconclusive = "inconclusive"
+	// conclusionNoFault says the results of the run show the alert reflects no fault: a false alarm,
+	// an ordinary swing within the baseline, planned work, or something that recovered with no effect.
+	// Finding nothing is not it: that stays inconclusive.
+	conclusionNoFault = "no_fault"
 
 	// A report keeps at most this many items of each list; what goes past is cut and the report
 	// says so (truncated_fields). The model is not sent back for it.
@@ -180,6 +187,7 @@ const (
 type submission struct {
 	Conclusion  string     `json:"conclusion"`
 	RootCause   string     `json:"root_cause"`
+	NoFault     string     `json:"no_fault"`
 	Candidate   string     `json:"candidate"`
 	Refutation  string     `json:"refutation"`
 	RuledOut    []RuledOut `json:"ruled_out"`
@@ -197,8 +205,9 @@ type submission struct {
 const submitName = "submit_report"
 
 const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
-正文（root_cause、refutation、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律用 {{language}} 写，简洁直接，只写关键信息。
-- conclusion：root_cause（证据足以支持一个根因）或 inconclusive（证据不足，没能确定根因）；依据不足时如实提交已有依据和缺口。
+正文（root_cause、no_fault、refutation、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律用 {{language}} 写，简洁直接，只写关键信息。
+- conclusion：root_cause（证据足以支持一个根因）、no_fault（本次工具结果正面表明这次告警不对应真实故障）或 inconclusive（证据不足，没能确定）；依据不足时如实提交已有依据和缺口。
+- no_fault：conclusion 为 no_fault 时必填，一句话写明为什么不是故障、属于哪种情况。这时 candidate 留空串、不写 root_cause；依据至少一条来自指标、日志、调用链等工具；有排第一的候选时要在 ruled_out 里排除它并带引用号。没查到问题、工具失败或数据缺失都不是 no_fault，提交 inconclusive。
 - root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明（上下游、告警对象等）也写在这里。
 - candidate：选中的候选编号，只写编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。给了 candidate 时，报告的对象由平台按该候选填写。
 - refutation：为推翻排第一的候选查了什么、有没有推翻，只写查询和结论；本次运行最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 时，conclusion 为 root_cause 就必须填写；基线历史不足时，必须写明本次其它工具结果里的独立证据。
@@ -217,8 +226,9 @@ var submitSchema = json.RawMessage(`{
   "additionalProperties": false,
   "required": ["conclusion"],
   "properties": {
-    "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"], "description": "root_cause 或 inconclusive；依据不足就用 inconclusive 如实提交已有依据和缺口"},
+    "conclusion": {"type": "string", "enum": ["root_cause", "no_fault", "inconclusive"], "description": "root_cause、no_fault 或 inconclusive；依据不足就用 inconclusive 如实提交已有依据和缺口"},
     "root_cause": {"type": "string", "description": "用 {{language}} 写，一句话根因及对象的补充说明；conclusion 为 root_cause 时必填"},
+    "no_fault": {"type": "string", "description": "用 {{language}} 写，一句话说明为什么这次告警不是故障；conclusion 为 no_fault 时必填"},
     "candidate": {"type": "string", "description": "只写最后一次成功的 get_rca_candidates 中的候选编号，如 C1；不在候选里时留空串。给了它，对象由平台按候选填写"},
     "refutation": {"type": "string", "description": "用 {{language}} 写，为推翻排第一的候选查了什么、有没有推翻；基线历史不足时写明本次其它工具的独立证据"},
     "ruled_out": {"type": "array", "description": "没选的候选及理由", "items": {
@@ -270,8 +280,9 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 	return byRef, refs
 }
 
-// origin follows result pages back to the tool that produced their evidence.
-func origin(step agent.Step, byRef map[string]agent.Step) agent.Step {
+// origin follows result pages back to the tool that produced their evidence. It returns the first
+// step and false when arguments cannot be read, a reference loops, or a call is absent from byRef.
+func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
 	first := step
 	seen := map[string]bool{}
 	for step.Name == "read_result" {
@@ -279,16 +290,29 @@ func origin(step agent.Step, byRef map[string]agent.Step) agent.Step {
 			Ref string `json:"ref"`
 		}
 		if json.Unmarshal(step.Arguments, &args) != nil || seen[args.Ref] {
-			return first
+			return first, false
 		}
 		seen[args.Ref] = true
 		next, ok := byRef[args.Ref]
 		if !ok {
-			return first
+			return first, false
 		}
 		step = next
 	}
-	return step
+	return step, true
+}
+
+// notObservations are the tools whose results say nothing of how the system ran this time: the
+// algorithm's ranking, the code and its history, and the mechanics of the run itself. With the
+// knowledge base (reference), they cannot show that an alert reflects no fault.
+var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools", "ask_user", "propose_action",
+	"repo_versions", "find_definition", "find_references", "trace_versions", "version_commits", "commit_detail"}
+
+// observes reports whether source, the call a finding traces back to, observed the system this
+// time and found data: not a reference or one of notObservations, and not a call whose tool-written
+// Summary says the query returned no data.
+func observes(source agent.Step) bool {
+	return !reference(source.Name) && !slices.Contains(notObservations, source.Name) && !agenttools.NoData(source.Summary)
 }
 
 var (
@@ -334,6 +358,26 @@ func candidatesOf(steps []agent.Step) (ids []string, objects map[string]string, 
 
 func isCandidatesCall(s agent.Step) bool {
 	return s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Name == "get_rca_candidates"
+}
+
+// elevatedOf reports whether the last successful candidates call names any elevated objects.
+func elevatedOf(steps []agent.Step) bool {
+	for i := len(steps) - 1; i >= 0; i-- {
+		if !isCandidatesCall(steps[i]) {
+			continue
+		}
+		result := steps[i].Result
+		if start := strings.IndexByte(result, '{'); start >= 0 {
+			var v struct {
+				Elevated []json.RawMessage `json:"elevated"`
+			}
+			if err := json.NewDecoder(strings.NewReader(result[start:])).Decode(&v); err == nil {
+				return len(v.Elevated) > 0
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // readCandidates reads one get_rca_candidates result: its candidate IDs in order, the object of
@@ -395,6 +439,9 @@ func decodeSubmission(args json.RawMessage) (submission, bool) {
 func tidy(in submission, objects map[string]string) (out submission, cut []string) {
 	out = in
 	out.Conclusion = strings.TrimSpace(in.Conclusion)
+	if out.Conclusion == conclusionNoFault {
+		out.RootCause = ""
+	}
 	out.Candidate = strings.TrimSpace(in.Candidate)
 	if object := objects[out.Candidate]; out.Candidate != "" && object != "" {
 		out.Object = object
@@ -470,9 +517,22 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		if len(in.Evidence) == 0 {
 			bad("conclusion 为 root_cause 时至少要有一条依据")
 		}
+	case conclusionNoFault:
+		if strings.TrimSpace(in.NoFault) == "" {
+			bad("conclusion 为 no_fault 时 no_fault 不能为空，请用一句话说明为什么不是故障")
+		}
+		if in.Candidate != "" {
+			bad("conclusion 为 no_fault 时不选候选，candidate 留空串；如果某个候选就是原因，请把 conclusion 改为 root_cause")
+		}
+		if len(in.Evidence) == 0 {
+			bad("conclusion 为 no_fault 时至少要有一条依据，写出本次工具结果里表明没有故障的事实")
+		}
+		if elevatedOf(steps) {
+			bad("根因候选带 elevated：有对象的错误率长期偏高，故障可能已经持续占据了基线，不能判为没有故障，请把 conclusion 设为 inconclusive 并在 gaps 里写明")
+		}
 	case conclusionInconclusive:
 	default:
-		bad("conclusion 只能是 root_cause 或 inconclusive")
+		bad("conclusion 只能是 root_cause、no_fault 或 inconclusive")
 	}
 
 	available := strings.Join(candidates, "、")
@@ -501,6 +561,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	var unknown []string
 	onlyKnowledge := len(in.Evidence) > 0
 	independent := false
+	observed := false
 	for i, e := range in.Evidence {
 		step, ok := byRef[e.Ref]
 		if !ok {
@@ -508,16 +569,22 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			onlyKnowledge = false
 			continue
 		}
-		source := origin(step, byRef)
+		source, traced := origin(step, byRef)
 		if !reference(source.Name) {
 			onlyKnowledge = false
-			if source.Name != "get_rca_candidates" {
+			if traced && source.Name != "get_rca_candidates" {
 				independent = true
 			}
+		}
+		if traced && observes(source) {
+			observed = true
 		}
 		if id, ok := foreignID(e.Finding, step, steps); !ok {
 			bad("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", i+1, id, e.Ref)
 		}
+	}
+	if in.Conclusion == conclusionNoFault && len(in.Evidence) > 0 && !observed {
+		bad("判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive")
 	}
 	if in.Conclusion == conclusionRootCause && onlyKnowledge {
 		bad("根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive")
@@ -550,7 +617,11 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			if cmp.topObject != "" {
 				top, same = fmt.Sprintf("排第一的是 %s", cmp.topObject), fmt.Sprintf("；如果根因就是它，把 object 填成 %s", cmp.topObject)
 			}
-			bad("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
+			if in.Conclusion == conclusionNoFault {
+				bad("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top)
+			} else {
+				bad("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
+			}
 		}
 	case cmp.agreement == AgreementLower || cmp.agreement == AgreementOutside:
 		top := candidates[0]
@@ -563,7 +634,11 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		cites := func(text string) bool { return citesCall(text, byRef) }
 		switch {
 		case len(reasons) == 0:
-			bad("根因不是算法排第一的候选 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么排除它；如果根因就是 %s，把 candidate 填成 %s", top, top, top, top)
+			if in.Conclusion == conclusionNoFault {
+				bad("判为没有故障，但算法排第一的候选是 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么它不是故障；如果它就是原因，请把 conclusion 改为 root_cause 并把 candidate 填成 %s", top, top, top)
+			} else {
+				bad("根因不是算法排第一的候选 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么排除它；如果根因就是 %s，把 candidate 填成 %s", top, top, top, top)
+			}
 		case !slices.ContainsFunc(reasons, cites) && !cites(in.Refutation):
 			bad("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]", top)
 		}
@@ -618,6 +693,7 @@ type outcome struct {
 	reasonParams map[string]any
 	reason       string
 	rootCause    string
+	noFault      string // the no_fault sentence of a report concluding no_fault
 	candidate    string
 	agreement    string // rca_agreement: AgreementTop … or ""
 	topObject    string // rca_top_object: the object of the first candidate compared with, or ""
@@ -701,6 +777,9 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	}
 	if in.Conclusion == conclusionRootCause {
 		out.status, out.rootCause = StatusPending, in.RootCause
+	} else if in.Conclusion == conclusionNoFault {
+		out.status, out.noFault = StatusPending, in.NoFault
+		out.rootCause, out.object, out.candidate, out.agreement = "", "", "", ""
 	} else {
 		out.status, out.reasonCode, out.reason = StatusInconclusive, "model_inconclusive", "模型判断证据不足以确定根因"
 	}
@@ -811,7 +890,10 @@ func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string)
 func evidenceOf(byRef map[string]agent.Step, ref, finding string) Evidence {
 	step := byRef[ref]
 	item := Evidence{Ref: ref, StepID: step.ID, Tool: step.Name, Finding: finding}
-	source := origin(step, byRef)
+	source, traced := origin(step, byRef)
+	if !traced {
+		return item
+	}
 	switch source.Name {
 	case "read_knowledge":
 		if title, heading, link, ok := agenttools.KnowledgeSource(source.Result); ok {
@@ -925,6 +1007,7 @@ func clipFields(out *outcome) []string {
 		}
 	}
 	clip("root_cause", &out.rootCause)
+	clip("no_fault", &out.noFault)
 	clip("object", &out.object)
 	clip("refutation", &out.refutation)
 	out.ruledOut = slices.Clone(out.ruledOut)
@@ -993,7 +1076,11 @@ type comparison struct {
 }
 
 // compareWithCandidates compares a tidied submission's root cause with the candidates of the run.
+// A no_fault conclusion is compared as a root cause outside the candidates, without an object.
 func compareWithCandidates(in submission, steps []agent.Step) comparison {
+	if in.Conclusion == conclusionNoFault {
+		in.Conclusion, in.Candidate, in.Object = conclusionRootCause, "", ""
+	}
 	if in.Conclusion != conclusionRootCause {
 		return comparison{}
 	}

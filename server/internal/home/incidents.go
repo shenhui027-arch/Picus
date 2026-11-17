@@ -15,8 +15,9 @@ const maxIncidents = 8
 
 // Finding is where the AI investigation of an incident stands.
 type Finding struct {
-	Status    string `json:"status"`     // the report's status: queued, investigating, pending, confirmed, rejected, inconclusive, failed, skipped
-	RootCause string `json:"root_cause"` // set only when the report reached a root cause (pending, confirmed, rejected)
+	Status    string `json:"status"`             // the report's status: queued, investigating, pending, confirmed, rejected, inconclusive, failed, skipped
+	RootCause string `json:"root_cause"`         // set only when the report reached a root cause (pending, confirmed, rejected)
+	NoFault   string `json:"no_fault,omitempty"` // set only when the report concluded no fault (pending, confirmed, rejected)
 }
 
 type ActiveIncident struct {
@@ -72,6 +73,7 @@ func (m *Module) incidents(w http.ResponseWriter, r *http.Request, _ auth.User) 
 			switch brief.Status {
 			case "pending", "confirmed", "rejected":
 				item.Finding.RootCause = brief.RootCause
+				item.Finding.NoFault = brief.NoFault
 			}
 		}
 		body.Items = append(body.Items, item)

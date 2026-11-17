@@ -169,7 +169,7 @@ func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (Vi
 	if report, ok, err := m.deps.Investigations.Conclusion(ctx, incidentID); err != nil {
 		return View{}, err
 	} else if ok {
-		v.Investigation = &Investigation{ReportID: report.ID, Status: report.Status, RootCause: report.RootCause, Object: report.Object, ModelName: report.ModelName}
+		v.Investigation = &Investigation{ReportID: report.ID, Status: report.Status, RootCause: report.RootCause, NoFault: report.NoFault, Object: report.Object, ModelName: report.ModelName}
 	}
 	if v.Disposal, err = m.disposal(ctx, incidentID); err != nil {
 		return View{}, err

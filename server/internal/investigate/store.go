@@ -67,7 +67,7 @@ const reportColumns = `id, incident_id, trigger, requested_by, status, reason_co
 	                   ar.started_at) - ar.started_at) * 1000), 0)::bigint
 	                 FROM agent_runs ar WHERE ar.id = ANY(investigation_reports.earlier_runs)),
 	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params, process_purged_at,
-	model_retries, retry_at, earlier_runs, steer_notes, rca_agreement, rca_top_object,
+	model_retries, retry_at, earlier_runs, steer_notes, rca_agreement, rca_top_object, no_fault,
 	(SELECT COALESCE(sum(ar.input_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
 	(SELECT COALESCE(sum(ar.output_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id)))`
 
@@ -77,7 +77,7 @@ func scanReport(row pgx.Row) (Report, error) {
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
 		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt,
-		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.Agreement, &r.TopObject, &r.InputTokens, &r.OutputTokens)
+		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.Agreement, &r.TopObject, &r.NoFault, &r.InputTokens, &r.OutputTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -161,12 +161,12 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 		    SET status = $2, reason_code = $3, reason = $4, model_name = $5, run_id = COALESCE($6, run_id),
 		        root_cause = $7, object = $8, window_start = $9, window_end = $10,
 		        evidence = $11, gaps = $12, actions = $13, tool_calls = $14, duration_ms = $15,
-		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20, reason_params = $21, rca_agreement = $22, rca_top_object = $23, finished_at = now()
+		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20, reason_params = $21, rca_agreement = $22, rca_top_object = $23, no_fault = $24, finished_at = now()
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,
 		f.rootCause, f.object, f.windowStart, f.windowEnd,
 		string(evidence), string(gaps), string(actions), f.toolCalls, f.durationMS,
-		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject)
+		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject, f.noFault)
 	if err != nil {
 		return fmt.Errorf("save investigation report %d: %w", id, err)
 	}
