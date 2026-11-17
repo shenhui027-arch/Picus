@@ -28,7 +28,9 @@ type Settings struct {
 	UseMCP        bool     `json:"use_mcp"`      // whether investigations get the external MCP tools
 	MaxPerHour    int      `json:"max_per_hour"` // automatic investigations started in any hour, at most
 	AllowPropose  bool     `json:"allow_propose"`
-	// UsedThisHour is read-only: reports of the last hour with trigger 'auto' and a status other than 'skipped'.
+	// UsedThisHour is read-only: automatic investigations of the last hour that count against
+	// MaxPerHour. Skipped and failed ones do not, nor any queued again after a passing failure of the
+	// model: what did not get an answer does not use up the budget.
 	UsedThisHour int `json:"used_this_hour"`
 }
 
@@ -36,7 +38,8 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 	var s Settings
 	err := db.QueryRow(ctx, `SELECT enabled, severities, max_concurrent, use_mcp, max_per_hour, allow_propose,
 		(SELECT count(*) FROM investigation_reports
-		  WHERE trigger = 'auto' AND status <> 'skipped' AND created_at > now() - interval '1 hour')
+		  WHERE trigger = 'auto' AND status NOT IN ('skipped', 'failed') AND model_retries = 0
+		    AND created_at > now() - interval '1 hour')
 		FROM investigation_settings WHERE id = 1`).
 		Scan(&s.Enabled, &s.Severities, &s.MaxConcurrent, &s.UseMCP, &s.MaxPerHour, &s.AllowPropose, &s.UsedThisHour)
 	if err != nil {
@@ -47,14 +50,16 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 
 const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
 	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, actions, tool_calls, duration_ms,
-	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params, process_purged_at`
+	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params, process_purged_at,
+	model_retries, retry_at`
 
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
 	var ruledOut, evidence, gaps, actions, traceResume, truncated, reasonParams []byte
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
-		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt)
+		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt,
+		&r.ModelRetries, &r.RetryAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -99,11 +104,11 @@ func insertReport(ctx context.Context, tx pgx.Tx, n newReport) (Report, error) {
 	return r, err
 }
 
-// claim moves a queued report to investigating. Only one caller can win it.
+// claim moves a queued report to investigating, once its retry is due. Only one caller can win it.
 func claim(ctx context.Context, db llm.Querier, id int64) (incidentID int64, ok bool, err error) {
 	err = db.QueryRow(ctx,
 		`UPDATE investigation_reports SET status = 'investigating', started_at = now()
-		  WHERE id = $1 AND status = 'queued' RETURNING incident_id`, id).Scan(&incidentID)
+		  WHERE id = $1 AND status = 'queued' AND (retry_at IS NULL OR retry_at <= now()) RETURNING incident_id`, id).Scan(&incidentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}

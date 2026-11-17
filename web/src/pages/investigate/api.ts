@@ -37,6 +37,10 @@ export interface Report {
   reason_params?: Record<string, string | number> | null;
   /** The server's own wording, in Chinese; shown when the code is not one this console words. */
   reason: string;
+  /** How often the investigation was queued again after the model was briefly unavailable or the server stopped under it. */
+  model_retries?: number;
+  /** When the latest such retry may start; with status `queued` and reason_code `retry_scheduled` it is waiting for it. */
+  retry_at?: string | null;
   model_name: string;
   run_id: number | null;
   root_cause: string;

@@ -3,6 +3,7 @@
   "noAutoTitle": "没有自动调查",
   "status": {
     "queued": "排队中",
+    "retrying": "排队重试中",
     "investigating": "调查中",
     "pending": "待人确认",
     "confirmed": "已确认",
@@ -33,6 +34,10 @@
   "start": "发起调查",
   "rerun": "重新分析",
   "queuedNote": "已排队，前面的调查结束后开始。",
+  "retryNote": {
+    "model": "模型暂时不可用，{{time}} 自动重新开始（第 {{attempt}} 次重试，最多 {{max}} 次）。",
+    "interrupted": "服务停止时调查中断，已重新排队（第 {{attempt}} 次重试，最多 {{max}} 次）。"
+  },
   "investigatingNote": "正在取证…",
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候选",

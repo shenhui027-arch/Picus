@@ -168,6 +168,7 @@ func setup(t *testing.T, model llm.Client) {
 		}
 	}
 	testModels.set(model)
+	testModule.SetModelRetries(0, DefaultModelRetryBackoff) // retry_test.go turns retries on
 	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
 	testModule.toolbox = agent.Toolbox{fakeTools}
 	testModule.proposals = nil
