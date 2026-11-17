@@ -532,6 +532,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			return strings.HasPrefix(tool.Source, "mcp:")
 		})
 	}
+	var proposing string
 	if settings.AllowPropose && m.proposals != nil {
 		report, err := getReport(ctx, m.pool, reportID)
 		if err != nil {
@@ -540,6 +541,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			return
 		}
 		tools = append(tools, m.proposals(reportID, incidentID, report.RequestedBy)...)
+		proposing = promptProposals
 	}
 	for _, p := range problems {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
@@ -567,7 +569,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	defer func() {
 		passed, late = m.closeSteering(reportID)
 	}()
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes,
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
 		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
 	req.OnEvent = func(e agent.Event) {

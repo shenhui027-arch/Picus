@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,9 @@ const (
 	executeWindow = 10 * time.Minute
 	maxReason     = 500 // characters
 	maxNote       = 500 // characters
+	// maxReasonFull bounds the whole reason kept of an AI proposal whose reason is longer than
+	// maxReason (Request.ReasonFull).
+	maxReasonFull = 8000 // characters
 	// expireInterval is how often pending requests past their time are marked expired.
 	expireInterval = time.Minute
 
@@ -138,10 +142,20 @@ type requester struct {
 	id                *int64
 }
 
+// MaxReason is how many characters of a reason a request shows. An AI proposal with a longer reason
+// is filed with the reason shortened to it and the whole reason kept in Request.ReasonFull; anyone
+// else is refused.
+const MaxReason = maxReason
+
+// MaxReasonFull is how many characters of an AI proposal's reason are kept in Request.ReasonFull.
+const MaxReasonFull = maxReasonFull
+
 // ProposeFromAI files a pending request the AI suggests. A still-pending request for the same device, action and params is returned instead of a new one (existing = true).
 //
 // The requester is the person the AI worked for, so asking the AI to propose does not get around
-// "the requester may not approve"; without one it is "ai". A refusal is an *Error.
+// "the requester may not approve"; without one it is "ai". A reason past MaxReason is shortened,
+// not refused: a model told to rewrite it may as well drop the proposal. The returned request says
+// whether anyone can approve it (NoApprover). A refusal is an *Error.
 func (m *Module) ProposeFromAI(ctx context.Context, p Proposal, o Origin) (req Request, existing bool, err error) {
 	if o.Kind != OriginConversation && o.Kind != OriginInvestigation {
 		return Request{}, false, fmt.Errorf("unknown proposal origin %q", o.Kind)
@@ -230,8 +244,14 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 	if reason == "" {
 		return Request{}, false, refuse(http.StatusBadRequest, "reason_required", "请写明执行原因")
 	}
+	var reasonFull string
 	if utf8.RuneCountInString(reason) > maxReason {
-		return Request{}, false, refuse(http.StatusBadRequest, "reason_too_long", "原因最多 500 字")
+		// A person sees the limit as they type; the AI's long reason is kept rather than lost.
+		if source != "ai" {
+			return Request{}, false, refuse(http.StatusBadRequest, "reason_too_long", "原因最多 500 字")
+		}
+		reasonFull = shorten(reason, maxReasonFull)
+		reason = shorten(reason, maxReason)
 	}
 	device, found, err := m.device(ctx, p.DeviceID)
 	if err != nil {
@@ -269,7 +289,7 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 	}
 	n := newRequest{
 		action: action.ID, risk: action.Risk, params: params, steps: steps, deviceID: device.ID,
-		deviceName: device.Name, reason: reason, source: source, incidentID: incidentID,
+		deviceName: device.Name, reason: reason, reasonFull: reasonFull, source: source, incidentID: incidentID,
 		requestedBy: who.name, requestedByName: who.displayName, requestedByID: who.id,
 	}
 	if origin != nil {
@@ -319,7 +339,45 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 		}
 		return auth.AuditDetailIn(ctx, tx, actor, "action.request", target(req.ID), detail)
 	})
-	return req, existing, err
+	if err != nil {
+		return Request{}, false, err
+	}
+	one := []Request{req}
+	m.markNoApprover(ctx, one, time.Now())
+	return one[0], existing, nil
+}
+
+// shorten is s cut to at most limit characters, ending in "…" when anything was cut.
+func shorten(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return strings.TrimSpace(string([]rune(s)[:limit-1])) + "…"
+}
+
+// markNoApprover sets NoApprover on each request of reqs that is pending and that no enabled
+// operator or administrator could decide: everyone who could is its requester (or the author of the
+// workflow version that filed it). The accounts are read once, and only when a request is pending.
+// Self-approval stays refused; this only says so before anyone waits for a decision that cannot come.
+// A failure to read them is logged and leaves the flag unset.
+func (m *Module) markNoApprover(ctx context.Context, reqs []Request, now time.Time) {
+	var approvers []auth.User
+	loaded := false
+	for i := range reqs {
+		r := &reqs[i]
+		if r.Status != StatusPending || !r.ExpiresAt.After(now) {
+			continue
+		}
+		if !loaded {
+			var err error
+			if approvers, err = auth.Approvers(ctx, m.pool); err != nil {
+				m.log.Warn("read approvers", "error", err)
+				return
+			}
+			loaded = true
+		}
+		r.NoApprover = !slices.ContainsFunc(approvers, func(u auth.User) bool { return !isOwn(*r, u) })
+	}
 }
 
 // stepsFor checks an action and its parameters and returns the steps they make.
@@ -623,7 +681,7 @@ func forUser(r Request, user auth.User, now time.Time) Request {
 		r.Output, r.OutputHidden = "", true
 		r.ErrorText = ""
 		if r.MCP != nil {
-			r.Reason, r.ReasonHidden = "", true
+			r.Reason, r.ReasonFull, r.ReasonHidden = "", "", true
 			call := *r.MCP
 			// The connection fingerprint hashes the environment unsalted: a weak value could be guessed from it.
 			call.Arguments, call.Connection = json.RawMessage(`null`), ""

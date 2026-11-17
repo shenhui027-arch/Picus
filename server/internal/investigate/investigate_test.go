@@ -761,6 +761,15 @@ func TestInvestigationOffersActionProposalsOnlyWhenAllowed(t *testing.T) {
 	if reqs := model.Requests(); offered(reqs[0]) || !offered(reqs[1]) {
 		t.Fatal("propose_action must be offered only when allow_propose is on")
 	}
+	// With the tool comes the guidance to file what the catalog has rather than describe it, and to
+	// mark a suggestion nobody was asked to approve as one for a person to carry out.
+	guided := func(req llm.Request) bool {
+		return strings.Contains(req.System, promptProposals) && strings.Contains(req.System, "request_id 填它返回的 request_id") &&
+			strings.Contains(req.System, "需人工执行")
+	}
+	if reqs := model.Requests(); guided(reqs[0]) || !guided(reqs[1]) {
+		t.Fatal("the proposal guidance must come with propose_action and only then")
+	}
 	if len(built) != 1 || built[0] != fmt.Sprintf("%d/", second.ID) || first.ID == second.ID {
 		t.Fatalf("built = %v", built)
 	}

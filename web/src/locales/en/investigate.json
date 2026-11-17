@@ -109,6 +109,8 @@
       "approval": "Write · needs approval",
       "ticket": "Change · via ticket"
     },
+    "manual": "Suggestion only · to be done by hand",
+    "filed": "Filed for approval",
     "noticeFiled": "Suggestions only. A request filed for approval runs only after someone approves it; what became of it is shown under it.",
     "result": {
       "status": {

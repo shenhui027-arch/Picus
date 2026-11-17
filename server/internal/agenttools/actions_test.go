@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"picus/internal/actioncatalog"
@@ -77,5 +78,52 @@ func TestProposeActionOnlyFilesARequest(t *testing.T) {
 	}
 	if last := p.got[len(p.got)-1]; last != invOrigin {
 		t.Fatalf("investigation origin %+v", last)
+	}
+}
+
+type fixedProposer struct{ req actions.Request }
+
+func (f fixedProposer) Catalog() []actioncatalog.Action { return actioncatalog.List() }
+
+func (f fixedProposer) ProposeFromAI(context.Context, actions.Proposal, actions.Origin) (actions.Request, bool, error) {
+	return f.req, false, nil
+}
+
+// The model is told plainly when nobody can approve what it filed, and when its reason was shortened;
+// the description says when to propose, that it can, and where the reason's limit is.
+func TestProposeActionTellsWhatTheRequestNeeds(t *testing.T) {
+	args := json.RawMessage(`{"action":"files.cleanup","params":{"dir":"/data/archive","older_than_days":"7"},"device_id":3,"reason":"用户要求清理"}`)
+	op := auth.User{ID: 2, Username: "lina", Role: "operator"}
+	origin := actions.Origin{Kind: actions.OriginConversation, ID: 41, OnBehalfOf: "lina", OnBehalfOfID: 2}
+
+	tool := ProposeAction(fixedProposer{actions.Request{ID: 5, Status: "pending"}}, origin, 3)
+	for _, want := range []string{"不要说自己没有这个能力", "优先用它提出", "不要先用 ask_user", "当前没有可用的审批人"} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("the description lacks %q", want)
+		}
+	}
+	if !strings.Contains(tool.Brief, "用户要求处置") || !strings.Contains(string(tool.Schema), `"maxLength": 500`) {
+		t.Errorf("brief %q / schema %s", tool.Brief, tool.Schema)
+	}
+	res, err := tool.Run(context.Background(), op, args)
+	if err != nil || !strings.Contains(res.Content, `"approver_available":true`) || strings.Contains(res.Content, "没有可用的审批人") || strings.Contains(res.Content, "reason_shortened") {
+		t.Fatalf("an ordinary proposal: %s %v", res.Content, err)
+	}
+
+	alone := ProposeAction(fixedProposer{actions.Request{ID: 6, Status: "pending", NoApprover: true, ReasonFull: "很长的原因"}}, origin, 3)
+	res, err = alone.Run(context.Background(), op, args)
+	if err != nil || !strings.Contains(res.Content, `"approver_available":false`) || !strings.Contains(res.Content, "当前没有可用的审批人") ||
+		!strings.Contains(res.Summary, "当前没有可用的审批人") || !strings.Contains(res.Content, `"reason_shortened":true`) {
+		t.Fatalf("nobody to approve: %s / %s %v", res.Content, res.Summary, err)
+	}
+	if strings.Contains(res.Content, "reason_full_cut") {
+		t.Errorf("a reason within the whole-reason limit is marked cut: %s", res.Content)
+	}
+
+	// A reason past what the details keep is not called whole there.
+	long, _ := json.Marshal(map[string]any{"action": "files.cleanup", "device_id": 3, "reason": strings.Repeat("长", actions.MaxReasonFull+1)})
+	res, err = alone.Run(context.Background(), op, long)
+	if err != nil || !strings.Contains(res.Content, `"reason_full_cut":true`) || strings.Contains(res.Content, "全文附在") {
+		t.Fatalf("a reason cut in the details too: %s %v", res.Content, err)
 	}
 }

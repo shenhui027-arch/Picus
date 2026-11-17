@@ -1208,3 +1208,118 @@ func TestResultNoteWithoutOutput(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// A request nobody but its requester could decide says so wherever it is read, as it is filed and
+// later, until someone who may decide it is there; self-approval stays refused all along. The
+// approvals page lists what one asked for that waits for someone else.
+func TestARequestNobodyCanApproveSaysSo(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "admin")
+	e.login("vic", "viewer") // a viewer cannot decide
+	ctx := context.Background()
+
+	created := e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	if created["no_approver"] != true || created["can_decide"] != false {
+		t.Fatalf("created alone %v", created)
+	}
+	id := int64(created["id"].(float64))
+	if got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", id), "", alice); got["no_approver"] != true {
+		t.Fatalf("detail alone %v", got)
+	}
+	// The default view (todo) is empty for her; her own wait in their own tab, counted on every page.
+	todo := e.expect(http.StatusOK, "GET", "/api/v1/approvals", "", alice)
+	if todo["total"] != 0.0 || todo["todo_count"] != 0.0 || todo["waiting_count"] != 1.0 {
+		t.Fatalf("todo %v", todo)
+	}
+	waiting := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=waiting", "", alice)
+	items := waiting["items"].([]any)
+	if waiting["total"] != 1.0 || len(items) != 1 || items[0].(map[string]any)["no_approver"] != true {
+		t.Fatalf("waiting %v", waiting)
+	}
+	if got := e.expect(http.StatusForbidden, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, alice); got["code"] != "actions.self_approval" {
+		t.Fatalf("self approval: %v", got)
+	}
+	// Proposed by the AI for her, the same.
+	ai, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "diag.collect", DeviceID: 3, Reason: "采集"},
+		Origin{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")})
+	if err != nil || !ai.NoApprover {
+		t.Fatalf("ai alone %+v %v", ai, err)
+	}
+
+	// A second operator arrives: the requests can be decided now, and say nothing of the kind.
+	carol := e.login("carol", "operator")
+	if got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", id), "", alice); got["no_approver"] != false {
+		t.Fatalf("detail with carol %v", got)
+	}
+	if got := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=todo", "", carol); got["total"] != 2.0 ||
+		got["items"].([]any)[0].(map[string]any)["no_approver"] != false {
+		t.Fatalf("carol's todo %v", got)
+	}
+	// What she asked for herself has only alice to decide it.
+	own := e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", `{"action":"diag.collect","params":{},"device_id":3,"reason":"x"}`, carol)
+	if own["no_approver"] != false {
+		t.Fatalf("carol's own %v", own)
+	}
+	// Disabled, she counts no more; a decided request never says it.
+	if _, err := testPool.Exec(ctx, `UPDATE users SET disabled = TRUE WHERE username = 'alice'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=mine", "", carol); got["items"].([]any)[0].(map[string]any)["no_approver"] != true {
+		t.Fatalf("carol's own without alice %v", got)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE users SET disabled = FALSE WHERE username = 'alice'`); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/reject", id), `{"note":"不需要"}`, carol)
+	if _, err := testPool.Exec(ctx, `UPDATE users SET disabled = TRUE WHERE username = 'carol'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", id), "", alice); got["no_approver"] != false {
+		t.Fatalf("a rejected request %v", got)
+	}
+	if got := e.expect(http.StatusBadRequest, "GET", "/api/v1/approvals?scope=everything", "", alice); got["code"] != "actions.scope_invalid" {
+		t.Fatalf("bad scope %v", got)
+	}
+}
+
+// A reason longer than a request shows is refused from a person, who sees the limit as they type,
+// and shortened from the AI, whose proposal is filed with the whole reason kept for its details.
+func TestALongAIReasonIsShortenedNotRefused(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	ctx := context.Background()
+	long := strings.Repeat("磁盘使用率持续上升，", 80) // 800 characters
+	body, _ := json.Marshal(map[string]any{"action": "diag.collect", "params": map[string]string{}, "device_id": 3, "reason": long})
+	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/actions/requests", string(body), alice); got["code"] != "actions.reason_too_long" {
+		t.Fatalf("a person's long reason: %v", got)
+	}
+	req, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "diag.collect", DeviceID: 3, Reason: long},
+		Origin{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len([]rune(req.Reason)); n != MaxReason || !strings.HasSuffix(req.Reason, "…") || !strings.HasPrefix(long, strings.TrimSuffix(req.Reason, "…")) ||
+		req.ReasonFull != long {
+		t.Fatalf("filed with a reason of %d characters, full %d", n, len([]rune(req.ReasonFull)))
+	}
+	shown := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", req.ID), "", carol)
+	if shown["reason_full"] != long || shown["reason"] != req.Reason {
+		t.Fatalf("shown %v", shown)
+	}
+	// One that fits keeps no second copy.
+	short, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "service.restart", DeviceID: 3, Reason: "内存泄漏", Params: map[string]string{"unit": "nginx"}},
+		Origin{Kind: OriginConversation, ID: 41})
+	if err != nil || short.Reason != "内存泄漏" || short.ReasonFull != "" {
+		t.Fatalf("short %+v %v", short, err)
+	}
+	if got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", short.ID), "", carol); got["reason_full"] != nil {
+		t.Fatalf("short shown %v", got)
+	}
+	// Past even the whole reason's bound, the kept copy is cut too.
+	huge, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "files.cleanup", DeviceID: 3, Reason: strings.Repeat("长", maxReasonFull+100),
+		Params: map[string]string{"dir": "/var/log/app", "older_than_days": "7"}}, Origin{Kind: OriginConversation, ID: 41})
+	if err != nil || len([]rune(huge.ReasonFull)) != maxReasonFull || !strings.HasSuffix(huge.ReasonFull, "…") {
+		t.Fatalf("huge %d %v", len([]rune(huge.ReasonFull)), err)
+	}
+}

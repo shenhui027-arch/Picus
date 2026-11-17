@@ -8,9 +8,9 @@ import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } f
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
 import { TerminalSummary } from '../terminal/parts';
-import { isMcp, isTerminal, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
+import { isMcp, isTerminal, NoApproverTag, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
 
-const scopes: Scope[] = ['todo', 'mine', 'all'];
+const scopes: Scope[] = ['todo', 'waiting', 'mine', 'all'];
 
 function Row({ request, selected, onOpen }: { request: ActionRequest; selected: boolean; onOpen: () => void }) {
   const name = useActionName();
@@ -23,7 +23,10 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }}
       data-quiet-focus className="motion-fast h-[58px] transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
     >
-      <Td className="w-[1%] whitespace-nowrap"><Swap token={request.status}><StatusBadge status={request.status} action={request.action} errorCode={request.error_code} /></Swap></Td>
+      <Td className="w-[1%] whitespace-nowrap">
+        <Swap token={request.status}><StatusBadge status={request.status} action={request.action} errorCode={request.error_code} /></Swap>
+        {request.status === 'pending' && request.no_approver && <NoApproverTag />}
+      </Td>
       <Td className="max-w-0">
         <span className="block truncate font-medium text-fg">{name(request.action)}</span>
         {isTerminal(request)
@@ -84,9 +87,15 @@ export function ApprovalsPage() {
   const propose = () => setProposing({ key: Date.now(), open: true });
   const proposeButton = <Button variant="primary" disabled={!canOperate} onClick={propose}>{t('propose.open')}</Button>;
   const todo = list.data?.todo_count ?? 0;
+  const waiting = list.data?.waiting_count ?? 0;
+  const counts: Partial<Record<Scope, number>> = { todo, waiting };
 
   const empty = {
-    todo: { title: t('empty.todo'), action: <Button size="sm" onClick={() => update({ scope: 'all', page: null })}>{t('empty.showAll')}</Button> },
+    // Nothing to decide, but some of one's own wait for someone else: say so, since that is where they are.
+    todo: waiting > 0
+      ? { title: t('empty.todo'), text: t('empty.todoWaiting', { count: waiting }), action: <Button size="sm" onClick={() => update({ scope: 'waiting', page: null })}>{t('empty.showWaiting')}</Button> }
+      : { title: t('empty.todo'), action: <Button size="sm" onClick={() => update({ scope: 'all', page: null })}>{t('empty.showAll')}</Button> },
+    waiting: { title: t('empty.waiting'), action: <Button size="sm" onClick={() => update({ scope: 'mine', page: null })}>{t('scope.mine')}</Button> },
     mine: { title: t('empty.mine'), action: canOperate ? <Button size="sm" onClick={propose}>{t('propose.open')}</Button> : undefined },
     all: { title: t('empty.all'), action: canOperate ? <Button size="sm" onClick={propose}>{t('propose.open')}</Button> : undefined },
   }[scope];
@@ -105,8 +114,8 @@ export function ApprovalsPage() {
           {scopes.map(value => (
             <TabsTrigger key={value} value={value}>
               {t(`scope.${value}`)}
-              {value === 'todo' && todo > 0 && (
-                <Swap token={String(todo)}><span className="rounded-full bg-accent-soft px-1.5 text-xs font-semibold leading-[18px] tabular-nums text-accent-text">{todo}</span></Swap>
+              {(counts[value] ?? 0) > 0 && (
+                <Swap token={String(counts[value])}><span className={`rounded-full px-1.5 text-xs font-semibold leading-[18px] tabular-nums ${value === 'todo' ? 'bg-accent-soft text-accent-text' : 'bg-panel-2 text-muted'}`}>{counts[value]}</span></Swap>
               )}
             </TabsTrigger>
           ))}
@@ -118,7 +127,7 @@ export function ApprovalsPage() {
         {list.isError && !list.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
         )}
-        {list.data && items.length === 0 && <div className="page-enter"><EmptyState title={empty.title} action={empty.action} /></div>}
+        {list.data && items.length === 0 && <div className="page-enter"><EmptyState title={empty.title} action={empty.action}>{'text' in empty ? empty.text : undefined}</EmptyState></div>}
         {items.length > 0 && (
           <>
             <div className={`motion-fast overflow-x-auto transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
