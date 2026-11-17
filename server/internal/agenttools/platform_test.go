@@ -246,6 +246,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 			`{"action":"get","resource":"pod","namespace":"a","name":"b"}`,
 			`{"action":"logs","namespace":"a","name":"b","container":"c","tail":10,"previous":true}`,
 		},
+		"get_restarts": {`{"host":"a","name":"nginx","abnormal_only":true,"lookback_minutes":60}`, `{"object":"systemd/1/a.service","node_id":3,"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
 	}
 	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
 		var schema struct {
@@ -284,6 +285,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		devicesList: ok(`{"items":[]}`), deviceByID: ok(`{"device":` + deviceJSON + `}`), incidentsList: ok(`{"items":[],"total":0}`),
 		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
 		symbolDefs: ok(`{"items":[],"total":0}`), symbolRefs: ok(`{"items":[],"total":0,"files":0}`),
+		"GET /api/v1/restarts": ok(`{"items":[],"total":0,"coverage":{"state":"unknown","missing":[]}}`),
 	}
 	all[knowledgeReadRoute] = ok(`{"document":{"id":7,"title":"处置步骤","updated_at":"2026-11-13T02:00:00Z"},"section":1,"content":"核对指标","section_runes":4}`)
 	f := newFake(all)
@@ -293,7 +295,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`, "similar_incidents": `{"incident_id":12}`,
 		"read_knowledge":  `{"ref":"K7:1@1a2b3c4d5e6f.3"}`,
-		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`,
+		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`, "get_restarts": `{}`,
 	}
 	for _, tool := range tools {
 		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") ||
@@ -306,8 +308,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
-	if len(seen) != 13 { // similar_incidents reads the incident, then searches
-		t.Fatalf("%d calls reached the modules, want 13", len(seen))
+	if len(seen) != 14 { // similar_incidents reads the incident, then searches
+		t.Fatalf("%d calls reached the modules, want 14", len(seen))
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {

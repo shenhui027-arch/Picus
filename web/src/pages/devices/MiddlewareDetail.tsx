@@ -14,6 +14,7 @@ import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstanc
 import { Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, sourceText, TypeChip } from './blocks';
 import { hostNameOf } from './HostSections';
 import { nodeHref } from './HostWorkloads';
+import { RestartsPanel } from '../restarts/RestartsPanel';
 import { RelatedIncidents } from './RelatedIncidents';
 
 /** `/devices/middleware/:id`: one database or middleware instance; the id is its topology node. */
@@ -228,6 +229,7 @@ function Instance({ instance, now, crumbs }: { instance: MiddlewareInstance; now
         <div className="flex min-w-0 flex-col gap-4">
           <HostBlock instance={instance} />
           <RelatedIncidents path={`middleware/${instance.id}`} scope="middleware" />
+          <RestartsPanel scope={{ nodeIds: [instance.id] }} />
         </div>
       </div>
     </Page>

@@ -16,6 +16,7 @@ import { HostLogs } from './HostLogs';
 import { HostMetrics } from './HostMetrics';
 import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { HostWorkloads } from './HostWorkloads';
+import { RestartsPanel } from '../restarts/RestartsPanel';
 import { RelatedIncidents } from './RelatedIncidents';
 import { DeviceStatus } from './status';
 
@@ -98,6 +99,7 @@ function Host({ device, now }: { device: Device; now: string }) {
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <RelatedIncidents path={`hosts/${device.id}`} scope="host" />
+          <RestartsPanel scope={{ deviceIds: [device.id] }} />
           <ChangesPanel query={changes} hint={t('changes.hint')} here={here} />
           <section aria-label={t('detail.host')} className={`${card} flex flex-col gap-3.5 p-4`}>
             <UsageSection device={device} now={now} timezone={timezone} />

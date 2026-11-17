@@ -38,6 +38,7 @@ import (
 	"picus/internal/mcp"
 	"picus/internal/notify"
 	"picus/internal/postmortem"
+	"picus/internal/restarts"
 	"picus/internal/secrets"
 	"picus/internal/sitenotes"
 	"picus/internal/skills"
@@ -142,7 +143,11 @@ func run(log *slog.Logger, path string) error {
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
 	telemetryModule.SetLocation(siteZone)
-	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule, kubeModule)
+	// Restart records, pulled from the Edges and the clusters; an abnormal restart opens an incident.
+	restartsModule := restarts.New(pool, devicesModule, topologyModule, incidentService,
+		restarts.Options{Config: cfg.Restarts, Location: siteZone, Interval: restarts.DefaultInterval}, log)
+	restartsModule.UseKube(kubeModule)
+	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule, kubeModule, restartsModule)
 	// A query that found nothing wrong reaches the model as one sentence; the detail stays with the step.
 	builtinTools := agenttools.BuiltinWith(readAPI, topologyModule, siteNow, agenttools.Verdicts{
 		Off: !cfg.Agent.Verdicts.Enabled, MetricDeviation: float64(cfg.Agent.Verdicts.MetricDeviationPercent) / 100,
@@ -295,6 +300,7 @@ func run(log *slog.Logger, path string) error {
 		homeModule,
 		assets.New(topologyModule, incidentService, homeModule, log),
 		alertRulesModule,
+		restartsModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

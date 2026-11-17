@@ -1,0 +1,120 @@
+{
+  "title": "Restarts",
+  "hint_one": "Every time a service, container, pod or process here went down and was brought back in the last {{count}} day, however fast it recovered",
+  "hint_other": "Every time a service, container, pod or process here went down and was brought back in the last {{count}} days, however fast it recovered",
+  "none_one": "No restarts in the last {{count}} day",
+  "none_other": "No restarts in the last {{count}} days",
+  "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
+  "showAll_one": "Show all {{count}}",
+  "showAll_other": "Show all {{count}}",
+  "showLess": "Show less",
+  "duration": {
+    "seconds_one": "{{count}} s",
+    "seconds_other": "{{count}} s",
+    "minutes": "{{minutes}} min {{seconds}} s",
+    "hours": "{{hours}} h {{minutes}} min"
+  },
+  "reason": {
+    "exit-code": "Non-zero exit",
+    "signal": "Killed by signal",
+    "core-dump": "Crashed, core dumped",
+    "oom-kill": "Out of memory",
+    "watchdog": "Watchdog timeout",
+    "timeout": "Start/stop timed out",
+    "start-limit-hit": "Restarted too often",
+    "success": "Exited cleanly",
+    "stopped": "Stopped",
+    "unknown": "Unknown reason"
+  },
+  "row": {
+    "down": "down {{time}}",
+    "downBefore": "down before {{time}}",
+    "downUnknown": "down time unknown",
+    "up": "up {{time}}",
+    "notUp": "not brought back",
+    "downtime": "{{duration}} down",
+    "total_one": "{{count}} in total",
+    "total_other": "{{count}} in total",
+    "missed_one": "{{count}} more without detail",
+    "missed_other": "{{count}} more without detail",
+    "incident": "Incident #{{id}}",
+    "stillDown": "still down",
+    "downtimeAtLeast": "down at least {{duration}}"
+  },
+  "trigger": {
+    "auto": "Auto-restarted",
+    "manual": "Manual",
+    "unknown": "Unknown trigger",
+    "gaveUp": "Given up"
+  },
+  "source": {
+    "passive": "Observed",
+    "hook": "Hook",
+    "backfill": "Backfilled",
+    "kube": "Kubernetes"
+  },
+  "sourceHint": {
+    "passive": "Seen by the Edge in the system journal or the container runtime's events; no host configuration changed",
+    "hook": "Written by the Picus restart hook installed in the service unit",
+    "backfill": "Happened while the Edge was offline or not running, read back from the journal or the event stream later",
+    "kube": "Derived from Kubernetes container restart counts and last termination states"
+  },
+  "precision": {
+    "down_upper_bound": "Down time is an upper bound",
+    "count_only": "Only the count moved"
+  },
+  "precisionHint": {
+    "down_upper_bound": "Only known to be gone by this time; the exact moment was not seen. Bare processes are looked at every 15 seconds, and several restarts in between count as one",
+    "count_only": "Only the restart count went up; the down time is unknown, the up time is when this run started"
+  },
+  "form": {
+    "systemd": "services",
+    "container": "containers",
+    "process": "processes",
+    "pod": "pods"
+  },
+  "coverage": {
+    "line": "{{form}} on {{host}}: {{reason}}",
+    "partial": "Part of this window could not be watched; no record does not mean no restart:",
+    "partialEmpty": "No restarts recorded, but part of this window could not be watched",
+    "blind": "Restarts cannot be observed",
+    "unknown": "Nothing here is linked to an object whose restarts can be observed",
+    "reason": {
+      "unreported": "has not reported yet",
+      "journal_denied": "the Edge cannot read the system journal (not in the systemd-journal group)",
+      "journal_missing": "no journalctl",
+      "stream_failed": "the event stream broke; retrying",
+      "events_unsupported": "the runtime has no event stream; only records derived from Kubernetes",
+      "runtime_not_found": "no container runtime found",
+      "unsupported_os": "not supported on this system",
+      "not_applicable": "none here",
+      "edge_outdated": "the Edge is too old; upgrade it to observe",
+      "not_observed_yet": "not watched yet at the start of this window",
+      "not_pulled": "not read since (the Edge is offline or the cluster cannot be read)",
+      "gap_edge_down": "a stretch while the Edge was not running",
+      "gap_journal_rotated": "the journal was rotated and cannot be read back",
+      "gap_stream_failed": "a stretch while the event stream was broken",
+      "gap_buffer_lost": "a stretch whose records were dropped from a full buffer",
+      "read_failed": "cannot read the listening processes",
+      "list_truncated": "too many objects in the cluster; only part was read",
+      "gap_pull_failed": "the cluster could not be read",
+      "retention": "older than the retention; records were cleaned up"
+    }
+  },
+  "mark": {
+    "label_one": "Restarted {{count}} time in the last 24 hours",
+    "label_other": "Restarted {{count}} times in the last 24 hours",
+    "labelDays_one": "Restarted {{count}} time in the last {{days}} days",
+    "labelDays_other": "Restarted {{count}} times in the last {{days}} days",
+    "last": "Last: {{reason}}, {{down}} → {{up}}"
+  },
+  "home": {
+    "note_one": "{{count}} object restarted abnormally in 24 h",
+    "note_other": "{{count}} objects restarted abnormally in 24 h"
+  },
+  "errors": {
+    "bad_query": "Bad query parameters"
+  },
+  "capped_other": "Showing the latest {{count}} of {{total}}",
+  "capped_one": "Showing the latest {{count}} of {{total}}"
+}

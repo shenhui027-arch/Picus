@@ -1,0 +1,120 @@
+{
+  "title": "重启记录",
+  "hint_one": "近 {{count}} 天里这里的服务、容器、Pod 和进程每次挂掉又被拉起的记录，恢复得再快也会记下",
+  "hint_other": "近 {{count}} 天里这里的服务、容器、Pod 和进程每次挂掉又被拉起的记录，恢复得再快也会记下",
+  "none_one": "近 {{count}} 天没有重启",
+  "none_other": "近 {{count}} 天没有重启",
+  "stale": "这次刷新没读到，显示的是上一次的数据；会自动重试",
+  "showAll_one": "显示全部 {{count}} 条",
+  "showAll_other": "显示全部 {{count}} 条",
+  "showLess": "收起",
+  "duration": {
+    "seconds_one": "{{count}} 秒",
+    "seconds_other": "{{count}} 秒",
+    "minutes": "{{minutes}} 分 {{seconds}} 秒",
+    "hours": "{{hours}} 小时 {{minutes}} 分"
+  },
+  "reason": {
+    "exit-code": "非零退出",
+    "signal": "被信号终止",
+    "core-dump": "崩溃并转储",
+    "oom-kill": "内存不足被杀",
+    "watchdog": "看门狗超时",
+    "timeout": "启停超时",
+    "start-limit-hit": "重启过于频繁",
+    "success": "正常退出",
+    "stopped": "被停止",
+    "unknown": "原因未知"
+  },
+  "row": {
+    "down": "{{time}} 挂掉",
+    "downBefore": "{{time}} 前挂掉",
+    "downUnknown": "挂掉时间未知",
+    "up": "{{time}} 拉起",
+    "notUp": "未拉起",
+    "downtime": "中断 {{duration}}",
+    "total_one": "累计 {{count}} 次",
+    "total_other": "累计 {{count}} 次",
+    "missed_one": "另有 {{count}} 次没看到细节",
+    "missed_other": "另有 {{count}} 次没看到细节",
+    "incident": "事件 #{{id}}",
+    "stillDown": "仍中断",
+    "downtimeAtLeast": "中断至少 {{duration}}"
+  },
+  "trigger": {
+    "auto": "自动拉起",
+    "manual": "人为",
+    "unknown": "拉起方式未知",
+    "gaveUp": "已放弃拉起"
+  },
+  "source": {
+    "passive": "被动观察",
+    "hook": "钩子",
+    "backfill": "补记",
+    "kube": "Kubernetes"
+  },
+  "sourceHint": {
+    "passive": "Edge 从系统日志或容器运行时的事件流里看到的，不改动主机配置",
+    "hook": "由安装在服务单元里的 Picus 重启钩子记下",
+    "backfill": "Edge 不在线或没运行时发生，之后从系统日志或事件流里读回",
+    "kube": "从 Kubernetes 的容器重启次数和上次终止状态推导"
+  },
+  "precision": {
+    "down_upper_bound": "挂掉时间为上界",
+    "count_only": "仅见次数变化"
+  },
+  "precisionHint": {
+    "down_upper_bound": "只知道它在这个时间之前已经不在了，确切的挂掉时间没看到；裸进程每 15 秒查看一次，其间的多次重启只记一次",
+    "count_only": "只看到重启次数增加，挂掉时间不知道；拉起时间是这次运行的开始时间"
+  },
+  "form": {
+    "systemd": "服务",
+    "container": "容器",
+    "process": "进程",
+    "pod": "Pod"
+  },
+  "coverage": {
+    "line": "{{host}} 的{{form}}：{{reason}}",
+    "partial": "这段时间有部分对象无法观察，没有记录不代表没有重启：",
+    "partialEmpty": "没有重启记录，但这段时间有部分对象无法观察",
+    "blind": "无法观察重启",
+    "unknown": "没有关联到可观察重启的对象",
+    "reason": {
+      "unreported": "还没有上报观察状态",
+      "journal_denied": "Edge 读不了系统日志（没有加入 systemd-journal 组）",
+      "journal_missing": "没有 journalctl",
+      "stream_failed": "事件流中断，正在重试",
+      "events_unsupported": "运行时不提供事件流，只能看到 Kubernetes 推导的记录",
+      "runtime_not_found": "没有找到容器运行时",
+      "unsupported_os": "这种系统不支持",
+      "not_applicable": "这里没有这类对象",
+      "edge_outdated": "Edge 版本太旧，升级后才能观察",
+      "not_observed_yet": "这段时间的开头还没开始观察",
+      "not_pulled": "之后还没取到记录（Edge 离线或读不到集群）",
+      "gap_edge_down": "Edge 没有运行的时段",
+      "gap_journal_rotated": "系统日志已轮转，读不回",
+      "gap_stream_failed": "事件流中断的时段",
+      "gap_buffer_lost": "记录积压过多被丢弃的时段",
+      "read_failed": "读不到监听进程",
+      "list_truncated": "集群对象太多，只读到一部分",
+      "gap_pull_failed": "读不到集群的时段",
+      "retention": "早于保留期，记录已清理"
+    }
+  },
+  "mark": {
+    "label_one": "近 24 小时重启过 {{count}} 次",
+    "label_other": "近 24 小时重启过 {{count}} 次",
+    "labelDays_one": "近 {{days}} 天重启过 {{count}} 次",
+    "labelDays_other": "近 {{days}} 天重启过 {{count}} 次",
+    "last": "最近一次：{{reason}}，{{down}} → {{up}}"
+  },
+  "home": {
+    "note_one": "近 24 小时 {{count}} 个对象异常重启",
+    "note_other": "近 24 小时 {{count}} 个对象异常重启"
+  },
+  "errors": {
+    "bad_query": "查询参数不正确"
+  },
+  "capped_other": "只列出最近 {{count}} 条，共 {{total}} 条",
+  "capped_one": "只列出最近 {{count}} 条，共 {{total}} 条"
+}

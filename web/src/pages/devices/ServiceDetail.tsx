@@ -15,6 +15,7 @@ import { reasonText, siteTime } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
 import { Crumbs, JumpLink, Missing, NodeStatus, sourceText, TypeChip } from './blocks';
 import { nodeHref } from './HostWorkloads';
+import { RestartsPanel } from '../restarts/RestartsPanel';
 import { RelatedIncidents } from './RelatedIncidents';
 
 /** `/services/:id`: one service in depth; the id is its topology node. Every block reads on its own. */
@@ -228,6 +229,7 @@ function ServiceView({ service, now, crumbs }: { service: Service; now: string; 
         <div className="flex min-w-0 flex-col gap-4">
           <RunsOn service={service} />
           <RelatedIncidents path={`services/${service.id}`} scope="service" />
+          <RestartsPanel scope={{ nodeIds: [service.id, ...(service.workloads ?? []).map(item => item.node.id)] }} />
           <Changes id={service.id} />
         </div>
       </div>

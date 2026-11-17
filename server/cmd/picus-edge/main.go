@@ -62,6 +62,11 @@ func main() {
 		}
 		os.Exit(edge.RunRestartHelper(socket, os.Stdout, scope))
 	}
+	// The restart hook a unit's ExecStartPost= / ExecStopPost= runs (install.sh --restart-hooks):
+	// one line to standard output, nothing else.
+	if len(os.Args) > 1 && os.Args[1] == edge.RestartHookCommand {
+		os.Exit(edge.RunRestartHook(os.Args[2:], os.Getenv, os.Stdout))
+	}
 	os.Exit(run(os.Args[1:]))
 }
 
@@ -265,7 +270,7 @@ func run(args []string) int {
 	}
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
-		Containers: edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}, RestartHelper: *actionHelper}
+		Containers: edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}, RestartHelper: *actionHelper, StateDir: *stateDir}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,

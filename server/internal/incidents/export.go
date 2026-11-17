@@ -22,11 +22,19 @@ func (s *Service) Incident(ctx context.Context, id int64) (Incident, error) {
 	return getIncident(ctx, s.pool, id)
 }
 
+// IncidentIn returns one incident as visible inside tx.
+func (s *Service) IncidentIn(ctx context.Context, tx pgx.Tx, id int64) (Incident, error) {
+	return getIncident(ctx, tx, id)
+}
+
 // NewIncident is an incident raised by a person or another module rather than by an alert.
 type NewIncident struct {
 	GroupKey, Title, Description, Severity, Service string
 	Labels                                          map[string]string
 	TimelineText                                    string
+	// Quiet keeps the creation off the notification channels (Change.Quiet); the incident is
+	// otherwise like any other.
+	Quiet bool
 }
 
 // Open creates the incident inside tx and runs the change hooks (ChangeCreated). When an incident with
@@ -65,7 +73,31 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if inc, err = getIncident(ctx, tx, id); err != nil {
 		return Incident{}, err
 	}
-	return inc, s.emit(ctx, tx, []Change{{Kind: ChangeCreated, Incident: inc}})
+	return inc, s.emit(ctx, tx, []Change{{Kind: ChangeCreated, Incident: inc, Quiet: in.Quiet}})
+}
+
+// ResolveSystem marks a firing or acknowledged incident resolved inside tx on the system's behalf,
+// with text on the timeline (kind "system"), and runs the change hooks (ChangeResolved, Quiet as
+// given). An incident already resolved or closed is left as it is.
+func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text string, quiet bool) error {
+	inc, err := lockIncident(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if inc.Status != StatusFiring && inc.Status != StatusAcknowledged {
+		return nil
+	}
+	if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
+		return err
+	}
+	if err := addTimeline(ctx, tx, id, "system", "", text); err != nil {
+		return err
+	}
+	inc, err = getIncident(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	return s.emit(ctx, tx, []Change{{Kind: ChangeResolved, Incident: inc, Quiet: quiet}})
 }
 
 // Act runs "acknowledge" or "resolve" on an incident for a person who is not at the console (the

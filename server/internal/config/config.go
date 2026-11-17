@@ -40,6 +40,7 @@ type Config struct {
 	Edge          Edge          `yaml:"edge"`
 	Features      Features      `yaml:"features"`
 	Deploy        Deploy        `yaml:"deploy"`
+	Restarts      Restarts      `yaml:"restarts"`
 
 	// Fixed by the platform image, not read from the file.
 	Listen  string `yaml:"-"` // address the HTTP server binds to
@@ -139,6 +140,24 @@ func (f Freshness) BySource() map[string]time.Duration {
 		}
 	}
 	return out
+}
+
+// Restart records of services, containers, pods and bare processes, kept RetentionDays days. An
+// abnormal restart (a crash, a signal, OOM, a watchdog timeout) opens an incident even when the
+// object came straight back: Single for one, resolved at once since it is up again; Loop when
+// LoopCount happen within LoopWindow or the service manager gives up, left open. Notify false keeps
+// that incident off the notification channels. A restart a person asked for opens none.
+type Restarts struct {
+	RetentionDays int             `yaml:"retention_days"`
+	Single        RestartIncident `yaml:"single"`
+	Loop          RestartIncident `yaml:"loop"`
+	LoopCount     int             `yaml:"loop_count"`
+	LoopWindow    time.Duration   `yaml:"loop_window"`
+}
+
+type RestartIncident struct {
+	Severity string `yaml:"severity"` // P1 (most severe) to P4
+	Notify   bool   `yaml:"notify"`
 }
 
 // Remote terminal: a session ends after IdleTimeout without keystrokes, its recording keeps at most
@@ -333,6 +352,8 @@ func Defaults() Config {
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5},
 		Deploy: Deploy{Project: "picus", Ports: Ports{HTTP: "5280", Grafana: "5281", OTLPGRPC: "4317", OTLPHTTP: "4318"},
 			Observability: Observability{Bundled: true, MetricsRetention: "30d"}},
+		Restarts: Restarts{RetentionDays: 90, Single: RestartIncident{Severity: "P4"}, Loop: RestartIncident{Severity: "P2", Notify: true},
+			LoopCount: 3, LoopWindow: 10 * time.Minute},
 
 		Listen: ":8080", DataDir: "/data", EdgeDir: "/usr/local/share/picus/edge",
 	}
@@ -567,6 +588,8 @@ func (c *Config) finish() error {
 		{"knowledge.embedding.batch", c.Knowledge.Embedding.Batch, 1, 128},
 		{"knowledge.embedding.concurrency", c.Knowledge.Embedding.Concurrency, 1, 4},
 		{"knowledge.trace_intervals", c.Knowledge.TraceIntervals, 1, 40},
+		{"restarts.retention_days", c.Restarts.RetentionDays, 1, 3650},
+		{"restarts.loop_count", c.Restarts.LoopCount, 2, 100},
 	} {
 		if n.value < n.lo || n.value > n.hi {
 			bad("%s 应在 %d–%d 之间：%d", n.key, n.lo, n.hi, n.value)
@@ -574,6 +597,16 @@ func (c *Config) finish() error {
 	}
 	if c.Knowledge.Embedding.TokensPerMinute < 0 {
 		bad("knowledge.embedding.tokens_per_minute 不能小于 0：%d", c.Knowledge.Embedding.TokensPerMinute)
+	}
+	if c.Restarts.LoopWindow <= 0 {
+		bad("restarts.loop_window 应大于 0：%s", c.Restarts.LoopWindow)
+	}
+	for key, value := range map[string]string{"restarts.single.severity": c.Restarts.Single.Severity, "restarts.loop.severity": c.Restarts.Loop.Severity} {
+		switch value {
+		case "P1", "P2", "P3", "P4":
+		default:
+			bad("%s 应为 P1、P2、P3 或 P4：%q", key, value)
+		}
 	}
 
 	d := &c.Deploy
