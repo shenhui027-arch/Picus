@@ -1,8 +1,10 @@
 package redact
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRedactsCredentials(t *testing.T) {
@@ -119,7 +121,7 @@ func BenchmarkRedactLargeResult(b *testing.B) {
 	}
 }
 
-// A result dense with credentials is the worst case: the expression runs on all of it.
+// A result dense with credentials: every line has several triggers that match.
 func BenchmarkRedactDense(b *testing.B) {
 	line := `{"user":"app","password":"p4ss-word","api_key":"k-1234567890","url":"https://u:secret@db:5432/x"}` + "\n"
 	text := strings.Repeat(line, 2<<20/len(line))
@@ -137,5 +139,94 @@ func TestFindsCredentialsAcrossALongLine(t *testing.T) {
 	got, n := Default().Redact(in)
 	if n != 3 || strings.Contains(got, `"one"`) || strings.Contains(got, `"two"`) || strings.Contains(got, "three") {
 		t.Fatalf("found %d", n)
+	}
+}
+
+// Cases from review: shapes that were missed, and lines that must stay as they are.
+func TestRedactsMoreShapes(t *testing.T) {
+	pemB64 := base64.StdEncoding.EncodeToString([]byte("-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n"))
+	long := strings.Repeat("a", 5000) + "TAILSECRET"
+	for _, c := range []struct{ in, want string }{
+		{`redis://:hunter2pw@redis:6379/0`, `redis://:[REDACTED]@redis:6379/0`},
+		{`{"SecretKey": "Gu5t9xQ"}`, `{"SecretKey": "[REDACTED]"}`},
+		{`SECRET_KEY=abc123 MINIO_SECRET_KEY=def456`, `SECRET_KEY=[REDACTED] MINIO_SECRET_KEY=[REDACTED]`},
+		{`AccountName=acct;AccountKey=abc==;EndpointSuffix=x`, `AccountName=acct;AccountKey=[REDACTED];EndpointSuffix=x`},
+		{`DB_PASS=hunter2 SMTP_PASS=x2y`, `DB_PASS=[REDACTED] SMTP_PASS=[REDACTED]`},
+		{`tls.key: ` + pemB64, `tls.key: [REDACTED]`},
+		{`client-key-data: abcdefgh12345678`, `client-key-data: [REDACTED]`},
+		{`data ` + pemB64 + ` end`, `data [REDACTED] end`},
+		{"-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----", "-----BEGIN PGP PRIVATE KEY BLOCK-----[REDACTED]-----END PGP PRIVATE KEY BLOCK-----"},
+		{`<password>hunter2</password>`, `<password>[REDACTED]</password>`},
+		{`<db.password>hunter2</db.password>`, `<db.password>[REDACTED]</db.password>`},
+		{`Cookie: SESSIONID=abc123`, `Cookie: [REDACTED]`},
+		{`mysqldump --password s3cret --user app`, `mysqldump --password [REDACTED] --user app`},
+		{`requirepass foobared`, `requirepass [REDACTED]`},
+		{`'password' => 'x1y2'`, `'password' => '[REDACTED]'`},
+		{"token: |\n  abcdef123456\n  ghijkl\nnext: 1", "token: |\n  [REDACTED]\nnext: 1"},
+		{"  key:\n    api_key: >-\n      line-one\n    other: x", "  key:\n    api_key: >-\n      [REDACTED]\n    other: x"},
+		{`{"password": 123456, "n": 1}`, `{"password": "[REDACTED]", "n": 1}`},
+		{`{"password":"hunter2-truncated`, `{"password":"[REDACTED]`},
+		{`password="` + long + `" next`, `password="[REDACTED]" next`},
+		{`password=` + long + ` next`, `password=[REDACTED] next`},
+		{`{"auths":{"reg":{"auth":"dXNlcjpwYXNz"}}}`, `{"auths":{"reg":{"auth":"[REDACTED]"}}}`},
+		{`https://acct.blob/c?sv=2020-08-04&sig=abc%2Bdef&se=1`, `https://acct.blob/c?sv=2020-08-04&sig=[REDACTED]&se=1`},
+		{`sk-0123456789abcdef0123456789abcdef`, `[REDACTED]`},
+		{`sk-proj-abc-def_ghi-jkl-mnop-qrstu`, `[REDACTED]`},
+	} {
+		got, n := Default().Redact(c.in)
+		if got != c.want || n == 0 {
+			t.Errorf("%q:\n got %q (%d)\nwant %q", c.in, got, n, c.want)
+		}
+	}
+	for _, in := range []string{
+		"  secret:\n    secretName: tls-certs",
+		"PASSWORD=\nHOME=/root",
+		`host sk-prod-mysql-master-01 is down`,
+		`pod sk-order-service-5f6d7c8b9-abcde restarted`,
+		`{"NextToken": "AAAA1234bbbb", "next_page_token": "x1", "continuation_token": "y2"}`,
+		`kube_secret_info{namespace="prod",secret="db-credentials"} 1`,
+		`Bearer authentication failed`,
+		`bypass=1 compass=north oauth=x signal=1 sort_key=3 partition_key: a`,
+		"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+	} {
+		if got, n := Default().Redact(in); got != in || n != 0 {
+			t.Errorf("%q became %q (%d)", in, got, n)
+		}
+	}
+	// Only the password of a nested block is masked; the lines around it stay.
+	in := "credentials:\n  username: admin\n  password: x1y2"
+	if got, _ := Default().Redact(in); got != "credentials:\n  username: admin\n  password: [REDACTED]" {
+		t.Errorf("nested: %q", got)
+	}
+}
+
+// What two rules both match is masked in one piece, whichever starts first.
+func TestOverlappingMatchesAreMerged(t *testing.T) {
+	r, err := New(Config{Builtin: true, Patterns: []string{`host=(\S{0,12})`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, n := r.Redact(`host=pg://u:hunter2secret@db`)
+	if strings.Contains(got, "secret") || strings.Contains(got, "hunter") || n != 1 {
+		t.Fatalf("%q %d", got, n)
+	}
+}
+
+// Inputs built to make the scan slow stay well within a second per megabyte.
+func TestPathologicalInputsStayFast(t *testing.T) {
+	for name, unit := range map[string]string{
+		"begin markers":        "-----BEGIN X\n",
+		"jwt starts":           "eyJhbGciOiJI.",
+		"key words":            "keykeykey",
+		"dense credentials":    `{"password":"p4ss","api_key":"k-1","url":"https://u:s@db/x"}` + "\n",
+		"unclosed private key": "-----BEGIN PRIVATE KEY-----\nabc\n",
+		"long key run":         strings.Repeat("a", 200) + "token=",
+	} {
+		text := strings.Repeat(unit, (1<<20)/len(unit))
+		start := time.Now()
+		Default().Redact(text)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: 1 MB took %s", name, took)
+		}
 	}
 }

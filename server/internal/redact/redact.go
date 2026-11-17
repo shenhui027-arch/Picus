@@ -1,27 +1,36 @@
 // Package redact masks credentials in text before it reaches a model or is stored: tool results,
-// action output, what a page shows. The rules are generic shapes (a key that names a credential and
-// its value, a bearer token, the password of a URL, a private key block, a JWT, the key formats of
-// the common clouds and code hosts), never a particular system. A rule replaces only the secret,
-// keeping the key name and what surrounds it, with Placeholder, and Redact counts what it replaced.
+// action output, what a page shows, alerts. The rules are generic shapes (a key that names a
+// credential and its value, a bearer token, the password of a URL, a private key block, a JWT, the
+// key formats of the common clouds and code hosts), never a particular system. A rule replaces only
+// the secret, keeping the key name and what surrounds it, with Placeholder, and Redact counts what it
+// replaced.
 //
-// All rules run as one regular expression, so a text is scanned once whatever its size, in time
-// linear in it (Go's regexp never backtracks). Trace IDs, hashes, UUIDs and plain numbers match no
+// The built-in rules are found from literal triggers (the word "password", "://", "-----BEGIN"…)
+// with a cheap look at what surrounds each; only the rules a trigger stands for are then tried,
+// anchored where the trigger says the match starts, on a bounded stretch. The cost follows the
+// triggers, not the size of the text, and no input makes it quadratic. Patterns of one's own have
+// no trigger and run once over the whole text. Trace IDs, hashes, UUIDs and plain numbers match no
 // rule: hex and digits alone are never taken for a secret.
 //
 // The package imports nothing of Picus, so any package may use it (the agent engine, the action
-// notices, an evaluation export).
+// notices, the MCP server, workflows, an evaluation export).
 package redact
 
 import (
+	"encoding/base64"
 	"fmt"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 )
 
 // Placeholder is what a secret is replaced with.
 const Placeholder = "[REDACTED]"
+
+// quotedPlaceholder replaces a bare JSON value (a number, say), so the JSON stays valid.
+const quotedPlaceholder = `"` + Placeholder + `"`
 
 // Config chooses the rules: the built-in ones (Builtin, less those named in Disabled) and Patterns
 // of one's own. A pattern replaces its first group when it has one, else all it matches; groups
@@ -34,29 +43,97 @@ type Config struct {
 
 // Rule names of the built-in rules, as Config.Disabled takes them.
 const (
-	RuleKeyValue   = "key_value"    // password=…, "api_key": "…", Authorization: Bearer …
+	RuleKeyValue   = "key_value"    // password=…, "api_key": "…", <password>…<, --password …, YAML blocks
 	RuleBearer     = "bearer"       // Bearer … anywhere
-	RuleURLPass    = "url_password" // scheme://user:pass@host
-	RulePrivateKey = "private_key"  // -----BEGIN … PRIVATE KEY----- blocks
+	RuleURLPass    = "url_password" // scheme://user:pass@host, scheme://:pass@host
+	RulePrivateKey = "private_key"  // PEM private key blocks, also base64-encoded as Kubernetes keeps them
 	RuleJWT        = "jwt"          // eyJ….eyJ….sig
 	RuleCloudKey   = "cloud_key"    // AKIA…, ghp_…, xoxb-…, AIza…, LTAI…, AKID…, sk-…, glpat-…
 )
 
-// credentialKey is the end of a key that names a credential; the key may have a prefix
-// (db_password, X-Api-Key, client_secret) but must end there: max_tokens or secretName do not.
-const credentialKey = `(?:password|passwd|pwd|secret|token|api[_\-]?key|access[_\-]?key|authorization|credentials?|private[_\-]?key)`
+// BuiltinRules lists the names of the built-in rules.
+func BuiltinRules() []string {
+	return []string{RuleKeyValue, RuleBearer, RuleURLPass, RulePrivateKey, RuleJWT, RuleCloudKey}
+}
 
-var builtins = []struct{ name, expr string }{
-	{RuleKeyValue, `(?i)(?P<k>[A-Za-z0-9_.-]*` + credentialKey + `)(?:\\?["'])?\s*[:=]\s*\[?\s*(?:` +
-		`\\"(?P<s>[^"\\]*)\\"` + // an escaped quote inside a JSON string
-		`|"(?:(?:Bearer|Basic|Digest|Token)\s+)?(?P<s>(?:[^"\\]|\\.)*)"|'(?P<s>[^']*)'` + // the scheme of a header stays
-		`|(?:Bearer|Basic|Digest|Token)\s+(?P<s>[^\s"',;}\]]+)` +
-		`|(?P<s>[^\s"',;&}\]\\{\[][^\s"',;&}\]\\]*))`}, // not an object or list: its own keys are looked at
-	{RuleBearer, `(?i)\bBearer\s+(?P<s>[A-Za-z0-9\-._~+/]{8,}=*)`},
-	{RuleURLPass, `\b[A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@"'<>]+:(?P<s>[^\s@/"'<>]+)@`},
-	{RulePrivateKey, `-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?P<s>[\s\S]*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)`},
-	{RuleJWT, `\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`},
-	{RuleCloudKey, `\b(?:` +
+// credentialWords end a key that names a credential. The key may have a prefix (db_password,
+// X-Api-Key, client_secret, tls.key) but must end there: max_tokens, secretName or sort_key do not.
+// pass, auth and sig count alone or after a separator only (DB_PASS, &sig=), never inside a word
+// (bypass, oauth, signal).
+const credentialWords = `(?:password|passwd|pwd|passphrase|secret|secret[_\-]?key|token|api[_\-]?key|access[_\-]?key|account[_\-]?key` +
+	`|(?:encryption|signing|master)[_\-]?key|private[_\-]?key|key[_\-]data|authorization|credentials?|cookie)`
+
+const keyAlternatives = `[A-Za-z0-9_.\-]{0,64}` + credentialWords + `|[A-Za-z0-9_.\-]{0,64}[_.\-](?:pass|auth)|[A-Za-z0-9_\-]{1,64}\.key|pass|auth|sig`
+
+const keyName = `(?P<k>` + keyAlternatives + `)`
+
+// value is what follows a key and its separator: quoted (a quote left open runs to the end of the
+// line), a header with its scheme, a YAML block (masked line by line, see blockLines), or bare.
+const value = `(?:` +
+	`\\"(?P<s>(?:[^"\\\n]|\\[^"\n])*)(?:\\")?` + // an escaped quote inside a JSON string
+	`|"(?:(?:Bearer|Basic|Digest|Token)[ \t]+)?(?P<s>(?:[^"\\\n]|\\.)*)"?` + // the scheme of a header stays
+	`|'(?P<s>[^'\n]*)'?` +
+	`|(?:Bearer|Basic|Digest|Token)[ \t]+(?P<s>[^\s"',;}\]]+)` +
+	`|(?P<blk>[|>][-+]?[0-9]?)[ \t]*(?:\r?\n|\z)` +
+	`|(?P<b>[^\s"',;&}\]\\{\[|>][^\s"',;&}\]\\]*))` // not an object or list: its own keys are looked at
+
+// A builtin is one expression of a rule, with the triggers that may start it.
+type builtin struct {
+	rule     string
+	expr     string
+	triggers []trigger
+	check    func(value string) bool // a match whose value fails it is not a secret; nil: all are
+	// keyed: the key is found and checked against keyRe apart, and expr matches what follows it.
+	keyed bool
+}
+
+// keyRe is the whole of a key that names a credential.
+var keyRe = regexp.MustCompile(`^(?i:` + keyAlternatives + `)$`)
+
+// A trigger is a lower-case literal one of which every match of an expression holds near its start,
+// with a cheap test of what is around it and where the match then starts.
+type trigger struct {
+	word  string
+	ok    func(lower string, p int) bool // p: where word starts in lower; nil: always
+	start func(lower string, p int) int  // nil: at p
+}
+
+var keyTriggerWords = []string{"pass", "pwd", "secret", "token", "key", "auth", "credential", "cookie", "sig"}
+
+func keyTriggers(ok func(string, int) bool, start func(string, int) int) []trigger {
+	ts := make([]trigger, len(keyTriggerWords))
+	for i, w := range keyTriggerWords {
+		ts[i] = trigger{w, ok, start}
+	}
+	return ts
+}
+
+func wordTriggers(words ...string) []trigger {
+	ts := make([]trigger, len(words))
+	for i, w := range words {
+		ts[i] = trigger{w, wordStart, nil}
+	}
+	return ts
+}
+
+var builtins = []builtin{
+	// key: value, key=value, "key": "value", 'key' => 'value', key: |\n  block
+	{RuleKeyValue, `(?i)(?:\\?["'])?[ \t]*(?:=>|[:=])[ \t]*\[?[ \t]*` + value, keyTriggers(keyFollows, nil), nil, true},
+	// <password>value</password>
+	{RuleKeyValue, `(?i)<` + keyName + `>(?P<s>[^<\n]+)</`, keyTriggers(xmlFollows, xmlStart), nil, false},
+	// --password value (a command line)
+	{RuleKeyValue, `(?i)--` + keyName + `[ \t]+(?P<s>[^\s\-"'][^\s"']*)`, keyTriggers(flagFollows, flagStart), nil, false},
+	// requirepass value (a configuration file of a key-value store)
+	{RuleKeyValue, `(?i)(?:requirepass|masterauth)[ \t]+(?P<s>[^\s"']+)`, wordTriggers("requirepass", "masterauth"), nil, false},
+	{RuleBearer, `(?i)bearer[ \t]+(?P<s>[A-Za-z0-9\-._~+/]{8,}=*)`, wordTriggers("bearer"), tokenLike, false},
+	// The user may be empty (redis://:pass@host).
+	{RuleURLPass, `[A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@"'<>]*:(?P<s>[^\s@/"'<>]+)@`, []trigger{{"://", userinfoFollows, schemeStart}}, nil, false},
+	{RulePrivateKey, `-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?P<s>[\s\S]*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)`,
+		[]trigger{{"-----begin", privateKeyFollows, nil}}, nil, false},
+	// The same block base64-encoded, as Kubernetes secrets and kubeconfig keep it.
+	{RulePrivateKey, `LS0tLS1CRUdJTi[A-Za-z0-9+/]{16,}={0,2}`, wordTriggers("ls0tls1crudjti"), encodedPrivateKey, false},
+	{RuleJWT, `eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`, wordTriggers("eyj"), nil, false},
+	{RuleCloudKey, `(?:` +
 		`(?:AKIA|ASIA)[0-9A-Z]{16}` + // AWS access key id
 		`|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}` + // GitHub
 		`|glpat-[0-9A-Za-z_\-]{20,}` + // GitLab
@@ -64,47 +141,347 @@ var builtins = []struct{ name, expr string }{
 		`|AIza[0-9A-Za-z\-_]{35}` + // Google API key
 		`|LTAI[0-9A-Za-z]{12,20}` + // Alibaba Cloud AccessKey ID
 		`|AKID[0-9A-Za-z]{13,40}` + // Tencent Cloud SecretId
-		`|sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{20,}` + // model service API keys
+		// Model service API keys: a dash only after a known kind, so host and pod names
+		// starting with sk- are not taken.
+		`|sk-(?:(?:ant|proj|svcacct)-[A-Za-z0-9_\-]{20,}|[A-Za-z0-9]{20,})` +
 		`|(?:sk|rk)_live_[0-9A-Za-z]{16,}` + // payment service live keys
-		`)\b`},
+		`)\b`,
+		wordTriggers("akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xox", "aiza", "ltai", "akid", "sk-", "sk_live_", "rk_live_"), nil, false},
 }
 
-// BuiltinRules lists the names of the built-in rules.
-func BuiltinRules() []string {
-	names := make([]string, len(builtins))
-	for i, b := range builtins {
-		names[i] = b.name
-	}
-	return names
+// windowAfter bounds the stretch a match is tried on; a value that runs past it is masked to its
+// end all the same (extend).
+const windowAfter = 4 << 10
+
+// rule is one compiled expression.
+type rule struct {
+	name     string
+	re       *regexp.Regexp // anchored for a built-in rule
+	triggers []trigger      // none: re runs over the whole text
+	secret   []int          // groups to replace; none: the whole match
+	bare     int            // the bare value group, 0 when none
+	block    int            // the YAML block marker group, 0 when none
+	key      int            // the key group, 0 when none
+	check    func(string) bool
+	keyRe    *regexp.Regexp // set when the key is checked apart (builtin.keyed)
 }
 
-// A trigger is a lower-case word one of which every match of a built-in rule holds near its start,
-// with a cheap test of what is around it: the full expression only runs on the text around the
-// triggers that pass (windows), so prose that merely says "passed" or "token" costs a byte scan.
-type trigger struct {
-	word string
-	ok   func(lower string, p int) bool // p: where word starts in lower
-	back func(lower string, p int) int  // where the match starts, when before the word
+// Redactor masks what its rules match. The zero value and nil mask nothing.
+type Redactor struct {
+	rules []rule
+	// words are the trigger words of the built-in rules; first[c] lists those starting with byte c
+	// and byWord the rules of each, so the text is scanned for all of them in one pass.
+	words  []string
+	first  [256][]int
+	byWord map[string][]int
 }
 
-var triggers = func() []trigger {
-	var ts []trigger
-	for _, w := range []string{"pass", "pwd", "secret", "token", "key", "authoriz", "credential"} {
-		ts = append(ts, trigger{w, keyFollows, keyStart})
+// New builds the redactor cfg describes. An unknown rule name or a pattern that does not compile
+// is an error naming it.
+func New(cfg Config) (*Redactor, error) {
+	known := BuiltinRules()
+	for _, name := range cfg.Disabled {
+		if !slices.Contains(known, name) {
+			return nil, fmt.Errorf("redaction: unknown built-in rule %q (known: %s)", name, strings.Join(known, ", "))
+		}
 	}
-	ts = append(ts,
-		trigger{"bearer", wordStart, nil},
-		trigger{"://", userinfoFollows, schemeStart},
-		trigger{"-----begin", nil, nil},
-		trigger{"eyj", wordStart, nil},
-	)
-	for _, w := range []string{"akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xox", "aiza", "ltai", "akid", "sk-", "sk_live_", "rk_live_"} {
-		ts = append(ts, trigger{w, wordStart, nil})
+	r := &Redactor{byWord: map[string][]int{}}
+	if cfg.Builtin {
+		for _, b := range builtins {
+			if slices.Contains(cfg.Disabled, b.rule) {
+				continue
+			}
+			re := regexp.MustCompile(`^(?:` + b.expr + `)`)
+			ru := groups(rule{name: b.rule, re: re, triggers: b.triggers, check: b.check}, false)
+			if b.keyed {
+				ru.keyRe = keyRe
+			}
+			r.rules = append(r.rules, ru)
+			for _, t := range b.triggers {
+				if _, seen := r.byWord[t.word]; !seen {
+					r.first[t.word[0]] = append(r.first[t.word[0]], len(r.words))
+					r.words = append(r.words, t.word)
+				}
+				r.byWord[t.word] = append(r.byWord[t.word], len(r.rules)-1)
+			}
+		}
 	}
-	return ts
-}()
+	for i, p := range cfg.Patterns {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return nil, fmt.Errorf("redaction: pattern %d %q: %w", i+1, p, err)
+		}
+		r.rules = append(r.rules, groups(rule{name: fmt.Sprintf("pattern_%d", i+1), re: re}, true))
+	}
+	return r, nil
+}
 
-// keyFollows: the word ends a key (more name characters, then a quote, spaces and : or =).
+// groups finds the named groups of ru: s (and b, the bare value) are replaced, blk marks a YAML
+// block, k is the key. A custom pattern without them has its first group replaced.
+func groups(ru rule, custom bool) rule {
+	for g, name := range ru.re.SubexpNames() {
+		switch name {
+		case "s":
+			ru.secret = append(ru.secret, g)
+		case "b":
+			ru.secret, ru.bare = append(ru.secret, g), g
+		case "blk":
+			ru.block = g
+		case "k":
+			ru.key = g
+		}
+	}
+	if custom && len(ru.secret) == 0 && ru.re.NumSubexp() > 0 {
+		ru.secret = []int{1}
+	}
+	return ru
+}
+
+// span is a stretch of the text to replace, and with what.
+type span struct {
+	from, to int
+	with     string
+}
+
+// Redact returns s with every secret replaced by Placeholder, and how many it replaced.
+func (r *Redactor) Redact(s string) (string, int) {
+	if r == nil || len(r.rules) == 0 || s == "" {
+		return s, 0
+	}
+	var spans []span
+	if len(r.words) > 0 {
+		spans = r.triggered(s, spans)
+	}
+	for i := range r.rules {
+		if r.rules[i].triggers == nil {
+			for _, m := range r.rules[i].re.FindAllStringSubmatchIndex(s, -1) {
+				spans = r.rules[i].collect(s, 0, len(s), m, -1, -1, spans)
+			}
+		}
+	}
+	if len(spans) == 0 {
+		return s, 0
+	}
+	// Rules may overlap: what any of them would replace is replaced, in one piece.
+	sort.SliceStable(spans, func(i, j int) bool { return spans[i].from < spans[j].from })
+	merged := spans[:1]
+	for _, sp := range spans[1:] {
+		last := &merged[len(merged)-1]
+		if sp.from < last.to {
+			if sp.to > last.to {
+				last.to = sp.to
+			}
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, sp := range merged {
+		b.WriteString(s[last:sp.from])
+		b.WriteString(sp.with)
+		last = sp.to
+	}
+	b.WriteString(s[last:])
+	return b.String(), len(merged)
+}
+
+// triggered finds the spans of the built-in rules: each is tried where one of its triggers says it
+// starts, anchored, once per start.
+func (r *Redactor) triggered(s string, spans []span) []span {
+	lower := asciiLower(s)
+	var ends []int // where the "-----end" markers are, found once when first needed
+	endsFound := false
+	type candidate struct{ start, end, rule, key0, key1 int }
+	var cs []candidate
+	for p := 0; p < len(lower); p++ {
+		for _, wi := range r.first[lower[p]] {
+			word := r.words[wi]
+			if !strings.HasPrefix(lower[p:], word) {
+				continue
+			}
+			for _, ri := range r.byWord[word] {
+				ru := &r.rules[ri]
+				t := ru.triggerOf(word)
+				if t.ok != nil && !t.ok(lower, p) {
+					continue
+				}
+				c := candidate{start: p, rule: ri, key0: -1, key1: -1}
+				if t.start != nil {
+					c.start = t.start(lower, p)
+				}
+				if ru.keyRe != nil {
+					// The key is checked here on its own; the expression starts after it.
+					c.key0, c.key1 = keyStart(lower, p), keyEnd(lower, p)
+					if !ru.keyRe.MatchString(lower[c.key0:c.key1]) {
+						continue
+					}
+					c.start = c.key1
+				}
+				c.end = min(len(s), c.start+windowAfter)
+				if word == "-----begin" {
+					if !endsFound {
+						ends, endsFound = markerEnds(lower), true
+					}
+					c.end = len(s)
+					if k := sort.SearchInts(ends, p); k < len(ends) {
+						c.end = min(len(s), ends[k]+64)
+					}
+				}
+				cs = append(cs, c)
+			}
+		}
+	}
+	slices.SortFunc(cs, func(a, b candidate) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return a.rule - b.rule
+	})
+	cs = slices.Compact(cs)
+	covered := 0
+	for _, c := range cs {
+		if c.start < covered {
+			continue
+		}
+		ru := &r.rules[c.rule]
+		m := ru.re.FindStringSubmatchIndex(s[c.start:c.end])
+		if m == nil {
+			continue
+		}
+		before := len(spans)
+		spans = ru.collect(s, c.start, c.end, m, c.key0, c.key1, spans)
+		if len(spans) > before {
+			covered = c.start + m[1]
+			if last := spans[len(spans)-1].to; last > covered {
+				covered = last
+			}
+		}
+	}
+	return spans
+}
+
+// triggerOf is the trigger of ru for word.
+func (ru *rule) triggerOf(word string) trigger {
+	for _, t := range ru.triggers {
+		if t.word == word {
+			return t
+		}
+	}
+	return trigger{word: word}
+}
+
+// collect adds the spans to replace of match m, found in s[from:end]; key0:key1 is the key when the
+// rule checked it apart (-1: the key group of m, if any).
+func (ru *rule) collect(s string, from, end int, m []int, key0, key1 int, out []span) []span {
+	if key0 < 0 && ru.key > 0 && m[2*ru.key] >= 0 {
+		key0, key1 = from+m[2*ru.key], from+m[2*ru.key+1]
+	}
+	if ru.block > 0 && m[2*ru.block] >= 0 {
+		// key: |  — the secret is the block of lines indented under the key.
+		lineStart := strings.LastIndexByte(s[:from], '\n') + 1
+		if a, b := blockLines(s, from+m[1], indentOf(s[lineStart:])); a < b {
+			out = append(out, span{a, b, Placeholder})
+		}
+		return out
+	}
+	found := []span{{from + m[0], from + m[1], Placeholder}}
+	if len(ru.secret) > 0 {
+		found = found[:0]
+		for _, g := range ru.secret {
+			if m[2*g] < 0 {
+				continue
+			}
+			sp := span{from + m[2*g], from + m[2*g+1], Placeholder}
+			if g == ru.bare && jsonKey(s, key0, key1, sp.from) {
+				sp.with = quotedPlaceholder
+			}
+			found = append(found, sp)
+		}
+	}
+	key := ""
+	if key0 >= 0 {
+		key = strings.ToLower(s[key0:key1])
+	}
+	for _, sp := range found {
+		// A value cut by the end of the stretch it was tried on runs on to its own end.
+		if sp.to == end && end < len(s) {
+			sp.to = valueEnd(s, end)
+		}
+		v := s[sp.from:sp.to]
+		if !secretLike(v) || ru.check != nil && !ru.check(v) || notASecret(key, v) {
+			continue
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
+// jsonKey reports a key (k0:k1) written in double quotes and followed by a colon, as JSON has it:
+// its bare value (a number, say), starting at at, is replaced by a quoted placeholder so the JSON
+// stays valid.
+func jsonKey(s string, k0, k1, at int) bool {
+	return k0 > 0 && s[k0-1] == '"' && k1 < at && s[k1] == '"' && strings.Contains(s[k1:at], ":")
+}
+
+// valueEnd is where a value that starts before i ends: at the first quote, separator or space.
+func valueEnd(s string, i int) int {
+	if j := strings.IndexAny(s[i:], "\"'\n\r\t ,;&}]<"); j >= 0 {
+		return i + j
+	}
+	return len(s)
+}
+
+// blockLines is the YAML block after from: the lines indented deeper than the key's (indent), as
+// one stretch without the leading spaces of the first and the newline of the last.
+func blockLines(s string, from, indent int) (int, int) {
+	start, end := -1, -1
+	for i := from; i < len(s); {
+		next := strings.IndexByte(s[i:], '\n')
+		line := s[i:]
+		if next >= 0 {
+			line = s[i : i+next]
+		}
+		if strings.TrimSpace(line) != "" {
+			if indentOf(line) <= indent {
+				break
+			}
+			if start < 0 {
+				start = i + indentOf(line)
+			}
+			end = i + len(strings.TrimRight(line, "\r"))
+		}
+		if next < 0 {
+			break
+		}
+		i += next + 1
+	}
+	return start, end
+}
+
+// indentOf counts the spaces and tabs a line starts with.
+func indentOf(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
+}
+
+// markerEnds are where the "-----end" markers of lower are, in order.
+func markerEnds(lower string) []int {
+	var ends []int
+	for i := 0; ; {
+		j := strings.Index(lower[i:], "-----end")
+		if j < 0 {
+			return ends
+		}
+		ends = append(ends, i+j)
+		i += j + len("-----end")
+	}
+}
+
+// keyFollows: the word ends a key (more name characters, then a quote, spaces and : = or =>).
 func keyFollows(lower string, p int) bool {
 	i, end := p, min(len(lower), p+64)
 	for i < end && keyByte(lower[i]) {
@@ -122,6 +499,54 @@ func keyFollows(lower string, p int) bool {
 	return i < end && (lower[i] == ':' || lower[i] == '=')
 }
 
+// keyStart is where the key a credential word is in begins (db_password, X-Api-Key), at most 64
+// characters back, as far as the expressions look.
+func keyStart(lower string, p int) int {
+	for floor := max(0, p-64); p > floor && keyByte(lower[p-1]); {
+		p--
+	}
+	return p
+}
+
+// keyEnd is where the key a credential word is in ends, at most 64 characters on.
+func keyEnd(lower string, p int) int {
+	for ceil := min(len(lower), p+64); p < ceil && keyByte(lower[p]); {
+		p++
+	}
+	return p
+}
+
+// xmlFollows: the word ends the name of an element opened just before it.
+func xmlFollows(lower string, p int) bool {
+	k := keyStart(lower, p)
+	i := p
+	for i < len(lower) && i < p+64 && keyByte(lower[i]) {
+		i++
+	}
+	return k > 0 && lower[k-1] == '<' && i < len(lower) && lower[i] == '>'
+}
+
+func xmlStart(lower string, p int) int { return keyStart(lower, p) - 1 }
+
+// flagFollows: the word ends a command-line flag (--password) given its value after a space.
+func flagFollows(lower string, p int) bool {
+	i := p
+	for i < len(lower) && i < p+64 && keyByte(lower[i]) {
+		i++
+	}
+	return strings.HasPrefix(lower[flagStart(lower, p):], "--") && i < len(lower) && (lower[i] == ' ' || lower[i] == '\t')
+}
+
+// flagStart is where the dashes of the flag the word is in begin (the name scanned back over takes
+// them in, as - is a name character).
+func flagStart(lower string, p int) int {
+	k := keyStart(lower, p)
+	for k < p && lower[k] == '-' {
+		k++
+	}
+	return max(0, k-2)
+}
+
 // userinfoFollows: an @ comes before the end of the authority of the URL.
 func userinfoFollows(lower string, p int) bool {
 	for i, end := p+3, min(len(lower), p+3+256); i < end; i++ {
@@ -135,256 +560,71 @@ func userinfoFollows(lower string, p int) bool {
 	return false
 }
 
-// wordStart: the word does not continue one before it.
-func wordStart(lower string, p int) bool {
-	return p == 0 || !(lower[p-1] >= 'a' && lower[p-1] <= 'z' || lower[p-1] >= '0' && lower[p-1] <= '9' || lower[p-1] == '_')
-}
-
-const (
-	windowAfter = 4 << 10 // a value longer than this is cut
-)
-
-type rule struct {
-	name   string
-	group  int   // the group of the whole rule in its expression
-	secret []int // its groups to replace; none: the whole match
-	key    int   // its key group (key_value), 0 when none
-}
-
-// set is rules joined in one expression.
-type set struct {
-	re    *regexp.Regexp
-	rules []rule
-	// anchored is re anchored at its start, for rules tried where their triggers are (the built-in
-	// ones); nil: re runs on the whole text (patterns of one's own, which have no triggers).
-	anchored *regexp.Regexp
-}
-
-// Redactor masks what its rules match. The zero value and nil mask nothing.
-type Redactor struct {
-	sets []set
-}
-
-// New builds the redactor cfg describes. An unknown rule name or a pattern that does not compile
-// is an error naming it.
-func New(cfg Config) (*Redactor, error) {
-	known := BuiltinRules()
-	for _, name := range cfg.Disabled {
-		if !contains(known, name) {
-			return nil, fmt.Errorf("redaction: unknown built-in rule %q (known: %s)", name, strings.Join(known, ", "))
-		}
-	}
-	r := &Redactor{}
-	if cfg.Builtin {
-		var names, exprs []string
-		for _, b := range builtins {
-			if !contains(cfg.Disabled, b.name) {
-				names, exprs = append(names, b.name), append(exprs, b.expr)
-			}
-		}
-		if s, err := newSet(names, exprs, false); err != nil {
-			return nil, err
-		} else if s != nil {
-			s.anchored = regexp.MustCompile(`^(?:` + s.re.String() + `)`)
-			r.sets = append(r.sets, *s)
-		}
-	}
-	var names, exprs []string
-	for i, p := range cfg.Patterns {
-		if strings.TrimSpace(p) == "" {
-			continue
-		}
-		if _, err := regexp.Compile(p); err != nil {
-			return nil, fmt.Errorf("redaction: pattern %d %q: %w", i+1, p, err)
-		}
-		names, exprs = append(names, fmt.Sprintf("pattern_%d", i+1)), append(exprs, p)
-	}
-	s, err := newSet(names, exprs, true)
-	if err != nil {
-		return nil, err
-	}
-	if s != nil {
-		r.sets = append(r.sets, *s)
-	}
-	return r, nil
-}
-
-// newSet joins exprs in one expression; nil when there are none. A custom expression without
-// groups named s has its first group replaced, or all it matches.
-func newSet(names, exprs []string, custom bool) (*set, error) {
-	if len(exprs) == 0 {
-		return nil, nil
-	}
-	parts := make([]string, len(exprs))
-	for i, e := range exprs {
-		parts[i] = "(" + e + ")"
-	}
-	re, err := regexp.Compile(strings.Join(parts, "|"))
-	if err != nil {
-		return nil, fmt.Errorf("redaction: %w", err)
-	}
-	s := &set{re: re}
-	groupNames := re.SubexpNames()
-	group := 1
-	for i, e := range exprs {
-		own := regexp.MustCompile(e).NumSubexp()
-		ru := rule{name: names[i], group: group}
-		for g := group + 1; g <= group+own; g++ {
-			switch groupNames[g] {
-			case "s":
-				ru.secret = append(ru.secret, g)
-			case "k":
-				ru.key = g
-			}
-		}
-		if custom && len(ru.secret) == 0 && own > 0 {
-			ru.secret = []int{group + 1}
-		}
-		s.rules = append(s.rules, ru)
-		group += own + 1
-	}
-	return s, nil
-}
-
-// Redact returns s with every secret replaced by Placeholder, and how many it replaced.
-func (r *Redactor) Redact(s string) (string, int) {
-	if r == nil || len(r.sets) == 0 || s == "" {
-		return s, 0
-	}
-	var spans [][2]int
-	for i := range r.sets {
-		spans = r.sets[i].spans(s, spans)
-	}
-	if len(spans) == 0 {
-		return s, 0
-	}
-	slices.SortStableFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
-	var b strings.Builder
-	b.Grow(len(s))
-	last, n := 0, 0
-	for _, sp := range spans {
-		if sp[0] < last {
-			continue // overlaps a span already replaced
-		}
-		b.WriteString(s[last:sp[0]])
-		b.WriteString(Placeholder)
-		last = sp[1]
-		n++
-	}
-	b.WriteString(s[last:])
-	return b.String(), n
-}
-
-// spans adds to out the spans of s to replace.
-func (st *set) spans(s string, out [][2]int) [][2]int {
-	if st.anchored == nil {
-		for _, m := range st.re.FindAllStringSubmatchIndex(s, -1) {
-			out = st.collect(s, 0, m, out)
-		}
-		return out
-	}
-	// The built-in rules start where their trigger says: each is tried there alone, anchored, on a
-	// stretch long enough for any value, so the cost follows the triggers, not the text.
-	last := 0
-	for _, c := range candidates(s) {
-		if c[0] < last {
-			continue
-		}
-		m := st.anchored.FindStringSubmatchIndex(s[c[0]:c[1]])
-		if m == nil {
-			continue
-		}
-		out = st.collect(s, c[0], m, out)
-		last = c[0] + m[1]
-	}
-	return out
-}
-
-// collect adds the spans to replace of match m, found in s from offset from.
-func (st *set) collect(s string, from int, m []int, out [][2]int) [][2]int {
-	ru := st.ruleOf(m)
-	if ru == nil {
-		return out
-	}
-	found := [][2]int{{m[0], m[1]}}
-	if len(ru.secret) > 0 {
-		found = found[:0]
-		for _, g := range ru.secret {
-			if m[2*g] >= 0 {
-				found = append(found, [2]int{m[2*g], m[2*g+1]})
-			}
-		}
-	}
-	for _, sp := range found {
-		value := s[from+sp[0] : from+sp[1]]
-		if !secretLike(value) || ru.key > 0 && m[2*ru.key] >= 0 && pathOfPwd(keyAt(s, from+m[2*ru.key], from+m[2*ru.key+1]), value) {
-			continue
-		}
-		out = append(out, [2]int{from + sp[0], from + sp[1]})
-	}
-	return out
-}
-
-// ruleOf is the rule whose group took part in match m.
-func (st *set) ruleOf(m []int) *rule {
-	for i := range st.rules {
-		if g := st.rules[i].group; m[2*g] >= 0 {
-			return &st.rules[i]
-		}
-	}
-	return nil
-}
-
-// candidates are where a built-in rule may start in s, in order, each with the end of the stretch
-// it is tried on: the start of the key or URL a trigger is in, else the trigger itself.
-func candidates(s string) [][2]int {
-	lower := asciiLower(s)
-	var cs [][2]int
-	for _, tr := range triggers {
-		t := tr.word
-		for i := 0; ; {
-			j := strings.Index(lower[i:], t)
-			if j < 0 {
-				break
-			}
-			p := i + j
-			i = p + len(t)
-			if tr.ok != nil && !tr.ok(lower, p) {
-				continue
-			}
-			start := p
-			if tr.back != nil {
-				start = tr.back(lower, p)
-			}
-			end := min(len(s), p+windowAfter)
-			if t == "-----begin" {
-				if k := strings.Index(lower[p:], "-----end"); k >= 0 {
-					end = max(end, min(len(s), p+k+64))
-				} else {
-					end = len(s)
-				}
-			}
-			cs = append(cs, [2]int{start, end})
-		}
-	}
-	slices.SortFunc(cs, func(a, b [2]int) int { return a[0] - b[0] })
-	return slices.CompactFunc(cs, func(a, b [2]int) bool { return a[0] == b[0] })
-}
-
-// keyStart is where the key a credential word is in begins (db_password, X-Api-Key).
-func keyStart(lower string, p int) int {
-	for p > 0 && keyByte(lower[p-1]) {
-		p--
-	}
-	return p
-}
-
 // schemeStart is where the scheme of the URL whose "://" is at p begins.
 func schemeStart(lower string, p int) int {
 	for p > 0 && (lower[p-1] >= 'a' && lower[p-1] <= 'z' || lower[p-1] >= '0' && lower[p-1] <= '9' || lower[p-1] == '+' || lower[p-1] == '.' || lower[p-1] == '-') {
 		p--
 	}
 	return p
+}
+
+// privateKeyFollows: the marker opens a private key.
+func privateKeyFollows(lower string, p int) bool {
+	head := lower[p:min(len(lower), p+64)]
+	end := strings.Index(head[len("-----begin"):], "-----")
+	return end >= 0 && strings.Contains(head[:len("-----begin")+end], "private key")
+}
+
+// wordStart: the word does not continue one before it.
+func wordStart(lower string, p int) bool {
+	return p == 0 || !(lower[p-1] >= 'a' && lower[p-1] <= 'z' || lower[p-1] >= '0' && lower[p-1] <= '9' || lower[p-1] == '_')
+}
+
+// tokenLike: a bearer token has a digit or punctuation in it, or is long; "Bearer authentication
+// failed" names none.
+func tokenLike(v string) bool {
+	return len(v) >= 16 || strings.ContainsAny(v, "0123456789._-/+")
+}
+
+// encodedPrivateKey: base64 whose start decodes to a private key marker.
+func encodedPrivateKey(v string) bool {
+	head := v[:min(len(v), 64)]
+	head = head[:len(head)/4*4]
+	decoded, err := base64.StdEncoding.DecodeString(head)
+	return err == nil && strings.Contains(string(decoded), "PRIVATE KEY")
+}
+
+// notASecret reports the values of credential-named keys that are not credentials: PWD (the working
+// directory), the paging token of a listing (which the model needs to read on), and a secret's name
+// as a resource (secret="db-credentials" in a metric's labels).
+func notASecret(key, v string) bool {
+	switch {
+	case key == "pwd" || key == "oldpwd":
+		return strings.HasPrefix(v, "/") || strings.HasPrefix(v, "~")
+	case strings.HasSuffix(key, "token"):
+		for _, p := range []string{"next", "page", "continuation", "cursor", "sync", "resume"} {
+			if strings.HasPrefix(key, p) {
+				return true
+			}
+		}
+	case key == "secret":
+		return resourceName(v)
+	}
+	return false
+}
+
+// resourceName: lower-case letters and digits joined by dashes, as names of resources are.
+func resourceName(v string) bool {
+	if !strings.Contains(v, "-") || strings.HasPrefix(v, "-") || strings.HasSuffix(v, "-") {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // asciiLower lower-cases the ASCII letters of s, keeping every byte where it is.
@@ -403,7 +643,7 @@ func asciiLower(s string) string {
 func secretLike(v string) bool {
 	v = strings.TrimSpace(v)
 	switch strings.ToLower(v) {
-	case "", "null", "nil", "none", "true", "false", "undefined", strings.ToLower(Placeholder), "<redacted>", "redacted":
+	case "", "null", "nil", "none", "true", "false", "undefined", strings.ToLower(Placeholder), strings.ToLower(quotedPlaceholder), "<redacted>", "redacted":
 		return false
 	}
 	if masked(v) || strings.HasPrefix(v, "${") || strings.HasPrefix(v, "{{") {
@@ -412,20 +652,16 @@ func secretLike(v string) bool {
 	return true
 }
 
-// pathOfPwd reports the one value of a key named like a credential that is not one: PWD, the
-// working directory, which an environment listing shows as a path.
-func pathOfPwd(key, value string) bool {
-	k := strings.ToLower(key)
-	return (k == "pwd" || k == "oldpwd") && (strings.HasPrefix(value, "/") || strings.HasPrefix(value, "~"))
+// masked reports a value already masked: only asterisks or bullets, or three or more x.
+func masked(v string) bool {
+	if strings.Trim(v, "*•") == "" {
+		return true
+	}
+	return len(v) >= 3 && strings.Trim(v, "xX") == ""
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+func keyByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-'
 }
 
 var builtinOnly = func() *Redactor {
@@ -455,24 +691,3 @@ func SetDefault(r *Redactor) {
 // String masks s with the redactor of the process; for any package that stores or sends text it
 // did not write (an evaluation export, a notice).
 func String(s string) (string, int) { return Default().Redact(s) }
-
-// masked reports a value already masked: only asterisks or bullets, or three or more x.
-func masked(v string) bool {
-	if strings.Trim(v, "*•") == "" {
-		return true
-	}
-	return len(v) >= 3 && strings.Trim(v, "xX") == ""
-}
-
-// keyAt is the whole key whose credential word is s[from:to]: the word with the name characters
-// before it (OLDPWD, db_password).
-func keyAt(s string, from, to int) string {
-	for from > 0 && keyByte(s[from-1]) {
-		from--
-	}
-	return s[from:to]
-}
-
-func keyByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-'
-}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -532,5 +534,25 @@ func TestOperatorCannotSaveEnabledWorkflow(t *testing.T) {
 	}
 	if _, err := e.m.save(ctx, adminUser, w.ID, "wf", "", def, nil); err != nil {
 		t.Fatalf("admin saving an enabled workflow: %v", err)
+	}
+}
+
+// What a query step's tool returns is masked before it is stored, and before a later step puts it
+// into a prompt or a notification; so is the message of a tool that failed.
+func TestQueryOutputIsRedacted(t *testing.T) {
+	leaky := func(content string, err error) *Module {
+		return &Module{log: slog.New(slog.NewTextHandler(io.Discard, nil)), deps: Deps{Tools: []agent.Tool{{Name: "read", MinRole: "viewer",
+			Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+				return agent.ToolResult{Content: content, Summary: "dsn https://u:p4ss@h/"}, err
+			}}}}}
+	}
+	out := leaky(`{"password":"hunter2","n":1}`, nil).runQuery(context.Background(), QueryConfig{Tool: "read"})
+	raw, _ := json.Marshal(out.output)
+	if out.status != StepSucceeded || strings.Contains(string(raw), "hunter2") || strings.Contains(string(raw), "p4ss") || !strings.Contains(string(raw), `"n":1`) {
+		t.Fatalf("output %s", raw)
+	}
+	failed := leaky("", &agent.UserError{Message: "登录失败 password=s3cret"}).runQuery(context.Background(), QueryConfig{Tool: "read"})
+	if text := fmt.Sprintf("%+v", failed); strings.Contains(text, "s3cret") || !strings.Contains(text, "登录失败") {
+		t.Fatalf("failure %s", text)
 	}
 }

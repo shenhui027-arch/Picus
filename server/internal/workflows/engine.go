@@ -18,6 +18,7 @@ import (
 	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/notify"
+	"picus/internal/redact"
 )
 
 // How a run moves.
@@ -581,12 +582,18 @@ func (m *Module) runQuery(ctx context.Context, cfg QueryConfig) outcome {
 			return failed("bad_input", map[string]any{"field": "args"})
 		}
 		result, err := tool.Run(ctx, workflowUser, raw)
+		// What a tool returns is masked before it is stored and before later steps put it into a
+		// prompt or a notification, as the agent engine masks it for a model.
+		result.Content, _ = redact.String(result.Content)
+		result.Summary, _ = redact.String(result.Summary)
 		var userErr *agent.UserError
 		if errors.As(err, &userErr) {
-			return failed("tool_error", map[string]any{"message": userErr.Message})
+			message, _ := redact.String(userErr.Message)
+			return failed("tool_error", map[string]any{"message": message})
 		}
 		if err != nil {
-			m.log.Error("workflow query failed", "tool", tool.Name, "error", err)
+			logged, _ := redact.String(err.Error())
+			m.log.Error("workflow query failed", "tool", tool.Name, "error", logged)
 			return failed("internal", nil)
 		}
 		var data any

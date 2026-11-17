@@ -19,6 +19,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/redact"
 )
 
 const (
@@ -121,12 +122,17 @@ func (m *Module) mcpServer(user auth.User) *sdk.Server {
 			res, err := t.Run(ctx, user, args)
 			var ue *agent.UserError
 			switch {
+			// An outside model gets what a tool returns masked, as Picus's own does; masked before it
+			// is cut, so a quoted value is not cut open first.
 			case err == nil:
-				return textResult(truncate(res.Content), false), nil
+				content, _ := redact.String(res.Content)
+				return textResult(truncate(content), false), nil
 			case errors.As(err, &ue):
-				return textResult(ue.Message, true), nil
+				message, _ := redact.String(ue.Message)
+				return textResult(message, true), nil
 			default:
-				m.log.Error("mcp tool call failed", "tool", t.Name, "token_user", user.Username, "error", err)
+				logged, _ := redact.String(err.Error())
+				m.log.Error("mcp tool call failed", "tool", t.Name, "token_user", user.Username, "error", logged)
 				return textResult("工具执行失败，请稍后再试", true), nil
 			}
 		})

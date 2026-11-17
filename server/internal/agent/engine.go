@@ -865,7 +865,7 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		}
 		reply.Text, reply.IsError = formatResult(msgToolFailed, step.Ref, call.Name, content, cut, len(message)), true
 	case runErr != nil:
-		r.e.log.Error("agent tool failed", "run", r.id, "tool", call.Name, "err", runErr)
+		r.e.log.Error("agent tool failed", "run", r.id, "tool", call.Name, "err", r.e.redact(runErr.Error(), new(int)))
 		step.Status, step.Error = StepError, "工具内部出错"
 		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, msgInternalToolError), true
 	case strings.TrimSpace(res.Conclusion) != "":

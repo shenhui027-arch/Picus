@@ -12,6 +12,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/incidents"
+	"picus/internal/redact"
 )
 
 // promptInvestigation frames the task of an investigation. It is added to the system prompt of the
@@ -99,7 +100,10 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 			fmt.Fprintf(&b, "  %s [%s] %s\n", at(e.At), who, clip(e.Text, maxTimelineText))
 		}
 	}
-	return b.String()
+	// Alerts carry what monitoring wrote (descriptions, labels), which may hold a credential: masked
+	// like a tool result before the model reads it and the run stores it.
+	masked, _ := redact.String(b.String())
+	return masked
 }
 
 const (
