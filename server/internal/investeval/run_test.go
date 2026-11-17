@@ -17,6 +17,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
+	"picus/internal/redact"
 )
 
 // A question asked twice of the same scripted model gets the same report from the same calls with
@@ -170,10 +171,10 @@ func TestExportRedactsAndRewinds(t *testing.T) {
 			t.Errorf("the export holds %q:\n%s", leak, raw)
 		}
 	}
-	if out.Incident.Labels["db_password"] != "***" || out.Incident.Labels["service"] != "api-gw" || out.Incident.Labels["note"] != "token=***" {
+	if out.Incident.Labels["db_password"] != redact.Placeholder || out.Incident.Labels["service"] != "api-gw" || !strings.Contains(out.Incident.Labels["note"], redact.Placeholder) {
 		t.Errorf("labels: %v", out.Incident.Labels)
 	}
-	if out.Original.ReasonParams["n"] != 3 || out.Original.ReasonParams["api_token"] != "***" {
+	if out.Original.ReasonParams["n"] != 3 || out.Original.ReasonParams["api_token"] != redact.Placeholder {
 		t.Errorf("reason params: %v", out.Original.ReasonParams)
 	}
 	if len(out.Timeline) != 2 || out.Timeline[0].Text != incidents.TimelineTakenOver+"：先看看" {
@@ -273,8 +274,8 @@ func TestWrappedModelKeepsPrefix(t *testing.T) {
 // A secret is masked whatever its type, a person field only when it is a person's name, names a
 // review template carries go, and a JSON text nothing in which needs masking stays byte for byte.
 func TestScrubKeepsWhatItNeedNotChange(t *testing.T) {
-	got := scrub(DefaultRedact, `{"password":123456,"owner":{"kind":"Deployment","name":"cart"},"content":"- 来源：事件 #10 的调查报告 #20，确认人 张三"}`)
-	for _, want := range []string{`"password":"***"`, `"owner":{"kind":"Deployment","name":"cart"}`, "确认人 已隐去"} {
+	got := scrub(productRedact, `{"password":123456,"owner":{"kind":"Deployment","name":"cart"},"content":"- 来源：事件 #10 的调查报告 #20，确认人 张三"}`)
+	for _, want := range []string{`"password":"` + redact.Placeholder + `"`, `"owner":{"kind":"Deployment","name":"cart"}`, "确认人 已隐去"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("scrubbed %s, want %s in it", got, want)
 		}
@@ -283,7 +284,7 @@ func TestScrubKeepsWhatItNeedNotChange(t *testing.T) {
 		t.Errorf("scrubbed %s", got)
 	}
 	untouched := `{"b": "a\/<", "n": 9007199254740993, "a": 1e+09}`
-	if got := scrub(DefaultRedact, untouched); got != untouched {
+	if got := scrub(productRedact, untouched); got != untouched {
 		t.Errorf("unchanged JSON rewritten: %s", got)
 	}
 }

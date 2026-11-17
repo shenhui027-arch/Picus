@@ -17,6 +17,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
+	"picus/internal/redact"
 )
 
 // The rule baseline goes through the whole pipeline on simulated questions: the prefetch, the real
@@ -197,18 +198,26 @@ func TestExportRoundTrip(t *testing.T) {
 	}
 }
 
-func TestDefaultRedact(t *testing.T) {
-	for in, want := range map[string]string{
-		`password=hunter2 user=bob`:                `password=*** user=bob`,
-		`{"api_key": "sk-1234", "name": "x"}`:      `{"api_key": "***", "name": "x"}`,
-		`Authorization: Bearer abcdefghijkl`:       `Authorization: ***`,
-		`curl -H 'X-Token: zzz' https://u:pw@host`: `curl -H 'X-Token: ***' https://u:***@host`,
-		`DB_PASSWORD='s3cret' ok`:                  `DB_PASSWORD='***' ok`,
-		`nothing secret here`:                      `nothing secret here`,
+// An export masks with the product's redactor: its built-in rules, and the patterns the site added.
+func TestExportUsesProductRedaction(t *testing.T) {
+	custom, err := redact.New(redact.Config{Builtin: true, Patterns: []string{`ticket-[0-9]+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	redact.SetDefault(custom)
+	t.Cleanup(func() { redact.SetDefault(nil) })
+	for in, gone := range map[string]string{
+		`password=hunter2 user=bob`:               "hunter2",
+		`{"api_key": "sk-1234abcd", "name": "x"}`: "sk-1234abcd",
+		`curl https://u:pw123@host/x`:             "pw123",
+		"工单 ticket-42 已关":                         "ticket-42",
 	} {
-		if got := DefaultRedact(in); got != want {
-			t.Errorf("%q → %q, want %q", in, got, want)
+		if got := productRedact(in); strings.Contains(got, gone) || !strings.Contains(got, redact.Placeholder) {
+			t.Errorf("%q → %q", in, got)
 		}
+	}
+	if got := productRedact("nothing secret here"); got != "nothing secret here" {
+		t.Errorf("plain text changed: %q", got)
 	}
 }
 

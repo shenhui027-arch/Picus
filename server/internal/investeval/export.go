@@ -12,22 +12,19 @@ import (
 	"picus/internal/agenttools"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
+	redaction "picus/internal/redact"
 )
 
 // Redactor masks what must not leave the site in an exported question: passwords, keys, tokens.
-// It is applied to every text an export writes.
+// It is applied to every text an export writes; Export uses the product's redaction by default.
 type Redactor func(string) string
 
 // secretWords are what a key naming a secret contains.
 const secretWords = `password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth`
 
 var (
-	// key=value, key: value and "key": "value", where the key names a secret.
-	secretPair = regexp.MustCompile(`(?i)("?[a-z0-9_.-]*(?:` + secretWords + `)[a-z0-9_.-]*"?\s*[:=]\s*)((?i:bearer|basic)\s+[^\s,;&"'}\]]+|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;&"'}\]]+)`)
-	secretKey  = regexp.MustCompile(`(?i)` + secretWords)
-	bearer     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`)
-	userinfo   = regexp.MustCompile(`(://[^/\s:@]+:)[^/\s@]+@`)
-	reviewer   = regexp.MustCompile(`(确认人|否定人)\s*[^\s，。；、"\n]+`)
+	secretKey = regexp.MustCompile(`(?i)` + secretWords)
+	reviewer  = regexp.MustCompile(`(确认人|否定人)\s*[^\s，。；、"\n]+`)
 )
 
 // SecretName reports whether a key (a label name, a parameter name) names a secret, so that its
@@ -38,7 +35,7 @@ func SecretName(key string) bool { return secretKey.MatchString(key) }
 // through redact.
 func redactValue(redact Redactor, key, value string) string {
 	if SecretName(key) {
-		return "***"
+		return redaction.Placeholder
 	}
 	return redact(value)
 }
@@ -65,33 +62,21 @@ func redactAny(redact Redactor, key string, v any) any {
 	return v
 }
 
-// DefaultRedact masks the values of key-value pairs whose key names a secret, bearer and basic
-// credentials, and the password of a URL. The product's own masking replaces it where it is set up
-// (investeval.Export takes any Redactor).
-func DefaultRedact(s string) string {
-	s = secretPair.ReplaceAllStringFunc(s, func(m string) string {
-		parts := secretPair.FindStringSubmatch(m)
-		value := parts[2]
-		switch {
-		case strings.HasPrefix(value, `"`):
-			return parts[1] + `"***"`
-		case strings.HasPrefix(value, `'`):
-			return parts[1] + `'***'`
-		}
-		return parts[1] + "***"
-	})
-	s = bearer.ReplaceAllString(s, "$1 ***")
-	return userinfo.ReplaceAllString(s, "$1***@")
+// productRedact uses the process redactor, configured at command-line startup, or the built-in
+// rules when none was set.
+func productRedact(s string) string {
+	out, _ := redaction.String(s)
+	return out
 }
 
 // Export turns a finished investigation into a recorded question: the incident, every tool call it
 // made with its whole result, the report it made, and the truth people gave it. Every text goes
-// through redact (DefaultRedact when nil). A confirmed report makes its object the root cause; a
+// through redact (the product's redaction when nil). A confirmed report makes its object the root cause; a
 // rejected one makes its object a known wrong answer and keeps the reviewer's note, to be turned
 // into a truth by hand (truth.objects in scenario.json) when the note names the real cause.
 func Export(rec investigate.Record, redact Redactor) Scenario {
 	if redact == nil {
-		redact = DefaultRedact
+		redact = productRedact
 	}
 	r := rec.Report
 	s := Scenario{
@@ -297,8 +282,9 @@ func scrubValue(dec *json.Decoder, b *strings.Builder, redact Redactor, key stri
 					if err := dec.Decode(&raw); err != nil {
 						return false
 					}
-					writeScrubString(b, "***")
-					*changed = *changed || string(raw) != `"***"`
+					masked, _ := json.Marshal(redaction.Placeholder)
+					b.Write(masked)
+					*changed = *changed || string(raw) != string(masked)
 					continue
 				}
 				if slices.Contains(personFields, field) {
