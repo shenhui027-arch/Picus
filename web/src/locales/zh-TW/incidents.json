@@ -122,6 +122,8 @@
     "move": "併入故障組",
     "remove": "移出故障組",
     "noTargets": "沒有其他進行中的故障組",
+    "groupNumber": "故障組號",
+    "moveConfirm": "併入",
     "source": {
       "manual": "人工歸入",
       "investigation": "調查判斷相關"

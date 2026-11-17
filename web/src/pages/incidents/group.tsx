@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDuration } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Badge, Button, Panel, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { Badge, Button, Input, Panel, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, type IncidentGroup, type Reason } from './api';
 import { incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
@@ -117,13 +117,32 @@ function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup 
   const [open, setOpen] = useState(false);
   const groups = useIncidentGroups({ status: 'firing,acknowledged', severity: '', page: 1 });
   const action = useGroupAction(incident.id);
+  const [typed, setTyped] = useState('');
   const choices = (groups.data?.items ?? []).filter(g => g.id !== group?.id);
+  const typedId = /^#?\d+$/.test(typed.trim()) ? Number(typed.trim().replace('#', '')) : 0;
+  const moveTo = (groupId: number) => action.mutate({ action: 'move', groupId }, { onSuccess: () => { setOpen(false); setTyped(''); } });
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button size="sm" variant="ghost"><GitMerge size={14} aria-hidden />{t('group.move')}</Button>
       </PopoverTrigger>
       <PopoverContent className="w-80 p-1.5">
+        {/* Any group by its number, also one not going on or not on the first page. */}
+        <form
+          className="flex items-center gap-1.5 p-1"
+          onSubmit={event => { event.preventDefault(); if (typedId > 0) moveTo(typedId); }}
+        >
+          <Input
+            value={typed}
+            onChange={event => setTyped(event.target.value)}
+            inputMode="numeric"
+            placeholder={t('group.groupNumber')}
+            aria-label={t('group.groupNumber')}
+            aria-invalid={typed.trim() !== '' && typedId === 0}
+            className="tabular-nums"
+          />
+          <Button type="submit" size="sm" disabled={typedId === 0 || action.isPending}>{t('group.moveConfirm')}</Button>
+        </form>
         {groups.isPending && <div className="ui-skeleton m-1.5 h-5 rounded-md" />}
         {groups.data && choices.length === 0 && <p className="px-2 py-1.5 text-muted">{t('group.noTargets')}</p>}
         <ul className="max-h-72 overflow-y-auto">
@@ -134,7 +153,7 @@ function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup 
                 <button
                   type="button"
                   disabled={action.isPending}
-                  onClick={() => action.mutate({ action: 'move', groupId: g.id }, { onSuccess: () => setOpen(false) })}
+                  onClick={() => moveTo(g.id)}
                   className="motion-fast flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-panel-2 disabled:opacity-50"
                 >
                   <SeverityBadge severity={g.severity} />

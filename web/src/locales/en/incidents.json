@@ -122,6 +122,8 @@
     "move": "Move to group",
     "remove": "Take out of group",
     "noTargets": "No other active fault groups",
+    "groupNumber": "Group number",
+    "moveConfirm": "Move",
     "source": {
       "manual": "Placed by hand",
       "investigation": "Judged related by an investigation"
