@@ -61,12 +61,14 @@ function DividerHandle({ divider, area, onRatio }: { divider: Divider; area: Rea
 }
 
 /** One tab's panes, laid out from its tree; every tab stays mounted so its terminals keep their size and scrollback. */
-export function TabView({ tab, active, panes, windowOver, recorded, onFocusPane, onClosePane, onToggleMaximize, onRatio }: {
+export function TabView({ tab, active, panes, windowOver, recorded, onEndWindow, onFocusPane, onClosePane, onToggleMaximize, onRatio }: {
   tab: Tab;
   active: boolean;
   panes: (id: string) => TerminalPane;
   windowOver: boolean;
   recorded: boolean;
+  /** Ends the whole window; offered once a shell has exited and the window is still open. */
+  onEndWindow?: () => void;
   onFocusPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
   onToggleMaximize: (paneId: string) => void;
@@ -99,6 +101,7 @@ export function TabView({ tab, active, panes, windowOver, recorded, onFocusPane,
           hidden={!!tab.maximized && tab.maximized !== id}
           windowOver={windowOver}
           recorded={recorded}
+          onEndWindow={onEndWindow}
           onFocus={() => onFocusPane(id)}
           onClose={() => onClosePane(id)}
           onToggleMaximize={() => onToggleMaximize(id)}

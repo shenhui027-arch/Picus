@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,9 +33,11 @@ import (
 //	        helperCommit. Closing stdin before helperCommit asks the helper to abort: it removes
 //	        its temporary file and exits.
 //	stdout  one helperStatus line: Error set (and nothing follows), or the go-ahead (download:
-//	        Size; list: Count and Truncated). Then a download's Size raw bytes, or a list's Count
-//	        FileEntry JSON lines, and finally another helperStatus line: empty for success
-//	        (an upload: the file is in place), or Error.
+//	        Size; list: Count and Truncated; upload: Temp, the ASCII temporary base name). Then a
+//	        download's Size raw bytes, or a list's Count FileEntry JSON lines, and finally another
+//	        helperStatus line: empty for success (an upload: the file is in place), or Error.
+//	        An internal cleanup returns a single status: Count is 1 when a file was removed, 0
+//	        when it was already absent, or Error when cleanup failed (the ledger entry is kept).
 const FileHelperCommand = "file-helper"
 
 type helperRequest struct {
@@ -50,12 +53,15 @@ type helperStatus struct {
 	Size      int64  `json:"size,omitempty"`
 	Count     int    `json:"count,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
+	Temp      string `json:"temp,omitempty"`
 }
 
 const (
 	helperCommit = "commit\n"
+	// helperOpCleanup is local to the Edge; the tunnel never accepts it as a file operation.
+	helperOpCleanup = "cleanup"
 	// helperStatusMax and helperEntryMax bound the lines the Edge reads from a helper.
-	helperStatusMax = 512
+	helperStatusMax = 6*255 + 256
 	helperEntryMax  = edgeproto.FileEntryMax
 	// abortGrace is how long an aborted upload's helper gets to remove its temporary file
 	// before it is killed.
@@ -63,6 +69,9 @@ const (
 	// commitWait bounds the wait for a committed upload's final status.
 	commitWait = 5 * time.Second
 )
+
+// uploadTempNamePattern is shared by upload bookkeeping and startup cleanup.
+var uploadTempNamePattern = regexp.MustCompile(`^\.[A-Za-z0-9._-]{0,64}\.[0-9a-f]{16}\.picus-part$`)
 
 // States of fileStream.commit.
 const (
@@ -175,12 +184,13 @@ func validFilePath(op, p string) bool {
 
 // fileStreams runs the file streams of one tunnel. Like terminals, it never blocks the read loop.
 type fileStreams struct {
-	cfg   TerminalConfig
-	spawn helperSpawnFunc
-	wins  *windowTable
-	t     *tunnel
-	log   *slog.Logger
-	ctx   context.Context // the tunnel's; when it ends every stream is cancelled
+	cfg     TerminalConfig
+	spawn   helperSpawnFunc
+	wins    *windowTable
+	uploads *uploadLedger
+	t       *tunnel
+	log     *slog.Logger
+	ctx     context.Context // the tunnel's; when it ends every stream is cancelled
 
 	refusals *refuser
 
@@ -190,8 +200,8 @@ type fileStreams struct {
 	wg      sync.WaitGroup
 }
 
-func newFileStreams(ctx context.Context, cfg TerminalConfig, spawn helperSpawnFunc, wins *windowTable, t *tunnel, log *slog.Logger) *fileStreams {
-	m := &fileStreams{cfg: cfg, spawn: spawn, wins: wins, t: t, log: log, ctx: ctx, streams: map[string]*fileStream{}}
+func newFileStreams(ctx context.Context, cfg TerminalConfig, spawn helperSpawnFunc, wins *windowTable, uploads *uploadLedger, t *tunnel, log *slog.Logger) *fileStreams {
+	m := &fileStreams{cfg: cfg, spawn: spawn, wins: wins, uploads: uploads, t: t, log: log, ctx: ctx, streams: map[string]*fileStream{}}
 	m.refusals = newRefuser(ctx, t, &m.wg)
 	return m
 }
@@ -492,7 +502,7 @@ func (s *fileStream) run() {
 }
 
 // work runs the helper and relays the stream; it returns how the stream ended. When it returns,
-// the helper is gone and no frame of this stream will be written except the closing one.
+// the helper's pipes are closed and no frame of this stream will be written except the closing one.
 func (s *fileStream) work() (res fileResult) {
 	m := s.m
 	proc, err := m.spawn(m.cfg)
@@ -500,6 +510,8 @@ func (s *fileStream) work() (res fileResult) {
 		m.log.Warn("starting the file helper failed", "stream", s.id, "user", m.cfg.User, "error", err)
 		return fileResult{reason: edgeproto.FileReasonIO}
 	}
+	// The header reader sets temp; it is read only after helpers.Wait.
+	var temp string
 	var helpers sync.WaitGroup // goroutines reading or writing the helper's pipes
 	defer func() {
 		s.sendMu.Lock()
@@ -510,8 +522,8 @@ func (s *fileStream) work() (res fileResult) {
 			// Ask the helper to abort: it removes its temporary file. The Edge never removes it
 			// itself, as that would be done with the Edge's privileges. A helper that does not
 			// exit within abortGrace gets SIGTERM, on which it removes the file too, and then
-			// SIGKILL. Known limit: one stopped by its user or stuck on a hung disk may still leave
-			// its ".<name>.<random>.picus-part" file behind.
+			// SIGKILL. A stopped helper or hung disk can still leave a temporary file; entries left
+			// by an Edge crash are checked at the next startup.
 			_ = proc.stdin.Close()
 			select {
 			case <-proc.exited:
@@ -520,6 +532,14 @@ func (s *fileStream) work() (res fileResult) {
 		}
 		proc.kill()
 		helpers.Wait()
+		if temp != "" {
+			select {
+			case <-proc.exited:
+				m.uploads.remove(path.Dir(s.path), temp)
+			default:
+				// Keep the entry for startup cleanup if the helper's exit is still unconfirmed.
+			}
+		}
 	}()
 	ended := func(r string) fileResult { return fileResult{reason: r} }
 
@@ -539,6 +559,14 @@ func (s *fileStream) work() (res fileResult) {
 			return
 		}
 		st, reason := readStatus(br)
+		if s.op == edgeproto.FileOpUpload && reason == "" {
+			if uploadTempNamePattern.MatchString(st.Temp) {
+				temp = st.Temp
+				m.uploads.add(path.Dir(s.path), temp)
+			} else {
+				m.log.Warn("上传临时文件名无效，未记入账本", "stream", s.id, "temp", st.Temp)
+			}
+		}
 		hdrc <- header{st, reason}
 	}()
 	timer := time.NewTimer(edgeproto.FileOpenTimeout)

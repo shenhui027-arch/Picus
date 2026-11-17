@@ -73,7 +73,9 @@
     "idle": "{{time}} 後因空閒斷開",
     "reconnect": "開一個新 shell",
     "close": "關閉窗格",
-    "separator": "── 新的 shell ──"
+    "separator": "── 新的 shell ──",
+    "endWindow": "結束時間窗",
+    "windowStillOpen": "時間窗仍有效，可以重新連線。"
   },
   "close": {
     "paneTitle": "關閉這個窗格？",

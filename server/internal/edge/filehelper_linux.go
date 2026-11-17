@@ -14,6 +14,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -43,6 +44,7 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 		return 1
 	}
 	var reason string
+	var status helperStatus
 	switch req.Op {
 	case edgeproto.FileOpList:
 		reason = helperList(bw, p)
@@ -50,6 +52,48 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 		reason = helperDownload(bw, p)
 	case edgeproto.FileOpUpload:
 		reason = helperUpload(br, bw, p, req.Size, req.Overwrite)
+	case helperOpCleanup:
+		// Only clean a recorded upload's temporary name: it must match our format and
+		// identify a regular file owned by the terminal user.
+		// The check and unlink may race with replacement. Cleanup runs as the terminal
+		// user; anyone able to replace the entry already has directory write access and
+		// could delete it themselves. Sticky-directory ownership rules still apply to unlink.
+		base := path.Base(p)
+		if !uploadTempNamePattern.MatchString(base) {
+			reason = edgeproto.FileReasonInvalidPath
+			break
+		}
+		dfd, err := unix.Open(path.Dir(p), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENOENT) {
+			break
+		}
+		if err != nil {
+			reason = errReason(err)
+			break
+		}
+		defer unix.Close(dfd)
+		var st unix.Stat_t
+		if err := unix.Fstatat(dfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if !errors.Is(err, unix.ENOENT) {
+				reason = errReason(err)
+			}
+			break
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+			reason = edgeproto.FileReasonNotRegular
+			break
+		}
+		if st.Uid != uint32(os.Getuid()) {
+			reason = edgeproto.FileReasonPermission
+			break
+		}
+		if err := unix.Unlinkat(dfd, base, 0); err != nil {
+			if !errors.Is(err, unix.ENOENT) {
+				reason = errReason(err)
+			}
+		} else {
+			status.Count = 1
+		}
 	default:
 		reason = edgeproto.FileReasonIO
 	}
@@ -60,7 +104,7 @@ func RunFileHelper(in io.Reader, out io.Writer) int {
 		writeHelperStatus(bw, helperStatus{Error: reason})
 		return 1
 	}
-	writeHelperStatus(bw, helperStatus{})
+	writeHelperStatus(bw, status)
 	return 0
 }
 
@@ -224,13 +268,22 @@ func helperDownload(bw *bufio.Writer, p string) string {
 }
 
 // tempName is the name an upload is written under before it is put in place.
+// Its ASCII-only format survives JSON and ledger round trips without loss and can be
+// matched strictly during cleanup.
 func tempName(base string) string {
+	safe := []byte(base[:min(len(base), 64)])
+	for i, c := range safe {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			safe[i] = '_'
+		}
+	}
 	var r [8]byte
 	_, _ = rand.Read(r[:])
-	return "." + base[:min(len(base), 200)] + "." + hex.EncodeToString(r[:]) + ".picus-part"
+	return "." + string(safe) + "." + hex.EncodeToString(r[:]) + ".picus-part"
 }
 
 func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, overwrite bool) string {
+	parent := os.Getppid()
 	dir, base := path.Dir(p), path.Base(p)
 	if base == "/" || base == "." || base == ".." || size < 0 {
 		return edgeproto.FileReasonInvalidPath
@@ -258,20 +311,30 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 		return errReason(err)
 	}
 	tmp := tempName(base)
-	// tmpMu guards tmpLive, whether the temporary name still exists: a signal (the Edge's unit
-	// stopping, the Edge gone: Pdeathsig) removes it before the helper goes.
+	// tmpMu guards tmpLive, whether the temporary name still exists. Signals and a changed parent
+	// remove it before the helper exits; the parent check works independently of Pdeathsig.
 	var tmpMu sync.Mutex
 	tmpLive := false
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, unix.SIGTERM, unix.SIGHUP, unix.SIGINT)
 	defer signal.Stop(sigs)
 	go func() {
-		<-sigs
-		tmpMu.Lock()
-		if tmpLive {
-			_ = unix.Unlinkat(dfd, tmp, 0)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sigs:
+			case <-ticker.C:
+				if os.Getppid() == parent {
+					continue
+				}
+			}
+			tmpMu.Lock()
+			if tmpLive {
+				_ = unix.Unlinkat(dfd, tmp, 0)
+			}
+			os.Exit(1)
 		}
-		os.Exit(1)
 	}()
 	tmpMu.Lock()
 	fd, err := unix.Openat(dfd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
@@ -300,7 +363,7 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 			return errReason(err)
 		}
 	}
-	writeHelperStatus(bw, helperStatus{})
+	writeHelperStatus(bw, helperStatus{Temp: tmp})
 
 	buf := make([]byte, 64<<10)
 	for remaining := size; remaining > 0; {
