@@ -67,7 +67,8 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 	var mu sync.Mutex
 	filed := 0
 	return agent.Tool{
-		Name: "propose_action",
+		Name:          "propose_action",
+		FilesApproval: true,
 		Description: "提出一个处置动作的候选，交给人审批。这个工具只创建一张待审批单，不会执行任何东西：只有另一位有权限的人在审批页批准后，动作才经设备上的 Edge 执行。" +
 			"只能从固定的动作目录里选，不能执行任意命令。目录：" + strings.Join(lines, "；") + "。" +
 			"unit 是 systemd 服务名；dir 是绝对路径的目录，哪些目录可以清理由每台设备的 Edge 决定，不允许时会直接告诉你。" +

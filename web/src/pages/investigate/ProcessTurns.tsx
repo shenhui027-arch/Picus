@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Chevron, FailedCount, Fold, seconds, Spin, useFoldOpen, useOpenPref } from '../assistant/ActivityBlock';
+import { FailedCount, Fold, seconds, Spin, useFoldOpen, useOpenPref } from '../assistant/ActivityBlock';
 import { callsDuration, failedStep, groupTurns, type Turn } from '../assistant/activity';
 import { Steps } from '../assistant/StepRow';
 import type { Step } from '../assistant/types';
@@ -12,17 +12,11 @@ function TurnCalls({ turn, nested, running }: { turn: Turn; nested: Step[]; runn
   const failed = turn.calls.filter(failedStep).length;
   const current = [...turn.calls].reverse().find(step => step.status === 'running');
   const duration = callsDuration(turn.calls);
-  const head = current ? (
+  const head = (
     <>
-      <Spin />
-      <span role="status" className="min-w-0 truncate text-muted">{t(current.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', { name: current.name })}</span>
-      <span className="shrink-0 tabular-nums">· {t('activity.calls', { count: turn.calls.length })}</span>
-      <FailedCount count={failed} />
-    </>
-  ) : (
-    <>
-      <Chevron open={open} />
-      <span className="shrink-0 tabular-nums">{t('activity.calls', { count: turn.calls.length })}</span>
+      {current && <Spin />}
+      {current && <span className="min-w-0 truncate text-muted">{t(current.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', { name: current.name })}</span>}
+      <span className="shrink-0 tabular-nums">{current && '· '}{t('activity.calls', { count: turn.calls.length })}</span>
       <FailedCount count={failed} />
       {duration !== null && <span className="shrink-0 tabular-nums">· {seconds(duration)}</span>}
     </>
@@ -40,7 +34,8 @@ function TurnCalls({ turn, nested, running }: { turn: Turn; nested: Step[]; runn
 
 /**
  * An investigation's steps by model turn: what the model wrote stays in view, the calls of each
- * finished turn fold into one line. While the run is going, its latest turn is open.
+ * finished turn fold into one line, and what a person added comes after them. While the run is going,
+ * its latest turn is open.
  */
 export function ProcessTurns({ steps, active }: { steps: Step[]; active: boolean }) {
   const turns = groupTurns(steps);
@@ -50,13 +45,13 @@ export function ProcessTurns({ steps, active }: { steps: Step[]; active: boolean
   const silent = (model: Step | null) => !model || (model.text.trim() === '' && model.status !== 'error' && !(model.retries ?? 0));
   return (
     <div className="flex flex-col gap-3">
-      {turns.filter(turn => !silent(turn.model) || turn.calls.length > 0 || turn.after.length > 0).map(turn => (
+      {turns.filter(turn => !silent(turn.model) || turn.calls.length > 0 || turn.steers.length > 0).map(turn => (
         <div key={turn.key} className="flex flex-col gap-1.5">
           {!silent(turn.model) && <Steps steps={[turn.model!]} parent={null} turnErrors />}
           {turn.calls.length > 0 && (
             <TurnCalls turn={turn} nested={nested} running={active && (turn === latest || turn.calls.some(step => step.status === 'running'))} />
           )}
-          {turn.after.length > 0 && <Steps steps={turn.after} parent={null} />}
+          {turn.steers.length > 0 && <Steps steps={turn.steers} parent={null} />}
         </div>
       ))}
     </div>

@@ -1,12 +1,14 @@
+import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, LoaderCircle, Pin } from 'lucide-react';
-import { memo, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { Tooltip } from '../../ui';
 import {
-  foldChoice, foldState, hasContent, openThought, processDuration, readOpenPref, recall, remember, setFoldChoice, splitReply, timeline,
-  summaryLead, writeOpenPref, type Thought,
+  endThoughts, foldChoice, foldState, hasContent, openThought, processDuration, readOpenPref, recall, remember, setFoldChoice, splitReply,
+  storedThoughts, summaryLead, timeline, writeOpenPref, type ReplyParts, type Thought,
 } from './activity';
+import { fetchThinking } from './api';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message, Step } from './types';
 
@@ -52,7 +54,7 @@ export function useFoldOpen(key: string | null, fallback: boolean): [boolean, ()
   ];
 }
 
-/** Seconds ticking while `running`, from `start` (client clock); still once it stops. */
+/** Re-renders every second while `running`; returns the time of this render. */
 function useTicking(running: boolean): number {
   const [, tick] = useState(0);
   useEffect(() => {
@@ -65,17 +67,19 @@ function useTicking(running: boolean): number {
 
 /**
  * A line that opens onto the process behind it. The body is built only while open (and while it
- * glides shut), so a long conversation of folded replies stays light.
+ * glides shut), so a long conversation of folded replies stays light. `announce` is what a screen
+ * reader hears, apart from the button: give it only for the moments worth hearing.
  */
-export function Fold({ open, onToggle, head, side, below, className = '', children }: {
+export function Fold({ open, onToggle, head, side, below, announce, className = '', children }: {
   open: boolean;
   onToggle: () => void;
-  /** The line's content, after the chevron or spinner the caller puts in it. */
+  /** The line's content, after the chevron the fold puts first. */
   head: ReactNode;
   /** Beside the line, outside the button. */
   side?: ReactNode;
   /** Under the line while folded: a glimpse of what is happening. */
   below?: ReactNode;
+  announce?: string;
   className?: string;
   children: () => ReactNode;
 }) {
@@ -97,12 +101,18 @@ export function Fold({ open, onToggle, head, side, below, className = '', childr
           aria-expanded={open}
           aria-controls={body}
           onClick={onToggle}
-          className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-[13px] leading-5 text-dim motion-fast transition-colors hover:bg-panel-2/60 hover:text-muted"
+          className="-ml-1.5 flex min-w-0 flex-wrap items-center gap-x-2 rounded-md px-1.5 py-1 text-left text-[13px] leading-5 text-dim motion-fast transition-colors hover:bg-panel-2/60 hover:text-muted"
         >
+          <Chevron open={open} />
           {head}
         </button>
         {side}
       </div>
+      {announce !== undefined && (
+        <span role="status" className="sr-only">
+          {announce}
+        </span>
+      )}
       {below && !open && below}
       <div id={body} className="chat-fold" data-open={open} inert={!open} onTransitionEnd={event => event.target === event.currentTarget && !open && setMounted(false)}>
         <div>{mounted && children()}</div>
@@ -112,7 +122,7 @@ export function Fold({ open, onToggle, head, side, below, className = '', childr
 }
 
 /** The chevron of a fold line, turning as it opens. */
-export function Chevron({ open }: { open: boolean }) {
+function Chevron({ open }: { open: boolean }) {
   return (
     <span className="grid size-4 shrink-0 place-items-center">
       <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
@@ -121,11 +131,7 @@ export function Chevron({ open }: { open: boolean }) {
 }
 
 export function Spin() {
-  return (
-    <span className="grid size-4 shrink-0 place-items-center">
-      <LoaderCircle size={14} aria-hidden className="animate-spin text-accent-fg" />
-    </span>
-  );
+  return <LoaderCircle size={13} aria-hidden className="shrink-0 animate-spin text-accent-fg" />;
 }
 
 /** "· 2 failed", with a quiet red mark: shown whenever something failed, open or not. */
@@ -143,6 +149,18 @@ export function FailedCount({ count }: { count: number }) {
   );
 }
 
+/** The counts of a fold line: calls, those waiting on approval, failures. */
+function Counts({ parts }: { parts: ReplyParts }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <>
+      {parts.calls > 0 && <span className="shrink-0 tabular-nums">· {t('activity.calls', { count: parts.calls })}</span>}
+      {parts.approvals > 0 && <span className="shrink-0 tabular-nums">· {t('activity.approvals', { count: parts.approvals })}</span>}
+      <FailedCount count={parts.failed} />
+    </>
+  );
+}
+
 /** The tail of a long text, from a line or sentence start where one is near. */
 function tailOf(text: string, size = 160): string {
   const flat = text.trim();
@@ -152,16 +170,39 @@ function tailOf(text: string, size = 160): string {
   return '…' + (start >= 0 && start < size / 2 ? tail.slice(start + 1).trimStart() : tail);
 }
 
-/** One stretch of thinking, as a quiet quote that folds on its own. */
+/** The thinking of a stored turn, fetched when it is opened. */
+function StoredThought({ stepId }: { stepId: number }) {
+  const { t } = useTranslation('assistant');
+  const thinking = useQuery({ queryKey: ['assistant', 'thinking', stepId], queryFn: () => fetchThinking(stepId), staleTime: Infinity, retry: false });
+  if (thinking.isPending) return <p role="status" className="m-0 text-xs leading-5 text-dim">{t('activity.thoughtLoading')}</p>;
+  if (thinking.isError) {
+    return (
+      <p role="alert" className="m-0 flex flex-wrap items-center gap-2 text-xs leading-5 text-bad-text">
+        {t('activity.thoughtFailed', { error: thinking.error.message })}
+        <button type="button" onClick={() => void thinking.refetch()} className="rounded border border-line-strong px-1.5 text-fg motion-fast transition-colors hover:bg-panel-2">
+          {t('steps.retry')}
+        </button>
+      </p>
+    );
+  }
+  if (thinking.data.state !== 'saved') return <p className="m-0 text-xs leading-5 text-dim">{t(thinking.data.state === 'hidden' ? 'activity.thoughtHidden' : 'activity.thoughtNotSaved')}</p>;
+  return <>{thinking.data.text.trim()}</>;
+}
+
+/** One stretch of thinking, as a quiet quote that folds on its own; a stored one starts folded and loads when opened. */
 function ThoughtBlock({ thought }: { thought: Thought }) {
   const { t } = useTranslation('assistant');
-  const [open, setOpen] = useState(true);
+  const stored = thought.stepId !== undefined;
+  const [open, setOpen] = useState(!stored);
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
   const boxRef = useRef<HTMLDivElement>(null);
   const streaming = thought.ended === null;
   // While it streams, the box follows its end.
   useEffect(() => {
     if (open && streaming && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
   }, [open, streaming, thought.text]);
+  const label = streaming ? t('activity.thinkingNow') : stored ? t('activity.thoughtStored') : t('activity.thought', { duration: seconds(thought.ended! - thought.started) });
   return (
     <div className="flex flex-col gap-1">
       <button
@@ -171,12 +212,12 @@ function ThoughtBlock({ thought }: { thought: Thought }) {
         className="-ml-1 flex w-fit items-center gap-1.5 rounded px-1 text-xs leading-5 text-dim motion-fast transition-colors hover:text-muted"
       >
         <ChevronRight size={12} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
-        {streaming ? t('activity.thinkingNow') : t('activity.thought', { duration: seconds(thought.ended! - thought.started) })}
+        {label}
       </button>
       <div className="chat-fold" data-open={open} inert={!open}>
         <div>
           <div ref={boxRef} className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-xs leading-5 text-dim [scrollbar-width:thin]">
-            {thought.text.trim()}
+            {stored ? opened && <StoredThought stepId={thought.stepId!} /> : thought.text.trim()}
           </div>
         </div>
       </div>
@@ -186,74 +227,82 @@ function ThoughtBlock({ thought }: { thought: Thought }) {
 
 const noThoughts: Thought[] = [];
 
+/** The calls ask_user made leave the list: its card stands for it. */
+const isAsk = (step: Step) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';
+
 /**
  * A reply as the reader sees it: the process (thinking and calls) folded into one line above the
- * answer, and what needs the reader (calls waiting on a person, what they added meanwhile) kept in view.
+ * answer, and what needs the reader (calls waiting on approval, what they added meanwhile) kept in view.
  */
-export const ReplyBody = memo(function ReplyBody({ message, steps, live, loadStep }: { message: Message; steps: Step[]; live: boolean; loadStep: LoadStep }) {
+export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { message: Message; live: boolean; loadStep: LoadStep }) {
   const { t } = useTranslation('assistant');
-  const kept = message.id > 0 && !message.thoughts?.length ? recall(message.id) : undefined;
-  const thoughts = message.thoughts?.length ? message.thoughts : (kept?.thoughts ?? noThoughts);
-  const parts = splitReply(steps);
-  const state = foldState(message, live, parts, thoughts);
-  const active = state === 'active';
+  const steps = useMemo(() => (message.steps ?? []).filter(step => !isAsk(step)), [message.steps]);
   const streaming = live && message.status === 'streaming';
 
-  // Measured here while this reply streams: from the first moment to when the answer began.
-  const startRef = useRef<number | null>(live ? Date.now() : null);
-  if (live && startRef.current === null) startRef.current = Date.now();
-  const endRef = useRef<number | null>(null);
-  const now = useTicking(active);
-  if (active) endRef.current = null;
-  else if (startRef.current !== null && endRef.current === null) endRef.current = now;
-  const measured = startRef.current !== null ? (endRef.current ?? now) - startRef.current : null;
-  const elapsed = measured ?? kept?.ms ?? processDuration(message, parts);
-
-  // The first finished copy (the stream's own, which still has the thinking) is what is kept.
+  // The thinking this session streamed: kept once the reply ends however it ends (done, stopped, a lost
+  // stream), with any stretch still open ended there. A reply without it shows its stored turns instead.
+  const lastThoughts = useRef<Thought[] | null>(null);
+  if (message.thoughts?.length) lastThoughts.current = message.thoughts;
+  const endedAt = useRef<number | null>(null);
+  if (!streaming && lastThoughts.current && endedAt.current === null) endedAt.current = Date.now();
   useEffect(() => {
-    if (message.id > 0 && message.status !== 'streaming' && startRef.current !== null && !recall(message.id)) remember(message.id, message.thoughts ?? [], measured);
-  }, [message.id, message.status, message.thoughts, measured]);
+    if (!streaming && message.id > 0 && lastThoughts.current) remember(message.id, endThoughts(lastThoughts.current, endedAt.current ?? Date.now()));
+  }, [streaming, message.id]);
+  const own = lastThoughts.current ?? (message.id > 0 ? recall(message.id) : undefined);
+  const thoughts = own ? (streaming ? own : endThoughts(own, endedAt.current ?? Date.now())) : streaming ? noThoughts : storedThoughts(steps);
+
+  const parts = splitReply(steps, streaming);
+  const state = foldState(message, live, parts, thoughts);
+  const active = state === 'active';
+
+  // While working the clock is this page's; once the process is over, it is the server's times, the
+  // same before and after a reload.
+  const startRef = useRef<number | null>(null);
+  if (active && startRef.current === null) startRef.current = Date.now();
+  const now = useTicking(active);
+  const elapsed = active && startRef.current !== null ? now - startRef.current : processDuration(message, parts);
 
   const level = steps.filter(step => (step.parent_step_id ?? null) === null);
   const children = steps.filter(step => (step.parent_step_id ?? null) !== null);
-  const shown = new Set(parts.process.map(step => step.id));
-  const items = timeline(level, shown, thoughts);
+  const items = timeline(level, new Set(parts.process.map(step => step.id)), thoughts);
   const showFold = active || hasContent(items);
 
   const [pref, setPref] = useOpenPref();
   const [open, toggle] = useFoldOpen(message.id > 0 ? `reply:${message.id}` : null, pref);
 
+  // A reply streamed here is heard when it starts working and when it has finished; stored ones are silent.
+  const heardRef = useRef(false);
+  if (active) heardRef.current = true;
+
   const thinking = openThought(thoughts);
   const running = parts.running;
   let head: ReactNode;
+  let summary: string;
   if (active) {
-    const label = running
-      ? t(running.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', { name: running.name })
-      : t('activity.thinking');
+    summary = running ? t(running.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', { name: running.name }) : t('activity.thinking');
     head = (
       <>
         <Spin />
-        <span role="status" className="min-w-0 truncate text-muted">{label}</span>
-        {parts.calls > 0 && <span className="shrink-0 tabular-nums">· {t('activity.calls', { count: parts.calls })}</span>}
-        <FailedCount count={parts.failed} />
+        <span className="min-w-0 truncate text-muted">{summary}</span>
+        <Counts parts={parts} />
         {elapsed !== null && <span className="shrink-0 tabular-nums">· {seconds(elapsed, false)}</span>}
       </>
     );
   } else {
     const { key, withDuration } = summaryLead(state, elapsed);
-    const lead = withDuration ? t(key, { duration: seconds(elapsed!) }) : t(key);
+    summary = withDuration ? t(key, { duration: seconds(elapsed!) }) : t(key);
     head = (
       <>
-        <Chevron open={open} />
-        <span className={`shrink-0 ${state === 'failed' ? 'text-bad-text' : ''}`}>{lead}</span>
-        {parts.calls > 0 && <span className="shrink-0 tabular-nums">· {t('activity.calls', { count: parts.calls })}</span>}
-        <FailedCount count={parts.failed} />
+        <span className={`shrink-0 ${state === 'failed' ? 'text-bad-text' : ''}`} title={withDuration ? t('activity.durationHint') : undefined}>
+          {summary}
+        </span>
+        <Counts parts={parts} />
       </>
     );
   }
 
   const withChildren = (top: Step[]) => (children.length > 0 ? [...top, ...children] : top);
-  const answerWriting = streaming && parts.answer[parts.answer.length - 1]?.kind === 'model';
+  const writing = streaming && parts.rest[parts.rest.length - 1]?.kind === 'model';
   return (
     <>
       {showFold && (
@@ -261,6 +310,7 @@ export const ReplyBody = memo(function ReplyBody({ message, steps, live, loadSte
           open={open}
           onToggle={toggle}
           head={head}
+          announce={heardRef.current ? (active ? t('activity.thinking') : summary) : undefined}
           side={
             <Tooltip content={t('activity.openByDefault')}>
               <button
@@ -268,7 +318,7 @@ export const ReplyBody = memo(function ReplyBody({ message, steps, live, loadSte
                 aria-label={t('activity.openByDefault')}
                 aria-pressed={pref}
                 onClick={() => setPref(!pref)}
-                className={`grid size-6 shrink-0 place-items-center rounded-md opacity-0 motion-fast transition-[opacity,color] hover:bg-panel-2 focus-visible:opacity-100 group-hover/fold:opacity-100 ${pref ? 'text-accent-fg' : 'text-dim hover:text-muted'}`}
+                className={`pointer-events-none grid size-6 shrink-0 place-items-center rounded-md opacity-0 motion-fast transition-[opacity,color] hover:bg-panel-2 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/fold:pointer-events-auto group-hover/fold:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 ${pref ? 'text-accent-fg' : 'text-dim hover:text-muted'}`}
               >
                 <Pin size={12} aria-hidden className={pref ? 'fill-current' : ''} />
               </button>
@@ -284,7 +334,7 @@ export const ReplyBody = memo(function ReplyBody({ message, steps, live, loadSte
             <div className="ml-[7px] mt-1 flex flex-col gap-2.5 border-l border-line pb-1 pl-3 @min-[560px]:pl-4 text-muted">
               {items.map(item =>
                 item.kind === 'thought' ? (
-                  <ThoughtBlock key={`t${item.index}`} thought={item.thought} />
+                  <ThoughtBlock key={`t${item.thought.stepId ?? item.index}`} thought={item.thought} />
                 ) : (
                   <Steps key={item.steps[0].id} steps={withChildren(item.steps)} parent={null} loadStep={loadStep} />
                 ),
@@ -294,8 +344,7 @@ export const ReplyBody = memo(function ReplyBody({ message, steps, live, loadSte
           )}
         </Fold>
       )}
-      {parts.outside.length > 0 && <Steps steps={withChildren(parts.outside)} parent={null} loadStep={loadStep} />}
-      {parts.answer.length > 0 && <Steps steps={withChildren(parts.answer)} parent={null} loadStep={loadStep} writing={answerWriting} />}
+      {parts.rest.length > 0 && <Steps steps={withChildren(parts.rest)} parent={null} loadStep={loadStep} writing={writing} />}
     </>
   );
 });

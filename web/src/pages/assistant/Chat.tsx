@@ -10,7 +10,7 @@ import { Composer, type ComposerSettings } from './Composer';
 import { MessageList, type ShownMessage } from './MessageList';
 import { conversationKey, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
-import { applyEvent, type Live } from './live';
+import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
 import { answerQuestion, replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
@@ -356,6 +356,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     const target = sendingRef.current;
     if (target && target !== 'pending') void stopReply(target).catch(() => undefined);
     abortRef.current?.abort();
+    // Stopped as far as the reader can see, until the server's copy says how it ended.
+    setLiveState(previous => previous && { ...previous, live: stopLocally(previous.live) });
   }
 
   // Adds the text in the box to the reply being written; it stays in the box if the reply has ended meanwhile.

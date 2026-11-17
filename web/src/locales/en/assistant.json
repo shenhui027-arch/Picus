@@ -213,7 +213,15 @@
     "thought": "Thinking ({{duration}})",
     "thinkingNow": "Thinking…",
     "openByDefault": "Open the process by default",
-    "nothingYet": "Nothing yet"
+    "nothingYet": "Nothing yet",
+    "approvals_one": "{{count}} awaiting approval",
+    "approvals_other": "{{count}} awaiting approval",
+    "durationHint": "From the start of the reply to the end of its last tool call",
+    "thoughtStored": "Thinking",
+    "thoughtLoading": "Loading…",
+    "thoughtFailed": "Could not load: {{error}}",
+    "thoughtHidden": "The model service gave no readable thinking",
+    "thoughtNotSaved": "This thinking was not saved (over the size limit, or none came back)"
   },
   "calls": {
     "count_one": "{{count}} model call",

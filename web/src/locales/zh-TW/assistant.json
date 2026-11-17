@@ -211,7 +211,15 @@
     "thought": "思考過程（用時 {{duration}}）",
     "thinkingNow": "思考中…",
     "openByDefault": "預設展開過程",
-    "nothingYet": "還沒有內容"
+    "nothingYet": "還沒有內容",
+    "approvals_one": "{{count}} 個待審批",
+    "approvals_other": "{{count}} 個待審批",
+    "durationHint": "從開始回覆到最後一次工具呼叫結束",
+    "thoughtStored": "思考過程",
+    "thoughtLoading": "正在讀取…",
+    "thoughtFailed": "讀取失敗：{{error}}",
+    "thoughtHidden": "模型服務沒有給出可讀的思考內容",
+    "thoughtNotSaved": "這段思考未儲存（超過儲存上限或沒有返回）"
   },
   "calls": {
     "count_one": "{{count}} 次模型呼叫",

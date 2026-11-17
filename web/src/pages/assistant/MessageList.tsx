@@ -136,11 +136,10 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   onAnswer?: AnswerQuestion;
 }) {
   const { t } = useTranslation('assistant');
-  const steps = (message.steps ?? []).filter(step => !isAsk(step));
   return (
     <div className="flex flex-col gap-3">
-      {steps.length > 0 || (live && message.status === 'streaming') ? (
-        <ReplyBody message={message} steps={steps} live={live} loadStep={loadStep} />
+      {(message.steps ?? []).some(step => !isAsk(step)) || (live && message.status === 'streaming') ? (
+        <ReplyBody message={message} live={live} loadStep={loadStep} />
       ) : (
         message.content !== '' && message.status !== 'streaming' && <MarkdownBlocks body={message.content} />
       )}

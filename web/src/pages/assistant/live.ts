@@ -1,4 +1,4 @@
-import type { Thought } from './activity';
+import { endThoughts, thoughtPosition, type Thought } from './activity';
 import { retryParams } from './retry';
 import type { Message, Notice, Step, StreamEvent } from './types';
 
@@ -40,8 +40,6 @@ function dropText(steps: Step[], parent: number | null): Step[] {
 
 const retryCode = 'assistant.model_retry';
 
-const callsSoFar = (steps: Step[]) => steps.filter(step => (step.parent_step_id ?? null) === null && (step.kind === 'tool' || step.kind === 'delegate')).length;
-
 /** Ends the thinking that is streaming, if any: the model has moved on to writing or acting. */
 function closeThought(thoughts: Thought[] | undefined, now = Date.now()): Thought[] | undefined {
   const last = thoughts?.[thoughts.length - 1];
@@ -53,7 +51,7 @@ function addThought(thoughts: Thought[] | undefined, steps: Step[], delta: strin
   const list = thoughts ?? [];
   const last = list[list.length - 1];
   if (last && last.ended === null) return [...list.slice(0, -1), { ...last, text: last.text + delta }];
-  return [...list, { tools: callsSoFar(steps), text: delta, started: Date.now(), ended: null }];
+  return [...list, { ...thoughtPosition(steps), text: delta, started: Date.now(), ended: null }];
 }
 
 /** The retry notice goes once the model is writing or acting again. */
@@ -99,9 +97,10 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       const parent = event.parent_step_id ?? null;
       // One line for the retries of a turn: the latest replaces the one before.
       const notice = { message: event.message, code: retryCode, params: retryParams(event.retry) };
-      // The failed call's thinking is void with it.
+      // The failed call's thinking is void with it, all of it: what it thought before writing too.
       const thoughts = live.assistant.thoughts;
-      const kept = parent === null && thoughts?.length && thoughts[thoughts.length - 1].ended === null ? thoughts.slice(0, -1) : thoughts;
+      const turn = thoughtPosition(steps).tools;
+      const kept = parent === null && thoughts ? thoughts.filter(thought => thought.tools !== turn) : thoughts;
       return {
         ...live,
         notices: [...live.notices.filter(n => n.code !== retryCode), notice],
@@ -111,6 +110,15 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     case 'done':
       return { ...live, assistant: { ...event.message, thoughts: closeThought(live.assistant.thoughts), steps: event.message.steps ?? [] } };
   }
+}
+
+/**
+ * The reply as it stands the moment the reader stops it: stopped, its thinking ended, until the server's
+ * copy arrives. The spinner and the clock stop at once.
+ */
+export function stopLocally(live: Live): Live {
+  const thoughts = live.assistant.thoughts && endThoughts(live.assistant.thoughts, Date.now());
+  return live.assistant.status === 'streaming' ? { ...live, assistant: { ...live.assistant, status: 'stopped', thoughts } } : live;
 }
 
 /** Server steps in the order they happened. */

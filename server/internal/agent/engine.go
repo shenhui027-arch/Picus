@@ -882,6 +882,12 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, content)
 	}
 	step.Result = reply.Text
+	if p.tool.FilesApproval {
+		step.Approval = ApprovalNotFiled
+		if step.Status == StepOK {
+			step.Approval = ApprovalAwaiting
+		}
+	}
 	done = &result{ref: step.Ref, summary: step.Summary}
 	if step.Status != StepOK {
 		done.summary = "调用失败：" + step.Error
