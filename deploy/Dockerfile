@@ -8,23 +8,29 @@ FROM node:22-bookworm-slim AS web
 WORKDIR /src/web
 RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+# The package store lives in a build cache mount, so later builds download only what changed.
+RUN --mount=type=cache,id=picus-pnpm-store,target=/pnpm-store pnpm install --frozen-lockfile --store-dir /pnpm-store
 COPY web/ ./
 RUN pnpm build
 
 FROM golang:1.24-alpine AS server
 ARG GOPROXY=https://goproxy.cn,direct
 ARG VERSION=dev
+# Edge agent architectures; a quick development package (tools/release.sh --quick) builds amd64 only.
+ARG EDGE_ARCHES="amd64 arm64"
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
-RUN go mod download
+# Modules and compiled packages live in build cache mounts, so later builds fetch and compile only what changed.
+RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod go mod download
 COPY server/ ./
 COPY --from=web /src/web/dist ./internal/web/dist
 # timetzdata embeds the time zone database, so the runtime image needs no tzdata package;
 # build.tags selects the syntax grammars linked in (see internal/knowledge/code_treesitter.go).
-RUN CGO_ENABLED=0 go build -trimpath -tags "timetzdata,$(cat build.tags)" -ldflags "-s -w -X main.version=${VERSION}" -o /out/picus ./cmd/picus
+RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=picus-gobuild,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -tags "timetzdata,$(cat build.tags)" -ldflags "-s -w -X main.version=${VERSION}" -o /out/picus ./cmd/picus
 # The Edge agent for managed machines, served by the platform for download and packaged as the edge image below.
-RUN for arch in amd64 arm64; do \
+RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=picus-gobuild,target=/root/.cache/go-build \
+    for arch in $EDGE_ARCHES; do \
       CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/edge/picus-edge-linux-$arch ./cmd/picus-edge || exit 1; \
     done
 

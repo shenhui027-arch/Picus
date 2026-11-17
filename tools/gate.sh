@@ -100,12 +100,15 @@ step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAG
 step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool prom/prometheus:v3.5.0 test rules platform_test.yml
 
 # The image is what actually ships: build it, so a break that only shows inside the container is caught here.
-step deploy/image docker build -q -f deploy/Dockerfile -t picus-gate:latest .
-# Nothing of the build is kept: the image is only checked, and the build cache of one gate after
-# another fills the Docker disk (the engine's own gc does not count cache shared between builds).
-# A prune leaves alone what a build running at the same time is using.
+# shellcheck source=tools/build-cache.sh
+. tools/build-cache.sh
+pull_base_images deploy/Dockerfile
+step deploy/image env DOCKER_BUILDKIT=1 docker build -q -f deploy/Dockerfile -t picus-gate:latest .
+# The image is only checked, so it goes; the build cache is trimmed to its cap and the base images stay
+# (see tools/build-cache.sh), so the next gate rebuilds only what changed. A trim leaves alone what a
+# build running at the same time is using.
 docker image rm -f picus-gate:latest >/dev/null 2>&1 || true
-docker builder prune -af >/dev/null 2>&1 || true
+trim_build_cache
 
 echo "gate: $FAILS failing step(s)"
 if [ "$FAILS" -eq 0 ]; then rm -rf "$LOGS"; else echo "gate: step logs in $LOGS"; fi
