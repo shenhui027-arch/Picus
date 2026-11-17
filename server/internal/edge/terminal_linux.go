@@ -3,6 +3,7 @@
 package edge
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -16,13 +17,14 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 )
 
 const (
-	// hangupGrace is how long a hung-up shell gets to exit before its whole session is killed.
+	// hangupGrace is how long a hung-up shell gets to exit before what is left of its session is
+	// asked to terminate; termGrace is how long that gets before everything still there is killed.
 	hangupGrace = 2 * time.Second
+	termGrace   = time.Second
 	// reapWait bounds the wait for a killed shell to exit, should killing it have failed.
 	reapWait  = 5 * time.Second
 	shellPath = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -52,15 +54,13 @@ func resolveTerminalHost(user, shell string, allowRoot bool) (TerminalConfig, er
 		return TerminalConfig{}, fmt.Errorf("终端用户 %s 就是 Edge 自己的运行用户：终端里能读到设备凭据，请指定另一个系统用户", user)
 	}
 	if euid != 0 {
-		status, err := os.ReadFile("/proc/self/status")
+		runtime.LockOSThread()
+		caps, err := threadCaps()
+		runtime.UnlockOSThread()
 		if err != nil {
-			return TerminalConfig{}, fmt.Errorf("读取 /proc/self/status 失败：%w", err)
+			return TerminalConfig{}, fmt.Errorf("读取 Edge 的能力失败：%w", err)
 		}
-		missing, err := missingCaps(string(status))
-		if err != nil {
-			return TerminalConfig{}, err
-		}
-		if len(missing) > 0 {
+		if missing := missingCaps(caps.Effective); len(missing) > 0 {
 			return TerminalConfig{}, fmt.Errorf("终端用户 %s 不是 Edge 自己的运行用户，Edge 需要能力 %s 才能以它启动 shell 并在结束时清理进程（用 install.sh --allow-terminal 安装会授予）", user, strings.Join(missing, "、"))
 		}
 	}
@@ -98,28 +98,17 @@ func ClearInheritableCaps() error {
 
 // inheritableCapsClear reports whether the calling thread has empty ambient and inheritable sets.
 func inheritableCapsClear() (bool, error) {
-	status, err := os.ReadFile("/proc/thread-self/status")
+	caps, err := threadCaps()
 	if err != nil {
 		return false, err
 	}
-	seen := 0
-	for _, line := range strings.Split(string(status), "\n") {
-		for _, key := range []string{"CapInh:", "CapAmb:"} {
-			if v, ok := strings.CutPrefix(line, key); ok {
-				seen++
-				if strings.Trim(strings.TrimSpace(v), "0") != "" {
-					return false, nil
-				}
-			}
-		}
-	}
-	return seen == 2, nil
+	return caps.Inheritable == 0 && caps.Ambient == 0, nil
 }
 
 // startShell starts cfg's login shell on a new pty. It refuses to while the Edge still has
 // capabilities a shell would inherit, should ClearInheritableCaps not have run.
 func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
-	// The check and the fork happen on the same thread.
+	// The check, the pty and the fork happen on the same thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	clear, err := inheritableCapsClear()
@@ -136,23 +125,59 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 	return p, nil
 }
 
-// openPty opens a pty pair. The master is made non-blocking and handed to Go's poller, so closing
-// it interrupts a Read or Write in progress (the pty library's own ioctls put it in blocking mode).
-func openPty() (master, tty *os.File, err error) {
-	p, tty, err := pty.Open()
-	if err != nil {
-		return nil, nil, err
+// openPty opens a new pty pair the way every Linux since 2.6 allows: /dev/ptmx gives the master,
+// TIOCGPTN names its slave in /dev/pts and TIOCSPTLCK unlocks it. The master is non-blocking and
+// handed to Go's poller, so closing it interrupts a Read or Write in progress; both ends are
+// close-on-exec (the shell gets the slave as its standard descriptors only).
+//
+// owner, when not -1, is the account the slave should belong to, as grantpt would make it: devpts
+// gives a new slave the file system uid of the thread that opened /dev/ptmx, so the calling thread
+// takes that uid for the two opens (CAP_SETUID allows it) and returns to its own before anything
+// else runs on it. The caller has locked the goroutine to its thread.
+// owner must not be 0: an fsuid round trip between 0 and nonzero clears the thread's file system
+// capabilities.
+func openPty(owner int) (master, tty *os.File, err error) {
+	if owner >= 0 {
+		prev, serr := unix.SetfsuidRetUid(owner)
+		if serr != nil {
+			return nil, nil, fmt.Errorf("setfsuid: %w", serr)
+		}
+		defer func() {
+			_, _ = unix.SetfsuidRetUid(prev)
+			// setfsuid(-1) changes nothing and returns the current value.
+			if cur, _ := unix.SetfsuidRetUid(-1); cur != prev {
+				// Never hand on a thread with a stranger's file system uid.
+				if master != nil {
+					master.Close()
+					tty.Close()
+				}
+				master, tty, err = nil, nil, errors.New("setfsuid: could not return to the Edge's own uid")
+				runtime.LockOSThread() // never unlocked: the thread ends with its goroutine
+			}
+		}()
+		if cur, _ := unix.SetfsuidRetUid(-1); cur != owner {
+			return nil, nil, fmt.Errorf("setfsuid %d: not permitted", owner)
+		}
 	}
-	fd, err := unix.FcntlInt(p.Fd(), unix.F_DUPFD_CLOEXEC, 0)
-	p.Close()
+	mfd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open /dev/ptmx: %w", err)
+	}
+	n, err := unix.IoctlGetUint32(mfd, unix.TIOCGPTN)
 	if err == nil {
-		err = unix.SetNonblock(fd, true)
+		err = unix.IoctlSetPointerInt(mfd, unix.TIOCSPTLCK, 0)
 	}
 	if err != nil {
-		tty.Close()
-		return nil, nil, err
+		unix.Close(mfd)
+		return nil, nil, fmt.Errorf("pty ioctl: %w", err)
 	}
-	return os.NewFile(uintptr(fd), "/dev/ptmx"), tty, nil
+	name := "/dev/pts/" + strconv.FormatUint(uint64(n), 10)
+	sfd, err := unix.Open(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		unix.Close(mfd)
+		return nil, nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	return os.NewFile(uintptr(mfd), "/dev/ptmx"), os.NewFile(uintptr(sfd), name), nil
 }
 
 func setWinsize(master *os.File, cols, rows int) error {
@@ -168,8 +193,62 @@ func setWinsize(master *os.File, cols, rows int) error {
 	return ioctlErr
 }
 
+// shellLang picks LANG for a shell from the machine's own locale settings under root ("" in
+// production): the system LANG when it is a UTF-8 one, else C.UTF-8 when the C library has it, else
+// nothing, and the shell's profile decides. Older C libraries have no C.UTF-8 (glibc before 2.35
+// unless the distribution adds it), and a LANG naming a locale that does not exist breaks every
+// program's character handling.
+func shellLang(root string) string {
+	for _, name := range []string{"/etc/locale.conf", "/etc/default/locale", "/etc/sysconfig/i18n"} {
+		if lang := langOf(root + name); isUTF8Locale(lang) {
+			return lang
+		}
+	}
+	for _, name := range []string{"C.utf8", "C.UTF-8"} {
+		if info, err := os.Stat(root + "/usr/lib/locale/" + name); err == nil && info.IsDir() {
+			return "C.UTF-8"
+		}
+	}
+	return ""
+}
+
+// langOf reads the LANG assignment of a shell-style locale file, or "" without one.
+func langOf(file string) string {
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "LANG=")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(v, "\"'")
+		for _, r := range v {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._@-", r)) {
+				return ""
+			}
+		}
+		return v
+	}
+	return ""
+}
+
+func isUTF8Locale(lang string) bool {
+	l := strings.ToLower(lang)
+	return strings.HasSuffix(l, ".utf-8") || strings.HasSuffix(l, ".utf8") ||
+		strings.Contains(l, ".utf-8@") || strings.Contains(l, ".utf8@")
+}
+
 func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
-	master, tty, err := openPty()
+	owner := -1
+	switchUser := uint32(os.Geteuid()) != cfg.uid
+	if switchUser && cfg.uid != 0 {
+		owner = int(cfg.uid)
+	}
+	master, tty, err := openPty(owner)
 	if err != nil {
 		return nil, fmt.Errorf("open pty: %w", err)
 	}
@@ -186,21 +265,27 @@ func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		dir = "/"
 	}
+	// Nothing of the Edge's own environment: it may point at credentials or carry tokens.
+	env := []string{"HOME=" + home, "USER=" + cfg.User, "LOGNAME=" + cfg.User, "SHELL=" + cfg.Shell,
+		shellPath, "TERM=xterm-256color"}
+	if lang := shellLang(""); lang != "" {
+		env = append(env, "LANG="+lang)
+	}
 	cmd := &exec.Cmd{
-		Path: cfg.Shell,
-		Args: []string{"-" + filepath.Base(cfg.Shell)}, // a leading dash makes it a login shell
-		// Nothing of the Edge's own environment: it may point at credentials or carry tokens.
-		Env: []string{"HOME=" + home, "USER=" + cfg.User, "LOGNAME=" + cfg.User, "SHELL=" + cfg.Shell,
-			shellPath, "TERM=xterm-256color", "LANG=C.UTF-8"},
+		Path:   cfg.Shell,
+		Args:   []string{"-" + filepath.Base(cfg.Shell)}, // a leading dash makes it a login shell
+		Env:    env,
 		Dir:    dir,
 		Stdin:  tty,
 		Stdout: tty,
 		Stderr: tty,
 		// Go opens every descriptor close-on-exec and no ExtraFiles are passed, so the shell gets
-		// the pty and nothing else of the Edge's (its tunnel, its credential file).
-		SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0},
+		// the pty and nothing else of the Edge's (its tunnel, its credential file). Should the Edge
+		// die without closing the pty (it is killed), the kernel closes the master, which hangs the
+		// shell up all the same; Pdeathsig covers a shell that is not reading its terminal then.
+		SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Pdeathsig: syscall.SIGHUP},
 	}
-	if uint32(os.Geteuid()) != cfg.uid {
+	if switchUser {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: cfg.uid, Gid: cfg.gid, Groups: cfg.groups}
 	}
 	if err := cmd.Start(); err != nil {
@@ -239,10 +324,10 @@ func (p *ptyShell) Write(b []byte) (int, error) { return p.master.Write(b) }
 func (p *ptyShell) Resize(cols, rows int) error { return setWinsize(p.master, cols, rows) }
 func (p *ptyShell) Exited() <-chan struct{}     { return p.exited }
 
-// Terminate ends the shell and everything it started. Closing the master hangs the terminal up;
-// SIGHUP to the shell's process group then asks it to go. After the grace period every process
-// still in the shell's session is killed: job control puts background jobs in process groups of
-// their own, so the session is what holds them all.
+// Terminate ends the shell and everything it started, in three steps. Closing the master hangs the
+// terminal up and SIGHUP to the shell's process group asks it to go; after hangupGrace whatever is
+// left in the shell's session gets SIGTERM, and after termGrace SIGKILL. Job control puts
+// background jobs in process groups of their own, so the session is what holds them all.
 //
 // Known limit: a process that called setsid itself (a daemon, nohup with setsid, a user's own
 // double fork) has left the session and survives. The unit's sandbox still applies to it, and
@@ -256,6 +341,7 @@ func (p *ptyShell) Terminate() int {
 		case <-p.exited:
 		case <-time.After(hangupGrace):
 		}
+		terminateSession(pid, termGrace)
 		killSession(pid)
 		p.code = -1
 		select {
@@ -271,18 +357,34 @@ func (p *ptyShell) Terminate() int {
 	return p.code
 }
 
+// terminateSession sends SIGTERM to every live process of session sid and waits up to grace for them
+// to be gone.
+func terminateSession(sid int, grace time.Duration) {
+	if signalSession(sid, syscall.SIGTERM) == 0 {
+		return
+	}
+	for deadline := time.Now().Add(grace); time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		if signalSession(sid, 0) == 0 {
+			return
+		}
+	}
+}
+
 // killSession sends SIGKILL to every live process whose session id is sid, again until none is
 // left (a process may fork while the sweep runs), for a bounded number of rounds.
 func killSession(sid int) {
 	for range 10 {
-		if killSessionOnce(sid) == 0 {
+		if signalSession(sid, syscall.SIGKILL) == 0 {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func killSessionOnce(sid int) (found int) {
+// signalSession sends sig (0: none, only count) to every live process of session sid and returns
+// how many there were.
+func signalSession(sid int, sig syscall.Signal) (found int) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return 0
@@ -301,7 +403,7 @@ func killSessionOnce(sid int) (found int) {
 			continue
 		}
 		found++
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		_ = syscall.Kill(pid, sig)
 	}
 	return found
 }

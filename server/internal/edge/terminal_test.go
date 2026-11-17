@@ -125,20 +125,14 @@ func TestResolveTerminalNeedsTheSwitch(t *testing.T) {
 }
 
 func TestMissingCaps(t *testing.T) {
-	status := func(eff string) string {
-		return "Name:\tpicus-edge\nCapInh:\t0000000000000000\nCapEff:\t" + eff + "\nCapBnd:\t00000000000000e0\n"
+	if missing := missingCaps(0xe0); len(missing) != 0 {
+		t.Errorf("all three: %v", missing)
 	}
-	if missing, err := missingCaps(status("00000000000000e0")); err != nil || len(missing) != 0 {
-		t.Errorf("all three: %v, %v", missing, err)
+	if missing := missingCaps(0xc0); len(missing) != 1 || missing[0] != "CAP_KILL" {
+		t.Errorf("no CAP_KILL: %v", missing)
 	}
-	if missing, err := missingCaps(status("00000000000000c0")); err != nil || len(missing) != 1 || missing[0] != "CAP_KILL" {
-		t.Errorf("no CAP_KILL: %v, %v", missing, err)
-	}
-	if missing, err := missingCaps(status("0000000000000000")); err != nil || len(missing) != 3 {
-		t.Errorf("none: %v, %v", missing, err)
-	}
-	if _, err := missingCaps("Name:\tx\n"); err == nil {
-		t.Error("status without CapEff accepted")
+	if missing := missingCaps(0); len(missing) != 3 {
+		t.Errorf("none: %v", missing)
 	}
 }
 
