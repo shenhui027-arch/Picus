@@ -2,7 +2,6 @@ package discover
 
 import (
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 
@@ -203,7 +202,10 @@ func TestFromHostContainers(t *testing.T) {
 		{Service: "web", Namespace: "shop", Environment: "prod", Host: "0123456789AB"},
 		{Service: "api", Host: " api-7f9 "},
 		{Service: "elsewhere", Host: "other-host"},
-		{Service: "billing", Host: "sidecar"}, // a container's name: anybody may name a container after a real host
+		{Service: "billing", Host: "sidecar"},        // a container's name: anybody may name a container after a real host
+		{Service: "queue", Host: "0123456789ABCDEF"}, // the full id
+		{Service: "cache", Host: "0123456789abcde"},  // a longer prefix of it
+		{Service: "tiny", Host: "0123456789a"},       // shorter than a short id: could be anything
 	}
 	o := derive(t, func() Observation { return FromHost(dbHost, seen, services) })
 	self := byKey(t, o, KindHost, DeviceKey(7))
@@ -228,8 +230,22 @@ func TestFromHostContainers(t *testing.T) {
 	if n := nodesWhere(o, func(n Node) bool { return n.Name == "elsewhere" || n.Name == "billing" }); len(n) != 0 {
 		t.Error("a service on another host, or on a host that only shares a container's name, is not tied to a container")
 	}
-	if names := ContainerHostNames(seen.Containers); slices.Contains(names, "sidecar") || !slices.Contains(names, "api-7f9") || !slices.Contains(names, "0123456789ab") {
-		t.Errorf("container host names = %v", names)
+	for _, svc := range []string{"queue", "cache"} {
+		s := byKey(t, o, KindService, ServiceKey("", "", svc))
+		mustEdge(t, o, s, web, RunsOn)
+		if e := mustEdge(t, o, s, self, RunsOn); e.Detail["via"] != "container" {
+			t.Errorf("%s on the host through its container: %v", svc, e.Detail)
+		}
+	}
+	if n := nodesWhere(o, func(n Node) bool { return n.Name == "tiny" }); len(n) != 0 {
+		t.Error("an 11-character prefix of a container id tied a service to it")
+	}
+	names := NewContainerNames([]string{"0123456789abcdef", "aaaa"}, []string{"api-7f9", ""})
+	for host, want := range map[string]bool{"0123456789AB": true, "0123456789abcdef": true, " api-7f9 ": true, "aaaa": true,
+		"sidecar": false, "0123456789a": false, "0123456789abcdef0": false, "": false, "aaa": false} {
+		if names.Has(host) != want {
+			t.Errorf("container names have %q = %v, want %v", host, !want, want)
+		}
 	}
 	// Listeners were read this time (nothing listens) and the list was cut short.
 	if self.Attrs[AttrListenersMissing] != false || self.Attrs[AttrListenersTruncated] != true {

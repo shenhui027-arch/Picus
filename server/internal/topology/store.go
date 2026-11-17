@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -275,6 +276,47 @@ func (s *store) syncContainers(ctx context.Context, hostID int64, keep []string)
 			`DELETE FROM topology_nodes WHERE owner_id = $1 AND kind = 'container' AND NOT manual AND NOT (key = ANY($2))`, hostID, keep)
 		return err
 	})
+}
+
+// containers returns the runtime ids and the pod names of the containers the Edges listed.
+func (s *store) containers(ctx context.Context) (ids, pods []string, err error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT key, COALESCE(attrs->>'pod', '') FROM topology_nodes WHERE kind = 'container' AND owner_id IS NOT NULL AND NOT manual`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list containers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, pod string
+		if err := rows.Scan(&id, &pod); err != nil {
+			return nil, nil, fmt.Errorf("list containers: %w", err)
+		}
+		ids, pods = append(ids, id), append(pods, pod)
+	}
+	return ids, pods, rows.Err()
+}
+
+// forgetTracedHosts deletes the machines that only the traces source knows, as one of these host
+// names: names it no longer takes for machines.
+func (s *store) forgetTracedHosts(ctx context.Context, names []string) error {
+	var normalized []string
+	for _, name := range names {
+		if h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), "."); h != "" {
+			normalized = append(normalized, h)
+		}
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx,
+		`DELETE FROM topology_nodes n
+		  WHERE n.kind = 'host' AND n.owner_id IS NULL AND NOT n.manual AND n.key LIKE 'auto:%'
+		    AND EXISTS (SELECT 1 FROM topology_aliases a WHERE a.node_id = n.id AND a.type = 'hostname' AND a.value = ANY($1))
+		    AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'traces')`, normalized)
+	if err != nil {
+		return fmt.Errorf("forget traced hosts: %w", err)
+	}
+	return nil
 }
 
 // hostContainersRow is a managed host as its container list needs it.

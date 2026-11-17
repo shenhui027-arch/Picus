@@ -112,26 +112,31 @@ func (m *Module) isRunning() bool {
 }
 
 // round runs the chosen sources side by side; each records its own outcome, so one failing
-// leaves the others alone.
+// leaves the others alone. The traces source waits for the Edge and kube sources of the round:
+// the containers and pods they report are how it tells a container's host.name from a machine.
 func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 	var wg sync.WaitGroup
-	start := func(fn func(context.Context)) {
-		wg.Add(1)
+	start := func(group *sync.WaitGroup, fn func(context.Context)) {
+		group.Add(1)
 		go func() {
-			defer wg.Done()
+			defer group.Done()
 			fn(ctx)
 		}()
 	}
 	if regular {
-		start(m.runTraces)
-		start(m.runDevices)
-		start(m.runEdges)
+		var containers sync.WaitGroup
+		start(&wg, m.runDevices)
+		start(&containers, m.runEdges)
 		if k := m.kubeSource(); k != nil {
-			start(func(ctx context.Context) { m.runKube(ctx, k) })
+			start(&containers, func(ctx context.Context) { m.runKube(ctx, k) })
 		}
+		start(&wg, func(ctx context.Context) {
+			containers.Wait()
+			m.runTraces(ctx)
+		})
 	}
 	if snmp {
-		start(func(ctx context.Context) { m.runSNMP(ctx, force) })
+		start(&wg, func(ctx context.Context) { m.runSNMP(ctx, force) })
 	}
 	wg.Wait()
 	if regular {
@@ -220,68 +225,46 @@ func (m *Module) runTraces(ctx context.Context) {
 				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem,
 				ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate})
 		}
-		pods := m.podNames()
+		containers := m.containerNames(ctx)
+		var inContainers []string
 		for _, h := range hosts {
-			if pods[strings.ToLower(strings.TrimSpace(h.Host))] {
-				continue // a pod or a container: the kube and Edge sources tie it, it is not a machine
+			if containers.Has(h.Host) {
+				// A pod or a known container: the kube and Edge sources tie it, it is not a machine.
+				inContainers = append(inContainers, h.Host)
+				continue
 			}
 			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 		result, _, err := m.applyObservation(ctx, discover.FromServiceGraph(g))
-		return result, err
+		if err != nil {
+			return result, err
+		}
+		// Machines an earlier run made of such names (before their container was known) go now.
+		if err := m.store.forgetTracedHosts(ctx, inContainers); err != nil {
+			return result, err
+		}
+		return result, nil
 	})
 }
 
-// podNames is the set of pod names the kube source last read, over every cluster, and of the
-// container host names the Edges last listed. It only reads what runKube and runEdges remembered,
-// so a hung cluster or Edge never holds up the traces source; before the first read it is empty
-// and nothing is filtered.
-func (m *Module) podNames() map[string]bool {
+// containerNames are the names a process in a container or pod may report as host.name: the pods
+// the kube source last read, over every cluster, and the containers the Edges listed, as stored.
+// It reads no cluster and asks no Edge, so a hung one never holds up the traces source; a failed
+// read of the stored containers is logged and leaves only the pods.
+func (m *Module) containerNames(ctx context.Context) discover.ContainerNames {
+	pods := []string{}
 	m.podsMu.Lock()
-	defer m.podsMu.Unlock()
-	out := map[string]bool{}
-	for _, pods := range m.pods {
-		for pod := range pods {
-			out[pod] = true
+	for _, names := range m.pods {
+		for pod := range names {
+			pods = append(pods, pod)
 		}
 	}
-	for _, names := range m.containerNames {
-		for _, name := range names {
-			out[name] = true
-		}
+	m.podsMu.Unlock()
+	ids, podsOfContainers, err := m.store.containers(ctx)
+	if err != nil {
+		m.log.Warn("list containers for traced host names", "error", err)
 	}
-	return out
-}
-
-// rememberContainers keeps the container host names of one device after its Edge reported: a full
-// list replaces the last one, collection turned off forgets it, a failed or unknown read keeps it.
-func (m *Module) rememberContainers(deviceID int64, seen edgeproto.HostObservation) {
-	m.podsMu.Lock()
-	defer m.podsMu.Unlock()
-	if m.containerNames == nil {
-		m.containerNames = map[int64][]string{}
-	}
-	switch state, _, _ := discover.ContainersState(seen); state {
-	case discover.ContainersCollected:
-		m.containerNames[deviceID] = discover.ContainerHostNames(seen.Containers)
-	case discover.ContainersNotEnabled:
-		delete(m.containerNames, deviceID)
-	}
-}
-
-// forgetContainers drops the container host names of devices no longer in the list.
-func (m *Module) forgetContainers(list []devices.Device) {
-	m.podsMu.Lock()
-	defer m.podsMu.Unlock()
-	known := map[int64]bool{}
-	for _, d := range list {
-		known[d.ID] = true
-	}
-	for id := range m.containerNames {
-		if !known[id] {
-			delete(m.containerNames, id)
-		}
-	}
+	return discover.NewContainerNames(ids, append(pods, podsOfContainers...))
 }
 
 // rememberPods keeps the pod names of the clusters read this round, and forgets clusters no longer
@@ -424,7 +407,6 @@ func (m *Module) runEdges(ctx context.Context) {
 		}
 		return
 	}
-	m.forgetContainers(list)
 	// Optional: without them containers are still drawn, only not tied to the services in them.
 	var services []discover.ServiceHost
 	if hosts, err := m.telemetry.ServiceHosts(ctx); err != nil {
@@ -458,7 +440,6 @@ func (m *Module) runEdges(ctx context.Context) {
 				if err != nil {
 					return result, err
 				}
-				m.rememberContainers(d.ID, seen)
 				// The container list is a snapshot: what it no longer holds is gone. A failed or
 				// unknown read proves nothing, and those nodes simply go stale.
 				switch state, _, _ := discover.ContainersState(seen); state {
