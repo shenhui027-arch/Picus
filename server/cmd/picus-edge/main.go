@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -33,6 +34,23 @@ func main() {
 	// reads its one request from stdin and must not parse flags or read the environment.
 	if len(os.Args) > 1 && os.Args[1] == edge.FileHelperCommand {
 		os.Exit(edge.RunFileHelper(os.Stdin, os.Stdout))
+	}
+	if len(os.Args) > 1 && os.Args[1] == edge.RestartHelperCommand {
+		fs := flag.NewFlagSet(edge.RestartHelperCommand, flag.ContinueOnError)
+		units := fs.String("action-units", "", "允许重启的服务单元，逗号分隔")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(exitUsage)
+		}
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "restart-helper 只接受 --action-units <清单>")
+			os.Exit(exitUsage)
+		}
+		scope, err := actioncatalog.ParseScope(true, *units, "", "")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitUsage)
+		}
+		os.Exit(edge.RunRestartHelper(os.Stdin, os.Stdout, scope))
 	}
 	os.Exit(run(os.Args[1:]))
 }
@@ -67,7 +85,7 @@ func run(args []string) int {
 		fmt.Println(version)
 		return 0
 	}
-	if cmd != "run" && cmd != "enroll" {
+	if cmd != "run" && cmd != "enroll" && cmd != edge.CheckActionsCommand {
 		fmt.Fprintf(os.Stderr, "未知命令：%s（可用：run、enroll、version）\n", cmd)
 		return exitUsage
 	}
@@ -79,6 +97,7 @@ func run(args []string) int {
 	insecure := fs.Bool("insecure", os.Getenv("PICUS_EDGE_INSECURE") == "true", "允许明文 http:// 平台地址，凭据会明文传输，仅限可信内网（环境变量 PICUS_EDGE_INSECURE=true）")
 	allowActions := fs.Bool("allow-actions", os.Getenv("PICUS_EDGE_ALLOW_ACTIONS") == "true", "允许执行平台上经人审批的动作（只限内置目录里的动作，不接受任意命令）；默认不允许，只做只读采集（环境变量 PICUS_EDGE_ALLOW_ACTIONS=true）")
 	units := fs.String("action-units", os.Getenv("PICUS_EDGE_ACTION_UNITS"), "允许重启的服务单元，逗号分隔，可在结尾用 * 通配；默认空（环境变量 PICUS_EDGE_ACTION_UNITS）")
+	actionHelper := fs.String("action-helper", os.Getenv("PICUS_EDGE_ACTION_HELPER"), "重启服务辅助程序的套接字绝对路径；默认空（环境变量 PICUS_EDGE_ACTION_HELPER）")
 	dirs := fs.String("action-clean-dirs", os.Getenv("PICUS_EDGE_ACTION_CLEAN_DIRS"), "允许清理的目录，逗号分隔；默认空（环境变量 PICUS_EDGE_ACTION_CLEAN_DIRS）")
 	certs := fs.String("inspect-cert-targets", os.Getenv("PICUS_EDGE_INSPECT_CERT_TARGETS"), "允许检查证书的 host:port，逗号分隔；默认空（环境变量 PICUS_EDGE_INSPECT_CERT_TARGETS）")
 	kubeAPI := fs.String("kube-api", os.Getenv("PICUS_EDGE_KUBE_API"), "代平台只读访问的 Kubernetes API 地址，如 https://10.0.0.1:6443（http:// 只限可信内网）；Edge 只把固定清单里的只读 GET 请求转发到这一个地址，转发前删掉 Pod 和工作负载里的环境变量；默认空，不转发（环境变量 PICUS_EDGE_KUBE_API）")
@@ -113,6 +132,10 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "--container-socket 必须是绝对路径，并且要同时给出 --collect-containers")
 		return exitUsage
 	}
+	if *actionHelper != "" && !filepath.IsAbs(*actionHelper) {
+		fmt.Fprintln(os.Stderr, "--action-helper 必须是绝对路径")
+		return exitUsage
+	}
 	var scope actioncatalog.Scope
 	var kube *edge.KubeProxy
 	var terminal edge.TerminalConfig
@@ -124,12 +147,17 @@ func run(args []string) int {
 				return exitFailure
 			}
 		}
+	}
+	if cmd == "run" || cmd == edge.CheckActionsCommand {
 		var err error
 		scope, err = actioncatalog.ParseScope(*allowActions, *units, *dirs, *certs)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
 		}
+	}
+	if cmd == "run" {
+		var err error
 		if kube, err = edge.NewKubeProxy(*kubeAPI, *kubeToken, *kubeCA); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
@@ -150,6 +178,18 @@ func run(args []string) int {
 	slog.SetDefault(log)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if cmd == edge.CheckActionsCommand {
+		return edge.CheckActionUnits(ctx, scope, *actionHelper, os.Stdout)
+	}
+	if cmd == "run" {
+		var checks bytes.Buffer
+		edge.CheckActionUnits(ctx, scope, *actionHelper, &checks)
+		for _, line := range strings.Split(checks.String(), "\n") {
+			if line != "" && !strings.HasPrefix(line, "ok ") {
+				log.Warn("服务重启授权检查", "result", line)
+			}
+		}
+	}
 
 	cred, err := edge.LoadCredential(*stateDir)
 	enrolled := err == nil
@@ -206,7 +246,7 @@ func run(args []string) int {
 	}
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
-		Containers: edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}}
+		Containers: edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}, RestartHelper: *actionHelper}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,

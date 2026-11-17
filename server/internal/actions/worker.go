@@ -27,13 +27,14 @@ const (
 	maxErrorText = 2000     // bytes kept of an Edge error
 
 	// Reasons (error_code) of an outcome.
-	reasonOffline         = "device_offline"
-	reasonEdgeRefused     = "edge_refused"
-	reasonTimeout         = "timeout"
-	reasonExitNonzero     = "exit_nonzero"
-	reasonNoAnswer        = "no_answer"
-	reasonInterrupted     = "interrupted"
-	reasonExecuteDeadline = "execute_deadline"
+	reasonOffline           = "device_offline"
+	reasonEdgeRefused       = "edge_refused"
+	reasonTimeout           = "timeout"
+	reasonExitNonzero       = "exit_nonzero"
+	reasonUnitNotAuthorized = "unit_not_authorized"
+	reasonNoAnswer          = "no_answer"
+	reasonInterrupted       = "interrupted"
+	reasonExecuteDeadline   = "execute_deadline"
 )
 
 type executeArgs struct {
@@ -247,6 +248,8 @@ func classify(raw json.RawMessage, callErr error) (o outcome, unexpected error) 
 	switch {
 	case res.TimedOut:
 		o.status, o.errorCode = StatusFailed, reasonTimeout
+	case res.ExitCode != 0 && res.Reason == edgeproto.ActionReasonUnitNotAuthorized:
+		o.status, o.errorCode = StatusFailed, reasonUnitNotAuthorized
 	case res.ExitCode != 0:
 		o.status, o.errorCode = StatusFailed, reasonExitNonzero
 	default:

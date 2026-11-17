@@ -210,6 +210,7 @@
     "edge_refused": "Edge 拒绝执行：{{reason}}",
     "interrupted": "执行过程中平台中断，结果未知；为避免重复执行，没有重试。",
     "exit_nonzero": "没有成功完成（退出码 {{code}}），原因见下方输出；出错之后的步骤没有执行。",
+    "unit_not_authorized": "这台主机没有授权 Edge 重启这个服务。请在 --action-units 里加上该单元后重装 Edge；systemd 226 以前，安装脚本会为它装好重启辅助程序。",
     "unknown": "执行失败。",
     "unknownTitle": "请求已发给设备但没有收到结果，可能已执行，请到机器上确认。",
     "no_answer": "设备在回答之前断开或超时，平台没有收到执行结果。",

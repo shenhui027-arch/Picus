@@ -164,6 +164,7 @@ function useOutcome(request: ActionRequest): Outcome | null {
     case 'timeout': return { tone: 'bad', text: t('timeout') };
     case 'edge_refused': return { tone: 'bad', text: t('edge_refused', { reason: refusal(request.error_text) }) };
     case 'exit_nonzero': return { tone: 'bad', text: t('exit_nonzero', { code: request.exit_code ?? '?' }) };
+    case 'unit_not_authorized': return { tone: 'bad', text: t('unit_not_authorized') };
     default: return { tone: 'bad', text: request.error_text || t('unknown') };
   }
 }
