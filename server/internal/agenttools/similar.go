@@ -76,11 +76,20 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 	}
 	var detail struct {
 		Incident incidentView `json:"incident"`
+		Group    struct {
+			Members []struct {
+				ID int64 `json:"id"`
+			} `json:"members"`
+		} `json:"group"`
 	}
 	if err := t.get(ctx, user, "/api/v1/incidents/"+strconv.FormatInt(a.IncidentID, 10), nil, &detail); err != nil {
 		return agent.ToolResult{}, err
 	}
 	inc := detail.Incident
+	own := map[int64]bool{a.IncidentID: true}
+	for _, member := range detail.Group.Members {
+		own[member.ID] = true
+	}
 	alertname := inc.Labels["alertname"]
 	terms := []string{}
 	for _, term := range append([]string{alertname, inc.Service}, strings.Fields(inc.Title)...) {
@@ -121,8 +130,8 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 	seen := map[int64]bool{}
 	for rank, item := range resp.Items {
 		d := item.Document
-		if d.IncidentID == nil || *d.IncidentID == inc.ID || seen[d.ID] {
-			continue // not from an incident, or this very incident
+		if d.IncidentID == nil || own[*d.IncidentID] || seen[d.ID] {
+			continue // not from an incident, this incident or its fault group, or already seen
 		}
 		seen[d.ID] = true
 		c := similarCase{IncidentID: *d.IncidentID, score: similarSearch - rank, id: d.ID}

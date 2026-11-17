@@ -201,12 +201,12 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 
 	excluded := 0
-	if incidentID, ok := IncidentOf(ctx); ok {
+	if own := t.ownIncidents(ctx, user); own != nil {
 		kept := resp.Items[:0]
 		page := resp
 		for n := 1; ; n++ {
 			for _, item := range page.Items {
-				if id := item.Document.IncidentID; id != nil && *id == incidentID {
+				if id := item.Document.IncidentID; id != nil && own[*id] {
 					excluded++
 					continue
 				}
@@ -339,7 +339,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 	var notes []string
 	if excluded > 0 {
-		notes = append(notes, fmt.Sprintf("已排除本事件自己的 %d 条案例", excluded))
+		notes = append(notes, fmt.Sprintf("已排除本事件及同一故障组的 %d 条案例", excluded))
 	}
 	if len(dropped) > 0 {
 		filter := strings.Join(dropped, "、")
@@ -394,6 +394,30 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		return result(out, "没有匹配的文档")
 	}
 	return result(out, fmt.Sprintf("%d 篇文档匹配，返回 %d 篇", resp.Total, len(resp.Items)))
+}
+
+// ownIncidents are the incident being investigated and the other incidents of the same fault.
+// An unreadable detail leaves just the incident itself to exclude.
+func (t *toolset) ownIncidents(ctx context.Context, user auth.User) map[int64]bool {
+	id, ok := IncidentOf(ctx)
+	if !ok {
+		return nil
+	}
+	own := map[int64]bool{id: true}
+	var detail struct {
+		Group struct {
+			Members []struct {
+				ID int64 `json:"id"`
+			} `json:"members"`
+		} `json:"group"`
+	}
+	if err := t.get(ctx, user, "/api/v1/incidents/"+strconv.FormatInt(id, 10), nil, &detail); err != nil {
+		return own
+	}
+	for _, member := range detail.Group.Members {
+		own[member.ID] = true
+	}
+	return own
 }
 
 func knowledgeSemanticReason(reason string) string {
