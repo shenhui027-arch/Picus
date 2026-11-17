@@ -39,6 +39,12 @@
     "interrupted": "服务停止时调查中断，已重新排队（第 {{attempt}} 次重试，最多 {{max}} 次）。"
   },
   "investigatingNote": "正在取证…",
+  "steer": {
+    "label": "补充线索",
+    "placeholder": "补充线索或纠正方向，会在当前这批查询结束后交给调查",
+    "send": "补充",
+    "sent": "已交给调查，当前这批查询结束后使用。"
+  },
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候选",
   "window": "时间窗",

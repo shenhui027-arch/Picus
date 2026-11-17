@@ -321,6 +321,13 @@ func (r *run) loop(l *loop) outcome {
 			out.text = lastText
 			return out
 		}
+		// The calls of a turn are done: what a person added meanwhile goes in before the model is asked again.
+		if n := len(l.messages); n > 0 && l.messages[n-1].Role == llm.RoleTool {
+			if stop := r.steer(l); stop != nil {
+				stop.text = lastText
+				return *stop
+			}
+		}
 		specs := r.specs(l)
 		parts := r.fit(l, l.system, specs)
 		resp, out, ok := r.modelTurn(l, specs, parts)

@@ -62,6 +62,9 @@
     "compacting_busy": "正在壓縮對話，請稍候"
   },
   "composer": {
+    "steer": "補充",
+    "steerHint": "回覆進行中：補充的內容會在當前這批查詢結束後交給助手",
+    "placeholderSteer": "補充線索或糾正方向，會在當前這批查詢結束後交給助手",
     "label": "給助手的訊息",
     "placeholder": "問點什麼…",
     "placeholderOff": "配置模型後才能提問",
@@ -168,6 +171,7 @@
     }
   },
   "steps": {
+    "steered": "你補充：",
     "running": "進行中",
     "ok": "成功",
     "error": "失敗",
@@ -210,6 +214,7 @@
     }
   },
   "notices": {
+    "steer_unused": "補充的內容沒來得及用上，可以作為新訊息傳送：{{notes}}",
     "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們",
     "model_retry": "模型暫時不可用，{{seconds}} 秒後第 {{attempt}} 次重試（最多 {{max}} 次）",
     "model_retry_empty": "模型沒有給出回答，{{seconds}} 秒後第 {{attempt}} 次重試（最多 {{max}} 次）",

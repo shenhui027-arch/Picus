@@ -259,6 +259,11 @@ export function useRunInvestigation(incidentId: string | number) {
   return useInvestigateMutation(() => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: { language: i18n.resolvedLanguage ?? 'zh-CN' } }));
 }
 
+/** Adds a clue to a running investigation: its run takes it after its current tool calls. 409 when it is not running. */
+export function useSteerInvestigation(reportId: number) {
+  return useInvestigateMutation((content: string) => api<void>(`/investigations/${reportId}/steer`, { method: 'POST', body: { content } }));
+}
+
 export function useReview(reportId: number, decision: 'confirm' | 'reject') {
   return useInvestigateMutation((note: string) => api<Report>(`/investigations/${reportId}/${decision}`, { method: 'POST', body: { note } }));
 }

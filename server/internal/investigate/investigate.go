@@ -76,6 +76,8 @@ type Module struct {
 	// retrying holds, by report, the retry the model call of a running investigation waits for.
 	// Only this process runs the investigation, and a restart ends it, so it is not stored.
 	retrying map[int64]agent.Retry
+	// steering holds, by report, what people add to the investigation running in this process.
+	steering map[int64]*agent.Steering
 
 	// Investigations run under ctx, outside the job that started them; Stop cancels it and waits.
 	ctx    context.Context
@@ -89,7 +91,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
-		retrying: map[int64]agent.Retry{}, retention: defaultRetention,
+		retrying: map[int64]agent.Retry{}, steering: map[int64]*agent.Steering{}, retention: defaultRetention,
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
@@ -338,6 +340,31 @@ func (m *Module) follow(reportID int64, e agent.Event, end bool) {
 	}
 }
 
+// openSteering starts taking clues for the report while its run goes.
+func (m *Module) openSteering(reportID int64) *agent.Steering {
+	s := &agent.Steering{}
+	m.mu.Lock()
+	m.steering[reportID] = s
+	m.mu.Unlock()
+	return s
+}
+
+// closeSteering stops taking clues for the report and returns those the run never took.
+func (m *Module) closeSteering(reportID int64, s *agent.Steering) []string {
+	m.mu.Lock()
+	delete(m.steering, reportID)
+	m.mu.Unlock()
+	return s.Close()
+}
+
+// addSteer passes a clue to the run of the report; false when none is going on here.
+func (m *Module) addSteer(reportID int64, note string) bool {
+	m.mu.Lock()
+	s := m.steering[reportID]
+	m.mu.Unlock()
+	return s != nil && s.Add(note)
+}
+
 // withRetry adds to a report the retry its run waits for, if any.
 func (m *Module) withRetry(r *Report) {
 	if r == nil || r.Status != StatusInvestigating {
@@ -455,6 +482,12 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	}
 	var recorded bool
 	defer m.follow(reportID, agent.Event{}, true)
+	steering := m.openSteering(reportID)
+	defer func() {
+		if late := m.closeSteering(reportID, steering); len(late) > 0 {
+			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(late, "；"))
+		}
+	}()
 	res, err := m.runner.Run(ctx, agent.Request{
 		Kind:          agent.KindInvestigation,
 		Role:          agent.RoleInvestigation,
@@ -468,6 +501,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		Tools:         tools,
 		Final:         submitTool(language),
 		Limits:        m.limits,
+		Steering:      steering,
 		OnEvent: func(e agent.Event) {
 			m.follow(reportID, e, false)
 			// The run is linked to its report at its first tool call, so its steps can be followed

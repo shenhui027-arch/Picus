@@ -8,7 +8,7 @@ import { useMe } from '../../lib/session';
 import { Button, EmptyState, Tooltip } from '../../ui';
 import { Composer, type ComposerSettings } from './Composer';
 import { MessageList, type ShownMessage } from './MessageList';
-import { conversationKey, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation } from './api';
+import { conversationKey, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, type Live } from './live';
 import type { Answering } from './QuestionCard';
@@ -358,6 +358,17 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     abortRef.current?.abort();
   }
 
+  // Adds the text in the box to the reply being written; it stays in the box if the reply has ended meanwhile.
+  function steer() {
+    const target = sendingRef.current;
+    const content = draft.trim();
+    if (!target || target === 'pending' || content === '') return;
+    void steerReply(target, content).then(
+      () => setDraft(current => (current.trim() === content ? '' : current)),
+      () => undefined,
+    );
+  }
+
   function pick(question: string) {
     setDraft(question);
     inputRef.current?.focus();
@@ -459,6 +470,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
         onSend={() => void reply(draft.trim())}
         onStop={stop}
+        onSteer={steer}
       />
     </div>
   );

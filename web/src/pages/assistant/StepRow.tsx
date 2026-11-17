@@ -1,4 +1,4 @@
-import { Ban, ChevronRight, CircleCheck, CircleX, LoaderCircle, RotateCcw } from 'lucide-react';
+import { Ban, ChevronRight, CircleCheck, CircleX, CornerDownRight, LoaderCircle, RotateCcw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -159,6 +159,20 @@ const TextSegment = memo(function TextSegment({ text, quiet, writing }: { text: 
   );
 });
 
+/** What a person added while the run was going, where the run took it in. */
+function SteerNote({ text }: { text: string }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <div className="ui-reveal flex items-start gap-2 self-end rounded-xl border border-line bg-panel-2 px-3 py-2 text-[13px] leading-5">
+      <CornerDownRight size={14} className="mt-0.5 shrink-0 text-dim" aria-hidden />
+      <span className="min-w-0">
+        <span className="text-dim">{t('steps.steered')}</span>
+        <span className="whitespace-pre-wrap break-words text-fg">{text}</span>
+      </span>
+    </div>
+  );
+}
+
 /** A model turn that went through only after being sent again says how many times, before what it wrote. */
 function Retried({ count }: { count: number }) {
   const { t } = useTranslation('assistant');
@@ -185,13 +199,16 @@ export function Steps({ steps, parent, loadStep, writing = false, turnErrors = f
   const groups: Step[][] = [];
   for (const step of level) {
     const last = groups[groups.length - 1];
-    if (last && step.kind !== 'model' && last[0].kind !== 'model') last.push(step);
+    const alone = (kind: string) => kind === 'model' || kind === 'steer';
+    if (last && !alone(step.kind) && !alone(last[0].kind)) last.push(step);
     else groups.push([step]);
   }
   return (
     <>
       {groups.map((group, index) =>
-        group[0].kind === 'model' ? (
+        group[0].kind === 'steer' ? (
+          <SteerNote key={group[0].id} text={group[0].text} />
+        ) : group[0].kind === 'model' ? (
           failedTurn(group[0]) ? (
             <div key={group[0].id} className="flex flex-col gap-1.5">
               {group[0].text.trim() !== '' && <TextSegment text={group[0].text} quiet={parent !== null} writing={false} />}
