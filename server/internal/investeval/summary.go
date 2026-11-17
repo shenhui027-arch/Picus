@@ -53,6 +53,10 @@ type Summary struct {
 	ValidRefs   int `json:"valid_refs"`   // of them, with every citation valid
 	SupportRefs int `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
 	SupportBase int `json:"support_base"`
+
+	MissedFault  int `json:"missed_fault"`   // questions with a fault concluded as no_fault
+	NoFaultNamed int `json:"no_fault_named"` // questions without a fault concluded as no_fault
+
 	// SupportUnknown are reports scored again without the results of their calls (Rescore): their
 	// evidence is in neither SupportRefs nor SupportBase.
 	SupportUnknown int `json:"support_unknown,omitempty"`
@@ -72,11 +76,20 @@ type Summary struct {
 	CacheHitRate  float64 `json:"cache_hit_rate"`  // cache read / input
 	ConcludedRate float64 `json:"concluded_share"` // concluded calls / successful calls
 
+	ByVerdict map[string]VerdictAgreement `json:"agreement_by_verdict,omitempty"` // agreement by algorithm verdict, with a first candidate
+
 	Turns    Spread `json:"turns"`
 	Calls    Spread `json:"calls"`
 	Input    Spread `json:"input_tokens_per_q"`
 	Output   Spread `json:"output_tokens_per_q"`
 	Duration Spread `json:"duration_s"`
+}
+
+// VerdictAgreement is the agreement rate for an algorithm verdict, among questions with a first candidate.
+type VerdictAgreement struct {
+	WithTop int     `json:"with_top"`
+	Agree   int     `json:"agree"`
+	Rate    float64 `json:"rate"`
 }
 
 // Spread is a distribution over the questions.
@@ -103,7 +116,7 @@ func spread(values []float64) Spread {
 
 // Summarize adds up the results.
 func Summarize(results []Result) Summary {
-	var s Summary
+	s := Summary{ByVerdict: map[string]VerdictAgreement{}}
 	var points float64
 	var turns, calls, input, output, duration []float64
 	ok := 0
@@ -130,6 +143,9 @@ func Summarize(results []Result) Summary {
 			points += sc.Points
 		case r.Truth.Expect == ExpectNone:
 			s.NoneQs++
+			if sc.Conclusion == "no_fault" {
+				s.NoFaultNamed++
+			}
 		}
 		switch sc.Verdict {
 		case VerdictHit:
@@ -138,11 +154,19 @@ func Summarize(results []Result) Summary {
 			s.Partials++
 		case VerdictFalsePositive:
 			s.FalsePos++
+		case VerdictMissedFault:
+			s.MissedFault++
 		case VerdictRejectedAgain:
 			s.RejectedRep++
 		}
 		if sc.AlgoTop != "" {
 			s.WithTop++
+			v := s.ByVerdict[sc.AlgoVerdict]
+			v.WithTop++
+			if sc.Agreement == AgreeSame {
+				v.Agree++
+			}
+			s.ByVerdict[sc.AlgoVerdict] = v
 		}
 		switch sc.Agreement {
 		case AgreeSame:
@@ -187,6 +211,10 @@ func Summarize(results []Result) Summary {
 	s.HitRate = ratio(points, s.RootCauseQs)
 	s.FalsePosRate = ratio(float64(s.FalsePos), s.NoneQs)
 	s.AgreementRate = ratio(float64(s.Agree), s.WithTop)
+	for verdict, v := range s.ByVerdict {
+		v.Rate = ratio(float64(v.Agree), v.WithTop)
+		s.ByVerdict[verdict] = v
+	}
 	s.CacheHitRate = ratio(float64(s.CacheRead), s.InputTokens)
 	s.ConcludedRate = ratio(float64(s.Concluded), ok)
 	s.Turns, s.Calls, s.Input, s.Output, s.Duration = spread(turns), spread(calls), spread(input), spread(output), spread(duration)
@@ -250,8 +278,18 @@ func Markdown(o Outcome) string {
 	fmt.Fprintf(&b, "%d 题，开始于 %s，用时 %s。\n\n", s.Questions, o.Started.Format(time.RFC3339), o.Finished.Sub(o.Started).Round(time.Second))
 	b.WriteString("| 指标 | 值 |\n|---|---|\n")
 	fmt.Fprintf(&b, "| 根因命中率（部分命中算半） | %s（%d 题中命中 %d、部分命中 %d） |\n", pct(s.HitRate), s.RootCauseQs, s.Hits, s.Partials)
-	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s（%d/%d） |\n", pct(s.FalsePosRate), s.FalsePos, s.NoneQs)
+	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s（%d/%d；判为没有故障 %d） |\n", pct(s.FalsePosRate), s.FalsePos, s.NoneQs, s.NoFaultNamed)
+	fmt.Fprintf(&b, "| 有故障判成没有故障 | %d/%d |\n", s.MissedFault, s.RootCauseQs)
 	fmt.Fprintf(&b, "| 与算法第一候选一致率 | %s（%d/%d；不一致时模型对 %d、算法对 %d、都不对 %d） |\n", pct(s.AgreementRate), s.Agree, s.WithTop, s.ModelRight, s.AlgoRight, s.BothWrong)
+	var verdicts []string
+	for verdict := range s.ByVerdict {
+		verdicts = append(verdicts, verdict)
+	}
+	slices.Sort(verdicts)
+	for _, verdict := range verdicts {
+		v := s.ByVerdict[verdict]
+		fmt.Fprintf(&b, "| 一致率（verdict=%s） | %s（%d/%d） |\n", verdict, pct(v.Rate), v.Agree, v.WithTop)
+	}
 	if s.SupportUnknown > 0 && s.SupportBase == 0 {
 		fmt.Fprintf(&b, "| 依据支撑真实根因 | 重算时不可得（%d 份报告没有工具结果原文） |\n", s.SupportUnknown)
 	} else {
@@ -292,11 +330,15 @@ func Markdown(o Outcome) string {
 			continue
 		}
 		sc, m := r.Score, r.Usage
+		object := orDash(sc.Object)
+		if sc.Conclusion == "no_fault" {
+			object = "—"
+		}
 		judged := verdictText[sc.Verdict]
 		if r.Judge != nil && r.Judge.Score > 0 {
 			judged += fmt.Sprintf("（评审 %d/5）", r.Judge.Score)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(orDash(sc.Object)),
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(object),
 			judged, cell(dash(sc.AlgoTop)), m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")))
 	}
 	return b.String()
@@ -304,6 +346,7 @@ func Markdown(o Outcome) string {
 
 var verdictText = map[string]string{
 	VerdictHit: "命中", VerdictPartial: "部分命中", VerdictMiss: "未命中", VerdictFalsePositive: "误报",
+	VerdictMissedFault: "有故障判成无故障",
 	VerdictCorrectNone: "正确（无根因）", VerdictRejectedAgain: "重复驳回结论", VerdictUnscored: "未判定",
 }
 
@@ -323,6 +366,8 @@ func Compare(a, b Outcome) string {
 	out.WriteString("| 指标 | 基线 | 本次 |\n|---|---|---|\n")
 	fmt.Fprintf(&out, "| 根因命中率 | %s | %s |\n", pct(sa.HitRate), pct(sb.HitRate))
 	fmt.Fprintf(&out, "| 误报率 | %s | %s |\n", pct(sa.FalsePosRate), pct(sb.FalsePosRate))
+	fmt.Fprintf(&out, "| 有故障判成无故障 | %d | %d |\n", sa.MissedFault, sb.MissedFault)
+	fmt.Fprintf(&out, "| 无故障题判为没有故障 | %d | %d |\n", sa.NoFaultNamed, sb.NoFaultNamed)
 	fmt.Fprintf(&out, "| 与算法一致率 | %s | %s |\n", pct(sa.AgreementRate), pct(sb.AgreementRate))
 	fmt.Fprintf(&out, "| 每题输入 token（P50） | %.0f | %.0f |\n", sa.Input.P50, sb.Input.P50)
 	fmt.Fprintf(&out, "| 缓存命中率 | %s | %s |\n", pct(sa.CacheHitRate), pct(sb.CacheHitRate))

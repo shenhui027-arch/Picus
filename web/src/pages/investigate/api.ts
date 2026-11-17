@@ -75,6 +75,8 @@ export interface Report {
   model_name: string;
   run_id: number | null;
   root_cause: string;
+  /** Why the investigation found the alert reflects no fault, in one sentence; set only for such a report, whose root_cause and object are then empty. Absent on older reports. */
+  no_fault?: string;
   object: string;
   window_start: string | null;
   window_end: string | null;

@@ -114,9 +114,9 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	if len(resp.Items) == 0 {
 		out.Note = noLogsNote
 		if t.verdicts.Off {
-			return result(out, "没有匹配的日志")
+			return result(out, summaryNoLogs)
 		}
-		return concluded(out, "没有匹配的日志", noDataConclusion("query_logql", quoted(query), t.span(win), "Loki",
+		return concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), "Loki",
 			"没有匹配的日志", noLogsCaveat))
 	}
 	out.CommonLabels = map[string]string{}

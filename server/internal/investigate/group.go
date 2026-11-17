@@ -384,7 +384,7 @@ func inScope(r Report, inc incidents.Incident) bool {
 	if len(names) == 0 {
 		return true
 	}
-	looked, _ := json.Marshal([]any{r.RootCause, r.Object, r.Evidence, r.RuledOut})
+	looked, _ := json.Marshal([]any{r.RootCause, r.NoFault, r.Object, r.Evidence, r.RuledOut})
 	text := strings.ToLower(string(looked))
 	for _, n := range names {
 		if containsWord(text, n) {
@@ -523,8 +523,8 @@ func groupMessage(d incidentDetail, previous *Report, why string, loc *time.Loca
 	if previous != nil {
 		reason := map[string]string{"primary_changed": "故障组的主事件变了", "out_of_scope": "新加入的事件不在上一份报告的排查范围内"}[why]
 		fmt.Fprintf(&b, "\n这是对故障组的补充调查（%s）。上一份调查报告 #%d（状态 %s）", reason, previous.ID, previous.Status)
-		if previous.RootCause != "" {
-			fmt.Fprintf(&b, "的结论：%s", clip(previous.RootCause, maxDescription))
+		if conclusion := conclusionText(*previous); conclusion != "" {
+			fmt.Fprintf(&b, "的结论：%s", clip(conclusion, maxDescription))
 			if previous.Object != "" {
 				fmt.Fprintf(&b, "（对象 %s）", previous.Object)
 			}

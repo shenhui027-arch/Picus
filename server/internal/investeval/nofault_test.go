@@ -1,0 +1,89 @@
+package investeval
+
+import (
+	"strings"
+	"testing"
+
+	"picus/internal/agent"
+	"picus/internal/investigate"
+)
+
+// No fault is right where nothing changed and is counted apart where there was a fault: it is the
+// one wrong answer that tells people to stop looking.
+func TestScoreNoFault(t *testing.T) {
+	report := investigate.Report{Status: investigate.StatusPending, NoFault: "平时就有的波动"}
+	fault := Scenario{Name: "f", Truth: Truth{Expect: ExpectRootCause, Objects: []string{"mysql-orders"}}}
+	none := Scenario{Name: "n", Truth: Truth{Expect: ExpectNone}}
+
+	missed := score(fault, report, nil)
+	if missed.Verdict != VerdictMissedFault || missed.Points != 0 || missed.Conclusion != "no_fault" || len(missed.Reasons) == 0 {
+		t.Errorf("no fault where there was one: %+v", missed)
+	}
+	right := score(none, report, nil)
+	if right.Verdict != VerdictCorrectNone || right.Points != 1 || right.Conclusion != "no_fault" {
+		t.Errorf("no fault where there was none: %+v", right)
+	}
+	s := Summarize([]Result{{Name: "f", Truth: fault.Truth, Score: missed}, {Name: "n", Truth: none.Truth, Score: right}})
+	if s.MissedFault != 1 || s.NoFaultNamed != 1 || s.FalsePos != 0 || s.HitRate != 0 {
+		t.Errorf("summary: %+v", s)
+	}
+	md := Markdown(Outcome{Model: "m", Results: []Result{{Name: "f", Truth: fault.Truth, Score: missed}}})
+	if !strings.Contains(md, "有故障判成没有故障") || !strings.Contains(md, "有故障判成无故障") {
+		t.Errorf("markdown:\n%s", md)
+	}
+}
+
+// Agreement with the algorithm is what the report stored (rca_agreement), not a comparison of the
+// object names, and is summed per verdict of the candidates.
+func TestAgreementFromReport(t *testing.T) {
+	steps := []agent.Step{{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E1", Name: "get_rca_candidates",
+		Result: `{"verdict":"candidates","candidates":[{"id":"C1","object":"mysql-orders"}]}`}}
+	truth := Scenario{Truth: Truth{Expect: ExpectRootCause, Objects: []string{"mysql-orders"}}}
+	// The model chose C1 and wrote more than its name into the object.
+	chose := investigate.Report{Status: investigate.StatusPending, Object: "mysql-orders（主库）", Agreement: investigate.AgreementTop}
+	if sc := score(truth, chose, steps); sc.Agreement != AgreeSame || sc.ReportAgreement != investigate.AgreementTop {
+		t.Errorf("chose the first candidate: %+v", sc)
+	}
+	// Results from before rca_agreement was stored still compare the objects.
+	old := investigate.Report{Status: investigate.StatusPending, Object: "mysql-orders"}
+	if sc := score(truth, old, steps); sc.Agreement != AgreeSame {
+		t.Errorf("without rca_agreement: %+v", sc)
+	}
+	lower := investigate.Report{Status: investigate.StatusPending, Object: "mysql-orders", Agreement: investigate.AgreementLower}
+	if sc := score(truth, lower, steps); sc.Agreement == AgreeSame {
+		t.Errorf("a lower candidate agrees: %+v", sc)
+	}
+
+	// The last call found nothing; the report was compared with the first candidate of the one before.
+	earlier := append([]agent.Step{{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E0", Name: "get_rca_candidates",
+		Result: `{"verdict":"insufficient_baseline","candidates":[{"id":"C1","object":"mysql-orders"}]}`}},
+		agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E1", Name: "get_rca_candidates", Result: `{"verdict":"no_anomaly","candidates":[]}`})
+	if sc := score(truth, chose, earlier); sc.AlgoTop != "mysql-orders" || sc.AlgoVerdict != "insufficient_baseline" || sc.Agreement != AgreeSame {
+		t.Errorf("compared with an earlier call: %+v", sc)
+	}
+	// Without the steps, the first candidate the report stored stands for it.
+	stored := investigate.Report{Status: investigate.StatusPending, NoFault: "波动", TopObject: "mysql-orders"}
+	if sc := score(Scenario{Truth: Truth{Expect: ExpectNone}}, stored, nil); sc.AlgoTop != "mysql-orders" || sc.Agreement != AgreeModelRight {
+		t.Errorf("stored first candidate: %+v", sc)
+	}
+
+	results := []Result{
+		{Name: "a", Truth: truth.Truth, Score: Score{Scored: true, AlgoTop: "x", AlgoVerdict: "candidates", Agreement: AgreeSame}},
+		{Name: "b", Truth: truth.Truth, Score: Score{Scored: true, AlgoTop: "x", AlgoVerdict: "candidates", Agreement: AgreeAlgoRight}},
+		{Name: "c", Truth: truth.Truth, Score: Score{Scored: true, AlgoTop: "x", AlgoVerdict: "insufficient_baseline", Agreement: AgreeSame}},
+		{Name: "d", Truth: truth.Truth, Score: Score{Scored: true, AlgoVerdict: "no_anomaly", Agreement: AgreeNoTop}},
+	}
+	s := Summarize(results)
+	if g := s.ByVerdict["candidates"]; g.WithTop != 2 || g.Agree != 1 || g.Rate != 0.5 {
+		t.Errorf("candidates: %+v", g)
+	}
+	if g := s.ByVerdict["insufficient_baseline"]; g.WithTop != 1 || g.Agree != 1 || g.Rate != 1 {
+		t.Errorf("insufficient_baseline: %+v", g)
+	}
+	if _, ok := s.ByVerdict["no_anomaly"]; ok {
+		t.Errorf("a verdict without a first candidate is grouped: %+v", s.ByVerdict)
+	}
+	if md := Markdown(Outcome{Model: "m", Results: results}); !strings.Contains(md, "verdict=candidates") || !strings.Contains(md, "verdict=insufficient_baseline") {
+		t.Errorf("markdown:\n%s", md)
+	}
+}

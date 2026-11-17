@@ -91,9 +91,9 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内该查询没有返回序列。可能是指标名或标签不存在、这个时间段没有采集到数据，或标签过滤过严；这里无法区分，需要换条件再查。"
 		if t.verdicts.Off {
-			return result(out, "没有数据")
+			return result(out, summaryNoData)
 		}
-		return concluded(out, "没有数据", noDataConclusion("query_promql", quoted(query), t.span(win), "Prometheus",
+		return concluded(out, summaryNoData, noDataConclusion("query_promql", quoted(query), t.span(win), "Prometheus",
 			"没有返回任何序列", "可能是指标名或标签不对、这段时间没有采集到，或过滤过严，需要换条件再查。"))
 	}
 	var latestMax *float64
@@ -296,9 +296,9 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	if len(resp.Items) == 0 {
 		out.Note = "这个时刻该查询没有返回数据。可能是指标名或标签不存在、该时刻附近没有采集到数据，或标签过滤过严；这里无法区分。"
 		if t.verdicts.Off {
-			return result(out, "没有数据")
+			return result(out, summaryNoData)
 		}
-		return concluded(out, "没有数据", fmt.Sprintf("query_promql：%s 在 %s（Prometheus，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
+		return concluded(out, summaryNoData, fmt.Sprintf("query_promql：%s 在 %s（Prometheus，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
 			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00")))
 	}
 	var latestMax *float64

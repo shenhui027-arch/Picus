@@ -287,7 +287,7 @@ func TestSubmitSchemaIsLenient(t *testing.T) {
 	}
 	for raw, want := range map[string]string{
 		`{}`:                     "conclusion：缺少这个必填字段",
-		`{"conclusion":"maybe"}`: "conclusion：只能取 root_cause、inconclusive",
+		`{"conclusion":"maybe"}`: "conclusion：只能取 root_cause、no_fault、inconclusive",
 		`{"conclusion":"inconclusive","evidence":[{"finding":"x"}]}`: "evidence[0].ref：缺少这个必填字段",
 	} {
 		if _, problems := agent.CheckArguments(submitSchema, json.RawMessage(raw)); !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, want) }) {
@@ -373,7 +373,7 @@ func TestOriginStopsOnMissingReferencesAndCycles(t *testing.T) {
 	first := agent.Step{ID: 1, Name: "read_result", Ref: "E1", Arguments: json.RawMessage(`{"ref":"E2"}`)}
 	second := agent.Step{ID: 2, Name: "read_result", Ref: "E2", Arguments: json.RawMessage(`{"ref":"E1"}`)}
 	for _, byRef := range []map[string]agent.Step{nil, {"E1": first, "E2": second}} {
-		if got := origin(first, byRef); got.ID != first.ID {
+		if got, traced := origin(first, byRef); got.ID != first.ID || traced {
 			t.Fatalf("broken chain returned step %d", got.ID)
 		}
 	}

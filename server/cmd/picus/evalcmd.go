@@ -26,6 +26,7 @@ import (
 	"picus/internal/investeval"
 	"picus/internal/investigate"
 	"picus/internal/llm"
+	"picus/internal/redact"
 	"picus/internal/sitenotes"
 )
 
@@ -372,6 +373,12 @@ func evalExport(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	redactor, err := redact.New(cfg.Agent.Redaction.Config())
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	redact.SetDefault(redactor)
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	// Read only: no migration, nothing written.
 	pool, err := pgxpool.New(ctx, cfg.Database.URL())
@@ -392,7 +399,7 @@ func evalExport(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	rec.SiteNotes = notes.Content
-	s := investeval.Export(rec, investeval.DefaultRedact)
+	s := investeval.Export(rec, nil)
 	if err := investeval.Save(*out, s); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

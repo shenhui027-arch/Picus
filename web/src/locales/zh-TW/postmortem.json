@@ -106,5 +106,6 @@
     "title": "放棄未儲存的改動？",
     "text": "離開後這次的改動不會保留。",
     "confirm": "放棄改動"
-  }
+  },
+  "noFaultConclusion": "無故障：{{reason}}"
 }

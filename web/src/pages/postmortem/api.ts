@@ -69,7 +69,8 @@ export interface PostmortemView {
   /** The incident is resolved or closed, so a postmortem may be started. False with a postmortem present: the incident was reopened. */
   eligible: boolean;
   impact: { started_at: string; ended_at: string | null; duration_seconds: number | null };
-  investigation: { report_id: number; status: string; root_cause: string; object: string; model_name: string } | null;
+  /** no_fault is set instead of root_cause when the investigation found the alert reflects no fault. */
+  investigation: { report_id: number; status: string; root_cause: string; no_fault?: string; object: string; model_name: string } | null;
   disposal: { actions: DisposalAction[] | null; workflow_runs: DisposalRun[] | null };
   case: { document_id: number; title: string; saved_at: string; stale: boolean } | null;
   ai: { model_configured: boolean };

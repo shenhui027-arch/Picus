@@ -62,7 +62,7 @@ func Settle(res agent.Result, steps []agent.Step) Report {
 	out := settle(res, steps)
 	r := Report{
 		Status: out.status, ReasonCode: out.reasonCode, ReasonParams: out.reasonParams, Reason: out.reason,
-		RootCause: out.rootCause, Candidate: out.candidate, Refutation: out.refutation, RuledOut: orEmpty(out.ruledOut),
+		RootCause: out.rootCause, NoFault: out.noFault, Candidate: out.candidate, Agreement: out.agreement, TopObject: out.topObject, Refutation: out.refutation, RuledOut: orEmpty(out.ruledOut),
 		Object: out.object, WindowStart: out.windowStart, WindowEnd: out.windowEnd, Evidence: orEmpty(out.evidence),
 		Gaps: orEmpty(out.gaps), TraceResume: orEmpty(out.traceResume), Actions: orEmpty(out.actions),
 		ToolCalls: res.ToolCalls, DurationMS: res.Duration.Milliseconds(), TruncatedFields: orEmpty(out.truncated),
@@ -78,6 +78,26 @@ func Settle(res agent.Result, steps []agent.Step) Report {
 // IDs of its last successful get_rca_candidates in order, the object of each, and its verdict.
 func Candidates(steps []agent.Step) (ids []string, objects map[string]string, verdict string) {
 	return candidatesOf(steps)
+}
+
+// ComparedCandidates is the first candidate object and the verdict of the candidates a report of the
+// run is compared with (see compareWithCandidates): the latest successful get_rca_candidates that
+// found any; when none did, top is "" and verdict is that of the last successful call.
+func ComparedCandidates(steps []agent.Step) (top, verdict string) {
+	last := true
+	for i := len(steps) - 1; i >= 0; i-- {
+		if !isCandidatesCall(steps[i]) {
+			continue
+		}
+		ids, objects, v := readCandidates(steps[i].Result)
+		if last {
+			verdict, last = v, false
+		}
+		if len(ids) > 0 {
+			return objects[ids[0]], v
+		}
+	}
+	return "", verdict
 }
 
 // SubmitName is the name of the tool an investigation ends with.

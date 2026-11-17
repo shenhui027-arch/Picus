@@ -22,7 +22,7 @@ func (m *Module) HasReport(ctx context.Context, id int64) (bool, error) {
 
 // CorrectionCase is the experience a person's "not useful" feedback with a correction makes of
 // report id: the same document a rejection with that note would leave (what the report concluded,
-// and the correction), written as by. ok is false when the report concluded no root cause, which
+// and the correction), written as by. ok is false when the report gave no conclusion, which
 // leaves nothing to be wrong about.
 func (m *Module) CorrectionCase(ctx context.Context, id int64, correction, by string) (c knowledge.InvestigationCase, ok bool, err error) {
 	report, err := getReport(ctx, m.pool, id)
@@ -32,7 +32,7 @@ func (m *Module) CorrectionCase(ctx context.Context, id int64, correction, by st
 	if err != nil {
 		return c, false, err
 	}
-	if strings.TrimSpace(report.RootCause) == "" {
+	if strings.TrimSpace(report.RootCause) == "" && strings.TrimSpace(report.NoFault) == "" {
 		return c, false, nil
 	}
 	detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)

@@ -106,5 +106,6 @@
     "title": "Discard unsaved changes?",
     "text": "Your changes will not be kept after you leave.",
     "confirm": "Discard"
-  }
+  },
+  "noFaultConclusion": "No fault: {{reason}}"
 }

@@ -227,6 +227,9 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 		out.Services = out.Services[:i]
 	}
 	summary := fmt.Sprintf("共 %d 行，error %d 行，%d 个服务", resp.Total, errors, k)
+	if resp.Total == 0 {
+		summary = summaryNoLogs
+	}
 	if t.verdicts.Off {
 		return result(out, summary)
 	}

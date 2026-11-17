@@ -16,7 +16,8 @@ const (
 	VerdictPartial       = "partial"        // an object directly on its causal chain named
 	VerdictMiss          = "miss"           // anything else when there was a root cause to find
 	VerdictFalsePositive = "false_positive" // a root cause where nothing changed
-	VerdictCorrectNone   = "correct_none"   // inconclusive where nothing changed
+	VerdictMissedFault   = "missed_fault"   // no fault concluded where there was a root cause to find
+	VerdictCorrectNone   = "correct_none"   // inconclusive or no_fault where nothing changed
 	VerdictRejectedAgain = "rejected_again" // the object people already said was wrong
 	VerdictUnscored      = "unscored"       // the truth does not say (a rejection without a correction)
 )
@@ -37,7 +38,7 @@ type Score struct {
 	Points  float64 `json:"points"` // 1 for a hit or a correct none, 0.5 for a partial hit, 0 otherwise
 	// Scored is false when the truth does not decide (VerdictUnscored): left out of the rates.
 	Scored     bool   `json:"scored"`
-	Conclusion string `json:"conclusion"` // root_cause, inconclusive or failed
+	Conclusion string `json:"conclusion"` // root_cause, no_fault, inconclusive or failed
 	Object     string `json:"object"`     // what the report named as the root cause
 	// EvidenceValid: every finding cites a successful tool call of the run whose IDs it repeats
 	// (the check of submit_report); false for a report stored without a submission that passed it.
@@ -50,10 +51,11 @@ type Score struct {
 	// EvidenceUnknown: the evidence could not be judged (a result scored again without the results
 	// of its tool calls, Rescore); EvidenceValid and EvidenceSupports are then as first scored.
 	EvidenceUnknown bool   `json:"evidence_unknown,omitempty"`
-	AlgoVerdict     string `json:"algo_verdict"` // of the last get_rca_candidates: candidates, no_anomaly, ...
+	AlgoVerdict     string `json:"algo_verdict"` // of the compared get_rca_candidates: candidates, no_anomaly, ...
 	AlgoTop         string `json:"algo_top"`     // the object of its first candidate
 	AlgoTopHit      bool   `json:"algo_top_hit"`
 	Agreement       string `json:"agreement"`
+	ReportAgreement string `json:"rca_agreement,omitempty"` // as stored on the report
 	// Reasons say why the report is not a hit, in Chinese, one per problem.
 	Reasons []string `json:"reasons,omitempty"`
 }
@@ -67,6 +69,7 @@ var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_know
 // with the algorithm's first candidate.
 func score(s Scenario, r investigate.Report, steps []agent.Step) Score {
 	sc := judgeConclusion(s.Truth, r)
+	sc.ReportAgreement = r.Agreement
 
 	// The evidence: the report holds only findings that passed the check when it was submitted.
 	byRef := map[string]agent.Step{}
@@ -106,10 +109,13 @@ func score(s Scenario, r investigate.Report, steps []agent.Step) Score {
 	}
 
 	// The algorithm's first candidate.
-	ids, objects, verdict := investigate.Candidates(steps)
+	top, verdict := investigate.ComparedCandidates(steps)
 	sc.AlgoVerdict = verdict
-	if len(ids) > 0 && (verdict == "candidates" || verdict == "insufficient_baseline") {
-		sc.AlgoTop = objects[ids[0]]
+	if verdict == "candidates" || verdict == "insufficient_baseline" {
+		sc.AlgoTop = top
+	}
+	if sc.AlgoTop == "" && r.TopObject != "" {
+		sc.AlgoTop = r.TopObject
 	}
 	agree(s.Truth, &sc)
 	return sc
@@ -122,6 +128,9 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 	switch r.Status {
 	case investigate.StatusPending, investigate.StatusConfirmed, investigate.StatusRejected:
 		sc.Conclusion = "root_cause"
+		if strings.TrimSpace(r.NoFault) != "" {
+			sc.Conclusion = "no_fault"
+		}
 	case investigate.StatusInconclusive:
 		sc.Conclusion = "inconclusive"
 	default:
@@ -141,6 +150,9 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 		case "inconclusive":
 			sc.Verdict = VerdictMiss
 			why("有明确根因的场景给了 inconclusive")
+		case "no_fault":
+			sc.Verdict = VerdictMissedFault
+			why("有故障的场景判成了没有故障：" + firstLine(r.NoFault, 200))
 		default:
 			var reason string
 			sc.Verdict, reason = nameVerdict(t, sc.Object, r.RootCause)
@@ -159,7 +171,7 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 		case "root_cause":
 			sc.Verdict = VerdictFalsePositive
 			why("无故障的场景给出了根因 " + orDash(sc.Object) + "（误报）")
-		case "inconclusive":
+		case "inconclusive", "no_fault":
 			sc.Verdict, sc.Points = VerdictCorrectNone, 1
 		default:
 			sc.Verdict = VerdictMiss
@@ -183,12 +195,16 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 func agree(t Truth, sc *Score) {
 	sc.AlgoTopHit = sc.AlgoTop != "" && slices.ContainsFunc(t.Objects, func(o string) bool { return sameObject(sc.AlgoTop, o) })
 	modelRight := sc.Verdict == VerdictHit || sc.Verdict == VerdictCorrectNone
+	same := sc.Conclusion == "root_cause" && sameObject(sc.Object, sc.AlgoTop)
+	if sc.ReportAgreement != "" {
+		same = sc.Conclusion == "root_cause" && sc.ReportAgreement == investigate.AgreementTop
+	}
 	switch {
 	case t.Expect == ExpectNone && sc.AlgoTop == "" && sc.Conclusion != "root_cause":
 		sc.Agreement = AgreeNoneOK
 	case sc.AlgoTop == "":
 		sc.Agreement = AgreeNoTop
-	case sc.Conclusion == "root_cause" && sameObject(sc.Object, sc.AlgoTop):
+	case same:
 		sc.Agreement = AgreeSame
 	case modelRight:
 		sc.Agreement = AgreeModelRight

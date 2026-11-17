@@ -234,9 +234,9 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	if out.Total == 0 && comps.Total == 0 {
 		out.Note = "没有发现任何服务：还没有服务上报调用链或日志，或数据源没有数据。"
 		if t.verdicts.Off {
-			return result(out, "没有发现服务")
+			return result(out, summaryNoServices)
 		}
-		return concluded(out, "没有发现服务", noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
+		return concluded(out, summaryNoServices, noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
 			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", resp.Warnings...))
 	}
 

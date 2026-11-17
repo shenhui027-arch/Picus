@@ -108,6 +108,15 @@ func (m *Module) latestConfirmed(ctx context.Context, incidentID int64) (report 
 	return report, err == nil, err
 }
 
+// conclusionText is what a report concluded, as a case or a later investigation words it: its root
+// cause, or that there was no fault and why.
+func conclusionText(r Report) string {
+	if r.NoFault != "" {
+		return "没有故障：" + r.NoFault
+	}
+	return r.RootCause
+}
+
 // caseMarkdown writes a reviewed report as one section: the features of the incident a later
 // investigation is matched by, then what was concluded and what people said of it.
 func caseMarkdown(r Report, d incidentDetail, loc *time.Location) (title, markdown string) {
@@ -134,9 +143,13 @@ func caseMarkdown(r Report, d incidentDetail, loc *time.Location) (title, markdo
 	fmt.Fprintf(&b, "- 告警名：%s\n- 事件：%s\n- 服务：%s\n- 标签：%s\n- 发生时间：%s\n", or(inc.Labels["alertname"]), or(inc.Title),
 		or(inc.Service), or(strings.Join(labels, "，")), inc.StartedAt.In(loc).Format("2006-01-02 15:04"))
 	if r.Status == StatusRejected {
-		fmt.Fprintf(&b, "- 当时的结论（已被人否定）：%s\n- 当时认定的对象：%s\n- 否定的原因与更正：%s\n", or(r.RootCause), or(r.Object), or(r.ReviewNote))
+		fmt.Fprintf(&b, "- 当时的结论（已被人否定）：%s\n- 当时认定的对象：%s\n- 否定的原因与更正：%s\n", or(conclusionText(r)), or(r.Object), or(r.ReviewNote))
 	} else {
-		fmt.Fprintf(&b, "- 根因：%s\n- 根因对象：%s\n", or(r.RootCause), or(r.Object))
+		if r.NoFault != "" {
+			fmt.Fprintf(&b, "- 结论：%s\n", or(conclusionText(r)))
+		} else {
+			fmt.Fprintf(&b, "- 根因：%s\n- 根因对象：%s\n", or(r.RootCause), or(r.Object))
+		}
 		if note := line(r.ReviewNote); note != "" {
 			fmt.Fprintf(&b, "- 确认时的备注：%s\n", note)
 		}

@@ -55,6 +55,8 @@ function toEditable(form: Form | Editable): Editable {
 
 const sameAs = (form: Form, postmortem: Postmortem) => JSON.stringify(toEditable(form)) === JSON.stringify(toEditable(editableOf(postmortem)));
 
+/** The longest root cause a postmortem keeps, in characters, as the server counts them. */
+const rootCauseMax = 4000;
 const aiFieldNames: AiField[] = ['summary', 'root_cause', 'lessons'];
 
 function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incidentId: number }) {
@@ -140,8 +142,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const importConclusion = () => {
     setAsking(null);
     if (!view.investigation) return;
-    const rootCause = view.investigation.root_cause;
-    setForm(current => ({ ...current, root_cause: rootCause, ai_fields: [...new Set<AiField>([...current.ai_fields, 'root_cause'])] }));
+    setForm(current => ({ ...current, root_cause: conclusion, ai_fields: [...new Set<AiField>([...current.ai_fields, 'root_cause'])] }));
     bump(['root_cause']);
   };
 
@@ -153,7 +154,9 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const confirmReason = reopened ? t('reason.reopened') : rootCauseMissing ? t('reason.rootCause') : saveReason;
   const draftReason = reopened ? t('reason.reopened') : !view.ai.model_configured ? t('reason.noModel') : saveReason;
   const investigation = view.investigation;
-  const canImport = canEdit && !confirmed && !!investigation?.root_cause && investigation.root_cause !== form.root_cause;
+  // A report that found no fault is carried over as that finding, cut to what the field holds.
+  const conclusion = Array.from(investigation?.root_cause || (investigation?.no_fault ? t('noFaultConclusion', { reason: investigation.no_fault }) : '')).slice(0, rootCauseMax).join('');
+  const canImport = canEdit && !confirmed && !!conclusion && conclusion !== form.root_cause;
   const investigationState = investigation?.status === 'confirmed' ? 'confirmed' : 'unconfirmed';
   const casePending = reopened ? t('reason.reopened') : saveReason;
 
@@ -245,7 +248,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
                 onChange={update => setForm(current => ({ ...current, timeline: update(current.timeline) }))}
               />
             </Section>
-            {textField('root_cause', t('fields.rootCause'), 4000, canImport && (
+            {textField('root_cause', t('fields.rootCause'), rootCauseMax, canImport && (
               <Button
                 variant="ghost" size="sm" className="ml-auto" disabled={busy || conflict}
                 onClick={() => (form.root_cause.trim() ? setAsking('import') : importConclusion())}

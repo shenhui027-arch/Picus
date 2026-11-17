@@ -95,7 +95,11 @@ func draftMessage(inc incidents.Incident, p Postmortem, report *investigate.Repo
 		if report.Status == investigate.StatusConfirmed {
 			status = "已由人确认"
 		}
-		fmt.Fprintf(&b, "调查结论（%s）：%s\n调查依据：\n", status, plain(report.RootCause, 400))
+		conclusion := report.RootCause
+		if report.NoFault != "" {
+			conclusion = "没有故障：" + report.NoFault
+		}
+		fmt.Fprintf(&b, "调查结论（%s）：%s\n调查依据：\n", status, plain(conclusion, 400))
 		for i, e := range report.Evidence {
 			if i == maxFindings {
 				break

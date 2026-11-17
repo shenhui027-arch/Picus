@@ -23,10 +23,11 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   if (!finding || !shown(incident)) return null;
   const status = <span className={cx('shrink-0 whitespace-nowrap', findingText[finding.status] ?? 'text-dim')}>{t(`investigate:status.${finding.status}`)}</span>;
   return (
-    <Swap token={`${finding.status}:${finding.root_cause}`} className="flex min-w-0 items-center gap-1.5">
+    <Swap token={`${finding.status}:${finding.root_cause}:${finding.no_fault ?? ''}`} className="flex min-w-0 items-center gap-1.5">
       <Dot tone={findingTone[finding.status]} className={finding.status === 'investigating' ? 'home-pulse' : undefined} />
       {status}
       {finding.root_cause && <span className="truncate text-muted">{finding.root_cause}</span>}
+      {!finding.root_cause && finding.no_fault && <span className="truncate text-muted">{t('investigate:noFault')} · {finding.no_fault}</span>}
     </Swap>
   );
 }

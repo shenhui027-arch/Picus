@@ -35,7 +35,8 @@ export interface Asset {
 export type FindingStatus = 'queued' | 'investigating' | 'pending' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
 
 export interface ActiveIncident extends Incident {
-  finding: { status: FindingStatus; root_cause: string } | null;
+  /** no_fault is set instead of root_cause when the report found the alert reflects no fault. */
+  finding: { status: FindingStatus; root_cause: string; no_fault?: string } | null;
 }
 
 export interface HomeIncidents {

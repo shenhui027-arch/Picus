@@ -80,6 +80,7 @@ type Investigation struct {
 	ReportID  int64  `json:"report_id"`
 	Status    string `json:"status"`
 	RootCause string `json:"root_cause"`
+	NoFault   string `json:"no_fault"`
 	Object    string `json:"object"`
 	ModelName string `json:"model_name"`
 }

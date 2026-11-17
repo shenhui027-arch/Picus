@@ -481,6 +481,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const finishedAt = report.finished_at ?? report.created_at;
   const hasRootCause = (status === 'pending' || status === 'confirmed' || status === 'rejected') && report.root_cause !== '';
   const complete = status === 'pending' || status === 'confirmed' || status === 'rejected';
+  const noFault = complete ? report.no_fault ?? '' : '';
   const ran = !active && status !== 'skipped';
   const absolute = (iso: string) => formatClock(iso, timezone, true);
   // Queued again after the model was briefly unavailable, or the server stopped under the run.
@@ -490,7 +491,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const reason = reasonOf(report);
 
   const startRun = <RunButton report={report} auto={auto} incidentId={incidentId} canOperate={canOperate} label={status === 'skipped' ? t('start') : t('rerun')} onStarted={() => onPick(null)} />;
-  const reviewedBy = (key: 'confirmedBy' | 'rejectedBy') => (
+  const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy') => (
     <p className="m-0 text-[13px] text-muted">
       <Trans
         t={t} i18nKey={`review.${key}`} values={{ name: report.reviewed_by_name || t('review.someone'), when: absolute(report.reviewed_at as string) }}
@@ -534,8 +535,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           <span className={`flex flex-wrap items-center gap-2 ${ran ? '' : 'ml-auto'}`}>
             {status === 'pending' && (
               <>
-                <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>{t('review.rejectButton')}</Button>
-                <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>{t('review.confirmButton')}</Button>
+                <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>{t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}</Button>
+                <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>{t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}</Button>
               </>
             )}
             {status !== 'skipped' && !active && startRun}
@@ -546,7 +547,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
       <div className="flex flex-col gap-3.5 px-4 pb-4 pt-3.5">
         {reviewing && status === 'pending' && (
           <ReviewForm
-            title={reviewing === 'confirm' ? t('review.confirmPrompt') : t('review.rejectPrompt')}
+            title={reviewing === 'confirm' ? t('review.confirmPrompt') : t(noFault ? 'review.rejectNoFaultPrompt' : 'review.rejectPrompt')}
             confirmLabel={reviewing === 'confirm' ? t('review.confirmSubmit') : t('review.rejectSubmit')}
             pending={review.isPending}
             error={review.isError ? review.error.message : null}
@@ -556,7 +557,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         )}
 
         {status === 'confirmed' && report.reviewed_at && reviewedBy('confirmedBy')}
-        {status === 'rejected' && report.reviewed_at && reviewedBy('rejectedBy')}
+        {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
 
         {status === 'skipped' && (
           <>
@@ -591,6 +592,19 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 {window && <span>{t('window')} <span className="font-mono text-code-fg">{window}</span></span>}
                 {report.object && <span>{t('object')} <span className="font-mono text-code-fg">{report.object}</span><Truncated report={report} field="object" /></span>}
                 <Agreement report={report} />
+              </p>
+            )}
+          </div>
+        )}
+
+        {noFault && (
+          <div className={status === 'rejected' ? 'opacity-70' : ''}>
+            <Heading tone={tone}>{status === 'rejected' ? t('rejectedNoFault') : t('noFault')}</Heading>
+            <p className="m-0 text-base leading-6">{noFault}<Truncated report={report} field="no_fault" /></p>
+            {(window || report.rca_top_object) && (
+              <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-7 gap-y-1 text-xs text-muted">
+                {window && <span>{t('window')} <span className="font-mono text-code-fg">{window}</span></span>}
+                {report.rca_top_object && <span>{t('noFaultRuledOut')} <span className="font-mono text-code-fg">{report.rca_top_object}</span></span>}
               </p>
             )}
           </div>

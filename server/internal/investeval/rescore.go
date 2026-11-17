@@ -28,7 +28,10 @@ func Rescore(o Outcome) Outcome {
 		old := r.Score
 		sc := judgeConclusion(r.Truth, *r.Report)
 		sc.EvidenceValid, sc.EvidenceSupports, sc.EvidenceUnknown = old.EvidenceValid, old.EvidenceSupports, true
-		sc.AlgoVerdict, sc.AlgoTop = old.AlgoVerdict, old.AlgoTop
+		sc.AlgoVerdict, sc.AlgoTop, sc.ReportAgreement = old.AlgoVerdict, old.AlgoTop, r.Report.Agreement
+		if sc.AlgoTop == "" && r.Report.TopObject != "" {
+			sc.AlgoTop = r.Report.TopObject
+		}
 		agree(r.Truth, &sc)
 		r.Score = sc
 		out.Results[i] = r

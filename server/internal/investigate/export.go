@@ -2,7 +2,7 @@ package investigate
 
 import "context"
 
-// Conclusion returns the incident's latest report that names a root cause and was not rejected.
+// Conclusion returns the incident's latest report with a root cause or no-fault conclusion that was not rejected.
 func (m *Module) Conclusion(ctx context.Context, incidentID int64) (Report, bool, error) {
 	history, err := incidentHistory(ctx, m.pool, incidentID)
 	if err != nil {
@@ -16,7 +16,7 @@ func (m *Module) Conclusion(ctx context.Context, incidentID int64) (Report, bool
 		if err != nil {
 			return Report{}, false, err
 		}
-		if report.RootCause != "" {
+		if report.RootCause != "" || report.NoFault != "" {
 			return report, true, nil
 		}
 	}
