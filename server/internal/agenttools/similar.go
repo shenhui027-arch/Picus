@@ -28,7 +28,7 @@ const (
 
 const (
 	similarMax         = 4
-	similarSearch      = 8
+	similarSearch      = 16
 	similarContentRune = 600
 	similarLessonRune  = 300
 	// similarResultBytes bounds the whole result, under the engine's cut (agent.Limits.MaxResultBytes).
@@ -63,6 +63,7 @@ type similarCase struct {
 	Lesson     string   `json:"lesson,omitempty"`
 	Content    string   `json:"content"`
 	score      int
+	id         int64     // document id, to order cases saved at the same time
 	at         time.Time // when the case was saved
 }
 
@@ -75,11 +76,20 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 	}
 	var detail struct {
 		Incident incidentView `json:"incident"`
+		Group    struct {
+			Members []struct {
+				ID int64 `json:"id"`
+			} `json:"members"`
+		} `json:"group"`
 	}
 	if err := t.get(ctx, user, "/api/v1/incidents/"+strconv.FormatInt(a.IncidentID, 10), nil, &detail); err != nil {
 		return agent.ToolResult{}, err
 	}
 	inc := detail.Incident
+	own := map[int64]bool{a.IncidentID: true}
+	for _, member := range detail.Group.Members {
+		own[member.ID] = true
+	}
 	alertname := inc.Labels["alertname"]
 	terms := []string{}
 	for _, term := range append([]string{alertname, inc.Service}, strings.Fields(inc.Title)...) {
@@ -92,7 +102,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		Searched   string        `json:"searched"`
 		Cases      []similarCase `json:"cases"`
 		Note       string        `json:"note"`
-	}{IncidentID: inc.ID, Searched: strings.Join(terms, " "), Cases: []similarCase{},
+	}{IncidentID: inc.ID, Searched: clipRunes(strings.Join(terms, " "), 200), Cases: []similarCase{},
 		Note: "历史案例只是参考线索：可以作为假设来源，根因依据必须有本次的工具结果。rejected 表示上次那样判断被人否定了。"}
 	nothing := func() (agent.ToolResult, error) {
 		return concluded(out, "没有相似的历史案例",
@@ -104,7 +114,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 
 	// Only the cases written from an incident (source=case): a document someone filed as a case by
 	// hand has no incident to be similar to.
-	q := url.Values{"q": {out.Searched}, "type": {"case"}, "source": {"case"}, "page_size": {strconv.Itoa(similarSearch)}, "page": {"1"}, "wait_ms": {"3000"}}
+	q := url.Values{"q": {strings.Join(terms, " ")}, "type": {"case"}, "source": {"case"}, "page_size": {strconv.Itoa(similarSearch)}, "page": {"1"}, "wait_ms": {"3000"}}
 	var resp struct {
 		Items []struct {
 			Document struct {
@@ -120,11 +130,11 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 	seen := map[int64]bool{}
 	for rank, item := range resp.Items {
 		d := item.Document
-		if d.IncidentID == nil || *d.IncidentID == inc.ID || seen[d.ID] {
-			continue // not from an incident, or this very incident
+		if d.IncidentID == nil || own[*d.IncidentID] || seen[d.ID] {
+			continue // not from an incident, this incident or its fault group, or already seen
 		}
 		seen[d.ID] = true
-		c := similarCase{IncidentID: *d.IncidentID, score: similarSearch - rank}
+		c := similarCase{IncidentID: *d.IncidentID, score: similarSearch - rank, id: d.ID}
 		switch d.Source {
 		case sourceConfirmed:
 			c.Kind = "confirmed"
@@ -172,6 +182,10 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		if len(c.Matched) == 0 {
 			continue // only a word in common: not similar enough to show
 		}
+		c.Matched = c.Matched[:min(len(c.Matched), 6)]
+		for i := range c.Matched {
+			c.Matched[i] = clipRunes(c.Matched[i], 120)
+		}
 		if c.Kind == "rejected" {
 			c.Lesson = clipRunes(rejectionLesson(fields), similarLessonRune)
 		}
@@ -191,6 +205,13 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 			break
 		}
 		out.Cases = out.Cases[:len(out.Cases)-1]
+	}
+	if raw, _ := json.Marshal(out); len(raw) > similarResultBytes {
+		c := &out.Cases[0]
+		c.Content, c.Lesson = clipRunes(c.Content, 200), clipRunes(c.Lesson, 150)
+		if raw, _ := json.Marshal(out); len(raw) > similarResultBytes {
+			c.Content = ""
+		}
 	}
 	kinds := map[string]int{}
 	for _, c := range out.Cases {
@@ -222,7 +243,7 @@ func oneRejectionPerReport(cases []similarCase) []similarCase {
 			continue
 		}
 		best := max(out[i].score, c.score)
-		if c.at.After(out[i].at) {
+		if c.at.After(out[i].at) || c.at.Equal(out[i].at) && c.id > out[i].id {
 			out[i] = c
 		}
 		out[i].score = best
@@ -238,9 +259,19 @@ func oneRejectionPerReport(cases []similarCase) []similarCase {
 // caseFields reads the "- name：value" lines a case document starts its items with
 // (investigate.caseMarkdown, postmortem.caseDocument). Only lines that begin so count, and only the
 // first of each name: a title or a label that happens to contain such a phrase is not a field.
+// A postmortem's fields are read only from its impact section.
 func caseFields(body string) map[string]string {
 	fields := map[string]string{}
+	sectioned := strings.HasPrefix(body, "## ") || strings.Contains(body, "\n## ")
+	impact := !sectioned
 	for _, line := range strings.Split(body, "\n") {
+		if heading, ok := strings.CutPrefix(line, "## "); ok {
+			impact = strings.TrimSpace(heading) == "影响"
+			continue
+		}
+		if !impact {
+			continue
+		}
 		rest, ok := strings.CutPrefix(line, "- ")
 		if !ok {
 			continue
@@ -267,14 +298,37 @@ func splitList(value string) []string {
 	return out
 }
 
-// caseDigest is what of a case the model reads: an investigation case whole; of a postmortem, its
-// feature lines, root cause and lessons.
+// caseDigest is what of a case the model reads: an investigation case with its conclusion and
+// evidence first; of a postmortem, its feature lines, root cause and lessons.
 func caseDigest(body string) string {
-	if !strings.Contains(body, "\n## ") {
-		return body
+	if !strings.HasPrefix(body, "## ") && !strings.Contains(body, "\n## ") {
+		lines := strings.Split(body, "\n")
+		selected := make([]bool, len(lines))
+		ordered := make([]string, 0, len(lines))
+		for _, name := range []string{"根因", "根因对象", "当时的结论（已被人否定）", "否定的原因与更正", "关键证据", "处置建议"} {
+			for i, line := range lines {
+				if !strings.HasPrefix(line, "- "+name+"：") {
+					continue
+				}
+				ordered = append(ordered, line)
+				selected[i] = true
+				if name == "关键证据" || name == "处置建议" {
+					for j := i + 1; j < len(lines) && strings.HasPrefix(lines[j], "  - "); j++ {
+						ordered = append(ordered, lines[j])
+						selected[j] = true
+					}
+				}
+			}
+		}
+		for i, line := range lines {
+			if !selected[i] {
+				ordered = append(ordered, line)
+			}
+		}
+		return strings.Join(ordered, "\n")
 	}
 	var b strings.Builder
-	for _, section := range strings.Split(body, "\n## ") {
+	for _, section := range strings.Split(strings.TrimPrefix(body, "## "), "\n## ") {
 		heading, text, _ := strings.Cut(section, "\n")
 		switch strings.TrimSpace(heading) {
 		case "影响", "根因", "经验":
@@ -290,7 +344,7 @@ func rejectionLesson(fields map[string]string) string {
 	if said == "" {
 		return ""
 	}
-	return fmt.Sprintf("上次判断「%s」被人否定了，原因是：%s", said, why)
+	return fmt.Sprintf("上次判断「%s」被人否定了，原因是：%s", clipRunes(said, 120), clipRunes(why, 160))
 }
 
 func clipRunes(s string, n int) string {

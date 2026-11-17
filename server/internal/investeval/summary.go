@@ -279,12 +279,16 @@ func Markdown(o Outcome) string {
 
 	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 调用 | 输入 token | 耗时 | 原因 |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range o.Results {
+		prefix := ""
+		if len(r.Incomplete) > 0 {
+			prefix = "录制不完整：" + strings.Join(r.Incomplete, "；") + "；"
+		}
 		if r.Cancelled {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | — | — | — | 评测中途被取消，不计分 |\n", r.Name, cell(r.Kind))
+			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+"评测中途被取消，不计分"))
 			continue
 		}
 		if r.Error != "" {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(r.Error))
+			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+r.Error))
 			continue
 		}
 		sc, m := r.Score, r.Usage
@@ -293,7 +297,7 @@ func Markdown(o Outcome) string {
 			judged += fmt.Sprintf("（评审 %d/5）", r.Judge.Score)
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(orDash(sc.Object)),
-			judged, cell(dash(sc.AlgoTop)), m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(strings.Join(sc.Reasons, "；")))
+			judged, cell(dash(sc.AlgoTop)), m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")))
 	}
 	return b.String()
 }

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -86,6 +87,10 @@ type Module struct {
 	pool *pgxpool.Pool
 	deps Deps
 	log  *slog.Logger
+	// giveMu serializes Give's transactions, so two first submissions cannot both see no feedback
+	// before them and file the same candidate twice; caseMu serializes keepCase. The deployment is a
+	// single process; neither holds a database connection while waiting.
+	giveMu, caseMu sync.Mutex
 }
 
 func New(pool *pgxpool.Pool, deps Deps, log *slog.Logger) *Module {
@@ -282,6 +287,21 @@ func kindOf(report bool) kind {
 // Give records user's feedback on a report (report) or a reply, replacing what they gave before,
 // and keeps or withdraws what its correction leaves. The caller has checked that user may.
 func (m *Module) Give(ctx context.Context, user auth.User, report bool, id int64, useful bool, correction string) (Feedback, error) {
+	f, err := m.save(ctx, user, report, id, useful, correction)
+	if err != nil {
+		return Feedback{}, err
+	}
+	if report {
+		// Done every time, unchanged or not, so that giving it again repairs a case that failed to be kept.
+		m.keepCase(ctx, user, f.ID, id)
+	}
+	return f, nil
+}
+
+// save stores the feedback, and what it proposes for the site notes, in one transaction, under giveMu.
+func (m *Module) save(ctx context.Context, user auth.User, report bool, id int64, useful bool, correction string) (Feedback, error) {
+	m.giveMu.Lock()
+	defer m.giveMu.Unlock()
 	k := kindOf(report)
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
@@ -320,10 +340,6 @@ func (m *Module) Give(ctx context.Context, user auth.User, report bool, id int64
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Feedback{}, err
-	}
-	if report {
-		// Done every time, unchanged or not, so that giving it again repairs a case that failed to be kept.
-		m.keepCase(ctx, user, f.ID, id)
 	}
 	return f, nil
 }
@@ -378,18 +394,10 @@ func (m *Module) keepCase(ctx context.Context, user auth.User, feedbackID, repor
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	tx, err := m.pool.Begin(ctx)
-	if err != nil {
-		m.log.Warn("keep feedback case", "report", reportID, "feedback", feedbackID, "error", err)
-		return
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // nothing is written in it: it only holds the lock
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.feedback.case', $1))`, feedbackID); err != nil {
-		m.log.Warn("keep feedback case", "report", reportID, "feedback", feedbackID, "error", err)
-		return
-	}
+	m.caseMu.Lock()
+	defer m.caseMu.Unlock()
 	var f Feedback
-	err = tx.QueryRow(ctx, `SELECT useful, correction FROM ai_feedback WHERE id = $1`, feedbackID).Scan(&f.Useful, &f.Correction)
+	err := m.pool.QueryRow(ctx, `SELECT useful, correction FROM ai_feedback WHERE id = $1`, feedbackID).Scan(&f.Useful, &f.Correction)
 	gone := errors.Is(err, pgx.ErrNoRows)
 	if err != nil && !gone {
 		m.log.Warn("read feedback for its case", "report", reportID, "feedback", feedbackID, "error", err)

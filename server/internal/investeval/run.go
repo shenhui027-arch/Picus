@@ -56,7 +56,8 @@ type Result struct {
 	// Sim says how a simulated question is generated again (Rescore); nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
 	// History is set when the question was asked with the history of WithHistory (eval run --history).
-	History bool `json:"history,omitempty"`
+	History    bool     `json:"history,omitempty"`
+	Incomplete []string `json:"incomplete,omitempty"`
 	// Error is set when the question could not be asked at all (the scenario could not be built);
 	// a run that failed on the model is a report with status failed instead.
 	Error string `json:"error,omitempty"`
@@ -137,7 +138,7 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 	wg.Wait()
 	for i := sent; i < len(scenarios); i++ { // never started
 		s := scenarios[i]
-		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Cancelled: true}
+		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Incomplete: s.Incomplete, Cancelled: true}
 	}
 	return results
 }
@@ -145,7 +146,7 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 // RunOne asks one question: it runs the investigation the product would, on the scenario's tools,
 // and scores the report.
 func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
-	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Started: time.Now(), Sim: s.Sim}
+	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Started: time.Now(), Sim: s.Sim, Incomplete: s.Incomplete}
 	r.History = len(s.History) > 0
 	log := o.Log
 	if log == nil {
@@ -203,11 +204,14 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	if !agent.KnownLanguage(language) {
 		language = agent.DefaultLanguage
 	}
+	if o.SiteNotes == "" && s.SiteNotes != "" {
+		o.SiteNotes = s.SiteNotes
+	}
 	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Tools: env.tools,
 		Language: language, Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes)})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
 	began := time.Now()
-	res, err := engine.Run(ctx, req)
+	res, err := engine.Run(agenttools.WithIncident(ctx, s.Incident.ID), req)
 	res.Duration = time.Since(began) // the engine's clock stood still
 	r.Cancelled = ctx.Err() != nil
 	if err != nil {
@@ -251,6 +255,13 @@ type askedModel struct {
 func (m askedModel) Chat(ctx context.Context, req llm.Request, onText func(string)) (llm.Response, error) {
 	m.asked.Store(true)
 	return m.Client.Chat(ctx, req, onText)
+}
+
+func (m askedModel) FixedPrefix() bool { return llm.FixedPrefix(m.Client) }
+
+func (m askedModel) CachesPrefix() bool {
+	p, ok := m.Client.(llm.PrefixCacher)
+	return ok && p.CachesPrefix()
 }
 
 func metrics(res agent.Result, steps []agent.Step, prefetch int) Metrics {

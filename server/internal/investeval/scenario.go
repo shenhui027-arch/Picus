@@ -51,10 +51,13 @@ type Scenario struct {
 	Incident incidents.Incident        `json:"incident"`
 	Timeline []incidents.TimelineEntry `json:"timeline"`
 	// Now is when the investigation runs: the clock of the tools and of the prompt.
-	Now      time.Time `json:"now"`
-	Timezone string    `json:"timezone"`
-	Language string    `json:"language"`
-	Truth    Truth     `json:"truth"`
+	Now       time.Time `json:"now"`
+	Timezone  string    `json:"timezone"`
+	Language  string    `json:"language"`
+	Truth     Truth     `json:"truth"`
+	SiteNotes string    `json:"site_notes,omitempty"`
+	// Incomplete 是回放无法还原的输入，每条一句话。
+	Incomplete []string `json:"incomplete,omitempty"`
 	// History is what the knowledge base of a simulated question holds of earlier incidents (WithHistory).
 	History []HistoryCase `json:"history,omitempty"`
 	// Sim says how a simulated scenario is generated again; nil for a recording.

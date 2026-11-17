@@ -328,7 +328,7 @@ func (m *Module) review(w http.ResponseWriter, r *http.Request, user auth.User, 
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
 	default:
-		m.remember(r.Context(), user, report)
+		m.syncCase(r.Context(), user, report.ID)
 		httpapi.WriteJSON(w, http.StatusOK, report)
 	}
 }

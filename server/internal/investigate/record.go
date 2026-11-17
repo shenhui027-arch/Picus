@@ -20,10 +20,11 @@ import (
 // reviewed it, the incident as the investigation read it, and every step with its whole result.
 // An evaluation exports it as a question (investeval.Export).
 type Record struct {
-	Report   Report
-	Incident incidents.Incident
-	Timeline []incidents.TimelineEntry
-	Steps    []agent.Step
+	Report    Report
+	Incident  incidents.Incident
+	Timeline  []incidents.TimelineEntry
+	Steps     []agent.Step
+	SiteNotes string // the site notes when the record is exported, not necessarily those the run had
 }
 
 // StepReader reads the steps of a run, each with its whole result (agent.Engine).
