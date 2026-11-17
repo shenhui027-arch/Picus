@@ -29,6 +29,8 @@ type Engine struct {
 	wait func(ctx context.Context, d time.Duration) bool
 	// concurrency is how many read-only calls of one turn run at once.
 	concurrency int
+	// mem, when set, keeps the record of runs in memory instead of pool (NewMemory).
+	mem *memoryRecord
 }
 
 // DefaultToolConcurrency is how many read-only calls of one turn run at once unless set otherwise.

@@ -488,35 +488,24 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(late, "；"))
 		}
 	}()
-	res, err := m.runner.Run(ctx, agent.Request{
-		Kind:          agent.KindInvestigation,
-		Role:          agent.RoleInvestigation,
-		User:          investigator,
-		Model:         client,
-		ModelName:     model.Name,
-		ContextWindow: model.ContextWindow,
-		Instructions:  joinNonEmpty(promptInvestigation, notes, agent.AnswerLanguage(language)),
-		History:       []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(detail, m.loc)}},
-		Prefetch:      opening(detail.Incident, anchor(detail.Incident, detail.Timeline), tools, started, m.loc),
-		Tools:         tools,
-		Final:         submitTool(language),
-		Limits:        m.limits,
-		Steering:      steering,
-		OnEvent: func(e agent.Event) {
-			m.follow(reportID, e, false)
-			// The run is linked to its report at its first tool call, so its steps can be followed
-			// while it goes and kept as evidence if the server stops mid-run.
-			if recorded || e.Step == nil {
-				return
-			}
-			recorded = true
-			linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			defer cancel()
-			if _, err := m.pool.Exec(linkCtx, `UPDATE investigation_reports SET run_id = $2 WHERE id = $1`, reportID, e.Step.RunID); err != nil {
-				m.log.Warn("link investigation run", "report", reportID, "error", err)
-			}
-		},
-	})
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Tools: tools, Notes: notes,
+		Language: language, Started: started, Location: m.loc, Limits: m.limits})
+	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
+	req.OnEvent = func(e agent.Event) {
+		m.follow(reportID, e, false)
+		// The run is linked to its report at its first tool call, so its steps can be followed
+		// while it goes and kept as evidence if the server stops mid-run.
+		if recorded || e.Step == nil {
+			return
+		}
+		recorded = true
+		linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+		defer cancel()
+		if _, err := m.pool.Exec(linkCtx, `UPDATE investigation_reports SET run_id = $2 WHERE id = $1`, reportID, e.Step.RunID); err != nil {
+			m.log.Warn("link investigation run", "report", reportID, "error", err)
+		}
+	}
+	res, err := m.runner.Run(ctx, req)
 	if err != nil {
 		m.log.Error("start investigation run", "report", reportID, "error", err)
 		fail("internal", "服务器内部错误")

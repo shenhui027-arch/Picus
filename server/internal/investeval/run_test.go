@@ -1,0 +1,229 @@
+package investeval
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/incidents"
+	"picus/internal/investigate"
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
+)
+
+// A question asked twice of the same scripted model gets the same report from the same calls with
+// the same results, however long the model takes: the clock of the run stands at the scenario's Now.
+func TestSameQuestionSameAnswer(t *testing.T) {
+	s, _, err := Simulate("c01", 6, SimEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := func() llm.Client {
+		return llmtest.NewFunc(func(call int, _ llm.Request) llmtest.Step {
+			if call == 0 {
+				time.Sleep(1100 * time.Millisecond) // a model that thinks for a while: a second later on the wall clock
+				return llmtest.Tools(
+					llmtest.Call("a", "query_promql", map[string]any{"query": "sum(rate(http_server_requests_total[5m]))"}),
+					llmtest.Call("b", "service_anomalies", map[string]any{"service": s.Incident.Service}),
+				)
+			}
+			return llmtest.Tools(llmtest.Call("z", investigate.SubmitName, map[string]any{
+				"conclusion": "inconclusive", "gaps": []string{"脚本化的模型不下结论"},
+			}))
+		})
+	}
+	type run struct {
+		result Result
+		steps  []string
+	}
+	ask := func() run {
+		var out run
+		out.result = RunOne(context.Background(), s, Options{Model: slow(), ModelName: "scripted", onSteps: func(_ agent.Result, steps []agent.Step) {
+			for _, st := range steps {
+				if st.Kind == agent.StepTool {
+					out.steps = append(out.steps, st.Name+" "+string(st.Arguments)+"\n"+st.Result+"\n"+st.FullResult)
+				}
+			}
+		}})
+		if out.result.Error != "" || out.result.Report == nil {
+			t.Fatalf("run: %s", out.result.Error)
+		}
+		return out
+	}
+	first, second := ask(), ask()
+	if first.result.Usage.DurationMS < 1000 {
+		t.Fatalf("the duration is not the wall clock's: %d ms", first.result.Usage.DurationMS)
+	}
+	a, b := *first.result.Report, *second.result.Report
+	a.DurationMS, b.DurationMS = 0, 0
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("reports differ:\n%+v\n%+v", a, b)
+	}
+	if !reflect.DeepEqual(first.result.Calls, second.result.Calls) || len(first.result.Calls) < 4 {
+		t.Fatalf("calls differ:\n%+v\n%+v", first.result.Calls, second.result.Calls)
+	}
+	if !slices.Equal(first.steps, second.steps) {
+		for i := range first.steps {
+			if i < len(second.steps) && first.steps[i] != second.steps[i] {
+				t.Fatalf("results differ:\n%s\n---\n%s", first.steps[i], second.steps[i])
+			}
+		}
+		t.Fatal("results differ")
+	}
+}
+
+// An evaluation stopped part way leaves its questions marked, out of the totals.
+func TestCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	scenarios := []Scenario{recorded(), recorded()}
+	scenarios[1].Name = "replay-2"
+	results := Run(ctx, scenarios, Options{Model: investigator(), ModelName: "scripted"}, nil)
+	for _, r := range results {
+		if !r.Cancelled || r.Name == "" {
+			t.Fatalf("result: %+v", r)
+		}
+	}
+	if s := Summarize(results); s.Cancelled != 2 || s.RootCauseQs != 0 || s.HitRate != 0 || s.Duration.Max != 0 {
+		t.Fatalf("summary: %+v", s)
+	}
+	if md := Markdown(Outcome{Model: "m", Results: results}); !strings.Contains(md, "| replay-2 | 录制 | — | — | 已取消 |") {
+		t.Fatalf("markdown:\n%s", md)
+	}
+	if r := RunOne(ctx, recorded(), Options{Model: investigator(), ModelName: "scripted"}); !r.Cancelled {
+		t.Fatalf("a run under a cancelled context: %+v", r)
+	}
+}
+
+// get_topology answers from the simulated graph.
+func TestSimulatedTopology(t *testing.T) {
+	_, sim, err := Simulate("c06", 6, SimEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	topo := simTopology{sim}
+	host := sim.RootObject
+	raw, err := topo.Impact(context.Background(), auth.User{}, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var impact struct {
+		Impacted []struct {
+			Name string `json:"name"`
+			Hops int    `json:"hops"`
+		} `json:"impacted"`
+	}
+	if err := json.Unmarshal(raw, &impact); err != nil {
+		t.Fatal(err)
+	}
+	onHost := sim.OnHost[host]
+	if len(impact.Impacted) < len(onHost) || impact.Impacted[0].Hops != 1 || !slices.Contains(onHost, impact.Impacted[0].Name) {
+		t.Fatalf("impact of %s: %s", host, raw)
+	}
+	edge := sim.Edges[0]
+	raw, err = topo.Subgraph(context.Background(), auth.User{}, edge.From, 1)
+	if err != nil || !strings.Contains(string(raw), `"from":"`+edge.From+`","to":"`+edge.To+`","relation":"calls"`) {
+		t.Fatalf("subgraph of %s: %v %s", edge.From, err, raw)
+	}
+	if _, err := topo.Subgraph(context.Background(), auth.User{}, "no-such-node", 1); err == nil {
+		t.Fatal("an unknown node")
+	}
+}
+
+// What an export writes carries no secret and no name of a person, and the incident is the one the
+// investigation read.
+func TestExportRedactsAndRewinds(t *testing.T) {
+	started := replayAt
+	before, after := started.Add(-5*time.Minute), started.Add(30*time.Minute)
+	resolved := started.Add(20 * time.Minute)
+	s := recorded()
+	inc := s.Incident
+	inc.Assignee, inc.AssigneeName = "zhangsan", "张三"
+	inc.Status, inc.ResolvedAt, inc.LastSeenAt, inc.AlertCount = incidents.StatusResolved, &resolved, after, 3
+	inc.Labels = map[string]string{"service": "api-gw", "db_password": "hunter2", "note": "token=abc123"}
+	timeline := []incidents.TimelineEntry{
+		{ID: 4, At: after, Kind: "human", Actor: "张三", Text: incidents.TimelineMarkedResolved + "：根因是 db-main 的连接池"},
+		{ID: 3, At: resolved, Kind: "system", Text: incidents.TimelineAutoResolved},
+		{ID: 2, At: before, Kind: "human", Actor: "李四", Text: "从 张三 " + incidents.TimelineTakenOver + "：先看看"},
+		{ID: 1, At: inc.StartedAt, Kind: "alert", Text: "ServiceErrorRateHigh 触发，事件创建"},
+	}
+	report := investigate.Report{ID: 9, Status: investigate.StatusConfirmed, Object: "db-main", StartedAt: &started,
+		ReasonParams: map[string]any{"detail": "password=hunter2", "api_token": "zzz-secret", "n": 3},
+		Evidence: []investigate.Evidence{{Ref: "E3", Finding: "手册", Source: &investigate.EvidenceSource{
+			Title: "连接串 password=hunter2", Heading: "secret: zzz-secret", Link: "https://ops:pw123@wiki.example/x"}}}}
+	out := Export(investigate.Record{Report: report, Incident: inc, Timeline: timeline}, nil)
+
+	raw, _ := json.Marshal(struct {
+		S Scenario
+		O *investigate.Report
+	}{out, out.Original})
+	for _, leak := range []string{"hunter2", "zzz-secret", "pw123", "abc123", "张三", "李四", "zhangsan", "连接池"} {
+		if strings.Contains(string(raw), leak) {
+			t.Errorf("the export holds %q:\n%s", leak, raw)
+		}
+	}
+	if out.Incident.Labels["db_password"] != "***" || out.Incident.Labels["service"] != "api-gw" || out.Incident.Labels["note"] != "token=***" {
+		t.Errorf("labels: %v", out.Incident.Labels)
+	}
+	if out.Original.ReasonParams["n"] != 3 || out.Original.ReasonParams["api_token"] != "***" {
+		t.Errorf("reason params: %v", out.Original.ReasonParams)
+	}
+	if len(out.Timeline) != 2 || out.Timeline[0].Text != incidents.TimelineTakenOver+"：先看看" {
+		t.Errorf("timeline: %+v", out.Timeline)
+	}
+	if out.Incident.Status != incidents.StatusAcknowledged || out.Incident.ResolvedAt != nil || out.Incident.LastSeenAt.After(started) || out.Incident.AlertCount != 1 {
+		t.Errorf("incident: %+v", out.Incident)
+	}
+	if inc.Labels["db_password"] != "hunter2" || report.Evidence[0].Source.Title != "连接串 password=hunter2" {
+		t.Error("the record itself was changed")
+	}
+}
+
+var promqlRef = regexp.MustCompile(`\[(E[0-9]+)\] 工具 query_promql 的结果`)
+
+// A run that loaded a skill exports and replays the call like any other.
+func TestSkillCallReplays(t *testing.T) {
+	s := recorded()
+	s.Calls = append(s.Calls, Call{Tool: "load_skill", Args: json.RawMessage(`{"name":"db-triage"}`), Content: "# 数据库排查\n先看连接数"})
+	model := func() llm.Client {
+		return llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
+			if call == 0 {
+				return llmtest.Tools(llmtest.Call("s", "load_skill", map[string]any{"name": "db-triage"}),
+					llmtest.Call("a", "query_promql", map[string]any{"query": "up"}))
+			}
+			last := req.Messages[len(req.Messages)-1]
+			if last.Role == llm.RoleTool && last.IsError {
+				return llmtest.Tools(llmtest.Call("x", investigate.SubmitName, map[string]any{"conclusion": "inconclusive", "gaps": []string{"被退回"}}))
+			}
+			ref := "E0"
+			for _, m := range req.Messages {
+				if m := promqlRef.FindStringSubmatch(m.Text); m != nil {
+					ref = m[1]
+				}
+			}
+			return llmtest.Tools(llmtest.Call("d", investigate.SubmitName, map[string]any{
+				"conclusion": "root_cause", "candidate": "C1", "root_cause": "db-main 不可用", "refutation": "up 为 0，没有推翻 C1",
+				"evidence": []map[string]string{{"ref": ref, "finding": "db-main 的 up 为 0"}},
+			}))
+		})
+	}
+	var res agent.Result
+	var steps []agent.Step
+	r := RunOne(context.Background(), s, Options{Model: model(), ModelName: "scripted", onSteps: func(rr agent.Result, st []agent.Step) { res, steps = rr, st }})
+	if r.Error != "" || r.Usage.Unrecorded != 0 || r.Score.Verdict != VerdictHit {
+		t.Fatalf("replay: %s %+v %+v %+v", r.Error, r.Usage, r.Score, r.Calls)
+	}
+	report := investigate.Settle(res, steps)
+	report.ID, report.Status = 5, investigate.StatusConfirmed
+	out := Export(investigate.Record{Report: report, Incident: s.Incident, Steps: steps}, nil)
+	if !slices.ContainsFunc(out.Calls, func(c Call) bool { return c.Tool == "load_skill" && strings.Contains(c.Content, "先看连接数") }) {
+		t.Fatalf("the skill call was not exported: %+v", out.Calls)
+	}
+}

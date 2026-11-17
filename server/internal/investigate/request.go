@@ -1,0 +1,70 @@
+package investigate
+
+import (
+	"time"
+
+	"picus/internal/agent"
+	"picus/internal/incidents"
+	"picus/internal/llm"
+)
+
+// Setup is what an investigation run is built from, apart from the model and the hooks of the
+// process running it. A live investigation and an evaluation build their runs from it alike, so an
+// evaluation runs the prompt, prefetch and submit_report check the product runs.
+type Setup struct {
+	Incident incidents.Incident
+	Timeline []incidents.TimelineEntry // newest first, as the incidents API lists it
+	Tools    []agent.Tool
+	Notes    string // what the tool sources add to the instructions (agent.Toolbox.Collect)
+	Language string // of the report: zh-CN, zh-TW or en
+	Started  time.Time
+	Location *time.Location // the site's time zone, in which times are written for the model
+	Limits   agent.Limits
+}
+
+// NewRequest is the run of an investigation: the instructions, the incident as the user message,
+// the opening prefetch, the tools and submit_report. The caller sets the model and its own hooks.
+func NewRequest(b Setup) agent.Request {
+	loc := b.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	return agent.Request{
+		Kind:         agent.KindInvestigation,
+		Role:         agent.RoleInvestigation,
+		User:         investigator,
+		Instructions: joinNonEmpty(promptInvestigation, b.Notes, agent.AnswerLanguage(b.Language)),
+		History:      []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc)}},
+		Prefetch:     opening(b.Incident, anchor(b.Incident, b.Timeline), b.Tools, b.Started, loc),
+		Tools:        b.Tools,
+		Final:        submitTool(b.Language),
+		Limits:       b.Limits,
+	}
+}
+
+// Settle is the report a finished run makes, as the product would store it (before the text fields
+// are cut to their width): the status, the conclusion and the evidence. Nothing is stored.
+func Settle(res agent.Result, steps []agent.Step) Report {
+	out := settle(res, steps)
+	r := Report{
+		Status: out.status, ReasonCode: out.reasonCode, ReasonParams: out.reasonParams, Reason: out.reason,
+		RootCause: out.rootCause, Candidate: out.candidate, Refutation: out.refutation, RuledOut: orEmpty(out.ruledOut),
+		Object: out.object, WindowStart: out.windowStart, WindowEnd: out.windowEnd, Evidence: orEmpty(out.evidence),
+		Gaps: orEmpty(out.gaps), TraceResume: orEmpty(out.traceResume), Actions: orEmpty(out.actions),
+		ToolCalls: res.ToolCalls, DurationMS: res.Duration.Milliseconds(), TruncatedFields: orEmpty(out.truncated),
+	}
+	if res.RunID != 0 {
+		id := res.RunID
+		r.RunID = &id
+	}
+	return r
+}
+
+// Candidates reads the root cause candidates of a run as submit_report checks them: the candidate
+// IDs of its last successful get_rca_candidates in order, the object of each, and its verdict.
+func Candidates(steps []agent.Step) (ids []string, objects map[string]string, verdict string) {
+	return candidatesOf(steps)
+}
+
+// SubmitName is the name of the tool an investigation ends with.
+const SubmitName = submitName

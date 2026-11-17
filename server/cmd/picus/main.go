@@ -58,6 +58,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(configCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "eval" {
+		os.Exit(evalCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	flags := flag.NewFlagSet("picus", flag.ExitOnError)
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径")
 	_ = flags.Parse(os.Args[1:])

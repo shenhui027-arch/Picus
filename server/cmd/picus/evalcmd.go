@@ -1,0 +1,371 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/agent"
+	"picus/internal/agenttools"
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/investeval"
+	"picus/internal/investigate"
+	"picus/internal/llm"
+)
+
+// evalCommand evaluates investigations end to end (package investeval). It is part of this binary,
+// not a separate one, so that an investigation can be exported where the platform runs, with its
+// configuration, and a site that installs offline gets it with the platform:
+//
+//	picus eval run <场景目录|builtin[:c01/1,c03/2]> --model <rules|模型> [--effort E] [--out 目录] [--concurrency N]
+//	picus eval export <调查报告ID> --out <目录> [--config 文件]
+//	picus eval compare <结果A> <结果B>
+//	picus eval rescore <结果目录> [--out 目录]
+func evalCommand(args []string, stdout, stderr io.Writer) int {
+	usage := func() int {
+		fmt.Fprintln(stderr, `用法：
+  picus eval run <场景目录|builtin[:c01/1,c03/2]> --model <rules|模型名> [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名]
+  picus eval export <调查报告ID> --out <目录> [--config 文件]
+  picus eval compare <结果A> <结果B>
+  picus eval rescore <结果目录> [--out 目录]`)
+		return 2
+	}
+	if len(args) == 0 {
+		return usage()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	switch args[0] {
+	case "run":
+		return evalRun(ctx, args[1:], stdout, stderr)
+	case "export":
+		return evalExport(ctx, args[1:], stdout, stderr)
+	case "rescore":
+		return evalRescore(args[1:], stdout, stderr)
+	case "compare":
+		if len(args) != 3 {
+			return usage()
+		}
+		a, err := investeval.ReadOutcome(args[1])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		b, err := investeval.ReadOutcome(args[2])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprint(stdout, investeval.Compare(a, b))
+		return 0
+	}
+	return usage()
+}
+
+// parseInterleaved parses flags that may come before or after the positional arguments.
+func parseInterleaved(flags *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			return nil, err
+		}
+		if flags.NArg() == 0 {
+			return positional, nil
+		}
+		positional = append(positional, flags.Arg(0))
+		args = flags.Args()[1:]
+	}
+}
+
+func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("picus eval run", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	modelName := flags.String("model", investeval.RulesModel, "模型：rules（规则基线，不调用模型）或模型 ID，如 deepseek-flash")
+	provider := flags.String("provider", "", "模型服务的预设（deepseek、openai、anthropic、zhipu、kimi、ollama、custom）；不写时按模型名推断")
+	baseURL := flags.String("base-url", "", "模型服务地址；不写时用预设的地址")
+	keyEnv := flags.String("key-env", "", "读取密钥的环境变量名；不写时为 <服务>_API_KEY，如 DEEPSEEK_API_KEY")
+	effort := flags.String("effort", "", "思考强度 low|medium|high|xhigh|max；不写时用模型默认")
+	out := flags.String("out", "", "结果目录；不写时为 eval-results/<时间>-<模型>")
+	concurrency := flags.Int("concurrency", 2, "同时进行的题数")
+	only := flags.String("only", "", "只跑这些题（逗号分隔的题目名）")
+	merge := flags.String("merge", "", "把这次的结果并入这个已有结果（只替换这次跑过的题），用于单独重跑失败的题")
+	baseline := flags.String("baseline", "", "与这个已有结果对比，写进汇总")
+	judgeName := flags.String("judge", "", "可选：用这个模型给报告文字打分（默认不评）")
+	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径；存在时取其中 agent.verdicts 的结论化阈值和 agent.tool_concurrency")
+	positional, err := parseInterleaved(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "eval run 需要一个场景目录或 builtin")
+		return 2
+	}
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	scenarios, err := evalScenarios(positional[0])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *only != "" {
+		want := strings.Split(*only, ",")
+		scenarios = slices.DeleteFunc(scenarios, func(s investeval.Scenario) bool { return !slices.Contains(want, s.Name) })
+		if len(scenarios) == 0 {
+			fmt.Fprintln(stderr, "--only 没有选中任何题")
+			return 1
+		}
+	}
+
+	o := investeval.Options{ModelName: *modelName, Effort: *effort, Concurrency: max(*concurrency, 1), Log: log,
+		ToolConcurrency: agent.DefaultToolConcurrency}
+	if cfg, err := config.Load(*path); err == nil {
+		v := cfg.Agent.Verdicts
+		o.Verdicts = agenttools.Verdicts{Off: !v.Enabled, MetricDeviation: float64(v.MetricDeviationPercent) / 100,
+			LogWarnLines: int64(v.LogWarnLines), TraceErrors: v.TraceErrors}
+		o.ToolConcurrency = cfg.Agent.ToolConcurrency
+	} else if !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(stderr, "读配置文件 %s 失败，结论化阈值和工具并发用默认值：%v\n", *path, err)
+	}
+	if o.Model, o.ContextWindow, err = evalModel(*modelName, *provider, *baseURL, *keyEnv, log); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *judgeName != "" {
+		if o.Judge, _, err = evalModel(*judgeName, "", "", "", log); err != nil {
+			fmt.Fprintln(stderr, "评审模型：", err)
+			return 1
+		}
+		o.JudgeName = *judgeName
+	}
+	if *out == "" {
+		*out = filepath.Join("eval-results", time.Now().Format("20060102-150405")+"-"+strings.ReplaceAll(*modelName, "/", "_"))
+	}
+
+	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, Started: time.Now()}
+	fmt.Fprintf(stdout, "共 %d 题，模型 %s，并发 %d\n", len(scenarios), *modelName, o.Concurrency)
+	results := investeval.Run(ctx, scenarios, o, func(r investeval.Result) {
+		line := r.Score.Verdict
+		switch {
+		case r.Cancelled:
+			line = "已取消"
+		case r.Error != "":
+			line = "无法出题：" + r.Error
+		}
+		fmt.Fprintf(stdout, "  %-14s %-14s 调用 %3d  输入 %7d token  %5.0fs\n", r.Name, line, r.Usage.ToolCalls, r.Usage.InputTokens, float64(r.Usage.DurationMS)/1000)
+	})
+	outcome.Finished = time.Now()
+	outcome.Results = results
+	if *merge != "" {
+		previous, err := investeval.ReadOutcome(*merge)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		ran := map[string]investeval.Result{}
+		for _, r := range results {
+			ran[r.Name] = r
+		}
+		merged := previous
+		for i, r := range merged.Results {
+			if fresh, ok := ran[r.Name]; ok {
+				merged.Results[i] = fresh
+				delete(ran, r.Name)
+			}
+		}
+		for _, r := range results {
+			if _, ok := ran[r.Name]; ok {
+				merged.Results = append(merged.Results, r)
+			}
+		}
+		merged.Finished = outcome.Finished
+		outcome = merged
+	}
+	var base *investeval.Outcome
+	if *baseline != "" {
+		b, err := investeval.ReadOutcome(*baseline)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		base = &b
+	}
+	if err := investeval.Write(*out, outcome, base); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	s := investeval.Summarize(outcome.Results)
+	fmt.Fprintf(stdout, "命中率 %.0f%%，误报率 %.0f%%，与算法一致率 %.0f%%；结果在 %s\n", s.HitRate*100, s.FalsePosRate*100, s.AgreementRate*100, *out)
+	return 0
+}
+
+// evalRescore scores a stored run again by the current rules, from the reports and truths its
+// results.json keeps, and writes it with the comparison to the run as it was scored.
+func evalRescore(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("picus eval rescore", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	out := flags.String("out", "", "重算结果的目录；不写时为 <结果目录>/rescored")
+	positional, err := parseInterleaved(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "用法：picus eval rescore <结果目录> [--out 目录]")
+		return 2
+	}
+	old, err := investeval.ReadOutcome(positional[0])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *out == "" {
+		dir := positional[0]
+		if filepath.Base(dir) == investeval.ResultsFile {
+			dir = filepath.Dir(dir)
+		}
+		*out = filepath.Join(dir, "rescored")
+	}
+	fresh := investeval.Rescore(old)
+	if err := investeval.Write(*out, fresh, &old); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	a, b := old.Summary, fresh.Summary
+	fmt.Fprintf(stdout, "命中率 %.0f%% → %.0f%%，误报率 %.0f%% → %.0f%%，与算法一致率 %.0f%% → %.0f%%；依据是否支撑根因重算时不可得（保留原值）。结果在 %s\n",
+		a.HitRate*100, b.HitRate*100, a.FalsePosRate*100, b.FalsePosRate*100, a.AgreementRate*100, b.AgreementRate*100, *out)
+	return 0
+}
+
+// evalScenarios reads the questions: "builtin" (the built-in set), "builtin:c01/1,c03/2" (those
+// simulated classes and seeds), or a directory of scenario directories.
+func evalScenarios(source string) ([]investeval.Scenario, error) {
+	if rest, ok := strings.CutPrefix(source, "builtin"); ok && (rest == "" || strings.HasPrefix(rest, ":")) {
+		var refs [][2]any
+		if rest == "" {
+			for _, item := range investeval.Builtin {
+				refs = append(refs, [2]any{item.Class, item.Seed})
+			}
+		} else {
+			for _, ref := range strings.Split(strings.TrimPrefix(rest, ":"), ",") {
+				class, seed, err := investeval.ParseSimRef(ref)
+				if err != nil {
+					return nil, err
+				}
+				refs = append(refs, [2]any{class, seed})
+			}
+		}
+		var out []investeval.Scenario
+		for _, ref := range refs {
+			s, _, err := investeval.Simulate(ref[0].(string), ref[1].(int64), investeval.SimEnd)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, s)
+		}
+		return out, nil
+	}
+	return investeval.LoadAll(source)
+}
+
+// evalModel is the model an evaluation asks: the rule baseline, or a model of a preset service whose
+// key is read from the environment. The key is never written anywhere.
+func evalModel(name, provider, baseURL, keyEnv string, log *slog.Logger) (llm.Client, int, error) {
+	if name == investeval.RulesModel {
+		return investeval.NewRules(), 0, nil
+	}
+	if provider == "" {
+		provider = guessProvider(name)
+		if provider == "" {
+			return nil, 0, fmt.Errorf("不知道模型 %q 属于哪个服务，请用 --provider 指定", name)
+		}
+	}
+	if keyEnv == "" {
+		keyEnv = strings.ToUpper(provider) + "_API_KEY"
+	}
+	key := os.Getenv(keyEnv)
+	if key == "" && provider != "ollama" && provider != "custom" {
+		return nil, 0, fmt.Errorf("环境变量 %s 没有设置：模型 %s 需要它作为密钥", keyEnv, name)
+	}
+	client, profile, err := llm.NewDirect(provider, baseURL, name, key, log)
+	if err != nil {
+		return nil, 0, err
+	}
+	return client, profile.ContextWindow, nil
+}
+
+func guessProvider(model string) string {
+	m := strings.ToLower(model)
+	for _, p := range []struct{ prefix, preset string }{
+		{"deepseek", "deepseek"}, {"claude", "anthropic"}, {"gpt", "openai"}, {"o1", "openai"}, {"o3", "openai"}, {"o4", "openai"},
+		{"glm", "zhipu"}, {"kimi", "kimi"}, {"moonshot", "kimi"},
+	} {
+		if strings.HasPrefix(m, p.prefix) {
+			return p.preset
+		}
+	}
+	return ""
+}
+
+func evalExport(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("picus eval export", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	out := flags.String("out", "", "场景目录")
+	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径")
+	positional, err := parseInterleaved(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) != 1 || *out == "" {
+		fmt.Fprintln(stderr, "用法：picus eval export <调查报告ID> --out <目录>")
+		return 2
+	}
+	id, err := strconv.ParseInt(positional[0], 10, 64)
+	if err != nil || id <= 0 {
+		fmt.Fprintln(stderr, "调查报告 ID 不是正整数")
+		return 2
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	// Read only: no migration, nothing written.
+	pool, err := pgxpool.New(ctx, cfg.Database.URL())
+	if err != nil {
+		fmt.Fprintln(stderr, "连接数据库：", err)
+		return 1
+	}
+	defer pool.Close()
+	incidentService := incidents.New(pool, auth.NewService(pool), cfg, log)
+	rec, err := investigate.ReadRecord(ctx, pool, httpapi.ReadOnly(incidentService), agent.New(pool, log), id)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	s := investeval.Export(rec, investeval.DefaultRedact)
+	if err := investeval.Save(*out, s); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "已导出调查报告 %d：%d 次工具调用，真值来源 %s，写入 %s\n", id, len(s.Calls), s.Truth.From, *out)
+	if s.Truth.Expect == investeval.ExpectUnknown {
+		fmt.Fprintln(stdout, "真值不完整：报告没有被确认。需要时在 scenario.json 的 truth.objects 里写上真正的根因对象，并把 truth.expect 改为 root_cause。")
+	}
+	fmt.Fprintln(stdout, "导出内容来自真实环境，只在本地用于回归，不要提交到代码仓库。")
+	return 0
+}
