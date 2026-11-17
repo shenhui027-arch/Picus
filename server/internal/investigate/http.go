@@ -37,6 +37,12 @@ func (m *Module) Register(r *httpapi.Router) {
 	})
 	r.Handle("POST "+base+"/{id}/unreview", "operator", m.undoReview)
 	r.Handle("POST "+base+"/{id}/steer", "operator", m.steer)
+	r.Handle("GET "+base+"/judgments", "viewer", m.judgments)
+	for _, action := range []string{"accept", "dismiss", "revert"} {
+		r.Handle("POST "+base+"/{id}/related/{incident}/"+action, "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
+			m.decide(w, req, user, action)
+		})
+	}
 }
 
 // steer adds a clue to a running investigation: its run takes it after the current tool calls,
@@ -101,6 +107,8 @@ func (m *Module) getTwo(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	switch a, b := r.PathValue("a"), r.PathValue("b"); {
 	case a == "incident":
 		m.forIncident(w, r, b)
+	case b == "related":
+		m.related(w, r, a)
 	case b == "steps":
 		m.steps(w, r, a)
 	default:

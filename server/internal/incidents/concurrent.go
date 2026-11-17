@@ -1,0 +1,209 @@
+package incidents
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
+)
+
+// Concurrent alerts: everything that fired around an incident's fault, split into its fault group
+// and the rest, each with how its object relates to the primary's in the topology and why the rules
+// grouped it (or would not). An investigation reads it to tell symptoms from the cause and from noise.
+
+// ConcurrentItem is one incident that fired in the window.
+type ConcurrentItem struct {
+	Incident
+	InGroup bool `json:"in_group"`
+	Primary bool `json:"primary"`
+	// Link is how its object relates to the primary's; nil when the topology does not know either,
+	// or for the primary itself. LinkKnown tells "no relation found" (true, Link nil) from "unknown".
+	Link      *Link    `json:"link"`
+	LinkKnown bool     `json:"link_known"`
+	Reasons   []Reason `json:"reasons"`    // a member's grounds of membership; for the rest, what the rules found
+	RelatedTo *int64   `json:"related_to"` // a member: the member it was found related to
+	Score     int      `json:"score"`      // the rules' score against the primary (the rest only)
+	Flapping  Flapping `json:"flapping"`
+}
+
+// ConcurrentAlerts is the window around a fault.
+type ConcurrentAlerts struct {
+	GroupID   int64            `json:"group_id"`
+	PrimaryID int64            `json:"primary_id"`
+	From      time.Time        `json:"from"`
+	To        time.Time        `json:"to"`
+	InGroup   []ConcurrentItem `json:"in_group"` // earliest first
+	Outside   []ConcurrentItem `json:"outside"`  // earliest first, the most related kept
+	// OutsideOmitted counts the incidents outside the group left out over the limit, the least related first.
+	OutsideOmitted int `json:"outside_omitted"`
+}
+
+// Concurrent lists the incidents that fired between from and to (any episode overlapping it), and
+// every member of the incident's group whenever it fired. At most limit incidents outside the group
+// are kept: the most related to the primary, then the closest in time.
+func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to time.Time, limit int) (ConcurrentAlerts, error) {
+	out := ConcurrentAlerts{From: from, To: to, InGroup: []ConcurrentItem{}, Outside: []ConcurrentItem{}}
+	group, err := s.groupOf(ctx, s.pool, incidentID)
+	if err != nil {
+		return out, err
+	}
+	members := map[int64]GroupMember{}
+	var memberIDs []int64
+	if group != nil {
+		out.GroupID, out.PrimaryID = group.ID, group.PrimaryID
+		for _, m := range group.Members {
+			members[m.ID] = m
+			memberIDs = append(memberIDs, m.ID)
+		}
+	} else {
+		out.PrimaryID = incidentID
+		memberIDs = []int64{incidentID}
+	}
+	if out.PrimaryID == 0 {
+		out.PrimaryID = incidentID
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+incidentColumns+` FROM incidents i
+		WHERE i.id = ANY($1) OR EXISTS (SELECT 1 FROM incident_episodes e WHERE e.incident_id = i.id
+		      AND e.started_at <= $3 AND COALESCE(e.ended_at, 'infinity') >= $2)
+		ORDER BY i.id DESC LIMIT 2000`, memberIDs, from, to)
+	if err != nil {
+		return out, fmt.Errorf("list concurrent incidents: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Incident, error) { return scanIncident(row) })
+	if err != nil {
+		return out, fmt.Errorf("list concurrent incidents: %w", err)
+	}
+	if len(found) == 0 {
+		return out, nil
+	}
+	items, err := loadItems(ctx, s.pool, `i.id = ANY($1)`, ids2(found))
+	if err != nil {
+		return out, err
+	}
+	if err := s.loadFlapping(ctx, s.pool, items); err != nil {
+		return out, err
+	}
+	f := s.fuser(ctx)
+	f.locate(items)
+	byID := map[int64]*fusionItem{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	primary := byID[out.PrimaryID]
+	for _, inc := range found {
+		it := byID[inc.ID]
+		if it == nil {
+			continue
+		}
+		c := ConcurrentItem{Incident: inc, Primary: inc.ID == out.PrimaryID, Flapping: it.Flap, Reasons: []Reason{}}
+		if primary != nil && !c.Primary {
+			if f.view != nil && len(it.nodes) > 0 && len(primary.nodes) > 0 {
+				c.LinkKnown = true
+				if link := f.view.Link(it.nodes, primary.nodes, f.cfg.Hops); link.Kind != "" {
+					c.Link = &link
+				}
+			}
+		}
+		if m, ok := members[inc.ID]; ok {
+			c.InGroup, c.Reasons, c.RelatedTo = true, m.Reasons, m.RelatedTo
+			out.InGroup = append(out.InGroup, c)
+			continue
+		}
+		if primary != nil {
+			rel := f.pair(it, primary)
+			c.Score = rel.score
+			if rel.reasons != nil {
+				c.Reasons = rel.reasons
+			}
+		}
+		out.Outside = append(out.Outside, c)
+	}
+	// The most related outside the group first, then the closest in time to the primary.
+	anchor := from
+	if primary != nil {
+		anchor = primary.StartedAt
+	}
+	slices.SortStableFunc(out.Outside, func(a, b ConcurrentItem) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(gap(a.StartedAt, anchor), gap(b.StartedAt, anchor)), cmp.Compare(a.ID, b.ID))
+	})
+	if len(out.Outside) > limit {
+		out.OutsideOmitted = len(out.Outside) - limit
+		out.Outside = out.Outside[:limit]
+	}
+	byStart := func(a, b ConcurrentItem) int {
+		return cmp.Or(a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID))
+	}
+	slices.SortStableFunc(out.InGroup, byStart)
+	slices.SortStableFunc(out.Outside, byStart)
+	return out, nil
+}
+
+func gap(a, b time.Time) time.Duration { return a.Sub(b).Abs() }
+
+func ids2(incs []Incident) []int64 {
+	out := make([]int64, 0, len(incs))
+	for _, inc := range incs {
+		out = append(out, inc.ID)
+	}
+	return out
+}
+
+// AttachByInvestigation puts an incident into a group because an investigation judged it related.
+// It is done only while the incident is alone in its group (taking one out of another fault would
+// break that one) and a person has not taken it out of this group; attached says whether it was.
+// A person undoes it like any membership: by taking the incident out again.
+func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string) (attached bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
+			return fmt.Errorf("lock fault groups: %w", err)
+		}
+		selfs, err := loadItems(ctx, tx, `i.id = $1`, incidentID)
+		if err != nil || len(selfs) == 0 {
+			return err
+		}
+		self := selfs[0]
+		if self.GroupID == groupID {
+			return nil
+		}
+		var others, excluded int
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM fault_group_members WHERE group_id = $1 AND incident_id <> $2),
+			(SELECT count(*) FROM fault_group_exclusions WHERE incident_id = $2 AND group_id = $3),
+			EXISTS (SELECT 1 FROM fault_groups WHERE id = $3)`, self.GroupID, incidentID, groupID).Scan(&others, &excluded, &exists); err != nil {
+			return fmt.Errorf("check fault groups: %w", err)
+		}
+		if others > 0 || excluded > 0 || !exists {
+			return nil
+		}
+		f := s.fuser(ctx)
+		reasons := []Reason{{Code: "investigation", Params: map[string]any{"report": reportID, "relation": relation}}}
+		if err := s.join(ctx, tx, incidentID, groupID, SourceInvestigation, nil, 0, reasons, "", self.StartedAt); err != nil {
+			return err
+		}
+		if err := s.refreshPrimary(ctx, tx, f, groupID); err != nil {
+			return err
+		}
+		if err := s.leftBehind(ctx, tx, f, self.GroupID, incidentID, "", nil); err != nil {
+			return err
+		}
+		attached = true
+		return addTimeline(ctx, tx, incidentID, "ai", "", fmt.Sprintf("调查报告 #%d 判断它与故障组 #%d 相关，已并入（可移出）", reportID, groupID))
+	})
+	return attached, err
+}
+
+// RemoveFromGroup takes an incident out of its group for a person, as the console's "remove" does.
+func (s *Service) RemoveFromGroup(ctx context.Context, incidentID int64, user auth.User) error {
+	return s.regroup(ctx, incidentID, "remove", 0, user)
+}
+
+// MoveToGroup puts an incident into another group for a person, as the console's "move" does.
+func (s *Service) MoveToGroup(ctx context.Context, incidentID, groupID int64, user auth.User) error {
+	return s.regroup(ctx, incidentID, "move", groupID, user)
+}

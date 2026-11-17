@@ -1088,7 +1088,7 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		parent:   &parent,
 		label:    sp.Name,
 		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail),
-		messages: []llm.Message{{Role: llm.RoleUser, Text: in.Task + "\n\n" + promptNow(r.e.now())}},
+		messages: []llm.Message{{Role: llm.RoleUser, Text: joinPrompt(in.Task, r.req.DelegateBrief, promptNow(r.e.now()))}},
 		tools:    r.specialistTools[sp.Key],
 	}
 	out := r.loop(sub)

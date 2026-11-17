@@ -79,6 +79,9 @@ type Module struct {
 	convergence, convergenceP1 time.Duration
 	maxFollowups               int
 	impactObjects              int // see SetImpactObjects
+	// noConcurrentPrefetch leaves the concurrent alerts tool (and so its prefetch) out of the run;
+	// only tests written before that prefetch set it.
+	noConcurrentPrefetch bool
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
@@ -467,8 +470,12 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
 	}
 
-	// The fault group, and for a follow-up the investigation it follows (group.go).
+	// The fault group, and for a follow-up the investigation it follows (group.go); the concurrent
+	// alerts, looked up before the model is first asked (related.go).
 	groupText := m.groupContext(ctx, reportID, detail)
+	if !m.noConcurrentPrefetch {
+		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline)))
+	}
 	language := m.language
 	if report, err := getReport(ctx, m.pool, reportID); err == nil && agent.KnownLanguage(report.Language) {
 		language = report.Language
@@ -481,7 +488,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(late, "；"))
 		}
 	}()
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, Tools: tools, Notes: notes,
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes,
 		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx)})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
 	req.OnEvent = func(e agent.Event) {
@@ -514,6 +521,11 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	} else {
 		f.outcome = settle(res, steps)
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps))
+		if res.Final != nil {
+			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+			m.saveRelated(saveCtx, reportID, res.Final, steps)
+			cancel()
+		}
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)

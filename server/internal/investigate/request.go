@@ -1,6 +1,8 @@
 package investigate
 
 import (
+	"encoding/json"
+	"slices"
 	"time"
 
 	"picus/internal/agent"
@@ -15,11 +17,13 @@ type Setup struct {
 	Incident incidents.Incident
 	Timeline []incidents.TimelineEntry // newest first, as the incidents API lists it
 	Context  string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
-	Tools    []agent.Tool
-	Notes    string // what the tool sources add to the instructions (agent.Toolbox.Collect)
+	// DelegateBrief is told to every specialist the run delegates to: the fault group in brief (related.go).
+	DelegateBrief string
+	Tools         []agent.Tool
+	Notes         string // what the tool sources add to the instructions (agent.Toolbox.Collect)
 	// SiteNotes is the section of the site notes (sitenotes.Section); "" when there are none.
 	SiteNotes string
-	Language  string // of the report: zh-CN, zh-TW or en
+	Language  string         // of the report: zh-CN, zh-TW or en
 	Started   time.Time
 	Location  *time.Location // the site's time zone, in which times are written for the model
 	Limits    agent.Limits
@@ -32,16 +36,22 @@ func NewRequest(b Setup) agent.Request {
 	if loc == nil {
 		loc = time.Local
 	}
+	prefetch := opening(b.Incident, anchor(b.Incident, b.Timeline), b.Tools, b.Started, loc)
+	// The concurrent alerts, when the run has the tool: the model starts from the whole fault (related.go).
+	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
+		prefetch = append(prefetch, agent.Prefetch{Name: concurrentTool, Arguments: json.RawMessage(`{}`)})
+	}
 	return agent.Request{
-		Kind:         agent.KindInvestigation,
-		Role:         agent.RoleInvestigation,
-		User:         investigator,
-		Instructions: joinNonEmpty(promptInvestigation, b.SiteNotes, b.Notes, agent.AnswerLanguage(b.Language)),
-		History:      []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc), b.Context)}},
-		Prefetch:     opening(b.Incident, anchor(b.Incident, b.Timeline), b.Tools, b.Started, loc),
-		Tools:        b.Tools,
-		Final:        submitTool(b.Language),
-		Limits:       b.Limits,
+		Kind:          agent.KindInvestigation,
+		Role:          agent.RoleInvestigation,
+		User:          investigator,
+		Instructions:  joinNonEmpty(promptInvestigation, promptFusion, b.SiteNotes, b.Notes, agent.AnswerLanguage(b.Language)),
+		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc), b.Context)}},
+		Prefetch:      prefetch,
+		Tools:         b.Tools,
+		Final:         withRelated(submitTool(b.Language), b.Language),
+		DelegateBrief: b.DelegateBrief,
+		Limits:        b.Limits,
 	}
 }
 

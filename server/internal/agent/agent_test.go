@@ -1453,3 +1453,18 @@ func TestToolCanEndTheRun(t *testing.T) {
 		t.Fatal("a call after the hand-back was carried out")
 	}
 }
+
+// The background a run gives its specialists comes with every delegated task.
+func TestDelegatedTaskCarriesTheBrief(t *testing.T) {
+	e := newEngine(t)
+	model := script(
+		use("", call(delegateToolName, `{"specialist":"network","task":"查交换机 sw-1 的状态"}`)),
+		say("sw-1 正常。"),
+		say("完成。"),
+	)
+	mustRun(t, e, context.Background(), Request{Model: model, Tools: fourTools(map[string]*counter{}), DelegateBrief: "背景：故障组 #4 有 3 个事件"})
+	task := model.request(t, 1).Messages[0].Text
+	if !strings.Contains(task, "查交换机 sw-1 的状态") || !strings.Contains(task, "故障组 #4") {
+		t.Fatalf("specialist task: %s", task)
+	}
+}
