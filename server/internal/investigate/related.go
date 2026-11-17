@@ -677,7 +677,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 				sourceGroup = inc.GroupID
 				if run.prefetched(e.IncidentID) {
 					group, groupErr := m.incidents.GroupOf(ctx, view.Investigated)
-					reports, reportsErr := groupReports(ctx, m.pool, []int64{e.IncidentID})
+					reports, reportsErr := groupReports(ctx, m.pool, 0, []int64{e.IncidentID})
 					if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
 						reportsErr == nil && !slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status == StatusInvestigating }) {
 						_, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation, func(tx pgx.Tx, attached bool) error {
@@ -816,6 +816,7 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 	ctx := context.WithoutCancel(r.Context())
 	allowed := map[string][]string{"accept": {"suggest_remove", "suggest_attach"}, "dismiss": {"suggest_remove", "suggest_attach"}, "revert": {"attached"}}[action]
 	decision := map[string]string{"accept": "accepted", "dismiss": "dismissed", "revert": "reverted"}[action]
+	errStale := errors.New("这条建议记录不全，已过时，请重新判断")
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var groupID, sourceGroup int64
 		var effect string
@@ -823,6 +824,9 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 			WHERE report_id = $1 AND incident_id = $2 AND signal_id = '' AND decision = '' AND effect = ANY($3) FOR UPDATE`,
 			id, incidentID, allowed).Scan(&groupID, &sourceGroup, &effect); err != nil {
 			return err
+		}
+		if action == "accept" && effect == "suggest_attach" && sourceGroup == 0 {
+			return errStale
 		}
 		if m.incidents != nil && action != "dismiss" {
 			var err error
@@ -843,6 +847,10 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "investigation.related_"+action, fmt.Sprintf("investigation:%d incident:%d", id, incidentID))
 	})
+	if errors.Is(err, errStale) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.judgment_stale", err.Error())
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.judgment_decided", "这条判断已经处理过，或不能这样处理")
 		return

@@ -56,7 +56,7 @@ func (m *Module) SetGrouping(wait, waitP1 time.Duration, followups int) {
 	m.convergence, m.convergenceP1, m.maxFollowups = max(wait, 0), max(waitP1, 0), max(followups, 0)
 }
 
-// groupReport is an automatic or follow-up report of a group's members.
+// groupReport is an automatic or follow-up report of a group or its members.
 type groupReport struct {
 	ID         int64
 	IncidentID int64
@@ -70,10 +70,10 @@ func (r groupReport) active() bool {
 	return r.Status == StatusQueued || r.Status == StatusInvestigating
 }
 
-// groupReports lists the automatic and follow-up reports of the incidents, newest first.
-func groupReports(ctx context.Context, db llm.Querier, incidentIDs []int64) ([]groupReport, error) {
+// groupReports lists the automatic and follow-up reports of the group or its incidents, newest first.
+func groupReports(ctx context.Context, db llm.Querier, groupID int64, incidentIDs []int64) ([]groupReport, error) {
 	rows, err := db.Query(ctx, `SELECT id, incident_id, trigger, status, created_at, finished_at FROM investigation_reports
-		WHERE incident_id = ANY($1) AND trigger IN ('auto', 'followup') ORDER BY id DESC`, incidentIDs)
+		WHERE (incident_id = ANY($1) OR ($2 <> 0 AND group_id = $2)) AND trigger IN ('auto', 'followup') ORDER BY id DESC`, incidentIDs, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("list group reports: %w", err)
 	}
@@ -121,9 +121,12 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	if group.PrimaryID == 0 {
 		group.PrimaryID = inc.ID
 	}
-	reports, err := groupReports(ctx, tx, memberIDs(group))
+	reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
 	if err != nil {
 		return err
+	}
+	if change.Kind == incidents.ChangeRegrouped {
+		reports = slices.DeleteFunc(reports, func(r groupReport) bool { return r.IncidentID == inc.ID })
 	}
 	if i := slices.IndexFunc(reports, groupReport.active); i >= 0 {
 		active := reports[i]
@@ -243,10 +246,10 @@ func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Gro
 	params["group"] = group.ID
 	encoded, _ := json.Marshal(params)
 	var id int64
-	err = tx.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, language, retry_at, reason_params)
-		VALUES ($1, $2, 'queued', $3, $4, $5, $6)
+	err = tx.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, language, retry_at, reason_params, group_id)
+		VALUES ($1, $2, 'queued', $3, $4, $5, $6, $7)
 		ON CONFLICT (incident_id) WHERE status IN ('queued', 'investigating') DO NOTHING RETURNING id`,
-		group.PrimaryID, trigger, reasonConverging, m.language, at, string(encoded)).Scan(&id)
+		group.PrimaryID, trigger, reasonConverging, m.language, at, string(encoded), group.ID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -268,14 +271,14 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
 		return false, err
 	}
-	reports, err := groupReports(ctx, tx, memberIDs(group))
+	reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
 	if err != nil || slices.ContainsFunc(reports, groupReport.active) {
 		return false, err
 	}
 	var used int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_reports WHERE incident_id = ANY($1) AND trigger = 'followup' AND status <> 'skipped'
-		AND id > COALESCE((SELECT max(id) FROM investigation_reports WHERE incident_id = ANY($1) AND trigger = 'auto' AND status <> 'skipped'), 0)`,
-		memberIDs(group)).Scan(&used); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_reports WHERE (incident_id = ANY($1) OR group_id = $2) AND trigger = 'followup' AND status <> 'skipped'
+		AND id > COALESCE((SELECT max(id) FROM investigation_reports WHERE (incident_id = ANY($1) OR group_id = $2) AND trigger = 'auto' AND status <> 'skipped'), 0)`,
+		memberIDs(group), group.ID).Scan(&used); err != nil {
 		return false, fmt.Errorf("count follow-ups: %w", err)
 	}
 	if used >= m.maxFollowups {
@@ -645,7 +648,7 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 		if err != nil || group == nil {
 			return err
 		}
-		reports, err := groupReports(ctx, tx, memberIDs(group))
+		reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
 		if err != nil || slices.ContainsFunc(reports, groupReport.active) {
 			return err
 		}
@@ -672,7 +675,7 @@ func superseded(ctx context.Context, db llm.Querier, r Report, d incidentDetail,
 	if d.Group == nil || len(d.Group.Members) <= 1 {
 		return false
 	}
-	reports, err := groupReports(ctx, db, memberIDs(d.Group))
+	reports, err := groupReports(ctx, db, d.Group.ID, memberIDs(d.Group))
 	if err != nil {
 		log.Warn("look for an earlier investigation of the group", "report", r.ID, "error", err)
 		return false
@@ -713,7 +716,7 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 	c := &coverage{GroupID: g.ID}
 	self := member(g, incidentID)
 	ownActive := own != nil && (own.Status == StatusQueued || own.Status == StatusInvestigating)
-	reports, err := groupReports(ctx, m.pool, memberIDs(g))
+	reports, err := groupReports(ctx, m.pool, g.ID, memberIDs(g))
 	if err != nil {
 		return nil, err
 	}
