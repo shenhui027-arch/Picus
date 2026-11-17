@@ -43,9 +43,9 @@ type Link struct {
 // TopologyView is the topology as fusion reads it at one moment. Concurrent rounds share one.
 type TopologyView interface {
 	// Locate returns the nodes that are the object itself: kind is one of the Object kinds, name its
-	// name without namespace, cluster and namespace the alert's ("" when it has none). None when the object is
+	// name without namespace, and scope the alert's. None when the object is
 	// not in the topology or its kind is not located (a pod): its relations are then unknown.
-	Locate(kind, cluster, namespace, name string) []int64
+	Locate(kind, name string, scope Scope) []int64
 	// Link is the closest relation between any node of a and any node of b within maxHops.
 	Link(a, b []int64, maxHops int) Link
 }
@@ -69,7 +69,7 @@ type fusionItem struct {
 	Source   string // its membership's source; "" before it has one
 	GroupKey string
 	Object   Object // what it is about; Kind empty when it merges the old way
-	// ObjectKey is the object within its cluster: the same name in another cluster is another object.
+	// ObjectKey is the object within its scope: the same name in another scope is another object.
 	ObjectKey string
 	Service   string
 	Labels    map[string]string
@@ -88,29 +88,33 @@ func (it *fusionItem) derive() {
 	}
 	it.ObjectKey = it.Object.Key()
 	if it.ObjectKey != "" {
-		if c := strings.ToLower(strings.TrimSpace(it.Labels[clusterLabel])); c != "" {
-			it.ObjectKey += "@" + c
+		for _, scope := range scopeLabels {
+			if v := strings.ToLower(strings.TrimSpace(it.Labels[scope])); v != "" {
+				it.ObjectKey += "@" + scope + "=" + v
+			}
 		}
 	}
 }
 
 // sameObject is whether a and b are about one object: the same most specific object in the same
-// cluster, and no other kind of object both name differs (a service label an exporter puts on the
+// scope, and no other kind of object both name differs (a service label an exporter puts on the
 // alerts of every machine it watches does not make two machines one object).
 func (it *fusionItem) sameObject(b *fusionItem) bool {
-	if it.ObjectKey == "" || it.ObjectKey != b.ObjectKey {
-		return false
-	}
+	return it.ObjectKey != "" && it.ObjectKey == b.ObjectKey && !it.conflict(b)
+}
+
+// conflict says whether a and b name the same kind of object with different values.
+func (it *fusionItem) conflict(b *fusionItem) bool {
 	other := map[string]string{}
 	for _, p := range objectParts(b.Labels) {
 		other[p.kind] = strings.ToLower(p.value)
 	}
 	for _, p := range objectParts(it.Labels) {
 		if v, ok := other[p.kind]; ok && v != strings.ToLower(p.value) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // Flapping is how often the incident's rule and object fired lately.
@@ -135,9 +139,9 @@ type relation struct {
 }
 
 // samePeerScope is whether equal values of a peer label name one group: a replica set is named
-// within its namespace and cluster, so both must be the same, or both absent.
+// within its scope, so every scope label must be the same, or absent from both.
 func samePeerScope(a, b map[string]string) bool {
-	return a[namespaceLabel] == b[namespaceLabel] && a[clusterLabel] == b[clusterLabel]
+	return scopeOf(a) == scopeOf(b)
 }
 
 // pair scores how related a and b are. The strongest of the object, topology and peer signals
@@ -169,7 +173,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		consider(w.SameObject, Reason{Code: "same_object"})
 	}
 	if f.view != nil && len(a.nodes) > 0 && len(b.nodes) > 0 {
-		if link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops); link.Kind != "" {
+		if link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops); link.Kind != "" && (link.Kind != LinkSameNode || !a.conflict(b)) {
 			if consider(weigh(f.linkScore(link)), Reason{Code: link.Kind, Params: map[string]any{"hops": link.Hops, "path": link.Path}}) {
 				r.toward = link.Toward
 			}

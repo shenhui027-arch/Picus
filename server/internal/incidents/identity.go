@@ -35,11 +35,27 @@ var objectLabels = []struct {
 	{ObjectDevice, []string{"device"}, false},
 }
 
-// The labels that scope an object's name: the same name in another cluster or namespace is another object.
 const (
 	clusterLabel   = "cluster"
 	namespaceLabel = "namespace"
 )
+
+// scopeLabels scope an object's name: the same name in another of any of them is another object.
+var scopeLabels = []string{"cluster", "namespace", "service_namespace", "deployment_environment"}
+
+// Scope is where an object lives, from the scope labels an alert carries ("" when it carries none).
+type Scope struct {
+	Cluster, Namespace, ServiceNamespace, Environment string
+}
+
+func scopeOf(labels map[string]string) Scope {
+	return Scope{
+		Cluster:          strings.TrimSpace(labels[clusterLabel]),
+		Namespace:        strings.TrimSpace(labels[namespaceLabel]),
+		ServiceNamespace: strings.TrimSpace(labels["service_namespace"]),
+		Environment:      strings.TrimSpace(labels["deployment_environment"]),
+	}
+}
 
 // Object is what an alert points at.
 type Object struct {
@@ -64,10 +80,17 @@ type objectPart struct {
 // objectParts lists every kind of object the labels name, most specific first.
 func objectParts(labels map[string]string) []objectPart {
 	var out []objectPart
+	instanceIsEndpoint := false
 	for _, k := range objectLabels {
+		if k.kind == ObjectInstance && instanceIsEndpoint {
+			continue
+		}
 		for _, label := range k.labels {
 			if value := strings.TrimSpace(labels[label]); value != "" {
 				out = append(out, objectPart{kind: k.kind, value: value})
+				if k.kind == ObjectPod || k.kind == ObjectWorkload || k.kind == ObjectHost {
+					instanceIsEndpoint = true
+				}
 				break
 			}
 		}
@@ -112,7 +135,7 @@ func bareName(o Object, labels map[string]string) string {
 func ruleOf(labels map[string]string) string { return strings.TrimSpace(labels["alertname"]) }
 
 // identityKey is the group key of an incident about one rule on one object; empty when either is
-// unknown. It holds the cluster and namespace the alert is in and every kind of object it names, not
+// unknown. It holds the scope the alert is in and every kind of object it names, not
 // only the most specific: a coarse label (an exporter's own service label, say) shared by alerts
 // about different machines must not make them one incident.
 func identityKey(rule string, labels map[string]string) string {
@@ -121,7 +144,7 @@ func identityKey(rule string, labels map[string]string) string {
 		return ""
 	}
 	fields := []string{rule}
-	for _, scope := range []string{clusterLabel, namespaceLabel} {
+	for _, scope := range scopeLabels {
 		if v := strings.TrimSpace(labels[scope]); v != "" {
 			fields = append(fields, scope+"="+strings.ToLower(v))
 		}

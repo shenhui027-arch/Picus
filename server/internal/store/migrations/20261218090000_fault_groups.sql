@@ -89,10 +89,17 @@ SELECT setval(pg_get_serial_sequence('fault_groups', 'id'), GREATEST((SELECT max
 -- +goose Down
 -- The code before this computes group keys from groupLabels and never the "obj:" keys of rule and
 -- object: an incident still open under such a key would stay open for ever (no alert finds it again)
--- and its alerts would open a second incident beside it. Those incidents are closed instead, so the
--- older code starts from incidents it can find.
-UPDATE incidents SET status = 'closed', closed_at = COALESCE(closed_at, now())
- WHERE group_key LIKE 'obj:%' AND status <> 'closed';
+-- and its alerts would open a second incident beside it. Refuse rollback until these incidents are
+-- closed explicitly, so rolling back cannot silently close an incident that is still firing.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM incidents WHERE group_key LIKE 'obj:%' AND status <> 'closed') THEN
+        RAISE EXCEPTION '仍有 group_key 以 obj: 开头的未关闭事件，请先关闭这些事件再回滚';
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
 DROP TABLE fault_group_log;
 DROP TABLE fault_group_exclusions;
 DROP TABLE fault_group_members;

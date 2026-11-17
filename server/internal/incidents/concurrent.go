@@ -202,6 +202,7 @@ func ids2(incs []Incident) []int64 {
 // says whether it was.
 // A person undoes it like any membership: by taking the incident out again.
 func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string) (attached bool, err error) {
+	f := s.fuser(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
 			return fmt.Errorf("lock fault groups: %w", err)
@@ -227,7 +228,6 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 		if others > 0 || excluded > 0 || !exists {
 			return nil
 		}
-		f := s.fuser(ctx)
 		reasons := []Reason{{Code: "investigation", Params: map[string]any{"report": reportID, "relation": relation}}}
 		if err := s.join(ctx, tx, incidentID, groupID, SourceInvestigation, nil, 0, reasons, "", self.StartedAt); err != nil {
 			return err
@@ -249,7 +249,23 @@ func (s *Service) RemoveFromGroup(ctx context.Context, incidentID, expectedGroup
 	return s.regroup(ctx, incidentID, "remove", 0, expectedGroup, user)
 }
 
+// RemoveFromGroupIn is RemoveFromGroup inside the caller's transaction. It does not read the
+// topology (the caller holds a connection): the new primaries are chosen by severity and time.
+func (s *Service) RemoveFromGroupIn(ctx context.Context, tx pgx.Tx, incidentID, expectedGroup int64, user auth.User) error {
+	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "remove", 0, expectedGroup, user)
+}
+
 // MoveToGroup puts an incident into another group for a person, as the console's "move" does.
 func (s *Service) MoveToGroup(ctx context.Context, incidentID, groupID int64, user auth.User) error {
 	return s.regroup(ctx, incidentID, "move", groupID, 0, user)
+}
+
+// MoveToGroupIn is MoveToGroup inside the caller's transaction, likewise.
+func (s *Service) MoveToGroupIn(ctx context.Context, tx pgx.Tx, incidentID, groupID int64, user auth.User) error {
+	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "move", groupID, 0, user)
+}
+
+// GroupByID returns a fault group by its id with all its members; nil when it no longer exists.
+func (s *Service) GroupByID(ctx context.Context, groupID int64) (*Group, error) {
+	return s.groupByID(ctx, s.pool, groupID)
 }
