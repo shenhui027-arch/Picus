@@ -1,10 +1,13 @@
 import { ChevronRight, CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
-import { Fragment, memo, useId, useState } from 'react';
+import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
 import { Button } from '../../ui';
 import { Expand } from '../mcp/parts';
+import { useConversationFeedback } from '../feedback/api';
+import { ReplyFeedback } from '../feedback/FeedbackButtons';
+import { byMessage, type Feedback } from '../feedback/state';
 import type { Compaction } from './api';
 import { MarkdownBlocks } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
@@ -129,11 +132,14 @@ export type AnswerQuestion = (messageId: number, optionId: string, label: string
 // The card stands for the call that asked; a failed call stays a row, the model was told why.
 const isAsk = (step: { kind: string; name: string; status: string }) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry, answering, onAnswer }: {
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry, answering, onAnswer, conversationId, feedback }: {
   message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
   onAnswer?: AnswerQuestion;
+  /** Given once the conversation is stored: its replies take feedback. */
+  conversationId?: number;
+  feedback: Feedback | null;
 }) {
   const { t } = useTranslation('assistant');
   return (
@@ -165,6 +171,12 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
             {when(message.created_at, timezone)}
           </span>
           <ModelCalls steps={message.steps ?? noSteps} separated />
+          {/* A notice the platform wrote (no model, no run) is no answer to judge. */}
+          {conversationId !== undefined && message.id > 0 && (message.run_id !== null || message.model_name !== '') && (
+            <span className="ml-1">
+              <ReplyFeedback conversationId={conversationId} messageId={message.id} current={feedback} />
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -187,6 +199,7 @@ export function MessageList({
   answering,
   onAnswer,
   compactions,
+  conversationId,
 }: {
   messages: ShownMessage[];
   liveId: number | null;
@@ -204,9 +217,13 @@ export function MessageList({
   onAnswer?: AnswerQuestion;
   /** Where older turns were summarized for the model; each is a divider after the last message it covers. */
   compactions?: Compaction[];
+  /** The stored conversation the messages are of; undefined while it is a new one. */
+  conversationId?: number;
 }) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
+  const feedback = useConversationFeedback(conversationId);
+  const feedbackOf = useMemo(() => byMessage(feedback.data?.items), [feedback.data]);
   // A click is the reader's message, but the card already says what was chosen: its bubble is left out.
   const answers = new Set(messages.flatMap(({ message }) => (message.question?.answer ? [message.question.answer.message_id] : [])));
   return (
@@ -239,6 +256,8 @@ export function MessageList({
                 onRetry={message.id === retryId ? onRetry : undefined}
                 answering={answering?.messageId === message.id ? answering : null}
                 onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
+                conversationId={conversationId}
+                feedback={feedbackOf.get(message.id) ?? null}
               />
             )}
           </div>

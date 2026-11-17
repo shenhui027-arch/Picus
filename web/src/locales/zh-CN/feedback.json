@@ -1,0 +1,17 @@
+{
+  "useful": "有用",
+  "notUseful": "没用",
+  "edit": "编辑更正",
+  "editWith": "更正：{{correction}}（点击编辑）",
+  "undo": "撤销反馈",
+  "correction": "哪里不对（可选）",
+  "send": "提交",
+  "errors": {
+    "reply_not_found": "回答不存在",
+    "report_not_found": "报告不存在",
+    "conversation_not_found": "会话不存在",
+    "not_found": "还没有给过反馈",
+    "invalid": "反馈内容无效",
+    "correction_too_long": "更正最多 {{max}} 字，现在是 {{size}} 字"
+  }
+}

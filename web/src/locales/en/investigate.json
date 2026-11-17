@@ -175,7 +175,11 @@
     "not_pending": "Only reports that need confirmation can be confirmed or rejected. This report has changed; refresh.",
     "not_reviewed": "Only a confirmed or rejected report can be undone; this report has changed, please refresh",
     "notes_too_long": "The site notes are too long; shorten them and save again",
-    "notes_invalid": "The content is not valid text"
+    "notes_invalid": "The content is not valid text",
+    "candidate_too_long": "Merged, the site notes would be {{size}} bytes, over the limit of {{max}}; shorten them first",
+    "candidate_not_found": "This correction no longer exists",
+    "candidate_handled": "This correction was already handled; refresh",
+    "notes_conflict": "Someone changed the site notes while you were editing; refresh and edit again"
   },
   "logEvidence": {
     "open": "Open in Logs",
@@ -288,7 +292,12 @@
     "saved": "Saved",
     "loading": "Loading…",
     "loadFailed": "Could not load the site notes",
-    "retry": "Retry"
+    "retry": "Retry",
+    "candidates": "Corrections from conversation feedback ({{count}})",
+    "candidateFrom": "{{who}} · {{at}}",
+    "merge": "Merge",
+    "dismiss": "Dismiss",
+    "dirty": "Save or discard your edit above before merging"
   },
   "pastCases": {
     "title": "Past cases consulted",

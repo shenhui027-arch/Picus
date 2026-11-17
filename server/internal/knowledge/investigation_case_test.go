@@ -149,3 +149,101 @@ func TestInvestigationCases(t *testing.T) {
 		t.Fatalf("after withdrawal: %q %s", res.Conclusion, res.Content)
 	}
 }
+
+// A person's "not useful" correction of a report is a rejected case of its own: similar incidents
+// find it with its lesson, the report's review neither replaces nor withdraws it, and withdrawing
+// the feedback takes it out.
+func TestFeedbackCases(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	user := auth.User{Username: "viewer"}
+	rejected := "# 被驳回的调查结论 · checkout-api 错误率过高\n\n- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 当时的结论（已被人否定）：checkout-api 发布引入缺陷\n- 否定的原因与更正：是下游限流\n"
+	doc, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, FeedbackID: 3, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Path != "cases/investigation-feedback-21-3.md" || doc.Source != SourceRejected || doc.ReportID != 21 || doc.IncidentID == nil || *doc.IncidentID != 7 {
+		t.Fatalf("saved %+v", doc)
+	}
+	// The review of the same report keeps its own document.
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.module.WithdrawInvestigationCase(ctx, user, 21); err != nil {
+		t.Fatal(err)
+	}
+
+	api := httpapi.ReadOnly(e.module, incidentsOf{"9": {"id": 9, "title": "checkout-api 错误率过高", "service": "checkout-api",
+		"labels":     map[string]string{"alertname": "ServiceErrorRateHigh", "service": "checkout-api"},
+		"started_at": time.Now().Format(time.RFC3339), "last_seen_at": time.Now().Format(time.RFC3339)}})
+	var similar agent.Tool
+	for _, tool := range agenttools.Builtin(api, nil, nil) {
+		if tool.Name == agenttools.SimilarIncidentsName {
+			similar = tool
+		}
+	}
+	ask := func() agent.ToolResult {
+		t.Helper()
+		res, err := similar.Run(ctx, auth.User{Username: "picus-investigator", Role: "viewer"}, json.RawMessage(`{"incident_id":9}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	var out struct {
+		Cases []struct {
+			Kind     string `json:"kind"`
+			ReportID int64  `json:"report_id"`
+			Lesson   string `json:"lesson"`
+		} `json:"cases"`
+	}
+	res := ask()
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil || len(out.Cases) != 1 {
+		t.Fatalf("similar: %v %q %s", err, res.Conclusion, res.Content)
+	}
+	if c := out.Cases[0]; c.Kind != "rejected" || c.ReportID != 21 || c.Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：是下游限流" {
+		t.Fatalf("case: %+v", c)
+	}
+
+	// A second person's correction of the same report, and the report confirmed after all: one
+	// rejection is shown, the latest, after the confirmation.
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET imported_at = now() - interval '1 hour' WHERE path = 'cases/investigation-feedback-21-3.md'`); err != nil {
+		t.Fatal(err)
+	}
+	later := strings.Replace(rejected, "是下游限流", "是 stock-api 限流", 1)
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, FeedbackID: 4, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: later}); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := "# 已确认的调查结论 · checkout-api 错误率过高\n\n- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 根因：checkout-api 发布引入缺陷\n"
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed}); err != nil {
+		t.Fatal(err)
+	}
+	out.Cases = nil
+	if res := ask(); json.Unmarshal([]byte(res.Content), &out) != nil || len(out.Cases) != 2 {
+		t.Fatalf("one rejection per report: %q %s", res.Conclusion, res.Content)
+	}
+	if out.Cases[0].Kind != "confirmed" || out.Cases[1].Kind != "rejected" || out.Cases[1].Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：是 stock-api 限流" {
+		t.Fatalf("cases: %+v", out.Cases)
+	}
+	if err := e.module.WithdrawInvestigationCase(ctx, user, 21); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 4); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 3); err != nil {
+		t.Fatalf("withdraw twice: %v", err)
+	}
+	if res := ask(); !strings.Contains(res.Conclusion, "没有找到") {
+		t.Fatalf("after withdrawal: %q %s", res.Conclusion, res.Content)
+	}
+	for path, want := range map[string]int64{"cases/investigation-feedback-21-3.md": 21, "cases/investigation-feedback-x-3.md": 0, "cases/investigation-rejected-4.md": 4, "cases/investigation-5.md": 5} {
+		if got := ReportOfPath(path); got != want {
+			t.Errorf("ReportOfPath(%q) = %d, want %d", path, got, want)
+		}
+	}
+}

@@ -10,6 +10,8 @@ package sitenotes
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
@@ -45,6 +48,10 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Module { return &Module{pool: po
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/site-notes", "viewer", m.get)
 	r.Handle("PUT /api/v1/site-notes", "admin", m.put)
+	// Candidates come from people's private conversations: only administrators, who handle them, see them.
+	r.Handle("GET /api/v1/site-notes/candidates", "admin", m.candidates)
+	r.Handle("POST /api/v1/site-notes/candidates/{id}/merge", "admin", m.merge)
+	r.Handle("POST /api/v1/site-notes/candidates/{id}/dismiss", "admin", m.dismiss)
 }
 
 // Load reads the notes.
@@ -93,8 +100,16 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 func (m *Module) put(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
 		Content string `json:"content"`
+		// UpdatedAt is the updated_at of the notes the edit started from (null for notes never saved);
+		// the save is refused when they have changed since.
+		UpdatedAt json.RawMessage `json:"updated_at"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	var since *time.Time
+	if len(body.UpdatedAt) == 0 || json.Unmarshal(body.UpdatedAt, &since) != nil {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "investigate.invalid", "要带上编辑前环境说明的 updated_at")
 		return
 	}
 	content := strings.TrimSpace(strings.ReplaceAll(body.Content, "\r\n", "\n"))
@@ -108,7 +123,11 @@ func (m *Module) put(w http.ResponseWriter, r *http.Request, user auth.User) {
 			map[string]any{"max": MaxBytes, "size": len(content)})
 		return
 	}
-	n, err := m.Save(r.Context(), user, content)
+	n, err := m.save(r.Context(), user, content, since, true)
+	if errors.Is(err, errConflict) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.notes_conflict", "环境说明在你编辑期间被别人改过了，请刷新后再改")
+		return
+	}
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -116,20 +135,46 @@ func (m *Module) put(w http.ResponseWriter, r *http.Request, user auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, n)
 }
 
+var errConflict = errors.New("site notes changed since the edit started")
+
 // Save replaces the notes, with an audit record. The caller has checked the length.
 func (m *Module) Save(ctx context.Context, user auth.User, content string) (Notes, error) {
+	return m.save(ctx, user, content, nil, false)
+}
+
+// save replaces the notes; when check is set, only if they were last saved at since (nil: never),
+// errConflict otherwise.
+func (m *Module) save(ctx context.Context, user auth.User, content string, since *time.Time, check bool) (Notes, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return Notes{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	if check {
+		var at *time.Time
+		if err := tx.QueryRow(ctx, `SELECT updated_at FROM site_notes WHERE id = 1 FOR UPDATE`).Scan(&at); err != nil {
+			return Notes{}, fmt.Errorf("read site notes: %w", err)
+		}
+		if (at == nil) != (since == nil) || (at != nil && !at.Equal(*since)) {
+			return Notes{}, errConflict
+		}
+	}
+	n, err := saveIn(ctx, tx, user, content, map[string]any{"bytes": len(content)})
+	if err != nil {
+		return Notes{}, err
+	}
+	return n, tx.Commit(ctx)
+}
+
+// saveIn replaces the notes in tx, with an audit record carrying detail.
+func saveIn(ctx context.Context, tx pgx.Tx, user auth.User, content string, detail map[string]any) (Notes, error) {
 	n := Notes{MaxBytes: MaxBytes}
 	if err := tx.QueryRow(ctx, `UPDATE site_notes SET content = $1, updated_by = $2, updated_at = now() WHERE id = 1
 		RETURNING content, updated_by, updated_at`, content, user.Username).Scan(&n.Content, &n.UpdatedBy, &n.UpdatedAt); err != nil {
 		return Notes{}, fmt.Errorf("save site notes: %w", err)
 	}
-	if err := auth.AuditDetailIn(ctx, tx, user.Username, "site_notes.update", "site_notes", map[string]any{"bytes": len(content)}); err != nil {
+	if err := auth.AuditDetailIn(ctx, tx, user.Username, "site_notes.update", "site_notes", detail); err != nil {
 		return Notes{}, err
 	}
-	return n, tx.Commit(ctx)
+	return n, nil
 }

@@ -21,6 +21,9 @@ const (
 const (
 	confirmedPathPrefix = "cases/investigation-"
 	rejectedPathPrefix  = "cases/investigation-rejected-"
+	// feedbackPathPrefix is followed by "<report>-<feedback>.md": one document per person's
+	// feedback, apart from the review's, so that neither replaces the other.
+	feedbackPathPrefix = "cases/investigation-feedback-"
 )
 
 // InvestigationCase is what a reviewed investigation report leaves in the knowledge base: a
@@ -29,8 +32,15 @@ type InvestigationCase struct {
 	ReportID   int64
 	IncidentID int64
 	Rejected   bool
+	// FeedbackID is set when the experience comes from a person's "not useful" feedback with a
+	// correction rather than from the report's review; such a case is always a rejected one.
+	FeedbackID int64
 	Title      string
 	Markdown   string
+}
+
+func feedbackPath(reportID, feedbackID int64) string {
+	return feedbackPathPrefix + strconv.FormatInt(reportID, 10) + "-" + strconv.FormatInt(feedbackID, 10) + ".md"
 }
 
 func investigationPath(reportID int64, rejected bool) string {
@@ -42,6 +52,14 @@ func investigationPath(reportID int64, rejected bool) string {
 
 // ReportOfPath is the investigation report a case document was saved from; 0 for any other document.
 func ReportOfPath(path string) int64 {
+	if rest, ok := strings.CutPrefix(path, feedbackPathPrefix); ok {
+		report, _, _ := strings.Cut(rest, "-")
+		id, err := strconv.ParseInt(report, 10, 64)
+		if err != nil {
+			return 0
+		}
+		return id
+	}
 	rest, ok := strings.CutPrefix(path, rejectedPathPrefix)
 	if !ok {
 		if rest, ok = strings.CutPrefix(path, confirmedPathPrefix); !ok {
@@ -58,7 +76,8 @@ func ReportOfPath(path string) int64 {
 // SaveInvestigationCase stores the case of a reviewed report, as a document of type "case" in the
 // knowledge base, so that the investigations after it find it the way they find a postmortem case.
 // A report has one document of each kind at most: reviewing it again replaces it. An incident keeps
-// one confirmed case: confirming a later report of it replaces the earlier one's.
+// one confirmed case: confirming a later report of it replaces the earlier one's. A person's
+// feedback (FeedbackID) keeps its own rejected case, which the review neither replaces nor withdraws.
 func (m *Module) SaveInvestigationCase(ctx context.Context, user auth.User, in InvestigationCase) (Document, error) {
 	select {
 	case m.importSlots <- struct{}{}:
@@ -67,10 +86,13 @@ func (m *Module) SaveInvestigationCase(ctx context.Context, user auth.User, in I
 		return Document{}, ctx.Err()
 	}
 	source := SourceConfirmed
-	if in.Rejected {
-		source = SourceRejected
+	if in.Rejected || in.FeedbackID != 0 {
+		in.Rejected, source = true, SourceRejected
 	}
 	path := investigationPath(in.ReportID, in.Rejected)
+	if in.FeedbackID != 0 {
+		path = feedbackPath(in.ReportID, in.FeedbackID)
+	}
 	doc, err := m.prepare(ctx, path, []byte(in.Markdown), importDefaults{docType: "case", source: source}, user.Username)
 	if err != nil {
 		return Document{}, fmt.Errorf("prepare investigation case: %w", err)
@@ -124,6 +146,24 @@ func (m *Module) WithdrawInvestigationCase(ctx context.Context, user auth.User, 
 		if err := m.store.remove(ctx, id, user.Username); err != nil && !errors.Is(err, errNotFound) {
 			return err
 		}
+	}
+	return nil
+}
+
+// WithdrawFeedbackCase removes what a person's feedback on a report left in the knowledge base: the
+// feedback was taken back or changed. Nothing to remove is not an error.
+func (m *Module) WithdrawFeedbackCase(ctx context.Context, user auth.User, reportID, feedbackID int64) error {
+	var id int64
+	err := m.store.pool.QueryRow(ctx, `SELECT id FROM knowledge_documents WHERE path = $1 AND doc_type = 'case'`,
+		feedbackPath(reportID, feedbackID)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find feedback case: %w", err)
+	}
+	if err := m.store.remove(ctx, id, user.Username); err != nil && !errors.Is(err, errNotFound) {
+		return err
 	}
 	return nil
 }

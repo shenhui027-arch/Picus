@@ -160,7 +160,7 @@ func setup(t *testing.T, model llm.Client) {
 	}
 	ctx := context.Background()
 	for _, sql := range []string{
-		`TRUNCATE investigation_reports`,
+		`TRUNCATE investigation_reports CASCADE`, // and the feedback on them
 		`UPDATE investigation_settings SET enabled = TRUE, severities = '{P1,P2}', max_concurrent = 2, use_mcp = FALSE, max_per_hour = 10, allow_propose = FALSE`,
 	} {
 		if _, err := testPool.Exec(ctx, sql); err != nil {
