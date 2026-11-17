@@ -95,6 +95,11 @@ export function stopReply(id: string) {
   return api<void>(`/assistant/conversations/${id}/stop`, { method: 'POST', body: {} });
 }
 
+/** Adds to the reply being written: the run takes it after its current tool calls. Fails with 409 when no reply is being written. */
+export function steerReply(id: string, content: string) {
+  return api<void>(`/assistant/conversations/${id}/steer`, { method: 'POST', body: { content } });
+}
+
 export function useRenameConversation(id: string) {
   const client = useQueryClient();
   return useMutation({

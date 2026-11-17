@@ -142,6 +142,34 @@ func (m *Module) stop(w http.ResponseWriter, r *http.Request, user auth.User) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// steer adds what the user says while a reply is being written: the run takes it after its current
+// tool calls, before it asks the model again. 409 when no reply is being written, or it is past that.
+func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Content string `json:"content"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	content := strings.TrimSpace(body.Content)
+	if content == "" || utf8.RuneCountInString(content) > agent.MaxSteerRunes {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.content_invalid", fmt.Sprintf("补充的内容不能为空，且不超过 %d 个字", agent.MaxSteerRunes))
+		return
+	}
+	if _, err := conversation(r.Context(), m.pool, user.ID, id); m.failed(w, r, err) {
+		return
+	}
+	if !m.replies.steer(id, content) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.not_running", "这个对话现在没有正在生成的回复，请直接发送新消息")
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
 // capped returns user with the role lowered to the conversation's cap, if it has one.
 func capped(user auth.User, c Conversation) auth.User {
 	if c.RoleCap != "" && user.Can(c.RoleCap) {
@@ -193,7 +221,8 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	defer m.replies.untrack(m.replies.track(id, cancel))
+	active := m.replies.track(id, cancel)
+	defer m.replies.untrack(active)
 
 	turn, err := begin(ctx, model.Name)
 	if errors.Is(err, errCompacting) {
@@ -240,7 +269,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	in := runInput{client: client, model: model, tools: tools, language: opts.Language,
 		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(opts.Language)), reasoning: opts.Reasoning,
-		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask}
+		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: active.steering}
 	var reply Message
 	if err := m.prepareHistory(ctx, asker, turn, content, &in, func() {
 		stream.send("notice", map[string]string{"message": "正在压缩较早的对话", "code": "assistant.compacting"})
@@ -252,6 +281,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)
 		reply.Status, reply.Error = statusFailed, "回复已生成，但保存失败"
 		reply.ErrorCode, reply.ErrorParams = errorCodeSaveFailed, nil
+	}
+	if late := active.steering.Close(); len(late) > 0 {
+		// Added after the run last asked the model: the user sends it as a message of its own.
+		notes := strings.Join(late, "；")
+		stream.send("notice", map[string]any{"message": "补充的内容没来得及用上，可以作为新消息发送：" + notes, "code": "assistant.steer_unused", "params": map[string]string{"notes": notes}})
 	}
 	// The browser may be gone and the request context cancelled; what follows is read regardless.
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
@@ -294,6 +328,7 @@ type runInput struct {
 	reasoning    string
 	onEvent      func(agent.Event) // nil when nobody watches the reply being written
 	asking       *asking           // the ask_user tool of the reply; nil when nobody can answer
+	steering     *agent.Steering   // what the user adds while the reply is written; nil when nobody can
 }
 
 // agentRequest is the run that answers in, as user.
@@ -311,6 +346,7 @@ func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
 		Reasoning:     in.reasoning,
 		ContextWindow: in.model.ContextWindow,
 		OnEvent:       in.onEvent,
+		Steering:      in.steering,
 	}
 }
 

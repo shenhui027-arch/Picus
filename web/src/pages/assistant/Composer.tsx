@@ -1,4 +1,4 @@
-import { ArrowUp, BookOpen, Boxes, ChartLine, Container, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -73,6 +73,24 @@ function KnowledgeToggle({ value, onChange }: { value: boolean; onChange: (value
       >
         <BookOpen size={14} aria-hidden />
         <span className="@max-[560px]:hidden">{t('knowledge.label')}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+/** While a reply is written, text in the box can be added to it: the run takes it between its tool calls. */
+function SteerButton({ onSteer }: { onSteer: () => void }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <Tooltip content={t('composer.steerHint')}>
+      <button
+        type="button"
+        aria-label={t('composer.steer')}
+        onClick={onSteer}
+        className="ui-reveal flex h-8 shrink-0 items-center gap-1 rounded-full border border-line-strong px-2.5 text-[13px] text-fg motion-base transition-[background-color,transform] hover:bg-panel-2 active:scale-95"
+      >
+        <CornerDownRight size={14} aria-hidden />
+        {t('composer.steer')}
       </button>
     </Tooltip>
   );
@@ -201,6 +219,7 @@ export function Composer({
   replied,
   onSend,
   onStop,
+  onSteer,
 }: {
   variant?: ChatVariant;
   models: ModelOption[];
@@ -223,10 +242,13 @@ export function Composer({
   replied: boolean;
   onSend: () => void;
   onStop: () => void;
+  /** Adds the text in the box to the reply being written; absent where that cannot be done. */
+  onSteer?: () => void;
 }) {
   const { t } = useTranslation('assistant');
   const model = models.find(item => item.id === settings.modelId);
   const canSend = !missing && !busy && draft.trim() !== '' && settings.modelId !== null;
+  const canSteer = busy && onSteer !== undefined && draft.trim() !== '';
 
   // The box grows with the text up to a limit, then scrolls inside.
   useLayoutEffect(() => {
@@ -284,7 +306,7 @@ export function Composer({
               rows={1}
               value={draft}
               disabled={missing}
-              placeholder={missing ? t('composer.placeholderOff') : t('composer.placeholder')}
+              placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t('composer.placeholder')}
               style={{ outline: 'none' }}
               onChange={event => onDraft(event.target.value)}
               onKeyDown={event => {
@@ -292,6 +314,7 @@ export function Composer({
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                   event.preventDefault();
                   if (canSend) onSend();
+                  else if (canSteer) onSteer?.();
                 }
               }}
               className="block max-h-[240px] min-h-6 w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none [scrollbar-width:thin] placeholder:text-dim disabled:cursor-not-allowed"
@@ -319,6 +342,7 @@ export function Composer({
             <ToolsButton useKnowledge={settings.useKnowledge} />
             <span className="ml-auto flex items-center gap-1.5">
               <ContextRing usage={usage} capacity={model?.context_window || usage?.context_window || 0} replied={replied} />
+              {canSteer && <SteerButton onSteer={() => onSteer?.()} />}
               <SendButton busy={busy} canSend={canSend} onSend={onSend} onStop={onStop} />
             </span>
           </div>

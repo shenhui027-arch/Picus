@@ -35,6 +35,36 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST "+base+"/{id}/reject", "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
 		m.review(w, req, user, StatusRejected, "investigation.reject")
 	})
+	r.Handle("POST "+base+"/{id}/steer", "operator", m.steer)
+}
+
+// steer adds a clue to a running investigation: its run takes it after the current tool calls,
+// before it asks the model again. 409 when the investigation is not running here.
+func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := idParam(w, r.PathValue("id"), "investigate.not_found", "报告不存在")
+	if !ok {
+		return
+	}
+	var body struct {
+		Content string `json:"content"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	content := strings.TrimSpace(body.Content)
+	if content == "" || utf8.RuneCountInString(content) > agent.MaxSteerRunes {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "investigate.steer_invalid", fmt.Sprintf("补充的线索不能为空，且不超过 %d 个字", agent.MaxSteerRunes))
+		return
+	}
+	who := user.DisplayName
+	if who == "" {
+		who = user.Username
+	}
+	if !m.addSteer(id, who+"："+content) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.not_running", "这份调查现在没有在进行，不能补充线索")
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func idParam(w http.ResponseWriter, raw, code, message string) (int64, bool) {

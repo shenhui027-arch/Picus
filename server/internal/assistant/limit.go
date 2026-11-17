@@ -3,6 +3,8 @@ package assistant
 import (
 	"context"
 	"sync"
+
+	"picus/internal/agent"
 )
 
 const (
@@ -42,6 +44,8 @@ type activeReply struct {
 	cancel       context.CancelFunc
 	done         chan struct{}
 	compacting   bool // a compaction by hand, not a reply
+	// steering takes what the user adds while the reply is being written; nil for a compaction.
+	steering *agent.Steering
 }
 
 // acquire takes one slot for the user; false when the user or the server is at its limit.
@@ -77,9 +81,22 @@ func (r *replies) track(conversationID int64, cancel context.CancelFunc) *active
 	if r.active == nil {
 		r.active = make(map[*activeReply]bool)
 	}
-	a := &activeReply{conversation: conversationID, cancel: cancel, done: make(chan struct{})}
+	a := &activeReply{conversation: conversationID, cancel: cancel, done: make(chan struct{}), steering: &agent.Steering{}}
 	r.active[a] = true
 	return a
+}
+
+// steer passes note to the reply being written in a conversation; false when none is, or it has
+// already asked the model for the last time.
+func (r *replies) steer(conversationID int64, note string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for a := range r.active {
+		if a.conversation == conversationID && a.steering != nil && a.steering.Add(note) {
+			return true
+		}
+	}
+	return false
 }
 
 // untrack removes this reply's own entry and signals that its outcome has been stored.

@@ -12,7 +12,7 @@ import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import {
-  isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useStepPages, useStepsById,
+  isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById,
   type ActionKind, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
@@ -43,6 +43,35 @@ function Investigating({ retry }: { retry: Report['retry'] }) {
     <p key={retry ? `retry-${retry.attempt}` : 'working'} role="status" className="ui-reveal m-0 text-[13px] text-muted">
       {retry ? tAssistant('notices.model_retry', retryParams(retry)) : t('investigatingNote')}
     </p>
+  );
+}
+
+/** A clue for the running investigation: taken after its current tool calls, before the model is asked again. */
+function SteerBox({ reportId }: { reportId: number }) {
+  const { t } = useTranslation('investigate');
+  const [clue, setClue] = useState('');
+  const [sent, setSent] = useState(0);
+  const steer = useSteerInvestigation(reportId);
+  return (
+    <form
+      className="flex flex-col gap-1.5"
+      onSubmit={event => {
+        event.preventDefault();
+        const content = clue.trim();
+        if (content === '') return;
+        steer.mutate(content, { onSuccess: () => { setClue(''); setSent(n => n + 1); } });
+      }}
+    >
+      <div className="flex gap-2">
+        <Input value={clue} onChange={event => setClue(event.target.value)} maxLength={2000} aria-label={t('steer.label')} placeholder={t('steer.placeholder')} />
+        <Button type="submit" size="sm" disabled={steer.isPending || clue.trim() === ''}>{t('steer.send')}</Button>
+      </div>
+      {steer.isError ? (
+        <p role="alert" className="m-0 text-[13px] text-bad-text">{steer.error.message}</p>
+      ) : sent > 0 && (
+        <p key={sent} role="status" className="ui-reveal m-0 text-[13px] text-muted">{t('steer.sent')}</p>
+      )}
+    </form>
   );
 }
 
@@ -451,6 +480,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
           </p>
         )}
         {status === 'investigating' && <Investigating retry={report.retry} />}
+        {status === 'investigating' && canOperate && <SteerBox reportId={report.id} />}
 
         {(status === 'inconclusive' || status === 'failed') && reason && <p className={`m-0 text-[13px] leading-5 ${status === 'failed' ? 'text-bad-text' : ''}`}>{reason}</p>}
 

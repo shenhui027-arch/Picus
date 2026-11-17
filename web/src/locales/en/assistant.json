@@ -62,6 +62,9 @@
     "compacting_busy": "The conversation is being compacted; please wait"
   },
   "composer": {
+    "steer": "Add",
+    "steerHint": "While the reply is written: what you add is handed over once the current queries finish",
+    "placeholderSteer": "Add a clue or correct the course; it is handed over once the current queries finish",
     "label": "Message to the assistant",
     "placeholder": "Ask anything…",
     "placeholderOff": "Set up a model to ask",
@@ -169,6 +172,7 @@
     }
   },
   "steps": {
+    "steered": "You added: ",
     "running": "Running",
     "ok": "Succeeded",
     "error": "Failed",
@@ -212,6 +216,7 @@
     }
   },
   "notices": {
+    "steer_unused": "What you added came too late to be used; send it as a new message: {{notes}}",
     "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply",
     "model_retry": "The model is temporarily unavailable. Retry {{attempt}} of {{max}} in {{seconds}}s",
     "model_retry_empty": "The model gave no answer. Retry {{attempt}} of {{max}} in {{seconds}}s",

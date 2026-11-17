@@ -40,6 +40,12 @@
     "interrupted": "The server stopped during the investigation; it is queued again (retry {{attempt}} of {{max}})."
   },
   "investigatingNote": "Gathering evidence…",
+  "steer": {
+    "label": "Add a clue",
+    "placeholder": "Add a clue or correct the course; it is handed over once the current queries finish",
+    "send": "Add",
+    "sent": "Handed to the investigation; it is used once the current queries finish."
+  },
   "rootCause": "Root cause",
   "rejectedRootCause": "Rejected root cause candidate",
   "window": "Window",

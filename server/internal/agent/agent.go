@@ -176,6 +176,9 @@ type Request struct {
 	// OnStart, when not nil, is called once after the run record exists and before the model is
 	// first called, so the caller can link the run to what it belongs to while it is still going.
 	OnStart func(runID int64)
+	// Steering, when not nil, takes what a person adds while the run is going; the coordinator is
+	// given it after the calls of a turn, before it is asked again. The caller closes it when Run returns.
+	Steering *Steering
 }
 
 // How a run ended.

@@ -39,6 +39,12 @@
     "interrupted": "服務停止時調查中斷，已重新排隊（第 {{attempt}} 次重試，最多 {{max}} 次）。"
   },
   "investigatingNote": "正在取證…",
+  "steer": {
+    "label": "補充線索",
+    "placeholder": "補充線索或糾正方向，會在當前這批查詢結束後交給調查",
+    "send": "補充",
+    "sent": "已交給調查，當前這批查詢結束後使用。"
+  },
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候選",
   "window": "時間窗",
