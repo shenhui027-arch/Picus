@@ -292,3 +292,47 @@ export function useSaveInvestigationSettings() {
 export function useUnreview(reportId: number) {
   return useInvestigateMutation(() => api<Report>(`/investigations/${reportId}/unreview`, { method: 'POST', body: {} }));
 }
+
+export type Relation = 'symptom' | 'cause' | 'unrelated' | 'unknown';
+
+/** What an investigation judged of one concurrent incident, and what came of it. */
+export interface Judgment {
+  report_id: number;
+  /** 0 for a signal (a restart, ...) judged instead of an incident. */
+  incident_id: number;
+  signal_id: string;
+  /** What the signal was. */
+  subject: string;
+  group_id: number;
+  in_group: boolean;
+  relation: Relation;
+  reason: string;
+  refs: string[];
+  /** attached: put into the group; suggest_remove / suggest_attach: waiting for a person. */
+  effect: '' | 'attached' | 'suggest_remove' | 'suggest_attach';
+  decision: '' | 'accepted' | 'dismissed' | 'reverted';
+  decided_by_name: string;
+  decided_at: string | null;
+  incident?: import('../incidents/api').Incident;
+}
+
+export function useJudgments(reportId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['investigate', 'related', reportId],
+    queryFn: () => api<{ items: Judgment[] }>(`/investigations/${reportId}/related`),
+    enabled,
+    retry: false,
+  });
+}
+
+export function useDecideJudgment(reportId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ incidentId, action }: { incidentId: number; action: 'accept' | 'dismiss' | 'revert' }) =>
+      api<void>(`/investigations/${reportId}/related/${incidentId}/${action}`, { method: 'POST', body: {} }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['investigate', 'related', reportId] });
+      void client.invalidateQueries({ queryKey: ['incidents'] });
+    },
+  });
+}

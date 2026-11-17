@@ -37,6 +37,32 @@
   "queuedNote": "已排队，前面的调查结束后开始。",
   "convergingNote": "正在等待相关告警到齐，稍后开始。",
   "startOwn": "单独调查这个事件",
+  "related": {
+    "title": "同期告警",
+    "outside": "组外",
+    "signal": "同期信号（如重启记录）",
+    "relation": {
+      "cause": "起因",
+      "symptom": "同一根因的表现",
+      "unknown": "判断不了",
+      "unrelated": "无关"
+    },
+    "effect": {
+      "attached": "已按调查判断并入故障组",
+      "suggest_remove": "建议移出故障组",
+      "suggest_attach": "建议并入故障组"
+    },
+    "decision": {
+      "accepted": "{{name}} 已采纳",
+      "dismissed": "{{name}} 已驳回",
+      "reverted": "{{name}} 已撤销"
+    },
+    "acceptRemove": "确认移出",
+    "acceptAttach": "确认并入",
+    "dismiss": "保持不变",
+    "revert": "撤销并入",
+    "stale": "已有人调整过这个事件所在的故障组"
+  },
   "group": {
     "coveredBy": "由故障组 #{{group}} 的调查覆盖，见<link>主事件 #{{incident}}</link>",
     "joinedLate": "在故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始之后才加入，那次调查没有看到它",
@@ -178,6 +204,9 @@
   },
   "errors": {
     "report_not_found": "报告不存在",
+    "judgment_not_found": "没有这条判断",
+    "judgment_decided": "这条判断已经处理过，或不能这样处理",
+    "since_invalid": "since 应为 RFC3339 时间",
     "incident_not_found": "事件不存在",
     "no_model": "还没有配置事件调查用的默认模型，请先在「设置 → 模型」里指定",
     "busy": "这个事件已有一次调查在排队或进行中",

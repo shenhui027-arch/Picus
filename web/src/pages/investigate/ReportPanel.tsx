@@ -21,6 +21,7 @@ import { LogEvidence } from './LogEvidence';
 import { PastCases } from './PastCases';
 import { pastCasesOf } from './pastCaseData';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
+import { RelatedAlerts } from './Related';
 import { QuietMark, Truncated } from './Truncated';
 
 /**
@@ -533,6 +534,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           </div>
         )}
 
+        {ran && <RelatedAlerts reportId={report.id} canOperate={canOperate} heading={text => <Heading tone={tone}>{text}</Heading>} />}
         {ran && <Gaps report={report} gaps={gaps} />}
         {ran && report.trace_resume?.filter(entry => !entry.expires_at || Date.parse(entry.expires_at) > Date.now()).map(entry => (
           <div key={`${entry.repo}:${entry.direction}`} className="flex items-center gap-2 text-xs text-muted">

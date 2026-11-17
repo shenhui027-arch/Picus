@@ -79,6 +79,10 @@ type Module struct {
 	convergence, convergenceP1 time.Duration
 	maxFollowups               int
 	impactObjects              int // see SetImpactObjects
+	// noConcurrentPrefetch leaves the concurrent alerts tool (and so its prefetch) out of the run;
+	// only tests written before that prefetch set it.
+	noConcurrentPrefetch bool
+	signals              SignalSource // concurrent signals other than alerts; nil: none (related.go)
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
@@ -87,6 +91,7 @@ type Module struct {
 	retrying map[int64]agent.Retry
 	// steering holds, by report, what people add to the investigation running in this process.
 	steering map[int64]*agent.Steering
+	runs     map[int64]*concurrentRun // concurrent alerts and injected members of each running report
 
 	// Investigations run under ctx, outside the job that started them; Stop cancels it and waits.
 	ctx    context.Context
@@ -101,11 +106,13 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
 		retrying: map[int64]agent.Retry{}, steering: map[int64]*agent.Steering{}, retention: defaultRetention,
+		runs:       map[int64]*concurrentRun{},
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
+	jobs.AddWorker(queue, groupNoteWorker{m: m})
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{m: m})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
 	return m
@@ -242,6 +249,21 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 	}
 	if report.Trigger == "auto" || report.Trigger == triggerFollowup {
 		detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
+		if err == nil && status < http.StatusInternalServerError && report.Status == StatusQueued {
+			if id, ok := report.ReasonParams["group"].(float64); ok && id != 0 && (detail.Group == nil || detail.Group.ID != int64(id)) {
+				var group *incidents.Group
+				group, err = m.incidents.GroupByID(ctx, int64(id))
+				if err == nil && group != nil && group.PrimaryID != 0 && group.PrimaryID != report.IncidentID {
+					err = repoint(ctx, m.pool, report, group.PrimaryID)
+					if err == nil {
+						report, err = getReport(ctx, m.pool, reportID)
+					}
+					if err == nil {
+						detail, status, err = m.readIncident(ctx, investigator, report.IncidentID)
+					}
+				}
+			}
+		}
 		if err == nil && status >= http.StatusInternalServerError {
 			err = fmt.Errorf("read incident %d: HTTP %d", report.IncidentID, status)
 		}
@@ -249,8 +271,8 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 			m.release()
 			return err
 		}
-		if status == http.StatusOK && report.Status == StatusQueued {
-			if err := repoint(ctx, m.pool, report, detail); err != nil {
+		if status == http.StatusOK && report.Status == StatusQueued && detail.Group != nil {
+			if err := repoint(ctx, m.pool, report, detail.Group.PrimaryID); err != nil {
 				m.release()
 				return err
 			}
@@ -350,6 +372,31 @@ func (m *Module) addSteer(reportID int64, note string) bool {
 	s := m.steering[reportID]
 	m.mu.Unlock()
 	return s != nil && s.Add(note)
+}
+
+func (m *Module) openRun(reportID int64) *concurrentRun {
+	run := &concurrentRun{}
+	m.mu.Lock()
+	m.runs[reportID] = run
+	m.mu.Unlock()
+	return run
+}
+
+func (m *Module) closeRun(reportID int64) {
+	m.mu.Lock()
+	delete(m.runs, reportID)
+	m.mu.Unlock()
+}
+
+// inject records, for the run of the report, an incident a system note passed to it: it may be
+// judged and must be accounted for.
+func (m *Module) inject(reportID, incidentID int64) {
+	m.mu.Lock()
+	run := m.runs[reportID]
+	m.mu.Unlock()
+	if run != nil {
+		run.inject(incidentID)
+	}
 }
 
 // withRetry adds to a report the retry its run waits for, if any.
@@ -467,8 +514,14 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
 	}
 
-	// The fault group, and for a follow-up the investigation it follows (group.go).
+	// The fault group, and for a follow-up the investigation it follows (group.go); the concurrent
+	// alerts, looked up before the model is first asked (related.go).
 	groupText := m.groupContext(ctx, reportID, detail)
+	run := m.openRun(reportID)
+	defer m.closeRun(reportID)
+	if !m.noConcurrentPrefetch {
+		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run))
+	}
 	language := m.language
 	if report, err := getReport(ctx, m.pool, reportID); err == nil && agent.KnownLanguage(report.Language) {
 		language = report.Language
@@ -481,8 +534,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(late, "；"))
 		}
 	}()
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, Tools: tools, Notes: notes,
-		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx)})
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes,
+		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)
@@ -513,7 +566,14 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
 		f.outcome = settle(res, steps)
-		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps))
+		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps, run, res.Final))
+		if res.Final != nil {
+			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+			if unaccounted := m.saveRelated(saveCtx, reportID, res.Final, steps, run); unaccounted > 0 {
+				f.gaps = append(f.gaps, fmt.Sprintf("融合分析不完整：有 %d 个故障组成员调查没有交代，已记为判断不了", unaccounted))
+			}
+			cancel()
+		}
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)

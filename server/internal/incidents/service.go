@@ -48,13 +48,13 @@ func (e conflictError) Error() string { return e.text }
 // leaves earlier groups applied; Alertmanager retries the whole body and the repeats are no-ops.
 func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
 	groups, err := payload.groups(func(alert webhookAlert, older []string) (string, error) {
-		// Only an incident not closed whose copy of this alert is still firing: what the alert does next
-		// (recover, repeat, fire again) belongs there, whatever a person marked the incident meanwhile.
-		// Once its copy recovered, the alert goes by its rule and object, so the older incident is not reopened.
+		// An unclosed older incident keeps its firing alert and repeats or stale deliveries of an
+		// already recovered firing. Only a newer firing after recovery goes by its rule and object.
 		var key string
 		err := s.pool.QueryRow(ctx, `SELECT i.group_key FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
-			WHERE a.fingerprint = $1 AND a.status = 'firing' AND i.group_key = ANY($2) AND i.status <> 'closed' LIMIT 1`,
-			alert.Fingerprint, older).Scan(&key)
+			WHERE a.fingerprint = $1 AND (a.status = 'firing' OR a.starts_at >= $3)
+			  AND i.group_key = ANY($2) AND i.status <> 'closed' LIMIT 1`,
+			alert.Fingerprint, older, alert.StartsAt).Scan(&key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil
 		}

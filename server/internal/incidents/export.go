@@ -14,6 +14,9 @@ import (
 // ErrNotFound is returned by Incident for an id no incident has.
 var ErrNotFound = errNotFound
 
+// ErrGroupNotFound is returned when a fault group no longer exists.
+var ErrGroupNotFound = errGroupNotFound
+
 // Incident returns one incident; the topology module draws the part of the graph it touches.
 func (s *Service) Incident(ctx context.Context, id int64) (Incident, error) {
 	return getIncident(ctx, s.pool, id)
@@ -29,9 +32,8 @@ type NewIncident struct {
 // Open creates the incident inside tx and runs the change hooks (ChangeCreated). When an incident with
 // the same group key is still open, that one is returned instead and TimelineText is added to its timeline.
 func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident, error) {
-	// Read before taking any lock: reading the topology borrows another connection, and the caller's
-	// transaction may already hold locks of its own.
-	f := s.fuser(ctx)
+	// The caller already holds a connection: leave topology relations unknown.
+	f := fuser{cfg: s.fusion}
 	// The same lock ingestGroup takes, so an alert and an Open for one key cannot both create it.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, in.GroupKey); err != nil {
 		return Incident{}, fmt.Errorf("lock group key: %w", err)

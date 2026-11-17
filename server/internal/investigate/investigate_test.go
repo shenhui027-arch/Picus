@@ -170,6 +170,7 @@ func setup(t *testing.T, model llm.Client) {
 	testModels.set(model)
 	testModule.SetModelRetries(0, DefaultModelRetryBackoff) // retry_test.go turns retries on
 	testModule.SetGrouping(0, 0, DefaultMaxFollowups)       // group_test.go waits where it needs to
+	testModule.noConcurrentPrefetch = true                  // related_test.go turns it on
 	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
 	testModule.toolbox = agent.Toolbox{fakeTools}
 	testModule.proposals = nil

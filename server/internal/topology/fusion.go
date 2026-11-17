@@ -85,8 +85,8 @@ func newFusionView(g *graph, aliases []aliasRow) *fusionView {
 // alert about a pod carries its node and its scraping instance too, and two unrelated pods on one
 // node are not one fault because of that. Pods are not located: the stored graph does not hold
 // them, so their relations are unknown rather than guessed.
-func (v *fusionView) Locate(kind, cluster, namespace, name string) []int64 {
-	key := kind + "\x00" + cluster + "\x00" + namespace + "\x00" + name
+func (v *fusionView) Locate(kind, name string, scope incidents.Scope) []int64 {
+	key := kind + "\x00" + name + "\x00" + scope.Cluster + "\x00" + scope.Namespace + "\x00" + scope.ServiceNamespace + "\x00" + scope.Environment
 	v.mu.Lock()
 	found, ok := v.located[key]
 	v.mu.Unlock()
@@ -94,7 +94,12 @@ func (v *fusionView) Locate(kind, cluster, namespace, name string) []int64 {
 		return found
 	}
 	lower := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-	found = v.locate(kind, lower(cluster), lower(namespace), lower(name))
+	found = v.locate(kind, lower(name), incidents.Scope{
+		Cluster:          lower(scope.Cluster),
+		Namespace:        lower(scope.Namespace),
+		ServiceNamespace: lower(scope.ServiceNamespace),
+		Environment:      lower(scope.Environment),
+	})
 	v.mu.Lock()
 	if v.located == nil || len(v.located) >= maxMemo {
 		v.located = map[string][]int64{}
@@ -104,30 +109,32 @@ func (v *fusionView) Locate(kind, cluster, namespace, name string) []int64 {
 	return found
 }
 
-func (v *fusionView) locate(kind, cluster, namespace, name string) []int64 {
+func (v *fusionView) locate(kind, name string, scope incidents.Scope) []int64 {
 	if name == "" {
 		return nil
 	}
 	switch kind {
 	case incidents.ObjectWorkload:
 		found := v.byName(name, func(n *gnode) bool {
-			return n.kind() == string(discover.KindWorkload) && sameNamespace(n, discover.AttrKubeNamespace, namespace)
+			cluster, _ := n.row.Attrs[discover.AttrKubeCluster].(string)
+			return n.kind() == string(discover.KindWorkload) && sameNamespace(n, discover.AttrKubeNamespace, scope.Namespace) &&
+				(scope.Cluster == "" || strings.EqualFold(cluster, scope.Cluster))
 		})
-		if len(found) <= 1 {
-			return found
-		}
 		// The same workload in several clusters: only the alert's cluster label tells which, and
 		// without it the object is not known (rather than all of them at once).
-		var in []int64
-		for _, id := range found {
-			if c, _ := v.g.nodes[id].row.Attrs[discover.AttrKubeCluster].(string); cluster != "" && strings.EqualFold(c, cluster) {
-				in = append(in, id)
-			}
+		if scope.Cluster == "" && len(found) > 1 {
+			return nil
 		}
-		return in
+		return found
 	case incidents.ObjectService:
+		namespace := scope.ServiceNamespace
+		if namespace == "" {
+			namespace = scope.Namespace
+		}
 		return v.byName(name, func(n *gnode) bool {
-			return n.kind() == string(discover.KindService) && sameNamespace(n, discover.AttrNamespace, namespace)
+			environment, _ := n.row.Attrs[discover.AttrEnvironment].(string)
+			return n.kind() == string(discover.KindService) && sameNamespace(n, discover.AttrNamespace, namespace) &&
+				(scope.Environment == "" || strings.EqualFold(environment, scope.Environment))
 		})
 	case incidents.ObjectHost:
 		return v.hosts(name)
@@ -367,12 +374,9 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 				if target[s.to] {
 					return v.describe(q)
 				}
+				visited[visit{s.to, down}] = true
 				next = append(next, q)
 			}
-		}
-		// Marked after the hop, so two walks of the same length to one node both go on.
-		for _, p := range next {
-			visited[visit{p.nodes[len(p.nodes)-1], p.down}] = true
 		}
 		frontier = next
 	}

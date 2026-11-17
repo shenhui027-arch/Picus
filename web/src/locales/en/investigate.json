@@ -38,6 +38,32 @@
   "queuedNote": "Queued. It starts when the investigations ahead of it finish.",
   "convergingNote": "Waiting briefly for related alerts to arrive, then it starts.",
   "startOwn": "Investigate this incident alone",
+  "related": {
+    "title": "Concurrent alerts",
+    "outside": "outside the group",
+    "signal": "concurrent signal (e.g. a restart)",
+    "relation": {
+      "cause": "Cause",
+      "symptom": "Symptoms of the same cause",
+      "unknown": "Can't tell",
+      "unrelated": "Unrelated"
+    },
+    "effect": {
+      "attached": "Added to the fault group by the investigation",
+      "suggest_remove": "Suggested to take out of the group",
+      "suggest_attach": "Suggested to add to the group"
+    },
+    "decision": {
+      "accepted": "Accepted by {{name}}",
+      "dismissed": "Dismissed by {{name}}",
+      "reverted": "Undone by {{name}}"
+    },
+    "acceptRemove": "Take out",
+    "acceptAttach": "Add to group",
+    "dismiss": "Keep as is",
+    "revert": "Undo",
+    "stale": "Someone has since moved this incident between groups"
+  },
   "group": {
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
     "joinedLate": "Joined after the investigation of fault group #{{group}} (<link>primary #{{incident}}</link>) started; that investigation did not see it",
@@ -180,6 +206,9 @@
   },
   "errors": {
     "report_not_found": "Report not found",
+    "judgment_not_found": "No such judgment",
+    "judgment_decided": "This judgment was already handled, or can't be handled this way",
+    "since_invalid": "since must be an RFC3339 time",
     "incident_not_found": "Incident not found",
     "no_model": "No default model is set for incident investigations. Choose one in Settings → Models.",
     "busy": "An investigation for this incident is already queued or running",

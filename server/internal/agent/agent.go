@@ -186,6 +186,9 @@ type Request struct {
 	// Steering, when not nil, takes what a person adds while the run is going; the coordinator is
 	// given it after the calls of a turn, before it is asked again. The caller closes it when Run returns.
 	Steering *Steering
+	// DelegateBrief, when set, is added to every task the coordinator delegates to a specialist: shared
+	// background (an investigation's fault group) the specialist would otherwise not have.
+	DelegateBrief string
 }
 
 // How a run ended.
