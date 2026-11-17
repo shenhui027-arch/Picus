@@ -445,8 +445,8 @@ func (m *Module) runEdges(ctx context.Context) {
 				if err != nil {
 					return result, err
 				}
-				// The container list is a snapshot: what it no longer holds is gone. A failed or
-				// unknown read proves nothing, and those nodes simply go stale.
+				// A complete container snapshot proves absence; truncated, failed and unknown
+				// reads keep unseen nodes until a complete read or stale cleanup.
 				switch state, _, _ := discover.ContainersState(seen); state {
 				case discover.ContainersCollected, discover.ContainersNotEnabled:
 					var keep []string
@@ -455,7 +455,7 @@ func (m *Module) runEdges(ctx context.Context) {
 							keep = append(keep, n.Key)
 						}
 					}
-					if err := m.store.syncContainers(ctx, res.ids["self"], keep); err != nil {
+					if err := m.store.syncContainers(ctx, res.ids["self"], keep, seen.Truncated["containers"]); err != nil {
 						return result, err
 					}
 				}

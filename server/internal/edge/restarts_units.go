@@ -16,6 +16,7 @@ import (
 type unitProps struct {
 	id                  string
 	start, exit         time.Time
+	seen                time.Time // last listed snapshot time
 	code, status        int
 	restarts            *int
 	activeState, result string
@@ -23,7 +24,8 @@ type unitProps struct {
 
 // unitPoller compares property snapshots without reading the clock or running commands; at is when
 // the snapshot was taken. The first snapshot after loading saved starts is backfill; new units only
-// establish a baseline. A give-up without an exit time is dated at, an upper bound.
+// establish a baseline, as does the first start of a unit that had never run. Unlisted units keep
+// their baselines for 24 hours. A give-up without an exit time is dated at, an upper bound.
 type unitPoller struct {
 	units    map[string]unitProps
 	backfill bool
@@ -33,6 +35,8 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 	var records []edgeproto.RestartRecord
 	next := make(map[string]unitProps, len(units))
 	for _, unit := range units {
+		unit.seen = at
+		// Keep this run's exit properties even when its start is unchanged, for the next start.
 		next[unit.id] = unit
 		previous, seen := m.units[unit.id]
 		if !seen {
@@ -41,28 +45,36 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit.id, Name: unit.id,
 			Restarts: unit.restarts, Trigger: edgeproto.TriggerUnknown, Reason: edgeproto.ReasonUnknown,
 			Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionCountOnly}
-		switch unit.code {
-		case 1:
-			status := unit.status
-			r.ExitCode = &status
-			r.Reason = edgeproto.ReasonExitCode
-			if status == 0 {
-				r.Reason = edgeproto.ReasonSuccess
-			}
-		case 2, 3:
-			r.Signal = restartSignal(strconv.Itoa(unit.status))
-			r.Reason = edgeproto.ReasonSignal
-			if unit.code == 3 {
-				r.Reason = edgeproto.ReasonCoreDump
-			}
-		}
-		if !unit.start.IsZero() && !unit.start.Equal(previous.start) {
+		if !previous.start.IsZero() && !unit.start.IsZero() && !unit.start.Equal(previous.start) {
 			up := unit.start
 			r.UpAt = &up
-			if !unit.exit.IsZero() && !unit.exit.Before(previous.start) && !unit.exit.After(unit.start) {
-				down := unit.exit
+			// Exit properties must belong to the previous run, not one that started and exited
+			// between these snapshots. A new main process can also clear the old exit properties.
+			var exited unitProps
+			if !previous.exit.IsZero() && !previous.exit.Before(previous.start) {
+				exited = previous
+			} else if !unit.exit.IsZero() && !unit.exit.Before(previous.start) && !unit.exit.After(unit.start) {
+				exited = unit
+			}
+			if !exited.exit.IsZero() {
+				down := exited.exit
 				r.DownAt = &down
 				r.Precision = edgeproto.PrecisionExact
+			}
+			switch exited.code {
+			case 1:
+				status := exited.status
+				r.ExitCode = &status
+				r.Reason = edgeproto.ReasonExitCode
+				if status == 0 {
+					r.Reason = edgeproto.ReasonSuccess
+				}
+			case 2, 3:
+				r.Signal = restartSignal(strconv.Itoa(exited.status))
+				r.Reason = edgeproto.ReasonSignal
+				if exited.code == 3 {
+					r.Reason = edgeproto.ReasonCoreDump
+				}
 			}
 			if m.backfill {
 				r.Source = edgeproto.RestartBackfill
@@ -80,6 +92,14 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		if previous.activeState != "" && previous.activeState != "failed" && unit.activeState == "failed" &&
 			(unit.result == "start-limit" || unit.result == "start-limit-hit") {
 			r.UpAt, r.DownAt = nil, nil
+			r.ExitCode, r.Signal = nil, ""
+			switch unit.code {
+			case 1:
+				status := unit.status
+				r.ExitCode = &status
+			case 2, 3:
+				r.Signal = restartSignal(strconv.Itoa(unit.status))
+			}
 			r.Reason, r.GaveUp = edgeproto.ReasonStartLimit, true
 			r.Trigger, r.Missed = edgeproto.TriggerUnknown, 0
 			r.Source, r.Precision = edgeproto.RestartPassive, edgeproto.PrecisionCountOnly
@@ -91,6 +111,11 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 			records = append(records, r)
 		}
 	}
+	for id, unit := range m.units {
+		if _, listed := next[id]; !listed && at.Sub(unit.seen) <= 24*time.Hour {
+			next[id] = unit
+		}
+	}
 	m.units, m.backfill = next, false
 	return records
 }
@@ -99,6 +124,8 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 // command uses LANG=C and a five-second deadline; show reads at most one hundred units at a time.
 // Properties expose no pending restart or replay, so they never hold the catch-up watermark.
 // Saved starts recover only the last run per unit across Edge downtime, always with unknown trigger.
+// After a restart, only the persisted baseline can recover records, so it must never advance past
+// records the server has not yet taken. Dirty baselines are saved only when all records were taken.
 func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *slog.Logger, why string) {
 	l.mu.Lock()
 	o := l.observers[edgeproto.FormSystemd]
@@ -110,8 +137,10 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 
 	starts := store.get().Units
 	m := unitPoller{units: map[string]unitProps{}, backfill: true}
+	// Saved starts have no last-seen time; restored units get a fresh 24-hour retention window.
+	seenAt := time.Now().UTC()
 	for id, stamp := range starts {
-		unit := unitProps{id: id}
+		unit := unitProps{id: id, seen: seenAt}
 		if stamp != 0 {
 			unit.start = time.Unix(stamp, 0).UTC()
 		}
@@ -129,7 +158,9 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		if value == "" || value == "n/a" {
 			return time.Time{}
 		}
-		// systemctl appends a timezone abbreviation; interpret the wall time in the host's zone.
+		// Drop systemctl's timezone abbreviation and interpret wall time in the host's zone.
+		// Known limit: during the repeated hour at a DST fallback, starts at the same wall second
+		// cannot be distinguished.
 		if end := strings.LastIndexByte(value, ' '); end >= 0 {
 			value = value[:end]
 		}
@@ -139,6 +170,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		}
 		return at.UTC()
 	}
+	dirty := false
 	poll := func() error {
 		data, err := read("list-units", "--type=service", "--all", "--no-legend", "--plain")
 		if err != nil {
@@ -196,6 +228,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 				r.Ports = showUnit(ctx, r.Object).ports
 			}
 			l.add(r)
+			dirty = true
 		}
 		next := make(map[string]int64, len(m.units))
 		for id, unit := range m.units {
@@ -207,7 +240,13 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		}
 		if !maps.Equal(starts, next) {
 			starts = next
-			return store.update(func(st *restartState) { st.Units = next })
+			dirty = true
+		}
+		if dirty && l.allTaken() {
+			if err := store.update(func(st *restartState) { st.Units = starts }); err != nil {
+				return err
+			}
+			dirty = false
 		}
 		return nil
 	}

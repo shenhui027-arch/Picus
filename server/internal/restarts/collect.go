@@ -77,7 +77,7 @@ func (m *Module) pullEdges(ctx context.Context) {
 // pullEdge reads one Edge up to date: up to maxPullsPerRound calls of restarts.list (callTimeout
 // each) from the stored cursor while the answer says More. Each answer is stored in one
 // transaction after records and topology links are prepared: records, deleted-object incident
-// resolutions, observers, gaps, and the
+// resolutions on the last page only, observers, gaps, and the
 // cursor (Epoch, last Seq, Through once the last page is in; pulled_at = now). The transaction serializes this host and
 // discards the answer if another collector has moved its cursor while the call was in flight.
 //
@@ -147,10 +147,12 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 					return err
 				}
 			}
-			for _, item := range answer.Removed {
-				key := item.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + item.Object
-				if err := m.resolveRemoved(ctx, tx, key); err != nil {
-					return err
+			if !answer.More {
+				for _, item := range answer.Removed {
+					key := item.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + item.Object
+					if err := m.resolveRemoved(ctx, tx, key); err != nil {
+						return err
+					}
 				}
 			}
 			if err := saveObservers(ctx, tx, host, answer.Observers); err != nil {
@@ -174,7 +176,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	return nil
 }
 
-// resolveRemoved settles every incident linked to a removed object's records.
+// resolveRemoved settles every active incident linked to a removed object's records.
 func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string) error {
 	list, err := objectIncidents(ctx, tx, objectKey)
 	if err != nil {
@@ -290,7 +292,9 @@ func (m *Module) linkNode(ctx context.Context, r *Record) {
 // failed reads also save that gap and the observer. Successful reads store records and advance the
 // cursor. A truncated list keeps unseen counters, marks the observer unobservable, and saves a gap
 // since the last pull even when that previous snapshot was observable. Complete snapshots resolve
-// incidents of containers no longer listed. Removed clusters are forgotten.
+// incidents of containers no longer listed. A changed pod UID or falling counter resolves the old
+// container's incidents before records for the rebuilt container are inserted, even in a truncated
+// snapshot. Removed clusters are forgotten.
 func (m *Module) pullKube(ctx context.Context, k Kube) {
 	rows, err := m.pool.Query(ctx, `SELECT scope, state, pulled_at FROM restart_cursors WHERE starts_with(scope, 'kube:')`)
 	if err != nil {
@@ -383,6 +387,15 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 					return saveGaps(ctx, tx, host, []edgeproto.RestartGap{{Form: FormPod, From: pulledAt, To: now, Reason: "pull_failed"}})
 				}
 				return nil
+			}
+			for _, item := range c.Containers {
+				key := item.Namespace + "/" + item.Pod + "/" + item.Container
+				old := prev.Containers[key]
+				if old.UID != "" && old.UID != item.PodUID || item.Restarts < old.Restarts {
+					if err := m.resolveRemoved(ctx, tx, podKey(c.ClusterID, item.Namespace, item.Pod, item.Container)); err != nil {
+						return err
+					}
+				}
 			}
 			for _, r := range records {
 				stored, fresh, err := insertRecord(ctx, tx, r)

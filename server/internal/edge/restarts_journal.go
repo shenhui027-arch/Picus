@@ -47,7 +47,7 @@ import (
 // executable after resolving symlinks, and the unit it names must be the trusted _SYSTEMD_UNIT.
 // When that executable cannot be resolved, only the service manager's entries are read.
 //
-// Only .service units count. The installer adds the Edge user to the systemd-journal group;
+// Only .service units count. The installer grants the service the systemd-journal supplementary group;
 // when the journal is still unreadable, restarts_units.go polls the unit properties instead.
 // Programs the Edge starts hold none of its capabilities.
 
@@ -556,7 +556,9 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 
 // watchJournal follows the journal until ctx ends. It reports systemdObserver(); without journal
 // access it reports the Edge's downtime as a systemd gap and runs watchUnits instead. It returns
-// without watching when systemd is absent or unsupported. Otherwise it starts journalctl
+// without watching when systemd is absent or unsupported. It atomically writes the chosen mode and
+// unreadable-journal reason to journal.json (0600) in the store's state directory when one is set,
+// so the installer reads a check made inside the Edge's service. With a readable journal it starts journalctl
 // (fixed program and arguments, no shell; --since
 // the local time of from, or the watcher's start when from is zero), reads it line by line
 // (lines over 1 MiB are skipped), classifies each entry, feeds the machine (backfill = the entry is
@@ -575,6 +577,37 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 // recalculated every thirty seconds even without entries.
 func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev restartState, log *slog.Logger) {
 	o := systemdObserver()
+	mode := o.Mode
+	if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {
+		mode = "properties"
+	}
+	if store.path != "" {
+		err := func() error {
+			dir := filepath.Dir(store.path)
+			tmp, err := os.CreateTemp(dir, ".journal-*")
+			if err != nil {
+				return err
+			}
+			defer os.Remove(tmp.Name())
+			if err := tmp.Chmod(0o600); err != nil {
+				tmp.Close()
+				return err
+			}
+			if err := json.NewEncoder(tmp).Encode(map[string]string{
+				"mode": mode, "reason": o.Detail, "checked_at": time.Now().UTC().Format(time.RFC3339),
+			}); err != nil {
+				tmp.Close()
+				return err
+			}
+			if err := tmp.Close(); err != nil {
+				return err
+			}
+			return os.Rename(tmp.Name(), filepath.Join(dir, "journal.json"))
+		}()
+		if err != nil {
+			log.Warn("保存系统日志检查结果失败", "error", err)
+		}
+	}
 	l.observe(o)
 	if !o.Observable {
 		if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {

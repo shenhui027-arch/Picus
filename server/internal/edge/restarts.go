@@ -121,6 +121,13 @@ func (l *restartLog) add(r edgeproto.RestartRecord) {
 	}
 }
 
+// allTaken reports whether the server has confirmed every record under this epoch.
+func (l *restartLog) allTaken() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.taken >= l.seq
+}
+
 // hold marks the earliest time whose records a form may still produce; zero clears the hold.
 func (l *restartLog) hold(form string, since time.Time) {
 	l.mu.Lock()
@@ -231,7 +238,8 @@ type restartState struct {
 	Acked time.Time `json:"acked"`
 	// Containers are the restart counters last seen, by container id.
 	Containers map[string]int `json:"containers,omitempty"`
-	// Units are the last observed main-process start times in Unix seconds, by service unit.
+	// Units are main-process start times in Unix seconds, by service unit, saved only after every
+	// record was taken. Recently unloaded units keep their baselines too.
 	Units map[string]int64 `json:"units,omitempty"`
 }
 

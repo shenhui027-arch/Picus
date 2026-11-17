@@ -806,8 +806,8 @@ if [ -n "$ACTION_HELPER" ]; then
   systemctl start picus-edge-restart.socket
 fi
 systemctl enable picus-edge.service
-# Discard the previous terminal check so only this startup can supply the result.
-rm -f "$STATE/terminal.json"
+# Discard previous checks so only this startup can supply the results.
+rm -f "$STATE/terminal.json" "$STATE/journal.json"
 systemctl restart picus-edge.service
 if [ -n "$ACTION_UNITS" ]; then
   echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
@@ -890,27 +890,25 @@ if [ -n "$ACTION_UNITS" ]; then
     esac
   done
 fi
-# Check journal access as the service user without changing journal permissions (systemd hosts only).
-if [ -d /run/systemd/system ]; then
-  JOURNAL_STATUS=0
-  JOURNAL_OUTPUT=$(
-    if command -v runuser >/dev/null 2>&1; then
-      timeout 10 runuser -u "$USER_NAME" -- journalctl -q -n 1 -o json --no-pager _PID=1
-    elif command -v su >/dev/null 2>&1; then
-      timeout 10 su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- journalctl -q -n 1 -o json --no-pager _PID=1
-    else
-      printf '%s\n' "找不到 runuser 或 su，无法以 $USER_NAME 读取系统日志" >&2
-      exit 1
-    fi 2> "$TMP"
-  ) || JOURNAL_STATUS=$?
-  if [ "$JOURNAL_STATUS" -eq 0 ] && [ -n "$JOURNAL_OUTPUT" ]; then
-    echo "systemd 服务的重启记录：可用（读系统日志）"
-  else
-    JOURNAL_ERROR=$(sed -n '1p' "$TMP")
-    printf 'systemd 服务的重启记录：日志不可读（%s），改按单元属性观察，挂掉原因只能从退出状态推断\n' "${JOURNAL_ERROR:-读不到任何服务管理器日志}"
-    echo "要读日志：让 systemd-journal 组可读 /var/log/journal（例如 systemd-tmpfiles --create --prefix /var/log/journal，或 chgrp -R systemd-journal /var/log/journal 并给组读权限），然后重启 picus-edge；安装脚本不会改动日志权限。"
+# Read the journal check made inside the Edge's service, including its supplementary groups.
+JOURNAL_CHECKED=""
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  if [ -f "$STATE/journal.json" ]; then
+    JOURNAL_MODE=$(sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/journal.json")
+    JOURNAL_ERROR=$(sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/journal.json")
+    case "$JOURNAL_MODE" in
+      journal) echo "systemd 服务的重启记录：可用（读系统日志）" ;;
+      properties)
+        printf 'systemd 服务的重启记录：日志不可读（%s），改按单元属性观察，挂掉原因只能从退出状态推断\n' "$JOURNAL_ERROR"
+        echo "要读日志：让 systemd-journal 组可读 /var/log/journal（例如 systemd-tmpfiles --create --prefix /var/log/journal，或 chgrp -R systemd-journal /var/log/journal 并给组读权限），然后重启 picus-edge；安装脚本不会改动日志权限。"
+        ;;
+    esac
+    JOURNAL_CHECKED=1
+    break
   fi
-fi
+  sleep 1
+done
+[ -n "$JOURNAL_CHECKED" ] || echo "systemd 服务的重启记录：未能确认（Edge 尚未完成检查）"
 if [ -n "$ALLOW_TERMINAL" ]; then
   TERMINAL_CHECKED=""
   for attempt in 1 2 3 4 5 6 7 8 9 10; do

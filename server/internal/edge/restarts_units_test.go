@@ -42,3 +42,22 @@ func TestUnitPropertiesRestarts(t *testing.T) {
 		t.Fatalf("give-up without an exit time: %+v", r)
 	}
 }
+
+// A unit that never ran starting for the first time is no restart; one unlisted for a while (unloaded)
+// keeps its baseline, so its next start is.
+func TestUnitPropertiesFirstStartAndUnloaded(t *testing.T) {
+	m := unitPoller{units: map[string]unitProps{}}
+	never := unitProps{id: "job.service", activeState: "inactive"}
+	m.look(t0, []unitProps{never})
+	first := never
+	first.start, first.activeState = t0.Add(time.Minute), "active"
+	if r := m.look(t0.Add(time.Minute), []unitProps{first}); len(r) != 0 {
+		t.Fatalf("first start: %+v", r)
+	}
+	m.look(t0.Add(2*time.Minute), nil) // unloaded: not listed
+	again := first
+	again.start = t0.Add(10 * time.Minute)
+	if r := m.look(t0.Add(10*time.Minute), []unitProps{again}); len(r) != 1 {
+		t.Fatalf("started again after being unloaded: %+v", r)
+	}
+}

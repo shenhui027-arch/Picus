@@ -29,8 +29,9 @@ import (
 //	docker restart        kill, die, stop, start(, restart)   trigger manual
 //	docker stop + start   kill, die, stop ... start       trigger manual
 //
-// A live start without a stop is manual when its known RestartCount is unchanged, and unknown
-// without a known counter. Replayed starts without a stop keep an unknown trigger.
+// A live start without a stop is manual when its known RestartCount is unchanged and inspect's
+// StartedAt matches this start within two seconds; without matching counters it stays unknown.
+// Replayed starts without a stop keep an unknown trigger.
 //
 // The die event carries exitCode; a kill event's signal names the signal. Every minute the watcher
 // also reads each container's RestartCount and State.StartedAt (inspect): a counter that moved
@@ -174,13 +175,12 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 	return edgeproto.RestartRecord{}, false
 }
 
-// settle decides who brought a started container back, from its restart counter right after the
-// start (nil when it could not be read): a counter above the last known one is the restart policy
-// (auto); the same counter is a person's or a tool's start (manual), as only policy restarts count;
-// without both counters it stays unknown. A stop before the start already made it manual. Every
-// start that is not manual counts as seen for the counter check, so it is not recorded twice.
-func (m *containerMachine) settle(r *edgeproto.RestartRecord, restarts *int) {
-	if restarts != nil {
+// settle compares restart counters only when inspect's StartedAt matches r.UpAt within two seconds:
+// a higher counter means auto, the same counter manual. A later run's counter, a missing StartedAt
+// or an unreadable counter leaves the trigger unknown and counts unchanged. A stop before the start
+// already made it manual. Every start that is not manual counts as seen for reconciliation.
+func (m *containerMachine) settle(r *edgeproto.RestartRecord, restarts *int, startedAt time.Time) {
+	if restarts != nil && !startedAt.IsZero() && startedAt.Sub(*r.UpAt).Abs() <= 2*time.Second {
 		r.Restarts = restarts
 		if r.Trigger != edgeproto.TriggerManual {
 			if old, known := m.counts[r.Object]; known {
@@ -525,15 +525,18 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					inspectCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 					var detail struct {
 						Restarts int `json:"RestartCount"`
+						State    struct {
+							StartedAt time.Time `json:"StartedAt"`
+						} `json:"State"`
 					}
 					if dockerGet(inspectCtx, client, "/containers/"+url.PathEscape(r.Object)+"/json", &detail) == nil {
-						m.settle(&r, &detail.Restarts)
+						m.settle(&r, &detail.Restarts, detail.State.StartedAt)
 					} else {
-						m.settle(&r, nil)
+						m.settle(&r, nil, time.Time{})
 					}
 					stop()
 				} else {
-					m.settle(&r, nil)
+					m.settle(&r, nil, time.Time{})
 				}
 				l.add(r)
 			}

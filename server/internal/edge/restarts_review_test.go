@@ -144,7 +144,7 @@ func TestContainerCountsWaitForEvents(t *testing.T) {
 	if !ok {
 		t.Fatal("the start event completes the restart")
 	}
-	m.settle(&start, nil)
+	m.settle(&start, nil, time.Time{})
 	records, known = m.reconcile([]containerCount{{ID: "c1", Restarts: 3, StartedAt: t0.Add(time.Second)}}, known, false, t0.Add(time.Second))
 	if len(records) != 0 || known["c1"] != 3 {
 		t.Fatalf("the restart the event recorded is not counted again: %+v %v", records, known)
@@ -251,16 +251,25 @@ func TestContainerStartTrigger(t *testing.T) {
 	m := newContainerMachine("docker")
 	m.counts["c1"] = 2
 	n := func(v int) *int { return &v }
-	policy := edgeproto.RestartRecord{Object: "c1", Trigger: edgeproto.TriggerUnknown}
-	m.settle(&policy, n(3))
-	person := edgeproto.RestartRecord{Object: "c1", Trigger: edgeproto.TriggerUnknown}
-	m.settle(&person, n(3))
-	stranger := edgeproto.RestartRecord{Object: "c2", Trigger: edgeproto.TriggerUnknown}
-	m.settle(&stranger, n(5))
-	if policy.Trigger != edgeproto.TriggerAuto || person.Trigger != edgeproto.TriggerManual || stranger.Trigger != edgeproto.TriggerUnknown {
-		t.Fatalf("policy %s, person %s, unknown counter %s", policy.Trigger, person.Trigger, stranger.Trigger)
+	start := func(offset time.Duration) edgeproto.RestartRecord {
+		return edgeproto.RestartRecord{Object: "c1", Trigger: edgeproto.TriggerUnknown, UpAt: at(offset)}
 	}
-	if m.autoSeen["c1"] != 1 || m.autoSeen["c2"] != 1 {
+	policy := start(0)
+	m.settle(&policy, n(3), t0)
+	person := start(time.Minute)
+	m.settle(&person, n(3), t0.Add(time.Minute))
+	stranger := edgeproto.RestartRecord{Object: "c2", Trigger: edgeproto.TriggerUnknown, UpAt: at(0)}
+	m.settle(&stranger, n(5), t0)
+	// The inspect already shows a later run: its counter says nothing about this start.
+	backlog := start(2 * time.Minute)
+	m.settle(&backlog, n(9), t0.Add(5*time.Minute))
+	if policy.Trigger != edgeproto.TriggerAuto || person.Trigger != edgeproto.TriggerManual || stranger.Trigger != edgeproto.TriggerUnknown || backlog.Trigger != edgeproto.TriggerUnknown {
+		t.Fatalf("policy %s, person %s, unknown counter %s, later run %s", policy.Trigger, person.Trigger, stranger.Trigger, backlog.Trigger)
+	}
+	if m.counts["c1"] != 3 {
+		t.Fatalf("a later run's counter must not be taken for this start: %v", m.counts)
+	}
+	if m.autoSeen["c1"] != 2 || m.autoSeen["c2"] != 1 {
 		t.Fatalf("seen %v", m.autoSeen)
 	}
 }
