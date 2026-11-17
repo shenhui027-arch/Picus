@@ -163,27 +163,36 @@ func TestFusionLinkSkipsBusyDependencies(t *testing.T) {
 func TestFusionLocate(t *testing.T) {
 	v := fusionFixture()
 	v.aliases = []aliasRow{{NodeID: 6, Type: "ip", Value: "10.0.0.6"}, {NodeID: 7, Type: "ip", Value: "10.0.0.7"}}
+	// One workload name in one namespace of two clusters.
+	for i, cluster := range []string{"k1", "k2"} {
+		id := int64(14 + i)
+		v.g.nodes[id] = &gnode{row: &nodeRow{ID: id, Kind: "workload", Name: "wl-3",
+			Attrs: map[string]any{discover.AttrKubeNamespace: "jobs", discover.AttrKubeCluster: cluster}}}
+		v.g.order = append(v.g.order, id)
+	}
 	for _, c := range []struct {
-		name                  string
-		kind, namespace, what string
-		want                  []int64
+		name                           string
+		kind, cluster, namespace, what string
+		want                           []int64
 	}{
-		{"service", incidents.ObjectService, "", "api", []int64{2}},
-		{"service in a namespace", incidents.ObjectService, "shop", "api", []int64{2}},
-		{"host by name", incidents.ObjectHost, "", "host-db", []int64{7}},
-		{"host by address", incidents.ObjectHost, "", "10.0.0.6", []int64{6}},
-		{"instance of a host", incidents.ObjectInstance, "", "10.0.0.6:9100", []int64{6}},
-		{"instance of a middleware", incidents.ObjectInstance, "", "10.0.0.7:5432", []int64{4}},
-		{"instance by host name", incidents.ObjectInstance, "", "host-db:5432", []int64{4}},
-		{"workload", incidents.ObjectWorkload, "x", "wl-2", []int64{13}},
-		{"workload in its namespace", incidents.ObjectWorkload, "jobs", "wl-1", []int64{12}},
-		{"workload in another namespace", incidents.ObjectWorkload, "web", "wl-1", nil},
+		{"service", incidents.ObjectService, "", "", "api", []int64{2}},
+		{"service in a namespace", incidents.ObjectService, "", "shop", "api", []int64{2}},
+		{"host by name", incidents.ObjectHost, "", "", "host-db", []int64{7}},
+		{"host by address", incidents.ObjectHost, "", "", "10.0.0.6", []int64{6}},
+		{"instance of a host", incidents.ObjectInstance, "", "", "10.0.0.6:9100", []int64{6}},
+		{"instance of a middleware", incidents.ObjectInstance, "", "", "10.0.0.7:5432", []int64{4}},
+		{"instance by host name", incidents.ObjectInstance, "", "", "host-db:5432", []int64{4}},
+		{"workload", incidents.ObjectWorkload, "", "x", "wl-2", []int64{13}},
+		{"workload in its namespace", incidents.ObjectWorkload, "", "jobs", "wl-1", []int64{12}},
+		{"workload in another namespace", incidents.ObjectWorkload, "", "web", "wl-1", nil},
+		{"workload of one cluster", incidents.ObjectWorkload, "k2", "jobs", "wl-3", []int64{15}},
+		{"workload of an unknown cluster", incidents.ObjectWorkload, "", "jobs", "wl-3", nil},
 		// A pod is not in the stored graph; its node or instance labels do not stand for it.
-		{"pod", incidents.ObjectPod, "x", "api-7d9f", nil},
-		{"a host is not a service", incidents.ObjectService, "", "host-a", nil},
-		{"nothing known", incidents.ObjectService, "", "elsewhere", nil},
+		{"pod", incidents.ObjectPod, "", "x", "api-7d9f", nil},
+		{"a host is not a service", incidents.ObjectService, "", "", "host-a", nil},
+		{"nothing known", incidents.ObjectService, "", "", "elsewhere", nil},
 	} {
-		got := v.Locate(c.kind, c.namespace, c.what)
+		got := v.Locate(c.kind, c.cluster, c.namespace, c.what)
 		if len(got) == 0 && len(c.want) == 0 {
 			continue
 		}

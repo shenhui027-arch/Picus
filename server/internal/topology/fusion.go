@@ -85,15 +85,16 @@ func newFusionView(g *graph, aliases []aliasRow) *fusionView {
 // alert about a pod carries its node and its scraping instance too, and two unrelated pods on one
 // node are not one fault because of that. Pods are not located: the stored graph does not hold
 // them, so their relations are unknown rather than guessed.
-func (v *fusionView) Locate(kind, namespace, name string) []int64 {
-	key := kind + "\x00" + namespace + "\x00" + name
+func (v *fusionView) Locate(kind, cluster, namespace, name string) []int64 {
+	key := kind + "\x00" + cluster + "\x00" + namespace + "\x00" + name
 	v.mu.Lock()
 	found, ok := v.located[key]
 	v.mu.Unlock()
 	if ok {
 		return found
 	}
-	found = v.locate(kind, strings.ToLower(strings.TrimSpace(namespace)), strings.ToLower(strings.TrimSpace(name)))
+	lower := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	found = v.locate(kind, lower(cluster), lower(namespace), lower(name))
 	v.mu.Lock()
 	if v.located == nil || len(v.located) >= maxMemo {
 		v.located = map[string][]int64{}
@@ -103,15 +104,27 @@ func (v *fusionView) Locate(kind, namespace, name string) []int64 {
 	return found
 }
 
-func (v *fusionView) locate(kind, namespace, name string) []int64 {
+func (v *fusionView) locate(kind, cluster, namespace, name string) []int64 {
 	if name == "" {
 		return nil
 	}
 	switch kind {
 	case incidents.ObjectWorkload:
-		return v.byName(name, func(n *gnode) bool {
+		found := v.byName(name, func(n *gnode) bool {
 			return n.kind() == string(discover.KindWorkload) && sameNamespace(n, discover.AttrKubeNamespace, namespace)
 		})
+		if len(found) <= 1 {
+			return found
+		}
+		// The same workload in several clusters: only the alert's cluster label tells which, and
+		// without it the object is not known (rather than all of them at once).
+		var in []int64
+		for _, id := range found {
+			if c, _ := v.g.nodes[id].row.Attrs[discover.AttrKubeCluster].(string); cluster != "" && strings.EqualFold(c, cluster) {
+				in = append(in, id)
+			}
+		}
+		return in
 	case incidents.ObjectService:
 		return v.byName(name, func(n *gnode) bool {
 			return n.kind() == string(discover.KindService) && sameNamespace(n, discover.AttrNamespace, namespace)

@@ -163,7 +163,8 @@ func (f fuser) locate(items []*fusionItem) {
 	}
 	for _, it := range items {
 		if it.nodes == nil && it.Object.Kind != "" {
-			it.nodes = f.view.Locate(it.Object.Kind, strings.TrimSpace(it.Labels[namespaceLabel]), bareName(it.Object, it.Labels))
+			it.nodes = f.view.Locate(it.Object.Kind, strings.TrimSpace(it.Labels[clusterLabel]), strings.TrimSpace(it.Labels[namespaceLabel]),
+				bareName(it.Object, it.Labels))
 		}
 	}
 }

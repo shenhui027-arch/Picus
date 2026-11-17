@@ -43,9 +43,9 @@ type Link struct {
 // TopologyView is the topology as fusion reads it at one moment. Concurrent rounds share one.
 type TopologyView interface {
 	// Locate returns the nodes that are the object itself: kind is one of the Object kinds, name its
-	// name without namespace, namespace the alert's ("" when it has none). None when the object is
+	// name without namespace, cluster and namespace the alert's ("" when it has none). None when the object is
 	// not in the topology or its kind is not located (a pod): its relations are then unknown.
-	Locate(kind, namespace, name string) []int64
+	Locate(kind, cluster, namespace, name string) []int64
 	// Link is the closest relation between any node of a and any node of b within maxHops.
 	Link(a, b []int64, maxHops int) Link
 }

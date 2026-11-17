@@ -43,7 +43,7 @@ func (f *fakeTopology) known(name string) bool {
 }
 
 // Locate finds the object itself by its name, an instance by its host; like the real view, never a pod.
-func (f *fakeTopology) Locate(kind, _, name string) []int64 {
+func (f *fakeTopology) Locate(kind, _, _, name string) []int64 {
 	if kind == ObjectPod {
 		return nil
 	}
