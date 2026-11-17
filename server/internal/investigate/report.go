@@ -38,12 +38,17 @@ type Report struct {
 	// the model (status, detail, retries, retry_after_s, retry_cap_s).
 	ReasonParams map[string]any `json:"reason_params"`
 	// Language is what the report was asked to be written in (zh-CN, zh-TW, en); empty for reports from before it was recorded.
-	Language       string        `json:"-"`
-	Reason         string        `json:"reason"`
-	ModelName      string        `json:"model_name"`
-	RunID          *int64        `json:"run_id"`
-	RootCause      string        `json:"root_cause"`
-	Candidate      string        `json:"candidate"`
+	Language  string `json:"-"`
+	Reason    string `json:"reason"`
+	ModelName string `json:"model_name"`
+	RunID     *int64 `json:"run_id"`
+	RootCause string `json:"root_cause"`
+	Candidate string `json:"candidate"`
+	// Agreement is how the root cause stands to the algorithm's candidates (AgreementTop, ...); "" without
+	// a root cause.
+	Agreement string `json:"rca_agreement"`
+	// TopObject is the object of the first candidate the root cause was compared with; "" when none was.
+	TopObject      string        `json:"rca_top_object"`
 	Refutation     string        `json:"refutation"`
 	RuledOut       []RuledOut    `json:"ruled_out"`
 	Object         string        `json:"object"`
@@ -286,41 +291,56 @@ var (
 
 // mentionedIDs finds candidate and template IDs delimited by non-alphanumeric characters.
 func mentionedIDs(s string) []string {
+	return delimited(reportIDPattern, s)
+}
+
+// delimited finds the matches of pattern in s that stand on their own: not run into an ASCII letter
+// or digit on either side (RE2 has no lookbehind), so C2 is found in "[C2]" or "C2、C3" but not in
+// "ABC2", and E3 not in "TYPE3".
+func delimited(pattern *regexp.Regexp, s string) []string {
 	isAlnum := func(c byte) bool {
 		return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
 	}
-	var ids []string
-	for _, match := range reportIDPattern.FindAllStringIndex(s, -1) {
+	var found []string
+	for _, match := range pattern.FindAllStringIndex(s, -1) {
 		if match[0] > 0 && isAlnum(s[match[0]-1]) || match[1] < len(s) && isAlnum(s[match[1]]) {
 			continue
 		}
-		ids = append(ids, s[match[0]:match[1]])
+		found = append(found, s[match[0]:match[1]])
 	}
-	return ids
+	return found
 }
 
 // candidatesOf reads the last successful get_rca_candidates of the run: its candidate IDs in order,
 // the object of each, and its verdict. Candidate IDs are numbered per result, so C1 of one call and
 // C1 of a later call may be different objects; only the last result counts, as on the report page.
 func candidatesOf(steps []agent.Step) (ids []string, objects map[string]string, verdict string) {
-	objects = map[string]string{}
 	for i := len(steps) - 1; i >= 0; i-- {
-		s := steps[i]
-		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "get_rca_candidates" {
-			continue
+		if isCandidatesCall(steps[i]) {
+			return readCandidates(steps[i].Result)
 		}
-		if match := candidateVerdictPattern.FindStringSubmatch(s.Result); match != nil {
-			verdict = match[1]
+	}
+	return nil, map[string]string{}, ""
+}
+
+func isCandidatesCall(s agent.Step) bool {
+	return s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Name == "get_rca_candidates"
+}
+
+// readCandidates reads one get_rca_candidates result: its candidate IDs in order, the object of
+// each, and its verdict.
+func readCandidates(result string) (ids []string, objects map[string]string, verdict string) {
+	objects = map[string]string{}
+	if match := candidateVerdictPattern.FindStringSubmatch(result); match != nil {
+		verdict = match[1]
+	}
+	for _, match := range candidateIDPattern.FindAllStringSubmatch(result, -1) {
+		if !slices.Contains(ids, match[1]) {
+			ids = append(ids, match[1])
 		}
-		for _, match := range candidateIDPattern.FindAllStringSubmatch(s.Result, -1) {
-			if !slices.Contains(ids, match[1]) {
-				ids = append(ids, match[1])
-			}
-		}
-		for _, match := range candidateObjectPattern.FindAllStringSubmatch(s.Result, -1) {
-			objects[match[1]] = match[2]
-		}
-		break
+	}
+	for _, match := range candidateObjectPattern.FindAllStringSubmatch(result, -1) {
+		objects[match[1]] = match[2]
 	}
 	return ids, objects, verdict
 }
@@ -481,6 +501,35 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			bad("依据引用的 %s 不是本次运行里成功工具调用的引用号，可用的引用号：%s", strings.Join(unknown, "、"), strings.Join(refs, "、"))
 		}
 	}
+	// A root cause other than the algorithm's first candidate says, with evidence, why that one is not it.
+	// When the last candidates call found none but an earlier one did (calling again must not get round
+	// the comparison), a root cause on another object than the earlier first candidate rules that one
+	// out in refutation, citing a successful call: ruled_out can only name candidates of the last result.
+	switch cmp := compareWithCandidates(in, steps); {
+	case cmp.earlier:
+		if cmp.agreement == AgreementOutside && !citesCall(in.Refutation, byRef) {
+			top, same := "排第一的候选", ""
+			if cmp.topObject != "" {
+				top, same = fmt.Sprintf("排第一的是 %s", cmp.topObject), fmt.Sprintf("；如果根因就是它，把 object 填成 %s", cmp.topObject)
+			}
+			bad("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
+		}
+	case cmp.agreement == AgreementLower || cmp.agreement == AgreementOutside:
+		top := candidates[0]
+		var reasons []string // a candidate ruled out twice counts if any of its reasons holds up
+		for _, r := range in.RuledOut {
+			if reason := strings.TrimSpace(r.Reason); r.Candidate == top && reason != "" {
+				reasons = append(reasons, reason)
+			}
+		}
+		cites := func(text string) bool { return citesCall(text, byRef) }
+		switch {
+		case len(reasons) == 0:
+			bad("根因不是算法排第一的候选 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么排除它；如果根因就是 %s，把 candidate 填成 %s", top, top, top, top)
+		case !slices.ContainsFunc(reasons, cites) && !cites(in.Refutation):
+			bad("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]", top)
+		}
+	}
 
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "；"))
@@ -532,6 +581,8 @@ type outcome struct {
 	reason       string
 	rootCause    string
 	candidate    string
+	agreement    string // rca_agreement: AgreementTop … or ""
+	topObject    string // rca_top_object: the object of the first candidate compared with, or ""
 	refutation   string
 	ruledOut     []RuledOut
 	object       string
@@ -594,8 +645,11 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	_, objects, _ := candidatesOf(steps)
 	in, cut := tidy(raw, objects)
 	byRef, _ := citable(steps)
+	cmp := compareWithCandidates(in, steps)
 	out := outcome{
 		candidate:  in.Candidate,
+		agreement:  cmp.agreement,
+		topObject:  cmp.topObject,
 		refutation: in.Refutation,
 		ruledOut:   append([]RuledOut{}, in.RuledOut...),
 		object:     in.Object,
@@ -870,4 +924,97 @@ func readsOf(step agent.Step, steps []agent.Step) []agent.Step {
 		}
 	}
 	return pages
+}
+
+// How a report's root cause stands to the algorithm's candidates (ranked C1 first), stored as
+// rca_agreement so the agreement rate can be counted. A report without a root cause is not compared: "".
+//
+// The candidates compared with are those of the last successful get_rca_candidates of the run. When
+// that call found none but an earlier successful call did, calling the tool again until it finds
+// nothing does not make a report no_candidates: it is compared with the first candidate of the latest
+// earlier call that found some. As candidate and ruled_out can only name candidates of the last
+// result, the report's object stands for its choice there: the same object as that first candidate
+// (see sameObject) is top, any other is outside, and such a report rules the earlier first candidate
+// out in refutation instead of ruled_out (see check). Lower is not told apart there.
+const (
+	AgreementTop          = "top"           // the root cause is the first candidate
+	AgreementLower        = "lower"         // it is a candidate ranked lower
+	AgreementOutside      = "outside"       // it is none of the candidates
+	AgreementNoCandidates = "no_candidates" // there was no candidate to compare with
+)
+
+// comparison is how a submission's root cause stands to the algorithm's candidates.
+type comparison struct {
+	agreement string
+	// topObject is the object of the first candidate compared with (rca_top_object), kept so the
+	// report still names it once the run's process has been purged; "" when nothing was compared.
+	topObject string
+	// earlier is set when the candidates compared with are from an earlier call than the last
+	// successful one, which found none.
+	earlier bool
+}
+
+// compareWithCandidates compares a tidied submission's root cause with the candidates of the run.
+func compareWithCandidates(in submission, steps []agent.Step) comparison {
+	if in.Conclusion != conclusionRootCause {
+		return comparison{}
+	}
+	last := true
+	for i := len(steps) - 1; i >= 0; i-- {
+		if !isCandidatesCall(steps[i]) {
+			continue
+		}
+		ids, objects, _ := readCandidates(steps[i].Result)
+		if len(ids) == 0 {
+			last = false
+			continue
+		}
+		top := objects[ids[0]]
+		if last {
+			return comparison{agreement: agreementOf(in.Conclusion, in.Candidate, ids), topObject: top}
+		}
+		agreement := AgreementOutside
+		if sameObject(in.Object, top) {
+			agreement = AgreementTop
+		}
+		return comparison{agreement: agreement, topObject: top, earlier: true}
+	}
+	return comparison{agreement: AgreementNoCandidates}
+}
+
+// sameObject reports whether a report's object names the candidate object, ignoring case and how
+// white space is written. Only the object field is compared, not root_cause: a root cause often
+// names the objects it affects too, so finding a name there does not say it is the cause.
+func sameObject(object, candidate string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+	return candidate != "" && norm(object) == norm(candidate)
+}
+
+// agreementOf compares a conclusion and its chosen candidate with the candidates, first first.
+func agreementOf(conclusion, candidate string, candidates []string) string {
+	switch {
+	case conclusion != conclusionRootCause:
+		return ""
+	case len(candidates) == 0:
+		return AgreementNoCandidates
+	case candidate == candidates[0]:
+		return AgreementTop
+	case slices.Contains(candidates, candidate):
+		return AgreementLower
+	}
+	return AgreementOutside
+}
+
+// refMention matches a reference number as a report writes it, E3 or [E3]; citesCall only takes it
+// standing on its own, so TYPE1 or PE12 is no reference.
+var refMention = regexp.MustCompile(`E[0-9]+`)
+
+// citesCall reports whether text names the ref of a successful call of the run.
+func citesCall(text string, byRef map[string]agent.Step) bool {
+	for _, ref := range delimited(refMention, text) {
+		if _, ok := byRef[ref]; ok {
+			return true
+		}
+	}
+	return false
 }

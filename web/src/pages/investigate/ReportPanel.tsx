@@ -114,6 +114,26 @@ const frameStyle: Record<FrameTone, { box: string; head: string; icon: string; h
 
 const actionTone: Record<ActionKind, Tone> = { readonly: 'ok', approval: 'bad', ticket: 'warn' };
 
+function agreementShown(report: Report): boolean {
+  return report.rca_agreement === 'top' || report.rca_agreement === 'lower' || report.rca_agreement === 'outside';
+}
+
+/** How the root cause stands to the algorithm's first candidate: quiet when they agree, marked when they do not. */
+function Agreement({ report }: { report: Report }) {
+  const { t } = useTranslation('investigate');
+  if (!agreementShown(report)) return null;
+  const agreement = report.rca_agreement as 'top' | 'lower' | 'outside';
+  const label = t(`agreement.${agreement}`);
+  const hint = t(`agreement.${agreement}Hint`);
+  // Named here so the algorithm's pick is still known once the run's process has been purged.
+  const pick = agreement !== 'top' && report.rca_top_object ? t('agreement.topPick', { object: report.rca_top_object }) : '';
+  return (
+    <Tooltip content={pick ? <span className="flex flex-col gap-0.5"><span>{hint}</span><span>{pick}</span></span> : hint}>
+      {agreement === 'top' ? <span>{label}</span> : <span><Badge tone="warn">{label}</Badge></span>}
+    </Tooltip>
+  );
+}
+
 function Heading({ tone, children }: { tone: FrameTone; children: ReactNode }) {
   return <h3 className={`mb-1.5 text-xs font-semibold leading-[18px] ${frameStyle[tone].heading}`}>{children}</h3>;
 }
@@ -517,10 +537,11 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           <div className={status === 'rejected' ? 'opacity-70' : ''}>
             <Heading tone={tone}>{status === 'rejected' ? t('rejectedRootCause') : t('rootCause')}</Heading>
             <p className="m-0 text-base leading-6">{report.root_cause}<Truncated report={report} field="root_cause" /></p>
-            {(window || report.object) && (
-              <p className="m-0 mt-1.5 flex flex-wrap gap-x-7 gap-y-1 text-xs text-muted">
+            {(window || report.object || agreementShown(report)) && (
+              <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-7 gap-y-1 text-xs text-muted">
                 {window && <span>{t('window')} <span className="font-mono text-code-fg">{window}</span></span>}
                 {report.object && <span>{t('object')} <span className="font-mono text-code-fg">{report.object}</span><Truncated report={report} field="object" /></span>}
+                <Agreement report={report} />
               </p>
             )}
           </div>

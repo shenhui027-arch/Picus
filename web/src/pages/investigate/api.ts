@@ -41,6 +41,10 @@ export interface Report {
   model_retries?: number;
   /** When the latest such retry may start; with status `queued` and reason_code `retry_scheduled` it is waiting for it. */
   retry_at?: string | null;
+  /** How the root cause stands to the algorithm's candidates: the first one, a lower one, none of them, or none to compare with; '' without a root cause. */
+  rca_agreement?: '' | 'top' | 'lower' | 'outside' | 'no_candidates';
+  /** The object of the first candidate the root cause was compared with; '' when it was not compared. */
+  rca_top_object?: string;
   /** The runs of the attempts before the one `run_id` points at, oldest first. */
   earlier_runs?: number[];
   /** Clues people added during earlier attempts, or while it waited to be tried again, oldest first; the next attempt starts with them. */

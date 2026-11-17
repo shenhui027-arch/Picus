@@ -136,6 +136,15 @@ func TestCheckCandidates(t *testing.T) {
 		{"short baseline, chosen candidate without refutation", map[string]any{"candidate": "C1"}, "基线历史不足", short},
 		{"short baseline, independent evidence given", map[string]any{"candidate": "C1", "refutation": "E1 的 CPU 指标独立显示内存耗尽"}, "", short},
 		{"short baseline, inconclusive needs none", map[string]any{"conclusion": "inconclusive"}, "", short},
+		{"a lower candidate, the first not ruled out", map[string]any{"candidate": "C2", "refutation": "查过"}, "排第一的候选 C1", nil},
+		{"a lower candidate, ruled out without evidence", map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "不像"}}}, "要带证据", nil},
+		{"a lower candidate, ruled out with evidence", map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "api 的错误率一直正常 [E1]"}}}, "", nil},
+		{"outside, the evidence in the refutation", map[string]any{"candidate": "", "refutation": "E2 的日志显示 api 正常", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "日志正常"}}}, "", nil},
+		{"outside, citing a failed call", map[string]any{"candidate": "", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "E7 显示正常"}}}, "要带证据", nil},
+		{"outside, a ref only inside a word", map[string]any{"candidate": "", "refutation": "查过 TYPE1", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "STAGE2 正常"}}}, "要带证据", nil},
+		{"the first ruled out twice, the last reason empty", map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}, {"candidate": "C1", "reason": " "}}}, "", nil},
+		{"the first ruled out twice, the evidence in the first", map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}, {"candidate": "C1", "reason": "不像"}}}, "", nil},
+		{"the first ruled out twice, neither with evidence", map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "不像"}, {"candidate": "C1", "reason": ""}}}, "要带证据", nil},
 	}
 	for _, c := range cases {
 		if c.steps == nil {
@@ -163,6 +172,7 @@ func TestObjectComesFromTheCandidate(t *testing.T) {
 		{map[string]any{"candidate": "", "object": "checkout-web"}, "checkout-web"},
 	} {
 		c.over["refutation"] = "查过调用链，没有推翻"
+		c.over["ruled_out"] = []map[string]string{{"candidate": "C1", "reason": "调用链正常 [E1]"}}
 		raw := args(c.over)
 		if err := check(raw, steps); err != nil {
 			t.Fatalf("%v: %v", c.over, err)
@@ -736,5 +746,131 @@ func TestTruncatedCallCountsPagesRead(t *testing.T) {
 		Arguments: json.RawMessage(`{"ref":"E1"}`), Result: `{"id":"T-9f8e7d","change":"surge"}`}
 	if err := submitTool("zh-CN").Check(submission, append(slices.Clone(steps), read)); err != nil {
 		t.Fatalf("an ID read with read_result after a truncated call was refused: %v", err)
+	}
+}
+
+// A report says how its root cause stands to the algorithm's candidates, ranked C1 first.
+func TestAgreementWithTheCandidates(t *testing.T) {
+	ids := []string{"C1", "C2", "C3"}
+	for _, c := range []struct {
+		conclusion, candidate string
+		candidates            []string
+		want                  string
+	}{
+		{conclusionRootCause, "C1", ids, AgreementTop},
+		{conclusionRootCause, "C3", ids, AgreementLower},
+		{conclusionRootCause, "", ids, AgreementOutside},
+		{conclusionRootCause, "", nil, AgreementNoCandidates},
+		{conclusionInconclusive, "C1", ids, ""},
+	} {
+		if got := agreementOf(c.conclusion, c.candidate, c.candidates); got != c.want {
+			t.Errorf("%s %q of %v: %q, want %q", c.conclusion, c.candidate, c.candidates, got, c.want)
+		}
+	}
+	// What a submission settles to carries it, with the first candidate's object.
+	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3",
+		Result: candidatesResult("order-api", "mysql-orders")})
+	// Called again, the tool found nothing: the report is still compared with the earlier candidates.
+	again := append(slices.Clone(steps), agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4",
+		Result: strings.Replace(candidatesResult(), `"verdict":"candidates"`, `"verdict":"no_anomaly"`, 1)})
+	lower := args(map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "order-api 指标正常 [E1]"}}})
+	for _, c := range []struct {
+		name      string
+		raw       json.RawMessage
+		steps     []agent.Step
+		agreement string
+		topObject string
+	}{
+		{"a lower candidate", lower, steps, AgreementLower, "order-api"},
+		{"the first candidate", args(map[string]any{"candidate": "C1", "refutation": "查过"}), steps, AgreementTop, "order-api"},
+		{"inconclusive", args(map[string]any{"conclusion": "inconclusive"}), steps, "", ""},
+		{"no candidates", args(map[string]any{}), runSteps, AgreementNoCandidates, ""},
+		{"none in the last call, some earlier", args(map[string]any{"refutation": "E2 的日志显示 order-api 正常"}), again, AgreementOutside, "order-api"},
+	} {
+		if err := check(c.raw, c.steps); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		out := settle(agent.Result{Status: agent.StatusCompleted, Final: c.raw}, c.steps)
+		if out.agreement != c.agreement || out.topObject != c.topObject {
+			t.Errorf("%s: settled %q / %q, want %q / %q", c.name, out.agreement, out.topObject, c.agreement, c.topObject)
+		}
+	}
+}
+
+// When the last candidates call found none but an earlier one did, the report is compared with the
+// first candidate of the latest earlier call that found some (payment-db here). Its IDs cannot be
+// named any more, so the report's object stands for the choice: the same object agrees and needs no
+// ruling out; any other is outside and rules that candidate out in refutation, citing a successful call.
+func TestCandidatesGoneOnTheLastCall(t *testing.T) {
+	steps := append(slices.Clone(runSteps),
+		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("db-a", "cache")},
+		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: candidatesResult("payment-db", "db-a")},
+		agent.Step{ID: 22, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E5",
+			Result: strings.Replace(candidatesResult(), `"verdict":"candidates"`, `"verdict":"no_anomaly"`, 1)},
+		agent.Step{ID: 23, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepError, Ref: "", Result: "超时"},
+	)
+	other := func(over map[string]any) map[string]any { over["object"] = "api"; return over }
+	for _, c := range []struct {
+		name      string
+		over      map[string]any
+		want      string
+		agreement string
+	}{
+		// The root cause is on the earlier first candidate: it agrees, nothing to rule out.
+		{"the same object", map[string]any{"object": "payment-db"}, "", AgreementTop},
+		{"the same object, written in another case and spacing", map[string]any{"object": "  Payment-DB "}, "", AgreementTop},
+		// Another object: outside, and the earlier first candidate is ruled out with evidence.
+		{"another object, no refutation", other(map[string]any{}), "更早的一次给出了，排第一的是 payment-db：如果根因不是它", ""},
+		{"another object, the way to agree named", other(map[string]any{}), "把 object 填成 payment-db", ""},
+		{"an object only containing it", map[string]any{"object": "payment-db-replica"}, "引用号", ""},
+		{"a refutation without a ref", other(map[string]any{"refutation": "payment-db 看起来正常"}), "引用号", ""},
+		{"a refutation citing an unknown ref", other(map[string]any{"refutation": "E9 显示 payment-db 正常"}), "引用号", ""},
+		{"a refutation whose ref is part of a word", other(map[string]any{"refutation": "TYPE1 与 STAGE2 都正常"}), "引用号", ""},
+		{"a refutation citing a call", other(map[string]any{"refutation": "payment-db 的连接数一直正常 [E2]"}), "", AgreementOutside},
+		{"ruled_out names the earlier IDs", other(map[string]any{"refutation": "E2 显示 payment-db 正常", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "正常 [E2]"}}}), "ruled_out", ""},
+		{"inconclusive needs none", map[string]any{"conclusion": "inconclusive"}, "", ""},
+	} {
+		raw := args(c.over)
+		err := check(raw, steps)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
+		wantTop := "payment-db"
+		if c.agreement == "" {
+			wantTop = ""
+		}
+		if out.agreement != c.agreement || out.topObject != wantTop {
+			t.Errorf("%s: settled %q / %q, want %q / %q", c.name, out.agreement, out.topObject, c.agreement, wantTop)
+		}
+	}
+}
+
+// A ref counts only standing on its own: TYPE1, STAGE2, CODE3 or PE12 name no call.
+func TestCitesCall(t *testing.T) {
+	byRef, _ := citable(append(slices.Clone(runSteps),
+		agent.Step{ID: 14, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3"},
+		agent.Step{ID: 15, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E12"}))
+	for text, want := range map[string]bool{
+		"[E1]":                true,
+		"见 E2 的日志":            true,
+		"E3、E12":              true,
+		"（E12）显示正常":           true,
+		"E1的错误率":              true,
+		"TYPE1 正常":            false,
+		"STAGE2 已完成":          false,
+		"CODE3 未出现":           false,
+		"PE12 偏高":             false,
+		"E12a 与 E1x":          false,
+		"E7 显示正常":             false, // not a successful call
+		"type1 与 stage2，无引用号": false,
+	} {
+		if got := citesCall(text, byRef); got != want {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
 	}
 }
