@@ -106,6 +106,32 @@
       "readonly": "只讀 · 低風險",
       "approval": "寫操作 · 需審批",
       "ticket": "變更 · 走工單"
+    },
+    "noticeFiled": "僅為建議。提交成審批單的，要有人批准後才執行；審批和執行結果顯示在它下面。",
+    "result": {
+      "status": {
+        "pending": "等待審批",
+        "approved": "已批准，未執行",
+        "running": "執行中",
+        "succeeded": "執行成功",
+        "failed": "執行失敗",
+        "unknown": "結果未知",
+        "rejected": "已拒絕",
+        "expired": "已過期",
+        "cancelled": "已撤回"
+      },
+      "reason": {
+        "device_offline": "裝置離線，沒有執行",
+        "edge_refused": "Edge 拒絕執行",
+        "timeout": "執行超時",
+        "exit_nonzero": "退出碼非零",
+        "no_answer": "沒有收到 Edge 的回答，可能已執行",
+        "interrupted": "執行中斷，可能已執行",
+        "execute_deadline": "批准後沒能按時開始執行"
+      },
+      "exitCode": "退出碼 {{code}}",
+      "output": "輸出",
+      "outputTail": "輸出末尾"
     }
   },
   "candidateNotice": "由模型生成，結論需人確認。",

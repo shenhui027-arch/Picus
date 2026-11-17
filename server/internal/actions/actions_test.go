@@ -889,7 +889,7 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 	exec := &fakeMCPExecutor{outcome: MCPOutcome{Status: StatusSucceeded, Output: "已创建工单 TKT-1"}}
 	e.module.UseMCP(exec)
 	var told []Request
-	e.module.OnMCPResult(func(_ context.Context, r Request) { told = append(told, r) })
+	e.module.OnResult(func(_ context.Context, r Request) { told = append(told, r) })
 
 	p := MCPProposal{
 		Call: MCPCall{ServerID: 4, Server: "工单系统", Tool: "create_ticket", Description: "建工单",
@@ -949,5 +949,72 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 	if got := e.auditDetailOf("action.result"); got["server"] != "工单系统" || got["tool"] != "create_ticket" ||
 		got["approved_by"] != "carol" || strings.Contains(fmt.Sprint(got), "tok-") {
 		t.Fatalf("result detail %v", got)
+	}
+}
+
+// Every action that comes to an end is told to the result hook, not only external calls: an action
+// an Edge ran, with a status, reason, exit code and output a conversation can be given. Rejection and
+// a terminal window are told and not told, as they end and do not.
+func TestLocalActionResultsReachTheHook(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		result edgeproto.ActionResult
+		err    error
+		status string
+		says   []string
+	}{
+		{name: "succeeded", result: edgeproto.ActionResult{Output: "removed 3 files"}, status: StatusSucceeded, says: []string{"执行成功", "退出码 0", "removed 3 files", "核实效果"}},
+		{name: "failed", result: edgeproto.ActionResult{ExitCode: 5, Output: "boom"}, status: StatusFailed, says: []string{"执行失败（命令以非零退出码结束）", "退出码 5", "boom"}},
+		{name: "timed out", result: edgeproto.ActionResult{ExitCode: -1, TimedOut: true}, status: StatusFailed, says: []string{"执行超时"}},
+		{name: "device offline", err: devices.ErrNotConnected, status: StatusFailed, says: []string{"设备离线，没有执行"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.login("alice", "operator")
+			carol := e.login("carol", "operator")
+			e.devs.result, e.devs.err = tt.result, tt.err
+			var told []Request
+			e.module.OnResult(func(_ context.Context, r Request) { told = append(told, r) })
+			origin := Origin{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
+			req, _, err := e.module.ProposeFromAI(context.Background(), Proposal{Action: "diag.collect", DeviceID: 3, Reason: "AI 建议采集"}, origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", req.ID), `{}`, carol)
+			if len(told) != 0 {
+				t.Fatalf("told before it ran: %+v", told)
+			}
+			if err := e.module.execute(context.Background(), req.ID); err != nil {
+				t.Fatal(err)
+			}
+			if len(told) != 1 || told[0].ID != req.ID || told[0].Status != tt.status || told[0].OriginID == nil || *told[0].OriginID != 41 {
+				t.Fatalf("told %+v", told)
+			}
+			note := ResultNote(told[0])
+			for _, want := range tt.says {
+				if !strings.Contains(note, want) {
+					t.Errorf("note %q lacks %q", note, want)
+				}
+			}
+			listed, err := e.module.ForOrigin(context.Background(), OriginConversation, 41, 5)
+			if err != nil || len(listed) != 1 || listed[0].ID != req.ID || listed[0].Status != tt.status {
+				t.Fatalf("for origin: %+v %v", listed, err)
+			}
+		})
+	}
+	// A rejection is an end too: nothing ran, and the reason goes along.
+	e := newEnv(t)
+	e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	var told []Request
+	e.module.OnResult(func(_ context.Context, r Request) { told = append(told, r) })
+	req, _, err := e.module.ProposeFromAI(context.Background(), Proposal{Action: "diag.collect", DeviceID: 3, Reason: "AI 建议采集"},
+		Origin{Kind: OriginInvestigation, ID: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/reject", req.ID), `{"note":"先别动"}`, carol)
+	if len(told) != 1 || told[0].Status != StatusRejected || !strings.Contains(StatusText(told[0]), "拒绝理由：先别动") || e.devs.callCount() != 0 {
+		t.Fatalf("rejection told %+v", told)
 	}
 }

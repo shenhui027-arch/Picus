@@ -70,9 +70,9 @@ type Module struct {
 	incs  Incidents
 	log   *slog.Logger
 
-	onTerminal  TerminalApprovedHook // set by OnTerminalApproved
-	mcp         MCPExecutor
-	onMCPResult func(ctx context.Context, req Request)
+	onTerminal TerminalApprovedHook // set by OnTerminalApproved
+	mcp        MCPExecutor
+	onResult   func(ctx context.Context, req Request)
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
@@ -461,8 +461,8 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 	if err != nil {
 		return Request{}, err
 	}
-	if req.Action == ActionMCPCall && (req.Status == StatusRejected && refusal == nil || req.Status == StatusExpired && refusal == errExpired) {
-		m.notifyMCP(ctx, id)
+	if req.Status == StatusRejected && refusal == nil || req.Status == StatusExpired && refusal == errExpired {
+		m.notify(ctx, id)
 	}
 	if refusal != nil {
 		return Request{}, refusal
@@ -515,9 +515,7 @@ func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request,
 	if refusal != nil {
 		return Request{}, refusal
 	}
-	if req.Action == ActionMCPCall {
-		m.notifyMCP(ctx, id)
-	}
+	m.notify(ctx, id)
 	return req, nil
 }
 
@@ -606,9 +604,7 @@ func (m *Module) expireDue(ctx context.Context) error {
 	})
 	if err == nil {
 		for _, req := range ended {
-			if req.Action == ActionMCPCall {
-				m.notifyMCP(ctx, req.ID)
-			}
+			m.notify(ctx, req.ID)
 		}
 	}
 	return err

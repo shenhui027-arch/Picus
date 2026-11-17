@@ -82,8 +82,8 @@ func (w expireWorker) Work(ctx context.Context, _ *jobs.Job[expireArgs]) error {
 func (m *Module) execute(ctx context.Context, id int64) error {
 	req, rawArguments, claimed, changed, err := m.claim(ctx, id)
 	if err != nil || !claimed {
-		if err == nil && changed && req.Action == ActionMCPCall {
-			m.notifyMCP(ctx, id)
+		if err == nil && changed {
+			m.notify(ctx, id)
 		}
 		return err
 	}
@@ -113,8 +113,8 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
 	written, err := m.record(writeCtx, id, o)
-	if err == nil && written && req.Action == ActionMCPCall {
-		m.notifyMCP(ctx, id)
+	if err == nil && written {
+		m.notify(ctx, id)
 	}
 	return err
 }
@@ -207,20 +207,21 @@ func recordIn(ctx context.Context, tx pgx.Tx, id int64, o outcome) (bool, error)
 	return true, auth.AuditDetailIn(ctx, tx, actorSystem, "action.result", target(id), detail)
 }
 
-// notifyMCP reads the committed result even when the attempt's context has ended.
-func (m *Module) notifyMCP(ctx context.Context, id int64) {
-	if m.onMCPResult == nil {
+// notify tells the result hook (OnResult) of a request that came to an end, reading the committed
+// outcome even when the attempt's context has ended. A terminal window is not told of.
+func (m *Module) notify(ctx context.Context, id int64) {
+	if m.onResult == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
 	req, err := getRequest(ctx, m.pool, id, false)
-	if err != nil || req.Action != ActionMCPCall {
+	if err != nil || req.Action == ActionTerminal {
 		return
 	}
 	switch req.Status {
 	case StatusSucceeded, StatusFailed, StatusUnknown, StatusExpired, StatusRejected, StatusCancelled:
-		m.onMCPResult(ctx, req)
+		m.onResult(ctx, req)
 	}
 }
 

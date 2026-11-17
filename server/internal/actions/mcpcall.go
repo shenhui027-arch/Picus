@@ -55,8 +55,10 @@ type MCPExecutor interface {
 // UseMCP sets the executor at startup.
 func (m *Module) UseMCP(x MCPExecutor) { m.mcp = x }
 
-// OnMCPResult sets the result hook at startup.
-func (m *Module) OnMCPResult(hook func(ctx context.Context, req Request)) { m.onMCPResult = hook }
+// OnResult sets, at startup, the hook told of every request that comes to an end (succeeded, failed,
+// unknown, or never run: rejected, expired, cancelled), an external call or an action run by an Edge;
+// a terminal window is not one. It is called after the outcome is committed.
+func (m *Module) OnResult(hook func(ctx context.Context, req Request)) { m.onResult = hook }
 
 // ProposeMCPCall files a pending request, reusing the same call for the same requester.
 func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (Request, bool, error) {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/actions"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
@@ -308,5 +309,45 @@ func TestEarlierCluesKeepTheNewest(t *testing.T) {
 	long := []SteerNote{{Who: "a", Text: "最早"}, {Who: "a", Text: strings.Repeat("长", maxSteerNoteRunes-2)}, {Who: "a", Text: "最新"}}
 	if got := earlierClues(long, loc); strings.Contains(got, "最早") || !strings.Contains(got, "最新") || !strings.Contains(got, "更早的 1 条线索") {
 		t.Fatalf("past the length: %.200q", got)
+	}
+}
+
+type fakeActionReader struct{ items []actions.Request }
+
+func (f fakeActionReader) ForOrigin(_ context.Context, kind string, id int64, limit int) ([]actions.Request, error) {
+	var out []actions.Request
+	for _, r := range f.items {
+		if r.OriginKind == kind && r.OriginID != nil && *r.OriginID == id && len(out) < limit {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// A report shows what became of the actions its investigation proposed, read when it is shown.
+func TestReportShowsWhatBecameOfItsActions(t *testing.T) {
+	setup(t, llmtest.NewScripted(submit(conclusionInconclusive, "")))
+	incidentID := fire(t, "critical")
+	r := settled(t, incidentID)
+	reportID := r.ID
+	testModule.SetActionReader(fakeActionReader{items: []actions.Request{
+		{ID: 12, Action: "service.restart", DeviceName: "web-1", OriginKind: actions.OriginInvestigation, OriginID: &reportID,
+			Status: actions.StatusFailed, ErrorCode: "device_offline", Output: "connection refused"},
+	}})
+	t.Cleanup(func() { testModule.SetActionReader(nil) })
+	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", reportID), nil)
+	got := decode[Report](t, body)
+	if len(got.ActionResults) != 1 || got.ActionResults[0].ID != 12 || !strings.Contains(got.ActionResults[0].StatusText, "设备离线") {
+		t.Fatalf("action results %+v", got.ActionResults)
+	}
+	if got.ActionResults[0].Output != "" {
+		t.Fatalf("a viewer read the output: %+v", got.ActionResults)
+	}
+	_, body = api(t, "operator", "GET", fmt.Sprintf("/api/v1/investigations/%d", reportID), nil)
+	if got := decode[Report](t, body); len(got.ActionResults) != 1 || got.ActionResults[0].Output != "connection refused" {
+		t.Fatalf("an operator did not read the output: %+v", got.ActionResults)
+	}
+	if view := latest(t, incidentID).Report; view == nil || len(view.ActionResults) != 1 {
+		t.Fatalf("the incident's view lacks them: %+v", view)
 	}
 }

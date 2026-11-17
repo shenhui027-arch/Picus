@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 )
@@ -91,6 +92,9 @@ type Report struct {
 	// ToolCalls and DurationMS likewise count the calls and the run time of every attempt.
 	InputTokens  int64 `json:"input_tokens"`
 	OutputTokens int64 `json:"output_tokens"`
+	// ActionResults are the approval requests the investigation filed (propose_action), newest first,
+	// with what became of them, read live; an action of the report points at one by RequestID.
+	ActionResults []actions.Outcome `json:"action_results,omitempty"`
 }
 
 // SteerNote is a clue a person added to an investigation: when, who, and what they said.
@@ -148,6 +152,9 @@ type Action struct {
 	Kind    string `json:"kind"` // readonly | approval | ticket
 	Title   string `json:"title"`
 	Command string `json:"command"`
+	// RequestID is the approval request propose_action filed for it in the run, 0 when none; the report
+	// shows what became of it (Report.ActionResults).
+	RequestID int64 `json:"request_id,omitempty"`
 }
 
 const (
@@ -200,7 +207,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
 - evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用，只列关键的几条。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库内容。
 - gaps：没查到、工具失败或没能确认的部分。
-- actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。`
+- actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果。`
 
 // submitSchema describes the arguments. It holds only what the engine checks before the report is
 // read: the types, and the fields without which a report cannot be checked at all. Lengths, counts
@@ -229,7 +236,8 @@ var submitSchema = json.RawMessage(`{
       "properties": {
         "kind": {"type": "string", "description": "readonly（只读）、approval（需审批）或 ticket（工单）"},
         "title": {"type": "string", "description": "用 {{language}} 写建议操作"},
-        "command": {"type": "string", "description": "可选，只是建议命令，不代表执行过"}}}}
+        "command": {"type": "string", "description": "可选，只是建议命令，不代表执行过"},
+        "request_id": {"type": "integer", "description": "这条建议已用 propose_action 提交成审批单时，写它返回的 request_id；没提交就不填"}}}}
   }
 }`)
 
@@ -522,6 +530,13 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			bad("还没有任何成功的工具调用，不能提交根因，请先取证或把 conclusion 设为 inconclusive")
 		} else {
 			bad("依据引用的 %s 不是本次运行里成功工具调用的引用号，可用的引用号：%s", strings.Join(unknown, "、"), strings.Join(refs, "、"))
+		}
+	}
+	// An action tied to a request names one this run filed.
+	filed := proposedRequests(steps)
+	for i, a := range in.Actions {
+		if a.RequestID != 0 && !slices.Contains(filed, a.RequestID) {
+			bad("第 %d 条建议操作的 request_id %d 不是本次运行里 propose_action 成功返回的审批单号；没有提交就不要填", i+1, a.RequestID)
 		}
 	}
 	// A root cause other than the algorithm's first candidate says, with evidence, why that one is not it.
@@ -1040,4 +1055,23 @@ func citesCall(text string, byRef map[string]agent.Step) bool {
 		}
 	}
 	return false
+}
+
+// requestIDPattern reads the request a propose_action result names.
+var requestIDPattern = regexp.MustCompile(`"request_id"\s*:\s*([0-9]+)`)
+
+// proposedRequests are the requests the successful propose_action calls of the run filed.
+func proposedRequests(steps []agent.Step) []int64 {
+	var ids []int64
+	for _, s := range steps {
+		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "propose_action" {
+			continue
+		}
+		for _, match := range requestIDPattern.FindAllStringSubmatch(s.Result, -1) {
+			if id, err := strconv.ParseInt(match[1], 10, 64); err == nil && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
 }

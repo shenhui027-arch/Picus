@@ -106,6 +106,32 @@
       "readonly": "只读 · 低风险",
       "approval": "写操作 · 需审批",
       "ticket": "变更 · 走工单"
+    },
+    "noticeFiled": "仅为建议。提交成审批单的，要有人批准后才执行；审批和执行结果显示在它下面。",
+    "result": {
+      "status": {
+        "pending": "等待审批",
+        "approved": "已批准，未执行",
+        "running": "执行中",
+        "succeeded": "执行成功",
+        "failed": "执行失败",
+        "unknown": "结果未知",
+        "rejected": "已拒绝",
+        "expired": "已过期",
+        "cancelled": "已撤回"
+      },
+      "reason": {
+        "device_offline": "设备离线，没有执行",
+        "edge_refused": "Edge 拒绝执行",
+        "timeout": "执行超时",
+        "exit_nonzero": "退出码非零",
+        "no_answer": "没有收到 Edge 的回答，可能已执行",
+        "interrupted": "执行中断，可能已执行",
+        "execute_deadline": "批准后没能按时开始执行"
+      },
+      "exitCode": "退出码 {{code}}",
+      "output": "输出",
+      "outputTail": "输出末尾"
     }
   },
   "candidateNotice": "由模型生成，结论需人确认。",

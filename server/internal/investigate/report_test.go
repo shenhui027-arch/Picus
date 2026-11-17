@@ -887,3 +887,22 @@ func TestCandidateObjectsAreDecoded(t *testing.T) {
 		t.Fatalf("cut short: %v", objects)
 	}
 }
+
+// An action of the report may point at a request only one the run's propose_action filed.
+func TestActionRequestIDMustBeFiled(t *testing.T) {
+	steps := append(slices.Clone(runSteps), agent.Step{ID: 30, Kind: agent.StepTool, Name: "propose_action", Status: agent.StepOK, Ref: "E5",
+		Result: `[E5] 工具 propose_action 的结果：{"request_id": 12, "status": "pending"}`})
+	with := func(id int64) json.RawMessage {
+		return args(map[string]any{"actions": []map[string]any{{"kind": "approval", "title": "重启 api", "request_id": id}}})
+	}
+	if err := check(with(12), steps); err != nil {
+		t.Fatalf("a filed request was refused: %v", err)
+	}
+	if err := check(with(13), steps); err == nil || !strings.Contains(err.Error(), "request_id 13") {
+		t.Fatalf("a request the run did not file was taken: %v", err)
+	}
+	out := settle(agent.Result{Status: agent.StatusCompleted, Final: with(12)}, steps)
+	if len(out.actions) != 1 || out.actions[0].RequestID != 12 {
+		t.Fatalf("actions %+v", out.actions)
+	}
+}

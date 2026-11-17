@@ -744,12 +744,15 @@ func TestInvestigationOffersActionProposalsOnlyWhenAllowed(t *testing.T) {
 	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""))
 	setup(t, model)
 	var built []string
-	testModule.SetActionProposals(func(reportID int64, requestedBy string) agent.Tool {
+	testModule.SetActionProposals(func(reportID, incidentID int64, requestedBy string) []agent.Tool {
 		built = append(built, fmt.Sprintf("%d/%s", reportID, requestedBy))
-		return agent.Tool{Name: "propose_action", Description: "提议", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+		if incidentID == 0 {
+			t.Error("the action tools were built without the incident")
+		}
+		return []agent.Tool{{Name: "propose_action", Description: "提议", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
 			Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 				return agent.ToolResult{}, nil
-			}}
+			}}}
 	})
 	offered := func(req llm.Request) bool { return strings.Contains(req.System, "- propose_action：") }
 	first := settled(t, fire(t, "critical"))

@@ -53,20 +53,21 @@ const saveTimeout = 10 * time.Second
 
 // Module serves /api/v1/investigations and runs the investigations.
 type Module struct {
-	pool      *pgxpool.Pool
-	models    Models
-	runner    Runner
-	toolbox   agent.Toolbox
-	api       http.Handler
-	queue     *jobs.Queue
-	log       *slog.Logger
-	limits    agent.Limits
-	loc       *time.Location
-	language  string // of automatic investigations, and of manual ones that named none
-	booted    time.Time
-	proposals func(reportID int64, requestedBy string) agent.Tool
-	cases     CaseStore  // where reviewed reports are kept; nil keeps none
-	caseSync  sync.Mutex // one review, undo or case save at a time: see syncCase
+	pool         *pgxpool.Pool
+	models       Models
+	runner       Runner
+	toolbox      agent.Toolbox
+	api          http.Handler
+	queue        *jobs.Queue
+	log          *slog.Logger
+	limits       agent.Limits
+	loc          *time.Location
+	language     string // of automatic investigations, and of manual ones that named none
+	booted       time.Time
+	proposals    func(reportID, incidentID int64, requestedBy string) []agent.Tool
+	actionReader ActionReader
+	cases        CaseStore  // where reviewed reports are kept; nil keeps none
+	caseSync     sync.Mutex // one review, undo or case save at a time: see syncCase
 	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
 	siteNotes func(context.Context) string
 	retention time.Duration // how long the process of a finished investigation is kept; see purge.go
@@ -150,8 +151,10 @@ func (m *Module) SetReportRejections(n int) { m.limits.MaxFinalRejections = n }
 // SetLanguage sets the language reports are written in when no person asked for one.
 func (m *Module) SetLanguage(language string) { m.language = language }
 
-// SetActionProposals sets the proposal tool builder. Call it before the queue starts.
-func (m *Module) SetActionProposals(build func(reportID int64, requestedBy string) agent.Tool) {
+// SetActionProposals sets the builder of the action tools of an investigation that may propose
+// actions: the proposal tool, and the one that reads what became of them. Call it before the queue
+// starts.
+func (m *Module) SetActionProposals(build func(reportID, incidentID int64, requestedBy string) []agent.Tool) {
 	m.proposals = build
 }
 
@@ -536,7 +539,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			fail("internal", "服务器内部错误")
 			return
 		}
-		tools = append(tools, m.proposals(reportID, report.RequestedBy))
+		tools = append(tools, m.proposals(reportID, incidentID, report.RequestedBy)...)
 	}
 	for _, p := range problems {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
