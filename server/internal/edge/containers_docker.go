@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -110,6 +111,7 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 		return nil, err
 	}
 	sortContainers(list)
+	self, _ := os.Hostname()
 	for i := 0; i < len(list) && i < edgeproto.MaxContainers; i++ {
 		if ctx.Err() != nil {
 			break
@@ -118,6 +120,9 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 			State struct {
 				StartedAt string `json:"StartedAt"`
 			} `json:"State"`
+			Config struct {
+				Hostname string `json:"Hostname"`
+			} `json:"Config"`
 		}
 		if err := dockerGet(ctx, client, "/containers/"+url.PathEscape(list[i].ID)+"/json", &detail); err != nil {
 			continue
@@ -125,8 +130,24 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 		if startedAt, err := time.Parse(time.RFC3339Nano, detail.State.StartedAt); err == nil && !startedAt.IsZero() {
 			list[i].StartedAt = &startedAt
 		}
+		list[i].Hostname = ownHostname(detail.Config.Hostname, list[i].ID, self)
 	}
 	return list, nil
+}
+
+// ownHostname is a container's host name when it is one of its own: not the short id every
+// container gets by default, and not this machine's name, which a container on the host's network
+// shares with every process of the host.
+func ownHostname(hostname, id, machine string) string {
+	label := func(s string) string {
+		first, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(s)), ".")
+		return first
+	}
+	h := strings.ToLower(strings.TrimSpace(hostname))
+	if h == "" || strings.HasPrefix(strings.ToLower(id), h) || label(h) == label(machine) {
+		return ""
+	}
+	return h
 }
 
 func dockerRuntimeName(ctx context.Context, socket string) (string, error) {

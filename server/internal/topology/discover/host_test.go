@@ -192,7 +192,7 @@ func TestFromHostContainers(t *testing.T) {
 	started := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 	seen := edgeproto.HostObservation{
 		Containers: []edgeproto.Container{
-			{ID: "0123456789abcdef", Name: "web", Image: "nginx:1.27", Runtime: "docker", State: "running", StartedAt: &started,
+			{ID: "0123456789abcdef", Name: "web", Image: "nginx:1.27", Runtime: "docker", State: "running", StartedAt: &started, Hostname: "web-frontend",
 				Ports: []edgeproto.ContainerPort{{Protocol: "tcp", HostPort: 8080, ContainerPort: 80}}},
 			{ID: "aaaa", Name: "api-1", Image: "api", Runtime: "containerd", State: "running", Pod: "api-7f9", Namespace: "prod"},
 			{ID: "bbbb", Name: "sidecar", Image: "envoy", Runtime: "containerd", State: "exited", Pod: "api-7f9", Namespace: "prod"},
@@ -208,6 +208,7 @@ func TestFromHostContainers(t *testing.T) {
 		{Service: "queue", Host: "0123456789ABCDEF"}, // the full id
 		{Service: "cache", Host: "0123456789abcde"},  // a longer prefix of it
 		{Service: "tiny", Host: "0123456789a"},       // shorter than a short id: could be anything
+		{Service: "front", Host: "Web-Frontend"},     // the host name the runtime gave it
 	}
 	o := derive(t, func() Observation { return FromHost(dbHost, seen, services) })
 	self := byKey(t, o, KindHost, DeviceKey(7))
@@ -232,7 +233,7 @@ func TestFromHostContainers(t *testing.T) {
 	if n := nodesWhere(o, func(n Node) bool { return n.Name == "elsewhere" || n.Name == "billing" }); len(n) != 0 {
 		t.Error("a service on another host, or on a host that only shares a container's name, is not tied to a container")
 	}
-	for _, svc := range []string{"queue", "cache"} {
+	for _, svc := range []string{"queue", "cache", "front"} {
 		s := byKey(t, o, KindService, ServiceKey("", "", svc))
 		mustEdge(t, o, s, web, RunsOn)
 		if e := mustEdge(t, o, s, self, RunsOn); e.Detail["via"] != "container" {

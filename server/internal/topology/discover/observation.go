@@ -176,10 +176,11 @@ const (
 	// "reason" and "detail" otherwise}.
 	AttrContainers = "containers"
 	// On a container, as its runtime reports them.
-	AttrImage          = "image"
-	AttrContainerState = "state"      // running, created, exited, paused, restarting, dead, unknown
-	AttrRuntime        = "runtime"    // docker, podman, containerd, cri-o, ...
-	AttrStartedAt      = "started_at" // RFC 3339; absent when the container never started or the runtime did not say
-	AttrPorts          = "ports"      // published ports; absent when the runtime does not expose them
-	AttrPod            = "pod"        // the Kubernetes pod, "" outside Kubernetes
+	AttrImage             = "image"
+	AttrContainerState    = "state"      // running, created, exited, paused, restarting, dead, unknown
+	AttrRuntime           = "runtime"    // docker, podman, containerd, cri-o, ...
+	AttrStartedAt         = "started_at" // RFC 3339; absent when the container never started or the runtime did not say
+	AttrPorts             = "ports"      // published ports; absent when the runtime does not expose them
+	AttrPod               = "pod"        // the Kubernetes pod, "" outside Kubernetes
+	AttrContainerHostname = "hostname"   // the host name the runtime gave a container when it is its own (edgeproto.Container.Hostname)
 )
