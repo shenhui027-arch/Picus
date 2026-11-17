@@ -93,7 +93,7 @@ func (m *Module) requeue(ctx context.Context, id int64, cause, why string) (used
 	params, _ := json.Marshal(map[string]any{"attempt": attempt, "max": m.maxRetries, "cause": cause})
 	tag, err := m.pool.Exec(ctx,
 		`UPDATE investigation_reports
-		    SET status = 'queued', reason_code = $2, reason = $3, reason_params = $4, model_retries = $5, retry_at = $6,
+		    SET status = 'queued', reason_code = $2, reason = $3, reason_params = reason_params || $4::jsonb, model_retries = $5, retry_at = $6,
 		        started_at = NULL, finished_at = NULL
 		  WHERE id = $1 AND status = 'investigating' AND model_retries = $7`,
 		id, reasonRetryScheduled, reason, string(params), attempt, at, used)
@@ -117,7 +117,7 @@ func (m *Module) requeueInterrupted(ctx context.Context) error {
 		`UPDATE investigation_reports
 		    SET status = 'queued', reason_code = $3,
 		        reason = format('服务重启时调查中断，已重新排队（第 %s 次自动重试，最多 %s 次）', model_retries + 1, $2::int),
-		        reason_params = jsonb_build_object('attempt', model_retries + 1, 'max', $2::int, 'cause', $4::text),
+		        reason_params = reason_params || jsonb_build_object('attempt', model_retries + 1, 'max', $2::int, 'cause', $4::text),
 		        model_retries = model_retries + 1, retry_at = now(), started_at = NULL
 		  WHERE status = 'investigating' AND started_at < $1 AND model_retries < $2`,
 		m.booted, m.maxRetries, reasonRetryScheduled, causeInterrupted)

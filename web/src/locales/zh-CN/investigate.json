@@ -19,7 +19,8 @@
   "modelName": "模型 {{name}}",
   "trigger": {
     "auto": "自动",
-    "manual": "手动"
+    "manual": "手动",
+    "followup": "补充"
   },
   "latestMark": "（最新）",
   "historyCount": "历史报告 {{count}} 份",
@@ -34,6 +35,14 @@
   "start": "发起调查",
   "rerun": "重新分析",
   "queuedNote": "已排队，前面的调查结束后开始。",
+  "convergingNote": "正在等待相关告警到齐，稍后开始。",
+  "startOwn": "单独调查这个事件",
+  "group": {
+    "coveredBy": "由故障组 #{{group}} 的调查覆盖，见<link>主事件 #{{incident}}</link>",
+    "joinedLate": "在故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始之后才加入，那次调查没有看到它",
+    "joinedAfter_one": "这份报告之后，故障组新增了 {{count}} 个关联事件",
+    "joinedAfter_other": "这份报告之后，故障组新增了 {{count}} 个关联事件"
+  },
   "retryNote": {
     "model": "模型暂时不可用，{{time}} 自动重新开始（第 {{attempt}} 次重试，最多 {{max}} 次）。",
     "interrupted": "服务停止时调查中断，已重新排队（第 {{attempt}} 次重试，最多 {{max}} 次）。"
@@ -118,6 +127,7 @@
       "disabled": "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」",
       "no_model": "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」",
       "storm": "最近一小时自动调查已达上限，所以没有自动调查。需要时可以点「发起调查」",
+      "flapping": "这是反复触发又很快自愈的告警，单独出现时不自动调查。需要时可以点「发起调查」",
       "incident_over": "事件已恢复或已关闭，没有调查。需要时可以点「重新分析」"
     },
     "failed": {

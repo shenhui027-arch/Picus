@@ -169,6 +169,7 @@ func setup(t *testing.T, model llm.Client) {
 	}
 	testModels.set(model)
 	testModule.SetModelRetries(0, DefaultModelRetryBackoff) // retry_test.go turns retries on
+	testModule.SetGrouping(0, 0, DefaultMaxFollowups)       // group_test.go waits where it needs to
 	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
 	testModule.toolbox = agent.Toolbox{fakeTools}
 	testModule.proposals = nil
@@ -217,8 +218,9 @@ func fire(t *testing.T, severity string) int64 {
 	t.Helper()
 	name := fmt.Sprintf("HighCPU%d", alertSeq.Add(1))
 	payload := map[string]any{"alerts": []map[string]any{{
-		"status":      "firing",
-		"labels":      map[string]string{"alertname": name, "severity": severity, "service": "api"},
+		"status": "firing",
+		// Each its own incident and fault group: the same service would make them one fault.
+		"labels":      map[string]string{"alertname": name, "severity": severity, "service": "api", "incident_key": name},
 		"annotations": map[string]string{"summary": name + " 告警"},
 		"startsAt":    time.Now().Add(-5 * time.Minute).Format(time.RFC3339),
 		"fingerprint": name,

@@ -171,6 +171,7 @@
   },
   "steps": {
     "steered": "你补充：",
+    "systemSteered": "系统补充（来自告警和事件记录的数据）：",
     "running": "进行中",
     "ok": "成功",
     "error": "失败",

@@ -29,7 +29,7 @@ export interface SuggestedAction {
 export interface Report {
   id: number;
   incident_id: number;
-  trigger: 'auto' | 'manual';
+  trigger: 'auto' | 'manual' | 'followup';
   requested_by: string;
   status: ReportStatus;
   reason_code: string;
@@ -74,7 +74,7 @@ export interface Report {
 export interface HistoryEntry {
   id: number;
   status: ReportStatus;
-  trigger: 'auto' | 'manual';
+  trigger: 'auto' | 'manual' | 'followup';
   created_at: string;
 }
 
@@ -84,10 +84,22 @@ export interface AutoState {
   model_configured: boolean;
 }
 
+/** How the incident's fault group bears on its investigations; null when it is alone in its group. */
+export interface GroupCoverage {
+  group_id: number;
+  /** The group's latest investigation, of another member and newer than this incident's own. */
+  covered_by: { report_id: number; incident_id: number; status: ReportStatus } | null;
+  /** That investigation when it never looked at this incident: it joined the group too late. */
+  joined_late: { report_id: number; incident_id: number; status: ReportStatus } | null;
+  /** Members that joined the group after the shown report finished. */
+  joined_after: number;
+}
+
 export interface IncidentReports {
   report: Report | null;
   history: HistoryEntry[];
   auto: AutoState;
+  group: GroupCoverage | null;
 }
 
 export interface InvestigationSettings {

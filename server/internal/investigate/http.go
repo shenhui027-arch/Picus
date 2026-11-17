@@ -139,8 +139,14 @@ func (m *Module) forIncident(w http.ResponseWriter, r *http.Request, raw string)
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	group, err := m.coverageOf(ctx, incidentID, report)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"report":  report,
+		"group":   group,
 		"history": orEmpty(history),
 		"auto":    map[string]any{"enabled": settings.Enabled, "severities": settings.Severities, "model_configured": configured},
 	})

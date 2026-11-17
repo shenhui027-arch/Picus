@@ -14,6 +14,7 @@ import (
 type Setup struct {
 	Incident incidents.Incident
 	Timeline []incidents.TimelineEntry // newest first, as the incidents API lists it
+	Context  string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
 	Tools    []agent.Tool
 	Notes    string // what the tool sources add to the instructions (agent.Toolbox.Collect)
 	// SiteNotes is the section of the site notes (sitenotes.Section); "" when there are none.
@@ -36,7 +37,7 @@ func NewRequest(b Setup) agent.Request {
 		Role:         agent.RoleInvestigation,
 		User:         investigator,
 		Instructions: joinNonEmpty(promptInvestigation, b.SiteNotes, b.Notes, agent.AnswerLanguage(b.Language)),
-		History:      []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc)}},
+		History:      []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc), b.Context)}},
 		Prefetch:     opening(b.Incident, anchor(b.Incident, b.Timeline), b.Tools, b.Started, loc),
 		Tools:        b.Tools,
 		Final:        submitTool(b.Language),

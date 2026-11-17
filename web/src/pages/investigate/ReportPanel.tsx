@@ -370,7 +370,7 @@ function RunButton({ report, auto, incidentId, canOperate, label, onStarted }: {
   );
 }
 
-function ReportView({ report, history, auto, incidentId, onPick }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void }) {
+function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0 }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void; joinedAfter?: number }) {
   const { t } = useTranslation('investigate');
   const reasonOf = useReason();
   const me = useMe();
@@ -490,8 +490,11 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
               ? t(report.reason_params?.cause === 'interrupted' ? 'retryNote.interrupted' : 'retryNote.model', {
                   attempt: report.reason_params?.attempt, max: report.reason_params?.max, time: report.retry_at ? absolute(report.retry_at) : '',
                 })
-              : t('queuedNote')}
+              : t(report.reason_code === 'converging' ? 'convergingNote' : 'queuedNote')}
           </p>
+        )}
+        {joinedAfter > 0 && !active && (
+          <p className="m-0 text-[13px] leading-5 text-muted">{t('group.joinedAfter', { count: joinedAfter })}</p>
         )}
         {status === 'investigating' && <Investigating retry={report.retry} />}
         {status === 'investigating' && canOperate && <SteerBox reportId={report.id} />}
@@ -579,12 +582,29 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
 
   if (reports.isPending) return <NeutralBox title={t('title')}><Loading text={t('loading')} /></NeutralBox>;
   if (reports.isError) return failure(reports.error.message, () => void reports.refetch());
-  const { report, history, auto } = reports.data;
+  const { report, history, auto, group } = reports.data;
 
   if (picked !== null) {
     if (older.isError) return failure(older.error.message, () => void older.refetch());
     if (!older.data) return <NeutralBox title={t('title')}><Loading text={t('loadingOlder')} /></NeutralBox>;
     return <ReportView key={older.data.id} report={older.data} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} />;
+  }
+
+  // Another member's investigation, newer than this incident's own, covers it; or it ran without it (joined too late).
+  if (group?.covered_by || group?.joined_late) {
+    const covered = (group.covered_by ?? group.joined_late)!;
+    return (
+      <NeutralBox title={t('title')}>
+        <div className="flex flex-col items-start gap-2.5 px-4 py-4">
+          <p className="m-0 text-[13px] leading-5 text-muted">
+            <Trans t={t} i18nKey={group.covered_by ? 'group.coveredBy' : 'group.joinedLate'} values={{ group: group.group_id, incident: covered.incident_id }}
+              components={{ link: <Link to={`/incidents/${covered.incident_id}`} className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg" /> }} />
+            <span className="text-dim"> · {t(`status.${covered.status}`, { defaultValue: covered.status })}</span>
+          </p>
+          {canOperate && <RunButton report={report} auto={auto} incidentId={incidentId} canOperate label={t('startOwn')} onStarted={() => setViewId(null)} />}
+        </div>
+      </NeutralBox>
+    );
   }
 
   if (!report) {
@@ -602,5 +622,5 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
       </NeutralBox>
     );
   }
-  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} />;
+  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={group?.joined_after ?? 0} />;
 }

@@ -172,6 +172,7 @@
   },
   "steps": {
     "steered": "You added: ",
+    "systemSteered": "System added (data from alerts and incidents): ",
     "running": "Running",
     "ok": "Succeeded",
     "error": "Failed",
