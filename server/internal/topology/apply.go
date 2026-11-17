@@ -86,12 +86,17 @@ func (a *applier) resolve(id int64) int64 {
 }
 
 // run writes the observed nodes and edges. On every Edge observation with the host's full listener
-// list (neither missing nor truncated), missing automatic middleware
-// children of each managed host merge into a unique instance of the same subtype and protocol that
-// now owns their port, preserving container identity and comparing container-local ports when needed.
-// A non-default ephemeral port may instead merge into the host's sole current instance of its subtype.
-// Remaining instances seen only by Edge for less than two discovery periods are removed when every
-// port is non-default and ephemeral and nobody kept them offline. Presence timelines are retained.
+// list (neither missing nor truncated), missing automatic middleware children merge into a unique
+// instance of the same subtype and protocol that now owns their port. Host-visible ports only match
+// host-visible instances; container-local ports preserve container identity.
+// Legacy children without listen_ports whose program no longer runs as that middleware here (same
+// subtype, container and process name) are removed when the current listener rules no longer
+// recognize their recorded process, port and image as it; while the program still runs as it, they
+// stay for a person to confirm (an extra port of it, or an independent instance that stopped).
+// A non-default ephemeral host port may instead merge into the host's sole current instance of its subtype.
+// Remaining host instances seen for less than two discovery periods are removed when every port is
+// non-default and ephemeral. Reclassification and transient removal only delete Edge-exclusive nodes
+// nobody kept offline. Presence rows of merged or removed nodes are deleted.
 func (a *applier) run(ctx context.Context) error {
 	var roots, owned []discover.Node
 	for _, n := range a.obs.Nodes {
@@ -265,6 +270,9 @@ func (a *applier) run(ctx context.Context) error {
 					if n.Attrs[discover.AttrSubtype] != subtype || protocol != key[0] {
 						continue
 					}
+					if len(key) == 2 && strings.Contains(rest, "/") {
+						continue
+					}
 					ports, _ := n.Attrs[discover.AttrListenPorts].([]int)
 					if container != "" {
 						if n.Attrs[discover.AttrContainerID] != container {
@@ -282,10 +290,68 @@ func (a *applier) run(ctx context.Context) error {
 				if matches != 1 {
 					into = 0
 				}
-				reason := "superseded by the instance of the same process"
+				action, reason := "topology.supersede", "superseded by the instance of the same process"
+				var recognized discover.Recognition
+				if _, grouped := old.Attrs[discover.AttrListenPorts]; into == 0 && !grouped {
+					var listener map[string]any
+					err := a.tx.QueryRow(ctx,
+						`SELECT detail FROM topology_edges
+						 WHERE from_id = $1 AND to_id = $2 AND relation = 'runs_on' AND source = 'edge'`,
+						old.ID, hostID).Scan(&listener)
+					if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+						return fmt.Errorf("read legacy middleware listener: %w", err)
+					}
+					if err == nil {
+						process, _ := listener["process"].(string)
+						processContainer, _ := listener["container"].(string)
+						// The same program still runs as this middleware (in the same container, or on the
+						// host): the old port may be an independent instance that stopped, or an extra port
+						// of a running one; nothing proves which, so it stays for a person to confirm.
+						if process != "" {
+							running := false
+							for id, n := range current {
+								containerID, _ := n.Attrs[discover.AttrContainerID].(string)
+								if n.Attrs[discover.AttrSubtype] != subtype || containerID != processContainer {
+									continue
+								}
+								for _, e := range a.obs.Edges {
+									if e.Relation == discover.RunsOn && a.resolve(a.refs[e.From]) == id &&
+										a.resolve(a.refs[e.To]) == hostID && e.Detail["process"] == process {
+										running = true
+										break
+									}
+								}
+							}
+							if running {
+								continue
+							}
+						}
+						// Without the recorded process there is nothing to judge it by.
+						if process != "" {
+							listenerPort := port
+							if p, ok := listener["port"].(float64); ok {
+								listenerPort = int(p)
+							}
+							image := ""
+							if processContainer != "" {
+								err := a.tx.QueryRow(ctx,
+									`SELECT COALESCE(attrs->>'image', '') FROM topology_nodes
+									 WHERE owner_id = $1 AND kind = 'container' AND key = $2`,
+									hostID, processContainer).Scan(&image)
+								if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+									return fmt.Errorf("read legacy middleware container image: %w", err)
+								}
+							}
+							recognized = discover.RecognizeListener(discover.ListenerSignals{Process: process, Port: listenerPort, Image: image})
+							if recognized.Role != discover.RoleMiddleware || recognized.Subtype != subtype {
+								action, reason = "topology.reclassified", "no longer recognized as this middleware by the current rules"
+							}
+						}
+					}
+				}
 				ephemeral := port >= discover.EphemeralPortFloor && !discover.DefaultPort(subtype, port)
 				// The ephemeral-port fallback only joins host processes, including its sole current candidate.
-				if into == 0 && ephemeral && hostProcess {
+				if into == 0 && action == "topology.supersede" && ephemeral && hostProcess {
 					matches = 0
 					for id, n := range current {
 						if n.Attrs[discover.AttrSubtype] == subtype {
@@ -300,10 +366,21 @@ func (a *applier) run(ctx context.Context) error {
 					}
 					reason = "an ephemeral port of a process with a main instance"
 				}
-				action := "topology.supersede"
 				if into != 0 {
 					if err := a.merge(ctx, into, old.ID); err != nil {
 						return err
+					}
+				} else if action == "topology.reclassified" {
+					deleted, err := a.tx.Exec(ctx,
+						`DELETE FROM topology_nodes n WHERE n.id = $1
+						 AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'edge')
+						 AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'edge')
+						 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks k WHERE k.node_id = n.id)`, old.ID)
+					if err != nil {
+						return fmt.Errorf("remove reclassified middleware: %w", err)
+					}
+					if deleted.RowsAffected() == 0 {
+						continue
 					}
 				} else {
 					ports, _ := old.Attrs[discover.AttrListenPorts].([]any)
@@ -342,6 +419,9 @@ func (a *applier) run(ctx context.Context) error {
 				detail := map[string]any{"kind": "middleware", "name": old.Name, "key": old.Key, "reason": reason}
 				if into != 0 {
 					detail["into"] = into
+				}
+				if action == "topology.reclassified" {
+					detail["recognized_as"] = map[string]any{"role": recognized.Role, "subtype": recognized.Subtype}
 				}
 				if err := auth.AuditDetailIn(ctx, a.tx, "system", action, fmt.Sprintf("topology_node/%d", old.ID), detail); err != nil {
 					return fmt.Errorf("audit middleware cleanup: %w", err)
