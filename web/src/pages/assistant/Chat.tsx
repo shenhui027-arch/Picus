@@ -391,7 +391,6 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         messages={messages}
         liveId={live?.assistant.id ?? (tail.length > 0 ? -2 : null)}
         notices={live?.notices ?? []}
-        thinking={live?.thinking ?? ''}
         loadStep={fetchStep}
         earlier={hasMore ? { loading: loadingEarlier, error: earlierError, onLoad: () => void loadEarlier() } : undefined}
         enterAfter={enterAfter}

@@ -1,3 +1,5 @@
+import type { Thought } from './activity';
+
 /** The agent's record of one thing it did; mirrors `agent.Step` on the server. */
 export interface Step {
   id: number;
@@ -74,6 +76,8 @@ export interface Message {
   steps?: Step[];
   /** Set on a reply that ended by asking the reader (ask_user). */
   question?: Question;
+  /** Client only: the thinking streamed with this reply, which the server does not send back. */
+  thoughts?: Thought[];
 }
 
 /** A question the model asked; its texts come from the model and are shown as plain text. */

@@ -133,7 +133,6 @@
     "unknown": "unknown"
   },
   "message": {
-    "thinking": "Thinking",
     "failed": "The answer did not finish: {{error}}",
     "unknown": "unknown reason",
     "limit": "Hit the call limit; the answer may be incomplete",
@@ -192,6 +191,29 @@
     "retry": "Retry",
     "retried_one": "Retried once",
     "retried_other": "Retried {{count}} times"
+  },
+  "activity": {
+    "thinking": "Thinking…",
+    "calling": "Calling {{name}}…",
+    "delegating": "Handing off to {{name}}…",
+    "calls_one": "{{count}} tool call",
+    "calls_other": "{{count}} tool calls",
+    "failed_one": "{{count}} failed",
+    "failed_other": "{{count}} failed",
+    "done": "Thought for {{duration}}",
+    "donePlain": "Thought it through",
+    "stopped": "Stopped after {{duration}}",
+    "stoppedPlain": "Stopped",
+    "ended": "Failed after {{duration}}",
+    "endedPlain": "Failed",
+    "limit": "Hit a limit after {{duration}}",
+    "limitPlain": "Hit a limit",
+    "interrupted": "Interrupted after {{duration}}",
+    "interruptedPlain": "Interrupted",
+    "thought": "Thinking ({{duration}})",
+    "thinkingNow": "Thinking…",
+    "openByDefault": "Open the process by default",
+    "nothingYet": "Nothing yet"
   },
   "calls": {
     "count_one": "{{count}} model call",

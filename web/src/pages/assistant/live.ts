@@ -1,3 +1,4 @@
+import type { Thought } from './activity';
 import { retryParams } from './retry';
 import type { Message, Notice, Step, StreamEvent } from './types';
 
@@ -7,8 +8,6 @@ export interface Live {
   assistant: Message;
   /** Passing remarks from the server (a limit being close, say), shown quietly. */
   notices: Notice[];
-  /** What the model is thinking in its current call, before it writes or calls a tool. */
-  thinking: string;
 }
 
 function localModelStep(steps: Step[], parent: number | null, text: string): Step {
@@ -41,6 +40,22 @@ function dropText(steps: Step[], parent: number | null): Step[] {
 
 const retryCode = 'assistant.model_retry';
 
+const callsSoFar = (steps: Step[]) => steps.filter(step => (step.parent_step_id ?? null) === null && (step.kind === 'tool' || step.kind === 'delegate')).length;
+
+/** Ends the thinking that is streaming, if any: the model has moved on to writing or acting. */
+function closeThought(thoughts: Thought[] | undefined, now = Date.now()): Thought[] | undefined {
+  const last = thoughts?.[thoughts.length - 1];
+  return thoughts && last && last.ended === null ? [...thoughts.slice(0, -1), { ...last, ended: now }] : thoughts;
+}
+
+/** Adds a piece of the coordinator's thinking: to the stretch that is streaming, or as a new one. */
+function addThought(thoughts: Thought[] | undefined, steps: Step[], delta: string): Thought[] {
+  const list = thoughts ?? [];
+  const last = list[list.length - 1];
+  if (last && last.ended === null) return [...list.slice(0, -1), { ...last, text: last.text + delta }];
+  return [...list, { tools: callsSoFar(steps), text: delta, started: Date.now(), ended: null }];
+}
+
 /** The retry notice goes once the model is writing or acting again. */
 function resumed(notices: Notice[]): Notice[] {
   return notices.some(n => n.code === retryCode) ? notices.filter(n => n.code !== retryCode) : notices;
@@ -53,19 +68,29 @@ function upsertStep(steps: Step[], next: Step): Step[] {
 /** Folds one stream event into the live exchange. Pure, so the order of events is all that matters. */
 export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
   if (event.type === 'start') {
-    return { user: event.user_message, assistant: { ...event.assistant_message, status: 'streaming', steps: event.assistant_message.steps ?? [] }, notices: [], thinking: '' };
+    return { user: event.user_message, assistant: { ...event.assistant_message, status: 'streaming', steps: event.assistant_message.steps ?? [] }, notices: [] };
   }
   if (!live) return live;
   const steps = live.assistant.steps ?? [];
   switch (event.type) {
-    case 'text':
-      return { ...live, notices: resumed(live.notices), assistant: { ...live.assistant, steps: appendText(steps, event.parent_step_id ?? null, event.delta) } };
+    case 'text': {
+      const thoughts = (event.parent_step_id ?? null) === null ? closeThought(live.assistant.thoughts) : live.assistant.thoughts;
+      return { ...live, notices: resumed(live.notices), assistant: { ...live.assistant, thoughts, steps: appendText(steps, event.parent_step_id ?? null, event.delta) } };
+    }
     case 'thinking':
       // A specialist's thinking is its own business; the answer's is shown.
-      return (event.parent_step_id ?? null) === null ? { ...live, thinking: live.thinking + event.delta } : live;
-    case 'step_start':
+      return (event.parent_step_id ?? null) === null
+        ? { ...live, assistant: { ...live.assistant, thoughts: addThought(live.assistant.thoughts, steps, event.delta) } }
+        : live;
+    case 'step_start': {
       // A new step means the next call of the model thinks afresh.
-      return { ...live, notices: resumed(live.notices), thinking: (event.step.parent_step_id ?? null) === null ? '' : live.thinking, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
+      const own = (event.step.parent_step_id ?? null) === null;
+      return {
+        ...live,
+        notices: resumed(live.notices),
+        assistant: { ...live.assistant, thoughts: own ? closeThought(live.assistant.thoughts) : live.assistant.thoughts, steps: upsertStep(steps, event.step) },
+      };
+    }
     case 'step_end':
       return { ...live, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
     case 'notice':
@@ -74,15 +99,17 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       const parent = event.parent_step_id ?? null;
       // One line for the retries of a turn: the latest replaces the one before.
       const notice = { message: event.message, code: retryCode, params: retryParams(event.retry) };
+      // The failed call's thinking is void with it.
+      const thoughts = live.assistant.thoughts;
+      const kept = parent === null && thoughts?.length && thoughts[thoughts.length - 1].ended === null ? thoughts.slice(0, -1) : thoughts;
       return {
         ...live,
-        thinking: parent === null ? '' : live.thinking,
         notices: [...live.notices.filter(n => n.code !== retryCode), notice],
-        assistant: { ...live.assistant, steps: event.retry.discard ? dropText(steps, parent) : steps },
+        assistant: { ...live.assistant, thoughts: kept, steps: event.retry.discard ? dropText(steps, parent) : steps },
       };
     }
     case 'done':
-      return { ...live, assistant: { ...event.message, steps: event.message.steps ?? [] } };
+      return { ...live, assistant: { ...event.message, thoughts: closeThought(live.assistant.thoughts), steps: event.message.steps ?? [] } };
   }
 }
 

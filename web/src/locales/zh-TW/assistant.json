@@ -133,7 +133,6 @@
     "unknown": "未知"
   },
   "message": {
-    "thinking": "正在思考",
     "failed": "回答未完成：{{error}}",
     "unknown": "未知原因",
     "limit": "已達呼叫上限，回答可能不完整",
@@ -190,6 +189,29 @@
     "empty": "沒有返回內容",
     "retry": "重試",
     "retried": "已重試 {{count}} 次"
+  },
+  "activity": {
+    "thinking": "正在思考…",
+    "calling": "正在呼叫 {{name}}…",
+    "delegating": "正在交給{{name}}處理…",
+    "calls_one": "呼叫 {{count}} 個工具",
+    "calls_other": "呼叫 {{count}} 個工具",
+    "failed_one": "{{count}} 個失敗",
+    "failed_other": "{{count}} 個失敗",
+    "done": "已思考 {{duration}}",
+    "donePlain": "已思考",
+    "stopped": "已停止 · 用時 {{duration}}",
+    "stoppedPlain": "已停止",
+    "ended": "失敗 · 用時 {{duration}}",
+    "endedPlain": "失敗",
+    "limit": "已達上限 · 用時 {{duration}}",
+    "limitPlain": "已達上限",
+    "interrupted": "已中斷 · 用時 {{duration}}",
+    "interruptedPlain": "已中斷",
+    "thought": "思考過程（用時 {{duration}}）",
+    "thinkingNow": "思考中…",
+    "openByDefault": "預設展開過程",
+    "nothingYet": "還沒有內容"
   },
   "calls": {
     "count_one": "{{count}} 次模型呼叫",

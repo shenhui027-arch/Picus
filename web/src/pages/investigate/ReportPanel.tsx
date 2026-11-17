@@ -7,7 +7,7 @@ import { useMe } from '../../lib/session';
 import { Badge, Button, EmptyState, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip, type Tone } from '../../ui';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { failureText, retryParams } from '../assistant/retry';
-import { Steps } from '../assistant/StepRow';
+import { ProcessTurns } from './ProcessTurns';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
@@ -224,7 +224,7 @@ function Process({ pages, active }: { pages: ReturnType<typeof useStepPages>; ac
         </button>
       )}
       {steps && steps.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
-      {steps && steps.length > 0 && <Steps steps={steps} parent={null} turnErrors />}
+      {steps && steps.length > 0 && <ProcessTurns steps={steps} active={active} />}
       {/* The calls of the whole run, once all of it is on the page. */}
       {steps && !active && !pages.hasEarlier && (
         <div className="flex text-xs text-dim">
