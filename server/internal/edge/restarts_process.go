@@ -29,8 +29,9 @@ import (
 // new processes are present: one record
 // with trigger unknown, reason unknown, DownAt the first look that missed the old process (or the
 // new process's start, whichever is earlier: an upper bound), UpAt the new process's start,
-// PrecisionDownBound. A signature missing for longer than processForget is forgotten and reported
-// removed (stopped, not restarted). Only a digest leaves the machine, never the command line.
+// PrecisionDownBound. A signature still missing at a complete look after processForget is forgotten
+// and reported removed (stopped, not restarted). Only a digest leaves the machine, never the
+// command line.
 //
 // Processes in a systemd service's or a container's cgroup are left out: their restarts are the
 // other watchers'.
@@ -63,16 +64,10 @@ type processMachine struct {
 func newProcessMachine() *processMachine { return &processMachine{known: map[string]*processTrack{}} }
 
 // look applies one look taken at `at` and returns the restart records it reveals and the signatures
-// forgotten after being absent longer than processForget.
-func (m *processMachine) look(at time.Time, seen []processSeen) ([]edgeproto.RestartRecord, []string) {
+// still absent after processForget. Only complete looks forget signatures, after applying seen.
+func (m *processMachine) look(at time.Time, seen []processSeen, complete bool) ([]edgeproto.RestartRecord, []string) {
 	out := []edgeproto.RestartRecord{}
 	var removed []string
-	for key, t := range m.known {
-		if !t.missedAt.IsZero() && at.Sub(t.missedAt) > processForget {
-			delete(m.known, key)
-			removed = append(removed, key)
-		}
-	}
 	// Workers sharing a listening socket have one signature. Replacing its representative while
 	// another previously seen worker remains does not mean the whole process group restarted.
 	groups := map[string][]processSeen{}
@@ -107,8 +102,15 @@ func (m *processMachine) look(at time.Time, seen []processSeen) ([]edgeproto.Res
 		m.known[signature] = &processTrack{members: members}
 	}
 	for key, t := range m.known {
-		if len(groups[key]) == 0 && t.missedAt.IsZero() {
+		if len(groups[key]) != 0 {
+			continue
+		}
+		if t.missedAt.IsZero() {
 			t.missedAt = at
+		}
+		if complete && at.Sub(t.missedAt) > processForget {
+			delete(m.known, key)
+			removed = append(removed, key)
 		}
 	}
 	return out, removed
@@ -235,9 +237,9 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 }
 
 // watchProcesses looks every processEvery until ctx ends; observable on Linux, unsupported_os
-// elsewhere. A partial look still updates the machine but marks the observer read_failed. Only a
-// failed listener list or a timed-out look leaves the machine's previous look intact. Forgotten
-// signatures are reported removed at the time of the look.
+// elsewhere. A partial look still updates the machine but marks the observer read_failed and never
+// forgets signatures. Only a failed listener list or a timed-out look leaves the machine's previous
+// look intact. Forgotten signatures are reported removed only after a complete look.
 func watchProcesses(ctx context.Context, l *restartLog) {
 	o := edgeproto.RestartObserver{Form: edgeproto.FormProcess, Observable: runtime.GOOS == "linux"}
 	if !o.Observable {
@@ -259,12 +261,14 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 		}
 		if seen != nil {
 			at := time.Now().UTC()
-			records, removed := m.look(at, seen)
+			records, removed := m.look(at, seen, err == nil)
 			for _, r := range records {
 				l.add(r)
 			}
-			for _, signature := range removed {
-				l.removed(edgeproto.FormProcess, signature, at)
+			if err == nil {
+				for _, signature := range removed {
+					l.removed(edgeproto.FormProcess, signature, at)
+				}
 			}
 		}
 		l.observe(o)

@@ -395,9 +395,9 @@ func containerObserver(ctx context.Context, cfg ContainerConfig) (edgeproto.Rest
 // keeps its event's UpAt. Unless a stop already proved it manual, a rising known RestartCount makes
 // it auto (and increments autoSeen), an unchanged one manual, otherwise unknown. Destroy events and
 // a complete counter list report removed objects. Pending automatic restarts hold the catch-up
-// watermark. Each connection replays until an event reaches its connection time or no event arrives
-// for five seconds, holding
-// at from initially and at the last event (or interruption time) on reconnect. Counter checks also
+// watermark and are reported after each feed and counter check. Each connection replays until an
+// event reaches its connection time or no event arrives for five seconds, holding at from initially
+// and at the last event (or interruption time) on reconnect. Counter checks also
 // inspect pending restarts older than thirty seconds for exhausted restart policies.
 func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cfg ContainerConfig, from time.Time, log *slog.Logger) {
 	o, socket, name := containerObserver(ctx, cfg)
@@ -543,6 +543,13 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			if ev.Type == "container" && ev.Action == "destroy" && ev.Actor.Attributes["io.kubernetes.pod.name"] == "" {
 				l.removed(edgeproto.FormContainer, ev.Actor.ID, lastEvent)
 			}
+			objects := make([]string, 0, len(m.tracks))
+			for id, track := range m.tracks {
+				if !track.stopped {
+					objects = append(objects, id)
+				}
+			}
+			l.pending(edgeproto.FormContainer, objects)
 			pending := m.oldest()
 			if replaying && (pending.IsZero() || replayFrom.Before(pending)) {
 				pending = replayFrom
@@ -658,6 +665,13 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					}
 				}
 			}
+			objects := make([]string, 0, len(m.tracks))
+			for id, track := range m.tracks {
+				if !track.stopped {
+					objects = append(objects, id)
+				}
+			}
+			l.pending(edgeproto.FormContainer, objects)
 			pending := m.oldest()
 			if replaying && (pending.IsZero() || replayFrom.Before(pending)) {
 				pending = replayFrom

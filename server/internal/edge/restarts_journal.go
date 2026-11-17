@@ -246,10 +246,13 @@ type unitTrack struct {
 // journalMachine turns classified entries into restart records, one unit at a time. Pure: event
 // and coverage times are supplied by the caller.
 type journalMachine struct {
-	units map[string]*unitTrack
+	units  map[string]*unitTrack
+	gaveUp map[string]time.Time // down times retained after a start-limit record until the unit starts again
 }
 
-func newJournalMachine() *journalMachine { return &journalMachine{units: map[string]*unitTrack{}} }
+func newJournalMachine() *journalMachine {
+	return &journalMachine{units: map[string]*unitTrack{}, gaveUp: map[string]time.Time{}}
+}
 
 // oldest returns the earliest scheduled or still-recent pending down time, or zero when none is
 // pending. A unit left down without a scheduled restart stops holding coverage after unitPendingFor.
@@ -277,13 +280,14 @@ func (m *journalMachine) oldest(now time.Time) time.Time {
 //   - scheduled: marks scheduled (auto) and keeps the counter. With no track, its time bounds the
 //     unknown down time and the completed record has PrecisionDownBound.
 //   - gave up: completes a record with GaveUp, reason start-limit-hit when nothing better is
-//     known, no UpAt; the track ends.
+//     known, no UpAt; the track ends, but its down time is kept in gaveUp.
 //   - started / hook start: with a track, completes a record DownAt = track.downAt, UpAt = ev.at,
 //     trigger auto when scheduled, manual when stopping (and not scheduled), unknown otherwise.
 //     Pending tracks follow the expiry rules below. Source hook when the
 //     track or the event came from the hook, backfill when backfill, passive otherwise; the
-//     track ends. Without a track, nothing (a plain start). A hook start followed by the service
-//     manager's own "Started" makes one record, not two.
+//     track ends. Without a track, a remembered gave-up unit makes a manual start-limit-hit record
+//     with the original down time and this up time; otherwise nothing (a plain start). A hook start
+//     followed by the service manager's own "Started" makes one record, not two.
 //
 // Tracks without a scheduled restart older than unitPendingFor (by ev.at) are dropped, except the
 // current unit gets up to 24 hours for a scheduling, started, hook start or gave-up event. Scheduled
@@ -305,7 +309,24 @@ func (m *journalMachine) feed(ev journalEvent, backfill bool) (edgeproto.Restart
 	}
 	t := m.units[ev.unit]
 	if t == nil {
-		if ev.kind == journalStarted || ev.kind == journalHookStart || ev.kind == journalNone {
+		if ev.kind == journalStarted || ev.kind == journalHookStart {
+			down, gaveUp := m.gaveUp[ev.unit]
+			if !gaveUp {
+				return edgeproto.RestartRecord{}, false
+			}
+			delete(m.gaveUp, ev.unit)
+			// The server merges the same down_at to fill in the up time of the gave-up record.
+			r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: ev.unit, Name: ev.unit,
+				DownAt: &down, UpAt: &ev.at, Trigger: edgeproto.TriggerManual, Reason: edgeproto.ReasonStartLimit,
+				Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionExact}
+			if ev.kind == journalHookStart {
+				r.Source = edgeproto.RestartHook
+			} else if backfill {
+				r.Source = edgeproto.RestartBackfill
+			}
+			return r, true
+		}
+		if ev.kind == journalNone {
 			return edgeproto.RestartRecord{}, false
 		}
 		t = &unitTrack{downAt: ev.at, backfill: backfill, downBound: ev.kind == journalScheduled}
@@ -396,11 +417,13 @@ func (m *journalMachine) feed(ev journalEvent, backfill bool) (edgeproto.Restart
 	}
 	if ev.kind == journalGaveUp {
 		r.GaveUp = true
+		m.gaveUp[ev.unit] = t.downAt
 		if r.Reason == edgeproto.ReasonUnknown {
 			r.Reason = edgeproto.ReasonStartLimit
 		}
 	} else {
 		r.UpAt = &ev.at
+		delete(m.gaveUp, ev.unit)
 	}
 	return r, true
 }
@@ -555,6 +578,7 @@ func journalOldest(ctx context.Context, path string) (time.Time, bool) {
 }
 
 // selfUnit reads the service at the leaf of the Edge's legacy systemd or unified cgroup path.
+// One leading underscore is systemd's cgroup-name escape and is removed from the unit name.
 // An unreadable cgroup file or a path whose leaf is not a .service unit yields an empty name.
 func selfUnit() string {
 	data, err := os.ReadFile("/proc/self/cgroup")
@@ -566,7 +590,7 @@ func selfUnit() string {
 		if len(parts) != 3 || parts[1] != "name=systemd" && !(parts[0] == "0" && parts[1] == "") {
 			continue
 		}
-		unit := filepath.Base(parts[2])
+		unit := strings.TrimPrefix(filepath.Base(parts[2]), "_")
 		if strings.HasSuffix(unit, ".service") {
 			return unit
 		}
@@ -594,8 +618,10 @@ func selfUnit() string {
 // time. --no-tail reads all retained entries even with systemd 219's follow mode. Replay holds coverage
 // at that resume time until an entry reaches that journalctl start time or five seconds pass without
 // a new entry. Scheduled and recent pending tracks hold coverage at their oldest down time,
-// recalculated every thirty seconds even without entries. Every sixty seconds, units that produced
-// records in this process are checked for removal; confirmed not-found units are reported removed.
+// recalculated every thirty seconds even without entries. After each feed, all tracked units are
+// reported pending. Every sixty seconds, units that produced records, including those restored from
+// the state file, are checked for removal; confirmed not-found units are reported removed. Changes
+// to this recorded set are saved immediately so removal checks survive an Edge restart.
 // Records for the Edge's own systemd unit are marked Self before buffering.
 func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev restartState, log *slog.Logger) {
 	o := systemdObserver()
@@ -653,6 +679,9 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 	m := newJournalMachine()
 	ownUnit := selfUnit()
 	recorded := map[string]bool{}
+	for _, unit := range prev.Recorded {
+		recorded[unit] = true
+	}
 	last := from
 	cursor := ""
 	wait := 5 * time.Second
@@ -754,9 +783,20 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 						units = append(units, unit)
 					}
 					now := time.Now().UTC()
-					for _, unit := range unitsGone(ctx, units) {
+					gone := unitsGone(ctx, units)
+					for _, unit := range gone {
 						l.removed(edgeproto.FormSystemd, unit, now)
 						delete(recorded, unit)
+					}
+					if len(gone) > 0 {
+						next := make([]string, 0, len(recorded))
+						for unit := range recorded {
+							next = append(next, unit)
+						}
+						sort.Strings(next)
+						if err := store.update(func(st *restartState) { st.Recorded = next }); err != nil {
+							log.Warn("保存系统服务删除跟踪状态失败", "error", err)
+						}
 					}
 				case line, open := <-lines:
 					if !open {
@@ -788,8 +828,18 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 							}
 							record.Self = record.Object == ownUnit
 							l.add(record)
-							recorded[record.Object] = true
+							if !recorded[record.Object] {
+								recorded[record.Object] = true
+								if err := store.update(func(st *restartState) { st.Recorded = append(st.Recorded, record.Object) }); err != nil {
+									log.Warn("保存系统服务删除跟踪状态失败", "error", err)
+								}
+							}
 						}
+						pending := make([]string, 0, len(m.units))
+						for unit := range m.units {
+							pending = append(pending, unit)
+						}
+						l.pending(edgeproto.FormSystemd, pending)
 					}
 					hold := m.oldest(time.Now().UTC())
 					if replaying && (hold.IsZero() || replayFrom.Before(hold)) {

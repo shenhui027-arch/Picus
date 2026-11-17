@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -94,8 +95,9 @@ type Module struct {
 	opts      Options
 	log       *slog.Logger
 
-	mu   sync.Mutex
-	kube Kube // nil: no clusters; guarded by mu
+	mu      sync.Mutex
+	kube    Kube                       // nil: no clusters; guarded by mu
+	pending map[string]map[string]bool // object keys waiting to come back, by host; guarded by mu
 
 	lastPrune time.Time // touched by the loop only
 
@@ -111,7 +113,7 @@ func New(pool *pgxpool.Pool, devicesModule Devices, topologyModule Topology, inc
 		opts.Location = time.UTC
 	}
 	m := &Module{pool: pool, devices: devicesModule, topology: topologyModule, incidents: incidentService, opts: opts, log: log,
-		ctx: ctx, cancel: cancel}
+		pending: map[string]map[string]bool{}, ctx: ctx, cancel: cancel}
 	if opts.Interval > 0 {
 		m.wg.Add(1)
 		go m.loop()
@@ -187,7 +189,8 @@ func (m *Module) round(ctx context.Context) {
 }
 
 // settleStable resolves an object's open loop incidents together once its latest run has lasted
-// at least LoopWindow and the whole stretch is observed. Missing coverage never proves stability.
+// at least LoopWindow, its host reports no pending restart for it, and the whole stretch is observed.
+// Coverage also requires a successful host pull within two pull intervals; stale data never proves stability.
 func (m *Module) settleStable(ctx context.Context) {
 	list, err := stableLoopIncidents(ctx, m.pool, m.opts.Config.LoopWindow)
 	if err != nil {
@@ -205,6 +208,19 @@ func (m *Module) settleStable(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		parts := strings.SplitN(objectKey, "/", 3)
+		host := "device:" + parts[1]
+		if parts[0] == FormPod {
+			host = "kube:" + parts[1]
+		}
+		// An Edge not pulled since this server started has said nothing about what it is waiting on.
+		m.mu.Lock()
+		waiting, known := m.pending[host]
+		pending := waiting[objectKey]
+		m.mu.Unlock()
+		if pending || !known && parts[0] != FormPod {
+			continue
+		}
 		upAt := loops[0].UpAt
 		coverage, err := m.Coverage(ctx, upAt, now, []ObjectRef{{Key: objectKey}})
 		if err != nil {
@@ -213,7 +229,7 @@ func (m *Module) settleStable(ctx context.Context) {
 			}
 			continue
 		}
-		// Watched, and caught up past a full window after the start: no later crash can still be in flight.
+		// Coverage must be current and caught up past a full window; Pending excludes unfinished restarts.
 		if coverage.State != CoverageObserved || coverage.Through == nil || coverage.Through.Before(upAt.Add(m.opts.Config.LoopWindow)) {
 			continue
 		}

@@ -123,6 +123,8 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 
 // unitsGone returns the Ids whose LoadState is not-found. Each fixed systemctl command uses LANG=C,
 // a five-second deadline and at most one hundred units. Any failed batch discards the whole result.
+// Known limit: systemd 219 also reports not-found for some loading errors, such as symlink loops;
+// this check cannot distinguish those errors from a missing unit file.
 func unitsGone(ctx context.Context, units []string) []string {
 	path := journalProgram("systemctl")
 	if path == "" {
@@ -166,7 +168,8 @@ func unitsGone(ctx context.Context, units []string) []string {
 // Saved starts recover only the last run per unit across Edge downtime, always with unknown trigger.
 // After a restart, only the persisted baseline can recover records, so it must never advance past
 // records the server has not yet taken. Dirty baselines are saved only when all records were taken.
-// Unlisted units confirmed not-found are reported removed and lose their baselines immediately.
+// Listed units with LOAD not-found and unlisted units confirmed not-found are reported removed
+// and lose their baselines immediately.
 // Records for the Edge's own systemd unit are marked Self before buffering.
 func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *slog.Logger, why string) {
 	l.mu.Lock()
@@ -219,13 +222,17 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		if err != nil {
 			return err
 		}
-		var names []string
+		var names, gone []string
 		listed := map[string]bool{}
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
-			if len(fields) > 0 && !strings.HasSuffix(fields[0], "@.service") {
-				names = append(names, fields[0])
+			if len(fields) >= 2 && !strings.HasSuffix(fields[0], "@.service") {
 				listed[fields[0]] = true
+				if fields[1] == "not-found" {
+					gone = append(gone, fields[0])
+				} else {
+					names = append(names, fields[0])
+				}
 			}
 		}
 		var units []unitProps
@@ -275,7 +282,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			}
 		}
 		at := time.Now().UTC()
-		for _, id := range unitsGone(ctx, missing) {
+		for _, id := range append(gone, unitsGone(ctx, missing)...) {
 			l.removed(edgeproto.FormSystemd, id, at)
 			delete(m.units, id)
 		}

@@ -107,6 +107,14 @@ type RestartsList struct {
 	// Removed are objects confirmed deleted during this epoch. The whole list every time,
 	// keeping the newest MaxRestartGaps entries.
 	Removed []RestartRemoved `json:"removed"`
+	// Pending are objects currently down and still waiting to come back. The whole list every time.
+	Pending []RestartPending `json:"pending"`
+}
+
+// RestartPending is an object whose restart has not completed yet.
+type RestartPending struct {
+	Form   string `json:"form"`
+	Object string `json:"object"`
 }
 
 // RestartRemoved is an object the runtime confirmed no longer exists.
