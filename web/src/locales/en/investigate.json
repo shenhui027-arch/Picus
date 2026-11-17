@@ -5,7 +5,7 @@
     "queued": "Queued",
     "retrying": "Queued to retry",
     "investigating": "Investigating",
-    "pending": "Awaiting review",
+    "pending": "Needs confirmation",
     "confirmed": "Confirmed",
     "rejected": "Rejected",
     "inconclusive": "Inconclusive",
@@ -165,7 +165,7 @@
     "incident_not_found": "Incident not found",
     "no_model": "No default model is set for incident investigations. Choose one in Settings → Models.",
     "busy": "An investigation for this incident is already queued or running",
-    "not_pending": "Only reports awaiting confirmation can be confirmed or rejected. This report has changed; refresh."
+    "not_pending": "Only reports that need confirmation can be confirmed or rejected. This report has changed; refresh."
   },
   "logEvidence": {
     "open": "Open in Logs",

@@ -279,7 +279,7 @@ func (m *Module) review(w http.ResponseWriter, r *http.Request, user auth.User, 
 	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.report_not_found", "报告不存在")
 	case errors.Is(err, errNotPending):
-		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.not_pending", "只有「待人确认」的报告可以确认或否定，这份报告的状态已经变了，请刷新")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.not_pending", "只有「待确认」的报告可以确认或否定，这份报告的状态已经变了，请刷新")
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
 	default:
