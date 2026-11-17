@@ -20,6 +20,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
 	"picus/internal/store"
 )
 
@@ -916,14 +917,17 @@ func TestFinalTool(t *testing.T) {
 			status: StatusCompleted, final: `{"root_cause":"磁盘满","evidence":["E1"]}`, checks: 2,
 		},
 		{
-			// There is no allowance of submissions: only the time of the run bounds the corrections.
-			name: "corrected after many rejections",
+			// Up to one short of the allowance, submissions that change are corrections the run waits for.
+			name: "corrected after rejections short of the allowance",
 			turns: []turn{
 				use("", call("query_promql", `{}`)),
-				rejected, rejected, rejected, rejected, rejected, rejected,
+				rejected,
+				use("", call("submit_report", `{"root_cause":"磁盘满了","evidence":["E9"]}`)),
+				rejected,
+				use("", call("submit_report", `{"root_cause":"磁盘满了","evidence":["E8"]}`)),
 				use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`)),
 			},
-			status: StatusCompleted, final: `{"root_cause":"磁盘满","evidence":["E1"]}`, checks: 7,
+			status: StatusCompleted, final: `{"root_cause":"磁盘满","evidence":["E1"]}`, checks: 5,
 		},
 		{
 			// The schema is checked before Check runs, and a value given as a single item becomes a list.
@@ -968,6 +972,66 @@ func TestFinalTool(t *testing.T) {
 				if req := model.request(t, i); req.ToolChoice != "" || len(toolNames(req.Tools)) != 2 {
 					t.Fatalf("turn %d: tool choice %q, tools %v", i+1, req.ToolChoice, toolNames(req.Tools))
 				}
+			}
+		})
+	}
+}
+
+// A model that keeps submitting reports that are sent back is stopped long before the time of the
+// run: at once when it sends the same report again (spelt differently or not), else at the allowance.
+func TestRejectedSubmissionsEndTheRun(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		args        func(n int) string // of the nth submission, from 1
+		submissions int
+		checks      int
+	}{
+		{"the same report again", func(n int) string {
+			if n%2 == 0 {
+				return `{ "evidence": ["E9"], "root_cause": "磁盘满" }`
+			}
+			return `{"root_cause":"磁盘满","evidence":["E9"]}`
+		}, 2, 2},
+		// The schema turns the single value into a list: Check gets the same report both times.
+		{"the same report, once a value and once a list", func(n int) string {
+			if n%2 == 0 {
+				return `{"root_cause":"磁盘满","evidence":["E9"]}`
+			}
+			return `{"root_cause":"磁盘满","evidence":"E9"}`
+		}, 2, 2},
+		{"the same arguments the schema refuses", func(int) string { return `{"root_cause":["磁盘","满"]}` }, 2, 0},
+		{"a different report each time", func(n int) string {
+			return fmt.Sprintf(`{"root_cause":"磁盘满 %d","evidence":["E9"]}`, n)
+		}, DefaultFinalRejections, DefaultFinalRejections},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine(t)
+			var checked [][]Step
+			// It never stops submitting: without a cap the run would go on until its total time.
+			model := llmtest.NewFunc(func(n int, _ llm.Request) llmtest.Step {
+				if n == 0 {
+					return llmtest.Tools(llmtest.Call("q", "query_promql", nil))
+				}
+				return llmtest.Tools(llmtest.Call(fmt.Sprintf("s%d", n), "submit_report", tc.args(n)))
+			})
+			started := time.Now()
+			res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: model,
+				Tools: []Tool{tool("query_promql", "viewer", nil, "disk 100%")}, Final: reportTool(&checked)})
+			if res.Status != StatusLimit || res.StopReason != StopFinalRejected || res.Final != nil {
+				t.Fatalf("result %+v", res)
+			}
+			if model.Calls() != tc.submissions+1 || len(checked) != tc.checks || time.Since(started) > 30*time.Second {
+				t.Fatalf("%d model calls, %d checks, %s", model.Calls(), len(checked), time.Since(started))
+			}
+			// Every submission is in the record as sent back, the last one included.
+			var rejected int
+			for _, s := range steps(t, e, res.RunID) {
+				if s.Name == "submit_report" && s.Status == StepError {
+					rejected++
+				}
+			}
+			if rejected != tc.submissions {
+				t.Fatalf("%d submissions recorded as sent back, want %d", rejected, tc.submissions)
 			}
 		})
 	}

@@ -433,15 +433,24 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 			},
 		},
 		{
-			// Nothing limits how often a report is corrected. A run that ends without one that passes
-			// leaves a report built from its record: the sound findings of the last draft, the
-			// evidence of every successful call, and why the draft was sent back.
+			// A run that ends without a report that passes leaves a report built from its record: the
+			// sound findings of the last draft, the evidence of every successful call, and why the
+			// draft was sent back.
 			name: "cites a wrong ref twice, then answers in text",
 			steps: []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"),
 				submit(conclusionRootCause, "内存耗尽", "E9", "E1"), llmtest.Text("根因是内存耗尽。")},
 			status:   StatusInconclusive,
 			evidence: []string{"E1"},
 			reason:   "只给出了文字回答",
+			gap:      "报告草稿未通过校验：依据引用的 \"E9\"",
+		},
+		{
+			// The same report sent back a second time ends the run there, with the same fallback.
+			name:     "submits the same wrong report again",
+			steps:    []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9")},
+			status:   StatusInconclusive,
+			evidence: []string{"E1"},
+			reason:   "多次没有通过校验",
 			gap:      "报告草稿未通过校验：依据引用的 \"E9\"",
 		},
 		{

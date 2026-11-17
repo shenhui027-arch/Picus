@@ -106,13 +106,17 @@ type UserError struct{ Message string }
 
 func (e *UserError) Error() string { return e.Message }
 
-// Limits bound one run, sub-tasks included. A zero field takes the default. MaxDuration is the one
-// limit that stops a run; the others bound a single call or result. A single model call is bounded
-// by its client (llm), and one that runs out is sent again like any passing failure.
+// Limits bound one run, sub-tasks included. A zero field takes the default. MaxDuration and
+// MaxFinalRejections stop a run; the others bound a single call or result. A single model call is
+// bounded by its client (llm), and one that runs out is sent again like any passing failure.
 type Limits struct {
 	MaxDuration    time.Duration // wall-clock time of the whole run, the specialists' work included
 	MaxResultBytes int           // size of one tool result as given to the model
 	ToolTimeout    time.Duration // one tool call
+	// MaxFinalRejections is how many calls of the FinalTool may be sent back (by its schema or Check)
+	// before the run ends as StopFinalRejected. A call sent back with the same arguments as the call
+	// of the final tool before it, also sent back, ends the run at once: the model is not correcting itself.
+	MaxFinalRejections int
 }
 
 // Run kinds.
@@ -124,8 +128,8 @@ const (
 
 // FinalTool makes a run end with a structured answer instead of free text: the model is told to
 // finish by calling it, and the run ends when a call passes Check, with the arguments in
-// Result.Final. A call that does not pass is answered with why, and the run goes on: there is no
-// limit on how often the model may correct itself other than the time of the run.
+// Result.Final. A call that does not pass is answered with why, and the run goes on, within
+// Limits.MaxFinalRejections and the time of the run.
 type FinalTool struct {
 	Name        string
 	Description string
@@ -200,6 +204,7 @@ const (
 	StopModelError    = "model_error"     // the model call failed
 	StopNoFinalAnswer = "no_final_answer" // a FinalTool was required and the model answered in text instead
 	StopInterrupted   = "interrupted"     // the server stopped while the run was going
+	StopFinalRejected = "final_rejected"  // calls of the FinalTool were sent back Limits.MaxFinalRejections times, or twice in a row with the same arguments
 )
 
 // Result is the outcome of a run. Whatever the status, the steps taken so far are stored.

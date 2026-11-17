@@ -158,6 +158,9 @@ type Investigation struct {
 	// most, ModelRetryBackoff later, doubling each time. 0 retries fails it at once.
 	ModelRetries      int           `yaml:"model_retries"`
 	ModelRetryBackoff time.Duration `yaml:"model_retry_backoff"`
+	// MaxReportRejections is how many submitted reports may be sent back by validation before the
+	// investigation stops with what it has; the same report sent back twice in a row stops it at once.
+	MaxReportRejections int `yaml:"max_report_rejections"`
 }
 
 // Agent tunes the tool-calling loop shared by the assistant, the investigations and the workflows.
@@ -265,7 +268,7 @@ func Defaults() Config {
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
-		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute},
+		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5},
 		Agent:         Agent{ToolConcurrency: 4, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
@@ -469,6 +472,7 @@ func (c *Config) finish() error {
 		value, lo, hi int
 	}{
 		{"investigation.model_retries", c.Investigation.ModelRetries, 0, 10},
+		{"investigation.max_report_rejections", c.Investigation.MaxReportRejections, 1, 20},
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},
 		{"agent.verdicts.metric_deviation_percent", c.Agent.Verdicts.MetricDeviationPercent, 1, 1000},
 		{"agent.verdicts.log_warn_lines", c.Agent.Verdicts.LogWarnLines, 0, 1000000},

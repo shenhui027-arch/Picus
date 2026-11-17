@@ -586,13 +586,14 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 }
 
 // unsubmitted is the report of a run that ended without a submission that passed check: the time
-// ran out, the model answered in text, or its answer was cut off. It shows no root cause and no
-// object; what the run still leaves is added by fromDraft.
+// ran out, the model answered in text, its answer was cut off, or its reports were sent back too
+// often. It shows no root cause and no object; what the run still leaves is added by fromDraft.
 func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 	reasons := map[string]string{
 		agent.StopNoFinalAnswer: "模型没有按要求提交结构化结论，只给出了文字回答，所以没有给出根因",
 		agent.StopMaxDuration:   "达到调查的总时长上限，模型没有提交通过校验的结论",
 		agent.StopMaxTokens:     "模型的输出触到长度上限被截断，没能提交完整报告",
+		agent.StopFinalRejected: "模型提交的报告多次没有通过校验，调查已停止",
 	}
 	code := res.StopReason
 	if code == "" {
