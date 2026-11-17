@@ -116,6 +116,8 @@
       "alert_one": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
       "alert_other": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
       "middleware": "對應的中介軟體例項",
+      "monitors": "監控 {{name}}",
+      "monitorsHint": "它採集或管理這個例項，本身不是該例項",
       "logs": "看日誌",
       "metrics": "看抓取指標",
       "onboard": {

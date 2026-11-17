@@ -139,9 +139,11 @@ type hostSocketsRow struct {
 
 // hostMiddlewareRow is a middleware node listening on a tcp port of the host itself.
 type hostMiddlewareRow struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Key  string `json:"key"` // tcp/<port>
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Key     string `json:"key"` // tcp/<port>
+	Subtype string `json:"subtype"`
+	Ports   []int  `json:"ports"`
 }
 
 // hostSockets reads managed hosts with their Edge sighting, the middleware listening on them and
@@ -149,7 +151,8 @@ type hostMiddlewareRow struct {
 func (s *store) hostSockets(ctx context.Context) ([]hostSocketsRow, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT n.id, n.name, n.attrs, s.last_seen_at, now(),
-		        COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name, 'key', m.key) ORDER BY m.id)
+		        COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name, 'key', m.key, 'subtype', COALESCE(m.attrs->>'subtype', ''),
+		                                                  'ports', COALESCE(m.attrs->'listen_ports', '[]'::jsonb)) ORDER BY m.id)
 		                    FROM topology_nodes m
 		                   WHERE m.owner_id = n.id AND m.kind = 'middleware' AND m.key ~ '^tcp/[0-9]+$'), '[]'::jsonb)
 		   FROM topology_nodes n

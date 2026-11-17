@@ -345,7 +345,20 @@ func (a *Assets) joinTraced() {
 			continue
 		}
 		protocol, raw, _ := strings.Cut(n.row.Key, "/")
-		if port, err := strconv.Atoi(raw); err == nil && protocol == "tcp" {
+		port, err := strconv.Atoi(raw)
+		if err != nil || protocol != "tcp" {
+			continue
+		}
+		ports := []int{port}
+		if list, ok := n.row.Attrs[discover.AttrListenPorts].([]any); ok {
+			for _, v := range list {
+				p, _ := v.(float64)
+				if !slices.Contains(ports, int(p)) {
+					ports = append(ports, int(p))
+				}
+			}
+		}
+		for _, port := range ports {
 			key := socket{n.row.OwnerID, port}
 			listening[key] = append(listening[key], id)
 		}
@@ -397,8 +410,7 @@ func (a *Assets) reachable(hostID int64, port int, subtype any, peers []netip.Ad
 	if list, ok := a.g.nodes[hostID].row.Attrs["listeners"].([]any); ok {
 		for _, item := range list {
 			l, _ := item.(map[string]any)
-			process, _ := l["process"].(string)
-			if kind, _, ok := discover.MiddlewareForProcess(process); ok && kind == subtype && l["protocol"] == "tcp" && int(attrInt(l, "port")) == port {
+			if l[discover.AttrRole] == discover.RoleMiddleware && l[discover.AttrSubtype] == subtype && l["protocol"] == "tcp" && int(attrInt(l, "port")) == port {
 				address, _ := l["address"].(string)
 				bound = append(bound, address)
 			}

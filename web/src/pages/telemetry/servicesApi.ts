@@ -57,6 +57,9 @@ export interface ServiceComponent {
   places: { name: string; device_id?: number }[];
   /** The middleware instance (topology node) it is, when its socket or process says so. */
   middleware: { id: number; name: string }[];
+  /** For an exporter or a console: the middleware instances (and their kinds) it is about; it is not them. */
+  monitors?: { id: number; name: string }[];
+  monitors_kind?: string[];
 }
 
 export interface ComponentCounts {

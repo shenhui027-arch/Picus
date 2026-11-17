@@ -484,6 +484,15 @@ fi
 #   232+: ProtectSystem=strict and ReadWritePaths= (everything read-only but RW_PATHS), and the
 #         kernel protections. Before: ProtectSystem=full (/usr, /boot, /etc read-only) and
 #         ReadWriteDirectories=; elsewhere the picus-edge user's own rights decide what it may write.
+# unique_words prints its arguments once each, in the order they first appear: capabilities come
+# from several options and a systemd unit must not name one twice.
+unique_words() {
+  _uw=
+  for _w in "$@"; do
+    case " $_uw " in *" $_w "*) ;; *) _uw="${_uw:+$_uw }$_w" ;; esac
+  done
+  printf "%s" "$_uw"
+}
 render_unit() {
   v=$1
   printf '%s\n' "[Unit]" "Description=Picus Edge" "After=network-online.target" "Wants=network-online.target" "" "[Service]"
@@ -515,10 +524,12 @@ render_unit() {
     if [ "$v" -ge 231 ]; then printf '%s\n' "MemoryMax=1G"; else printf '%s\n' "MemoryLimit=1G"; fi
   fi
   printf '%s' "$CAPS_COMMENT"
+  # shellcheck disable=SC2086 # one word per capability
   if [ "$v" -ge 229 ]; then
-    printf '%s\n' "CapabilityBoundingSet=$CAPS" "AmbientCapabilities=$CAPS"
+    caps=$(unique_words $CAPS)
+    printf '%s\n' "CapabilityBoundingSet=$caps" "AmbientCapabilities=$caps"
   else
-    printf '%s\n' "CapabilityBoundingSet=${CAPS:+$CAPS }CAP_SETUID CAP_SETGID"
+    printf '%s\n' "CapabilityBoundingSet=$(unique_words $CAPS CAP_SETUID CAP_SETGID)"
   fi
   printf '%s\n' "# AF_NETLINK is how the network interfaces are listed." \
     "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK" "" "[Install]" "WantedBy=multi-user.target"

@@ -29,9 +29,10 @@ type HostSockets struct {
 
 // MiddlewareSocket is a middleware instance by its topology node and the tcp port it listens on.
 type MiddlewareSocket struct {
-	NodeID int64
-	Name   string
-	Port   int
+	NodeID  int64
+	Name    string
+	Port    int
+	Subtype string // "mysql", "kafka", ...
 }
 
 // Socket is one listening socket.
@@ -40,6 +41,10 @@ type Socket struct {
 	Address  string // bound IP address
 	Port     int
 	Process  string // empty when the Edge may not see the owner
+	// Role is what the topology recognized the process as ("middleware", "collector", "tool",
+	// "unidentified", ""); Monitors the middleware subtype a collector or tool is about.
+	Role     string
+	Monitors string
 }
 
 // Sockets is how telemetry learns what the Edges see; set once at startup, nil when there is none.
@@ -137,6 +142,9 @@ func (v *socketView) host(name string) *HostSockets {
 // process is what listens there (a middleware serving its metrics on a port of its own). A process
 // name shared by several instances names none of them.
 func middlewareAt(h *HostSockets, port int) (MiddlewareSocket, bool) {
+	if s, ok := socketAt(h, port); ok && (s.Role == "collector" || s.Role == "tool") {
+		return MiddlewareSocket{}, false // it serves about a middleware, it is not one
+	}
 	for _, mw := range h.Middleware {
 		if mw.Port == port {
 			return mw, true
@@ -156,6 +164,16 @@ func middlewareAt(h *HostSockets, port int) (MiddlewareSocket, bool) {
 		return found[0], true
 	}
 	return MiddlewareSocket{}, false
+}
+
+// socketAt is the tcp socket of h on port.
+func socketAt(h *HostSockets, port int) (Socket, bool) {
+	for _, l := range h.Listeners {
+		if l.Protocol == "tcp" && l.Port == port {
+			return l, true
+		}
+	}
+	return Socket{}, false
 }
 
 // listenerProcess is the process listening on a tcp port of h, "" when unknown.

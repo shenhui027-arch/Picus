@@ -61,10 +61,10 @@ func TestLogOrigins(t *testing.T) {
 
 func TestMiddlewareAt(t *testing.T) {
 	h := &HostSockets{Listeners: []Socket{
-		{"tcp", "0.0.0.0", 5500, "db-server"}, {"tcp", "0.0.0.0", 9500, "db-server"},
-		{"tcp", "0.0.0.0", 6000, "worker"}, {"tcp", "0.0.0.0", 6001, "worker"}, {"tcp", "0.0.0.0", 9600, "worker"},
-		{"tcp", "0.0.0.0", 9700, "exporter"},
-	}, Middleware: []MiddlewareSocket{{1, "db@node-1:5500", 5500}, {2, "q@node-1:6000", 6000}, {3, "q@node-1:6001", 6001}}}
+		{"tcp", "0.0.0.0", 5500, "db-server", "", ""}, {"tcp", "0.0.0.0", 9500, "db-server", "", ""},
+		{"tcp", "0.0.0.0", 6000, "worker", "", ""}, {"tcp", "0.0.0.0", 6001, "worker", "", ""}, {"tcp", "0.0.0.0", 9600, "worker", "", ""},
+		{"tcp", "0.0.0.0", 9700, "exporter", "", ""},
+	}, Middleware: []MiddlewareSocket{{1, "db@node-1:5500", 5500, ""}, {2, "q@node-1:6000", 6000, ""}, {3, "q@node-1:6001", 6001, ""}}}
 	cases := []struct {
 		port int
 		want int64 // 0: none
@@ -153,9 +153,9 @@ func TestComponentsClassifiedByGenericSignals(t *testing.T) {
 	loki := lokiStreamsFixture(t, names, streams)
 	defer loki.Close()
 	node1 := HostSockets{DeviceID: 11, Host: "node-1", Names: []string{"node-1", "10.0.0.1"}, Fresh: true,
-		Listeners: []Socket{{"tcp", "0.0.0.0", 5500, "db-server"}, {"tcp", "0.0.0.0", 9500, "db-server"},
-			{"tcp", "0.0.0.0", 6000, "queue-server"}, {"tcp", "0.0.0.0", 6400, "kv-store"}},
-		Middleware: []MiddlewareSocket{{101, "db@node-1:5500", 5500}, {102, "queue@node-1:6000", 6000}, {103, "kv@node-1:6400", 6400}}}
+		Listeners: []Socket{{"tcp", "0.0.0.0", 5500, "db-server", "", ""}, {"tcp", "0.0.0.0", 9500, "db-server", "", ""},
+			{"tcp", "0.0.0.0", 6000, "queue-server", "", ""}, {"tcp", "0.0.0.0", 6400, "kv-store", "", ""}},
+		Middleware: []MiddlewareSocket{{101, "db@node-1:5500", 5500, ""}, {102, "queue@node-1:6000", 6000, ""}, {103, "kv@node-1:6400", 6400, ""}}}
 	node2 := HostSockets{DeviceID: 12, Host: "node-2", Names: []string{"node-2"}, Fresh: true, Listeners: []Socket{}}
 	m := newModule(prom.URL, loki.URL, "")
 	m.SetSockets(fakeSockets{hosts: []HostSockets{node1, node2}})
@@ -230,5 +230,34 @@ func TestServicesExportKeepsComponents(t *testing.T) {
 		"legacy:scrape:untraced cron-runner:logs:untraced demo-worker:logs:untraced node:scrape:untraced"
 	if strings.Join(got, " ") != want {
 		t.Errorf("states = %s", strings.Join(got, " "))
+	}
+}
+
+// An exporter scraped on its own port is a component of its own, marked with the middleware it is
+// about; it is never taken for that middleware's instance.
+func TestCollectorComponentMonitorsItsMiddleware(t *testing.T) {
+	prom := httptest.NewServer(upOnly(
+		promSample(1, "job", "queue-metrics", "instance", "node-1:9419"),
+		promSample(1, "job", "queue", "instance", "node-1:15692"), // the middleware's own metrics port
+	))
+	defer prom.Close()
+	loki := lokiStreamsFixture(t, nil, nil)
+	defer loki.Close()
+	node1 := HostSockets{DeviceID: 11, Host: "node-1", Names: []string{"node-1"}, Fresh: true,
+		Listeners: []Socket{
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 5672, Process: "beam.smp", Role: "middleware"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 15692, Process: "beam.smp", Role: "middleware"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 9419, Process: "rabbitmq_exporter", Role: "collector", Monitors: "rabbitmq"},
+		},
+		Middleware: []MiddlewareSocket{{NodeID: 102, Name: "rabbitmq@node-1:5672", Port: 5672, Subtype: "rabbitmq"}}}
+	m := newModule(prom.URL, loki.URL, "")
+	m.SetSockets(fakeSockets{hosts: []HostSockets{node1}})
+	got := getServices(t, m).components()
+	exporter := got["queue-metrics"]
+	if len(exporter.Middleware) != 0 || fmt.Sprint(exporter.Monitors) != "[{102 rabbitmq@node-1:5672}]" || fmt.Sprint(exporter.MonitorsKind) != "[rabbitmq]" {
+		t.Errorf("exporter = middleware %v, monitors %v %v", exporter.Middleware, exporter.Monitors, exporter.MonitorsKind)
+	}
+	if queue := got["queue"]; fmt.Sprint(queue.Middleware) != "[{102 rabbitmq@node-1:5672}]" || len(queue.Monitors) != 0 {
+		t.Errorf("the middleware's own scrape = middleware %v, monitors %v", queue.Middleware, queue.Monitors)
 	}
 }

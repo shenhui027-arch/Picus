@@ -108,7 +108,7 @@ func TestTracedInstanceJoin(t *testing.T) {
 					address = c.bound
 				}
 				f.snap.nodes[len(f.snap.nodes)-1].Attrs["listeners"] = []any{
-					map[string]any{"protocol": "tcp", "address": address, "port": float64(port), "process": processes[subtype]},
+					map[string]any{"protocol": "tcp", "address": address, "port": float64(port), "process": processes[subtype], "role": "middleware", "subtype": subtype},
 				}
 				f.node(id, "middleware", fmt.Sprintf("%s@%s:%d", subtype, host, port), hostID)
 				n := &f.snap.nodes[len(f.snap.nodes)-1]

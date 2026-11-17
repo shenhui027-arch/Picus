@@ -446,8 +446,8 @@ func TestUntracedLivenessUsesEdgeSockets(t *testing.T) {
 	loki := lokiFixture(200, demoLabelValues)
 	defer loki.Close()
 	hostA := HostSockets{DeviceID: 1, Host: "host-a", Names: []string{"host-a"}, Fresh: true,
-		Listeners: []Socket{{"tcp", "0.0.0.0", 80, "nginx"}, {"tcp", "::", 8080, "java"}, {"tcp", "127.0.0.1", 7000, "Cron-Runner"}}}
-	hostB := HostSockets{DeviceID: 2, Host: "host-b", Names: []string{"host-b"}, Fresh: true, Listeners: []Socket{{"tcp", "10.0.0.2", 9200, "legacy-exporter"}}}
+		Listeners: []Socket{{"tcp", "0.0.0.0", 80, "nginx", "", ""}, {"tcp", "::", 8080, "java", "", ""}, {"tcp", "127.0.0.1", 7000, "Cron-Runner", "", ""}}}
+	hostB := HostSockets{DeviceID: 2, Host: "host-b", Names: []string{"host-b"}, Fresh: true, Listeners: []Socket{{"tcp", "10.0.0.2", 9200, "legacy-exporter", "", ""}}}
 
 	run := func(s Sockets) map[string]componentItem {
 		m := newModule(prom.URL, loki.URL, "")
@@ -481,7 +481,7 @@ func TestUntracedLivenessUsesEdgeSockets(t *testing.T) {
 	// A port bound to loopback only cannot be what the scrape reaches; a port absent from a list
 	// that was cut short may still be listening.
 	loopback, cut := hostB, hostA
-	loopback.Listeners = []Socket{{"tcp", "127.0.0.1", 9200, "legacy-exporter"}}
+	loopback.Listeners = []Socket{{"tcp", "127.0.0.1", 9200, "legacy-exporter", "", ""}}
 	cut.Truncated = true
 	got = run(fakeSockets{hosts: []HostSockets{cut, loopback}})
 	check(got["legacy"], "down",

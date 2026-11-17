@@ -100,7 +100,7 @@ func TestInstallUnitFitsSystemd(t *testing.T) {
 				t.Errorf("systemd %d: capabilities %v", version, d)
 			}
 		} else if _, set := d["User"]; set || !strings.Contains(d["ExecStart"], " run --run-as picus-edge --state-dir ") ||
-			d["CapabilityBoundingSet"] != "CAP_SETUID CAP_SETGID CAP_KILL CAP_SETUID CAP_SETGID" {
+			d["CapabilityBoundingSet"] != "CAP_SETUID CAP_SETGID CAP_KILL" {
 			t.Errorf("systemd %d: the Edge must start as root and switch itself: %v", version, d)
 		}
 		if version >= 232 {
@@ -126,5 +126,28 @@ func TestInstallUnitFitsSystemd(t *testing.T) {
 	}
 	if d := directives(t, renderUnit(t, "252", vars)); d["CapabilityBoundingSet"] != "" || d["AmbientCapabilities"] != "" {
 		t.Errorf("252 without capabilities: %v", d)
+	}
+}
+
+// No capability is named twice in the unit, whatever the options contributed and whichever systemd
+// it is for: before 229 the switch's CAP_SETUID and CAP_SETGID come on top of the terminal's own.
+func TestInstallUnitNamesEachCapabilityOnce(t *testing.T) {
+	vars := map[string]string{
+		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge", "RW_PATHS": "/var/lib/picus-edge", "PRIVATE_TMP": "yes",
+		"CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL CAP_FOWNER",
+	}
+	const want = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL"
+	for _, version := range []int{219, 228, 229, 252} {
+		d := directives(t, renderUnit(t, strconv.Itoa(version), vars))
+		if d["CapabilityBoundingSet"] != want {
+			t.Errorf("systemd %d: CapabilityBoundingSet=%s", version, d["CapabilityBoundingSet"])
+		}
+		if version >= 229 && d["AmbientCapabilities"] != want {
+			t.Errorf("systemd %d: AmbientCapabilities=%s", version, d["AmbientCapabilities"])
+		}
+	}
+	vars["CAPS"] = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
+	if d := directives(t, renderUnit(t, "219", vars)); d["CapabilityBoundingSet"] != "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID" {
+		t.Errorf("219 without the terminal: %s", d["CapabilityBoundingSet"])
 	}
 }

@@ -116,6 +116,8 @@
       "alert_one": "{{count}} 个未接入调用链的组件存活检查失败",
       "alert_other": "{{count}} 个未接入调用链的组件存活检查失败",
       "middleware": "对应的中间件实例",
+      "monitors": "监控 {{name}}",
+      "monitorsHint": "它采集或管理这个实例，本身不是该实例",
       "logs": "看日志",
       "metrics": "看抓取指标",
       "onboard": {
