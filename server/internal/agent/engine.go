@@ -995,11 +995,11 @@ func storableArgs(raw json.RawMessage) json.RawMessage {
 // then the run ends as StopFinalRejected, that call recorded as sent back like the others.
 // Submissions are not counted as tool calls.
 func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final json.RawMessage, stop *outcome) {
-	reject := func(stop *outcome) *outcome {
+	reject := func(args json.RawMessage, stop *outcome) *outcome {
 		if stop != nil {
 			return stop
 		}
-		key := sameCall(call.Name, call.Arguments)
+		key := sameCall(call.Name, args)
 		r.finalRejections++
 		if key == r.lastRejected || r.finalRejections >= r.limits.MaxFinalRejections {
 			stop = &outcome{status: StatusLimit, stop: StopFinalRejected}
@@ -1009,12 +1009,12 @@ func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final js
 	}
 	args, refused, stop := r.arguments(l, call, StepTool, l.final.Schema)
 	if refused != nil {
-		return *refused, nil, reject(stop)
+		return *refused, nil, reject(call.Arguments, stop)
 	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	if err := r.check(l.final, args); err != nil {
 		reply.Text, reply.IsError = fmt.Sprintf("结论未通过校验：%s。请改正后重新调用 %s。", err.Error(), call.Name), true
-		return reply, nil, reject(r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepError, Error: err.Error(), Result: reply.Text}))
+		return reply, nil, reject(args, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepError, Error: err.Error(), Result: reply.Text}))
 	}
 	reply.Text = "结论已提交。"
 	if stop := r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepOK, Summary: "提交结论", Result: reply.Text}); stop != nil {

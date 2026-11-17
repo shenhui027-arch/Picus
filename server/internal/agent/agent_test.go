@@ -992,6 +992,13 @@ func TestRejectedSubmissionsEndTheRun(t *testing.T) {
 			}
 			return `{"root_cause":"磁盘满","evidence":["E9"]}`
 		}, 2, 2},
+		// The schema turns the single value into a list: Check gets the same report both times.
+		{"the same report, once a value and once a list", func(n int) string {
+			if n%2 == 0 {
+				return `{"root_cause":"磁盘满","evidence":["E9"]}`
+			}
+			return `{"root_cause":"磁盘满","evidence":"E9"}`
+		}, 2, 2},
 		{"the same arguments the schema refuses", func(int) string { return `{"root_cause":["磁盘","满"]}` }, 2, 0},
 		{"a different report each time", func(n int) string {
 			return fmt.Sprintf(`{"root_cause":"磁盘满 %d","evidence":["E9"]}`, n)
