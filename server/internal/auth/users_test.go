@@ -56,8 +56,64 @@ func TestDisablingOrResettingEndsSessions(t *testing.T) {
 	if _, err := service.UserByToken(ctx, token); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("session survived reset: %v", err)
 	}
-	if _, got, err := service.Login(ctx, "ops", "brand-new-pass", "10.0.0.2"); err != nil || !got.InitialPassword {
+	if _, got, err := service.Login(ctx, "ops", "brand-new-pass", "10.0.0.2"); err != nil || !got.MustChangePassword || got.InitialPassword {
 		t.Fatalf("login after reset: user %+v, err %v", got, err)
+	}
+}
+
+func TestResetPasswordMustBeChangedAndIsNotTheFactoryPassword(t *testing.T) {
+	ctx := context.Background()
+	service, actor, ops := usersFixture(t, "operator")
+	if !ops.MustChangePassword || ops.InitialPassword {
+		t.Fatalf("new account: %+v", ops)
+	}
+
+	token, user, err := service.Login(ctx, "ops", "secret-1", "10.0.0.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ChangePassword(ctx, user, token, "secret-1", "chosen-by-ops"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := service.UserByToken(ctx, token); err != nil || got.MustChangePassword {
+		t.Fatalf("after own change: %+v, err %v", got, err)
+	}
+
+	if err := service.ResetPassword(ctx, actor, ops.ID, "set-by-admin"); err != nil {
+		t.Fatal(err)
+	}
+	token, user, err = service.Login(ctx, "ops", "set-by-admin", "10.0.0.2")
+	if err != nil || !user.MustChangePassword || user.InitialPassword {
+		t.Fatalf("login after reset: %+v, err %v", user, err)
+	}
+	if got, err := service.UserByToken(ctx, token); err != nil || !got.MustChangePassword {
+		t.Fatalf("session after reset: %+v, err %v", got, err)
+	}
+	rows, err := service.Users(ctx)
+	if err != nil || len(rows) != 2 || !rows[1].MustChangePassword || rows[0].MustChangePassword {
+		t.Fatalf("user list: %+v, err %v", rows, err)
+	}
+
+	// Only the factory password counts as "initial": admin still has it, ops never did.
+	if inUse, err := service.InitialPasswordInUse(ctx); err != nil || !inUse {
+		t.Fatalf("factory password in use: %v, err %v", inUse, err)
+	}
+	if err := service.ChangePassword(ctx, actor, "", defaultAdminPassword, "admin-chose-this"); err != nil {
+		t.Fatal(err)
+	}
+	if inUse, err := service.InitialPasswordInUse(ctx); err != nil || inUse {
+		t.Fatalf("a reset account counted as the factory password: %v, err %v", inUse, err)
+	}
+	// The administrator changing their own password does not touch the reset account.
+	if got, err := service.UserByToken(ctx, token); err != nil || !got.MustChangePassword {
+		t.Fatalf("reset account after admin's own change: %+v, err %v", got, err)
+	}
+
+	if err := service.ChangePassword(ctx, user, token, "set-by-admin", "ops-again"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := service.UserByToken(ctx, token); err != nil || got.MustChangePassword || got.InitialPassword {
+		t.Fatalf("after changing the reset password: %+v, err %v", got, err)
 	}
 }
 

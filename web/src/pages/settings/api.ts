@@ -55,7 +55,7 @@ export const useUpdateUser = () =>
 export const useResetPassword = () =>
   useUsersMutation(
     ({ id, password }: { id: number; password: string }) => api<void>(`/users/${id}/password`, { method: 'POST', body: { password } }),
-    (items, _, { id }) => items.map(item => (item.id === id ? { ...item, initial_password: true, sessions: 0 } : item)),
+    (items, _, { id }) => items.map(item => (item.id === id ? { ...item, initial_password: false, must_change_password: true, sessions: 0 } : item)),
   );
 
 

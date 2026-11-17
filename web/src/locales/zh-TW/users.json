@@ -29,7 +29,9 @@
     "active": "啟用",
     "disabled": "已停用",
     "initialPassword": "初始密碼",
-    "initialPasswordTip": "還沒改過初始密碼，下次登入時會提示修改",
+    "initialPasswordTip": "還在用出廠密碼，登入時會提示修改",
+    "mustChangePassword": "待改密碼",
+    "mustChangePasswordTip": "密碼由管理員設定，下次登入必須先改密碼",
     "sessions": "{{count}} 個登入中的會話"
   },
   "menu": {

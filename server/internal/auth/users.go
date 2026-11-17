@@ -48,7 +48,7 @@ func (s *Service) OnAdminRevoked(hook func(ctx context.Context, tx pgx.Tx, actor
 	s.onAdminRevoked = append(s.onAdminRevoked, hook)
 }
 
-const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.disabled, u.created_at,
+const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password, u.disabled, u.created_at,
 	(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now())
 	FROM users u`
 
@@ -59,7 +59,7 @@ type rowQuerier interface {
 func userRowByID(ctx context.Context, db rowQuerier, id int64) (UserRow, error) {
 	var u UserRow
 	err := db.QueryRow(ctx, userRowSelect+` WHERE u.id = $1`, id).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.Disabled, &u.CreatedAt, &u.Sessions)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.MustChangePassword, &u.Disabled, &u.CreatedAt, &u.Sessions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return UserRow{}, ErrUserNotFound
 	}
@@ -76,7 +76,7 @@ func (s *Service) Users(ctx context.Context) ([]UserRow, error) {
 	users := []UserRow{}
 	for rows.Next() {
 		var u UserRow
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.Disabled, &u.CreatedAt, &u.Sessions); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.MustChangePassword, &u.Disabled, &u.CreatedAt, &u.Sessions); err != nil {
 			return nil, err
 		}
 		users = append(users, u)
@@ -97,7 +97,7 @@ func (s *Service) CreateUser(ctx context.Context, actor User, username, displayN
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO users (username, display_name, password_hash, role, initial_password) VALUES ($1, $2, $3, $4, TRUE) RETURNING id`,
+		`INSERT INTO users (username, display_name, password_hash, role, must_change_password) VALUES ($1, $2, $3, $4, TRUE) RETURNING id`,
 		username, displayName, string(hash), role).Scan(&id)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -224,7 +224,8 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 	return row, tx.Commit(ctx)
 }
 
-// ResetPassword sets a new password the user must change at next login, and ends all their sessions.
+// ResetPassword sets a new password the user must change at next login (MustChangePassword), and
+// ends all their sessions. It is no longer the factory password, so InitialPassword goes off.
 func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, password string) error {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -246,7 +247,7 @@ func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, passw
 	if id == actor.ID {
 		return ErrSelfForbidden
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, initial_password = TRUE WHERE id = $1`, id, string(hash)); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, initial_password = FALSE, must_change_password = TRUE WHERE id = $1`, id, string(hash)); err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {

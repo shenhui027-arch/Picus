@@ -29,7 +29,9 @@
     "active": "启用",
     "disabled": "已停用",
     "initialPassword": "初始密码",
-    "initialPasswordTip": "还没改过初始密码，下次登录时会提示修改",
+    "initialPasswordTip": "还在用出厂密码，登录时会提示修改",
+    "mustChangePassword": "待改密码",
+    "mustChangePasswordTip": "密码由管理员设置，下次登录必须先改密码",
     "sessions": "{{count}} 个登录中的会话"
   },
   "menu": {

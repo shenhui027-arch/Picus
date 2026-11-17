@@ -3,6 +3,7 @@
     "required": "請先登入",
     "session_expired": "登入已過期，請重新登入",
     "forbidden": "沒有權限執行這個操作",
+    "password_change_required": "請先修改密碼再繼續",
     "missing_credentials": "請輸入使用者名稱和密碼",
     "invalid_credentials": "使用者名稱或密碼不正確",
     "too_many_attempts": "嘗試次數過多，請稍後再試",

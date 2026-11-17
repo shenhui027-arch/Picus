@@ -69,7 +69,8 @@ func TestBootstrapUsesDefaultOrConfiguredPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, user, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1")
-	if err != nil || !user.InitialPassword || user.Role != "admin" || user.DisplayName != "" {
+	// The factory password is only suggested for a change, never enforced.
+	if err != nil || !user.InitialPassword || user.MustChangePassword || user.Role != "admin" || user.DisplayName != "" {
 		t.Fatalf("default login: user %+v, err %v", user, err)
 	}
 

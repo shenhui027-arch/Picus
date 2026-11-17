@@ -40,8 +40,12 @@ type User struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
-	// InitialPassword is true while the account still uses the factory password.
+	// InitialPassword is true while the account still uses the factory password. The console
+	// suggests a change; nothing is refused.
 	InitialPassword bool `json:"initial_password"`
+	// MustChangePassword is true while the account still has a password an administrator set (at
+	// creation or by a reset). Until the user changes it, the API refuses everything else.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 // Can reports whether the user holds at least the given role: viewer < operator < admin.
@@ -103,8 +107,8 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 	var hash string
 	var disabled bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, username, display_name, role, initial_password, password_hash, disabled FROM users WHERE username = $1`, username,
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &hash, &disabled)
+		`SELECT id, username, display_name, role, initial_password, must_change_password, password_hash, disabled FROM users WHERE username = $1`, username,
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &user.MustChangePassword, &hash, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so response time does not reveal whether the user exists.
 		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash()), []byte(password))
@@ -135,7 +139,8 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 	return token, user, nil
 }
 
-// InitialPasswordInUse reports whether any account still has the factory password.
+// InitialPasswordInUse reports whether any account still has the factory password. Accounts whose
+// password an administrator set (MustChangePassword) do not count.
 func (s *Service) InitialPasswordInUse(ctx context.Context) (bool, error) {
 	var inUse bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE initial_password AND NOT disabled)`).Scan(&inUse)
@@ -162,7 +167,7 @@ func (s *Service) ChangePassword(ctx context.Context, user User, sessionToken, c
 	if bcrypt.CompareHashAndPassword([]byte(stored), []byte(current)) != nil {
 		return ErrWrongPassword
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $1, initial_password = FALSE WHERE id = $2`, string(hash), user.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $1, initial_password = FALSE, must_change_password = FALSE WHERE id = $2`, string(hash), user.ID); err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, user.ID, hashToken(sessionToken)); err != nil {
@@ -178,10 +183,10 @@ func (s *Service) ChangePassword(ctx context.Context, user User, sessionToken, c
 func (s *Service) UserByToken(ctx context.Context, token string) (User, error) {
 	var user User
 	err := s.pool.QueryRow(ctx,
-		`SELECT u.id, u.username, u.display_name, u.role, u.initial_password
+		`SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password
 		   FROM sessions s JOIN users u ON u.id = s.user_id
 		  WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, hashToken(token),
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword)
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &user.MustChangePassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}
