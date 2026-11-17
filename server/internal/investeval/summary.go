@@ -19,9 +19,12 @@ const (
 
 // Outcome is a whole evaluation run: how it was asked and every result.
 type Outcome struct {
-	Model    string    `json:"model"`
-	Effort   string    `json:"effort,omitempty"`
-	Judge    string    `json:"judge,omitempty"`
+	Model  string `json:"model"`
+	Effort string `json:"effort,omitempty"`
+	Judge  string `json:"judge,omitempty"`
+	// History says the questions were asked with a history that points at the answer (eval run --history):
+	// an upper bound of what history does, not comparable with a run without it.
+	History  bool      `json:"history,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished"`
 	Results  []Result  `json:"results"`
@@ -238,6 +241,9 @@ func Markdown(o Outcome) string {
 	s := Summarize(o.Results)
 	var b strings.Builder
 	fmt.Fprintf(&b, "## 调查评测：%s\n\n", o.Model)
+	if o.History || anyHistory(o.Results) {
+		b.WriteString("**带相似历史（--history）**：每题附了一条指向正确答案的历史，这是历史作用的上限，不能和不带历史的结果直接比较。\n\n")
+	}
 	if o.Effort != "" {
 		fmt.Fprintf(&b, "思考强度 %s；", o.Effort)
 	}
@@ -307,6 +313,9 @@ func Compare(a, b Outcome) string {
 	sa, sb := Summarize(a.Results), Summarize(b.Results)
 	var out strings.Builder
 	fmt.Fprintf(&out, "## 与基线对比：%s → %s\n\n", a.Model, b.Model)
+	if (a.History || anyHistory(a.Results)) != (b.History || anyHistory(b.Results)) {
+		out.WriteString("**注意**：两次运行一次带相似历史、一次不带（--history），命中率不可直接比较。\n\n")
+	}
 	out.WriteString("| 指标 | 基线 | 本次 |\n|---|---|---|\n")
 	fmt.Fprintf(&out, "| 根因命中率 | %s | %s |\n", pct(sa.HitRate), pct(sb.HitRate))
 	fmt.Fprintf(&out, "| 误报率 | %s | %s |\n", pct(sa.FalsePosRate), pct(sb.FalsePosRate))
@@ -367,4 +376,14 @@ func dash(s string) string {
 		return "—"
 	}
 	return s
+}
+
+// anyHistory tells whether any question of a run was asked with a history (WithHistory).
+func anyHistory(results []Result) bool {
+	for _, r := range results {
+		if r.History {
+			return true
+		}
+	}
+	return false
 }

@@ -164,7 +164,19 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		*out = filepath.Join("eval-results", time.Now().Format("20060102-150405")+"-"+strings.ReplaceAll(*modelName, "/", "_"))
 	}
 
-	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, Started: time.Now()}
+	// A run merged into another must be asked the same way: with history or without.
+	if *merge != "" {
+		previous, err := investeval.ReadOutcome(*merge)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if previous.History != *history {
+			fmt.Fprintln(stderr, "--merge 的结果与这次运行一个带 --history、一个不带，不能合并")
+			return 2
+		}
+	}
+	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, History: *history, Started: time.Now()}
 	fmt.Fprintf(stdout, "共 %d 题，模型 %s，并发 %d\n", len(scenarios), *modelName, o.Concurrency)
 	results := investeval.Run(ctx, scenarios, o, func(r investeval.Result) {
 		line := r.Score.Verdict

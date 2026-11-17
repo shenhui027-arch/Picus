@@ -82,6 +82,16 @@ func (k knowledgeHistory) Register(r *httpapi.Router) {
 		}
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "neighbors": []any{}})
 	})
+	r.Handle("GET /api/v1/knowledge/documents/{id}", "viewer", func(w http.ResponseWriter, req *http.Request, _ auth.User) {
+		for _, c := range k.s.History {
+			if strconv.FormatInt(c.ReportID, 10) == req.PathValue("id") {
+				httpapi.WriteJSON(w, http.StatusOK, map[string]any{"id": c.ReportID, "title": c.Title, "type": "case", "report_id": c.ReportID,
+					"incident_id": c.IncidentID, "body": c.Content})
+				return
+			}
+		}
+		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+	})
 	r.Handle("GET /api/v1/knowledge/repos", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}})
 	})

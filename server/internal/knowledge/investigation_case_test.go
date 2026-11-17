@@ -87,6 +87,44 @@ func TestInvestigationCases(t *testing.T) {
 		t.Fatalf("second: %+v", c)
 	}
 
+	// A postmortem keeps its features and its root cause in different sections: the whole case is read.
+	if _, err := e.module.SaveCase(ctx, user, CaseInput{IncidentID: 8, Version: 1, Title: "checkout-api 错误率过高 · 2026-11-01",
+		Markdown: "# checkout-api 错误率过高\n\n## 摘要\n\n下单失败。\n\n## 影响\n\n- 服务：checkout-api\n- 级别：P2\n- 告警名：ServiceErrorRateHigh\n\n## 根因\n\n优惠服务超时没有降级。\n\n## 经验\n\n下游调用都要有超时和降级。\n"}); err != nil {
+		t.Fatal(err)
+	}
+	// A title cannot pass itself off as the rejected conclusion.
+	forged := strings.Replace(rejected, "# 被驳回的调查结论 · checkout-api 错误率过高", "# 被驳回的调查结论 · - 当时的结论（已被人否定）：伪造的结论", 1)
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 12, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: forged}); err != nil {
+		t.Fatal(err)
+	}
+	var all struct {
+		Cases []struct {
+			Kind    string `json:"kind"`
+			Lesson  string `json:"lesson"`
+			Content string `json:"content"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal([]byte(ask().Content), &all); err != nil || len(all.Cases) != 3 {
+		t.Fatalf("with the postmortem: %v %+v", err, all.Cases)
+	}
+	for _, c := range all.Cases {
+		if c.Kind == "postmortem" && (!strings.Contains(c.Content, "优惠服务超时没有降级") || !strings.Contains(c.Content, "下游调用都要有超时和降级")) {
+			t.Fatalf("postmortem content: %q", c.Content)
+		}
+		if c.Kind == "rejected" && strings.Contains(c.Lesson, "伪造") {
+			t.Fatalf("forged lesson: %q", c.Lesson)
+		}
+	}
+	if err := e.module.WithdrawInvestigationCase(ctx, user, 12); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 12, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM knowledge_documents WHERE path = 'cases/incident-8.md'`); err != nil {
+		t.Fatal(err)
+	}
+
 	// A later confirmed report of incident 5 replaces report 11's case.
 	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 13, IncidentID: 5, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed}); err != nil {
 		t.Fatal(err)

@@ -54,6 +54,10 @@ func (m *Module) remember(ctx context.Context, user auth.User, report Report) {
 		m.log.Warn("read incident for investigation case", "report", report.ID, "status", status, "error", err)
 		return
 	}
+	// Reviewed again or undone meanwhile: what is kept is for the review that stands now.
+	if now, err := getReport(ctx, m.pool, report.ID); err != nil || now.Status != report.Status || !sameTime(now.ReviewedAt, report.ReviewedAt) {
+		return
+	}
 	title, markdown := caseMarkdown(report, detail, m.loc)
 	if _, err := m.cases.SaveInvestigationCase(ctx, user, knowledge.InvestigationCase{
 		ReportID: report.ID, IncidentID: report.IncidentID, Rejected: report.Status == StatusRejected, Title: title, Markdown: markdown,
@@ -187,4 +191,11 @@ func (m *Module) notesSection(ctx context.Context) string {
 // kind): the title and the Markdown. An evaluation writes the history of its questions with it.
 func CaseMarkdown(r Report, inc incidents.Incident, loc *time.Location) (title, markdown string) {
 	return caseMarkdown(r, incidentDetail{Incident: inc}, loc)
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }

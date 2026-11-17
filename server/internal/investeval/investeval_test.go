@@ -312,3 +312,23 @@ func TestHistoryPrefetch(t *testing.T) {
 		}
 	}
 }
+
+// A recording made before a prefetch existed replays as it ran: the new prefetch is left out, not
+// counted as an unrecorded call.
+func TestReplayOlderRecording(t *testing.T) {
+	s := recorded()
+	var calls []Call
+	for _, c := range s.Calls {
+		if c.Tool != agenttools.SimilarIncidentsName {
+			calls = append(calls, c)
+		}
+	}
+	s.Calls = calls
+	model := llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
+		return llmtest.Tools(llmtest.Call("x", investigate.SubmitName, map[string]any{"conclusion": "inconclusive"}))
+	})
+	r := RunOne(context.Background(), s, Options{Model: model, ModelName: "scripted"})
+	if r.Usage.Unrecorded != 0 || r.Usage.Prefetched != 2 || r.Usage.FailedCalls != 0 {
+		t.Fatalf("metrics: %+v", r.Usage)
+	}
+}

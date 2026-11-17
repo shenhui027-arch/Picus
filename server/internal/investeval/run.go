@@ -55,6 +55,8 @@ type Result struct {
 	Started time.Time `json:"started"`
 	// Sim says how a simulated question is generated again (Rescore); nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
+	// History is set when the question was asked with the history of WithHistory (eval run --history).
+	History bool `json:"history,omitempty"`
 	// Error is set when the question could not be asked at all (the scenario could not be built);
 	// a run that failed on the model is a report with status failed instead.
 	Error string `json:"error,omitempty"`
@@ -144,6 +146,7 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 // and scores the report.
 func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Started: time.Now(), Sim: s.Sim}
+	r.History = len(s.History) > 0
 	log := o.Log
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))

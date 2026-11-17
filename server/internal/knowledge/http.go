@@ -179,8 +179,8 @@ func documentPath(name string) (p, problem, code string) {
 		return "", "文件名里有控制字符，请重命名后再导入", "knowledge.name_control_chars"
 	}
 	p = strings.TrimLeft(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(name), `\`, "/")), "/")
-	if strings.HasPrefix(strings.ToLower(p), casePathPrefix) || strings.HasPrefix(strings.ToLower(p), repoPathPrefix) {
-		return "", "cases/incident- 和 repos/ 开头的路径留给事件复盘和代码仓库同步，请换一个路径后再导入", "knowledge.reserved_path"
+	if lower := strings.ToLower(p); strings.HasPrefix(lower, casePathPrefix) || strings.HasPrefix(lower, confirmedPathPrefix) || strings.HasPrefix(lower, repoPathPrefix) {
+		return "", "cases/incident-、cases/investigation- 和 repos/ 开头的路径留给事件复盘、调查结论和代码仓库同步，请换一个路径后再导入", "knowledge.reserved_path"
 	}
 	if p == "" {
 		return "", "文件名是空的，请给文件起个名字后再导入", "knowledge.name_empty"
