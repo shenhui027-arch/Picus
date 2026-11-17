@@ -134,6 +134,8 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 // gives a new slave the file system uid of the thread that opened /dev/ptmx, so the calling thread
 // takes that uid for the two opens (CAP_SETUID allows it) and returns to its own before anything
 // else runs on it. The caller has locked the goroutine to its thread.
+// owner must not be 0: an fsuid round trip between 0 and nonzero clears the thread's file system
+// capabilities.
 func openPty(owner int) (master, tty *os.File, err error) {
 	if owner >= 0 {
 		prev, serr := unix.SetfsuidRetUid(owner)
@@ -243,7 +245,7 @@ func isUTF8Locale(lang string) bool {
 func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
 	owner := -1
 	switchUser := uint32(os.Geteuid()) != cfg.uid
-	if switchUser {
+	if switchUser && cfg.uid != 0 {
 		owner = int(cfg.uid)
 	}
 	master, tty, err := openPty(owner)
