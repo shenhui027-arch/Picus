@@ -15,6 +15,11 @@
     "scanning": "正在掃描",
     "newNode": "新增節點"
   },
+  "view": {
+    "label": "檢視",
+    "flow": "呼叫鏈",
+    "infra": "部署"
+  },
   "filter": {
     "application": "業務系統",
     "all": "全部",

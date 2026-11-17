@@ -57,6 +57,7 @@ step server/vet go_in_docker 'go vet ./...'
 # One package at a time: they share the test database.
 step server/test go_in_docker 'go test -p 1 ./...'
 step web/install bash -c 'cd web && pnpm install --frozen-lockfile --reporter=silent'
+step web/test bash -c 'cd web && pnpm test'
 step web/build bash -c 'cd web && pnpm build'
 
 # What we ship must be releasable under MIT or Apache-2.0 (docs/开发约定.md §1): every third-party

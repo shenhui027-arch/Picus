@@ -125,6 +125,14 @@
     stroke-width var(--motion-base) var(--ease-smooth);
 }
 
+/* The call flow's arrowheads follow their line's color, highlights included. */
+.picus-topo .react-flow__edge.topo-edge .topo-arrow {
+  fill: var(--color-topo-edge);
+  transition:
+    opacity var(--motion-base) var(--ease-smooth),
+    fill var(--motion-base) var(--ease-smooth);
+}
+
 .picus-topo .react-flow__edge.topo-deploy .react-flow__edge-path {
   stroke-dasharray: 6 4;
 }
@@ -137,6 +145,11 @@
 .picus-topo .react-flow__edge.topo-stale .react-flow__edge-path {
   stroke: var(--color-dim);
   stroke-dasharray: 1 7;
+  opacity: 0.45;
+}
+
+.picus-topo .react-flow__edge.topo-stale .topo-arrow {
+  fill: var(--color-dim);
   opacity: 0.45;
 }
 

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
+import { Button, EmptyState, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, ToggleChips, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
 import { TopologyCanvas } from './Canvas';
@@ -11,12 +11,16 @@ import { codeText, formatAge, siteTime } from './format';
 import { layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
 import { NodePanel } from './NodePanel';
+import { viewGraph, viewShows, type ViewMode } from './view';
 
 const chipBase = 'motion-fast min-h-[30px] whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors';
 const chipOn = `${chipBase} border-accent bg-accent-soft text-accent-text`;
 const chipOff = `${chipBase} border-line-strong text-muted hover:text-fg`;
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const allApps = 'all';
+
+/** The type chips that make sense in the call flow. */
+const flowChips = typeChips.filter(chip => chip.kinds.some(kind => viewShows('flow', kind)));
 
 function positiveInt(value: string | null): number | undefined {
   const number = Number(value);
@@ -41,7 +45,7 @@ function FilterSwitch({ label, checked, onChange, title }: { label: string; chec
 
 /**
  * The topology page. Every filter lives in the URL so a reload or a shared link shows the same view:
- * ?app=<application id>, ?type=<chip>, ?unmanaged=only, ?interfaces=1, ?containers=1, ?incident=<id> (with
+ * ?view=infra (the deployment view; the call flow otherwise), ?app=<application id>, ?type=<chip>, ?unmanaged=only, ?interfaces=1, ?containers=1, ?incident=<id> (with
  * ?scope=all to look past it), ?collapsed=<layer,layer> and ?node=<selected node id>.
  */
 export function TopologyPage() {
@@ -107,15 +111,19 @@ export function TopologyPage() {
   const impact = useImpact(selectedId);
   const data = graph.data;
 
-  const visible = useMemo(() => {
+  // The call flow unless the deployment view is asked for, or the URL points at what only it shows
+  // (a machine selected from elsewhere, a machine filter), or the call flow would have nothing to show.
+  const shown = useMemo(() => {
     const allNodes = data?.nodes ?? [];
-    const allEdges = data?.edges ?? [];
-    if (!onlyUnmanaged) return { nodes: allNodes, edges: allEdges };
-    const nodes = allNodes.filter(node => node.discovered);
-    const ids = new Set(nodes.map(node => node.id));
-    return { nodes, edges: allEdges.filter(edge => ids.has(edge.from) && ids.has(edge.to)) };
-  }, [data, onlyUnmanaged]);
-  const fitKey = JSON.stringify([query, onlyUnmanaged, collapsedParam]);
+    const nodes = onlyUnmanaged ? allNodes.filter(node => node.discovered) : allNodes;
+    const selectedKind = nodes.find(node => node.id === selectedId)?.kind;
+    const flow = viewGraph('flow', nodes, data?.edges ?? []);
+    const infra = params.get('view') === 'infra' || containers || interfaces || onlyUnmanaged || (type !== null && !flowChips.some(chip => chip.key === type))
+      || (selectedKind !== undefined && !viewShows('flow', selectedKind)) || (flow.nodes.length === 0 && nodes.length > 0);
+    return infra ? { mode: 'infra' as ViewMode, visible: viewGraph('infra', nodes, data?.edges ?? []) } : { mode: 'flow' as ViewMode, visible: flow };
+  }, [data, onlyUnmanaged, params, containers, interfaces, type, selectedId]);
+  const { mode, visible } = shown;
+  const fitKey = JSON.stringify([mode, query, onlyUnmanaged, collapsedParam]);
   const boxSet = useMemo(() => new Set(boxIds), [boxIds]);
   const boxNodes = useMemo(() => visible.nodes.filter(node => boxSet.has(node.id)), [visible.nodes, boxSet]);
 
@@ -162,6 +170,15 @@ export function TopologyPage() {
   const [creating, setCreating] = useState(false);
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
   const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); });
+  const setMode = (value: ViewMode) => update(next => {
+    if (value === 'infra') return next.set('view', 'infra');
+    // What only the deployment view shows goes with it.
+    for (const key of ['view', 'unmanaged', 'containers', 'interfaces']) next.delete(key);
+    if (!flowChips.some(chip => chip.key === next.get('type'))) next.delete('type');
+    const selectedKind = data?.nodes?.find(node => node.id === selectedId)?.kind;
+    if (selectedKind && !viewShows('flow', selectedKind)) next.delete('node');
+  });
+  const chips = mode === 'flow' ? flowChips : typeChips;
   const clearFilters = () => update(next => { for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers']) next.delete(key); if (incident !== undefined) next.set('scope', 'all'); });
 
   const discoveryLine = data && (
@@ -193,6 +210,14 @@ export function TopologyPage() {
         />
 
         <div className="flex flex-wrap items-center gap-2">
+          <ToggleChips<ViewMode>
+            single
+            aria-label={t('view.label')}
+            options={[{ value: 'flow', label: t('view.flow') }, { value: 'infra', label: t('view.infra') }]}
+            value={[mode]}
+            onChange={([value]) => setMode(value)}
+            className="mr-1"
+          />
           <Select value={app ? String(app) : allApps} onValueChange={value => setParam('app', value === allApps ? null : value)}>
             <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
               <span className="flex min-w-0 items-center gap-2">
@@ -206,7 +231,7 @@ export function TopologyPage() {
             </SelectContent>
           </Select>
           <button type="button" aria-pressed={type === null} onClick={() => setParam('type', null)} className={type === null ? chipOn : chipOff}>{t('filter.all')}</button>
-          {typeChips.map(chip => (
+          {chips.map(chip => (
             <button key={chip.key} type="button" aria-pressed={type === chip.key} onClick={() => setParam('type', chip.key)} className={type === chip.key ? chipOn : chipOff}>{t(`chip.${chip.key}`)}</button>
           ))}
           {onlyUnmanaged && (
@@ -222,8 +247,12 @@ export function TopologyPage() {
                 title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
               />
             )}
-            <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setParam('containers', checked ? '1' : null)} />
-            <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setParam('interfaces', checked ? '1' : null)} />
+            {mode === 'infra' && (
+              <>
+                <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setParam('containers', checked ? '1' : null)} />
+                <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setParam('interfaces', checked ? '1' : null)} />
+              </>
+            )}
           </span>
         </div>
       </header>
@@ -267,6 +296,7 @@ export function TopologyPage() {
             {data && visible.nodes.length > 0 && (
               <div className="topo-fade-in absolute inset-0">
                 <TopologyCanvas
+                  mode={mode}
                   nodes={visible.nodes}
                   edges={visible.edges}
                   selectedId={selectedId}
