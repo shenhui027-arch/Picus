@@ -92,6 +92,31 @@ func (s *Service) Users(ctx context.Context) ([]UserRow, error) {
 	return users, rows.Err()
 }
 
+// Querier is what a pool and a transaction have in common for reading rows.
+type Querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// Approvers lists the enabled accounts that hold at least the operator role, oldest first: everyone
+// who may decide an action request, before the rule that nobody decides their own. Only the fields
+// of User that say who someone is and what they may do are read.
+func Approvers(ctx context.Context, db Querier) ([]User, error) {
+	rows, err := db.Query(ctx, `SELECT id, username, display_name, role FROM users
+		WHERE NOT disabled AND role IN ('operator', 'admin') ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list approvers: %w", err)
+	}
+	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (User, error) {
+		var u User
+		err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role)
+		return u, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list approvers: %w", err)
+	}
+	return users, nil
+}
+
 // CreateUser adds an account that must change its password at first login. The caller has checked the formats.
 func (s *Service) CreateUser(ctx context.Context, actor User, username, displayName, role, password string) (UserRow, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)

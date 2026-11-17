@@ -5,11 +5,16 @@
   "scope": {
     "label": "Scope",
     "todo": "Waiting for me",
+    "waiting": "Waiting on others",
     "mine": "Requested by me",
     "all": "All"
   },
   "empty": {
     "todo": "Nothing is waiting for your approval",
+    "waiting": "None of your requests is waiting on someone else",
+    "todoWaiting_one": "{{count}} request of yours is waiting for someone else to approve it",
+    "todoWaiting_other": "{{count}} requests of yours are waiting for someone else to approve them",
+    "showWaiting": "Show",
     "mine": "You have not requested any actions yet",
     "all": "No approvals yet",
     "showAll": "Show all"
@@ -331,7 +336,12 @@
     "recorded": "Recorded",
     "notRecorded": "Not recorded",
     "openLeft": "{{time}} left",
-    "device": "Device"
+    "device": "Device",
+    "noApproverTitle": "Needs another approver, and nobody else can approve it now",
+    "noApproverText": "Nobody may approve their own request. Until an admin adds or enables another operator (or admin) account, this request cannot be approved or run, and it expires when its time is up.",
+    "noApproverTag": "No approver",
+    "fullReason": "Show the full text",
+    "shortReason": "Show less"
   },
   "errors": {
     "unknown_action": "There is no such action",

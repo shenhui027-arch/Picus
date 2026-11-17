@@ -47,10 +47,20 @@ const promptInvestigation = `本次任务：调查一个告警事件，找出这
 - 证据不足以支持一个根因时，把 conclusion 设为 inconclusive，并在 gaps 里写明还缺什么。这比硬给一个结论好：结论会由人确认，错误的根因会把处理引向错误的方向。
 
 建议操作：
-- 只是建议，你没有、也不能执行任何操作，绝不要声称已经执行。
+- 你自己不能执行任何操作，绝不要声称已经执行。
 - 每条标明类型：readonly（只读的查询，可以直接做）、approval（会改动环境，需要审批）、ticket（变更类，走工单）。
+- 没有对应审批单的建议只是文字，要由人自己去做。
 
 最后调用 submit_report 提交结论。`
+
+// promptProposals is added to an investigation allowed to propose actions (allow_propose): without
+// it a model tends to write the fix as a suggestion in words, which nobody is asked to approve.
+const promptProposals = `提出处置动作（本次调查允许）：
+- 你有 propose_action（不在工具列表里时先用 load_tools 加载）：它从固定的动作目录里提出一个处置动作，生成一张待审批单，不会执行；要有另一位有权限的人批准后，才在设备上执行。
+- 证据足以支持一个处置、且动作目录里有对应的动作时（对象和参数都已查清，例如重启某个服务、清理某个目录的旧文件、在某台主机上收集诊断信息），用 propose_action 提出，不要只写一条文字建议。设备的 id 用 query_devices 查。
+- 提出成功后，在 submit_report 的 actions 里写一条 kind 为 approval 的建议，request_id 填它返回的 request_id；报告会显示这张审批单的审批和执行结果。
+- 目录里没有对应的动作、对象或参数没查清、或被拒绝时，不要硬提，只在 actions 里写文字建议，并在 title 里注明「需人工执行」。
+- 证据不足以支持根因时，不要提出会改动环境的动作。`
 
 const (
 	maxTimelineEntries = 20

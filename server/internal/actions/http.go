@@ -82,7 +82,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if scope == "" {
 		scope = "todo"
 	}
-	if scope != "todo" && scope != "mine" && scope != "all" {
+	if scope != "todo" && scope != "waiting" && scope != "mine" && scope != "all" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.scope_invalid", "scope 取值不正确")
 		return
 	}
@@ -97,7 +97,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	pageSize = min(pageSize, 100)
-	items, total, todo, err := listRequests(r.Context(), m.pool, listFilter{
+	items, counts, err := listRequests(r.Context(), m.pool, listFilter{
 		scope: scope, username: user.Username, userID: user.ID, canDecide: user.Can("operator"), limit: pageSize, offset: (page - 1) * pageSize,
 	})
 	if err != nil {
@@ -105,10 +105,11 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	now := time.Now()
+	m.markNoApprover(r.Context(), items, now)
 	for i := range items {
 		items[i] = forUser(items[i], user, now)
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "todo_count": todo})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": counts.total, "todo_count": counts.todo, "waiting_count": counts.waiting})
 }
 
 func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -125,7 +126,10 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, forUser(req, user, time.Now()))
+	now := time.Now()
+	one := []Request{req}
+	m.markNoApprover(r.Context(), one, now)
+	httpapi.WriteJSON(w, http.StatusOK, forUser(one[0], user, now))
 }
 
 func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.User, approve bool) {

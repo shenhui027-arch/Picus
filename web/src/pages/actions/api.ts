@@ -6,7 +6,8 @@ export type ParamKind = 'unit' | 'path' | 'int';
 /** `unknown`: the request reached the device but no answer came back, so it may or may not have run. */
 export type RequestStatus = 'pending' | 'approved' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'rejected' | 'expired' | 'cancelled';
 export type Source = 'manual' | 'incident' | 'ai' | 'workflow';
-export type Scope = 'todo' | 'mine' | 'all';
+/** `waiting`: what the signed-in user asked for that still waits for someone else to decide. */
+export type Scope = 'todo' | 'waiting' | 'mine' | 'all';
 
 /** One thing an action does on the host: a program run without a shell (`exec`), or an operation the Edge implements itself (`builtin` with `args`). */
 export interface Step {
@@ -54,6 +55,8 @@ export interface ActionRequest {
   device_id: number;
   device_name: string;
   reason: string;
+  /** The whole reason of an AI proposal whose reason was cut to fit (`reason` then ends in "…"). */
+  reason_full?: string;
   source: Source;
   incident_id: number | null;
   requested_by: string;
@@ -91,6 +94,8 @@ export interface ActionRequest {
   can_cancel: boolean;
   /** A terminal request whose window is active: the requester may open the workspace. */
   can_open: boolean;
+  /** Pending, and nobody but its requester could decide it: no other enabled operator or admin. */
+  no_approver?: boolean;
   /** A terminal request once decided: whether its sessions are recorded (the approver's choice). */
   record?: boolean;
   /** A decided terminal request: at most this many file transfers in the window; null = unlimited. */
@@ -101,6 +106,8 @@ export interface ApprovalList {
   items: ActionRequest[];
   total: number;
   todo_count: number;
+  /** The user's own requests waiting for someone else. */
+  waiting_count?: number;
 }
 
 export interface NewRequest {

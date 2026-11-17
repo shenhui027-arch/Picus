@@ -206,3 +206,37 @@ func TestAuditLogFiltersByPrefixAndTime(t *testing.T) {
 		t.Fatalf("before a minute ago: %+v total %d", items, total)
 	}
 }
+
+// Approvers are the enabled accounts at operator or above, and nobody else.
+func TestApproversAreEnabledOperatorsAndAdmins(t *testing.T) {
+	ctx := context.Background()
+	service, actor, ops := usersFixture(t, "operator")
+	if _, err := service.CreateUser(ctx, actor, "guest", "", "viewer", "secret-2"); err != nil {
+		t.Fatal(err)
+	}
+	names := func() []string {
+		t.Helper()
+		users, err := Approvers(ctx, testPool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, u := range users {
+			if u.ID == 0 || u.Role == "" {
+				t.Fatalf("approver without id or role: %+v", u)
+			}
+			out = append(out, u.Username)
+		}
+		return out
+	}
+	if got := names(); len(got) != 2 || got[0] != "admin" || got[1] != "ops" {
+		t.Fatalf("approvers %v", got)
+	}
+	disabled := true
+	if _, err := service.UpdateUser(ctx, actor, ops.ID, UserChange{Disabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); len(got) != 1 || got[0] != "admin" {
+		t.Fatalf("approvers after disabling %v", got)
+	}
+}

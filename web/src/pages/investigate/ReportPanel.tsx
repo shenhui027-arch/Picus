@@ -326,6 +326,10 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
                 <span>{action.title}<Truncated report={report} field={`actions[${index}].title`} /></span>
                 {action.command && <code className="min-w-0 max-w-full break-all rounded bg-panel-2 px-2 font-mono text-xs leading-[22px] text-code-fg">{action.command}</code>}
                 <Truncated report={report} field={`actions[${index}].command`} />
+                {/* Filed for approval, or words only: nobody is asked to approve those, a person does them. */}
+                {!action.request_id
+                  ? <span className="rounded border border-dashed border-line px-1.5 text-xs leading-5 text-dim">{t('manual')}</span>
+                  : !result && <Link to={`/approvals?scope=all&id=${action.request_id}`} className="text-xs text-accent-fg hover:underline">{t('filed')} <span className="font-mono">#{action.request_id}</span></Link>}
               </span>
               {result && <ActionOutcome result={result} />}
             </li>

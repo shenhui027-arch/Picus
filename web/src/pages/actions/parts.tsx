@@ -1,8 +1,8 @@
-import { Bot, Siren, User, Workflow } from 'lucide-react';
+import { Bot, Siren, User, UserX, Workflow } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
-import { Badge, type Tone } from '../../ui';
+import { Badge, Tooltip, type Tone } from '../../ui';
 import type { ActionRequest, RequestStatus, Risk, Source, Step } from './api';
 
 /** Operators and admins may file and decide requests; viewers only read. */
@@ -158,5 +158,17 @@ export function SectionTitle({ children, aside }: { children: ReactNode; aside?:
       <h3 className="m-0 flex-1 text-xs font-semibold text-muted">{children}</h3>
       {aside}
     </div>
+  );
+}
+
+/** A pending request nobody but its requester could decide: it does not move until someone can. */
+export function NoApproverTag() {
+  const { t } = useTranslation('actions', { keyPrefix: 'drawer' });
+  return (
+    <Tooltip content={t('noApproverTitle')}>
+      <span tabIndex={0} className="ml-1.5 inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1.5 align-middle text-xs leading-5 text-fg">
+        <UserX size={12} aria-hidden className="text-warn" />{t('noApproverTag')}
+      </span>
+    </Tooltip>
   );
 }

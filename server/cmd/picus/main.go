@@ -217,7 +217,7 @@ func run(log *slog.Logger, path string) error {
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
 			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}
-		tools := []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals), agenttools.ActionStatus(actionsModule, origin, 0)}
+		tools := conversationActionTools(actionsModule, origin)
 		write, err := mcpModule.WriteTools(ctx, origin, ask)
 		if err != nil {
 			log.Warn("load mcp write tools", "conversation", conversationID, "error", err)
@@ -226,30 +226,7 @@ func run(log *slog.Logger, path string) error {
 		}
 		return tools
 	})
-	// What became of an action goes back to the conversation that proposed it, as a notice the model
-	// reads on the next turn; a report reads its actions live (investigate.SetActionReader). The notice
-	// leaves output and error text out of history; get_action_status reads them under the caller's
-	// current permissions. It is best effort: a notice lost to a crash or a failed write is not sent
-	// again; get_action_status and the approvals page tell.
-	actionsModule.OnResult(func(ctx context.Context, req actions.Request) {
-		if req.OriginKind != actions.OriginConversation || req.OriginID == nil {
-			return
-		}
-		req = actions.WithoutOutput(req)
-		note := actions.ResultNote(req)
-		if req.Action == actions.ActionMCPCall {
-			note = actions.NoticePrefix + mcp.ResultNote(req)
-			if req.Status == actions.StatusUnknown {
-				note += "\n\n" + actions.UnknownAdvice
-			}
-			note += "\n\n" + actions.OutputHint
-		}
-		// Output is masked like any tool result before it reaches the model.
-		note, _ = redact.String(note)
-		if err := assistantModule.PostNotice(ctx, *req.OriginID, note); err != nil {
-			log.Warn("post action result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)
-		}
-	})
+	wireActionResults(actionsModule, assistantModule, log)
 	investigateModule.SetActionProposals(func(reportID, incidentID int64, requestedBy string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginInvestigation, ID: reportID, OnBehalfOf: requestedBy}
 		return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals), agenttools.ActionStatus(actionsModule, origin, incidentID)}
@@ -388,5 +365,38 @@ func wireTrace(knowledgeModule *knowledge.Module, assistantModule *assistant.Mod
 			fixed.Options = append(fixed.Options, assistant.QuestionOption{ID: option[0], Label: option[1]})
 		}
 		return fixed, nil
+	})
+}
+
+// conversationActionTools are the approval tools of one console reply: propose_action, and
+// get_action_status for what became of what this conversation proposed.
+func conversationActionTools(actionsModule *actions.Module, origin actions.Origin) []agent.Tool {
+	return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals), agenttools.ActionStatus(actionsModule, origin, 0)}
+}
+
+// wireActionResults sends what became of an action back to the conversation that proposed it, as a
+// notice the model reads on the next turn; a report reads its actions live (investigate.SetActionReader).
+// The notice leaves output and error text out of history; get_action_status reads them under the
+// caller's current permissions. It is best effort: a notice lost to a crash or a failed write is not
+// sent again; get_action_status and the approvals page tell.
+func wireActionResults(actionsModule *actions.Module, assistantModule *assistant.Module, log *slog.Logger) {
+	actionsModule.OnResult(func(ctx context.Context, req actions.Request) {
+		if req.OriginKind != actions.OriginConversation || req.OriginID == nil {
+			return
+		}
+		req = actions.WithoutOutput(req)
+		note := actions.ResultNote(req)
+		if req.Action == actions.ActionMCPCall {
+			note = actions.NoticePrefix + mcp.ResultNote(req)
+			if req.Status == actions.StatusUnknown {
+				note += "\n\n" + actions.UnknownAdvice
+			}
+			note += "\n\n" + actions.OutputHint
+		}
+		// Output is masked like any tool result before it reaches the model.
+		note, _ = redact.String(note)
+		if err := assistantModule.PostNotice(ctx, *req.OriginID, note); err != nil {
+			log.Warn("post action result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)
+		}
 	})
 }

@@ -60,7 +60,8 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
     "action": {"type": "string", "enum": ` + string(enum) + `, "description": "动作目录里的动作 ID。"},
     "params": {"type": "object", "additionalProperties": {"type": "string"}, "description": "动作的参数，值一律写成字符串。"},
     "device_id": {"type": "integer", "description": "在哪台设备上执行：query_devices 返回的 id。"},
-    "reason": {"type": "string", "description": "为什么建议这样做，引用你查到的依据；审批人会读到它。最多 500 字。"},
+    "reason": {"type": "string", "maxLength": ` + fmt.Sprint(actions.MaxReason) + `, "description": "为什么建议这样做，引用你查到的依据或用户的原话；审批人会读到它。` +
+		fmt.Sprintf("写在 %d 字以内：超出的部分审批单上只显示前 %d 字，全文附在审批单详情里；详细的依据写在给用户的回答里。", actions.MaxReason, actions.MaxReason) + `"},
     "incident_id": {"type": "integer", "description": "与之相关的事件 ID，没有就不填。"}
   }
 }`
@@ -70,11 +71,15 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 		Name:          "propose_action",
 		FilesApproval: true,
 		Description: "提出一个处置动作的候选，交给人审批。这个工具只创建一张待审批单，不会执行任何东西：只有另一位有权限的人在审批页批准后，动作才经设备上的 Edge 执行。" +
+			"这就是你在平台上做处置的方式：你不能直接改动主机，但可以用它提出动作，不要说自己没有这个能力。" +
 			"只能从固定的动作目录里选，不能执行任意命令。目录：" + strings.Join(lines, "；") + "。" +
 			"unit 是 systemd 服务名；dir 是绝对路径的目录，哪些目录可以清理由每台设备的 Edge 决定，不允许时会直接告诉你。" +
-			fmt.Sprintf("何时用：证据已经指向明确的处置办法，而且它在目录里。每次最多提出 %d 个；同样的候选已在等待审批时会返回那一张，不要重复提出。", max) +
-			"提出之后要告诉用户：这只是候选，等待审批，尚未执行。",
-		Brief:   "证据已指向动作目录里的某个处置办法时用：提交一张待审批单，不执行任何东西。",
+			"何时用：用户明确要求处置（重启服务、清理旧文件等），或证据已经指向明确的处置办法，而且目录里有对应的动作。" +
+			"这时优先用它提出，不要只给手工执行的命令；目录里没有对应动作时，才给出建议的手工步骤，并说明需要由人执行。" +
+			"用户已经说清楚目标（哪台主机、哪个服务或目录、多久以前）时直接提出，不要先用 ask_user 反问确认：审批就是确认；只有缺少必需的参数、又查不到时才问。主机先用 query_devices 查到 device_id。" +
+			fmt.Sprintf("每次最多提出 %d 个；同样的候选已在等待审批时会返回那一张，不要重复提出。", max) +
+			"提出之后要告诉用户：这只是候选，等待审批，尚未执行；结果里 note 说当前没有可用的审批人时，要如实转告。",
+		Brief:   "用户要求处置（重启服务、清理旧文件等）或证据已指向动作目录里的处置办法时用：提交一张待审批单，批准后由 Edge 执行。",
 		Schema:  json.RawMessage(schema),
 		MinRole: "viewer", Source: "builtin",
 		Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -123,10 +128,20 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 				note = "同样的候选已经在等待审批，没有再建新的；它尚未执行。"
 				summary = fmt.Sprintf("动作候选 #%d 已在等待审批", req.ID)
 			}
-			return result(map[string]any{
+			if req.NoApprover {
+				note += "需要另一位审批人（operator 以上、已启用、不是请求人本人），但当前没有可用的审批人：在管理员添加或启用这样的账号之前，" +
+					"这张单不会被批准、也不会执行，到期后自动过期。请如实告诉用户：需要另一位审批人，当前没有，可以请管理员添加或启用一个 operator 账号来审批。"
+				summary += "（当前没有可用的审批人）"
+			}
+			out := map[string]any{
 				"request_id": req.ID, "status": req.Status, "device": req.DeviceName, "steps": req.Steps,
-				"expires_at": req.ExpiresAt, "existing": existing, "note": note,
-			}, summary)
+				"expires_at": req.ExpiresAt, "existing": existing, "approver_available": !req.NoApprover, "note": note,
+			}
+			if req.ReasonFull != "" {
+				out["reason_shortened"] = true
+				out["reason_note"] = fmt.Sprintf("原因超过 %d 字，审批单上显示前 %d 字，全文附在审批单详情里。", actions.MaxReason, actions.MaxReason)
+			}
+			return result(out, summary)
 		},
 	}
 }

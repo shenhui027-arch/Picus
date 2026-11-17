@@ -1,4 +1,4 @@
-import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, PlugZap, Siren, TerminalSquare, TriangleAlert, Workflow, X } from 'lucide-react';
+import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, PlugZap, Siren, TerminalSquare, TriangleAlert, UserX, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
@@ -423,6 +423,23 @@ function AiOrigin({ request }: { request: ActionRequest }) {
   return null;
 }
 
+/** Why it was asked for; an AI reason cut to fit opens to its whole text. */
+function Reason({ request, className = '' }: { request: ActionRequest; className?: string }) {
+  const { t } = useTranslation('actions', { keyPrefix: 'drawer' });
+  const [whole, setWhole] = useState(false);
+  const full = request.reason_full;
+  return (
+    <>
+      <p className={`m-0 whitespace-pre-line break-words text-[13px] leading-[22px] ${className}`}>{whole && full ? full : request.reason}</p>
+      {full && (
+        <button type="button" onClick={() => setWhole(!whole)} aria-expanded={whole} className="motion-fast mt-1 text-xs text-accent-fg transition-colors hover:text-accent-text">
+          {t(whole ? 'shortReason' : 'fullReason')}
+        </button>
+      )}
+    </>
+  );
+}
+
 function Body({ request }: { request: ActionRequest }) {
   const { t } = useTranslation('actions');
   const timezone = useTimezone();
@@ -434,6 +451,15 @@ function Body({ request }: { request: ActionRequest }) {
   const deadline = request.execute_by ? Date.parse(request.execute_by) : null;
   return (
     <div key={request.id} className="ui-swap flex flex-col gap-5 px-5 py-4">
+      {request.status === 'pending' && request.no_approver && (
+        <div role="note" className="ui-reveal flex gap-2.5 rounded-lg border border-warn/40 bg-warn-soft px-3.5 py-3">
+          <UserX size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
+          <div className="min-w-0">
+            <p className="m-0 text-[13px] font-semibold leading-5">{t('drawer.noApproverTitle')}</p>
+            <p className="m-0 mt-0.5 text-[13px] leading-5 text-muted">{t('drawer.noApproverText')}</p>
+          </div>
+        </div>
+      )}
       {terminal ? (
         <div role="note" className="flex gap-2.5 rounded-lg border border-warn/40 bg-warn-soft px-3.5 py-3">
           <TerminalSquare size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
@@ -482,7 +508,7 @@ function Body({ request }: { request: ActionRequest }) {
             </h3>
             {request.reason_hidden
               ? <p className="m-0 text-[13px] leading-[22px] text-dim">{t('mcp.contextHidden')}</p>
-              : <p className="m-0 whitespace-pre-line text-[13px] leading-[22px] text-code-fg">{request.reason}</p>}
+              : <Reason request={request} className="text-code-fg" />}
             <AiOrigin request={request} />
             {behalf && <p className="m-0 mt-1 text-xs text-muted">{t('drawer.onBehalf', { name: behalf })}</p>}
           </div>
@@ -494,7 +520,7 @@ function Body({ request }: { request: ActionRequest }) {
                 {request.origin_kind === 'workflow' && <span className="-my-1"><InfoTip>{t('drawer.workflowReason')}</InfoTip></span>}
               </span>
             </SectionTitle>
-            <p className="m-0 whitespace-pre-line text-[13px] leading-[22px]">{request.reason}</p>
+            <Reason request={request} />
             {request.origin_kind === 'workflow' && request.origin_id !== null && <WorkflowOrigin runID={request.origin_id} author={request.origin_author ?? ''} />}
           </>
         )}

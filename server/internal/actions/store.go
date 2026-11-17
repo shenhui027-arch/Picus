@@ -65,6 +65,13 @@ type Request struct {
 	MaxTransfers *int `json:"max_transfers,omitempty"`
 	// MCP is the external call as shown to its approver, with masked arguments.
 	MCP *MCPCall `json:"mcp,omitempty"`
+	// NoApprover is true on a pending request that nobody can decide: no enabled account at operator
+	// or above other than its requester (and the author of the workflow version that filed it). It
+	// waits until one is added or it expires. Only set where it is looked up (markNoApprover).
+	NoApprover bool `json:"no_approver"`
+	// ReasonFull is the whole reason of an AI proposal when Reason had to be shortened to maxReason
+	// (Reason then ends in "…"); empty when it fit.
+	ReasonFull string `json:"reason_full,omitempty"`
 }
 
 // Request statuses.
@@ -91,7 +98,7 @@ type querier interface {
 }
 
 // columns lists a request's columns; %s is the output column, or an empty string in lists.
-const columns = `id, action, params, steps, risk, device_id, device_name, reason, source, incident_id,
+const columns = `id, action, params, steps, risk, device_id, device_name, reason, reason_full, source, incident_id,
 	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, decided_by, decided_by_id, decided_by_name,
 	decided_at, decision_note, created_at, expires_at, execute_by, started_at, finished_at, exit_code, %s,
 	output_truncated, error_code, error_text, terminal_record, terminal_max_transfers, external`
@@ -105,7 +112,7 @@ func selectColumns(withOutput bool) string {
 
 func scanRequest(row pgx.Row) (Request, error) {
 	var r Request
-	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.Source,
+	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.ReasonFull, &r.Source,
 		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.OriginAuthor, &r.OriginAuthorID, &r.Status,
 		&r.DecidedBy, &r.DecidedByID, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
 		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText, &r.Record, &r.MaxTransfers, &r.MCP)
@@ -135,11 +142,11 @@ func getRequest(ctx context.Context, db querier, id int64, lock bool) (Request, 
 }
 
 type newRequest struct {
-	action, risk, deviceName, reason, source, requestedBy, requestedByName, originKind, originAuthor string
-	params                                                                                           map[string]string
-	steps                                                                                            []actioncatalog.Step
-	deviceID                                                                                         int64
-	incidentID, requestedByID, originID, originAuthorID                                              *int64
+	action, risk, deviceName, reason, reasonFull, source, requestedBy, requestedByName, originKind, originAuthor string
+	params                                                                                                       map[string]string
+	steps                                                                                                        []actioncatalog.Step
+	deviceID                                                                                                     int64
+	incidentID, requestedByID, originID, originAuthorID                                                          *int64
 
 	external          *MCPCall
 	externalArguments json.RawMessage
@@ -148,11 +155,13 @@ type newRequest struct {
 func insertRequest(ctx context.Context, db querier, n newRequest) (Request, error) {
 	r, err := scanRequest(db.QueryRow(ctx,
 		`INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source, incident_id,
-		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at, external, external_arguments)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending', now() + make_interval(secs => $17), $18, $19)
+		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at, external, external_arguments,
+		     reason_full)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending', now() + make_interval(secs => $17), $18, $19, $20)
 		 RETURNING `+selectColumns(true),
 		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
-		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds(), n.external, n.externalArguments))
+		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds(), n.external, n.externalArguments,
+		n.reasonFull))
 	if err != nil {
 		return r, fmt.Errorf("insert action request: %w", err)
 	}
@@ -247,7 +256,7 @@ func finish(ctx context.Context, db querier, id int64, o outcome) (bool, map[str
 }
 
 type listFilter struct {
-	scope         string // "todo", "mine" or "all"
+	scope         string // "todo", "waiting", "mine" or "all"
 	username      string
 	userID        int64
 	canDecide     bool // the user may decide at all; todo is empty otherwise
@@ -269,28 +278,40 @@ func (f listFilter) where(scope string) string {
 			return `FALSE AND $1::text IS NOT NULL AND $2::bigint IS NOT NULL`
 		}
 		return `status = 'pending' AND expires_at > now() AND NOT ` + own
+	case "waiting":
+		// What the user asked for that still waits for someone else to decide.
+		return `status = 'pending' AND expires_at > now() AND ` + own
 	case "mine":
 		return own
 	}
 	return `$1::text IS NOT NULL AND $2::bigint IS NOT NULL`
 }
 
-// listRequests returns a page of the scope without output, its total, and the size of todo.
-func listRequests(ctx context.Context, db querier, f listFilter) ([]Request, int, int, error) {
+// listCounts are the sizes the approvals page shows on its tabs besides the page itself.
+type listCounts struct {
+	total   int // of the scope listed
+	todo    int // waiting for the user to decide
+	waiting int // the user's own, waiting for someone else
+}
+
+// listRequests returns a page of the scope without output, and the counts.
+func listRequests(ctx context.Context, db querier, f listFilter) ([]Request, listCounts, error) {
+	var counts listCounts
 	rows, err := db.Query(ctx, `SELECT `+selectColumns(false)+` FROM action_requests WHERE `+f.where(f.scope)+
 		` ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`, f.username, f.userID, f.limit, f.offset)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("list action requests: %w", err)
+		return nil, counts, fmt.Errorf("list action requests: %w", err)
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) { return scanRequest(row) })
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("list action requests: %w", err)
+		return nil, counts, fmt.Errorf("list action requests: %w", err)
 	}
-	var total, todo int
 	if err := db.QueryRow(ctx, `SELECT
 		    (SELECT count(*) FROM action_requests WHERE `+f.where(f.scope)+`),
-		    (SELECT count(*) FROM action_requests WHERE `+f.where("todo")+`)`, f.username, f.userID).Scan(&total, &todo); err != nil {
-		return nil, 0, 0, fmt.Errorf("count action requests: %w", err)
+		    (SELECT count(*) FROM action_requests WHERE `+f.where("todo")+`),
+		    (SELECT count(*) FROM action_requests WHERE `+f.where("waiting")+`)`, f.username, f.userID).
+		Scan(&counts.total, &counts.todo, &counts.waiting); err != nil {
+		return nil, counts, fmt.Errorf("count action requests: %w", err)
 	}
-	return items, total, todo, nil
+	return items, counts, nil
 }

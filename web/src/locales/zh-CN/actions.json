@@ -5,11 +5,15 @@
   "scope": {
     "label": "范围",
     "todo": "待我审批",
+    "waiting": "等待他人审批",
     "mine": "我发起的",
     "all": "全部"
   },
   "empty": {
     "todo": "没有等你审批的动作",
+    "waiting": "没有等待他人审批的申请",
+    "todoWaiting": "你提出的 {{count}} 个申请正在等待他人审批",
+    "showWaiting": "查看",
     "mine": "你还没有发起过动作",
     "all": "还没有审批记录",
     "showAll": "查看全部"
@@ -330,7 +334,12 @@
     "recorded": "录制",
     "notRecorded": "不录制",
     "openLeft": "还剩 {{time}}",
-    "device": "设备"
+    "device": "设备",
+    "noApproverTitle": "需要另一位审批人，当前没有可用的审批人",
+    "noApproverText": "不能批准自己提出的申请。在管理员添加或启用一位运维（operator 以上）账号之前，这个申请不会被批准、也不会执行，到期后自动过期。",
+    "noApproverTag": "无人可审批",
+    "fullReason": "查看全文",
+    "shortReason": "收起"
   },
   "errors": {
     "unknown_action": "没有这个动作",
