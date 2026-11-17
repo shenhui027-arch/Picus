@@ -8,6 +8,7 @@ import {
 import '@xyflow/react/dist/base.css';
 import { ChevronDown, ChevronRight, CircleHelp, Search } from 'lucide-react';
 import { Tooltip } from '../../ui';
+import { NodeMarks, RestartMark } from '../restarts/RestartMark';
 import './topology.css';
 import type { Impact, Layer, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
 import { formatAge, listText, subtitleOf, typeName } from './format';
@@ -120,9 +121,17 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
           <span className="absolute -top-2 right-1.5 rounded border border-line-strong bg-panel-2 px-1 text-[10px] leading-[14px] text-muted">{t('node.unmanagedBadge')}</span>
         )}
       </button>
+      <NodeRestartMark id={node.id} motion={data} />
     </>
   );
 });
+
+/** The node's "restarted lately" mark, on its lower right edge, outside the button so it has its own hover. */
+function NodeRestartMark({ id, motion }: { id: number; motion: Motion }) {
+  const mark = useContext(NodeMarks).get(id);
+  if (!mark) return null;
+  return <RestartMark mark={mark} className={`absolute -bottom-2 right-1.5 z-[1] ${motionClass(motion)}`} />;
+}
 
 /** A collapsed layer: one box standing for all its nodes, ringed by the worst status among them. */
 const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<GroupData, 'group'>>) {

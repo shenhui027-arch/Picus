@@ -12,6 +12,7 @@ import { layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
 import { NodePanel } from './NodePanel';
 import { OfflinePanel } from './OfflinePanel';
+import { RestartMarks } from '../restarts/RestartMark';
 import { viewGraph, viewShows, type ViewMode } from './view';
 
 const chipBase = 'motion-fast min-h-[30px] whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors';
@@ -320,22 +321,24 @@ export function TopologyPage() {
             )}
             {data && visible.nodes.length > 0 && (
               <div className="topo-fade-in absolute inset-0">
-                <TopologyCanvas
-                  mode={mode}
-                  nodes={visible.nodes}
-                  edges={visible.edges}
-                  selectedId={selectedId}
-                  impact={impact.data}
-                  onSelect={select}
-                  boxSelected={boxSet}
-                  onBoxSelect={boxSelect}
-                  collapsed={collapsed}
-                  onToggleLayer={toggleLayer}
-                  locate={locate}
-                  onLocate={locateNode}
-                  fitKey={fitKey}
-                  hideOffline={hideOffline}
-                />
+                <RestartMarks>
+                  <TopologyCanvas
+                    mode={mode}
+                    nodes={visible.nodes}
+                    edges={visible.edges}
+                    selectedId={selectedId}
+                    impact={impact.data}
+                    onSelect={select}
+                    boxSelected={boxSet}
+                    onBoxSelect={boxSelect}
+                    collapsed={collapsed}
+                    onToggleLayer={toggleLayer}
+                    locate={locate}
+                    onLocate={locateNode}
+                    fitKey={fitKey}
+                    hideOffline={hideOffline}
+                  />
+                </RestartMarks>
               </div>
             )}
           </div>

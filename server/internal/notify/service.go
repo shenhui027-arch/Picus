@@ -76,8 +76,12 @@ func (s *Service) Watch(incidentService *incidents.Service) {
 	incidentService.OnChange(s.onChange)
 }
 
-// onChange runs inside the incident's transaction: it only writes rows and queues jobs.
+// onChange runs inside the incident's transaction: it only writes rows and queues jobs. A quiet
+// change (a module asked for none) sends nothing.
 func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
+	if change.Quiet {
+		return nil
+	}
 	id := change.Incident.ID
 	return s.enqueue(ctx, tx, &id, buildMessage(change, s.loc, s.cfg.Server.PublicURL))
 }

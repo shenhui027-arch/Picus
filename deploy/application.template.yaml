@@ -150,6 +150,21 @@ edge:
   # 升级后自动跟着换；集群从别处拉取时写那里的完整名字。
   image: ""
 
+restarts:
+  # 服务、容器、Pod 和裸进程的重启记录保留多少天。
+  retention_days: 90
+  # 异常重启（崩溃、信号、OOM、看门狗超时）即使立即恢复也开一条事件；人为重启只记录。
+  # single：单次异常重启，已自动拉起，事件随即自动恢复；loop：loop_window 内 loop_count 次（崩溃循环）或被放弃拉起，事件保持打开。
+  # notify 为 false 时事件不发通知渠道。
+  single:
+    severity: P4
+    notify: false
+  loop:
+    severity: P2
+    notify: true
+  loop_count: 3
+  loop_window: 10m
+
 features:
   # 允许管理员添加「本机进程」方式的 MCP 服务：等同允许管理员在平台容器里执行任意命令。
   mcp_allow_stdio: false

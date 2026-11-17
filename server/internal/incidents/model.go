@@ -83,6 +83,9 @@ const (
 type Change struct {
 	Kind     ChangeKind
 	Incident Incident
+	// Quiet: the module that made the change asked for no notification (NewIncident.Quiet,
+	// ResolveSystem); the notify hook skips it.
+	Quiet bool
 }
 
 // Hook reacts to a Change. It runs inside the transaction that made the change, so it can queue

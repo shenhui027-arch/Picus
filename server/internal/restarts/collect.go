@@ -1,0 +1,385 @@
+package restarts
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
+
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+	"picus/internal/kube"
+	"picus/internal/topology"
+	"picus/internal/topology/discover"
+)
+
+// edgeCursor is where the server stands with one Edge (restart_cursors.state).
+type edgeCursor struct {
+	Epoch string `json:"epoch"`
+	After uint64 `json:"after"`
+}
+
+// kubeCursor is the restart counters of one cluster as last read (restart_cursors.state).
+type kubeCursor struct {
+	// Containers maps "<namespace>/<pod>/<container>" to what was last seen of it.
+	Containers map[string]kubeSeen `json:"containers"`
+}
+
+type kubeSeen struct {
+	Restarts int32 `json:"restarts"`
+	// Open: the last record has no up time yet (the container was waiting); it is reported again,
+	// with the up time, once the container runs.
+	Open bool `json:"open,omitempty"`
+}
+
+// pullEdges asks every online Edge, edgeConcurrency at a time. An offline one is not asked; its
+// cursor's pulled_at stays behind, which Coverage reports as not_pulled.
+func (m *Module) pullEdges(ctx context.Context) {
+	list, err := m.devices.Devices(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("读取重启观察设备失败", "error", err)
+		}
+		return
+	}
+	keep := make([]string, 0, len(list))
+	var group errgroup.Group
+	group.SetLimit(edgeConcurrency)
+	for _, d := range list {
+		keep = append(keep, deviceHost(d.ID))
+		if d.Status != "online" || ctx.Err() != nil {
+			continue
+		}
+		group.Go(func() error {
+			if err := m.pullEdge(ctx, d); err != nil && ctx.Err() == nil {
+				m.log.Warn("拉取重启记录失败", "device_id", d.ID, "error", err)
+			}
+			return nil
+		})
+	}
+	_ = group.Wait()
+	if ctx.Err() == nil {
+		err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error { return forgetHosts(ctx, tx, "device:", keep) })
+		if err != nil && ctx.Err() == nil {
+			m.log.Warn("清理已移除设备的重启观察状态失败", "error", err)
+		}
+	}
+}
+
+// pullEdge reads one Edge up to date: up to maxPullsPerRound calls of restarts.list (callTimeout
+// each) from the stored cursor while the answer says More. Each answer is stored in one
+// transaction: every record (edgeRecord, linkNode, insertRecord, then raise for a new one), the
+// observers (saveObservers), the gaps (saveGaps), a buffer_lost gap of every form when Lost (from
+// the previous pulled_at to the oldest record of the answer, or now), and the cursor (Epoch, last
+// Seq; pulled_at = now).
+//
+// An "unsupported method" error stores edge_outdated observers for the three forms (detail the Edge
+// version) and touches the cursor's pulled_at, so that coverage says why; any other call error is
+// returned and stores nothing.
+func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
+	host := deviceHost(d.ID)
+	var cursor edgeCursor
+	pulledAt, _, err := loadCursor(ctx, m.pool, host, &cursor)
+	if err != nil {
+		return err
+	}
+	for range maxPullsPerRound {
+		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		raw, err := m.devices.Call(callCtx, d.ID, edgeproto.MethodRestartsList,
+			edgeproto.RestartsListParams{Epoch: cursor.Epoch, After: cursor.After})
+		cancel()
+		if err != nil {
+			if !strings.HasPrefix(err.Error(), "unsupported method") {
+				return err
+			}
+			return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+				observers := []edgeproto.RestartObserver{}
+				for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
+					observers = append(observers, edgeproto.RestartObserver{Form: form, Reason: "edge_outdated", Detail: d.EdgeVersion})
+				}
+				if err := saveObservers(ctx, tx, host, observers); err != nil {
+					return err
+				}
+				return touchCursor(ctx, tx, host)
+			})
+		}
+		var answer edgeproto.RestartsList
+		if err := json.Unmarshal(raw, &answer); err != nil {
+			return err
+		}
+		next := cursor
+		if answer.Epoch != next.Epoch {
+			next = edgeCursor{Epoch: answer.Epoch}
+		}
+		now := time.Now().UTC()
+		err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			for _, item := range answer.Records {
+				r := edgeRecord(d, item)
+				m.linkNode(ctx, &r)
+				stored, fresh, err := insertRecord(ctx, tx, r)
+				if err != nil {
+					return err
+				}
+				if err := m.raiseOrSettle(ctx, tx, stored, fresh); err != nil {
+					return err
+				}
+				next.After = item.Seq
+			}
+			if err := saveObservers(ctx, tx, host, answer.Observers); err != nil {
+				return err
+			}
+			gaps := append([]edgeproto.RestartGap{}, answer.Gaps...)
+			if answer.Lost {
+				until := now
+				for _, item := range answer.Records {
+					at := item.UpAt
+					if at == nil {
+						at = item.DownAt
+					}
+					if at != nil && at.Before(until) {
+						until = *at
+					}
+				}
+				for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
+					gaps = append(gaps, edgeproto.RestartGap{Form: form, From: pulledAt, To: until, Reason: "buffer_lost"})
+				}
+			}
+			if err := saveGaps(ctx, tx, host, gaps); err != nil {
+				return err
+			}
+			return saveCursor(ctx, tx, host, next)
+		})
+		if err != nil {
+			return err
+		}
+		cursor, pulledAt = next, now
+		if !answer.More {
+			break
+		}
+	}
+	return nil
+}
+
+// edgeRecord turns an Edge's record into a Record of device d: the object key of its form, the
+// device id, Attrs host (d.Name), and image, runtime, ports when set. Abnormal by abnormal().
+func edgeRecord(d devices.Device, r edgeproto.RestartRecord) Record {
+	out := Record{ObjectKey: r.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + r.Object, Form: r.Form,
+		DeviceID: &d.ID, Name: r.Name, Attrs: map[string]any{"host": d.Name}, DownAt: r.DownAt, UpAt: r.UpAt,
+		ExitCode: r.ExitCode, Signal: r.Signal, Reason: r.Reason, Trigger: r.Trigger, Restarts: r.Restarts,
+		Missed: r.Missed, GaveUp: r.GaveUp, Source: r.Source, Precision: r.Precision}
+	if r.Image != "" {
+		out.Attrs["image"] = r.Image
+	}
+	if r.Runtime != "" {
+		out.Attrs["runtime"] = r.Runtime
+	}
+	if len(r.Ports) > 0 {
+		out.Attrs["ports"] = r.Ports
+	}
+	out.Abnormal = abnormal(out)
+	return out
+}
+
+// nodeRefs are the topology nodes a record may be, best first: a container's own node (inside the
+// device's host), a systemd unit's or a process's middleware instance per listening port
+// ("tcp/<port>" inside the host), then the device's host node; a pod's workload
+// (discover.WorkloadKey, when the workload is known).
+func nodeRefs(r Record) []topology.NodeRef {
+	refs := []topology.NodeRef{}
+	switch r.Form {
+	case FormContainer:
+		if r.DeviceID != nil {
+			_, rest, _ := strings.Cut(r.ObjectKey, "/")
+			_, object, _ := strings.Cut(rest, "/")
+			refs = append(refs, topology.NodeRef{DeviceID: *r.DeviceID, Kind: "container", Key: object})
+		}
+	case FormSystemd, FormProcess:
+		if r.DeviceID != nil {
+			add := func(port uint16) {
+				refs = append(refs, topology.NodeRef{DeviceID: *r.DeviceID, Kind: "middleware", Key: "tcp/" + strconv.Itoa(int(port))})
+			}
+			switch ports := r.Attrs["ports"].(type) {
+			case []uint16:
+				for _, port := range ports {
+					add(port)
+				}
+			case []any:
+				for _, port := range ports {
+					if n, ok := port.(float64); ok {
+						add(uint16(n))
+					}
+				}
+			}
+		}
+	}
+	// A unit or process with no node of its own shows on its host.
+	if r.DeviceID != nil {
+		refs = append(refs, topology.NodeRef{Kind: "host", Key: discover.DeviceKey(*r.DeviceID)})
+	}
+	switch r.Form {
+	case FormPod:
+		namespace, _ := r.Attrs["namespace"].(string)
+		kind, _ := r.Attrs["workload_kind"].(string)
+		name, _ := r.Attrs["workload_name"].(string)
+		if r.ClusterID != nil && kind != "" && name != "" {
+			refs = append(refs, topology.NodeRef{Kind: "workload", Key: discover.WorkloadKey(*r.ClusterID, namespace, kind, name)})
+		}
+	}
+	return refs
+}
+
+// linkNode sets r.NodeID to the first of nodeRefs(r) the topology knows; a lookup failure leaves it
+// nil (logged).
+func (m *Module) linkNode(ctx context.Context, r *Record) {
+	refs := nodeRefs(*r)
+	if len(refs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	found, err := m.topology.ResolveNodes(ctx, refs)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("关联重启记录的拓扑节点失败", "object", r.ObjectKey, "error", err)
+		}
+		return
+	}
+	for _, ref := range refs {
+		if id, ok := found[ref]; ok {
+			r.NodeID = &id
+			return
+		}
+	}
+}
+
+// pullKube reads every cluster through k and stores, per cluster in one transaction, the records
+// kubeRecords makes (linkNode, insertRecord, raise for a new one), the pod observer (observable
+// unless the cluster could not be read: then its reason code, and nothing else changes), and the
+// cursor (pulled_at = now). Clusters no longer configured lose their observers and cursors.
+func (m *Module) pullKube(ctx context.Context, k Kube) {
+	clusters, err := k.Restarts(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("读取集群重启计数失败", "error", err)
+		}
+		return
+	}
+	keep := make([]string, 0, len(clusters))
+	for _, c := range clusters {
+		host := clusterHost(c.ClusterID)
+		keep = append(keep, host)
+		err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			o := edgeproto.RestartObserver{Form: FormPod, Observable: c.Err == nil}
+			if c.Err != nil {
+				o.Reason = c.Err.Code
+				return saveObservers(ctx, tx, host, []edgeproto.RestartObserver{o})
+			}
+			var prev kubeCursor
+			_, found, err := loadCursor(ctx, tx, host, &prev)
+			if err != nil {
+				return err
+			}
+			records, next := kubeRecords(c, prev, found)
+			for _, r := range records {
+				m.linkNode(ctx, &r)
+				stored, fresh, err := insertRecord(ctx, tx, r)
+				if err != nil {
+					return err
+				}
+				if err := m.raiseOrSettle(ctx, tx, stored, fresh); err != nil {
+					return err
+				}
+			}
+			if err := saveObservers(ctx, tx, host, []edgeproto.RestartObserver{o}); err != nil {
+				return err
+			}
+			return saveCursor(ctx, tx, host, next)
+		})
+		if err != nil && ctx.Err() == nil {
+			m.log.Warn("保存集群重启记录失败", "cluster_id", c.ClusterID, "error", err)
+		}
+	}
+	if ctx.Err() == nil {
+		err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error { return forgetHosts(ctx, tx, "kube:", keep) })
+		if err != nil && ctx.Err() == nil {
+			m.log.Warn("清理已移除集群的重启观察状态失败", "error", err)
+		}
+	}
+}
+
+// kubeRecords compares a cluster's containers with the last counters. found is false the first
+// time a cluster is read: every counter is only remembered, nothing is recorded (the restarts
+// before are not known well enough to alert on). After that, for each container:
+//
+//   - not seen before (a pod created since the last read): as if its counter went up from 0.
+//   - counter went up by d: one record. DownAt = LastTermination.FinishedAt, UpAt = StartedAt when
+//     running (else nil, and Open), ExitCode and Signal from LastTermination, Reason from its
+//     reason (OOMKilled -> oom-kill, Completed -> success, a signal -> signal, Error or anything
+//     else -> exit-code; unknown without LastTermination), Trigger auto, Restarts the counter,
+//     Missed d-1, Source kube, Precision exact (count_only when DownAt is unknown), Attrs namespace,
+//     pod, container, workload_kind, workload_name, host (the cluster's name).
+//   - counter unchanged, Open and now running: the same record again with its UpAt (the store
+//     fills it in), Open cleared.
+//
+// A record needs DownAt or UpAt; one that would have neither is not made. Containers no longer
+// listed are forgotten.
+func kubeRecords(c kube.ClusterRestarts, prev kubeCursor, found bool) ([]Record, kubeCursor) {
+	out, next := []Record{}, kubeCursor{Containers: map[string]kubeSeen{}}
+	for _, item := range c.Containers {
+		key := item.Namespace + "/" + item.Pod + "/" + item.Container
+		old := prev.Containers[key]
+		seen := kubeSeen{Restarts: item.Restarts}
+		delta := int(item.Restarts - old.Restarts)
+		pending := delta == 0 && old.Open
+		if found && (delta > 0 || pending) {
+			seen.Open = item.State != "running"
+			if delta > 0 || item.State == "running" {
+				count := int(item.Restarts)
+				r := Record{ObjectKey: podKey(c.ClusterID, item.Namespace, item.Pod, item.Container), Form: FormPod,
+					ClusterID: &c.ClusterID, Name: item.Pod + "/" + item.Container,
+					Attrs: map[string]any{"namespace": item.Namespace, "pod": item.Pod, "container": item.Container,
+						"workload_kind": item.WorkloadKind, "workload_name": item.WorkloadName, "host": c.Cluster},
+					Trigger: edgeproto.TriggerAuto, Reason: edgeproto.ReasonUnknown, Restarts: &count,
+					Missed: max(delta-1, 0), Source: SourceKube, Precision: edgeproto.PrecisionCountOnly}
+				if item.State == "running" {
+					r.UpAt = item.StartedAt
+				}
+				if term := item.LastTermination; term != nil {
+					r.DownAt = term.FinishedAt
+					exit := int(term.ExitCode)
+					r.ExitCode = &exit
+					if term.Signal != 0 {
+						names := []string{"", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM"}
+						r.Signal = strconv.Itoa(int(term.Signal))
+						if term.Signal > 0 && int(term.Signal) < len(names) {
+							r.Signal = names[term.Signal]
+						}
+					}
+					switch {
+					case term.Reason == "OOMKilled":
+						r.Reason = edgeproto.ReasonOOMKill
+					case term.Reason == "Completed":
+						r.Reason = edgeproto.ReasonSuccess
+					case term.Signal != 0:
+						r.Reason = edgeproto.ReasonSignal
+					default:
+						r.Reason = edgeproto.ReasonExitCode
+					}
+					if r.DownAt != nil {
+						r.Precision = edgeproto.PrecisionExact
+					}
+				}
+				if r.DownAt != nil || r.UpAt != nil {
+					r.Abnormal = abnormal(r)
+					out = append(out, r)
+				}
+			}
+		}
+		next.Containers[key] = seen
+	}
+	return out, next
+}

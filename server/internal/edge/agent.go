@@ -4,13 +4,15 @@
 // reports host facts and a heartbeat with basic usage figures, and answers the requests the server
 // sends down the tunnel: "ping", the read-only topology methods ("topology.observe",
 // "snmp.probe", "snmp.walk"), the read-only inspection ("inspect.run") and read-only Kubernetes
-// requests ("kube.get", forwarded only to the --kube-api address). The wire format lives in
-// package edgeproto.
+// requests ("kube.get", forwarded only to the --kube-api address). It also records every restart
+// of this machine's services, containers and bare processes, which the server pulls with
+// "restarts.list" (restarts.go). The wire format lives in package edgeproto.
 //
 // It never listens on a port. By default it does not execute commands the server sends: a request
 // only selects one of the built-in methods and carries data, never a program or arguments. Read-only,
-// the Edge starts two external programs with fixed arguments: lldpcli (what the LLDP daemon
-// already knows) and systemctl is-active (the service check of an inspection, using actionPath).
+// the Edge starts these external programs with fixed arguments: lldpcli (what the LLDP daemon
+// already knows), systemctl is-active (the service check of an inspection, using actionPath), and
+// for the restart records journalctl (following the system journal) and systemctl show.
 //
 // The machine's owner configures the scope of approved actions and certificate checks through
 // --allow-actions (the action master switch), --action-units, --action-clean-dirs and
@@ -92,6 +94,12 @@ type Agent struct {
 	// Containers is the owner's switch for listing this machine's containers; the zero value
 	// collects none.
 	Containers ContainerConfig
+	// StateDir holds the restart watchers' small state file (restarts.go); empty keeps it in memory.
+	StateDir string
+
+	// restarts holds the restart records until the server pulls them; set by defaults together
+	// with the default methods, and nil (no watchers) when a test supplies its own methods.
+	restarts *restartLog
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
 	// scoped Executor; an absent method is answered with "unsupported method: <name>".
@@ -145,6 +153,8 @@ func (a *Agent) defaults() {
 		a.methods[edgeproto.MethodTopologyObserve] = func(ctx context.Context, _ json.RawMessage) (any, error) {
 			return CollectTopology(ctx, containers), nil
 		}
+		a.restarts = newRestartLog()
+		a.methods[edgeproto.MethodRestartsList] = a.restarts.method
 	}
 	if a.spawn == nil {
 		a.spawn = startShell
@@ -175,6 +185,16 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.Log.Warn("--kube-api 是 http:// 地址：Kubernetes 令牌和集群数据在明文连接上传输，仅限可信内网")
 	}
 	CollectMetrics(ctx) // baseline: the first heartbeat should not be the average since boot
+	if a.restarts != nil {
+		// The watchers outlive every tunnel: a restart while the platform is unreachable is kept.
+		watchCtx, stopWatching := context.WithCancel(ctx)
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			watchRestarts(watchCtx, a.restarts, a.StateDir, a.Containers, a.Log)
+		}()
+		defer func() { stopWatching(); <-watched }()
+	}
 
 	backoff := a.MinBackoff
 	for {

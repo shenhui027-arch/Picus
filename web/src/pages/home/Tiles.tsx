@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import type { ComponentStatus } from '../../lib/session';
 import { Count, Swap } from '../../ui';
 import { cx } from '../../ui/cx';
+import { useRestartSummary } from '../restarts/api';
 import type { HomeAssets, HomeIncidents, HomeTodo } from './api';
 
 type Note = { text: string; tone?: 'bad' | 'warn' | 'quiet' } | null;
@@ -62,7 +63,9 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo }: {
   viewer: boolean;
   onTodo: () => void;
 }) {
-  const { t } = useTranslation('home');
+  const { t } = useTranslation(['home', 'restarts']);
+  // Objects that restarted abnormally in the last day: a quiet note on the hosts, never a tile of its own.
+  const restarted = (useRestartSummary(24).data?.objects ?? []).filter(object => object.abnormal > 0).length;
 
   // A block counts as unread when the request failed with nothing kept, or the server could not read its source.
   const active = incidents.data ? (incidents.data.state === 'ok' ? incidents.data : null) : incidents.isError ? null : undefined;
@@ -113,7 +116,7 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo }: {
         note={hosts?.state === 'ok' && hosts.bad + hosts.warn > 0 ? {
           text: [hosts.bad > 0 && t('notes.offline', { count: hosts.bad }), hosts.warn > 0 && t('notes.load', { count: hosts.warn })].filter(Boolean).join(' · '),
           tone: 'warn',
-        } : null}
+        } : restarted > 0 ? { text: t('restarts:home.note', { count: restarted }), tone: 'warn' } : null}
       />
       {last}
     </div>

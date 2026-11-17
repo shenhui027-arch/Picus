@@ -1,0 +1,186 @@
+// Package restarts keeps a record of every time a systemd service, a container, a Kubernetes pod's
+// container or a bare process went down and came back (or was given up on): when it went down,
+// when it came back, how (exit code, signal, OOM, ...), what brought it back (the service manager,
+// a person) and how sure the times are. A crash restart policy hides between two looks is never
+// silent: an abnormal restart opens an incident even when the object came straight back.
+//
+// Where records come from (collect.go):
+//
+//   - Edges: every interval the server asks each online Edge for the records it has not taken yet
+//     (restarts.list, edgeproto/restarts.go), together with whether each form can be observed there
+//     and the stretches it could not. An Edge too old for the method counts as "cannot observe".
+//   - Kubernetes: the pods of every configured cluster (package kube); a container's restart
+//     counter that went up is a restart, its last termination says when and why.
+//
+// Records are idempotent: one restart of one object is one row however often it is reported (by
+// its up time, or by its down time while it did not come back). Whether a host's form could be
+// observed is kept apart (observers, gaps, the time it was last read), so that a quiet stretch can
+// be told "no restart" from "could not see" (Coverage).
+package restarts
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/config"
+	"picus/internal/devices"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/kube"
+	"picus/internal/topology"
+)
+
+// Devices is what the module needs from package devices.
+type Devices interface {
+	Devices(ctx context.Context) ([]devices.Device, error)
+	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
+}
+
+// Kube is what the module needs from package kube.
+type Kube interface {
+	Restarts(ctx context.Context) ([]kube.ClusterRestarts, error)
+}
+
+// Topology is what the module needs from package topology.
+type Topology interface {
+	ResolveNodes(ctx context.Context, refs []topology.NodeRef) (map[topology.NodeRef]int64, error)
+}
+
+// Incidents is what the module needs from package incidents.
+type Incidents interface {
+	Open(ctx context.Context, tx pgx.Tx, in incidents.NewIncident) (incidents.Incident, error)
+	ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text string, quiet bool) error
+	Incident(ctx context.Context, id int64) (incidents.Incident, error)
+}
+
+const (
+	// pullInterval paces the Edges and the clusters.
+	pullInterval = 30 * time.Second
+	// edgeConcurrency is how many Edges are asked at once; callTimeout bounds one call.
+	edgeConcurrency = 8
+	callTimeout     = 15 * time.Second
+	// maxPullsPerRound bounds the calls to one Edge in one round when it keeps answering More.
+	maxPullsPerRound = 10
+	// incidentAge: a record whose restart is older than this when it arrives (the first read of a
+	// cluster, an Edge back after days) is kept without an incident.
+	incidentAge = 24 * time.Hour
+	pruneEvery  = 24 * time.Hour
+)
+
+// Options configure the module.
+type Options struct {
+	Config config.Restarts
+	// Location is the site's time zone, in which incident texts give times.
+	Location *time.Location
+	// Interval paces the background pulls; 0 runs none (tests call round themselves).
+	Interval time.Duration
+}
+
+// Module serves /api/v1/restarts and pulls records in the background.
+type Module struct {
+	pool      *pgxpool.Pool
+	devices   Devices
+	topology  Topology
+	incidents Incidents
+	opts      Options
+	log       *slog.Logger
+
+	mu   sync.Mutex
+	kube Kube // nil: no clusters; guarded by mu
+
+	lastPrune time.Time // touched by the loop only
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// New starts the background loop unless opts.Interval is 0.
+func New(pool *pgxpool.Pool, devicesModule Devices, topologyModule Topology, incidentService Incidents, opts Options, log *slog.Logger) *Module {
+	ctx, cancel := context.WithCancel(context.Background())
+	if opts.Location == nil {
+		opts.Location = time.UTC
+	}
+	m := &Module{pool: pool, devices: devicesModule, topology: topologyModule, incidents: incidentService, opts: opts, log: log,
+		ctx: ctx, cancel: cancel}
+	if opts.Interval > 0 {
+		m.wg.Add(1)
+		go m.loop()
+	}
+	return m
+}
+
+// DefaultInterval is the interval main uses.
+const DefaultInterval = pullInterval
+
+// UseKube adds the Kubernetes clusters as a source.
+func (m *Module) UseKube(k Kube) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kube = k
+}
+
+func (m *Module) kubeSource() Kube {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.kube
+}
+
+// Stop ends the background loop and waits for the round in progress, at most until ctx ends.
+func (m *Module) Stop(ctx context.Context) {
+	m.cancel()
+	done := make(chan struct{})
+	go func() { m.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// loop runs a round every opts.Interval until Stop, the first one right away.
+func (m *Module) loop() {
+	defer m.wg.Done()
+	tick := time.NewTicker(m.opts.Interval)
+	defer tick.Stop()
+	for {
+		m.round(m.ctx)
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// round pulls the Edges and the clusters side by side, and prunes once every pruneEvery.
+func (m *Module) round(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); m.pullEdges(ctx) }()
+	if k := m.kubeSource(); k != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); m.pullKube(ctx, k) }()
+	}
+	wg.Wait()
+	if ctx.Err() == nil && time.Since(m.lastPrune) >= pruneEvery {
+		if err := m.prune(ctx); err != nil {
+			if ctx.Err() == nil {
+				m.log.Warn("清理过期重启记录失败", "error", err)
+			}
+		} else {
+			m.lastPrune = time.Now()
+		}
+	}
+}
+
+func (m *Module) Register(r *httpapi.Router) {
+	r.Handle("GET /api/v1/restarts", "viewer", m.listHandler)
+	r.Handle("GET /api/v1/restarts/summary", "viewer", m.summaryHandler)
+	r.Handle("GET /api/v1/restarts/observers", "viewer", m.observersHandler)
+}

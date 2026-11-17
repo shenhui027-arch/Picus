@@ -18,6 +18,13 @@
 # container runtime's socket (--container-socket, or the first of the usual places that exists). The
 # Edge joins the socket's group to reach it, and whoever can use that socket can usually do anything
 # the runtime can (for Docker, that amounts to root).
+# Restart records: the Edge follows the system journal to record every time a service goes down and
+# is brought back, so it joins the systemd-journal group when there is one (journal readers see the
+# logs of every service). --restart-hooks <list> (off by default; units, a trailing *, or "all")
+# also installs the picus restart hook into those units: a drop-in picus-restart-hook.conf beside
+# each unit (one service.d drop-in for "all" on systemd 244+) whose ExecStartPost=/ExecStopPost=
+# lines record each start and stop in the journal; the units themselves are not edited. Running the
+# script without --restart-hooks removes every hook drop-in again.
 # The Edge always holds CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH to tell which process (on the host or
 # in a container) holds each listening socket: whoever takes the Edge process over can read any file
 # and inspect any process. Nothing the Edge starts holds them.
@@ -48,6 +55,7 @@ TERMINAL_MAX_FILE_MB=""
 TERMINAL_MAX_WINDOW_MB=""
 COLLECT_CONTAINERS=""
 CONTAINER_SOCKET=""
+RESTART_HOOKS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --server) [ $# -ge 2 ] || { echo "--server 需要一个参数" >&2; exit 2; }; SERVER="$2"; shift 2 ;;
@@ -67,6 +75,7 @@ while [ $# -gt 0 ]; do
     --terminal-max-window-mb) [ $# -ge 2 ] || { echo "--terminal-max-window-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_WINDOW_MB="$2"; shift 2 ;;
     --collect-containers) COLLECT_CONTAINERS=1; shift ;;
     --container-socket) [ $# -ge 2 ] || { echo "--container-socket 需要一个参数" >&2; exit 2; }; CONTAINER_SOCKET="$2"; shift 2 ;;
+    --restart-hooks) [ $# -ge 2 ] || { echo "--restart-hooks 需要一个参数" >&2; exit 2; }; RESTART_HOOKS="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -546,6 +555,118 @@ if [ -n "$ALLOW_TERMINAL" ]; then
 要放宽或关闭，由这台机器的主人修改 /etc/systemd/system/picus-edge.service 或重新运行安装脚本。"
 fi
 
+# ---- Restart records (journal access and the optional restart hook) ----
+# The Edge reads the system journal as picus-edge, through the systemd-journal group (programs it
+# starts hold none of its capabilities). SupplementaryGroups= adds up across lines, so this joins
+# whatever group container collection added. Before systemd 229 the Edge starts as root and keeps
+# the unit's supplementary groups when it switches to picus-edge (--run-as).
+RESTART_NOTE=""
+if LC_ALL=C grep -q '^systemd-journal:' /etc/group; then
+  GROUPS_LINE="${GROUPS_LINE}# Restart records: reading the system journal.
+SupplementaryGroups=systemd-journal
+"
+else
+  RESTART_NOTE="系统没有 systemd-journal 组，Edge 无法读取系统日志，控制台会将这台机器的服务显示为「无法观察重启」。"
+fi
+
+RESTART_HOOKS=$(printf '%s\n' "$RESTART_HOOKS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+if [ "$RESTART_HOOKS" != all ]; then
+  RESTART_HOOKS=$(normalize_list "$RESTART_HOOKS" unit)
+  case ",$RESTART_HOOKS," in
+    *,all,*) echo "all 必须单独使用，不能与服务单元清单混用。" >&2; exit 2 ;;
+  esac
+fi
+
+# Resolve every name before removing or writing any hook drop-in.
+RESTART_UNITS=""
+RESTART_COUNT=0
+if [ -n "$RESTART_HOOKS" ]; then
+  if ! RESTART_FILES=$(timeout 15 systemctl list-unit-files --type=service --no-legend); then
+    echo "无法列出服务单元，未更改重启钩子。" >&2
+    exit 1
+  fi
+  RESTART_FILES=$(printf '%s\n' "$RESTART_FILES" | awk 'NF { print $1 }')
+  if [ "$RESTART_HOOKS" = all ] && [ "$SYSTEMD_VERSION" -ge 244 ]; then
+    RESTART_COUNT=$(printf '%s\n' "$RESTART_FILES" | awk 'NF { n++ } END { print n+0 }')
+  else
+    restart_remaining=$RESTART_HOOKS
+    while [ -n "$restart_remaining" ]; do
+      restart_pattern=${restart_remaining%%,*}
+      case "$restart_remaining" in
+        *,*) restart_remaining=${restart_remaining#*,} ;;
+        *) restart_remaining="" ;;
+      esac
+      case "$restart_pattern" in
+        all) restart_pattern='*' ;;
+        *\*) ;;
+        *)
+          case "$restart_pattern" in *.service) ;; *) restart_pattern=$restart_pattern.service ;; esac
+          if ! printf '%s\n' "$RESTART_FILES" | LC_ALL=C grep -Fxq -- "$restart_pattern"; then
+            echo "服务单元没有对应的单元文件：$restart_pattern" >&2
+            exit 2
+          fi
+          ;;
+      esac
+      for restart_unit in $RESTART_FILES; do
+        case "$restart_unit" in $restart_pattern) ;; *) continue ;; esac
+        restart_lower=$(printf '%s' "$restart_unit" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+        case "$restart_lower" in
+          systemd-* | dbus* | getty@* | picus-edge* | emergency.service | rescue.service) continue ;;
+        esac
+        case ",$RESTART_UNITS," in *,"$restart_unit",*) continue ;; esac
+        RESTART_UNITS=${RESTART_UNITS:+$RESTART_UNITS,}$restart_unit
+        RESTART_COUNT=$((RESTART_COUNT + 1))
+      done
+    done
+  fi
+fi
+
+remove_restart_hooks() {
+  for restart_hook in /etc/systemd/system/service.d/picus-restart-hook.conf /etc/systemd/system/*.service.d/picus-restart-hook.conf; do
+    if [ -e "$restart_hook" ] || [ -L "$restart_hook" ]; then
+      rm -f "$restart_hook"
+      rmdir "${restart_hook%/*}" 2>/dev/null || true
+    fi
+  done
+}
+remove_restart_hooks
+if [ -n "$RESTART_HOOKS" ]; then
+  cat > "$TMP" <<EOF
+# Written by the picus-edge installer (--restart-hooks): records each start and stop of this
+# service in the journal for Picus. Rerun the installer without --restart-hooks to remove it.
+[Service]
+ExecStartPost=-$BIN restart-hook start %n
+ExecStopPost=-$BIN restart-hook stop %n
+EOF
+  if [ "$RESTART_HOOKS" = all ] && [ "$SYSTEMD_VERSION" -ge 244 ]; then
+    install -d -m 0755 /etc/systemd/system/service.d
+    install -m 0644 "$TMP" /etc/systemd/system/service.d/picus-restart-hook.conf
+  else
+    restart_remaining=$RESTART_UNITS
+    while [ -n "$restart_remaining" ]; do
+      restart_unit=${restart_remaining%%,*}
+      case "$restart_remaining" in
+        *,*) restart_remaining=${restart_remaining#*,} ;;
+        *) restart_remaining="" ;;
+      esac
+      install -d -m 0755 "/etc/systemd/system/$restart_unit.d"
+      install -m 0644 "$TMP" "/etc/systemd/system/$restart_unit.d/picus-restart-hook.conf"
+    done
+  fi
+fi
+if ! timeout 15 systemctl daemon-reload; then
+  remove_restart_hooks
+  timeout 15 systemctl daemon-reload || true
+  echo "重新加载 systemd 配置失败，重启钩子已全部移除，没有留下已安装的钩子。" >&2
+  exit 1
+fi
+if [ -n "$RESTART_HOOKS" ]; then
+  RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
+}重启钩子已覆盖 $RESTART_COUNT 个服务单元，将在各单元下一次启动、停止时生效；daemon-reload 不会重启服务，服务原有的单元文件没有改动。不带 --restart-hooks 重新运行安装脚本即可移除。"
+fi
+# SELinux: the hook runs the picus-edge binary (bin_t) in the unit's own domain and only writes to
+# the standard output systemd gave the unit; a domain not allowed to run it fails the "-" line only.
+
 
 # BEGIN render_unit (the server's tests run this function on its own)
 # render_unit <systemd version> prints the unit from USER_NAME, BIN, STATE, EXEC_ARGS, RW_PATHS,
@@ -738,3 +859,4 @@ echo "完成。这台机器很快会出现在控制台的「全部设备」里�
 echo "picus-edge 持有 CAP_SYS_PTRACE 和 CAP_DAC_READ_SEARCH，用来识别监听端口属于哪个进程（含容器里的进程），从而识别数据库与中间件；能控制这个进程的人可以读任意文件、查看任意进程，它启动的程序都不持有这两项能力。"
 [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
 [ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"
+[ -z "$RESTART_NOTE" ] || printf '%s\n' "$RESTART_NOTE"

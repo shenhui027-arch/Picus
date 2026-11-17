@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, InfoTip, StatusPill, Table, TBody, Td, Th, THead, Tr, type Tone } from '../../ui';
+import { byObject, restartDays, useRestarts } from '../restarts/api';
+import { markOf, RestartMark } from '../restarts/RestartMark';
 import { useHostContainers, type ContainerPort, type HostContainers } from './api';
 import { formatAt } from './format';
 
@@ -59,6 +61,8 @@ export function ContainersPanel({ deviceId, timezone }: { deviceId: number; time
   const query = useHostContainers(deviceId);
   const data = query.data;
   const [expanded, setExpanded] = useState(false);
+  // The host's restart records, shared with its restarts panel: each container carries its own count.
+  const restarts = byObject(useRestarts({ deviceIds: [deviceId] }).data?.items);
   const all = data?.items ?? [];
   const items = expanded ? all : all.slice(0, previewRows);
   return (
@@ -107,7 +111,10 @@ export function ContainersPanel({ deviceId, timezone }: { deviceId: number; time
               {items.map(item => (
                 <Tr key={item.id}>
                   <Td className="max-w-[180px]">
-                    <span title={item.container_id} className="block truncate font-mono text-xs font-medium text-fg">{item.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span title={item.container_id} className="truncate font-mono text-xs font-medium text-fg">{item.name}</span>
+                      <RestartMark mark={markOf(restarts.get(`container/${deviceId}/${item.container_id}`))} days={restartDays} />
+                    </span>
                     {item.pod && <span className="block truncate text-xs text-muted" title={`${item.namespace}/${item.pod}`}>{item.namespace ? `${item.namespace}/${item.pod}` : item.pod}</span>}
                   </Td>
                   <Td className="max-w-[200px]">

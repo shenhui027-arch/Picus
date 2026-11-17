@@ -1,0 +1,285 @@
+package edge
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"picus/internal/edgeproto"
+)
+
+// Restart records (edgeproto/restarts.go): every time a systemd service, a container or a bare
+// listening process on this machine goes down and comes back, the Edge keeps one record, however
+// fast it came back, so a crash that restart policy hides between two looks is never silent.
+//
+// Three watchers run for the Agent's whole life, independent of the tunnel:
+//
+//	restarts_journal.go   the system journal: the service manager's own messages about units, and the
+//	                      lines of the picus restart hook (restarthook.go) where the owner installed it
+//	restarts_docker.go    the Docker Engine API's event stream (Docker, Podman), when the owner
+//	                      turned container collection on; restart counters fill in what events miss
+//	restarts_process.go   the listening processes no service manager or runtime owns
+//
+// Records wait in a bounded buffer under a sequence number until the server pulls them with
+// restarts.list. Nothing here is steered by the server: restarts.list only says which records the
+// server already has.
+//
+// A small state file in the state directory (restarts.json) carries, across Edge restarts, when the
+// Edge was last running and up to when the server had taken every record: the journal and the event
+// stream are read back from there, and what cannot be read back is reported as a gap.
+
+const (
+	restartStateFile = "restarts.json"
+	// restartAliveEvery is how often the state file is brought up to date.
+	restartAliveEvery = 30 * time.Second
+	// restartReplayMargin is read back before the resume point: records the server may have missed
+	// come again, and the server keeps one of each.
+	restartReplayMargin = time.Minute
+)
+
+// restartLog is the Edge's bounded memory of restart records, shared by the watchers and the
+// restarts.list method. Safe for concurrent use.
+type restartLog struct {
+	epoch string // random, fixed for the process; a new epoch tells the server to start over
+
+	mu      sync.Mutex
+	seq     uint64                    // the last Seq handed out
+	records []edgeproto.RestartRecord // Seq order, at most edgeproto.MaxRestartBuffer
+	// dropped is the highest Seq dropped from the front of a full buffer; 0 when none was.
+	dropped   uint64
+	observers map[string]edgeproto.RestartObserver // by form
+	gaps      []edgeproto.RestartGap               // oldest first, at most edgeproto.MaxRestartGaps
+	// acked is called with the time of a restarts.list that confirmed the server has every record
+	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
+	// under mu (watchRestarts sets it while the tunnel may already ask).
+	acked func(at time.Time)
+}
+
+// newRestartLog returns an empty log under a fresh random epoch (16 hex characters).
+func newRestartLog() *restartLog {
+	var epoch [8]byte
+	rand.Read(epoch[:])
+	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{}}
+}
+
+// add appends r under the next Seq (overwriting r.Seq), dropping the oldest record when the buffer
+// is full.
+func (l *restartLog) add(r edgeproto.RestartRecord) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seq++
+	r.Seq = l.seq
+	if len(l.records) == edgeproto.MaxRestartBuffer {
+		l.dropped = l.records[0].Seq
+		copy(l.records, l.records[1:])
+		l.records[len(l.records)-1] = r
+	} else {
+		l.records = append(l.records, r)
+	}
+}
+
+// observe replaces what is known of o.Form.
+func (l *restartLog) observe(o edgeproto.RestartObserver) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.observers[o.Form] = o
+}
+
+// gap remembers g, keeping the newest edgeproto.MaxRestartGaps.
+func (l *restartLog) gap(g edgeproto.RestartGap) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.gaps) == edgeproto.MaxRestartGaps {
+		copy(l.gaps, l.gaps[1:])
+		l.gaps[len(l.gaps)-1] = g
+	} else {
+		l.gaps = append(l.gaps, g)
+	}
+}
+
+// list answers restarts.list. Under the same epoch it returns the records after p.After; under
+// another (or "") every record. At most edgeproto.MaxRestartsPerCall records, More when others
+// follow. Lost is set when a record after p.After was dropped (p.After < dropped, same epoch), or,
+// for a new epoch, when anything was dropped. Observers are sorted by form; Gaps are all of them.
+// Records, Observers and Gaps are never nil. When the server has every record (same epoch,
+// p.After == the last Seq) it calls acked(now) outside the lock.
+func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList {
+	l.mu.Lock()
+	out := edgeproto.RestartsList{Epoch: l.epoch, Records: []edgeproto.RestartRecord{},
+		Observers: []edgeproto.RestartObserver{}, Gaps: append([]edgeproto.RestartGap{}, l.gaps...)}
+	same := p.Epoch == l.epoch
+	out.Lost = l.dropped > 0 && (!same || p.After < l.dropped)
+	for _, r := range l.records {
+		if same && r.Seq <= p.After {
+			continue
+		}
+		if len(out.Records) == edgeproto.MaxRestartsPerCall {
+			out.More = true
+			break
+		}
+		out.Records = append(out.Records, r)
+	}
+	for _, o := range l.observers {
+		out.Observers = append(out.Observers, o)
+	}
+	acked := l.acked
+	complete := same && p.After == l.seq
+	l.mu.Unlock()
+	sort.Slice(out.Observers, func(i, j int) bool { return out.Observers[i].Form < out.Observers[j].Form })
+	if complete && acked != nil {
+		acked(time.Now().UTC())
+	}
+	return out
+}
+
+// method is the restarts.list handler. Empty params mean the zero RestartsListParams.
+func (l *restartLog) method(_ context.Context, raw json.RawMessage) (any, error) {
+	var p edgeproto.RestartsListParams
+	if len(raw) > 0 {
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	return l.list(p), nil
+}
+
+// restartState is what restarts.json holds.
+type restartState struct {
+	// Alive is the last time this Edge was known running (written every restartAliveEvery).
+	Alive time.Time `json:"alive"`
+	// Acked is a time before which the server had taken every record of the last epoch.
+	Acked time.Time `json:"acked"`
+	// Containers are the restart counters last seen, by container id.
+	Containers map[string]int `json:"containers,omitempty"`
+}
+
+// restartStore keeps restartState in memory and in the state file. An empty dir keeps it in memory
+// only (tests, an Edge without a state directory).
+type restartStore struct {
+	path string
+
+	mu sync.Mutex
+	st restartState
+}
+
+// loadRestartState reads the state file; a missing or unreadable file is the zero state.
+func loadRestartState(dir string) *restartStore {
+	s := &restartStore{}
+	if dir != "" {
+		s.path = filepath.Join(dir, restartStateFile)
+		if data, err := os.ReadFile(s.path); err == nil {
+			var st restartState
+			if json.Unmarshal(data, &st) == nil {
+				s.st = st
+			}
+		}
+	}
+	return s
+}
+
+// get returns a copy of the state (Containers copied too).
+func (s *restartStore) get() restartState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.st
+	if st.Containers != nil {
+		st.Containers = make(map[string]int, len(s.st.Containers))
+		for id, n := range s.st.Containers {
+			st.Containers[id] = n
+		}
+	}
+	return st
+}
+
+// update changes the state under the lock and writes the file atomically (temporary file in the
+// same directory, mode 0600, rename). A write failure is returned; the state in memory stays changed.
+func (s *restartStore) update(fn func(*restartState)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.st)
+	if s.path == "" {
+		return nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(s.path), ".restarts-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(s.st)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), s.path)
+}
+
+// resumeFrom is where the journal and the event stream are read back from after a start: a margin
+// before the earlier of Alive and Acked; zero when the Edge never ran here before (nothing is read back).
+func (st restartState) resumeFrom() time.Time {
+	if st.Alive.IsZero() {
+		return time.Time{}
+	}
+	from := st.Alive
+	if !st.Acked.IsZero() && st.Acked.Before(from) {
+		from = st.Acked
+	}
+	return from.Add(-restartReplayMargin)
+}
+
+// watchRestarts runs the restart watchers until ctx ends. It loads the state file from dir, reports
+// the Edge's own downtime (prev.Alive to now) as an edge_down gap of the process form (bare
+// processes cannot be read back), starts watchJournal, watchContainers (with containers) and
+// watchProcesses, and every restartAliveEvery writes Alive = now. acked moves Acked forward.
+func watchRestarts(ctx context.Context, l *restartLog, dir string, containers ContainerConfig, log *slog.Logger) {
+	store := loadRestartState(dir)
+	prev, now := store.get(), time.Now().UTC()
+	if !prev.Alive.IsZero() && prev.Alive.Before(now) {
+		l.gap(edgeproto.RestartGap{Form: edgeproto.FormProcess, From: prev.Alive, To: now, Reason: "edge_down"})
+	}
+	save := func(fn func(*restartState)) {
+		if err := store.update(fn); err != nil {
+			log.Warn("保存重启观察状态失败", "error", err)
+		}
+	}
+	l.mu.Lock()
+	l.acked = func(at time.Time) {
+		save(func(st *restartState) {
+			if at.After(st.Acked) {
+				st.Acked = at
+			}
+		})
+	}
+	l.mu.Unlock()
+	from := prev.resumeFrom()
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); watchJournal(ctx, l, from, log) }()
+	go func() { defer wg.Done(); watchContainers(ctx, l, store, containers, from, log) }()
+	go func() { defer wg.Done(); watchProcesses(ctx, l) }()
+	save(func(st *restartState) { st.Alive = now })
+	tick := time.NewTicker(restartAliveEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			save(func(st *restartState) { st.Alive = time.Now().UTC() })
+			return
+		case at := <-tick.C:
+			save(func(st *restartState) { st.Alive = at.UTC() })
+		}
+	}
+}
