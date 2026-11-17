@@ -370,7 +370,8 @@
       "loopback_only": "It listens on loopback only",
       "edge_unavailable": "The Edge data of its host could not be read",
       "no_host": "Which host it runs on is not known",
-      "not_tcp": "Not a TCP service, so listening ports cannot tell"
+      "not_tcp": "Not a TCP service, so listening ports cannot tell",
+      "in_container": "Listens only inside a container whose port is not published on the host (or container collection is off, so the mapping is unknown); the host's listening ports cannot tell"
     },
     "jump": {
       "metrics": "Metrics",

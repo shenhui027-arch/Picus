@@ -143,43 +143,108 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 	return b.finish()
 }
 
-// hostListeners records every listening socket on the host node and makes a middleware node for
-// each one whose process is recognized.
+// hostListeners records every listening socket of the host on its node and makes a middleware
+// node for each one whose process is recognized.
+//
+// A socket inside a container's own network namespace (Listener.Container) is the host's socket
+// on every port the runtime publishes it on (the container list says which), as that is where it
+// is reached; it is recorded and recognized as such, and its middleware also runs on the container.
+// Unpublished, or with no container list to tell, it is reachable inside the container's networks
+// only: its middleware is keyed by the container as well and not recorded among the host's sockets.
 func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation) {
 	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
 	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
 	if seen.Listeners == nil {
 		return // not read: the attribute stays as it was rather than becoming "nothing listens"
 	}
-	ls := slices.Clone(seen.Listeners)
+	var ls, inside []edgeproto.Listener
+	for _, l := range seen.Listeners {
+		if l.Container == "" {
+			ls = append(ls, l)
+		} else if published := publishedListeners(seen.Containers, l); len(published) > 0 {
+			ls = append(ls, published...)
+		} else {
+			inside = append(inside, l)
+		}
+	}
 	slices.SortFunc(ls, func(x, y edgeproto.Listener) int {
 		return cmp.Or(strings.Compare(x.Protocol, y.Protocol), cmp.Compare(x.Port, y.Port),
-			strings.Compare(x.Address, y.Address), strings.Compare(x.Process, y.Process))
+			strings.Compare(x.Address, y.Address), strings.Compare(x.Process, y.Process), strings.Compare(x.Container, y.Container))
 	})
 	ls = slices.CompactFunc(ls, func(x, y edgeproto.Listener) bool {
-		return x.Protocol == y.Protocol && x.Port == y.Port && x.Address == y.Address && x.Process == y.Process
+		return x.Protocol == y.Protocol && x.Port == y.Port && x.Address == y.Address && x.Process == y.Process && x.Container == y.Container
 	})
 	attr := make([]map[string]any, 0, len(ls))
 	for _, l := range ls {
-		attr = append(attr, map[string]any{"protocol": l.Protocol, "address": l.Address, "port": int(l.Port), "process": l.Process})
+		entry := map[string]any{"protocol": l.Protocol, "address": l.Address, "port": int(l.Port), "process": l.Process}
+		if l.Container != "" {
+			entry["container"] = l.Container
+		}
+		attr = append(attr, entry)
 		subtype, _, ok := MiddlewareForProcess(l.Process)
 		if !ok {
 			continue
 		}
 		key := l.Protocol + "/" + strconv.Itoa(int(l.Port))
-		ref := "mw:" + key
-		addr := l.Address
-		if a, ok := parseIP(l.Address); ok {
-			addr = netip.AddrPortFrom(a, l.Port).String()
-		} else {
-			addr = l.Address + ":" + strconv.Itoa(int(l.Port))
-		}
-		b.node(Node{Ref: ref, Kind: KindMiddleware, Key: key, Owner: self.Ref,
-			Name:  fmt.Sprintf("%s@%s:%d", subtype, host.Name, l.Port),
-			Attrs: map[string]any{AttrSubtype: subtype, AttrAddress: addr}})
-		b.edge(ref, self.Ref, RunsOn, map[string]any{"via": "listen", "port": int(l.Port), "process": l.Process})
+		listenerMiddleware(b, self, "mw:"+key, key, subtype, fmt.Sprintf("%s@%s:%d", subtype, host.Name, l.Port), l)
 	}
 	self.Attrs["listeners"] = attr
+
+	for _, l := range inside {
+		subtype, _, ok := MiddlewareForProcess(l.Process)
+		if !ok {
+			continue
+		}
+		where := l.Container[:min(len(l.Container), containerIDPrefix)]
+		for _, c := range seen.Containers {
+			if c.ID == l.Container && c.Name != "" {
+				where = c.Name
+			}
+		}
+		key := l.Protocol + "/" + strconv.Itoa(int(l.Port)) + "/" + l.Container
+		listenerMiddleware(b, self, "mw:"+key, key, subtype, fmt.Sprintf("%s@%s:%d", subtype, where, l.Port), l)
+	}
+}
+
+// listenerMiddleware adds the middleware node of a recognized listener, running on the host and,
+// for a socket of a container, on the container too when the container list has it.
+func listenerMiddleware(b *builder, self *Node, ref, key, subtype, name string, l edgeproto.Listener) {
+	addr := l.Address + ":" + strconv.Itoa(int(l.Port))
+	if a, ok := parseIP(l.Address); ok {
+		addr = netip.AddrPortFrom(a, l.Port).String()
+	}
+	b.node(Node{Ref: ref, Kind: KindMiddleware, Key: key, Owner: self.Ref, Name: name,
+		Attrs: map[string]any{AttrSubtype: subtype, AttrAddress: addr}})
+	detail := map[string]any{"via": "listen", "port": int(l.Port), "process": l.Process}
+	if l.Container != "" {
+		detail["container"] = l.Container
+	}
+	b.edge(ref, self.Ref, RunsOn, detail)
+	if container := "ct:" + l.Container; l.Container != "" && b.has(container) {
+		b.edge(ref, container, RunsOn, map[string]any{"via": "listen", "port": int(l.Port), "process": l.Process})
+	}
+}
+
+// publishedListeners are a container's socket as the host's, one per port the runtime publishes
+// it on: the host's address and port, the container's process.
+func publishedListeners(containers []edgeproto.Container, l edgeproto.Listener) []edgeproto.Listener {
+	var out []edgeproto.Listener
+	for _, c := range containers {
+		if c.ID != l.Container {
+			continue
+		}
+		for _, p := range c.Ports {
+			if p.HostPort == 0 || p.Protocol != l.Protocol || p.ContainerPort != l.Port {
+				continue
+			}
+			address := p.HostIP
+			if address == "" {
+				address = "0.0.0.0"
+			}
+			out = append(out, edgeproto.Listener{Protocol: l.Protocol, Address: address, Port: p.HostPort, PID: l.PID, Process: l.Process, Container: l.Container})
+		}
+	}
+	return out
 }
 
 // lldpNeighborNode is the weak node of a device known only from its LLDP announcement, with the

@@ -308,3 +308,19 @@ func TestServiceByID(t *testing.T) {
 		t.Error("a middleware node read as a service")
 	}
 }
+
+// An instance that listens only inside a container is not judged by the host's listening ports,
+// whatever they hold; its port and protocol still read from its key.
+func TestMiddlewareInContainerLiveness(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "docker-01", 0)
+	f.node(2, "middleware", "mysql@db:3306", 1)
+	n := &f.snap.nodes[len(f.snap.nodes)-1]
+	n.Key, n.Attrs["subtype"] = "tcp/3306/"+strings.Repeat("e", 64), "mysql"
+	f.edge(20, 2, 1, "runs_on", map[string]any{"via": "listen", "process": "mysqld"}, 0)
+	a := newAssets(build(f.snap, staleAfter, true, false), nil, func(string, int) (string, string) { return "ok", "" }, statusData{})
+	m, ok := a.MiddlewareByID(2)
+	if !ok || m.Port != 3306 || m.Protocol != "tcp" || m.Host == nil || m.Liveness != LivenessUnknown || m.LivenessReason != LivenessInContainer || m.Process != "mysqld" {
+		t.Errorf("in-container instance = %+v", m)
+	}
+}
