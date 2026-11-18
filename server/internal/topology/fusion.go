@@ -420,9 +420,11 @@ func (v *fusionView) describe(p path) incidents.Link {
 		link.Kind = incidents.LinkSharedDependency
 		for i, dir := range p.dirs[:len(p.dirs)-1] {
 			if dir == 1 && p.dirs[i+1] == -1 {
-				switch v.g.nodes[p.nodes[i+1]].kind() {
+				kind := v.g.nodes[p.nodes[i+1]].kind()
+				switch kind {
 				case string(discover.KindHost), string(discover.KindContainer):
 					link.Kind = incidents.LinkCoLocated
+					link.NodeKind = kind
 				}
 			}
 		}

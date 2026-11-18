@@ -126,16 +126,20 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 	if err != nil {
 		return out, err
 	}
-	if err := s.loadFlapping(ctx, s.pool, items); err != nil {
+	keys := make([]string, len(items))
+	byID := map[int64]*fusionItem{}
+	for i, it := range items {
+		episode := episodes[it.ID]
+		it.StartedAt, it.EndedAt = episode.EpisodeStart, episode.EpisodeEnd
+		keys[i] = it.GroupKey
+		byID[it.ID] = it
+	}
+	flaps, err := s.loadFlapping(ctx, s.pool, keys)
+	if err != nil {
 		return out, err
 	}
 	f := s.fuser(ctx)
 	f.locate(items)
-	byID := map[int64]*fusionItem{}
-	for _, it := range items {
-		it.StartedAt = episodes[it.ID].EpisodeStart
-		byID[it.ID] = it
-	}
 	primary := byID[out.PrimaryID]
 	for _, inc := range found {
 		it := byID[inc.ID]
@@ -143,7 +147,7 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 			continue
 		}
 		c := episodes[inc.ID]
-		c.Incident, c.Primary, c.Flapping, c.Reasons = inc, inc.ID == out.PrimaryID, it.Flap, []Reason{}
+		c.Incident, c.Primary, c.Flapping, c.Reasons = inc, inc.ID == out.PrimaryID, flaps[it.GroupKey], []Reason{}
 		if primary != nil && !c.Primary {
 			if f.view != nil && len(it.nodes) > 0 && len(primary.nodes) > 0 {
 				c.LinkKnown = true

@@ -60,10 +60,10 @@ type GroupLog struct {
 	Detail     map[string]any `json:"detail"`
 }
 
-// itemColumns read an incident as fusion weighs it: began is the start of its current episode.
+// itemColumns read an incident as fusion weighs it, with both times from its latest episode.
 const itemColumns = `i.id, COALESCE(m.group_id, 0), COALESCE(m.source, ''), i.group_key, i.object_kind, i.object, i.service,
-	i.labels, i.severity, i.status,
-	COALESCE((SELECT max(e.started_at) FROM incident_episodes e WHERE e.incident_id = i.id), i.started_at) AS began`
+	i.labels, i.severity, COALESCE(e.started_at, i.started_at) AS began,
+	CASE WHEN e.started_at IS NULL THEN COALESCE(i.resolved_at, i.closed_at) ELSE e.ended_at END`
 
 func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
 	defer rows.Close()
@@ -71,7 +71,7 @@ func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
 	for rows.Next() {
 		var it fusionItem
 		if err := rows.Scan(&it.ID, &it.GroupID, &it.Source, &it.GroupKey, &it.Object.Kind, &it.Object.Name, &it.Service,
-			&it.Labels, &it.Severity, &it.Status, &it.StartedAt); err != nil {
+			&it.Labels, &it.Severity, &it.StartedAt, &it.EndedAt); err != nil {
 			return nil, fmt.Errorf("scan fusion item: %w", err)
 		}
 		it.derive()
@@ -83,7 +83,11 @@ func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
 // queryItems reads the incidents the rest of the statement (WHERE, ORDER BY, LIMIT) picks.
 func queryItems(ctx context.Context, q db, rest string, args ...any) ([]*fusionItem, error) {
 	rows, err := q.Query(ctx, `SELECT `+itemColumns+` FROM incidents i
-		LEFT JOIN fault_group_members m ON m.incident_id = i.id `+rest, args...)
+		LEFT JOIN fault_group_members m ON m.incident_id = i.id
+		LEFT JOIN LATERAL (
+			SELECT started_at, ended_at FROM incident_episodes
+			WHERE incident_id = i.id ORDER BY started_at DESC, id DESC LIMIT 1
+		) e ON true `+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("load fusion items: %w", err)
 	}
@@ -100,12 +104,8 @@ const maxCandidates = 500
 
 func seconds(d time.Duration) float64 { return d.Seconds() }
 
-// loadFlapping fills in how often each item's rule and object fired within the lookback before it last did.
-func (s *Service) loadFlapping(ctx context.Context, q db, items []*fusionItem) error {
-	keys := make([]string, 0, len(items))
-	for _, it := range items {
-		keys = append(keys, it.GroupKey)
-	}
+// loadFlapping reads how often each rule and object fired within the lookback before it last did.
+func (s *Service) loadFlapping(ctx context.Context, q db, keys []string) (map[string]Flapping, error) {
 	// Every start counts, but only an episode the alerts ended tells how long the condition lasts: one a
 	// person resolved or closed ended when they got to it.
 	rows, err := q.Query(ctx, `SELECT group_key, count(*),
@@ -114,7 +114,7 @@ func (s *Service) loadFlapping(ctx context.Context, q db, items []*fusionItem) e
 		  AND started_at > (SELECT max(started_at) FROM incident_episodes x WHERE x.group_key = e.group_key) - make_interval(secs => $2)
 		GROUP BY group_key`, keys, seconds(s.fusion.FlappingLookback))
 	if err != nil {
-		return fmt.Errorf("count episodes: %w", err)
+		return nil, fmt.Errorf("count episodes: %w", err)
 	}
 	defer rows.Close()
 	found := map[string]Flapping{}
@@ -123,7 +123,7 @@ func (s *Service) loadFlapping(ctx context.Context, q db, items []*fusionItem) e
 		var count int
 		var typical *float64
 		if err := rows.Scan(&key, &count, &typical); err != nil {
-			return fmt.Errorf("count episodes: %w", err)
+			return nil, fmt.Errorf("count episodes: %w", err)
 		}
 		var d time.Duration
 		if typical != nil {
@@ -132,12 +132,9 @@ func (s *Service) loadFlapping(ctx context.Context, q db, items []*fusionItem) e
 		found[key] = flapping(s.fusion, count, d, typical != nil)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("count episodes: %w", err)
+		return nil, fmt.Errorf("count episodes: %w", err)
 	}
-	for _, it := range items {
-		it.Flap = found[it.GroupKey]
-	}
-	return nil
+	return found, nil
 }
 
 // fuser reads the topology once for a round of fusion; an unreadable topology leaves relations unknown.
@@ -403,8 +400,16 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 			}
 		}
 	}
-	if err := s.loadFlapping(ctx, tx, members); err != nil {
+	keys := make([]string, len(members))
+	for i, m := range members {
+		keys[i] = m.GroupKey
+	}
+	flaps, err := s.loadFlapping(ctx, tx, keys)
+	if err != nil {
 		return err
+	}
+	for _, m := range members {
+		m.Flap = flaps[m.GroupKey]
 	}
 	if len(members) <= maxPairwise { // a larger group does not weigh its members against each other
 		f.locate(members)
@@ -663,15 +668,16 @@ func (s *Service) loadGroups(ctx context.Context, q db, groupIDs []int64, limit 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("load fault group members: %w", err)
 	}
-	items := make([]*fusionItem, len(members))
+	keys := make([]string, len(members))
 	for i, gm := range members {
-		items[i] = &fusionItem{GroupKey: gm.GroupKey}
+		keys[i] = gm.GroupKey
 	}
-	if err := s.loadFlapping(ctx, q, items); err != nil {
+	flaps, err := s.loadFlapping(ctx, q, keys)
+	if err != nil {
 		return nil, err
 	}
 	for i := range members {
-		members[i].Flapping = items[i].Flap
+		members[i].Flapping = flaps[members[i].GroupKey]
 		grp := byID[groupOf[i]]
 		if grp == nil {
 			continue

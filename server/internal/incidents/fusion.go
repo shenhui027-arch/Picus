@@ -34,7 +34,7 @@ const (
 type Link struct {
 	Kind     string
 	Hops     int
-	NodeKind string `json:"-"` // LinkSameNode: the kind of the shared node
+	NodeKind string `json:"-"` // kind of the shared node for LinkSameNode and LinkCoLocated
 	// Toward is 1 when the first object depends on the second (the second is nearer the cause), -1 the
 	// other way round, 0 when neither depends on the other.
 	Toward int
@@ -75,8 +75,8 @@ type fusionItem struct {
 	Service   string
 	Labels    map[string]string
 	Severity  string
-	Status    string
-	StartedAt time.Time // the start of its current episode
+	StartedAt time.Time  // the start of the episode being scored
+	EndedAt   *time.Time // nil while the episode is ongoing
 	Flap      Flapping
 
 	nodes []int64 // in the topology; nil: not found there
@@ -180,15 +180,16 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		}
 		return score
 	}
-	// A host match across services is strong evidence only while the candidate is active.
-	candidateActive := active(b.Status)
+	// A host match across services counts if the candidate had not ended when a started.
+	overlap := overlapped(a, b)
 	same := a.sameObject(b)
-	if same && (candidateActive || !hostOnly(a, b, Link{})) {
-		consider(w.SameObject, Reason{Code: "same_object"})
+	countedSameObject := false
+	if same && (overlap || !hostOnly(a, b, Link{})) {
+		countedSameObject = consider(w.SameObject, Reason{Code: "same_object"})
 	}
 	if f.view != nil && len(a.nodes) > 0 && len(b.nodes) > 0 {
 		if link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops); link.Kind != "" &&
-			(link.Kind != LinkSameNode || !a.conflict(b)) && (candidateActive || !hostOnly(a, b, link)) {
+			(link.Kind != LinkSameNode || !a.conflict(b)) && (overlap || !hostOnly(a, b, link)) {
 			if consider(weigh(f.linkScore(link)), Reason{Code: link.Kind, Params: map[string]any{"hops": link.Hops, "path": link.Path}}) {
 				r.toward = link.Toward
 			}
@@ -202,7 +203,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		consider(weigh(w.SameService), Reason{Code: "same_service"})
 	}
 	peer := "" // the peer label that counted
-	if !same {
+	if !countedSameObject {
 		for _, label := range f.cfg.PeerLabels {
 			if v := a.Labels[label]; v != "" && v == b.Labels[label] && samePeerScope(a.Labels, b.Labels) {
 				if consider(weigh(w.PeerLabel), Reason{Code: "peer_label", Params: map[string]any{"label": label, "value": v}}) {
@@ -246,16 +247,16 @@ func (f fuser) pair(a, b *fusionItem) relation {
 }
 
 // hostOnly is whether a and b of different services meet only on one host: both name just the host,
-// or the topology node they share is a host.
+// or their topology match meets at a host.
 func hostOnly(a, b *fusionItem, link Link) bool {
 	// Topology reports discover.KindHost as "host", the value of ObjectHost.
 	hostMatch := link.Kind == "" && a.Object.Kind == ObjectHost && b.Object.Kind == ObjectHost ||
-		link.Kind == LinkSameNode && link.NodeKind == ObjectHost
+		(link.Kind == LinkSameNode || link.Kind == LinkCoLocated) && link.NodeKind == ObjectHost
 	return hostMatch && !strings.EqualFold(strings.TrimSpace(a.Service), strings.TrimSpace(b.Service))
 }
 
-func active(status string) bool {
-	return status == StatusFiring || status == StatusAcknowledged
+func overlapped(a, b *fusionItem) bool {
+	return b.EndedAt == nil || !b.EndedAt.Before(a.StartedAt)
 }
 
 func (f fuser) linkScore(link Link) int {
