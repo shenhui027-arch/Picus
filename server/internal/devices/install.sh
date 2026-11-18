@@ -219,6 +219,8 @@ fetch_verify() {
   fi
 
   TMP=$(mktemp)
+  RESTART_BACKUP=""
+  trap 'cleanup_pty_probe; rm -f "$TMP"; if [ -n "$RESTART_BACKUP" ]; then rm -rf "$RESTART_BACKUP"; fi' EXIT
 
   echo "下载 picus-edge（$ARCH）"
   curl -fsSL "$SERVER/api/v1/devices/edge/download/$ARCH" -o "$TMP"
@@ -345,48 +347,24 @@ preflight_plan() {
       exit 2
     fi
   fi
-
-  for required_command in sed uname mktemp curl cut rm install timeout; do
-    command -v "$required_command" >/dev/null 2>&1 || { echo "找不到 $required_command，无法安装 picus-edge。" >&2; exit 1; }
-  done
-
-  if [ -z "$F_HOOK_EXIT" ]; then return 0; fi
-  RESTART_HOOKS=$(printf '%s\n' "$RESTART_HOOKS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-  if [ "$RESTART_HOOKS" != all ]; then
-    RESTART_HOOKS=$(normalize_list "$RESTART_HOOKS" unit)
-    case ",$RESTART_HOOKS," in
-      *,all,*) echo "all 必须单独使用，不能与服务单元清单混用。" >&2; exit 2 ;;
-    esac
-  fi
-
-  # Check hook requests before stopping the Edge. Resolve the final list after configuring it.
-  if [ -n "$RESTART_HOOKS" ]; then
-    if ! RESTART_FILES=$(timeout 15 systemctl list-unit-files --type=service --no-legend); then
-      echo "无法列出服务单元，未更改重启钩子。" >&2
-      exit 1
-    fi
-    RESTART_FILES=$(printf '%s\n' "$RESTART_FILES" | awk 'NF { print $1 }')
-    restart_remaining=$RESTART_HOOKS
-    while [ -n "$restart_remaining" ]; do
-      restart_pattern=${restart_remaining%%,*}
-      case "$restart_remaining" in
-        *,*) restart_remaining=${restart_remaining#*,} ;;
-        *) restart_remaining="" ;;
-      esac
-      case "$restart_pattern" in
-        all | *\*) continue ;;
-        *.service) ;;
-        *) restart_pattern=$restart_pattern.service ;;
-      esac
-      if ! printf '%s\n' "$RESTART_FILES" | LC_ALL=C grep -Fxq -- "$restart_pattern"; then
-        echo "服务单元没有对应的单元文件：$restart_pattern" >&2
-        exit 2
-      fi
-    done
-  fi
 }
 
 register() {
+  for required_command in rm install timeout; do
+    command -v "$required_command" >/dev/null 2>&1 || { echo "找不到 $required_command，无法安装 picus-edge。" >&2; exit 1; }
+  done
+
+  # Validate the request here; resolve unit names after stopping the old service.
+  if [ -n "$F_HOOK_EXIT" ]; then
+    RESTART_HOOKS=$(printf '%s\n' "$RESTART_HOOKS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    if [ "$RESTART_HOOKS" != all ]; then
+      RESTART_HOOKS=$(normalize_list "$RESTART_HOOKS" unit)
+      case ",$RESTART_HOOKS," in
+        *,all,*) echo "all 必须单独使用，不能与服务单元清单混用。" >&2; exit 2 ;;
+      esac
+    fi
+  fi
+
   PRIVATE_DEVICES=yes
   if [ -n "$ALLOW_TERMINAL" ]; then
     if ! id -u "$USER_NAME" >/dev/null 2>&1; then
@@ -1003,10 +981,6 @@ start_selftest() {
   [ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"
   [ -z "$RESTART_NOTE" ] || printf '%s\n' "$RESTART_NOTE"
 }
-
-TMP=""
-RESTART_BACKUP=""
-trap 'cleanup_pty_probe; if [ -n "$TMP" ]; then rm -f "$TMP"; fi; if [ -n "$RESTART_BACKUP" ]; then rm -rf "$RESTART_BACKUP"; fi' EXIT
 
 preflight_plan
 fetch_verify
