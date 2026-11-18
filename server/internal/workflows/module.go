@@ -283,7 +283,7 @@ func (m *Module) catalog(ctx context.Context) (Catalog, error) {
 			return cat, fmt.Errorf("read workflow channels: %w", err)
 		}
 		for _, channel := range channels {
-			cat.Channels[channel.ID] = true
+			cat.Channels[channel.ID] = channel.Enabled
 		}
 	}
 	return cat, nil

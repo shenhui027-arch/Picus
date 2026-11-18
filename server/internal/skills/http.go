@@ -34,6 +34,10 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	lang := r.URL.Query().Get("lang")
+	for i, s := range items {
+		items[i] = m.localizeBuiltin(s, lang)
+	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
@@ -203,6 +207,9 @@ func (m *Module) write(w http.ResponseWriter, r *http.Request, status int, id in
 	s, err := get(r.Context(), m.pool, id)
 	if m.failed(w, r, err) {
 		return
+	}
+	if r.Method == http.MethodGet {
+		s = m.localizeBuiltin(s, r.URL.Query().Get("lang"))
 	}
 	httpapi.WriteJSON(w, status, s)
 }

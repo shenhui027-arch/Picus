@@ -83,29 +83,34 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 	if err != nil {
 		return Workflow{}, err
 	}
-	if issues := Validate(def, cat); len(issues) > 0 {
-		return Workflow{}, definitionIssues(issues)
-	}
-	raw, err := normalizedDefinition(def)
-	if err != nil {
-		return Workflow{}, fmt.Errorf("encode workflow definition: %w", err)
-	}
 	var result Workflow
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		version, action, changed := 1, "workflow.create", true
-		if id == 0 {
-			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by)
-				VALUES ($1, $2, $3, $4, $4) RETURNING id`, name, description, def.Trigger.Type, user.Username).Scan(&id); err != nil {
-				return fmt.Errorf("create workflow: %w", err)
-			}
-		} else {
-			cur, err := getWorkflow(ctx, tx, id, true)
+		var cur Workflow
+		if id != 0 {
+			var err error
+			cur, err = getWorkflow(ctx, tx, id, true)
 			if err != nil {
 				return err
 			}
 			if cur.Enabled && !user.Can("admin") {
 				return apiError(http.StatusForbidden, "enabled_needs_admin", "已启用的工作流需要管理员保存")
 			}
+			cat.requireEnabledChannels = cur.Enabled && keepEnabled != nil && *keepEnabled
+		}
+		if issues := Validate(def, cat); len(issues) > 0 {
+			return definitionIssues(issues)
+		}
+		raw, err := normalizedDefinition(def)
+		if err != nil {
+			return fmt.Errorf("encode workflow definition: %w", err)
+		}
+		if id == 0 {
+			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by)
+				VALUES ($1, $2, $3, $4, $4) RETURNING id`, name, description, def.Trigger.Type, user.Username).Scan(&id); err != nil {
+				return fmt.Errorf("create workflow: %w", err)
+			}
+		} else {
 			previous, err := behaviorDefinition(*cur.Definition)
 			if err != nil {
 				return fmt.Errorf("encode current workflow definition: %w", err)
@@ -181,6 +186,7 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabl
 		if err != nil {
 			return Workflow{}, err
 		}
+		cat.requireEnabledChannels = true
 	}
 	var result Workflow
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
@@ -267,11 +273,27 @@ func (m *Module) runManually(ctx context.Context, user auth.User, id int64, inpu
 			return Run{}, &requestError{status: http.StatusBadRequest, code: "input_too_long", text: "输入内容过长", params: map[string]any{"name": name}}
 		}
 	}
+	// A run whose notification would go to a disabled channel is refused before it starts: it could
+	// restart a service and then have nobody told.
+	cat, err := m.catalog(ctx)
+	if err != nil {
+		return Run{}, err
+	}
+	cat.requireEnabledChannels = true
 	var result Run
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		w, err := getWorkflow(ctx, tx, id, true)
 		if err != nil {
 			return err
+		}
+		var disabled []Issue
+		for _, issue := range Validate(*w.Definition, cat) {
+			if issue.Code == "disabled_channel" {
+				disabled = append(disabled, issue)
+			}
+		}
+		if len(disabled) > 0 {
+			return definitionIssues(disabled)
 		}
 		payload := triggerPayload{Type: TriggerManual, By: user.Username, Inputs: map[string]string{}}
 		if w.Trigger.Type == TriggerManual {

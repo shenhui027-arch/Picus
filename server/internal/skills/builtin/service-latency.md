@@ -2,24 +2,25 @@
 name: 接口延迟升高排查
 description: "服务响应变慢时，找出是哪个接口、哪个下游或哪台实例拖慢了延迟。"
 category: 服务
-tools: [get_service_overview, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_devices, get_topology, search_knowledge]
+tools: [get_service_overview, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_devices, get_topology]
+i18n:
+  zh-TW: {name: 端點延遲升高排查, description: "服務回應變慢時，找出涉及的端點、下游服務或執行個體。"}
+  en: {name: Rising endpoint latency, description: "Find the endpoints, downstream dependencies, or instances contributing to slower service responses."}
 ---
 ## 适用场景
 服务 P99 或平均延迟升高、用户感觉变慢，但不一定伴随报错。
 
 ## 步骤
-1. 用 `get_service_overview` 看 P99、请求量和实例数，判断是延迟升了，还是请求量猛增。
-2. 用 `query_promql` 看 P99 随时间变化：`histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service="<服务>",span_kind="SPAN_KIND_SERVER"}[5m])))`，再加 `by (le, span_name)` 找最慢的接口。
-3. 对比请求量：`sum(rate(traces_spanmetrics_calls_total{service="<服务>",span_kind="SPAN_KIND_SERVER"}[5m]))`，量涨延迟涨多半是容量不足。
-4. 用 `query_traces` 取最慢的调用链，用 `get_trace` 看耗时花在哪个 span：本服务自身、数据库，还是某个下游。
-5. 用 `query_devices` 查服务所在主机，再用 `query_promql` 看 `node_load5` 和 `1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes`，排除资源饱和。
-6. 用 `log_overview`（`service` 填该服务）看它和上下游有没有新出现或突增的超时、重试、连接池耗尽类模板——延迟问题的线索常是 warn 而不是 error；按关键字找时用 `query_logql`：`{service_name="<服务>"} |~ "(?i)timeout|retry|pool"`。
-7. 如果可用，用 `get_topology` 看下游，对最慢的下游重复第 2 步。
+1. 用 `get_service_overview(service=<服务>)` 取 `p99_seconds`、`rps`、`error_rate` 和 `instances`。同名服务按 `namespace`、`environment` 选定部署。
+2. 用 `query_promql` 看 P99 秒数：`histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m])))`。未设置的命名空间或环境用空值。需要按接口比较时，把 `sum by (le)` 改为 `sum by (le, span_name)`。
+3. 用相同标签和窗口对 `traces_spanmetrics_calls_total` 做 `sum(rate(...[5m]))` 得到请求每秒 T；加 `status_code="STATUS_CODE_ERROR"` 得到错误每秒 E。T 有正值时错误率为 E/T，E 无序列时按零错误处理。T 为 0 是无流量，T 无有效样本是无数据。无流量或缺直方图时不判断 P99，低流量时列出样本限制。
+4. 用 `log_overview` 的 `start`、`end`、`baseline_start`、`baseline_end` 比较异常前后等长、有界的窗口，核对超时、重试和连接池模板。`service` 会扩展依赖，只看目标流时用已核实的 `selector`。用 `log_samples(id=<模板 ID>)` 或 `query_logql` 取原文，关键字查询也传明确的 `start`、`end`。
+5. 有日志 `trace_id` 时用 `get_trace(trace_id=<ID>)`。否则用 `query_traces` 按 `service`、故障窗口的 `start`、`end` 和 `min_duration_ms` 抽样。结果是命中阈值的近期样本，不能代表最慢的一批。按返回 ID 用 `get_trace` 核对父子 span、耗时和服务。链路详情的环境取自根 span，跨环境调用时不能据此认定慢的是哪个部署或实例；要定位实例，在已选定的命名空间和环境下按 `service_instance_id` 分组看第 2 步的 P99，该标签缺失时需要人确认。
+6. 用 `get_topology(node=<服务>)` 核对依赖和运行对象。已确认运行主机时，用 `query_devices` 取 `hostname`，按对应的 `host_name` 查看 `system_cpu_load_average_1m`、`system_memory_usage_bytes`。容器或 Pod 自身的限额与用量若未采集，或服务无法映射到主机，需要人确认。
 
 ## 判断依据
-- 慢在某个下游 span：根因在下游或网络。
-- 慢在本服务自身且主机负载高：资源饱和或代码热点。
-- 只有个别实例慢：该实例所在主机或配置有问题。
+- 下游 span 耗时占比较大时，先核对其延迟、网络或重试。请求量与 P99 同升时，再检查实例容量和限额。
+- 只有个别实例慢时，核对该实例的资源与配置。未采集的证据注明需要人确认。
 
 ## 需要人来做的后续
 扩容、重启、调整超时与连接池、回滚都会改动环境，只作建议，需走审批或工单。

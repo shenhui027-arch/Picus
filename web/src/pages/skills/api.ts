@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api, apiError, ApiError } from '../../lib/api';
 
 export interface Skill {
   id: number;
   name: string;
   description: string;
+  /** What to show: the built-in skill's text in the console's language; may be empty on a just-saved one. */
+  display_name?: string;
+  display_description?: string;
   category: string;
   /** Absent in the list; present on a single skill. */
   instructions?: string;
@@ -41,14 +45,19 @@ export interface ImportResult {
 const listKey = ['skills'] as const;
 const skillKey = (id: string | number) => ['skills', 'one', String(id)] as const;
 
+/** Built-in skills are shown in the console's language; `name` stays the key either way. */
 export function useSkills() {
-  return useQuery({ queryKey: listKey, queryFn: () => api<{ items: Skill[]; total: number }>('/skills'), retry: 1 });
+  const { i18n } = useTranslation();
+  const lang = encodeURIComponent(i18n.language);
+  return useQuery({ queryKey: [...listKey, 'list', lang], queryFn: () => api<{ items: Skill[]; total: number }>(`/skills?lang=${lang}`), retry: 1 });
 }
 
 export function useSkill(id: string | undefined) {
+  const { i18n } = useTranslation();
+  const lang = encodeURIComponent(i18n.language);
   return useQuery({
-    queryKey: skillKey(id ?? ''),
-    queryFn: () => api<Skill>(`/skills/${id}`),
+    queryKey: [...skillKey(id ?? ''), lang],
+    queryFn: () => api<Skill>(`/skills/${id}?lang=${lang}`),
     enabled: id !== undefined,
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
   });

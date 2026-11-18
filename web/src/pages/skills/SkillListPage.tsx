@@ -36,15 +36,15 @@ function SkillCard({ skill, selected, onOpen }: { skill: Skill; selected: boolea
         <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-[22px]">
           {/* The whole card is the click target; the button is what keyboard and screen readers reach. */}
           <button
-            type="button" onClick={onOpen} aria-label={t('view', { name: skill.name })}
+            type="button" onClick={onOpen} aria-label={t('view', { name: skill.display_name || skill.name })}
             className="text-left after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent-fg"
           >
-            {skill.name}
+            {skill.display_name || skill.name}
           </button>
         </h2>
         <SourceTag builtin={skill.builtin} />
       </div>
-      <p className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted">{skill.description}</p>
+      <p className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted">{skill.display_description || skill.description}</p>
       <ToolTags tools={skill.tools} max={3} />
       <div className="mt-auto flex items-center gap-3 pt-1 text-xs text-dim">
         <StateText skill={skill} />
@@ -108,7 +108,7 @@ export function SkillListPage() {
       if (source === 'custom' && item.builtin) return false;
       if (category && item.category !== category) return false;
       if (!needle) return true;
-      return [item.name, item.description, ...item.tools].some(text => text.toLowerCase().includes(needle));
+      return [item.name, item.description, item.display_name ?? '', item.display_description ?? '', ...item.tools].some(text => text.toLowerCase().includes(needle));
     });
     // The server already returns them by uses; the toggle re-sorts so ties and a refetch stay stable.
     return byUses ? [...matched].sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)) : matched;

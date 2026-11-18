@@ -329,6 +329,7 @@
     "unknown_action": "No such action",
     "bad_param": "Invalid parameter",
     "unknown_channel": "This channel does not exist",
+    "disabled_channel": "This notification channel is disabled; enable it or pick another channel",
     "bad_op": "Unknown comparison",
     "bad_timeout": "The timeout must be 1 to 86400 seconds",
     "bad_seconds": "Seconds must be 1 to 86400",

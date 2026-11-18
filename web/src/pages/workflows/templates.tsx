@@ -27,7 +27,7 @@ export function NewWorkflowMenu() {
       <DropdownMenuTrigger asChild>
         <Button variant="primary">{t('create')}<ChevronDown size={14} aria-hidden /></Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-72">
+      <DropdownMenuContent className="w-80">
         <DropdownMenuItem onSelect={() => start()}><FilePlus2 size={14} aria-hidden className="text-muted" />{t('templates.blank')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{t('templates.fromExample')}</DropdownMenuLabel>
@@ -37,8 +37,11 @@ export function NewWorkflowMenu() {
           const Icon = triggerIcons[template.definition.trigger.type];
           return (
             <DropdownMenuItem key={template.key} onSelect={() => start(template)} className="h-auto py-1.5">
-              <Icon size={14} aria-hidden className="shrink-0 text-muted" />
-              <span className="min-w-0 truncate">{template.name}</span>
+              <Icon size={14} aria-hidden className="mt-0.5 shrink-0 self-start text-muted" />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="truncate">{template.name}</span>
+                <span className="whitespace-normal text-xs leading-[18px] text-muted">{template.description}</span>
+              </span>
             </DropdownMenuItem>
           );
         })}
@@ -61,7 +64,7 @@ export function TemplateCards() {
             {[...new Set(template.definition.steps.map(step => step.type))].map(type => <TypeMark key={type} type={type} size="sm" />)}
           </span>
           <span className="text-[13px] font-semibold">{template.name}</span>
-          <span className="line-clamp-2 text-xs leading-[18px] text-muted">{template.description}</span>
+          <span className="text-xs leading-[18px] text-muted">{template.description}</span>
         </button>
       ))}
       <button type="button" onClick={() => start()} className={`${card} items-center justify-center border-dashed text-muted hover:text-fg`}>
