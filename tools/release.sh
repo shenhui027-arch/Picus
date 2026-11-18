@@ -27,8 +27,8 @@ esac
 RECORD=${PICUS_EDGE_RECORD:-deploy/edge/release.json}
 DIST=${PICUS_EDGE_DIST:-dist}
 command -v jq > /dev/null || { echo "发布需要 jq 读取和写入 $RECORD。" >&2; exit 1; }
-mkdir -p "$DIST"
-LOCK=$DIST/.edge-release.lock
+mkdir -p "$ROOT/dist" "$DIST"
+LOCK=$ROOT/dist/.release.lock
 mkdir "$LOCK" || { echo "无法取得发布锁 $LOCK。" >&2; exit 1; }
 WORK=""
 trap '[ -z "$WORK" ] || rm -rf "$WORK"; rmdir "$LOCK"' EXIT
@@ -70,10 +70,15 @@ EDGE_FILES=$WORK/edge-binaries
 EDGE_BINARIES=$EDGE_FILES/binaries
 mkdir -p "$EDGE_BINARIES"
 
+[ ! -L "$EDGE_OUT" ] || { echo "Edge 缓存不能是符号链接：$EDGE_OUT" >&2; exit 1; }
 PUBLISH_EDGE=""
 if [ -z "$NEW_EDGE" ] && [ -d "$EDGE_OUT" ]; then
   # Verify and package the same private copy of the cached release.
-  cp -RL "$EDGE_OUT" "$EDGE_SOURCE"
+  mkdir -p "$EDGE_SOURCE"
+  cp -P "$EDGE_OUT"/picus-edge-linux-{amd64,arm64} "$EDGE_OUT/$EDGE_NAME-oci.tar" \
+    "$EDGE_OUT/$EDGE_NAME"-linux-{amd64,arm64}.tar.gz "$EDGE_OUT/SHA256SUMS" "$EDGE_SOURCE/"
+  cache_link=$(find "$EDGE_OUT" "$EDGE_SOURCE" -type l -print -quit)
+  [ -z "$cache_link" ] || { echo "Edge 缓存不能包含符号链接：$cache_link" >&2; exit 1; }
   (cd "$EDGE_SOURCE" && sha256sum -c SHA256SUMS > /dev/null)
   cp "$EDGE_SOURCE"/picus-edge-linux-{amd64,arm64} "$EDGE_BINARIES/"
 else
