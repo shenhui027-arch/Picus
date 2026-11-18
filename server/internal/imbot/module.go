@@ -112,6 +112,9 @@ type Module struct {
 	chats     rateLimiter          // messages addressed to the bot per group
 	inflight  chan struct{}        // bounds background message handlers
 	cooldowns map[string]time.Time // failed approval pushes; guarded by mu
+	// textSent holds, per plain-text delivery still being retried, the recipients that already got it, so a
+	// retry does not send to them again; guarded by mu. Kept in memory: after a restart a retry may repeat.
+	textSent map[int64]map[string]bool
 
 	// syncEvery overrides syncInterval; tests use it.
 	syncEvery time.Duration

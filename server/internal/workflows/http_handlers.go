@@ -231,7 +231,7 @@ func (m *Module) runHTTP(w http.ResponseWriter, r *http.Request, user auth.User)
 	httpapi.WriteJSON(w, http.StatusCreated, item)
 }
 
-func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := m.pathID(w, r, "id")
 	if !ok {
 		return
@@ -254,7 +254,44 @@ func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, _ auth.Us
 		m.writeError(w, r, err)
 		return
 	}
+	hideDetails(item.Steps, user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func hideDetails(steps []RunStep, user auth.User) {
+	if user.Can("admin") {
+		return
+	}
+	canOperate := user.Can("operator")
+	for i := range steps {
+		step := &steps[i]
+		if canOperate && step.Type != StepNotify {
+			continue
+		}
+		var output map[string]any
+		if decodeJSON(step.Output, &output) != nil {
+			continue
+		}
+		changed := false
+		_, hasRequest := output["request_id"]
+		if _, hasError := output["error_text"]; hasError && !canOperate && (step.Type == StepPropose || hasRequest) {
+			output["error_text"] = ""
+			changed = true
+		}
+		if step.Type == StepNotify {
+			deliveries, _ := output["deliveries"].([]any)
+			for _, value := range deliveries {
+				delivery, _ := value.(map[string]any)
+				if _, hasError := delivery["error"]; hasError {
+					delivery["error"] = ""
+					changed = true
+				}
+			}
+		}
+		if changed {
+			step.Output, _ = json.Marshal(output)
+		}
+	}
 }
 
 func (m *Module) runLookupHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {

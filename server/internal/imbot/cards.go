@@ -180,7 +180,7 @@ func deliveryError(err error) error {
 }
 
 // Deliver implements notify.Bot. Successful updates reuse the message already in that target.
-func (m *Module) Deliver(ctx context.Context, platform, chat string, incidentID int64, title, body string) error {
+func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat string, incidentID int64, title, body string) error {
 	conn, cfg, enabled := m.connectorOf(platform)
 	if !enabled {
 		return errors.New("IM 机器人平台未启用")
@@ -216,7 +216,13 @@ func (m *Module) Deliver(ctx context.Context, platform, chat string, incidentID 
 	for _, to := range targets {
 		var err error
 		if incidentID == 0 {
-			err = m.sendText(ctx, platform, to, plain(title)+"\n\n"+plain(body))
+			key := to.User + "|" + to.Chat
+			if m.textSentTo(deliveryID, key, false) {
+				continue
+			}
+			if err = m.sendText(ctx, platform, to, plain(title)+"\n\n"+plain(body)); err == nil {
+				m.textSentTo(deliveryID, key, true)
+			}
 		} else {
 			err = m.deliverIncident(ctx, conn, platform, to, incidentID, c, state, final)
 		}
@@ -224,7 +230,32 @@ func (m *Module) Deliver(ctx context.Context, platform, chat string, incidentID 
 			lastErr = deliveryError(err)
 		}
 	}
+	if lastErr == nil && deliveryID != 0 {
+		m.mu.Lock()
+		delete(m.textSent, deliveryID)
+		m.mu.Unlock()
+	}
 	return lastErr
+}
+
+// textSentTo reports whether the plain text of a delivery already reached key; with mark, it
+// records that it has. A delivery without an id (a test message) is never remembered.
+func (m *Module) textSentTo(deliveryID int64, key string, mark bool) bool {
+	if deliveryID == 0 {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mark {
+		if m.textSent == nil {
+			m.textSent = map[int64]map[string]bool{}
+		}
+		if m.textSent[deliveryID] == nil {
+			m.textSent[deliveryID] = map[string]bool{}
+		}
+		m.textSent[deliveryID][key] = true
+	}
+	return m.textSent[deliveryID][key]
 }
 
 func (m *Module) deliverIncident(ctx context.Context, conn connector, platform string, to target, id int64, c card, state string, final bool) error {

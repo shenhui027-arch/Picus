@@ -99,6 +99,17 @@ func (f *fakeNotifier) Deliveries(_ context.Context, ids []int64) ([]notify.Deli
 	return out, nil
 }
 
+func (f *fakeNotifier) Abandon(_ context.Context, _ pgx.Tx, ids []int64, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range ids {
+		if f.status[id] == "queued" {
+			f.status[id] = "failed"
+		}
+	}
+	return nil
+}
+
 func (f *fakeNotifier) setAll(status string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -444,6 +455,25 @@ func TestMarkInterrupted(t *testing.T) {
 	e.tick()
 	if e.notifier.calls() != 0 {
 		t.Fatalf("an interrupted notification was sent again")
+	}
+}
+
+// A run left running by a driver that could not record its end (the database was down) is ended
+// by the next tick, not only at the next restart, so it stops holding a driver slot.
+func TestTickEndsRunWithoutDriver(t *testing.T) {
+	e := newEnv(t)
+	w := e.create(Definition{
+		Trigger: Trigger{Type: TriggerManual},
+		Steps:   []Step{{ID: "q", Type: StepQuery, Config: cfg(QueryConfig{Tool: "get_stat"})}},
+		Edges:   []Edge{{From: TriggerNode, To: "q"}},
+	})
+	run := e.runManually(w)
+	if _, err := testPool.Exec(context.Background(), `UPDATE workflow_runs SET status = 'running', started_at = now() WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	if r := e.run(run.ID); r.Status != RunInterrupted {
+		t.Fatalf("run without a driver is %s", r.Status)
 	}
 }
 

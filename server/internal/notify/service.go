@@ -157,6 +157,24 @@ func (s *Service) SendTo(ctx context.Context, tx pgx.Tx, out Outgoing) ([]int64,
 	return ids, nil
 }
 
+// Abandon stops pending deliveries in the transaction that ended their workflow step.
+func (s *Service) Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reason string) error {
+	rows, err := tx.Query(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $2
+		WHERE id = ANY($1::bigint[]) AND status IN ('pending', 'retrying') RETURNING id`, ids, reason)
+	if err != nil {
+		return fmt.Errorf("abandon deliveries: %w", err)
+	}
+	abandoned, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("abandon deliveries: %w", err)
+	}
+	if len(abandoned) == 0 {
+		return nil
+	}
+	return auth.AuditDetailIn(ctx, tx, "system", "notify.delivery.abandon", "notify_deliveries",
+		map[string]any{"delivery_ids": abandoned, "reason": reason})
+}
+
 func cutRunes(text string, limit int) string {
 	count := 0
 	for index := range text {
@@ -205,7 +223,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	if status != "pending" && status != "retrying" {
 		return nil // already sent or failed: a duplicate or stale job must not send again
 	}
-	sendErr := s.dispatch(ctx, kind, sealed, message)
+	sendErr := s.dispatch(ctx, job.Args.DeliveryID, kind, sealed, message)
 	// The outcome is recorded even when the job is being cancelled, or a message that went out would be sent again.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
@@ -216,7 +234,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 }
 
 // dispatch opens the stored credentials and sends the stored message.
-func (s *Service) dispatch(ctx context.Context, kind string, sealed, message []byte) error {
+func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, sealed, message []byte) error {
 	c, err := s.openCredentials(sealed)
 	if err != nil {
 		return errors.New("渠道凭据无法解密，请重新填写地址")
@@ -226,7 +244,7 @@ func (s *Service) dispatch(ctx context.Context, kind string, sealed, message []b
 		return errors.New("消息内容已损坏")
 	}
 	if kind == kindIMBot {
-		return s.viaBot(ctx, c.URL, msg)
+		return s.viaBot(ctx, deliveryID, c.URL, msg)
 	}
 	return send(ctx, s.client, kind, c, msg)
 }
@@ -242,7 +260,9 @@ func (s *Service) record(ctx context.Context, deliveryID int64, sendErr error, l
 	}
 	_, err := s.pool.Exec(ctx,
 		`UPDATE notify_deliveries
-		    SET attempts = attempts + 1, status = $2::text, error = $3,
+		    SET attempts = attempts + 1, error = $3,
+		        -- a delivery given up on (Abandon) stays failed; only a send that went out still counts
+		        status = CASE WHEN status = 'failed' AND $2::text = 'retrying' THEN status ELSE $2::text END,
 		        sent_at = CASE WHEN $2::text = 'sent' THEN now() ELSE sent_at END
 		  WHERE id = $1`, deliveryID, status, reason)
 	if err != nil {
@@ -285,7 +305,7 @@ func (s *Service) sendTest(ctx context.Context, channelID int64, actor string) (
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
-	return deliveryID, s.record(ctx, deliveryID, s.dispatch(ctx, kind, sealed, snapshot), true)
+	return deliveryID, s.record(ctx, deliveryID, s.dispatch(ctx, 0, kind, sealed, snapshot), true)
 }
 
 // retry puts a failed delivery back in the queue.
