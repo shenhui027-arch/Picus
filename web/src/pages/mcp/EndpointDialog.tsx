@@ -2,10 +2,10 @@ import { ChevronRight, KeyRound, Trash2 } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo, formatRecent } from '../../lib/format';
-import { Button, Dialog, DialogContent, EmptyState, Input, Tooltip } from '../../ui';
+import { Button, ConfirmDialog, Dialog, DialogContent, EmptyState, IconButton, Input, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useCreateToken, useDeleteToken, useEndpoint, useTokens, type AccessToken, type NewAccessToken } from './api';
-import { Confirm, CopyButton, Expand, IconButton, SkeletonRows } from './parts';
+import { CopyButton, Expand, SkeletonRows } from './parts';
 
 function TokenRow({ token }: { token: AccessToken }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'tokens' });
@@ -24,15 +24,18 @@ function TokenRow({ token }: { token: AccessToken }) {
       </span>
       {token.last_used_at ? (
         <Tooltip content={formatRecent(token.last_used_at, timezone)}>
-          <span className="whitespace-nowrap text-xs tabular-nums text-muted">{t('used', { time: formatAgo(token.last_used_at) })}</span>
+          <span tabIndex={0} className="rounded-sm whitespace-nowrap text-xs tabular-nums text-muted">{t('used', { time: formatAgo(token.last_used_at) })}</span>
         </Tooltip>
       ) : <span className="whitespace-nowrap text-xs text-dim">{t('neverUsed')}</span>}
-      <IconButton label={t('removeNamed', { name: token.name })} onClick={() => setConfirming(true)} className="hover:text-bad"><Trash2 size={15} aria-hidden /></IconButton>
-      <Confirm
-        open={confirming} danger title={t('removeNamed', { name: token.name })} text={t('removeText')} confirmLabel={tc('actions.remove')} cancelLabel={tc('cancel')}
-        pending={remove.isPending} error={remove.isError ? remove.error.message : undefined} onClose={() => setConfirming(false)}
+      <IconButton tone="danger" label={t('removeNamed', { name: token.name })} onClick={() => { remove.reset(); setConfirming(true); }}><Trash2 size={15} aria-hidden /></IconButton>
+      <ConfirmDialog
+        open={confirming} onOpenChange={next => { if (!next) { remove.reset(); setConfirming(false); } }}
+        title={t('removeNamed', { name: token.name })} confirm={tc('actions.remove')}
+        pending={remove.isPending} error={remove.isError ? remove.error.message : undefined}
         onConfirm={() => remove.mutate(undefined, { onSuccess: () => setConfirming(false) })}
-      />
+      >
+        {t('removeText')}
+      </ConfirmDialog>
     </li>
   );
 }
@@ -46,9 +49,13 @@ function Tokens() {
   const [name, setName] = useState('');
   const [created, setCreated] = useState<NewAccessToken | null>(null);
 
+  const trimmed = name.trim();
+  const tooLong = Array.from(trimmed).length > 60;
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    create.mutate(name.trim(), { onSuccess: token => { setCreated(token); setName(''); } });
+    if (!trimmed || tooLong) return;
+    create.mutate(trimmed, { onSuccess: token => { setCreated(token); setName(''); } });
   }
 
   return (
@@ -69,10 +76,11 @@ function Tokens() {
           </div>
         )}
       </Expand>
-      <form onSubmit={submit} className="flex items-center gap-2">
-        <Input aria-label={t('nameLabel')} required value={name} onChange={event => setName(event.target.value)} placeholder={t('namePlaceholder')} className="min-w-0 flex-1" />
-        <Button type="submit" disabled={create.isPending || name.trim() === ''}>{create.isPending ? t('creating') : t('create')}</Button>
+      <form onSubmit={submit} noValidate className="flex items-center gap-2">
+        <Input aria-label={t('nameLabel')} maxLength={60} value={name} onChange={event => setName(event.target.value)} placeholder={t('namePlaceholder')} className="min-w-0 flex-1" />
+        <Button type="submit" disabled={create.isPending || trimmed === '' || tooLong}>{create.isPending ? t('creating') : t('create')}</Button>
       </form>
+      {tooLong && <p role="alert" className="ui-reveal text-xs text-bad">{t('nameTooLong')}</p>}
       {create.isError && <p role="alert" className="ui-reveal text-xs text-bad">{create.error.message}</p>}
       {tokens.isPending && <SkeletonRows rows={2} />}
       {tokens.isError && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void tokens.refetch()}>{tc('retry')}</Button>}>{tokens.error.message}</EmptyState>}
@@ -84,8 +92,8 @@ function Tokens() {
   );
 }
 
-/** The address of this platform's own MCP service, what it offers, a client config, and (for admins) the access tokens. */
-export function EndpointDialog({ open, admin, onDone }: { open: boolean; admin: boolean; onDone: () => void }) {
+/** The address of this platform's own MCP service, what it offers, a client config, and the access tokens. */
+export function EndpointDialog({ open, onDone }: { open: boolean; onDone: () => void }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'endpoint' });
   const { t: tc } = useTranslation('mcp');
   const endpoint = useEndpoint();
@@ -121,7 +129,7 @@ export function EndpointDialog({ open, admin, onDone }: { open: boolean; admin: 
                     {endpoint.data.tools.map(tool => (
                       <li key={tool.name}>
                         <Tooltip content={tool.description}>
-                          <span className="rounded bg-panel-2 px-1.5 font-mono text-xs leading-[22px] text-code-fg">{tool.name}</span>
+                          <span tabIndex={0} className="inline-block rounded bg-panel-2 px-1.5 font-mono text-xs leading-[22px] text-code-fg">{tool.name}</span>
                         </Tooltip>
                       </li>
                     ))}
@@ -138,7 +146,7 @@ export function EndpointDialog({ open, admin, onDone }: { open: boolean; admin: 
               </section>
             </>
           )}
-          {admin && <div className="border-t border-panel-2 pt-4"><Tokens /></div>}
+          <div className="border-t border-panel-2 pt-4"><Tokens /></div>
         </div>
       </DialogContent>
     </Dialog>

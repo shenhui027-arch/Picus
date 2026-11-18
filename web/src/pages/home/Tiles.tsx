@@ -55,13 +55,14 @@ function Tile({ to, onClick, label, value, total, note, alarm }: {
   return <button type="button" onClick={onClick} className={frame}>{body}</button>;
 }
 
-export function Tiles({ incidents, assets, todo, components, viewer, onTodo }: {
+export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onComponents }: {
   incidents: UseQueryResult<HomeIncidents>;
   assets: UseQueryResult<HomeAssets>;
   todo: UseQueryResult<HomeTodo>;
   components: UseQueryResult<ComponentStatus[]>;
   viewer: boolean;
   onTodo: () => void;
+  onComponents: () => void;
 }) {
   const { t } = useTranslation(['home', 'restarts']);
   // Objects that restarted abnormally in the last day: a quiet note on the hosts, never a tile of its own.
@@ -81,7 +82,7 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo }: {
     const down = list?.filter(component => component.status === 'down').length ?? 0;
     last = (
       <Tile
-        to="/settings/about" label={t('tiles.components')}
+        onClick={onComponents} label={t('tiles.components')}
         value={list ? list.filter(component => component.status === 'ok').length : components.isError ? null : undefined} total={list?.length}
         note={down > 0 ? { text: t('notes.down', { count: down }), tone: 'bad' } : null}
         alarm={down > 0}

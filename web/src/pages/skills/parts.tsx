@@ -14,6 +14,12 @@ export function SourceTag({ builtin }: { builtin: boolean }) {
   return <Badge tone={builtin ? 'neutral' : 'accent'}>{builtin ? t('builtin') : t('custom')}</Badge>;
 }
 
+/** Translates known built-in category names; custom categories show as written. */
+export function useCategoryLabel(): (category: string) => string {
+  const { t } = useTranslation('skills');
+  return category => (category ? t(`categories.${category}`, { defaultValue: category }) : '');
+}
+
 /**
  * Tool names as small code tags. With `max`, at most that many show and only as many as fit one line of a
  * card (by a character budget); the rest fold into a "+N" whose hint lists them.
@@ -30,8 +36,8 @@ export function ToolTags({ tools, max }: { tools: string[]; max?: number }) {
     <ul className={`flex gap-1.5 font-mono text-[11px] leading-5 ${max === undefined ? 'flex-wrap' : 'min-w-0 flex-nowrap overflow-hidden'}`}>
       {visible.map(tool => <li key={tool} className="max-w-full truncate rounded bg-panel-2 px-1.5 text-code-fg">{tool}</li>)}
       {hidden.length > 0 && (
-        <li className="relative z-10 rounded px-1 font-sans text-dim">
-          <Tooltip content={hidden.join(', ')}><span>+{hidden.length}</span></Tooltip>
+        <li className="relative z-10 font-sans text-dim">
+          <Tooltip content={hidden.join(', ')}><span tabIndex={0} className="rounded px-1">+{hidden.length}</span></Tooltip>
         </li>
       )}
     </ul>

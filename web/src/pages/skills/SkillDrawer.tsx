@@ -3,13 +3,12 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { formatRecent } from '../../lib/format';
-import { Button, Drawer, EmptyState, Switch } from '../../ui';
+import { formatNumber, formatRecent } from '../../lib/format';
+import { Button, ConfirmDialog, Drawer, EmptyState, IconButton, Switch } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
-import { Confirm, IconButton } from '../mcp/parts';
 import { downloadExport, useSkill, useSkillAction, type Skill } from './api';
-import { SourceTag, StateText, ToolTags, useIsAdmin } from './parts';
+import { SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -20,23 +19,49 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Actions({ skill, onError }: { skill: Skill; onError: (message: string) => void }) {
+function EnableSwitch({ skill, onError }: { skill: Skill; onError: (message: string) => void }) {
   const { t } = useTranslation('skills', { keyPrefix: 'drawer' });
   const { t: tc } = useTranslation('skills');
+  const toggle = useSkillAction(skill.id);
+  const enabled = toggle.isPending ? toggle.variables === 'enable' : skill.enabled;
+  return (
+    <label className="inline-flex items-center gap-2">
+      <Switch
+        checked={enabled}
+        disabled={toggle.isPending}
+        aria-label={t('enableNamed', { name: skill.display_name || skill.name })}
+        onCheckedChange={next => {
+          if (toggle.isPending) return;
+          onError('');
+          toggle.mutate(next ? 'enable' : 'disable', { onError: problem => onError(problem.message) });
+        }}
+      />
+      <span className={`motion-fast transition-colors ${enabled ? 'text-ok' : 'text-dim'}`}>{enabled ? tc('state.enabled') : tc('state.disabled')}</span>
+    </label>
+  );
+}
+
+function Actions({ skill, onError }: { skill: Skill; onError: (message: string) => void }) {
+  const { t } = useTranslation('skills', { keyPrefix: 'drawer' });
   const navigate = useNavigate();
   const action = useSkillAction(skill.id);
   const [confirming, setConfirming] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   function copy() {
     onError('');
     action.mutate('copy', { onSuccess: result => { if (result) void navigate(`/skills/${result.id}`); }, onError: problem => onError(problem.message) });
   }
   async function exportOne() {
+    if (exporting) return;
     onError('');
+    setExporting(true);
     try {
       await downloadExport([skill.id]);
     } catch (problem) {
       onError(problem instanceof Error ? problem.message : t('exportFailed'));
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -44,14 +69,16 @@ function Actions({ skill, onError }: { skill: Skill; onError: (message: string) 
     <>
       {!skill.builtin && <IconButton label={t('edit')} onClick={() => void navigate(`/skills/${skill.id}/edit`)}><Pencil size={15} aria-hidden /></IconButton>}
       <IconButton label={skill.builtin ? t('copyBuiltin') : t('copy')} disabled={action.isPending} onClick={copy}><Copy size={15} aria-hidden /></IconButton>
-      <IconButton label={t('export')} onClick={() => void exportOne()}><Download size={15} aria-hidden /></IconButton>
-      {!skill.builtin && <IconButton label={t('remove')} onClick={() => setConfirming(true)} className="hover:text-bad"><Trash2 size={15} aria-hidden /></IconButton>}
-      <Confirm
-        open={confirming} danger title={t('removeTitle', { name: skill.display_name || skill.name })} text={t('removeText')} confirmLabel={t('removeConfirm')} cancelLabel={tc('cancel')}
+      <IconButton label={t('export')} disabled={exporting} onClick={() => void exportOne()}><Download size={15} aria-hidden /></IconButton>
+      {!skill.builtin && <IconButton tone="danger" label={t('remove')} onClick={() => { action.reset(); setConfirming(true); }}><Trash2 size={15} aria-hidden /></IconButton>}
+      <ConfirmDialog
+        open={confirming} onOpenChange={next => { if (!next) { action.reset(); setConfirming(false); } }}
+        title={t('removeTitle', { name: skill.display_name || skill.name })} confirm={t('removeConfirm')}
         pending={action.isPending} error={action.isError && action.variables === 'delete' ? action.error.message : undefined}
-        onClose={() => setConfirming(false)}
         onConfirm={() => action.mutate('delete', { onSuccess: () => { setConfirming(false); void navigate('/skills', { replace: true }); } })}
-      />
+      >
+        {t('removeText')}
+      </ConfirmDialog>
     </>
   );
 }
@@ -60,14 +87,23 @@ function Actions({ skill, onError }: { skill: Skill; onError: (message: string) 
 export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; onClose: () => void }) {
   const { t } = useTranslation('skills', { keyPrefix: 'drawer' });
   const { t: tc } = useTranslation('skills');
+  const categoryLabel = useCategoryLabel();
   const skill = useSkill(id);
   const isAdmin = useIsAdmin();
   const timezone = useTimezone();
   const data = skill.data;
-  const toggle = useSkillAction(data?.id ?? 0);
-  const enabled = toggle.isPending ? toggle.variables === 'enable' : !!data?.enabled;
+  const [prev, setPrev] = useState({ id, open });
+  const [visit, setVisit] = useState(0);
   const [actionError, setActionError] = useState('');
+  if (id !== prev.id || (open && !prev.open)) {
+    setPrev({ id, open });
+    setVisit(visit + 1);
+    setActionError('');
+  } else if (open !== prev.open) {
+    setPrev({ id, open });
+  }
   const missing = skill.error instanceof ApiError && skill.error.status === 404;
+  const scopeKey = data ? `${data.id}-${visit}` : String(visit);
 
   return (
     <Drawer
@@ -76,15 +112,10 @@ export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; 
       meta={data && (
         <span className="flex items-center gap-3 text-xs">
           <SourceTag builtin={data.builtin} />
-          {isAdmin ? (
-            <label className="inline-flex items-center gap-2">
-              <Switch checked={enabled} aria-label={t('enableNamed', { name: data.display_name || data.name })} onCheckedChange={next => { if (!toggle.isPending) toggle.mutate(next ? 'enable' : 'disable'); }} />
-              <span className={`motion-fast transition-colors ${enabled ? 'text-ok' : 'text-dim'}`}>{enabled ? tc('state.enabled') : tc('state.disabled')}</span>
-            </label>
-          ) : <StateText skill={data} />}
+          {isAdmin ? <EnableSwitch key={scopeKey} skill={data} onError={setActionError} /> : <StateText skill={data} />}
         </span>
       )}
-      actions={data && isAdmin && <Actions skill={data} onError={setActionError} />}
+      actions={data && isAdmin && <Actions key={scopeKey} skill={data} onError={setActionError} />}
     >
       {skill.isPending && (
         <div aria-hidden className="flex flex-col gap-3 px-6 py-5">
@@ -99,13 +130,13 @@ export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; 
         </EmptyState>
       )}
       {data && (
-        <div className="flex flex-col gap-5 px-6 py-5">
+        <div key={data.id} className="ui-swap flex flex-col gap-5 px-6 py-5">
           <p className="text-sm leading-6 text-fg">{data.display_description || data.description}</p>
-          {(toggle.isError || actionError) && <p role="alert" className="ui-reveal text-[13px] text-bad">{actionError || toggle.error?.message}</p>}
-          <dl className="m-0 grid grid-cols-4 gap-4 rounded-lg border border-line bg-bg/40 px-4 py-3">
-            <Fact label={t('category')}>{data.category || <span className="text-dim">{t('uncategorized')}</span>}</Fact>
+          {actionError && <p role="alert" className="ui-reveal text-[13px] text-bad">{actionError}</p>}
+          <dl className="m-0 grid grid-cols-2 gap-4 rounded-lg border border-line bg-bg/40 px-4 py-3 sm:grid-cols-4">
+            <Fact label={t('category')}>{data.category ? categoryLabel(data.category) : <span className="text-dim">{t('uncategorized')}</span>}</Fact>
             <Fact label={t('owner')}>{data.builtin ? tc('source.builtin') : data.owner}</Fact>
-            <Fact label={t('uses')}><span className="tabular-nums">{data.uses}</span></Fact>
+            <Fact label={t('uses')}><span className="tabular-nums">{formatNumber(data.uses)}</span></Fact>
             <Fact label={t('lastUsed')}>{data.last_used_at ? <span className="tabular-nums">{formatRecent(data.last_used_at, timezone)}</span> : <span className="text-dim">{t('never')}</span>}</Fact>
           </dl>
           {data.tools.length > 0 && (

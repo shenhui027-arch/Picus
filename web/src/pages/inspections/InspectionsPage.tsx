@@ -1,5 +1,5 @@
 import { Pencil } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatDateTime, formatRecent } from '../../lib/format';
@@ -37,7 +37,7 @@ function Row({ task, selected, canOperate, running, onOpen, onRun, onEdit }: {
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   const enable = (
     <Switch
-      checked={task.enabled} disabled={!canOperate} aria-label={t('list.enable', { name: task.name })}
+      checked={task.enabled} disabled={!canOperate || toggle.isPending} aria-label={t('list.enable', { name: task.name })}
       onClick={stop}
       onCheckedChange={enabled => toggle.mutate({ task, enabled }, { onError: error => toast({ title: t('list.toggleFailed'), description: error.message, tone: 'bad' }) })}
     />
@@ -92,6 +92,14 @@ export function InspectionsPage() {
     else next.set('task', String(id));
     setParams(next, { replace: true });
   };
+
+  useEffect(() => {
+    if (!tasks.data || openID === null || tasks.data.items.some(task => task.id === openID)) return;
+    if (editing?.task?.id !== openID) toast({ title: t('errors.not_found'), tone: 'bad' });
+    const next = new URLSearchParams(params);
+    next.delete('task');
+    setParams(next, { replace: true });
+  }, [tasks.data, openID, editing?.task?.id, params, setParams, t]);
 
   const isRunning = (task: Task) => active(task.last_run) || (runTask.isPending && runTask.variables === task.id);
   const run = (task: Task) => runTask.mutate(task.id, {

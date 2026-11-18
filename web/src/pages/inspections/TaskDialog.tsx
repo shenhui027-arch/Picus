@@ -1,5 +1,5 @@
 import { Check as CheckIcon } from 'lucide-react';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Badge, Button, ConfirmDialog, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Tabs, TabsList, TabsTrigger, Textarea, toast } from '../../ui';
@@ -26,6 +26,34 @@ function Toggle({ on, onToggle, children, invalid }: { on: boolean; onToggle: ()
 
 /** "a.service, b.service" or one per line, as a list. */
 const splitTargets = (text: string) => text.split(/[\n,，]/).map(part => part.trim()).filter(Boolean);
+
+const maxTargets = 20;
+const unitPattern = /^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}$/;
+const nonServiceSuffixes = ['.socket', '.target', '.timer', '.mount', '.automount', '.swap', '.path', '.slice', '.scope', '.device'];
+
+function isValidUnit(raw: string): boolean {
+  if (!unitPattern.test(raw) || raw === '.service') return false;
+  return !nonServiceSuffixes.some(suffix => raw.endsWith(suffix));
+}
+
+function isValidEndpoint(raw: string): boolean {
+  let host = '';
+  let port = '';
+  if (raw.startsWith('[')) {
+    const close = raw.indexOf(']:');
+    if (close <= 1 || raw.indexOf(']', 1) !== close) return false;
+    host = raw.slice(1, close);
+    port = raw.slice(close + 2);
+  } else {
+    const colon = raw.indexOf(':');
+    if (colon <= 0 || raw.indexOf(':', colon + 1) !== -1) return false;
+    host = raw.slice(0, colon);
+    port = raw.slice(colon + 1);
+  }
+  if (!host || !/^\d+$/.test(port)) return false;
+  const num = Number(port);
+  return num >= 1 && num <= 65535;
+}
 
 /** Creates an inspection task, or edits one (and may delete it). */
 export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; task?: Task; onClose: () => void; onDeleted: () => void }) {
@@ -54,17 +82,33 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
   const checks = catalog.data?.items ?? [];
   const needsTargets = (check: Check) => check.targets !== 'none';
   const chosen = checks.filter(check => picked.has(check.id));
+  const liveIDs = useMemo(() => (devices.data ? new Set(devices.data.items.map(device => device.id)) : null), [devices.data]);
+  const validDeviceIDs = useMemo(() => (liveIDs ? [...deviceIDs].filter(id => liveIDs.has(id)) : [...deviceIDs]), [deviceIDs, liveIDs]);
+  const staleDeviceIDs = useMemo(() => (liveIDs ? [...deviceIDs].filter(id => !liveIDs.has(id)) : []), [deviceIDs, liveIDs]);
+
+  const targetError = (check: Check): string | undefined => {
+    if (!needsTargets(check)) return undefined;
+    const list = splitTargets(targets[check.id] ?? '');
+    if (list.length === 0) return t('dialog.required');
+    if (list.length > maxTargets) return t('dialog.tooManyTargets', { max: maxTargets });
+    if (check.targets === 'units' && list.some(item => !isValidUnit(item))) return t('dialog.invalidUnit');
+    if (check.targets === 'endpoints' && list.some(item => !isValidEndpoint(item))) return t('dialog.invalidEndpoint');
+    return undefined;
+  };
+  const badTargets = chosen.filter(check => !!targetError(check));
   const missing = {
     name: !name.trim(),
     checks: chosen.length === 0,
-    targets: chosen.filter(check => needsTargets(check) && splitTargets(targets[check.id] ?? '').length === 0).map(check => check.id),
-    devices: !allDevices && deviceIDs.size === 0,
+    devices: !allDevices && validDeviceIDs.length === 0,
   };
   const serverError = mutation.error instanceof ApiError ? mutation.error : null;
   const badCheck = serverError?.code === 'inspections.invalid_checks' && typeof serverError.details?.check === 'string' ? serverError.details.check : '';
+  const serverMessage = serverError?.code === 'inspections.invalid_checks' && badCheck
+    ? t('errors.invalid_checks', { check: checkName(badCheck) })
+    : serverError?.message;
   const fieldOf: Record<string, string> = { 'inspections.invalid_name': 'name', 'inspections.invalid_checks': 'checks', 'inspections.invalid_interval': 'interval', 'inspections.device_not_found': 'devices' };
   const serverField = serverError?.code ? fieldOf[serverError.code] : undefined;
-  const errorFor = (field: string) => (serverField === field ? serverError?.message : undefined);
+  const errorFor = (field: string) => (serverField === field ? serverMessage : undefined);
   const intervalOptions = intervals.includes(Number(interval)) ? intervals : [...intervals, Number(interval)].sort((a, b) => a - b);
 
   function toggle<T>(set: Set<T>, value: T): Set<T> {
@@ -76,11 +120,11 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
   function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (missing.name || missing.checks || missing.targets.length > 0 || missing.devices) return;
+    if (missing.name || missing.checks || badTargets.length > 0 || missing.devices) return;
     const body: TaskInput = {
       name: name.trim(),
       checks: chosen.map(check => (needsTargets(check) ? { id: check.id, targets: splitTargets(targets[check.id] ?? '') } : { id: check.id })),
-      device_ids: allDevices ? [] : [...deviceIDs],
+      device_ids: allDevices ? [] : validDeviceIDs,
       interval_minutes: Number(interval),
       enabled,
     };
@@ -121,7 +165,7 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
                     label={check.targets === 'endpoints'
                       ? <span className="inline-flex items-center gap-0.5">{t('dialog.targets.endpoints')}<InfoTip>{t('dialog.certScope')}</InfoTip></span>
                       : t(`dialog.targets.${check.targets}`, { name: checkName(check.id) })}
-                    error={(tried && missing.targets.includes(check.id) ? t('dialog.required') : undefined) ?? (badCheck === check.id ? serverError?.message : undefined)}
+                    error={(tried ? targetError(check) : undefined) ?? (badCheck === check.id ? serverMessage : undefined)}
                   >
                     {control => (
                       <Textarea
@@ -154,6 +198,12 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
                     <Toggle key={device.id} on={deviceIDs.has(device.id)} invalid={tried && missing.devices} onToggle={() => setDeviceIDs(toggle(deviceIDs, device.id))}>
                       <span className="truncate">{device.name}</span>
                       {device.status === 'offline' && <Badge>{t('dialog.offline')}</Badge>}
+                    </Toggle>
+                  ))}
+                  {staleDeviceIDs.map(id => (
+                    <Toggle key={id} on invalid onToggle={() => setDeviceIDs(toggle(deviceIDs, id))}>
+                      <span className="font-mono">#{id}</span>
+                      <Badge tone="warn">{t('dialog.removed')}</Badge>
                     </Toggle>
                   ))}
                 </div>
