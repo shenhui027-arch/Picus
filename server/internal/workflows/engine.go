@@ -826,8 +826,12 @@ func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) out
 	defer cancel()
 	m.proposalMu.RLock()
 	defer m.proposalMu.RUnlock()
-	current, err := getRun(callCtx, m.pool, 0, run.ID)
-	if errors.Is(err, errRunNotFound) || (err == nil && current.Status != RunRunning) {
+	// The driver has saved this step; any other running step already has a wait state.
+	err := m.pool.QueryRow(callCtx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
+		JOIN workflow_runs r ON r.id = s.run_id
+		WHERE r.id = $1 AND r.status = 'running' AND s.type = $2 AND s.status = 'running' AND s.wait IS NULL`,
+		run.ID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return outcome{err: errRunNotFound}
 	}
 	if err == nil {
@@ -1036,8 +1040,8 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 // settle checks one waiting step. changed is false when it still waits.
 //
 //	sleep:    until has passed -> succeeded, output {"seconds"} kept.
-//	approval: read the request. pending -> still waiting, unless the deadline passed: failed
-//	          approval_timeout and withdraw this run's pending requests in the same transaction. approved / running
+//	approval: read the request. A pending request withdrawn at the step deadline fails the step
+//	          with approval_timeout. Otherwise, settle from the request's current status. approved / running
 //	          -> status running (changed only if it was waiting_approval). succeeded -> succeeded;
 //	          failed -> failed action_failed; unknown -> unknown action_unknown; rejected / expired /
 //	          cancelled -> failed with that reason. Output in every case: {"request_id", "status",
@@ -1067,6 +1071,19 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 			break
 		}
 		req, err := m.deps.Actions.Request(callCtx, s.wait.RequestID)
+		timedOut := false
+		if err == nil && req.Status == actions.StatusPending && expired {
+			var withdrawErr error
+			timedOut, withdrawErr = m.deps.WithdrawOne(callCtx, tx, "system", actions.OriginWorkflow, runID, req.ID, "workflow_step_timeout")
+			if withdrawErr != nil {
+				return false, withdrawErr
+			}
+			if timedOut {
+				req.Status, req.DecidedBy = actions.StatusCancelled, "system"
+			} else {
+				req, err = m.deps.Actions.Request(callCtx, s.wait.RequestID)
+			}
+		}
 		if errors.Is(err, actions.ErrNotFound) {
 			o = failed("internal", nil)
 			break
@@ -1078,12 +1095,6 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 			"decision_note": req.DecisionNote, "exit_code": req.ExitCode, "error_text": req.ErrorText}
 		switch req.Status {
 		case actions.StatusPending:
-			if expired {
-				if err := m.withdraw(ctx, tx, runID, "workflow_step_timeout"); err != nil {
-					return false, err
-				}
-				o.status, o.reasonCode, o.wait = StepFailed, "approval_timeout", nil
-			}
 		case actions.StatusApproved, actions.StatusRunning:
 			o.status = StepRunning
 		case actions.StatusSucceeded:
@@ -1094,6 +1105,9 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 			o.status, o.reasonCode, o.wait = StepUnknown, "action_unknown", nil
 		case actions.StatusRejected, actions.StatusExpired, actions.StatusCancelled:
 			o.status, o.reasonCode, o.wait = StepFailed, req.Status, nil
+			if timedOut {
+				o.reasonCode = "approval_timeout"
+			}
 		default:
 			o.status, o.reasonCode, o.wait = StepFailed, "internal", nil
 		}

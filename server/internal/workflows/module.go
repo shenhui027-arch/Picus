@@ -64,9 +64,11 @@ type Deps struct {
 	Runner    Runner
 	Actions   Actions
 	Withdraw  func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error
-	Notifier  Notifier
-	Incidents Incidents
-	PublicURL string // for the link in notifications; may be empty
+	// WithdrawOne cancels one pending request of the run (a step that timed out); actions.WithdrawOne.
+	WithdrawOne func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID, requestID int64, reason string) (bool, error)
+	Notifier    Notifier
+	Incidents   Incidents
+	PublicURL   string // for the link in notifications; may be empty
 }
 
 // Run statuses.
