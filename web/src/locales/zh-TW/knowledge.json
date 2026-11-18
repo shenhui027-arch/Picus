@@ -25,6 +25,7 @@
     "conflictPaths": "衝突 {{count}}",
     "failurePaths": "失敗 {{count}}",
     "repoFiles": "{{count}} 個檔案",
+    "repoVector": "參與向量索引，程式碼會發給本機配置的嵌入服務",
     "repoDecision": {
       "new": "新增",
       "update": "更新",
