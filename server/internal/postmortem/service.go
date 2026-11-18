@@ -270,20 +270,23 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 	timeline := make([]TimelineItem, 0, len(entries))
 	// The history comes newest first; a postmortem reads oldest first.
 	for _, e := range slices.Backward(entries) {
-		text := e.Text
-		if e.Kind == "human" && e.Actor != "" {
-			text = e.Actor + "：" + text
+		text := strings.TrimSpace(e.Text)
+		if text == "" {
+			continue
 		}
-		if text = strings.TrimSpace(text); text != "" {
-			if tooLong(text, maxTimelineText) {
-				text = clip(text, maxTimelineText-6) + "…（已截断）"
-			}
-			timeline = append(timeline, TimelineItem{At: e.At, Text: text})
+		item := TimelineItem{At: e.At, Text: text}
+		if e.Kind == "human" {
+			item.Actor = e.Actor
 		}
+		if tooLong(text, maxTimelineText) {
+			item.Text = clip(text, maxTimelineText)
+			item.Truncated = true
+		}
+		timeline = append(timeline, item)
 	}
 	if len(timeline) > maxTimelineItems {
 		const head, tail = 60, 139
-		omitted := TimelineItem{At: timeline[head].At, Text: fmt.Sprintf("（省略 %d 条）", len(timeline)-head-tail)}
+		omitted := TimelineItem{At: timeline[head].At, Omitted: len(timeline) - head - tail}
 		timeline = append(append(timeline[:head], omitted), timeline[len(timeline)-tail:]...)
 	}
 	services := m.affectedServices(ctx, user, inc)
@@ -370,6 +373,12 @@ func check(e *Editable) error {
 		return invalid("时间线最多 200 条")
 	}
 	for _, t := range e.Timeline {
+		if t.Omitted != 0 {
+			if t.At.IsZero() || t.Omitted < 0 || t.Text != "" || t.Actor != "" || t.Truncated {
+				return invalid("时间线省略行需有时间和正整数省略条数")
+			}
+			continue
+		}
 		if t.At.IsZero() || t.Text == "" || tooLong(t.Text, maxTimelineText) {
 			return invalid("时间线每条要有时间和 1 到 500 字的内容")
 		}

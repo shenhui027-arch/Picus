@@ -53,7 +53,9 @@
     "remove": "刪除這條記錄",
     "newTime": "新記錄的時間",
     "newText": "補充一條記錄",
-    "add": "新增"
+    "add": "新增",
+    "omitted": "（省略 {{count}} 條）",
+    "truncated": "（已截斷）"
   },
   "items": {
     "empty": "沒有後續改進",

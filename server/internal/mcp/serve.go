@@ -214,7 +214,7 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	name := strings.TrimSpace(b.Name)
 	if n := utf8.RuneCountInString(name); n < 1 || n > maxNameRunes {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "名称不能为空，且不超过 60 个字")
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "mcp.invalid_name", "名称不能为空，且不超过 60 个字", map[string]any{"max": maxNameRunes})
 		return
 	}
 	random := make([]byte, 20)

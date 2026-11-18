@@ -166,18 +166,18 @@ type serverRequest struct {
 func (m *Module) check(w http.ResponseWriter, b *serverRequest) bool {
 	b.Name = strings.TrimSpace(b.Name)
 	if n := utf8.RuneCountInString(b.Name); n < 1 || n > maxNameRunes {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "名称不能为空，且不超过 60 个字")
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "mcp.invalid_name", "名称不能为空，且不超过 60 个字", map[string]any{"max": maxNameRunes})
 		return false
 	}
 	switch b.Transport {
 	case "http":
 		u, err := url.Parse(b.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(b.URL) > 2048 {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "地址必须是 http 或 https 的完整地址")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid_url", "地址必须是 http 或 https 的完整地址")
 			return false
 		}
 		if u.User != nil {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "地址里不要带用户名和密码，请把令牌填在请求头里")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.url_credentials_forbidden", "地址里不要带用户名和密码，请把令牌填在请求头里")
 			return false
 		}
 		b.Command, b.Args = "", nil
@@ -187,40 +187,52 @@ func (m *Module) check(w http.ResponseWriter, b *serverRequest) bool {
 			return false
 		}
 		if strings.TrimSpace(b.Command) == "" || len(b.Command) > 1024 {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "请填写要启动的命令")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.command_required", "请填写要启动的命令")
 			return false
 		}
 		if len(b.Args) > maxArgs {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "命令参数最多 32 个")
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, "mcp.too_many_args", "命令参数最多 32 个", map[string]any{"max": maxArgs})
 			return false
 		}
 		b.URL = ""
 	default:
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "接入方式必须是 http 或 stdio")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid_transport", "接入方式必须是 http 或 stdio")
 		return false
 	}
 	if b.Args == nil {
 		b.Args = []string{}
 	}
 	for _, group := range []struct {
-		values *map[string]string
-		name   *regexp.Regexp
-		label  string
-	}{{b.Headers, tokenChars, "请求头"}, {b.Env, envName, "环境变量"}} {
+		values      *map[string]string
+		name        *regexp.Regexp
+		label       string
+		tooManyCode string
+		invalidCode string
+	}{
+		{b.Headers, tokenChars, "请求头", "mcp.too_many_headers", "mcp.invalid_header"},
+		{b.Env, envName, "环境变量", "mcp.too_many_env", "mcp.invalid_env"},
+	} {
 		if group.values == nil {
 			continue
 		}
 		if len(*group.values) > maxEntries {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", group.label+"最多 20 个")
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, group.tooManyCode, group.label+"最多 20 个", map[string]any{"max": maxEntries})
 			return false
 		}
 		for k, v := range *group.values {
-			valid := group.name.MatchString(k) && v != "" && len(v) <= maxValueBytes && !strings.ContainsAny(v, "\x00\r\n")
+			validName := group.name.MatchString(k)
+			valid := validName && v != "" && len(v) <= maxValueBytes && !strings.ContainsAny(v, "\x00\r\n")
 			if group.label == "请求头" && reservedHeaders[strings.ToLower(k)] {
 				valid = false
 			}
 			if !valid {
-				httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", fmt.Sprintf("%s的名称或值不合规：%q（值不能为空、不超过 4096 字节、不含换行）", group.label, k))
+				name := ""
+				if validName {
+					name = k
+				}
+				httpapi.WriteErrorParams(w, http.StatusBadRequest, group.invalidCode,
+					fmt.Sprintf("%s的名称或值不合规：%q（值不能为空、不超过 4096 字节、不含换行）", group.label, name),
+					map[string]any{"name": name, "maxBytes": maxValueBytes})
 				return false
 			}
 		}
@@ -498,7 +510,7 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		return
 	}
 	if b.Kind != "" && b.Kind != "read" && b.Kind != "write" {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "kind 必须是 read 或 write")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid_tool_kind", "kind 必须是 read 或 write")
 		return
 	}
 	tx, err := m.pool.Begin(r.Context())

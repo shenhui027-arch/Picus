@@ -1,6 +1,7 @@
 package inspections
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/auth"
-	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 )
@@ -71,6 +71,8 @@ type taskInput struct {
 	Enabled         bool        `json:"enabled"`
 }
 
+var errDeviceNotFound = errors.New("inspection device not found")
+
 // readTask decodes and validates a task body, answering the error itself; ok is false then.
 func (m *Module) readTask(w http.ResponseWriter, r *http.Request) (in taskInput, checks []byte, ok bool) {
 	if !httpapi.ReadJSON(w, r, &in) {
@@ -95,19 +97,6 @@ func (m *Module) readTask(w http.ResponseWriter, r *http.Request) (in taskInput,
 	}
 	slices.Sort(in.DeviceIDs)
 	in.DeviceIDs = slices.Compact(in.DeviceIDs)
-	if len(in.DeviceIDs) > 0 {
-		all, err := m.devs.Devices(r.Context())
-		if err != nil {
-			httpapi.Fail(m.log, w, r, err)
-			return in, nil, false
-		}
-		for _, id := range in.DeviceIDs {
-			if !slices.ContainsFunc(all, func(d devices.Device) bool { return d.ID == id }) {
-				httpapi.WriteErrorCode(w, http.StatusBadRequest, "inspections.device_not_found", "所选设备不存在，可能已被移除")
-				return in, nil, false
-			}
-		}
-	}
 	if in.DeviceIDs == nil {
 		in.DeviceIDs = []int64{}
 	}
@@ -119,6 +108,26 @@ func (m *Module) readTask(w http.ResponseWriter, r *http.Request) (in taskInput,
 	return in, checks, true
 }
 
+func validateTaskDevices(ctx context.Context, tx pgx.Tx, requested, existing []int64, enabled bool) error {
+	if len(requested) == 0 {
+		return nil
+	}
+	var missing bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM unnest($1::bigint[]) AS requested(id)
+			 WHERE ($3 OR NOT COALESCE(requested.id = ANY($2::bigint[]), false))
+			   AND NOT EXISTS (SELECT 1 FROM devices WHERE id = requested.id)
+		)`, requested, existing, enabled).Scan(&missing)
+	if err != nil {
+		return fmt.Errorf("validate task devices: %w", err)
+	}
+	if missing {
+		return errDeviceNotFound
+	}
+	return nil
+}
+
 func (m *Module) createTask(w http.ResponseWriter, r *http.Request, user auth.User) {
 	in, checks, ok := m.readTask(w, r)
 	if !ok {
@@ -127,6 +136,9 @@ func (m *Module) createTask(w http.ResponseWriter, r *http.Request, user auth.Us
 	ctx := r.Context()
 	var id int64
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := validateTaskDevices(ctx, tx, in.DeviceIDs, nil, in.Enabled); err != nil {
+			return err
+		}
 		err := tx.QueryRow(ctx,
 			`INSERT INTO inspection_tasks (name, checks, device_ids, interval_minutes, enabled, next_run_at, created_by)
 			 VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 THEN now() + make_interval(mins => $4) END, $6) RETURNING id`,
@@ -136,6 +148,10 @@ func (m *Module) createTask(w http.ResponseWriter, r *http.Request, user auth.Us
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "inspection.task.create", fmt.Sprintf("inspection_task:%d", id))
 	})
+	if errors.Is(err, errDeviceNotFound) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "inspections.device_not_found", "所选设备不存在，可能已被移除")
+		return
+	}
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -167,7 +183,18 @@ func (m *Module) updateTask(w http.ResponseWriter, r *http.Request, user auth.Us
 	}
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
+		var existing []int64
+		err := tx.QueryRow(ctx, `SELECT device_ids FROM inspection_tasks WHERE id = $1 FOR UPDATE`, id).Scan(&existing)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock task: %w", err)
+		}
+		if err := validateTaskDevices(ctx, tx, in.DeviceIDs, existing, in.Enabled); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
 			`UPDATE inspection_tasks
 			    SET name = $2, checks = $3, device_ids = $4, interval_minutes = $5, enabled = $6, updated_at = now(),
 			        next_run_at = CASE WHEN $6 AND (next_run_at IS NULL OR next_run_at < now())
@@ -177,13 +204,14 @@ func (m *Module) updateTask(w http.ResponseWriter, r *http.Request, user auth.Us
 		if err != nil {
 			return fmt.Errorf("update task: %w", err)
 		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
-		}
 		return auth.AuditIn(ctx, tx, user.Username, "inspection.task.update", fmt.Sprintf("inspection_task:%d", id))
 	})
 	if errors.Is(err, errNotFound) {
 		notFound(w)
+		return
+	}
+	if errors.Is(err, errDeviceNotFound) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "inspections.device_not_found", "所选设备不存在，可能已被移除")
 		return
 	}
 	if err != nil {

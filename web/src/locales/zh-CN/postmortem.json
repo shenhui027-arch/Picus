@@ -53,7 +53,9 @@
     "remove": "删除这条记录",
     "newTime": "新记录的时间",
     "newText": "补充一条记录",
-    "add": "添加"
+    "add": "添加",
+    "omitted": "（省略 {{count}} 条）",
+    "truncated": "（已截断）"
   },
   "items": {
     "empty": "没有后续改进",

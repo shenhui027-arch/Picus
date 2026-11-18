@@ -111,7 +111,7 @@ func TestPostmortemLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Timeline) != 2 || p.Timeline[0].Text != "High5xx 触发，事件创建" || p.Timeline[1].Text != "小王：回滚了上一个版本" {
+	if len(p.Timeline) != 2 || p.Timeline[0].Text != "High5xx 触发，事件创建" || p.Timeline[1].Text != "回滚了上一个版本" || p.Timeline[1].Actor != "小王" {
 		t.Fatalf("timeline = %+v", p.Timeline)
 	}
 	if want := []string{"payment-api", "checkout", "order-api"}; !slices.Equal(p.Services, want) {
@@ -222,8 +222,8 @@ func TestPostmortemLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := long.Timeline[len(long.Timeline)-1]
-	if len(long.Timeline) != 200 || long.Timeline[60].Text != "（省略 61 条）" || !last.At.Equal(started.Add(259*time.Second)) ||
-		!strings.HasSuffix(last.Text, "…（已截断）") || len([]rune(last.Text)) != 500 {
-		t.Fatalf("long timeline: %d items, [60] = %q, last = %v %d runes", len(long.Timeline), long.Timeline[60].Text, last.At, len([]rune(last.Text)))
+	if len(long.Timeline) != 200 || long.Timeline[60].Omitted != 61 || long.Timeline[60].Text != "" || !last.At.Equal(started.Add(259*time.Second)) ||
+		!last.Truncated || len([]rune(last.Text)) > 500 {
+		t.Fatalf("long timeline: %d items, [60] omitted %d, last = %v %d runes", len(long.Timeline), long.Timeline[60].Omitted, last.At, len([]rune(last.Text)))
 	}
 }

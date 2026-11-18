@@ -31,7 +31,7 @@ func (s *Service) rerankSettings(ctx context.Context) (rerankView, error) {
 		SELECT m.id, m.name, m.model, p.id, p.name, p.base_url, d.confirmed_host, m.enabled AND p.enabled
 		  FROM llm_defaults d JOIN llm_models m ON m.id = d.model_id
 		  JOIN llm_providers p ON p.id = m.provider_id WHERE d.purpose = 'rerank'`).
-		Scan(&view.ModelID, &view.Model, &view.ModelName, &view.ProviderID, &view.Provider, &baseURL,
+		Scan(&view.ModelID, &view.ModelName, &view.Model, &view.ProviderID, &view.Provider, &baseURL,
 			&view.ConfirmedHost, &view.Enabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return rerankView{}, nil
@@ -106,7 +106,7 @@ func (s *Service) setRerankHandler(w http.ResponseWriter, r *http.Request, user 
 	}
 	key, err := s.openKey(sealed)
 	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
+		httpapi.WriteErrorCode(w, http.StatusConflict, "llm.key_lost", keyLostMessage)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
@@ -140,9 +140,12 @@ func rerankProbeFailed(w http.ResponseWriter, err error) {
 	case EmbedRejected:
 		message = "重排模型服务拒绝了试算请求，请检查模型名和参数"
 	}
+	params := map[string]any{"reason": failure.Kind.String(), "status": failure.Status}
 	if failure.Detail != "" {
 		message += "：" + failure.Detail
+		if failure.Status != 0 {
+			params["detail"] = failure.Detail
+		}
 	}
-	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.rerank_probe_failed", message,
-		map[string]any{"reason": failure.Kind.String(), "status": failure.Status})
+	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.rerank_probe_failed", message, params)
 }
