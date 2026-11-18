@@ -750,10 +750,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		seen := seenMembers(detail, steps, run, finalForSeen)
 		if res.Final != nil {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			unaccounted, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
+			unaccounted, unaccountedOutside, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
 			cancel()
 			if unaccounted > 0 && !suggestOnly {
 				f.gaps = append(f.gaps, fmt.Sprintf("融合分析不完整：有 %d 个故障组成员调查没有交代，已记为判断不了", unaccounted))
+			}
+			if unaccountedOutside > 0 {
+				f.gaps = append(f.gaps, fmt.Sprintf("%d 条组外同期告警未完成评估", unaccountedOutside))
 			}
 			if len(written) > 0 {
 				seen = append(seen, written...)

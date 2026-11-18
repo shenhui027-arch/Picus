@@ -641,12 +641,12 @@ const relatedNotAssessed = "本次调查未完成此项关系评估"
 
 // saveRelated stores the submitted judgments, limiting group changes to suggestions when suggestOnly is set.
 // In that case written lists the incidents whose submitted judgments were inserted.
-func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted int, written []int64) {
+func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted, unaccountedOutside int, written []int64) {
 	entries := decodeRelated(final)
 	view, ok := run.latest()
 	known := run.shown()
 	if !ok && len(known) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	inGroup := map[int64]bool{}
 	for _, a := range view.InGroup {
@@ -690,6 +690,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	for id := range run.shownOutside() {
 		if id != view.Investigated && !seen[id] {
 			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: relatedNotAssessed})
+			unaccountedOutside++
 		}
 	}
 	for _, e := range valid {
@@ -755,7 +756,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			written = append(written, incidentID)
 		}
 	}
-	return unaccounted, written
+	return unaccounted, unaccountedOutside, written
 }
 
 const judgmentColumns = `report_id, incident_id, group_id, in_group, relation, reason, refs, effect, decision, decided_by_name, decided_at, created_at`
