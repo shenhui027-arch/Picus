@@ -76,6 +76,8 @@ Claude 和 Codex 都读这份文件；下面写明各自做什么。
 
 模型 `gpt-6.2-sol`，推理强度 `xhigh`；允许它用自己的子代理；不传 `service_tier`。本机默认沙箱是完全放开的，所以每次都要显式指定沙箱。
 
+在 Claude 桌面端的会话里，Codex 放在内置终端面板里运行，每个任务一个有名字的标签页，让用户能看到运行内容；不要用后台命令静默运行。终端是 PowerShell，命令行不能带管道，所以把调用写进一个 `.ps1` 包装脚本再运行，脚本里用 `Get-Content <说明文件> -Raw | codex exec ... -o <结果文件> -`。结果仍以 `-o` 文件为准。
+
 ```bash
 # 审查：只读
 codex exec --skip-git-repo-check -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -s read-only -C <工作树> -o <结果文件> - < <说明文件>
