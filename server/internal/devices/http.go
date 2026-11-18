@@ -41,9 +41,11 @@ type Module struct {
 	sums      *checksums
 }
 
-func New(pool *pgxpool.Pool, queue *jobs.Queue, authService *auth.Service, edgeDir, publicURL, edgeImage string, log *slog.Logger) *Module {
+func New(pool *pgxpool.Pool, queue *jobs.Queue, authService *auth.Service, edgeDir, publicURL, edgeImage string, log *slog.Logger, serverVersion string) *Module {
 	s := &store{pool: pool}
-	m := &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir, publicURL: publicURL, edgeImage: edgeImage, sums: newChecksums(edgeDir)}
+	h := newHub(s, log)
+	h.serverVersion = serverVersion
+	m := &Module{store: s, hub: h, auth: authService, log: log, edgeDir: edgeDir, publicURL: publicURL, edgeImage: edgeImage, sums: newChecksums(edgeDir)}
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{s: s})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
 	return m
@@ -78,6 +80,9 @@ func (m *Module) Call(ctx context.Context, deviceID int64, method string, params
 	return m.hub.call(ctx, deviceID, method, params)
 }
 
+// Link returns the current tunnel's negotiation result after hello.
+func (m *Module) Link(deviceID int64) (Link, bool) { return m.hub.link(deviceID) }
+
 // Stop implements httpapi.Stopper: it ends every tunnel.
 func (m *Module) Stop(ctx context.Context) { m.hub.stop(ctx) }
 
@@ -89,7 +94,11 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	items := make([]Device, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, present(row))
+		item := present(row)
+		if link, ok := m.Link(item.ID); ok {
+			item.EdgeLink = &link
+		}
+		items = append(items, item)
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "now": now})
 }
@@ -108,7 +117,11 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": present(row), "now": row.now})
+	item := present(row)
+	if link, ok := m.Link(id); ok {
+		item.EdgeLink = &link
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": item, "now": row.now})
 }
 
 func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) {

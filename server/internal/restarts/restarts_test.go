@@ -3,7 +3,7 @@ package restarts
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
@@ -70,7 +70,7 @@ func (e *edge) Devices(context.Context) ([]devices.Device, error) {
 
 func (e *edge) Call(_ context.Context, _ int64, method string, params any) (json.RawMessage, error) {
 	if method != edgeproto.MethodRestartsList {
-		return nil, errors.New("unsupported method: " + method)
+		return nil, fmt.Errorf("%w: %s", devices.ErrEdgeOutdated, method)
 	}
 	var p edgeproto.RestartsListParams
 	raw, _ := json.Marshal(params)
@@ -296,7 +296,7 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 		t.Fatalf("one service on that host: %+v", c)
 	}
 	// An Edge too old to know the method cannot observe anything.
-	answerErr = errors.New("unsupported method: restarts.list")
+	answerErr = devices.ErrEdgeOutdated
 	if c := coverage(); c.State != CoverageUnobservable {
 		t.Fatalf("old Edge: %+v", c)
 	}

@@ -485,7 +485,7 @@ func (m *Module) callEdge(ctx context.Context, deviceID int64, method string, pa
 		return fail("device_offline", "")
 	case err.Error() == "busy", errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return fail("edge_busy", err.Error())
-	case strings.HasPrefix(err.Error(), "unsupported method"):
+	case errors.Is(err, devices.ErrEdgeOutdated):
 		return fail("edge_outdated", err.Error())
 	default:
 		return fail("failed", err.Error())

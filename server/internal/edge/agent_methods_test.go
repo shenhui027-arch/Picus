@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,10 +189,39 @@ func TestMethodErrorsAndUnknownMethods(t *testing.T) {
 			t.Errorf("fail = %+v", responses["a"])
 		}
 		// The injected table replaces the default one: ping is unknown unless it is added.
-		if e := responses["b"].Error; e != "unsupported method: ping" {
-			t.Errorf("ping = %q", e)
+		if r := responses["b"]; r.Code != edgeproto.CodeUnimplemented {
+			t.Errorf("ping = %+v", r)
+		}
+		// A stream frame of a type this Edge does not know is answered at once, not left to time out.
+		frame, _ := edgeproto.Encode("probe.open", "s1", struct{}{})
+		if err := c.Write(ctx, websocket.MessageText, frame); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			env, ok := readEnvelope(ctx, t, c)
+			if !ok {
+				return
+			}
+			if env.Type == edgeproto.TypeError {
+				var e edgeproto.Error
+				if json.Unmarshal(env.Payload, &e) != nil || env.ID != "s1" || e.Ref != "probe.open" || e.Code != edgeproto.CodeUnimplemented {
+					t.Errorf("error frame = %+v %s", env, env.Payload)
+				}
+				return
+			}
 		}
 	})
+}
+
+// The hello declares a feature only when the Edge has all of its methods.
+func TestHelloFeatures(t *testing.T) {
+	got := helloFeatures(map[string]Method{edgeproto.MethodSNMPProbe: nil, edgeproto.MethodSNMPWalk: snmpWalk, edgeproto.MethodKubeGet: snmpWalk})
+	if want := []string{edgeproto.FeatureKube, edgeproto.FeatureTerminal, edgeproto.FeatureFile}; !slices.Equal(got, want) {
+		t.Errorf("features = %v, want %v", got, want)
+	}
+	if got := helloFeatures(DefaultMethods()); slices.Contains(got, edgeproto.FeatureAction) || !slices.Contains(got, edgeproto.FeatureSNMP) {
+		t.Errorf("default methods: %v", got)
+	}
 }
 
 func TestRequestContextEndsWithTheTunnel(t *testing.T) {

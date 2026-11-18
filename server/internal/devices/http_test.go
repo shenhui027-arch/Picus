@@ -82,7 +82,7 @@ func setup(t *testing.T, edgeDir string) *env {
 
 	authService := auth.NewService(pool)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	mod := devices.New(pool, jobs.New(pool, log), authService, edgeDir, "https://picus.example.com", "registry.example.com/picus-edge:1.0", log)
+	mod := devices.New(pool, jobs.New(pool, log), authService, edgeDir, "https://picus.example.com", "registry.example.com/picus-edge:1.0", log, "9.9.9")
 	cfg := config.Config{Server: config.Server{SiteName: "测试", Timezone: "Asia/Shanghai"}}
 	srv := httptest.NewServer(httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, pool.Ping, mod))
 	t.Cleanup(srv.Close)
@@ -269,6 +269,24 @@ func send(t *testing.T, conn *websocket.Conn, messageType, id string, payload an
 	}
 }
 
+// hello sends an Edge's hello without a protocol range, as an Edge from before negotiation does,
+// and reads the server's hello_ack.
+func hello(t *testing.T, conn *websocket.Conn, version string) edgeproto.HelloAck {
+	t.Helper()
+	return helloWith(t, conn, edgeproto.Hello{EdgeVersion: version})
+}
+
+func helloWith(t *testing.T, conn *websocket.Conn, h edgeproto.Hello) edgeproto.HelloAck {
+	t.Helper()
+	send(t, conn, edgeproto.TypeHello, "", h)
+	frame := readEnvelope(t, conn)
+	var ack edgeproto.HelloAck
+	if frame.Type != edgeproto.TypeHelloAck || json.Unmarshal(frame.Payload, &ack) != nil {
+		t.Fatalf("frame after hello = %+v", frame)
+	}
+	return ack
+}
+
 func readEnvelope(t *testing.T, conn *websocket.Conn) edgeproto.Envelope {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -311,7 +329,7 @@ func waitClosed(t *testing.T, done <-chan error, what string) {
 func (e *env) bringOnline(d enrolled, version string) *websocket.Conn {
 	e.t.Helper()
 	conn := e.connect(d.Credential)
-	send(e.t, conn, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: version})
+	hello(e.t, conn, version)
 	eventually(e.t, "device online", func() bool { return e.getDevice(d.ID).Status == "online" })
 	return conn
 }
@@ -778,7 +796,7 @@ func TestTunnelReportsDeviceState(t *testing.T) {
 	conn := e.connect(d.Credential)
 	reported := facts("web-01")
 	reported.CPUModel = "Test CPU"
-	send(t, conn, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "1.2.3"})
+	hello(t, conn, "1.2.3")
 	send(t, conn, edgeproto.TypeFacts, "", reported)
 	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{
 		At: time.Now(), CPUPercent: pct(12.5), MemoryPercent: pct(40), DiskPercent: pct(55), DiskMountpoint: "/",
@@ -843,7 +861,7 @@ func TestOfflineDetection(t *testing.T) {
 	d := e.enroll("web-01")
 
 	conn := e.connect(d.Credential)
-	send(t, conn, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "1.0.0"})
+	hello(t, conn, "1.0.0")
 	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(33)}})
 	eventually(t, "heartbeat stored", func() bool { return e.getDevice(d.ID).Metrics != nil })
 	_ = conn.CloseNow()
@@ -919,14 +937,28 @@ func TestCall(t *testing.T) {
 	t.Run("error from the edge", func(t *testing.T) {
 		out := make(chan error, 1)
 		go func() {
-			_, err := e.mod.Call(ctx, d.ID, "reboot", map[string]int{"x": 1})
+			_, err := e.mod.Call(ctx, d.ID, edgeproto.MethodActionRun, map[string]int{"x": 1})
 			out <- err
 		}()
 		request := readEnvelope(t, conn)
-		send(t, conn, edgeproto.TypeResponse, request.ID, edgeproto.Response{Error: "unknown method"})
-		err := <-out
-		if err == nil || !strings.Contains(err.Error(), "unknown method") {
+		send(t, conn, edgeproto.TypeResponse, request.ID, edgeproto.Response{Error: "unit_not_allowed"})
+		var edgeErr *devices.EdgeError
+		if err := <-out; !errors.As(err, &edgeErr) || edgeErr.Message != "unit_not_allowed" || errors.Is(err, devices.ErrEdgeOutdated) {
 			t.Fatalf("err = %v", err)
+		}
+	})
+
+	// An Edge that has no such method says so with a code, not with text the server must match.
+	t.Run("unimplemented", func(t *testing.T) {
+		out := make(chan error, 1)
+		go func() {
+			_, err := e.mod.Call(ctx, d.ID, edgeproto.MethodKubeGet, map[string]int{"x": 1})
+			out <- err
+		}()
+		request := readEnvelope(t, conn)
+		send(t, conn, edgeproto.TypeResponse, request.ID, edgeproto.Response{Error: "unsupported method: kube.get", Code: edgeproto.CodeUnimplemented})
+		if err := <-out; !errors.Is(err, devices.ErrEdgeOutdated) {
+			t.Fatalf("err = %v, want ErrEdgeOutdated", err)
 		}
 	})
 
@@ -1058,7 +1090,7 @@ func TestSecondTunnelReplacesFirst(t *testing.T) {
 	firstDone := watchClose(first)
 
 	second := e.connect(d.Credential)
-	send(t, second, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "2.0.0"})
+	hello(t, second, "2.0.0")
 	waitClosed(t, firstDone, "first tunnel")
 	eventually(t, "second hello stored", func() bool { return e.getDevice(d.ID).EdgeVersion == "2.0.0" })
 
@@ -1077,6 +1109,51 @@ func TestSecondTunnelReplacesFirst(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("call over the second tunnel hung")
+	}
+}
+
+// The server answers hello with the version both speak, and sends nothing an Edge cannot do: a
+// feature it did not declare, or anything at all when the versions do not meet. Such a device
+// stays online and only ping still goes through.
+func TestNegotiation(t *testing.T) {
+	e := setup(t, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	d := e.enroll("web-01")
+	conn := e.connect(d.Credential)
+	ack := helloWith(t, conn, edgeproto.Hello{EdgeVersion: "1.1.0", Protocol: &edgeproto.ProtocolRange{Min: 1, Max: 3}, Features: []string{edgeproto.FeatureTopology}})
+	if ack.Protocol != edgeproto.ProtocolMax || ack.Status != edgeproto.LinkOK || ack.ServerVersion != "9.9.9" {
+		t.Fatalf("ack = %+v", ack)
+	}
+	if _, err := e.mod.Call(ctx, d.ID, edgeproto.MethodKubeGet, nil); !errors.Is(err, devices.ErrEdgeOutdated) {
+		t.Fatalf("undeclared feature: %v, want ErrEdgeOutdated", err)
+	}
+	if _, _, err := e.mod.OpenTerminal(ctx, d.ID, edgeproto.TermOpen{}); !errors.Is(err, devices.ErrEdgeOutdated) {
+		t.Fatalf("terminal without the feature: %v, want ErrEdgeOutdated", err)
+	}
+	if link, ok := e.mod.Link(d.ID); !ok || link.Protocol != edgeproto.ProtocolMax || len(link.Features) != 1 {
+		t.Fatalf("link = %+v, %v", link, ok)
+	}
+
+	newer := e.enroll("web-02")
+	conn2 := e.connect(newer.Credential)
+	if ack := helloWith(t, conn2, edgeproto.Hello{EdgeVersion: "9.0.0", Protocol: &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMax + 1, Max: edgeproto.ProtocolMax + 2}}); ack.Status != edgeproto.LinkServerOutdated || ack.Protocol != 0 {
+		t.Fatalf("ack = %+v", ack)
+	}
+	if _, err := e.mod.Call(ctx, newer.ID, edgeproto.MethodTopologyObserve, nil); !errors.Is(err, devices.ErrServerOutdated) {
+		t.Fatalf("no common version: %v, want ErrServerOutdated", err)
+	}
+	eventually(t, "device online", func() bool { return e.getDevice(newer.ID).Status == "online" })
+	out := make(chan error, 1)
+	go func() {
+		_, err := e.mod.Call(ctx, newer.ID, edgeproto.MethodPing, nil)
+		out <- err
+	}()
+	request := readEnvelope(t, conn2)
+	send(t, conn2, edgeproto.TypeResponse, request.ID, edgeproto.Response{})
+	if err := <-out; err != nil {
+		t.Fatalf("ping: %v", err)
 	}
 }
 

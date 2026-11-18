@@ -13,8 +13,8 @@ import "time"
 // The sequence starts again at 1 whenever the Edge process starts, under a new Epoch. The server
 // keeps (Epoch, last Seq) per device and sends them back; a different Epoch in the answer means
 // "start from the beginning". Records are idempotent on the server (object + down time / up time),
-// so asking twice for the same range is harmless. An Edge too old to know the method answers
-// "unsupported method", which the server shows as "cannot observe restarts".
+// so asking twice for the same range is harmless. The server marks restarts unobservable when the
+// negotiated link lacks the feature or the Edge answers with CodeUnimplemented.
 const MethodRestartsList = "restarts.list"
 
 const (

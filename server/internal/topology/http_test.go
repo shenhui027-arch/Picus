@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -191,7 +192,7 @@ func TestDiscoveryRound(t *testing.T) {
 	}
 	e.devices.call = func(_ context.Context, id int64, method string, _ any) (json.RawMessage, error) {
 		if id == 1 {
-			return nil, errors.New("unsupported method: " + method)
+			return nil, fmt.Errorf("%w: %s", devices.ErrEdgeOutdated, method)
 		}
 		return nil, devices.ErrNotConnected
 	}

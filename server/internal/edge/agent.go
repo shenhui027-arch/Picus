@@ -104,7 +104,7 @@ type Agent struct {
 	restarts *restartLog
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
-	// scoped Executor; an absent method is answered with "unsupported method: <name>".
+	// scoped Executor; an absent method is answered with CodeUnimplemented.
 	methods map[string]Method
 	// spawn starts a terminal's shell; nil selects the pty-backed startShell.
 	spawn spawnFunc
@@ -389,7 +389,12 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		return t.conn.Ping(pingCtx)
 	}
 
-	if err := t.write(ctx, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: a.Version}); err != nil {
+	hello := edgeproto.Hello{
+		EdgeVersion: a.Version,
+		Protocol:    &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax},
+		Features:    helloFeatures(a.methods),
+	}
+	if err := t.write(ctx, edgeproto.TypeHello, "", hello); err != nil {
 		return ctxOr(ctx, err)
 	}
 	if err := sendFacts(); err != nil {
@@ -421,6 +426,25 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 	}
 }
 
+// helloFeatures are the features whose every method is in methods; the terminal and file streams
+// are built into every Edge.
+func helloFeatures(methods map[string]Method) []string {
+	var features []string
+	for _, feature := range edgeproto.BaselineFeatures {
+		implemented := true
+		for method, group := range edgeproto.FeatureOf {
+			stream := method == edgeproto.TypeTermOpen || method == edgeproto.TypeFileOpen
+			if group == feature && !stream && methods[method] == nil {
+				implemented = false
+			}
+		}
+		if implemented {
+			features = append(features, feature)
+		}
+	}
+	return features
+}
+
 // ctxOr maps any error caused by cancellation to nil, so a shutdown closes the tunnel cleanly.
 func ctxOr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
@@ -430,6 +454,7 @@ func ctxOr(ctx context.Context, err error) error {
 }
 
 func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
+	warned := false
 	for {
 		_, data, err := t.conn.Read(ctx)
 		if err != nil {
@@ -441,6 +466,20 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 			continue
 		}
 		switch env.Type {
+		case edgeproto.TypeHelloAck:
+			var ack edgeproto.HelloAck
+			if err := json.Unmarshal(env.Payload, &ack); err != nil {
+				a.Log.Warn("ignoring malformed hello_ack", "error", err)
+				continue
+			}
+			if ack.Status == edgeproto.LinkOK {
+				a.Log.Info("tunnel protocol negotiated", "protocol", ack.Protocol, "server_version", ack.ServerVersion)
+			} else if !warned {
+				warned = true
+				a.Log.Warn("tunnel protocol incompatible", "status", ack.Status, "server_min", ack.Server.Min,
+					"server_max", ack.Server.Max, "server_version", ack.ServerVersion)
+			}
+			continue
 		case edgeproto.TypeRequest:
 		case edgeproto.TypeTermOpen, edgeproto.TypeTermData, edgeproto.TypeTermAck, edgeproto.TypeTermResize, edgeproto.TypeTermClose:
 			rq.terms.handle(env) // never blocks
@@ -449,6 +488,11 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 			rq.files.handle(env) // never blocks
 			continue
 		default:
+			if env.ID != "" {
+				if err := t.write(ctx, edgeproto.TypeError, env.ID, edgeproto.Error{Ref: env.Type, Code: edgeproto.CodeUnimplemented}); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		// Never run a request here: this loop must keep reading so the heartbeat's ping gets its
@@ -472,22 +516,21 @@ type requests struct {
 // dispatch starts the handler for one request frame. It returns an error only when writing an
 // immediate refusal failed, which means the tunnel is gone.
 func (r *requests) dispatch(readCtx context.Context, env edgeproto.Envelope) error {
-	refuse := func(msg string) error {
-		return r.t.write(readCtx, edgeproto.TypeResponse, env.ID, edgeproto.Response{Error: msg})
+	refuse := func(code, msg string) error {
+		return r.t.write(readCtx, edgeproto.TypeResponse, env.ID, edgeproto.Response{Error: msg, Code: code})
 	}
 	var req edgeproto.Request
 	if json.Unmarshal(env.Payload, &req) != nil {
-		return refuse("malformed request")
+		return refuse(edgeproto.CodeBadRequest, "malformed request")
 	}
-	// The server tells an old Edge from a failed call by this prefix.
-	fn, ok := r.agent.methods[req.Method]
-	if !ok {
-		return refuse("unsupported method: " + req.Method)
+	fn := r.agent.methods[req.Method]
+	if fn == nil {
+		return refuse(edgeproto.CodeUnimplemented, "unsupported method: "+req.Method)
 	}
 	select {
 	case r.slots <- struct{}{}:
 	default:
-		return refuse(errBusy)
+		return refuse(edgeproto.CodeBusy, errBusy)
 	}
 	go func() {
 		defer func() { <-r.slots }()
@@ -504,7 +547,7 @@ func (r *requests) run(fn Method, req edgeproto.Request) edgeproto.Response {
 	result, err := fn(r.ctx, req.Params)
 	if err != nil {
 		if r.ctx.Err() != nil {
-			return edgeproto.Response{Error: "request cancelled"}
+			return edgeproto.Response{Error: "request cancelled", Code: edgeproto.CodeCancelled}
 		}
 		return edgeproto.Response{Error: err.Error()}
 	}
