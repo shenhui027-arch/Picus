@@ -35,6 +35,7 @@ type Link struct {
 	Kind     string
 	Hops     int
 	NodeKind string `json:"-"` // kind of the shared node for LinkSameNode and LinkCoLocated
+	Host     *Link  `json:"-"` // co-location on a host at the same distance
 	// Toward is 1 when the first object depends on the second (the second is nearer the cause), -1 the
 	// other way round, 0 when neither depends on the other.
 	Toward int
@@ -189,10 +190,14 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		countedSameObject = consider(w.SameObject, Reason{Code: "same_object"})
 	}
 	if f.view != nil && len(a.nodes) > 0 && len(b.nodes) > 0 {
-		if link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops); link.Kind != "" &&
-			(link.Kind != LinkSameNode || !a.conflict(b)) && (overlap || !hostOnly(a, b, link)) {
-			if consider(weigh(f.linkScore(link)), Reason{Code: link.Kind, Params: map[string]any{"hops": link.Hops, "path": link.Path}}) {
-				r.toward = link.Toward
+		link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops)
+		for _, candidate := range [...]*Link{&link, link.Host} {
+			if candidate == nil || candidate.Kind == "" ||
+				(candidate.Kind == LinkSameNode && a.conflict(b)) || (!overlap && hostOnly(a, b, *candidate)) {
+				continue
+			}
+			if consider(weigh(f.linkScore(*candidate)), Reason{Code: candidate.Kind, Params: map[string]any{"hops": candidate.Hops, "path": candidate.Path}}) {
+				r.toward = candidate.Toward
 			}
 		}
 	} else if !same {
@@ -263,7 +268,7 @@ func overlapped(a, b *fusionItem) bool {
 	if b.EndedAt != nil && b.EndedAt.Before(a.StartedAt) {
 		return false
 	}
-	if a.EndedAt != nil {
+	if a.EndedAt != nil && a.Status != StatusFiring && a.Status != StatusAcknowledged {
 		return !a.EndedAt.Before(b.StartedAt)
 	}
 	return !time.Now().Before(b.StartedAt)

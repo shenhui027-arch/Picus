@@ -131,6 +131,7 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 	for i, it := range items {
 		episode := episodes[it.ID]
 		it.StartedAt, it.EndedAt = episode.EpisodeStart, episode.EpisodeEnd
+		it.Status = "" // score the selected episode using its times
 		keys[i] = it.GroupKey
 		byID[it.ID] = it
 	}

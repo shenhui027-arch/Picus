@@ -312,8 +312,8 @@ type visit struct {
 
 // Link walks out from a, shortest walks first, until it reaches a node of b. A walk may go up (toward
 // what the objects depend on) and then down, meeting at a common dependency, but not down and up:
-// two things depended on by one caller are not related through it. At equal distance a host meeting
-// is a fallback for other relations.
+// two things depended on by one caller are not related through it. A host meeting at the same
+// distance is included alongside the first other relation found.
 func (v *fusionView) Link(a, b []int64, maxHops int) incidents.Link {
 	key := fmt.Sprint(a, b, maxHops)
 	v.mu.Lock()
@@ -358,7 +358,7 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 		frontier = append(frontier, path{nodes: []int64{id}})
 	}
 	for hop := 1; hop <= maxHops && len(frontier) > 0; hop++ {
-		var hostLink incidents.Link
+		var link, hostLink incidents.Link
 		var next []path
 		// Equal-length walks can reach the same node and still lead to different relations.
 		nextVisits := map[visit]uint8{}
@@ -410,17 +410,24 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 					down:      down,
 				}
 				if target[s.to] {
-					if state != hostVisit {
-						return v.describe(q)
-					}
-					if hostLink.Kind == "" {
+					switch {
+					case state == hostVisit && hostLink.Kind == "":
 						hostLink = v.describe(q)
+					case state != hostVisit && link.Kind == "":
+						link = v.describe(q)
+					}
+					if link.Kind != "" && hostLink.Kind != "" {
+						link.Host = &hostLink
+						return link
 					}
 					continue
 				}
 				nextVisits[walk] |= state
 				next = append(next, q)
 			}
+		}
+		if link.Kind != "" {
+			return link
 		}
 		if hostLink.Kind != "" {
 			return hostLink
