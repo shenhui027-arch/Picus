@@ -971,6 +971,9 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		return agent.ToolResult{}, err
 	}
 	summary := fmt.Sprintf("抽样 %d 条出错、%d 条慢调用链，%d 条故障前基线对照", resp.Failed, resp.Slow, resp.Normal)
+	if resp.Failed+resp.Slow+resp.Normal == 0 {
+		summary = summaryNoTraces // no trace at all: not an observation a report may lean on (NoData)
+	}
 	if verdict != "" {
 		return concluded(out, summary, verdict)
 	}

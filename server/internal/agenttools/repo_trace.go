@@ -26,16 +26,16 @@ import (
 //   - "end", "line_start": the plan is done; say what was not found.
 //   - "limit_*": a hard limit ended the trace; say where it stopped and that it cannot go on.
 //
-// The description tells the model the order of an investigation: version in use first
-// (repo_versions), then search_knowledge with the error text and find_definition / find_references
-// to the file and function, then trace_versions back on the line in use, then forward for the fix
+// The description tells the model to check the version in use (repo_versions) once it knows the
+// repo, discoverable with search_knowledge, then locate the file and function with find_definition /
+// find_references, trace_versions back on the line in use, then forward for the fix
 // and the smallest upgrade; a commit is a candidate cause only with the version and the evidence
 // (file or function changed, PR or issue in the message), and a person confirms it.
 func (t *toolset) traceVersions() agent.Tool {
 	return knowledgeTool("trace_versions",
 		brief("要追查问题由哪个版本引入、在哪个版本修复时用：逐个版本区间返回命中的提交。"),
 		"从代码仓库的在用版本逐个区间追溯问题的引入和修复。"+
-			"调查顺序：先用 repo_versions 确认在用版本，再用报错原文做 search_knowledge 检索，用 find_definition、find_references 定位文件和函数；"+
+			"调查顺序：已知仓库来源名时先用 repo_versions 确认在用版本，再用报错原文做 search_knowledge 检索；未知时先用报错原文做 search_knowledge 检索取得来源名，再用 repo_versions 确认在用版本；接着用 find_definition、find_references 定位文件和函数；"+
 			"然后用 trace_versions 向 back 追溯在用发布线的问题引入，再向 forward 找修复和最小升级版本。"+
 			"参数：repo 必填，填来源名；开始时 direction 必填，只能为 back 或 forward，path、keyword、symbol 至少一项。"+
 			"path 是文件或目录前缀；keyword 最多 200 字，提交说明须包含所有词且不区分大小写；symbol 最多 200 字，按原样匹配 diff 增删行。"+
