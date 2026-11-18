@@ -442,7 +442,21 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 	if owners == nil {
 		owners = map[string]string{}
 	}
-	maps.DeleteFunc(known, func(id string, _ int) bool { return owners[id] != socket })
+	migrated := false
+	for id := range known {
+		owner := owners[id]
+		if owner == "" {
+			owners[id] = socket
+			migrated = true
+		} else if owner != socket {
+			delete(known, id)
+		}
+	}
+	if migrated {
+		if err := store.update(func(st *restartState) { st.ContainerOwners = maps.Clone(owners) }); err != nil {
+			log.Warn("保存容器所属运行时失败", "error", err)
+		}
+	}
 	l.mu.Lock()
 	l.containerOwners = maps.Clone(owners)
 	l.mu.Unlock()
@@ -542,6 +556,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	first := true
+	resumed := map[string]time.Time{}
 	var lastEvent, interruptedAt, interruptedFrom time.Time
 	for {
 		select {
@@ -550,8 +565,11 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		case ev := <-events:
 			lastEvent = time.Unix(0, ev.TimeNano).UTC()
 			if ev.Type == "container" {
+				if ev.Action == "unpause" && lastEvent.After(resumed[ev.Actor.ID]) {
+					resumed[ev.Actor.ID] = lastEvent
+				}
 				switch ev.Action {
-				case "stop", "die", "kill", "oom", "destroy", "pause":
+				case "stop", "die", "kill", "oom", "destroy", "pause", "unpause":
 					l.mu.Lock()
 					delete(l.Running[edgeproto.FormContainer], ev.Actor.ID)
 					l.mu.Unlock()
@@ -589,6 +607,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 				l.add(r)
 			}
 			if ev.Type == "container" && ev.Action == "destroy" && ev.Actor.Attributes["io.kubernetes.pod.name"] == "" {
+				delete(resumed, ev.Actor.ID)
 				l.removed(edgeproto.FormContainer, ev.Actor.ID, lastEvent)
 			}
 			objects := make([]string, 0, len(m.tracks))
@@ -663,9 +682,14 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 						owners[c.ID] = socket
 					}
 					if c.Running {
-						running[c.ID] = edgeproto.RestartRunning{At: now, Since: c.StartedAt}
+						since := c.StartedAt
+						if resume := resumed[c.ID]; resume.After(since) {
+							since = resume
+						}
+						running[c.ID] = edgeproto.RestartRunning{At: now, Since: since}
 					}
 				}
+				maps.DeleteFunc(resumed, func(id string, _ time.Time) bool { return !listed[id] })
 				for id := range known {
 					if owners[id] == socket && !listed[id] {
 						l.removed(edgeproto.FormContainer, id, now)

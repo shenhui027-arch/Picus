@@ -46,7 +46,9 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		if !seen {
 			continue
 		}
-		if previous.gaveUp != nil {
+		startLimited := unit.activeState == "failed" && (unit.result == "start-limit" || unit.result == "start-limit-hit")
+		newGiveUp := previous.gaveUp != nil && startLimited && unit.exit.After(*previous.gaveUp.DownAt)
+		if previous.gaveUp != nil && !newGiveUp {
 			unit.gaveUp = previous.gaveUp
 			down := *unit.gaveUp.DownAt
 			if unit.activeState == "active" && !unit.start.IsZero() && !unit.start.Before(down.Truncate(time.Second)) {
@@ -67,7 +69,7 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit.id, Name: unit.id,
 			Restarts: unit.restarts, Trigger: edgeproto.TriggerUnknown, Reason: edgeproto.ReasonUnknown,
 			Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionCountOnly}
-		if !previous.start.IsZero() && !unit.start.IsZero() && !unit.start.Equal(previous.start) {
+		if !newGiveUp && !previous.start.IsZero() && !unit.start.IsZero() && !unit.start.Equal(previous.start) {
 			up := unit.start
 			r.UpAt = &up
 			// Exit properties must belong to the previous run, not one that started and exited
@@ -110,9 +112,8 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 			}
 			records = append(records, r)
 		}
-		// Saved starts carry no prior ActiveState, so the first snapshot cannot prove a transition.
-		if previous.activeState != "" && unit.activeState == "failed" &&
-			(unit.result == "start-limit" || unit.result == "start-limit-hit") {
+		// A later exit can prove a new failure even when the preceding state was restored.
+		if startLimited && (previous.activeState != "" || newGiveUp) {
 			r.UpAt = nil
 			r.ExitCode, r.Signal = nil, ""
 			switch unit.code {
