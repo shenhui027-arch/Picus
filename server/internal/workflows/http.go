@@ -273,11 +273,27 @@ func (m *Module) runManually(ctx context.Context, user auth.User, id int64, inpu
 			return Run{}, &requestError{status: http.StatusBadRequest, code: "input_too_long", text: "输入内容过长", params: map[string]any{"name": name}}
 		}
 	}
+	// A run whose notification would go to a disabled channel is refused before it starts: it could
+	// restart a service and then have nobody told.
+	cat, err := m.catalog(ctx)
+	if err != nil {
+		return Run{}, err
+	}
+	cat.requireEnabledChannels = true
 	var result Run
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		w, err := getWorkflow(ctx, tx, id, true)
 		if err != nil {
 			return err
+		}
+		var disabled []Issue
+		for _, issue := range Validate(*w.Definition, cat) {
+			if issue.Code == "disabled_channel" {
+				disabled = append(disabled, issue)
+			}
+		}
+		if len(disabled) > 0 {
+			return definitionIssues(disabled)
 		}
 		payload := triggerPayload{Type: TriggerManual, By: user.Username, Inputs: map[string]string{}}
 		if w.Trigger.Type == TriggerManual {

@@ -227,7 +227,7 @@ function NotifyForm({ step, catalog, onChange, error, disabled }: { step: StepOf
             <SelectTrigger {...control}><SelectValue placeholder={catalog ? t('notify.pickChannel') : t('loading')} /></SelectTrigger>
             <SelectContent>
               {catalog?.channels.map(channel => (
-                <SelectItem key={channel.id} value={String(channel.id)}>
+                <SelectItem key={channel.id} value={String(channel.id)} disabled={!channel.enabled && channel.id !== step.config.channel_id}>
                   <span className="inline-flex items-center gap-2">{channel.name}<span className="text-xs text-dim">{channel.kind}</span>{!channel.enabled && <Badge>{t('notify.disabled')}</Badge>}</span>
                 </SelectItem>
               ))}
