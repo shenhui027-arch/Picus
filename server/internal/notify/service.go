@@ -44,6 +44,54 @@ var (
 	errCredentialsLost = errors.New("stored credentials cannot be opened")
 )
 
+// DeliveryFailure is the stable reason for a failed delivery attempt.
+type DeliveryFailure struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+func (f *DeliveryFailure) Error() string {
+	switch f.Code {
+	case "notify.delivery_credentials_lost":
+		return "渠道凭据无法解密，请重新填写地址"
+	case "notify.delivery_message_invalid":
+		return "消息内容已损坏"
+	case "notify.delivery_lost":
+		return "发送任务已丢失，可以手动重发"
+	case "notify.delivery_abandoned":
+		if f.Params["reason"] == "step_timeout" {
+			return "工作流节点已超时，停止重试"
+		}
+		return "已停止重试投递"
+	case "notify.delivery_unreachable":
+		return "无法连接接收端"
+	case "notify.delivery_receiver_http":
+		return fmt.Sprintf("接收端返回 HTTP %v", f.Params["upstream_status"])
+	case "notify.delivery_receiver_rejected":
+		if detail, ok := f.Params["detail"].(string); ok && detail != "" {
+			return fmt.Sprintf("接收端拒绝了消息：%s（错误码 %v）", detail, f.Params["upstream_code"])
+		}
+		return fmt.Sprintf("接收端拒绝了消息（错误码 %v）", f.Params["upstream_code"])
+	case "notify.delivery_receiver_invalid":
+		return "接收端的 JSON 响应无效，请检查 code 或 errcode 字段"
+	case "notify.delivery_im_failed":
+		if detail, ok := f.Params["detail"].(string); ok && detail != "" {
+			return fmt.Sprintf("IM 机器人发送失败（%v）：%s", f.Params["reason"], detail)
+		}
+		return fmt.Sprintf("IM 机器人发送失败（%v）", f.Params["reason"])
+	case "notify.delivery_im_disabled":
+		return "IM 机器人平台未启用"
+	case "notify.delivery_im_bindings_unavailable":
+		return "无法读取 IM 绑定用户"
+	case "notify.delivery_im_no_recipients":
+		return "该平台没有可用的 IM 绑定用户"
+	case "notify.delivery_im_incident_unavailable":
+		return "无法读取 IM 通知的事件"
+	default:
+		return "通知投递失败"
+	}
+}
+
 type Service struct {
 	pool   *pgxpool.Pool
 	box    *secrets.Box
@@ -158,9 +206,10 @@ func (s *Service) SendTo(ctx context.Context, tx pgx.Tx, out Outgoing) ([]int64,
 }
 
 // Abandon stops pending deliveries in the transaction that ended their workflow step.
-func (s *Service) Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reason string) error {
-	rows, err := tx.Query(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $2
-		WHERE id = ANY($1::bigint[]) AND status IN ('pending', 'retrying') RETURNING id`, ids, reason)
+func (s *Service) Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reasonCode string) error {
+	failure := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": reasonCode}}
+	rows, err := tx.Query(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
+		WHERE id = ANY($1::bigint[]) AND status IN ('pending', 'retrying') RETURNING id`, ids, failure.Error(), failure)
 	if err != nil {
 		return fmt.Errorf("abandon deliveries: %w", err)
 	}
@@ -172,7 +221,7 @@ func (s *Service) Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reason st
 		return nil
 	}
 	return auth.AuditDetailIn(ctx, tx, "system", "notify.delivery.abandon", "notify_deliveries",
-		map[string]any{"delivery_ids": abandoned, "reason": reason})
+		map[string]any{"delivery_ids": abandoned, "reason": reasonCode})
 }
 
 func cutRunes(text string, limit int) string {
@@ -237,11 +286,11 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, sealed, message []byte) error {
 	c, err := s.openCredentials(sealed)
 	if err != nil {
-		return errors.New("渠道凭据无法解密，请重新填写地址")
+		return &DeliveryFailure{Code: "notify.delivery_credentials_lost"}
 	}
 	var msg Message
 	if err := json.Unmarshal(message, &msg); err != nil {
-		return errors.New("消息内容已损坏")
+		return &DeliveryFailure{Code: "notify.delivery_message_invalid"}
 	}
 	if kind == kindIMBot {
 		return s.viaBot(ctx, deliveryID, c.URL, msg)
@@ -252,19 +301,29 @@ func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, s
 // record stores the outcome of one attempt.
 func (s *Service) record(ctx context.Context, deliveryID int64, sendErr error, last bool) error {
 	status, reason := "sent", ""
-	switch {
-	case sendErr != nil && last:
-		status, reason = "failed", sendErr.Error()
-	case sendErr != nil:
-		status, reason = "retrying", sendErr.Error()
+	var errorInfo any
+	if sendErr != nil {
+		status = "retrying"
+		if last {
+			status = "failed"
+		}
+		var failure *DeliveryFailure
+		if !errors.As(sendErr, &failure) {
+			failure = &DeliveryFailure{Code: "notify.delivery_failed"}
+		}
+		reason, errorInfo = failure.Error(), failure
 	}
 	_, err := s.pool.Exec(ctx,
 		`UPDATE notify_deliveries
-		    SET attempts = attempts + 1, error = $3,
-		        -- a delivery given up on (Abandon) stays failed; only a send that went out still counts
+		    SET attempts = attempts + 1,
+		        -- a late failure keeps the reason recorded by Abandon
+		        error = CASE WHEN status = 'failed' AND $2::text <> 'sent' AND error_info->>'code' = 'notify.delivery_abandoned'
+		                     THEN error ELSE $3 END,
+		        error_info = CASE WHEN status = 'failed' AND $2::text <> 'sent' AND error_info->>'code' = 'notify.delivery_abandoned'
+		                          THEN error_info ELSE $4::jsonb END,
 		        status = CASE WHEN status = 'failed' AND $2::text = 'retrying' THEN status ELSE $2::text END,
 		        sent_at = CASE WHEN $2::text = 'sent' THEN now() ELSE sent_at END
-		  WHERE id = $1`, deliveryID, status, reason)
+		  WHERE id = $1`, deliveryID, status, reason, errorInfo)
 	if err != nil {
 		return fmt.Errorf("record delivery outcome: %w", err)
 	}
@@ -315,7 +374,8 @@ func (s *Service) retry(ctx context.Context, deliveryID int64, actor string) err
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending' WHERE id = $1 AND status = 'failed'`, deliveryID)
+	tag, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending', error = '', error_info = NULL
+		WHERE id = $1 AND status = 'failed'`, deliveryID)
 	if err != nil {
 		return fmt.Errorf("reset delivery: %w", err)
 	}
@@ -419,9 +479,10 @@ func (s *Service) reconcile(ctx context.Context) (int64, error) {
 			lost = append(lost, id)
 		}
 	}
+	failure := &DeliveryFailure{Code: "notify.delivery_lost"}
 	tag, err := tx.Exec(ctx,
-		`UPDATE notify_deliveries SET status = 'failed', error = '发送任务已丢失，可以手动重发'
-		  WHERE id = ANY($1) AND status IN ('pending', 'retrying')`, lost)
+		`UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
+		  WHERE id = ANY($1) AND status IN ('pending', 'retrying')`, lost, failure.Error(), failure)
 	if err != nil {
 		return 0, fmt.Errorf("fail lost deliveries: %w", err)
 	}

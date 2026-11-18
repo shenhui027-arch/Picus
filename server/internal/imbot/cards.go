@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/incidents"
+	"picus/internal/notify"
 )
 
 const reservationLease = time.Minute
@@ -175,28 +176,35 @@ func (m *Module) updateCard(ctx context.Context, conn connector, ref, aux string
 }
 
 func deliveryError(err error) error {
-	code, detail := reasonOf(err)
-	return failure(code, detail)
+	var platformErr *platformError
+	if !errors.As(err, &platformErr) {
+		return &notify.DeliveryFailure{Code: "notify.delivery_failed"}
+	}
+	params := map[string]any{"reason": platformErr.Code}
+	if platformErr.Detail != "" {
+		params["detail"] = platformErr.Detail
+	}
+	return &notify.DeliveryFailure{Code: "notify.delivery_im_failed", Params: params}
 }
 
 // Deliver implements notify.Bot. Successful updates reuse the message already in that target.
 func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat string, incidentID int64, title, body string) error {
 	conn, cfg, enabled := m.connectorOf(platform)
 	if !enabled {
-		return errors.New("IM 机器人平台未启用")
+		return &notify.DeliveryFailure{Code: "notify.delivery_im_disabled"}
 	}
 	var targets []target
 	if chat == "@bound" {
 		bindings, err := m.validBindings(ctx, platform)
 		if err != nil {
 			m.logUnexpected("load IM notification recipients", err)
-			return errors.New("无法读取 IM 绑定用户")
+			return &notify.DeliveryFailure{Code: "notify.delivery_im_bindings_unavailable"}
 		}
 		for _, b := range bindings {
 			targets = append(targets, target{User: b.IMUserID})
 		}
 		if len(targets) == 0 {
-			return errors.New("该平台没有可用的 IM 绑定用户")
+			return &notify.DeliveryFailure{Code: "notify.delivery_im_no_recipients"}
 		}
 	} else {
 		targets = []target{{Chat: chat}}
@@ -208,7 +216,7 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 		inc, err := m.deps.Incidents.Incident(ctx, incidentID)
 		if err != nil {
 			m.logUnexpected("read IM notification incident", err)
-			return errors.New("无法读取 IM 通知的事件")
+			return &notify.DeliveryFailure{Code: "notify.delivery_im_incident_unavailable"}
 		}
 		c, state, final = m.incidentCard(inc, cfg.Language)
 	}
