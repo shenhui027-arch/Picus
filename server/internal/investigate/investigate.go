@@ -120,6 +120,8 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	jobs.AddWorker(queue, groupNoteWorker{m: m})
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{m: m})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
+	jobs.AddWorker[sweepArgs](queue, sweepWorker{m: m})
+	queue.AddPeriodic(sweepInterval, sweepArgs{})
 	return m
 }
 

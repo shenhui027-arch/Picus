@@ -586,26 +586,26 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		reportIDs = append(reportIDs, doc.ReportID)
 		feedbackIDs = append(feedbackIDs, feedbackID)
 		rejected = append(rejected, doc.Source == SourceRejected)
-		invalidCases[doc.ID] = true
 	}
 	if len(documentIDs) > 0 {
+		// Only a source that is still there and no longer backs the case rules it out: a report that is
+		// gone takes its cases with it when it is purged.
 		rows, err := m.store.pool.Query(r.Context(), `
 			SELECT hit.document_id, CASE
 				WHEN hit.feedback_id <> 0 THEN rep.root_cause || rep.no_fault
 				WHEN hit.rejected THEN rep.review_note
-			END AS required_text
-			FROM unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::boolean[])
-				AS hit(document_id, report_id, feedback_id, rejected)
-			JOIN investigation_reports rep ON rep.id = hit.report_id
-			LEFT JOIN ai_feedback f ON f.id = hit.feedback_id AND f.report_id = rep.id
-			LEFT JOIN users u ON u.id = f.user_id
-			WHERE CASE
+			END AS required_text, COALESCE(CASE
 				WHEN hit.feedback_id <> 0 THEN NOT f.useful AND f.correction <> '' AND u.role IN ('operator', 'admin')
 				WHEN hit.rejected THEN rep.status = 'rejected'
 				ELSE rep.id = (SELECT id FROM investigation_reports
 					WHERE incident_id = rep.incident_id AND status = 'confirmed'
 					ORDER BY reviewed_at DESC, id DESC LIMIT 1)
-			END`, documentIDs, reportIDs, feedbackIDs, rejected)
+			END, false) AS backed
+			FROM unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::boolean[])
+				AS hit(document_id, report_id, feedback_id, rejected)
+			JOIN investigation_reports rep ON rep.id = hit.report_id
+			LEFT JOIN ai_feedback f ON f.id = hit.feedback_id AND f.report_id = rep.id
+			LEFT JOIN users u ON u.id = f.user_id`, documentIDs, reportIDs, feedbackIDs, rejected)
 		if err != nil {
 			httpapi.Fail(m.log, w, r, err)
 			return
@@ -614,12 +614,13 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		for rows.Next() {
 			var id int64
 			var requiredText *string
-			if err := rows.Scan(&id, &requiredText); err != nil {
+			var backed bool
+			if err := rows.Scan(&id, &requiredText, &backed); err != nil {
 				httpapi.Fail(m.log, w, r, err)
 				return
 			}
-			if requiredText == nil || strings.TrimSpace(*requiredText) != "" {
-				delete(invalidCases, id)
+			if !backed || requiredText != nil && strings.TrimSpace(*requiredText) == "" {
+				invalidCases[id] = true
 			}
 		}
 		if err := rows.Err(); err != nil {

@@ -728,6 +728,26 @@ func TestMarkInterrupted(t *testing.T) {
 	}
 }
 
+// A report left investigating by a run whose end could not be stored is not left so until the
+// next restart: the periodic sweep (queueNext) takes it back while the server runs.
+func TestSweepRecoversInvestigationWithoutRunner(t *testing.T) {
+	setup(t, nil)
+	ctx := context.Background()
+	var id int64
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO investigation_reports (incident_id, trigger, status, started_at) VALUES (777778, 'auto', 'investigating', now()) RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	testModule.queueNext(ctx)
+	var status string
+	if err := testPool.QueryRow(ctx, `SELECT status FROM investigation_reports WHERE id = $1`, id).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status == StatusInvestigating {
+		t.Fatal("a report nobody runs is still investigating")
+	}
+}
+
 func TestInvestigationLeavesOutMCPToolsUnlessTurnedOn(t *testing.T) {
 	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""))
 	setup(t, model)
