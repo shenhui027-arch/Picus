@@ -20,16 +20,18 @@ RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=p
     mkdir -p -m 0700 /out/state/picus-edge; \
     if [ "$EDGE_VERSION" != dev ]; then printf '%s\n' "$EDGE_VERSION" > /out/edge/EDGE_VERSION; fi
 
-# Release builds export these files before passing them into the platform build as a named context.
+# Release builds supply this context to the platform build and all Edge image exporters.
 FROM scratch AS edge-binaries
-COPY --from=edge-build /out/edge/ /
+COPY --from=edge-build /out/edge/ /binaries/
+COPY --from=edge-build /etc/ssl/certs/ca-certificates.crt /ca-certificates.crt
+COPY --from=edge-build /out/state/ /state/
 
 # Edge agent image (also used by the compose demo profile).
 FROM ${EDGE_BASE_IMAGE} AS edge
 ARG TARGETARCH
-COPY --from=edge-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=edge-build /out/edge/picus-edge-linux-${TARGETARCH} /usr/local/bin/picus-edge
-COPY --chown=10002:10002 --from=edge-build /out/state/ /var/lib/
+COPY --chown=0:0 --chmod=0644 --from=edge-binaries /ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --chown=0:0 --chmod=0755 --from=edge-binaries /binaries/picus-edge-linux-${TARGETARCH} /usr/local/bin/picus-edge
+COPY --chown=10002:10002 --chmod=0700 --from=edge-binaries /state/ /var/lib/
 USER 10002:10002
 VOLUME /var/lib/picus-edge
 ENTRYPOINT ["picus-edge"]
@@ -68,7 +70,7 @@ RUN adduser -D -u 10001 picus && mkdir /data /rules && chown picus /data /rules
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/picus /usr/local/bin/picus
 # The server hands these out as the install package for managed machines.
-COPY --from=edge-binaries / /usr/local/share/picus/edge/
+COPY --from=edge-binaries /binaries/ /usr/local/share/picus/edge/
 USER picus
 VOLUME /data
 EXPOSE 8080

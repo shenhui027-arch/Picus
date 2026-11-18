@@ -34,6 +34,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 WORK=$(mktemp -d dist/.picus-release.XXXXXX)
 
+# Scan and compile the same copy of the working tree, including uncommitted source edits.
+EDGE_CONTEXT=$ROOT/$WORK/edge-context
+EDGE_DOCKERFILE=$EDGE_CONTEXT/Dockerfile
+mkdir -p "$EDGE_CONTEXT"
+cp -R server "$EDGE_CONTEXT/"
+cp deploy/Dockerfile "$EDGE_DOCKERFILE"
+
 # shellcheck source=tools/edge-inputs.sh
 . tools/edge-inputs.sh
 edge_base_images
@@ -52,14 +59,12 @@ fi
 EDGE_NAME=picus-edge-$EV
 EDGE_OUT=dist/$EDGE_NAME
 EDGE_FILES=$WORK/edge-binaries
-mkdir -p "$EDGE_FILES"
+EDGE_BINARIES=$EDGE_FILES/binaries
+mkdir -p "$EDGE_BINARIES"
 
 if [ -z "$NEW_EDGE" ] && [ -d "$EDGE_OUT" ]; then
-  for archive in "$EDGE_NAME-oci.tar" "$EDGE_NAME-linux-amd64.tar.gz" "$EDGE_NAME-linux-arm64.tar.gz"; do
-    [ -s "$EDGE_OUT/$archive" ] || { echo "Edge 产物缺失：$EDGE_OUT/$archive" >&2; exit 1; }
-  done
   (cd "$EDGE_OUT" && sha256sum -c SHA256SUMS > /dev/null)
-  cp "$EDGE_OUT"/picus-edge-linux-{amd64,arm64} "$EDGE_FILES/"
+  cp "$EDGE_OUT"/picus-edge-linux-{amd64,arm64} "$EDGE_BINARIES/"
   EDGE_SOURCE=$EDGE_OUT
 else
   EDGE_SOURCE=$WORK/$EDGE_NAME
@@ -68,26 +73,25 @@ else
   if ! docker buildx inspect "$BUILDER" > /dev/null 2>&1; then
     docker buildx create --name "$BUILDER" --driver docker-container > /dev/null
   fi
-  edge_build=(docker buildx build --builder "$BUILDER" -f deploy/Dockerfile
-    --build-arg EDGE_GO_IMAGE="$EDGE_GO_IMAGE" --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE" --build-arg EDGE_VERSION="$EV"
-    --build-arg SOURCE_DATE_EPOCH=0 --provenance=false --sbom=false)
-  [ -z "${GOPROXY:-}" ] || edge_build+=(--build-arg GOPROXY="$GOPROXY")
-  "${edge_build[@]}" --target edge-binaries --platform "linux/$ARCH" -o "type=local,dest=$EDGE_FILES" .
+  edge_build=(docker buildx build --builder "$BUILDER" -f "$EDGE_DOCKERFILE" "${edge_build_flags[@]}")
+  compile_args=(--build-arg EDGE_GO_IMAGE="$EDGE_GO_IMAGE" --build-arg EDGE_VERSION="$EV")
+  [ -z "${GOPROXY:-}" ] || compile_args+=(--build-arg GOPROXY="$GOPROXY")
+  "${edge_build[@]}" "${compile_args[@]}" --target edge-binaries --platform "linux/$ARCH" \
+    -o "type=local,dest=$EDGE_FILES" "$EDGE_CONTEXT"
 fi
 
-amd64=$(sha256sum < "$EDGE_FILES/picus-edge-linux-amd64")
-arm64=$(sha256sum < "$EDGE_FILES/picus-edge-linux-arm64")
-amd64=sha256:${amd64%% *}
-arm64=sha256:${arm64%% *}
-if [ -z "$NEW_EDGE" ]; then
-  if ! jq -e --arg amd64 "$amd64" --arg arm64 "$arm64" \
-    '.binaries == {"linux-amd64": $amd64, "linux-arm64": $arm64}' "$RECORD" > /dev/null; then
-    echo "Edge $EV 的二进制校验和与发布记录不符，构建不可复现。" >&2
-    exit 1
-  fi
-else
-  jq -n --arg version "$EV" --arg inputs "$INPUTS" --arg amd64 "$amd64" --arg arm64 "$arm64" \
-    '{version: $version, inputs: $inputs, binaries: {"linux-amd64": $amd64, "linux-arm64": $arm64}}' > "$WORK/release.json"
+file_digest() {
+  local checksum
+  checksum=$(sha256sum < "$1") || return 1
+  printf 'sha256:%s\n' "${checksum%% *}"
+}
+
+amd64=$(file_digest "$EDGE_BINARIES/picus-edge-linux-amd64")
+arm64=$(file_digest "$EDGE_BINARIES/picus-edge-linux-arm64")
+binaries=$(jq -cn --arg amd64 "$amd64" --arg arm64 "$arm64" '{"linux-amd64": $amd64, "linux-arm64": $arm64}')
+if [ -z "$NEW_EDGE" ] && ! jq -e --argjson actual "$binaries" '.binaries == $actual' "$RECORD" > /dev/null; then
+  echo "Edge $EV 的二进制校验和与发布记录不符。" >&2
+  exit 1
 fi
 
 # Git Bash marks binary mode with " *", which busybox sha256sum -c may not read.
@@ -98,16 +102,36 @@ checksums() (
 )
 
 if [ "$EDGE_SOURCE" != "$EDGE_OUT" ]; then
-  cp "$EDGE_FILES"/picus-edge-linux-{amd64,arm64} "$EDGE_SOURCE/"
-  "${edge_build[@]}" --target edge --platform linux/amd64,linux/arm64 -t "picus/picus-edge:$EV" \
-    -o "type=oci,dest=$EDGE_SOURCE/$EDGE_NAME-oci.tar,rewrite-timestamp=true" .
+  cp "$EDGE_BINARIES"/picus-edge-linux-{amd64,arm64} "$EDGE_SOURCE/"
+  edge_export=("${edge_build[@]}" --target edge --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE"
+    --build-context "edge-binaries=$EDGE_FILES" -t "$edge_image_name:$EV")
+  "${edge_export[@]}" --platform "$edge_oci_platforms" \
+    -o "$edge_oci_output,dest=$EDGE_SOURCE/$EDGE_NAME-oci.tar" "$EDGE_CONTEXT"
   for edge_arch in amd64 arm64; do
     # Export a docker-loadable archive without replacing any tags in the build host's image store.
-    "${edge_build[@]}" --target edge --platform "linux/$edge_arch" -t "picus/picus-edge:$EV" \
-      -o "type=docker,dest=$WORK/edge-image.tar,rewrite-timestamp=true" .
-    gzip -n -c "$WORK/edge-image.tar" > "$EDGE_SOURCE/$EDGE_NAME-linux-$edge_arch.tar.gz"
+    "${edge_export[@]}" --platform "linux/$edge_arch" \
+      -o "$edge_docker_output,dest=$WORK/edge-image.tar" "$EDGE_CONTEXT"
+    GZIP= gzip "${edge_gzip_flags[@]}" "$WORK/edge-image.tar" > "$EDGE_SOURCE/$EDGE_NAME-linux-$edge_arch.tar.gz"
     rm "$WORK/edge-image.tar"
   done
+fi
+
+oci=$(file_digest "$EDGE_SOURCE/$EDGE_NAME-oci.tar")
+amd64=$(file_digest "$EDGE_SOURCE/$EDGE_NAME-linux-amd64.tar.gz")
+arm64=$(file_digest "$EDGE_SOURCE/$EDGE_NAME-linux-arm64.tar.gz")
+archives=$(jq -cn --arg oci "$oci" --arg amd64 "$amd64" --arg arm64 "$arm64" \
+  '{"oci": $oci, "linux-amd64": $amd64, "linux-arm64": $arm64}')
+if [ -z "$NEW_EDGE" ]; then
+  if ! jq -e --argjson actual "$archives" '.archives == $actual' "$RECORD" > /dev/null; then
+    echo "Edge $EV 的镜像归档校验和与发布记录不符。" >&2
+    exit 1
+  fi
+else
+  jq -n --arg version "$EV" --arg inputs "$INPUTS" --argjson binaries "$binaries" --argjson archives "$archives" \
+    '{version: $version, inputs: $inputs, binaries: $binaries, archives: $archives}' > "$WORK/release.json"
+fi
+
+if [ "$EDGE_SOURCE" != "$EDGE_OUT" ]; then
   checksums "$EDGE_SOURCE"
   if [ -d "$EDGE_OUT" ]; then
     if ! cmp -s "$EDGE_SOURCE/SHA256SUMS" "$EDGE_OUT/SHA256SUMS" ||
@@ -122,11 +146,11 @@ fi
 # shellcheck source=tools/build-cache.sh
 . tools/build-cache.sh
 export DOCKER_BUILDKIT=1
-pull_base_images deploy/Dockerfile
-printf '%s\n' "$EV" > "$EDGE_FILES/EDGE_VERSION"
+pull_base_images "$EDGE_DOCKERFILE"
+printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
 build_args=(--build-arg VERSION="$V" --build-context "edge-binaries=$EDGE_FILES")
 [ -z "${GOPROXY:-}" ] || build_args+=(--build-arg GOPROXY="$GOPROXY")
-docker build -f deploy/Dockerfile --platform "linux/$ARCH" "${build_args[@]}" -t "picus/picus:$V" .
+docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "${build_args[@]}" -t "picus/picus:$V" .
 
 NAME=picus-$V-linux-$ARCH
 OUT=$WORK/$NAME
@@ -138,7 +162,7 @@ cp -R deploy/config "$OUT/config"
 # The rule tests and the development stack's settings are not part of an installation.
 rm -rf "$OUT/config/rules/tests" "$OUT/config/dev"
 echo "$V" > "$OUT/VERSION"
-cp "$EDGE_FILES/EDGE_VERSION" "$OUT/EDGE_VERSION"
+cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
 docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
 checksums "$OUT"

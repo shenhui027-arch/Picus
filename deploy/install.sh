@@ -689,7 +689,9 @@ cmd_upgrade() {
   [ -n "$YES" ] || confirm "继续吗？" y
 
   if [ -n "$BUNDLE" ]; then
-    manifest=$(tar -xOzf "$BUNDLE" manifest.json) || die "离线镜像包 $BUNDLE 缺少 Docker 镜像清单。"
+    manifest=$(tar -xOf "$BUNDLE" manifest.json 2> /dev/null) ||
+      manifest=$(tar -xOzf "$BUNDLE" manifest.json) ||
+      die "离线镜像包 $BUNDLE 缺少 Docker 镜像清单。"
     case $manifest in *picus/picus-edge:*) die "离线镜像包 $BUNDLE 混有 Edge 镜像，请使用单独的平台镜像包。" ;; esac
     docker load -i "$BUNDLE"
   fi
@@ -857,11 +859,14 @@ cmd_bundle() {
   need_version
   verify_pkg
   out=${OUTPUT:-picus-$VERSION-images-$(arch).tar.gz}
+  name=$(basename "$out")
   edge_archive=""
   if [ -n "$EDGE_VERSION" ]; then
     edge_archive=picus-edge-$EDGE_VERSION-oci.tar
     [ -f "$PKG/edge/$edge_archive" ] || die "发布包里缺少 edge/$edge_archive，请从完整发布包运行 bundle。"
-    [ "$(basename "$out")" != "$edge_archive" ] || die "平台镜像包不能与 Edge 镜像包同名。"
+    case $name in
+      "$edge_archive" | "$edge_archive.sha256") die "平台镜像包不能与 Edge 镜像包或其校验文件同名。" ;;
+    esac
   fi
   set -- -f compose.yaml -f compose.release.yaml
   [ -z "$NO_OBS" ] || set -- "$@" -f compose.external-observability.yaml
@@ -899,7 +904,6 @@ cmd_bundle() {
     mv "$CLEANUP/$edge_archive" "$(dirname "$out")/$edge_archive"
   fi
   mv "$CLEANUP/part" "$out"
-  name=$(basename "$out")
   if command -v sha256sum > /dev/null 2>&1; then
     (
       cd "$(dirname "$out")"

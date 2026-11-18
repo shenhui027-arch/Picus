@@ -1,19 +1,40 @@
 #!/usr/bin/env bash
 # Prints the input digest of the Edge release. release.sh shares the resolved image references with the build.
 
+# These arguments are shared by the release builds and the input digest.
+edge_build_flags=(--build-arg SOURCE_DATE_EPOCH=0 --provenance=false --sbom=false)
+edge_oci_platforms=linux/amd64,linux/arm64
+edge_oci_output=type=oci,rewrite-timestamp=true
+edge_docker_output=type=docker,rewrite-timestamp=true
+edge_gzip_flags=(-n -c)
+edge_image_name=picus/picus-edge
+
 edge_image_ref() {
-  local digest
-  digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$1") || return 1
-  if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    echo "无法解析 $1 的镜像摘要：$digest" >&2
+  local image manifest
+  image=$(sed -n "s/^ARG $1=//p" "$EDGE_DOCKERFILE") || return 1
+  if [ -z "$image" ]; then
+    echo "找不到 $EDGE_DOCKERFILE 中的 $1 默认值。" >&2
     return 1
   fi
-  printf '%s@%s\n' "$1" "$digest"
+  manifest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$image") || return 1
+  jq -er --arg image "$image" '
+    def sha256:
+      if type == "string" and test("^sha256:[0-9a-f]{64}$") then .
+      else error("invalid digest for " + $image) end;
+    def linux_digest($arch):
+      [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest]
+      | if length == 1 then .[0] | sha256
+        else error("expected one linux/" + $arch + " manifest for " + $image) end;
+    [$image + "@" + (.digest | sha256), linux_digest("amd64"), linux_digest("arm64")] | join(" ")
+  ' <<< "$manifest"
 }
 
 edge_base_images() {
-  EDGE_GO_IMAGE=$(edge_image_ref golang:1.24-alpine) || return 1
-  EDGE_BASE_IMAGE=$(edge_image_ref alpine:3.21)
+  local go_image base_image
+  go_image=$(edge_image_ref EDGE_GO_IMAGE) || return 1
+  base_image=$(edge_image_ref EDGE_BASE_IMAGE) || return 1
+  read -r EDGE_GO_IMAGE EDGE_GO_AMD64 EDGE_GO_ARM64 <<< "$go_image"
+  read -r EDGE_BASE_IMAGE EDGE_BASE_AMD64 EDGE_BASE_ARM64 <<< "$base_image"
 }
 
 edge_inputs() (
@@ -42,7 +63,7 @@ edge_inputs() (
 {{- end -}}
 EOF
   )
-  dependencies=$(MSYS_NO_PATHCONV=1 docker run --rm -i -v "$ROOT:/repo:ro" \
+  dependencies=$(MSYS_NO_PATHCONV=1 docker run --rm -i -v "$EDGE_CONTEXT:/repo:ro" \
     -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
     -e "GOPROXY=${GOPROXY:-https://goproxy.cn,direct}" -e CGO_ENABLED=0 -e GOOS=linux \
     -e GOAMD64=v1 -e GOARM64=v8.0 -e GOWORK=off -e GOTOOLCHAIN=local "$EDGE_GO_IMAGE" \
@@ -55,7 +76,7 @@ EOF
       deps=$(mktemp)
       tab=$(printf "\t")
       for arch in amd64 arm64; do
-        GOARCH=$arch go list -mod=readonly -buildvcs=false -trimpath -deps -f "$1" ./cmd/picus-edge > "$deps"
+        GOARCH=$arch go list -mod=readonly -buildvcs=false -pgo=off -trimpath -deps -f "$1" ./cmd/picus-edge > "$deps"
         while IFS="$tab" read -r kind path version original; do
           case $kind in
             file)
@@ -84,10 +105,15 @@ EOF
 CONTAINER_SH
   )
 
-  recipe=$(sed -n '/^# BEGIN EDGE$/,/^# END EDGE$/p' deploy/Dockerfile)
+  recipe=$(sed -n '/^# BEGIN EDGE$/,/^# END EDGE$/p' "$EDGE_DOCKERFILE")
   [[ $recipe == '# BEGIN EDGE'*'# END EDGE' ]] || { echo "找不到 Dockerfile 的 Edge 段落。" >&2; exit 1; }
   recipe_hash=$(printf '%s\n' "$recipe" | sha256sum)
-  printf '%s\n' "$dependencies" "$EDGE_GO_IMAGE" "$EDGE_BASE_IMAGE" "Dockerfile ${recipe_hash%% *}" |
+  # The index pins the build's resolution. Only the two supported platforms affect versioning.
+  printf '%s\n' "$dependencies" "Dockerfile ${recipe_hash%% *}" \
+    "go linux/amd64 $EDGE_GO_AMD64" "go linux/arm64 $EDGE_GO_ARM64" \
+    "base linux/amd64 $EDGE_BASE_AMD64" "base linux/arm64 $EDGE_BASE_ARM64" \
+    "build ${edge_build_flags[*]}" "oci $edge_oci_platforms $edge_oci_output" "docker $edge_docker_output" \
+    "gzip ${edge_gzip_flags[*]}" "image $edge_image_name" |
     LC_ALL=C sort -u | sha256sum | awk '{ print "sha256:" $1 }'
 )
 
@@ -95,6 +121,8 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   set -euo pipefail
   ROOT=$(git rev-parse --show-toplevel)
   cd "$ROOT"
+  EDGE_CONTEXT=$ROOT
+  EDGE_DOCKERFILE=deploy/Dockerfile
   edge_base_images
   edge_inputs
 fi

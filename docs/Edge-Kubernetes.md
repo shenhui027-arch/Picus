@@ -23,14 +23,17 @@ skopeo copy --all "oci-archive:edge/picus-edge-$ev-oci.tar" "docker://$image:$ev
 docker buildx imagetools inspect "$image:$ev"
 ```
 
-在平台的 `application.yaml` 里将 `edge.image` 设为仓库引用，建议使用上面查到的索引摘要 `registry.example.com/picus/picus-edge@sha256:<摘要>`，然后执行 `sh /opt/picus/install.sh apply`。私有仓库要认证时需给集群配置拉取凭据。
+平台按部署文档用 `--registry registry.example.com` 安装时，`edge.image` 留空即可使用上面推送的标签。要固定索引摘要，可将 `edge.image` 设为 `registry.example.com/picus/picus-edge@sha256:<摘要>`，然后执行 `sh /opt/picus/install.sh apply`。私有仓库要认证时需给集群配置拉取凭据。
 
 **直接导入每个节点的容器运行时**。把对应架构的归档拷到节点上，根据运行时选一条命令。新增节点也要导入。
 
 ```bash
-gunzip -c picus-edge-<Edge版本>-linux-<架构>.tar.gz | ctr -n k8s.io images import -
-gunzip -c picus-edge-<Edge版本>-linux-<架构>.tar.gz | k3s ctr images import -
-docker load -i picus-edge-<Edge版本>-linux-<架构>.tar.gz
+ev=1.0.0    # 取平台包 EDGE_VERSION 中的版本
+arch=amd64  # 按节点架构选 amd64 或 arm64
+archive="picus-edge-$ev-linux-$arch.tar.gz"
+gunzip -c "$archive" | ctr -n k8s.io images import -
+gunzip -c "$archive" | k3s ctr images import -
+docker load -i "$archive"
 ```
 
 导入后的名字是 `docker.io/picus/picus-edge:<Edge 版本>`，可以用 `crictl images | grep picus-edge` 核对。若平台配置了仓库前缀或推荐的是别的 Edge 版本，在 `edge.image` 中填写与已导入镜像一致的引用。

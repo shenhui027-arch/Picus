@@ -4,5 +4,10 @@
   "binaries": {
     "linux-amd64": "",
     "linux-arm64": ""
+  },
+  "archives": {
+    "oci": "",
+    "linux-amd64": "",
+    "linux-arm64": ""
   }
 }
