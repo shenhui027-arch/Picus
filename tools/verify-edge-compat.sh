@@ -27,8 +27,9 @@ edge=
 device_id=
 
 cleanup() {
-  local result=$? failed=0 containers built_image
+  local result=$? failed=0 containers built_image remaining
   local filter="label=$run_label=$project"
+  local project_filter="label=com.docker.compose.project=$project"
   local -a ids
   trap '' INT TERM
 
@@ -51,6 +52,14 @@ cleanup() {
     fi
   fi
   rm -f -- "$cookies" || failed=1
+  if ! remaining=$(
+    docker ps -aq --filter "$filter" &&
+      docker ps -aq --filter "$project_filter" &&
+      docker network ls -q --filter "$project_filter" &&
+      docker volume ls -q --filter "$project_filter"
+  ) || [[ -n $remaining ]]; then
+    failed=1
+  fi
   if (( ! failed )) && rm -rf -- "$workdir"; then
     exit "$result"
   fi
@@ -66,7 +75,7 @@ cleanup() {
         printf '  ids=$(docker image ls -q %q) && { [[ -z $ids ]] || docker image rm %q; }\n' "$project-picus" "$project-picus"
       fi
     fi
-    printf '重试成功后删除工作目录 %q。\n' "$workdir"
+    printf '确认本次验收资源均已清理后，删除工作目录 %q。\n' "$workdir"
   } >&2
   exit 1
 }

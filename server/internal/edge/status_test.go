@@ -53,7 +53,7 @@ func TestHelloAckWritesStatus(t *testing.T) {
 		raw, err := os.ReadFile(path)
 		if err == nil {
 			var got map[string]any
-			if json.Unmarshal(raw, &got) != nil || got["version"] != "1.0.1" || got["status"] != "ok" || got["protocol"] != float64(1) || got["connected_at"] == "" {
+			if json.Unmarshal(raw, &got) != nil || got["version"] != "1.0.1" || got["status"] != "ok" || got["protocol"] != float64(1) || got["connected_at"] == "" || got["pid"] != float64(os.Getpid()) {
 				t.Fatalf("status.json = %s", raw)
 			}
 			if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
