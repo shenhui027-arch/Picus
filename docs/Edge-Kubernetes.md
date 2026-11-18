@@ -6,35 +6,39 @@ Edge 以 DaemonSet 运行，每个节点一个，上报节点的资产信息。E
 
 ## 前提
 
-- 平台的 `application.yaml` 里配置了 `server.public_url`（节点访问 Picus 用的地址）；Edge 镜像 `edge.image` 留空时就是 `picus/picus-edge:<版本>`（用了 `--registry` 时带上仓库前缀），即发布包里带的镜像（见 [部署.md](部署.md) 第 16 节）。没配置时下载清单会返回 409（`devices.daemonset_not_configured`）。`server.public_url` 要用节点和集群 DNS 都能解析的名字或 IP；它是 `http://` 时清单会让 Edge 以明文连接，凭据和上报数据明文传输，只应在可信内网里这样用。
-- 集群每个节点都能访问 `server.public_url`（Edge 只出不进），并拿得到 Edge 镜像：发布包里的 `images/picus-edge-<版本>.tar.gz` 就是它（离线镜像包里也有），导入方法见下一节，节点不需要连外网。镜像版本与平台一致。
+- 平台的 `application.yaml` 里配置了 `server.public_url`（节点访问 Picus 用的地址）。`edge.image` 留空时，清单引用 `picus/picus-edge:<Edge 版本>`，加上已配置的 `deploy.registry` 前缀，版本来自平台包的 `EDGE_VERSION`。地址或镜像缺失时，下载清单会返回 409（`devices.daemonset_not_configured`）。`server.public_url` 要用节点和集群 DNS 都能解析的名字或 IP。`http://` 会让凭据和上报数据明文传输，只应在可信内网里使用。
+- 集群每个节点都能访问 `server.public_url`，并能从内网仓库或本地运行时取得 Edge 镜像。Edge 与平台各自发布。平台包的 `edge/` 和独立目录 `dist/picus-edge-<Edge 版本>/` 都提供双架构 `picus-edge-<Edge 版本>-oci.tar` 和按架构导入的 `picus-edge-<Edge 版本>-linux-<架构>.tar.gz`。见下节。
 - 有权限创建命名空间、Secret、DaemonSet 的 `kubectl`。
 
 ## 离线安装：导入 Edge 镜像
 
-二选一。镜像标签不是 `latest`，节点上已有时不会再去拉取。
+可以把 OCI 索引推到内网仓库，也可以按节点架构直接导入运行时。
 
-**推到内网镜像仓库**（在任意装了 Docker、能连到仓库的机器上，`<版本>` 换成发布包的版本）：
-
-```bash
-docker load -i images/picus-edge-<版本>.tar.gz
-docker tag picus/picus-edge:<版本> registry.example.com/picus/picus-edge:<版本>
-docker push registry.example.com/picus/picus-edge:<版本>
-```
-
-然后在平台的 `application.yaml` 里设 `edge.image: registry.example.com/picus/picus-edge:<版本>`，执行 `sh /opt/picus/install.sh apply`。私有仓库要认证时自行给集群配置拉取凭据。
-
-**直接导入每个节点的容器运行时**（没有仓库时；每个节点都要做，包括以后新加的节点）。把镜像文件拷到节点上：
+**推到内网镜像仓库**。在解开的平台包目录运行，`skopeo copy --all` 会保留两种架构。
 
 ```bash
-gunzip -c picus-edge-<版本>.tar.gz | ctr -n k8s.io images import -        # containerd
-gunzip -c picus-edge-<版本>.tar.gz | k3s ctr images import -              # k3s 自带的 containerd
-gunzip -c picus-edge-<版本>.tar.gz | docker load                          # Docker 作运行时的节点
+ev=$(cat EDGE_VERSION)
+image=registry.example.com/picus/picus-edge
+skopeo copy --all "oci-archive:edge/picus-edge-$ev-oci.tar" "docker://$image:$ev"
+docker buildx imagetools inspect "$image:$ev"
 ```
 
-导入后的名字是 `docker.io/picus/picus-edge:<版本>`，与清单里的 `picus/picus-edge:<版本>` 是同一个，`edge.image` 留空即可。`crictl images | grep picus-edge` 可以核对。
+平台按部署文档用 `--registry registry.example.com` 安装时，`edge.image` 留空即可使用上面推送的标签。要固定索引摘要，可将 `edge.image` 设为 `registry.example.com/picus/picus-edge@sha256:<摘要>`，然后执行 `sudo sh /opt/picus/install.sh apply`。私有仓库要认证时需给集群配置拉取凭据。
 
-也可以从源码自己构建：`docker build -f deploy/Dockerfile --target edge -t <仓库>/picus-edge:<版本> .`。
+**直接导入每个节点的容器运行时**。把对应架构的归档拷到节点上，根据运行时选一条命令。新增节点也要导入。
+
+```bash
+ev=1.0.0    # 取平台包 EDGE_VERSION 中的版本
+arch=amd64  # 按节点架构选 amd64 或 arm64
+archive="picus-edge-$ev-linux-$arch.tar.gz"
+gunzip -c "$archive" | ctr -n k8s.io images import -
+gunzip -c "$archive" | k3s ctr images import -
+docker load -i "$archive"
+```
+
+导入后的名字是 `docker.io/picus/picus-edge:<Edge 版本>`，可以用 `crictl images | grep picus-edge` 核对。若平台配置了仓库前缀或推荐的是别的 Edge 版本，在 `edge.image` 中填写与已导入镜像一致的引用。
+
+从源码构建本机架构的 Edge 镜像可用 `docker build -f deploy/Dockerfile --target edge --build-arg EDGE_VERSION="$ev" -t "picus/picus-edge:$ev" .`，其中 `ev` 为 Edge 版本。
 
 ## 不要与主机版 Edge 混装
 
@@ -121,7 +125,14 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 
 ## 升级
 
-平台用 `install.sh upgrade` 升级后，`edge.image` 留空时清单里的镜像自动换成新版本；推到了别的仓库则把 `edge.image` 改成新版本的名字并 `apply`。按上一节导入新版本的 Edge 镜像，重新下载清单，再 `kubectl apply -f picus-edge.yaml`。滚动更新，同一时间最多一个节点的 Edge 重启。
+平台升级后，现有 DaemonSet 继续使用已部署的 Edge。需要升级 Edge 时，离线环境先按 [离线安装](#离线安装导入-edge-镜像) 推送或导入目标版本的镜像，再把 DaemonSet 中 `edge` 容器的镜像换成实际的引用：推到内网仓库时用 `registry.example.com/picus/picus-edge:<Edge 版本>`（可固定多架构索引摘要），直接导入节点时用 `docker.io/picus/picus-edge:<Edge 版本>`。
+
+```bash
+kubectl -n picus-edge set image daemonset/picus-edge edge='<镜像引用>'
+kubectl -n picus-edge rollout status daemonset/picus-edge
+```
+
+也可以先更新平台的 `edge.image`、执行 `sudo sh /opt/picus/install.sh apply`，再下载新清单，核对镜像后 `kubectl apply -f picus-edge.yaml`。节点的 hostPath 状态目录 `/var/lib/picus-edge-k8s` 保留设备凭据，Pod 重建后沿用；清单以 `maxUnavailable: 1` 控制滚动更新。主机版流程见 [Edge 升级](部署.md#edge-升级)。
 
 ## 卸载
 
@@ -162,10 +173,10 @@ Edge 的凭据随设备一起作废。Pod 里的 Edge 报「平台已不认识�
 - 节点是 Docker Desktop 隐藏的一个容器，**不与本机 Docker 共用镜像**，也可能拉不到外网仓库。把镜像导进节点的 containerd：
 
   ```bash
-  docker save --platform linux/amd64 picus-edge:<版本> | docker exec -i desktop-control-plane ctr -n k8s.io images import --local -
+  gunzip -c picus-edge-<Edge版本>-linux-amd64.tar.gz | docker exec -i desktop-control-plane ctr -n k8s.io images import --local -
   ```
 
-  `--platform` 不能省（本机镜像库是多架构索引时导入会报 `content digest ... not found`）。镜像标签不要用 `latest`：`latest` 默认每次都拉取，会因拉不到而失败。
+  按节点架构选归档。版本标签可以让 Kubernetes 默认使用节点上已有的镜像。
 - Pod（`hostNetwork`）用 `http://host.docker.internal:<端口>` 能连到本机发布的平台端口。控制台「Kubernetes」模块直连这个集群时，平台容器要加入 Docker 的 `kind` 网络，API 地址用 `https://desktop-control-plane:6443`（在证书的 SAN 里），CA 用 ServiceAccount 令牌 Secret 里的 `ca.crt`。
 
 ## 已知限制

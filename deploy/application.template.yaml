@@ -162,8 +162,8 @@ knowledge:
   trace_intervals: 5
 
 edge:
-  # Kubernetes 上 Edge DaemonSet 用的镜像。留空则用本版本自带的 <deploy.registry>picus/picus-edge:<版本>，
-  # 升级后自动跟着换；集群从别处拉取时写那里的完整名字。
+  # Kubernetes 上 Edge DaemonSet 用的镜像。留空则用发布包推荐的 <deploy.registry>picus/picus-edge:<Edge 版本>。
+  # 集群从别处拉取或需要固定摘要时，写完整的镜像引用。
   image: ""
 
 restarts:

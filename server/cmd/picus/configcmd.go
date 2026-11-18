@@ -4,6 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"picus/internal/config"
 )
@@ -57,10 +60,18 @@ func configCommand(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// edgeImage is the image the DaemonSet manifest uses: the configured one, or the one shipped with this version.
+// edgeImage is the configured DaemonSet image, or the Edge release shipped with the platform.
 func edgeImage(cfg config.Config) string {
-	if cfg.Edge.Image != "" || version == "dev" {
+	if cfg.Edge.Image != "" {
 		return cfg.Edge.Image
 	}
-	return cfg.Deploy.Registry + "picus/picus-edge:" + version
+	data, err := os.ReadFile(filepath.Join(cfg.EdgeDir, "EDGE_VERSION"))
+	if err != nil {
+		return ""
+	}
+	edgeVersion := strings.TrimSpace(string(data))
+	if edgeVersion == "" {
+		return ""
+	}
+	return cfg.Deploy.Registry + "picus/picus-edge:" + edgeVersion
 }

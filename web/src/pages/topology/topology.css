@@ -188,6 +188,7 @@
 .picus-topo .react-flow__minimap-node.topo-mm-device { fill: var(--color-topo-dev-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-network { fill: var(--color-topo-net-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-label { fill: transparent; }
+.picus-topo .react-flow__minimap-node.topo-mm-hidden { fill: transparent; }
 
 /* Content swapped in place (the side panel between overview, node and box selection). */
 .topo-fade-in {

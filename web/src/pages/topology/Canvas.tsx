@@ -12,7 +12,7 @@ import { NodeMarks, RestartMark } from '../restarts/RestartMark';
 import './topology.css';
 import type { Impact, Layer, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
 import { formatAge, listText, subtitleOf, typeName } from './format';
-import { layerOrder, severity } from './labels';
+import { goneState, layerOrder, severity } from './labels';
 import { columnsFor, edgeHandles, layoutBands, layoutFlow, NODE_H, NODE_W, routePath, type Layout, type Placed } from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
 import { buildView, groupKey, type ViewMode } from './view';
@@ -30,7 +30,8 @@ type Motion = {
   enter?: boolean;
   exit?: boolean;
 };
-type TopoNodeData = Motion & { node: TopoNode };
+/** `now` is the server clock the node's relative times are measured against. */
+type TopoNodeData = Motion & { node: TopoNode; now: string };
 type GroupData = Motion & { layer: Layer; count: number; abnormal: number; status: NodeStatus };
 type LabelData = { layer: Layer; collapsed: boolean };
 type FlowNode = Node<TopoNodeData, 'topo'> | Node<GroupData, 'group'> | Node<LabelData, 'layer'>;
@@ -70,8 +71,6 @@ function Underlay({ data, offset = false }: { data: Motion; offset?: boolean }) 
 
 // A node no longer seen loses its layer's color: grey, so it reads as absent at a glance.
 const goneColors = 'border-line-strong bg-panel text-muted';
-// No longer seen: disconnected, or kept as known offline.
-const goneState = (state: string | undefined) => state === 'disconnected' || state === 'known_offline';
 const presenceClass: Partial<Record<PresenceState, string>> = {
   disconnected: 'topo-presence-off border-dashed',
   known_offline: 'topo-presence-kept border-dashed',
@@ -79,10 +78,10 @@ const presenceClass: Partial<Record<PresenceState, string>> = {
 };
 
 /** The presence of a node in words, for its tooltip: since when it is gone and who last saw it. */
-function presenceLine(node: TopoNode, t: TFunction<'topology'>): string {
+function presenceLine(node: TopoNode, now: string, t: TFunction<'topology'>): string {
   const p = node.presence;
   if (!p || p.state === 'online') return p?.new ? t('presence.new') : '';
-  const seen = p.last_seen_at ? t('presence.lastSeen', { age: formatAge(p.last_seen_at, new Date().toISOString()) }) : t('presence.neverSeen');
+  const seen = p.last_seen_at ? t('presence.lastSeen', { age: formatAge(p.last_seen_at, now) }) : t('presence.neverSeen');
   const by = listText((p.sources ?? []).map(source => t(`presence.source.${source}`)));
   const why = p.state === 'unknown' && p.reason ? t(`presence.reason.${p.reason}`) : '';
   return [t(`presence.state.${p.state}`), why, seen, by].filter(Boolean).join(' · ');
@@ -90,13 +89,13 @@ function presenceLine(node: TopoNode, t: TFunction<'topology'>): string {
 
 const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeProps<Node<TopoNodeData, 'topo'>>) {
   const { t } = useTranslation('topology');
-  const { node } = data;
+  const { node, now } = data;
   const { onSelect } = useContext(CanvasContext);
   // Presence (gone, unknown) speaks louder than an older server's stale flag; health comes on top of either.
   const state = node.presence?.state ?? (node.stale ? 'disconnected' : 'online');
   const rest = node.status === 'offline' ? 'topo-rest-offline' : '';
   const subtitle = subtitleOf(node);
-  const presence = presenceLine(node, t);
+  const presence = presenceLine(node, now, t);
   const gone = goneState(state);
   return (
     <>
@@ -111,7 +110,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
         <span className="block truncate font-mono text-[13px] font-medium leading-[18px]">{node.name}</span>
         <span className="block truncate text-[11px] leading-4 opacity-85">{subtitle}</span>
         {state !== 'online' ? (
-          <span className={`topo-presence-badge absolute -top-2 right-1.5 inline-flex items-center gap-1 rounded border px-1 text-[10px] leading-[14px] ${state === 'unknown' ? 'border-line-strong bg-panel-2 text-muted' : 'border-line-strong bg-panel-2 text-dim'}`}>
+          <span className={`absolute -top-2 right-1.5 inline-flex items-center gap-1 rounded border px-1 text-[10px] leading-[14px] ${state === 'unknown' ? 'border-line-strong bg-panel-2 text-muted' : 'border-line-strong bg-panel-2 text-dim'}`}>
             <span aria-hidden className={`size-1.5 rounded-full ${state === 'unknown' ? 'bg-dim' : state === 'known_offline' ? 'bg-line-strong' : 'bg-warn'}`} />
             {t(`presence.badge.${state}`)}
           </span>
@@ -233,11 +232,12 @@ function useStableBy<T>(value: T, key: string): T {
 }
 
 /** What the drawing of a node depends on; a refresh that changes none of it leaves the node object (and its view) alone. */
-function nodeLook(node: TopoNode): string {
+function nodeLook(node: TopoNode, now: string): string {
   const p = node.presence;
-  // The last sighting matters only once it stops moving: for an online node it changes with every refresh.
-  const presence = p ? [p.state, p.reason ?? '', p.new ? 1 : 0, p.state === 'online' ? '' : p.last_seen_at].join(',') : '';
-  return [node.name, node.kind, node.layer, node.subtype, node.status, node.stale, node.discovered, JSON.stringify(node.reason), presence].join('\u0001');
+  // The last sighting shows only once it stops moving (for an online node it changes with every refresh), as an age that grows.
+  const seen = p && p.state !== 'online' && p.last_seen_at ? formatAge(p.last_seen_at, now) : '';
+  const presence = p ? [p.state, p.reason ?? '', p.new ? 1 : 0, (p.sources ?? []).join(' '), seen].join(',') : '';
+  return [node.name, node.kind, node.layer, node.subtype, node.namespace ?? '', node.status, node.stale, node.discovered, JSON.stringify(node.reason), JSON.stringify(node.hints ?? null), presence].join('\u0001');
 }
 
 /**
@@ -295,6 +295,10 @@ interface CanvasProps {
   selectedId: number | null;
   /** The impact of the selected node, once loaded. */
   impact: Impact | undefined;
+  /** The impact of a newly selected node is still on its way (not failed). */
+  impactPending: boolean;
+  /** The server clock of the graph. */
+  now: string;
   onSelect: (id: number | null) => void;
   /** Nodes picked with a Shift-drag box. */
   boxSelected: Set<number>;
@@ -318,7 +322,7 @@ export function TopologyCanvas(props: CanvasProps) {
   );
 }
 
-function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey, hideOffline }: CanvasProps) {
+function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, now, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey, hideOffline }: CanvasProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
@@ -332,8 +336,10 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
   }, []);
 
   // The layout depends on which nodes and edges exist and where they belong, nothing else.
-  const shapeNodes = useStableBy(nodes, nodes.map(node => `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}`).join('\u0002'));
-  const shapeEdges = useStableBy(edges, edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}`).join('\u0002'));
+  const nodeShape = useMemo(() => nodes.map(node => `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}`).join('\u0002'), [nodes]);
+  const edgeShape = useMemo(() => edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}`).join('\u0002'), [edges]);
+  const shapeNodes = useStableBy(nodes, nodeShape);
+  const shapeEdges = useStableBy(edges, edgeShape);
 
   // Collapsed layers become one group each; everything below works on canvas keys.
   const view = useMemo(() => {
@@ -343,13 +349,17 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
   }, [mode, shapeNodes, shapeEdges, collapsed, cols]);
   const { keyById, layerOfKey, drawn, layout } = view;
 
-  // A collapsed layer's count and worst status follow every refresh.
+  // A collapsed layer's count and worst status follow every refresh; the health of what is gone is of when it was last seen, so it does not count.
   const groups = useMemo(() => {
     const result = new Map<Layer, GroupData>();
     for (const node of nodes) {
       if (!collapsed.has(node.layer)) continue;
       const group = result.get(node.layer) ?? { layer: node.layer, count: 0, abnormal: 0, status: 'ok' as NodeStatus };
       group.count += 1;
+      if (goneState(node.presence?.state)) {
+        result.set(node.layer, group);
+        continue;
+      }
       if (node.status === 'bad' || node.status === 'warn') group.abnormal += 1;
       if (severity[node.status] > severity[group.status]) group.status = node.status;
       result.set(node.layer, group);
@@ -381,11 +391,11 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
     }
     for (const node of nodes) {
       const position = layout.positions.get(String(node.id));
-      if (position) keep(nodeLook(node), { id: String(node.id), type: 'topo', position, data: { node }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
+      if (position) keep(nodeLook(node, now), { id: String(node.id), type: 'topo', position, data: { node, now }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
     }
     nodeCache.current = next;
     return result;
-  }, [layout, groups, nodes, collapsed, boxSelected]);
+  }, [layout, groups, nodes, now, collapsed, boxSelected]);
 
   // Relayout animation. The plan is made before the browser paints the new layout, so the first
   // frame already shows the starting places and the edges are already out of sight.
@@ -463,12 +473,14 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
 
   // While the impact of a newly selected node is loading, the previous highlight stays, so the
   // canvas fades once from one highlight to the next instead of lighting up everything in between.
+  // An impact that could not be read leaves no highlight: the old one belongs to another node.
   const lastHighlight = useRef<ReturnType<typeof highlightOf> | null>(null);
   const highlight = useMemo(() => {
     if (selectedId === null) return (lastHighlight.current = null);
     if (impact?.node_id === selectedId) lastHighlight.current = highlightOf(impact, edges);
+    else if (!impactPending) lastHighlight.current = null;
     return lastHighlight.current;
-  }, [selectedId, impact, edges]);
+  }, [selectedId, impact, impactPending, edges]);
 
   /**
    * Selection and impact as one small stylesheet: React Flow's node and edge wrappers carry
@@ -503,13 +515,13 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
   }, [selectedId, highlight, keyById, drawn]);
 
   // The nodes hidden while what is gone is hidden.
-  const hiddenIds = useMemo(() => (hideOffline ? nodes.filter(node => goneState(node.presence?.state)).map(node => node.id) : []), [hideOffline, nodes]);
+  const hiddenIds = useMemo(() => new Set(hideOffline ? nodes.filter(node => goneState(node.presence?.state)).map(node => node.id) : []), [hideOffline, nodes]);
   // What is no longer seen, hidden in place: a stylesheet fades it out and lets clicks through, and
   // the layout, made from every node, does not move.
   const hiddenCss = useMemo(() => {
     if (!hideOffline) return '';
     // A node folded into its layer's group is not hidden: the group stands for the rest of the layer too.
-    const nodeKeys = new Set(hiddenIds.flatMap(id => (keyById.get(id) === String(id) ? [String(id)] : [])));
+    const nodeKeys = new Set([...hiddenIds].flatMap(id => (keyById.get(id) === String(id) ? [String(id)] : [])));
     // A line goes with what it joins: gone itself, or ending at a hidden node.
     const edgeKeys = drawn.filter(edge => edge.ids.every(id => goneState(presenceById.get(id))) || nodeKeys.has(edge.source) || nodeKeys.has(edge.target)).map(edge => edge.id);
     const scope = '.picus-topo';
@@ -517,7 +529,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
     // visibility also takes it out of the tab order and the accessibility tree; it fades with opacity.
     const hide = 'opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--motion-base) var(--ease-smooth),visibility 0s linear var(--motion-base)';
     if (nodeKeys.size) css += `${scope} .react-flow__node:is(${byIds(nodeKeys)}){${hide}}`;
-    if (edgeKeys.length) css += `${scope} .react-flow__edge:is(${byIds(edgeKeys)}){${hide}}`;
+    // As specific as the highlight's edge rules, so a lit edge fades out too.
+    if (edgeKeys.length) css += `${scope} .react-flow__edge.topo-edge.topo-edge:is(${byIds(edgeKeys)}){${hide}}`;
     return css;
   }, [hideOffline, hiddenIds, drawn, keyById, presenceById]);
 
@@ -535,7 +548,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
       if (change.type !== 'select') continue;
       const id = Number(change.id);
       // A hidden node is not picked up by a box drawn over its place.
-      if (!Number.isInteger(id) || (change.selected && (!boxing.current || hiddenIds.includes(id))) || change.selected === boxSelected.has(id)) continue;
+      if (!Number.isInteger(id) || (change.selected && (!boxing.current || hiddenIds.has(id))) || change.selected === boxSelected.has(id)) continue;
       next ??= new Set(boxSelected);
       if (change.selected) next.add(id);
       else next.delete(id);
@@ -556,6 +569,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
     // that fits nothing. The key is marked as fitted only once a fit really happened, so an effect
     // that is cleaned up before its fit ran tries again.
     const attempt = (left: number) => {
+      // A node located in the meantime (its layer just expanded) took the view; the fit would undo that.
+      if (fitted.current === fitKey) return;
       const retry = () => {
         if (left > 0) timer = window.setTimeout(() => attempt(left - 1), 50);
       };
@@ -583,6 +598,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
   useEffect(() => {
     if (!locate || locate.seq === located.current || !layout.positions.has(String(locate.id))) return;
     located.current = locate.seq;
+    if (fitted.current !== null) fitted.current = fitKey;
     centerOn(String(locate.id), Math.max(flow.getZoom(), 1));
     // Handled once its node is laid out: its layer may have just been expanded.
   }, [locate, layout]);
@@ -636,7 +652,11 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, onSelect, boxSele
               pannable
               zoomable
               ariaLabel={t('canvas.minimap')}
-              nodeClassName={node => (node.type === 'layer' ? 'topo-mm-label' : `topo-mm-${layerOf(node as FlowNode)}`)}
+              nodeClassName={node => {
+                const shown = node as FlowNode;
+                if (shown.type === 'layer') return 'topo-mm-label';
+                return shown.type === 'topo' && hiddenIds.has(shown.data.node.id) ? 'topo-mm-hidden' : `topo-mm-${layerOf(shown)}`;
+              }}
             />
           )}
         </ReactFlow>
@@ -673,8 +693,10 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
     }
     return found;
   }, [nodes, text]);
-  // The list keeps its last contents while it fades out after a pick.
-  const presence = usePresence(text !== '');
+  // The list shows while the box has the focus, and keeps its last contents while it fades out after a pick.
+  const [focused, setFocused] = useState(false);
+  const open = focused && text !== '';
+  const presence = usePresence(open);
   const shownList = useRef({ query, matches });
   if (text) shownList.current = { query, matches };
   const pick = (node: TopoNode) => {
@@ -698,18 +720,20 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
           type="search"
           role="combobox"
           data-topo-search=""
-          aria-expanded={matches.length > 0}
+          aria-expanded={open && matches.length > 0}
           aria-controls={listId}
           aria-activedescendant={matches[active] ? `${listId}-${matches[active].id}` : undefined}
           value={query}
           onChange={event => { setQuery(event.target.value); setActive(0); }}
           onKeyDown={onKeyDown}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           placeholder={t('canvas.searchPlaceholder')}
           className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
       {presence.mounted && (
-        <div data-shown={presence.shown && text !== ''} className="topo-pop mt-1 origin-top overflow-hidden rounded-lg border border-line-strong bg-panel shadow-lg">
+        <div data-shown={presence.shown && open} className="topo-pop mt-1 origin-top overflow-hidden rounded-lg border border-line-strong bg-panel shadow-lg">
           {list.matches.length === 0 ? (
             <p role="status" className="px-3 py-2 text-[13px] text-muted">{t('canvas.searchNone', { query: list.query.trim() })}</p>
           ) : (

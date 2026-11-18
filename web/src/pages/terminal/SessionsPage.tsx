@@ -2,7 +2,8 @@ import { ChevronRight, History, OctagonX, Power, SquareArrowOutUpRight } from 'l
 import { Fragment, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { formatClock, formatDuration, formatRecent } from '../../lib/format';
+import { ApiError } from '../../lib/api';
+import { formatClock, formatDuration, formatNumber, formatRecent } from '../../lib/format';
 import { Button, ConfirmDialog, EmptyState, Page, PageHeader, Pagination, Panel, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
 import { useMe } from '../../lib/session';
 import { formatBytes } from '../devices/format';
@@ -25,8 +26,9 @@ function LiveDot() {
 }
 
 /** The time left in an active window, counting down; amber in the last five minutes. */
-function Remaining({ window, now }: { window: TerminalWindow; now: number }) {
+function Remaining({ window }: { window: TerminalWindow }) {
   const { t } = useTranslation('terminal');
+  const now = useNow(1000);
   const left = Date.parse(window.expires_at) - now;
   return <span className={`block text-xs tabular-nums ${left < 300_000 ? 'text-warn' : 'text-dim'}`}>{t('list.left', { time: clockText(left) })}</span>;
 }
@@ -79,7 +81,7 @@ function Detail({ id, onTerminate }: { id: number; onTerminate: (session: Termin
       <section className="flex min-w-0 flex-col gap-1">
         <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium text-muted">
           {t('windowDetail.transfers')}
-          {detail.data.max_transfers ? <span className="font-normal tabular-nums text-dim">{t('list.used', { used: detail.data.transfers_used, max: detail.data.max_transfers })}</span> : null}
+          {detail.data.max_transfers ? <span className="font-normal tabular-nums text-dim">{t('list.used', { used: formatNumber(detail.data.transfers_used), max: formatNumber(detail.data.max_transfers) })}</span> : null}
         </h3>
         {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
       </section>
@@ -87,7 +89,7 @@ function Detail({ id, onTerminate }: { id: number; onTerminate: (session: Termin
   );
 }
 
-function Row({ window, now, open, onToggle, onEnd }: { window: TerminalWindow; now: number; open: boolean; onToggle: () => void; onEnd: () => void }) {
+function Row({ window, open, onToggle, onEnd }: { window: TerminalWindow; open: boolean; onToggle: () => void; onEnd: () => void }) {
   const { t } = useTranslation('terminal');
   const timezone = useTimezone();
   const navigate = useNavigate();
@@ -116,12 +118,12 @@ function Row({ window, now, open, onToggle, onEnd }: { window: TerminalWindow; n
       <Td className="whitespace-nowrap"><ScopeBadges upload={window.upload} download={window.download} />{!window.upload && !window.download && <span className="text-dim">—</span>}</Td>
       <Td className="whitespace-nowrap text-muted">
         <span className="block">{formatRecent(window.starts_at, timezone)} – {formatRecent(windowEnd(window), timezone)}</span>
-        {active && <Remaining window={window} now={now} />}
+        {active && <Remaining window={window} />}
       </Td>
       <Td className="whitespace-nowrap text-xs text-muted">
         <span className="block">{t('list.terminalsCount', { count: window.session_count, live: window.active_sessions })}</span>
         <span className="block">{t('list.transfersCount', { count: window.transfer_count })}</span>
-        {window.max_transfers ? <span className="block text-dim">{t('list.used', { used: window.transfers_used, max: window.max_transfers })}</span> : null}
+        {window.max_transfers ? <span className="block text-dim">{t('list.used', { used: formatNumber(window.transfers_used), max: formatNumber(window.max_transfers) })}</span> : null}
       </Td>
       <Td className="whitespace-nowrap">
         {active ? (
@@ -149,7 +151,6 @@ export function SessionsPage() {
   const list = useWindows(filter, page);
   // Everyone but an admin sees only the windows they asked for or approved.
   const admin = useMe().data?.role === 'admin';
-  const now = useNow(1000);
   const endWindow = useEndWindow();
   const terminate = useTerminate();
   const [opened, setOpened] = useState<number | null>(null);
@@ -191,9 +192,11 @@ export function SessionsPage() {
 
       <Panel className="overflow-hidden">
         {list.isPending && <SkeletonRows rows={5} />}
-        {list.isError && !list.data && (
+        {list.isError && !list.data && (list.error instanceof ApiError && list.error.status === 403 ? (
+          <EmptyState title={list.error.message} />
+        ) : (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
-        )}
+        ))}
         {list.data && items.length === 0 && (
           <div className="page-enter">
             <EmptyState title={t(filter === 'all' && !admin ? 'empty.mine' : `empty.${filter}`)} action={filter === 'all' ? <Link to="/devices" className="motion-fast text-[13px] text-accent-fg transition-colors hover:text-accent-text">{t('empty.devices')}</Link> : undefined} />
@@ -213,7 +216,7 @@ export function SessionsPage() {
                 <TBody>
                   {items.map(window => (
                     <Fragment key={window.id}>
-                      <Row window={window} now={now} open={opened === window.id} onToggle={() => setOpened(opened === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
+                      <Row window={window} open={opened === window.id} onToggle={() => setOpened(opened === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
                       {opened === window.id && (
                         <tr className="border-t border-panel-2 bg-panel-2/40"><td colSpan={10} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
                       )}

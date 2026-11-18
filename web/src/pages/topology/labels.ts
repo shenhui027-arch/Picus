@@ -20,7 +20,7 @@ export type TypeChip = (typeof typeChips)[number]['key'];
 
 /** The layer each kind is drawn in. */
 export const kindLayer: Record<NodeKind, Layer> = {
-  application: 'application', service: 'service', workload: 'workload', container: 'workload', middleware: 'middleware', external: 'middleware',
+  application: 'application', service: 'service', workload: 'workload', container: 'device', middleware: 'middleware', external: 'middleware',
   cluster: 'middleware', host: 'device', network_device: 'network', interface: 'network',
 };
 
@@ -45,6 +45,9 @@ export const impactStatusClass: Record<NodeStatus, string> = {
   idle: 'text-dim',
   unknown: 'text-dim',
 };
+
+/** No longer seen: disconnected, or kept as known offline. Its health is of when it was last seen. */
+export const goneState = (state: string | undefined) => state === 'disconnected' || state === 'known_offline';
 
 /** How bad a status is, for picking the worst one of a collapsed group. */
 export const severity: Record<NodeStatus, number> = { bad: 3, warn: 2, offline: 1, ok: 0, idle: 0, unknown: 0 };

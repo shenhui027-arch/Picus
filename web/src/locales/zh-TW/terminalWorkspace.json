@@ -210,7 +210,7 @@
     "permission_denied": "沒有權限",
     "not_regular": "不是普通檔案",
     "invalid_path": "路徑無效",
-    "too_many_transfers": "同時進行的傳輸過多",
+    "too_many": "同時進行的傳輸過多",
     "transfer_disabled": "這個方向的傳輸未獲批准",
     "no_space": "裝置磁碟空間不足",
     "size_mismatch": "檔案大小在傳輸中發生變化",
@@ -234,7 +234,14 @@
     "server_outdated": "平台版本過舊",
     "request_not_sent": "請求沒有發出",
     "request_not_sent_timeout": "等待超時，請求沒有發出",
-    "request_not_sent_cancelled": "已取消，請求沒有發出"
+    "request_not_sent_cancelled": "已取消，請求沒有發出",
+    "cancelled": "已取消",
+    "not_requester": "只有申請人能使用這個視窗",
+    "server_stopped": "平台停止服務",
+    "protocol": "裝置應答異常",
+    "terminal_disabled": "裝置未開放終端",
+    "unsupported_platform": "裝置的系統不支援",
+    "invalid_request": "裝置認為請求不完整"
   },
   "end": {
     "exit": "shell 已退出",
@@ -267,7 +274,12 @@
     "timeout": "等待超時",
     "cancelled": "已取消",
     "edge_outdated": "這台機器的 Edge 版本過舊，不支援終端",
-    "server_outdated": "平台版本過舊"
+    "server_outdated": "平台版本過舊",
+    "no_answer": "裝置沒有應答",
+    "unsupported_platform": "裝置的系統不支援終端",
+    "invalid_request": "裝置認為請求不完整",
+    "protocol": "裝置應答異常",
+    "error": "裝置出錯"
   },
   "endDetail": {
     "exit": "退出碼 {{code}}"

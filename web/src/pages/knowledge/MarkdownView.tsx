@@ -49,9 +49,14 @@ function rehypeMarkTerms(options: { terms: string[] }) {
 
 /** Shown instead of an image whose source is not an embedded data: image; it is a component so the label follows the language. */
 function ImagePlaceholder({ src, alt }: { src: unknown; alt?: string }) {
-  const { t } = useTranslation('knowledge');
-  return <span className="break-all text-muted">{t('image', { name: alt ? `${alt} (${String(src ?? '')})` : String(src ?? '') })}</span>;
+  // Not suspended on (the assistant renders Markdown before this namespace may have loaded): the bare name stands in meanwhile.
+  const { t, ready } = useTranslation('knowledge', { useSuspense: false });
+  const name = alt ? `${alt} (${String(src ?? '')})` : String(src ?? '');
+  return <span className="break-all text-muted">{ready ? t('image', { name }) : name}</span>;
 }
+
+/** An embedded bitmap image; an embedded SVG could carry script once opened on its own, so it is refused like any address. */
+const isEmbeddedImage = (src: string) => /^data:image\/(?:png|jpeg|gif|webp)[;,]/i.test(src);
 
 /**
  * A path inside the console: one leading slash, and nothing a browser strips or rewrites while
@@ -97,7 +102,7 @@ const components: Components = {
       <a {...props} href={href} target="_blank" rel="noreferrer noopener" className="text-accent-fg hover:underline" />
     ),
   img: ({ src, alt }) =>
-    typeof src === 'string' && src.toLowerCase().startsWith('data:image/') ? (
+    typeof src === 'string' && isEmbeddedImage(src) ? (
       <img src={src} alt={alt} className="max-w-full" />
     ) : (
       <ImagePlaceholder src={src} alt={alt} />
@@ -106,8 +111,8 @@ const components: Components = {
   mark: ({ node, ...props }) => <Mark {...props} />,
 };
 
-/** The default URL filter, except that embedded images (data:image/) pass; the `img` component refuses every other address. */
-const urlTransform: Options['urlTransform'] = (url, key, node) => (key === 'src' && node.tagName === 'img' && url.toLowerCase().startsWith('data:image/') ? url : defaultUrlTransform(url));
+/** The default URL filter, except that embedded bitmap images pass; the `img` component refuses every other address. */
+const urlTransform: Options['urlTransform'] = (url, key, node) => (key === 'src' && node.tagName === 'img' && isEmbeddedImage(url) ? url : defaultUrlTransform(url));
 
 const remarkPlugins: Options['remarkPlugins'] = [remarkGfm];
 
@@ -117,7 +122,8 @@ const remarkPlugins: Options['remarkPlugins'] = [remarkGfm];
  */
 export function MarkdownView({ body, terms = [] }: { body: string; terms?: string[] }) {
   const termsKey = terms.join('\n');
-  const rehypePlugins = useMemo<Options['rehypePlugins']>(() => [rehypeSectionIds, [rehypeMarkTerms, { terms: termsKey === '' ? [] : termsKey.split('\n') }]], [termsKey]);
+  // Without terms nothing is marked, and the text is not walked for them (the assistant re-renders its growing answer every frame).
+  const rehypePlugins = useMemo<Options['rehypePlugins']>(() => (termsKey === '' ? [rehypeSectionIds] : [rehypeSectionIds, [rehypeMarkTerms, { terms: termsKey.split('\n') }]]), [termsKey]);
   return (
     <div className="flex min-w-0 flex-col gap-3 break-words text-sm leading-[22px]">
       <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform}>

@@ -17,12 +17,14 @@ const levelsWidth = 240;
  * the thinking effort, whose levels open beside it. Arrow keys move through the list, Enter takes
  * the highlighted one; on the effort row, the right arrow opens the levels.
  */
-export function ModelPicker({ models, value, defaultId, disabled, loading, reasoning, onChange, onReasoning, onClosed }: {
+export function ModelPicker({ models, value, defaultId, disabled, loading, failed, reasoning, onChange, onReasoning, onClosed }: {
   models: ModelOption[];
   value: number | null;
   defaultId: number | null;
   disabled: boolean;
   loading: boolean;
+  /** The list could not be read: nothing is said about whether models exist. */
+  failed: boolean;
   reasoning: Reasoning;
   onChange: (id: number) => void;
   onReasoning: (value: Reasoning) => void;
@@ -107,7 +109,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
   const levelName = (level: Reasoning) => (level ? t(`reasoning.${level}`) : t('reasoning.auto'));
   let label = current?.name ?? '';
   if (loading) label = t('model.loading');
-  else if (models.length === 0) label = t('model.empty');
+  else if (models.length === 0) label = failed ? t('model.label') : t('model.empty');
 
   return (
     <Popover

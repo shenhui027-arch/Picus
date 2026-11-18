@@ -245,7 +245,8 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
   // The thinking this session streamed: kept once the reply ends however it ends (done, stopped, a lost
   // stream), with any stretch still open ended there. A reply without it shows its stored turns instead.
   const lastThoughts = useRef<Thought[] | null>(null);
-  if (message.thoughts?.length) lastThoughts.current = message.thoughts;
+  // A call sent again voids what it thought: an emptied list empties the kept one; the server's copy (no list) keeps it.
+  if (message.thoughts !== undefined) lastThoughts.current = message.thoughts.length > 0 ? message.thoughts : null;
   const endedAt = useRef<number | null>(null);
   if (!streaming && lastThoughts.current && endedAt.current === null) endedAt.current = Date.now();
   useEffect(() => {
@@ -255,7 +256,7 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
   const thoughts = own ? (streaming ? own : endThoughts(own, endedAt.current ?? Date.now())) : streaming ? noThoughts : storedThoughts(steps);
 
   const parts = splitReply(steps, streaming);
-  const state = foldState(message, live, parts, thoughts);
+  const state = foldState(message, parts, thoughts);
   const active = state === 'active';
 
   // While working the clock is this page's; once the process is over, it is the server's times, the

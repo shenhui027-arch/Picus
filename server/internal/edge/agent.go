@@ -40,7 +40,9 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -98,7 +100,7 @@ type Agent struct {
 	// Containers is the owner's switch for listing this machine's containers; the zero value
 	// collects none.
 	Containers ContainerConfig
-	// StateDir holds restart watcher state and the upload ledger; empty keeps them in memory.
+	// StateDir holds connection status, restart watcher state and the upload ledger.
 	StateDir string
 
 	// restarts holds the restart records until the server pulls them; set by defaults together
@@ -492,6 +494,38 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 			if err := json.Unmarshal(env.Payload, &ack); err != nil {
 				a.Log.Warn("ignoring malformed hello_ack", "error", err)
 				continue
+			}
+			if a.StateDir != "" {
+				status := struct {
+					PID         int    `json:"pid"`
+					Version     string `json:"version"`
+					Protocol    int    `json:"protocol"`
+					Status      string `json:"status"`
+					ConnectedAt string `json:"connected_at"`
+				}{
+					PID:         os.Getpid(),
+					Version:     a.Version,
+					Protocol:    ack.Protocol,
+					Status:      ack.Status,
+					ConnectedAt: time.Now().UTC().Format(time.RFC3339Nano),
+				}
+				if err := func() error {
+					tmp, err := os.CreateTemp(a.StateDir, ".status-*")
+					if err != nil {
+						return err
+					}
+					defer os.Remove(tmp.Name()) // CreateTemp makes it 0600
+					if err := json.NewEncoder(tmp).Encode(status); err != nil {
+						tmp.Close()
+						return err
+					}
+					if err := tmp.Close(); err != nil {
+						return err
+					}
+					return os.Rename(tmp.Name(), filepath.Join(a.StateDir, "status.json"))
+				}(); err != nil {
+					a.Log.Warn("writing connection status failed", "error", err)
+				}
 			}
 			if ack.Status == edgeproto.LinkOK {
 				a.Log.Info("tunnel protocol negotiated", "protocol", ack.Protocol, "server_version", ack.ServerVersion)
