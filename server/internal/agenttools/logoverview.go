@@ -813,6 +813,10 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if singles > 0 {
 		summary += fmt.Sprintf("；不可归并的流里有 %d 条只出现一次的原文", singles)
 	}
+	if resp.Lines.Fault.Severe+resp.Lines.Fault.Other == 0 {
+		// Nothing logged in the fault window: a report cannot lean on it as an observation (NoData).
+		summary = summaryNoLogs
+	}
 	if verdict != "" {
 		return concluded(out, summary, verdict)
 	}

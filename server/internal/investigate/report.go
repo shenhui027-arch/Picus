@@ -303,11 +303,11 @@ func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
 }
 
 // notObservations are the tools whose results do not observe the system: what the platform holds
-// about itself (candidates, skills, versions, approvals, the topology's links) rather than the state
+// about itself (candidates, skills, versions, approvals, earlier incidents) rather than the state
 // the incident is about. A no_fault or a root cause that leans on them alone is sent back.
 var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools", "ask_user", "propose_action",
 	"repo_versions", "find_definition", "find_references", "trace_versions", "version_commits", "commit_detail",
-	"get_action_status", "get_topology", "concurrent_alerts", "similar_incidents"}
+	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
 // observes reports whether source, the call a finding traces back to, observed the system this
 // time and found data: not a reference or one of notObservations, and not a call whose tool-written
@@ -578,7 +578,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		}
 	}
 	if in.Conclusion == conclusionNoFault && len(in.Evidence) > 0 && !observed {
-		bad("判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批与拓扑关系和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive")
+		bad("判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive")
 	}
 	if in.Conclusion == conclusionRootCause && onlyKnowledge {
 		bad("根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive")
