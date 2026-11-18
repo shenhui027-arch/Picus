@@ -1146,7 +1146,7 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 		case allEnded:
 			o.status, o.wait = StepSucceeded, nil
 		case expired:
-			if err := m.deps.Notifier.Abandon(callCtx, tx, unfinished, "工作流节点已超时，停止重试"); err != nil {
+			if err := m.deps.Notifier.Abandon(callCtx, tx, unfinished, "step_timeout"); err != nil {
 				return false, err
 			}
 			o.status, o.reasonCode, o.wait = StepUnknown, "delivery_unknown", nil

@@ -7,8 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -37,33 +35,28 @@ type credentials struct {
 	Secret string `json:"secret"`
 }
 
-// send posts msg to the receiver and judges its answer. The returned error never contains the
-// address: Go's *url.Error spells it out, and it carries the receiver's token.
+// send posts msg to the receiver and judges its answer. Transport errors can expose the
+// address and its token, so only their classification is returned.
 func send(ctx context.Context, client *http.Client, kind string, c credentials, msg Message) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	request, err := buildRequest(ctx, kind, c, msg, time.Now())
 	if err != nil {
-		return fmt.Errorf("构造请求失败：%w", withoutURL(err))
+		return &DeliveryFailure{Code: "notify.delivery_message_invalid"}
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("请求失败：%w", withoutURL(err))
+		return &DeliveryFailure{Code: "notify.delivery_unreachable"}
 	}
 	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return judge(kind, response.StatusCode, nil)
+	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseSize))
 	if err != nil {
-		return fmt.Errorf("读取响应失败：%w", withoutURL(err))
+		return &DeliveryFailure{Code: "notify.delivery_receiver_invalid"}
 	}
 	return judge(kind, response.StatusCode, body)
-}
-
-func withoutURL(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return urlErr.Err
-	}
-	return err
 }
 
 // buildRequest shapes msg for the receiver and signs it when a secret is set.
@@ -136,7 +129,7 @@ func sign(key []byte, message string) string {
 // services answer 200 with an error code in the body, so the status alone proves nothing.
 func judge(kind string, status int, body []byte) error {
 	if status < 200 || status > 299 {
-		return fmt.Errorf("接收端返回 HTTP %d", status)
+		return &DeliveryFailure{Code: "notify.delivery_receiver_http", Params: map[string]any{"upstream_status": status}}
 	}
 	if kind == kindWebhook {
 		return nil
@@ -147,13 +140,13 @@ func judge(kind string, status int, body []byte) error {
 	}
 	var answer map[string]json.RawMessage
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return errors.New("接收端的响应不是合法的 JSON")
+		return &DeliveryFailure{Code: "notify.delivery_receiver_invalid"}
 	}
-	var code int
-	if err := json.Unmarshal(answer[codeField], &code); err != nil {
-		return fmt.Errorf("接收端的响应缺少 %s", codeField)
+	var code *int
+	if err := json.Unmarshal(answer[codeField], &code); err != nil || code == nil {
+		return &DeliveryFailure{Code: "notify.delivery_receiver_invalid"}
 	}
-	if code == 0 {
+	if *code == 0 {
 		return nil
 	}
 	var reason string
@@ -161,7 +154,11 @@ func judge(kind string, status int, body []byte) error {
 	if runes := []rune(reason); len(runes) > maxRemoteReason {
 		reason = string(runes[:maxRemoteReason]) + "…"
 	}
-	return fmt.Errorf("接收端拒绝了消息：%s（%s=%d）", reason, codeField, code)
+	params := map[string]any{"upstream_code": *code}
+	if reason != "" {
+		params["detail"] = reason
+	}
+	return &DeliveryFailure{Code: "notify.delivery_receiver_rejected", Params: params}
 }
 
 // noRedirect makes a 3xx answer the result instead of something to follow: the address carries the

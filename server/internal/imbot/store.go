@@ -55,10 +55,18 @@ func (m *Module) loadConfigs(ctx context.Context) (map[string]config, map[string
 	return configs, credentialsOK, rows.Err()
 }
 
-func (m *Module) saveConfig(ctx context.Context, tx pgx.Tx, cfg config) error {
+func (m *Module) saveConfig(ctx context.Context, tx pgx.Tx, cfg config, keepCredentials bool) error {
 	settingsJSON, err := json.Marshal(cfg.settings)
 	if err != nil {
 		return err
+	}
+	if keepCredentials {
+		tag, err := tx.Exec(ctx, `UPDATE imbot_platforms
+			SET enabled = $2, mode = $3, app_id = $4, settings = $5, updated_at = now()
+			WHERE platform = $1`, cfg.Platform, cfg.Enabled, cfg.Mode, cfg.AppID, settingsJSON)
+		if err != nil || tag.RowsAffected() != 0 {
+			return err
+		}
 	}
 	credentialsJSON, err := json.Marshal(cfg.credentials)
 	if err != nil {

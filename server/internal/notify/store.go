@@ -55,10 +55,12 @@ func (s *Service) Channels(ctx context.Context) ([]ChannelRef, error) {
 
 // DeliveryState is the outcome of a delivery, without its message or credentials.
 type DeliveryState struct {
-	ID      int64  `json:"id"`
-	Channel string `json:"channel"`
-	Status  string `json:"status"`
-	Error   string `json:"error"`
+	ID          int64          `json:"id"`
+	Channel     string         `json:"channel"`
+	Status      string         `json:"status"`
+	Error       string         `json:"error"`
+	ErrorCode   string         `json:"error_code,omitempty"`
+	ErrorParams map[string]any `json:"error_params,omitempty"`
 }
 
 // Deliveries reads the requested delivery states; removed deliveries are absent.
@@ -66,7 +68,8 @@ func (s *Service) Deliveries(ctx context.Context, ids []int64) ([]DeliveryState,
 	if len(ids) == 0 {
 		return []DeliveryState{}, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT d.id, c.name, d.status, d.error FROM notify_deliveries d
+	rows, err := s.pool.Query(ctx, `SELECT d.id, c.name, d.status, d.error, COALESCE(d.error_info->>'code', ''), d.error_info->'params'
+		FROM notify_deliveries d
 		JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = ANY($1::bigint[]) ORDER BY d.id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("read delivery states: %w", err)
@@ -82,27 +85,31 @@ func (s *Service) Deliveries(ctx context.Context, ids []int64) ([]DeliveryState,
 }
 
 type LastDelivery struct {
-	Status string    `json:"status"`
-	Event  string    `json:"event"`
-	At     time.Time `json:"at"`
-	Error  string    `json:"error"`
+	Status      string         `json:"status"`
+	Event       string         `json:"event"`
+	At          time.Time      `json:"at"`
+	Error       string         `json:"error"`
+	ErrorCode   string         `json:"error_code,omitempty"`
+	ErrorParams map[string]any `json:"error_params,omitempty"`
 }
 
 type Delivery struct {
-	ID          int64      `json:"id"`
-	ChannelID   int64      `json:"channel_id"`
-	ChannelName string     `json:"channel_name"`
-	Event       string     `json:"event"`
-	IncidentID  *int64     `json:"incident_id"` // null for a test message
-	Title       string     `json:"title"`
-	Status      string     `json:"status"`
-	Attempts    int        `json:"attempts"`
-	Error       string     `json:"error"`
-	CreatedAt   time.Time  `json:"created_at"`
-	SentAt      *time.Time `json:"sent_at"`
+	ID          int64          `json:"id"`
+	ChannelID   int64          `json:"channel_id"`
+	ChannelName string         `json:"channel_name"`
+	Event       string         `json:"event"`
+	IncidentID  *int64         `json:"incident_id"` // null for a test message
+	Title       string         `json:"title"`
+	Status      string         `json:"status"`
+	Attempts    int            `json:"attempts"`
+	Error       string         `json:"error"`
+	CreatedAt   time.Time      `json:"created_at"`
+	SentAt      *time.Time     `json:"sent_at"`
+	ErrorCode   string         `json:"error_code,omitempty"`
+	ErrorParams map[string]any `json:"error_params,omitempty"`
 }
 
-// channelInput is a create or update request. On update an empty URL or Secret keeps the stored value.
+// channelInput is a create or update request. On update an empty URL keeps the stored address.
 type channelInput struct {
 	Name        string
 	Kind        string // create only
@@ -116,9 +123,9 @@ type channelInput struct {
 func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT c.id, c.name, c.kind, c.enabled, c.target_hint, c.has_secret, c.credentials, c.created_at, c.updated_at,
-		        d.status, d.event, d.created_at, d.error
+		        d.status, d.event, d.created_at, d.error, COALESCE(d.error_info->>'code', ''), d.error_info->'params'
 		   FROM notify_channels c
-		   LEFT JOIN LATERAL (SELECT status, event, created_at, error FROM notify_deliveries
+		   LEFT JOIN LATERAL (SELECT status, event, created_at, error, error_info FROM notify_deliveries
 		                       WHERE channel_id = c.id ORDER BY id DESC LIMIT 1) d ON true
 		  WHERE $1 = 0 OR c.id = $1
 		  ORDER BY c.id`, id)
@@ -127,17 +134,19 @@ func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Channel, error) {
 		var c Channel
+		var last LastDelivery
 		var status, event, reason *string
 		var at *time.Time
 		var sealed []byte
 		if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Enabled, &c.Target, &c.HasSecret, &sealed, &c.CreatedAt, &c.UpdatedAt,
-			&status, &event, &at, &reason); err != nil {
+			&status, &event, &at, &reason, &last.ErrorCode, &last.ErrorParams); err != nil {
 			return c, err
 		}
 		_, err := s.openCredentials(sealed)
 		c.CredentialsOK = err == nil
 		if status != nil {
-			c.LastDelivery = &LastDelivery{Status: *status, Event: *event, At: *at, Error: *reason}
+			last.Status, last.Event, last.At, last.Error = *status, *event, *at, *reason
+			c.LastDelivery = &last
 		}
 		return c, nil
 	})
@@ -189,18 +198,13 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 	switch {
 	case err != nil && in.URL == "":
 		return errCredentialsLost
-	case err != nil:
-		// The master key changed or was lost: the old address and secret are gone, so the request rebuilds them.
-		c = credentials{URL: in.URL, Secret: in.Secret}
-	default:
-		if in.URL != "" {
-			c.URL = in.URL
-		}
-		if in.ClearSecret {
-			c.Secret = ""
-		} else if in.Secret != "" {
-			c.Secret = in.Secret
-		}
+	case err != nil, in.URL != "" && in.URL != c.URL:
+		c = credentials{URL: in.URL}
+	}
+	if in.ClearSecret {
+		c.Secret = ""
+	} else if in.Secret != "" {
+		c.Secret = in.Secret
 	}
 	if sealed, err = s.sealCredentials(c); err != nil {
 		return err
@@ -252,7 +256,8 @@ func (s *Service) deliveries(ctx context.Context, id int64, limit, offset int) (
 		return nil, 0, fmt.Errorf("count deliveries: %w", err)
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT d.id, d.channel_id, c.name, d.event, d.incident_id, d.title, d.status, d.attempts, d.error, d.created_at, d.sent_at
+		`SELECT d.id, d.channel_id, c.name, d.event, d.incident_id, d.title, d.status, d.attempts, d.error, d.created_at, d.sent_at,
+		        COALESCE(d.error_info->>'code', ''), d.error_info->'params'
 		   FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
 		  WHERE $1 = 0 OR d.id = $1
 		  ORDER BY d.id DESC LIMIT $2 OFFSET $3`, id, limit, offset)
