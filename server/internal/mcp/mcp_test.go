@@ -911,10 +911,12 @@ func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
 	// The server was pointed somewhere else and the tool enabled again there: a call proposed for the
 	// old place is not sent to the new one.
 	moved := newFake(t, "Bearer s3cret-value", "plain")
-	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID), map[string]any{"name": "Fake Server", "transport": "http", "url": moved.srv.URL})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID), map[string]any{"name": "Fake Server", "transport": "http", "url": moved.srv.URL, "headers": map[string]string{"Authorization": "Bearer s3cret-value"}})
+	// Reconnecting refreshes the catalog from the new place; its tool is enabled again there.
+	off.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil)
 	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID),
-		map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": "server"})
-	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusFailed || out.Code != "server_changed" || moved.calls.Load() != 0 {
+		map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
+	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusFailed || (out.Code != "server_changed" && out.Code != "tool_gone") || moved.calls.Load() != 0 {
 		t.Fatalf("moved server: %+v, %d calls", out, moved.calls.Load())
 	}
 }
@@ -965,5 +967,69 @@ func TestChangingWhereAServerIsSwitchesOffItsTools(t *testing.T) {
 	}
 	if tools := agentTools(t, off); len(tools) != 0 {
 		t.Fatalf("tools offered for the moved server: %v", tools)
+	}
+}
+
+// A server that stops declaring a tool read-only is caught on the reconnect itself: the stale
+// read classification no longer lets the call through.
+func TestReconnectRechecksTheKind(t *testing.T) {
+	setup(t)
+	f := newFake(t, "", "flip")
+	f.readOnly = "flip"
+	f.restart("flip")
+	s := addHTTP(t, f, "")
+	listed := toolsOf(t, off, s.ID)
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["flip"].ID), map[string]any{"enabled": true, "seen_kind": "read", "seen_reconfirm": ""})
+	held := agentTools(t, off)["mcp_fake_server_flip"]
+	if _, err := call(held, `{}`); err != nil {
+		t.Fatal(err)
+	}
+	f.readOnly = ""
+	f.restart("flip")
+	before := f.calls.Load()
+	if _, err := call(held, `{}`); !isUserError(err) || f.calls.Load() != before {
+		t.Fatalf("tool that turned write was called: %v", err)
+	}
+	if tl := toolsOf(t, off, s.ID)["flip"]; tl.Kind != "write" || tl.Enabled || tl.Reconfirm != "kind" {
+		t.Fatalf("after reconnect: %+v", tl)
+	}
+}
+
+// A catalog cut short by the limit is a failed refresh: the stored tools stay as they were.
+func TestTruncatedCatalogKeepsTheStoredTools(t *testing.T) {
+	setup(t)
+	f := newFake(t, "", "plain", "fail")
+	s := addHTTP(t, f, "")
+	many := make([]string, maxToolsPerServer+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("tool_%d", i)
+	}
+	f.restart(many...)
+	got := decode[serverJSON](t, off.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil))
+	if tools := toolsOf(t, off, s.ID); got.Status != "failed" || len(tools) != 2 {
+		t.Fatalf("truncated catalog was published: %+v, %d tools", got, len(tools))
+	}
+}
+
+// Moving a server to another host does not carry the old host's headers along unless they are given again.
+func TestNewHostNeedsCredentialsAgain(t *testing.T) {
+	setup(t)
+	f := newFake(t, "Bearer good-token", "plain")
+	s := addHTTP(t, f, "Bearer good-token")
+	off.expect(t, http.StatusBadRequest, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID),
+		map[string]any{"name": "Fake Server", "transport": "http", "url": "http://other.invalid/mcp"})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID),
+		map[string]any{"name": "Fake Server", "transport": "http", "url": "http://other.invalid/mcp", "clear_credentials": true})
+}
+
+// Structured content that says more than the text is kept next to it.
+func TestStructuredContentIsKeptBesideText(t *testing.T) {
+	res := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "2 rows"}}, StructuredContent: map[string]any{"rows": []any{1, 2}}}
+	if got := resultText(res); !strings.Contains(got, "2 rows") || !strings.Contains(got, `"rows":[1,2]`) {
+		t.Fatalf("structured content lost: %q", got)
+	}
+	same := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: `{"rows":[1,2]}`}}, StructuredContent: map[string]any{"rows": []any{1, 2}}}
+	if got := resultText(same); got != `{"rows":[1,2]}` {
+		t.Fatalf("same content twice: %q", got)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/auth"
+	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
 )
 
@@ -320,6 +321,16 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 		creds.Headers = nil
 		if b.Env != nil {
 			creds.Env = *b.Env
+		}
+	}
+	if !b.ClearCredentials {
+		if oldTransport == "http" && b.Transport == "http" && b.Headers == nil && len(creds.Headers) > 0 && !gitfetch.SameOrigin(oldURL, b.URL) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.credentials_required", "接入地址换了服务器，请重新填写请求头或清空凭据")
+			return
+		}
+		if b.Transport == "stdio" && b.Env == nil && len(oldEnv) > 0 && (oldCommand != b.Command || !slices.Equal(oldArgs, b.Args)) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.credentials_required", "启动命令变了，请重新填写环境变量或清空凭据")
+			return
 		}
 	}
 	sealed, has, err := m.seal(creds)
