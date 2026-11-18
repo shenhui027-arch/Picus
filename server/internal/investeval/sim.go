@@ -1,6 +1,7 @@
 package investeval
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,9 +16,11 @@ import (
 	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/edgeproto"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/rcaeval"
+	"picus/internal/restarts"
 	"picus/internal/telemetry"
 )
 
@@ -178,7 +181,7 @@ func simEnvironment(s Scenario, sim *rcaeval.Scenario, now func() time.Time, ver
 		{Name: "Prometheus", URL: ps.URL}, {Name: "Tempo", URL: ts.URL}, {Name: "Loki", URL: ls.URL},
 	}}, quiet)
 	tm.SetLocation(s.Location())
-	api := httpapi.ReadOnly(tm, incidentStub{s}, knowledgeStub{}, knowledgeHistory{s})
+	api := httpapi.ReadOnly(tm, incidentStub{s}, knowledgeStub{sim: sim, now: now()}, knowledgeHistory{s})
 	return environment{
 		tools: agenttools.BuiltinWith(api, simTopology{sim}, now, verdicts),
 		close: func() { ps.Close(); ts.Close(); ls.Close() },
@@ -201,12 +204,146 @@ func (st incidentStub) Register(r *httpapi.Router) {
 	})
 }
 
-// knowledgeStub is what a simulated site has besides its telemetry: an empty knowledge base (a
-// search finds nothing), no managed devices and no Kubernetes clusters, answered as the product
-// answers a site that has none, so the tools say so instead of failing.
-type knowledgeStub struct{}
+// knowledgeStub serves simulated restart history, an empty knowledge base and a site with no
+// managed devices or Kubernetes clusters.
+type knowledgeStub struct {
+	sim *rcaeval.Scenario
+	now time.Time
+}
 
-func (knowledgeStub) Register(r *httpapi.Router) {
+func (st knowledgeStub) Register(r *httpapi.Router) {
+	through := st.sim.Now
+	if st.now.Before(through) {
+		through = st.now
+	}
+	memory := map[string]bool{}
+	for _, fault := range st.sim.Faults {
+		if fault.Kind == "memory" {
+			memory[fault.Target] = true
+		}
+	}
+	var records []restarts.Record
+	for _, line := range st.sim.Lines {
+		if line.NS > through.UnixNano() {
+			break
+		}
+		if !memory[line.Service] || line.Truth != line.Service+"/start" {
+			continue
+		}
+		// The start log names the new instance. The simulator keeps the exit time private.
+		var instance string
+		if strings.HasPrefix(line.Text, "{") {
+			var entry struct {
+				Instance string `json:"instance"`
+			}
+			if err := json.Unmarshal([]byte(line.Text), &entry); err != nil {
+				continue
+			}
+			instance = entry.Instance
+		} else {
+			_, instance, _ = strings.Cut(line.Text, " instance=")
+		}
+		up := time.Unix(0, line.NS).UTC()
+		records = append(records, restarts.Record{
+			ID: int64(len(records) + 1), ObjectKey: restarts.FormProcess + "/sim/" + instance,
+			Form: restarts.FormProcess, Name: instance, Attrs: map[string]any{"service": line.Service, "instance": instance},
+			UpAt: &up, Reason: edgeproto.ReasonOOMKill, Trigger: edgeproto.TriggerAuto, Abnormal: true,
+			Source: edgeproto.RestartBackfill, Precision: edgeproto.PrecisionCountOnly, CreatedAt: up,
+		})
+	}
+	slices.Reverse(records)
+
+	r.Handle("GET /api/v1/restarts", "viewer", func(w http.ResponseWriter, req *http.Request, _ auth.User) {
+		q := req.URL.Query()
+		bad := func(message string) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "restarts.bad_query", message)
+		}
+		to := st.now.UTC()
+		window := 7 * 24 * time.Hour
+		if q.Has("hours") {
+			if q.Has("from") || q.Has("to") {
+				bad("hours 与 from/to 只能使用一种")
+				return
+			}
+			n, err := strconv.Atoi(q.Get("hours"))
+			if err != nil || n < 1 || n > 2160 {
+				bad("hours 必须是 1 到 2160 的整数")
+				return
+			}
+			window = time.Duration(n) * time.Hour
+		}
+		var err error
+		if q.Has("to") {
+			to, err = time.Parse(time.RFC3339, q.Get("to"))
+			if err != nil {
+				bad("to 必须是 RFC3339 时间")
+				return
+			}
+		}
+		from := to.Add(-window)
+		if q.Has("from") {
+			from, err = time.Parse(time.RFC3339, q.Get("from"))
+			if err != nil {
+				bad("from 必须是 RFC3339 时间")
+				return
+			}
+			if !from.Before(to) || to.Sub(from) > 90*24*time.Hour {
+				bad("时间窗口必须为正，且不能超过 90 天")
+				return
+			}
+		}
+		objects := q["object"]
+		if slices.Contains(objects, "") {
+			bad("object 不能为空")
+			return
+		}
+		idScope := false
+		for _, param := range []string{"node_id", "device_id", "cluster_id"} {
+			for _, value := range q[param] {
+				id, err := strconv.ParseInt(value, 10, 64)
+				if err != nil || id <= 0 {
+					bad(param + " 必须是正整数")
+					return
+				}
+				idScope = true
+			}
+		}
+		limit := 200
+		if q.Has("limit") {
+			limit, err = strconv.Atoi(q.Get("limit"))
+			if err != nil || limit < 1 || limit > 1000 {
+				bad("limit 必须是 1 到 1000 的整数")
+				return
+			}
+		}
+		abnormal := false
+		if q.Has("abnormal") {
+			abnormal, err = strconv.ParseBool(q.Get("abnormal"))
+			if err != nil {
+				bad("abnormal 必须是布尔值")
+				return
+			}
+		}
+		coverage := restarts.Coverage{State: restarts.CoverageObserved, Missing: []restarts.CoverageGap{}, Through: &through}
+		if idScope && len(objects) == 0 {
+			coverage.State, coverage.Through = restarts.CoverageUnknown, nil
+		}
+		name := strings.ToLower(q.Get("name"))
+		items := []restarts.Record{}
+		for _, record := range records {
+			if (idScope || len(objects) > 0) && !slices.Contains(objects, record.ObjectKey) {
+				continue
+			}
+			at := record.At()
+			if at.Before(from) || !at.Before(to) || abnormal && !record.Abnormal || !strings.Contains(strings.ToLower(record.Name), name) {
+				continue
+			}
+			items = append(items, record)
+		}
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+			"items": items[:min(len(items), limit)], "total": len(items), "from": from, "to": to, "coverage": coverage,
+		})
+	})
 	r.Handle("GET /api/v1/devices", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}, "total": 0})
 	})
