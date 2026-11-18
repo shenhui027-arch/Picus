@@ -19,7 +19,7 @@
     "showAll": "檢視全部"
   },
   "list": {
-    "failed": "審批列表沒有加載出來",
+    "failed": "審批列表沒有載入出來",
     "status": "狀態",
     "action": "動作",
     "device": "目標",
@@ -183,14 +183,11 @@
     "cancelledRun": "工作流執行已取消，隨之撤回",
     "cancelledDeleted": "工作流已刪除，隨之撤回",
     "terminal": {
-      "queued": "時間窗進行中",
       "active": "時間窗進行中",
-      "running": "時間窗進行中",
       "notOpened": "沒有開啟",
       "ran": "時間窗已結束",
       "skipped": "未開啟",
       "afterApproval": "批准後開始計時",
-      "ended": "已結束",
       "expired": "已到期",
       "endedEarly": "提前結束",
       "reason": {
@@ -331,7 +328,6 @@
     "workflowReason": "理由文字由工作流的定義生成，不是某個人當場寫的",
     "terminalTitle": "遠端終端 · {{duration}}",
     "duration": "時長",
-    "minutes": "{{count}} 分鐘",
     "windowEnds": "時間窗截止：",
     "transferLimit": "傳輸次數",
     "transferMax": "最多 {{count}} 次",
@@ -344,7 +340,9 @@
     "noApproverText": "不能批准自己提出的申請。在管理員新增或啟用一位維運（operator 以上）帳號之前，這個申請不會被批准、也不會執行，到期後自動過期。",
     "noApproverTag": "無人可審批",
     "fullReason": "檢視全文",
-    "shortReason": "收起"
+    "shortReason": "收起",
+    "failed": "申請詳情沒有載入出來",
+    "detailFailed": "詳情讀取失敗：{{message}}"
   },
   "errors": {
     "unknown_action": "沒有這個動作",

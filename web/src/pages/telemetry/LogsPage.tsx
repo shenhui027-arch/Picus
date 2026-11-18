@@ -1,22 +1,17 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, InfoTip, Input, PageHeader, StatusPill, Tooltip, type Tone } from '../../ui';
-import { errorMessage, GrafanaLink, Skeleton, TimeRangePicker, formatTime, rangePresets, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
-import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type VolumeResult } from './logsApi';
+import { Button, EmptyState, InfoTip, Input, PageHeader, Panel, StatusPill, Tooltip, type Tone } from '../../ui';
+import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
 
 const defaultQuery = '{service_name=~".+"}';
 const maxBars = 120;
 const barAreaHeight = 64;
-
-/** The range length from the URL, accepted only if it is one the picker offers. */
-function initialSeconds(param: string | null): number {
-  const seconds = Number(param);
-  return rangePresets.some(preset => preset.seconds === seconds) ? seconds : 60 * 60;
-}
+const previewChars = 600;
 
 /** An absolute window from `?from=&to=` (Unix seconds); anything but two integers with from < to is ignored. */
 function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
@@ -26,7 +21,9 @@ function fixedRange(from: string | null, to: string | null): TimeRange | undefin
   return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
 }
 
-const levelTone = (level: string): Tone => (level === 'error' ? 'bad' : level === 'warn' || level === 'warning' ? 'warn' : 'neutral');
+const isErrorLevel = (level: string) => level === 'error' || level === 'fatal' || level === 'critical';
+const isWarnLevel = (level: string) => level === 'warn' || level === 'warning';
+const levelTone = (level: string): Tone => (isErrorLevel(level) ? 'bad' : isWarnLevel(level) ? 'warn' : 'neutral');
 
 interface Bucket {
   time: number;
@@ -47,7 +44,7 @@ function toBuckets(volume: VolumeResult, range: TimeRange): Bucket[] {
   const count = Math.max(1, Math.min(maxBars, Math.ceil((range.end - range.start) / step)));
   const buckets: Bucket[] = Array.from({ length: count }, (_, i) => ({ time: (range.start + (i + 1) * step) * 1000, error: 0, warn: 0, other: 0 }));
   for (const series of volume.items) {
-    const key = series.level === 'error' ? 'error' : series.level === 'warn' || series.level === 'warning' ? 'warn' : 'other';
+    const key = isErrorLevel(series.level) ? 'error' : isWarnLevel(series.level) ? 'warn' : 'other';
     for (const [time, n] of series.points) {
       // Loki aligns evaluation times to multiples of step, so the first point can lie mostly before
       // the range; it is dropped instead of being stacked onto the first bar.
@@ -58,11 +55,11 @@ function toBuckets(volume: VolumeResult, range: TimeRange): Bucket[] {
   return buckets;
 }
 
-function VolumeSection({ query, range }: { query: string; range: TimeRange }) {
+function VolumeSection({ query, range, runSeq }: { query: string; range: TimeRange; runSeq: number }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const volume = useQuery({
-    queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end],
+    queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq],
     queryFn: () => fetchVolume(query, range),
     staleTime: 30_000,
     retry: false,
@@ -73,9 +70,12 @@ function VolumeSection({ query, range }: { query: string; range: TimeRange }) {
   const ticks = [0, 1, 2, 3, 4].map(i => formatTime((range.start + ((range.end - range.start) * i) / 4) * 1000, timeZone, 'minute'));
 
   return (
-    <section aria-label={t('logs.volume.label')} className="border-b border-panel-2 py-3.5 pb-2.5 pl-5 pr-7">
+    <section aria-label={t('logs.volume.label')} className="border-b border-panel-2 px-4 pb-2.5 pt-3.5 md:pl-5 md:pr-7">
       {volume.isError ? (
-        <p role="alert" className="text-[13px] text-bad">{t('logs.volume.failed')}: {errorMessage(volume.error)}</p>
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-bad">
+          <span>{t('logs.volume.failed')}: {errorMessage(volume.error)}</span>
+          <Button size="sm" variant="ghost" onClick={() => void volume.refetch()}>{t('common.retry')}</Button>
+        </div>
       ) : (
         <>
           <div className="flex items-baseline gap-3 text-[13px]">
@@ -117,10 +117,10 @@ function VolumeSection({ query, range }: { query: string; range: TimeRange }) {
   );
 }
 
-function FacetsAside({ query, range, onPick }: { query: string; range: TimeRange; onPick: (label: string, value: string) => void }) {
+function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: TimeRange; runSeq: number; onPick: (label: string, value: string) => void }) {
   const { t } = useTranslation('telemetry');
   const facets = useQuery({
-    queryKey: ['telemetry', 'logs', 'facets', query, range.start, range.end],
+    queryKey: ['telemetry', 'logs', 'facets', query, range.start, range.end, runSeq],
     queryFn: () => fetchFacets(query, range),
     staleTime: 30_000,
     retry: false,
@@ -128,9 +128,12 @@ function FacetsAside({ query, range, onPick }: { query: string; range: TimeRange
   const groups = (facets.data?.items ?? []).filter(group => group.values.length > 0);
 
   return (
-    <aside aria-label={t('logs.facets.label')} className="flex max-w-full flex-[1_1_200px] flex-col gap-3.5 border-r border-panel-2 py-4 pl-7 pr-4 text-[13px]">
+    <aside aria-label={t('logs.facets.label')} className="flex flex-col gap-3.5 border-b border-panel-2 px-4 py-4 text-[13px] md:w-56 md:shrink-0 md:border-b-0 md:border-r md:pl-7 md:pr-4">
       {facets.isError ? (
-        <p role="alert" className="text-xs leading-5 text-bad">{t('logs.facets.failed')}: {errorMessage(facets.error)}</p>
+        <div role="alert" className="flex flex-col items-start gap-1.5 text-xs leading-5 text-bad">
+          <p>{t('logs.facets.failed')}: {errorMessage(facets.error)}</p>
+          <Button size="sm" variant="ghost" onClick={() => void facets.refetch()}>{t('common.retry')}</Button>
+        </div>
       ) : facets.isPending ? (
         <div className="flex flex-col gap-2"><Skeleton height={14} /><Skeleton height={14} /><Skeleton height={14} /></div>
       ) : groups.length === 0 ? (
@@ -158,36 +161,53 @@ function FacetsAside({ query, range, onPick }: { query: string; range: TimeRange
   );
 }
 
-function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expanded: boolean; onToggle: () => void; timeZone: string | undefined }) {
+function LogRow({ line, expanded, onToggle, timeZone, rangeSeconds }: { line: LogLine; expanded: boolean; onToggle: () => void; timeZone: string | undefined; rangeSeconds?: number }) {
   const { t } = useTranslation('telemetry');
   const traceId = line.labels.trace_id;
+  const traceParams = useMemo(() => {
+    if (!traceId) return '';
+    const search = new URLSearchParams({ trace: traceId });
+    if (rangeSeconds && rangeSeconds !== defaultRangeSeconds) search.set('range', String(rangeSeconds));
+    return search.toString();
+  }, [traceId, rangeSeconds]);
+
   return (
     <>
       <tr
         tabIndex={0}
         aria-expanded={expanded}
-        onClick={onToggle}
+        data-quiet-focus
+        onClick={() => {
+          if (window.getSelection()?.toString()) return;
+          onToggle();
+        }}
         onKeyDown={event => {
-          if (event.key === 'Enter' || event.key === ' ') {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault();
             onToggle();
           }
         }}
-        className={`cursor-pointer border-t border-panel-2 align-top motion-fast transition-colors hover:bg-panel-2/40 ${expanded ? 'bg-selected' : ''}`}
+        className={`cursor-pointer border-t border-panel-2 align-top motion-fast transition-colors hover:bg-panel-2/40 focus-visible:bg-panel-2/60 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)] ${expanded ? 'bg-selected' : ''}`}
       >
-        <td className="whitespace-nowrap py-1.5 pl-5 pr-2 text-muted">
+        <td className="w-px whitespace-nowrap py-1.5 pl-4 pr-2 text-muted md:pl-5">
           <Tooltip content={formatTime(line.time, timeZone, 'date')}><span>{formatTime(line.time, timeZone, 'millis')}</span></Tooltip>
         </td>
-        <td className="px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
-        <td className="whitespace-nowrap px-2 py-1.5 text-muted">
+        <td className="w-px whitespace-nowrap px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
+        <td className="w-px whitespace-nowrap px-2 py-1.5 text-muted">
           {line.service || '—'}
           {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">{t('common.demo')}</StatusPill></span>}
         </td>
-        <td className="py-1.5 pl-2 pr-7 [overflow-wrap:anywhere]">{line.line}</td>
+        <td className="py-1.5 pl-2 pr-4 [overflow-wrap:anywhere] md:pr-7">
+          {expanded ? (
+            <span className="whitespace-pre-wrap">{line.line}</span>
+          ) : (
+            <span className="line-clamp-3">{line.line.length > previewChars ? `${line.line.slice(0, previewChars)}…` : line.line}</span>
+          )}
+        </td>
       </tr>
       {expanded && (
         <tr className="bg-selected align-top">
-          <td colSpan={4} className="py-2 pl-5 pr-7">
+          <td colSpan={4} className="py-2 pl-4 pr-4 md:pl-5 md:pr-7">
             <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-0.5 text-[11px] leading-4">
               {Object.entries(line.labels).map(([key, value]) => (
                 <Fragment key={key}>
@@ -197,7 +217,7 @@ function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expande
               ))}
             </dl>
             {traceId && (
-              <Link to={`/traces?trace=${encodeURIComponent(traceId)}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
+              <Link to={`/traces?${traceParams}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
                 {t('logs.table.viewTrace')}
               </Link>
             )}
@@ -208,27 +228,19 @@ function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expande
   );
 }
 
-function LogTable({ query, range, onReset }: { query: string; range: TimeRange; onReset?: () => void }) {
+function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQueryResult>; rangeSeconds?: number; onReset?: () => void }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const logs = useQuery({
-    queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end],
-    queryFn: () => fetchLogs(query, range),
-    staleTime: 30_000,
-    retry: false,
-  });
 
   // A new result set invalidates the row identities, so close whatever was open.
   useEffect(() => setExpanded(null), [logs.data]);
 
   let body;
-  if (logs.isError) {
-    body = <EmptyState tone="bad" title={errorMessage(logs.error)} />;
-  } else if (!logs.data) {
-    body = <div className="px-5 py-4"><Skeleton height={160} /></div>;
+  if (!logs.data) {
+    body = <div className="px-4 py-4 md:px-5"><Skeleton height={160} /></div>;
   } else if (logs.data.items.length === 0) {
-    body = <EmptyState title={t('logs.table.empty')} action={onReset && <Button onClick={onReset}>{t('logs.table.resetQuery')}</Button>} />;
+    body = <EmptyState title={t('logs.table.empty')} action={onReset && <Button size="sm" onClick={onReset}>{t('logs.table.resetQuery')}</Button>} />;
   } else {
     const items = logs.data.items;
     body = (
@@ -236,20 +248,20 @@ function LogTable({ query, range, onReset }: { query: string; range: TimeRange; 
         <table className="w-full min-w-[760px] border-collapse font-mono text-xs leading-5">
           <thead>
             <tr className="text-left font-sans text-dim">
-              <th className="py-2 pl-5 pr-2 font-medium">{t('logs.table.time')}</th>
-              <th className="p-2 font-medium">{t('logs.table.level')}</th>
-              <th className="p-2 font-medium">{t('logs.table.service')}</th>
-              <th className="py-2 pl-2 pr-7 font-medium">{t('logs.table.message')}</th>
+              <th className="w-px whitespace-nowrap py-2 pl-4 pr-2 font-medium md:pl-5">{t('logs.table.time')}</th>
+              <th className="w-px whitespace-nowrap p-2 font-medium">{t('logs.table.level')}</th>
+              <th className="w-px whitespace-nowrap p-2 font-medium">{t('logs.table.service')}</th>
+              <th className="py-2 pl-2 pr-4 font-medium md:pr-7">{t('logs.table.message')}</th>
             </tr>
           </thead>
           <tbody>
             {items.map((line, i) => {
               const id = `${i}-${line.time}`;
-              return <LogRow key={id} line={line} timeZone={timeZone} expanded={expanded === id} onToggle={() => setExpanded(expanded === id ? null : id)} />;
+              return <LogRow key={id} line={line} timeZone={timeZone} rangeSeconds={rangeSeconds} expanded={expanded === id} onToggle={() => setExpanded(expanded === id ? null : id)} />;
             })}
           </tbody>
         </table>
-        <p className="flex items-center gap-1 px-5 py-1.5 text-xs text-dim">
+        <p className="flex items-center gap-1 px-4 py-1.5 text-xs text-dim md:px-5">
           {items.length >= logLimit ? (
             <>
               {t('logs.table.limited', { count: logLimit })}
@@ -272,8 +284,9 @@ export function LogsPage() {
   const fromParam = params.get('from');
   const toParam = params.get('to');
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
-  const { range, seconds, setSeconds, refresh } = useTimeRange(initialSeconds(params.get('range')), fixed);
+  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
   const [draft, setDraft] = useState(applied);
+  const [runSeq, setRunSeq] = useState(0);
   const subjectRange = useMemo(() => rangeToIso(range), [range]);
   usePageSubject(applied.trim() ? { kind: 'log_query', id: applied, name: applied, range: subjectRange } : null);
 
@@ -282,8 +295,9 @@ export function LogsPage() {
 
   // Running a query keeps an absolute window (that is what the user arrived with); otherwise it re-anchors the preset to now.
   const run = (query: string) => {
-    setParams(fixed ? { q: query, from: String(fixed.start), to: String(fixed.end) } : { q: query, range: String(seconds) });
+    setParams(fixed ? { q: query, from: String(fixed.start), to: String(fixed.end) } : { q: query, range: String(seconds) }, { replace: query === applied });
     refresh();
+    setRunSeq(n => n + 1);
   };
 
   // Picking any preset leaves the absolute window: drop from/to and remember the preset instead.
@@ -295,9 +309,16 @@ export function LogsPage() {
   // Escapes for a LogQL double-quoted string.
   const pick = (label: string, value: string) => run(`${applied} | ${label}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
 
+  const logs = useQuery({
+    queryKey: ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq],
+    queryFn: () => fetchLogs(applied, range),
+    staleTime: 30_000,
+    retry: false,
+  });
+
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
+      <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
         <PageHeader
           title={t('logs.title')}
           actions={
@@ -314,7 +335,7 @@ export function LogsPage() {
             run(draft);
           }}
         >
-          <div className="relative flex-[1_1_420px]">
+          <div className="relative min-w-0 flex-[1_1_200px]">
             <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
             <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
           </div>
@@ -322,13 +343,21 @@ export function LogsPage() {
         </form>
       </div>
 
-      <div className="flex flex-1 flex-wrap">
-        <FacetsAside query={applied} range={range} onPick={pick} />
-        <div className="flex min-w-0 flex-[999_1_520px] flex-col">
-          <VolumeSection query={applied} range={range} />
-          <LogTable query={applied} range={range} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
+      {logs.isError ? (
+        <div className="px-4 py-5 md:px-7">
+          <Panel>
+            <SourceErrorState error={logs.error} onRetry={() => run(applied)} />
+          </Panel>
         </div>
-      </div>
+      ) : (
+        <div className="flex flex-1 flex-col md:flex-row">
+          <FacetsAside query={applied} range={range} runSeq={runSeq} onPick={pick} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <VolumeSection query={applied} range={range} runSeq={runSeq} />
+            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

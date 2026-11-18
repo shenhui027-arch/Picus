@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { api, apiError, ApiError } from '../../lib/api';
+import { api, ApiError, download } from '../../lib/api';
 
 export interface Skill {
   id: number;
@@ -31,7 +31,9 @@ export interface SkillInput {
 }
 
 /** The limits the server enforces; the form shows them so a long text is caught before saving. */
-export const limits = { name: 60, description: 200, category: 20, instructions: 20000 } as const;
+export const limits = { name: 60, description: 200, category: 20, instructions: 20000, tools: 20 } as const;
+
+export const isValidToolName = (name: string) => /^[a-zA-Z0-9_-]{1,64}$/.test(name);
 
 /** Length as the server counts it: characters, not UTF-16 units. */
 export const lengthOf = (text: string) => Array.from(text).length;
@@ -98,33 +100,6 @@ export function useImportSkills() {
 }
 
 /** Downloads the export with the session cookie; `ids` empty exports every custom skill. */
-export async function downloadExport(ids: number[]): Promise<void> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/v1/skills/export${ids.length ? `?ids=${ids.join(',')}` : ''}`, { credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, '', 'network.unreachable');
-  }
-  if (!response.ok) {
-    const payload: unknown = await response.json().catch(() => null);
-    throw apiError(response.status, payload);
-  }
-  const blob = await response.blob();
-  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get('Content-Disposition') ?? '');
-  let filename = 'picus-skills.json';
-  if (match) {
-    try {
-      filename = decodeURIComponent(match[1]);
-    } catch {
-      filename = match[1];
-    }
-  }
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+export function downloadExport(ids: number[]): Promise<void> {
+  return download(`/skills/export${ids.length ? `?ids=${ids.join(',')}` : ''}`, 'picus-skills.json');
 }

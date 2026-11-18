@@ -36,6 +36,7 @@
     "keyNone": "Not set",
     "replace": "Replace",
     "set": "Set",
+    "clear": "Clear",
     "keyPlaceholder": "Paste the new API key",
     "urlClearsKey": "The URL changed without a new key: saving clears the stored key",
     "cancel": "Cancel",
@@ -128,6 +129,7 @@
     "providerBody": "Its {{count}} model(s) are deleted with it, and any of them used as a default is unset. This can't be undone.",
     "modelTitle": "Delete model “{{name}}”?",
     "modelBody": "It is a default model now; that default will be unset.",
+    "retrievalModelBody": "It is used by knowledge search now; that setting will be cleared.",
     "confirm": "Delete",
     "deleted": "Deleted “{{name}}”"
   },
@@ -156,6 +158,8 @@
     "model_invalid": "Enter a model ID that isn't too long",
     "display_name_invalid": "The display name can't be empty or too long",
     "context_invalid": "The context window must be a token count from 0 (unknown) to 100M",
+    "max_output_invalid": "Max output must be a token count from 0 (unknown) to 100M",
+    "prefix_check_invalid": "Thinking prefix check must be default, on or off",
     "too_many_models": "You can add at most {{max}} models at a time",
     "defaults_incomplete": "Provide both chat and investigation; use null for none",
     "model_disabled": "This model or its provider is disabled. Enable it before making it a default.",
@@ -176,6 +180,7 @@
     "embedding_batch_mismatch": "The batch address returns vectors that differ from the primary address (lowest similarity {{min_cosine}}). Make sure both run the same model at the same quantization (Q8 and F16 count as the same, Q4 and below do not).",
     "embedding_batch_model": "The model at the batch address must have the same name as the main one",
     "model_not_rerank": "The chosen model is not a rerank model",
+    "rerank_kind": "This provider type cannot serve rerank models",
     "rerank_probe_failed": "The rerank model check failed ({{reason}})",
     "embedding_input_too_small": "This service only accepts {{measured}} tokens, but a knowledge passage with its title can reach about {{required}}. Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or num_ctx; llama.cpp: -c).",
     "embedding_input_too_small_rejected": "This service rejected inputs of about {{rejected_above}} tokens and above, which cannot hold one knowledge passage (about {{required}}). Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or num_ctx; llama.cpp: -c).",
@@ -263,9 +268,11 @@
       "title": "Advanced",
       "dimensions": "Dimensions",
       "dimensionsTip": "Length of the vectors. Leave empty to let the model decide; only models that allow it can be set",
+      "dimensionsInvalid": "Enter a whole number from 1 to 4,000",
       "auto": "Auto",
       "maxInput": "Input limit",
       "maxInputTip": "Most tokens sent per passage. Leave empty for the model default",
+      "maxInputInvalid": "Enter a token count such as 8k or 8192, up to 1M",
       "queryPrefix": "Query prefix",
       "prefixTip": "Some models need a fixed phrase in front of queries and documents",
       "documentPrefix": "Document prefix",
@@ -291,6 +298,7 @@
     "server": "Service error ({{status}})",
     "rate_limited": "Rate limited ({{status}})",
     "rejected": "Request rejected ({{status}})",
-    "malformed": "The reply is not a vector"
+    "malformed": "The reply is not a vector",
+    "malformed_rerank": "The reply is not a valid rerank result"
   }
 }

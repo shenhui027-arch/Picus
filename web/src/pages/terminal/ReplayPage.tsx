@@ -29,8 +29,8 @@ function concat(parts: Uint8Array[]): Uint8Array {
 }
 
 /** A progress bar that can be dragged anywhere, or moved with the arrow keys; the fill is scaled, not resized, so it stays smooth. */
-function Scrubber({ value, max, label, onStart, onMove, onEnd, onStep }: {
-  value: number; max: number; label: string;
+function Scrubber({ value, max, label, className = '', onStart, onMove, onEnd, onStep }: {
+  value: number; max: number; label: string; className?: string;
   onStart: () => void; onMove: (ms: number) => void; onEnd: () => void; onStep: (ms: number) => void;
 }) {
   const track = useRef<HTMLDivElement>(null);
@@ -56,9 +56,9 @@ function Scrubber({ value, max, label, onStart, onMove, onEnd, onStep }: {
       onPointerMove={event => { if (dragging.current) onMove(at(event)); }}
       onPointerUp={() => { if (dragging.current) { dragging.current = false; onEnd(); } }}
       onPointerCancel={() => { if (dragging.current) { dragging.current = false; onEnd(); } }}
-      className="group relative flex h-6 min-w-0 flex-1 cursor-pointer touch-none items-center rounded-sm outline-offset-2"
+      className={`group relative flex h-6 cursor-pointer touch-none items-center rounded-sm outline-offset-2 ${className}`}
     >
-      <div className="relative h-1 w-full overflow-hidden rounded-full bg-panel-2 motion-fast transition-[height] group-hover:h-1.5">
+      <div className="relative h-1 w-full overflow-hidden rounded-full bg-panel-2 motion-fast transition-transform group-hover:scale-y-150">
         <div className="absolute inset-0 origin-left rounded-full bg-accent" style={{ transform: `scaleX(${ratio})` }} />
       </div>
       <span
@@ -192,13 +192,14 @@ function Player({ recording }: { recording: Recording }) {
       <div className="flex min-h-0 flex-1 overflow-auto bg-code-bg p-3">
         <div ref={handle.container} className="m-auto" />
       </div>
-      <div className="flex items-center gap-3 border-t border-panel-2 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-panel-2 px-3 py-2">
         <IconButton label={playing ? t('pause') : finished ? t('again') : t('play')} onClick={toggle} className="size-8 text-fg">
           {playing ? <Pause size={16} aria-hidden /> : finished ? <RotateCcw size={16} aria-hidden /> : <Play size={16} aria-hidden />}
         </IconButton>
         <span className="w-[5.5rem] shrink-0 text-xs tabular-nums text-muted">{clockText(time)} / {clockText(total)}</span>
         <Scrubber
           value={time} max={total} label={t('position')}
+          className="order-first w-full basis-full sm:order-none sm:w-auto sm:min-w-[120px] sm:flex-1 sm:basis-auto"
           onStart={() => { resume.current = playing; setPlaying(false); }}
           onMove={scrub}
           onEnd={() => { if (resume.current && timeRef.current < total) setPlaying(true); resume.current = false; }}
@@ -206,6 +207,7 @@ function Player({ recording }: { recording: Recording }) {
         />
         <ToggleChips
           single aria-label={t('speed')} value={[speed]} options={speeds.map(value => ({ value, label: `${value}×` }))}
+          className="ml-auto sm:ml-0"
           onChange={([next]) => { speedRef.current = Number(next); setSpeed(next); }}
         />
       </div>
@@ -238,10 +240,18 @@ function Meta({ session }: { session: TerminalSession }) {
 /** The window's terminals and file transfers in the order they happened; the terminal being watched is marked. */
 function WindowSide({ windowId, current }: { windowId: number; current: number }) {
   const { t } = useTranslation('terminal', { keyPrefix: 'replay.side' });
+  const { t: rootT } = useTranslation('terminal');
   const timezone = useTimezone();
   const detail = useWindow(windowId);
   if (detail.isPending) return <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-muted"><LoaderCircle size={14} aria-hidden className="animate-spin" />{t('loading')}</p>;
-  if (detail.isError) return <p role="alert" className="m-0 text-[13px] text-bad">{detail.error.message}</p>;
+  if (detail.isError) {
+    return (
+      <div role="alert" className="flex flex-col items-start gap-2">
+        <p className="m-0 text-[13px] text-bad">{detail.error.message}</p>
+        <Button size="sm" onClick={() => void detail.refetch()}>{rootT('retry')}</Button>
+      </div>
+    );
+  }
   const { sessions, transfers } = detail.data;
   type Entry = { at: number; key: string; session?: TerminalSession; index?: number; transfer?: TerminalTransfer };
   const entries: Entry[] = [
@@ -281,12 +291,12 @@ export function ReplayPage() {
   const navigate = useNavigate();
   const session = useSession(id);
   const recording = useRecording(id);
-  const [side, setSide] = useState(true);
+  const [side, setSide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
   // Answers that stay the same however often it is asked: back to the list; anything else can be tried again.
   const final = recording.error instanceof ApiError && finalCodes.has(recording.error.code ?? '');
   const windowId = session.data?.window_id ?? 0;
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 px-7 py-5">
+    <div className="flex min-h-full flex-col gap-3 px-4 py-4 sm:px-7 sm:py-5 lg:h-full lg:min-h-0">
       <header className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <IconButton label={t('replay.back')} onClick={() => navigate('/terminal')} className="-ml-1.5"><ArrowLeft size={16} aria-hidden /></IconButton>
@@ -300,8 +310,8 @@ export function ReplayPage() {
         {session.data && <div className="page-enter pl-[26px]"><Meta session={session.data} /></div>}
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-3">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+      <div className="flex min-h-[320px] min-w-0 flex-1 flex-col gap-3 lg:min-h-0">
       {recording.isPending && (
         <p role="status" className="flex items-center gap-2 text-[13px] text-muted"><LoaderCircle size={14} aria-hidden className="animate-spin" />{t('replay.loading')}</p>
       )}
@@ -316,12 +326,9 @@ export function ReplayPage() {
       )}
       {recording.data && <div className="page-enter flex min-h-0 flex-1 flex-col"><Player recording={recording.data} /></div>}
       </div>
-      {windowId > 0 && (
-        <aside
-          aria-label={t('replay.side.title')} inert={!side}
-          className={`motion-base shrink-0 overflow-hidden transition-[width,opacity] ${side ? 'w-[320px] opacity-100' : 'w-0 opacity-0'}`}
-        >
-          <div className="h-full w-[320px] overflow-y-auto rounded-[10px] border border-line bg-panel p-3">
+      {windowId > 0 && side && (
+        <aside aria-label={t('replay.side.title')} className="ui-reveal w-full shrink-0 lg:h-full lg:w-[320px]">
+          <div className="max-h-[320px] overflow-y-auto rounded-[10px] border border-line bg-panel p-3 lg:h-full lg:max-h-none">
             <h2 className="m-0 mb-2 text-xs font-medium text-muted">{t('replay.side.title')}</h2>
             <WindowSide windowId={windowId} current={id} />
           </div>

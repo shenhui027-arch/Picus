@@ -31,10 +31,18 @@ function RetryLink({ onClick }: { onClick: () => void }) {
 }
 
 /** The tools the agent may call: all of them read-only. */
-function ToolsButton({ useKnowledge }: { useKnowledge: boolean }) {
+function ToolsButton({ useKnowledge, disabled }: { useKnowledge: boolean; disabled?: boolean }) {
   const { t } = useTranslation('assistant');
   const [open, setOpen] = useState(false);
-  const tools = useAssistantTools(open, useKnowledge);
+  const tools = useAssistantTools(!disabled && open, useKnowledge);
+  if (disabled) {
+    return (
+      <button type="button" disabled aria-label={t('tools.open')} className={`${chip} text-muted`}>
+        <Wrench size={14} aria-hidden />
+        <span className="@max-[560px]:hidden">{t('tools.label')}</span>
+      </button>
+    );
+  }
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip content={t('tools.open')}>
@@ -75,21 +83,22 @@ function ToolsButton({ useKnowledge }: { useKnowledge: boolean }) {
   );
 }
 
-function KnowledgeToggle({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) {
+function KnowledgeToggle({ value, disabled, onChange }: { value: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
   const { t } = useTranslation('assistant');
-  return (
-    <Tooltip content={value ? t('knowledge.on') : t('knowledge.off')}>
-      <button
-        type="button"
-        aria-pressed={value}
-        onClick={() => onChange(!value)}
-        className={`${chip} ${value ? 'bg-accent-soft text-accent-text hover:brightness-125' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
-      >
-        <BookOpen size={14} aria-hidden />
-        <span className="@max-[560px]:hidden">{t('knowledge.label')}</span>
-      </button>
-    </Tooltip>
+  const button = (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-pressed={value}
+      onClick={() => onChange(!value)}
+      className={`${chip} ${value && !disabled ? 'bg-accent-soft text-accent-text hover:brightness-125' : 'text-muted hover:bg-panel-2 hover:text-fg disabled:hover:bg-transparent'}`}
+    >
+      <BookOpen size={14} aria-hidden />
+      <span className="@max-[560px]:hidden">{t('knowledge.label')}</span>
+    </button>
   );
+  if (disabled) return button;
+  return <Tooltip content={value ? t('knowledge.on') : t('knowledge.off')}>{button}</Tooltip>;
 }
 
 /** While a reply is written, text in the box can be added to it: the run takes it between its tool calls. */
@@ -221,6 +230,7 @@ export function Composer({
   modelsError,
   onRetryModels,
   missing,
+  empty = false,
   isAdmin,
   busy,
   draft,
@@ -244,6 +254,8 @@ export function Composer({
   onRetryModels: () => void;
   /** No model can answer: the input is off. */
   missing: boolean;
+  /** Whether the conversation has no messages yet (the main stage already states why no model can answer). */
+  empty?: boolean;
   isAdmin: boolean;
   busy: boolean;
   draft: string;
@@ -263,6 +275,7 @@ export function Composer({
 }) {
   const { t } = useTranslation('assistant');
   const model = models.find(item => item.id === settings.modelId);
+  const capacity = model ? model.context_window : (usage?.context_window ?? 0);
   const canSend = !missing && !busy && draft.trim() !== '' && settings.modelId !== null;
   const canSteer = busy && onSteer !== undefined && draft.trim() !== '';
 
@@ -296,7 +309,7 @@ export function Composer({
               })
             }
           />
-          {missing && (
+          {missing && !empty && (
             <p role="status" className="m-0 px-4 pt-3 text-[13px] leading-5 text-warn">
               {isAdmin ? (
                 <>
@@ -355,10 +368,12 @@ export function Composer({
               onClosed={() => inputRef.current?.focus()}
             />
             <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
-            <KnowledgeToggle value={settings.useKnowledge} onChange={useKnowledge => onSettings({ useKnowledge })} />
-            <ToolsButton useKnowledge={settings.useKnowledge} />
+            <KnowledgeToggle value={settings.useKnowledge} disabled={missing} onChange={useKnowledge => onSettings({ useKnowledge })} />
+            <ToolsButton useKnowledge={settings.useKnowledge} disabled={missing} />
             <span className="ml-auto flex items-center gap-1.5">
-              <ContextRing usage={usage} capacity={model ? model.context_window : (usage?.context_window ?? 0)} replied={replied} />
+              {(usage !== undefined || (!missing && capacity > 0)) && (
+                <ContextRing usage={usage} capacity={capacity} replied={replied} />
+              )}
               {canSteer && <SteerButton onSteer={() => onSteer?.()} />}
               <SendButton busy={busy} canSend={canSend} onSend={onSend} onStop={onStop} />
             </span>

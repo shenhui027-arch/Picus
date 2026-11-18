@@ -113,6 +113,28 @@
     "less": "收起",
     "system": "系统",
     "schedule": "定时任务",
+    "actors": {
+      "ai": "AI 助手",
+      "workflow": "工作流",
+      "investigator": "自动调查"
+    },
+    "sentence": {
+      "withSubject": "{{actor}} {{what}} {{subject}}",
+      "withoutSubject": "{{actor}} {{what}}",
+      "subjectOnly": "{{what}} {{subject}}"
+    },
+    "action": {
+      "verbs": {
+        "service_restart": "重启了服务",
+        "files_cleanup": "清理了旧文件",
+        "diag_collect": "采集了诊断信息"
+      },
+      "onHost": "{{actor}} 在 {{subject}} {{what}}",
+      "otherOnHost": "{{actor}} 在 {{subject}} 执行了 {{what}}",
+      "otherWithoutHost": "{{actor}} 执行了 {{what}}",
+      "mcpCall": "{{actor}} 调用了外部工具",
+      "mcpCallSubject": "{{actor}} 调用了外部工具 {{subject}}"
+    },
     "sources": {
       "action": "执行的操作",
       "workflow": "工作流运行",
@@ -126,6 +148,12 @@
       "incident": "因事件运行了工作流",
       "schedule": "运行了工作流",
       "other": "运行了工作流"
+    },
+    "workflowSentence": {
+      "manual": "{{actor}} 手动运行了工作流 {{subject}}",
+      "incident": "{{actor}} 因事件运行了工作流 {{subject}}",
+      "schedule": "{{actor}} 运行了工作流 {{subject}}",
+      "other": "{{actor}} 运行了工作流 {{subject}}"
     },
     "config": {
       "datasource_update": "更新了数据源",
@@ -185,8 +213,18 @@
       "postmortem_create": "创建了事件复盘",
       "postmortem_confirm": "确认了事件复盘"
     },
+    "configSentence": {
+      "user_role": "{{actor}} 修改了 {{subject}} 的角色",
+      "user_password_reset": "{{actor}} 重置了 {{subject}} 的密码",
+      "imbot_platform_update": "{{actor}} 更新了 {{subject}} 的 IM 平台设置",
+      "device_enroll": "新主机接入 {{subject}}",
+      "postmortem_create": "{{actor}} 创建了事件 {{subject}} 的复盘",
+      "postmortem_confirm": "{{actor}} 确认了事件 {{subject}} 的复盘"
+    },
     "terminal": {
       "window": "开了远程终端",
+      "onHost": "{{actor}} 在 {{subject}} 开了远程终端",
+      "withoutHost": "{{actor}} 开了远程终端",
       "active": "进行中",
       "ended": "已结束"
     },
@@ -194,6 +232,7 @@
       "online": "Edge 上线",
       "offline": "Edge 离线",
       "scope": "授权范围变化",
+      "scopeGrants": "授权范围变化：{{grants}}",
       "grants": {
         "actions": "动作",
         "terminal": "远程终端",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { Ago, Button, EmptyState, Page, PageHeader, Pagination, Panel, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
@@ -54,12 +54,19 @@ export function ApprovalsPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const openID = Number(params.get('id')) || null;
   const list = useApprovals(scope, page);
-  const detail = useApproval(openID);
+  const items = list.data?.items ?? [];
+  const listMatch = openID !== null ? items.find(item => item.id === openID) ?? null : null;
+  const detail = useApproval(openID, listMatch);
   const [proposing, setProposing] = useState<{ key: number; open: boolean } | null>(null);
 
-  const items = list.data?.items ?? [];
-  const open = detail.data ?? items.find(item => item.id === openID) ?? null;
-  const kept = useKept(open);
+  const open = openID !== null ? (detail.data ?? listMatch) : null;
+  const liveDrawer = useMemo(() => (openID === null ? null : {
+    id: openID,
+    request: open,
+    loading: detail.isPending && !open,
+    error: detail.isError ? detail.error : null,
+  }), [openID, open, detail.isPending, detail.isError, detail.error]);
+  const kept = useKept(liveDrawer);
 
   function update(changes: Record<string, string | null>) {
     const next = new URLSearchParams(params);
@@ -123,7 +130,7 @@ export function ApprovalsPage() {
       </Tabs>
 
       <Panel className="overflow-hidden">
-        {list.isPending && <SkeletonRows rows={5} />}
+        {list.isPending && <div role="status" aria-label={t('propose.loading')}><SkeletonRows rows={5} /></div>}
         {list.isError && !list.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
         )}
@@ -148,7 +155,11 @@ export function ApprovalsPage() {
         )}
       </Panel>
 
-      <ApprovalDrawer open={!!openID && !!open} request={open ?? kept} onClose={() => update({ id: null })} />
+      <ApprovalDrawer
+        open={openID !== null} id={kept?.id ?? null} request={kept?.request ?? null}
+        loading={kept?.loading} error={kept?.error ?? null} onRetry={() => void detail.refetch()}
+        onClose={() => update({ id: null })}
+      />
       {proposing && (
         <ProposeDialog
           key={proposing.key} open={proposing.open} onClose={() => setProposing({ ...proposing, open: false })}

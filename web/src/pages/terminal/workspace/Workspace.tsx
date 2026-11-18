@@ -32,6 +32,7 @@ type CloseAsk = { kind: 'pane'; tab: string; pane: string } | { kind: 'tab'; tab
 type FilesPhase = 'closed' | 'mounted' | 'opening' | 'open' | 'closing';
 
 const isRunning = (pane: TerminalPane | undefined) => !!pane && pane.getState().phase !== 'ended';
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null; onDone: (ok: boolean) => void; onNeverAsk: () => void }) {
   const { t } = useTranslation('terminalWorkspace');
@@ -171,7 +172,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const latest = useRef(state);
   latest.current = state;
   const focusAfterDialog = () => {
-    const wait = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-base')) || 0) + 60;
+    const wait = reducedMotion() ? 0 : (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-base')) || 0) + 60;
     window.setTimeout(() => {
       const { tabs, active } = latest.current;
       const id = tabs.find(tab => tab.id === active)?.focused;
@@ -341,9 +342,10 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
 
   function toggleFiles() {
     if (!filesAllowed || over) return;
-    if (filesPhase === 'closed' || filesPhase === 'closing') setFilesPhase('mounted');
+    const instant = reducedMotion();
+    if (filesPhase === 'closed' || filesPhase === 'closing') setFilesPhase(instant ? 'open' : 'mounted');
     else {
-      setFilesPhase('closing');
+      setFilesPhase(instant ? 'closed' : 'closing');
       focusActive();
     }
   }
@@ -358,7 +360,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       return () => window.clearTimeout(timer);
     }
   }, [filesPhase]);
-  useEffect(() => { if (over && filesPhase !== 'closed') setFilesPhase('closing'); }, [over, filesPhase]);
+  useEffect(() => { if (over && filesPhase !== 'closed') setFilesPhase(reducedMotion() ? 'closed' : 'closing'); }, [over, filesPhase]);
 
   // ---- Commands (buttons, shortcuts in a terminal, shortcuts elsewhere)
 
@@ -422,7 +424,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
 
   const docked = filesPhase === 'open';
   const filesShown = filesPhase === 'opening' || filesPhase === 'open';
-  const surface = { '--term-bg': scheme.theme.background, '--term-fg': scheme.theme.foreground } as CSSProperties;
+  const surface = { '--term-bg': scheme.theme.background, '--term-fg': scheme.theme.foreground, '--files-w': `min(${filesWidth}px, 70%)` } as CSSProperties;
   const focusedPane = activeTab ? registry.current.get(activeTab.focused) : undefined;
 
   const closeTitle = closeAsk?.kind === 'pane' ? t('close.paneTitle') : closeAsk?.kind === 'tab' ? t('close.tabTitle') : t('close.othersTitle');
@@ -468,7 +470,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       />
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div className="absolute inset-y-0 left-0 bg-(--term-bg)" style={{ right: docked ? filesWidth : 0 }}>
+        <div className={cx('absolute inset-y-0 left-0 right-0 bg-(--term-bg)', docked && 'md:right-(--files-w)')}>
           {state.tabs.map(tab => (
             <TabView
               key={tab.id}
@@ -494,8 +496,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
 
         {filesAllowed && filesPhase !== 'closed' && (
           <div
-            className={cx('motion-slow absolute inset-y-0 right-0 z-20 border-l border-line transition-transform', !docked && 'shadow-2xl shadow-black/50')}
-            style={{ width: filesWidth, transform: filesShown ? 'translateX(0)' : 'translateX(100%)' }}
+            className={cx('motion-slow absolute inset-y-0 right-0 z-20 w-[min(340px,100%)] border-l border-line transition-transform max-md:shadow-2xl max-md:shadow-black/50 md:w-(--files-w)', !docked && 'shadow-2xl shadow-black/50')}
+            style={{ transform: filesShown ? 'translateX(0)' : 'translateX(100%)' }}
             onTransitionEnd={event => {
               if (event.target !== event.currentTarget || event.propertyName !== 'transform') return;
               setFilesPhase(phase => (phase === 'opening' ? 'open' : phase === 'closing' ? 'closed' : phase));
@@ -505,7 +507,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               role="separator"
               aria-orientation="vertical"
               aria-label={t('files.resize')}
-              className="group absolute inset-y-0 -left-[3px] z-10 w-[7px] cursor-col-resize touch-none"
+              className="group absolute inset-y-0 -left-[3px] z-10 hidden w-[7px] cursor-col-resize touch-none md:block"
               onPointerDown={event => {
                 if (event.button !== 0) return;
                 event.preventDefault();

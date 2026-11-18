@@ -72,23 +72,24 @@ function Row({ asset, admin }: { asset: Asset; admin: boolean }) {
   const { t } = useTranslation('home');
   const Icon = icons[asset.kind];
   const live = asset.state === 'ok';
-  const to = asset.state === 'absent' ? setup(asset.kind, admin) : target(asset);
+  const absent = asset.state === 'absent';
+  const to = absent ? setup(asset.kind, admin) : target(asset);
   const name = t(`assets.kinds.${asset.kind}`);
+  const nameTone = absent ? 'text-muted' : 'text-fg';
   return (
     <li
       className={cx(
-        'group relative grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t border-panel-2 px-4 py-2.5 text-[13px] first:border-t-0',
+        'group relative grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t border-panel-2 px-4 py-2.5 text-[13px] first:border-t-0 last:rounded-b-[9px]',
         '@[560px]:grid-cols-[18px_132px_52px_minmax(96px,1fr)_minmax(0,1.25fr)_14px] @[560px]:gap-y-0',
-        to && 'motion-fast transition-colors hover:bg-panel-2 has-[a:focus-visible]:bg-panel-2',
-        asset.state === 'absent' && 'opacity-55',
+        to && 'motion-fast transition-colors hover:bg-panel-2 has-[a:focus-visible]:bg-panel-2 has-[a:focus-visible]:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]',
       )}
     >
-      <Icon size={16} strokeWidth={1.8} aria-hidden className="text-muted" />
+      <Icon size={16} strokeWidth={1.8} aria-hidden className={absent ? 'text-dim' : 'text-muted'} />
       {to ? (
         // The name carries the link and stretches over the row, so the hint beside the total stays its own control.
-        <Link to={to} data-quiet-focus className="truncate font-medium text-fg after:absolute after:inset-0 after:content-['']">{name}</Link>
+        <Link to={to} data-quiet-focus className={cx('truncate font-medium after:absolute after:inset-0 after:content-[\'\']', nameTone)}>{name}</Link>
       ) : (
-        <span className="truncate font-medium">{name}</span>
+        <span className={cx('truncate font-medium', nameTone)}>{name}</span>
       )}
       {live ? (
         <>

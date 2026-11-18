@@ -11,15 +11,16 @@ import { Dot } from './parts';
 const tones: Record<ComponentStatus['status'], Tone> = { ok: 'ok', down: 'bad', not_configured: 'neutral' };
 
 /** The platform's own components on one line: quiet while all is well, loud only when one is down. */
-export function ComponentsStrip({ query, className }: { query: UseQueryResult<ComponentStatus[]>; className?: string }) {
+export function ComponentsStrip({ query, admin = false, id, className }: { query: UseQueryResult<ComponentStatus[]>; admin?: boolean; id?: string; className?: string }) {
   const { t } = useTranslation('home');
   const { data } = query;
   const down = data?.filter(component => component.status === 'down').length ?? 0;
   return (
     <section
+      id={id}
       aria-label={t('components.title')}
       className={cx(
-        'motion-base flex min-h-11 items-center gap-3 rounded-[10px] border py-2 pl-4 pr-2 text-xs transition-colors',
+        'motion-base flex min-h-11 scroll-mt-4 items-center gap-3 rounded-[10px] border py-2 pl-4 pr-2 text-xs transition-colors',
         down > 0 ? 'border-bad-line bg-bad-soft' : 'border-line bg-panel',
         className,
       )}
@@ -55,9 +56,11 @@ export function ComponentsStrip({ query, className }: { query: UseQueryResult<Co
           </span>
         )}
       </div>
-      <Link to="/settings/about" aria-label={t('components.details')} className={cx(panelLinkQuiet, 'shrink-0 self-start')}>
-        <ChevronRight size={14} aria-hidden />
-      </Link>
+      {admin && (
+        <Link to="/settings/datasources" aria-label={t('components.details')} className={cx(panelLinkQuiet, 'shrink-0')}>
+          <ChevronRight size={14} aria-hidden />
+        </Link>
+      )}
     </section>
   );
 }

@@ -216,7 +216,11 @@ function EvidenceList({ report, items, steps, onOpen }: { report: Report; items:
             <Expand open={expanded}>
               <div className="ml-[26px] border-l border-line pl-3">
                 {steps.isPending && steps.fetchStatus !== 'idle' && <p className="m-0 text-[13px] text-dim">{t('stepsLoading')}</p>}
-                {steps.isError && <p role="alert" className="m-0 text-[13px] text-bad-text">{t('stepsFailed', { message: steps.error.message })}</p>}
+                {steps.isError && (
+                  <p role="alert" className="m-0 text-[13px] text-bad-text">
+                    {t('stepsFailed', { message: steps.error.message })} <button type="button" className="font-semibold underline" onClick={() => void steps.refetch()}>{t('retry')}</button>
+                  </p>
+                )}
                 {steps.data && (step ? <StepDetail step={step} /> : <p className="m-0 text-[13px] text-warn">{t('stepMissing')}</p>)}
               </div>
             </Expand>
@@ -231,7 +235,7 @@ function EvidenceList({ report, items, steps, onOpen }: { report: Report; items:
 function Process({ reportId, pages, active }: { reportId: number; pages: ReturnType<typeof useStepPages>; active: boolean }) {
   const { t } = useTranslation('investigate');
   const steps = pages.data?.steps;
-  const earlier = pages.data ? pages.data.total - pages.data.steps.length : 0;
+  const earlier = pages.data ? Math.max(0, pages.data.total - pages.data.steps.length) : 0;
   return (
     <div className="flex flex-col gap-2">
       {pages.isPending && <p className="m-0 text-[13px] text-dim">{t('processLoading')}</p>}
@@ -284,10 +288,12 @@ const resultTone: Record<string, Tone> = {
 /** What became of an approval request the investigation filed: status and reason, exit code, the end of the output. */
 function ActionOutcome({ result }: { result: ActionResult }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'actions.result' });
+  const [open, setOpen] = useState(false);
   const status = t(`status.${result.status}`, { defaultValue: '' });
   const reason = result.error_code ? t(`reason.${result.error_code}`, { defaultValue: result.error_code }) : '';
+  const output = [result.error_text, result.output].filter(Boolean).join('\n');
   return (
-    <span className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
         <Link to={`/approvals?scope=all&id=${result.id}`} className="font-mono text-accent-fg hover:underline">#{result.id}</Link>
         <Badge tone={resultTone[result.status] ?? 'neutral'}>{status || result.status_text}</Badge>
@@ -295,13 +301,18 @@ function ActionOutcome({ result }: { result: ActionResult }) {
         {result.exit_code !== undefined && result.exit_code !== null && <span>{t('exitCode', { code: result.exit_code })}</span>}
         {result.device && <span className="font-mono text-code-fg">{result.device}</span>}
       </span>
-      {(result.output || result.error_text) && (
-        <details className="text-xs">
-          <summary className="cursor-pointer text-dim">{t(result.output_cut ? 'outputTail' : 'output')}</summary>
-          <pre className="m-0 mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-panel-2 px-2 py-1.5 font-mono text-code-fg">{[result.error_text, result.output].filter(Boolean).join('\n')}</pre>
-        </details>
+      {output && (
+        <div className="flex flex-col gap-1 text-xs">
+          <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="inline-flex w-fit items-center gap-1 text-dim hover:text-fg">
+            <ChevronRight size={12} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
+            {t(result.output_cut ? 'outputTail' : 'output')}
+          </button>
+          <Expand open={open}>
+            <pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-panel-2 px-2 py-1.5 font-mono text-code-fg">{output}</pre>
+          </Expand>
+        </div>
       )}
-    </span>
+    </div>
   );
 }
 
@@ -438,7 +449,7 @@ function RunButton({ report, auto, incidentId, canOperate, label, onStarted }: {
   );
   return (
     <>
-      {blocked ? <Tooltip content={t('noModel')}><span className="inline-flex [&>button]:pointer-events-none">{button}</span></Tooltip> : button}
+      {blocked ? <Tooltip content={t('noModel')}><span tabIndex={0} className="inline-flex [&>button]:pointer-events-none">{button}</span></Tooltip> : button}
       {run.isError && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{run.error.message}</p>}
     </>
   );
@@ -470,7 +481,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const steps = useStepsById(report.id, evidenceIds, wantSteps);
   // A process deleted after the retention period is not asked for.
   const purged = report.process_purged_at != null;
-  const pages = useStepPages(report.id, showProcess && !purged, active);
+  const pages = useStepPages(report.id, report.run_id, showProcess && !purged, active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | null>(null);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
@@ -611,7 +622,13 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         )}
 
         {ran && report.run_id !== null && (
-          <div className={status === 'rejected' ? 'opacity-70' : ''}><RcaCandidates report={report} step={candidates.data} headingClass={style.heading} /></div>
+          candidates.isError ? (
+            <p role="alert" className="m-0 text-[13px] text-bad-text">
+              {t('rca.loadFailed', { message: candidates.error.message })} <button type="button" className="font-semibold underline" onClick={() => void candidates.refetch()}>{t('retry')}</button>
+            </p>
+          ) : (
+            <div className={status === 'rejected' ? 'opacity-70' : ''}><RcaCandidates report={report} step={candidates.data} headingClass={style.heading} /></div>
+          )
         )}
 
         {evidence.length > 0 && (
@@ -622,7 +639,11 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         )}
         {ran && evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
 
-        {pastCases.length > 0 && (
+        {similar.isError ? (
+          <p role="alert" className="m-0 text-[13px] text-bad-text">
+            {t('pastCases.loadFailed', { message: similar.error.message })} <button type="button" className="font-semibold underline" onClick={() => void similar.refetch()}>{t('retry')}</button>
+          </p>
+        ) : pastCases.length > 0 && (
           <div>
             <Heading tone={tone}>{t('pastCases.title')}</Heading>
             <PastCases cases={pastCases} />
@@ -634,7 +655,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         {ran && report.trace_resume?.filter(entry => !entry.expires_at || Date.parse(entry.expires_at) > Date.now()).map(entry => (
           <div key={`${entry.repo}:${entry.direction}`} className="flex items-center gap-2 text-xs text-muted">
             <span>{t('traceResume.row', { repo: entry.repo, direction: t(`traceResume.${entry.direction}`), looked: entry.looked, planned: entry.planned })}</span>
-            <CopyButton text={t('traceResume.sentence', { lng: 'zh-CN', repo: entry.repo, cursor: entry.cursor })} label={t('traceResume.copy')} showText={false} />
+            <CopyButton text={t('traceResume.sentence', { repo: entry.repo, cursor: entry.cursor })} label={t('traceResume.copy')} showText={false} />
           </div>
         ))}
         {ran && status !== 'failed' && <Actions report={report} tone={tone} />}
@@ -664,9 +685,13 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   const { t } = useTranslation('investigate');
   const me = useMe();
   const reports = useIncidentReports(incidentId);
-  const [viewId, setViewId] = useState<number | null>(null);
+  const currentKey = String(incidentId);
+  const [view, setView] = useState<{ incidentId: string; id: number } | null>(null);
+  if (view && view.incidentId !== currentKey) setView(null);
+  const setViewId = (id: number | null) => setView(id === null ? null : { incidentId: currentKey, id });
   const latestId = reports.data?.report?.id ?? null;
-  const picked = viewId !== null && viewId !== latestId ? viewId : null;
+  const viewId = view?.incidentId === currentKey ? view.id : null;
+  const picked = viewId !== null && viewId !== latestId && (reports.data ? reports.data.history.some(entry => entry.id === viewId) : false) ? viewId : null;
   const older = useReport(picked);
   const role = me.data?.role;
   const canOperate = role === 'admin' || role === 'operator';

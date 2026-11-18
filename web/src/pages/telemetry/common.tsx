@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { api, ApiError } from '../../lib/api';
-import { formatDateTime, formatNumber } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
+import { formatDateTime } from '../../lib/format';
+import { useMe, useSystemInfo } from '../../lib/session';
+import { Button, buttonClass, EmptyState, FilterBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
 
 /** What the four monitoring pages share: the time range, time and number formatting, and Grafana links. */
 
@@ -16,17 +17,58 @@ export interface TimeRange {
   end: number;
 }
 
+export const defaultRangeSeconds = 60 * 60;
+
 /** `key` names the label in the telemetry namespace (common.ranges.<key>). */
 export const rangePresets = [
   { seconds: 15 * 60, key: 'm15' },
-  { seconds: 60 * 60, key: 'h1' },
+  { seconds: defaultRangeSeconds, key: 'h1' },
   { seconds: 6 * 60 * 60, key: 'h6' },
   { seconds: 24 * 60 * 60, key: 'h24' },
 ];
 
+/** The range length from `?range=`, accepted only if it is one the picker offers. */
+export function parseRangeSeconds(param: string | null): number {
+  const seconds = Number(param);
+  return rangePresets.some(preset => preset.seconds === seconds) ? seconds : defaultRangeSeconds;
+}
+
 /** The text to show for a failed request: the API's own message (already translated), or a generic one for anything else. */
 export function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : i18n.t('common.requestFailed', { ns: 'telemetry' });
+}
+
+const unconfiguredCodes = new Set([
+  'telemetry.prometheus_not_configured',
+  'telemetry.loki_not_configured',
+  'telemetry.tempo_not_configured',
+  'telemetry.prometheus_url_invalid',
+]);
+
+/** Failure state for a telemetry query: adds a direct settings link for admins when a data source is unconfigured. */
+export function SourceErrorState({ error, code, title, onRetry }: { error?: unknown; code?: string; title?: string; onRetry: () => void }) {
+  const { t } = useTranslation('telemetry');
+  const isAdmin = useMe().data?.role === 'admin';
+  const errorCode = code ?? (error instanceof ApiError ? error.code : undefined);
+  const needsConfig = errorCode !== undefined && unconfiguredCodes.has(errorCode);
+  return (
+    <EmptyState
+      tone="bad"
+      title={title ?? errorMessage(error)}
+      action={
+        <span className="flex flex-wrap items-center gap-2">
+          {needsConfig && isAdmin && (
+            <Link to="/settings/datasources" className={buttonClass({ size: 'sm' })}>
+              {t('common.configureSource')}
+            </Link>
+          )}
+          <Button size="sm" onClick={onRetry}>{t('common.retry')}</Button>
+        </span>
+      }
+    >
+      {needsConfig && !isAdmin ? t('common.contactAdmin') : undefined}
+    </EmptyState>
+  );
 }
 
 /** A grey block standing in for content on first load; the status role gives screen readers the same cue. */
@@ -37,33 +79,38 @@ export function Skeleton({ height }: { height: number }) {
 
 /** Radix items cannot have an empty value, so "no filter" travels as this marker. */
 const noFilter = '__all__';
+const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
 
-/** A labelled drop-down for the filter bars. An option with value '' means "no filter". */
+/** A labelled drop-down for the filter bars, built on the shared FilterBox. An option with value '' means "no filter". */
 export function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[] }) {
   return (
-    <div className="inline-flex items-center gap-2">
-      <span className="text-[13px] text-dim">{label}</span>
-      <div className="min-w-[150px]">
-        <Select value={value === '' ? noFilter : value} onValueChange={next => onChange(next === noFilter ? '' : next)}>
-          <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {options.map(option => (
-              <SelectItem key={option.value || noFilter} value={option.value === '' ? noFilter : option.value}>{option.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-    </div>
+    <FilterBox label={label}>
+      <Select value={value === '' ? noFilter : value} onValueChange={next => onChange(next === noFilter ? '' : next)}>
+        <SelectTrigger aria-label={label} className={filterTrigger}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {options.map(option => (
+            <SelectItem key={option.value || noFilter} value={option.value === '' ? noFilter : option.value}>{option.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </FilterBox>
   );
 }
 
 /**
  * The page's time range: a preset length ending at the moment of the last refresh. The end only
- * moves on `refresh()`, so query keys built from `range` stay stable between refreshes.
+ * moves on `refresh()`, so query keys built from `range` stay stable between refreshes. When
+ * `initialSeconds` comes from the URL and changes on navigation, internal state follows it.
  */
-export function useTimeRange(initialSeconds = 60 * 60, fixed?: TimeRange) {
+export function useTimeRange(initialSeconds = defaultRangeSeconds, fixed?: TimeRange) {
+  const [prevInitial, setPrevInitial] = useState(initialSeconds);
   const [seconds, setSecondsState] = useState(initialSeconds);
   const [end, setEnd] = useState(() => Math.floor(Date.now() / 1000));
+  if (initialSeconds !== prevInitial) {
+    setPrevInitial(initialSeconds);
+    setSecondsState(initialSeconds);
+    setEnd(Math.floor(Date.now() / 1000));
+  }
   const refresh = useCallback(() => setEnd(Math.floor(Date.now() / 1000)), []);
   const setSeconds = useCallback((value: number) => {
     setSecondsState(value);
@@ -156,26 +203,39 @@ export function formatTime(ms: number, timeZone: string | undefined, style: 'tim
   return formatDateTime(ms, timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, options);
 }
 
+const numberFormatters = new Map<string, Intl.NumberFormat>();
+
+function cachedNumber(value: number, options?: Intl.NumberFormatOptions): string {
+  const key = `${i18n.language}:${options ? JSON.stringify(options) : ''}`;
+  let formatter = numberFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(i18n.language, options);
+    numberFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
+}
+
 /** A length with its unit in the current language: 38 ms / 4.20 s / 2.5 min in English, the Chinese unit names in Chinese. */
 export function formatDuration(ms: number): string {
   const unit = (value: number, name: 'millisecond' | 'second' | 'minute', digits: number) =>
-    formatNumber(value, { style: 'unit', unit: name, unitDisplay: 'short', minimumFractionDigits: digits, maximumFractionDigits: digits });
-  if (ms < 1) return unit(ms, 'millisecond', 2);
-  if (ms < 1000) return unit(Math.round(ms), 'millisecond', 0);
-  if (ms < 60_000) return unit(ms / 1000, 'second', 2);
+    cachedNumber(value, { style: 'unit', unit: name, unitDisplay: 'short', minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const abs = Math.abs(ms);
+  if (abs < 1) return unit(ms, 'millisecond', 2);
+  if (abs < 1000) return unit(Math.round(ms), 'millisecond', 0);
+  if (abs < 60_000) return unit(ms / 1000, 'second', 2);
   return unit(ms / 60_000, 'minute', 1);
 }
 
 /** A ratio between 0 and 1 as a percentage: 0.124 → 12.4%, 0.0002 → 0.02%. */
 export function formatPercent(ratio: number): string {
-  return formatNumber(ratio, { style: 'percent', maximumFractionDigits: ratio >= 0.1 ? 1 : 2 });
+  return cachedNumber(ratio, { style: 'percent', maximumFractionDigits: ratio >= 0.1 ? 1 : 2 });
 }
 
 /** Values in a metric panel's unit, short enough for an axis tick. */
 export function formatUnit(value: number, unit: string): string {
   switch (unit) {
     case 'percent':
-      return formatNumber(value / 100, { style: 'percent', maximumFractionDigits: 1 });
+      return cachedNumber(value / 100, { style: 'percent', maximumFractionDigits: 1 });
     case 'seconds':
       return formatDuration(value * 1000);
     case 'bytes':
@@ -187,10 +247,10 @@ export function formatUnit(value: number, unit: string): string {
         scaled /= 1024;
         step += 1;
       }
-      return `${value < 0 ? '-' : ''}${formatNumber(scaled, { maximumFractionDigits: scaled >= 100 ? 0 : 1 })} ${steps[step]}${unit === 'bytes_per_second' ? '/s' : ''}`;
+      return `${value < 0 ? '-' : ''}${cachedNumber(scaled, { maximumFractionDigits: scaled >= 100 ? 0 : 1 })} ${steps[step]}${unit === 'bytes_per_second' ? '/s' : ''}`;
     }
     default:
-      return formatNumber(value, { maximumFractionDigits: 2 });
+      return cachedNumber(value, { maximumFractionDigits: 2 });
   }
 }
 
@@ -236,21 +296,25 @@ export function GrafanaLink({ source, query, range, compact = false, size = 'md'
   const grafanaUrl = config?.grafana_url ?? '';
   const ref = config?.explore[source] ?? null;
   const text = label ?? t('common.grafana.open');
-  const shape = compact
-    ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim motion-fast transition-colors'
-    : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel text-[13px] font-medium text-fg motion-fast transition-colors ${size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3'}`;
+  const sizeClass = size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3';
   const content = compact ? <ExternalLink size={14} aria-hidden /> : text;
   if (!grafanaUrl || !ref) {
+    const disabledShape = compact
+      ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim opacity-50 cursor-not-allowed'
+      : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-panel text-[13px] font-medium text-dim opacity-60 cursor-not-allowed ${sizeClass}`;
     return (
       <Tooltip content={t(grafanaUrl ? 'common.grafana.notInGrafana' : 'common.grafana.notConfigured')}>
-        <span role="link" tabIndex={0} aria-disabled="true" aria-label={compact ? text : undefined} className={`${shape} cursor-not-allowed opacity-60`}>
+        <span role="link" tabIndex={0} aria-disabled="true" aria-label={compact ? text : undefined} className={disabledShape}>
           {content}
         </span>
       </Tooltip>
     );
   }
+  const enabledShape = compact
+    ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim motion-fast transition-colors hover:text-fg'
+    : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel text-[13px] font-medium text-fg motion-fast transition-colors hover:bg-panel-2 ${sizeClass}`;
   const link = (
-    <a href={grafanaExploreUrl(grafanaUrl, ref, source, query, range)} target="_blank" rel="noreferrer" aria-label={compact ? text : undefined} className={`${shape} ${compact ? 'hover:text-fg' : 'hover:bg-panel-2'}`}>
+    <a href={grafanaExploreUrl(grafanaUrl, ref, source, query, range)} target="_blank" rel="noreferrer" aria-label={compact ? text : undefined} className={enabledShape}>
       {content}
     </a>
   );

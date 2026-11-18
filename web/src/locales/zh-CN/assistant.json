@@ -252,7 +252,9 @@
   },
   "drawer": {
     "recent": "最近会话",
+    "search": "搜索会话",
     "noRecent": "还没有会话",
+    "noMatch": "没有匹配的会话",
     "recentFailed": "读不到最近会话：{{error}}",
     "expand": "在独立页面打开",
     "close": "关闭"

@@ -121,6 +121,9 @@
     "on": "可觀察",
     "reduced": "僅單元屬性",
     "off": "不可觀察",
-    "none": "還沒上報"
+    "none": "還沒上報",
+    "notApplicable": "無適用物件",
+    "whyDetail": "{{reason}}：{{detail}}",
+    "retry": "重試"
   }
 }

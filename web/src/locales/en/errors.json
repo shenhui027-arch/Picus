@@ -25,7 +25,8 @@
     "internal": "Internal server error. Try again, or check the server logs if it keeps happening."
   },
   "network": {
-    "unreachable": "Can't reach the server. Check your network connection and try again."
+    "unreachable": "Can't reach the server. Check your network connection and try again.",
+    "timeout": "The request timed out. Try again."
   },
   "assistant": {
     "busy": "The previous reply is still being written",

@@ -62,6 +62,7 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
   const formID = useId();
   const enabledID = useId();
   const nextRow = useRef(0);
+  const fresh = useRef(new Set<number>()).current;
   const footRef = useRef<HTMLDivElement>(null);
 
   const [start] = useState(() => initial(target));
@@ -87,17 +88,32 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
   const foot = save.isError && !field ? save.error.message : null;
   const errorFor = (which: NonNullable<typeof field>) => (field === which ? error?.message : undefined);
   const missing = { name: !name.trim(), expr: !expr.trim() };
+  const duplicateKey = (() => {
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const key = row.key.trim();
+      if (!key) continue;
+      if (seen.has(key)) return key;
+      seen.add(key);
+    }
+    return '';
+  })();
+  const labelsError = (tried && duplicateKey ? t('editor.duplicateLabel', { name: duplicateKey }) : undefined) ?? errorFor('labels');
 
   // A refusal belongs to the values just sent; editing starts a clean attempt.
   const touch = () => { if (save.isError) save.reset(); };
   // The message at the foot of a long form may be below the fold.
-  useEffect(() => { if (foot) footRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [foot]);
+  useEffect(() => {
+    if (!foot) return;
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    footRef.current?.scrollIntoView({ block: 'nearest', behavior });
+  }, [foot]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
     setAttempt(count => count + 1);
-    if (missing.name || missing.expr) return;
+    if (missing.name || missing.expr || duplicateKey) return;
     const labels: Record<string, string> = {};
     for (const row of rows) if (row.key.trim() || row.value.trim()) labels[row.key.trim()] = row.value.trim();
     const body: RuleInput = {
@@ -211,13 +227,14 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
           </Refusable>
         </div>
 
-        <Refusable error={field === 'labels'} attempt={attempt}>
+        <Refusable error={field === 'labels' || (tried && !!duplicateKey)} attempt={attempt}>
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="mb-1.5 p-0 text-[13px] font-medium">{t('editor.labels')}</legend>
             {rows.map(row => (
-              <div key={row.id} className="chat-pop flex items-center gap-2">
+              <div key={row.id} className={`flex items-center gap-2 ${fresh.has(row.id) ? 'ui-reveal' : ''}`}>
                 <Input
                   aria-label={t('editor.labelKey')} className="min-w-0 flex-1 font-mono text-xs" placeholder={t('editor.labelKey')} spellCheck={false} value={row.key}
+                  aria-invalid={tried && !!duplicateKey && row.key.trim() === duplicateKey ? true : undefined}
                   onChange={event => { setRows(rows.map(item => (item.id === row.id ? { ...item, key: event.target.value } : item))); touch(); }}
                 />
                 <span aria-hidden className="text-dim">=</span>
@@ -229,9 +246,9 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
               </div>
             ))}
             <div>
-              <Button size="sm" variant="ghost" onClick={() => setRows([...rows, { id: nextRow.current++, key: '', value: '' }])}><Plus size={14} aria-hidden />{t('editor.addLabel')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => { const id = nextRow.current++; fresh.add(id); setRows([...rows, { id, key: '', value: '' }]); }}><Plus size={14} aria-hidden />{t('editor.addLabel')}</Button>
             </div>
-            {errorFor('labels') && <p role="alert" className="ui-reveal m-0 text-xs text-bad">{errorFor('labels')}</p>}
+            {labelsError && <p role="alert" className="ui-reveal m-0 text-xs text-bad">{labelsError}</p>}
           </fieldset>
         </Refusable>
 

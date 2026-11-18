@@ -156,7 +156,23 @@ export function useToggleTask() {
   const client = useQueryClient();
   type List = { items: Task[]; total: number };
   return useMutation({
-    mutationFn: ({ task, enabled }: { task: Task; enabled: boolean }) => api<Task>(`/inspections/tasks/${task.id}`, { method: 'PUT', body: { ...toInput(task), enabled } }),
+    mutationFn: async ({ task, enabled }: { task: Task; enabled: boolean }) => {
+      let deviceIDs = task.device_ids;
+      if (deviceIDs.length > 0) {
+        const devices = await client.fetchQuery({
+          queryKey: ['devices'],
+          queryFn: () => api<{ items: { id: number }[] }>('/devices'),
+          staleTime: 10_000,
+        }).catch(() => null);
+        if (devices) {
+          const live = new Set(devices.items.map(device => device.id));
+          const valid = deviceIDs.filter(id => live.has(id));
+          // Empty device_ids means "all devices" on the server, so never widen a scoped task to everything when all of its devices were removed.
+          if (valid.length > 0) deviceIDs = valid;
+        }
+      }
+      return api<Task>(`/inspections/tasks/${task.id}`, { method: 'PUT', body: { ...toInput(task), device_ids: deviceIDs, enabled } });
+    },
     onMutate: async ({ task, enabled }) => {
       await client.cancelQueries({ queryKey: tasksKey });
       const before = client.getQueryData<List>(tasksKey);

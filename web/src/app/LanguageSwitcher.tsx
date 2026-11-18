@@ -9,7 +9,7 @@ export function LanguageSwitcher() {
   const current = languages.find(language => language.code === i18n.resolvedLanguage) ?? languages[0];
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label={t('userMenu.language')} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted hover:bg-panel hover:text-fg">
+      <DropdownMenuTrigger aria-label={t('userMenu.language')} className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted transition-colors hover:bg-panel hover:text-fg">
         <Languages size={15} aria-hidden />
         {current.name}
       </DropdownMenuTrigger>

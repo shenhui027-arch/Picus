@@ -6,8 +6,9 @@ import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
-import { formatDuration, formatPercent, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
+import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
+import { defaultRangeSeconds, formatDuration, formatPercent, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
+import { tracesHref } from './links';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 import { componentsAnchor, ServiceComponents } from './ServiceComponents';
 import { useServiceEntries } from '../devices/api';
@@ -35,7 +36,7 @@ const statusTones: Record<ServiceStatus, Tone> = {
   degraded: 'warn',
   down: 'bad',
   idle: 'neutral',
-  unknown: 'warn',
+  unknown: 'neutral',
 };
 
 /** What "abnormal only" keeps: the services that are down or degraded (the home page counts the same). */
@@ -126,11 +127,13 @@ function warningValues(params: Record<string, unknown> | undefined) {
 
 export function ServicesPage() {
   const { t } = useTranslation('telemetry');
-  const { range, seconds, setSeconds, refresh } = useTimeRange();
+  // "Abnormal only" and time range live in the URL (?status=abnormal&range=…) so links and reloads preserve them.
+  const [params, setParams] = useSearchParams();
+  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')));
+  const [refreshSeq, setRefreshSeq] = useState(0);
   const [search, setSearch] = useState('');
   const [namespace, setNamespace] = useState('');
-  // "Abnormal only" lives in the URL (?status=abnormal) so the home page can link straight to it.
-  const [params, setParams] = useSearchParams();
+  const [openComponentsSignal, setOpenComponentsSignal] = useState(0);
   const onlyAbnormal = params.get('status') === 'abnormal';
   const setOnlyAbnormal = (on: boolean) => {
     setParams(previous => {
@@ -140,17 +143,39 @@ export function ServicesPage() {
       return next;
     }, { replace: true });
   };
+  const changeRange = (value: number) => {
+    setSeconds(value);
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (value === defaultRangeSeconds) next.delete('range');
+      else next.set('range', String(value));
+      return next;
+    }, { replace: true });
+  };
+  const manualRefresh = () => {
+    refresh();
+    setRefreshSeq(n => n + 1);
+  };
+  const clearFilters = () => {
+    setSearch('');
+    setNamespace('');
+    setOnlyAbnormal(false);
+  };
 
   useAutoRefresh(refresh, refreshIntervalSeconds);
 
   // Keeping the previous rows while a refresh is in flight stops the table flashing every 30 seconds.
-  const services = useQuery({ queryKey: ['telemetry', 'services', range.start, range.end], queryFn: () => fetchServices(range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
+  const services = useQuery({ queryKey: ['telemetry', 'services', range.start, range.end, refreshSeq], queryFn: () => fetchServices(range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
   const data = services.data;
   // A traced service has a page of its own once discovery has made its node.
   const entries = useServiceEntries();
   const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry.name, entry.namespace, entry.environment), entry.id])), [entries.data]);
 
-  const namespaces = useMemo(() => [...new Set((data?.items ?? []).map(item => item.namespace).filter(Boolean))], [data]);
+  const namespaces = useMemo(() => {
+    const found = [...new Set((data?.items ?? []).map(item => item.namespace).filter(Boolean))];
+    if (namespace && !found.includes(namespace)) found.unshift(namespace);
+    return found;
+  }, [data, namespace]);
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return (data?.items ?? []).filter(item => (!onlyAbnormal || abnormal(item)) && (!namespace || item.namespace === namespace) && (!needle || item.name.toLowerCase().includes(needle) || item.namespace.toLowerCase().includes(needle) || item.environment.toLowerCase().includes(needle)));
@@ -160,6 +185,9 @@ export function ServicesPage() {
   const unknown = count('unknown');
   const down = count('down');
   const failedComponents = data ? data.component_counts.down + data.component_counts.partial : 0;
+  const abnormalCount = data
+    ? data.items.filter(item => (!namespace || item.namespace === namespace) && abnormal(item)).length + (namespace ? 0 : failedComponents)
+    : 0;
   const rate = (rps: number) => t('services.rate', { value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }) });
 
   return (
@@ -168,9 +196,9 @@ export function ServicesPage() {
         title={t('services.title')}
         actions={
           <>
-            <TimeRangePicker seconds={seconds} onChange={setSeconds} />
+            <TimeRangePicker seconds={seconds} onChange={changeRange} />
             <GrafanaLink source="prometheus" query={grafanaQuery} range={range} />
-            <Button onClick={refresh}>
+            <Button onClick={manualRefresh}>
               <RefreshCw size={14} aria-hidden className={services.isFetching ? 'animate-spin' : ''} />
               {t('common.refresh')}
             </Button>
@@ -180,7 +208,7 @@ export function ServicesPage() {
 
       {services.isError ? (
         <Panel>
-          <EmptyState tone="bad" title={services.error.message} action={<Button onClick={() => void services.refetch()}>{t('common.retry')}</Button>} />
+          <SourceErrorState error={services.error} onRetry={manualRefresh} />
         </Panel>
       ) : services.isPending || !data ? (
         <Panel>
@@ -188,7 +216,7 @@ export function ServicesPage() {
         </Panel>
       ) : data.items.length === 0 && data.components.length === 0 ? (
         <Panel>
-          <EmptyState title={t('services.empty')} action={<Button onClick={refresh}>{t('common.refresh')}</Button>} />
+          <EmptyState title={t('services.empty')} action={<Button size="sm" onClick={manualRefresh}>{t('common.refresh')}</Button>} />
         </Panel>
       ) : (
         <>
@@ -217,35 +245,32 @@ export function ServicesPage() {
               <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
               <Input type="text" aria-label={t('services.search.label')} placeholder={t('services.search.placeholder')} value={search} onChange={event => setSearch(event.target.value)} className="pl-8" />
             </div>
-            <button
-              type="button"
-              aria-pressed={onlyAbnormal}
-              onClick={() => setOnlyAbnormal(!onlyAbnormal)}
-              className={`motion-fast h-8 rounded-lg border px-3 text-[13px] transition-colors ${onlyAbnormal ? 'border-accent-fg bg-accent-soft font-semibold text-accent-fg' : 'border-line-strong bg-panel font-medium text-fg hover:bg-panel-2'}`}
-            >
-              {t('services.onlyAbnormal', { count: data.items.filter(abnormal).length + (namespace ? 0 : failedComponents) })}
-            </button>
-            {['', ...namespaces].map(name => {
-              const active = namespace === name;
-              return (
-                <button
-                  key={name || 'all'}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setNamespace(name)}
-                  className={`h-8 rounded-full border px-3 text-[13px] font-medium motion-fast transition-colors ${active ? 'border-accent bg-accent-soft text-accent-text' : 'border-line-strong text-muted hover:bg-panel'}`}
-                >
-                  {name || t('common.all')}
-                </button>
-              );
-            })}
+            <ToggleChips
+              aria-label={t('services.abnormalFilter')}
+              value={onlyAbnormal ? ['abnormal'] : []}
+              onChange={next => setOnlyAbnormal(next.includes('abnormal'))}
+              options={[{ value: 'abnormal', label: t('services.onlyAbnormal', { count: abnormalCount }) }]}
+            />
+            {namespaces.length > 0 && (
+              <ToggleChips
+                single
+                aria-label={t('services.namespaceFilter')}
+                value={[namespace]}
+                onChange={([next]) => setNamespace(next)}
+                options={['', ...namespaces].map(name => ({ value: name, label: name || t('common.all') }))}
+              />
+            )}
             <span className="ml-auto"><InfoTip>{t('services.hint', { minutes: data.window_seconds / 60 })}</InfoTip></span>
           </div>
 
           {failedComponents > 0 && !namespace && (
             <button
               type="button"
-              onClick={() => document.getElementById(componentsAnchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              onClick={() => {
+                setOpenComponentsSignal(n => n + 1);
+                const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                document.getElementById(componentsAnchor)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+              }}
               className="motion-fast group flex items-center gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-left text-[13px] text-bad-text transition-[filter] hover:brightness-125"
             >
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-bad" />
@@ -264,6 +289,10 @@ export function ServicesPage() {
 
           {data.items.length === 0 ? (
             <Panel><EmptyState title={t('services.noTraced')} /></Panel>
+          ) : visible.length === 0 ? (
+            <Panel>
+              <EmptyState title={t('services.noMatch')} action={<Button size="sm" onClick={clearFilters}>{t('services.clearFilters')}</Button>} />
+            </Panel>
           ) : (
           <Panel className="overflow-x-auto">
             <Table aria-label={t('services.table.label')} className="min-w-[860px] tabular-nums">
@@ -280,11 +309,6 @@ export function ServicesPage() {
                 </Tr>
               </THead>
               <TBody>
-                {visible.length === 0 && (
-                  <Tr>
-                    <Td colSpan={8} className="py-6 text-center text-muted">{t('services.noMatch')}</Td>
-                  </Tr>
-                )}
                 {visible.map(service => (
                   <Tr key={JSON.stringify([service.environment, service.namespace, service.name])} className="group align-top">
                     <Td>
@@ -292,7 +316,7 @@ export function ServicesPage() {
                         {pages.has(identityKey(service.name, service.namespace, service.environment)) ? (
                           <Link to={`/services/${pages.get(identityKey(service.name, service.namespace, service.environment))}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         ) : (
-                          <Link to={`/traces?service=${encodeURIComponent(service.name)}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
+                          <Link to={tracesHref(service.name, seconds)} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         )}
                         {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
                         <GrafanaLink compact source="prometheus" range={range}
@@ -328,7 +352,7 @@ export function ServicesPage() {
           )}
 
           {data.components.length > 0 && !namespace && (
-            <ServiceComponents items={data.components} counts={data.component_counts} search={search} onlyAbnormal={onlyAbnormal} />
+            <ServiceComponents items={data.components} counts={data.component_counts} search={search} onlyAbnormal={onlyAbnormal} seconds={seconds} openSignal={openComponentsSignal} />
           )}
         </>
       )}

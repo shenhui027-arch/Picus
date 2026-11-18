@@ -113,6 +113,28 @@
     "less": "Show less",
     "system": "System",
     "schedule": "Schedule",
+    "actors": {
+      "ai": "AI assistant",
+      "workflow": "Workflow",
+      "investigator": "Auto-investigation"
+    },
+    "sentence": {
+      "withSubject": "{{actor}} {{what}} {{subject}}",
+      "withoutSubject": "{{actor}} {{what}}",
+      "subjectOnly": "{{what}} {{subject}}"
+    },
+    "action": {
+      "verbs": {
+        "service_restart": "restarted a service",
+        "files_cleanup": "cleaned up old files",
+        "diag_collect": "collected diagnostics"
+      },
+      "onHost": "{{actor}} {{what}} on {{subject}}",
+      "otherOnHost": "{{actor}} ran {{what}} on {{subject}}",
+      "otherWithoutHost": "{{actor}} ran {{what}}",
+      "mcpCall": "{{actor}} called an external tool",
+      "mcpCallSubject": "{{actor}} called external tool {{subject}}"
+    },
     "sources": {
       "action": "actions run",
       "workflow": "workflow runs",
@@ -123,9 +145,15 @@
     "sourcesFailed": "Couldn't load: {{sources}}",
     "workflow": {
       "manual": "ran workflow",
-      "incident": "ran workflow on an incident",
+      "incident": "ran workflow for an incident",
       "schedule": "ran workflow",
       "other": "ran workflow"
+    },
+    "workflowSentence": {
+      "manual": "{{actor}} ran workflow {{subject}}",
+      "incident": "{{actor}} ran workflow {{subject}} for an incident",
+      "schedule": "{{actor}} ran workflow {{subject}}",
+      "other": "{{actor}} ran workflow {{subject}}"
     },
     "config": {
       "datasource_update": "updated data source",
@@ -139,10 +167,10 @@
       "llm_defaults_set": "set default models",
       "user_create": "created user",
       "user_update": "updated user",
-      "user_role": "changed the role of",
+      "user_role": "changed user role",
       "user_enable": "enabled user",
       "user_disable": "disabled user",
-      "user_password_reset": "reset the password of",
+      "user_password_reset": "reset user password",
       "notify_channel_create": "added notification channel",
       "notify_channel_update": "updated notification channel",
       "notify_channel_delete": "deleted notification channel",
@@ -176,17 +204,27 @@
       "alertrule_create": "created alert rule",
       "alertrule_update": "updated alert rule",
       "alertrule_delete": "deleted alert rule",
-      "device_enroll": "Host enrolled:",
+      "device_enroll": "Host enrolled",
       "device_remove": "removed host",
       "topology_node_create": "added topology node",
       "topology_node_delete": "deleted topology node",
       "topology_edge_create": "added topology link",
       "topology_edge_delete": "deleted topology link",
-      "postmortem_create": "started the postmortem of incident",
-      "postmortem_confirm": "confirmed the postmortem of incident"
+      "postmortem_create": "started incident postmortem",
+      "postmortem_confirm": "confirmed incident postmortem"
+    },
+    "configSentence": {
+      "user_role": "{{actor}} changed the role of {{subject}}",
+      "user_password_reset": "{{actor}} reset the password of {{subject}}",
+      "imbot_platform_update": "{{actor}} updated IM settings for {{subject}}",
+      "device_enroll": "Host {{subject}} enrolled",
+      "postmortem_create": "{{actor}} started the postmortem for incident {{subject}}",
+      "postmortem_confirm": "{{actor}} confirmed the postmortem for incident {{subject}}"
     },
     "terminal": {
       "window": "opened a remote terminal",
+      "onHost": "{{actor}} opened a remote terminal on {{subject}}",
+      "withoutHost": "{{actor}} opened a remote terminal",
       "active": "open",
       "ended": "ended"
     },
@@ -194,6 +232,7 @@
       "online": "Edge came online",
       "offline": "Edge went offline",
       "scope": "Grants changed",
+      "scopeGrants": "Grants changed: {{grants}}",
       "grants": {
         "actions": "actions",
         "terminal": "remote terminal",

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock, formatDuration, formatNumber, formatRecent } from '../../lib/format';
-import { Button, ConfirmDialog, EmptyState, Page, PageHeader, Pagination, Panel, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
+import { Button, buttonClass, ConfirmDialog, EmptyState, Page, PageHeader, Pagination, Panel, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
 import { useMe } from '../../lib/session';
 import { formatBytes } from '../devices/format';
 import { useTimezone } from '../incidents/time';
@@ -134,7 +134,7 @@ function Row({ window, open, onToggle, onEnd }: { window: TerminalWindow; open: 
       </Td>
       <Td className="whitespace-nowrap text-right">
         <span className="inline-flex items-center justify-end gap-1.5" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-          {window.can_use && <Button size="sm" variant="primary" onClick={() => navigate(`/terminal/w/${window.id}`)}><SquareArrowOutUpRight size={13} aria-hidden />{t('list.open')}</Button>}
+          {window.can_use && <Button size="sm" onClick={() => navigate(`/terminal/w/${window.id}`)}><SquareArrowOutUpRight size={13} aria-hidden />{t('list.open')}</Button>}
           {window.can_end && <Button size="sm" variant="danger" onClick={onEnd}><Power size={13} aria-hidden />{t('list.end')}</Button>}
         </span>
       </Td>
@@ -199,7 +199,7 @@ export function SessionsPage() {
         ))}
         {list.data && items.length === 0 && (
           <div className="page-enter">
-            <EmptyState title={t(filter === 'all' && !admin ? 'empty.mine' : `empty.${filter}`)} action={filter === 'all' ? <Link to="/devices" className="motion-fast text-[13px] text-accent-fg transition-colors hover:text-accent-text">{t('empty.devices')}</Link> : undefined} />
+            <EmptyState title={t(filter === 'all' && !admin ? 'empty.mine' : `empty.${filter}`)} action={filter === 'all' ? <Link to="/devices" className={buttonClass({ size: 'sm' })}>{t('empty.devices')}</Link> : undefined} />
           </div>
         )}
         {items.length > 0 && (

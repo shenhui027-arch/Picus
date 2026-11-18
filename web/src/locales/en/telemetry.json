@@ -12,6 +12,8 @@
     "all": "All",
     "demo": "Demo",
     "requestFailed": "Request failed. Try again later.",
+    "configureSource": "Data source settings",
+    "contactAdmin": "Ask an administrator to configure the data source",
     "grafana": {
       "open": "Open in Grafana",
       "openPanel": "Open this panel in Grafana",
@@ -50,7 +52,10 @@
       "dependencies": "Dependencies"
     },
     "noMatch": "No matching services",
+    "clearFilters": "Clear filters",
     "noTraced": "No service sends traces yet",
+    "abnormalFilter": "Abnormal filter",
+    "namespaceFilter": "Namespace filter",
     "onlyAbnormal": "Abnormal only · {{count}}",
     "rate": "{{value}} req/s",
     "liveness": {
@@ -126,7 +131,9 @@
         "title": "Send traces with OpenTelemetry",
         "serviceName": "service name",
         "note": "4318 is the default OTLP HTTP port; see the user manual, \"Service monitoring → Sending traces\", for the full steps.",
-        "copy": "Copy the variables"
+        "copy": "Copy the variables",
+        "copied": "Copied",
+        "copyFailed": "Copy failed. Select it manually."
       }
     },
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
@@ -152,12 +159,7 @@
       "error_rate": "Error rate {{percent}}%",
       "slow_p99": "P99 latency {{seconds}} s",
       "downstream_down": "Downstream {{names}} down",
-      "metrics_stale": "Trace metrics missing or no longer updating",
-      "liveness_down": "Liveness only: scrape failing",
-      "liveness_up": "Liveness only: up",
-      "liveness_partial": "Liveness only: partly failing",
-      "liveness_process_seen": "Logs only: a process of this name is listening, which does not prove liveness",
-      "logs_only": "Logs only, not traced"
+      "metrics_stale": "Trace metrics missing or no longer updating"
     },
     "warnings": {
       "no_trace_metrics": "No trace metrics yet: Tempo's metrics-generator isn't writing traces_spanmetrics_* series to Prometheus, or no service has sent traces.",
@@ -281,8 +283,6 @@
     },
     "detail": {
       "label": "Trace details",
-      "pick": "Select a trace from the list above",
-      "notFound": "Trace not found",
       "summary": "Total {{duration}} · {{spans}} · {{services}}",
       "spans_one": "{{count}} span",
       "spans_other": "{{count}} spans",
@@ -297,10 +297,10 @@
     }
   },
   "errors": {
-    "prometheus_not_configured": "Prometheus isn't configured; set it under Settings → Data sources",
-    "loki_not_configured": "Loki isn't configured; set it under Settings → Data sources",
-    "tempo_not_configured": "Tempo isn't configured; set it under Settings → Data sources",
-    "prometheus_url_invalid": "The Prometheus URL isn't valid; fix it under Settings → Data sources",
+    "prometheus_not_configured": "Prometheus isn't configured",
+    "loki_not_configured": "Loki isn't configured",
+    "tempo_not_configured": "Tempo isn't configured",
+    "prometheus_url_invalid": "The Prometheus URL isn't valid",
     "response_too_large": "The result is too large. Narrow the time range or add filters.",
     "query_timeout": "{{source}} didn't answer in time. Try a shorter time range.",
     "source_unreachable": "Can't reach {{source}}: $t(telemetry:errors.connection.{{reason}})",
