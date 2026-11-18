@@ -1033,3 +1033,29 @@ func TestStructuredContentIsKeptBesideText(t *testing.T) {
 		t.Fatalf("same content twice: %q", got)
 	}
 }
+
+// A request filed under one identity is not carried out under another: rotating the server's
+// request header makes the approved call refuse to run, to be proposed again.
+func TestApprovedCallIsBoundToTheHeadersItWasFiledWith(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	f := newFake(t, "", "plain")
+	s := addHTTP(t, f, "Bearer first")
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID), map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
+	approvals := &stubApprovals{}
+	off.mod.UseApprovals(approvals)
+	t.Cleanup(func() { off.mod.approvals = nil })
+	tools, err := off.mod.WriteTools(ctx, actions.Origin{Kind: actions.OriginConversation, ID: 7, OnBehalfOf: "lina"}, "建个工单")
+	if err != nil || len(tools) != 1 {
+		t.Fatalf("write tools %+v, %v", tools, err)
+	}
+	if _, err := tools[0].Run(ctx, auth.User{Username: "lina", Role: "operator"}, json.RawMessage(`{"q":"hello"}`)); err != nil || len(approvals.got) != 1 {
+		t.Fatalf("filing: %v, %d filed", err, len(approvals.got))
+	}
+	p := approvals.got[0]
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID),
+		map[string]any{"name": "Fake Server", "transport": "http", "url": f.srv.URL, "headers": map[string]string{"Authorization": "Bearer second"}})
+	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusFailed || out.Code != "server_changed" || f.calls.Load() != 0 {
+		t.Fatalf("rotated headers: %+v, %d calls", out, f.calls.Load())
+	}
+}
