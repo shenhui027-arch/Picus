@@ -36,6 +36,7 @@
     "keyNone": "未設定",
     "replace": "更換",
     "set": "填寫",
+    "clear": "清除",
     "keyPlaceholder": "貼上新的 API 金鑰",
     "urlClearsKey": "地址改了而沒填新金鑰，儲存後已存的金鑰會被清除",
     "cancel": "取消",
@@ -128,6 +129,7 @@
     "providerBody": "它名下的 {{count}} 個模型會一併刪除，其中用作預設的會被清空。不能撤銷。",
     "modelTitle": "刪除模型「{{name}}」？",
     "modelBody": "它目前是預設模型，刪除後對應的預設會被清空。",
+    "retrievalModelBody": "它目前用於知識庫檢索，刪除後對應的檢索設定會被清空。",
     "confirm": "刪除",
     "deleted": "已刪除「{{name}}」"
   },
@@ -156,6 +158,8 @@
     "model_invalid": "請填寫模型名，且不能太長",
     "display_name_invalid": "顯示名不能為空，且不能太長",
     "context_invalid": "上下文視窗必須是 0（未知）到 100M 之間的 token 數",
+    "max_output_invalid": "最大輸出必須是 0（未知）到 100M 之間的 token 數",
+    "prefix_check_invalid": "思考字首檢查只能是預設、開或關",
     "too_many_models": "一次最多新增 {{max}} 個模型",
     "defaults_incomplete": "請同時給出 chat 和 investigation 兩個用途，不指定的用 null",
     "model_disabled": "這個模型或它的提供方已停用，請先啟用再設為預設",
@@ -176,6 +180,7 @@
     "embedding_batch_mismatch": "批次計算地址算出的向量與主地址不一致（最低相似度 {{min_cosine}}），請確認兩邊是同一個模型、同樣的量化（Q8 與 F16 視為相同，Q4 及以下不同）",
     "embedding_batch_model": "批次計算地址下的模型名必須和主模型相同",
     "model_not_rerank": "所選模型不是重排模型",
+    "rerank_kind": "這個提供方的類型不支援重排模型",
     "rerank_probe_failed": "重排模型探測失敗（{{reason}}）",
     "embedding_input_too_small": "這個服務實際只接受 {{measured}} 個 token，知識片段連同標題最長約 {{required}} 個；請調大服務的上下文長度（Ollama：OLLAMA_CONTEXT_LENGTH 或 num_ctx；llama.cpp：-c）",
     "embedding_input_too_small_rejected": "這個服務拒絕了約 {{rejected_above}} token 及以上的輸入，裝不下一個知識片段（約 {{required}} 個）；請調大服務的上下文長度（Ollama：OLLAMA_CONTEXT_LENGTH 或 num_ctx；llama.cpp：-c）",
@@ -263,9 +268,11 @@
       "title": "進階",
       "dimensions": "維度",
       "dimensionsTip": "向量的長度，留空由模型決定；只有支援指定維度的模型才能填",
+      "dimensionsInvalid": "請填 1 到 4000 之間的整數",
       "auto": "自動",
       "maxInput": "輸入上限",
       "maxInputTip": "單個片段最多送多少 token，留空用模型的預設值",
+      "maxInputInvalid": "請寫 token 數，如 8k 或 8192，最多 1M",
       "queryPrefix": "查詢字首",
       "prefixTip": "部分模型要求在查詢和文件前各加一段固定文字",
       "documentPrefix": "文件字首",
@@ -291,6 +298,7 @@
     "server": "服務出錯（{{status}}）",
     "rate_limited": "被限流（{{status}}）",
     "rejected": "請求被拒絕（{{status}}）",
-    "malformed": "返回的內容不是向量"
+    "malformed": "返回的內容不是向量",
+    "malformed_rerank": "返回的重排結果格式不正確"
   }
 }

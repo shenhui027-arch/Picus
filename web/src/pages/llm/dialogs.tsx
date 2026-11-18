@@ -1,8 +1,8 @@
 import { AlertCircle, Check, Gauge, Search } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
-import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, Spinner, toast } from '../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, Spinner, toast, useKept } from '../../ui';
 import { discoverError, prefixCheckOf, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Discovered, type Model, type Preset } from './api';
 import { AdvancedFields, CapabilitySelect, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
@@ -13,8 +13,18 @@ import { AdvancedFields, CapabilitySelect, ModelSpecFields, specFrom, specValues
 export function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (id: number) => void }) {
   const { t } = useTranslation('llm');
   const [created, setCreated] = useState<number | null>(null);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open && created !== null) setCreated(null);
+  }
+  useEffect(() => {
+    if (open || created === null) return;
+    const timer = setTimeout(() => setCreated(null), 200);
+    return () => clearTimeout(timer);
+  }, [open, created]);
   return (
-    <Dialog open={open} onOpenChange={next => { onOpenChange(next); if (!next) setTimeout(() => setCreated(null), 200); }}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg" title={created === null ? t('add.title') : t('discover.title')}>
         {created === null ? (
           <AddProviderForm onCancel={() => onOpenChange(false)} onCreated={id => { setCreated(id); onCreated(id); }} />
@@ -43,13 +53,17 @@ function AddProviderForm({ onCancel, onCreated }: { onCancel: () => void; onCrea
     setPreset(p);
     setName(presetName(p));
     setBaseUrl(p.base_url);
+    setApiKey('');
     setShowKey(p.needs_key);
     create.reset();
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!preset) return;
-    create.mutate({ kind: preset.kind, name, base_url: baseUrl, api_key: apiKey, enabled: true }, { onSuccess: provider => onCreated(provider.id) });
+    create.mutate(
+      { kind: preset.kind, name, base_url: baseUrl, api_key: showKey ? apiKey.trim() : '', enabled: true },
+      { onSuccess: provider => onCreated(provider.id) },
+    );
   };
 
   return (
@@ -254,7 +268,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
                     <div className="ui-reveal pb-2 pl-8 pr-2 pt-0.5">
                       <ModelSpecFields
                         compact
-                        unknown={!item.described && !specs[item.model]}
+                        unknown={!item.described}
                         spec={specOf(item)}
                         onChange={spec => setSpecs(current => ({ ...current, [item.model]: spec }))}
                       />
@@ -284,10 +298,11 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
 /** Display name, context window and reasoning: the details of a model that are not worth a column. */
 export function EditModelDialog({ model, onOpenChange }: { model: Model | null; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation('llm');
+  const shown = useKept(model);
   return (
     <Dialog open={model !== null} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" title={t('edit.title')} description={model && <span className="break-all font-mono">{model.model}</span>}>
-        {model && <EditModelForm key={model.id} model={model} onDone={() => onOpenChange(false)} />}
+      <DialogContent size="sm" title={t('edit.title')} description={shown && <span className="break-all font-mono">{shown.model}</span>}>
+        {shown && <EditModelForm key={shown.id} model={shown} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   );
@@ -297,8 +312,7 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
   const { t } = useTranslation('llm');
   const update = useUpdateModel();
   const [name, setName] = useState(model.name);
-  const [initial] = useState(() => specFrom(model));
-  const [spec, setSpec] = useState(initial);
+  const [spec, setSpec] = useState(() => specFrom(model));
   const [prefix, setPrefix] = useState(() => prefixCheckOf(model));
   const values = specValues(spec);
 
@@ -313,7 +327,7 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
     <form onSubmit={submit} className="flex flex-col gap-3">
       <Field label={t('edit.name')}>{control => <Input {...control} autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
       {/* Nothing known of it yet: say what to fill in, as when adding. */}
-      {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} unknown={model.context_window === 0 && model.max_output === 0 && spec === initial} />}
+      {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} unknown={model.context_window === 0 && model.max_output === 0} />}
       {model.capability === 'chat' && <AdvancedFields prefix={prefix} catalogValue={model.catalog_prefix_check} onChange={setPrefix} open={prefixCheckOf(model) !== 'catalog'} />}
       {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
       <DialogFooter>
