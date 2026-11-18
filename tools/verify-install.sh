@@ -21,6 +21,7 @@ NEXT=0.0.2-verify
 ID=picus-verify
 REGISTRY_PORT=${VERIFY_REGISTRY_PORT:-5999}
 MIGRATION=server/internal/store/migrations/20991231000000_verify_install.sql
+VERIFY_WORK=""
 
 cleanup() {
   rm -f "$ROOT/$MIGRATION"
@@ -28,10 +29,17 @@ cleanup() {
   docker network rm $ID-net $ID-offline >/dev/null 2>&1 || true
   # shellcheck disable=SC2046
   docker rmi $(docker images -q "127.0.0.1:$REGISTRY_PORT/*/*") picus/picus:$VERSION picus/picus:$NEXT >/dev/null 2>&1 || true
-  rm -rf "$ROOT/dist/picus-$VERSION-"* "$ROOT/dist/picus-$NEXT-"*
+  [ -z "$VERIFY_WORK" ] || rm -rf "$VERIFY_WORK"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 cleanup
+mkdir -p "$ROOT/dist"
+VERIFY_WORK=$(mktemp -d "$ROOT/dist/.picus-verify.XXXXXX")
+export PICUS_EDGE_RECORD="$VERIFY_WORK/release.json"
+export PICUS_EDGE_DIST="$VERIFY_WORK/dist"
+cp deploy/edge/release.json "$PICUS_EDGE_RECORD"
 
 say() { printf '\n=== %s ===\n' "$*"; }
 in_a() { docker exec $ID-a sh -c "$1"; }
@@ -48,11 +56,12 @@ ARCH=$(docker info --format '{{.Architecture}}' | sed 's/x86_64/amd64/; s/aarch6
 PKG=/dist/picus-$VERSION-linux-$ARCH
 BUNDLE=/dist/picus-$VERSION-images-$ARCH.tar.gz
 PKG_NEXT=/dist/picus-$NEXT-linux-$ARCH
-test -f "$ROOT$PKG/SHA256SUMS" && test -f "$ROOT$BUNDLE.sha256"
+test -f "$PICUS_EDGE_DIST/${PKG##*/}/SHA256SUMS"
+test -f "$PICUS_EDGE_DIST/${BUNDLE##*/}.sha256"
 
 machine() {  # machine <a|b> <network> [dockerd options]: one machine at a time, each runs a whole stack
   local name=$ID-$1 network=$2; shift 2
-  docker run -d --privileged --name "$name" --network "$network" -e DOCKER_TLS_CERTDIR= -v "$ROOT/dist:/dist:ro" \
+  docker run -d --privileged --name "$name" --network "$network" -e DOCKER_TLS_CERTDIR= -v "$PICUS_EDGE_DIST:/dist:ro" \
     docker:27-dind "$@" >/dev/null
   for _ in $(seq 1 60); do docker exec "$name" docker info >/dev/null 2>&1 && break; sleep 1; done
   docker exec "$name" docker info >/dev/null

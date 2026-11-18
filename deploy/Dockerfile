@@ -1,6 +1,43 @@
 # Builds the single picus image: the console is compiled first and embedded into the Go binary.
 # Build context is the repository root.
 
+# BEGIN EDGE
+ARG EDGE_GO_IMAGE=golang:1.24-alpine
+ARG EDGE_BASE_IMAGE=alpine:3.21
+
+FROM --platform=$BUILDPLATFORM ${EDGE_GO_IMAGE} AS edge-build
+ARG GOPROXY=https://goproxy.cn,direct
+ENV CGO_ENABLED=0 GOOS=linux GOAMD64=v1 GOARM64=v8.0 GOWORK=off GOTOOLCHAIN=local
+WORKDIR /src/server
+COPY server/ ./
+ARG EDGE_VERSION=dev
+RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=picus-gobuild,target=/root/.cache/go-build \
+    set -eu; \
+    for arch in amd64 arm64; do \
+      GOARCH=$arch go build -mod=readonly -buildvcs=false -pgo=off -trimpath -ldflags "-s -w -X main.version=${EDGE_VERSION}" \
+        -o /out/edge/picus-edge-linux-$arch ./cmd/picus-edge; \
+    done; \
+    mkdir -p -m 0700 /out/state/picus-edge; \
+    if [ "$EDGE_VERSION" != dev ]; then printf '%s\n' "$EDGE_VERSION" > /out/edge/EDGE_VERSION; fi
+
+# Release builds supply this context to the platform build and all Edge image exporters.
+FROM scratch AS edge-binaries
+COPY --from=edge-build /out/edge/ /binaries/
+COPY --from=edge-build /etc/ssl/certs/ca-certificates.crt /ca-certificates.crt
+COPY --from=edge-build /out/state/ /state/
+
+# Edge agent image (also used by the compose demo profile).
+FROM ${EDGE_BASE_IMAGE} AS edge
+ARG TARGETARCH
+COPY --chown=0:0 --chmod=0644 --from=edge-binaries /ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --chown=0:0 --chmod=0755 --from=edge-binaries /binaries/picus-edge-linux-${TARGETARCH} /usr/local/bin/picus-edge
+COPY --chown=10002:10002 --chmod=0700 --from=edge-binaries /state/ /var/lib/
+USER 10002:10002
+VOLUME /var/lib/picus-edge
+ENTRYPOINT ["picus-edge"]
+CMD ["run"]
+# END EDGE
+
 # Debian (glibc) rather than Alpine: musl 1.2.6 implements pwrite() with pwritev2(), which kernels before 4.6
 # lack and Docker's seccomp profile there rejects with EPERM, so pnpm's SQLite store index fails with
 # "disk I/O error" on such hosts. glibc calls pwrite64 directly. Only the static dist/ leaves this stage.
@@ -16,8 +53,6 @@ RUN pnpm build
 FROM golang:1.24-alpine AS server
 ARG GOPROXY=https://goproxy.cn,direct
 ARG VERSION=dev
-# Edge agent architectures; a quick development package (tools/release.sh --quick) builds amd64 only.
-ARG EDGE_ARCHES="amd64 arm64"
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 # Modules and compiled packages live in build cache mounts, so later builds fetch and compile only what changed.
@@ -28,22 +63,6 @@ COPY --from=web /src/web/dist ./internal/web/dist
 # build.tags selects the syntax grammars linked in (see internal/knowledge/code_treesitter.go).
 RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=picus-gobuild,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -tags "timetzdata,$(cat build.tags)" -ldflags "-s -w -X main.version=${VERSION}" -o /out/picus ./cmd/picus
-# The Edge agent for managed machines, served by the platform for download and packaged as the edge image below.
-RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=picus-gobuild,target=/root/.cache/go-build \
-    for arch in $EDGE_ARCHES; do \
-      CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/edge/picus-edge-linux-$arch ./cmd/picus-edge || exit 1; \
-    done
-
-# Edge agent image (compose profile "demo"): a stand-in managed machine.
-FROM alpine:3.21 AS edge
-ARG TARGETARCH
-COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=server /out/edge/picus-edge-linux-${TARGETARCH} /usr/local/bin/picus-edge
-RUN adduser -D -u 10002 picus-edge && mkdir -m 0700 /var/lib/picus-edge && chown picus-edge /var/lib/picus-edge
-USER picus-edge
-VOLUME /var/lib/picus-edge
-ENTRYPOINT ["picus-edge"]
-CMD ["run"]
 
 FROM alpine:3.21
 # /rules holds the custom alert rules; a new named volume mounted there takes this owner.
@@ -51,7 +70,7 @@ RUN adduser -D -u 10001 picus && mkdir /data /rules && chown picus /data /rules
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/picus /usr/local/bin/picus
 # The server hands these out as the install package for managed machines.
-COPY --from=server /out/edge/ /usr/local/share/picus/edge/
+COPY --from=edge-binaries /binaries/ /usr/local/share/picus/edge/
 USER picus
 VOLUME /data
 EXPOSE 8080
