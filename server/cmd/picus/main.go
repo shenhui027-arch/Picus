@@ -173,10 +173,6 @@ func run(log *slog.Logger, path string) error {
 	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
-	// Backfill what is known of models carried over from before providers.
-	if err := llmService.Backfill(ctx); err != nil {
-		return err
-	}
 	knowledgeModule.UseEmbeddings(llmService, queue, cfg.Knowledge.Embedding)
 	knowledgeModule.DetectVector(ctx)
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)

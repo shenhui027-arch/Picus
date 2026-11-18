@@ -229,60 +229,6 @@ func (s *Service) HasDefault(ctx context.Context, db Querier, purpose string) (b
 	return ok, nil
 }
 
-// Backfill fills in, once, from the model catalog, the context window and answer cap of models that
-// have none (0), and reasoning where neither window nor reasoning was known (as the migration from
-// one-model-per-provider, or an older table, left them). Call it at startup.
-func (s *Service) Backfill(ctx context.Context) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return backfill(ctx, tx) })
-}
-
-// backfill runs in one transaction with its mark, so a fill that fails leaves no mark and runs
-// again on the next start; models added since are filled when they are added, and a value cleared
-// later is the administrator's to clear.
-func backfill(ctx context.Context, tx pgx.Tx) error {
-	tag, err := tx.Exec(ctx, `INSERT INTO llm_backfills (name) VALUES ('known_models_v2') ON CONFLICT DO NOTHING`)
-	if err != nil {
-		return fmt.Errorf("backfill models: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return nil
-	}
-	rows, err := tx.Query(ctx, `SELECT m.id, m.model, p.kind, p.base_url
-		  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
-		 WHERE m.context_window = 0 OR m.max_output = 0`)
-	if err != nil {
-		return fmt.Errorf("backfill models: %w", err)
-	}
-	type row struct {
-		id      int64
-		model   string
-		kind    string
-		baseURL string
-	}
-	models, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
-		var m row
-		err := r.Scan(&m.id, &m.model, &m.kind, &m.baseURL)
-		return m, err
-	})
-	if err != nil {
-		return fmt.Errorf("backfill models: %w", err)
-	}
-	for _, m := range models {
-		p := catalog.Resolve(m.kind, m.baseURL, m.model, catalog.Overrides{})
-		if !p.Known {
-			continue
-		}
-		if _, err := tx.Exec(ctx, `UPDATE llm_models
-			SET reasoning = CASE WHEN context_window = 0 AND NOT reasoning THEN $3 ELSE reasoning END,
-			    context_window = CASE WHEN context_window = 0 THEN $2 ELSE context_window END,
-			    max_output = CASE WHEN max_output = 0 THEN $4 ELSE max_output END
-			  WHERE id = $1`, m.id, p.ContextWindow, hasThinking(p), p.MaxOutput); err != nil {
-			return fmt.Errorf("backfill models: %w", err)
-		}
-	}
-	return nil
-}
-
 func (s *Service) openKey(sealed []byte) (string, error) {
 	if len(sealed) == 0 {
 		return "", nil
