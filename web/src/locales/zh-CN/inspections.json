@@ -93,7 +93,9 @@
     "bad_answer": "Edge 回答无法解析",
     "unknown_check": "Edge 不认识这项检查",
     "no_answer": "Edge 没有回答",
-    "no_readings": "没有读数"
+    "no_readings": "没有读数",
+    "edge_outdated": "Edge 版本过旧",
+    "server_outdated": "平台版本过旧"
   },
   "change": {
     "new": "新问题",

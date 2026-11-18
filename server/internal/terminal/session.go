@@ -40,6 +40,9 @@ const (
 	reasonNotRequester    = "terminal_not_requester"
 	reasonWindowNotActive = "window_not_active"
 	reasonDeviceOffline   = "device_offline"
+	reasonRequestNotSent  = "request_not_sent"
+	reasonEdgeOutdated    = "edge_outdated"   // the Edge cannot open terminals; nothing was sent
+	reasonServerOutdated  = "server_outdated" // no protocol version in common; nothing was sent
 	reasonNotEnabled      = "not_enabled_on_device"
 	reasonScopeChanged    = "scope_changed"
 	reasonWindowFull      = "window_full"
@@ -281,6 +284,22 @@ func (s *session) open(ctx context.Context) bool {
 	var closed *devices.TerminalClosed
 	switch {
 	case err == nil:
+	case errors.Is(err, devices.ErrEdgeOutdated):
+		s.refused(ctx, ended{reason: reasonEdgeOutdated})
+		return false
+	case errors.Is(err, devices.ErrServerOutdated):
+		s.refused(ctx, ended{reason: reasonServerOutdated})
+		return false
+	case errors.Is(err, devices.ErrRequestNotSent):
+		e := ended{reason: reasonRequestNotSent}
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			e.detail = "timeout"
+		case errors.Is(err, context.Canceled):
+			e.detail = "cancelled"
+		}
+		s.refused(ctx, e)
+		return false
 	case errors.As(err, &closed) || errors.Is(err, devices.ErrNotConnected):
 		// The Edge said no, or the frame never left: no shell started, the place is free again.
 		s.refused(ctx, m.refusal(closed))
@@ -377,9 +396,8 @@ func (s *session) uncertain(err error) ended {
 	return ended{reason: reasonEdgeRefused, detail: "error"}
 }
 
-// refused ends a reserved session the Edge refused: its row ends with the refusal, traced as an
-// opening that failed rather than a session that ended. An Edge that says the scope changed ends
-// the window too.
+// refused ends a reserved session whose shell did not start and records the failed opening.
+// An Edge that says the scope changed ends the window too.
 func (s *session) refused(ctx context.Context, e ended) {
 	m := s.m
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)

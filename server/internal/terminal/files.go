@@ -52,10 +52,14 @@ const (
 	resultDeviceOffline    = "device_offline"    // no tunnel to the device
 	resultEdgeDisconnected = "edge_disconnected" // the tunnel dropped during the transfer
 	resultNoAnswer         = "no_answer"         // the Edge did not answer the opening in time
-	resultEdgeError        = "edge_error"        // anything else that went wrong on the way
-	resultCorrupt          = "corrupt"           // the bytes or their SHA-256 differ from the Edge's
-	resultRunning          = "running"           // the row of a transfer under way
-	resultUncertain        = "uncertain"         // an upload's end never came back: the file may be in place
+	resultNotSentTimeout   = reasonRequestNotSent + "_timeout"
+	resultNotSentCancelled = reasonRequestNotSent + "_cancelled"
+	resultEdgeError        = "edge_error" // anything else that went wrong on the way
+	resultEdgeOutdated     = "edge_outdated"
+	resultServerOutdated   = "server_outdated"
+	resultCorrupt          = "corrupt"   // the bytes or their SHA-256 differ from the Edge's
+	resultRunning          = "running"   // the row of a transfer under way
+	resultUncertain        = "uncertain" // an upload's end never came back: the file may be in place
 
 	listTimeout  = 30 * time.Second
 	maxListBytes = edgeproto.FileListMax * (edgeproto.FileEntryMax + 1) // FileListMax JSON lines, each with its newline
@@ -90,8 +94,10 @@ func transferStatus(result string) (int, string) {
 		return http.StatusTooManyRequests, "terminal.transfer_too_many"
 	case edgeproto.FileReasonNoSpace:
 		return http.StatusInsufficientStorage, "terminal.transfer_no_space"
-	case resultCancelled:
-		return http.StatusBadRequest, "terminal.transfer_cancelled"
+	case resultCancelled, resultNotSentCancelled:
+		return http.StatusBadRequest, "terminal.transfer_" + result
+	case resultNotSentTimeout:
+		return http.StatusGatewayTimeout, "terminal.transfer_" + result
 	case reasonServerStopped:
 		return http.StatusServiceUnavailable, "terminal.server_stopped"
 	}
@@ -100,6 +106,11 @@ func transferStatus(result string) (int, string) {
 }
 
 var transferMessages = map[string]string{
+	resultEdgeOutdated:                   "Edge 版本过旧，不支持文件操作",
+	resultServerOutdated:                 "平台版本过旧",
+	reasonRequestNotSent:                 "文件请求未发送",
+	resultNotSentTimeout:                 "文件请求未发送，等待超时",
+	resultNotSentCancelled:               "文件请求未发送，操作已取消",
 	resultLimitReached:                   "这个时间窗的传输次数已用完",
 	edgeproto.FileReasonTransferDisabled: "这台机器没有开放文件传输",
 	edgeproto.FileReasonScopeChanged:     "这台机器的设置变了，传输已停止",
@@ -294,7 +305,17 @@ func (tr *transferRun) done() {
 }
 
 // failure is the result of a transfer that went wrong with err.
-func (tr *transferRun) failure(err error) string {
+func (tr *transferRun) failure(err error, opening bool) string {
+	if opening && errors.Is(err, devices.ErrRequestNotSent) {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			return resultNotSentTimeout
+		case errors.Is(err, context.Canceled):
+			return resultNotSentCancelled
+		default:
+			return reasonRequestNotSent
+		}
+	}
 	if tr.ctx.Err() != nil {
 		// The window's expiry is the only deadline on the transfer's context. (Comparing the clock
 		// with expires_at instead can come out a little early: the deadline's timer runs on the
@@ -310,6 +331,10 @@ func (tr *transferRun) failure(err error) string {
 		return closed.Reason
 	case errors.Is(err, devices.ErrNotConnected):
 		return resultDeviceOffline
+	case errors.Is(err, devices.ErrEdgeOutdated):
+		return resultEdgeOutdated
+	case errors.Is(err, devices.ErrServerOutdated):
+		return resultServerOutdated
 	case errors.Is(err, devices.ErrDisconnected):
 		return resultEdgeDisconnected
 	case errors.Is(err, context.DeadlineExceeded):
@@ -468,7 +493,7 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 		Window: strconv.FormatInt(tr.win.ID, 10), RemainingSeconds: remainingSeconds(tr.win), User: tr.win.LoginUser, Shell: tr.win.Shell,
 		Op: edgeproto.FileOpDownload, Path: wirePath, PathRaw: wireRaw})
 	if err != nil {
-		tr.refuse(w, tr.failure(err))
+		tr.refuse(w, tr.failure(err, true))
 		return
 	}
 	defer stream.Close()
@@ -506,7 +531,7 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 		if err != nil {
 			var closed *devices.FileClosed
 			if !errors.As(err, &closed) || closed.Reason != edgeproto.FileReasonDone {
-				abort(tr.failure(err))
+				abort(tr.failure(err, false))
 			}
 			digest := hex.EncodeToString(sum.Sum(nil))
 			if n != opened.Size || closed.Bytes != n || !strings.EqualFold(closed.SHA256, digest) {
@@ -558,7 +583,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, user auth.User) 
 		Window: strconv.FormatInt(tr.win.ID, 10), RemainingSeconds: remainingSeconds(tr.win), User: tr.win.LoginUser, Shell: tr.win.Shell,
 		Op: edgeproto.FileOpUpload, Path: wirePath, PathRaw: wireRaw, Size: size, Overwrite: tr.t.Overwrite})
 	if err != nil {
-		tr.refuse(w, tr.failure(err))
+		tr.refuse(w, tr.failure(err, true))
 		return
 	}
 	defer stream.Close()
@@ -579,7 +604,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, user auth.User) 
 			sum.Write(buf[:k])
 			if werr := stream.Write(tr.ctx, buf[:k]); werr != nil {
 				n += int64(k)
-				fail(tr.failure(werr))
+				fail(tr.failure(werr, false))
 				return
 			}
 			n += int64(k)
@@ -704,7 +729,7 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		Window: strconv.FormatInt(win.ID, 10), RemainingSeconds: remainingSeconds(win), User: win.LoginUser, Shell: win.Shell,
 		Op: edgeproto.FileOpList, Path: wirePath, PathRaw: wireRaw})
 	if err != nil {
-		result := tr.failure(err)
+		result := tr.failure(err, true)
 		if result == edgeproto.FileReasonScopeChanged {
 			m.voidQuietly(ctx, win.ID, windowScopeChanged)
 		}
@@ -718,7 +743,7 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		data, err := stream.Read(ctx)
 		if err != nil {
 			if !errors.As(err, &closed) || closed.Reason != edgeproto.FileReasonDone {
-				writeTransferError(w, tr.failure(err))
+				writeTransferError(w, tr.failure(err, false))
 				return
 			}
 			break

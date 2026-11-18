@@ -85,9 +85,8 @@ func (m *Module) pullEdges(ctx context.Context) {
 // this host and discards the answer if another collector moved its cursor during the call.
 // A complete pull updates the watermarks, the running confirmations and the in-memory pending set.
 //
-// An "unsupported method" error stores edge_outdated observers for the three forms (detail the Edge
-// version) and touches the cursor's pulled_at, so that coverage says why; any other call error is
-// returned and stores nothing.
+// A version or feature mismatch stores observers for the three forms and touches the cursor's
+// pulled_at so coverage reports the reason. Other call errors are returned without storing anything.
 func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	host := deviceHost(d.ID)
 	device := strconv.FormatInt(d.ID, 10)
@@ -126,13 +125,19 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			edgeproto.RestartsListParams{Epoch: cursor.Epoch, After: cursor.After, Check: check})
 		cancel()
 		var answer edgeproto.RestartsList
-		outdated := err != nil
-		if outdated {
-			if !strings.HasPrefix(err.Error(), "unsupported method") {
+		mismatch := err != nil
+		if mismatch {
+			var reason, detail string
+			switch {
+			case errors.Is(err, devices.ErrEdgeOutdated):
+				reason, detail = "edge_outdated", d.EdgeVersion
+			case errors.Is(err, devices.ErrServerOutdated):
+				reason, detail = edgeproto.ObserverReadFailed, err.Error()
+			default:
 				return err
 			}
 			for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
-				answer.Observers = append(answer.Observers, edgeproto.RestartObserver{Form: form, Reason: "edge_outdated", Detail: d.EdgeVersion})
+				answer.Observers = append(answer.Observers, edgeproto.RestartObserver{Form: form, Reason: reason, Detail: detail})
 			}
 		} else if err := json.Unmarshal(raw, &answer); err != nil {
 			return err
@@ -200,7 +205,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			if err := saveGaps(ctx, tx, host, answer.Gaps); err != nil {
 				return err
 			}
-			if outdated {
+			if mismatch {
 				return touchCursor(ctx, tx, host)
 			}
 			return saveCursor(ctx, tx, host, next)
@@ -208,7 +213,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		if err != nil {
 			return err
 		}
-		if !advanced && !outdated && !answer.More {
+		if !advanced && !mismatch && !answer.More {
 			pending := make(map[string]bool, len(answer.Pending))
 			for _, item := range answer.Pending {
 				key := item.Form + "/" + device + "/" + item.Object
@@ -222,7 +227,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			delete(m.pending, host)
 			m.mu.Unlock()
 		}
-		if advanced || outdated || !answer.More {
+		if advanced || mismatch || !answer.More {
 			break
 		}
 	}

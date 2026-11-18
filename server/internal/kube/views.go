@@ -21,7 +21,7 @@ import "time"
 //	                                     4xx, a redirect, a body that does not parse)
 //	secret_unreadable                    the saved credentials cannot be opened
 //	edge_offline                         the Edge has no tunnel right now
-//	edge_outdated                        the Edge does not know kube.get
+//	edge_outdated                        the Edge lacks kube.get or the required protocol
 //	edge_not_configured                  the Edge was started without --kube-api
 //	edge_busy                            the Edge is working on its maximum of requests
 //	edge_missing                         the device no longer exists

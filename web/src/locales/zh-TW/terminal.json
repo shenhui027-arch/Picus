@@ -140,7 +140,10 @@
     "window_expired": "時間窗到期",
     "window_ended": "時間窗結束",
     "ended_by_user": "申請人結束",
-    "device_removed": "裝置已移除"
+    "device_removed": "裝置已移除",
+    "request_not_sent": "請求沒有發出",
+    "edge_outdated": "Edge 版本過舊，不支援終端",
+    "server_outdated": "平台版本過舊"
   },
   "endText": {
     "window_expired": "時間窗到期，會話已結束。",
@@ -179,7 +182,9 @@
     "unsupported_platform": "這台機器的系統不支援終端",
     "spawn_failed": "shell 沒能啟動",
     "invalid_request": "Edge 認為請求不完整",
-    "no_answer": "裝置沒有應答"
+    "no_answer": "裝置沒有應答",
+    "timeout": "等待超時",
+    "cancelled": "已取消"
   },
   "request": {
     "open": "申請終端",

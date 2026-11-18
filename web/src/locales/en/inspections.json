@@ -101,7 +101,9 @@
     "bad_answer": "Unreadable Edge answer",
     "unknown_check": "Check unknown to the Edge",
     "no_answer": "No answer from the Edge",
-    "no_readings": "No readings"
+    "no_readings": "No readings",
+    "edge_outdated": "Edge too old",
+    "server_outdated": "Platform too old"
   },
   "change": {
     "new": "New",

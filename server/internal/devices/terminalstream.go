@@ -18,6 +18,11 @@ func (h *hub) openTerminal(ctx context.Context, deviceID int64, open edgeproto.T
 	if sess == nil {
 		return nil, edgeproto.TermOpened{}, ErrNotConnected
 	}
+	ctx, cancel := context.WithTimeout(ctx, edgeproto.TermOpenTimeout)
+	defer cancel()
+	if err := sess.require(ctx, edgeproto.TypeTermOpen); err != nil {
+		return nil, edgeproto.TermOpened{}, err
+	}
 	id := "t" + strconv.FormatUint(h.nextID.Add(1), 10)
 	frame, err := edgeproto.Encode(edgeproto.TypeTermOpen, id, open)
 	if err != nil {
@@ -35,8 +40,6 @@ func (h *hub) openTerminal(ctx context.Context, deviceID int64, open edgeproto.T
 	sess.streams[id] = st
 	sess.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(ctx, edgeproto.TermOpenTimeout)
-	defer cancel()
 	if err := sess.write(ctx, frame); err != nil {
 		st.Close()
 		return nil, edgeproto.TermOpened{}, err
@@ -48,8 +51,7 @@ func (h *hub) openTerminal(ctx context.Context, deviceID int64, open edgeproto.T
 		// The Edge refused (or the tunnel dropped) before the shell started.
 		return nil, edgeproto.TermOpened{}, st.failed()
 	case <-ctx.Done():
-		// An Edge that does not know terminals never answers; one that answers late must not keep a
-		// shell nobody reads, so it is told to close.
+		// An Edge that answers late must not keep a shell nobody reads.
 		st.Close()
 		return nil, edgeproto.TermOpened{}, ctx.Err()
 	}

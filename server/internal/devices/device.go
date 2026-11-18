@@ -24,6 +24,7 @@ type Device struct {
 	WarningCodes []string            `json:"warning_codes"`
 	PrimaryIP    string              `json:"primary_ip"`
 	EdgeVersion  string              `json:"edge_version"`
+	EdgeLink     *Link               `json:"edge_link,omitempty"`
 	EnrolledAt   time.Time           `json:"enrolled_at"`
 	LastSeenAt   *time.Time          `json:"last_seen_at"` // nil until the first tunnel frame
 	Facts        edgeproto.HostFacts `json:"facts"`

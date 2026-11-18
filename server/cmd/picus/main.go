@@ -119,7 +119,7 @@ func run(log *slog.Logger, path string) error {
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
 	alertRulesModule.Sync(ctx)
-	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.Server.PublicURL, edgeImage(cfg), log)
+	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.Server.PublicURL, edgeImage(cfg), log, version)
 	telemetryModule.UseDevices(devicesModule)
 	sources.OnChange(telemetryModule.ProbeSoon)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)

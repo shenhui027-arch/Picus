@@ -229,7 +229,12 @@
     "edge_error": "裝置傳輸出錯",
     "length_required": "缺少檔案大小",
     "failed": "傳輸失敗",
-    "uncertain": "沒等到機器的結果，檔案可能已寫入"
+    "uncertain": "沒等到機器的結果，檔案可能已寫入",
+    "edge_outdated": "Edge 版本過舊，不支援檔案傳輸",
+    "server_outdated": "平台版本過舊",
+    "request_not_sent": "請求沒有發出",
+    "request_not_sent_timeout": "等待超時，請求沒有發出",
+    "request_not_sent_cancelled": "已取消，請求沒有發出"
   },
   "end": {
     "exit": "shell 已退出",
@@ -257,7 +262,12 @@
     "recording_limit": "錄製達到大小上限",
     "recording_failed": "錄製寫入失敗",
     "server_stopped": "平台停止服務",
-    "internal": "內部錯誤"
+    "internal": "內部錯誤",
+    "request_not_sent": "請求沒有發出",
+    "timeout": "等待超時",
+    "cancelled": "已取消",
+    "edge_outdated": "這台機器的 Edge 版本過舊，不支援終端",
+    "server_outdated": "平台版本過舊"
   },
   "endDetail": {
     "exit": "退出碼 {{code}}"
