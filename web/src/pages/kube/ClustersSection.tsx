@@ -98,7 +98,7 @@ export function ClustersSection() {
 }
 
 /** The last test in one sentence, with its dot. */
-export function ClusterStatus({ status, params }: { status: string; params?: Record<string, unknown> }) {
+function ClusterStatus({ status, params }: { status: string; params?: Record<string, unknown> }) {
   const { t } = useTranslation('kube');
   const reasonText = useReasonText();
   if (status === '') return <span className="inline-flex items-center gap-2 text-muted"><Dot tone="neutral" />{t('cluster.unchecked')}</span>;

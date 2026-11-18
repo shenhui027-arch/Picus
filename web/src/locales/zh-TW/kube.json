@@ -27,9 +27,11 @@
     "events": "事件"
   },
   "list": {
-    "truncated": "集群裡的物件超過單次讀取上限，列表不完整",
+    "truncated": "叢集裡的物件超過單次讀取上限，列表不完整",
     "stale": "重新整理失敗，顯示的是上一次讀到的內容",
     "missing": "部分類型讀不到：{{items}}",
+    "missingItem": "{{kind}}（{{reason}}）",
+    "missingSeparator": "；",
     "noMatch": "沒有符合條件的物件"
   },
   "search": {
@@ -68,7 +70,7 @@
     "created": "建立時間",
     "ready": "就緒",
     "restarts": "重啟",
-    "images": "映象",
+    "images": "映像",
     "owner": "所屬工作負載",
     "node": "節點",
     "ip": "IP",
@@ -105,7 +107,7 @@
     "scheduled": "已排期"
   },
   "nodes": {
-    "empty": "集群裡沒有節點",
+    "empty": "叢集裡沒有節點",
     "cordoned": "已停止排程"
   },
   "workloads": {
@@ -162,6 +164,7 @@
     "selector": "Selector",
     "pods": "Pod",
     "podsOnNode": "在 Pod 頁檢視",
+    "allPods": "顯示全部 {{count}} 個",
     "events": "事件",
     "none": "無",
     "noPressure": "無"
@@ -300,7 +303,7 @@
     "savedKeep": "已儲存，留空則不變",
     "edge": "Edge",
     "edgeTip": "Edge 只把固定清單裡的唯讀 GET 請求轉發到機器主人用 --kube-api 設定的那個地址，憑據留在 Edge 上，不會交給平台。",
-    "edgeNoApi": "未配置 --kube-api",
+    "edgeNoApi": "未設定 --kube-api",
     "edgeStatus": {
       "online": "線上",
       "offline": "離線"

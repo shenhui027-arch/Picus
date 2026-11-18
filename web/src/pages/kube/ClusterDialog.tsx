@@ -38,9 +38,10 @@ function ClusterForm({ cluster, onDone }: { cluster: Cluster | null; onDone: () 
   const [deviceID, setDeviceID] = useState(cluster?.device_id ?? 0);
   const [nameError, setNameError] = useState('');
 
-  // Saved credentials stand in for empty fields only on the same way of signing in.
+  // Saved credentials stand in for empty fields only on the same way of signing in, and a token
+  // only for the address it was saved with (as the server compares it: trailing slashes dropped).
   const savedAuth = cluster?.mode === 'direct' && cluster.has_secret ? cluster.auth_type : '';
-  const keepsSecret = savedAuth === auth;
+  const keepsSecret = savedAuth === auth && (auth === 'kubeconfig' || apiURL.trim().replace(/\/+$/, '') === cluster?.api_url);
 
   const draft = (): Draft => ({
     name: name.trim(),
@@ -125,7 +126,8 @@ function ClusterForm({ cluster, onDone }: { cluster: Cluster | null; onDone: () 
                   )}
                 </Field>
                 <Field label={t('form.context')}>
-                  {control => <Input {...control} value={context} onChange={event => touched(setContext)(event.target.value)} placeholder={t('form.contextPlaceholder')} className="font-mono" />}
+                  {/* A kept kubeconfig keeps its context too: a new one goes with a new kubeconfig. */}
+                  {control => <Input {...control} disabled={keepsSecret && !pasted} value={context} onChange={event => touched(setContext)(event.target.value)} placeholder={t('form.contextPlaceholder')} className="font-mono" />}
                 </Field>
               </div>
             ) : (
@@ -213,7 +215,12 @@ function EdgePicker({ value, onChange }: { value: number; onChange: (id: number)
           {[0, 1].map(row => <span key={row} className="ui-skeleton h-[52px] rounded-lg" />)}
         </div>
       )}
-      {devices.isError && <FormError message={devices.error.message} />}
+      {devices.isError && (
+        <div className="flex flex-col items-start gap-2">
+          <FormError message={devices.error.message} />
+          <Button size="sm" onClick={() => void devices.refetch()}>{t('retry')}</Button>
+        </div>
+      )}
       {devices.data && items.length === 0 && <p className="text-[13px] text-muted">{t('form.noEdges')}</p>}
       {items.length > 0 && (
         <div role="radiogroup" aria-labelledby="kube-edge-label" className="flex max-h-[260px] flex-col gap-1.5 overflow-y-auto">

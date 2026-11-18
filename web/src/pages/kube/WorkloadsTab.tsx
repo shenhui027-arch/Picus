@@ -5,7 +5,7 @@ import { Age, DebouncedSearch, Images, ListFrame, Ratio, Restarts, Segmented, Wo
 import { sameSubject, useDrawer, useFilters } from './url';
 
 /** Ready / desired for the kinds that keep replicas; a Job counts its finished pods instead, a CronJob its active jobs. */
-export function WorkloadReadiness({ workload }: { workload: Workload }) {
+function WorkloadReadiness({ workload }: { workload: Workload }) {
   if (workload.kind === 'Job') return <Ratio ready={workload.succeeded ?? 0} total={Math.max(workload.desired, workload.succeeded ?? 0)} />;
   if (workload.kind === 'CronJob') return <span className="tabular-nums text-muted">{workload.active ?? 0}</span>;
   return <Ratio ready={workload.ready} total={workload.desired} />;

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Dialog, DialogContent, InfoTip } from '../../ui';
+import { Button, Dialog, DialogContent, InfoTip } from '../../ui';
 import { useRbacManifest } from './api';
 import { CopyButton } from './parts';
 
@@ -24,7 +24,12 @@ export function RbacDialog({ open, onOpenChange }: { open: boolean; onOpenChange
                 {[0, 1, 2, 3, 4, 5].map(row => <span key={row} className="ui-skeleton h-3 rounded opacity-50" style={{ width: `${25 + ((row * 23) % 50)}%` }} />)}
               </div>
             )}
-            {manifest.isError && <p role="alert" className="p-4 text-[13px] text-bad">{manifest.error.message}</p>}
+            {manifest.isError && (
+              <div role="alert" className="flex flex-col items-start gap-2 p-4">
+                <p className="text-[13px] text-bad">{manifest.error.message}</p>
+                <Button size="sm" onClick={() => void manifest.refetch()}>{t('retry')}</Button>
+              </div>
+            )}
             {text && <pre className="page-enter min-w-max px-4 py-3 font-mono text-xs leading-5 text-code-fg">{text}</pre>}
           </div>
         </div>

@@ -87,7 +87,11 @@
   "kube": {
     "rbac.open": "唯讀 RBAC 清單",
     "rbac.title": "唯讀 RBAC 清單",
-    "form.edgeTip": "Edge 只把固定清單裡的唯讀 GET 請求轉發到機器主人用 --kube-api 設定的那個地址，憑據留在 Edge 上，不會交給平台。"
+    "form.edgeTip": "Edge 只把固定清單裡的唯讀 GET 請求轉發到機器主人用 --kube-api 設定的那個地址，憑據留在 Edge 上，不會交給平台。",
+    "form.edgeNoApi": "未設定 --kube-api",
+    "list.truncated": "叢集裡的物件超過單次讀取上限，列表不完整",
+    "nodes.empty": "叢集裡沒有節點",
+    "columns.images": "映像"
   },
   "investigate": {
     "object": "對象",

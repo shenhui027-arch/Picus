@@ -30,6 +30,8 @@
     "truncated": "集群里的对象超过单次读取上限，列表不完整",
     "stale": "刷新失败，显示的是上一次读到的内容",
     "missing": "部分类型读不到：{{items}}",
+    "missingItem": "{{kind}}（{{reason}}）",
+    "missingSeparator": "；",
     "noMatch": "没有符合条件的对象"
   },
   "search": {
@@ -162,6 +164,7 @@
     "selector": "Selector",
     "pods": "Pod",
     "podsOnNode": "在 Pod 页查看",
+    "allPods": "显示全部 {{count}} 个",
     "events": "事件",
     "none": "无",
     "noPressure": "无"

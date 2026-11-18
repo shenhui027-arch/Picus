@@ -25,7 +25,8 @@ export function PodsTab({ cluster }: { cluster: number }) {
   const filters = useFilters();
   const drawer = useDrawer();
   const health = healthFilters.find(value => value === filters.get('health')) ?? '';
-  const node = filters.get('node');
+  // Not `node`: that one opens the node's drawer (see url.ts).
+  const node = filters.get('on_node');
   const q = filters.get('q');
   const pods = usePods(cluster, { namespace: filters.namespace, health, node, q, page: filters.page });
   const filtered = health !== '' || node !== '' || q !== '';
@@ -43,7 +44,7 @@ export function PodsTab({ cluster }: { cluster: number }) {
           <FilterChip
             label={<><span className="text-accent-fg/80">{t('filters.node')}</span><span className="font-mono text-xs">{node}</span></>}
             clearLabel={t('filters.clearNode')}
-            onClear={() => filters.set({ node: '' })}
+            onClear={() => filters.set({ on_node: '' })}
           />
         )}
         <div className="ml-auto">

@@ -10,7 +10,7 @@ import { useTimezone } from '../incidents/time';
 import { useClusters, useIngressByName, useNode, useServiceByName, useWorkload } from './api';
 import { portText } from './NetworkTab';
 import {
-  Age, Conditions, DetailSkeleton, EventList, Facts, Images, NodeStatus, PodRows, Ratio, Restarts, Section, SwapIn, ViewError, WorkloadStatus,
+  Age, Conditions, DetailSkeleton, EventList, Facts, Images, NodeStatus, PodRows, Ratio, Restarts, Section, StaleNote, SwapIn, ViewError, WorkloadStatus,
 } from './parts';
 import { PodView } from './PodDetail';
 import { subjectOf, subjectValue, useDrawer, type Subject } from './url';
@@ -87,6 +87,7 @@ function NodeView({ cluster, name }: { cluster: number; name: string }) {
   const pods = data.pods ?? [];
   return (
     <>
+      {node.isError && <StaleNote error={node.error} />}
       <Section title={t('detail.summary')}>
         <Facts rows={[
           [t('columns.status'), <NodeStatus status={data.status} unschedulable={data.unschedulable} />],
@@ -99,7 +100,8 @@ function NodeView({ cluster, name }: { cluster: number; name: string }) {
           [t('fields.kernel'), data.kernel && <span className="font-mono text-xs">{data.kernel}</span>],
           [t('fields.runtime'), data.runtime && <span className="font-mono text-xs">{data.runtime}</span>],
           [t('fields.arch'), data.arch],
-          [t('columns.cpu'), data.cpu && t('fields.cores', { value: data.cpu })],
+          // A whole number of cores reads as "4 核"; a quantity with a unit ("3900m") is shown as the node reports it.
+          [t('columns.cpu'), /^\d+(\.\d+)?$/.test(data.cpu) ? t('fields.cores', { count: Number(data.cpu), value: formatNumber(Number(data.cpu)) }) : data.cpu],
           [t('columns.memory'), data.memory_bytes > 0 ? formatBytes(data.memory_bytes) : null],
           [t('columns.pods'), <span className="tabular-nums">{data.pod_count === null ? '—' : formatNumber(data.pod_count)}<span className="text-dim">/{formatNumber(data.pod_capacity)}</span></span>],
           [t('columns.pressure'), (data.pressures ?? []).length > 0 ? <span className="flex flex-wrap gap-1">{(data.pressures ?? []).map(item => <Badge key={item} tone="warn">{item}</Badge>)}</span> : t('detail.noPressure')],
@@ -122,7 +124,7 @@ function NodeView({ cluster, name }: { cluster: number; name: string }) {
       <Section
         title={t('detail.pods')}
         count={pods.length}
-        actions={pods.length > 0 && <Link to={`/kube/${cluster}/pods?node=${encodeURIComponent(data.name)}`} className="motion-fast text-xs text-accent-fg transition-colors hover:text-accent-text">{t('detail.podsOnNode')}</Link>}
+        actions={pods.length > 0 && <Link to={`/kube/${cluster}/pods?on_node=${encodeURIComponent(data.name)}`} className="motion-fast text-xs text-accent-fg transition-colors hover:text-accent-text">{t('detail.podsOnNode')}</Link>}
       >
         <PodRows pods={pods} onOpen={pod => drawer.open({ type: 'pod', namespace: pod.namespace, name: pod.name })} />
       </Section>
@@ -189,6 +191,7 @@ function WorkloadView({ cluster, kind, namespace, name }: { cluster: number; kin
   const images = data.images ?? [];
   return (
     <>
+      {workload.isError && <StaleNote error={workload.error} />}
       <Section title={t('detail.summary')}><Facts rows={rows} /></Section>
       <Section title={t('columns.images')} count={images.length}>
         {images.length === 0 ? <Images images={images} /> : (
@@ -217,6 +220,7 @@ function ServiceView({ cluster, namespace, name }: { cluster: number; namespace:
   const ports = data.ports ?? [];
   return (
     <>
+      {service.isError && <StaleNote error={service.error} />}
       <Section title={t('detail.summary')}>
         <Facts rows={[
           [t('columns.type'), <Badge>{data.type}</Badge>],
@@ -265,6 +269,7 @@ function IngressView({ cluster, namespace, name }: { cluster: number; namespace:
   const list = (values: string[] | null) => ((values ?? []).length > 0 ? <span className="font-mono text-xs">{(values ?? []).join(', ')}</span> : null);
   return (
     <>
+      {ingress.isError && <StaleNote error={ingress.error} />}
       <Section title={t('detail.summary')}>
         <Facts rows={[
           [t('columns.namespace'), data.namespace],
