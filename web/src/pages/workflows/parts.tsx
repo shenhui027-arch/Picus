@@ -9,7 +9,7 @@ import type { Catalog, Issue, RunStatus, Step, StepStatus, StepType, Trigger, Tr
 import { plainRefs, unary } from './model';
 
 /** Literal class names so Tailwind can see them. */
-export const typeDot: Record<StepType | 'trigger', string> = {
+const typeDot: Record<StepType | 'trigger', string> = {
   trigger: 'bg-wf-trigger',
   query: 'bg-wf-query',
   condition: 'bg-wf-condition',
@@ -28,7 +28,7 @@ export const typeText: Record<StepType | 'trigger', string> = {
   wait: 'text-wf-wait',
 };
 
-export const stepIcons: Record<StepType, LucideIcon> = { query: Search, condition: Split, ai: Sparkles, notify: Bell, propose: ShieldCheck, wait: Hourglass };
+const stepIcons: Record<StepType, LucideIcon> = { query: Search, condition: Split, ai: Sparkles, notify: Bell, propose: ShieldCheck, wait: Hourglass };
 export const triggerIcons: Record<TriggerType, LucideIcon> = { manual: Hand, incident: Siren, schedule: Clock };
 
 /** The colored square with the type's icon, at the head of a card or a palette entry. */
@@ -49,7 +49,7 @@ export function RunStatusBadge({ status }: { status: RunStatus }) {
   return <Badge tone={runTones[status]}>{t(`runStatus.${status}`)}</Badge>;
 }
 
-export const stepTones: Record<StepStatus, Tone> = { pending: 'neutral', running: 'info', succeeded: 'ok', failed: 'bad', skipped: 'neutral', waiting_approval: 'warn', unknown: 'warn' };
+const stepTones: Record<StepStatus, Tone> = { pending: 'neutral', running: 'info', succeeded: 'ok', failed: 'bad', skipped: 'neutral', waiting_approval: 'warn', unknown: 'warn' };
 export const stepStatusIcons: Record<StepStatus, LucideIcon> = {
   pending: CircleDashed, running: LoaderCircle, succeeded: Check, failed: X, skipped: SkipForward, waiting_approval: ShieldAlert, unknown: CircleHelp,
 };
@@ -70,6 +70,11 @@ export function useReason(): (code: string, params: Record<string, unknown> | nu
       const refusal = String(params?.code ?? '');
       const detail = refusal ? errorText(`actions.${refusal}`, params, refusal) : '';
       return t('reason.proposal_refused', { detail: detail || t('reason.unknownRefusal') });
+    }
+    // The AI stopped short: why, in words; a cancelled run gives no reason.
+    if (code === 'agent_stopped') {
+      const why = String(params?.reason ?? '');
+      return why ? t('reason.agent_stopped', { reason: t(`reason.stop.${why}`, { defaultValue: why }) }) : t('reason.agent_cancelled');
     }
     return t(`reason.${code}`, { ...params, defaultValue: code });
   };

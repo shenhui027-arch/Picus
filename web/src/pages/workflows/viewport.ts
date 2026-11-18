@@ -4,11 +4,14 @@ import { NODE_W, type WfEdge, type WfNode } from './model';
 /** How much of the canvas the open side panel covers on the right: its width and its margins. */
 export const PANEL_COVER = 404;
 /** The zoom the graph is shown at: never so small the text cannot be read, never blown up. */
-export const ZOOM = { min: 0.9, max: 1 } as const;
+const ZOOM = { min: 0.9, max: 1 } as const;
 const PAD = 56;
 const NODE_H = 58;
 
 type Flow = ReactFlowInstance<WfNode, WfEdge>;
+
+/** The width the panel leaves free; on a canvas too narrow to keep a card beside it, the panel goes over the cards and the whole width counts. */
+const freeWidth = (box: HTMLElement, cover: number) => (box.clientWidth - cover >= NODE_W + 2 * PAD ? box.clientWidth - cover : box.clientWidth);
 
 const sizeOf = (node: WfNode) => ({ w: node.measured?.width ?? NODE_W, h: node.measured?.height ?? NODE_H });
 
@@ -26,7 +29,7 @@ export function fitGraph(flow: Flow, box: HTMLElement | null, cover: number, dur
     x0 = Math.min(x0, node.position.x); y0 = Math.min(y0, node.position.y);
     x1 = Math.max(x1, node.position.x + w); y1 = Math.max(y1, node.position.y + h);
   }
-  const width = box.clientWidth - cover;
+  const width = freeWidth(box, cover);
   const height = box.clientHeight;
   const zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, Math.min((width - 2 * PAD) / (x1 - x0), (height - 2 * PAD) / (y1 - y0))));
   const fitsX = (x1 - x0) * zoom <= width - 2 * PAD;
@@ -42,7 +45,7 @@ export function revealNode(flow: Flow, box: HTMLElement | null, cover: number, i
   if (!box || !node) return;
   const { w, h } = sizeOf(node);
   const { x, y, zoom } = flow.getViewport();
-  const width = box.clientWidth - cover;
+  const width = freeWidth(box, cover);
   const height = box.clientHeight;
   const left = node.position.x * zoom + x;
   const top = node.position.y * zoom + y;

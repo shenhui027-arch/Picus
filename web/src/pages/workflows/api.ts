@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { CatalogAction } from '../actions/api';
 
@@ -218,13 +218,15 @@ export function useVersion(id: number, version: number | null) {
   });
 }
 
-/** The runs of a workflow, newest first; every 2 s while one of them is moving. */
-export function useRuns(id: number | null, open: boolean) {
+export const runsPageSize = 50;
+
+/** One page of a workflow's runs, newest first; every 2 s while one of them is moving. Turning a page keeps the last one up meanwhile; another workflow does not. */
+export function useRuns(id: number | null, open: boolean, page: number) {
   return useQuery({
-    queryKey: ['workflows', 'runs', id],
-    queryFn: () => api<{ items: Run[]; total: number }>(`/workflows/${id}/runs?limit=50&offset=0`),
+    queryKey: ['workflows', 'runs', id, page],
+    queryFn: () => api<{ items: Run[]; total: number }>(`/workflows/${id}/runs?limit=${runsPageSize}&offset=${(page - 1) * runsPageSize}`),
     enabled: id !== null && open,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === id ? previous : undefined),
     refetchInterval: query => (query.state.data?.items.some(run => runActive(run.status)) ? 2000 : 15_000),
   });
 }

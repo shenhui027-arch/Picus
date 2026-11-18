@@ -2,6 +2,7 @@ import { ArrowUpRight, ChevronRight, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useMe } from '../../lib/session';
 import { Badge, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Textarea, TagInput, ToggleChips } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
@@ -11,7 +12,7 @@ import { Expand } from '../mcp/parts';
 import { useSkills } from '../skills/api';
 import type { Catalog, ConditionOp, Issue, Schema, Step, StepOf, Trigger, TriggerType } from './api';
 import { RefInput, Row, Section, type Control } from './fields';
-import { defaultTimeout, timeoutMax, events, inputName, issueFor, limits, ops, severities, unary, type WfNode } from './model';
+import { BadJson, defaultTimeout, timeoutMax, events, inputName, issueFor, limits, ops, severities, unary, type WfNode } from './model';
 import { triggerIcons, TypeMark, typeText, useIssueText, useSeconds } from './parts';
 
 type Errors = (field: string) => string | undefined;
@@ -33,10 +34,13 @@ const typeOf = (schema: Schema) => (Array.isArray(schema.type) ? schema.type.fin
 /** A value typed into a number field: a number when it reads as one, otherwise kept as text (a reference). */
 const numeric = (text: string): unknown => (text.trim() === '' ? undefined : /^-?\d+(\.\d+)?$/.test(text.trim()) ? Number(text) : text);
 
-function JsonArg({ value, onChange, control, disabled }: { value: unknown; onChange: (value: unknown) => void; control: Control; disabled?: boolean }) {
+const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** A value typed as JSON. Text that does not read as JSON (or, with `object`, as an object) is kept as BadJson, which saving refuses. */
+function JsonArg({ value, onChange, control, disabled, object }: { value: unknown; onChange: (value: unknown) => void; control: Control; disabled?: boolean; object?: boolean }) {
   const { t } = useTranslation('workflows');
-  const [text, setText] = useState(() => (value === undefined ? '' : JSON.stringify(value, null, 2)));
-  const [bad, setBad] = useState(false);
+  const [text, setText] = useState(() => (value instanceof BadJson ? value.text : value === undefined ? '' : JSON.stringify(value, null, 2)));
+  const bad = value instanceof BadJson;
   return (
     <>
       <Textarea
@@ -45,11 +49,13 @@ function JsonArg({ value, onChange, control, disabled }: { value: unknown; onCha
         onChange={event => {
           const next = event.target.value;
           setText(next);
-          if (next.trim() === '') { setBad(false); onChange(undefined); return; }
-          try { onChange(JSON.parse(next)); setBad(false); } catch { setBad(true); }
+          if (next.trim() === '') { onChange(undefined); return; }
+          let parsed: unknown;
+          try { parsed = JSON.parse(next); } catch { onChange(new BadJson(next)); return; }
+          onChange(object && !isObject(parsed) ? new BadJson(next) : parsed);
         }}
       />
-      {bad && <p className="ui-reveal m-0 text-xs text-bad">{t('form.badJson')}</p>}
+      {bad && !control['aria-invalid'] && <p className="ui-reveal m-0 text-xs text-bad">{t(object ? 'issue.bad_args' : 'issue.bad_json')}</p>}
     </>
   );
 }
@@ -144,7 +150,7 @@ function QueryForm({ step, catalog, onChange, error, disabled }: { step: StepOf<
       )}
       {tool && properties.length === 0 && Object.keys(tool.schema).length > 0 && !tool.schema.properties && (
         <Row label={t('query.args')} error={error('args')}>
-          {control => <JsonArg key={tool.name} control={control} value={step.config.args} onChange={value => onChange({ ...step, config: { ...step.config, args: (value as Record<string, unknown>) ?? {} } })} disabled={disabled} />}
+          {control => <JsonArg key={tool.name} object control={control} value={step.config.args} onChange={value => onChange({ ...step, config: { ...step.config, args: (value as Record<string, unknown> | undefined) ?? {} } })} disabled={disabled} />}
         </Row>
       )}
     </>
@@ -212,20 +218,25 @@ function AIForm({ step, onChange, error, disabled }: { step: StepOf<'ai'>; onCha
 
 function NotifyForm({ step, catalog, onChange, error, disabled }: { step: StepOf<'notify'>; catalog: Catalog | undefined; onChange: (step: Step) => void; error: Errors; disabled?: boolean }) {
   const { t } = useTranslation('workflows');
+  const isAdmin = useMe().data?.role === 'admin';
   const set = (patch: Partial<StepOf<'notify'>['config']>) => onChange({ ...step, config: { ...step.config, ...patch } });
+  const { channel_id: channelID } = step.config;
+  // A channel deleted since it was picked still shows by its id, rather than as nothing chosen.
+  const missing = !!catalog && channelID > 0 && !catalog.channels.some(channel => channel.id === channelID);
   return (
     <>
       <Row label={t('notify.channel')} error={error('channel_id')}>
-        {control => catalog && catalog.channels.length === 0 ? (
-          // Nothing to send to yet: the way to set one up, instead of an empty list.
+        {control => catalog && catalog.channels.length === 0 && !missing ? (
+          // Nothing to send to yet: for an admin, the way to set one up, instead of an empty list.
           <p className="m-0 flex flex-wrap items-center gap-x-2 rounded-lg border border-dashed border-line-strong px-2.5 py-1.5 text-[13px] text-muted">
             {t('notify.noChannels')}
-            <Link to="/settings/channels" className="motion-fast inline-flex items-center gap-0.5 text-accent-fg transition-colors hover:text-accent-text">{t('notify.setUp')}<ArrowUpRight size={13} aria-hidden /></Link>
+            {isAdmin && <Link to="/settings/channels" className="motion-fast inline-flex items-center gap-0.5 text-accent-fg transition-colors hover:text-accent-text">{t('notify.setUp')}<ArrowUpRight size={13} aria-hidden /></Link>}
           </p>
         ) : (
-          <Select value={step.config.channel_id ? String(step.config.channel_id) : ''} disabled={disabled} onValueChange={id => set({ channel_id: Number(id) })}>
+          <Select value={channelID ? String(channelID) : ''} disabled={disabled} onValueChange={id => set({ channel_id: Number(id) })}>
             <SelectTrigger {...control}><SelectValue placeholder={catalog ? t('notify.pickChannel') : t('loading')} /></SelectTrigger>
             <SelectContent>
+              {missing && <SelectItem value={String(channelID)} className="font-mono text-xs">#{channelID}</SelectItem>}
               {catalog?.channels.map(channel => (
                 <SelectItem key={channel.id} value={String(channel.id)} disabled={!channel.enabled && channel.id !== step.config.channel_id}>
                   <span className="inline-flex items-center gap-2">{channel.name}<span className="text-xs text-dim">{channel.kind}</span>{!channel.enabled && <Badge>{t('notify.disabled')}</Badge>}</span>
@@ -251,6 +262,8 @@ function DeviceField({ value, onChange, error, disabled }: { value: number | str
   const { t } = useTranslation('workflows');
   const devices = useDevices();
   const byRef = typeof value === 'string';
+  // A device removed since it was picked still shows by its id, rather than as nothing chosen.
+  const missing = !byRef && value > 0 && !!devices.data && !devices.data.items.some(device => device.id === value);
   const toggle = (
     <button
       type="button" disabled={disabled} onClick={() => onChange(byRef ? 0 : '')}
@@ -272,6 +285,7 @@ function DeviceField({ value, onChange, error, disabled }: { value: number | str
             <Select value={value ? String(value) : ''} disabled={disabled} onValueChange={id => onChange(Number(id))}>
               <SelectTrigger {...control}><SelectValue placeholder={devices.isPending ? t('loading') : t('propose.pickDevice')} /></SelectTrigger>
               <SelectContent>
+                {missing && <SelectItem value={String(value)} className="font-mono text-xs">#{value}</SelectItem>}
                 {devices.data?.items.map(device => (
                   <SelectItem key={device.id} value={String(device.id)}>
                     <span className="inline-flex items-center gap-2">
@@ -358,13 +372,15 @@ function WaitForm({ step, onChange, error, disabled }: { step: StepOf<'wait'>; o
 
 // ——— Trigger ———
 
-function Advanced({ children }: { children: ReactNode }) {
+/** Settings most never touch, folded away; a problem inside keeps them open. */
+function Advanced({ invalid, children }: { invalid: boolean; children: ReactNode }) {
   const { t } = useTranslation('workflows');
-  const [open, setOpen] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
+  const open = unfolded || invalid;
   return (
     <div className="flex flex-col">
       <button
-        type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        type="button" aria-expanded={open} onClick={() => setUnfolded(!open)}
         className="motion-fast inline-flex items-center gap-1 self-start rounded text-xs text-dim transition-colors hover:text-fg"
       >
         <ChevronRight size={13} aria-hidden className={`motion-fast transition-transform ${open ? 'rotate-90' : ''}`} />
@@ -464,7 +480,7 @@ function TriggerForm({ trigger, onChange, limitsValue, onLimits, error, disabled
         )}
       </div>
 
-      <Advanced>
+      <Advanced invalid={!!(error('max_concurrent') || error('dedupe_minutes'))}>
         <Row label={t('trigger.maxConcurrent')} tip={t('trigger.maxConcurrentTip')} error={error('max_concurrent')}>
           {control => (
             <Input

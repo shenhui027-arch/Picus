@@ -352,6 +352,7 @@
     "device_not_found": "裝置不存在或已被移除",
     "incident_not_found": "沒有這個編號的事件",
     "reason_required": "請寫明理由",
+    "reason_too_long": "理由最多 500 字",
     "not_found": "這個申請不存在",
     "not_pending": "這個申請已經處理過了",
     "expired": "這個申請已過期，需重新發起",

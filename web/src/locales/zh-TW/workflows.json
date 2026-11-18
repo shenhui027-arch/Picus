@@ -1,7 +1,6 @@
 {
   "title": "工作流",
   "create": "新建工作流",
-  "readOnly": "只讀帳號不能新建或修改工作流",
   "retry": "重試",
   "loading": "正在載入",
   "cancel": "取消",
@@ -21,7 +20,7 @@
     "deleteTitle": "刪除「{{name}}」？",
     "deleteText": "它的全部版本和執行記錄會一併刪除，不能恢復；已經提交的審批申請不受影響。",
     "deleteConfirm": "刪除",
-    "failed": "工作流列表沒有加載出來",
+    "failed": "工作流列表沒能載入",
     "empty": "還沒有工作流",
     "enabledToast": "已啟用「{{name}}」",
     "disabledToast": "已停用「{{name}}」",
@@ -91,7 +90,7 @@
       "schedule": "{{interval}}",
       "noEvents": "未選事件"
     },
-    "inputs": "輸入引數",
+    "inputs": "輸入參數",
     "inputsTip": "執行時填寫，步驟裡用 {{example}} 引用；名稱只用字母、數字和下劃線",
     "events": "事件變化",
     "severities": "級別",
@@ -140,7 +139,7 @@
   "query": {
     "tool": "工具",
     "pickTool": "選擇工具",
-    "args": "引數（JSON）"
+    "args": "參數（JSON）"
   },
   "condition": {
     "left": "值",
@@ -177,7 +176,6 @@
   "form": {
     "optional": "（可選）",
     "unset": "不設定",
-    "badJson": "不是合法的 JSON",
     "name": "名稱",
     "more": "其他",
     "timeout": "超時（秒）",
@@ -201,7 +199,6 @@
     "nextIssue": "下一處問題",
     "newName": "新工作流",
     "namePlaceholder": "工作流名稱",
-    "invalid": "有 {{count}} 處需要修改才能儲存",
     "savedVersion": "已儲存為 v{{version}}",
     "saved": "已儲存",
     "saveFailed": "儲存失敗",
@@ -213,14 +210,19 @@
     "run": "執行",
     "enabledNeedsAdmin": "已啟用的工作流只有管理員可以儲存",
     "saveFirst": "先儲存再執行",
-    "catalogFailed": "工具和動作目錄沒有加載出來",
+    "catalogFailed": "工具和動作目錄沒能載入",
     "discardTitle": "放棄未儲存的改動？",
     "discardText": "離開後這次的改動不會保留。",
     "discard": "放棄改動",
     "notFound": "這個工作流不存在或已被刪除",
-    "loadFailed": "工作流沒有加載出來",
+    "loadFailed": "工作流沒能載入",
     "savedDisabled": "已儲存為 v{{version}}，觸發器已停用",
-    "saveBeforeEnable": "先儲存改動再啟用"
+    "saveBeforeEnable": "先儲存改動再啟用",
+    "addStep": "新增步驟",
+    "discardRun": "放棄改動並執行",
+    "staleTitle": "覆蓋 v{{version}}？",
+    "staleText": "你編輯期間有人儲存了 v{{version}}，儲存會用你的草稿替換它。",
+    "staleConfirm": "仍然儲存"
   },
   "canvas": {
     "label": "工作流畫布",
@@ -232,7 +234,7 @@
   "runs": {
     "title": "執行記錄",
     "total": "共 {{count}} 次",
-    "failed": "執行記錄沒有加載出來",
+    "failed": "執行記錄沒能載入",
     "empty": "還沒有執行過",
     "status": "狀態",
     "trigger": "觸發",
@@ -244,10 +246,10 @@
     "title": "執行工作流",
     "incident": "關聯事件編號",
     "incidentTip": "步驟可以用 {{example}} 讀這個事件",
-    "unsaved": "未儲存的改動不參與這次執行",
+    "unsaved": "執行的是已儲存的版本，未儲存的改動會被丟棄",
     "notFound": "這次執行不存在",
-    "loadFailed": "執行記錄沒有加載出來",
-    "versionFailed": "這次執行所用的版本沒有加載出來",
+    "loadFailed": "執行記錄沒能載入",
+    "versionFailed": "這次執行所用的版本沒能載入",
     "back": "返回工作流",
     "number": "執行 #{{id}}",
     "edit": "編輯",
@@ -258,7 +260,8 @@
     "cancelConfirm": "取消執行",
     "cancelled": "已取消執行 #{{id}}",
     "cancelFailed": "沒能取消執行",
-    "openVersion": "檢視這次執行所用的版本"
+    "openVersion": "檢視這次執行所用的版本",
+    "badIncident": "事件編號是一個正整數，如 #12"
   },
   "detail": {
     "copy": "複製{{what}}",
@@ -305,12 +308,22 @@
     "action_unknown": "動作執行結果未知",
     "internal": "平台內部錯誤",
     "truncated_ref": "引用 {{ref}} 的值被截斷，沒有使用",
-    "unknownRefusal": "審批門拒絕了這個申請"
+    "unknownRefusal": "審批門拒絕了這個申請",
+    "on_behalf_restricted": "代為提交申請的帳號 {{on_behalf_of}} 已停用或需先修改密碼，動作沒有提交",
+    "agent_cancelled": "AI 分析已停止",
+    "stop": {
+      "max_duration": "到達時長上限",
+      "max_tokens": "輸出到達長度上限",
+      "model_error": "模型調用出錯",
+      "no_final_answer": "沒有給出最終回答",
+      "interrupted": "平台中斷",
+      "final_rejected": "結論多次未通過校驗"
+    }
   },
   "issue": {
     "bad_trigger": "觸發器設定不完整",
     "bad_interval": "間隔須在 5 到 10080 分鐘之間",
-    "bad_input_name": "輸入引數名只能用字母、數字和下劃線，最多 10 個",
+    "bad_input_name": "輸入參數名只能用字母、數字和底線，最多 10 個",
     "no_steps": "至少要有一個步驟",
     "too_many_steps": "步驟太多，最多 40 個",
     "bad_id": "步驟 ID 不合法",
@@ -320,11 +333,11 @@
     "required": "必填",
     "unknown_tool": "沒有這個工具",
     "unknown_action": "沒有這個動作",
-    "bad_param": "引數不合法",
+    "bad_param": "參數不合法",
     "unknown_channel": "這個通知管道不存在",
     "disabled_channel": "這個通知管道已停用，請先啟用它或換一個管道",
     "bad_op": "不認識的比較方式",
-    "bad_timeout": "超時須在 1 到 86400 秒之間",
+    "bad_timeout": "超時須是 1 到 86400 的整數秒",
     "bad_seconds": "秒數須在 1 到 86400 之間",
     "bad_edge": "連線不合法",
     "branch_required": "條件的出口要標明是或否",
@@ -335,14 +348,18 @@
     "unknown_ref": "引用的步驟不在它前面",
     "too_large": "定義太大",
     "too_deep": "巢狀層數太多",
-    "bad_timeout_ai": "AI 分析的超時須在 1 到 900 秒之間"
+    "bad_timeout_ai": "AI 分析的超時須在 1 到 900 秒之間",
+    "bad_json": "不是合法的 JSON",
+    "bad_args": "要填一個 JSON 物件",
+    "bad_concurrent": "併發上限須是 1 到 5 的整數",
+    "bad_dedupe": "去重須是 1 到 1440 的整數"
   },
   "versions": {
     "label": "版本歷史",
     "current": "當前版本",
     "restore": "恢復為草稿",
     "back": "回到草稿",
-    "failed": "這個版本沒有加載出來",
+    "failed": "這個版本沒能載入",
     "restored": "已將 v{{version}} 載入草稿，儲存後生效"
   },
   "templates": {
@@ -362,6 +379,7 @@
     "saveTitle": "儲存為 v{{version}}？",
     "saveText": "這個工作流正在啟用中。儲存後要麼以你的名義繼續執行新定義，要麼停用觸發器。",
     "saveDisable": "儲存並停用觸發器",
-    "saveKeep": "儲存為 v{{version}} 並繼續啟用"
+    "saveKeep": "儲存為 v{{version}} 並繼續啟用",
+    "stepIssue": "{{step}}：{{issue}}"
   }
 }

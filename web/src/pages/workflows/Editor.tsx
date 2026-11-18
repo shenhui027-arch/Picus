@@ -1,13 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { applyEdgeChanges, applyNodeChanges, ReactFlowProvider, useReactFlow, type Connection, type EdgeChange, type NodeChange } from '@xyflow/react';
-import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, History } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, History, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { useHoldLinks } from '../../lib/leave';
+import { useLeaveGuard } from '../../lib/leave';
 import { useMe } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Spinner, Switch, toast, Tooltip, useKept } from '../../ui';
+import {
+  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton, Spinner, Switch, toast, Tooltip, useKept,
+} from '../../ui';
 import { cx } from '../../ui/cx';
 import { useCanOperate } from '../actions/parts';
 import {
@@ -48,7 +50,7 @@ const nodeElement = (id: string) => document.querySelector<HTMLElement>(`.react-
 function Palette({ onAdd }: { onAdd: (type: StepType) => void }) {
   const { t } = useTranslation('workflows');
   return (
-    <aside aria-label={t('editor.palette')} className="flex w-[164px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-panel-2 bg-sidebar px-2.5 py-3">
+    <aside aria-label={t('editor.palette')} className="flex w-[164px] shrink-0 max-md:hidden flex-col gap-0.5 overflow-y-auto border-r border-panel-2 bg-sidebar px-2.5 py-3">
       <h2 className="m-0 px-2 pb-1.5 text-xs font-semibold text-dim">{t('editor.palette')}</h2>
       {stepTypes.map(type => (
         <Tooltip key={type} content={t(`typeTip.${type}`)} side="right">
@@ -67,11 +69,31 @@ function Palette({ onAdd }: { onAdd: (type: StepType) => void }) {
   );
 }
 
+/** On a narrow screen the palette folds into this menu at the top left of the canvas; a pick goes after the selected card. */
+function AddStepMenu({ onAdd }: { onAdd: (type: StepType) => void }) {
+  const { t } = useTranslation('workflows');
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" className="absolute left-4 top-3 z-10 shadow-lg shadow-black/30 md:hidden"><Plus size={14} aria-hidden />{t('editor.addStep')}</Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {stepTypes.map(type => (
+          <DropdownMenuItem key={type} onSelect={() => onAdd(type)}><TypeMark type={type} size="sm" />{t(`type.${type}`)}</DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** Problems that belong to no card (no steps, a loop), and a way to step through the cards that have some. */
 function IssuesBar({ issues, onFocus }: { issues: Issue[]; onFocus: (issue: Issue) => void }) {
   const { t } = useTranslation('workflows');
   const text = useIssueText();
   const [index, setIndex] = useState(0);
+  // A new set of issues (a save tried again, one fixed) starts over from the first, where the editor put the focus.
+  const [counted, setCounted] = useState(issues);
+  if (counted !== issues) { setCounted(issues); setIndex(0); }
   const kept = useKept(issues.length ? issues : null) ?? [];
   const graph = kept.filter(issue => !issue.step && !issue.field);
   const located = kept.filter(issue => issue.step || issue.field);
@@ -99,12 +121,19 @@ function IssuesBar({ issues, onFocus }: { issues: Issue[]; onFocus: (issue: Issu
 interface Edits { content: boolean; layout: boolean; name: boolean }
 const clean: Edits = { content: false, layout: false, name: false };
 
+const draftOf = (def: Definition, name: string, description: string) => ({
+  ...toFlow(def),
+  runLimits: { max_concurrent: def.max_concurrent, dedupe_minutes: def.dedupe_minutes } as RunLimits,
+  name,
+  description,
+});
+
 function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | null; workflowID: number | null; template: Template | null }) {
   const { t } = useTranslation('workflows');
   const navigate = useNavigate();
   const client = useQueryClient();
   const flow = useReactFlow<WfNode, WfEdge>();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const canOperate = useCanOperate();
   const isAdmin = useMe().data?.role === 'admin';
   const catalog = useCatalog();
@@ -113,29 +142,29 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const setEnabled = useSetEnabled();
   const startRun = useStartRun(workflowID);
 
-  // The draft starts once: from the saved definition, or a template, or blank; later fetches of the workflow do not overwrite edits.
-  const [initial] = useState(() => {
-    const def = workflow?.definition ?? template?.definition ?? emptyDefinition();
-    return {
-      ...toFlow(def),
-      runLimits: { max_concurrent: def.max_concurrent, dedupe_minutes: def.dedupe_minutes },
-      name: workflow?.name ?? template?.name ?? t('editor.newName'),
-      description: workflow?.description ?? template?.description ?? '',
-    };
-  });
+  // The draft: from the saved definition, or a template, or blank.
+  const [initial] = useState(() => draftOf(
+    workflow?.definition ?? template?.definition ?? emptyDefinition(),
+    workflow?.name ?? template?.name ?? t('editor.newName'),
+    workflow?.description ?? template?.description ?? '',
+  ));
   const [nodes, setNodes] = useState<WfNode[]>(initial.nodes);
   const [edges, setEdges] = useState<WfEdge[]>(initial.edges);
   const [name, setName] = useState(initial.name);
+  const [description, setDescription] = useState(initial.description);
   const [runLimits, setRunLimits] = useState<RunLimits>(initial.runLimits);
+  /** The saved version the draft was taken from. */
+  const [base, setBase] = useState(workflow?.version ?? 0);
   // A template is a draft nobody has saved yet.
   const [edits, setEdits] = useState<Edits>(template ? { ...clean, content: true } : clean);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [nameBad, setNameBad] = useState(0);
   const [runsOpen, setRunsOpen] = useState(false);
   const [runDialog, setRunDialog] = useState<{ key: number; open: boolean } | null>(null);
-  const [leaving, setLeaving] = useState<string | null>(null);
+  const [confirmRun, setConfirmRun] = useState(false);
   const [enabling, setEnabling] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [viewing, setViewing] = useState<number | null>(() => (workflowID !== null && Number(params.get('version'))) || null);
   const version = useVersion(workflowID ?? 0, workflowID === null ? null : viewing);
   const nameField = useRef<HTMLInputElement>(null);
@@ -150,9 +179,21 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const definition = useMemo(() => fromFlow(nodes, edges, runLimits), [nodes, edges, runLimits]);
   const trigger = definition.trigger;
 
-  // Leaving with unsaved edits asks first: the browser for a reload or a closed tab, the page for a link inside the app.
-  useHoldLinks(dirty && canOperate, setLeaving);
-  const go = (to: string) => (dirty && canOperate ? setLeaving(to) : navigate(to));
+  // Someone saved a newer version (seen on a refetch): a draft with nothing unsaved follows it; one with edits keeps them, and saving asks first.
+  if (workflow?.definition && workflow.version !== base && !dirty) {
+    const next = draftOf(workflow.definition, workflow.name, workflow.description);
+    setBase(workflow.version);
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setName(next.name);
+    setDescription(next.description);
+    setRunLimits(next.runLimits);
+    setIssues([]);
+  }
+  const stale = !!workflow && workflow.version !== base;
+
+  // Leaving with unsaved edits asks first: the browser for a reload or a closed tab, the router for any move to another page.
+  const leave = useLeaveGuard(dirty && canOperate);
 
   const selectedNodes = nodes.filter(node => node.selected);
   const selected = selectedNodes.length === 1 ? selectedNodes[0] : null;
@@ -171,7 +212,10 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     }
     return counts;
   }, [issues, nodeIDs]);
-  const liveIssues = issues.filter(issue => !issue.step || nodes.some(node => node.id === issue.step));
+  const liveIssues = useMemo(() => {
+    const ids = new Set(nodeIDs.split('\n'));
+    return issues.filter(issue => !issue.step || ids.has(issue.step));
+  }, [issues, nodeIDs]);
 
   const selectOnly = useCallback((id: string | null) => setNodes(current => current.map(node => (node.selected === (node.id === id) ? node : { ...node, selected: node.id === id }))), []);
 
@@ -249,6 +293,12 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
 
   const deleteEdge = useCallback((id: string) => { setEdges(current => current.filter(edge => edge.id !== id)); mark('content'); }, [mark]);
 
+  /** Shows a saved version over the draft, or (null) the draft again; a `?version=` that opened one goes with it. */
+  const view = (next: number | null) => {
+    setViewing(next);
+    if (next === null && params.has('version')) setParams(current => { current.delete('version'); return current; }, { replace: true });
+  };
+
   /** Loads a saved version into the draft; it takes effect only once saved. */
   const restore = (def: Definition) => {
     const next = toFlow(def);
@@ -258,7 +308,14 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     setIssues([]);
     mark('content');
     toast({ title: t('versions.restored', { version: viewing }), tone: 'ok' });
-    setViewing(null);
+    view(null);
+  };
+
+  /** The trigger's run limits changed: their issues are taken as dealt with. */
+  const changeLimits = (next: RunLimits) => {
+    setRunLimits(next);
+    mark('content');
+    setIssues(current => current.filter(issue => issue.step !== '' || (issue.field !== 'max_concurrent' && issue.field !== 'dedupe_minutes') || next[issue.field] === runLimits[issue.field]));
   };
 
   /** Adds a step: where it was dropped, or after the selected card (and connected to it). */
@@ -314,16 +371,25 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     const handlers = {
       onSuccess: (result: Workflow) => {
         setEdits(clean);
+        setBase(result.version);
         setIssues([]);
         setConfirmSave(false);
         client.setQueryData<Workflow>(['workflows', 'one', result.id], { ...result, definition: result.definition ?? definition });
         const changed = !workflow || result.version !== workflow.version;
         const title = !changed ? t('editor.saved') : input.keep_enabled === false ? t('editor.savedDisabled', { version: result.version }) : t('editor.savedVersion', { version: result.version });
         toast({ title, tone: 'ok' });
-        if (!saved) navigate(`/workflows/${result.id}`, { replace: true, state: { created: true } });
+        // The draft goes along to its new address: nothing is left behind to ask about.
+        if (!saved) {
+          leave.pass();
+          void navigate(`/workflows/${result.id}`, { replace: true, state: { created: true } });
+        }
       },
       onError: (error: Error) => {
-        if (error instanceof ApiError && error.code === 'workflows.confirm_enabled_required') { setConfirmSave(true); return; }
+        // Someone enabled it meanwhile: the confirmation compares against what runs now, so that is fetched first.
+        if (error instanceof ApiError && error.code === 'workflows.confirm_enabled_required') {
+          void client.refetchQueries({ queryKey: ['workflows', 'one', workflowID], exact: true }).then(() => setConfirmSave(true));
+          return;
+        }
         setConfirmSave(false);
         if (error instanceof ApiError && error.code === 'workflows.invalid' && Array.isArray(error.details?.issues)) showIssues(error.details.issues as Issue[]);
         else if (error instanceof ApiError && (error.code === 'workflows.name_required' || error.code === 'workflows.name_too_long')) {
@@ -336,8 +402,9 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     else create.mutate(input, handlers);
   };
 
-  const save = () => {
-    if (!canSave || create.isPending || update.isPending) return;
+  /** `overwrite`: the person has agreed to replace a version someone else saved while they edited. */
+  const save = (overwrite = false) => {
+    if (!canSave || viewing !== null || create.isPending || update.isPending) return;
     const trimmed = name.trim();
     if (!trimmed || [...trimmed].length > limits.name) {
       setNameBad(count => count + 1);
@@ -346,36 +413,60 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     }
     const local = localIssues(definition, catalog.data);
     if (local.length) { showIssues(local); return; }
+    if (stale && !overwrite) { setConfirmOverwrite(true); return; }
     // A new definition of an enabled workflow would run unattended: the person says whether it stays on. Moved cards are not new.
     if (saved && enabled && (!savedDefinition || contentOf(definition) !== contentOf(savedDefinition))) { setConfirmSave(true); return; }
-    send({ name: trimmed, description: initial.description, definition });
+    send({ name: trimmed, description, definition });
   };
 
-  // Ctrl/Cmd + S saves.
+  // Ctrl/Cmd + S saves. A field that takes its value on leaving (a tag being typed) is left first, then taken back.
   const saveRef = useRef(save);
   saveRef.current = save;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveRef.current(); }
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && panel.current?.contains(active)) {
+        active.blur();
+        active.focus({ preventScroll: true });
+        requestAnimationFrame(() => saveRef.current());
+      } else saveRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // The saved version's trigger decides what a manual run asks for.
+  // The saved version decides what a manual run asks for: its inputs, and an incident when the trigger or a step reads one.
   const savedTrigger = workflow?.definition?.trigger ?? workflow?.trigger;
   const runInputs = savedTrigger?.type === 'manual' ? savedTrigger.inputs ?? [] : [];
-  const runAsks = runInputs.length > 0 || savedTrigger?.type === 'incident';
+  const readsIncident = savedTrigger?.type === 'incident' || JSON.stringify(workflow?.definition?.steps ?? []).includes('trigger.incident.');
+  const runAsks = runInputs.length > 0 || readsIncident;
   const start = (input: { inputs: Record<string, string>; incident_id?: number }) => {
     startRun.mutate(input, {
-      onSuccess: run => { setRunDialog(current => current && { ...current, open: false }); go(`/workflows/${run.workflow_id || workflowID}/runs/${run.id}`); },
-      onError: error => { if (!runDialog?.open) toast({ title: t('editor.runFailed'), description: error.message, tone: 'bad' }); },
+      onSuccess: run => {
+        setRunDialog(current => current && { ...current, open: false });
+        // Unsaved edits were given up before the run started (the run dialog or the confirmation said so).
+        leave.pass();
+        void navigate(`/workflows/${run.workflow_id || workflowID}/runs/${run.id}`);
+      },
+      onError: error => {
+        // The saved version cannot run as it is (a channel switched off meanwhile): its problems are marked on the canvas.
+        const invalid = error instanceof ApiError && error.code === 'workflows.invalid' && Array.isArray(error.details?.issues);
+        if (invalid) {
+          setRunDialog(current => current && { ...current, open: false });
+          view(null);
+          showIssues(error.details!.issues as Issue[]);
+        }
+        if (invalid || !runDialog?.open) toast({ title: t('editor.runFailed'), description: error.message, tone: 'bad' });
+      },
     });
   };
   const run = () => {
     if (!saved) return;
     startRun.reset();
     if (runAsks) setRunDialog({ key: Date.now(), open: true });
+    else if (dirty) setConfirmRun(true);
     else start({ inputs: {} });
   };
 
@@ -390,7 +481,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
 
   const primarySave = dirty || !saved;
   const saveButton = (
-    <Button variant={primarySave ? 'primary' : 'secondary'} disabled={!canSave || create.isPending || update.isPending} onClick={save}>
+    <Button variant={primarySave ? 'primary' : 'secondary'} disabled={!canSave || viewing !== null || create.isPending || update.isPending} onClick={() => save()}>
       {(create.isPending || update.isPending) && !confirmSave && <Spinner />}{t('editor.save')}
     </Button>
   );
@@ -407,7 +498,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   return (
     <div className="flex h-full min-h-[560px] flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-panel-2 px-5 py-2.5">
-        <IconButton label={t('editor.back')} onClick={() => go('/workflows')} className="size-8"><ArrowLeft size={16} aria-hidden /></IconButton>
+        <IconButton label={t('editor.back')} onClick={() => void navigate('/workflows')} className="size-8"><ArrowLeft size={16} aria-hidden /></IconButton>
         <input
           ref={nameField} key={nameBad} aria-label={t('form.name')} value={name} readOnly={readOnly} maxLength={limits.name}
           onChange={event => { setName(event.target.value); mark('name'); if (nameBad) setNameBad(0); }}
@@ -417,7 +508,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
             nameBad > 0 && 'ui-shake',
           )}
         />
-        {workflow && <VersionMenu workflowID={workflow.id} current={workflow.version} viewing={viewing} onView={next => { setViewing(next === workflow.version && !dirty ? null : next); }} />}
+        {workflow && <VersionMenu workflowID={workflow.id} current={workflow.version} viewing={viewing} onView={next => view(next === workflow.version && !dirty ? null : next)} />}
         {workflow && savedTrigger && savedTrigger.type !== 'manual' && (
           isAdmin ? blocked(
             <label className="ml-1 inline-flex cursor-pointer items-center gap-2 text-[13px] text-muted">
@@ -452,12 +543,20 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
           {viewing !== null && (
             version.data?.definition ? (
               <VersionView
-                key={viewing} version={version.data} definition={version.data.definition} catalog={catalog.data} current={false}
-                onClose={() => setViewing(null)} onRestore={() => restore(version.data!.definition!)}
+                key={viewing} version={version.data} definition={version.data.definition} catalog={catalog.data}
+                restorable={canOperate && !(viewing === workflow?.version && !dirty)}
+                onClose={() => view(null)} onRestore={() => restore(version.data!.definition!)}
               />
             ) : (
               <div className="grid h-full place-items-center">
-                {version.isError ? <EmptyState tone="bad" title={t('versions.failed')} action={<Button size="sm" onClick={() => setViewing(null)}>{t('versions.back')}</Button>}>{version.error.message}</EmptyState> : <Spinner size={18} />}
+                {version.isError ? (
+                  <EmptyState
+                    tone="bad" title={t('versions.failed')}
+                    action={<span className="flex gap-2"><Button size="sm" onClick={() => void version.refetch()}>{t('retry')}</Button><Button size="sm" onClick={() => view(null)}>{t('versions.back')}</Button></span>}
+                  >
+                    {version.error.message}
+                  </EmptyState>
+                ) : <Spinner size={18} />}
               </div>
             )
           )}
@@ -469,6 +568,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
                 onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={isValidConnection}
                 onDeleteEdge={deleteEdge} onDrop={onDrop} onBeforeDelete={onBeforeDelete}
               >
+                {canOperate && <AddStepMenu onAdd={type => addStep(type)} />}
                 <IssuesBar issues={liveIssues} onFocus={focusIssue} />
               </Canvas>
               <aside
@@ -487,7 +587,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
                     <Inspector
                       node={shownNode} catalog={catalog.data} readOnly={readOnly}
                       issues={issues.filter(issue => (shownNode.id === TRIGGER ? !issue.step && !!issue.field : issue.step === shownNode.id))}
-                      limitsValue={runLimits} onLimits={value => { setRunLimits(value); mark('content'); }}
+                      limitsValue={runLimits} onLimits={changeLimits}
                       onStep={step => changeNode(shownNode.id, step, shownNode.type === 'step' ? shownNode.data.step : step)}
                       onTrigger={next => changeNode(TRIGGER, next, shownNode.type === 'trigger' ? shownNode.data.trigger : next)}
                       onDelete={() => deleteNode(shownNode.id)}
@@ -501,7 +601,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
         </div>
       </div>
 
-      <RunsDrawer workflowID={workflowID} open={runsOpen} onClose={() => setRunsOpen(false)} onNavigate={go} />
+      <RunsDrawer workflowID={workflowID} open={runsOpen} onClose={() => setRunsOpen(false)} />
       {runDialog && (
         <RunDialog
           key={runDialog.key} open={runDialog.open} inputs={runInputs} incident dirty={dirty}
@@ -513,11 +613,23 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
       <SaveEnabledDialog
         open={confirmSave} before={savedDefinition} after={definition} nextVersion={(workflow?.version ?? 0) + 1} catalog={catalog.data}
         pending={update.isPending} onClose={() => setConfirmSave(false)}
-        onChoose={keep => send({ name: name.trim(), description: initial.description, definition, keep_enabled: keep })}
+        onChoose={keep => send({ name: name.trim(), description, definition, keep_enabled: keep })}
       />
       <ConfirmDialog
-        open={leaving !== null} onOpenChange={open => { if (!open) setLeaving(null); }} title={t('editor.discardTitle')} confirm={t('editor.discard')}
-        onConfirm={() => { const to = leaving; setLeaving(null); setEdits(clean); if (to) navigate(to); }}
+        open={confirmOverwrite} onOpenChange={setConfirmOverwrite} title={t('editor.staleTitle', { version: workflow?.version ?? 0 })} confirm={t('editor.staleConfirm')}
+        onConfirm={() => { setConfirmOverwrite(false); save(true); }}
+      >
+        {t('editor.staleText', { version: workflow?.version ?? 0 })}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirmRun} onOpenChange={setConfirmRun} title={t('editor.discardTitle')} confirm={t('editor.discardRun')}
+        onConfirm={() => { setConfirmRun(false); start({ inputs: {} }); }}
+      >
+        {t('run.unsaved')}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={leave.held} onOpenChange={open => { if (!open) leave.stay(); }} title={t('editor.discardTitle')} confirm={t('editor.discard')}
+        onConfirm={leave.leave}
       >
         {t('editor.discardText')}
       </ConfirmDialog>
@@ -534,8 +646,12 @@ export function EditorPage() {
   const workflowID = id === 'new' ? null : Number(id) || null;
   const workflow = useWorkflow(workflowID);
   const state = location.state as { created?: boolean; template?: Template } | null;
-  const session = useRef(id);
-  if (session.current !== id && !state?.created) session.current = id;
+  // A fresh editor for every other workflow; only the move a first save makes (new -> its id) keeps the draft that was saved.
+  const session = useRef({ id, key: 0 });
+  if (session.current.id !== id) {
+    const firstSave = session.current.id === 'new' && !!state?.created;
+    session.current = { id, key: firstSave ? session.current.key : session.current.key + 1 };
+  }
 
   if (workflowID !== null && workflow.isPending) {
     return (
@@ -561,7 +677,7 @@ export function EditorPage() {
   return (
     <ReactFlowProvider>
       <EditorBody
-        key={session.current} workflow={workflow.data ?? null} workflowID={workflowID}
+        key={session.current.key} workflow={workflow.data ?? null} workflowID={workflowID}
         template={workflowID === null ? state?.template ?? null : null}
       />
     </ReactFlowProvider>

@@ -1,7 +1,6 @@
 {
   "title": "工作流",
   "create": "新建工作流",
-  "readOnly": "只读账号不能新建或修改工作流",
   "retry": "重试",
   "loading": "正在载入",
   "cancel": "取消",
@@ -21,7 +20,7 @@
     "deleteTitle": "删除「{{name}}」？",
     "deleteText": "它的全部版本和运行记录会一并删除，不能恢复；已经提交的审批申请不受影响。",
     "deleteConfirm": "删除",
-    "failed": "工作流列表没有加载出来",
+    "failed": "工作流列表没能载入",
     "empty": "还没有工作流",
     "enabledToast": "已启用「{{name}}」",
     "disabledToast": "已停用「{{name}}」",
@@ -177,7 +176,6 @@
   "form": {
     "optional": "（可选）",
     "unset": "不设置",
-    "badJson": "不是合法的 JSON",
     "name": "名称",
     "more": "其他",
     "timeout": "超时（秒）",
@@ -201,7 +199,6 @@
     "nextIssue": "下一处问题",
     "newName": "新工作流",
     "namePlaceholder": "工作流名称",
-    "invalid": "有 {{count}} 处需要修改才能保存",
     "savedVersion": "已保存为 v{{version}}",
     "saved": "已保存",
     "saveFailed": "保存失败",
@@ -213,14 +210,19 @@
     "run": "运行",
     "enabledNeedsAdmin": "已启用的工作流只有管理员可以保存",
     "saveFirst": "先保存再运行",
-    "catalogFailed": "工具和动作目录没有加载出来",
+    "catalogFailed": "工具和动作目录没能载入",
     "discardTitle": "放弃未保存的改动？",
     "discardText": "离开后这次的改动不会保留。",
     "discard": "放弃改动",
     "notFound": "这个工作流不存在或已被删除",
-    "loadFailed": "工作流没有加载出来",
+    "loadFailed": "工作流没能载入",
     "savedDisabled": "已保存为 v{{version}}，触发器已停用",
-    "saveBeforeEnable": "先保存改动再启用"
+    "saveBeforeEnable": "先保存改动再启用",
+    "addStep": "添加步骤",
+    "discardRun": "放弃改动并运行",
+    "staleTitle": "覆盖 v{{version}}？",
+    "staleText": "你编辑期间有人保存了 v{{version}}，保存会用你的草稿替换它。",
+    "staleConfirm": "仍然保存"
   },
   "canvas": {
     "label": "工作流画布",
@@ -232,7 +234,7 @@
   "runs": {
     "title": "运行记录",
     "total": "共 {{count}} 次",
-    "failed": "运行记录没有加载出来",
+    "failed": "运行记录没能载入",
     "empty": "还没有运行过",
     "status": "状态",
     "trigger": "触发",
@@ -244,10 +246,10 @@
     "title": "运行工作流",
     "incident": "关联事件编号",
     "incidentTip": "步骤可以用 {{example}} 读这个事件",
-    "unsaved": "未保存的改动不参与这次运行",
+    "unsaved": "运行的是已保存的版本，未保存的改动会被丢弃",
     "notFound": "这次运行不存在",
-    "loadFailed": "运行记录没有加载出来",
-    "versionFailed": "这次运行所用的版本没有加载出来",
+    "loadFailed": "运行记录没能载入",
+    "versionFailed": "这次运行所用的版本没能载入",
     "back": "返回工作流",
     "number": "运行 #{{id}}",
     "edit": "编辑",
@@ -258,7 +260,8 @@
     "cancelConfirm": "取消运行",
     "cancelled": "已取消运行 #{{id}}",
     "cancelFailed": "没能取消运行",
-    "openVersion": "查看这次运行所用的版本"
+    "openVersion": "查看这次运行所用的版本",
+    "badIncident": "事件编号是一个正整数，如 #12"
   },
   "detail": {
     "copy": "复制{{what}}",
@@ -305,7 +308,17 @@
     "action_unknown": "动作执行结果未知",
     "internal": "平台内部错误",
     "truncated_ref": "引用 {{ref}} 的值被截断，没有使用",
-    "unknownRefusal": "审批门拒绝了这个申请"
+    "unknownRefusal": "审批门拒绝了这个申请",
+    "on_behalf_restricted": "代为提交申请的账号 {{on_behalf_of}} 已停用或需先修改密码，动作没有提交",
+    "agent_cancelled": "AI 分析已停止",
+    "stop": {
+      "max_duration": "到达时长上限",
+      "max_tokens": "输出到达长度上限",
+      "model_error": "模型调用出错",
+      "no_final_answer": "没有给出最终回答",
+      "interrupted": "平台中断",
+      "final_rejected": "结论多次未通过校验"
+    }
   },
   "issue": {
     "bad_trigger": "触发器设置不完整",
@@ -324,7 +337,7 @@
     "unknown_channel": "这个通知渠道不存在",
     "disabled_channel": "这个通知渠道已停用，请先启用它或换一个渠道",
     "bad_op": "不认识的比较方式",
-    "bad_timeout": "超时须在 1 到 86400 秒之间",
+    "bad_timeout": "超时须是 1 到 86400 的整数秒",
     "bad_seconds": "秒数须在 1 到 86400 之间",
     "bad_edge": "连线不合法",
     "branch_required": "条件的出口要标明是或否",
@@ -335,14 +348,18 @@
     "unknown_ref": "引用的步骤不在它前面",
     "too_large": "定义太大",
     "too_deep": "嵌套层数太多",
-    "bad_timeout_ai": "AI 分析的超时须在 1 到 900 秒之间"
+    "bad_timeout_ai": "AI 分析的超时须在 1 到 900 秒之间",
+    "bad_json": "不是合法的 JSON",
+    "bad_args": "要填一个 JSON 对象",
+    "bad_concurrent": "并发上限须是 1 到 5 的整数",
+    "bad_dedupe": "去重须是 1 到 1440 的整数"
   },
   "versions": {
     "label": "版本历史",
     "current": "当前版本",
     "restore": "恢复为草稿",
     "back": "回到草稿",
-    "failed": "这个版本没有加载出来",
+    "failed": "这个版本没能载入",
     "restored": "已将 v{{version}} 载入草稿，保存后生效"
   },
   "templates": {
@@ -362,6 +379,7 @@
     "saveTitle": "保存为 v{{version}}？",
     "saveText": "这个工作流正在启用中。保存后要么以你的名义继续运行新定义，要么停用触发器。",
     "saveDisable": "保存并停用触发器",
-    "saveKeep": "保存为 v{{version}} 并继续启用"
+    "saveKeep": "保存为 v{{version}} 并继续启用",
+    "stepIssue": "{{step}}：{{issue}}"
   }
 }

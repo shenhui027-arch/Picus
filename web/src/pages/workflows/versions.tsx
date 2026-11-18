@@ -56,11 +56,12 @@ export function VersionMenu({ workflowID, current, viewing, onView }: { workflow
 }
 
 /** One saved version, read-only: its graph and, for a picked card, its settings; it can be loaded into the draft. */
-export function VersionView({ version, definition, catalog, current, onRestore, onClose }: {
+export function VersionView({ version, definition, catalog, restorable, onRestore, onClose }: {
   version: Version;
   definition: Definition;
   catalog: Catalog | undefined;
-  current: boolean;
+  /** Whether it may be loaded into the draft: someone who edits, and not the version the draft already is. */
+  restorable: boolean;
   onRestore: () => void;
   onClose: () => void;
 }) {
@@ -83,7 +84,7 @@ export function VersionView({ version, definition, catalog, current, onRestore, 
           <span className="font-semibold tabular-nums">v{version.version}</span>
           <span className="text-muted">{version.created_by}</span>
           <Ago at={version.created_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />
-          {!current && <Button size="sm" className="ml-1" onClick={onRestore}><RotateCcw size={13} aria-hidden />{t('versions.restore')}</Button>}
+          {restorable && <Button size="sm" className="ml-1" onClick={onRestore}><RotateCcw size={13} aria-hidden />{t('versions.restore')}</Button>}
           <IconButton label={t('versions.back')} onClick={onClose}><X size={15} aria-hidden /></IconButton>
         </div>
       </Canvas>
