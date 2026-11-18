@@ -23,7 +23,7 @@ skopeo copy --all "oci-archive:edge/picus-edge-$ev-oci.tar" "docker://$image:$ev
 docker buildx imagetools inspect "$image:$ev"
 ```
 
-平台按部署文档用 `--registry registry.example.com` 安装时，`edge.image` 留空即可使用上面推送的标签。要固定索引摘要，可将 `edge.image` 设为 `registry.example.com/picus/picus-edge@sha256:<摘要>`，然后执行 `sh /opt/picus/install.sh apply`。私有仓库要认证时需给集群配置拉取凭据。
+平台按部署文档用 `--registry registry.example.com` 安装时，`edge.image` 留空即可使用上面推送的标签。要固定索引摘要，可将 `edge.image` 设为 `registry.example.com/picus/picus-edge@sha256:<摘要>`，然后执行 `sudo sh /opt/picus/install.sh apply`。私有仓库要认证时需给集群配置拉取凭据。
 
 **直接导入每个节点的容器运行时**。把对应架构的归档拷到节点上，根据运行时选一条命令。新增节点也要导入。
 
@@ -125,9 +125,14 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 
 ## 升级
 
-平台升级后，现有 DaemonSet 继续使用已部署的 Edge。需要升级 Edge 时，先推送或导入目标版本的镜像，再将 DaemonSet 中 `edge` 容器的 `image` 设为实际的镜像引用。推到内网仓库时，使用 `registry.example.com/picus/picus-edge:<Edge 版本>`，也可以固定多架构索引摘要。直接导入节点时，使用 `docker.io/picus/picus-edge:<Edge 版本>`。
+平台升级后，现有 DaemonSet 继续使用已部署的 Edge。需要升级 Edge 时，离线环境先按 [离线安装](#离线安装导入-edge-镜像) 推送或导入目标版本的镜像，再把 DaemonSet 中 `edge` 容器的镜像换成实际的引用：推到内网仓库时用 `registry.example.com/picus/picus-edge:<Edge 版本>`（可固定多架构索引摘要），直接导入节点时用 `docker.io/picus/picus-edge:<Edge 版本>`。
 
-可以先更新平台的 `edge.image` 并执行 `sh /opt/picus/install.sh apply`，再下载新清单，核对其中的镜像后执行 `kubectl apply -f picus-edge.yaml`、`kubectl -n picus-edge rollout status daemonset/picus-edge`。DaemonSet 会滚动更新。主机版见后续 Edge 升级一节。
+```bash
+kubectl -n picus-edge set image daemonset/picus-edge edge='<镜像引用>'
+kubectl -n picus-edge rollout status daemonset/picus-edge
+```
+
+也可以先更新平台的 `edge.image`、执行 `sudo sh /opt/picus/install.sh apply`，再下载新清单，核对镜像后 `kubectl apply -f picus-edge.yaml`。节点的 hostPath 状态目录 `/var/lib/picus-edge-k8s` 保留设备凭据，Pod 重建后沿用；清单以 `maxUnavailable: 1` 控制滚动更新。主机版流程见 [Edge 升级](部署.md#edge-升级)。
 
 ## 卸载
 
