@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, StrictMode, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
 import { AppShell } from './app/AppShell';
 import { allNavItems } from './app/nav';
 import { isPasswordChangeRequired } from './lib/api';
@@ -49,18 +49,24 @@ function App() {
   );
 }
 
+// A data router, so a page with unsaved edits can hold any move away (links, navigate(), back and forward): see lib/leave.ts.
+const router = createBrowserRouter([{
+  path: '*',
+  element: (
+    // Until the first translations arrive there is no text to show, so the fallback is blank.
+    <Suspense fallback={<div role="status" className="h-full" />}>
+      <TooltipProvider>
+        <App />
+      </TooltipProvider>
+      <Toaster />
+    </Suspense>
+  ),
+}]);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        {/* Until the first translations arrive there is no text to show, so the fallback is blank. */}
-        <Suspense fallback={<div role="status" className="h-full" />}>
-          <TooltipProvider>
-            <App />
-          </TooltipProvider>
-          <Toaster />
-        </Suspense>
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   </StrictMode>,
 );

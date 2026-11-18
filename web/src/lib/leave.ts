@@ -1,32 +1,29 @@
 import { useEffect, useRef } from 'react';
+import { useBlocker } from 'react-router';
 
 /**
- * While there are unsaved edits, leaving asks first: the browser does it for a reload or a closed
- * tab, and a click on any link inside the app (the sidebar included) is held and handed to `onHold`.
- * The router here has no blocker (BrowserRouter), so the click is caught on the way down, before the
- * link's own handler.
+ * While `active` (there are unsaved edits), leaving asks first: the browser does it for a reload or
+ * a closed tab; a move to another page inside the app (a link, navigate(), back and forward) is held
+ * until the page answers with `stay` or `leave`. A move within the page (its query) goes through.
  */
-export function useHoldLinks(active: boolean, onHold: (to: string) => void) {
-  const hold = useRef(onHold);
-  hold.current = onHold;
+export function useLeaveGuard(active: boolean) {
+  const pass = useRef(false);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (pass.current) { pass.current = false; return false; }
+    return active && currentLocation.pathname !== nextLocation.pathname;
+  });
   useEffect(() => {
     if (!active) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
-    const onClick = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-      if (!link || (link.target && link.target !== '_self') || link.origin !== window.location.origin || link.hasAttribute('download')) return;
-      const to = link.pathname + link.search + link.hash;
-      if (to === window.location.pathname + window.location.search + window.location.hash) return;
-      event.preventDefault();
-      event.stopPropagation();
-      hold.current(to);
-    };
     window.addEventListener('beforeunload', warn);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('beforeunload', warn);
-      document.removeEventListener('click', onClick, true);
-    };
+    return () => window.removeEventListener('beforeunload', warn);
   }, [active]);
+  return {
+    /** A move away is waiting for the answer. */
+    held: blocker.state === 'blocked',
+    stay: () => blocker.reset?.(),
+    leave: () => blocker.proceed?.(),
+    /** Lets the next move through without asking: one the person already agreed to, or one that keeps the edits (a first save). */
+    pass: () => { pass.current = true; },
+  };
 }
