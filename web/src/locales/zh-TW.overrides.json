@@ -116,5 +116,12 @@
   },
   "restarts": {
     "sourceHint.backfill": "Edge 離線或沒有執行時發生，之後從系統日誌或事件流裡讀回"
+  },
+  "knowledge": {
+    "pack.pathPrefix": "路徑前綴",
+    "pack.mirror": "鏡像",
+    "import.formats": "支援 Markdown、純文字、Word（.docx）和 PDF",
+    "index.offTip": "有 GPU 的環境可以設定向量模型，加上按語意檢索",
+    "index.toSettings": "設定向量模型"
   }
 }

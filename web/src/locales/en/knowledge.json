@@ -13,6 +13,7 @@
     "export": "Export",
     "exporting": "Exporting",
     "upload": "Upload",
+    "uploadAgain": "Upload again",
     "checking": "Checking pack",
     "start": "Start import",
     "importing": "Importing",
@@ -25,6 +26,7 @@
     "conflictPaths": "Conflicts {{count}}",
     "failurePaths": "Failed {{count}}",
     "vectorsAdopt": "About {{percent}}% of vectors can be reused; the rest will be computed locally after import",
+    "vectorsAdoptSome": "Passages whose content is unchanged reuse the pack vectors; the rest will be computed locally after import",
     "vectorsNone": "This pack has no vectors; they will be computed locally after import",
     "vectorsDiscard": "Vectors will not be reused: {{reason}}. They will be computed locally after import",
     "vectorReasons": {
@@ -34,10 +36,11 @@
       "chunker_changed": "chunking rules changed"
     },
     "mirror": "Mirror",
-    "mirrorCount": "Delete {{count}} documents",
+    "mirrorCount_one": "Delete {{count, number}} document",
+    "mirrorCount_other": "Delete {{count, number}} documents",
     "permanentDelete": "These documents will be permanently deleted and cannot be recovered.",
     "resultDocuments": "New {{new}} · Updated {{updated}} · Skipped {{skipped}} · Conflicts {{conflicts}} · Failed {{failed}}",
-    "resultOther": "Deleted {{deleted}} · Repositories {{repos}} · Vectors inserted {{vectors_inserted}}",
+    "resultOther": "Deleted {{deleted, number}} · Vectors inserted {{vectors_inserted, number}}",
     "resultVectors": "Vectors: {{decision}}",
     "vectorDecision": {
       "adopt": "reused",
@@ -71,7 +74,8 @@
       "onPlain": "Semantic",
       "keywordOnly": "Keywords only",
       "related": "Similar meaning",
-      "partialTip": "{{n}} passages have no vector yet; those are searched by keyword only",
+      "partialTip_one": "{{count, number}} passage has no vector yet; it is searched by keyword only",
+      "partialTip_other": "{{count, number}} passages have no vector yet; those are searched by keyword only",
       "coverageTip": "{{percent}} of passages have a vector",
       "reranked": "Reranked",
       "rerank": {
@@ -88,6 +92,7 @@
       "none": "No documents yet",
       "noneNoAccess": "No documents yet. Ask an operator to import some.",
       "start": "Enter keywords to start searching",
+      "browse": "Browse these documents",
       "noResults": "No documents contain \"{{q}}\"",
       "semantic": {
         "timeout": "Semantic search did not answer in time; only keywords were searched",
@@ -139,7 +144,6 @@
       "needsReviewTip": "Documents not updated in over 180 days are marked as needing review.",
       "lastImported": "Last import"
     },
-    "tabsLabel": "Knowledge types",
     "filter": {
       "type": "Type",
       "all": "All",
@@ -249,7 +253,6 @@
     "pack_job_state": "The import job changed. Refresh or upload the pack again.",
     "pack_stopping": "The platform is stopping. Upload the pack again later.",
     "pack_job_not_found": "The import job does not exist or has expired",
-    "repo_offline": "This offline source came from an import pack and cannot be synced",
     "cross_site_refused": "The request came from a different site and was refused. Upload from the console instead.",
     "upload_too_large": "The upload is over 200 MiB. Import in smaller batches.",
     "not_multipart": "Upload files as multipart/form-data",
@@ -279,7 +282,7 @@
     "no_text": "The file has no searchable text",
     "parse_failed": "Couldn't parse the file. Make sure it isn't corrupted.",
     "save_failed": "Couldn't save the document because of a server error. Try again later.",
-    "reserved_path": "Paths starting with cases/incident- are kept for cases generated from incident postmortems. Choose another path.",
+    "reserved_path": "Paths starting with cases/incident-, cases/investigation- or repos/ are kept for postmortems, investigation findings and release notes. Choose another path.",
     "index_not_ready": "The vector index is not ready yet",
     "index_switch_pending": "Some chunks are still waiting to be embedded or retried; switch once they are done.",
     "index_switch_left_out": "{{left_out}} chunks were given up or are too slow for the service (at most {{allowed}} allowed). Use \"Retry failed items\" first, or check the embedding service.",
@@ -288,7 +291,17 @@
     "attr_too_long": "{{field}} can be at most 100 characters",
     "attr_invalid_text": "{{field}} cannot contain control characters",
     "invalid_verified": "Invalid verification date. Use YYYY-MM-DD, no later than today.",
-    "attrs_not_editable": "Attributes of repository files and cases generated from postmortems cannot be changed"
+    "attrs_not_editable": "Attributes of repository files and cases generated from postmortems cannot be changed",
+    "query_too_long": "The query is too long; at most 1,000 characters",
+    "graph_failed": "Graph build failed",
+    "graph_invalid": "Give a valid symbol name and filters",
+    "index_busy": "The indexer is busy. Try again shortly.",
+    "index_model_changed": "The vector model behind the index changed or cannot be confirmed; rebuild the index",
+    "index_not_configured": "Set up and enable a vector model first",
+    "index_not_confirmed": "The vector service address changed; confirm where to send content again",
+    "index_key_lost": "The vector service key cannot be read; save the key again",
+    "index_probe_failed": "A trial request to the vector service failed. Check the service and try again.",
+    "index_space_invalid": "Choose a valid index space"
   },
   "repos": {
     "title": "Code repositories",
@@ -349,8 +362,10 @@
       "interval": "Sync interval",
       "scope": "What to index",
       "scopeAll": "Whole repository",
-      "scopePaths": "{{count}} paths",
-      "scopeTypes": "{{count}} file types",
+      "scopePaths_one": "{{count, number}} path",
+      "scopePaths_other": "{{count, number}} paths",
+      "scopeTypes_one": "{{count, number}} file type",
+      "scopeTypes_other": "{{count, number}} file types",
       "include": "Include paths",
       "includePlaceholder": "Empty = whole repository",
       "listTip": "One per line, or separated by commas",
@@ -372,6 +387,7 @@
       "ok": "Version history available",
       "unsupported": "Version history unavailable: the server lacks {{missing}}",
       "failed": "Version history: the server could not be reached",
+      "failedReason": "Version history check failed: {{reason}}",
       "unchecked": "Version history: not checked",
       "check": "Check again"
     }
@@ -403,7 +419,8 @@
       "partial": "Partial {{percent}}",
       "ready": "Ready"
     },
-    "off": "Keyword search (base mode). Where a GPU is available, a vector model adds search by meaning",
+    "off": "Keyword search (base mode)",
+    "offTip": "Where a GPU is available, a vector model adds search by meaning",
     "toSettings": "Set up a vector model",
     "copy": "Copy",
     "copied": "Copied",
@@ -426,7 +443,8 @@
       "source": "Source"
     },
     "errors": "Recent errors",
-    "times": "{{n}} times",
+    "times_one": "{{count, number}} time",
+    "times_other": "{{count, number}} times",
     "dimensions": "{{n}} dims",
     "space": {
       "active": "Active",
@@ -459,6 +477,7 @@
       "rebuild": {
         "title": "Rebuild the vector index?",
         "body": "Every passage is sent again to {{host}}.",
+        "bodyPlain": "Every passage is sent again to the vector model.",
         "confirm": "Rebuild"
       },
       "switch": {

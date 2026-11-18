@@ -53,11 +53,18 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <Switch aria-label={t('pack.includeVectors')} checked={vectors && active} disabled={busy || !active} onCheckedChange={value => { vectorChanged.current = true; setVectors(value); }} />
           </label>
           <Field label={t('pack.passphrase')}>{control => <Input {...control} type="password" autoComplete="off" value={passphrase} onChange={event => setPassphrase(event.target.value)} disabled={busy} />}</Field>
-          {(error || index.isError) && <p role="alert" className="ui-reveal text-bad-text">{error || index.error?.message}</p>}
+          {/* Without the index state the pack goes out without vectors; the documents still export. */}
+          {index.isError && (
+            <div role="alert" className="ui-reveal flex items-center gap-2 text-bad-text">
+              <span className="min-w-0 flex-1">{index.error.message}</span>
+              <Button size="sm" onClick={() => void index.refetch()}>{t('retry')}</Button>
+            </div>
+          )}
+          {error && <p role="alert" className="ui-reveal text-bad-text">{error}</p>}
         </div>
         <DialogFooter>
           <Button disabled={busy} onClick={onClose}>{t('pack.cancel')}</Button>
-          <Button variant="primary" disabled={busy || selected.length === 0 || index.isPending || index.isError} onClick={() => void submit()}>
+          <Button variant="primary" disabled={busy || selected.length === 0 || index.isPending} onClick={() => void submit()}>
             {busy && <Spinner />}{t(busy ? 'pack.exporting' : 'pack.export')}
           </Button>
         </DialogFooter>

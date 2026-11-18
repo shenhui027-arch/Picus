@@ -1,8 +1,8 @@
-import { MoreHorizontal, Search } from 'lucide-react';
+import { MoreHorizontal, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
 import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
@@ -10,10 +10,13 @@ import { actionLink, AttrTags, needsReview, RowsSkeleton, TypeBadge, useDateForm
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
 import { ExportDialog } from './ExportDialog';
-import { PackImportDialog } from './PackImportDialog';
+import { PackImportDialog, PackImportWatcher } from './PackImportDialog';
 import { UnresolvedLinksDialog } from './UnresolvedLinksDialog';
 import { VectorIndexPanel } from './VectorIndexPanel';
 
+
+/** A stat whose value is still loading. */
+const statSkeleton = <span aria-hidden className="ui-skeleton inline-block h-5 w-12 rounded-md align-middle" />;
 
 /** Radix Select cannot hold an empty value, so "all types" is this stand-in. */
 const allTypes = 'all';
@@ -47,13 +50,20 @@ export function KnowledgeListPage() {
   const [input, setInput] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
-  // A type reached through the address (back, forward, a link) starts from its first page.
-  useEffect(() => setPage(1), [type]);
+  // Filters reached through the address (back, forward, a link) start from their first page.
+  useEffect(() => setPage(1), [type, attrs.service, attrs.environment]);
   const [importing, setImporting] = useState(false);
   const [pack, setPack] = useState<'export' | 'import' | null>(null);
+  // A pack import left running when its dialog closed; followed here until it ends.
+  const [packRunning, setPackRunning] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
   const [unresolved, setUnresolved] = useState(false);
   const list = useDocumentList({ type, q, page, ...attrs });
+  // A page emptied by a delete goes back to the last page that still has rows.
+  const lastPage = Math.max(1, Math.ceil((list.data?.total ?? 0) / listPageSize));
+  useEffect(() => {
+    if (list.data && !list.isPlaceholderData && page > lastPage) setPage(lastPage);
+  }, [list.data, list.isPlaceholderData, page, lastPage]);
 
   function chooseAttrs(change: Partial<AttrFilter>) {
     setParams(current => withParams(current, change));
@@ -96,20 +106,21 @@ export function KnowledgeListPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label={t('list.stats.documents')} value={s ? formatNumber(s.documents) : '—'} note={s ? t('list.stats.addedThisWeek', { count: s.added_this_week }) : undefined} />
-        <StatCard label={t('list.stats.chunks')} value={s ? formatNumber(s.chunks) : '—'} />
-        <StatCard label={t('list.stats.needsReview')} tip={t('list.stats.needsReviewTip')} value={s ? formatNumber(s.needs_review) : '—'} />
-        <StatCard label={t('list.stats.lastImported')} value={s?.last_imported_at ? date.dateTime(s.last_imported_at) : '—'} />
-      </div>
+      {stats.isError ? (
+        <div role="alert" className="flex items-center gap-3 rounded-[10px] border border-line bg-panel px-3.5 py-3 text-[13px] text-bad-text">
+          <span className="min-w-0 flex-1">{stats.error.message}</span>
+          <Button size="sm" onClick={() => void stats.refetch()}>{t('retry')}</Button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard label={t('list.stats.documents')} value={s ? formatNumber(s.documents) : statSkeleton} note={s ? t('list.stats.addedThisWeek', { count: s.added_this_week }) : undefined} />
+          <StatCard label={t('list.stats.chunks')} value={s ? formatNumber(s.chunks) : statSkeleton} />
+          <StatCard label={t('list.stats.needsReview')} tip={t('list.stats.needsReviewTip')} value={s ? formatNumber(s.needs_review) : statSkeleton} />
+          <StatCard label={t('list.stats.lastImported')} value={!s ? statSkeleton : s.last_imported_at ? <span className="text-base sm:text-xl">{date.dateTime(s.last_imported_at)}</span> : '—'} />
+        </div>
+      )}
 
       <VectorIndexPanel />
-
-      <nav aria-label={t('list.tabsLabel')} className="flex flex-wrap gap-1 border-b border-panel-2">
-        <span aria-current="page" className="inline-flex min-h-10 items-center gap-1.5 border-b-2 border-accent-fg px-3 text-sm font-semibold">
-          {t('list.stats.documents')} {s && <span className="font-normal text-dim">{formatNumber(s.documents)}</span>}
-        </span>
-      </nav>
 
       <div className="flex flex-wrap items-center gap-2">
         <FilterBox label={t('list.filter.type')}>
@@ -147,7 +158,10 @@ export function KnowledgeListPage() {
           <RowsSkeleton />
         ) : items.length === 0 ? (
           filtered ? (
-            <EmptyState title={t('list.empty.filtered')} />
+            <EmptyState
+              title={t('list.empty.filtered')}
+              action={<Button onClick={() => { setInput(''); setQ(''); setPage(1); setParams(current => withParams(current, { type: '', service: '', environment: '' })); }}>{t('docs.empty.clearType')}</Button>}
+            />
           ) : (
             <EmptyState
               title={canImport ? t('list.empty.none') : t('list.empty.noneNoAccess')}
@@ -193,7 +207,7 @@ export function KnowledgeListPage() {
                     </Td>
                     {canDelete && (
                       <Td className="py-2">
-                        {doc.repo_id == null && <Button size="sm" aria-label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>{t('list.delete')}</Button>}
+                        {doc.repo_id == null && <IconButton tone="danger" label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}><Trash2 size={15} aria-hidden /></IconButton>}
                       </Td>
                     )}
                   </Tr>
@@ -207,7 +221,8 @@ export function KnowledgeListPage() {
 
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {pack === 'export' && <ExportDialog onClose={() => setPack(null)} />}
-      {pack === 'import' && <PackImportDialog onClose={() => setPack(null)} />}
+      {pack === 'import' && <PackImportDialog onClose={running => { setPack(null); setPackRunning(running ?? null); }} />}
+      {pack !== 'import' && packRunning !== null && <PackImportWatcher id={packRunning} onEnd={() => setPackRunning(null)} />}
       {deleting && <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} />}
       {unresolved && <UnresolvedLinksDialog onClose={() => setUnresolved(false)} />}
     </Page>

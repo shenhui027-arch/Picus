@@ -77,7 +77,7 @@ export function DocumentPage() {
               ? <Link to={`/incidents/${data.incident_id}`} className={actionLink}>{t('document.fromReport', { id: data.report_id })}</Link>
               : <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>)}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
-            {canDelete && data.repo_id == null && <Button onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
+            {canDelete && data.repo_id == null && <Button variant="danger" onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
           </div>
         }
       />
@@ -87,8 +87,8 @@ export function DocumentPage() {
         )}
         {data.repo_id == null && <Attributes doc={data} onEdit={editable ? () => setDialog({ kind: 'edit', id: data.id }) : undefined} />}
         {/* Document metadata: facts about this file, not explanation. */}
-        <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
-          {t('updatedOn', { date: date.day(data.updated_at) })} · <span className="font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
+        <p className="mb-3 break-words border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
+          {t('updatedOn', { date: date.day(data.updated_at) })} · <span className="break-all font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
         </p>
         <DocumentBody doc={data} target={stale ? undefined : target} />
       </Panel>
@@ -120,8 +120,9 @@ function Attributes({ doc, onEdit }: { doc: KnowledgeDocument; onEdit?: () => vo
     },
   ];
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-x-5 gap-y-1.5">
-      <dl className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] leading-5">
+    // The button keeps the top right corner however the attributes wrap.
+    <div className="mb-2 flex items-start justify-between gap-3">
+      <dl className="m-0 flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] leading-5">
         {items.map(item => (
           <div key={item.key} className="flex items-center gap-1.5">
             <dt className="text-dim">{t(`attrs.${item.key}`)}</dt>
@@ -129,7 +130,7 @@ function Attributes({ doc, onEdit }: { doc: KnowledgeDocument; onEdit?: () => vo
           </div>
         ))}
       </dl>
-      {onEdit && <Button size="sm" className="ml-auto" onClick={onEdit}>{t('attrs.edit')}</Button>}
+      {onEdit && <Button size="sm" className="shrink-0" onClick={onEdit}>{t('attrs.edit')}</Button>}
     </div>
   );
 }

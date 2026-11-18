@@ -89,7 +89,7 @@ export function VectorIndexPanel() {
     if (!admin) return null;
     return (
       <p aria-hidden={!data} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted ${data ? '' : 'invisible'}`}>
-        {t('index.off')}
+        <span className="inline-flex items-center gap-1">{t('index.off')}<InfoTip>{t('index.offTip')}</InfoTip></span>
         <Link to="/settings/models" tabIndex={data ? undefined : -1} className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.toSettings')}</Link>
       </p>
     );
@@ -107,7 +107,7 @@ export function VectorIndexPanel() {
   const ask = (action: IndexAction, space?: IndexSpace) => {
     const config = embedding.data;
     const configured = config?.model_id != null ? [config.host, config.batch_model_id !== null ? config.batch_host : ''].filter(Boolean).join(' · ') : '';
-    setShown({ action, host: action === 'rebuild' && configured ? configured : (space ?? main)?.host ?? '' });
+    setShown({ action, host: action === 'rebuild' && configured ? configured : (space ?? main)?.host || data.pending?.host || '' });
     setConfirming({ action, space });
   };
   const submit = (action: IndexAction, space?: IndexSpace) => {
@@ -234,7 +234,7 @@ export function VectorIndexPanel() {
         pending={run.isPending}
         onConfirm={() => confirming && submit(confirming.action, confirming.space)}
       >
-        {t(`index.confirm.${shown.action}.body`, { host: shown.host })}
+        {shown.action === 'rebuild' && !shown.host ? t('index.confirm.rebuild.bodyPlain') : t(`index.confirm.${shown.action}.body`, { host: shown.host })}
       </ConfirmDialog>
     </Panel>
   );
@@ -425,7 +425,7 @@ function ErrorList({ errors, timezone }: { errors: VectorIndex['errors']; timezo
               </ul>
             )}
           </div>
-          <span className="shrink-0 text-xs tabular-nums text-muted">{t('index.times', { n: item.count })}</span>
+          <span className="shrink-0 text-xs tabular-nums text-muted">{t('index.times', { count: item.count })}</span>
           <Ago at={item.last_at} timezone={timezone} className="w-16 shrink-0 text-right text-xs tabular-nums text-dim" />
         </li>
       ))}

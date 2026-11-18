@@ -2,6 +2,7 @@ import { ChevronRight, FileCode2, Folder } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
+import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel } from '../../ui';
 import { codeLink, shortCommit, useCodeFile, useCodeTree, useRepos } from './api';
 import { CodeView, parseLines } from './CodeView';
@@ -116,7 +117,7 @@ export function CodePage() {
     );
 
   const version = rev && !/^[0-9a-f]{7,40}$/.test(rev) ? rev : rev ? '' : source?.indexed_version || '';
-  if (repo === null) {
+  if (repo === null || (root.error instanceof ApiError && root.error.code === 'knowledge.repo_source_not_found')) {
     return (
       <Page>
         <Panel><EmptyState title={t('code.notFound')} action={<Link to="/knowledge/repos" className={actionLink}>{t('code.backToRepos')}</Link>} /></Panel>
@@ -128,10 +129,10 @@ export function CodePage() {
       <PageHeader
         title={source?.name ?? t('code.title')}
         description={
-          <span className="break-all">
+          <span className="break-words">
             {version && <>{version} · </>}
             {commit && <span className="font-mono text-xs" title={commit}>{shortCommit(commit)}</span>}
-            {path && <> · <span className="font-mono text-xs">{path}</span></>}
+            {path && <> · <span className="break-all font-mono text-xs">{path}</span></>}
           </span>
         }
         actions={<Link to="/knowledge/repos" className={actionLink}>{t('code.backToRepos')}</Link>}

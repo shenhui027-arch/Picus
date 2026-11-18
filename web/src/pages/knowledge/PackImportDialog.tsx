@@ -2,21 +2,51 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Field, Input, Spinner } from '../../ui';
+import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Field, Input, Spinner, toast } from '../../ui';
 import { cancelKnowledgeImport, getKnowledgeImport, getLatestKnowledgeImport, startKnowledgeImport, uploadKnowledgePack, type KnowledgeImportJob, type KnowledgeImportPlan } from './api';
 
 function VectorPlan({ vectors }: { vectors: KnowledgeImportPlan['vectors'] }) {
   const { t } = useTranslation('knowledge');
   const reason = vectors.reason ? t(`pack.vectorReasons.${vectors.reason}`, { cosine: vectors.min_cosine.toFixed(4) }) : '';
-  return <p className="text-muted">{vectors.decision === 'adopt' ? t('pack.vectorsAdopt', { percent: Math.round(vectors.adoptable_ratio * 100) }) : vectors.decision === 'none' ? t('pack.vectorsNone') : t('pack.vectorsDiscard', { reason })}{vectors.decision === 'adopt' && reason && ` · ${reason}`}</p>;
+  return <p className="text-muted">{vectors.decision === 'adopt' ? (vectors.reason === 'chunker_changed' ? t('pack.vectorsAdoptSome') : t('pack.vectorsAdopt', { percent: Math.round(vectors.adoptable_ratio * 100) })) : vectors.decision === 'none' ? t('pack.vectorsNone') : t('pack.vectorsDiscard', { reason })}{vectors.decision === 'adopt' && reason && ` · ${reason}`}</p>;
 }
 
 function Paths({ paths }: { paths: string[] }) {
   return <ul className="mt-2 flex max-h-32 list-none flex-col gap-1 overflow-y-auto p-0 font-mono text-xs text-muted">{paths.map(path => <li key={path} className="break-all">{path}</li>)}</ul>;
 }
 
-/** Pack import has its own preview and job lifecycle; document uploads keep their existing dialog. */
-export function PackImportDialog({ onClose }: { onClose: () => void }) {
+/** An import job, polled while it runs; when it ends, everything it may have changed is fetched again. */
+function usePackImportJob(id: number | undefined) {
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: ['knowledge', 'import', id],
+    queryFn: () => getKnowledgeImport(id!),
+    enabled: id !== undefined,
+    refetchInterval: query => query.state.data?.state === 'running' ? 1000 : false,
+    retry: false,
+  });
+  const state = query.data?.state;
+  useEffect(() => {
+    if (state && state !== 'checked' && state !== 'running') void client.invalidateQueries({ queryKey: ['knowledge'], predicate: query => query.queryKey[1] !== 'import' });
+  }, [state, client]);
+  return query;
+}
+
+/** Follows an import left running when its dialog closed, and says how it ended. */
+export function PackImportWatcher({ id, onEnd }: { id: number; onEnd: () => void }) {
+  const { t } = useTranslation('knowledge');
+  const job = usePackImportJob(id).data;
+  const state = job?.state;
+  useEffect(() => {
+    if (!job || state === 'running' || state === 'checked') return;
+    toast({ title: t(`pack.state.${job.state}`), description: job.result ? t('pack.resultDocuments', job.result) : job.error, tone: state === 'done' ? 'ok' : state === 'cancelled' ? 'neutral' : 'bad' });
+    onEnd();
+  }, [state]);
+  return null;
+}
+
+/** Pack import has its own preview and job lifecycle; document uploads keep their existing dialog. onClose gets the job still running, if any. */
+export function PackImportDialog({ onClose }: { onClose: (running?: number) => void }) {
   const { t } = useTranslation('knowledge');
   const client = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
@@ -28,18 +58,12 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [mirror, setMirror] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const query = useQuery({
-    queryKey: ['knowledge', 'import', snapshot?.id],
-    queryFn: () => getKnowledgeImport(snapshot!.id),
-    enabled: snapshot !== null,
-    refetchInterval: query => query.state.data?.state === 'running' ? 1000 : false,
-    retry: false,
-  });
+  const query = usePackImportJob(snapshot?.id);
   const job = query.data ?? snapshot;
   const checked = job?.state === 'checked';
   const running = job?.state === 'running';
+  const ended = job?.state === 'failed' || job?.state === 'interrupted' || job?.state === 'cancelled';
   const plan = job?.plan;
-  const state = job?.state;
 
   useEffect(() => {
     let active = true;
@@ -56,10 +80,6 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
     });
     return () => { active = false; };
   }, [client]);
-
-  useEffect(() => {
-    if (state && state !== 'checked' && state !== 'running') void client.invalidateQueries({ queryKey: ['knowledge'], predicate: query => query.queryKey[1] !== 'import' });
-  }, [state, client]);
 
   async function remember(job: KnowledgeImportJob) {
     // A preview request already in flight must not replace a newly started job with "checked".
@@ -97,13 +117,14 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
         throw error;
       }
     }, true);
-    else onClose();
+    else onClose(running && job ? job.id : undefined);
   }
 
   return (
     <>
       <Dialog open onOpenChange={open => !open && close()}>
-        <DialogContent size="lg" title={t('pack.importTitle')}>
+        {/* A stray click outside would cancel the checked pack and delete the upload. */}
+        <DialogContent size="lg" title={t('pack.importTitle')} onInteractOutside={event => event.preventDefault()}>
           <div className="flex flex-col gap-3 text-[13px] leading-5" aria-live="polite">
             {restoring && <Spinner />}
             {!job && !restoring && (
@@ -162,7 +183,7 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
           </div>
           <DialogFooter>
             {!job ? <><Button disabled={busy} onClick={close}>{t('pack.cancel')}</Button><Button variant="primary" disabled={busy || restoring || !file} onClick={() => file && void act(() => uploadKnowledgePack(file, passphrase))}>{busy && <Spinner />}{t(busy ? 'pack.checking' : 'pack.upload')}</Button></>
-              : <><Button disabled={busy} onClick={close}>{t(checked ? 'pack.cancel' : running ? 'pack.close' : 'pack.done')}</Button>{running && <Button disabled={busy} onClick={() => void act(() => cancelKnowledgeImport(job.id))}>{t('pack.cancelImport')}</Button>}{checked && <Button variant="primary" disabled={busy} onClick={() => mirror ? setConfirming(true) : void act(() => startKnowledgeImport(job.id, false))}>{busy && <Spinner />}{t('pack.start')}</Button>}</>}
+              : <><Button disabled={busy} onClick={close}>{t(checked ? 'pack.cancel' : running ? 'pack.close' : 'pack.done')}</Button>{running && <Button disabled={busy} onClick={() => void act(() => cancelKnowledgeImport(job.id))}>{t('pack.cancelImport')}</Button>}{ended && <Button variant="primary" onClick={() => { setSnapshot(null); setFile(null); setMirror(false); setError(''); }}>{t('pack.uploadAgain')}</Button>}{checked && <Button variant="primary" disabled={busy} onClick={() => mirror ? setConfirming(true) : void act(() => startKnowledgeImport(job.id, false))}>{busy && <Spinner />}{t('pack.start')}</Button>}</>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

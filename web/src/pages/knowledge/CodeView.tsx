@@ -87,10 +87,11 @@ export function CodeView({ body, lines, terms = [], scroller, onWord }: { body: 
   }, [rows, start, end, termsKey, gutter]);
 
   useEffect(() => {
-    // A range near the top is already in view with the page header; scrolling would only hide the header.
-    if (start <= context + 1 || !anchor.current) return;
+    if (!anchor.current) return;
     const target = anchor.current;
     const panel = scroller?.current;
+    // A range near the top is in view with the page header, unless the file was scrolled past its top.
+    if (start <= context + 1 && target.getBoundingClientRect().top >= (panel?.getBoundingClientRect().top ?? 0)) return;
     if (panel) panel.scrollTop = target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
     else target.scrollIntoView({ block: 'start' });
   }, [body, start, scroller]);

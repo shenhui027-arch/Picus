@@ -243,7 +243,8 @@ export function SymbolsPane({ at, symbol, onSymbol }: { at: CodeAt; symbol: stri
         // A failed request (or a commit without a graph) is not a file without symbols: say so.
         <LookupState query={symbols} empty={null} />
       ) : (
-        <Outline at={at} symbols={items} />
+        // Another file starts with an empty filter: its list may be too short to show the box.
+        <Outline key={`${at.commit}:${at.path}`} at={at} symbols={items} />
       )}
     </aside>
   );

@@ -44,13 +44,13 @@ const capabilityName: Record<string, string> = {
 
 /** Whether version history can be read from the source's server, and a re-check for administrators. */
 function HistoryState({ repo, canManage }: { repo: Repo; canManage: boolean }) {
-  const { t } = useTranslation('knowledge');
+  const { t, i18n } = useTranslation('knowledge');
   const check = useCheckHistory();
   const { status, detail } = repo.history;
   const text =
     status === 'ok' ? t('repos.history.ok')
-    : status === 'unsupported' ? t('repos.history.unsupported', { missing: detail.split(',').map(name => capabilityName[name.trim()] ?? name.trim()).join('、') })
-    : status === 'failed' ? t('repos.history.failed')
+    : status === 'unsupported' ? t('repos.history.unsupported', { missing: new Intl.ListFormat(i18n.language).format(detail.split(',').map(name => capabilityName[name.trim()] ?? name.trim())) })
+    : status === 'failed' ? (detail ? t('repos.history.failedReason', { reason: errorText(detail, null, detail) }) : t('repos.history.failed'))
     : t('repos.history.unchecked');
   return (
     <span className={`flex items-center gap-1.5 text-xs leading-[18px] ${status === 'unsupported' || status === 'failed' ? 'text-warn' : 'text-dim'}`}>

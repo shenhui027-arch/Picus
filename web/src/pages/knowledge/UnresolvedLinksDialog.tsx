@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Button, Dialog, DialogContent, EmptyState, Pagination, Table, TBody, Td, Th, THead, Tr } from '../../ui';
@@ -12,6 +12,11 @@ export function UnresolvedLinksDialog({ onClose }: { onClose: () => void }) {
   const list = useUnresolvedLinks(page);
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
+  // Links fixed meanwhile can leave this page empty: go back to the last page that has rows.
+  const lastPage = Math.max(1, Math.ceil(total / listPageSize));
+  useEffect(() => {
+    if (list.data && !list.isPlaceholderData && page > lastPage) setPage(lastPage);
+  }, [list.data, list.isPlaceholderData, page, lastPage]);
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
