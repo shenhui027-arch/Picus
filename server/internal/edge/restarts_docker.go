@@ -254,6 +254,7 @@ type containerCount struct {
 	ID, Name, Image string
 	Restarts        int
 	StartedAt       time.Time
+	Running         bool
 	Kubernetes      bool // an io.kubernetes.pod.name label
 }
 
@@ -335,7 +336,10 @@ func dockerCounts(ctx context.Context, socket string) ([]containerCount, error) 
 		var detail struct {
 			RestartCount int `json:"RestartCount"`
 			State        struct {
-				StartedAt time.Time `json:"StartedAt"`
+				StartedAt  time.Time `json:"StartedAt"`
+				Running    bool      `json:"Running"`
+				Restarting bool      `json:"Restarting"`
+				Paused     bool      `json:"Paused"`
 			} `json:"State"`
 		}
 		if err := dockerGet(ctx, client, "/containers/"+url.PathEscape(c.ID)+"/json", &detail); err != nil {
@@ -348,7 +352,8 @@ func dockerCounts(ctx context.Context, socket string) ([]containerCount, error) 
 		if len(c.Names) > 0 {
 			name = strings.TrimPrefix(c.Names[0], "/")
 		}
-		out = append(out, containerCount{ID: c.ID, Name: name, Image: c.Image, Restarts: detail.RestartCount, StartedAt: detail.State.StartedAt})
+		out = append(out, containerCount{ID: c.ID, Name: name, Image: c.Image, Restarts: detail.RestartCount,
+			StartedAt: detail.State.StartedAt, Running: detail.State.Running && !detail.State.Restarting && !detail.State.Paused})
 	}
 	return out, nil
 }
@@ -395,7 +400,7 @@ func containerObserver(ctx context.Context, cfg ContainerConfig) (edgeproto.Rest
 // keeps its event's UpAt. Unless a stop already proved it manual, a rising known RestartCount makes
 // it auto (and increments autoSeen), an unchanged one manual, otherwise unknown. Destroy events and
 // a complete counter list report removed objects. Pending automatic restarts hold the catch-up
-// watermark and are reported after each feed and counter check. Each connection replays until an
+// legacy watermark and are reported after each feed and counter check. Each connection replays until an
 // event reaches its connection time or no event arrives for five seconds, holding at from initially
 // and at the last event (or interruption time) on reconnect. Counter checks also
 // inspect pending restarts older than thirty seconds for exhausted restart policies.
@@ -418,6 +423,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 	}
 	started := time.Now().UTC()
 	replaying := !from.IsZero()
+	replayFrom, replayUntil := from, started
 	replayTimer := time.NewTimer(5 * time.Second)
 	replayTimer.Stop()
 	defer replayTimer.Stop()
@@ -428,7 +434,6 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 	if from.IsZero() {
 		from = started
 	}
-	replayFrom, replayUntil := from, started
 	m := newContainerMachine(name)
 	known := store.get().Containers
 	client := newDockerClient(socket)
@@ -515,6 +520,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			if replaying {
 				if !lastEvent.Before(replayUntil) {
 					replaying, replayIdle = false, nil
+					replayFrom = time.Time{}
 					replayTimer.Stop()
 				} else {
 					replayTimer.Reset(5 * time.Second)
@@ -550,11 +556,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 				}
 			}
 			l.pending(edgeproto.FormContainer, objects)
-			pending := m.oldest()
-			if replaying && (pending.IsZero() || replayFrom.Before(pending)) {
-				pending = replayFrom
-			}
-			l.hold(edgeproto.FormContainer, pending)
+			l.hold(edgeproto.FormContainer, replayFrom, m.oldest())
 		case err := <-failures:
 			now := time.Now().UTC()
 			o.Observable, o.Reason, o.Detail = err == nil, "", ""
@@ -580,18 +582,16 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					replayIdle = replayTimer.C
 				}
 			}
-			pending := m.oldest()
-			if replaying && (pending.IsZero() || replayFrom.Before(pending)) {
-				pending = replayFrom
-			}
-			l.hold(edgeproto.FormContainer, pending)
+			l.hold(edgeproto.FormContainer, replayFrom, m.oldest())
 			l.observe(o)
 		case <-replayIdle:
 			replaying, replayIdle = false, nil
-			l.hold(edgeproto.FormContainer, m.oldest())
+			replayFrom = time.Time{}
+			l.hold(edgeproto.FormContainer, replayFrom, m.oldest())
 		case <-timer.C:
 			now := time.Now().UTC()
 			counts, err := dockerCounts(ctx, socket)
+			running := make(map[string]time.Time)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Warn("读取容器重启计数失败", "error", err)
@@ -610,6 +610,9 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 				listed := make(map[string]bool, len(counts))
 				for _, c := range counts {
 					listed[c.ID] = true
+					if c.Running {
+						running[c.ID] = now
+					}
 				}
 				for id := range known {
 					if !listed[id] {
@@ -672,11 +675,10 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 				}
 			}
 			l.pending(edgeproto.FormContainer, objects)
-			pending := m.oldest()
-			if replaying && (pending.IsZero() || replayFrom.Before(pending)) {
-				pending = replayFrom
-			}
-			l.hold(edgeproto.FormContainer, pending)
+			l.hold(edgeproto.FormContainer, replayFrom, m.oldest())
+			l.mu.Lock()
+			l.Running[edgeproto.FormContainer] = running
+			l.mu.Unlock()
 			timer.Reset(containerCountEvery)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,9 +22,11 @@ import (
 
 // edgeCursor is where the server stands with one Edge (restart_cursors.state).
 type edgeCursor struct {
-	Epoch   string    `json:"epoch"`
-	After   uint64    `json:"after"`
-	Through time.Time `json:"through"`
+	Epoch       string                     `json:"epoch"`
+	After       uint64                     `json:"after"`
+	Through     time.Time                  `json:"through"`
+	FormThrough map[string]time.Time       `json:"form_through,omitempty"`
+	Running     []edgeproto.RestartPending `json:"running,omitempty"`
 }
 
 // kubeCursor is the restart counters of one cluster as last read (restart_cursors.state).
@@ -37,7 +40,8 @@ type kubeSeen struct {
 	UID      string `json:"uid,omitempty"`
 	// Open: the last record has no up time yet (the container was waiting); it is reported again,
 	// with the up time, once the container runs.
-	Open bool `json:"open,omitempty"`
+	Open    bool `json:"open,omitempty"`
+	Running bool `json:"running,omitempty"`
 }
 
 // pullEdges asks every online Edge, edgeConcurrency at a time. An offline one is not asked; its
@@ -77,16 +81,29 @@ func (m *Module) pullEdges(ctx context.Context) {
 // pullEdge reads one Edge up to date: up to maxPullsPerRound calls of restarts.list (callTimeout
 // each) from the stored cursor while the answer says More. Each answer is stored in one
 // transaction after records and topology links are prepared: records, deleted-object incident
-// resolutions on the last page only, observers, gaps, and the
-// cursor (Epoch, last Seq, Through once the last page is in; pulled_at = now). The transaction serializes this host and
-// discards the answer if another collector has moved its cursor while the call was in flight.
-// After the last page commits, its pending objects replace this host's in-memory set.
+// resolutions on the last page only, observers, gaps, and the cursor. The transaction serializes
+// this host and discards the answer if another collector moved its cursor during the call.
+// A complete pull updates the watermarks, the running confirmations and the in-memory pending set.
 //
 // An "unsupported method" error stores edge_outdated observers for the three forms (detail the Edge
 // version) and touches the cursor's pulled_at, so that coverage says why; any other call error is
 // returned and stores nothing.
 func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	host := deviceHost(d.ID)
+	device := strconv.FormatInt(d.ID, 10)
+	rows, err := m.pool.Query(ctx, `SELECT object_key FROM (
+		SELECT DISTINCT labels->>'restart_object' AS object_key FROM incidents
+		WHERE status IN ('firing', 'acknowledged') AND labels->>'source' = 'restarts'
+		AND (starts_with(labels->>'restart_object', 'systemd/' || $1 || '/')
+		  OR starts_with(labels->>'restart_object', 'container/' || $1 || '/'))
+	) tracked ORDER BY random() LIMIT 64`, device)
+	if err != nil {
+		return err
+	}
+	check, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
 	for range maxPullsPerRound {
 		var cursor edgeCursor
 		pulledAt, found, err := loadCursor(ctx, m.pool, host, &cursor)
@@ -95,7 +112,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		}
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		raw, err := m.devices.Call(callCtx, d.ID, edgeproto.MethodRestartsList,
-			edgeproto.RestartsListParams{Epoch: cursor.Epoch, After: cursor.After})
+			edgeproto.RestartsListParams{Epoch: cursor.Epoch, After: cursor.After, Check: check})
 		cancel()
 		var answer edgeproto.RestartsList
 		outdated := err != nil
@@ -117,6 +134,8 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		next.Through = cursor.Through
 		if !answer.More {
 			next.Through = answer.Through
+			next.FormThrough = answer.FormThrough
+			next.Running = answer.Running
 		}
 		records := make([]Record, 0, len(answer.Records))
 		for _, item := range answer.Records {
@@ -135,9 +154,14 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			if err != nil {
 				return err
 			}
-			if currentFound != found || !currentAt.Equal(pulledAt) || current != cursor {
+			if currentFound != found || !currentAt.Equal(pulledAt) || current.Epoch != cursor.Epoch ||
+				current.After != cursor.After || !current.Through.Equal(cursor.Through) ||
+				!maps.Equal(current.FormThrough, cursor.FormThrough) || !slices.Equal(current.Running, cursor.Running) {
 				advanced = true
 				return nil
+			}
+			if err := m.resolveLegacySelf(ctx, tx, d.ID, answer.SelfObjects); err != nil {
+				return err
 			}
 			for _, r := range records {
 				stored, fresh, err := insertRecord(ctx, tx, r)
@@ -150,7 +174,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			}
 			if !answer.More {
 				for _, item := range answer.Removed {
-					key := item.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + item.Object
+					key := item.Form + "/" + device + "/" + item.Object
 					if err := m.resolveRemoved(ctx, tx, key, item.At); err != nil {
 						return err
 					}
@@ -173,11 +197,15 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		if !advanced && !outdated && !answer.More {
 			pending := make(map[string]bool, len(answer.Pending))
 			for _, item := range answer.Pending {
-				key := item.Form + "/" + strconv.FormatInt(d.ID, 10) + "/" + item.Object
+				key := item.Form + "/" + device + "/" + item.Object
 				pending[key] = true
 			}
 			m.mu.Lock()
 			m.pending[host] = pending
+			m.mu.Unlock()
+		} else if !advanced && answer.More && len(answer.FormThrough) != 0 {
+			m.mu.Lock()
+			delete(m.pending, host)
 			m.mu.Unlock()
 		}
 		if advanced || outdated || !answer.More {
@@ -187,7 +215,31 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	return nil
 }
 
-// resolveRemoved settles every active incident linked to a removed object's records, unless
+func (m *Module) resolveLegacySelf(ctx context.Context, tx pgx.Tx, deviceID int64, selfObjects []string) error {
+	if len(selfObjects) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(selfObjects))
+	for _, object := range selfObjects {
+		keys = append(keys, systemdKey(deviceID, object))
+	}
+	list, err := objectIncidents(ctx, tx, keys)
+	if err != nil {
+		return err
+	}
+	for _, r := range list {
+		cfg := m.opts.Config.Single
+		if r.IncidentKind == "loop" {
+			cfg = m.opts.Config.Loop
+		}
+		if err := m.incidents.ResolveSystem(ctx, tx, *r.IncidentID, "Edge 自身的重启不再单独开事件，事件自动恢复", !cfg.Notify); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveRemoved settles every active restart incident for a removed object, unless
 // a record after at shows that the object has reappeared.
 func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string, at time.Time) error {
 	var reappeared bool
@@ -198,7 +250,7 @@ func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string
 	if reappeared {
 		return nil
 	}
-	list, err := objectIncidents(ctx, tx, objectKey)
+	list, err := objectIncidents(ctx, tx, []string{objectKey})
 	if err != nil {
 		return err
 	}
@@ -487,7 +539,7 @@ func kubeRecords(c kube.ClusterRestarts, prev kubeCursor, found bool) ([]Record,
 		if old.UID != "" && old.UID != item.PodUID || item.Restarts < old.Restarts {
 			old = kubeSeen{}
 		}
-		seen := kubeSeen{Restarts: item.Restarts, UID: item.PodUID}
+		seen := kubeSeen{Restarts: item.Restarts, UID: item.PodUID, Running: item.State == "running"}
 		delta := int(item.Restarts - old.Restarts)
 		pending := delta == 0 && old.Open
 		if found && (delta > 0 || pending) {

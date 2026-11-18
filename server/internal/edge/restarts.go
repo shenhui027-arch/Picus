@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,8 +31,7 @@ import (
 //	restarts_process.go   the listening processes no service manager or runtime owns
 //
 // Records wait in a bounded buffer under a sequence number until the server pulls them with
-// restarts.list. Nothing here is steered by the server: restarts.list only says which records the
-// server already has.
+// restarts.list, which also accepts a bounded set of objects for read-only existence checks.
 //
 // A small state file in the state directory (restarts.json) carries, across Edge restarts, when the
 // Edge was last running and up to when the server had taken every record: the journal and the event
@@ -57,12 +57,13 @@ type restartLog struct {
 	records []edgeproto.RestartRecord // Seq order, at most edgeproto.MaxRestartBuffer
 	// dropped is the highest Seq dropped from the front of a full buffer; 0 when none was.
 	dropped   uint64
-	taken     uint64                               // highest Seq the server has confirmed under this epoch
-	observers map[string]edgeproto.RestartObserver // by form
-	gaps      []edgeproto.RestartGap               // oldest first, at most edgeproto.MaxRestartGaps
-	removals  []edgeproto.RestartRemoved           // oldest first, at most edgeproto.MaxRestartGaps
-	holds     map[string]time.Time                 // earliest unfinished or replayed time, by form
-	pendings  map[string][]string                  // objects still waiting to come back, by form
+	taken     uint64                                        // highest Seq the server has confirmed under this epoch
+	observers map[string]edgeproto.RestartObserver          // by form
+	gaps      []edgeproto.RestartGap                        // oldest first, at most edgeproto.MaxRestartGaps
+	removals  []edgeproto.RestartRemoved                    // oldest first, at most edgeproto.MaxRestartGaps
+	holds     map[string]struct{ replay, legacy time.Time } // replay and legacy catch-up holds by form
+	pendings  map[string][]string                           // objects still waiting to come back, by form
+	Running   map[string]map[string]time.Time               // latest positive runtime snapshot, by form and object
 	// acked is called with Through when restarts.list confirms the server has every record
 	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
 	// under mu (watchRestarts sets it while the tunnel may already ask).
@@ -74,7 +75,8 @@ func newRestartLog() *restartLog {
 	var epoch [8]byte
 	rand.Read(epoch[:])
 	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{},
-		holds: map[string]time.Time{}, pendings: map[string][]string{}}
+		holds: map[string]struct{ replay, legacy time.Time }{}, pendings: map[string][]string{},
+		Running: map[string]map[string]time.Time{}}
 }
 
 // add appends r under the next Seq (overwriting r.Seq), dropping the oldest record when the buffer
@@ -131,14 +133,18 @@ func (l *restartLog) allTaken() bool {
 	return l.taken >= l.seq
 }
 
-// hold marks the earliest time whose records a form may still produce; zero clears the hold.
-func (l *restartLog) hold(form string, since time.Time) {
+// hold marks replay for a form and any unfinished restart that still holds the legacy watermark.
+func (l *restartLog) hold(form string, replay time.Time, unfinished ...time.Time) {
+	legacy := replay
+	if len(unfinished) != 0 && !unfinished[0].IsZero() && (legacy.IsZero() || unfinished[0].Before(legacy)) {
+		legacy = unfinished[0]
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if since.IsZero() {
+	if legacy.IsZero() {
 		delete(l.holds, form)
 	} else {
-		l.holds[form] = since
+		l.holds[form] = struct{ replay, legacy time.Time }{replay: replay, legacy: legacy}
 	}
 }
 
@@ -199,9 +205,17 @@ func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList
 		l.taken = p.After
 	}
 	out.Through = time.Now().UTC()
-	for _, since := range l.holds {
-		if !since.IsZero() && since.Before(out.Through) {
-			out.Through = since
+	out.FormThrough = make(map[string]time.Time, 3)
+	for _, form := range []string{edgeproto.FormSystemd, edgeproto.FormContainer, edgeproto.FormProcess} {
+		through := out.Through
+		if replay := l.holds[form].replay; !replay.IsZero() && replay.Before(through) {
+			through = replay
+		}
+		out.FormThrough[form] = through
+	}
+	for _, hold := range l.holds {
+		if hold.legacy.Before(out.Through) {
+			out.Through = hold.legacy
 		}
 	}
 	out.Lost = l.dropped > 0 && (!same || p.After < l.dropped)
@@ -223,6 +237,19 @@ func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList
 			out.Pending = append(out.Pending, edgeproto.RestartPending{Form: form, Object: object})
 		}
 	}
+	gapEnds := map[string]time.Time{}
+	for _, gap := range out.Gaps {
+		if gap.To.After(gapEnds[gap.Form]) {
+			gapEnds[gap.Form] = gap.To
+		}
+	}
+	for form, end := range gapEnds {
+		for object, at := range l.Running[form] {
+			if !at.Before(end) {
+				out.Running = append(out.Running, edgeproto.RestartPending{Form: form, Object: object})
+			}
+		}
+	}
 	acked := l.acked
 	complete := same && p.After == l.seq
 	l.mu.Unlock()
@@ -240,14 +267,71 @@ func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList
 }
 
 // method is the restarts.list handler. Empty params mean the zero RestartsListParams.
-func (l *restartLog) method(_ context.Context, raw json.RawMessage) (any, error) {
+func (l *restartLog) method(ctx context.Context, raw json.RawMessage, containers ContainerConfig) (any, error) {
 	var p edgeproto.RestartsListParams
 	if len(raw) > 0 {
 		if err := decodeParams(raw, &p); err != nil {
 			return nil, err
 		}
 	}
-	return l.list(p), nil
+	var units, ids []string
+	for _, key := range p.Check[:min(len(p.Check), 64)] {
+		parts := strings.SplitN(key, "/", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		switch parts[0] {
+		case edgeproto.FormSystemd:
+			if restartUnitName(parts[2]) {
+				units = append(units, parts[2])
+			}
+		case edgeproto.FormContainer:
+			if len(parts[2]) == 64 {
+				if _, err := hex.DecodeString(parts[2]); err == nil {
+					ids = append(ids, parts[2])
+				}
+			}
+		}
+	}
+	var removed []edgeproto.RestartRemoved
+	if len(units) != 0 {
+		at := time.Now().UTC()
+		for _, unit := range unitsGone(ctx, units) {
+			removed = append(removed, edgeproto.RestartRemoved{Form: edgeproto.FormSystemd, Object: unit, At: at})
+		}
+	}
+	if len(ids) != 0 && containers.Enabled {
+		if socket := resolveSocket(containers); socket != "" {
+			at := time.Now().UTC()
+			readCtx, cancel := context.WithTimeout(ctx, containersDeadline)
+			client := newDockerClient(socket)
+			var list []struct {
+				ID string `json:"Id"`
+			}
+			err := dockerGet(readCtx, client, "/containers/json?all=1", &list)
+			cancel()
+			client.CloseIdleConnections()
+			if err == nil && list != nil {
+				listed := make(map[string]bool, len(list))
+				for _, c := range list {
+					listed[c.ID] = true
+				}
+				if !listed[""] {
+					for _, id := range ids {
+						if !listed[id] {
+							removed = append(removed, edgeproto.RestartRemoved{Form: edgeproto.FormContainer, Object: id, At: at})
+						}
+					}
+				}
+			}
+		}
+	}
+	out := l.list(p)
+	out.Removed = append(out.Removed, removed...)
+	if unit := selfUnit(); unit != "" {
+		out.SelfObjects = []string{unit}
+	}
+	return out, nil
 }
 
 // restartState is what restarts.json holds.

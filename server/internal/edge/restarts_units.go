@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ type unitProps struct {
 	code, status        int
 	restarts            *int
 	activeState, result string
+	gaveUp              *edgeproto.RestartRecord
 }
 
 // unitPoller compares property snapshots without reading the clock or running commands; at is when
@@ -41,6 +43,24 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		next[unit.id] = unit
 		previous, seen := m.units[unit.id]
 		if !seen {
+			continue
+		}
+		if previous.gaveUp != nil {
+			unit.gaveUp = previous.gaveUp
+			down := *unit.gaveUp.DownAt
+			if unit.activeState == "active" && !unit.start.IsZero() && !unit.start.Before(down.Truncate(time.Second)) {
+				r := *unit.gaveUp
+				up := unit.start
+				if up.Before(down) {
+					up = down
+				}
+				r.UpAt, r.Trigger, r.Restarts = &up, edgeproto.TriggerManual, unit.restarts
+				// The platform fills the original row by down time and keeps its give-up flag.
+				r.GaveUp = false
+				records = append(records, r)
+				unit.gaveUp = nil
+			}
+			next[unit.id] = unit
 			continue
 		}
 		r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit.id, Name: unit.id,
@@ -90,9 +110,9 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 			records = append(records, r)
 		}
 		// Saved starts carry no prior ActiveState, so the first snapshot cannot prove a transition.
-		if previous.activeState != "" && previous.activeState != "failed" && unit.activeState == "failed" &&
+		if previous.activeState != "" && unit.activeState == "failed" &&
 			(unit.result == "start-limit" || unit.result == "start-limit-hit") {
-			r.UpAt, r.DownAt = nil, nil
+			r.UpAt = nil
 			r.ExitCode, r.Signal = nil, ""
 			switch unit.code {
 			case 1:
@@ -110,6 +130,8 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 			}
 			r.DownAt, r.Precision = &down, precision
 			records = append(records, r)
+			unit.gaveUp = &r
+			next[unit.id] = unit
 		}
 	}
 	for id, unit := range m.units {
@@ -121,20 +143,22 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 	return records
 }
 
-// unitsGone returns the Ids whose LoadState is not-found. Each fixed systemctl command uses LANG=C,
-// a five-second deadline and at most one hundred units. Any failed batch discards the whole result.
-// Known limit: systemd 219 also reports not-found for some loading errors, such as symlink loops;
-// this check cannot distinguish those errors from a missing unit file.
-func unitsGone(ctx context.Context, units []string) []string {
+// unitsGone confirms missing units and optionally reads which requested units are running.
+// A failed batch discards the whole result.
+func unitsGone(ctx context.Context, units []string, running ...*[]string) []string {
 	path := journalProgram("systemctl")
 	if path == "" {
 		return nil
 	}
-	var gone []string
+	var gone, active []string
 	for len(units) > 0 {
 		batch := units[:min(100, len(units))]
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		args := append([]string{"show", "-p", "Id", "-p", "LoadState", "--"}, batch...)
+		args := []string{"show", "--all", "-p", "Id", "-p", "LoadState", "-p", "LoadError", "-p", "FragmentPath"}
+		if len(running) != 0 {
+			args = append(args, "-p", "ActiveState", "-p", "SubState")
+		}
+		args = append(append(args, "--"), batch...)
 		cmd := exec.CommandContext(callCtx, path, args...)
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 		data, err := cmd.Output()
@@ -144,7 +168,8 @@ func unitsGone(ctx context.Context, units []string) []string {
 		}
 		units = units[len(batch):]
 		for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
-			var id, state string
+			var id, state, loadError, fragment, activeState, subState string
+			var haveError, haveFragment bool
 			for _, line := range strings.Split(block, "\n") {
 				key, value, _ := strings.Cut(line, "=")
 				switch key {
@@ -152,14 +177,48 @@ func unitsGone(ctx context.Context, units []string) []string {
 					id = value
 				case "LoadState":
 					state = value
+				case "LoadError":
+					loadError, haveError = value, true
+				case "FragmentPath":
+					fragment, haveFragment = value, true
+				case "ActiveState":
+					activeState = value
+				case "SubState":
+					subState = value
 				}
 			}
-			if id != "" && state == "not-found" {
+			if id == "" {
+				continue
+			}
+			if haveError && haveFragment && unitLoadMissing(state, loadError, fragment) {
 				gone = append(gone, id)
+			}
+			if activeState == "active" && subState == "running" {
+				active = append(active, id)
 			}
 		}
 	}
+	if len(running) != 0 {
+		*running[0] = active
+	}
 	return gone
+}
+
+func unitLoadMissing(loadState, loadError, fragmentPath string) bool {
+	if loadState != "not-found" {
+		return false
+	}
+	// With --all, systemd 219 prints the empty LoadError tuple as a quoted empty message.
+	loadError = strings.TrimSpace(loadError)
+	name, _, _ := strings.Cut(loadError, " ")
+	if loadError != "" && loadError != `""` && name != "org.freedesktop.DBus.Error.FileNotFound" {
+		return false
+	}
+	if fragmentPath == "" {
+		return true
+	}
+	_, err := os.Lstat(fragmentPath)
+	return os.IsNotExist(err)
 }
 
 // watchUnits polls every fifteen seconds when journal access is unavailable. Each fixed systemctl
@@ -168,8 +227,7 @@ func unitsGone(ctx context.Context, units []string) []string {
 // Saved starts recover only the last run per unit across Edge downtime, always with unknown trigger.
 // After a restart, only the persisted baseline can recover records, so it must never advance past
 // records the server has not yet taken. Dirty baselines are saved only when all records were taken.
-// Listed units with LOAD not-found and unlisted units confirmed not-found are reported removed
-// and lose their baselines immediately.
+// Units confirmed missing are reported removed and lose their baselines immediately.
 // Records for the Edge's own systemd unit are marked Self before buffering.
 func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *slog.Logger, why string) {
 	l.mu.Lock()
@@ -222,24 +280,26 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		if err != nil {
 			return err
 		}
-		var names, gone []string
+		var names, missing []string
 		listed := map[string]bool{}
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 && !strings.HasSuffix(fields[0], "@.service") {
 				listed[fields[0]] = true
 				if fields[1] == "not-found" {
-					gone = append(gone, fields[0])
+					missing = append(missing, fields[0])
 				} else {
 					names = append(names, fields[0])
 				}
 			}
 		}
+		at := time.Now().UTC()
+		running := map[string]time.Time{}
 		var units []unitProps
 		for len(names) > 0 {
 			batch := names[:min(100, len(names))]
 			args := []string{"show", "-p", "Id", "-p", "ExecMainStartTimestamp", "-p", "ExecMainExitTimestamp",
-				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "Result", "--"}
+				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "--"}
 			data, err := read(append(args, batch...)...)
 			if err != nil {
 				return err
@@ -247,6 +307,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			names = names[len(batch):]
 			for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
 				var unit unitProps
+				var subState string
 				for _, line := range strings.Split(block, "\n") {
 					key, value, _ := strings.Cut(line, "=")
 					switch key {
@@ -266,23 +327,26 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 						}
 					case "ActiveState":
 						unit.activeState = value
+					case "SubState":
+						subState = value
 					case "Result":
 						unit.result = value
 					}
 				}
 				if unit.id != "" {
 					units = append(units, unit)
+					if unit.activeState == "active" && subState == "running" {
+						running[unit.id] = at
+					}
 				}
 			}
 		}
-		var missing []string
 		for id := range m.units {
 			if !listed[id] {
 				missing = append(missing, id)
 			}
 		}
-		at := time.Now().UTC()
-		for _, id := range append(gone, unitsGone(ctx, missing)...) {
+		for _, id := range unitsGone(ctx, missing) {
 			l.removed(edgeproto.FormSystemd, id, at)
 			delete(m.units, id)
 		}
@@ -294,6 +358,9 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			l.add(r)
 			dirty = true
 		}
+		l.mu.Lock()
+		l.Running[edgeproto.FormSystemd] = running
+		l.mu.Unlock()
 		next := make(map[string]int64, len(m.units))
 		for id, unit := range m.units {
 			if unit.start.IsZero() {
