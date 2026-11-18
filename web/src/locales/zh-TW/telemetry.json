@@ -188,7 +188,8 @@
       "load": "系統負載（1 分鐘）",
       "disk_usage": "磁碟使用率",
       "disk_io": "磁碟讀寫",
-      "network": "網路吞吐"
+      "network": "網路吞吐",
+      "units_failed": "失敗的服務單元"
     },
     "schemaHint": "按 {{schema}} 的指標出圖；主機按指標裡的主機標籤列出",
     "objectPanels": {
@@ -211,8 +212,7 @@
         "cpu": "CPU（核）",
         "memory": "常駐記憶體",
         "fd_ratio": "檔案描述符占上限",
-        "threads": "執行緒數",
-        "units_failed": "失敗的服務單元"
+        "threads": "執行緒數"
       }
     }
   },

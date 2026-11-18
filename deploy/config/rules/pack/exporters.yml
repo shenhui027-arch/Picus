@@ -57,7 +57,8 @@ groups:
           description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} inode 已使用 {{ $value | printf "%.1f" }}%。'
 
       - alert: HostFilesystemReadOnly
-        expr: node_filesystem_readonly{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs|iso9660"} == 1
+        # Only a mount that went read-only within the hour: one that has always been read-only is not news.
+        expr: node_filesystem_readonly{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs|iso9660"} == 1 and changes(node_filesystem_readonly[1h]) > 0
         for: 5m
         labels: {severity: critical}
         annotations:
@@ -81,7 +82,7 @@ groups:
           description: '{{ $labels.instance }} 与时间源相差 {{ $value | printf "%.3f" }} 秒，已持续 10 分钟。'
 
       - alert: HostFileDescriptorsHigh
-        expr: 100 * node_filefd_allocated / node_filefd_maximum > 80
+        expr: 100 * node_filefd_allocated / (node_filefd_maximum > 0) > 80
         for: 10m
         labels: {severity: warning}
         annotations:
@@ -89,7 +90,7 @@ groups:
           description: '{{ $labels.instance }} 已分配的文件描述符占上限的 {{ $value | printf "%.1f" }}%。'
 
       - alert: HostConntrackHigh
-        expr: 100 * node_nf_conntrack_entries / node_nf_conntrack_entries_limit > 80
+        expr: 100 * node_nf_conntrack_entries / (node_nf_conntrack_entries_limit > 0) > 80
         for: 10m
         labels: {severity: warning}
         annotations:
@@ -100,30 +101,30 @@ groups:
     rules:
       - alert: ContainerCpuThrottled
         expr: |
-          100 * sum by (instance, namespace, pod, container, name) (rate(container_cpu_cfs_throttled_periods_total{image!=""}[5m]))
-              / sum by (instance, namespace, pod, container, name) (rate(container_cpu_cfs_periods_total{image!=""}[5m])) > 25
+          100 * sum by (cluster, instance, namespace, pod, container) ((label_replace(rate(container_cpu_cfs_throttled_periods_total{container="",name!=""}[5m]), "container", "$1", "name", "(.+)") or rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])))
+              / (sum by (cluster, instance, namespace, pod, container) ((label_replace(rate(container_cpu_cfs_periods_total{container="",name!=""}[5m]), "container", "$1", "name", "(.+)") or rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m]))) > 0) > 25
         for: 15m
         labels: {severity: warning}
         annotations:
-          summary: '容器 {{ $labels.name }}{{ $labels.container }} CPU 被限流'
-          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.name }}{{ $labels.container }} 有 {{ $value | printf "%.0f" }}% 的调度周期被限流，已持续 15 分钟。'
+          summary: '容器 {{ $labels.container }} CPU 被限流'
+          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.container }} 有 {{ $value | printf "%.0f" }}% 的调度周期被限流，已持续 15 分钟。'
 
       - alert: ContainerMemoryNearLimit
         expr: |
-          100 * sum by (instance, namespace, pod, container, name) (container_memory_working_set_bytes{image!=""})
-              / sum by (instance, namespace, pod, container, name) (container_spec_memory_limit_bytes{image!=""} > 0) > 90
+          100 * sum by (cluster, instance, namespace, pod, container) ((label_replace(container_memory_working_set_bytes{container="",name!=""}, "container", "$1", "name", "(.+)") or container_memory_working_set_bytes{container!="",container!="POD"}))
+              / (max by (cluster, instance, namespace, pod, container) ((label_replace(container_spec_memory_limit_bytes{container="",name!=""}, "container", "$1", "name", "(.+)") or container_spec_memory_limit_bytes{container!="",container!="POD"})) > 0) > 90
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: '容器 {{ $labels.name }}{{ $labels.container }} 内存接近上限'
-          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.name }}{{ $labels.container }} 的工作集已到上限的 {{ $value | printf "%.0f" }}%，再涨会被 OOM 杀掉。'
+          summary: '容器 {{ $labels.container }} 内存接近上限'
+          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.container }} 的工作集已到上限的 {{ $value | printf "%.0f" }}%，再涨会被 OOM 杀掉。'
 
       - alert: ContainerOomKilled
-        expr: increase(container_oom_events_total{image!=""}[10m]) > 0
+        expr: sum by (cluster, instance, namespace, pod, container) ((label_replace(increase(container_oom_events_total{container="",name!=""}[10m]), "container", "$1", "name", "(.+)") or increase(container_oom_events_total{container!="",container!="POD"}[10m]))) > 0
         labels: {severity: warning}
         annotations:
-          summary: '容器 {{ $labels.name }}{{ $labels.container }} 发生 OOM'
-          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.name }}{{ $labels.container }} 最近 10 分钟有 {{ $value | printf "%.0f" }} 次 OOM。'
+          summary: '容器 {{ $labels.container }} 发生 OOM'
+          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.container }} 最近 10 分钟有 {{ $value | printf "%.0f" }} 次 OOM。'
 
   - name: picus-pack-pod
     rules:
@@ -135,19 +136,20 @@ groups:
           description: '容器 {{ $labels.container }} 最近 30 分钟重启了 {{ $value | printf "%.0f" }} 次。'
 
       - alert: PodLastTerminatedOomKilled
-        expr: kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1 and on (namespace, pod, container) increase(kube_pod_container_status_restarts_total[10m]) > 0
+        # ignoring (reason) pairs on every other label, cluster and uid included, so a pod of the same name elsewhere or before a rebuild does not match.
+        expr: kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1 and ignoring (reason) increase(kube_pod_container_status_restarts_total[10m]) > 0
         labels: {severity: warning}
         annotations:
           summary: 'Pod {{ $labels.namespace }}/{{ $labels.pod }} 因内存超限被杀'
           description: '容器 {{ $labels.container }} 上次终止的原因是 OOMKilled，最近 10 分钟内重启过。'
 
       - alert: PodNotRunning
-        expr: sum by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Unknown|Failed"}) > 0
+        expr: sum by (cluster, namespace, pod) (kube_pod_status_phase{phase=~"Pending|Unknown"}) > 0
         for: 15m
         labels: {severity: warning}
         annotations:
           summary: 'Pod {{ $labels.namespace }}/{{ $labels.pod }} 长时间未运行'
-          description: '{{ $labels.namespace }}/{{ $labels.pod }} 已持续 15 分钟处于 Pending、Unknown 或 Failed。'
+          description: '{{ $labels.namespace }}/{{ $labels.pod }} 已持续 15 分钟处于 Pending 或 Unknown。'
 
       - alert: DeploymentReplicasUnavailable
         expr: kube_deployment_spec_replicas - kube_deployment_status_replicas_available > 0
@@ -167,18 +169,10 @@ groups:
           summary: '进程组 {{ $labels.groupname }} 文件描述符接近上限'
           description: '{{ $labels.instance }} 上 {{ $labels.groupname }} 用掉了上限的 {{ $value | humanizePercentage }}。'
 
-      - alert: ProcessGroupGone
-        expr: namedprocess_namegroup_num_procs == 0
-        for: 5m
-        labels: {severity: warning}
-        annotations:
-          summary: '进程组 {{ $labels.groupname }} 没有存活进程'
-          description: '{{ $labels.instance }} 上 {{ $labels.groupname }} 已 5 分钟没有进程在运行。'
-
       - alert: SystemdUnitFailed
-        expr: node_systemd_unit_state{state="failed"} == 1
+        expr: label_replace(node_systemd_unit_state{state="failed"} == 1, "unit", "$1", "name", "(.*)")
         for: 5m
         labels: {severity: warning}
         annotations:
-          summary: 'systemd 单元 {{ $labels.name }} 失败'
-          description: '{{ $labels.instance }} 上 {{ $labels.name }} 已处于 failed 状态 5 分钟。'
+          summary: 'systemd 单元 {{ $labels.unit }} 失败'
+          description: '{{ $labels.instance }} 上 {{ $labels.unit }} 已处于 failed 状态 5 分钟。'

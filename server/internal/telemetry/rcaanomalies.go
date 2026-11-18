@@ -220,12 +220,12 @@ func rcaQueries(scrapes map[string]int, hostSchema string) []rcaMetricQuery {
 			rcaMetricQuery{id: "memory_used", family: "host", query: `sum by (host_name) (system_memory_usage_bytes{state="used"})`},
 			rcaMetricQuery{id: "memory_total", family: "host", query: `sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})`},
 			rcaMetricQuery{id: "filesystem_used", family: "host", query: `sum by (host_name) (system_filesystem_usage_bytes{state="used"})`},
-			rcaMetricQuery{id: "filesystem_total", family: "host", query: `sum by (host_name) (system_filesystem_usage_bytes)`},
+			rcaMetricQuery{id: "filesystem_total", family: "host", query: `sum by (host_name) (system_filesystem_usage_bytes{state=~"used|free"})`},
 		)
 	case "node_exporter":
 		byHost := func(expr string) string {
 			return `sum by (host_name) (label_replace((` + expr + `) * on (instance) group_left (nodename) ` +
-				`group by (instance, nodename) (node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))`
+				`topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))`
 		}
 		fs := `{` + nodeFilesystemFilter + `}`
 		queries = append(queries,

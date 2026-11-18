@@ -254,8 +254,8 @@
   },
   "metrics": {
     "title": "主機指標",
-    "containers": "容器",
-    "processes": "程序與服務單元",
+    "containers": "容器指標",
+    "processes": "程序指標",
     "open": "在指標頁開啟",
     "none": "這段時間沒有{{metric}}資料",
     "object": {
@@ -270,7 +270,7 @@
       "unmatched": "指標資料來源裡有主機指標，但對不上這台裝置",
       "ambiguous": "指標資料來源裡有多台主機與這台裝置相近，無法確定是哪一台",
       "unknown": "主機對應關係這次沒有查全",
-      "notOnHost": "指標資料來源裡有{{object}}類指標，但沒有這台主機的"
+      "notOnHost": "沒有找到這台主機的{{object}}指標"
     }
   },
   "logs": {

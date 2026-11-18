@@ -45,7 +45,7 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
         ))}
       </TabsList>
       <TabsPrimitive.Content value="overview" className="page-enter"><PodOverview pod={data} /></TabsPrimitive.Content>
-      <TabsPrimitive.Content value="metrics" className="page-enter @container px-5 py-4"><PodMetrics pod={data} /></TabsPrimitive.Content>
+      <TabsPrimitive.Content value="metrics" className="page-enter px-5 py-4"><PodMetrics pod={data} /></TabsPrimitive.Content>
       <TabsPrimitive.Content value="containers" className="page-enter flex flex-col gap-3 px-5 py-4">
         {containers.length === 0 ? <p className="text-[13px] text-dim">{t('detail.none')}</p> : containers.map(container => <ContainerCard key={`${container.init ? 'init-' : ''}${container.name}`} container={container} />)}
       </TabsPrimitive.Content>
@@ -61,12 +61,12 @@ function PodMetrics({ pod }: { pod: PodDetail }) {
   const coverage = useQuery(coverageQuery);
   // Fixed when the tab opens; reopening the tab moves the hour along.
   const [range] = useState(() => { const end = Math.floor(Date.now() / 1000); return { start: end - 3600, end }; });
-  const status = coverage.data?.objects.find(item => item.object === 'pod')?.status;
+  const status = coverage.data && (coverage.data.objects.find(item => item.object === 'pod')?.status ?? (coverage.data.error ? 'failed' : 'absent'));
   const target = coverage.isError ? { unshown: 'failed' as const }
     : !status ? undefined
     : status === 'available' ? { sel: `${exactly('namespace', pod.namespace)},${exactly('pod', pod.name)}` }
     : { unshown: status };
-  return <ObjectMetrics object="pod" title={t('pod.metrics')} target={target} range={range} />;
+  return <ObjectMetrics object="pod" title={t('pod.metrics')} target={target} range={range} onRetry={() => void coverage.refetch()} />;
 }
 
 function PodOverview({ pod }: { pod: PodDetail }) {

@@ -188,7 +188,8 @@
       "load": "系统负载（1 分钟）",
       "disk_usage": "磁盘使用率",
       "disk_io": "磁盘读写",
-      "network": "网络吞吐"
+      "network": "网络吞吐",
+      "units_failed": "失败的服务单元"
     },
     "schemaHint": "按 {{schema}} 的指标出图；主机按指标里的主机标签列出",
     "objectPanels": {
@@ -211,8 +212,7 @@
         "cpu": "CPU（核）",
         "memory": "常驻内存",
         "fd_ratio": "文件描述符占上限",
-        "threads": "线程数",
-        "units_failed": "失败的服务单元"
+        "threads": "线程数"
       }
     }
   },

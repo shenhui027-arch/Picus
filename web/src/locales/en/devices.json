@@ -254,8 +254,8 @@
   },
   "metrics": {
     "title": "Host metrics",
-    "containers": "Containers",
-    "processes": "Processes and units",
+    "containers": "Container metrics",
+    "processes": "Process metrics",
     "open": "Open on the metrics page",
     "none": "No {{metric}} data in this range",
     "object": {
@@ -270,7 +270,7 @@
       "unmatched": "The metrics source has host metrics, but none match this device",
       "ambiguous": "Several hosts in the metrics source resemble this device",
       "unknown": "Matching hosts was incomplete this time",
-      "notOnHost": "The metrics source has {{object}} metrics, but none from this host"
+      "notOnHost": "No {{object}} metrics found for this host"
     }
   },
   "logs": {

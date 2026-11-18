@@ -254,8 +254,8 @@
   },
   "metrics": {
     "title": "主机指标",
-    "containers": "容器",
-    "processes": "进程与服务单元",
+    "containers": "容器指标",
+    "processes": "进程指标",
     "open": "在指标页打开",
     "none": "这段时间没有{{metric}}数据",
     "object": {
@@ -270,7 +270,7 @@
       "unmatched": "指标数据源里有主机指标，但对不上这台设备",
       "ambiguous": "指标数据源里有多台主机与这台设备相近，无法确定是哪一台",
       "unknown": "主机对应关系这次没有查全",
-      "notOnHost": "指标数据源里有{{object}}类指标，但没有这台主机的"
+      "notOnHost": "没有找到这台主机的{{object}}指标"
     }
   },
   "logs": {

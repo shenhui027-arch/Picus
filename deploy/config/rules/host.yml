@@ -36,7 +36,7 @@ groups:
         expr: |
           label_replace(
             100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used"})
-                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes),
+                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}),
             "instance", "$1", "host_name", "(.*)") > 85
         for: 10m
         labels:
@@ -49,7 +49,7 @@ groups:
         expr: |
           label_replace(
             100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used"})
-                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes),
+                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}),
             "instance", "$1", "host_name", "(.*)") > 95
         for: 5m
         labels:
@@ -63,7 +63,7 @@ groups:
           label_replace(
             predict_linear(sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="free"})[6h:5m], 24 * 3600) < 0
             and sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="free"})
-              / sum by (host_name, mountpoint) (system_filesystem_usage_bytes) < 0.4,
+              / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}) < 0.4,
             "instance", "$1", "host_name", "(.*)")
         for: 30m
         labels:

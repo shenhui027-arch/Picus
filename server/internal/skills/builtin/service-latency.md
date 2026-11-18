@@ -2,7 +2,7 @@
 name: 接口延迟升高排查
 description: "服务响应变慢时，找出是哪个接口、哪个下游或哪台实例拖慢了延迟。"
 category: 服务
-tools: [get_service_overview, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_devices, get_topology]
+tools: [get_service_overview, get_metric_capabilities, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_devices, get_topology]
 i18n:
   zh-TW: {name: 端點延遲升高排查, description: "服務回應變慢時，找出涉及的端點、下游服務或執行個體。"}
   en: {name: Rising endpoint latency, description: "Find the endpoints, downstream dependencies, or instances contributing to slower service responses."}

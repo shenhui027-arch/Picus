@@ -12,11 +12,11 @@ i18n:
 
 ## 步骤
 1. 用 `query_devices` 按 `id` 或 `name` 查设备，取 `hostname`、`disks` 与 `latest_metrics`。
-2. 用 `get_metric_capabilities(device=<设备 ID>)` 拿主机指标的口径和这台设备的主机选择器（下面记作 `<选择器>`）。主机类指标不存在、或对不上这台设备时，照工具的结论写明，只用心跳快照并注明时间，不估算写满时间。
-3. 各挂载点使用率：node_exporter 用 `100 * (1 - node_filesystem_avail_bytes{<选择器>,fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{<选择器>,fstype!~"tmpfs|overlay|squashfs"})`；OTel 用 `100 * sum by (mountpoint) (system_filesystem_usage_bytes{<选择器>,state="used"}) / sum by (mountpoint) (system_filesystem_usage_bytes{<选择器>})`。
+2. 用 `get_metric_capabilities(device="<设备 ID>")` 拿主机指标的口径和这台设备的主机选择器（工具结果的 `selector`，下面记作 `<选择器>`）。主机类指标不存在、或对不上这台设备时，照工具的结论写明，只用心跳快照并注明时间，不估算写满时间。
+3. 各挂载点使用率：node_exporter 用 `100 * (1 - node_filesystem_avail_bytes{<选择器>,fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{<选择器>,fstype!~"tmpfs|overlay|squashfs"})`；OTel 用 `100 * sum by (mountpoint) (system_filesystem_usage_bytes{<选择器>,state="used"}) / sum by (mountpoint) (system_filesystem_usage_bytes{<选择器>,state=~"used|free"})`。
 4. 目标挂载点的剩余空间历史（node_exporter 的 `node_filesystem_avail_bytes`，OTel 的 `system_filesystem_usage_bytes{state="free"}`）。样本够且趋势稳定时用 `predict_linear(<剩余空间序列>[6h], 86400)` 估算，负值表示按该趋势 24 小时内写满；用 `lookback_minutes=10080` 看一周内是缓慢增长还是突增。
 5. inode：node_exporter 看 `node_filesystem_files_free / node_filesystem_files`，OTel 看 `system_filesystem_inodes_usage`（`state` 分 used、free）。文件系统变成只读看 `node_filesystem_readonly == 1`。
-6. 容器可写层在长：能力里容器类有 `container_fs_usage_bytes` 时，用 `topk(5, deriv(container_fs_usage_bytes{<该设备的容器选择器>,image!=""}[1h]))` 找增长最快的容器，再看它的日志量。
+6. 容器可写层在长：工具结果的 `binding.container` 给出这台主机的容器选择器（写成 `<label>="<value>"`）且容器类有 `container_fs_usage_bytes` 时，用 `topk(5, deriv(container_fs_usage_bytes{<容器选择器>,container!="",container!="POD"}[1h]))`（独立部署的 cAdvisor 把容器名放在 `name`，改用 `name!=""`）找增长最快的容器，再看它的日志量。
 7. 以陡增时刻为界，对前后各同样长的有界区间用 `log_stats`，传 RFC3339 的 `start`、`end`；用 `log_overview` 的 `start`、`end`、`baseline_start`、`baseline_end` 比较突增的模板。无法把服务日志归到主机时注明。
 8. 用 `query_incidents` 核对同期告警，用 `search_knowledge` 查日志轮转与清理规范。
 

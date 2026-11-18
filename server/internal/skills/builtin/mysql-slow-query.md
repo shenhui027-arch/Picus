@@ -2,7 +2,7 @@
 name: MySQL 慢查询排查
 description: "数据库变慢、接口因数据库超时时，判断是不是慢查询、集中在哪类语句、影响哪些服务。"
 category: 数据库
-tools: [query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_devices, search_knowledge]
+tools: [get_metric_capabilities, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_devices, search_knowledge]
 i18n:
   zh-TW: {name: MySQL 慢查詢排查, description: "資料庫變慢或端點逾時時，調查慢查詢、涉及的語句與受影響的服務。"}
   en: {name: MySQL slow queries, description: "Investigate slow queries, affected statements, and impacted services when the database slows down or requests time out."}

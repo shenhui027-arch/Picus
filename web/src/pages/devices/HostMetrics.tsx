@@ -12,7 +12,7 @@ import { BlockError, IconLink, Missing } from './blocks';
 const chartHeight = 120;
 
 /** On a host's page the host block keeps to these four, in this order; the other kinds draw every panel the source supports. */
-const hostPanels = ['cpu', 'memory', 'disk_usage', 'network'];
+const hostPanels = ['cpu', 'memory', 'disk_usage', 'network', 'units_failed'];
 
 function Chart({ object, panel, sel, range }: { object: MetricObject; panel: MetricPanel; sel: string; range: TimeRange }) {
   const { t } = useTranslation(['devices', 'telemetry']);
@@ -48,7 +48,7 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
  * One kind of object's charts over the page's range: `sel` picks the object in the metrics, or
  * `unshown` says why it cannot be (the source has no such metrics, or the object is not found there).
  */
-export function ObjectMetrics({ object, title, target, range }: { object: MetricObject; title: string; target: { sel: string } | { unshown: Unshown } | undefined; range: TimeRange }) {
+export function ObjectMetrics({ object, title, target, range, onRetry }: { object: MetricObject; title: string; target: { sel: string } | { unshown: Unshown } | undefined; range: TimeRange; onRetry: () => void }) {
   const { t } = useTranslation('devices');
   const panels = useQuery(panelsQuery(object));
   const items = (panels.data?.items ?? []).filter(panel => object !== 'host' || hostPanels.includes(panel.id))
@@ -62,6 +62,8 @@ export function ObjectMetrics({ object, title, target, range }: { object: Metric
         {[0, 1].map(i => <span key={i} aria-hidden className="ui-skeleton h-[190px] rounded-lg" />)}
       </div>
     );
+  } else if ('unshown' in target && target.unshown === 'failed') {
+    body = <BlockError message={t('metrics.unshown.failed')} onRetry={onRetry} />;
   } else if ('unshown' in target || items.length === 0) {
     const reason = 'unshown' in target ? target.unshown : 'absent';
     body = <Missing className="min-h-[96px]">{t(`metrics.unshown.${reason}`, { object: t(`metrics.object.${object}`) })}</Missing>;
@@ -80,13 +82,14 @@ export function ObjectMetrics({ object, title, target, range }: { object: Metric
 export function DeviceMetrics({ deviceId, range }: { deviceId: number; range: TimeRange }) {
   const { t } = useTranslation('devices');
   const coverage = useQuery(coverageQuery);
+  const retry = () => void coverage.refetch();
   const target = (object: 'host' | 'container' | 'process') =>
     coverage.data ? deviceSelector(coverage.data, deviceId, object) : coverage.isError ? { unshown: 'failed' as const } : undefined;
   return (
     <>
-      <ObjectMetrics object="host" title={t('metrics.title')} target={target('host')} range={range} />
-      <ObjectMetrics object="container" title={t('metrics.containers')} target={target('container')} range={range} />
-      <ObjectMetrics object="process" title={t('metrics.processes')} target={target('process')} range={range} />
+      <ObjectMetrics object="host" title={t('metrics.title')} target={target('host')} range={range} onRetry={retry} />
+      <ObjectMetrics object="container" title={t('metrics.containers')} target={target('container')} range={range} onRetry={retry} />
+      <ObjectMetrics object="process" title={t('metrics.processes')} target={target('process')} range={range} onRetry={retry} />
     </>
   );
 }

@@ -2,6 +2,7 @@ package incidents
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 )
 
@@ -12,27 +13,34 @@ import (
 
 // Object kinds, most specific first. The first kind whose label an alert carries is its object.
 const (
-	ObjectPod      = "pod"
-	ObjectWorkload = "workload"
-	ObjectService  = "service"
-	ObjectHost     = "host"
-	ObjectInstance = "instance"
-	ObjectDevice   = "device"
+	ObjectPod       = "pod"
+	ObjectWorkload  = "workload"
+	ObjectService   = "service"
+	ObjectContainer = "container"
+	ObjectProcess   = "process"
+	ObjectUnit      = "unit"
+	ObjectHost      = "host"
+	ObjectInstance  = "instance"
+	ObjectDevice    = "device"
 )
 
 // objectLabels lists, in order, the labels that name each kind of object. "job" is not among them:
 // it names a scrape job, a group of targets, not one object.
 var objectLabels = []struct {
-	kind   string
-	labels []string
-	scoped bool // the name is unique within a namespace only
+	kind       string
+	labels     []string
+	scoped     bool // the name is unique within a namespace only
+	hostScoped bool // the name is unique within a host only
 }{
-	{ObjectPod, []string{"pod", "pod_name"}, true},
-	{ObjectWorkload, []string{"deployment", "statefulset", "daemonset"}, true},
-	{ObjectService, []string{"service", "service_name"}, true},
-	{ObjectHost, []string{"host", "hostname", "host_name", "nodename", "node"}, false},
-	{ObjectInstance, []string{"instance"}, false},
-	{ObjectDevice, []string{"device"}, false},
+	{ObjectPod, []string{"pod", "pod_name"}, true, false},
+	{ObjectWorkload, []string{"deployment", "statefulset", "daemonset"}, true, false},
+	{ObjectService, []string{"service", "service_name"}, true, false},
+	{ObjectContainer, []string{"container"}, true, true},
+	{ObjectProcess, []string{"groupname"}, false, true},
+	{ObjectUnit, []string{"unit"}, false, true},
+	{ObjectHost, []string{"host", "hostname", "host_name", "nodename", "node"}, false, false},
+	{ObjectInstance, []string{"instance"}, false, false},
+	{ObjectDevice, []string{"device"}, false, false},
 }
 
 const (
@@ -60,7 +68,7 @@ func scopeOf(labels map[string]string) Scope {
 // Object is what an alert points at.
 type Object struct {
 	Kind string `json:"kind"` // one of the Object kinds
-	Name string `json:"name"` // as the label gives it (with its namespace for a scoped kind)
+	Name string `json:"name"` // label name with its host and namespace when scoped
 }
 
 // Key identifies the object across alerts: kind and name, the name lower case.
@@ -74,7 +82,7 @@ func (o Object) Key() string {
 // objectPart is one kind of object an alert names, by the first label of that kind it carries.
 type objectPart struct {
 	kind  string
-	value string // as the label gives it, without any namespace
+	value string // label name with its host when scoped, without any namespace
 }
 
 // objectParts lists every kind of object the labels name, most specific first.
@@ -85,8 +93,18 @@ func objectParts(labels map[string]string) []objectPart {
 		if k.kind == ObjectInstance && instanceIsEndpoint {
 			continue
 		}
+		// A container in a pod is part of that pod's alert, not a separate object.
+		if k.kind == ObjectContainer && len(out) > 0 && out[0].kind == ObjectPod {
+			continue
+		}
 		for _, label := range k.labels {
 			if value := strings.TrimSpace(labels[label]); value != "" {
+				if k.hostScoped {
+					host := firstNonEmpty(strings.TrimSpace(labels["instance"]), strings.TrimSpace(labels["host_name"]), strings.TrimSpace(labels["node"]))
+					if host != "" {
+						value = url.PathEscape(host) + "/" + value
+					}
+				}
 				out = append(out, objectPart{kind: k.kind, value: value})
 				if k.kind == ObjectPod || k.kind == ObjectWorkload || k.kind == ObjectHost {
 					instanceIsEndpoint = true

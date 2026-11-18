@@ -94,15 +94,21 @@ var probeSeries = []struct{ object, schema, name, meaning string }{
 	{ObjectHost, "node_exporter", "node_memory_SwapFree_bytes", "主机空闲交换空间"},
 	{ObjectHost, "node_exporter", "node_vmstat_oom_kill", "主机 OOM 终止次数"},
 	{ObjectHost, "node_exporter", "node_filesystem_avail_bytes", "文件系统可用空间"},
+	{ObjectHost, "node_exporter", "node_filesystem_size_bytes", "文件系统总空间"},
 	{ObjectHost, "node_exporter", "node_filesystem_files_free", "文件系统空闲 inode 数"},
 	{ObjectHost, "node_exporter", "node_filesystem_readonly", "文件系统是否只读"},
 	{ObjectHost, "node_exporter", "node_disk_io_time_seconds_total", "磁盘 I/O 累计忙碌时间"},
+	{ObjectHost, "node_exporter", "node_disk_read_bytes_total", "磁盘累计读取字节数"},
+	{ObjectHost, "node_exporter", "node_disk_written_bytes_total", "磁盘累计写入字节数"},
+	{ObjectHost, "node_exporter", "node_network_receive_bytes_total", "网卡累计接收字节数"},
+	{ObjectHost, "node_exporter", "node_network_transmit_bytes_total", "网卡累计发送字节数"},
 	{ObjectHost, "node_exporter", "node_network_receive_errs_total", "网卡接收错误次数"},
 	{ObjectHost, "node_exporter", "node_netstat_Tcp_RetransSegs", "TCP 重传报文段数"},
 	{ObjectHost, "node_exporter", "node_nf_conntrack_entries", "连接追踪表项数"},
 	{ObjectHost, "node_exporter", "node_filefd_allocated", "已分配文件描述符数"},
 	{ObjectHost, "node_exporter", "node_timex_offset_seconds", "系统时钟偏差秒数"},
 	{ObjectHost, "node_exporter", "node_pressure_cpu_waiting_seconds_total", "任务等待 CPU 的累计时间"},
+	{ObjectHost, "node_exporter", "node_systemd_unit_state", "systemd 单元状态"},
 	{ObjectHost, "otel_hostmetrics", "system_cpu_time_seconds_total", "各状态累计 CPU 时间"},
 	{ObjectHost, "otel_hostmetrics", "system_memory_usage_bytes", "各状态的内存用量"},
 	{ObjectHost, "otel_hostmetrics", "system_cpu_load_average_1m", "主机一分钟平均负载"},
@@ -143,7 +149,6 @@ var probeSeries = []struct{ object, schema, name, meaning string }{
 	{ObjectProcess, "process_exporter", "namedprocess_namegroup_worst_fd_ratio", "组内最高文件描述符使用率"},
 	{ObjectProcess, "process_exporter", "namedprocess_namegroup_read_bytes_total", "进程组累计读取字节数"},
 	{ObjectProcess, "process_exporter", "namedprocess_namegroup_oldest_start_time_seconds", "组内最早启动进程的时间"},
-	{ObjectProcess, "node_exporter", "node_systemd_unit_state", "systemd 单元状态"},
 }
 
 // capabilityState is the last probe, the lock that keeps probes from overlapping, and the request
@@ -289,7 +294,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	var nodeHosts model.Vector
 	var otelHosts []string
 	var nodeErr, otelErr error
-	var containerSelectors, processSelectors []Selector
+	var containerTargets, processTargets model.Vector
 	if err == nil {
 		var probes errgroup.Group
 		probes.SetLimit(4)
@@ -369,34 +374,25 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 				if len(devs) == 0 {
 					return nil
 				}
-				labels := []string{"instance"}
-				var target *[]Selector
-				complete := true
+				grouping := "instance"
+				var target *model.Vector
 				switch entry.name {
 				case "container_cpu_usage_seconds_total":
-					target = &containerSelectors
-					complete = labelErrors[i] == nil
+					if labelErrors[i] != nil {
+						return nil
+					}
+					target = &containerTargets
 					if slices.Contains(series[i].Labels, "node") {
-						labels = append(labels, "node")
+						grouping += ", node"
 					}
 				case "namedprocess_namegroup_cpu_seconds_total":
-					target = &processSelectors
+					target = &processTargets
 				default:
 					return nil
 				}
-				var selectors []Selector
-				for _, label := range labels {
-					values, lookupErr := labelValues(label, []string{entry.name})
-					if lookupErr != nil {
-						complete = false
-						continue
-					}
-					for _, value := range values {
-						selectors = append(selectors, Selector{Label: label, Value: value})
-					}
-				}
-				if complete {
-					*target = selectors
+				value, warnings, err := prom.Query(ctx, "count by ("+grouping+") ("+entry.name+")", now)
+				if vector, ok := value.(model.Vector); err == nil && ok && len(warnings) == 0 {
+					*target = vector
 				}
 				return nil
 			})
@@ -518,7 +514,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		out.Objects = append(out.Objects, obj)
 	}
 	out.Hosts = bindHosts(devs, nodeHosts, otelHosts, nodeLabel, err != nil || nodeErr != nil || otelErr != nil,
-		map[string][]Selector{ObjectContainer: containerSelectors, ObjectProcess: processSelectors})
+		containerTargets, processTargets)
 	current := m.source(prometheusSource.name)
 	currentKey := sourceKey(current)
 	complete := ctx.Err() == nil
@@ -544,7 +540,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	return out, complete
 }
 
-func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string, nodeLabel string, lookupFailed bool, objectSelectors ...map[string][]Selector) []HostBinding {
+func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string, nodeLabel string, lookupFailed bool, containerTargets, processTargets model.Vector) []HostBinding {
 	const (
 		shortMatch = 1
 		exactMatch = 2
@@ -553,8 +549,36 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 		short, _, _ := strings.Cut(name, ".")
 		return short
 	}
+	// A shared scrape endpoint cannot narrow a container query to one node.
+	nodesByInstance := map[model.LabelValue]model.LabelValue{}
+	sharedInstances := map[model.LabelValue]bool{}
+	for _, sample := range containerTargets {
+		instance, node := sample.Metric["instance"], sample.Metric["node"]
+		if instance == "" || node == "" {
+			continue
+		}
+		if previous := nodesByInstance[instance]; previous != "" && previous != node {
+			sharedInstances[instance] = true
+		}
+		nodesByInstance[instance] = node
+	}
+	// Reject a short-name fallback when the prefix belongs to multiple devices.
+	shortNameOwner := map[string]int{}
+	for i, d := range devs {
+		for _, alias := range []string{d.Facts.Hostname, d.Name} {
+			if _, err := netip.ParseAddr(alias); alias == "" || err == nil {
+				continue
+			}
+			short := shortHost(strings.ToLower(alias))
+			if owner, exists := shortNameOwner[short]; exists && owner != i {
+				shortNameOwner[short] = -1
+			} else {
+				shortNameOwner[short] = i
+			}
+		}
+	}
 	bindings := make([]HostBinding, 0, len(devs))
-	for _, d := range devs {
+	for i, d := range devs {
 		binding := HostBinding{DeviceID: d.ID, Device: d.Name}
 		hostname, name := strings.ToLower(d.Facts.Hostname), strings.ToLower(d.Name)
 		ips := map[netip.Addr]bool{}
@@ -644,36 +668,43 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 		default:
 			binding.State = "unmatched"
 		}
-		if len(objectSelectors) > 0 {
-			selectFor := func(candidates []Selector) *Selector {
-				var best *Selector
-				bestLevel := 0
-				for i := range candidates {
-					candidate := &candidates[i]
-					alias := candidate.Value
-					if candidate.Label == "instance" {
+		selectFor := func(targets model.Vector, shared map[model.LabelValue]bool) *Selector {
+			var best *Selector
+			bestLevel := 0
+			for _, sample := range targets {
+				for _, label := range []string{"instance", "node"} {
+					value := sample.Metric[model.LabelName(label)]
+					if value == "" || label == "instance" && shared[value] {
+						continue
+					}
+					alias := string(value)
+					if label == "instance" {
 						if host, _, err := net.SplitHostPort(alias); err == nil {
 							alias = host
 						}
 					}
 					level, matchedBy := match(alias)
-					if candidate.Label == "node" && matchedBy == "ip" {
+					if label == "node" && matchedBy == "ip" {
 						continue
 					}
-					if level == exactMatch && candidate.Label == "instance" {
+					if level == shortMatch && shortNameOwner[shortHost(strings.ToLower(alias))] != i {
+						continue
+					}
+					if level == exactMatch && label == "instance" {
 						level++
 					}
+					candidate := Selector{Label: label, Value: string(value)}
 					if level > bestLevel {
-						best, bestLevel = candidate, level
-					} else if best != nil && level == bestLevel && *best != *candidate {
+						best, bestLevel = &candidate, level
+					} else if best != nil && level == bestLevel && *best != candidate {
 						best = nil
 					}
 				}
-				return best
 			}
-			binding.Container = selectFor(objectSelectors[0][ObjectContainer])
-			binding.Process = selectFor(objectSelectors[0][ObjectProcess])
+			return best
 		}
+		binding.Container = selectFor(containerTargets, sharedInstances)
+		binding.Process = selectFor(processTargets, nil)
 		bindings = append(bindings, binding)
 	}
 	slices.SortFunc(bindings, func(a, b HostBinding) int { return cmp.Compare(a.DeviceID, b.DeviceID) })

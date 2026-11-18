@@ -188,7 +188,8 @@
       "load": "System load (1 min)",
       "disk_usage": "Disk usage",
       "disk_io": "Disk I/O",
-      "network": "Network throughput"
+      "network": "Network throughput",
+      "units_failed": "Failed units"
     },
     "schemaHint": "Charts follow the {{schema}} metrics; hosts are listed by their host label",
     "objectPanels": {
@@ -211,8 +212,7 @@
         "cpu": "CPU (cores)",
         "memory": "Resident memory",
         "fd_ratio": "File descriptors of limit",
-        "threads": "Threads",
-        "units_failed": "Failed units"
+        "threads": "Threads"
       }
     }
   },

@@ -72,6 +72,7 @@ export interface ObjectStatus {
 
 export interface Coverage {
   error?: string;
+  devices_error?: string;
   objects: ObjectStatus[];
   hosts: HostBinding[];
 }
@@ -81,8 +82,10 @@ export type Unshown = 'absent' | 'failed' | 'unmatched' | 'ambiguous' | 'unknown
 
 /** The `$sel` that picks one device's host, containers or processes in the metrics, or why there is none. */
 export function deviceSelector(coverage: Coverage, deviceId: number, object: 'host' | 'container' | 'process'): { sel: string } | { unshown: Unshown } {
-  const status = coverage.objects.find(item => item.object === object)?.status ?? 'absent';
+  // A probe that did not finish lists no objects: that is a failure, not a source without the kind.
+  const status = coverage.objects.find(item => item.object === object)?.status ?? (coverage.error ? 'failed' : 'absent');
   if (status !== 'available') return { unshown: status };
+  if (coverage.devices_error) return { unshown: 'failed' };
   const binding = coverage.hosts.find(host => host.device_id === deviceId);
   if (object === 'host') {
     if (binding?.state === 'bound' && binding.label && binding.value !== undefined) return { sel: exactly(binding.label, binding.value) };

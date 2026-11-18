@@ -238,6 +238,8 @@ export function useRefreshCapabilities() {
     onSuccess: async caps => {
       await client.cancelQueries({ queryKey: capabilitiesKey });
       client.setQueryData(capabilitiesKey, caps);
+      // The chart templates follow the probe.
+      void client.invalidateQueries({ queryKey: ['telemetry', 'metrics', 'panels'] });
     },
   });
 }

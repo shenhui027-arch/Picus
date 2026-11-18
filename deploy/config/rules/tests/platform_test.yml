@@ -80,8 +80,7 @@ tests:
           - exp_labels:
               severity: warning
               instance: 10.0.0.5:8080
-              name: api
-              image: api:1
+              container: api
             exp_annotations:
               summary: '容器 api 发生 OOM'
               description: '10.0.0.5:8080 上容器 api 最近 10 分钟有 1 次 OOM。'
@@ -93,6 +92,7 @@ tests:
               instance: 10.0.0.5:9100
               name: nginx.service
               state: failed
+              unit: nginx.service
             exp_annotations:
               summary: 'systemd 单元 nginx.service 失败'
               description: '10.0.0.5:9100 上 nginx.service 已处于 failed 状态 5 分钟。'

@@ -7,7 +7,7 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { Button, EmptyState, IconButton, InfoTip, PageHeader } from '../../ui';
 import { errorMessage, FilterSelect, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { hostMatcher, withSelector } from './links';
-import { fetchHosts, panelsQuery, rangeQuery, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
+import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
 const refreshOptions = [
@@ -76,6 +76,8 @@ export function MetricsPage() {
     setParams(next, { replace: true });
   };
   const panels = useQuery(panelsQuery('host'));
+  // An empty set means either no host metrics or a probe that failed; the probe says which.
+  const coverage = useQuery(coverageQuery);
   const hostLabel = panels.data?.host_label ?? '';
   // What the reader is looking at: the query they opened, else the host they picked (the panels are fixed).
   const watched = adhoc || (host && hostLabel ? `{${hostMatcher(hostLabel, host)}}` : '');
@@ -84,7 +86,7 @@ export function MetricsPage() {
   useAutoRefresh(refresh, refreshSeconds);
 
   const hosts = useQuery({
-    queryKey: ['telemetry', 'metrics', 'hosts', hostLabel, range.start, range.end],
+    queryKey: ['telemetry', 'metrics', 'hosts', hostLabel, panels.data?.host_metric, range.start, range.end],
     queryFn: () => fetchHosts(range, panels.data!),
     enabled: !!hostLabel,
     staleTime: 30_000,
@@ -126,7 +128,7 @@ export function MetricsPage() {
             <Skeleton height={220} />
           </div>
         ) : panels.data.items.length === 0 ? (
-          <EmptyState title={t('metrics.noPanels')} action={<Button onClick={() => void panels.refetch()}>{t('common.refresh')}</Button>} />
+          <EmptyState title={coverage.data?.error ?? t('metrics.noPanels')} action={<Button onClick={() => void panels.refetch()}>{t('common.refresh')}</Button>} />
         ) : (
           <div className="grid grid-cols-1 content-start gap-3.5 min-[900px]:grid-cols-2">
             {panels.data.items.map(panel => (

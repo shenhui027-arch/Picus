@@ -211,7 +211,7 @@
       "logs": "Logs",
       "metrics": "Resources"
     },
-    "metrics": "Resource use, last hour"
+    "metrics": "Last hour"
   },
   "container": {
     "init": "init",

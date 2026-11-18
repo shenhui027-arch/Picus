@@ -12,13 +12,13 @@ i18n:
 
 ## 步骤
 1. 用 `get_metric_capabilities` 看容器、Pod、进程三类的状态和标签：容器名在 `labels.container`（cAdvisor 直接部署时常是 `name`，kubelet 时是 `container`），Pod 有 `namespace`、`pod`。给 `device` 参数时还会返回这台主机上容器的选择器。容器类为「没有」时，照工具结论写明「该环境的指标数据源里没有容器指标」，改用 `get_restarts` 与 `query_kube` 的状态和事件。
-2. 定位对象：主机上的容器用设备的容器选择器加 `<容器名标签>="<容器名>"`；Pod 用 `namespace="<命名空间>",pod="<Pod>"`，多集群且有 `cluster` 标签时一并加上。下面记作 `<对象>`，并始终加 `image!=""` 排除 cgroup 汇总行。
-3. OOM：`increase(container_oom_events_total{<对象>}[1h])` 大于 0 即确有 OOM；Pod 另看 `kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}`。`container_memory_failcnt` 上涨表示多次撞到内存上限。
+2. 定位对象：主机上的容器用 `get_metric_capabilities(device="<设备 ID>")` 结果里 `binding.container` 的选择器（写成 `<label>="<value>"`）加 `<容器名标签>="<容器名>"`；Pod 用 `namespace="<命名空间>",pod="<Pod>"`，再加 `container="<容器名>"` 和 `container!="POD"`，多集群且有 `cluster` 标签时一并加上。下面记作 `<对象>`。下面每条查询都带上 `<对象>` 并限定在故障窗口内，不要查全局。
+3. OOM：`increase(container_oom_events_total{<对象>}[1h])` 大于 0 即确有 OOM；Pod 另看 `kube_pod_container_status_last_terminated_reason{namespace="<命名空间>",pod="<Pod>",container="<容器名>",reason="OOMKilled"}`，它只说明上一次终止的原因，要用 `query_kube` 里 `last_termination` 的时间核对是否落在本次窗口。`container_memory_failcnt` 上涨表示多次撞到内存上限。
 4. 内存离上限多远：`container_memory_working_set_bytes{<对象>} / (container_spec_memory_limit_bytes{<对象>} > 0)`；Pod 也可除以 `kube_pod_container_resource_limits{resource="memory"}`（按 `namespace`、`pod`、`container` 配对）。上限为 0 表示未设上限，此时对照主机内存。
-5. CPU 限流：`rate(container_cpu_cfs_throttled_periods_total{<对象>}[5m]) / rate(container_cpu_cfs_periods_total{<对象>}[5m])` 是被限流的周期占比，`rate(container_cpu_cfs_throttled_seconds_total[5m])` 是被限流的时长；与 `rate(container_cpu_usage_seconds_total[5m])` 和 CPU 上限对照。只有设了 CPU 上限的容器才有这组序列，没有时说明未设上限。
-6. 可写层与卷：`container_fs_usage_bytes{<对象>}` 的走势，`deriv(...[1h])` 看增速；写入量看 `rate(container_fs_writes_bytes_total[5m])`。
+5. CPU 限流：`rate(container_cpu_cfs_throttled_periods_total{<对象>}[5m]) / rate(container_cpu_cfs_periods_total{<对象>}[5m])` 是被限流的周期占比，`rate(container_cpu_cfs_throttled_seconds_total{<对象>}[5m])` 是被限流的时长；与 `rate(container_cpu_usage_seconds_total{<对象>}[5m])` 和 CPU 上限对照。只有设了 CPU 上限、且采集开了这组指标的容器才有这组序列；查不到时写明「限流情况未知」，不要推断为没有限流。
+6. 可写层与卷：`container_fs_usage_bytes{<对象>}` 的走势，`deriv(...[1h])` 看增速；写入量看 `rate(container_fs_writes_bytes_total{<对象>}[5m])`。
 7. 文件描述符与进程数：`container_file_descriptors`、`container_processes`（cAdvisor 开启了相应采集时才有）；进程组层面看 `namedprocess_namegroup_worst_fd_ratio`（接近 1 即将耗尽）。
-8. 把指标的时间点与 `get_restarts`、`query_kube(action=get, resource=pod)` 的终止原因、事件，以及 `log_overview` 的模板变化对齐；用 `query_incidents` 核对同期告警，用 `search_knowledge` 查已知问题。
+8. 把指标的时间点与 `get_restarts`、`query_kube(action=get, resource=pod, namespace, name)` 的终止原因、事件，以及 `log_overview` 的模板变化对齐；用 `query_incidents` 核对同期告警，用 `search_knowledge` 查已知问题。
 
 ## 判断依据
 - `container_oom_events_total` 增加、或终止原因是 OOMKilled，即可确认 OOM；只有退出码 137 而没有这两项时，写明 OOM 待核实。
