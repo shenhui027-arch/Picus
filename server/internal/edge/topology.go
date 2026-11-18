@@ -36,10 +36,6 @@ const (
 	procARPPath     = "/proc/net/arp"
 )
 
-// lldpcliDirs are the only places lldpcli is looked for. PATH is not consulted: the binary runs
-// with the Edge's privileges, so it must come from a system directory.
-var lldpcliDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"}
-
 // CollectTopology reads this machine's listeners, connections, ARP table, LLDP neighbors and, when
 // the owner allows it, containers under one overall deadline. The encoded result does not exceed
 // edgeproto.MaxObservationBytes.
@@ -375,7 +371,7 @@ func isZeroMAC(hw net.HardwareAddr) bool {
 // ---- LLDP ----
 
 func (c *collector) lldp(ctx context.Context) {
-	path := findLLDPCLI()
+	path := theHost().Program("lldpcli")
 	if path == "" {
 		// systemd-networkd keeps neighbor frames under /run/systemd/netif/lldp, but reading them is
 		// not implemented: the file format was not verified against the systemd source.
@@ -407,16 +403,6 @@ func (c *collector) lldp(ctx context.Context) {
 		return
 	}
 	c.obs.LLDP = neighbors
-}
-
-func findLLDPCLI() string {
-	for _, dir := range lldpcliDirs {
-		p := dir + "/lldpcli"
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
-			return p
-		}
-	}
-	return ""
 }
 
 func firstLine(s string) string {

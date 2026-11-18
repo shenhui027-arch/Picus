@@ -373,22 +373,19 @@ func containerObserver(ctx context.Context, cfg ContainerConfig) (edgeproto.Rest
 		o.Reason = edgeproto.ObserverUnsupportedOS
 		return o, "", ""
 	}
-	socket := resolveSocket(cfg)
-	if socket == "" {
+	info := theHost().RefreshContainer(ctx, cfg, containersDeadline)
+	if info.Socket == "" {
 		o.Reason = edgeproto.ObserverRuntimeNotFound
 		return o, "", ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, containersDeadline)
-	defer cancel()
-	name, err := runtimeName(ctx, socket)
-	if err != nil {
-		o.Reason, o.Detail = edgeproto.ObserverStreamFailed, err.Error()
-	} else if name != "docker" && name != "podman" {
+	if info.err != nil {
+		o.Reason, o.Detail = edgeproto.ObserverStreamFailed, info.err.Error()
+	} else if info.Runtime != "docker" && info.Runtime != "podman" {
 		o.Reason = edgeproto.ObserverEventsMissing
 	} else {
 		o.Observable = true
 	}
-	return o, socket, name
+	return o, info.Socket, info.Runtime
 }
 
 // watchContainers runs until ctx ends. When containerObserver says observable it follows the event

@@ -1,0 +1,9 @@
+{
+  "euid": 996,
+  "terminal": true,
+  "pty_error": "open /dev/pts/3: permission denied",
+  "commands": {
+    "/usr/bin/systemctl --version": "systemd 219\n+PAM +AUDIT +SELINUX +IMA -APPARMOR +SMACK +SYSVINIT +UTMP +LIBCRYPTSETUP +GCRYPT +GNUTLS +ACL +XZ +LZ4 -SECCOMP +BLKID +ELFUTILS +KMOD +IDN\n",
+    "/usr/bin/journalctl -q -n 1 -o json --no-pager _PID=1": "{\"MESSAGE\":\"Started Session 1 of user root.\",\"_PID\":\"1\"}\n"
+  }
+}

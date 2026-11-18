@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -22,10 +23,26 @@ type capSets struct {
 // has no such call, so it is read from the thread's status file; a kernel whose status has no CapAmb
 // line has no ambient set, and nothing can be in it. Callers lock the goroutine to its thread.
 func threadCaps() (capSets, error) {
+	caps, _, err := readThreadCaps()
+	return caps, err
+}
+
+func hostThreadCaps() (CapInfo, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	caps, status, err := readThreadCaps()
+	if err != nil {
+		return CapInfo{}, err
+	}
+	bounding, _, _ := statusCapLine(status, "CapBnd")
+	return CapInfo{Effective: caps.Effective, Permitted: caps.Permitted, Bounding: bounding, Ambient: caps.Ambient}, nil
+}
+
+func readThreadCaps() (capSets, string, error) {
 	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3} // Pid 0: the calling thread
 	var data [2]unix.CapUserData
 	if err := unix.Capget(&hdr, &data[0]); err != nil {
-		return capSets{}, fmt.Errorf("capget: %w", err)
+		return capSets{}, "", fmt.Errorf("capget: %w", err)
 	}
 	join := func(lo, hi uint32) uint64 { return uint64(hi)<<32 | uint64(lo) }
 	c := capSets{
@@ -35,14 +52,14 @@ func threadCaps() (capSets, error) {
 	}
 	status, _, err := readThreadStatus("/proc", unix.Gettid())
 	if err != nil {
-		return capSets{}, err
+		return capSets{}, "", err
 	}
 	amb, _, err := statusCapLine(status, "CapAmb")
 	if err != nil {
-		return capSets{}, err
+		return capSets{}, "", err
 	}
 	c.Ambient = amb
-	return c, nil
+	return c, status, nil
 }
 
 // threadStatusPaths lists, in the order tried, the files that hold the status of thread tid of the
