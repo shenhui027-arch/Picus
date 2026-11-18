@@ -2,8 +2,10 @@
   "title": "告警規則",
   "create": "新建規則",
   "retry": "重試",
+  "datasources": "資料來源設定",
   "loading": "正在載入",
   "loadError": "規則的執行狀態沒有讀到，下面只列出規則本身",
+  "loadErrorEmpty": "無法從 Prometheus 讀取告警規則",
   "forNow": "立即",
   "evalError": "這條規則評估出錯",
   "toggleFailed": "「{{name}}」沒有改成功",
@@ -37,7 +39,7 @@
   },
   "readonly": {
     "label": "只讀",
-    "not_configured": "沒有配置規則目錄和過載地址，規則只能檢視",
+    "not_configured": "沒有設定規則目錄和重新載入位址，規則只能檢視",
     "external_source": "Prometheus 資料來源指向外部例項，規則由它自己管理",
     "default": "規則只能檢視"
   },
@@ -66,8 +68,9 @@
     "actions": "操作"
   },
   "list": {
-    "failed": "告警規則沒有加載出來",
+    "failed": "告警規則沒有載入出來",
     "empty": "還沒有告警規則",
+    "emptyLoadError": "讀不到內建規則，也沒有已儲存的自定義規則",
     "emptyFiltered": "沒有符合條件的規則"
   },
   "actions": {
@@ -123,6 +126,7 @@
     "labelValue": "值",
     "addLabel": "新增標籤",
     "removeLabel": "刪除這個標籤",
+    "duplicateLabel": "標籤「{{name}}」重複",
     "summary": "摘要",
     "description": "描述",
     "enabled": "啟用",

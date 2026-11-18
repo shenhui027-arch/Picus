@@ -21,6 +21,7 @@
   "list": {
     "loading": "正在載入事件",
     "failed": "事件讀取失敗",
+    "stale": "這次重新整理沒讀到，顯示的是上一次的資料；會自動重試",
     "retry": "重試",
     "emptyFiltered": "這個篩選下沒有事件",
     "showAll": "檢視全部事件",
@@ -44,13 +45,10 @@
     "service": "服務",
     "started": "開始",
     "lastSeen": "最近一次",
-    "alerts": "告警 {{total}} 條（當前觸發 {{firing}} 條）",
+    "alerts_one": "告警 {{count}} 條（當前觸發 {{firing}} 條）",
+    "alerts_other": "告警 {{count}} 條（當前觸發 {{firing}} 條）",
     "topology": "相關拓撲",
     "assignee": "負責人",
-    "rootCause": {
-      "title": "根因報告",
-      "pending": "AI 調查尚未實現"
-    },
     "timeline": {
       "title": "時間線",
       "count_one": "{{count}} 條",

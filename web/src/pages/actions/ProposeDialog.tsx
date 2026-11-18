@@ -114,12 +114,15 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
   // The server checks the device's scope too; its refusal points at the field it is about.
   const notAllowed = create.error instanceof ApiError && create.error.code === 'actions.not_allowed_on_device' ? String(create.error.details?.reason ?? '') : '';
   const notAllowedParam = notAllowed === 'unit_not_allowed' ? 'unit' : notAllowed === 'dir_not_allowed' ? 'dir' : '';
+  const trimmedIncident = incident.trim();
+  const incidentBad = trimmedIncident !== '' && !/^#?[1-9]\d*$/.test(trimmedIncident);
+  const incidentNotFound = create.error instanceof ApiError && create.error.code === 'actions.incident_not_found';
 
   function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (!action || !complete || missing.device || missing.reason || refusal) return;
-    const incidentID = Number(incident.replace(/^#/, ''));
+    if (!action || !complete || missing.device || missing.reason || refusal || incidentBad) return;
+    const incidentID = trimmedIncident ? Number(trimmedIncident.replace(/^#/, '')) : 0;
     create.mutate(
       { action: action.id, params: params ?? {}, device_id: Number(deviceID), reason: reason.trim(), ...(incidentID > 0 ? { incident_id: incidentID } : {}) },
       {
@@ -131,10 +134,10 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
     );
   }
 
-  const otherError = create.isError && !submitBad && !notAllowedParam
+  const otherError = create.isError && !submitBad && !notAllowedParam && !incidentNotFound
     ? (notAllowed ? t(`scope.refused.${notAllowed}`, { defaultValue: create.error.message }) : create.error.message) : '';
   return (
-    <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
+    <Dialog open={open} onOpenChange={next => { if (!next && !create.isPending) onClose(); }}>
       <DialogContent size="lg" align="top" title={t('title')}>
         <form id="propose-action" onSubmit={submit} noValidate className="flex flex-col gap-3.5">
           <Field
@@ -163,7 +166,7 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
 
           <Field label={t('action')} error={tried && missing.action ? t('required') : undefined}>
             {control => (
-              <Select value={actionID} onValueChange={id => { setActionID(id); setValues({}); }}>
+              <Select value={actionID} onValueChange={id => { create.reset(); setActionID(id); setValues({}); }}>
                 <SelectTrigger {...control}><SelectValue placeholder={catalog.isPending ? t('loading') : t('pickAction')} /></SelectTrigger>
                 <SelectContent>
                   {catalog.data?.items.map(item => (
@@ -186,11 +189,14 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
           )}
 
           <Field label={t('reason')} error={tried && missing.reason ? t('required') : undefined}>
-            {control => <Textarea {...control} rows={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />}
+            {control => <Textarea {...control} rows={3} maxLength={500} value={reason} onChange={event => { create.reset(); setReason(event.target.value); }} />}
           </Field>
 
-          <Field label={<span>{t('incident')} <span className="font-normal text-dim">{t('optional')}</span></span>}>
-            {control => <Input {...control} inputMode="numeric" value={incident} onChange={event => setIncident(event.target.value.replace(/[^\d#]/g, ''))} placeholder="#" className="w-32 tabular-nums" />}
+          <Field
+            label={<span>{t('incident')} <span className="font-normal text-dim">{t('optional')}</span></span>}
+            error={incidentBad ? tp('invalid') : incidentNotFound ? create.error?.message : undefined}
+          >
+            {control => <Input {...control} inputMode="numeric" value={incident} onChange={event => { create.reset(); setIncident(event.target.value.replace(/[^\d#]/g, '')); }} placeholder="#" className="w-32 tabular-nums" />}
           </Field>
 
           <section aria-live="polite">
@@ -209,7 +215,7 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
           <p className="m-0 flex min-w-0 flex-1 items-center gap-1.5 text-xs leading-4 text-muted">
             <ShieldAlert size={14} aria-hidden className="shrink-0 text-warn" />{t('consequence')}
           </p>
-          <Button onClick={onClose}>{t('cancel')}</Button>
+          <Button disabled={create.isPending} onClick={onClose}>{t('cancel')}</Button>
           <Button type="submit" form="propose-action" variant="primary" disabled={create.isPending || !!refusal}>
             {create.isPending && <Spinner />}
             {t('submit')}

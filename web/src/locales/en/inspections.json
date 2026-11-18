@@ -2,6 +2,7 @@
   "title": "Inspections",
   "create": "New inspection",
   "readOnly": "Read-only accounts cannot change inspections",
+  "loading": "Loading",
   "retry": "Retry",
   "runNow": "Run now",
   "runNamed": "Run “{{name}}” now",

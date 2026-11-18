@@ -99,6 +99,7 @@
   "reason": {
     "rootCause": "先填寫根因",
     "blankLine": "時間線裡有空白的記錄",
+    "blankItem": "後續改進裡有未填寫內容的事項",
     "noModel": "沒有配置可用的模型，無法起草",
     "reopened": "事件恢復後才能進行這一步"
   },

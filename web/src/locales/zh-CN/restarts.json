@@ -121,6 +121,9 @@
     "on": "可观察",
     "reduced": "仅单元属性",
     "off": "不可观察",
-    "none": "还没上报"
+    "none": "还没上报",
+    "notApplicable": "无适用对象",
+    "whyDetail": "{{reason}}：{{detail}}",
+    "retry": "重试"
   }
 }

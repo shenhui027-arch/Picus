@@ -38,7 +38,7 @@ export function FlappingBadge({ member }: { member: Pick<GroupMember, 'flapping'
   if (!member.flapping.flapping) return null;
   return (
     <Tooltip content={t('group.flappingTip', { count: member.flapping.count, typical: formatDuration(member.flapping.typical_seconds * 1000) })}>
-      <span className="inline-flex"><Badge tone="warn"><Repeat2 size={11} aria-hidden className="mr-0.5 inline align-[-1px]" />{t('group.flapping')}</Badge></span>
+      <span tabIndex={0} className="relative z-10 inline-flex rounded"><Badge tone="warn"><Repeat2 size={11} aria-hidden className="mr-0.5 inline align-[-1px]" />{t('group.flapping')}</Badge></span>
     </Tooltip>
   );
 }
@@ -90,7 +90,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                   : <Link to={`/incidents/${member.id}`} className="font-medium text-fg hover:underline">{title}</Link>}
                 {primary && (
                   <Tooltip content={group.primary_pinned ? t('group.pinned') : t('group.primaryTip')}>
-                    <span className="inline-flex"><Badge tone="accent"><Crown size={11} aria-hidden className="mr-0.5 inline align-[-1px]" />{t('group.primary')}</Badge></span>
+                    <span tabIndex={0} className="inline-flex rounded"><Badge tone="accent"><Crown size={11} aria-hidden className="mr-0.5 inline align-[-1px]" />{t('group.primary')}</Badge></span>
                   </Tooltip>
                 )}
                 <FlappingBadge member={member} />
@@ -112,19 +112,19 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
 }
 
 /** Picks another going-on group to put the incident into. */
-function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
+function MoveTo({ incident, group, variant = 'ghost' }: { incident: Incident; group: IncidentGroup | null; variant?: 'ghost' | 'secondary' }) {
   const { t } = useTranslation('incidents');
   const [open, setOpen] = useState(false);
-  const groups = useIncidentGroups({ status: 'firing,acknowledged', severity: '', page: 1 });
+  const groups = useIncidentGroups({ status: 'firing,acknowledged', severity: '', page: 1 }, open);
   const action = useGroupAction(incident.id);
   const [typed, setTyped] = useState('');
   const choices = (groups.data?.items ?? []).filter(g => g.id !== group?.id);
   const typedId = /^#?\d+$/.test(typed.trim()) ? Number(typed.trim().replace('#', '')) : 0;
   const moveTo = (groupId: number) => action.mutate({ action: 'move', groupId }, { onSuccess: () => { setOpen(false); setTyped(''); } });
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={next => { action.reset(); setOpen(next); }}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="ghost"><GitMerge size={14} aria-hidden />{t('group.move')}</Button>
+        <Button size="sm" variant={variant}><GitMerge size={14} aria-hidden />{t('group.move')}</Button>
       </PopoverTrigger>
       <PopoverContent className="w-80 p-1.5">
         {/* Any group by its number, also one not going on or not on the first page. */}
@@ -134,7 +134,7 @@ function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup 
         >
           <Input
             value={typed}
-            onChange={event => setTyped(event.target.value)}
+            onChange={event => { action.reset(); setTyped(event.target.value); }}
             inputMode="numeric"
             placeholder={t('group.groupNumber')}
             aria-label={t('group.groupNumber')}
@@ -144,6 +144,12 @@ function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup 
           <Button type="submit" size="sm" disabled={typedId === 0 || action.isPending}>{t('group.moveConfirm')}</Button>
         </form>
         {groups.isPending && <div className="ui-skeleton m-1.5 h-5 rounded-md" />}
+        {groups.isError && !groups.data && (
+          <div role="alert" className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-bad">
+            <span className="min-w-0 break-words">{groups.error.message}</span>
+            <Button size="sm" variant="ghost" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>
+          </div>
+        )}
         {groups.data && choices.length === 0 && <p className="px-2 py-1.5 text-muted">{t('group.noTargets')}</p>}
         <ul className="max-h-72 overflow-y-auto">
           {choices.map(g => {
@@ -210,5 +216,5 @@ export function JoinGroup({ incident, group }: { incident: Incident; group: Inci
   const me = useMe();
   const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
   if (!canOperate || (group && group.member_count > 1)) return null;
-  return <MoveTo incident={incident} group={group} />;
+  return <MoveTo incident={incident} group={group} variant="secondary" />;
 }

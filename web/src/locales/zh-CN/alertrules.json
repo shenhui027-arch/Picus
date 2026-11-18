@@ -2,8 +2,10 @@
   "title": "告警规则",
   "create": "新建规则",
   "retry": "重试",
+  "datasources": "数据源设置",
   "loading": "正在加载",
   "loadError": "规则的运行状态没有读到，下面只列出规则本身",
+  "loadErrorEmpty": "无法从 Prometheus 读取告警规则",
   "forNow": "立即",
   "evalError": "这条规则评估出错",
   "toggleFailed": "「{{name}}」没有改成功",
@@ -68,6 +70,7 @@
   "list": {
     "failed": "告警规则没有加载出来",
     "empty": "还没有告警规则",
+    "emptyLoadError": "读不到内置规则，也没有已保存的自定义规则",
     "emptyFiltered": "没有符合条件的规则"
   },
   "actions": {
@@ -123,6 +126,7 @@
     "labelValue": "值",
     "addLabel": "添加标签",
     "removeLabel": "删除这个标签",
+    "duplicateLabel": "标签「{{name}}」重复",
     "summary": "摘要",
     "description": "描述",
     "enabled": "启用",

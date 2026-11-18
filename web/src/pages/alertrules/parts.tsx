@@ -5,7 +5,7 @@ import { SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
 import { isUnsaved, type Rule, type RuleState } from './api';
 
-const stateTone: Record<RuleState, Tone> = { firing: 'bad', pending: 'warn', inactive: 'ok', disabled: 'neutral', unknown: 'info' };
+const stateTone: Record<RuleState, Tone> = { firing: 'bad', pending: 'warn', inactive: 'ok', disabled: 'neutral', unknown: 'neutral' };
 
 /** Where a rule is now. A firing rule says how many alerts it has; a state that could not be read says so rather than passing for "not firing". */
 export function StatePill({ rule, readonlyReason }: { rule: Pick<Rule, 'state' | 'firing_count' | 'source'>; readonlyReason?: string }) {
