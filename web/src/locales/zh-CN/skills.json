@@ -107,8 +107,6 @@
     "summary": "共 {{total}} 个，创建 {{created}} 个，跳过 {{skipped}} 个。",
     "created": "已创建",
     "skipped": "已跳过",
-    "reasonNameTaken": "已有同名技能，没有覆盖",
-    "reasonInvalid": "内容不符合格式要求",
     "done": "完成"
   },
   "errors": {

@@ -43,7 +43,7 @@ const adminSettings = new Set(settingsSections.filter(section => section.adminOn
 /** Where a non-admin goes instead of an admin-only settings section; absent means no link. */
 const readerPages: Record<string, string> = { '/settings/kubernetes': '/kube' };
 
-function target(change: Change, me: User | undefined): string | null {
+function target(change: Change, me: User | null | undefined): string | null {
   switch (change.kind) {
     case 'action': return `/approvals?scope=all&id=${change.id}`;
     case 'workflow': return `/workflows/${change.parent_id}/runs/${change.id}`;

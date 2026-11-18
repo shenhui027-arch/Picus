@@ -108,8 +108,6 @@
     "summary": "{{total}} in total: {{created}} created, {{skipped}} skipped.",
     "created": "Created",
     "skipped": "Skipped",
-    "reasonNameTaken": "A skill with this name already exists; kept existing",
-    "reasonInvalid": "Invalid skill content",
     "done": "Done"
   },
   "errors": {

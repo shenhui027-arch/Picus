@@ -1,24 +1,7 @@
-import type { TFunction } from 'i18next';
 import { useState, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, Dialog, DialogContent, DialogFooter } from '../../ui';
 import { useImportSkills, type ImportResult } from './api';
-
-/** Maps the server's skip reason text to a localized message when it sent no error code. */
-function skipReason(reason: string, t: TFunction<'skills', 'import'>): string {
-  if (reason === '已有同名技能，没有覆盖') return t('reasonNameTaken');
-  if (
-    reason.startsWith('技能名称') ||
-    reason.startsWith('一句话说明') ||
-    reason.startsWith('分类不超过') ||
-    reason.startsWith('步骤正文') ||
-    reason.startsWith('建议使用的工具') ||
-    reason.startsWith('工具名')
-  ) {
-    return t('reasonInvalid');
-  }
-  return reason;
-}
 
 /** Reads a skill bundle file, sends it, and lists what happened to each skill. */
 export function ImportDialog({ open, onDone }: { open: boolean; onDone: () => void }) {
@@ -76,7 +59,7 @@ export function ImportDialog({ open, onDone }: { open: boolean; onDone: () => vo
                 <li key={index} className="flex flex-wrap items-center gap-2 text-[13px]">
                   <Badge tone={item.status === 'created' ? 'ok' : 'warn'}>{item.status === 'created' ? t('created') : t('skipped')}</Badge>
                   <span className="break-all font-medium">{item.name}</span>
-                  {item.reason && <span className="text-xs text-dim">{skipReason(item.reason, t)}</span>}
+                  {item.reason && <span className="text-xs text-dim">{item.reason}</span>}
                 </li>
               ))}
             </ul>
