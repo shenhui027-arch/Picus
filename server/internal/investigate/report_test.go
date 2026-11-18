@@ -194,7 +194,7 @@ func TestSubmittedReportIsTidied(t *testing.T) {
 		"window_start": "2026-11-13T11:00:00+08:00", "window_end": "2026-11-13T10:00:00+08:00",
 		"evidence": []map[string]string{{"ref": "E1", "finding": " "}, {"ref": "E1", "finding": "CPU 98%"}},
 		"gaps":     gaps,
-		"actions":  []map[string]string{{"kind": "execute", "title": "看曲线"}, {"kind": "ticket", "title": " "}, {"kind": "approval", "title": "重启"}},
+		"actions":  []map[string]string{{"kind": "readonly", "title": "看曲线"}, {"kind": "ticket", "title": " "}, {"kind": "approval", "title": "重启"}},
 	})
 	if err := check(raw, runSteps); err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func TestSubmitSchemaIsLenient(t *testing.T) {
 		string(args(nil)),
 		`{"conclusion":"inconclusive"}`,
 		`{"conclusion":"inconclusive","gaps":"只有一条缺口","evidence":{"ref":"E1","finding":"x"}}`,
-		`{"conclusion":"inconclusive","actions":[{"kind":"execute"},{"title":"看"}],"ruled_out":[{"candidate":"C2"}],"confidence":0.5}`,
+		`{"conclusion":"inconclusive","actions":[{"kind":"readonly","title":"看"}],"ruled_out":[{"candidate":"C2"}],"confidence":0.5}`,
 	} {
 		if _, problems := agent.CheckArguments(submitSchema, json.RawMessage(raw)); len(problems) != 0 {
 			t.Errorf("%s: %q", raw, problems)
@@ -288,7 +288,9 @@ func TestSubmitSchemaIsLenient(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{}`:                     "conclusion：缺少这个必填字段",
 		`{"conclusion":"maybe"}`: "conclusion：只能取 root_cause、no_fault、inconclusive",
-		`{"conclusion":"inconclusive","evidence":[{"finding":"x"}]}`: "evidence[0].ref：缺少这个必填字段",
+		// A suggestion that needs a change must not pass as a read-only one for want of a kind.
+		`{"conclusion":"inconclusive","actions":[{"kind":"execute","title":"重启"}]}`: "actions[0].kind：只能取 readonly、approval、ticket",
+		`{"conclusion":"inconclusive","evidence":[{"finding":"x"}]}`:                "evidence[0].ref：缺少这个必填字段",
 	} {
 		if _, problems := agent.CheckArguments(submitSchema, json.RawMessage(raw)); !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, want) }) {
 			t.Errorf("%s: %q, want %q", raw, problems, want)

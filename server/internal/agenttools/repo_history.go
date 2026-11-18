@@ -31,10 +31,10 @@ func (t *toolset) repoVersions() agent.Tool {
 	return knowledgeTool("repo_versions",
 		brief("要知道代码仓库在用哪个版本及其前后版本时用：返回在用版本、发布线和相邻版本。"),
 		"查看代码仓库来源的在用版本、发布线、相邻版本、较新发布线和历史读取状态。"+
-			"何时用：先用报错原文做 search_knowledge 检索，再用 find_definition、find_references 定位文件和函数，最后查看这个文件在版本之间改过什么。"+
+			"何时用：已知仓库来源名时先用本工具确认在用版本；未知时先用报错原文做 search_knowledge 检索，取得仓库来源名后再用本工具。"+
 			"参数：repo 必填，填仓库来源名。每步只取一点：先看版本位置，同一发布线的前后版本各最多 10 个，再选一个区间调用 version_commits。"+
 			historyNote,
-		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名，来自 search_knowledge 的 repo。"}},"required":["repo"]}`,
+		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名，未知时取 search_knowledge 的 repo。"}},"required":["repo"]}`,
 		t.runRepoVersions)
 }
 
@@ -100,7 +100,7 @@ func (t *toolset) versionCommits() agent.Tool {
 	return knowledgeTool("version_commits",
 		brief("要看两个版本之间合入了哪些提交时用：返回按时间倒序分页的提交列表。"),
 		"查看两个版本之间新增的提交，按时间从新到旧分页。"+
-			"何时用：先用报错原文做 search_knowledge 检索，再用 find_definition、find_references 定位文件和函数，结合 repo_versions 选择区间，查看这个文件在版本之间改过什么。"+
+			"何时用：用 repo_versions 确认在用版本并选择区间，用 find_definition、find_references 定位文件和函数后，查看这个文件在版本之间改过什么。"+
 			"参数：repo 为必填来源名，to 为必填目标标签；from 可选，默认取同一发布线的前一版；to 是发布线的第一个版本（x.y.0）时必须显式给 from；非语义化版本须同时指定两个标签。"+
 			"offset 默认 0，limit 默认 30、上限 100。每步只取一点，挑一个相关提交再用 commit_detail 看文件和 diff；把列表里的完整提交号原样传给 commit_detail。"+
 			historyNote,
@@ -189,7 +189,7 @@ func (t *toolset) commitDetail() agent.Tool {
 	return knowledgeTool("commit_detail",
 		brief("要看某个提交具体改了什么时用：返回提交说明、作者、变更文件和 diff。"),
 		"查看一个提交的说明、作者、时间、父提交、变更文件和允许读取的 diff。"+
-			"何时用：先用报错原文做 search_knowledge 检索，再用 find_definition、find_references 定位文件和函数，从 version_commits 选定提交后，查看这个文件和函数改了什么。"+
+			"何时用：从 version_commits 选定提交后，查看这个文件和函数改了什么。"+
 			"参数：repo 为必填来源名，commit 为必填的 40 位完整提交号（version_commits 列出的就是）。"+
 			"每步只取一个提交，diff 达到上限会截断并说明，密钥类文件或来源规则排除的文件只列路径。"+
 			historyNote,

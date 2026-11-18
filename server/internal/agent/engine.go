@@ -1137,12 +1137,25 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	}
 	started := time.Now()
 	parent := r.steps[idx].ID
+	tools := r.specialistTools[sp.Key]
+	hasSkills := slices.Contains(tools, skillToolName)
+	var skillCatalog string
+	language := AnswerLanguage(DefaultLanguage)
+	answerLines := slices.Collect(maps.Values(answerLanguages))
+	for section := range strings.SplitSeq(r.req.Instructions, "\n\n") {
+		if hasSkills && strings.HasPrefix(section, SkillCatalogHeading) {
+			skillCatalog = section
+		}
+		if slices.Contains(answerLines, section) {
+			language = section
+		}
+	}
 	sub := &loop{
 		parent:   &parent,
 		label:    sp.Name,
-		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail),
+		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail, skillCatalog, language),
 		messages: []llm.Message{{Role: llm.RoleUser, Text: joinPrompt(in.Task, r.req.DelegateBrief, promptNow(r.e.now()))}},
-		tools:    r.specialistTools[sp.Key],
+		tools:    tools,
 	}
 	out := r.loop(sub)
 	step := &r.steps[idx]

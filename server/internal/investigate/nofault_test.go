@@ -84,6 +84,7 @@ func TestCheckNoFault(t *testing.T) {
 		{"a query that returned no data, unconcluded", cite("E1"), []agent.Step{noDataRaw}, "没有数据的查询都不算"},
 		{"a query that found nothing wrong", cite("E1"), []agent.Step{healthy}, ""},
 		{"an instruction loaded", cite("E1"), []agent.Step{tool(40, "E1", "load_skill", "排查步骤", agent.StepOK)}, "没有数据的查询都不算"},
+		{"only the approval status", cite("E1"), []agent.Step{tool(40, "E1", "get_action_status", "没有处置动作", agent.StepOK)}, "没有数据的查询都不算"},
 		{"a page of a failed call", cite("E8"), failedPage, "没有数据的查询都不算"},
 		{"a page of a successful call", cite("E10"), goodPage, ""},
 	} {

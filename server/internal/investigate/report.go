@@ -216,7 +216,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
 - evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用，只列关键的几条。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库内容。
 - gaps：没查到、工具失败或没能确认的部分。
-- actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果；没有提交成审批单的 approval 建议要由人去做，title 里注明「需人工执行」。`
+- actions：建议的后续操作，只是建议，不代表已经执行。kind 必填，取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果；没有提交成审批单的 approval 建议要由人去做，title 里注明「需人工执行」。`
 
 // submitSchema describes the arguments. It holds only what the engine checks before the report is
 // read: the types, and the fields without which a report cannot be checked at all. Lengths, counts
@@ -242,9 +242,9 @@ var submitSchema = json.RawMessage(`{
       "properties": {"ref": {"type": "string", "description": "本次成功工具调用的引用号，如 E2"}, "finding": {"type": "string", "description": "用 {{language}} 写引用结果里的事实；提到的候选或日志模板编号须出现在该结果中"}}}},
     "gaps": {"type": "array", "description": "用 {{language}} 写没查到或没能确认的部分", "items": {"type": "string"}},
     "actions": {"type": "array", "description": "建议的后续操作，title 用 {{language}} 写", "items": {
-      "type": "object", "additionalProperties": false,
+      "type": "object", "additionalProperties": false, "required": ["kind"],
       "properties": {
-        "kind": {"type": "string", "description": "readonly（只读）、approval（需审批）或 ticket（工单）"},
+        "kind": {"type": "string", "enum": ["readonly", "approval", "ticket"], "description": "readonly（只读）、approval（需审批）或 ticket（工单）"},
         "title": {"type": "string", "description": "用 {{language}} 写建议操作"},
         "command": {"type": "string", "description": "可选，只是建议命令，不代表执行过"},
         "request_id": {"type": "integer", "description": "这条建议已用 propose_action 提交成审批单时，写它返回的 request_id；没提交就不填"}}}}
@@ -302,11 +302,12 @@ func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
 	return step, true
 }
 
-// notObservations are the tools whose results say nothing of how the system ran this time: the
-// algorithm's ranking, the code and its history, and the mechanics of the run itself. With the
-// knowledge base (reference), they cannot show that an alert reflects no fault.
+// notObservations are the tools whose results do not observe the system: what the platform holds
+// about itself (candidates, skills, versions, approvals, the topology's links) rather than the state
+// the incident is about. A no_fault or a root cause that leans on them alone is sent back.
 var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools", "ask_user", "propose_action",
-	"repo_versions", "find_definition", "find_references", "trace_versions", "version_commits", "commit_detail"}
+	"repo_versions", "find_definition", "find_references", "trace_versions", "version_commits", "commit_detail",
+	"get_action_status", "get_topology", "concurrent_alerts", "similar_incidents"}
 
 // observes reports whether source, the call a finding traces back to, observed the system this
 // time and found data: not a reference or one of notObservations, and not a call whose tool-written
@@ -431,9 +432,9 @@ func decodeSubmission(args json.RawMessage) (submission, bool) {
 }
 
 // tidy applies what the platform tolerates in a submission instead of sending it back: entries
-// without content are dropped, an unknown action kind is read as readonly, a time that cannot be
-// read is left out and a reversed window is turned round, and lists are cut to what a report keeps
-// (cut names those that were). When a candidate is given, the object is the one the candidates
+// without content are dropped, a time that cannot be read is left out, a reversed window is turned
+// round, and lists are cut to what a report keeps (cut names those that were). When a candidate
+// is given, the object is the one the candidates
 // result gives it; what the model wrote there is dropped, as it is told to put any further detail
 // in root_cause.
 func tidy(in submission, objects map[string]string) (out submission, cut []string) {
@@ -479,9 +480,6 @@ func tidy(in submission, objects map[string]string) (out submission, cut []strin
 		if strings.TrimSpace(a.Title) == "" {
 			continue
 		}
-		if a.Kind != "readonly" && a.Kind != "approval" && a.Kind != "ticket" {
-			a.Kind = "readonly"
-		}
 		out.Actions = append(out.Actions, a)
 	}
 	out.Actions = out.Actions[:keep("actions", len(out.Actions), maxActions)]
@@ -497,7 +495,7 @@ func tidy(in submission, objects map[string]string) (out submission, cut []strin
 
 // check is the Check of submit_report. It only refuses what would leave a conclusion unfounded or
 // impossible to match to the run; every problem found is listed, so the model can fix them in one
-// go. How the report is written (lengths, counts, times, kinds, language) never makes it refused.
+// go. How the report is written (lengths, counts, times, language) never makes it refused.
 func check(args json.RawMessage, steps []agent.Step) error {
 	raw, ok := decodeSubmission(args)
 	if !ok {
@@ -560,7 +558,6 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	byRef, refs := citable(steps)
 	var unknown []string
 	onlyKnowledge := len(in.Evidence) > 0
-	independent := false
 	observed := false
 	for i, e := range in.Evidence {
 		step, ok := byRef[e.Ref]
@@ -572,11 +569,8 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		source, traced := origin(step, byRef)
 		if !reference(source.Name) {
 			onlyKnowledge = false
-			if traced && source.Name != "get_rca_candidates" {
-				independent = true
-			}
 		}
-		if traced && observes(source) {
+		if !observed && traced && observes(source) {
 			observed = true
 		}
 		if id, ok := foreignID(e.Finding, step, steps); !ok {
@@ -584,13 +578,13 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		}
 	}
 	if in.Conclusion == conclusionNoFault && len(in.Evidence) > 0 && !observed {
-		bad("判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive")
+		bad("判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批与拓扑关系和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive")
 	}
 	if in.Conclusion == conclusionRootCause && onlyKnowledge {
 		bad("根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive")
 	}
-	if in.Conclusion == conclusionRootCause && verdict == "insufficient_baseline" && !independent {
-		bad("基线历史不足时，根因必须有候选结果之外的依据：请至少引用一条本次其它工具（指标、日志、调用链等）成功取得的结果，或把 conclusion 设为 inconclusive")
+	if in.Conclusion == conclusionRootCause && verdict == "insufficient_baseline" && !observed {
+		bad("基线历史不足时，根因必须有候选结果之外的依据：请引用本次其它工具（指标、日志、调用链等）实际观测到目标状态的结果，或把 conclusion 设为 inconclusive")
 	}
 	if len(unknown) > 0 {
 		if len(refs) == 0 {
