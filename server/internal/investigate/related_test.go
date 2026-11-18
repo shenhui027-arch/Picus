@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/incidents"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
@@ -234,8 +235,8 @@ func TestRelatedRefusesDuplicatesAndItself(t *testing.T) {
 	}
 }
 
-// The concurrent alerts are cut to fit the budget, the least related outside first, and the primary
-// and the investigated incident are kept; what was cut is counted.
+// The concurrent alerts are cut to fit the budget: the least related outside first, folded into their
+// categories, then members of the group, keeping the primary and the investigated incident.
 func TestFitViewKeepsTheBudget(t *testing.T) {
 	long := strings.Repeat("长", 80)
 	v := concurrentView{PrimaryID: 1, Investigated: 2, Window: [2]string{"2026-11-13T10:00:00+08:00", "2026-11-13T11:00:00+08:00"}}
@@ -244,16 +245,33 @@ func TestFitViewKeepsTheBudget(t *testing.T) {
 		v.InGroup = append(v.InGroup, alertView{ID: i, Title: long, StartedAt: "2026-11-13T10:05:00+08:00", Topology: long, Grouping: long})
 	}
 	for i := int64(100); i < 140; i++ {
-		v.Outside = append(v.Outside, alertView{ID: i, Title: long, StartedAt: "2026-11-13T10:05:00+08:00", Topology: long})
+		v.Outside = append(v.Outside, alertView{ID: i, Title: long, StartedAt: "2026-11-13T10:05:00+08:00", Topology: long,
+			item: incidents.ConcurrentItem{Incident: incidents.Incident{ID: i}}})
 		scores[i] = int(i)
 	}
 	fitView(&v, scores)
 	raw, _ := json.Marshal(v)
-	if len(raw) > concurrentBudget || len(v.Outside) != 0 || v.OutsideOmitted != 40 || v.InGroupOmitted == 0 {
-		t.Fatalf("size %d, outside %d (%d omitted), in group omitted %d", len(raw), len(v.Outside), v.OutsideOmitted, v.InGroupOmitted)
+	if len(raw) > concurrentBudget || len(v.Outside) != 0 || len(v.OutsideCategories) != 1 || v.OutsideCategories[0].Count != 40 || v.InGroupOmitted == 0 {
+		t.Fatalf("size %d, outside %d, categories %+v, in group omitted %d", len(raw), len(v.Outside), v.OutsideCategories, v.InGroupOmitted)
 	}
 	if !slices.ContainsFunc(v.InGroup, func(a alertView) bool { return a.ID == 1 }) || !slices.ContainsFunc(v.InGroup, func(a alertView) bool { return a.ID == 2 }) {
 		t.Fatal("the primary or the investigated incident was cut")
+	}
+}
+
+// Every incident of a category of outside alerts must be judged, one by one or all at once.
+func TestOutsideCategoriesMustBeAccountedFor(t *testing.T) {
+	run := &concurrentRun{}
+	run.add(concurrentView{Investigated: 1, InGroup: []alertView{{ID: 1}}, Outside: []alertView{{ID: 3}},
+		OutsideCategories: []incidents.ConcurrentCategory{{Count: 2, IncidentIDs: []int64{5, 6}}}}, true)
+	args, _ := json.Marshal(map[string]any{"related": []map[string]any{rel(3, RelationUnrelated, "无关")}})
+	if list, _ := checkRelated(args, nil, run); !strings.Contains(strings.Join(list, "；"), "#5、#6") {
+		t.Fatalf("problems: %v", list)
+	}
+	args, _ = json.Marshal(map[string]any{"related": []map[string]any{rel(3, RelationUnrelated, "无关"),
+		{"incident_ids": []int64{5, 6}, "relation": RelationUnrelated, "reason": "同一类测试负载", "refs": []string{}}}})
+	if list, _ := checkRelated(args, nil, run); len(list) != 0 {
+		t.Fatalf("problems: %v", list)
 	}
 }
 
