@@ -57,9 +57,10 @@ export function CapabilitySelect({ value, onChange, label, className = '' }: { v
 export function InputLimit({ source, tokens, className = '' }: { source: InputLimitSource | '' | undefined; tokens: number | undefined; className?: string }) {
   const { t } = useTranslation('llm');
   if (!source) return null;
-  const n = tokens ?? 0;
-  const text = source === 'assumed' ? (n ? t('retrieval.limit.assumed', { n }) : t('retrieval.limit.assumedPlain'))
-    : !n ? '' : source === 'lower_bound' ? t('retrieval.limit.lowerBound', { n }) : t('retrieval.limit.measured', { n });
+  const raw = tokens ?? 0;
+  const n = fullTokens(raw);
+  const text = source === 'assumed' ? (raw ? t('retrieval.limit.assumed', { n }) : t('retrieval.limit.assumedPlain'))
+    : !raw ? '' : source === 'lower_bound' ? t('retrieval.limit.lowerBound', { n }) : t('retrieval.limit.measured', { n });
   if (!text) return null;
   return <span className={`min-w-0 break-words text-xs ${source === 'assumed' ? 'text-warn' : 'text-dim'} ${className}`}>{text}</span>;
 }

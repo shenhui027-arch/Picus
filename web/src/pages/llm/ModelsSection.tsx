@@ -38,28 +38,26 @@ function ProvidersView() {
   const wanted = Number(params.get('provider'));
   const selected = items.find(p => p.id === wanted) ?? items[0];
   const select = (id: number | undefined) => setParams(id ? { provider: String(id) } : {}, { replace: true });
-  const afterDelete = () => {
-    const index = items.findIndex(p => p.id === selected.id);
-    select((items[index + 1] ?? items[index - 1])?.id);
-  };
+  const selectedIndex = selected ? items.findIndex(p => p.id === selected.id) : -1;
+  const nextAfterDelete = selectedIndex >= 0 ? (items[selectedIndex + 1] ?? items[selectedIndex - 1])?.id : undefined;
 
   return (
     <div className="@container flex max-w-[1120px] flex-col gap-4">
-      <DefaultsBar items={items} defaults={defaults} onAdd={() => setAdding(true)} />
+      <DefaultsBar items={items} defaults={defaults} />
       <RetrievalBar items={items} />
-      <div className="grid overflow-hidden rounded-[10px] border border-line bg-panel @2xl:min-h-[480px] @2xl:grid-cols-[232px_minmax(0,1fr)]">
-        <ProviderList items={items} selectedId={selected?.id} onSelect={select} onAdd={() => setAdding(true)} />
-        {selected ? (
-          <ProviderDetail key={selected.id} provider={selected} defaults={defaults} onDeleted={afterDelete} />
-        ) : (
-          <div className="grid place-items-center p-8">
-            <div className="flex flex-col items-center gap-3">
-              <p className="text-[13px] text-muted">{t('providers.empty')}</p>
-              <Button variant="primary" onClick={() => setAdding(true)}><Plus size={15} aria-hidden />{t('providers.add')}</Button>
-            </div>
-          </div>
-        )}
-      </div>
+      {selected ? (
+        <div className="grid overflow-hidden rounded-[10px] border border-line bg-panel @2xl:min-h-[480px] @2xl:grid-cols-[232px_minmax(0,1fr)]">
+          <ProviderList items={items} selectedId={selected.id} onSelect={select} onAdd={() => setAdding(true)} />
+          <ProviderDetail key={selected.id} provider={selected} defaults={defaults} onDeleted={() => select(nextAfterDelete)} />
+        </div>
+      ) : (
+        <Panel>
+          <EmptyState
+            title={t('providers.empty')}
+            action={<Button variant="primary" onClick={() => setAdding(true)}><Plus size={15} aria-hidden />{t('providers.add')}</Button>}
+          />
+        </Panel>
+      )}
       <AddProviderDialog open={adding} onOpenChange={setAdding} onCreated={select} />
     </div>
   );
@@ -132,8 +130,8 @@ function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[
   );
 }
 
-/** The two defaults on one line; with nothing usable yet, a sentence and the way to fix it. */
-function DefaultsBar({ items, defaults, onAdd }: { items: Provider[]; defaults: Defaults; onAdd: () => void }) {
+/** The two defaults on one line; with nothing usable yet, a short note. */
+function DefaultsBar({ items, defaults }: { items: Provider[]; defaults: Defaults }) {
   const { t } = useTranslation('llm');
   const groups = items
     .filter(p => p.enabled)
@@ -146,10 +144,7 @@ function DefaultsBar({ items, defaults, onAdd }: { items: Provider[]; defaults: 
         <InfoTip>{t('defaults.tip')}</InfoTip>
       </span>
       {groups.length === 0 ? (
-        <span className="flex items-center gap-2 text-[13px] text-muted">
-          {t('defaults.noModels')}
-          <Button size="sm" variant="ghost" onClick={onAdd}><Plus size={14} aria-hidden />{t('providers.add')}</Button>
-        </span>
+        <span className="text-[13px] text-muted">{t('defaults.noModels')}</span>
       ) : (
         <>
           <DefaultPicker purpose="chat" groups={groups} defaults={defaults} />
@@ -165,7 +160,7 @@ const NONE = 'none';
 function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups: { provider: Provider; models: Provider['models'] }[]; defaults: Defaults }) {
   const { t } = useTranslation('llm');
   const setDefaults = useSetDefaults();
-  const current = setDefaults.isPending ? setDefaults.variables[purpose] : defaults[purpose];
+  const current = defaults[purpose];
   const id = `default-${purpose}`;
   // The closed control names the provider too: two providers can serve models of the same name.
   const chosen = groups.flatMap(g => g.models.map(m => ({ model: m, provider: g.provider }))).find(c => c.model.id === current);
