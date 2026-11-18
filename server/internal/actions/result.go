@@ -35,15 +35,6 @@ type Outcome struct {
 	IncidentID *int64     `json:"incident_id,omitempty"`
 }
 
-// Ended reports whether a request has come to an end: it ran (or may have), or never will.
-func Ended(status string) bool {
-	switch status {
-	case StatusSucceeded, StatusFailed, StatusUnknown, StatusExpired, StatusRejected, StatusCancelled:
-		return true
-	}
-	return false
-}
-
 // reasonText words the reason code a request ended with.
 var reasonText = map[string]string{
 	reasonOffline:         "设备离线，没有执行",

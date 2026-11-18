@@ -97,16 +97,6 @@ func (m *Module) List(ctx context.Context, q Query) ([]Record, int, error) {
 	return out, total, rows.Err()
 }
 
-// RestartsBetween returns the restarts of the given objects whose time falls in [from, to), oldest
-// first; no objects means every object. It is the stable entry point for alert fusion.
-func (m *Module) RestartsBetween(ctx context.Context, from, to time.Time, objects []ObjectRef) ([]Record, error) {
-	list, _, err := m.List(ctx, Query{Objects: objects, From: from, To: to})
-	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
-		list[i], list[j] = list[j], list[i]
-	}
-	return list, err
-}
-
 // Coverage says whether [from, to) was watched for the objects. The hosts and forms that matter:
 // a Key's own (from the key), a DeviceID's three forms (systemd, container, process), a ClusterID's
 // pod form, and for a NodeID its topology scope and the hosts and forms of the records linked to

@@ -68,14 +68,6 @@ func systemdKey(deviceID int64, unit string) string {
 	return FormSystemd + "/" + strconv.FormatInt(deviceID, 10) + "/" + unit
 }
 
-func containerKey(deviceID int64, id string) string {
-	return FormContainer + "/" + strconv.FormatInt(deviceID, 10) + "/" + id
-}
-
-func processKey(deviceID int64, signature string) string {
-	return FormProcess + "/" + strconv.FormatInt(deviceID, 10) + "/" + signature
-}
-
 func podKey(clusterID int64, namespace, pod, container string) string {
 	return FormPod + "/" + strconv.FormatInt(clusterID, 10) + "/" + namespace + "/" + pod + "/" + container
 }

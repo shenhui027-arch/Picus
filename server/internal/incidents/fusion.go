@@ -299,17 +299,6 @@ type choice struct {
 	rel       relation
 }
 
-// choose picks the group of the candidate the incident is most related to, at the threshold or
-// above; ok is false when none is related enough. Equal scores go to the group that started first,
-// then to the smaller ids, so the outcome does not depend on the order candidates come in.
-func (f fuser) choose(inc *fusionItem, candidates []*fusionItem, groupStart map[int64]time.Time) (choice, bool) {
-	all := f.related(inc, candidates, groupStart)
-	if len(all) == 0 {
-		return choice{}, false
-	}
-	return all[0], true
-}
-
 // related is, for every group the incident is related enough to, its best relation there, the best
 // first (as better orders them). The incident joins the first; fuse merges into it those of the
 // others it relates to at the merge threshold or above.
