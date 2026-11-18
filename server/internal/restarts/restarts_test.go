@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -292,7 +293,7 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 		t.Fatalf("journal denied: %+v", c)
 	}
 	from, to := window()
-	if c, _ := e.m.Coverage(ctx, from, to, []ObjectRef{{Key: systemdKey(e.deviceID, "app.service")}}); c.State != CoverageUnobservable {
+	if c, _ := e.m.Coverage(ctx, from, to, []ObjectRef{{Key: FormSystemd + "/" + strconv.FormatInt(e.deviceID, 10) + "/app.service"}}); c.State != CoverageUnobservable {
 		t.Fatalf("one service on that host: %+v", c)
 	}
 	// An Edge too old to know the method cannot observe anything.

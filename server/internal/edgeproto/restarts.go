@@ -115,8 +115,6 @@ type RestartsList struct {
 	Pending []RestartPending `json:"pending"`
 	// Running are tracked objects positively observed running after their form's latest gap.
 	Running []RestartRunning `json:"running,omitempty"`
-	// SelfObjects identifies the Edge's own systemd units even when there are no new records.
-	SelfObjects []string `json:"self_objects,omitempty"`
 }
 
 // RestartPending is an object whose restart has not completed yet.

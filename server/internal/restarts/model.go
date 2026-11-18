@@ -63,11 +63,7 @@ func abnormal(r Record) bool {
 	return r.GaveUp || r.Trigger != "manual" && r.Reason != "stopped" && (r.Reason != "success" || r.Trigger == "auto")
 }
 
-// Object keys. A device's forms live under it; a pod under its cluster.
-func systemdKey(deviceID int64, unit string) string {
-	return FormSystemd + "/" + strconv.FormatInt(deviceID, 10) + "/" + unit
-}
-
+// podKey identifies a pod container within its cluster.
 func podKey(clusterID int64, namespace, pod, container string) string {
 	return FormPod + "/" + strconv.FormatInt(clusterID, 10) + "/" + namespace + "/" + pod + "/" + container
 }
