@@ -23,4 +23,4 @@ Edge 遇到不认识的方法回 `code=unimplemented`，遇到不认识且带 ID
 - 旧 `hello` 对应的 `BaselineFeatures` 保持当前值，新增功能只通过显式握手声明。
 - 协议版本只在安全要求或语义确实无法与老对端并存时才提高；提高平台的下限 `ProtocolMin` 之前，必须先发布能讲新版本的 Edge，保证每台设备都有升级路径。
 - 两端解析都忽略未知字段，缺字段取零值；新增字段不得改变老字段的含义。
-- 不带 `protocol` 的旧 `hello` 来自协商之前的正式版（例如 v0.1.0），为它们保留的分支——缺省 `Chunk` 的 32 KiB 回落、`RawPaths` 判断、`restarts.list` 的旧文本识别、缺 `listen_ports` 的中间件记录重判——在平台不再接受旧 `hello`（`ProtocolMin` 升到 2）时一并删除，之前不删。
+- 不带 `protocol` 的旧 `hello` 来自协商之前的正式版（例如 v0.1.0），为它们保留的分支——缺省 `Chunk` 的 32 KiB 回落、`RawPaths` 判断、`restarts.list` 的旧文本识别——在平台不再接受旧 `hello`（`ProtocolMin` 升到 2）时一并删除，之前不删。缺 `listen_ports` 的中间件记录重判读的是数据库里已有的记录，除此之外还要确认库里已没有缺该字段的记录（或已迁移）才能删。

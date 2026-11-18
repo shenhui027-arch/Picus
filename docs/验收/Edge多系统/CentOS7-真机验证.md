@@ -14,13 +14,14 @@
 
 ## 二、单独升级 Edge
 
-1. 在一台主机上运行设备页「接入 → 升级」页签给出的命令（`--upgrade`，不带令牌）。
+1. 在一台主机上运行设备页「接入 → 主机升级」页签给出的命令（`--upgrade`，不带令牌）。
 2. 看：
    - [ ] 输出新旧版本并成功；`/usr/local/bin/picus-edge.previous` 存在；`ls -Z /usr/local/bin/picus-edge` 标签与升级前相同（bin_t），`journalctl -u picus-edge` 无 AVC 拒绝。
    - [ ] `credential.json` 摘要不变；`systemctl cat picus-edge` 不变；`/var/lib/picus-edge/status.json` 显示新版本、`status: ok`。
    - [ ] 设备页该主机版本变新、「可升级」提示消失、出现「主机：systemd 219 · cgroup v1 · SELinux enforcing」与「能力」行。
-3. 回滚：把平台下载的二进制临时换成一个会立即退出的程序不可行时，改为在升级命令运行中停掉平台使新版无法握手。
-   - [ ] 约 60 秒后脚本报告「已回滚到 <旧版本>」并确认重连；二进制摘要回到升级前。
+3. 回滚：在另一台仍是旧版的主机上运行同一命令，看到下载校验通过后，立即用防火墙临时阻断这台主机到平台的出站连接。
+   - [ ] 新版 60 秒内等不到握手，脚本恢复旧二进制并重启；再等至多 60 秒，仍被阻断，脚本报「已回滚到 <旧版本>」且「重连未确认」（旧版不写 `status.json` 时同样如此），以非零退出。
+   - [ ] 解除阻断后，设备页显示旧版本重新在线；`sha256sum /usr/local/bin/picus-edge` 与升级前一致；`ls -Z` 标签与升级前一致。
 4. 再对另外两台执行升级，确认可以逐台（或用自己的批量工具同时）进行。
 
 ## 三、能力与不可用原因如实显示
@@ -29,7 +30,7 @@
 - [ ] 开了终端、服务私有 /dev 打不开伪终端的主机：显示「终端 · 权限不足」，悬停是具体错误；打开终端时得到同样的原因。
 - [ ] `picus-edge` 不在 systemd-journal 组、journal 不可读的主机：「服务重启记录 · 权限不足」，重启记录仍按单元属性轮询工作。
 - [ ] 没装 lldpd 的主机：「LLDP 邻居 · 缺依赖」。
-- [ ] 以 `runuser -u picus-edge -- /usr/local/bin/picus-edge probe` 输出的 systemd 版本、cgroup、SELinux、journal 与设备页一致。
+- [ ] `runuser -u picus-edge -- /usr/local/bin/picus-edge probe` 输出的 systemd 版本、cgroup、SELinux 与设备页一致；journal 以服务写出的 `/var/lib/picus-edge/journal.json` 为准（附加组只在服务单元里生效）。
 
 ## 四、回归
 
