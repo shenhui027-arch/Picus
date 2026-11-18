@@ -293,6 +293,36 @@ func TestReopenedIncidentIsInvestigatedAgain(t *testing.T) {
 	}
 }
 
+// When a member of a group reopens while the primary is still in its earlier, ended round, the
+// investigation runs on that member: the primary's earlier round does not anchor it.
+func TestReopenedMemberIsInvestigatedWhenThePrimaryHasNotReopened(t *testing.T) {
+	var mu sync.Mutex
+	var messages []string
+	setup(t, llmtest.NewFunc(func(_ int, req llm.Request) llmtest.Step {
+		mu.Lock()
+		messages = append(messages, req.Messages[0].Text)
+		mu.Unlock()
+		return gapsOnly("node")
+	}))
+	host := unique("node")
+	start := time.Now().Add(-time.Hour)
+	primary := alert(t, "HostDown", start, false, "host", host, "severity", "critical")
+	member := alert(t, "HighLoad", start.Add(time.Second), false, "host", host, "severity", "error")
+	settled(t, primary)
+	alert(t, "HostDown", start, true, "host", host, "severity", "critical")
+	alert(t, "HighLoad", start.Add(time.Second), true, "host", host, "severity", "error")
+	alert(t, "HighLoad", time.Now(), false, "host", host, "severity", "error")
+	waitUntil(t, "a second report settled", func() bool {
+		reports := groupReportsOf(t, primary, member)
+		return len(reports) == 2 && !slices.ContainsFunc(reports, groupReport.active)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if last := messages[len(messages)-1]; !strings.Contains(last, "事件重开") || strings.Contains(last, "事件创建") {
+		t.Fatalf("second investigation was anchored to the earlier round:\n%s", last)
+	}
+}
+
 // Many low-severity alerts on different objects at once are investigated as one fault even though
 // none of them is severe enough on its own.
 func TestWideGroupIsInvestigatedWhateverItsSeverity(t *testing.T) {
