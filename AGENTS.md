@@ -74,14 +74,14 @@ Claude 和 Codex 都读这份文件；下面写明各自做什么。
 
 ### 调用 Codex
 
-模型 `gpt-6.1-sol`，推理强度 `max`；允许它用自己的子代理；不传 `service_tier`。本机默认沙箱是完全放开的，所以每次都要显式指定沙箱。
+模型 `gpt-6.2-sol`，推理强度 `xhigh`；允许它用自己的子代理；不传 `service_tier`。本机默认沙箱是完全放开的，所以每次都要显式指定沙箱。
 
 ```bash
 # 审查：只读
-codex exec --skip-git-repo-check -m gpt-6.1-sol -c model_reasoning_effort='"max"' -s read-only -C <工作树> -o <结果文件> - < <说明文件>
+codex exec --skip-git-repo-check -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -s read-only -C <工作树> -o <结果文件> - < <说明文件>
 
 # 填实现：只能写工作树
-codex exec --skip-git-repo-check -m gpt-6.1-sol -c model_reasoning_effort='"max"' -s workspace-write -C <工作树> -o <结果文件> - < <说明文件>
+codex exec --skip-git-repo-check -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -s workspace-write -C <工作树> -o <结果文件> - < <说明文件>
 
 # 返工：把失败信息发回同一次会话
 codex exec resume <会话 id>
