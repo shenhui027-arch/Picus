@@ -101,7 +101,7 @@ func setup(t *testing.T) {
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
-	if _, err := testPool.Exec(context.Background(), `TRUNCATE llm_providers, llm_models, llm_defaults, llm_backfills, audit_log CASCADE`); err != nil {
+	if _, err := testPool.Exec(context.Background(), `TRUNCATE llm_providers, llm_models, llm_defaults, audit_log CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -902,34 +902,6 @@ func TestConnectionTestPassesAModelThatOnlyThought(t *testing.T) {
 	mustStatus(t, 200, status, raw)
 	if got := decode[Provider](t, raw); !got.TestOK {
 		t.Fatalf("a model that only thought failed the test: %s", raw)
-	}
-}
-
-// The fill from the table of known models runs once: what it found empty it fills, and a value
-// the administrator clears afterwards stays cleared across restarts.
-func TestBackfillRunsOnce(t *testing.T) {
-	setup(t)
-	ctx := context.Background()
-	p := newProvider(t, newFakeProvider(t), nil)
-	m := newModel(t, p, map[string]any{"model": "deepseek-flash"})
-	if _, err := testPool.Exec(ctx, `UPDATE llm_models SET context_window = 0, max_output = 0, reasoning = false WHERE id = $1`, m.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := testService.Backfill(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var window, output int
-	if err := testPool.QueryRow(ctx, `SELECT context_window, max_output FROM llm_models WHERE id = $1`, m.ID).Scan(&window, &output); err != nil || window != 1048576 || output != 393216 {
-		t.Fatalf("first start: %d %d %v", window, output, err)
-	}
-	if _, err := testPool.Exec(ctx, `UPDATE llm_models SET context_window = 0 WHERE id = $1`, m.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := testService.Backfill(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := testPool.QueryRow(ctx, `SELECT context_window FROM llm_models WHERE id = $1`, m.ID).Scan(&window); err != nil || window != 0 {
-		t.Fatalf("a cleared window came back: %d %v", window, err)
 	}
 }
 
