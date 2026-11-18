@@ -193,6 +193,20 @@ func TestSearchKnowledgeSharesTheContentBudgetInRankOrder(t *testing.T) {
 	}
 }
 
+// Code is not in the knowledge base any more: a code document still in the index is left out.
+func TestSearchKnowledgeLeavesOutCode(t *testing.T) {
+	f := newFake(map[string]reply{
+		knowledgeFind: ok(`{"items":[{"document":{"id":9,"version":"1a2b3c4d5e6f.3","title":"pool.go","type":"code","repo_id":2,"source":"core","repo_path":"pool.go","repo_commit":"0123456789abcdef","updated_at":"2026-11-13T02:00:00Z"},
+ "chunk":{"ordinal":3,"section":0,"start_line":10,"end_line":20},"snippet":"func Start() {}"}],"total":1,"semantic":{"used":true}}`),
+		"GET /api/v1/knowledge/repos": ok(`{"items":[{"id":2,"name":"core","status":"ok"}]}`),
+	})
+	_, out := mustRun(t, f, "search_knowledge", `{"query":"Start"}`)
+	hits := asList(t, out["hits"])
+	if len(hits) != 0 {
+		t.Fatalf("hits = %v", hits)
+	}
+}
+
 // Every argument name in a schema must be one the tool really accepts, and the other way round:
 // a schema that advertises a parameter the decoder rejects would make the model fail at random.
 func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {

@@ -12,16 +12,18 @@ import (
 	"unicode/utf8"
 )
 
-// Go files are read with the standard library's go/parser.
+// Go files are read with the standard library's go/parser: no third-party grammar is needed, and
+// a file that does not parse is cut by lines instead.
 
 // goUnits parses a Go file and returns its top-level units and the names it uses. Any parse error
 // fails the file.
 //
 // Units (offsets from the token.FileSet; a declaration's doc comment is part of it):
-//   - a function: kind "function"; a method: kind "method", parent = the receiver's base type
-//     name (pointer and type parameters stripped);
+//   - an import declaration: no symbol;
+//   - a function: kind "function", inner = the statements of its body; a method: kind "method",
+//     parent = the receiver's base type name (pointer and type parameters stripped), inner the same;
 //   - a type declaration of one spec: one symbol, kind "struct", "interface" or "type" by the
-//     spec's type;
+//     spec's type, inner = the struct's fields or the interface's methods (no symbols);
 //   - a const or var declaration of one spec: one symbol per name in the spec, kind "const" or
 //     "var", no inner;
 //   - a parenthesized group of types, consts or vars: no symbol of its own, inner = one unit per
@@ -61,13 +63,19 @@ func goUnits(text string) ([]codeUnit, []symbolRef, error) {
 		case *ast.TypeSpec:
 			u = makeUnit(spec, spec.Doc)
 			kind := "type"
-			switch spec.Type.(type) {
+			var fields *ast.FieldList
+			switch t := spec.Type.(type) {
 			case *ast.StructType:
-				kind = "struct"
+				kind, fields = "struct", t.Fields
 			case *ast.InterfaceType:
-				kind = "interface"
+				kind, fields = "interface", t.Methods
 			}
 			u.syms = []symbol{makeSymbol(spec.Name.Name, kind, "", u)}
+			if fields != nil {
+				for _, field := range fields.List {
+					u.inner = append(u.inner, makeUnit(field, field.Doc))
+				}
+			}
 		case *ast.ValueSpec:
 			u = makeUnit(spec, spec.Doc)
 			for _, name := range spec.Names {
@@ -82,18 +90,18 @@ func goUnits(text string) ([]codeUnit, []symbolRef, error) {
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {
 		case *ast.GenDecl:
-			if decl.Tok == token.IMPORT {
-				continue
-			}
 			u := makeUnit(decl, decl.Doc)
-			if decl.Lparen.IsValid() {
-				for _, spec := range decl.Specs {
-					u.inner = append(u.inner, specUnit(spec, decl.Tok))
-				}
-			} else {
-				u.syms = specUnit(decl.Specs[0], decl.Tok).syms
-				for i := range u.syms {
-					u.syms[i].startLine, u.syms[i].endLine = lines.line(u.start), lines.line(u.end-1)
+			if decl.Tok != token.IMPORT {
+				if decl.Lparen.IsValid() {
+					for _, spec := range decl.Specs {
+						u.inner = append(u.inner, specUnit(spec, decl.Tok))
+					}
+				} else {
+					spec := specUnit(decl.Specs[0], decl.Tok)
+					u.syms, u.inner = spec.syms, spec.inner
+					for i := range u.syms {
+						u.syms[i].startLine, u.syms[i].endLine = lines.line(u.start), lines.line(u.end-1)
+					}
 				}
 			}
 			units = append(units, u)
@@ -104,6 +112,11 @@ func goUnits(text string) ([]codeUnit, []symbolRef, error) {
 				kind, parent = "method", goReceiverName(decl.Recv.List[0].Type)
 			}
 			u.syms = []symbol{makeSymbol(decl.Name.Name, kind, parent, u)}
+			if decl.Body != nil {
+				for _, stmt := range decl.Body.List {
+					u.inner = append(u.inner, makeUnit(stmt, nil))
+				}
+			}
 			units = append(units, u)
 		}
 	}

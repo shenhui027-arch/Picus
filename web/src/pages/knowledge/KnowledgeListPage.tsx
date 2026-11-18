@@ -4,16 +4,19 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
-import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
+import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, useRepos, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
-import { actionLink, AttrTags, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
+import { actionLink, AttrTags, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
 import { ExportDialog } from './ExportDialog';
 import { PackImportDialog } from './PackImportDialog';
+import { RepoFilter } from './RepoFilter';
 import { UnresolvedLinksDialog } from './UnresolvedLinksDialog';
 import { VectorIndexPanel } from './VectorIndexPanel';
 
+/** Repository files follow their source, so they are never flagged for review. */
+const needsReview = (doc: KnowledgeDocument) => doc.needs_review && doc.type !== 'code';
 
 /** Radix Select cannot hold an empty value, so "all types" is this stand-in. */
 const allTypes = 'all';
@@ -44,6 +47,12 @@ export function KnowledgeListPage() {
   // In the URL like the other filters, so a reload keeps it and the back button undoes it; an unknown value counts as "all".
   const typeParam = params.get('type');
   const type: DocType | '' = docTypes.find(value => value === typeParam) ?? '';
+  // The repositories page links here with ?repo=<id> to list one source's files.
+  const [repo, setRepo] = useState<number | ''>(() => {
+    const value = Number(params.get('repo'));
+    return Number.isInteger(value) && value > 0 ? value : '';
+  });
+  const repos = useRepos();
   const [input, setInput] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -53,7 +62,7 @@ export function KnowledgeListPage() {
   const [pack, setPack] = useState<'export' | 'import' | null>(null);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
   const [unresolved, setUnresolved] = useState(false);
-  const list = useDocumentList({ type, q, page, ...attrs });
+  const list = useDocumentList({ type, repo, q, page, ...attrs });
 
   function chooseAttrs(change: Partial<AttrFilter>) {
     setParams(current => withParams(current, change));
@@ -71,7 +80,7 @@ export function KnowledgeListPage() {
   const s = stats.data;
   const total = list.data?.total ?? 0;
   const items = list.data?.items ?? [];
-  const filtered = type !== '' || q !== '' || attrs.service !== '' || attrs.environment !== '';
+  const filtered = type !== '' || repo !== '' || q !== '' || attrs.service !== '' || attrs.environment !== '';
 
   return (
     <Page>
@@ -127,6 +136,16 @@ export function KnowledgeListPage() {
             </SelectContent>
           </Select>
         </FilterBox>
+        {repos.data && repos.data.items.length > 0 && (
+          <RepoFilter
+            repos={repos.data.items}
+            value={repo}
+            onChange={value => {
+              setRepo(value);
+              setPage(1);
+            }}
+          />
+        )}
         <AttrFilters value={attrs} onChange={chooseAttrs} />
         <div className="relative min-w-[240px]">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" aria-hidden />
@@ -172,9 +191,9 @@ export function KnowledgeListPage() {
                 {items.map(doc => (
                   <Tr key={doc.id}>
                     <Td className="py-2">
-                      <Link to={`/knowledge/documents/${doc.id}`} className="motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg">{doc.title}</Link>
+                      <Link to={`/knowledge/documents/${doc.id}`} className={`motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg ${doc.type === 'code' ? 'break-all font-mono text-[13px]' : ''}`}>{doc.title}</Link>
                       <span className="block break-all font-mono text-xs leading-[18px] text-dim">
-                        {doc.path}
+                        {doc.type === 'code' ? <Revision repoId={doc.repo_id} commit={doc.repo_commit} /> : doc.path}
                         <AttrTags doc={doc} />
                         {doc.incident_id != null && (
                           <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
@@ -193,7 +212,7 @@ export function KnowledgeListPage() {
                     </Td>
                     {canDelete && (
                       <Td className="py-2">
-                        {doc.repo_id == null && <Button size="sm" aria-label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>{t('list.delete')}</Button>}
+                        {doc.type !== 'code' && <Button size="sm" aria-label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>{t('list.delete')}</Button>}
                       </Td>
                     )}
                   </Tr>

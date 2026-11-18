@@ -329,6 +329,29 @@ func TestChunkIntegrity(t *testing.T) {
 		measure("开发集-切片样例", "chunking/"+filepath.Base(p), "markdown", b, false)
 	}
 
+	// The repository's own code, cut as a code repository is.
+	for _, dir := range []string{filepath.Join(root, "server"), filepath.Join(root, "web", "src")} {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".tsx") {
+				return nil
+			}
+			b, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel(root, p)
+			rel = filepath.ToSlash(rel)
+			split := splitText(rel, string(b))
+			if split.longLine || len(split.chunks) == 0 {
+				return nil
+			}
+			g := group("开发集-代码")
+			g.Docs++
+			measureChunks(g, rel, split.chunks, "")
+			measureCuts(g, []ceSource{codeSource(string(b), true)}, split.chunks, func(kind, before, after string) {
+				example(false, chunkExample{"开发集-代码", rel, kind, before, after})
+			})
+			return nil
+		})
+	}
+
 	// The held-out corpus: totals only.
 	if holdout := os.Getenv("CHUNKEVAL_HOLDOUT"); holdout != "" {
 		corpus := filepath.Join(holdout, "set", "corpus")

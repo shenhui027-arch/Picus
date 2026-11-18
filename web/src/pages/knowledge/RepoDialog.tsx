@@ -3,7 +3,8 @@ import { CheckCircle2, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea } from '../../ui';
+import { Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea } from '../../ui';
+import { useEmbedding } from '../llm/api';
 import { shortCommit, useCheckRepo, useSaveRepo, type Repo, type RepoDefaults } from './api';
 import { RepoReason } from './common';
 
@@ -84,6 +85,9 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
   const [exclude, setExclude] = useState((repo?.exclude_paths ?? defaults.exclude_paths).join('\n'));
   const [extensions, setExtensions] = useState((repo?.extensions ?? defaults.extensions).join(', '));
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [vector, setVector] = useState(repo?.vector_enabled ?? false);
+  const embedding = useEmbedding();
+  const vectorHost = embedding.data?.model_id != null ? embedding.data.host : '';
 
   const saveError = save.error instanceof ApiError ? save.error : null;
   const field = saveError?.code ? errorField[saveError.code] : undefined;
@@ -139,6 +143,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
         exclude_paths: parseList(exclude),
         extensions: parseList(extensions),
         interval_minutes: interval,
+        vector_enabled: vector,
       },
       { onSuccess: onClose },
     );
@@ -247,6 +252,18 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
             </div>
           )}
 
+          <div className="flex flex-col gap-1.5 sm:col-span-2">
+            <div className="flex items-center gap-2">
+              <label htmlFor="repo-vector" className="text-[13px] font-medium">{t('repos.form.vector')}</label>
+              <Switch id="repo-vector" className="ml-auto" checked={vector} onCheckedChange={setVector} />
+            </div>
+            {vector && (
+              <p role="status" className="ui-reveal text-[13px] leading-5 text-warn">
+                {vectorHost ? t('repos.form.vectorWarnHost', { host: vectorHost }) : t('repos.form.vectorWarn')}
+              </p>
+            )}
+          </div>
+
           {formError && (
             <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad-text sm:col-span-2">
               {formError.message}
@@ -267,6 +284,14 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
               )}
               {check.data?.ok === false && <RepoReason code={check.data.code} detail={check.data.detail} className="ui-reveal block text-bad-text" />}
               {check.isError && <span className="ui-reveal block text-bad-text">{check.error.message}</span>}
+              {check.data?.ok === true && check.data.estimate && check.data.estimate.files > check.data.estimate.limit && (
+                <span className="ui-reveal mt-0.5 block text-warn">
+                  {t('repos.form.estimateOver', { files: check.data.estimate.files, limit: check.data.estimate.limit })}
+                  <button type="button" onClick={() => setScopeOpen(true)} className="motion-fast ml-1.5 font-medium underline decoration-dotted underline-offset-2 transition-colors hover:text-fg">
+                    {t('repos.form.estimateNarrow')}
+                  </button>
+                </span>
+              )}
             </span>
             <Button type="button" onClick={onClose} disabled={busy}>{t('repos.form.cancel')}</Button>
             <Button type="submit" variant="primary" disabled={busy || !url.trim() || !branch.trim()}>

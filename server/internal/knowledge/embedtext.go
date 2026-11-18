@@ -23,8 +23,11 @@ const (
 
 // headingPaths gives each chunk the chain of headings above it and its own heading, outermost
 // first, joined by headingSeparator. A Markdown heading's level decides what it nests under; a
-// chunk without a level (text, PDF pages) has its own heading only. A level-1 heading that repeats
-// the title is omitted because embedInput puts the title first.
+// chunk without a level (text, PDF pages) has its own heading only, and so does a code chunk, whose
+// heading is already its symbol path ("Server › Start"; empty when cut by lines). Line numbers are
+// left out: they shift with every edit above a chunk, which would make it look new. The document
+// title is not part of it (embedInput puts the title, a file's path, first), nor is a level-1
+// heading that repeats the title.
 func headingPaths(title string, chunks []chunk) []string {
 	paths := make([]string, len(chunks))
 	var stack []chunk // the open headings, by increasing level
@@ -115,9 +118,10 @@ func estimateTokens(s string) int {
 // tokenUpperBound keeps dense inputs from silently exceeding a service's input limit. ASCII
 // weighs 0.85 (base64 measured about 0.82 tokens/rune, code 0.35, English 0.25), other BMP runes
 // weigh 1 (Chinese measured about 0.75), and non-BMP runes weigh 2. Integer hundredths round up.
-// A chunk of 1500 Chinese characters with a usual title and heading path stays under
-// llm.MinEmbeddingInputTokens (1800), the floor a service must take at save. Heavier inputs
-// (emoji, very long heading paths) can exceed a service's limit and are reported as too long.
+// The largest ordinary chunk, 1500 Chinese characters or a 2000-ASCII-rune code line (1700) with a
+// usual title and heading path, stays under llm.MinEmbeddingInputTokens (1800), the floor a service
+// must take at save. Heavier inputs (emoji, very long heading paths) can exceed a service's limit
+// and are then refused as too long, visibly, rather than cut.
 func tokenUpperBound(s string) int {
 	n := 0
 	for _, r := range s {

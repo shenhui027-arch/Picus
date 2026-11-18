@@ -426,9 +426,6 @@ func (m *Module) begin(w http.ResponseWriter, r *http.Request, user auth.User, d
 		httpapi.Fail(m.log, w, r, err)
 		return nil, nil, false
 	}
-	if refusal == "" && !utf8.ValidString(p) && !scope.RawPaths {
-		refusal = edgeproto.FileReasonUnsupported
-	}
 	if refusal == "" && size >= 0 {
 		refusal = overLimits(r.Context(), m, win, scope, size)
 	}
@@ -671,13 +668,10 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		writeTransferError(w, resultNotApproved)
 		return
 	}
-	scope, refusal, err := m.deviceScope(r.Context(), win, "")
+	_, refusal, err := m.deviceScope(r.Context(), win, "")
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
-	}
-	if refusal == "" && !utf8.ValidString(p) && !scope.RawPaths {
-		refusal = edgeproto.FileReasonUnsupported
 	}
 	if refusal != "" {
 		writeTransferError(w, refusal)

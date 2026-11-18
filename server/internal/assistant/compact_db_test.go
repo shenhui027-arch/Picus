@@ -134,7 +134,7 @@ func TestCompactionUpdatesThePreviousSummary(t *testing.T) {
 	model := llmtest.NewScripted(
 		llmtest.Tools(llmtest.Call("c1", "query_devices", map[string]string{"name": "db-01"})), llmtest.Text("一台主机"),
 		summaryText("摘要一"), llmtest.Text("ok"),
-		llmtest.Tools(llmtest.Call("c2", "search_knowledge", map[string]string{"query": "x", "service": "payments"})), llmtest.Text("找到了"),
+		llmtest.Tools(llmtest.Call("c2", "search_knowledge", map[string]string{"query": "x", "repo": "payments"})), llmtest.Text("找到了"),
 		summaryText("摘要二"), llmtest.Text("ok"),
 	)
 	testModels.set(model)

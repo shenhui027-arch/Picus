@@ -35,10 +35,17 @@ func (m *Module) UseEmbeddings(models EmbeddingSource, queue *jobs.Queue, cfg In
 	m.models, m.queue, m.indexConfig = models, queue, cfg
 	m.adaptiveBatch.Store(int64(max(1, cfg.Batch)))
 	jobs.AddWorker[indexArgs](queue, indexWorker{m: m})
+	jobs.AddWorker[rechunkArgs](queue, rechunkWorker{m: m})
 	jobs.AddWorker[maintainArgs](queue, maintainWorker{m: m})
 	jobs.AddWorker[vectorIndexArgs](queue, vectorIndexWorker{m: m})
 	queue.AddPeriodic(5*time.Minute, indexArgs{})
 	queue.AddPeriodic(24*time.Hour, maintainArgs{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := queue.Insert(ctx, rechunkArgs{}, nil); err != nil {
+		m.log.Error("queue repository document version update", "error", err)
+	}
 	m.wakeIndexer()
 }
 

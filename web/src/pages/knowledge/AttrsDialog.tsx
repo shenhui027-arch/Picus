@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, errorText } from '../../lib/api';
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner } from '../../ui';
-import { docTypes, useDocumentFacets, useUpdateDocumentAttrs, type DocType, type DocumentAttrs, type DocumentFacets, type KnowledgeDocument } from './api';
+import { importTypes, useDocumentFacets, useUpdateDocumentAttrs, type DocType, type DocumentAttrs, type DocumentFacets, type KnowledgeDocument } from './api';
 import { useDateFormat } from './common';
 
 const textAttrs = ['service', 'environment', 'owner'] as const;
@@ -80,7 +80,7 @@ export function AttrsDialog({ doc: current, onClose }: { doc: KnowledgeDocument;
             {control => (
               <Select value={type} onValueChange={value => setType(value as DocType)} disabled={busy}>
                 <SelectTrigger {...control}><SelectValue /></SelectTrigger>
-                <SelectContent>{docTypes.map(value => <SelectItem key={value} value={value}>{t(`type.${value}`)}</SelectItem>)}</SelectContent>
+                <SelectContent>{importTypes.map(value => <SelectItem key={value} value={value}>{t(`type.${value}`)}</SelectItem>)}</SelectContent>
               </Select>
             )}
           </Field>

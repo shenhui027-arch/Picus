@@ -252,7 +252,7 @@ func (m *Module) present(d Document) Document {
 	if d.Type == "case" {
 		d.ReportID = ReportOfPath(d.Path)
 	}
-	d.NeedsReview = d.UpdatedAt.Before(m.now().Add(-reviewAfter))
+	d.NeedsReview = d.RepoID == nil && d.UpdatedAt.Before(m.now().Add(-reviewAfter))
 	if d.VerifiedAt != nil {
 		if verified, err := time.ParseInLocation(time.DateOnly, *d.VerifiedAt, m.loc); err == nil {
 			d.NeedsVerification = verified.Before(m.today().AddDate(0, 0, -verifyAfterDays))
@@ -278,7 +278,8 @@ type SearchHit struct {
 	MoreHits          int      `json:"more_hits"`
 	Score             float32  `json:"score"`
 	Via               []string `json:"via"`
-	// Section is the section the shown chunk belongs to (see sectionBody).
+	// Section is the whole section the shown chunk belongs to (see sectionBody); nil for a
+	// repository file, whose chunk is a whole unit of code already.
 	Section *SectionBody `json:"section_body,omitempty"`
 }
 
@@ -397,6 +398,9 @@ func (m *Module) withSections(ctx context.Context, items []SearchHit) error {
 	}
 	for i := range items {
 		item := &items[i]
+		if item.Document.RepoID != nil {
+			continue
+		}
 		sec, ok := chunks[item.Chunk.ID]
 		if !ok { // the document changed between the search and this read
 			continue

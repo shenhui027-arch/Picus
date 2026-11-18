@@ -42,8 +42,8 @@ import (
 //   - at most FileMaxStreams file streams at once on an Edge.
 //
 // Flow control. Each side names in its first frame (FileOpen.Chunk, FileOpened.Chunk) the largest
-// file.data frame it accepts; a peer that names none is from before 256 KiB frames and takes
-// FileLegacyChunk. A sender uses FileFlow of what its peer named: frames of at most that chunk,
+// file.data frame it accepts. The declared size must be positive.
+// A sender uses FileFlow of what its peer named: frames of at most that chunk,
 // at most that window unacknowledged, and then it waits for a file.ack. The receiver acknowledges
 // only what it has dealt with, so a slow disk or a slow browser slows the sender instead of piling
 // bytes up in between. A sender that overruns the window breaks the protocol.
@@ -75,8 +75,7 @@ const (
 const (
 	FileMaxChunk       = 256 << 10 // what this version accepts and names in Chunk
 	FileWindow         = 2 << 20   // the window that goes with FileMaxChunk
-	FileLegacyChunk    = 32 << 10  // a peer that names no Chunk
-	FileLegacyWindow   = 512 << 10
+	fileMinWindow      = 512 << 10
 	FileMaxStreams     = 4
 	FileListMax        = 5000
 	FileEntryMax       = 4096 // maximum bytes of one FileEntry JSON line, excluding the newline
@@ -126,28 +125,24 @@ type FileOpen struct {
 	// file of that name may be replaced.
 	Size      int64 `json:"size,omitempty"`
 	Overwrite bool  `json:"overwrite,omitempty"`
-	// Chunk is the largest file.data frame the server accepts (0: FileLegacyChunk).
-	Chunk int `json:"chunk,omitempty"`
+	// Chunk is the largest file.data frame the server accepts.
+	Chunk int `json:"chunk"`
 }
 
 type FileOpened struct {
 	Path    string `json:"path"`               // the absolute path the Edge works on (the home directory resolved)
 	PathRaw []byte `json:"path_raw,omitempty"` // its bytes when they are not valid UTF-8
 	Size    int64  `json:"size,omitempty"`     // download: the file's size; exactly that many bytes follow
-	// Chunk is the largest file.data frame the Edge accepts (0: FileLegacyChunk).
-	Chunk int `json:"chunk,omitempty"`
+	// Chunk is the largest file.data frame the Edge accepts.
+	Chunk int `json:"chunk"`
 }
 
-// FileFlow is the frame size and the window a sender uses toward a peer that named chunk.
-// A peer's frame declaration below the legacy size is not accepted.
+// FileFlow is the frame size and window a sender uses toward a peer that named a positive chunk.
 func FileFlow(chunk int) (maxChunk int, window int) {
-	switch {
-	case chunk < FileLegacyChunk:
-		return FileLegacyChunk, FileLegacyWindow
-	case chunk >= FileMaxChunk:
+	if chunk >= FileMaxChunk {
 		return FileMaxChunk, FileWindow
 	}
-	return chunk, max(FileLegacyWindow, 8*chunk)
+	return chunk, max(fileMinWindow, 8*chunk)
 }
 
 // RawPath returns p as a string of bytes: raw when it is set, else p.

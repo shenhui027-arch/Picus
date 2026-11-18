@@ -167,9 +167,13 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	own := t.ownIncidents(ctx, user)
 	kept := resp.Items[:0]
 	page := resp
-	excluded, n := 0, 1
+	excluded, oldCode, n := 0, 0, 1
 	for ; ; n++ {
 		for _, item := range page.Items {
+			if item.Document.Type == "code" {
+				oldCode++
+				continue
+			}
 			if id := item.Document.IncidentID; id != nil && own[*id] {
 				excluded++
 				continue
@@ -186,9 +190,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		}
 	}
 	more := n*limit < resp.Total
-	totalIsUpperBound := more && own != nil
+	totalIsUpperBound := more && (a.Type == "" && q.Get("source") == "" || own != nil)
 	resp.Items = kept[:min(len(kept), limit)]
-	resp.Total -= excluded
+	resp.Total -= excluded + oldCode
 
 	type hit struct {
 		DocumentID  int64  `json:"document_id"`
@@ -242,6 +246,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if a.Neighbors {
 		list := []linked{}
 		for _, n := range resp.Neighbors {
+			if n.Document.Type == "code" {
+				continue
+			}
 			list = append(list, linked{DocumentID: n.Document.ID, Title: n.Document.Title, Path: n.Document.Path, Type: n.Document.Type,
 				Link: fmt.Sprintf("/knowledge/documents/%d", n.Document.ID), ViaTitle: n.ViaDocument.Title, Direction: n.Direction})
 		}

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { dayKey, formatDateTime } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { type DocType, type Highlights, type KnowledgeDocument } from './api';
+import { shortCommit, useRepos, type DocType, type Highlights, type KnowledgeDocument } from './api';
 import { splitByTerms } from './termRanges';
 
 const markClass = 'rounded-[3px] bg-mark px-0.5 text-white';
@@ -58,8 +58,16 @@ export function useDateFormat() {
   }, [siteZone]);
 }
 
-/** Whether a document is due for review; release notes follow their source and never are. */
-export const needsReview = (doc: Pick<KnowledgeDocument, 'needs_review' | 'repo_id'>) => doc.needs_review && doc.repo_id == null;
+/**
+ * The revision a code document was indexed at: the release in use (a tag) when its repository is
+ * indexed at one and the document is at that commit, with the commit beside it; the commit alone
+ * otherwise (a branch, or release notes read from the branch).
+ */
+export function Revision({ repoId, commit, className }: { repoId: number | null | undefined; commit: string; className?: string }) {
+  const repo = useRepos().data?.items.find(r => r.id === repoId);
+  const tag = repo && repo.indexed_version && repo.last_commit === commit ? repo.indexed_version : '';
+  return <span title={commit} className={className}>{tag ? `${tag} · ${shortCommit(commit)}` : shortCommit(commit)}</span>;
+}
 
 /** What the signed-in user may do with documents. */
 export function useKnowledgeAccess() {

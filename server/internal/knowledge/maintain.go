@@ -37,6 +37,12 @@ type checkResult struct {
 	Incomplete    bool  `json:"incomplete,omitempty"`
 }
 
+// Disabled sources retain reusable vectors for the same window as retired spaces.
+func retainsVectors() string {
+	return `(` + participates() + ` OR EXISTS (SELECT 1 FROM knowledge_repos r
+		WHERE r.id = d.repo_id AND r.vector_disabled_at > $2))`
+}
+
 func (m *Module) maintain(ctx context.Context) (checkResult, error) {
 	return m.maintainWithActor(ctx, "")
 }
@@ -77,8 +83,9 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 			check.Collected, err = collectIndexBatches(workCtx, conn, `
 			DELETE FROM knowledge_embeddings WHERE space_id = $1 AND embed_key IN (
 			 SELECT e.embed_key FROM knowledge_embeddings e WHERE e.space_id = $1
-			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.embed_key = e.embed_key)
-			 LIMIT 5000)`, sp.ID)
+			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+			                  WHERE c.embed_key = e.embed_key AND `+retainsVectors()+`)
+			 LIMIT 5000)`, sp.ID, result.At.Add(-rollbackWindow))
 			if err != nil {
 				return fmt.Errorf("collect unused vectors: %w", err)
 			}
@@ -86,7 +93,8 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 			if _, err := collectIndexBatches(workCtx, conn, `
 			DELETE FROM knowledge_embedding_failures WHERE space_id = $1 AND embed_key IN (
 			 SELECT f.embed_key FROM knowledge_embedding_failures f WHERE f.space_id = $1
-			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.embed_key = f.embed_key)
+			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+			                  WHERE c.embed_key = f.embed_key AND `+participates()+`)
 			 LIMIT 5000)`, sp.ID); err != nil {
 				return fmt.Errorf("collect unused embedding failures: %w", err)
 			}

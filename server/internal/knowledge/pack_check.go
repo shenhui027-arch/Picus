@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -28,6 +29,13 @@ type packMirrorPlan struct {
 	Paths []string `json:"paths"`
 }
 
+type packRepoPlan struct {
+	Name          string `json:"name"`
+	Decision      string `json:"decision"`
+	Files         int    `json:"files"`
+	VectorEnabled bool   `json:"vector_enabled"`
+}
+
 type packVectorPlan struct {
 	Decision       string  `json:"decision"`
 	Reason         string  `json:"reason"`
@@ -38,6 +46,7 @@ type packVectorPlan struct {
 type packPlan struct {
 	Documents packDocumentPlan `json:"documents"`
 	Mirror    packMirrorPlan   `json:"mirror"`
+	Repos     []packRepoPlan   `json:"repos"`
 	Vectors   packVectorPlan   `json:"vectors"`
 }
 
@@ -111,11 +120,34 @@ func (m *Module) validatePackDocument(d packDocument) error {
 	return nil
 }
 
+func validatePackRepo(r packRepo) error {
+	zero := 0
+	in, err := (repoRequest{Name: r.Name, URL: r.URL, Branch: r.Branch, Version: r.Version,
+		IncludePaths: r.IncludePaths, ExcludePaths: r.ExcludePaths, Extensions: r.Extensions,
+		IntervalMinutes: &zero}).input()
+	if err != nil || r.IncludePaths == nil || r.ExcludePaths == nil || r.Extensions == nil || in.name != r.Name || in.version != r.Version ||
+		!slices.Equal(in.includePaths, r.IncludePaths) || !slices.Equal(in.excludePaths, r.ExcludePaths) || !slices.Equal(in.extensions, r.Extensions) ||
+		(r.IndexedCommit != "" && !packHex(r.IndexedCommit, 20)) {
+		return packInvalid()
+	}
+	return nil
+}
+
+func validatePackRepoFile(f packRepoFile) error {
+	if !validRepoPath(f.Path) || strings.HasPrefix(f.Path, "/") || strings.Contains(f.Path, `\`) ||
+		path.Clean(f.Path) != f.Path || f.Path == "." || f.Path == ".." || strings.HasPrefix(f.Path, "../") ||
+		!utf8.ValidString(f.Content) || !packHex(f.Blob, 20) {
+		return packInvalid()
+	}
+	return nil
+}
+
 // checkPack reads without changing content. The mirror list is a snapshot, never recomputed at start.
 func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust) (checkedPackPlan, packRead, error) {
 	plan := checkedPackPlan{packPlan: packPlan{Documents: packDocumentPlan{ConflictPaths: []string{}},
-		Mirror: packMirrorPlan{Paths: []string{}}}, MirrorPaths: []string{}}
+		Mirror: packMirrorPlan{Paths: []string{}}, Repos: []packRepoPlan{}}, MirrorPaths: []string{}}
 	paths := map[string]bool{}
+	repoAt := map[string]int{}
 	// The manifest is read before visitors run; the origin is supplied by the reader below.
 	var docs []packDocument
 	read, err := readPack(&packContextReader{ctx: ctx, r: input}, trust, packVisitor{
@@ -126,6 +158,38 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 			paths[d.Path] = true
 			d.Original, d.EmbedKeys = nil, nil
 			docs = append(docs, d)
+			return ctx.Err()
+		},
+		repo: func(r packRepo) error {
+			if err := validatePackRepo(r); err != nil {
+				return err
+			}
+			decision := "new"
+			vectorEnabled := r.VectorEnabled != nil && *r.VectorEnabled
+			var offline, currentVectorEnabled bool
+			var url string
+			err := m.store.pool.QueryRow(ctx, `SELECT offline, url, vector_enabled FROM knowledge_repos WHERE name = $1`, r.Name).
+				Scan(&offline, &url, &currentVectorEnabled)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+			case err != nil:
+				return err
+			case offline && url == r.URL:
+				decision = "update"
+				vectorEnabled = currentVectorEnabled && vectorEnabled
+			default:
+				decision = "skip"
+				vectorEnabled = false
+			}
+			repoAt[r.Name] = len(plan.Repos)
+			plan.Repos = append(plan.Repos, packRepoPlan{Name: r.Name, Decision: decision, VectorEnabled: vectorEnabled})
+			return nil
+		},
+		repoFile: func(f packRepoFile) error {
+			if err := validatePackRepoFile(f); err != nil {
+				return err
+			}
+			plan.Repos[repoAt[f.Repo]].Files++
 			return ctx.Err()
 		},
 	})
@@ -204,7 +268,7 @@ func (m *Module) packVectors(ctx context.Context, read packRead) (packVectorPlan
 		return decision, nil, nil
 	}
 	decision.Decision, decision.Reason = "adopt", ""
-	if read.manifest.ChunkerVersion != chunkerVersion || read.manifest.InputVersion != inputVersion {
+	if read.manifest.ChunkerVersion != chunkerVersion || read.manifest.RepoChunkerVersion != repoChunkerVersion || read.manifest.InputVersion != inputVersion {
 		decision.Reason = "chunker_changed"
 	} else if read.listedKeys > 0 {
 		decision.AdoptableRatio = float64(read.vectors) / float64(read.listedKeys)

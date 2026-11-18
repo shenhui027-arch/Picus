@@ -339,6 +339,9 @@ func decideInvestigate(t *turn) reply {
 		}
 		hits, _ := knowledgeHits(r.Content)
 		for _, hit := range hits {
+			if _, repo := hit["repo"]; repo {
+				continue
+			}
 			if ref, _ := hit["ref"].(string); ref != "" {
 				readRef = ref
 				break
@@ -1730,7 +1733,7 @@ func knowledgeHits(content string) (hits []map[string]any, ok bool) {
 }
 
 // knowledgeLinkBullets cites up to three hits as Markdown links to where they were found, the way
-// the tool asks.
+// the tool asks; repository files also name their lines and repository.
 func knowledgeLinkBullets(r result) []string {
 	hits, _ := knowledgeHits(r.Content)
 	var out []string
@@ -1740,8 +1743,13 @@ func knowledgeLinkBullets(r result) []string {
 		if title == "" || link == "" || len(out) == 3 {
 			continue
 		}
+		where := ""
+		if lines, _ := h["lines"].(string); lines != "" {
+			repo, _ := h["repo"].(string)
+			where = fmt.Sprintf(" %s（%s）", lines, repo)
+		}
 		snippet, _ := h["snippet"].(string)
-		out = append(out, fmt.Sprintf("- [%s](%s)：%s（%s）", title, link, truncate(squeeze(snippet), 120), r.Ref))
+		out = append(out, fmt.Sprintf("- [%s](%s)%s：%s（%s）", title, link, where, truncate(squeeze(snippet), 120), r.Ref))
 	}
 	return out
 }

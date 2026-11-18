@@ -12,6 +12,10 @@ import (
 	"picus/internal/llm"
 )
 
+func participates() string {
+	return `(d.repo_id IS NULL OR EXISTS (SELECT 1 FROM knowledge_repos r WHERE r.id = d.repo_id AND r.vector_enabled))`
+}
+
 type embeddingInput struct {
 	key     []byte
 	text    string
@@ -310,7 +314,7 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 		SELECT k.embed_key, input.title, input.heading_path, input.content, slow.last_error FROM (
 		  SELECT c.embed_key, max(d.imported_at) AS imported_at
 		    FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		   WHERE c.embed_key IS NOT NULL
+		   WHERE c.embed_key IS NOT NULL AND `+participates()+`
 		     AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings e WHERE e.space_id = $1 AND e.embed_key = c.embed_key)
 		     AND NOT EXISTS (SELECT 1 FROM knowledge_embedding_failures f WHERE f.space_id = $1 AND f.embed_key = c.embed_key
 		                       AND ((f.gave_up AND NOT f.slow) OR f.next_attempt_at > now()))
@@ -318,7 +322,7 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 		CROSS JOIN LATERAL (
 		  SELECT d.title, c.heading_path, c.content
 		    FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		   WHERE c.embed_key = k.embed_key
+		   WHERE c.embed_key = k.embed_key AND `+participates()+`
 		   LIMIT 1) input
 		LEFT JOIN knowledge_embedding_failures slow ON slow.space_id = $1 AND slow.embed_key = k.embed_key AND slow.slow
 		ORDER BY k.imported_at DESC, k.embed_key`, sp.ID, limit)

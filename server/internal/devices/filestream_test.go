@@ -49,10 +49,10 @@ func fileOpened(t *testing.T, out <-chan fileResult) fileResult {
 
 func openFile(t *testing.T, e *env, ctx context.Context, d enrolled, conn *websocket.Conn, open edgeproto.FileOpen, size int64) (devices.FileStream, string) {
 	t.Helper()
-	return openFileChunk(t, e, ctx, d, conn, open, size, 0)
+	return openFileChunk(t, e, ctx, d, conn, open, size, edgeproto.FileMaxChunk)
 }
 
-// openFileChunk is openFile with an Edge that names chunk in file.opened (0: one from before that).
+// openFileChunk is openFile with an Edge that names chunk in file.opened.
 func openFileChunk(t *testing.T, e *env, ctx context.Context, d enrolled, conn *websocket.Conn, open edgeproto.FileOpen, size int64, chunk int) (devices.FileStream, string) {
 	t.Helper()
 	frame, out := startFile(t, e, ctx, d, conn, open)
@@ -166,35 +166,6 @@ func TestFileStreamUpload(t *testing.T) {
 	defer cancel()
 	conn := e.bringOnline(d, "1.0.0")
 	conn.SetReadLimit(1 << 20) // a full chunk is larger than the library's default limit once encoded
-	// An Edge from before 256 KiB frames gets the old frames and window.
-	{
-		chunk, window := edgeproto.FileFlow(0)
-		size := window + chunk
-		upload := edgeproto.FileOpen{Window: "7", RemainingSeconds: 600, User: "ops", Shell: "/bin/bash", Op: edgeproto.FileOpUpload, Path: "/home/ops/old.bin", Size: int64(size)}
-		s, id := openFile(t, e, ctx, d, conn, upload, 0)
-		written := make(chan error, 1)
-		go func() { written <- s.Write(ctx, bytes.Repeat([]byte{'o'}, size)) }()
-		got := 0
-		for got < window {
-			var data edgeproto.FileData
-			if err := json.Unmarshal(expectFrame(t, conn, edgeproto.TypeFileData, id).Payload, &data); err != nil || len(data.Data) > chunk {
-				t.Fatalf("data frame to an old Edge: %d bytes, %v", len(data.Data), err)
-			}
-			got += len(data.Data)
-		}
-		send(t, conn, edgeproto.TypeFileAck, id, edgeproto.FileAck{Bytes: got})
-		for got < size {
-			var data edgeproto.FileData
-			_ = json.Unmarshal(expectFrame(t, conn, edgeproto.TypeFileData, id).Payload, &data)
-			got += len(data.Data)
-		}
-		if err := <-written; err != nil {
-			t.Fatalf("Write: %v", err)
-		}
-		s.Close()
-		expectFrame(t, conn, edgeproto.TypeFileClose, id)
-	}
-
 	size := edgeproto.FileWindow + 3*edgeproto.FileMaxChunk
 	upload := edgeproto.FileOpen{Window: "7", RemainingSeconds: 600, User: "ops", Shell: "/bin/bash", Op: edgeproto.FileOpUpload, Path: "/home/ops/b.bin", Size: int64(size)}
 	s, id := openFileChunk(t, e, ctx, d, conn, upload, 0, edgeproto.FileMaxChunk)

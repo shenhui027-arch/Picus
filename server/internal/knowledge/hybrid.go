@@ -17,20 +17,22 @@ import (
 )
 
 type sourceScope struct {
-	kind string
+	kind   string
+	repoID int64
 	// attrs narrows every route at the candidate stage, so keyword and vector hits are cut alike.
 	attrs attrFilter
 }
 
-// All retrieval paths share this boundary so a future visibility rule cannot diverge. It takes five
+// All retrieval paths share this boundary so a future visibility rule cannot diverge. It takes six
 // placeholders from first, bound to args in order.
 func (s sourceScope) condition(first int) string {
-	return fmt.Sprintf(`($%[1]d::text = '' OR ($%[1]d = 'imported' AND d.incident_id IS NULL)
-		OR ($%[1]d = 'case' AND d.incident_id IS NOT NULL))`, first) + ` AND ` + s.attrs.condition(first+1)
+	return fmt.Sprintf(`($%d::text = '' OR ($%d = 'imported' AND d.repo_id IS NULL AND d.incident_id IS NULL)
+		OR ($%d = 'case' AND d.incident_id IS NOT NULL) OR ($%d = 'repo' AND d.repo_id = $%d::bigint))`,
+		first, first, first, first, first+1) + ` AND ` + s.attrs.condition(first+2)
 }
 
 func (s sourceScope) args() []any {
-	return append([]any{s.kind}, s.attrs.args()...)
+	return append([]any{s.kind, s.repoID}, s.attrs.args()...)
 }
 
 type semanticInfo struct {
@@ -147,8 +149,8 @@ type vectorHit struct {
 	similarity float32
 }
 
-// Joining live chunks both before and after the nearest-neighbor scan applies the search filters
-// and respects deletions even when an old embedding is still awaiting collection.
+// Joining live chunks both before and after the nearest-neighbor scan enforces deletion and
+// source participation even when an old embedding is still awaiting collection.
 func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec []float32, scope sourceScope, docType string) ([]vectorHit, error) {
 	parts := make([]string, len(qvec))
 	for i, value := range qvec {
@@ -168,7 +170,7 @@ func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec [
 	}
 	// Space and dimension are database integers. Literals let generic plans use the partial index.
 	distance := fmt.Sprintf(`e.embedding::halfvec(%d) <=> $1::halfvec(%d)`, sp.Dimensions, sp.Dimensions)
-	filter := scope.condition(2) + ` AND ($7::text = '' OR d.doc_type = $7)`
+	filter := participates() + ` AND ` + scope.condition(2) + ` AND ($8::text = '' OR d.doc_type = $8)`
 	rows, err := tx.Query(ctx, `
 		WITH near AS (
 		 SELECT e.embed_key, `+distance+` AS dist FROM knowledge_embeddings e

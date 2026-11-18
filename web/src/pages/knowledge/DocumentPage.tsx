@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel, StatusPill } from '../../ui';
-import { fileUrl, useDocument, type KnowledgeDocument } from './api';
+import { codeLink, fileUrl, useDocument, type KnowledgeDocument } from './api';
 import { AttrsDialog } from './AttrsDialog';
+import { parseLines } from './CodeView';
 import { actionLink, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { DocumentBody } from './DocumentBody';
@@ -12,7 +13,7 @@ import { DocumentLinks } from './DocumentLinks';
 
 /**
  * The full text of one document. `?section=N` scrolls to the Nth heading (or the Nth block of a
- * plain-text file); `?ordinal=N` to the block of that chunk. A release note is shown like any document.
+ * plain-text file). A repository file opens on the code page, at the commit it was indexed at.
  */
 export function DocumentPage() {
   const { t } = useTranslation('knowledge');
@@ -30,13 +31,16 @@ export function DocumentPage() {
 
   const sectionParam = params.get('section');
   const section = sectionParam !== null && /^\d+$/.test(sectionParam) ? Number(sectionParam) : null;
+  const linesParam = params.get('lines');
   const ordinalParam = params.get('ordinal');
   const ordinal = ordinalParam !== null && /^\d+$/.test(ordinalParam) ? Number(ordinalParam) : null;
   const citedVersion = params.get('version');
   const target = useMemo(() => {
+    const lines = parseLines(linesParam);
+    if (lines) return { section: -1, ordinal: -1, lines };
     if (ordinal !== null) return { section: -1, ordinal };
     return section === null ? undefined : { section, ordinal: section };
-  }, [section, ordinal]);
+  }, [linesParam, section, ordinal]);
 
   const back = <Link to="/knowledge" className={actionLink}>{t('document.backToList')}</Link>;
   if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
@@ -61,6 +65,10 @@ export function DocumentPage() {
       </Page>
     );
   }
+  if (data.type === 'code' && data.repo_id != null) {
+    const lines = parseLines(linesParam);
+    return <Navigate replace to={codeLink(data.repo_id, data.repo_commit, data.repo_path, lines?.start, lines?.end)} />;
+  }
   // A citation of an older version: say so, and do not jump to a place that may now hold other text.
   const stale = !!citedVersion && citedVersion !== data.version;
   // Repository files follow their source and cases follow their incident, so neither is edited here.
@@ -77,7 +85,7 @@ export function DocumentPage() {
               ? <Link to={`/incidents/${data.incident_id}`} className={actionLink}>{t('document.fromReport', { id: data.report_id })}</Link>
               : <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>)}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
-            {canDelete && data.repo_id == null && <Button onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
+            {canDelete && data.type !== 'code' && <Button onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
           </div>
         }
       />

@@ -76,7 +76,7 @@ func TestRealFileHelperAsAnotherUser(t *testing.T) {
 	must(os.Mkdir(base+"/open", 0o755))
 	must(os.Chown(base+"/open", int(cfg.uid), int(cfg.gid)))
 	as := func(op, p string, size int64) edgeproto.FileOpen {
-		return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: cfg.User, Shell: cfg.Shell, Op: op, Path: p, Size: size}
+		return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: cfg.User, Shell: cfg.Shell, Op: op, Path: p, Size: size, Chunk: edgeproto.FileMaxChunk}
 	}
 	tunnelScripts(t, func(a *Agent) {
 		a.Terminal = cfg

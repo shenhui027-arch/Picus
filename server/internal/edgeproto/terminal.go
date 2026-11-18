@@ -106,8 +106,6 @@ type TerminalScope struct {
 	Download       bool  `json:"download,omitempty"`
 	MaxFileBytes   int64 `json:"max_file_bytes,omitempty"`   // one file
 	MaxWindowBytes int64 `json:"max_window_bytes,omitempty"` // all transfers of one window, both directions
-	// Edge 认识 PathRaw，非 UTF-8 的路径可以用。
-	RawPaths bool `json:"raw_paths,omitempty"`
 }
 
 type TermOpen struct {

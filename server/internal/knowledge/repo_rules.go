@@ -5,9 +5,10 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
-// repoRules decides which files of a repository are included in the graph or synced as release notes.
+// repoRules decides which files of a repository are indexed.
 type repoRules struct {
 	include, exclude []string
 	extensions       map[string]bool
@@ -40,7 +41,7 @@ func (r repoRules) match(filePath string) bool {
 	return r.extensions[strings.TrimPrefix(path.Ext(name), ".")] || r.extensions[name]
 }
 
-// notes reports whether a file is release notes, read from the branch while the graph follows
+// notes reports whether a file is release notes, read from the branch while the code is indexed at
 // the version in use. A notes rule is anchored at the top of the repository: a glob over as many
 // path segments as it has, matching that file or everything under that directory ("releases" is
 // releases/… at the top, not pkg/releases/…). Only documents count (see notesExtensions), so source
@@ -108,4 +109,47 @@ func repoText(data []byte) (string, bool) {
 	}
 	text, err := decodeText(data)
 	return text, err == nil
+}
+
+func lineChunks(text string) (chunks []chunk, longLine bool) {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	lines := strings.Split(text, "\n")
+	for _, line := range lines {
+		if utf8.RuneCountInString(line) > repoLineMaxRunes {
+			return nil, true
+		}
+	}
+	for start := 0; start < len(lines); {
+		end, runes := start, 0
+		for end < len(lines) && end-start < repoChunkLines {
+			n := utf8.RuneCountInString(lines[end])
+			if end > start {
+				if runes+1+n > maxChunkRunes {
+					break
+				}
+				runes++
+			}
+			runes += n
+			end++
+			if end-start >= repoChunkLines/2 && strings.TrimSpace(lines[end-1]) == "" {
+				break
+			}
+		}
+		first, last := start, end
+		for first < last && strings.TrimSpace(lines[first]) == "" {
+			first++
+		}
+		for last > first && strings.TrimSpace(lines[last-1]) == "" {
+			last--
+		}
+		if first < last {
+			c := chunk{section: -1, content: strings.Join(lines[first:last], "\n"), startLine: first + 1, endLine: last}
+			if len(chunks) > 0 {
+				c.continues, c.glue = true, "\n"
+			}
+			chunks = append(chunks, c)
+		}
+		start = end
+	}
+	return chunks, false
 }

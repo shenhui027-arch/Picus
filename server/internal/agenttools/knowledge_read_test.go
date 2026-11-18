@@ -100,9 +100,9 @@ func TestReadKnowledgeWarnsAboutReviewAndAge(t *testing.T) {
 }
 
 func TestReadKnowledgeErrors(t *testing.T) {
-	// The three-part version of the repository files that used to be in the knowledge base is gone.
-	if knowledgeRefPattern.MatchString("K7:2@1a2b3c4d5e6f.3.2") || !knowledgeRefPattern.MatchString(knowledgeReadRef) {
-		t.Fatal("ref pattern")
+	// A repository file's version also names how repository files are cut.
+	if !knowledgeRefPattern.MatchString("K7:2@1a2b3c4d5e6f.3.2") || !knowledgeRefPattern.MatchString(knowledgeReadRef) {
+		t.Fatal("a current ref is refused")
 	}
 	for _, c := range []struct{ args, want string }{
 		{`{"ref":"K7:2"}`, "ref 应为"},

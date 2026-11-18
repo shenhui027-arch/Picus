@@ -13,8 +13,6 @@ import (
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-
-	"picus/internal/gitfetch/gitfetchtest"
 )
 
 // tag tags the newest commit; annotated tags carry a message, as releases usually do.
@@ -41,74 +39,71 @@ func TestSortTagsNewestVersionFirst(t *testing.T) {
 	}
 }
 
-// With a version in use the graph is built at its tag, and only the release notes come from the
-// branch; switching to another version moves the graph, and removing the source removes the notes.
+// With a version in use the code is indexed at its tag, and only the release notes come from the
+// branch; switching to another version cuts again only the files that differ, and the source says
+// which version its index holds.
 func TestVersionInUseIndexesTheTag(t *testing.T) {
 	env := newTestEnv(t)
+	ctx := context.Background()
 	env.startRepoSync()
-	server := gitfetchtest.New(t, gitfetchtest.Options{})
-	first := server.Commit("change", map[string]*string{"b.go": str("package a\n\nfunc B() { /* one */ }\n"), "CHANGELOG.md": str("# 3.5.15\n")})
-	server.Tag("3.5.15", "")
-	second := server.Commit("change", map[string]*string{"b.go": str("package a\n\nfunc B() { /* two */ }\n"), "CHANGELOG.md": str("# 3.5.16\n")})
-	server.Tag("3.5.16", "")
-	tip := server.Commit("change", map[string]*string{"b.go": str("package a\n\nfunc B() { /* unreleased */ }\n"), "CHANGELOG.md": str("# 3.5.17\n\nunreleasedfix in B\n")})
+	server, web := newGitServer(t, "")
+	first := server.commit(map[string]*string{
+		"a.go": str("package a\n\nfunc A() {}\n"), "b.go": str("package a\n\nfunc B() { /* one */ }\n"), "CHANGELOG.md": str("# 3.5.15\n"),
+	})
+	server.tag("3.5.15", true)
+	second := server.commit(map[string]*string{"b.go": str("package a\n\nfunc B() { /* two */ }\n"), "CHANGELOG.md": str("# 3.5.16\n")})
+	server.tag("3.5.16", false)
+	tip := server.commit(map[string]*string{"b.go": str("package a\n\nfunc B() { /* unreleased */ }\n"), "CHANGELOG.md": str("# 3.5.17\n\n修复 B\n")})
 
 	var check struct {
 		OK     bool     `json:"ok"`
 		Commit string   `json:"commit"`
 		Tags   []string `json:"tags"`
 	}
-	body, _ := json.Marshal(map[string]any{"url": server.URL + "/repo.git", "branch": "master", "version": "3.5.15"})
+	body, _ := json.Marshal(map[string]any{"url": web.URL + "/lib.git", "branch": "master", "version": "3.5.15"})
 	decode(t, env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/check", strings.NewReader(string(body)), "application/json"), &check)
 	if !check.OK || check.Commit != first || !slices.Equal(check.Tags, []string{"3.5.16", "3.5.15"}) {
 		t.Fatalf("check: %+v", check)
 	}
 
 	source := func(version string) string {
-		body, _ := json.Marshal(map[string]any{"name": "lib", "url": server.URL + "/repo.git", "branch": "master", "version": version})
+		body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master", "version": version})
 		return string(body)
 	}
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(source("3.5.15")), "application/json"); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
-	readB := func() fileAnswer {
-		var file fileAnswer
-		decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/file?path=b.go", nil, ""), &file)
-		return file
+	file := func(path string) (body, commit string, chunk int64) {
+		t.Helper()
+		if err := env.pool.QueryRow(ctx, `SELECT d.body, d.repo_commit, min(c.id) FROM knowledge_documents d JOIN knowledge_chunks c ON c.document_id = d.id
+			WHERE d.repo_path = $1 GROUP BY d.id`, path).Scan(&body, &commit, &chunk); err != nil {
+			t.Fatal(path, err)
+		}
+		return body, commit, chunk
 	}
 	synced := env.waitSynced()
-	if synced.Status != "ok" || synced.IndexedVersion != "3.5.15" || synced.LastCommit != first || synced.GraphCommit != first ||
-		synced.NotesCommit != tip || synced.Stats.NotesFiles != 1 {
-		t.Fatalf("at 3.5.15: %+v", synced)
-	}
-	if file := readB(); file.Commit != first || !strings.Contains(file.Text, "one") {
-		t.Fatalf("b.go at 3.5.15: %+v", file)
-	}
-	if result, _ := env.search(q("unreleasedfix")); result.Total != 1 || result.Items[0].Document.Type != "manual" || result.Items[0].Document.Path != "repos/1/CHANGELOG.md" {
-		t.Fatalf("the notes from the branch: %+v", result.Items)
+	b, bCommit, _ := file("b.go")
+	notes, notesCommit, _ := file("CHANGELOG.md")
+	_, _, aChunk := file("a.go")
+	if synced.Status != "ok" || synced.IndexedVersion != "3.5.15" || synced.LastCommit != first || synced.NotesCommit != tip || synced.Stats.NotesFiles != 1 ||
+		!strings.Contains(b, "one") || bCommit != first || !strings.Contains(notes, "3.5.17") || notesCommit != tip {
+		t.Fatalf("at 3.5.15: %+v; b.go %q at %s; notes %q at %s", synced, b, bCommit, notes, notesCommit)
 	}
 
 	if rec := env.do("admin", http.MethodPut, "/api/v1/knowledge/repos/1", strings.NewReader(source("3.5.16")), "application/json"); rec.Code != http.StatusOK {
 		t.Fatalf("switch: %d %s", rec.Code, rec.Body.String())
 	}
 	synced = env.waitSynced()
-	if synced.IndexedVersion != "3.5.16" || synced.LastCommit != second || synced.GraphCommit != second || synced.Graph == nil || synced.Graph.Commit != second {
-		t.Fatalf("at 3.5.16: %+v", synced)
-	}
-	if file := readB(); file.Commit != second || !strings.Contains(file.Text, "two") {
-		t.Fatalf("b.go at 3.5.16: %+v", file)
+	b, bCommit, _ = file("b.go")
+	_, aCommit, aChunkAfter := file("a.go")
+	if synced.IndexedVersion != "3.5.16" || synced.LastCommit != second || !strings.Contains(b, "two") || bCommit != second ||
+		aChunkAfter != aChunk || aCommit != second {
+		t.Fatalf("at 3.5.16: %+v; b.go %q at %s; a.go cut again %v, at %s", synced, b, bCommit, aChunkAfter != aChunk, aCommit)
 	}
 
 	rec := env.do("admin", http.MethodPut, "/api/v1/knowledge/repos/1", strings.NewReader(source("9.9.9")), "application/json")
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "knowledge.repo_version_not_found") {
 		t.Fatalf("missing version: %d %s", rec.Code, rec.Body.String())
-	}
-
-	if rec := env.do("admin", http.MethodDelete, "/api/v1/knowledge/repos/1", nil, ""); rec.Code != http.StatusNoContent {
-		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
-	}
-	if result, _ := env.search(q("unreleasedfix")); result.Total != 0 {
-		t.Fatalf("the notes outlived the source: %+v", result.Items)
 	}
 }
 
@@ -119,34 +114,47 @@ func TestPreReleasesSortByNumber(t *testing.T) {
 	}
 }
 
-// Notes that cannot be read leave the graph alone and keep the notes stored before. A moved tag is
-// followed, a deleted one fails the sync with its own reason while the check still lists the tags,
-// a tag of a tag is peeled, and an invalid name is refused.
+// Release notes rules are anchored at the top and take documents only, so code that merely looks
+// like notes (ChangeSet.go, pkg/releases/) stays at the version in use. Notes that cannot be read
+// leave the code index alone and keep the notes indexed before. A moved tag is followed, a deleted
+// one fails the sync with its own reason while the check still lists the tags, a tag of a tag is
+// peeled, and an invalid name is refused.
 func TestVersionEdgeCases(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	env.startRepoSync()
 	server, web := newGitServer(t, "")
-	first := server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/3.5.md": str("# 3.5 one\n")})
+	first := server.commit(map[string]*string{
+		"a.go": str("package a\n\nfunc A() {}\n"), "ChangeSet.go": str("package a\n\nfunc Set() { /* one */ }\n"),
+		"pkg/releases/x.go": str("package releases\n\nfunc X() { /* one */ }\n"), "CHANGELOG.md": str("# 1\n"), "releases/3.5.md": str("# 3.5 one\n"),
+	})
 	server.tag("3.5.15", true)
-	tip := server.commit(map[string]*string{"CHANGELOG.md": str("# 2\n"), "releases/3.5.md": str("# 3.5 two\n")})
+	tip := server.commit(map[string]*string{
+		"ChangeSet.go": str("package a\n\nfunc Set() { /* two */ }\n"), "pkg/releases/x.go": str("package releases\n\nfunc X() { /* two */ }\n"),
+		"CHANGELOG.md": str("# 2\n"), "releases/3.5.md": str("# 3.5 two\n"),
+	})
 	source := func(version string) string {
 		body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master", "version": version})
 		return string(body)
 	}
-	note := func(path string) (body string) {
+	commitOf := func(path string) (body, commit string) {
 		t.Helper()
-		if err := env.pool.QueryRow(ctx, `SELECT body FROM knowledge_documents WHERE path = $1`, "repos/1/"+path).Scan(&body); err != nil {
+		if err := env.pool.QueryRow(ctx, `SELECT body, repo_commit FROM knowledge_documents WHERE repo_path = $1`, path).Scan(&body, &commit); err != nil {
 			t.Fatal(path, err)
 		}
-		return body
+		return body, commit
 	}
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(source("3.5.15")), "application/json"); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
 	synced := env.waitSynced()
-	if synced.GraphCommit != first || synced.NotesCommit != tip || synced.Stats.NotesFiles != 2 || !strings.Contains(note("releases/3.5.md"), "two") {
-		t.Fatalf("first sync: %+v", synced)
+	for _, path := range []string{"ChangeSet.go", "pkg/releases/x.go"} {
+		if body, commit := commitOf(path); commit != first || !strings.Contains(body, "one") {
+			t.Fatalf("%s at %s: %q", path, commit, body)
+		}
+	}
+	if _, commit := commitOf("releases/3.5.md"); commit != tip || synced.Stats.NotesFiles != 2 {
+		t.Fatalf("notes at %s, %d notes files", commit, synced.Stats.NotesFiles)
 	}
 
 	server.refuse.Store(tip)
@@ -158,7 +166,8 @@ func TestVersionEdgeCases(t *testing.T) {
 		return env.waitSynced()
 	}
 	synced = sync()
-	if synced.Status != "partial" || synced.Stats.NotesError == "" || synced.Stats.NotesFiles != 2 || synced.LastCommit != first || note("CHANGELOG.md") != "# 2\n" {
+	notes, _ := commitOf("CHANGELOG.md")
+	if synced.Status != "partial" || synced.Stats.NotesError == "" || synced.Stats.Files != 3 || synced.Stats.NotesFiles != 2 || synced.LastCommit != first || notes != "# 2\n" {
 		t.Fatalf("notes refused: %+v", synced)
 	}
 	server.refuse.Store("")
@@ -168,7 +177,7 @@ func TestVersionEdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.tag("3.5.15", false)
-	if synced = sync(); synced.LastCommit != tip || synced.GraphCommit != tip || synced.Status != "ok" {
+	if synced = sync(); synced.LastCommit != tip || synced.Status != "ok" {
 		t.Fatalf("moved tag: %+v", synced)
 	}
 
@@ -231,15 +240,21 @@ func TestNotesRules(t *testing.T) {
 	}
 }
 
-// A failure to read the release notes does not make the next sync fetch the code again, and notes
-// running out of their time leave the graph at the new tag stored.
+// Release notes stand apart from the code: their own limits (the code filling its own does not keep
+// them out), their own time (running out of it leaves the code index stored), and a failure to read
+// them does not make the next sync fetch the code again. When a limit cuts the code short, the
+// folders left out are named, to a viewer too.
 func TestNotesStandApart(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	env.startRepoSync()
-	defer func(timeout time.Duration) { repoNotesTimeout = timeout }(repoNotesTimeout)
+	defer func(files int, timeout time.Duration) { repoFilesMax, repoNotesTimeout = files, timeout }(repoFilesMax, repoNotesTimeout)
+	repoFilesMax = 2
 	server, web := newGitServer(t, "")
-	code := server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "b/x.go": str("package b\n\nfunc X() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/1.md": str("# 1\n")})
+	code := server.commit(map[string]*string{
+		"a.go": str("package a\n\nfunc A() {}\n"), "b/x.go": str("package b\n\nfunc X() {}\n"), "c/y.go": str("package c\n\nfunc Y() {}\n"),
+		"d/z.go": str("package d\n\nfunc Z() {}\n"), "d/w.go": str("package d\n\nfunc W() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/1.md": str("# 1\n"),
+	})
 	server.tag("1.0.0", false)
 	tip := server.commit(map[string]*string{"CHANGELOG.md": str("# 2\n")})
 	body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master", "version": "1.0.0"})
@@ -247,8 +262,16 @@ func TestNotesStandApart(t *testing.T) {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
 	synced := env.waitSynced()
-	if synced.GraphCommit != code || synced.Stats.NotesFiles != 2 || synced.NotesCommit != tip {
-		t.Fatalf("first sync: %+v", synced)
+	if synced.Stats.Files != 2 || synced.Stats.NotesFiles != 2 || synced.NotesCommit != tip || !slices.Equal(synced.Stats.LimitsHit, []string{"files"}) ||
+		len(synced.Stats.Unindexed) != 2 || synced.Stats.Unindexed[0] != (UnindexedDir{"d", 2}) || synced.Stats.Unindexed[1] != (UnindexedDir{"c", 1}) {
+		t.Fatalf("code over its limit: %+v", synced.Stats)
+	}
+	var list struct {
+		Items []RepoSummary `json:"items"`
+	}
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos", nil, ""), &list)
+	if len(list.Items) != 1 || !slices.Equal(list.Items[0].Unindexed, []string{"d", "c"}) {
+		t.Fatalf("viewer list: %+v", list.Items)
 	}
 
 	// The branch moves and its notes fail on schedule twice: the code is not fetched again.
@@ -271,7 +294,7 @@ func TestNotesStandApart(t *testing.T) {
 	codeFetches := server.fetches(code)
 	for range 2 {
 		synced = scheduled()
-		if synced.Stats.NotesError == "" || synced.Stats.NotesFiles != 2 || synced.LastCommit != code {
+		if synced.Stats.NotesError == "" || synced.Stats.NotesFiles != 2 || synced.LastCommit != code || synced.Stats.Files != 2 {
 			t.Fatalf("notes refused: %+v", synced)
 		}
 	}
@@ -280,7 +303,8 @@ func TestNotesStandApart(t *testing.T) {
 	}
 	server.refuse.Store("")
 
-	// The tag moves, and the notes run out of their time: the graph at the new tag is stored all the same.
+	// The tag moves, and the notes run out of their time: the code at the new tag is stored all the
+	// same.
 	moved := server.commit(map[string]*string{"b/x.go": str("package b\n\nfunc X() { /* moved */ }\n")})
 	if err := server.repo.DeleteTag("1.0.0"); err != nil {
 		t.Fatal(err)
@@ -289,8 +313,13 @@ func TestNotesStandApart(t *testing.T) {
 	server.slow.Store(server.commit(map[string]*string{"CHANGELOG.md": str("# 4\n")})) // the branch, past the tag
 	repoNotesTimeout = 300 * time.Millisecond
 	synced = scheduled()
-	if synced.Status != "partial" || synced.Stats.NotesError != "knowledge.repo_timeout" || synced.LastCommit != moved || synced.GraphCommit != moved {
-		t.Fatalf("notes out of time: %+v", synced)
+	var moveBody string
+	if err := env.pool.QueryRow(ctx, `SELECT body FROM knowledge_documents WHERE repo_path = 'b/x.go'`).Scan(&moveBody); err != nil {
+		t.Fatal(err)
+	}
+	if synced.Status != "partial" || synced.Stats.NotesError != "knowledge.repo_timeout" || synced.LastCommit != moved || synced.Stats.Files != 2 ||
+		!strings.Contains(moveBody, "moved") {
+		t.Fatalf("notes out of time: %+v; b/x.go %q", synced, moveBody)
 	}
 }
 
@@ -309,7 +338,7 @@ func TestNotesSkippedDoNotPileUp(t *testing.T) {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
 	synced := env.waitSynced()
-	if synced.Status != "partial" || synced.Stats.NotesSkipped != 1 || synced.Stats.NotesFiles != 1 {
+	if synced.Status != "partial" || synced.Stats.NotesSkipped != 1 || synced.Stats.SkippedLarge != 0 || synced.Stats.NotesFiles != 1 {
 		t.Fatalf("first: %+v", synced.Stats)
 	}
 	scheduled := func() Repo {
@@ -328,7 +357,7 @@ func TestNotesSkippedDoNotPileUp(t *testing.T) {
 	}
 	for i := range 2 {
 		server.commit(map[string]*string{"CHANGELOG.md": str(fmt.Sprintf("# %d\n", i+2))})
-		if synced = scheduled(); synced.Status != "partial" || synced.Stats.NotesSkipped != 1 {
+		if synced = scheduled(); synced.Status != "partial" || synced.Stats.NotesSkipped != 1 || synced.Stats.SkippedLarge != 0 {
 			t.Fatalf("branch moved %d times: %+v", i+1, synced.Stats)
 		}
 	}

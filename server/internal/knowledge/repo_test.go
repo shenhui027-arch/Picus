@@ -27,7 +27,6 @@ import (
 	"github.com/go-git/go-git/v5/storage/memory"
 
 	"picus/internal/gitfetch"
-	"picus/internal/gitfetch/gitfetchtest"
 	"picus/internal/secrets"
 )
 
@@ -214,21 +213,31 @@ func (e *testEnv) waitSynced() Repo {
 	return Repo{}
 }
 
-// A repository is connected and synced into a code graph, its code is read from the server at the
-// published commit, a change moves the graph, and removing the source removes what it left.
+// A repository is connected, synced, searched, synced again after a change, and removed.
 func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	env.startRepoSync()
 	const token = "test-token-0123456789"
-	server := gitfetchtest.New(t, gitfetchtest.Options{Token: token})
-	first := server.Commit("first", map[string]*string{
-		"internal/pool/pool.go": str("package pool\n\n// ErrPoolExhausted is returned when no connection is free.\nvar ErrPoolExhausted = errors.New(\"exhausted\")\n"),
-		"docs/runbook.md":       str("# 故障处理\n\n连接池耗尽时调大 max_connections。\n"),
+	server, web := newGitServer(t, token)
+	// A document imported before repository sources existed, at the path the first source's file will want.
+	if _, err := env.pool.Exec(ctx, `INSERT INTO knowledge_documents (title, doc_type, format, path, body, original, size_bytes, sha256, updated_at, imported_by)
+		VALUES ('手工文档', 'sop', 'text', 'repos/1/config/conflict.yaml', 'handwritten', 'handwritten', 11, '', now(), 'admin')`); err != nil {
+		t.Fatal(err)
+	}
+	pool := "package pool\n\n// ErrPoolExhausted is returned when no connection is free.\nvar ErrPoolExhausted = errors.New(\"exhausted\")\n"
+	server.commit(map[string]*string{
+		"internal/pool/pool.go":     str(pool),
+		"docs/runbook.md":           str("# 故障处理\n\n连接池耗尽时调大 max_connections。\n"),
+		"deploy/legacy.yaml":        str("kind: Deployment\nmetadata:\n  name: retiredgateway\n"),
+		"node_modules/dep/index.js": str("const ErrPoolExhausted = 1\n"),
+		"assets/logo.conf":          str("\x00\x01\x02 ErrPoolExhausted"),
+		"notes/ignored.unknownext":  str("ErrPoolExhausted"),
+		"config/conflict.yaml":      str("conflictmarker: true\n"),
 	})
 
 	request := func(tok string) string {
-		body, _ := json.Marshal(map[string]any{"name": "gateway", "url": server.URL + "/repo.git", "branch": "master", "token": tok})
+		body, _ := json.Marshal(map[string]any{"name": "gateway", "url": web.URL + "/gateway.git", "branch": "master", "token": tok})
 		return string(body)
 	}
 	if rec := env.do("operator", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(request(token)), "application/json"); rec.Code != http.StatusForbidden {
@@ -247,40 +256,73 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	}
 
 	synced := env.waitSynced()
-	if synced.Status != "ok" || synced.LastCommit != first || synced.GraphCommit != first || synced.Graph == nil || synced.Graph.Commit != first || synced.LastSyncedAt == nil {
+	if synced.Status != "partial" || synced.Stats.Files != 3 || synced.Stats.SkippedBinary != 1 || synced.Stats.SkippedConflict != 1 || synced.LastSyncedAt == nil ||
+		synced.Stats.SyntaxFiles != 1 || synced.Stats.MarkdownFiles != 1 || synced.Stats.LineFiles != 1 {
 		t.Fatalf("first sync: %+v", synced)
 	}
-	readPool := func() fileAnswer {
-		var file fileAnswer
-		decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/file?path=internal/pool/pool.go", nil, ""), &file)
-		return file
+	var body string
+	var owner *int64
+	if err := env.pool.QueryRow(ctx, `SELECT body, repo_id FROM knowledge_documents WHERE path = 'repos/1/config/conflict.yaml'`).Scan(&body, &owner); err != nil || body != "handwritten" || owner != nil {
+		t.Fatalf("the imported document was taken over: %q %v %v", body, owner, err)
 	}
-	if file := readPool(); file.Commit != first || !strings.Contains(file.Text, "ErrPoolExhausted") {
-		t.Fatalf("file: %+v", file)
+	result, searchRecorder := env.search(q("ErrPoolExhausted") + "&type=code&repo=1")
+	if result.Total != 1 {
+		t.Fatalf("want the one source file, got %d hits", result.Total)
 	}
-	// The code is read from the server, never copied into the knowledge base.
-	if result, _ := env.search(q("ErrPoolExhausted")); result.Total != 0 {
-		t.Fatalf("code in the knowledge base: %d hits", result.Total)
+	hit := result.Items[0]
+	if hit.Section != nil || strings.Contains(searchRecorder.Body.String(), `"section_body"`) {
+		t.Fatalf("repository hit must not carry a section body: %s", searchRecorder.Body.String())
 	}
+	if hit.Document.RepoPath != "internal/pool/pool.go" || hit.Document.RepoCommit != synced.LastCommit || hit.Document.Source != "gateway" ||
+		hit.Chunk.StartLine == nil || *hit.Chunk.StartLine != 1 || *hit.Chunk.EndLine != 4 || hit.Chunk.Heading != "ErrPoolExhausted" || len(hit.Highlights) == 0 {
+		t.Fatalf("hit: %+v chunk %+v", hit.Document, hit.Chunk)
+	}
+	unchanged := hit.Document
 
-	tip := server.Commit("change", map[string]*string{"internal/pool/pool.go": str("package pool\n\nvar ErrPoolClosed = errors.New(\"closed\")\n")})
+	// One file changes, one goes away, one stays.
+	tip := server.commit(map[string]*string{
+		"docs/runbook.md":    str("# 故障处理\n\n连接池耗尽时先查 slowquerylog。\n"),
+		"deploy/legacy.yaml": nil,
+	})
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
 		t.Fatalf("sync: %d %s", rec.Code, rec.Body.String())
 	}
-	if synced = env.waitSynced(); synced.Status != "ok" || synced.LastCommit != tip || synced.GraphCommit != tip || synced.Graph == nil || synced.Graph.Commit != tip {
+	// The unchanged file is not cut again, and still counts as cut by syntax.
+	if synced = env.waitSynced(); synced.Status != "partial" || synced.LastCommit != tip || synced.Stats.Files != 2 || synced.Documents != 2 ||
+		synced.Stats.SyntaxFiles != 1 || synced.Stats.MarkdownFiles != 1 || synced.Stats.LineFiles != 0 {
 		t.Fatalf("second sync: %+v", synced)
 	}
-	if file := readPool(); file.Commit != tip || !strings.Contains(file.Text, "ErrPoolClosed") {
-		t.Fatalf("file after the change: %+v", file)
+	if result, _ := env.search(q("slowquerylog")); result.Total != 1 || result.Items[0].Document.RepoCommit != tip {
+		t.Fatalf("changed file not reindexed: %+v", result.Items)
+	}
+	if result, _ := env.search(q("retiredgateway")); result.Total != 0 {
+		t.Fatal("the removed file is still in the index")
+	}
+	if result, _ := env.search(q("ErrPoolExhausted")); result.Total != 1 || !result.Items[0].Document.ImportedAt.Equal(unchanged.ImportedAt) || result.Items[0].Document.RepoCommit != tip {
+		t.Fatal("the unchanged file was indexed again, or kept its old commit")
 	}
 
+	// With the conflicting document gone, a manual sync takes the file in although the branch has not moved.
+	if _, err := env.pool.Exec(ctx, `DELETE FROM knowledge_documents WHERE path = 'repos/1/config/conflict.yaml'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("sync: %d %s", rec.Code, rec.Body.String())
+	}
+	if synced = env.waitSynced(); synced.Status != "ok" || synced.LastCommit != tip || synced.Stats.Files != 3 || synced.Stats.SkippedConflict != 0 {
+		t.Fatalf("manual sync after the conflict went: %+v", synced)
+	}
+
+	if rec := env.do("admin", http.MethodDelete, "/api/v1/knowledge/documents/"+itoa(unchanged.ID), nil, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("a repository file was deleted on its own: %d", rec.Code)
+	}
 	if rec := env.do("admin", http.MethodDelete, "/api/v1/knowledge/repos/1", nil, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
-	var audits int
-	_ = env.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'knowledge.repo.delete'`).Scan(&audits)
-	if audits != 1 {
-		t.Fatalf("after delete: %d audit rows", audits)
+	var documents, audits int
+	_ = env.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM knowledge_documents), (SELECT count(*) FROM audit_log WHERE action = 'knowledge.repo.delete')`).Scan(&documents, &audits)
+	if documents != 0 || audits != 1 {
+		t.Fatalf("after delete: %d documents, %d audit rows", documents, audits)
 	}
 }
 
@@ -329,6 +371,73 @@ func TestDefaultRulesLeaveOutSecrets(t *testing.T) {
 		if rules.match(file) {
 			t.Errorf("%s indexed", file)
 		}
+	}
+}
+
+// A file that holds the parser (unclosed parentheses make it slow beyond any limit of its own)
+// is cut by lines once its worker runs out of time, and the sync goes on to the end.
+func TestPathologicalFileDoesNotHoldTheSync(t *testing.T) {
+	env := newTestEnv(t)
+	env.module.parser.repoTimeout = 2 * time.Second
+	env.startRepoSync()
+	server, web := newGitServer(t, "")
+	server.commit(map[string]*string{
+		"web/stuck.js":                     str("x = " + strings.Repeat("(\n", 60000)),
+		"srv/server.go":                    str("package srv\n\nfunc Start() {}\n"),
+		".github/pull_request_template.md": str("<!--\nDescribe the change.\n-->\n"),
+	})
+	body, _ := json.Marshal(map[string]any{"name": "web", "url": web.URL + "/web.git", "branch": "master"})
+	started := time.Now()
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	synced := env.waitSynced()
+	if took := time.Since(started); took > 15*time.Second {
+		t.Fatalf("the sync took %s", took)
+	}
+	if synced.Status != "ok" || synced.Stats.Files != 3 || synced.Stats.SyntaxFiles != 1 || synced.Stats.SyntaxFailed != 1 ||
+		synced.Stats.LineFiles != 1 || len(synced.Stats.SyntaxFailedPaths) != 1 || synced.Stats.SyntaxFailedPaths[0] != "web/stuck.js" {
+		t.Fatalf("sync: %+v", synced)
+	}
+}
+
+// After an upgrade of how files are cut, a sync cuts again only the files still cut the old way, so
+// a sync cut short by its time limit or a restart keeps its progress.
+func TestUpgradeRecutsOnlyOutdatedFiles(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.startRepoSync()
+	server, web := newGitServer(t, "")
+	server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "b.go": str("package a\n\nfunc B() {}\n")})
+	body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	env.waitSynced()
+	firstChunk := func(path string) (id int64) {
+		t.Helper()
+		if err := env.pool.QueryRow(ctx, `SELECT min(c.id) FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id WHERE d.repo_path = $1`, path).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := firstChunk("a.go"), firstChunk("b.go")
+
+	// The version went up, and a sync cut short had cut a.go again but not b.go.
+	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_repos SET chunker_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_documents SET repo_chunker_version = 0 WHERE repo_path = 'b.go'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("sync: %d", rec.Code)
+	}
+	env.waitSynced()
+	var version int
+	_ = env.pool.QueryRow(ctx, `SELECT chunker_version FROM knowledge_repos`).Scan(&version)
+	if firstChunk("a.go") != a || firstChunk("b.go") == b || version != repoChunkerVersion {
+		t.Fatalf("a.go cut again: %v, b.go cut again: %v, source version %d", firstChunk("a.go") != a, firstChunk("b.go") != b, version)
 	}
 }
 

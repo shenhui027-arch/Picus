@@ -564,6 +564,7 @@ func (r *compactionRefs) add(step agent.Step) {
 	case "read_knowledge":
 		r.Documents = appendRef(r.Documents, args.str("ref"))
 	case "search_knowledge":
+		r.Repos = appendRef(r.Repos, args.str("repo"))
 		r.Objects = appendRef(r.Objects, args.str("service"))
 	case "query_incidents":
 		if id := args.id("id"); id > 0 && !slices.Contains(r.Incidents, id) {

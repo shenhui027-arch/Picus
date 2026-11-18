@@ -45,7 +45,7 @@ func (c TerminalConfig) scope() *edgeproto.TerminalScope {
 	if !c.Enabled {
 		return &edgeproto.TerminalScope{}
 	}
-	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
+	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
 	if pty := theHost().RefreshPTY(c); pty.Probed && !pty.OK {
 		scope.Unavailable = "打不开伪终端：" + pty.Err

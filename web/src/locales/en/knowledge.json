@@ -24,6 +24,13 @@
     "planDocuments": "New {{new}} · Updated {{update}} · Same {{same}} · Conflicts {{conflict}}",
     "conflictPaths": "Conflicts {{count}}",
     "failurePaths": "Failed {{count}}",
+    "repoFiles": "{{count}} files",
+    "repoVector": "joins vector indexing; code goes to the embedding service set up here",
+    "repoDecision": {
+      "new": "New",
+      "update": "Update",
+      "skip": "Skip"
+    },
     "vectorsAdopt": "About {{percent}}% of vectors can be reused; the rest will be computed locally after import",
     "vectorsNone": "This pack has no vectors; they will be computed locally after import",
     "vectorsDiscard": "Vectors will not be reused: {{reason}}. They will be computed locally after import",
@@ -51,7 +58,12 @@
       "failed": "Import failed",
       "cancelled": "Cancelled",
       "interrupted": "Import interrupted. Upload the pack again."
-    }
+    },
+    "offline": "Offline",
+    "historyUnavailable": "Version history unavailable",
+    "offlineReason": "Offline source; no Git service to connect to",
+    "rename": "Rename",
+    "save": "Save"
   },
   "docs": {
     "title": "Doc search",
@@ -104,6 +116,7 @@
     "openOriginal": "Open original",
     "moreHits_one": "{{count}} more match in this document",
     "moreHits_other": "{{count}} more matches in this document",
+    "lineRange": "L{{start}}–L{{end}}",
     "neighbors": {
       "label": "Include linked documents",
       "title": "Linked documents",
@@ -144,7 +157,9 @@
       "type": "Type",
       "all": "All",
       "text": "Filter by title, path or owner",
-      "textPlaceholder": "Title, path or owner"
+      "textPlaceholder": "Title, path or owner",
+      "source": "Source",
+      "allSources": "All sources"
     },
     "listLabel": "Documents",
     "columns": {
@@ -180,6 +195,7 @@
     "owner": "Owner {{owner}}",
     "importedBy": "Imported by {{user}} on {{time}}",
     "fromIncident": "Postmortem of incident #{{id}}",
+    "indexedAt": "Indexed {{time}}",
     "fromReport": "From investigation report #{{id}}"
   },
   "attrs": {
@@ -202,7 +218,8 @@
     "sop": "SOP",
     "runbook": "Runbook",
     "case": "Case",
-    "manual": "Manual"
+    "manual": "Manual",
+    "code": "Code"
   },
   "image": "Image: {{name}}",
   "import": {
@@ -300,6 +317,7 @@
       "address": "Address and branch",
       "status": "Status",
       "lastSynced": "Last synced",
+      "indexed": "Indexed",
       "commit": "Indexed at"
     },
     "status": {
@@ -309,8 +327,35 @@
       "partial": "Partly indexed",
       "failed": "Failed"
     },
+    "files_one": "{{count, number}} file",
+    "files_other": "{{count, number}} files",
+    "chunks_one": "{{count, number}} chunk",
+    "chunks_other": "{{count, number}} chunks",
+    "chunkedBy": {
+      "syntax_one": "Cut by syntax tree: {{count, number}} file",
+      "syntax_other": "Cut by syntax tree: {{count, number}} files",
+      "markdown_one": "Cut by headings: {{count, number}} file",
+      "markdown_other": "Cut by headings: {{count, number}} files",
+      "lines_one": "Cut by lines: {{count, number}} file",
+      "lines_other": "Cut by lines: {{count, number}} files",
+      "failed_one": "Did not parse, cut by lines: {{count, number}} file",
+      "failed_other": "Did not parse, cut by lines: {{count, number}} files",
+      "notes_one": "Release notes (from the branch): {{count, number}} file",
+      "notes_other": "Release notes (from the branch): {{count, number}} files"
+    },
     "skipped": {
+      "limit_files": "Reached the limit of {{count, number}} files; the rest were not indexed",
+      "limit_chunks": "Reached the limit of {{count, number}} chunks; the rest was not indexed",
+      "large_one": "{{count, number}} file over {{size}} skipped",
+      "large_other": "{{count, number}} files over {{size}} skipped",
+      "longLines_one": "{{count, number}} file with overlong lines skipped",
+      "longLines_other": "{{count, number}} files with overlong lines skipped",
+      "conflict_one": "{{count, number}} file whose path conflicts with an existing document skipped",
+      "conflict_other": "{{count, number}} files whose paths conflict with existing documents skipped",
+      "binary_one": "{{count, number}} binary file not indexed",
+      "binary_other": "{{count, number}} binary files not indexed",
       "notes": "Release notes not read this time: {{reason}} (the code index is unaffected)",
+      "unindexed": "Not indexed: {{dirs}}",
       "limit_notes_files": "Release notes reached the limit of {{count, number}} files; the rest were not indexed",
       "limit_notes_chunks": "Release notes reached the limit of {{count, number}} chunks; the rest were not indexed",
       "notesSkipped_one": "{{count, number}} release notes file skipped (too large, not text, a line too long, or a path conflict)",
@@ -321,8 +366,9 @@
     "delete": {
       "action": "Delete",
       "title": "Delete source \"{{name}}\"?",
-      "confirm": "Delete source and index",
-      "consequence": "Deleting removes the source with its code graph and release notes; it cannot be undone."
+      "consequence_one": "Its {{count, number}} indexed file is removed from the knowledge base too, and search and AI chat stop citing it. The repository itself is not touched. This cannot be undone.",
+      "consequence_other": "Its {{count, number}} indexed files are removed from the knowledge base too, and search and AI chat stop citing them. The repository itself is not touched. This cannot be undone.",
+      "confirm": "Delete source and index"
     },
     "interval": {
       "manual": "Manual only",
@@ -361,10 +407,16 @@
       "test": "Test connection",
       "testing": "Connecting",
       "testOk": "Connected",
+      "estimateOver": "About {{files, number}} files match, over the limit of {{limit, number}}; only part will be indexed",
+      "estimateNarrow": "Add include paths",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Checking and saving"
+      "saving": "Checking and saving",
+      "vector": "Vector indexing",
+      "vectorWarn": "This repository’s code passages are sent to the vector model’s service",
+      "vectorWarnHost": "This repository’s code passages are sent to {{host}}"
     },
+    "vector": "Vector",
     "version": "Version in use",
     "movingTo": "Switching to {{version}}",
     "switchIncomplete": "Switch incomplete: {{version}}",
@@ -425,6 +477,7 @@
     "columns": {
       "source": "Source"
     },
+    "repoOff": "off",
     "errors": "Recent errors",
     "times": "{{n}} times",
     "dimensions": "{{n}} dims",

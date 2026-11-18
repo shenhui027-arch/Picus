@@ -19,8 +19,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"picus/internal/secrets"
 )
 
 func newPackTestEnv(t *testing.T) *testEnv {
@@ -458,7 +461,7 @@ func TestKnowledgePackInvalid(t *testing.T) {
 		{"hash", "", "knowledge.pack_invalid"}, {"count", "", "knowledge.pack_invalid"},
 		{"unknown", "", "knowledge.pack_invalid"}, {"duplicate", "", "knowledge.pack_invalid"},
 		{"zero vector", "", "knowledge.pack_invalid"}, {"uncompressed limit", "", "knowledge.pack_invalid"},
-		{"document limit", "", "knowledge.pack_invalid"}, {"old format", "", "knowledge.pack_invalid"}, {"repository entry", "", "knowledge.pack_invalid"},
+		{"document limit", "", "knowledge.pack_invalid"}, {"repository file limit", "", "knowledge.pack_invalid"},
 		{"vector limit", "", "knowledge.pack_invalid"},
 		{"unsigned with passphrase", "wrong", "knowledge.pack_signature"}, {"signed without passphrase", "", "knowledge.pack_signature"},
 		{"wrong passphrase", "wrong", "knowledge.pack_signature"}, {"new format", "", "knowledge.pack_format"},
@@ -477,25 +480,20 @@ func TestKnowledgePackInvalid(t *testing.T) {
 				extra = "documents.jsonl"
 			case "zero vector":
 				clear(files["embeddings.bin"][sha256.Size : sha256.Size+8])
-				packReplaceFile(t, &mf, files, "embeddings.bin", files["embeddings.bin"], mf.Files[3].Count)
+				packReplaceFile(t, &mf, files, "embeddings.bin", files["embeddings.bin"], mf.Files[5].Count)
 			case "uncompressed limit":
 				mf.Files[0].Bytes = packUncompressedMax / 2
 				mf.Files[1].Bytes = packUncompressedMax / 2
 			case "document limit":
 				mf.Files[0].Count = packDocumentsMax + 1
+			case "repository file limit":
+				mf.Files[3].Count = packRepoFilesMax + 1
 			case "vector limit":
-				mf.Files[3].Count = packVectorsMax + 1
+				mf.Files[5].Count = packVectorsMax + 1
 			case "signed without passphrase", "wrong passphrase":
 				mf.Signature, _ = signManifest(mf, "correct")
 			case "new format":
-				mf.Format = packFormatVersion + 1
-			case "old format":
-				mf.Format = 1
-			case "repository entry":
-				repos := []byte("{\"name\":\"app\"}\n")
-				sum := sha256.Sum256(repos)
-				mf.Files = append(mf.Files, packFile{Name: "repos.jsonl", SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(repos)), Count: 1})
-				files["repos.jsonl"] = repos
+				mf.Format = 2
 			}
 			rec := packUploadResponse(e, packAssemble(t, mf, files, extra), test.passphrase)
 			var failure struct {
@@ -521,7 +519,7 @@ func TestKnowledgePackInvalid(t *testing.T) {
 }
 
 func TestKnowledgePackCountsActualDocuments(t *testing.T) {
-	manifest := packManifest{Format: packFormatVersion, PackID: strings.Repeat("a", 32), Origin: strings.Repeat("b", 32), ExportedAt: time.Now()}
+	manifest := packManifest{Format: 1, PackID: strings.Repeat("a", 32), Origin: strings.Repeat("b", 32), ExportedAt: time.Now()}
 	files := map[string][]byte{}
 	for _, name := range packNames[:4] {
 		manifest.Files = append(manifest.Files, packFile{Name: name})
@@ -572,7 +570,7 @@ func TestKnowledgePackVectorsOnlyForImportedChunks(t *testing.T) {
 	if err := binary.Write(&vectors, binary.LittleEndian, []float32{3, 4}); err != nil {
 		t.Fatal(err)
 	}
-	packReplaceFile(t, &manifest, files, "embeddings.bin", vectors.Bytes(), manifest.Files[3].Count+1)
+	packReplaceFile(t, &manifest, files, "embeddings.bin", vectors.Bytes(), manifest.Files[5].Count+1)
 	data = packAssemble(t, manifest, files, "")
 	if _, err := readPack(bytes.NewReader(data), packTrust{}, packVisitor{vector: func(k []byte, v []float32) error {
 		if bytes.Equal(k, key) && (v[0] != .6 || v[1] != .8) {
@@ -650,6 +648,38 @@ func TestKnowledgePackDocumentFailureCap(t *testing.T) {
 	}
 }
 
+func TestKnowledgePackNoCredentials(t *testing.T) {
+	e := newPackTestEnv(t)
+	box, err := secrets.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "private-repository-credential-123456789"
+	sealed, err := box.Seal(repoTokenPurpose, []byte(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.module.store.createRepo(t.Context(), repoInput{name: "app", url: "https://user:password@git.example.org/app.git", branch: "main",
+		includePaths: []string{}, excludePaths: []string{}, extensions: []string{"go"}, notesPaths: defaultRepoNotesPaths}, sealed, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	data := packExportBytes(e, packExportRequest{Repos: []string{"app"}})
+	_, files := packRawFiles(t, data)
+	var plain bytes.Buffer
+	for _, data := range files {
+		plain.Write(data)
+	}
+	for _, secret := range []string{token, "token", "sealed", "user:password"} {
+		if bytes.Contains(data, []byte(secret)) || bytes.Contains(plain.Bytes(), []byte(secret)) {
+			t.Fatalf("pack contains credential field or value %q", secret)
+		}
+	}
+	var repo packRepo
+	if err := json.Unmarshal(bytes.TrimSpace(files["repos.jsonl"]), &repo); err != nil || repo.URL != "https://git.example.org/app.git" {
+		t.Fatalf("exported URL: %+v %v", repo, err)
+	}
+}
+
 func TestKnowledgePackMirror(t *testing.T) {
 	a := newPackTestEnv(t)
 	packFixtureDocuments(a)
@@ -683,6 +713,164 @@ func TestKnowledgePackMirror(t *testing.T) {
 	job = packComplete(b, job, true)
 	if job.Result.Deleted != 0 || len(packSearchPaths(b)) != 3 {
 		t.Fatalf("mirror deleted a newly local document: %+v", job.Result)
+	}
+}
+
+func TestKnowledgePackOfflineRepo(t *testing.T) {
+	var fetches atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fetches.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	a := newPackTestEnv(t)
+	r, err := a.module.store.createRepo(t.Context(), repoInput{name: "app", url: server.URL + "/app.git", branch: "main", version: "v1.0.0",
+		includePaths: []string{}, excludePaths: []string{}, extensions: []string{"go"}, notesPaths: defaultRepoNotesPaths}, nil, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats := RepoStats{}
+	budget := &indexBudget{files: &stats.Files, chunks: &stats.Chunks, maxFiles: repoFilesMax, maxChunks: repoChunksMax, stats: &stats, countChunker: true}
+	commit := strings.Repeat("b", 40)
+	indexed, err := a.module.indexRepoFile(t.Context(), r, nil, budget, commit, "pool.go", strings.Repeat("a", 40), func() ([]byte, error) {
+		return []byte("package pool\n\n// Acquire returns a connection.\nfunc Acquire() string { return \"connection\" }\n"), nil
+	})
+	if err != nil || !indexed {
+		t.Fatalf("fixture code: %t %v", indexed, err)
+	}
+	if err := a.module.store.finishSync(t.Context(), r.ID, repoSyncResult{commit: commit, version: "v1.0.0", stats: stats}, nil); err != nil {
+		t.Fatal(err)
+	}
+	space := packFakeSpace(t, a, []float32{1, 0, 0, 1}, "active")
+	packFillVectors(t, a, space.ID)
+	data := packExportBytes(a, packExportRequest{Repos: []string{"app"}, Vectors: true})
+	existing, err := a.module.store.repoFiles(t.Context(), r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats = RepoStats{}
+	budget = &indexBudget{files: &stats.Files, chunks: &stats.Chunks, maxFiles: repoFilesMax, maxChunks: repoChunksMax, stats: &stats, countChunker: true}
+	nextCommit := strings.Repeat("d", 40)
+	indexed, err = a.module.indexRepoFile(t.Context(), r, existing, budget, nextCommit, "client.go", strings.Repeat("c", 40), func() ([]byte, error) {
+		return []byte("package pool\n\nfunc Connect() string { return \"new connection\" }\n"), nil
+	})
+	if err != nil || !indexed {
+		t.Fatalf("fixture update: %t %v", indexed, err)
+	}
+	if err := a.module.store.finishFiles(t.Context(), r.ID, []int64{existing["pool.go"].id}, nextCommit, []string{"client.go"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.module.store.finishSync(t.Context(), r.ID, repoSyncResult{commit: nextCommit, version: "v1.1.0", stats: stats}, nil); err != nil {
+		t.Fatal(err)
+	}
+	packFillVectors(t, a, space.ID)
+	newer := packExportBytes(a, packExportRequest{Repos: []string{"app"}, Vectors: true})
+	b := newPackTestEnv(t)
+	space = packFakeSpace(t, b, []float32{1, 0, 0, 1}, "active")
+	job := packComplete(b, packUpload(b, data, ""), false)
+	rows, err := b.module.store.listRepos(t.Context())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("offline sources: %+v %v", rows, err)
+	}
+	repo := rows[0]
+	if !repo.Offline || repo.HasToken || repo.IntervalMinutes != 0 || repo.LastSyncedAt != nil || repo.LastCommit != commit || repo.Version != "v1.0.0" || job.Result.Repos != 1 {
+		t.Fatalf("offline source: %+v result=%+v", repo, job.Result)
+	}
+	if job.Result.VectorsInserted == 0 {
+		t.Fatalf("offline source vectors missing: %+v", job.Result)
+	}
+	if repo.VectorEnabled {
+		t.Fatalf("offline import turned on vector indexing the source had off: %+v", repo)
+	}
+	search, _ := b.search("q=connection&type=code")
+	if search.Total != 1 || search.Items[0].Document.RepoPath != "pool.go" {
+		t.Fatalf("offline file is not searchable: %+v", search)
+	}
+	var defs definitionsResponse
+	decode(t, b.do("viewer", http.MethodGet, fmt.Sprintf("/api/v1/knowledge/symbols/definitions?repo=%d&name=Acquire", repo.ID), nil, ""), &defs)
+	if defs.Total != 1 || defs.Items[0].Path != "pool.go" {
+		t.Fatalf("offline definitions: %+v", defs)
+	}
+	for _, request := range []struct{ method, target, body string }{
+		{http.MethodPost, fmt.Sprintf("/api/v1/knowledge/repos/%d/sync", repo.ID), "{}"},
+		{http.MethodPost, "/api/v1/knowledge/repos/check", fmt.Sprintf(`{"id":%d,"url":%q,"branch":"main"}`, repo.ID, repo.URL)},
+		{http.MethodPost, "/api/v1/knowledge/repos/check", fmt.Sprintf(`{"id":%d}`, repo.ID)},
+		{http.MethodPut, fmt.Sprintf("/api/v1/knowledge/repos/%d", repo.ID), `{"name":"app","url":"https://example.org/new.git"}`},
+		{http.MethodGet, fmt.Sprintf("/api/v1/knowledge/repos/%d/versions", repo.ID), ""},
+		{http.MethodPost, fmt.Sprintf("/api/v1/knowledge/repos/%d/history/check", repo.ID), "{}"},
+	} {
+		rec := b.do("admin", request.method, request.target, strings.NewReader(request.body), "application/json")
+		var failure struct {
+			Code string `json:"code"`
+		}
+		decode(t, rec, &failure)
+		if failure.Code != "knowledge.repo_offline" {
+			t.Fatalf("offline route allowed: %s %d %s", request.target, rec.Code, rec.Body.String())
+		}
+	}
+	if _, err := b.pool.Exec(t.Context(), `UPDATE knowledge_repos SET sync_requested = true, next_sync_at = now() WHERE id = $1`, repo.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := b.module.store.claimRepo(t.Context()); err != nil || claimed {
+		t.Fatalf("claimed offline source: %t %v", claimed, err)
+	}
+	if history := b.module.presentRepo(repo.Repo).History; history.Status != "unavailable" || history.Reason != "offline" {
+		t.Fatalf("offline history: %+v", history)
+	}
+	job = packUpload(b, newer, "")
+	if len(job.Plan.Repos) != 1 || job.Plan.Repos[0].Decision != "update" || job.Plan.Repos[0].Files != 1 {
+		t.Fatalf("offline update plan: %+v", job.Plan.Repos)
+	}
+	job = packComplete(b, job, false)
+	if job.Result.VectorsInserted == 0 {
+		t.Fatalf("updated offline source vectors missing: %+v", job.Result)
+	}
+	files, err := b.module.store.repoFiles(t.Context(), repo.ID)
+	if err != nil || len(files) != 1 || files["client.go"].id == 0 || files["pool.go"].id != 0 {
+		t.Fatalf("offline files not replaced: %+v %v", files, err)
+	}
+	decode(t, b.do("viewer", http.MethodGet, fmt.Sprintf("/api/v1/knowledge/symbols/definitions?repo=%d&name=Connect", repo.ID), nil, ""), &defs)
+	if defs.Total != 1 || defs.Items[0].Path != "client.go" {
+		t.Fatalf("updated offline definitions: %+v", defs)
+	}
+	// A pack of another source under the same name leaves this one alone.
+	if _, err := b.pool.Exec(t.Context(), `UPDATE knowledge_repos SET url = 'https://elsewhere.example/app.git' WHERE id = $1`, repo.ID); err != nil {
+		t.Fatal(err)
+	}
+	job = packUpload(b, data, "")
+	if len(job.Plan.Repos) != 1 || job.Plan.Repos[0].Decision != "skip" {
+		t.Fatalf("same name, other source plan: %+v", job.Plan.Repos)
+	}
+	packComplete(b, job, false)
+	if files, err := b.module.store.repoFiles(t.Context(), repo.ID); err != nil || len(files) != 1 || files["client.go"].id == 0 {
+		t.Fatalf("other source replaced files: %+v %v", files, err)
+	}
+	rename := b.do("admin", http.MethodPut, fmt.Sprintf("/api/v1/knowledge/repos/%d", repo.ID), strings.NewReader(`{"name":"离线应用"}`), "application/json")
+	if rename.Code != http.StatusOK {
+		t.Fatalf("offline rename: %d %s", rename.Code, rename.Body.String())
+	}
+	if rec := b.do("admin", http.MethodDelete, fmt.Sprintf("/api/v1/knowledge/repos/%d", repo.ID), nil, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("offline delete: %d %s", rec.Code, rec.Body.String())
+	}
+	c := newPackTestEnv(t)
+	packFakeSpace(t, c, []float32{1, 0, 0, 1}, "active")
+	online, err := c.module.store.createRepo(t.Context(), repoInput{name: "app", url: server.URL + "/local.git", branch: "main",
+		includePaths: []string{}, excludePaths: []string{}, extensions: []string{"go"}, notesPaths: defaultRepoNotesPaths}, nil, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job = packUpload(c, newer, "")
+	if len(job.Plan.Repos) != 1 || job.Plan.Repos[0].Decision != "skip" {
+		t.Fatalf("online source plan: %+v", job.Plan.Repos)
+	}
+	job = packComplete(c, job, false)
+	kept, err := c.module.store.repo(t.Context(), online.ID)
+	files, fileErr := c.module.store.repoFiles(t.Context(), online.ID)
+	if err != nil || fileErr != nil || kept.Offline || kept.URL != online.URL || len(files) != 0 || job.Result.Repos != 0 || job.Result.VectorsInserted != 0 {
+		t.Fatalf("online source changed: %+v %+v %v %v", kept, job.Result, err, fileErr)
+	}
+	if fetches.Load() != 0 {
+		t.Fatalf("offline import fetched Git %d times", fetches.Load())
 	}
 }
 
@@ -800,7 +988,7 @@ func TestKnowledgePackExportScope(t *testing.T) {
 		t.Fatalf("content-only export: %d %s", rec.Code, rec.Body.String())
 	}
 	read, err := readPack(bytes.NewReader(rec.Body.Bytes()), packTrust{}, packVisitor{})
-	if err != nil || len(read.manifest.Files) != 2 || read.manifest.Files[0].Count != 1 {
+	if err != nil || len(read.manifest.Files) != 4 || read.manifest.Files[0].Count != 1 {
 		t.Fatalf("export scope: %+v %v", read.manifest, err)
 	}
 	docs, _ := packContent(t, packExportBytes(e, packExportRequest{}), "")

@@ -57,12 +57,9 @@ func TestFileChunkNegotiation(t *testing.T) {
 		}
 	}
 	fileScript(t, cfg, realHelper().spawn, func(tt *termTunnel) {
-		if most := largest(tt, "old", fopen(edgeproto.FileOpDownload, dir+"/f")); most > edgeproto.FileLegacyChunk {
-			t.Errorf("a server that named no chunk got a frame of %d bytes", most)
-		}
 		o := fopen(edgeproto.FileOpDownload, dir+"/f")
 		o.Chunk = edgeproto.FileMaxChunk
-		if most := largest(tt, "new", o); most <= edgeproto.FileLegacyChunk || most > edgeproto.FileMaxChunk {
+		if most := largest(tt, "new", o); most <= 32<<10 || most > edgeproto.FileMaxChunk {
 			t.Errorf("largest frame %d, want up to %d", most, edgeproto.FileMaxChunk)
 		}
 		// Uploads in full-size frames are taken.
@@ -167,7 +164,7 @@ func TestRealFileHelperLinksAndTraversal(t *testing.T) {
 	must(os.Symlink(base+"/secret", base+"/open/to-secret"))
 	must(os.Symlink(base+"/readable", base+"/open/to-readable"))
 	as := func(op, p string, size int64, overwrite bool) edgeproto.FileOpen {
-		return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: cfg.User, Shell: cfg.Shell, Op: op, Path: p, Size: size, Overwrite: overwrite}
+		return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: cfg.User, Shell: cfg.Shell, Op: op, Path: p, Size: size, Overwrite: overwrite, Chunk: edgeproto.FileMaxChunk}
 	}
 	tunnelScripts(t, func(a *Agent) {
 		a.Terminal = cfg

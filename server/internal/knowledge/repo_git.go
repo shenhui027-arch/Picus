@@ -87,7 +87,7 @@ type repoRefs struct {
 	tags            []string
 }
 
-// code is the commit the graph is built from.
+// code is the commit the code is indexed at.
 func (r repoRefs) code() string {
 	if r.version != "" {
 		return r.version
@@ -160,7 +160,7 @@ func initFetchDir(dir string, t repoTarget) (*git.Repository, error) {
 	return repo, nil
 }
 
-// fetchCode fetches just the commit the graph is built from (depth 1): the version tag when one is
+// fetchCode fetches the commit the code is indexed at alone (depth 1): the version tag when one is
 // set, else the branch.
 func fetchCode(ctx context.Context, t repoTarget, repo *git.Repository) (*repoSnapshot, error) {
 	if t.version == "" {

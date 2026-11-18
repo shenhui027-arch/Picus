@@ -100,6 +100,34 @@ func TestVersionHistoryRoutes(t *testing.T) {
 	}
 }
 
+// The connection check estimates from the trees alone how many files the rules would index, so the
+// dialog can say before saving that they will not all fit.
+func TestCheckEstimatesFiles(t *testing.T) {
+	env := newTestEnv(t)
+	env.startRepoSync()
+	defer func(files int) { repoFilesMax = files }(repoFilesMax)
+	repoFilesMax = 2
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	s.Commit("first", map[string]*string{
+		"a.go": str("package a\n"), "b/x.go": str("package b\n"), "c/y.go": str("package c\n"), "docs/x.md": str("# x\n"),
+		"node_modules/z.js": str("z\n"), "logo.png": str("png\n"),
+	})
+	var check struct {
+		OK       bool           `json:"ok"`
+		Estimate map[string]int `json:"estimate"`
+	}
+	body, _ := json.Marshal(map[string]any{"url": s.URL + "/repo.git", "branch": "master", "extensions": defaultRepoExtensions, "exclude_paths": defaultRepoExcludes})
+	decode(t, env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/check", strings.NewReader(string(body)), "application/json"), &check)
+	if !check.OK || check.Estimate["files"] != 4 || check.Estimate["limit"] != 2 {
+		t.Fatalf("check: %+v", check)
+	}
+	body, _ = json.Marshal(map[string]any{"url": s.URL + "/repo.git", "branch": "master", "extensions": defaultRepoExtensions, "include_paths": []string{"b"}})
+	decode(t, env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/check", strings.NewReader(string(body)), "application/json"), &check)
+	if check.Estimate["files"] != 1 {
+		t.Fatalf("with an include path: %+v", check)
+	}
+}
+
 // Release notes that reading by path cannot fetch within one step come through the whole branch
 // fetch instead, as before.
 func TestNotesFallBackWhenByPathIsTooLarge(t *testing.T) {
@@ -148,7 +176,7 @@ func TestNotesByPathPastSkippedFiles(t *testing.T) {
 		t.Fatalf("sync: %s %+v", synced.Status, synced.Stats)
 	}
 	var paths []string
-	rows, err := env.pool.Query(t.Context(), `SELECT path FROM knowledge_documents WHERE path LIKE 'repos/1/releases/%' ORDER BY path`)
+	rows, err := env.pool.Query(t.Context(), `SELECT repo_path FROM knowledge_documents WHERE repo_path LIKE 'releases/%' ORDER BY repo_path`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +186,7 @@ func TestNotesByPathPastSkippedFiles(t *testing.T) {
 		_ = rows.Scan(&p)
 		paths = append(paths, p)
 	}
-	if !slices.Equal(paths, []string{"repos/1/releases/2.md", "repos/1/releases/4.md", "repos/1/releases/5.md"}) {
+	if !slices.Equal(paths, []string{"releases/2.md", "releases/4.md", "releases/5.md"}) {
 		t.Fatalf("indexed notes: %v", paths)
 	}
 }
