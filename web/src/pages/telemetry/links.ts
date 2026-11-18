@@ -17,17 +17,18 @@ export const exactly = (label: string, value: string) => `${label}=${quoted(valu
 /** The matcher for one host on the metrics page, or for every host when none is picked. */
 export const hostMatcher = (label: string, host: string) => (host ? exactly(label, host) : `${label}=~".+"`);
 
-/** The metrics page with this PromQL as its ad-hoc query card. `$__rate_interval` is fine: the server fills it in for every range query. */
-export const metricsHref = (query: string) => `/metrics?${new URLSearchParams({ query })}`;
-
-/** The logs page running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
-export function logsHref(query: string, seconds?: number): string {
-  const params = new URLSearchParams({ q: query });
+function withPresetRange(params: URLSearchParams, seconds?: number): URLSearchParams {
   if (seconds && rangePresets.some(preset => preset.seconds === seconds)) params.set('range', String(seconds));
-  return `/logs?${params}`;
+  return params;
 }
 
-export const tracesHref = (service: string) => `/traces?${new URLSearchParams({ service })}`;
+/** The metrics page with this PromQL as its ad-hoc query card. `$__rate_interval` is fine: the server fills it in for every range query. */
+export const metricsHref = (query: string, seconds?: number) => `/metrics?${withPresetRange(new URLSearchParams({ query }), seconds)}`;
+
+/** The logs page running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
+export const logsHref = (query: string, seconds?: number) => `/logs?${withPresetRange(new URLSearchParams({ q: query }), seconds)}`;
+
+export const tracesHref = (service: string, seconds?: number) => `/traces?${withPresetRange(new URLSearchParams({ service }), seconds)}`;
 
 /** Every service's logs from one machine, on the logs page's own stream selector. */
 export const hostLogQuery = (host: string) => `{service_name=~".+"} | host_name=${quoted(host)}`;

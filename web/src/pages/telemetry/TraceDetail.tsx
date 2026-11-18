@@ -2,52 +2,90 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { ApiError } from '../../lib/api';
-import { EmptyState, Panel, StatusPill, Tooltip } from '../../ui';
-import { formatDuration, GrafanaLink, Skeleton, type TimeRange } from './common';
+import { Panel, StatusPill, Tooltip } from '../../ui';
+import { formatDuration, GrafanaLink, Skeleton, SourceErrorState, type TimeRange } from './common';
 import { fetchTrace, type Span, type TraceDetail } from './tracesApi';
 
 // Literal class names so Tailwind can see them; services cycle through the six series colors.
 const seriesBackgrounds = ['bg-series-1', 'bg-series-2', 'bg-series-3', 'bg-series-4', 'bg-series-5', 'bg-series-6'];
 
 const maxRows = 500;
+const maxVisualDepth = 10;
 
 interface Row {
+  key: string;
   span: Span;
   depth: number;
 }
 
 /**
- * Orders spans depth-first by parent/child links, siblings by start time. A span whose parent is
- * not in this trace (Tempo may return a partial trace) is treated as a root rather than dropped.
+ * Orders spans depth-first by parent/child links, siblings by start time. Handles shared Zipkin
+ * `span_id`s (attaching children to the first span with that id), self-references, parent cycles,
+ * and arbitrarily deep chains via an explicit stack so malformed traces never drop spans or
+ * overflow the call stack.
  */
 function waterfallRows(spans: Span[]): Row[] {
-  const ids = new Set(spans.map(span => span.span_id));
-  const children = new Map<string, Span[]>();
-  const roots: Span[] = [];
-  for (const span of spans) {
-    if (span.parent_id && ids.has(span.parent_id)) {
-      const siblings = children.get(span.parent_id) ?? [];
-      siblings.push(span);
-      children.set(span.parent_id, siblings);
+  const firstById = new Map<string, number>();
+  for (let i = 0; i < spans.length; i += 1) {
+    if (!firstById.has(spans[i].span_id)) firstById.set(spans[i].span_id, i);
+  }
+
+  const children = new Map<number, number[]>();
+  const roots: number[] = [];
+  for (let i = 0; i < spans.length; i += 1) {
+    const parentId = spans[i].parent_id;
+    const parentIdx = parentId ? firstById.get(parentId) : undefined;
+    if (parentIdx !== undefined && parentIdx !== i) {
+      const siblings = children.get(parentIdx);
+      if (siblings) siblings.push(i);
+      else children.set(parentIdx, [i]);
     } else {
-      roots.push(span);
+      roots.push(i);
     }
   }
-  const byStart = (a: Span, b: Span) => a.start - b.start;
+
+  const byStart = (a: number, b: number) => spans[a].start - spans[b].start || a - b;
+  const visited = new Uint8Array(spans.length);
   const rows: Row[] = [];
-  const visit = (span: Span, depth: number) => {
-    rows.push({ span, depth });
-    for (const child of (children.get(span.span_id) ?? []).sort(byStart)) visit(child, depth + 1);
+  const stack: { idx: number; depth: number }[] = [];
+
+  const traverse = (startIndices: number[]) => {
+    const sorted = [...startIndices].sort(byStart);
+    for (let i = sorted.length - 1; i >= 0; i -= 1) {
+      stack.push({ idx: sorted[i], depth: 0 });
+    }
+    while (stack.length > 0) {
+      const { idx, depth } = stack.pop()!;
+      if (visited[idx]) continue;
+      visited[idx] = 1;
+      rows.push({ key: `${idx}-${spans[idx].span_id}`, span: spans[idx], depth });
+      const kids = children.get(idx);
+      if (kids && kids.length > 0) {
+        kids.sort(byStart);
+        for (let i = kids.length - 1; i >= 0; i -= 1) {
+          if (!visited[kids[i]]) stack.push({ idx: kids[i], depth: depth + 1 });
+        }
+      }
+    }
   };
-  for (const root of roots.sort(byStart)) visit(root, 0);
+
+  traverse(roots);
+  // Any remaining unvisited spans belong to closed parent cycles; emit them in start-time order.
+  const remaining: number[] = [];
+  for (let i = 0; i < spans.length; i += 1) {
+    if (!visited[i]) remaining.push(i);
+  }
+  remaining.sort(byStart);
+  for (const idx of remaining) {
+    if (!visited[idx]) traverse([idx]);
+  }
   return rows;
 }
 
 /** Failing spans with no failing child: where the error originated rather than where it propagated. */
 function deepestErrors(spans: Span[]): Span[] {
   const errored = spans.filter(span => span.status === 'error');
-  const parentsOfErrors = new Set(errored.map(span => span.parent_id));
+  const parentsOfErrors = new Set(errored.filter(span => span.parent_id && span.parent_id !== span.span_id).map(span => span.parent_id));
   return errored.filter(span => !parentsOfErrors.has(span.span_id)).slice(0, 3);
 }
 
@@ -58,19 +96,10 @@ function durationLabelPosition(left: number, width: number): { className: string
   return { className: 'text-muted', style: { left: `${left + width + 0.6}%` } };
 }
 
-export function TraceDetailPanel({ traceId, range }: { traceId: string; range: TimeRange }) {
+export function TraceDetailPanel({ traceId }: { traceId: string }) {
   const { t } = useTranslation('telemetry');
   const trace = useQuery({ queryKey: ['telemetry', 'trace', traceId], queryFn: () => fetchTrace(traceId), enabled: traceId !== '', staleTime: 30_000, retry: false });
 
-  if (!traceId) {
-    return (
-      <Panel>
-        <section aria-label={t('traces.detail.label')}>
-          <EmptyState title={t('traces.detail.pick')} />
-        </section>
-      </Panel>
-    );
-  }
   if (trace.isPending) {
     return (
       <Panel>
@@ -81,19 +110,18 @@ export function TraceDetailPanel({ traceId, range }: { traceId: string; range: T
     );
   }
   if (trace.isError) {
-    const notFound = trace.error instanceof ApiError && trace.error.status === 404;
     return (
       <Panel>
         <section aria-label={t('traces.detail.label')}>
-          <EmptyState tone="bad" title={notFound ? t('traces.detail.notFound') : trace.error.message} />
+          <SourceErrorState error={trace.error} onRetry={() => void trace.refetch()} />
         </section>
       </Panel>
     );
   }
-  return <TraceBody trace={trace.data} range={range} />;
+  return <TraceBody key={trace.data.trace_id} trace={trace.data} />;
 }
 
-function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
+function TraceBody({ trace }: { trace: TraceDetail }) {
   const { t } = useTranslation('telemetry');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const rows = useMemo(() => waterfallRows(trace.spans), [trace.spans]);
@@ -112,17 +140,24 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
   const root = rows[0]?.span;
   const total = Math.max(trace.duration_ms, 1);
   const failed = trace.error_count > 0;
-  // A minute of margin on each side catches log lines written just before the first and after the last span.
+  // A minute of margin on each side catches log lines written just before the first and after the last span, and centers Grafana on this trace.
+  const traceRange = useMemo<TimeRange>(
+    () => ({
+      start: Math.floor(trace.start / 1000) - 60,
+      end: Math.ceil((trace.start + trace.duration_ms) / 1000) + 60,
+    }),
+    [trace.start, trace.duration_ms],
+  );
   const logsParams = new URLSearchParams({
     q: `{service_name=~".+"} | trace_id="${trace.trace_id}"`,
-    from: String(Math.floor(trace.start / 1000) - 60),
-    to: String(Math.ceil((trace.start + trace.duration_ms) / 1000) + 60),
+    from: String(traceRange.start),
+    to: String(traceRange.end),
   });
 
-  function toggle(spanId: string) {
+  function toggle(rowKey: string) {
     setExpanded(current => {
       const next = new Set(current);
-      if (!next.delete(spanId)) next.add(spanId);
+      if (!next.delete(rowKey)) next.add(rowKey);
       return next;
     });
   }
@@ -145,7 +180,7 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
             <Link to={`/logs?${logsParams.toString()}`} className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium motion-fast transition-colors hover:bg-panel-2">
               {t('traces.detail.viewLogs')}
             </Link>
-            <GrafanaLink source="tempo" query={trace.trace_id} range={range} size="sm" />
+            <GrafanaLink source="tempo" query={trace.trace_id} range={traceRange} size="sm" />
           </span>
         </div>
         {trace.partial && <p className="px-4 pt-2 text-xs text-warn">{t('traces.detail.partial')}</p>}
@@ -163,23 +198,23 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
                 ))}
               </span>
             </div>
-            {shownRows.map(({ span, depth }) => {
+            {shownRows.map(({ key, span, depth }) => {
               const left = Math.min(100, Math.max(0, ((span.start - trace.start) / total) * 100));
               const width = Math.min(100 - left, Math.max(0.4, (span.duration_ms / total) * 100));
               const isError = span.status === 'error';
-              const isOpen = expanded.has(span.span_id);
+              const isOpen = expanded.has(key);
               const label = durationLabelPosition(left, width);
               const entries = Object.entries(span.attributes ?? {});
               return (
-                <div key={span.span_id} className="border-t border-panel-2">
+                <div key={key} className="border-t border-panel-2">
                   <button
                     type="button"
                     aria-expanded={isOpen}
-                    onClick={() => toggle(span.span_id)}
+                    onClick={() => toggle(key)}
                     className="grid min-h-[30px] w-full grid-cols-[260px_minmax(0,1fr)] items-center gap-x-3 text-left motion-fast transition-colors hover:bg-panel-2"
                   >
                     <Tooltip content={`${span.service} · ${span.name}`}>
-                      <span className={`flex items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs leading-5 ${isError ? 'text-bad' : 'text-fg'}`} style={{ paddingLeft: depth * 14 }}>
+                      <span className={`flex items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs leading-5 ${isError ? 'text-bad' : 'text-fg'}`} style={{ paddingLeft: Math.min(depth, maxVisualDepth) * 14 }}>
                         <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-sm ${serviceColors.get(span.service)}`} />
                         <span className="overflow-hidden text-ellipsis">{span.service} · {span.name}</span>
                       </span>
@@ -195,9 +230,9 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
                       <dd>{span.kind}</dd>
                       <dt className="text-dim">status</dt>
                       <dd className={isError ? 'text-bad' : ''}>{span.status}{span.status_message ? `: ${span.status_message}` : ''}</dd>
-                      {entries.map(([key, value]) => (
-                        <div key={key} className="contents">
-                          <dt className="text-dim">{key}</dt>
+                      {entries.map(([attrKey, value]) => (
+                        <div key={attrKey} className="contents">
+                          <dt className="text-dim">{attrKey}</dt>
                           <dd className="break-all">{value}</dd>
                         </div>
                       ))}
@@ -209,8 +244,8 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
           </div>
           {failures.length > 0 && (
             <div className="mt-2.5 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5 text-[13px] leading-5 text-bad-text" role="note">
-              {failures.map(span => (
-                <p key={span.span_id}>
+              {failures.map((span, index) => (
+                <p key={`${span.span_id}-${index}`}>
                   {t('traces.detail.failure', { service: span.service, name: span.name, message: span.status_message || t('traces.detail.defaultFailure'), duration: formatDuration(span.duration_ms) })}
                 </p>
               ))}

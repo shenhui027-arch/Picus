@@ -1,14 +1,56 @@
-import { useState, type ReactNode } from 'react';
-import { Activity, ChevronRight, Database, FileText, Gauge, Plug } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Activity, Check, ChevronRight, Copy, Database, FileText, Gauge, Plug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Button, Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
-import { CopyButton, Expand } from '../mcp/parts';
 import { componentAbnormal, groupComponents } from './components';
 import { logsHref, metricsHref, quoted, serviceLogQuery } from './links';
 import type { ComponentCounts, LivenessCheck, ServiceComponent } from './servicesApi';
 
 export const componentsAnchor = 'service-components';
+
+/**
+ * Animates a collapsible group of rows using grid-rows while keeping `role="presentation"` on the
+ * wrappers so ARIA `role="table"` > `role="rowgroup"` > `role="row"` stays valid.
+ */
+function Expand({ open, id, children }: { open: boolean; id?: string; children: ReactNode }) {
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
+  return (
+    <div
+      id={id}
+      role="presentation"
+      inert={!open}
+      className={`motion-base grid transition-[grid-template-rows,opacity] ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+    >
+      <div role="presentation" className="min-h-0 overflow-hidden">{opened && children}</div>
+    </div>
+  );
+}
+
+function OnboardCopyButton({ text }: { text: string }) {
+  const { t } = useTranslation('telemetry');
+  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setState('done');
+    } catch {
+      setState('failed');
+    }
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setState('idle'), 2000);
+  }
+  const label = t('services.components.onboard.copy');
+  return (
+    <Button size="sm" aria-label={label} onClick={() => void copy()}>
+      {state === 'done' ? <Check size={14} aria-hidden className="text-ok" /> : <Copy size={14} aria-hidden />}
+      <span>{state === 'done' ? t('services.components.onboard.copied') : state === 'failed' ? t('services.components.onboard.copyFailed') : label}</span>
+    </Button>
+  );
+}
 
 const livenessTones: Record<ServiceComponent['liveness'], Tone> = { up: 'ok', partial: 'warn', down: 'bad', unknown: 'neutral' };
 const checkClasses: Record<LivenessCheck['state'], string> = { ok: 'text-muted', fail: 'text-bad', unknown: 'text-dim' };
@@ -80,7 +122,7 @@ function Evidence({ component }: { component: ServiceComponent }) {
 
 const iconLink = 'motion-fast inline-flex size-7 items-center justify-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg';
 
-function Row({ component, quiet = false }: { component: ServiceComponent; quiet?: boolean }) {
+function Row({ component, seconds, quiet = false }: { component: ServiceComponent; seconds: number; quiet?: boolean }) {
   const { t } = useTranslation('telemetry');
   const abnormal = componentAbnormal(component);
   return (
@@ -120,12 +162,12 @@ function Row({ component, quiet = false }: { component: ServiceComponent; quiet?
       <div role="cell" className="flex justify-end">
         {component.evidence.includes('scrape') && (
           <Tooltip content={t('services.components.metrics')}>
-            <Link to={metricsHref(`up{job=${quoted(component.name)}}`)} aria-label={t('services.components.metrics')} className={iconLink}><Activity size={14} aria-hidden /></Link>
+            <Link to={metricsHref(`up{job=${quoted(component.name)}}`, seconds)} aria-label={t('services.components.metrics')} className={iconLink}><Activity size={14} aria-hidden /></Link>
           </Tooltip>
         )}
         {component.evidence.includes('logs') && (
           <Tooltip content={t('services.components.logs')}>
-            <Link to={logsHref(serviceLogQuery(component.name))} aria-label={t('services.components.logs')} className={iconLink}><FileText size={14} aria-hidden /></Link>
+            <Link to={logsHref(serviceLogQuery(component.name), seconds)} aria-label={t('services.components.logs')} className={iconLink}><FileText size={14} aria-hidden /></Link>
           </Tooltip>
         )}
       </div>
@@ -150,7 +192,7 @@ function Onboard() {
         <pre className="whitespace-pre-wrap break-all rounded-md border border-line bg-bg px-2.5 py-2 font-mono text-xs leading-5 text-fg">{lines.join('\n')}</pre>
         <div className="flex items-start justify-between gap-3">
           <p className="text-xs leading-5 text-dim">{t('services.components.onboard.note')}</p>
-          <CopyButton text={lines.join('\n')} label={t('services.components.onboard.copy')} />
+          <OnboardCopyButton text={lines.join('\n')} />
         </div>
       </PopoverContent>
     </Popover>
@@ -172,9 +214,14 @@ function Tally({ tone, label, value }: { tone: string; label: string; value: num
  * default, open on its own when a liveness check failed, those rows pinned on top. A machine's
  * own system parts come last, behind one more click.
  */
-export function ServiceComponents({ items, counts, search, onlyAbnormal }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean }) {
+export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds, openSignal = 0 }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean; seconds: number; openSignal?: number }) {
   const { t } = useTranslation('telemetry');
   const [open, setOpen] = useState<boolean | null>(null);
+  const [lastSignal, setLastSignal] = useState(openSignal);
+  if (openSignal !== lastSignal) {
+    setLastSignal(openSignal);
+    setOpen(true);
+  }
   const [hostOpen, setHostOpen] = useState<boolean | null>(null);
   const groups = groupComponents(items, { search, onlyAbnormal });
   const searching = search.trim() !== '';
@@ -198,12 +245,12 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal }: { ite
             <span role="columnheader" className="sr-only">{t('services.components.table.links')}</span>
           </div>
           <div role="rowgroup">
-            {[...groups.abnormal, ...groups.rest].map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} />)}
+            {[...groups.abnormal, ...groups.rest].map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} />)}
           </div>
           {groups.hostSystem.length > 0 && (
             <div role="rowgroup">
               <div role="row" className="border-t border-panel-2">
-                <div role="cell">
+                <div role="cell" aria-colspan={5}>
                   <button
                     type="button" aria-expanded={hostShown} aria-controls={`${panel}-host`}
                     onClick={() => setHostOpen(!hostShown)}
@@ -216,7 +263,7 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal }: { ite
                 </div>
               </div>
               <Expand open={hostShown} id={`${panel}-host`}>
-                {groups.hostSystem.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} quiet />)}
+                {groups.hostSystem.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} quiet />)}
               </Expand>
             </div>
           )}

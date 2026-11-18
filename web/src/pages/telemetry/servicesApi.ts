@@ -46,9 +46,6 @@ export interface ServiceComponent {
   /** `unknown` when neither a scrape nor an Edge can say. */
   liveness: Liveness;
   checks: LivenessCheck[];
-  reason: string;
-  reason_code?: string;
-  reason_params?: Record<string, unknown>;
   /** How its logs were collected: in a pod, a container, or from the machine (journal, syslog, files); "" when unknown. */
   runtime: 'pod' | 'container' | 'host' | '';
   /** Only a machine's journal knows it, and nothing else: a part of the machine's own system. */

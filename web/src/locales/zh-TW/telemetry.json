@@ -12,6 +12,8 @@
     "all": "全部",
     "demo": "演示",
     "requestFailed": "請求失敗，請稍後重試",
+    "configureSource": "資料來源設定",
+    "contactAdmin": "請聯絡管理員配置資料來源",
     "grafana": {
       "open": "在 Grafana 開啟",
       "openPanel": "在 Grafana 開啟這個面板",
@@ -32,7 +34,7 @@
     },
     "stats": {
       "services": "服務",
-      "unknown": "其中 {{count}} 個數據缺失"
+      "unknown": "其中 {{count}} 個資料缺失"
     },
     "search": {
       "label": "搜尋服務",
@@ -50,7 +52,10 @@
       "dependencies": "依賴"
     },
     "noMatch": "沒有符合條件的服務",
+    "clearFilters": "清除篩選",
     "noTraced": "還沒有服務接入呼叫鏈",
+    "abnormalFilter": "異常篩選",
+    "namespaceFilter": "名稱空間篩選",
     "onlyAbnormal": "只看異常 · {{count}}",
     "rate": "{{value}} 次/秒",
     "liveness": {
@@ -126,7 +131,9 @@
         "title": "用 OpenTelemetry 上報呼叫鏈",
         "serviceName": "服務名",
         "note": "4318 是預設的 OTLP HTTP 埠；完整步驟見使用手冊「服務監控 → 接入呼叫鏈」。",
-        "copy": "複製環境變數"
+        "copy": "複製環境變數",
+        "copied": "已複製",
+        "copyFailed": "複製失敗，請手動選中"
       }
     },
     "instancesHint": "例項數來自呼叫鏈上報的 service.instance.id",
@@ -152,12 +159,7 @@
       "error_rate": "錯誤率 {{percent}}%",
       "slow_p99": "P99 延遲 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
-      "metrics_stale": "呼叫鏈指標缺失或已停止更新",
-      "liveness_down": "只有存活檢查：抓取失敗",
-      "liveness_up": "只有存活檢查：存活",
-      "liveness_partial": "只有存活檢查：部分異常",
-      "liveness_process_seen": "只有日誌，看到同名程序在監聽埠，但不能據此判斷存活",
-      "logs_only": "只有日誌，未接入呼叫鏈"
+      "metrics_stale": "呼叫鏈指標缺失或已停止更新"
     },
     "warnings": {
       "no_trace_metrics": "還沒有呼叫鏈指標：Tempo 的 metrics-generator 沒有向 Prometheus 寫入 traces_spanmetrics_* 序列，或還沒有服務上報呼叫鏈",
@@ -281,8 +283,6 @@
     },
     "detail": {
       "label": "呼叫鏈詳情",
-      "pick": "從上面的列表裡選一條呼叫鏈",
-      "notFound": "找不到這條呼叫鏈",
       "summary": "總耗時 {{duration}} · {{spans}} · {{services}}",
       "spans_one": "{{count}} 個跨度",
       "spans_other": "{{count}} 個跨度",
@@ -297,10 +297,10 @@
     }
   },
   "errors": {
-    "prometheus_not_configured": "沒有配置 Prometheus 的地址，請到「設定 → 資料來源」填寫",
-    "loki_not_configured": "沒有配置 Loki 的地址，請到「設定 → 資料來源」填寫",
-    "tempo_not_configured": "沒有配置 Tempo 的地址，請到「設定 → 資料來源」填寫",
-    "prometheus_url_invalid": "Prometheus 的地址不合法，請到「設定 → 資料來源」修改",
+    "prometheus_not_configured": "沒有配置 Prometheus 的地址",
+    "loki_not_configured": "沒有配置 Loki 的地址",
+    "tempo_not_configured": "沒有配置 Tempo 的地址",
+    "prometheus_url_invalid": "Prometheus 的地址不合法",
     "response_too_large": "結果太大，請縮小時間範圍或加篩選條件",
     "query_timeout": "{{source}} 沒有在限定時間內返回結果，可以縮短時間範圍後重試",
     "source_unreachable": "連不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",
