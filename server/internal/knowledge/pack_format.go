@@ -19,28 +19,27 @@ import (
 )
 
 const (
+	packFormatVersion   = 2
 	importPackMax       = int64(8 << 30)
 	packUncompressedMax = int64(16 << 30)
 	packDocumentsMax    = 100000
-	packRepoFilesMax    = 200000
 	packVectorsMax      = 2000000
 	packLineMax         = 64 << 20
 	manifestMax         = 64 << 10
 )
 
-var packNames = []string{"documents.jsonl", "links.jsonl", "repos.jsonl", "repo_files.jsonl", "space.json", "embeddings.bin"}
+var packNames = []string{"documents.jsonl", "links.jsonl", "space.json", "embeddings.bin"}
 
 type packManifest struct {
-	Format             int        `json:"format"`
-	PackID             string     `json:"pack_id"`
-	Origin             string     `json:"origin"`
-	ExportedAt         time.Time  `json:"exported_at"`
-	PicusVersion       string     `json:"picus_version"`
-	ChunkerVersion     int        `json:"chunker_version"`
-	RepoChunkerVersion int        `json:"repo_chunker_version"`
-	InputVersion       int        `json:"input_version"`
-	Files              []packFile `json:"files"`
-	Signature          string     `json:"signature"`
+	Format         int        `json:"format"`
+	PackID         string     `json:"pack_id"`
+	Origin         string     `json:"origin"`
+	ExportedAt     time.Time  `json:"exported_at"`
+	PicusVersion   string     `json:"picus_version"`
+	ChunkerVersion int        `json:"chunker_version"`
+	InputVersion   int        `json:"input_version"`
+	Files          []packFile `json:"files"`
+	Signature      string     `json:"signature"`
 }
 
 type packFile struct {
@@ -79,28 +78,6 @@ type packLink struct {
 	External     bool   `json:"external"`
 }
 
-// An explicit allowlist keeps credentials and provider addresses out of the pack.
-type packRepo struct {
-	Name          string   `json:"name"`
-	URL           string   `json:"url"`
-	Branch        string   `json:"branch"`
-	Version       string   `json:"version"`
-	IndexedCommit string   `json:"indexed_commit"`
-	IncludePaths  []string `json:"include_paths"`
-	ExcludePaths  []string `json:"exclude_paths"`
-	Extensions    []string `json:"extensions"`
-	VectorEnabled *bool    `json:"vector_enabled,omitempty"`
-}
-
-type packRepoFile struct {
-	Repo      string   `json:"repo"`
-	Path      string   `json:"path"`
-	Blob      string   `json:"blob"`
-	Content   string   `json:"content"`
-	Notes     bool     `json:"notes"`
-	EmbedKeys []string `json:"embed_keys"`
-}
-
 type packSpace struct {
 	Model             string    `json:"model"`
 	Dimensions        int       `json:"dimensions"`
@@ -114,8 +91,6 @@ type packSpace struct {
 
 type packVisitor struct {
 	document func(packDocument) error
-	repo     func(packRepo) error
-	repoFile func(packRepoFile) error
 	vector   func([]byte, []float32) error
 }
 
@@ -203,11 +178,11 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (_ packRead, 
 		return out, packInvalid()
 	}
 	mf := out.manifest
-	if mf.Format > 1 {
+	if mf.Format > packFormatVersion {
 		return out, &userError{code: "knowledge.pack_format", message: fmt.Sprintf("包的格式版本 %d 比本平台新，请升级后再导入", mf.Format), params: map[string]any{"version": mf.Format}}
 	}
-	if mf.Format != 1 || !packHex(mf.PackID, 16) || !packHex(mf.Origin, 16) || mf.ExportedAt.IsZero() ||
-		(len(mf.Files) != 4 && len(mf.Files) != 6) {
+	if mf.Format != packFormatVersion || !packHex(mf.PackID, 16) || !packHex(mf.Origin, 16) || mf.ExportedAt.IsZero() ||
+		(len(mf.Files) != 2 && len(mf.Files) != len(packNames)) {
 		return out, packInvalid()
 	}
 	sum := sha256.Sum256(manifestJSON)
@@ -241,27 +216,12 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (_ packRead, 
 		switch {
 		case f.Name == "documents.jsonl" && f.Count > packDocumentsMax:
 			return out, packLimitInvalid("packDocumentsMax (100000)")
-		case f.Name == "repo_files.jsonl" && f.Count > packRepoFilesMax:
-			return out, packLimitInvalid("packRepoFilesMax (200000)")
 		case f.Name == "embeddings.bin" && f.Count > packVectorsMax:
 			return out, packLimitInvalid("packVectorsMax (2000000)")
 		}
 	}
-	docPaths, repos, filePaths := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	docPaths := map[string]bool{}
 	vectorKeys := map[string]bool{}
-	addKeys := func(keys []string) error {
-		for _, key := range keys {
-			if !packHex(key, sha256.Size) {
-				return packInvalid()
-			}
-			if !out.keys[key] && len(out.keys) >= packVectorsMax {
-				return packLimitInvalid("packVectorsMax (2000000)")
-			}
-			out.keys[key] = true
-			out.listedKeys++
-		}
-		return nil
-	}
 	for _, f := range mf.Files {
 		h, err = tr.Next()
 		if err != nil || h.Name != f.Name || !regularPackEntry(h) || h.Size != f.Bytes {
@@ -272,6 +232,33 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (_ packRead, 
 		r := io.TeeReader(limited, hash)
 		var count int64
 		switch f.Name {
+		case "documents.jsonl":
+			count, err = packLines(r, func(line []byte) error {
+				if len(docPaths) >= packDocumentsMax {
+					return packLimitInvalid("packDocumentsMax (100000)")
+				}
+				var d packDocument
+				if json.Unmarshal(line, &d) != nil || docPaths[d.Path] || d.Path == "" {
+					return packInvalid()
+				}
+				docPaths[d.Path] = true
+				for _, key := range d.EmbedKeys {
+					if !packHex(key, sha256.Size) {
+						return packInvalid()
+					}
+					if !out.keys[key] && len(out.keys) >= packVectorsMax {
+						return packLimitInvalid("packVectorsMax (2000000)")
+					}
+					out.keys[key] = true
+					out.listedKeys++
+				}
+				if visit.document != nil {
+					return visit.document(d)
+				}
+				return nil
+			})
+		case "links.jsonl":
+			count, err = packLines(r, func([]byte) error { return nil })
 		case "space.json":
 			if f.Bytes > packLineMax {
 				return out, packInvalid()
@@ -307,54 +294,9 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (_ packRead, 
 				count++
 			}
 			out.vectors = count
-		default:
-			count, err = packLines(r, func(line []byte) error {
-				switch f.Name {
-				case "documents.jsonl":
-					if len(docPaths) >= packDocumentsMax {
-						return packLimitInvalid("packDocumentsMax (100000)")
-					}
-					var d packDocument
-					if json.Unmarshal(line, &d) != nil || docPaths[d.Path] || d.Path == "" {
-						return packInvalid()
-					}
-					docPaths[d.Path] = true
-					if err := addKeys(d.EmbedKeys); err != nil {
-						return err
-					}
-					if visit.document != nil {
-						return visit.document(d)
-					}
-				case "repos.jsonl":
-					var repo packRepo
-					if json.Unmarshal(line, &repo) != nil || repo.Name == "" || repos[repo.Name] {
-						return packInvalid()
-					}
-					repos[repo.Name] = true
-					if visit.repo != nil {
-						return visit.repo(repo)
-					}
-				case "repo_files.jsonl":
-					if len(filePaths) >= packRepoFilesMax {
-						return packLimitInvalid("packRepoFilesMax (200000)")
-					}
-					var file packRepoFile
-					if json.Unmarshal(line, &file) != nil || !repos[file.Repo] || file.Path == "" || filePaths[file.Repo+"\x00"+file.Path] {
-						return packInvalid()
-					}
-					filePaths[file.Repo+"\x00"+file.Path] = true
-					if err := addKeys(file.EmbedKeys); err != nil {
-						return err
-					}
-					if visit.repoFile != nil {
-						return visit.repoFile(file)
-					}
-				}
-				return nil
-			})
-			if err != nil {
-				return out, err
-			}
+		}
+		if err != nil {
+			return out, err
 		}
 		// Reading one byte beyond the declaration detects visitors that left data unread.
 		var extra [1]byte

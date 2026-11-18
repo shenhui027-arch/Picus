@@ -53,7 +53,7 @@ function Counts({ counts }: { counts: IndexCounts }) {
 }
 
 function sourceName(t: TFunction<'knowledge'>, source: IndexSource): string {
-  return source.source === 'repo' ? (source.name ?? `#${source.repo_id}`) : t(`index.source.${source.source}`);
+  return t(`index.source.${source.source}`);
 }
 
 /** What an inspection did, in one line: what it collected and removed, and whether the index was rebuilt or hash spot checks disagreed. */
@@ -389,16 +389,14 @@ function Sources({ sources }: { sources: IndexSource[] }) {
         </thead>
         <tbody className="tabular-nums">
           {sources.map(source => {
-            const off = source.source === 'repo' && source.vector_enabled === false;
             return (
-              <tr key={`${source.source}-${source.repo_id ?? ''}`} className="border-t border-panel-2">
+              <tr key={source.source} className="border-t border-panel-2">
                 <td className="py-2 pl-4 pr-2">
                   <span className="flex items-center gap-2">
                     {sourceName(t, source)}
-                    {off && <span className="text-xs text-dim">{t('index.repoOff')}</span>}
                   </span>
                 </td>
-                <td className="px-2 py-2">{off ? <span className="text-dim">—</span> : <Coverage value={source.coverage} />}</td>
+                <td className="px-2 py-2"><Coverage value={source.coverage} /></td>
                 {sourceCountKeys.map(key => <td key={key} className="px-2 py-2 text-right last:pr-4">{(source.counts[key] ?? 0) > 0 ? formatNumber(source.counts[key]) : <span className="text-dim">0</span>}</td>)}
               </tr>
             );

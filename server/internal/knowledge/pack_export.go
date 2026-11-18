@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +20,6 @@ import (
 type packExportRequest struct {
 	Types      []string `json:"types"`
 	PathPrefix string   `json:"path_prefix"`
-	Repos      []string `json:"repos"`
 	Vectors    bool     `json:"vectors"`
 	Passphrase string   `json:"passphrase"`
 }
@@ -62,14 +60,11 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 		}
 		req.Types[i] = kind
 	}
-	if len(req.Repos) > maxRepos || hasControl(req.PathPrefix) {
+	if hasControl(req.PathPrefix) {
 		return nil, packInvalid()
 	}
 	if req.Types == nil {
 		req.Types = []string{}
-	}
-	if req.Repos == nil {
-		req.Repos = []string{}
 	}
 	if m.dataDir == "" {
 		return nil, userErrorCode("knowledge.pack_storage", "知识库包存储目录不可用")
@@ -90,9 +85,9 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 	if err != nil {
 		return nil, err
 	}
-	p := &packExport{dir: dir, manifest: packManifest{Format: 1, PackID: id, Origin: origin,
+	p := &packExport{dir: dir, manifest: packManifest{Format: packFormatVersion, PackID: id, Origin: origin,
 		ExportedAt: m.now().UTC(), PicusVersion: m.version, ChunkerVersion: chunkerVersion,
-		RepoChunkerVersion: repoChunkerVersion, InputVersion: inputVersion}}
+		InputVersion: inputVersion}}
 	defer func() {
 		if resultErr != nil {
 			p.close()
@@ -103,15 +98,6 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	var importingRepo string
-	switch err := tx.QueryRow(ctx, `SELECT name FROM knowledge_repos
-		WHERE name = ANY($1::text[]) AND offline AND error_code = 'importing' ORDER BY name LIMIT 1`, req.Repos).Scan(&importingRepo); err {
-	case nil:
-		return nil, userErrorCode("knowledge.repo_importing", "离线仓库「%s」导入未完成，不能导出", importingRepo)
-	case pgx.ErrNoRows:
-	default:
-		return nil, err
-	}
 	stage := func(name string, write func(io.Writer) (int64, error)) error {
 		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -182,39 +168,6 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 		}); err != nil {
 		return nil, err
 	}
-	rules := map[string]repoRules{}
-	// Export the version held by the index, even if a different tag is waiting to be synced.
-	if err := jsonRows("repos.jsonl", `SELECT name, url, branch, indexed_version, last_commit, include_paths, exclude_paths, extensions, notes_paths, vector_enabled
-		FROM knowledge_repos WHERE name = ANY($1::text[]) ORDER BY name`, []any{req.Repos}, func(rows pgx.Rows) (any, error) {
-		var r packRepo
-		var notes []string
-		var vectorEnabled bool
-		if err := rows.Scan(&r.Name, &r.URL, &r.Branch, &r.Version, &r.IndexedCommit,
-			&r.IncludePaths, &r.ExcludePaths, &r.Extensions, &notes, &vectorEnabled); err != nil {
-			return nil, err
-		}
-		r.VectorEnabled = &vectorEnabled
-		u, err := url.Parse(r.URL)
-		if err != nil {
-			return nil, err
-		}
-		u.User = nil
-		r.URL = u.String()
-		rules[r.Name] = newRepoRules(Repo{Version: r.Version, NotesPaths: notes})
-		return r, nil
-	}); err != nil {
-		return nil, err
-	}
-	if err := jsonRows("repo_files.jsonl", `SELECT r.name, d.repo_path, d.repo_blob, d.body, `+keys+`
-		FROM knowledge_documents d JOIN knowledge_repos r ON r.id = d.repo_id WHERE r.name = ANY($1::text[])
-		ORDER BY r.name, d.repo_path COLLATE "C"`, []any{req.Repos}, func(rows pgx.Rows) (any, error) {
-		var f packRepoFile
-		err := rows.Scan(&f.Repo, &f.Path, &f.Blob, &f.Content, &f.EmbedKeys)
-		f.Notes = rules[f.Repo].notes(f.Path)
-		return f, err
-	}); err != nil {
-		return nil, err
-	}
 	if req.Vectors {
 		sp, err := scanSpace(tx.QueryRow(ctx, `SELECT `+spaceColumns+` FROM knowledge_embedding_spaces WHERE state = 'active'`))
 		if err != nil && err != pgx.ErrNoRows {
@@ -230,9 +183,8 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 			}
 			if err := stage("embeddings.bin", func(w io.Writer) (int64, error) {
 				rows, err := tx.Query(ctx, `SELECT e.embed_key, e.embedding FROM knowledge_embeddings e
-					WHERE e.space_id = $4 AND EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-					WHERE c.embed_key = e.embed_key AND ((`+filter+`) OR d.repo_id IN
-						(SELECT id FROM knowledge_repos WHERE name = ANY($3::text[])))) ORDER BY e.embed_key`, req.Types, req.PathPrefix, req.Repos, sp.ID)
+					WHERE e.space_id = $3 AND EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+					WHERE c.embed_key = e.embed_key AND `+filter+`) ORDER BY e.embed_key`, req.Types, req.PathPrefix, sp.ID)
 				if err != nil {
 					return 0, err
 				}
@@ -274,7 +226,7 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 
 func (m *Module) auditExport(ctx context.Context, actor string, p *packExport) error {
 	counts := map[string]any{"pack_id": p.manifest.PackID, "origin": p.manifest.Origin,
-		"vectors": len(p.manifest.Files) == 6, "signature": p.manifest.Signature != ""}
+		"vectors": len(p.manifest.Files) == len(packNames), "signature": p.manifest.Signature != ""}
 	for _, f := range p.manifest.Files {
 		counts[strings.TrimSuffix(strings.TrimSuffix(f.Name, ".jsonl"), ".bin")] = f.Count
 	}

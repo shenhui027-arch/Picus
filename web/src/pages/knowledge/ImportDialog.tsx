@@ -2,7 +2,7 @@ import { Upload, X } from 'lucide-react';
 import { useId, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
-import { importTypes, useImportDocuments, type DocType } from './api';
+import { docTypes, useImportDocuments, type DocType } from './api';
 
 const accepted = '.md,.markdown,.txt,.text,.log,.docx,.pdf';
 /** Radix Select cannot hold an empty value, so "detect from file" is this stand-in. */
@@ -98,7 +98,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                     <SelectTrigger id={typeId}><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value={auto}>{t('import.typeAuto')}</SelectItem>
-                      {importTypes.map(value => <SelectItem key={value} value={value}>{t(`type.${value}`)}</SelectItem>)}
+                      {docTypes.map(value => <SelectItem key={value} value={value}>{t(`type.${value}`)}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </div>

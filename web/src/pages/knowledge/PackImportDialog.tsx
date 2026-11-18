@@ -125,7 +125,6 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
                 {plan.documents.conflict > 0 && (
                   <details><summary className="cursor-pointer text-warn">{t('pack.conflictPaths', { count: plan.documents.conflict })}</summary><Paths paths={plan.documents.conflict_paths} /></details>
                 )}
-                {plan.repos.length > 0 && <div className="flex flex-col gap-1 rounded-lg border border-line p-3">{plan.repos.map(repo => <p key={repo.name}>{repo.name} · {t(`pack.repoDecision.${repo.decision}`)} · {t('pack.repoFiles', { count: repo.files })}{repo.vector_enabled && <span className="text-warn"> · {t('pack.repoVector')}</span>}</p>)}</div>}
                 {plan.mirror.count > 0 && (
                   <div>
                     <label className="flex items-center gap-2"><input type="checkbox" checked={mirror} disabled={busy} className="accent-accent" onChange={event => setMirror(event.target.checked)} />{t('pack.mirror')}</label>
