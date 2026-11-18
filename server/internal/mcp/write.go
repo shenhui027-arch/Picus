@@ -103,6 +103,15 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 		return agent.ToolResult{}, &agent.UserError{Message: "服务配置刚被修改，请重试"}
 	}
 	description, definition, err := definitionHash(ctx, cs, remoteTool{Name: name})
+	if err != nil && ctx.Err() == nil && serverAnswer(err) == nil {
+		// The server forgot the session (it restarted): reconnect once, as a direct call does.
+		m.drop(serverID, cs)
+		if cs, secrets, connection, err = m.sessionFor(ctx, serverID); err == nil && connection == cfg.fingerprint() {
+			description, definition, err = definitionHash(ctx, cs, remoteTool{Name: name})
+		} else if err == nil {
+			return agent.ToolResult{}, &agent.UserError{Message: "服务配置刚被修改，请重试"}
+		}
+	}
 	if err != nil {
 		return agent.ToolResult{}, &agent.UserError{Message: "无法读取外部工具定义，未提交审批：" + describe(err, 0, "", secrets)}
 	}

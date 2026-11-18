@@ -697,14 +697,20 @@ func (m *Module) forUser(r Request, user auth.User, now time.Time) Request {
 	r.CanCancel = notStarted && user.Can("operator") && mayCancel(r, user)
 	r.CanOpen = r.Action == ActionTerminal && r.Status == StatusApproved && r.ExecuteBy != nil && r.ExecuteBy.After(now) &&
 		user.Can("operator") && r.RequestedByID != nil && *r.RequestedByID == user.ID
+	if r.MCP != nil {
+		// The connection fingerprint hashes credentials unsalted (the environment, the request
+		// headers): a weak one could be guessed from it, so nobody is shown it.
+		call := *r.MCP
+		call.Connection = ""
+		r.MCP = &call
+	}
 	if !user.Can("operator") {
 		r.Output, r.OutputHidden = "", true
 		r.ErrorText = ""
 		if r.MCP != nil {
 			r.Reason, r.ReasonFull, r.ReasonHidden = "", "", true
 			call := *r.MCP
-			// The connection fingerprint hashes the environment unsalted: a weak value could be guessed from it.
-			call.Arguments, call.Connection = json.RawMessage(`null`), ""
+			call.Arguments = json.RawMessage(`null`)
 			r.MCP = &call
 		}
 	}
