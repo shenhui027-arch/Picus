@@ -35,7 +35,7 @@ const (
 	concurrentBefore = 30 * time.Minute
 	concurrentAfter  = 10 * time.Minute
 	concurrentSpan   = 3 * time.Hour
-	// maxOutside is how many incidents outside the group the result lists, the most related kept.
+	// maxOutside bounds the outside details, keeping the most related.
 	maxOutside = 30
 )
 
@@ -117,6 +117,11 @@ func (r *concurrentRun) shown() map[int64]bool {
 		for _, a := range v.Outside {
 			incidents[a.ID] = true
 		}
+		for _, category := range v.OutsideCategories {
+			for _, id := range category.IncidentIDs {
+				incidents[id] = true
+			}
+		}
 	}
 	for _, id := range r.injected {
 		incidents[id] = true
@@ -137,6 +142,11 @@ func (r *concurrentRun) shownOutside() map[int64]bool {
 		for _, a := range v.Outside {
 			outside[a.ID] = true
 		}
+		for _, category := range v.OutsideCategories {
+			for _, id := range category.IncidentIDs {
+				outside[id] = true
+			}
+		}
 	}
 	if len(r.views) > 0 {
 		for _, a := range r.views[len(r.views)-1].InGroup {
@@ -149,8 +159,8 @@ func (r *concurrentRun) shownOutside() map[int64]bool {
 	return outside
 }
 
-// prefetched says whether the prefetch showed the incident: what the model widened the window to
-// see is never put into the group by itself.
+// prefetched says whether the prefetch showed the incident in detail. Only these incidents can
+// be put into the group automatically.
 func (r *concurrentRun) prefetched(id int64) bool {
 	if r == nil {
 		return false
@@ -180,7 +190,7 @@ const promptFusion = `同期告警（融合分析）：
 - 调查中要明确回答：这些告警里哪些是同一个根因的表现（symptom），哪个最可能是起因（cause），哪些无关（unrelated，说明依据），哪些判断不了（unknown，写明还缺什么）。
 - 时间上先发生不等于原因；规则归组只说明可能相关，不说明因果；拓扑上依赖关系的方向、指标和日志的先后才是依据。
 - 标为反复自愈（flapping）的告警是环境里经常出现又很快恢复的抖动，默认不当作根因或前置信号，除非本次有独立证据表明它这次不同。
-- 展示过的组外告警也必须全部在 related 里交代：相关的逐条写 cause 或 symptom；无关或判断不了的可以逐条写，也可以按规则和对象归成几类，用 incident_ids 一条写完，关系写 unrelated 或 unknown，并写明依据或还缺什么，不能整块不提。组内你认为无关的，标 unrelated 并说明依据（系统不会自动移出，由人确认）。
+- 展示过的组外告警也必须全部在 related 里交代：相关的逐条写 cause 或 symptom；无关或判断不了的可以逐条写，也可以按规则和对象归成几类，用 incident_ids 一条写完，关系写 unrelated 或 unknown，并写明依据或还缺什么，不能整块不提。outside_categories 中每一类的事件编号也都要交代。组内你认为无关的，标 unrelated 并说明依据（系统不会自动移出，由人确认）。
 - 提交 submit_report 时在 related 里交代全部展示过的告警：故障组内除本次调查的事件外，每个成员都必须逐条写（判断不了就写 unknown 和缺什么），运行中系统补充的组内成员也要交代；组外的 cause、symptom 逐条写，unrelated、unknown 可以逐条或按规则和对象用 incident_ids 归并，说明依据或还缺什么。incident_id 和 incident_ids 只能取同期告警结果或系统补充说明里出现过的事件编号。`
 
 // relatedEntry is one judgment in submit_report.
@@ -268,8 +278,10 @@ type concurrentView struct {
 	InGroup        []alertView `json:"in_group"`
 	Outside        []alertView `json:"outside"`
 	InGroupOmitted int         `json:"in_group_omitted,omitempty"`
-	OutsideOmitted int         `json:"outside_omitted,omitempty"`
-	Note           string      `json:"note"`
+
+	// OutsideCategories sum up the incidents outside the group not listed in detail.
+	OutsideCategories []incidents.ConcurrentCategory `json:"outside_categories,omitempty"`
+	Note              string                         `json:"note"`
 }
 
 type alertView struct {
@@ -285,6 +297,8 @@ type alertView struct {
 	Topology   string `json:"topology,omitempty"`
 	Grouping   string `json:"grouping,omitempty"`
 	Flapping   string `json:"flapping,omitempty"`
+
+	item incidents.ConcurrentItem // folded into its category when the view is cut
 }
 
 func decodeRelated(args json.RawMessage) []relatedEntry {
@@ -411,7 +425,7 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 	return agent.Tool{
 		Name:        concurrentTool,
 		Brief:       "列出这次故障前后的同期告警和事件：故障组内与组外、拓扑关系、关联原因、是否反复自愈。",
-		Description: "列出本次调查的事件在故障窗口前后触发过的告警和事件，分成本故障组内（in_group）和组外（outside），按开始时间排序；每条给出对象、开始/恢复时间、级别、与主事件对象的拓扑关系和路径、规则给出的关联原因、是否反复自愈。组外只列最相关的一部分并说明省略了多少。before_minutes / after_minutes 可放宽窗口。",
+		Description: "列出本次调查的事件在故障窗口前后触发过的告警和事件，明细分成本故障组内（in_group）和组外（outside），按开始时间排序；每条给出对象、开始/恢复时间、级别、与主事件对象的拓扑关系和路径、规则给出的关联原因、是否反复自愈。其余组外事件按类列在 outside_categories，每类包含事件编号。before_minutes / after_minutes 可放宽窗口。",
 		Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{
 			"before_minutes":{"type":"integer","description":"事件开始前看多少分钟，默认 30"},
 			"after_minutes":{"type":"integer","description":"事件结束（或现在）后看多少分钟，默认 10"}}}`),
@@ -449,16 +463,15 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 				return agent.ToolResult{}, err
 			}
 			view := concurrentViewOf(c, inc.ID, m.loc)
-			scores := map[int64]int{}
-			for _, it := range c.Outside {
-				scores[it.ID] = it.Score
+			outside := len(view.Outside)
+			for _, category := range view.OutsideCategories {
+				outside += category.Count
 			}
-			fitView(&view, scores)
 			raw, _ := json.Marshal(view)
 			run.add(view, first)
 			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条",
-				len(view.InGroup)+view.InGroupOmitted, len(view.Outside)+view.OutsideOmitted)}
-			if view.InGroupOmitted == 0 && len(view.Outside) == 0 && view.OutsideOmitted == 0 &&
+				len(view.InGroup)+view.InGroupOmitted, outside)}
+			if view.InGroupOmitted == 0 && outside == 0 &&
 				!slices.ContainsFunc(view.InGroup, func(a alertView) bool { return a.ID != inc.ID }) {
 				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警或事件。", view.Window[0], view.Window[1])
 			}
@@ -470,24 +483,26 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 func concurrentViewOf(c incidents.ConcurrentAlerts, investigated int64, loc *time.Location) concurrentView {
 	at := func(t time.Time) string { return t.In(loc).Format(time.RFC3339) }
 	v := concurrentView{GroupID: c.GroupID, PrimaryID: c.PrimaryID, Investigated: investigated, Window: [2]string{at(c.From), at(c.To)},
-		InGroup: []alertView{}, Outside: []alertView{}, OutsideOmitted: c.OutsideOmitted,
+		InGroup: []alertView{}, Outside: []alertView{},
 		Note: "按开始时间排序；先发生不等于原因。topology 是它的对象与主事件对象在拓扑上的关系；grouping 是规则给出的关联原因，不是因果判断。"}
-	if c.OutsideOmitted > 0 {
-		v.Note += fmt.Sprintf("组外另有 %d 条关联度更低的告警没有列出。", c.OutsideOmitted)
-	}
 	for _, it := range c.InGroup {
 		v.InGroup = append(v.InGroup, alertViewOf(it, loc))
 	}
+	scores := make(map[int64]int, len(c.Outside))
 	for _, it := range c.Outside {
 		v.Outside = append(v.Outside, alertViewOf(it, loc))
+		scores[it.ID] = it.Score
 	}
+	for _, category := range c.OutsideCategories {
+		category.From, category.To = category.From.In(loc), category.To.In(loc)
+		v.OutsideCategories = append(v.OutsideCategories, category)
+	}
+	fitView(&v, scores)
 	return v
 }
 
-// fitView drops what least matters until the view fits concurrentBudget: incidents outside the group
-// first, the least related first (lowest score, then furthest in time from the primary), then members
-// of the group other than the primary and the investigated incident, furthest in time first; it
-// counts what it dropped in OutsideOmitted and InGroupOmitted and says so in Note.
+// fitView folds the least related outside details into categories, then drops the furthest group
+// members other than the primary and the investigated incident. It keeps every category.
 func fitView(v *concurrentView, scores map[int64]int) {
 	anchor, _ := time.Parse(time.RFC3339, v.Window[0])
 	for _, a := range v.InGroup {
@@ -501,16 +516,21 @@ func fitView(v *concurrentView, scores map[int64]int) {
 		return at.Sub(anchor).Abs()
 	}
 	note := v.Note
-	outside, inGroup := v.OutsideOmitted, v.InGroupOmitted
+	categorized := 0
+	for _, category := range v.OutsideCategories {
+		categorized += category.Count
+	}
 	for {
 		v.Note = note
-		if v.OutsideOmitted > outside || v.InGroupOmitted > inGroup {
-			v.Note += fmt.Sprintf("为控制结果大小，另省略组外 %d 条、组内 %d 条；未列出的组内成员无需在 related 中交代。",
-				v.OutsideOmitted-outside, v.InGroupOmitted-inGroup)
+		if categorized > 0 {
+			v.Note += fmt.Sprintf("组外另有 %d 条告警已按类归并列出，每一类都要在 related 里交代；可用 incident_ids 将整类判断为 unrelated 或 unknown，并写明依据或还缺什么。", categorized)
+		}
+		if v.InGroupOmitted > 0 {
+			v.Note += fmt.Sprintf("为控制结果大小，另省略组内 %d 条；未列出的组内成员无需在 related 中交代。", v.InGroupOmitted)
 		}
 		raw, _ := json.Marshal(v)
 		if len(raw) <= concurrentBudget {
-			return
+			break
 		}
 		if len(v.Outside) > 0 {
 			last := 0
@@ -520,8 +540,9 @@ func fitView(v *concurrentView, scores map[int64]int) {
 					last = i
 				}
 			}
+			v.OutsideCategories = incidents.Fold(v.OutsideCategories, v.Outside[last].item)
 			v.Outside = slices.Delete(v.Outside, last, last+1)
-			v.OutsideOmitted++
+			categorized++
 			continue
 		}
 		last := -1
@@ -534,7 +555,7 @@ func fitView(v *concurrentView, scores map[int64]int) {
 			}
 		}
 		if last < 0 {
-			return
+			break
 		}
 		v.InGroup = slices.Delete(v.InGroup, last, last+1)
 		v.InGroupOmitted++
@@ -543,7 +564,9 @@ func fitView(v *concurrentView, scores map[int64]int) {
 
 func alertViewOf(it incidents.ConcurrentItem, loc *time.Location) alertView {
 	a := alertView{ID: it.ID, Title: clip(it.Title, 80), Severity: it.Severity, Status: it.Status,
-		StartedAt: it.EpisodeStart.In(loc).Format(time.RFC3339), Primary: it.Primary}
+		StartedAt: it.EpisodeStart.In(loc).Format(time.RFC3339), Primary: it.Primary,
+		item: it}
+	a.item.EpisodeStart = it.EpisodeStart.In(loc)
 	if it.Episodes > 1 {
 		a.Episode = it.Episodes
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,72 @@ type ConcurrentItem struct {
 	RelatedTo *int64   `json:"related_to"` // a member: the member it was found related to
 	Score     int      `json:"score"`      // the rules' score against the primary (the rest only)
 	Flapping  Flapping `json:"flapping"`
+
+	Category Category `json:"-"` // outside the group: the category it is folded into when not listed
+}
+
+// Category is what incidents outside the group not listed in detail are summed up by.
+type Category struct {
+	Rule       string `json:"rule"`
+	ObjectKind string `json:"object_kind"`
+	Scope      string `json:"scope"` // the host of a process or container, a Pod's cluster and namespace, else the environment
+}
+
+// ConcurrentCategory sums up incidents outside the group not listed in detail.
+type ConcurrentCategory struct {
+	Category
+	Severity    string    `json:"severity"` // the most severe
+	Count       int       `json:"count"`
+	IncidentIDs []int64   `json:"incident_ids"`
+	From        time.Time `json:"from"` // the earliest episode start
+	To          time.Time `json:"to"`   // the latest episode start
+}
+
+// Fold adds it to its category in cats, a new one when none is yet, keeping the largest first.
+func Fold(cats []ConcurrentCategory, it ConcurrentItem) []ConcurrentCategory {
+	i := slices.IndexFunc(cats, func(c ConcurrentCategory) bool { return c.Category == it.Category })
+	if i < 0 {
+		cats = append(cats, ConcurrentCategory{Category: it.Category, Severity: it.Severity, From: it.EpisodeStart, To: it.EpisodeStart})
+		i = len(cats) - 1
+	}
+	c := &cats[i]
+	c.Count++
+	c.IncidentIDs = append(c.IncidentIDs, it.ID)
+	c.Severity = min(c.Severity, it.Severity)
+	if it.EpisodeStart.Before(c.From) {
+		c.From = it.EpisodeStart
+	}
+	if it.EpisodeStart.After(c.To) {
+		c.To = it.EpisodeStart
+	}
+	slices.SortStableFunc(cats, func(a, b ConcurrentCategory) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Rule, b.Rule), cmp.Compare(a.ObjectKind, b.ObjectKind), cmp.Compare(a.Scope, b.Scope))
+	})
+	return cats
+}
+
+func categoryOf(it ConcurrentItem) Category {
+	c := Category{Rule: firstNonEmpty(it.Rule, ruleOf(it.Labels)), ObjectKind: it.ObjectKind}
+	parts := objectParts(it.Labels)
+	if c.ObjectKind == "" && len(parts) > 0 {
+		c.ObjectKind = parts[0].kind
+	}
+	scope := scopeOf(it.Labels)
+	switch c.ObjectKind {
+	case "":
+	case ObjectPod:
+		c.Scope = strings.TrimRight(scope.Cluster+"/"+scope.Namespace, "/")
+	case ObjectProcess, ObjectContainer:
+		for _, part := range parts {
+			if part.kind == ObjectHost || part.kind == ObjectInstance {
+				c.Scope = part.value
+				break
+			}
+		}
+	default:
+		c.Scope = strings.TrimRight(strings.Join([]string{scope.Cluster, scope.Namespace, scope.ServiceNamespace, scope.Environment}, "/"), "/")
+	}
+	return c
 }
 
 // ConcurrentAlerts is the window around a fault.
@@ -43,13 +110,13 @@ type ConcurrentAlerts struct {
 	To        time.Time        `json:"to"`
 	InGroup   []ConcurrentItem `json:"in_group"` // earliest first
 	Outside   []ConcurrentItem `json:"outside"`  // earliest first, the most related kept
-	// OutsideOmitted counts the incidents outside the group left out over the limit, the least related first.
-	OutsideOmitted int `json:"outside_omitted"`
+
+	OutsideCategories []ConcurrentCategory `json:"outside_categories,omitempty"`
 }
 
 // Concurrent lists the incidents that fired between from and to (any episode overlapping it), and
-// every member of the incident's group whenever it fired. At most limit incidents outside the group
-// are kept: the most related to the primary, then the closest in time.
+// every member of the incident's group whenever it fired. It lists up to limit outside incidents in
+// detail (the most related, then the closest in time) and groups the rest into categories.
 func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to time.Time, limit int) (ConcurrentAlerts, error) {
 	out := ConcurrentAlerts{From: from, To: to, InGroup: []ConcurrentItem{}, Outside: []ConcurrentItem{}}
 	group, err := s.groupOf(ctx, s.pool, incidentID)
@@ -179,10 +246,13 @@ func (s *Service) Concurrent(ctx context.Context, incidentID int64, from, to tim
 	slices.SortStableFunc(out.Outside, func(a, b ConcurrentItem) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(gap(a.EpisodeStart, anchor), gap(b.EpisodeStart, anchor)), cmp.Compare(a.ID, b.ID))
 	})
-	if len(out.Outside) > limit {
-		out.OutsideOmitted = len(out.Outside) - limit
-		out.Outside = out.Outside[:limit]
+	for i := range out.Outside {
+		out.Outside[i].Category = categoryOf(out.Outside[i])
+		if i >= limit {
+			out.OutsideCategories = Fold(out.OutsideCategories, out.Outside[i])
+		}
 	}
+	out.Outside = out.Outside[:min(len(out.Outside), limit)]
 	byStart := func(a, b ConcurrentItem) int {
 		return cmp.Or(a.EpisodeStart.Compare(b.EpisodeStart), cmp.Compare(a.ID, b.ID))
 	}
