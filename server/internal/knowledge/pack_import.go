@@ -129,7 +129,9 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			if err != nil {
 				return err
 			}
-			repos[r.Name] = &offlinePackIndex{row: row, existing: existing, kept: map[string]bool{}, notes: []string{}}
+			// Use the incoming commit for files before publishing it on the repository.
+			row.LastCommit = r.IndexedCommit
+			repos[r.Name] = &offlinePackIndex{row: row, pack: r, existing: existing, kept: map[string]bool{}, notes: []string{}}
 			return ctx.Err()
 		},
 		repoFile: func(f packRepoFile) error {
@@ -253,6 +255,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 
 type offlinePackIndex struct {
 	row       repoRow
+	pack      packRepo
 	existing  map[string]repoFile
 	kept      map[string]bool
 	notes     []string

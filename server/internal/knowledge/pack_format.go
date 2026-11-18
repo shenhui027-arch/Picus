@@ -89,6 +89,7 @@ type packRepo struct {
 	IncludePaths  []string `json:"include_paths"`
 	ExcludePaths  []string `json:"exclude_paths"`
 	Extensions    []string `json:"extensions"`
+	VectorEnabled *bool    `json:"vector_enabled,omitempty"`
 }
 
 type packRepoFile struct {

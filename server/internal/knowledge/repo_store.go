@@ -136,11 +136,16 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	if err != nil {
 		return repoRow{}, fmt.Errorf("lock repository source: %w", err)
 	}
+	if in.vectorEnabledOmitted {
+		in.vectorEnabled = old.VectorEnabled
+	}
 	if old.Offline {
-		if in.token != "" || in.clearToken || in.version != old.Version || in.changesIndex(old) || in.intervalMinutes != 0 || in.vectorEnabled != old.VectorEnabled {
+		if in.token != "" || in.clearToken || in.version != old.Version || in.changesIndex(old) || in.intervalMinutes != 0 {
 			return repoRow{}, repoOfflineError()
 		}
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_repos SET name = $2, updated_at = now() WHERE id = $1`, id, in.name); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_repos SET name = $2, vector_enabled = $3,
+			vector_disabled_at = CASE WHEN $3 THEN NULL WHEN vector_enabled THEN now() ELSE vector_disabled_at END,
+			updated_at = now() WHERE id = $1`, id, in.name, in.vectorEnabled); err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 				return repoRow{}, errRepoNameTaken
@@ -157,9 +162,6 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 			return repoRow{}, err
 		}
 		return s.repo(ctx, id)
-	}
-	if in.vectorEnabledOmitted {
-		in.vectorEnabled = old.VectorEnabled
 	}
 	// Decided here, on the row as it is now under its lock: the caller chose to keep "the stored
 	// token" from a row it read before its connection check, and another save may have moved the

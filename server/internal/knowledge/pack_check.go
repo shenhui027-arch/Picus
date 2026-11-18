@@ -159,12 +159,13 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 			}
 			decision := "new"
 			var offline bool
-			err := m.store.pool.QueryRow(ctx, `SELECT offline FROM knowledge_repos WHERE name = $1`, r.Name).Scan(&offline)
+			var url string
+			err := m.store.pool.QueryRow(ctx, `SELECT offline, url FROM knowledge_repos WHERE name = $1`, r.Name).Scan(&offline, &url)
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
 			case err != nil:
 				return err
-			case offline:
+			case offline && url == r.URL:
 				decision = "update"
 			default:
 				decision = "skip"
