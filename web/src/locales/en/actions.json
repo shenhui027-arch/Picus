@@ -235,7 +235,10 @@
       "tool_error": "The tool returned an error.",
       "no_executor": "No executor is available right now; nothing was called.",
       "server_changed": "The service's address, command or connection changed after this was proposed; nothing was called. Propose it again."
-    }
+    },
+    "edge_outdated": "The Edge on this machine is too old for this action; the request was not sent and nothing ran. Upgrade the Edge and try again.",
+    "server_outdated": "The platform is too old to share a protocol version with this Edge; the request was not sent and nothing ran.",
+    "request_not_sent": "The request was not sent; nothing ran."
   },
   "output": {
     "title": "Output",

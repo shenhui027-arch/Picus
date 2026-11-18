@@ -246,7 +246,7 @@ func classify(raw json.RawMessage, callErr error) (o outcome, unexpected error) 
 	case errors.Is(callErr, devices.ErrServerOutdated):
 		return outcome{status: StatusFailed, errorCode: reasonServerOutdated, errorText: reasonText[reasonServerOutdated]}, nil
 	case errors.Is(callErr, devices.ErrRequestNotSent):
-		return outcome{status: StatusFailed, errorCode: reasonNotSent}, nil
+		return outcome{status: StatusFailed, errorCode: reasonNotSent, errorText: reasonText[reasonNotSent]}, nil
 	case errors.As(callErr, &edgeErr):
 		return outcome{status: StatusFailed, errorCode: reasonEdgeRefused, errorText: clean(edgeErr.Message, maxErrorText)}, nil
 	case callErr != nil:

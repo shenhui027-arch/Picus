@@ -39,7 +39,7 @@ function useSteps(request: ActionRequest): Step[] {
   // A call to an external service words the run steps for it; the rest is shared.
   const mcp = isMcp(request);
   // An external call stopped by the checks made just before it (tool gone or changed, service off or unreachable) was never sent.
-  const neverStarted = status === 'failed' && (!request.started_at || (mcp && notCalled.has(request.error_code)));
+  const neverStarted = status === 'failed' && (!request.started_at || (mcp ? notCalled : notSent).has(request.error_code));
   const tm = (key: string) => (mcp ? t(`mcp.${key}`, { defaultValue: t(key) }) : t(key));
   // A window cut short keeps its approval; it is cancelled only to close the request, and says why.
   const early = endedEarly(request);
@@ -77,6 +77,8 @@ function useSteps(request: ActionRequest): Step[] {
   ];
 }
 
+// An Edge action that failed before its request was written: started_at only says the platform took it up.
+const notSent = new Set(['device_offline', 'edge_outdated', 'server_outdated', 'request_not_sent']);
 const notCalled = new Set(['server_disabled', 'server_changed', 'tool_disabled', 'tool_gone', 'tool_changed', 'unreachable', 'no_executor']);
 
 const stepStyles: Record<StepState, string> = {
@@ -161,7 +163,11 @@ function useOutcome(request: ActionRequest): Outcome | null {
   if (request.status === 'expired' && request.error_code === 'execute_deadline') return { tone: 'neutral', text: t('execute_deadline') };
   if (request.status !== 'failed') return null;
   switch (request.error_code) {
-    case 'device_offline': return { tone: 'bad', text: t('device_offline') };
+    case 'device_offline':
+    case 'edge_outdated':
+    case 'server_outdated':
+    case 'request_not_sent':
+      return { tone: 'bad', text: t(request.error_code) };
     case 'timeout': return { tone: 'bad', text: t('timeout') };
     case 'edge_refused': return { tone: 'bad', text: t('edge_refused', { reason: refusal(request.error_text) }) };
     case 'exit_nonzero': return { tone: 'bad', text: t('exit_nonzero', { code: request.exit_code ?? '?' }) };

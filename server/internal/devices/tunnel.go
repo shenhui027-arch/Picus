@@ -117,13 +117,24 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		pending: map[string]chan edgeproto.Response{},
 	}
 	h.mu.Lock()
+	previous := h.sessions[deviceID]
+	// Wait for an in-flight write without blocking other devices on h.mu.
+	for previous != nil && !h.stopped {
+		h.mu.Unlock()
+		previous.writeMu.Lock()
+		h.mu.Lock()
+		if h.sessions[deviceID] == previous && !h.stopped {
+			break
+		}
+		previous.writeMu.Unlock()
+		previous = h.sessions[deviceID]
+	}
 	if h.stopped {
 		h.mu.Unlock()
 		conn.CloseNow()
 		return
 	}
 	h.serving.Add(1)
-	previous := h.sessions[deviceID]
 	if previous != nil {
 		previous.mu.Lock()
 		if !previous.ended {
@@ -133,6 +144,7 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 			}
 		}
 		previous.mu.Unlock()
+		previous.writeMu.Unlock()
 	}
 	h.sessions[deviceID] = sess
 	h.mu.Unlock()
@@ -141,6 +153,8 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		go previous.conn.Close(websocket.StatusPolicyViolation, "replaced by a newer connection")
 	}
 	defer func() {
+		// End the session before removing it, so a replacement cannot miss its writer.
+		sess.failPending()
 		h.mu.Lock()
 		if h.sessions[deviceID] == sess {
 			delete(h.sessions, deviceID)
@@ -150,7 +164,6 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 			}
 		}
 		h.mu.Unlock()
-		sess.failPending()
 		conn.CloseNow()
 		h.serving.Done()
 	}()
@@ -577,6 +590,7 @@ func (s *session) deliver(id string, response edgeproto.Response) {
 
 // failPending wakes every caller still waiting on this tunnel and ends its terminal and file streams.
 func (s *session) failPending() {
+	s.writeMu.Lock()
 	s.mu.Lock()
 	s.ended = true
 	for id, answer := range s.pending {
@@ -586,6 +600,7 @@ func (s *session) failPending() {
 	streams := s.takeStreamsLocked()
 	files := s.takeFilesLocked()
 	s.mu.Unlock()
+	s.writeMu.Unlock()
 	for _, st := range streams {
 		st.end(ErrDisconnected, false)
 	}
