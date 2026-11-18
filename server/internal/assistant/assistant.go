@@ -30,6 +30,7 @@ type Runner interface {
 	Run(ctx context.Context, req agent.Request) (agent.Result, error)
 	Summaries(ctx context.Context, runIDs []int64) ([]agent.Step, error)
 	Step(ctx context.Context, id int64) (agent.Step, error)
+	RunThinking(ctx context.Context, runID, stepID int64) (agent.Thinking, error)
 	DeleteRuns(ctx context.Context, db agent.Execer, runIDs []int64) error
 	Usage(ctx context.Context, runIDs []int64) (agent.Usage, error)
 	Prefix(req *agent.Request) (system string, specs []llm.ToolSpec)

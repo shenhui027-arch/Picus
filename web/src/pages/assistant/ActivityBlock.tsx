@@ -8,7 +8,7 @@ import {
   endThoughts, foldChoice, foldState, hasContent, openThought, processDuration, readOpenPref, recall, remember, setFoldChoice, splitReply,
   storedThoughts, summaryLead, timeline, writeOpenPref, type ReplyParts, type Thought,
 } from './activity';
-import { fetchThinking } from './api';
+import { fetchThinking, type StepThinking } from './api';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message, Step } from './types';
 
@@ -170,10 +170,13 @@ function tailOf(text: string, size = 160): string {
   return '…' + (start >= 0 && start < size / 2 ? tail.slice(start + 1).trimStart() : tail);
 }
 
+/** Reads the stored thinking of one model step: each page that lists stored turns has its own route. */
+export type LoadThinking = (stepId: number) => Promise<StepThinking>;
+
 /** The thinking of a stored turn, fetched when it is opened. */
-function StoredThought({ stepId }: { stepId: number }) {
+function StoredThought({ stepId, load }: { stepId: number; load: LoadThinking }) {
   const { t } = useTranslation('assistant');
-  const thinking = useQuery({ queryKey: ['assistant', 'thinking', stepId], queryFn: () => fetchThinking(stepId), staleTime: Infinity, retry: false });
+  const thinking = useQuery({ queryKey: ['thinking', stepId], queryFn: () => load(stepId), staleTime: Infinity, retry: false });
   if (thinking.isPending) return <p role="status" className="m-0 text-xs leading-5 text-dim">{t('activity.thoughtLoading')}</p>;
   if (thinking.isError) {
     return (
@@ -190,7 +193,7 @@ function StoredThought({ stepId }: { stepId: number }) {
 }
 
 /** One stretch of thinking, as a quiet quote that folds on its own; a stored one starts folded and loads when opened. */
-function ThoughtBlock({ thought }: { thought: Thought }) {
+export function ThoughtBlock({ thought, load = fetchThinking }: { thought: Thought; load?: LoadThinking }) {
   const { t } = useTranslation('assistant');
   const stored = thought.stepId !== undefined;
   const [open, setOpen] = useState(!stored);
@@ -217,7 +220,7 @@ function ThoughtBlock({ thought }: { thought: Thought }) {
       <div className="chat-fold" data-open={open} inert={!open}>
         <div>
           <div ref={boxRef} className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-xs leading-5 text-dim [scrollbar-width:thin]">
-            {stored ? opened && <StoredThought stepId={thought.stepId!} /> : thought.text.trim()}
+            {stored ? opened && <StoredThought stepId={thought.stepId!} load={load} /> : thought.text.trim()}
           </div>
         </div>
       </div>

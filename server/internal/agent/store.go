@@ -378,3 +378,56 @@ func (e *Engine) PruneSteps(ctx context.Context, runID int64, keep []int64) (int
 	}
 	return tag.RowsAffected(), nil
 }
+
+// Thinking states of a model step, as the .../thinking routes give them.
+const (
+	thinkingSaved    = "saved"     // the text is given
+	thinkingNotSaved = "not_saved" // too large to keep, or the turn kept none: nothing is stored
+	thinkingHidden   = "hidden"    // the service gave its thinking only in a form people cannot read
+)
+
+// Thinking is the stored thinking of one model step as people may read it: its opaque state never
+// leaves the server.
+type Thinking struct {
+	State string `json:"state"`
+	Text  string `json:"text"`
+}
+
+// RunThinking gives the stored thinking of model step stepID of run runID; ErrNoStep when the run
+// has no such model step.
+func (e *Engine) RunThinking(ctx context.Context, runID, stepID int64) (Thinking, error) {
+	if e.mem != nil {
+		step, ok := e.mem.step(stepID)
+		if !ok || step.RunID != runID || step.Kind != StepModel {
+			return Thinking{}, ErrNoStep
+		}
+		if step.Reasoning == nil {
+			return publicThinking(nil, false), nil
+		}
+		text := clean(step.Reasoning.Text)
+		return publicThinking(&text, len(step.Reasoning.State) > 0), nil
+	}
+	var text *string
+	var withState bool
+	err := e.pool.QueryRow(ctx, `SELECT reasoning_text, reasoning_state IS NOT NULL FROM agent_steps
+		WHERE id = $1 AND run_id = $2 AND kind = 'model'`, stepID, runID).Scan(&text, &withState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Thinking{}, ErrNoStep
+	}
+	if err != nil {
+		return Thinking{}, fmt.Errorf("get agent step thinking: %w", err)
+	}
+	return publicThinking(text, withState), nil
+}
+
+// publicThinking is what people see of a stored thinking: its text, or why there is none.
+func publicThinking(text *string, withState bool) Thinking {
+	switch {
+	case text != nil && *text != "":
+		return Thinking{State: thinkingSaved, Text: *text}
+	case withState:
+		return Thinking{State: thinkingHidden}
+	default:
+		return Thinking{State: thinkingNotSaved}
+	}
+}

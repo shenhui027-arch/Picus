@@ -14,7 +14,7 @@ import { useTimezone } from '../incidents/time';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { CopyButton, Expand } from '../mcp/parts';
 import {
-  fetchReportStep, isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById, useUnreview,
+  fetchReportStep, fetchReportThinking, isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useSteerInvestigation, useStepPages, useStepsById, useUnreview,
   type ActionKind, type ActionResult, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
@@ -252,7 +252,7 @@ function Process({ reportId, pages, active }: { reportId: number; pages: ReturnT
         </button>
       )}
       {steps && steps.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
-      {steps && steps.length > 0 && <ProcessTurns steps={steps} active={active} loadStep={id => fetchReportStep(reportId, id)} />}
+      {steps && steps.length > 0 && <ProcessTurns steps={steps} active={active} loadStep={id => fetchReportStep(reportId, id)} loadThinking={id => fetchReportThinking(reportId, id)} />}
       {/* The calls of the whole run, once all of it is on the page. */}
       {steps && !active && !pages.hasEarlier && (
         <div className="flex text-xs text-dim">
