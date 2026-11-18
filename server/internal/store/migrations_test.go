@@ -116,3 +116,32 @@ func TestMustChangePasswordMigration(t *testing.T) {
 		}
 	}
 }
+
+// An admin still on the factory password after 20261220100200 keeps the skippable reminder
+// (initial_password) but is no longer blocked (must_change_password); an account an administrator
+// created or reset is still blocked.
+func TestFactoryPasswordNotForcedAfterUpgrade(t *testing.T) {
+	const version = 20261220120000
+	ctx := context.Background()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, version-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (username, password_hash, role, initial_password, must_change_password) VALUES
+		('admin', 'x', 'admin', TRUE, TRUE), ('ops', 'x', 'operator', FALSE, TRUE), ('kept', 'x', 'viewer', FALSE, FALSE)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]passwordFlags{"admin": {true, false}, "ops": {false, true}, "kept": {false, false}}
+	for name, flags := range want {
+		var got passwordFlags
+		if err := db.QueryRow(`SELECT initial_password, must_change_password FROM users WHERE username = $1`, name).Scan(&got.initial, &got.mustChange); err != nil {
+			t.Fatal(err)
+		}
+		if got != flags {
+			t.Errorf("%s is %+v, want %+v", name, got, flags)
+		}
+	}
+}
