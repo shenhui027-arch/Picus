@@ -157,7 +157,7 @@ func (m *Module) logPeakSpan(ctx context.Context, query string, tr timeRange) (t
 		// A shorter window still has one clipped bucket; never send start after end to Loki.
 		first = tr.end
 	}
-	kind, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
+	kind, raw, _, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query": {fmt.Sprintf("sum(count_over_time((%s)[60s]))", query)},
 		"start": {nanos(first)}, "end": {nanos(tr.end)}, "step": {"60"},
 	})

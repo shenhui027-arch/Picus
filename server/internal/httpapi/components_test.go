@@ -34,7 +34,7 @@ func TestProbeReportsWhatTheComponentActuallyAnswers(t *testing.T) {
 		{"no address configured", "", "not_configured"},
 	}
 	for _, tc := range cases {
-		got := Probe(context.Background(), http.DefaultClient, config.Component{Name: "Loki", Role: "日志", URL: tc.url, ReadyPath: "/ready"})
+		got := Probe(context.Background(), http.DefaultClient, config.Component{Name: "Loki", Role: "日志", URL: tc.url, ProbePath: "/ready"})
 		if got.Status != tc.want {
 			t.Errorf("%s: status %q, want %q (detail %q)", tc.name, got.Status, tc.want, got.Detail)
 		}

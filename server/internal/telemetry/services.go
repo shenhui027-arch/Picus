@@ -221,7 +221,7 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	tr, err := m.parseRange(r)
 	var prom v1.API
 	if err == nil {
-		prom, err = m.promAPI()
+		prom, _, err = m.promAPI()
 	}
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)

@@ -116,7 +116,7 @@ func FailureOf(err error) (Failure, bool) {
 
 // AlertRules returns the rule groups Prometheus has loaded, recording rules included.
 func (m *Module) AlertRules(ctx context.Context) ([]v1.RuleGroup, error) {
-	prom, err := m.promAPI()
+	prom, _, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
@@ -131,7 +131,7 @@ func (m *Module) AlertRules(ctx context.Context) ([]v1.RuleGroup, error) {
 
 // Services judges every known service now, over the default one-hour range of the overview.
 func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
-	prom, err := m.promAPI()
+	prom, _, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
@@ -164,7 +164,7 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 
 // ServiceGraph returns the service graph edges with calls in the last 5 minutes.
 func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
-	prom, err := m.promAPI()
+	prom, _, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
@@ -222,7 +222,7 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 
 // ServiceHosts returns which hosts each service had spans from in the last 5 minutes.
 func (m *Module) ServiceHosts(ctx context.Context) ([]ServiceHost, error) {
-	prom, err := m.promAPI()
+	prom, _, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
@@ -245,7 +245,7 @@ func (m *Module) ServiceHosts(ctx context.Context) ([]ServiceHost, error) {
 // ServiceWorkloads returns which Kubernetes workload each service had spans from in the last 5
 // minutes. A Tempo that does not record the k8s dimensions has no such series: the answer is empty.
 func (m *Module) ServiceWorkloads(ctx context.Context) ([]ServiceWorkload, error) {
-	prom, err := m.promAPI()
+	prom, _, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}

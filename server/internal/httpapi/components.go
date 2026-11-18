@@ -18,7 +18,8 @@ type ComponentStatus struct {
 	Status string `json:"status"` // "ok", "down" or "not_configured"
 	Detail string `json:"detail"`
 	// Code is a stable name for Detail that the console translates: connected, unreachable, not_configured,
-	// bad_url, no_response, bad_status (Value is the HTTP status) or ready (Value is the response time in ms).
+	// bad_url, no_response, auth_failed and bad_status (Value is the HTTP status for both),
+	// or ready (Value is the response time in ms).
 	Code  string `json:"code"`
 	Value int64  `json:"value,omitempty"`
 }
@@ -62,14 +63,14 @@ func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
 	return statuses
 }
 
-// Probe asks one component whether it is ready. The caller's ctx sets how long to wait.
+// Probe checks whether a component answers its probe request. The caller's ctx sets how long to wait.
 func Probe(ctx context.Context, client *http.Client, component config.Component) ComponentStatus {
 	status := ComponentStatus{Name: component.Name, Role: component.Role}
 	if component.URL == "" {
 		status.Status, status.Detail, status.Code = "not_configured", "没有配置地址", "not_configured"
 		return status
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, component.URL+component.ReadyPath, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, component.URL+component.ProbePath, nil)
 	if err != nil {
 		status.Status, status.Detail, status.Code = "down", "地址不合法", "bad_url"
 		return status
@@ -84,7 +85,12 @@ func Probe(ctx context.Context, client *http.Client, component config.Component)
 		return status
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
+	switch response.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		status.Status, status.Detail, status.Code, status.Value = "down", fmt.Sprintf("认证失败或权限不足（返回 %d）", response.StatusCode), "auth_failed", int64(response.StatusCode)
+		return status
+	case http.StatusOK:
+	default:
 		status.Status, status.Detail, status.Code, status.Value = "down", fmt.Sprintf("返回 %d，可能还在启动", response.StatusCode), "bad_status", int64(response.StatusCode)
 		return status
 	}

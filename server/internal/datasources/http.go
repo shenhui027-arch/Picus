@@ -17,6 +17,7 @@ const (
 	maxURLLength      = 2048
 	maxUsernameLength = 256
 	maxSecretLength   = 4096
+	maxGrafanaUID     = 256
 )
 
 // Source is a data source as the settings page shows it. It never carries the secret.
@@ -29,6 +30,9 @@ type Source struct {
 	Username         string     `json:"username"`
 	HasSecret        bool       `json:"has_secret"`
 	SecretUnreadable bool       `json:"secret_unreadable"`
+	GrafanaUID       string     `json:"grafana_uid"`
+	GrafanaName      string     `json:"grafana_name"`
+	GrafanaType      string     `json:"grafana_type"`
 	Origin           string     `json:"origin"` // "default" (configuration file) or "saved"
 	UpdatedAt        *time.Time `json:"updated_at"`
 	UpdatedBy        string     `json:"updated_by"`
@@ -36,6 +40,7 @@ type Source struct {
 
 func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/datasources", "admin", s.list)
+	r.Handle("GET /api/v1/datasources/grafana/catalog", "admin", s.grafanaCatalog)
 	r.Handle("PUT /api/v1/datasources/{kind}", "admin", s.put)
 	r.Handle("DELETE /api/v1/datasources/{kind}", "admin", s.deleteSaved)
 	r.Handle("POST /api/v1/datasources/{kind}/test", "admin", s.test)
@@ -53,6 +58,7 @@ func (s *Service) view(kind string, rows map[string]saved) Source {
 		}
 		return Source{Kind: kind, Name: name, URL: r.URL, PublicURL: r.PublicURL, AuthType: r.AuthType, Username: r.Username,
 			HasSecret: r.Secret != nil, SecretUnreadable: secretUnreadable,
+			GrafanaUID: r.GrafanaUID, GrafanaName: r.GrafanaName, GrafanaType: r.GrafanaType,
 			Origin: "saved", UpdatedAt: &at, UpdatedBy: r.UpdatedBy}
 	}
 	def := s.cfg.Component(name)
@@ -72,6 +78,22 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
+func (s *Service) grafanaCatalog(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	items, err := s.catalog(r.Context())
+	switch {
+	case errors.Is(err, errGrafanaNotConfigured):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "datasources.grafana_not_configured", errGrafanaNotConfigured.Error())
+	case errors.Is(err, errGrafanaAuth):
+		httpapi.WriteErrorCode(w, http.StatusBadGateway, "datasources.grafana_auth", errGrafanaAuth.Error())
+	case errors.Is(err, errGrafanaUnreachable):
+		httpapi.WriteErrorCode(w, http.StatusBadGateway, "datasources.grafana_unreachable", err.Error())
+	case err != nil:
+		httpapi.Fail(s.log, w, r, err)
+	default:
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	}
+}
+
 // kindOf resolves {kind} or answers 404.
 func kindOf(w http.ResponseWriter, r *http.Request) (string, bool) {
 	kind := r.PathValue("kind")
@@ -89,6 +111,20 @@ func draftOf(w http.ResponseWriter, r *http.Request, kind string, needURL bool) 
 	var d Draft
 	if !httpapi.ReadJSON(w, r, &d) {
 		return d, false
+	}
+	d.GrafanaUID = strings.TrimSpace(d.GrafanaUID)
+	if d.GrafanaUID != "" {
+		switch kind {
+		case "prometheus", "loki", "tempo":
+		default:
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.grafana_kind", "只有 Prometheus、Loki、Tempo 能经 Grafana 访问")
+			return d, false
+		}
+		if len(d.GrafanaUID) > maxGrafanaUID {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_grafana_uid", "Grafana 数据源 UID 太长")
+			return d, false
+		}
+		return Draft{GrafanaUID: d.GrafanaUID, AuthType: "none"}, true
 	}
 	var ok bool
 	if d.URL, ok = cleanURL(w, d.URL); !ok {
@@ -150,15 +186,22 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, actor auth.User) {
 		return
 	}
 	err := s.save(r.Context(), actor, kind, d)
-	if errors.Is(err, errSecretRequired) {
+	switch {
+	case errors.Is(err, errSecretRequired):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_required", "请填写密码或令牌")
-		return
-	}
-	if errors.Is(err, errSecretUnreadable) {
+	case errors.Is(err, errSecretUnreadable):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_unreadable", "已保存的密码或令牌无法解密，请重新填写")
-		return
+	case errors.Is(err, errGrafanaUnknownSource):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.grafana_unknown_source", errGrafanaUnknownSource.Error())
+	case errors.Is(err, errGrafanaNotConfigured):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "datasources.grafana_not_configured", errGrafanaNotConfigured.Error())
+	case errors.Is(err, errGrafanaAuth):
+		httpapi.WriteErrorCode(w, http.StatusBadGateway, "datasources.grafana_auth", errGrafanaAuth.Error())
+	case errors.Is(err, errGrafanaUnreachable):
+		httpapi.WriteErrorCode(w, http.StatusBadGateway, "datasources.grafana_unreachable", err.Error())
+	default:
+		s.respond(w, r, kind, err)
 	}
-	s.respond(w, r, kind, err)
 }
 
 func (s *Service) deleteSaved(w http.ResponseWriter, r *http.Request, actor auth.User) {
@@ -196,6 +239,17 @@ func (s *Service) test(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	name, _ := nameOf(kind)
 	component := s.cfg.Component(name)
 	component.Name, component.URL = name, d.URL
+	if d.GrafanaUID != "" {
+		grafana := s.Source("Grafana")
+		if grafana.URL == "" || grafana.AuthHeader == "" {
+			httpapi.WriteErrorCode(w, http.StatusConflict, "datasources.grafana_not_configured", errGrafanaNotConfigured.Error())
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+		defer cancel()
+		httpapi.WriteJSON(w, http.StatusOK, httpapi.Probe(ctx, s.probeClient, viaGrafana(component, grafana, d.GrafanaUID)))
+		return
+	}
 	secret := []byte(d.Secret)
 	if len(secret) == 0 && d.AuthType != "none" {
 		rows, err := s.rows(r.Context(), s.pool)
@@ -215,6 +269,9 @@ func (s *Service) test(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}
 	}
 	component.AuthHeader = authHeader(d.AuthType, d.Username, secret)
+	if kind == "grafana" && component.AuthHeader != "" {
+		component.ProbePath = "/api/datasources"
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
 	httpapi.WriteJSON(w, http.StatusOK, httpapi.Probe(ctx, s.probeClient, component))

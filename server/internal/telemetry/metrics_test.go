@@ -243,17 +243,18 @@ func TestPrometheusResponseBodyIsCapped(t *testing.T) {
 	}
 }
 
-func TestLabelValuesAsksPrometheusForALimit(t *testing.T) {
-	var got string
+// Grafana's Prometheus proxy refuses POST on the label values path, so they are asked for with GET.
+func TestLabelValuesAsksPrometheusForALimitWithGET(t *testing.T) {
+	var got, method string
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		got = r.Form.Get("limit")
+		got, method = r.Form.Get("limit"), r.Method
 		_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
 	}))
 	defer prom.Close()
 	call(newModule(prom.URL, "", "").metricLabelValues, "/?label=job")
-	if got != "1000" {
-		t.Errorf("limit = %q, want 1000", got)
+	if got != "1000" || method != http.MethodGet {
+		t.Errorf("limit = %q over %s, want 1000 over GET", got, method)
 	}
 }
 

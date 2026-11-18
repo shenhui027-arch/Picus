@@ -42,7 +42,7 @@ func badRequest(code, message string) error {
 	return &userError{status: http.StatusBadRequest, code: code, message: message}
 }
 
-// statusError is a non-2xx answer from Loki or Tempo; their error bodies are plain text.
+// statusError is a non-2xx answer from a store's GET API.
 type statusError struct {
 	status int
 	body   string

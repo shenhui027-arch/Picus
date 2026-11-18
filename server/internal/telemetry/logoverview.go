@@ -243,7 +243,7 @@ func (b *lokiBudget) count(ctx context.Context, m *Module, logq string, tr timeR
 	}
 	defer b.release(0, 0)
 	defer func() { b.failure(ctx, query, err) }()
-	kind, raw, err := m.lokiGet(ctx, "/loki/api/v1/query", url.Values{
+	kind, raw, _, err := m.lokiGet(ctx, "/loki/api/v1/query", url.Values{
 		"query": {query}, "time": {nanos(tr.end)},
 	})
 	if err != nil {
@@ -276,7 +276,7 @@ func readLokiLines(ctx context.Context, m *Module, query string, tr timeRange, l
 	if forward {
 		direction = "forward"
 	}
-	kind, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
+	kind, raw, _, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query": {query}, "start": {nanos(tr.start)}, "end": {nanos(tr.end)},
 		"limit": {strconv.Itoa(limit)}, "direction": {direction},
 	})

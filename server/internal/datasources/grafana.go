@@ -1,0 +1,113 @@
+package datasources
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"picus/internal/config"
+)
+
+// CatalogEntry is a Grafana data source Picus can query through the proxy.
+type CatalogEntry struct {
+	UID   string `json:"uid"`
+	Name  string `json:"name"`
+	Type  string `json:"type"` // Grafana's plugin id, e.g. "victoriametrics-metrics-datasource"
+	Kind  string `json:"kind"` // "prometheus", "loki" or "tempo"
+	OrgID int64  `json:"org_id"`
+}
+
+// kindOfGrafanaType maps a Grafana plugin id to the Picus kind it speaks, "" for any other.
+func kindOfGrafanaType(t string) string {
+	switch t {
+	case "prometheus", "victoriametrics-metrics-datasource":
+		return "prometheus"
+	case "loki", "tempo":
+		return t
+	default:
+		return ""
+	}
+}
+
+var (
+	errGrafanaNotConfigured = errors.New("请先配置 Grafana 地址和服务账号令牌")
+	errGrafanaAuth          = errors.New("Grafana 拒绝了令牌，或令牌没有读取数据源的权限")
+	errGrafanaUnknownSource = errors.New("Grafana 里没有这个数据源，或它的类型不对")
+	errGrafanaUnreachable   = errors.New("连不上 Grafana")
+)
+
+// catalog lists supported data sources through the saved Grafana connection, sorted by kind then name.
+func (s *Service) catalog(ctx context.Context) ([]CatalogEntry, error) {
+	grafana := s.Source("Grafana")
+	if grafana.URL == "" || grafana.AuthHeader == "" {
+		return nil, errGrafanaNotConfigured
+	}
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, grafana.URL+"/api/datasources", nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w：地址不合法", errGrafanaUnreachable)
+	}
+	req.Header.Set("Authorization", grafana.AuthHeader)
+	resp, err := s.probeClient.Do(req)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w：请求超时", errGrafanaUnreachable)
+		}
+		return nil, fmt.Errorf("%w：请求失败，未收到 HTTP 响应", errGrafanaUnreachable)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, errGrafanaAuth
+	case http.StatusOK:
+	default:
+		return nil, fmt.Errorf("%w：返回 %d", errGrafanaUnreachable, resp.StatusCode)
+	}
+
+	const maxCatalogBody = 4 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w：读取目录失败", errGrafanaUnreachable)
+	}
+	if len(body) > maxCatalogBody {
+		return nil, fmt.Errorf("%w：目录超过 4 MiB", errGrafanaUnreachable)
+	}
+	var entries []struct {
+		UID   string `json:"uid"`
+		Name  string `json:"name"`
+		Type  string `json:"type"`
+		OrgID int64  `json:"orgId"`
+	}
+	if err := json.Unmarshal(body, &entries); err != nil || entries == nil {
+		return nil, fmt.Errorf("%w：无法解析数据源目录", errGrafanaUnreachable)
+	}
+	items := make([]CatalogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if kind := kindOfGrafanaType(entry.Type); kind != "" {
+			items = append(items, CatalogEntry{UID: entry.UID, Name: entry.Name, Type: entry.Type, Kind: kind, OrgID: entry.OrgID})
+		}
+	}
+	slices.SortStableFunc(items, func(a, b CatalogEntry) int {
+		if byKind := strings.Compare(a.Kind, b.Kind); byKind != 0 {
+			return byKind
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return items, nil
+}
+
+func viaGrafana(c, grafana config.Component, uid string) config.Component {
+	c.URL = ""
+	if grafana.URL != "" {
+		c.URL = grafana.URL + "/api/datasources/proxy/uid/" + url.PathEscape(uid)
+	}
+	c.AuthHeader = grafana.AuthHeader
+	return c
+}

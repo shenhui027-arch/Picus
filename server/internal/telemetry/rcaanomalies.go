@@ -237,7 +237,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	prom, err := m.promAPI()
+	prom, _, err := m.promAPI()
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return

@@ -160,6 +160,7 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 		items = items[:limit]
 	}
 	body := list(items)
+	body["source"] = base.Label
 	body["query"] = query
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
@@ -399,7 +400,10 @@ func (m *Module) traceByID(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		m.fail(w, r, tempoSource, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, view)
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		Source string `json:"source"`
+		traceView
+	}{Source: base.Label, traceView: view})
 }
 
 func buildTraceView(requestedID string, raw otlpTrace) traceView {

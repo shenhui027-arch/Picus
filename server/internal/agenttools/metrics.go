@@ -68,6 +68,7 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	q := url.Values{"query": {query}}
 	win.values(q)
 	var resp struct {
+		Source   string       `json:"source"`
 		Items    []promSeries `json:"items"`
 		Step     int          `json:"step"`
 		Warnings []string     `json:"warnings"`
@@ -77,6 +78,7 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	}
 
 	out := struct {
+		Source        string       `json:"source"`
 		Mode          string       `json:"mode"`
 		Query         string       `json:"query"`
 		Window        windowOut    `json:"window"`
@@ -87,13 +89,13 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 		Series        []seriesView `json:"series"`
 		Warnings      []string     `json:"warnings,omitempty"`
 		Note          string       `json:"note,omitempty"`
-	}{Mode: "range", Query: query, Window: win.out(), StepSeconds: resp.Step, SeriesTotal: len(resp.Items), Warnings: resp.Warnings, Series: []seriesView{}}
+	}{Source: resp.Source, Mode: "range", Query: query, Window: win.out(), StepSeconds: resp.Step, SeriesTotal: len(resp.Items), Warnings: resp.Warnings, Series: []seriesView{}}
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内该查询没有返回序列。可能是指标名或标签不存在、这个时间段没有采集到数据，或标签过滤过严；这里无法区分，需要换条件再查。"
 		if t.verdicts.Off {
 			return result(out, summaryNoData)
 		}
-		return concluded(out, summaryNoData, noDataConclusion("query_promql", quoted(query), t.span(win), "Prometheus",
+		return concluded(out, summaryNoData, noDataConclusion("query_promql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Prometheus"),
 			"没有返回任何序列", "可能是指标名或标签不对、这段时间没有采集到，或过滤过严，需要换条件再查。"))
 	}
 	var latestMax *float64
@@ -118,7 +120,7 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
 	}
 	if found, ok := t.steadyRange(query, win, resp.Step, resp.Items, resp.Warnings); ok {
-		return concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), "Prometheus", found))
+		return concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Prometheus"), found))
 	}
 	return result(out, summary)
 }
@@ -266,7 +268,8 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	}
 	at = at.Truncate(time.Second)
 	var resp struct {
-		Items []struct {
+		Source string `json:"source"`
+		Items  []struct {
 			Labels map[string]string `json:"labels"`
 			Time   int64             `json:"time"`
 			Value  *float64          `json:"value"`
@@ -283,6 +286,7 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 		Value  any               `json:"value"`
 	}
 	out := struct {
+		Source   string   `json:"source"`
 		Mode     string   `json:"mode"`
 		Query    string   `json:"query"`
 		At       string   `json:"at"`
@@ -292,14 +296,14 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 		Items    []item   `json:"items"`
 		Warnings []string `json:"warnings,omitempty"`
 		Note     string   `json:"note,omitempty"`
-	}{Mode: "instant", Query: query, At: at.Format(time.RFC3339), Total: len(resp.Items), Warnings: resp.Warnings, Items: []item{}}
+	}{Source: resp.Source, Mode: "instant", Query: query, At: at.Format(time.RFC3339), Total: len(resp.Items), Warnings: resp.Warnings, Items: []item{}}
 	if len(resp.Items) == 0 {
 		out.Note = "这个时刻该查询没有返回数据。可能是指标名或标签不存在、该时刻附近没有采集到数据，或标签过滤过严；这里无法区分。"
 		if t.verdicts.Off {
 			return result(out, summaryNoData)
 		}
-		return concluded(out, summaryNoData, fmt.Sprintf("query_promql：%s 在 %s（Prometheus，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
-			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00")))
+		return concluded(out, summaryNoData, fmt.Sprintf("query_promql：%s 在 %s（%s，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
+			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00"), firstNonEmpty(singleLine(resp.Source), "Prometheus")))
 	}
 	var latestMax *float64
 	for i, it := range resp.Items {

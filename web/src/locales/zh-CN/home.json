@@ -226,7 +226,8 @@
       "bad_url": "地址不合法",
       "no_response": "没有响应",
       "bad_status": "返回 {{value}}，可能还在启动",
-      "ready": "响应 {{value}} 毫秒"
+      "ready": "响应 {{value}} 毫秒",
+      "auth_failed": "认证失败或权限不足（返回 {{value}}）"
     }
   }
 }

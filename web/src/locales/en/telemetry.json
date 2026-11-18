@@ -15,7 +15,8 @@
     "grafana": {
       "open": "Open in Grafana",
       "openPanel": "Open this panel in Grafana",
-      "notConfigured": "Grafana's public URL isn't set (datasources.grafana.public_url)"
+      "notConfigured": "Grafana's public URL isn't set (datasources.grafana.public_url)",
+      "notInGrafana": "This data source isn't reached through Grafana"
     }
   },
   "services": {
