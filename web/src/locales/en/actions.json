@@ -167,6 +167,7 @@
     "cancelledDisabled": "Requester account disabled; request void",
     "approvedBy": "Approved by {{name}}",
     "rejectedBy": "Rejected by {{name}}",
+    "selfDecided": "{{name}} (self-approved)",
     "queued": "Queued to run",
     "running": "Running",
     "skipped": "Not run",

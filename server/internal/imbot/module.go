@@ -45,6 +45,7 @@ type Incidents interface {
 type Approvals interface {
 	Pending(ctx context.Context) ([]actions.Request, error)
 	Request(ctx context.Context, id int64) (actions.Request, error)
+	MayDecide(r actions.Request, user auth.User) bool
 	Decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (actions.Request, error)
 }
 

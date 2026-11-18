@@ -25,6 +25,7 @@
     "conflictPaths": "Conflicts {{count}}",
     "failurePaths": "Failed {{count}}",
     "repoFiles": "{{count}} files",
+    "repoVector": "joins vector indexing; code goes to the embedding service set up here",
     "repoDecision": {
       "new": "New",
       "update": "Update",

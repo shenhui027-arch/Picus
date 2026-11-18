@@ -293,3 +293,19 @@ func TestRestartLogPaging(t *testing.T) {
 		t.Fatalf("caught up: %d records, more %v, acked %v", len(done.Records), done.More, acked)
 	}
 }
+
+// systemd 219 follows a give-up with a failed start job and the failed state; a start by hand after
+// reset-failed still fills in the give-up's up time.
+func TestJournalManualStartAfterGiveUpOn219(t *testing.T) {
+	got := replay([]journalEntry{
+		pid1("app.service", 0, "app.service: main process exited, code=exited, status=1/FAILURE", nil),
+		pid1("app.service", time.Millisecond, "Unit app.service entered failed state.", nil),
+		pid1("app.service", time.Second, "start request repeated too quickly for app.service", nil),
+		pid1("app.service", time.Second+time.Millisecond, "Failed to start App.", map[string]string{"MESSAGE_ID": journalFailedID, "RESULT": "failed"}),
+		pid1("app.service", time.Second+2*time.Millisecond, "Unit app.service entered failed state.", nil),
+		pid1("app.service", time.Minute, "Started App.", map[string]string{"MESSAGE_ID": journalStartedID, "RESULT": "done"}),
+	}, false)
+	if len(got) != 2 || !got[0].GaveUp || got[1].UpAt == nil || got[1].DownAt == nil || !got[1].DownAt.Equal(*got[0].DownAt) {
+		t.Fatalf("records = %+v", got)
+	}
+}

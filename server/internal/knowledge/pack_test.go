@@ -779,6 +779,9 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 	if job.Result.VectorsInserted == 0 {
 		t.Fatalf("offline source vectors missing: %+v", job.Result)
 	}
+	if repo.VectorEnabled {
+		t.Fatalf("offline import turned on vector indexing the source had off: %+v", repo)
+	}
 	search, _ := b.search("q=connection&type=code")
 	if search.Total != 1 || search.Items[0].Document.RepoPath != "pool.go" {
 		t.Fatalf("offline file is not searchable: %+v", search)
@@ -829,6 +832,18 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 	decode(t, b.do("viewer", http.MethodGet, fmt.Sprintf("/api/v1/knowledge/symbols/definitions?repo=%d&name=Connect", repo.ID), nil, ""), &defs)
 	if defs.Total != 1 || defs.Items[0].Path != "client.go" {
 		t.Fatalf("updated offline definitions: %+v", defs)
+	}
+	// A pack of another source under the same name leaves this one alone.
+	if _, err := b.pool.Exec(t.Context(), `UPDATE knowledge_repos SET url = 'https://elsewhere.example/app.git' WHERE id = $1`, repo.ID); err != nil {
+		t.Fatal(err)
+	}
+	job = packUpload(b, data, "")
+	if len(job.Plan.Repos) != 1 || job.Plan.Repos[0].Decision != "skip" {
+		t.Fatalf("same name, other source plan: %+v", job.Plan.Repos)
+	}
+	packComplete(b, job, false)
+	if files, err := b.module.store.repoFiles(t.Context(), repo.ID); err != nil || len(files) != 1 || files["client.go"].id == 0 {
+		t.Fatalf("other source replaced files: %+v %v", files, err)
 	}
 	rename := b.do("admin", http.MethodPut, fmt.Sprintf("/api/v1/knowledge/repos/%d", repo.ID), strings.NewReader(`{"name":"离线应用"}`), "application/json")
 	if rename.Code != http.StatusOK {

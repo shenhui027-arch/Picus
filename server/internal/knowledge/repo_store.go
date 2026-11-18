@@ -136,30 +136,38 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	if err != nil {
 		return repoRow{}, fmt.Errorf("lock repository source: %w", err)
 	}
+	if in.vectorEnabledOmitted {
+		in.vectorEnabled = old.VectorEnabled
+	}
+	vector := "off"
+	if in.vectorEnabled {
+		vector = "on"
+	}
 	if old.Offline {
-		if in.token != "" || in.clearToken || in.version != old.Version || in.changesIndex(old) || in.intervalMinutes != 0 || in.vectorEnabled != old.VectorEnabled {
+		if in.token != "" || in.clearToken || in.version != old.Version || in.changesIndex(old) || in.intervalMinutes != 0 {
 			return repoRow{}, repoOfflineError()
 		}
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_repos SET name = $2, updated_at = now() WHERE id = $1`, id, in.name); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_repos SET name = $2, vector_enabled = $3,
+			vector_disabled_at = CASE WHEN $3 THEN NULL WHEN vector_enabled THEN now() ELSE vector_disabled_at END,
+			updated_at = now() WHERE id = $1`, id, in.name, in.vectorEnabled); err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 				return repoRow{}, errRepoNameTaken
 			}
 			return repoRow{}, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {
-			return repoRow{}, err
+		if in.name != old.Name {
+			if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {
+				return repoRow{}, err
+			}
 		}
-		if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", in.name); err != nil {
+		if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s vector=%s", in.name, vector)); err != nil {
 			return repoRow{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return repoRow{}, err
 		}
 		return s.repo(ctx, id)
-	}
-	if in.vectorEnabledOmitted {
-		in.vectorEnabled = old.VectorEnabled
 	}
 	// Decided here, on the row as it is now under its lock: the caller chose to keep "the stored
 	// token" from a row it read before its connection check, and another save may have moved the
@@ -197,10 +205,6 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {
 			return repoRow{}, fmt.Errorf("rename repository documents: %w", err)
 		}
-	}
-	vector := "off"
-	if in.vectorEnabled {
-		vector = "on"
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s %s@%s version=%s vector=%s", in.name, in.url, in.branch, in.version, vector)); err != nil {
 		return repoRow{}, fmt.Errorf("audit repository update: %w", err)

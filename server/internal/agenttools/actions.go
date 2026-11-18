@@ -32,6 +32,12 @@ type ActionProposer interface {
 // for whom, and the tool stops filing after max requests, so a model in a loop cannot fill the
 // approvers' queue.
 func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agent.Tool {
+	approver := "另一位"
+	eligibility := "operator 以上、已启用、不是请求人本人"
+	if settings, ok := proposer.(interface{ SelfApprovalAllowed() bool }); ok && settings.SelfApprovalAllowed() {
+		approver = "一位"
+		eligibility = "operator 以上、已启用"
+	}
 	var ids []string
 	var lines []string
 	for _, a := range proposer.Catalog() {
@@ -71,7 +77,7 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 	return agent.Tool{
 		Name:          "propose_action",
 		FilesApproval: true,
-		Description: "提出一个处置动作的候选，交给人审批。这个工具只创建一张待审批单，不会执行任何东西：只有另一位有权限的人在审批页批准后，动作才经设备上的 Edge 执行。" +
+		Description: "提出一个处置动作的候选，交给人审批。这个工具只创建一张待审批单，不会执行任何东西：只有" + approver + "有权限的人在审批页批准后，动作才经设备上的 Edge 执行。" +
 			"这就是你在平台上做处置的方式：你不能直接改动主机，但可以用它提出动作，不要说自己没有这个能力。" +
 			"只能从固定的动作目录里选，不能执行任意命令。目录：" + strings.Join(lines, "；") + "。" +
 			"unit 是 systemd 服务名；dir 是绝对路径的目录，哪些目录可以清理由每台设备的 Edge 决定，不允许时会直接告诉你。" +
@@ -123,15 +129,15 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 				return agent.ToolResult{}, err
 			}
 			filed++
-			note := "已创建待审批单，尚未执行；需要另一位 operator 在审批页批准。"
+			note := "已创建待审批单，尚未执行；需要" + approver + " operator 在审批页批准。"
 			summary := fmt.Sprintf("已提出动作候选 #%d，等待审批", req.ID)
 			if existing {
 				note = "同样的候选已经在等待审批，没有再建新的；它尚未执行。"
 				summary = fmt.Sprintf("动作候选 #%d 已在等待审批", req.ID)
 			}
 			if req.NoApprover {
-				note += "需要另一位审批人（operator 以上、已启用、不是请求人本人），但当前没有可用的审批人：在管理员添加或启用这样的账号之前，" +
-					"这张单不会被批准、也不会执行，到期后自动过期。请如实告诉用户：需要另一位审批人，当前没有，可以请管理员添加或启用一个 operator 账号来审批。"
+				note += "需要" + approver + "审批人（" + eligibility + "），但当前没有可用的审批人：在管理员添加或启用这样的账号之前，" +
+					"这张单不会被批准、也不会执行，到期后自动过期。请如实告诉用户：需要" + approver + "审批人，当前没有，可以请管理员添加或启用一个 operator 账号来审批。"
 				summary += "（当前没有可用的审批人）"
 			}
 			out := map[string]any{

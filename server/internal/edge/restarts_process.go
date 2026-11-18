@@ -253,12 +253,29 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 	tick := time.NewTicker(processEvery)
 	defer tick.Stop()
 	for {
+		started := time.Now().UTC()
 		seen, err := listBareProcesses(ctx)
+		running := make(map[string]edgeproto.RestartRunning, len(seen))
 		if err != nil {
 			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, err.Error()
 		} else {
 			o.Observable, o.Reason, o.Detail = true, "", ""
 		}
+		if err == nil {
+			for _, p := range seen {
+				if since := running[p.Signature].Since; !p.Started.IsZero() && (since.IsZero() || p.Started.Before(since)) {
+					running[p.Signature] = edgeproto.RestartRunning{At: started, Since: p.Started}
+				}
+			}
+		}
+		l.mu.Lock()
+		// Revoke disappeared signatures before any removal or restart records are buffered.
+		for signature := range l.Running[edgeproto.FormProcess] {
+			if _, present := running[signature]; !present {
+				delete(l.Running[edgeproto.FormProcess], signature)
+			}
+		}
+		l.mu.Unlock()
 		if seen != nil {
 			at := time.Now().UTC()
 			records, removed := m.look(at, seen, err == nil)
@@ -271,6 +288,9 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 				}
 			}
 		}
+		l.mu.Lock()
+		l.Running[edgeproto.FormProcess] = running
+		l.mu.Unlock()
 		l.observe(o)
 		select {
 		case <-ctx.Done():

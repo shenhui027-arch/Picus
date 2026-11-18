@@ -17,7 +17,9 @@
 package redact
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -185,6 +187,8 @@ type Redactor struct {
 	words  []string
 	first  [256][]int
 	byWord map[string][]int
+	// containers: the key_value rule is on, so a credential key masks a list or an object under it whole.
+	containers bool
 }
 
 // New builds the redactor cfg describes. An unknown rule name or a pattern that does not compile
@@ -206,6 +210,7 @@ func New(cfg Config) (*Redactor, error) {
 			ru := groups(rule{name: b.rule, re: re, triggers: b.triggers, check: b.check}, false)
 			if b.keyed {
 				ru.keyRe = keyRe
+				r.containers = true
 			}
 			r.rules = append(r.rules, ru)
 			for _, t := range b.triggers {
@@ -257,10 +262,58 @@ type span struct {
 	with     string
 }
 
+// maskCredentialContainers replaces non-empty objects and arrays under credential keys.
+func maskCredentialContainers(s string) (string, int) {
+	trimmed := strings.TrimSpace(s)
+	if !(strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) || !json.Valid([]byte(s)) {
+		return s, 0
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var rebuilt bytes.Buffer
+	last, n := 0, 0
+	var walk func(key string, insideMask bool)
+	walk = func(key string, insideMask bool) {
+		tok, _ := dec.Token()
+		delim, ok := tok.(json.Delim)
+		if !ok {
+			return
+		}
+		start := int(dec.InputOffset()) - 1
+		replace := !insideMask && dec.More() && keyRe.MatchString(key)
+		for dec.More() {
+			var childKey string
+			if delim == '{' {
+				name, _ := dec.Token()
+				childKey = name.(string)
+			}
+			walk(childKey, insideMask || replace)
+		}
+		_, _ = dec.Token()
+		if replace {
+			// Copy the original spelling of untouched tokens for the text rules that follow.
+			rebuilt.WriteString(s[last:start])
+			rebuilt.WriteString(quotedPlaceholder)
+			last = int(dec.InputOffset())
+			n++
+		}
+	}
+	walk("", false)
+	if n == 0 {
+		return s, 0
+	}
+	rebuilt.WriteString(s[last:])
+	return rebuilt.String(), n
+}
+
 // Redact returns s with every secret replaced by Placeholder, and how many it replaced.
 func (r *Redactor) Redact(s string) (string, int) {
 	if r == nil || len(r.rules) == 0 || s == "" {
 		return s, 0
+	}
+	n0 := 0
+	if r.containers {
+		s, n0 = maskCredentialContainers(s)
 	}
 	var spans []span
 	if len(r.words) > 0 {
@@ -274,7 +327,7 @@ func (r *Redactor) Redact(s string) (string, int) {
 		}
 	}
 	if len(spans) == 0 {
-		return s, 0
+		return s, n0
 	}
 	// Rules may overlap: what any of them would replace is replaced, in one piece.
 	sort.SliceStable(spans, func(i, j int) bool { return spans[i].from < spans[j].from })
@@ -298,7 +351,7 @@ func (r *Redactor) Redact(s string) (string, int) {
 		last = sp.to
 	}
 	b.WriteString(s[last:])
-	return b.String(), len(merged)
+	return b.String(), n0 + len(merged)
 }
 
 // triggered finds the spans of the built-in rules: each is tried where one of its triggers says it

@@ -145,7 +145,8 @@ func (r *run) loadTools(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		parts = append(parts, fmt.Sprintf("没有这些工具：%s。只能加载清单里列出的工具。", strings.Join(unknown, "、")))
 	}
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Text: strings.Join(parts, ""), IsError: len(added) == 0 && len(ready) == 0}
-	step := Step{Kind: StepTool, Name: LoadToolsName, Arguments: args, Status: StepOK, Result: reply.Text}
+	step := Step{Kind: StepTool, Name: LoadToolsName, Status: StepOK, Result: reply.Text}
+	step.Arguments = r.storableArgs(args, &step.Redacted)
 	if len(added) > 0 {
 		step.Summary = "加载了 " + strings.Join(added, "、")
 	}

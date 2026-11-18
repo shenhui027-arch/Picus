@@ -251,11 +251,14 @@ func (r *run) readResult(l *loop, call llm.ToolCall) (reply llm.Message, done *r
 	}
 	if json.Unmarshal(args, &in) != nil { // a number beyond what an int holds
 		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数有误，没有执行：offset 应为不小于 0 的整数。", call.Name), true
-		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
-			Status: StepError, Error: "参数有误", Result: reply.Text})
+		step := Step{Kind: StepTool, Name: call.Name, Status: StepError, Error: "参数有误", Result: reply.Text}
+		step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
+		return reply, nil, r.record(l, step)
 	}
 	r.refs++
-	idx, err := r.begin(Step{Kind: StepTool, Name: readResultToolName, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
+	reading := Step{Kind: StepTool, Name: readResultToolName, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}
+	reading.Arguments = r.storableArgs(args, &reading.Redacted)
+	idx, err := r.begin(reading, true)
 	if err != nil {
 		out := r.storeFailed(err)
 		return reply, nil, &out

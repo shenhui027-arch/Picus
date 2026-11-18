@@ -278,8 +278,9 @@ func TestRelatedRefusesDuplicatesAndItself(t *testing.T) {
 	args, _ := json.Marshal(map[string]any{"related": []map[string]any{
 		rel(2, RelationSymptom, "同因"), rel(2, RelationCause, "又写一次"), rel(1, RelationUnrelated, "自身"),
 	}})
-	problems := strings.Join(checkRelated(args, nil, run), "；")
-	if !strings.Contains(problems, "#2 重复出现") || !strings.Contains(problems, "不要判断本次调查的事件自身") {
+	list, omissionsOnly := checkRelated(args, nil, run)
+	problems := strings.Join(list, "；")
+	if omissionsOnly || !strings.Contains(problems, "#2 重复出现") || !strings.Contains(problems, "不要判断本次调查的事件自身") {
 		t.Fatalf("problems: %s", problems)
 	}
 }
@@ -354,5 +355,30 @@ func TestOutsideAlertsAreAccountedFor(t *testing.T) {
 		if j := judged[id]; j.Relation != RelationUnknown || j.InGroup {
 			t.Fatalf("judgment of #%d: %+v", id, j)
 		}
+	}
+}
+
+// A report sent back only for its related judgments, then sent again unchanged, keeps its root cause:
+// what it left out is saved as not assessed.
+func TestReportRejectedForItsJudgmentsKeepsItsConclusion(t *testing.T) {
+	now := time.Now().Add(-2 * time.Minute)
+	model := llmtest.NewFunc(func(n int, req llm.Request) llmtest.Step {
+		if n == 0 {
+			return llmtest.Tools(llmtest.Call("", "query_promql", nil), llmtest.Call("", "query_logql", nil))
+		}
+		return submit(conclusionRootCause, "api 内存耗尽被 OOMKilled", "E2", "E3", "E3")
+	})
+	setup(t, model)
+	endEarlierIncidents(t)
+	testModule.noConcurrentPrefetch = false
+	x := alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", unique("billing"), "severity", "warning")
+	a := alert(t, "HostDown", now, false, "host", unique("node"), "severity", "critical")
+	report := settled(t, a)
+	if report.Status != StatusPending || report.RootCause != "api 内存耗尽被 OOMKilled" ||
+		!slices.ContainsFunc(report.Gaps, func(g string) bool { return strings.Contains(g, "关联告警评估未完成") }) {
+		t.Fatalf("report = %+v", report)
+	}
+	if j := judgmentsOf(t, report.ID)[x]; j.Relation != RelationUnknown || j.Reason != "本次调查未完成此项关系评估" {
+		t.Fatalf("judgment of #%d: %+v", x, j)
 	}
 }
