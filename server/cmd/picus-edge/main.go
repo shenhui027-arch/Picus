@@ -105,16 +105,35 @@ func run(args []string) int {
 	if cmd == "probe" {
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		socket := fs.String("container-socket", os.Getenv("PICUS_EDGE_CONTAINER_SOCKET"), "容器运行时套接字的绝对路径（环境变量 PICUS_EDGE_CONTAINER_SOCKET）")
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "用法：picus-edge probe [--container-socket <绝对路径>]")
+			fmt.Fprintln(fs.Output(), "探测结果反映调用者身份及其权限。")
+			fs.PrintDefaults()
+		}
 		if err := fs.Parse(args); err != nil {
 			return exitUsage
 		}
 		if fs.NArg() != 0 || (*socket != "" && !filepath.IsAbs(*socket)) {
-			fmt.Fprintln(os.Stderr, "用法：picus-edge probe [--container-socket <绝对路径>]")
+			fs.Usage()
 			return exitUsage
+		}
+		if err := edge.ClearInheritableCaps(); err != nil {
+			fmt.Fprintln(os.Stderr, "清除可继承的能力失败：", err)
+			return exitFailure
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		h := edge.ProbeHost(ctx, edge.HostConfig{Containers: edge.ContainerConfig{Enabled: true, Socket: *socket}})
+		h := edge.ProbeHost(ctx)
+		journal := h.RefreshJournal(ctx)
+		h.RefreshContainer(ctx, edge.ContainerConfig{Enabled: true, Socket: *socket}, 3*time.Second)
+		if ctx.Err() != nil {
+			return exitFailure
+		}
+		container := h.Container()
+		containerError := ""
+		if container.Err != nil {
+			containerError = container.Err.Error()
+		}
 		systemd, apparmor := 0, 0
 		if h.Init.Systemd {
 			systemd = 1
@@ -123,10 +142,12 @@ func run(args []string) int {
 			apparmor = 1
 		}
 		fmt.Printf("systemd=%d\nsystemd_version=%d\ncgroup=%d\nselinux=%s\napparmor=%d\ncontainer_socket=%s\n",
-			systemd, h.Init.Version, h.Cgroup.Version, h.LSM.SELinux, apparmor, h.Container().Socket)
+			systemd, h.Init.Version, h.Cgroup.Version, h.LSM.SELinux, apparmor, container.Socket)
+		fmt.Printf("journal=%s\njournal_reason=%s\ncontainer_api=%s\ncontainer_runtime=%s\ncontainer_error=%s\n",
+			journal.Mode, journal.Reason, container.API, container.Runtime, containerError)
 		fmt.Printf("locale=%s\n", h.Locale)
 		for _, name := range slices.Sorted(maps.Keys(h.Programs)) {
-			fmt.Printf("program.%s=%s\n", name, h.Program(name))
+			fmt.Printf("program.%s=%s\n", name, h.Programs[name])
 		}
 		return 0
 	}
@@ -222,16 +243,16 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "清除可继承的能力失败：", err)
 			return exitFailure
 		}
-		h := edge.ProbeHost(ctx, edge.HostConfig{Terminal: terminal, Containers: containers})
-		edge.UseHost(h)
+		h := edge.ProbeHost(ctx)
 		missing := []string{}
 		for _, name := range slices.Sorted(maps.Keys(h.Programs)) {
-			if h.Program(name) == "" {
+			if h.Programs[name] == "" {
 				missing = append(missing, name)
 			}
 		}
+		edge.UseHost(h)
 		log.Info("host probed", "systemd_version", h.Init.Version, "cgroup_version", h.Cgroup.Version,
-			"selinux", h.LSM.SELinux, "container_socket", h.Container().Socket, "missing_programs", missing, "locale", h.Locale)
+			"selinux", h.LSM.SELinux, "missing_programs", missing, "locale", h.Locale)
 	}
 	if cmd == edge.CheckActionsCommand {
 		return edge.CheckActionUnits(ctx, scope, *actionHelper, os.Stdout)

@@ -378,8 +378,8 @@ func containerObserver(ctx context.Context, cfg ContainerConfig) (edgeproto.Rest
 		o.Reason = edgeproto.ObserverRuntimeNotFound
 		return o, "", ""
 	}
-	if info.err != nil {
-		o.Reason, o.Detail = edgeproto.ObserverStreamFailed, info.err.Error()
+	if info.Err != nil {
+		o.Reason, o.Detail = edgeproto.ObserverStreamFailed, info.Err.Error()
 	} else if info.Runtime != "docker" && info.Runtime != "podman" {
 		o.Reason = edgeproto.ObserverEventsMissing
 	} else {

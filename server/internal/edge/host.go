@@ -13,10 +13,9 @@ import (
 	"time"
 )
 
-// Host is what this machine lets the Edge do, probed once at start (after the switch to the
-// service user, inside the unit's sandbox) instead of every module looking on its own. Features
-// ask it for programs, sockets and the init system. What can change while the
-// Edge runs (the container runtime, journal access, PTY availability) is refreshed on demand;
+// Host is what this machine lets the Edge do. Static capabilities are probed at start after
+// switching to the service user inside the unit's sandbox. Programs, the container runtime,
+// journal access and PTY availability are refreshed when features need them;
 // what only an operation can tell (a filesystem refusing renameat2, a permission
 // denied on one file) is still handled where it happens, from the actual error.
 //
@@ -29,17 +28,19 @@ type Host struct {
 	// test systemd itself documents); Version is `systemctl --version`'s first number, 0 when
 	// unknown.
 	Init InitInfo `json:"init"`
-	// Programs lists every program in programDirs, with an empty path when it was not found.
+	// Programs holds the last lookup of every program in programDirs, with an empty path when
+	// it was not found. Read the map directly only before sharing the Host.
 	Programs map[string]string `json:"programs"`
 	EUID     int               `json:"euid"`
 	// Caps are the thread's capability sets (threadCaps).
 	Caps CapInfo `json:"caps"`
 	// ProcHidden is true when /proc is mounted with hidepid=1 or 2 (or invisible): other users'
 	// processes cannot be listed without CAP_SYS_PTRACE.
-	ProcHidden bool       `json:"proc_hidden"`
-	PTY        PTYInfo    `json:"pty"`
-	Cgroup     CgroupInfo `json:"cgroup"`
-	LSM        LSMInfo    `json:"lsm"`
+	ProcHidden bool `json:"proc_hidden"`
+	// PTY holds the last terminal check. Read it directly only before sharing the Host.
+	PTY    PTYInfo    `json:"pty"`
+	Cgroup CgroupInfo `json:"cgroup"`
+	LSM    LSMInfo    `json:"lsm"`
 	// Locale is the UTF-8 LANG found at startup, empty when none is installed.
 	Locale string `json:"locale"`
 
@@ -87,7 +88,7 @@ type ContainerInfo struct {
 	// by what answered; empty when nothing answered.
 	API     string `json:"api,omitempty"`
 	Runtime string `json:"runtime,omitempty"`
-	err     error
+	Err     error  `json:"-"`
 }
 
 // JournalInfo is the systemd restart observer's view of the journal (systemdObserver).
@@ -119,17 +120,15 @@ var programDirs = map[string][]string{
 	"lldpcli":    {"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"},
 }
 
-// HostConfig is what decides which probes run: the PTY only with the terminal on, the container
-// socket only with collection on.
+// HostConfig supplies the terminal settings for a sample probe.
 type HostConfig struct {
-	Terminal   TerminalConfig
-	Containers ContainerConfig
+	Terminal TerminalConfig
 }
 
-// ProbeHost probes the machine once. It never fails: what cannot be read is recorded as unknown
-// or missing in the fields above.
-func ProbeHost(ctx context.Context, cfg HostConfig) *Host {
-	return probeHost(ctx, cfg, machineEnv())
+// ProbeHost probes the machine's static capabilities. Unreadable values are recorded as unknown
+// or missing.
+func ProbeHost(ctx context.Context) *Host {
+	return probeHost(ctx, HostConfig{}, machineEnv())
 }
 
 func probeHost(ctx context.Context, cfg HostConfig, env hostEnv) *Host {
@@ -144,20 +143,8 @@ func probeHost(ctx context.Context, cfg HostConfig, env hostEnv) *Host {
 			h.Caps.Err = err.Error()
 		}
 	}
-	for name, dirs := range programDirs {
-		h.Programs[name] = ""
-		for _, dir := range dirs {
-			path := dir + "/" + name
-			st, err := os.Stat(env.root + path)
-			if err != nil || st.IsDir() || st.Mode().Perm()&0o111 == 0 {
-				continue
-			}
-			if name == "lldpcli" && !st.Mode().IsRegular() {
-				continue
-			}
-			h.Programs[name] = path
-			break
-		}
+	for name := range programDirs {
+		h.Program(name)
 	}
 	if st, err := os.Stat(env.root + "/run/systemd/system"); err == nil {
 		h.Init.Systemd = st.IsDir()
@@ -201,12 +188,11 @@ func probeHost(ctx context.Context, cfg HostConfig, env hostEnv) *Host {
 		h.LSM.AppArmor = strings.TrimSpace(string(data)) == "Y"
 	}
 	h.Locale = shellLang(env.root)
-	h.PTY = h.RefreshPTY(cfg.Terminal)
 
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	if path := h.Program("systemctl"); h.Init.Systemd && path != "" && env.run != nil {
-		if data, err := env.run(ctx, []string{env.root + path, "--version"}); err == nil {
+	if path := h.Programs["systemctl"]; h.Init.Systemd && path != "" && env.run != nil {
+		versionCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		if data, err := env.run(versionCtx, []string{env.root + path, "--version"}); err == nil {
 			line, _, _ := strings.Cut(string(data), "\n")
 			for _, field := range strings.Fields(line) {
 				if n, err := strconv.Atoi(field); err == nil {
@@ -216,9 +202,10 @@ func probeHost(ctx context.Context, cfg HostConfig, env hostEnv) *Host {
 			}
 		}
 	}
-	h.RefreshJournal(ctx)
-	if cfg.Containers.Enabled {
-		h.RefreshContainer(ctx, cfg.Containers, 3*time.Second)
+	// Sample roots exercise the journal and PTY probes alongside static capabilities.
+	if env.root != "" {
+		h.RefreshPTY(cfg.Terminal)
+		h.RefreshJournal(ctx)
 	}
 	return h
 }
@@ -229,7 +216,6 @@ func machineEnv() hostEnv {
 		run: func(ctx context.Context, argv []string) ([]byte, error) {
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
-			cmd.WaitDelay = time.Second
 			return cmd.Output()
 		},
 		caps: hostThreadCaps,
@@ -238,9 +224,29 @@ func machineEnv() hostEnv {
 	}
 }
 
-// Program is the absolute path of name, or "" when it is not installed where it may be.
+// Program looks up name in its fixed directories and records the path, or "" when it is missing.
 func (h *Host) Program(name string) string {
-	return h.Programs[name]
+	dirs, ok := programDirs[name]
+	if !ok {
+		return ""
+	}
+	path := ""
+	for _, dir := range dirs {
+		candidate := dir + "/" + name
+		st, err := os.Stat(h.env.root + candidate)
+		if err != nil || st.IsDir() || st.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+		if name == "lldpcli" && !st.Mode().IsRegular() {
+			continue
+		}
+		path = candidate
+		break
+	}
+	h.mu.Lock()
+	h.Programs[name] = path
+	h.mu.Unlock()
+	return path
 }
 
 // Container is the runtime socket's state as of the last RefreshContainer.
@@ -257,12 +263,15 @@ func (h *Host) Journal() JournalInfo {
 	return h.journal
 }
 
-// RefreshJournal probes journal access and records the result.
+// RefreshJournal probes journal access independently of ctx and records it while ctx is active.
 func (h *Host) RefreshJournal(ctx context.Context) JournalInfo {
-	info := h.systemdObserver(ctx)
+	info := h.systemdObserver()
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ctx.Err() != nil {
+		return JournalInfo{}
+	}
 	h.journal = info
-	h.mu.Unlock()
 	return info
 }
 
@@ -274,7 +283,7 @@ func (h *Host) RefreshContainer(ctx context.Context, cfg ContainerConfig, timeou
 		if info.Socket != "" {
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			info.API, info.Runtime, info.err = runtimeName(ctx, h.env.root, info.Socket)
+			info.API, info.Runtime, info.Err = runtimeName(ctx, h.env.root, info.Socket)
 		}
 	}
 	h.mu.Lock()
@@ -283,15 +292,21 @@ func (h *Host) RefreshContainer(ctx context.Context, cfg ContainerConfig, timeou
 	return info
 }
 
-// RefreshPTY checks current PTY availability for an enabled terminal. Host.PTY is the startup result.
+// RefreshPTY checks current PTY availability for an enabled terminal and records the result.
 func (h *Host) RefreshPTY(cfg TerminalConfig) PTYInfo {
-	if !cfg.Enabled || h.env.pty == nil {
-		return PTYInfo{}
+	var info PTYInfo
+	if cfg.Enabled && h.env.pty != nil {
+		info.Probed = true
+		if err := h.env.pty(cfg); err != nil {
+			info.Err = err.Error()
+		} else {
+			info.OK = true
+		}
 	}
-	if err := h.env.pty(cfg); err != nil {
-		return PTYInfo{Probed: true, Err: err.Error()}
-	}
-	return PTYInfo{Probed: true, OK: true}
+	h.mu.Lock()
+	h.PTY = info
+	h.mu.Unlock()
+	return info
 }
 
 // currentHost is the process's Host: set once by the command after the privilege switch
@@ -299,7 +314,7 @@ func (h *Host) RefreshPTY(cfg TerminalConfig) PTYInfo {
 var currentHost atomic.Pointer[Host]
 
 var fallbackHost = sync.OnceValue(func() *Host {
-	return ProbeHost(context.Background(), HostConfig{})
+	return ProbeHost(context.Background())
 })
 
 // UseHost makes h the Host every module asks.

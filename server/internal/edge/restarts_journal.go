@@ -495,7 +495,7 @@ func showUnit(ctx context.Context, unit string) unitDetails {
 // stderr line (its exit status when stderr is empty). Hooks reports whether
 // /etc/systemd/system/service.d/picus-restart-hook.conf or any
 // /etc/systemd/system/*.service.d/picus-restart-hook.conf exists.
-func (h *Host) systemdObserver(ctx context.Context) JournalInfo {
+func (h *Host) systemdObserver() JournalInfo {
 	o := JournalInfo{}
 	if runtime.GOOS != "linux" && h.env.root == "" {
 		o.Reason = edgeproto.ObserverUnsupportedOS
@@ -538,7 +538,7 @@ func (h *Host) systemdObserver(ctx context.Context) JournalInfo {
 		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, "看不到系统服务的日志"
 		return o
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	data, err := h.env.run(ctx, []string{h.env.root + path, "-q", "-n", "1", "-o", "json", "--no-pager", "_PID=1"})
 	if err != nil {
@@ -634,6 +634,9 @@ func selfUnit() string {
 func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev restartState, log *slog.Logger) {
 	h := theHost()
 	j := h.RefreshJournal(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	o := edgeproto.RestartObserver{Form: edgeproto.FormSystemd, Observable: j.Observable,
 		Mode: j.Mode, Reason: j.Reason, Detail: j.Detail, Hooks: j.Hooks}
 	mode := o.Mode
@@ -661,11 +664,17 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 			if err := tmp.Close(); err != nil {
 				return err
 			}
+			if ctx.Err() != nil {
+				return nil
+			}
 			return os.Rename(tmp.Name(), filepath.Join(dir, "journal.json"))
 		}()
 		if err != nil {
 			log.Warn("保存系统日志检查结果失败", "error", err)
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	l.observe(o)
 	if !o.Observable {
