@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../lib/format';
 import { cx } from './cx';
 
@@ -15,6 +16,7 @@ function duration(): number {
  * motion every change lands at once. A change mid-flight carries on from the figure on screen.
  */
 export function Count({ value, className }: { value: number; className?: string }) {
+  useTranslation();
   const [shown, setShown] = useState(value);
   const current = useRef(value);
 

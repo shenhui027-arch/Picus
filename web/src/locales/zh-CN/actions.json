@@ -183,14 +183,11 @@
     "cancelledRun": "工作流运行已取消，随之撤回",
     "cancelledDeleted": "工作流已删除，随之撤回",
     "terminal": {
-      "queued": "时间窗进行中",
       "active": "时间窗进行中",
-      "running": "时间窗进行中",
       "notOpened": "没有打开",
       "ran": "时间窗已结束",
       "skipped": "未打开",
       "afterApproval": "批准后开始计时",
-      "ended": "已结束",
       "expired": "已到期",
       "endedEarly": "提前结束",
       "reason": {
@@ -331,7 +328,6 @@
     "workflowReason": "理由文字由工作流的定义生成，不是某个人当场写的",
     "terminalTitle": "远程终端 · {{duration}}",
     "duration": "时长",
-    "minutes": "{{count}} 分钟",
     "windowEnds": "时间窗截止：",
     "transferLimit": "传输次数",
     "transferMax": "最多 {{count}} 次",
@@ -344,7 +340,9 @@
     "noApproverText": "不能批准自己提出的申请。在管理员添加或启用一位运维（operator 以上）账号之前，这个申请不会被批准、也不会执行，到期后自动过期。",
     "noApproverTag": "无人可审批",
     "fullReason": "查看全文",
-    "shortReason": "收起"
+    "shortReason": "收起",
+    "failed": "申请详情没有加载出来",
+    "detailFailed": "详情读取失败：{{message}}"
   },
   "errors": {
     "unknown_action": "没有这个动作",

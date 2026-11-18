@@ -111,7 +111,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
         <span className="block truncate text-[11px] leading-4 opacity-85">{subtitle}</span>
         {state !== 'online' ? (
           <span className={`absolute -top-2 right-1.5 inline-flex items-center gap-1 rounded border px-1 text-[10px] leading-[14px] ${state === 'unknown' ? 'border-line-strong bg-panel-2 text-muted' : 'border-line-strong bg-panel-2 text-dim'}`}>
-            <span aria-hidden className={`size-1.5 rounded-full ${state === 'unknown' ? 'bg-dim' : state === 'known_offline' ? 'bg-line-strong' : 'bg-warn'}`} />
+            <span aria-hidden className={`size-1.5 rounded-full ${state === 'unknown' || state === 'known_offline' ? 'bg-dim' : 'bg-warn'}`} />
             {t(`presence.badge.${state}`)}
           </span>
         ) : node.presence?.new ? (
@@ -651,6 +651,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
             <MiniMap
               pannable
               zoomable
+              className="max-sm:hidden"
               ariaLabel={t('canvas.minimap')}
               nodeClassName={node => {
                 const shown = node as FlowNode;
@@ -712,7 +713,7 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
   };
   const list = shownList.current;
   return (
-    <div className="absolute left-4 top-4 z-20 w-[260px]">
+    <div className="absolute left-4 top-4 z-20 w-[min(260px,calc(100%-4.5rem))]">
       <label className="motion-fast flex h-8 items-center gap-2 rounded-lg border border-line-strong bg-panel px-2.5 transition-colors focus-within:border-accent-fg">
         <Search size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
         <span className="sr-only">{t('canvas.search')}</span>
@@ -720,6 +721,7 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
           type="search"
           role="combobox"
           data-topo-search=""
+          data-quiet-focus=""
           aria-expanded={open && matches.length > 0}
           aria-controls={listId}
           aria-activedescendant={matches[active] ? `${listId}-${matches[active].id}` : undefined}
@@ -810,7 +812,7 @@ function Legend({ mode, nodes, collapsed, besideMinimap }: { mode: ViewMode; nod
   const present = new Set(nodes.map(node => node.layer));
   // Leaves room for the minimap in the bottom-right corner when it is shown.
   return (
-    <div className={`absolute bottom-4 left-16 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs leading-[18px] text-muted ${besideMinimap ? 'max-w-[calc(100%-19rem)]' : 'max-w-[calc(100%-5rem)]'}`}>
+    <div className={`absolute bottom-4 left-16 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs leading-[18px] text-muted ${besideMinimap ? 'max-w-[calc(100%-5rem)] sm:max-w-[calc(100%-19rem)]' : 'max-w-[calc(100%-5rem)]'}`}>
       <span className="-mx-1.5 flex flex-wrap items-center gap-1">
         {layerOrder.filter(layer => present.has(layer)).map(layer => {
           const folded = collapsed.has(layer);

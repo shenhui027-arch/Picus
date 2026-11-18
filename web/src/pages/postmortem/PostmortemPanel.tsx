@@ -48,7 +48,7 @@ function toEditable(form: Form | Editable): Editable {
     timeline: [...form.timeline].sort(byTime).map(({ at, text }) => ({ at, text })),
     root_cause: form.root_cause,
     lessons: form.lessons,
-    action_items: form.action_items.filter(item => item.text.trim()).map(({ text, owner, status }) => ({ text: text.trim(), owner: owner.trim(), status })),
+    action_items: form.action_items.filter(item => item.text.trim() || item.owner.trim()).map(({ text, owner, status }) => ({ text: text.trim(), owner: owner.trim(), status })),
     ai_fields: [...form.ai_fields].sort(),
   };
 }
@@ -114,19 +114,21 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   };
 
   /** Saves pending edits first, so a step never acts on an older version than the one on screen. */
-  const flush = async () => {
-    if (!dirty) return true;
+  const flush = async (): Promise<number | null> => {
+    if (!dirty) return postmortem.version;
     try {
-      adopt(await save.mutateAsync({ id: postmortem.id, body: { ...toEditable(form), version: postmortem.version } }));
-      return true;
+      const saved = await save.mutateAsync({ id: postmortem.id, body: { ...toEditable(form), version: postmortem.version } });
+      adopt(saved);
+      return saved.postmortem?.version ?? null;
     } catch {
-      return false;
+      return null;
     }
   };
   const runStep = async (step: typeof confirm, after?: (view: PostmortemView) => void) => {
     reset();
-    if (!(await flush())) return;
-    step.mutate({ id: postmortem.id, version: postmortem.version }, { onSuccess: next => { adopt(next); after?.(next); } });
+    const version = await flush();
+    if (version === null) return;
+    step.mutate({ id: postmortem.id, version }, { onSuccess: next => { adopt(next); after?.(next); } });
   };
 
   const setText = (field: AiField, value: string) =>
@@ -147,8 +149,9 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const aiOn = (field: AiField) => !confirmed && form.ai_fields.includes(field);
   const hasText = aiFieldNames.some(field => form[field].trim() !== '');
   const blankLine = form.timeline.some(item => !item.text.trim());
+  const blankItem = form.action_items.some(item => !item.text.trim() && item.owner.trim() !== '');
   const rootCauseMissing = !form.root_cause.trim();
-  const saveReason = blankLine ? t('reason.blankLine') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
+  const saveReason = blankLine ? t('reason.blankLine') : blankItem ? t('reason.blankItem') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
   const confirmReason = reopened ? t('reason.reopened') : rootCauseMissing ? t('reason.rootCause') : saveReason;
   const draftReason = reopened ? t('reason.reopened') : !view.ai.model_configured ? t('reason.noModel') : saveReason;
   const investigation = view.investigation;
@@ -336,7 +339,7 @@ export function PostmortemPanel({ incidentId }: { incidentId: number }) {
     );
   }
   if (view.isError) {
-    return <Panel><EmptyState tone="bad" title={t('failed')} action={<Button onClick={() => void view.refetch()}>{t('retry')}</Button>}>{view.error.message}</EmptyState></Panel>;
+    return <Panel><EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void view.refetch()}>{t('retry')}</Button>}>{view.error.message}</EmptyState></Panel>;
   }
   if (!view.data.postmortem) {
     return (

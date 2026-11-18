@@ -1192,8 +1192,10 @@ func TestInstallScriptAndDownload(t *testing.T) {
 	if status != http.StatusOK || !bytes.HasPrefix(body, []byte("#!/bin/sh")) {
 		t.Errorf("install.sh: %d, starts %q", status, firstBytes(body))
 	}
-	if bytes.Contains(body, []byte("__SHA256_")) {
-		t.Errorf("install.sh still has a hash placeholder")
+	// The installer looks for container sockets where the Edge does: the one list in edgeproto.
+	if bytes.Contains(body, []byte("__SHA256_")) || bytes.Contains(body, []byte("__CONTAINER_SOCKETS__")) ||
+		!bytes.Contains(body, []byte("for sock in "+strings.Join(edgeproto.ContainerSockets, " ")+"; do")) {
+		t.Errorf("install.sh still has a placeholder")
 	}
 
 	status, body = e.do("GET", "/api/v1/devices/edge/download/amd64", "", nil)

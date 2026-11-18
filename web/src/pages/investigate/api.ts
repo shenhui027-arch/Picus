@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import i18n from '../../i18n';
 import { api } from '../../lib/api';
@@ -173,7 +173,10 @@ export function useIncidentReports(incidentId: string | number) {
   return useQuery({
     queryKey: ['investigate', 'incident', String(incidentId)],
     queryFn: () => api<IncidentReports>(`/investigations/incident/${incidentId}`),
-    refetchInterval: query => poll(query.state.data?.report?.status),
+    refetchInterval: query => {
+      const data = query.state.data;
+      return isActive(data?.report?.status) || isActive(data?.group?.covered_by?.status) || isActive(data?.group?.joined_late?.status) ? 3000 : false;
+    },
     retry: false,
   });
 }
@@ -215,72 +218,84 @@ const fetchStepPage = (reportId: number, before: number) =>
  * between two polls 3 s apart, which a run does not do. Folding the process away drops the older pages,
  * since nothing is polled while it is folded.
  */
-export function useStepPages(reportId: number, enabled: boolean, active: boolean) {
+const emptyKept: ReadonlyMap<number, Step> = new Map();
+
+export function useStepPages(reportId: number, runId: number | null, enabled: boolean, active: boolean) {
+  const scope = enabled && runId !== null ? `${reportId}:${runId}` : '';
+  const [stateScope, setStateScope] = useState(scope);
+  const [anchor, setAnchor] = useState<number | null>(null);
+  // Every step the newest page has held since the anchor was set; a poll's copy replaces an earlier one.
+  const [kept, setKept] = useState<ReadonlyMap<number, Step>>(emptyKept);
+  if (stateScope !== scope) {
+    setStateScope(scope);
+    if (anchor !== null) setAnchor(null);
+    if (kept.size > 0) setKept(emptyKept);
+  }
+  const currentAnchor = stateScope === scope ? anchor : null;
+  const currentKept = stateScope === scope ? kept : emptyKept;
+
   const latest = useQuery({
-    queryKey: ['investigate', 'steps', reportId, 'latest', active],
+    queryKey: ['investigate', 'steps', reportId, runId, 'latest', active],
     queryFn: () => fetchStepPage(reportId, 0),
-    enabled,
-    refetchInterval: active ? 3000 : false,
-    placeholderData: keepPreviousData,
+    enabled: enabled && runId !== null,
+    refetchInterval: active && runId !== null ? 3000 : false,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === reportId && previousQuery?.queryKey[3] === runId ? previousData : undefined,
     retry: false,
   });
-  const [anchor, setAnchor] = useState<number | null>(null);
   const older = useInfiniteQuery({
-    queryKey: ['investigate', 'steps', reportId, 'older', anchor],
+    queryKey: ['investigate', 'steps', reportId, runId, 'older', currentAnchor],
     queryFn: ({ pageParam }) => fetchStepPage(reportId, pageParam),
-    initialPageParam: anchor ?? 0,
+    initialPageParam: currentAnchor ?? 0,
     getNextPageParam: last => (last.has_more && last.items.length > 0 ? last.items[0].seq : undefined),
-    enabled: enabled && anchor !== null,
+    enabled: enabled && runId !== null && currentAnchor !== null,
     // Steps that old do not change.
     staleTime: Infinity,
     retry: false,
   });
-  // Every step the newest page has held since the anchor was set; a poll's copy replaces an earlier one.
-  const [kept, setKept] = useState<ReadonlyMap<number, Step>>(new Map());
-  useEffect(() => {
-    if (!enabled) {
-      setAnchor(null);
-      setKept(previous => (previous.size === 0 ? previous : new Map()));
-    }
-  }, [enabled]);
   useEffect(() => {
     const items = latest.data?.items;
-    if (anchor === null || !items) return;
+    if (currentAnchor === null || !items) return;
     setKept(previous => {
       const next = new Map(previous);
       for (const step of items) next.set(step.id, step);
       return next;
     });
-  }, [anchor, latest.data]);
+  }, [currentAnchor, latest.data]);
 
   const data = useMemo(() => {
+    if (runId === null) return enabled ? { steps: [], total: 0 } : undefined;
     if (!latest.data) return undefined;
     const byId = new Map<number, Step>();
-    if (anchor !== null) {
+    if (currentAnchor !== null) {
       for (const page of older.data?.pages ?? []) for (const step of page.items) byId.set(step.id, step);
-      for (const step of kept.values()) byId.set(step.id, step);
+      for (const step of currentKept.values()) byId.set(step.id, step);
     }
     for (const step of latest.data.items) byId.set(step.id, step);
     return { steps: [...byId.values()].sort((a, b) => a.seq - b.seq), total: latest.data.total };
-  }, [anchor, older.data, kept, latest.data]);
+  }, [runId, enabled, currentAnchor, older.data, currentKept, latest.data]);
 
-  const first = latest.data?.items[0];
-  const hasEarlier = anchor === null ? Boolean(latest.data?.has_more && first) : !older.data || older.hasNextPage;
-  const error = latest.error ?? older.error;
+  const first = runId === null ? undefined : latest.data?.items[0];
+  const hasEarlier = runId !== null && (currentAnchor === null ? Boolean(latest.data?.has_more && first) : !older.data || older.hasNextPage);
+  const error = runId === null ? null : latest.error ?? older.error;
   return {
     data,
-    isPending: latest.isPending,
+    isPending: runId !== null && latest.isPending,
     error,
     hasEarlier,
-    loadingEarlier: older.isFetching || (anchor !== null && !older.data && !older.error),
+    loadingEarlier: runId !== null && (older.isFetching || (currentAnchor !== null && !older.data && !older.error)),
     loadEarlier: () => {
-      if (anchor === null) {
+      if (runId === null) return;
+      if (currentAnchor === null) {
         if (first) setAnchor(first.seq);
       } else void older.fetchNextPage();
     },
     retry: () => {
       if (latest.error) void latest.refetch();
-      if (older.error) void older.refetch();
+      if (older.error) {
+        if ((older.data?.pages.length ?? 0) > 0) void older.fetchNextPage();
+        else void older.refetch();
+      }
     },
   };
 }
@@ -305,9 +320,15 @@ export function useLatestStep(reportId: number, tool: string, enabled: boolean) 
   });
 }
 
-function useInvestigateMutation<Input>(request: (input: Input) => Promise<unknown>) {
+function useInvestigateMutation<Input>(request: (input: Input) => Promise<unknown>, extraKeys: readonly string[][] = []) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: request, onSuccess: () => client.invalidateQueries({ queryKey: ['investigate'] }) });
+  return useMutation({
+    mutationFn: request,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['investigate'] });
+      for (const queryKey of extraKeys) void client.invalidateQueries({ queryKey });
+    },
+  });
 }
 
 /** Starts an investigation, or a new analysis of an incident that already has one. */
@@ -322,7 +343,7 @@ export function useSteerInvestigation(reportId: number) {
 }
 
 export function useReview(reportId: number, decision: 'confirm' | 'reject') {
-  return useInvestigateMutation((note: string) => api<Report>(`/investigations/${reportId}/${decision}`, { method: 'POST', body: { note } }));
+  return useInvestigateMutation((note: string) => api<Report>(`/investigations/${reportId}/${decision}`, { method: 'POST', body: { note } }), [['postmortems'], ['knowledge']]);
 }
 
 export function useInvestigationSettings() {
@@ -335,7 +356,7 @@ export function useSaveInvestigationSettings() {
 
 /** Takes back the review of a report: it is pending again, and what it left in the knowledge base is withdrawn. */
 export function useUnreview(reportId: number) {
-  return useInvestigateMutation(() => api<Report>(`/investigations/${reportId}/unreview`, { method: 'POST', body: {} }));
+  return useInvestigateMutation(() => api<Report>(`/investigations/${reportId}/unreview`, { method: 'POST', body: {} }), [['postmortems'], ['knowledge']]);
 }
 
 export type Relation = 'symptom' | 'cause' | 'unrelated' | 'unknown';
@@ -373,6 +394,7 @@ export function useDecideJudgment(reportId: number) {
       api<void>(`/investigations/${reportId}/related/${incidentId}/${action}`, { method: 'POST', body: {} }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['investigate', 'related', reportId] });
+      void client.invalidateQueries({ queryKey: ['investigate', 'incident'] });
       void client.invalidateQueries({ queryKey: ['incidents'] });
     },
   });
@@ -381,7 +403,7 @@ export function useDecideJudgment(reportId: number) {
 /** One step of an investigation with its detail, as a row of the process is opened (the pages leave out the detail of concluded calls). */
 export async function fetchReportStep(reportId: number, stepId: number): Promise<Step> {
   const step = (await api<StepPage>(`/investigations/${reportId}/steps?ids=${stepId}`)).items[0];
-  if (!step) throw new Error(i18n.t('errors.step_not_found', { ns: 'assistant' }));
+  if (!step) throw new Error(i18n.t('errors.step_not_found', { ns: 'investigate' }));
   return step;
 }
 

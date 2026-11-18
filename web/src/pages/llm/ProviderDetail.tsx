@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Gauge } from 'lucide-react';
 import { AlertTriangle, Check, CheckCircle2, Download, KeyRound, MoreHorizontal, Plus, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
@@ -7,51 +7,49 @@ import { formatDateTime } from '../../lib/format';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import { useSystemInfo } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Monogram, Spinner, Switch, toast, Tooltip, useArrivals, useLeaving,
+  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Monogram, Spinner, Switch, toast, Tooltip, useArrivals, useKept, useLeaving,
 } from '../../ui';
 import {
-  providerInput, reasonText, useAddModels, useKnownModel, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
-  type Capability, type Defaults, type Model, type Provider, type Purpose,
+  reasonText, useAddModels, useDeleteModel, useDeleteProvider, useEmbedding, useKnownModel, useRerank, useSaveProvider, useSetDefaults, useTestProvider, useUpdateModel,
+  type Capability, type Defaults, type Model, type Provider, type ProviderPatch, type Purpose,
 } from './api';
 import { DiscoverDialog, EditModelDialog } from './dialogs';
 import { CapabilitySelect, ContextWindowButton, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
 /** The right pane: one provider's name and switch, how to reach it, and its models. */
 export function ProviderDetail({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
+  const saveProvider = useSaveProvider(provider);
   return (
     <div className="ui-swap flex min-w-0 flex-col">
-      <Header provider={provider} defaults={defaults} onDeleted={onDeleted} />
-      <Connection provider={provider} />
+      <Header provider={provider} defaults={defaults} saveProvider={saveProvider} onDeleted={onDeleted} />
+      <Connection provider={provider} saveProvider={saveProvider} />
       <Models provider={provider} defaults={defaults} />
     </div>
   );
 }
 
-function Header({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
+function Header({ provider, defaults, saveProvider, onDeleted }: { provider: Provider; defaults: Defaults; saveProvider: (patch: ProviderPatch) => Promise<Provider>; onDeleted: () => void }) {
   const { t } = useTranslation('llm');
-  const update = useUpdateProvider();
+  const client = useQueryClient();
+  const rename = useMutation({ mutationFn: (name: string) => saveProvider({ name }) });
+  const toggle = useMutation({ mutationFn: (enabled: boolean) => saveProvider({ enabled }) });
   const remove = useDeleteProvider();
   const [confirming, setConfirming] = useState(false);
   // A failed rename puts the saved name back by remounting the field.
   const [nameKey, setNameKey] = useState(0);
-  const enabled = update.isPending ? update.variables.enabled : provider.enabled;
+  const enabled = toggle.isPending ? toggle.variables : provider.enabled;
   const usedAsDefault = provider.models.some(m => m.id === defaults.chat || m.id === defaults.investigation);
-
-  const save = (patch: Partial<Provider>) =>
-    update.mutate(providerInput(provider, patch), {
-      onError: error => { setNameKey(key => key + 1); toast({ title: error.message, tone: 'bad' }); },
-    });
 
   return (
     <div className="flex items-center gap-3 border-b border-panel-2 px-5 py-3.5">
       <Monogram name={provider.name} size="lg" muted={!enabled} />
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <NameField key={`${provider.name}-${nameKey}`} value={provider.name} onSave={name => save({ name })} />
+        <NameField key={`${provider.name}-${nameKey}`} value={provider.name} onSave={name => rename.mutate(name, { onError: error => { setNameKey(key => key + 1); toast({ title: error.message, tone: 'bad' }); } })} />
         <span className="@max-xl:hidden"><Badge>{t(`kind.${provider.kind}`)}</Badge></span>
       </div>
       <label className="flex shrink-0 items-center gap-2 text-[13px] text-muted">
         {t('provider.enabled')}
-        <Switch checked={enabled} onCheckedChange={value => save({ enabled: value })} />
+        <Switch checked={enabled} onCheckedChange={value => toggle.mutate(value, { onError: error => toast({ title: error.message, tone: 'bad' }) })} />
       </label>
       <Tooltip content={t('provider.delete')}>
         <button
@@ -69,16 +67,19 @@ function Header({ provider, defaults, onDeleted }: { provider: Provider; default
         title={t('delete.providerTitle', { name: provider.name })}
         confirm={t('delete.confirm')}
         pending={remove.isPending}
-        onConfirm={() =>
+        onConfirm={() => {
+          const name = provider.name;
           remove.mutate(provider.id, {
             onSuccess: () => {
               setConfirming(false);
-              toast({ title: t('delete.deleted', { name: provider.name }), tone: 'ok' });
+              toast({ title: t('delete.deleted', { name }), tone: 'ok' });
+              client.setQueryData<{ items: Provider[]; defaults: Defaults }>(['llm', 'providers'], data =>
+                data ? { ...data, items: data.items.filter(item => item.id !== provider.id) } : data);
               onDeleted();
             },
             onError: error => toast({ title: error.message, tone: 'bad' }),
-          })
-        }
+          });
+        }}
       >
         {provider.models.length > 0 || usedAsDefault ? t('delete.providerBody', { count: provider.models.length }) : null}
       </ConfirmDialog>
@@ -116,18 +117,21 @@ function NameField({ value, onSave }: { value: string; onSave: (name: string) =>
   );
 }
 
-function Connection({ provider }: { provider: Provider }) {
+function Connection({ provider, saveProvider }: { provider: Provider; saveProvider: (patch: ProviderPatch) => Promise<Provider> }) {
   const { t } = useTranslation('llm');
-  const update = useUpdateProvider();
+  const update = useMutation({ mutationFn: (patch: ProviderPatch) => saveProvider(patch) });
   const [baseUrl, setBaseUrl] = useState(provider.base_url);
   const [editingKey, setEditingKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
+  const [clearKey, setClearKey] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const keyInput = useRef<HTMLInputElement>(null);
 
   const urlChanged = baseUrl.trim() !== provider.base_url;
-  const dirty = urlChanged || (editingKey && apiKey.trim() !== '');
-  const clearsKey = urlChanged && provider.has_key && apiKey.trim() === '';
+  const keyTyped = editingKey && apiKey.trim() !== '';
+  const clearsKey = urlChanged && provider.has_key && !keyTyped && !clearKey;
+  const hasKey = provider.has_key && !clearsKey && !clearKey;
+  const dirty = urlChanged || keyTyped || clearKey;
 
   useEffect(() => {
     if (!justSaved) return;
@@ -135,12 +139,14 @@ function Connection({ provider }: { provider: Provider }) {
     return () => clearTimeout(timer);
   }, [justSaved]);
 
-  const reset = () => { setBaseUrl(provider.base_url); setApiKey(''); setEditingKey(false); update.reset(); };
+  const cancelKey = () => { setApiKey(''); setEditingKey(false); update.reset(); };
+  const reset = () => { setBaseUrl(provider.base_url); setApiKey(''); setEditingKey(false); setClearKey(false); update.reset(); };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!dirty) return;
-    update.mutate(providerInput(provider, { base_url: baseUrl.trim(), api_key: apiKey.trim() }), {
-      onSuccess: saved => { setBaseUrl(saved.base_url); setApiKey(''); setEditingKey(false); setJustSaved(true); },
+    const nextKey = editingKey ? apiKey.trim() : '';
+    update.mutate({ base_url: baseUrl.trim(), api_key: nextKey, clear_key: clearKey && nextKey === '' ? true : undefined }, {
+      onSuccess: saved => { setBaseUrl(saved.base_url); setApiKey(''); setEditingKey(false); setClearKey(false); setJustSaved(true); },
     });
   };
 
@@ -169,21 +175,22 @@ function Connection({ provider }: { provider: Provider }) {
                 aria-labelledby="provider-key-label"
                 value={apiKey}
                 onChange={e => setApiKey(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setApiKey(''); setEditingKey(false); } }}
+                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cancelKey(); } }}
                 placeholder={t('connection.keyPlaceholder')}
                 spellCheck={false}
                 className="font-mono"
                 autoFocus
               />
-              <Button size="sm" variant="ghost" onClick={() => { setApiKey(''); setEditingKey(false); }}>{t('connection.cancel')}</Button>
+              <Button size="sm" variant="ghost" onClick={cancelKey}>{t('connection.cancel')}</Button>
             </div>
           ) : (
             <div key="state" className="flex min-w-0 items-center gap-2">
-              <span className={`inline-flex items-center gap-1.5 text-[13px] ${provider.has_key && !clearsKey ? 'text-fg' : 'text-dim'}`}>
-                <KeyRound size={14} aria-hidden className={provider.has_key && !clearsKey ? 'text-ok' : 'text-dim'} />
-                {provider.has_key && !clearsKey ? t('connection.keySaved') : t('connection.keyNone')}
+              <span className={`inline-flex items-center gap-1.5 text-[13px] ${hasKey ? 'text-fg' : 'text-dim'}`}>
+                <KeyRound size={14} aria-hidden className={hasKey ? 'text-ok' : 'text-dim'} />
+                {hasKey ? t('connection.keySaved') : t('connection.keyNone')}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => setEditingKey(true)}>{provider.has_key ? t('connection.replace') : t('connection.set')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setEditingKey(true)}>{hasKey ? t('connection.replace') : t('connection.set')}</Button>
+              {hasKey && <Button size="sm" variant="ghost" onClick={() => { setClearKey(true); setJustSaved(false); update.reset(); }}>{t('connection.clear')}</Button>}
             </div>
           )}
         </div>
@@ -224,6 +231,10 @@ function TestButton({ provider, disabled }: { provider: Provider; disabled: bool
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
 
+  useEffect(() => {
+    if (disabled) test.reset();
+  }, [disabled, provider.tested_at, test.reset]);
+
   const run = () => {
     const started = performance.now();
     setElapsed(null);
@@ -245,7 +256,12 @@ function TestButton({ provider, disabled }: { provider: Provider; disabled: bool
   return (
     <>
       {disabled ? <Tooltip content={t('connection.saveFirst')}><span tabIndex={0}>{button}</span></Tooltip> : button}
-      {!test.isPending && provider.tested_at && (
+      {!test.isPending && test.isError ? (
+        <span role="alert" className="ui-reveal flex min-w-0 flex-1 items-start gap-1.5 text-[13px] leading-5 text-bad-text">
+          <XCircle size={15} aria-hidden className="mt-[3px] shrink-0 text-bad" />
+          <span className="min-w-0 break-words">{test.error.message}</span>
+        </span>
+      ) : !test.isPending && provider.tested_at && (
         <span key={provider.tested_at} className="ui-reveal min-w-0 flex-1">
           {provider.test_ok ? (
             <Tooltip content={when}>
@@ -263,7 +279,7 @@ function TestButton({ provider, disabled }: { provider: Provider; disabled: bool
               className="flex w-full min-w-0 items-start gap-1.5 text-left text-[13px] leading-5 text-bad-text"
             >
               <XCircle size={15} aria-hidden className="mt-[3px] shrink-0 text-bad" />
-              <span className={expanded ? 'break-words' : 'truncate'}>{reasonText(t, provider.test_reason, provider.test_detail)}</span>
+              <span className={expanded ? 'min-w-0 break-words' : 'min-w-0 truncate'}>{reasonText(t, provider.test_reason, provider.test_detail)}</span>
             </button>
           )}
         </span>
@@ -278,10 +294,19 @@ function Models({ provider, defaults }: { provider: Provider; defaults: Defaults
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Model | null>(null);
   const [deleting, setDeleting] = useState<Model | null>(null);
+  const keptDeleting = useKept(deleting);
+  const embedding = useEmbedding();
+  const rerank = useRerank();
   const remove = useDeleteModel();
   const isNew = useArrivals(provider.models.map(m => m.id));
   const leaving = useLeaving();
   const models = provider.models.filter(m => !leaving.isHidden(m.id));
+  const deletingDefault = !!keptDeleting && (keptDeleting.id === defaults.chat || keptDeleting.id === defaults.investigation);
+  const deletingRetrieval = !!keptDeleting && (
+    keptDeleting.id === embedding.data?.model_id ||
+    keptDeleting.id === embedding.data?.batch_model_id ||
+    keptDeleting.id === rerank.data?.model_id
+  );
 
   const confirmDelete = () => {
     const model = deleting!;
@@ -341,11 +366,11 @@ function Models({ provider, defaults }: { provider: Provider; defaults: Defaults
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={open => { if (!open) setDeleting(null); }}
-        title={t('delete.modelTitle', { name: deleting?.name ?? '' })}
+        title={t('delete.modelTitle', { name: keptDeleting?.name ?? '' })}
         confirm={t('delete.confirm')}
         onConfirm={confirmDelete}
       >
-        {deleting && (deleting.id === defaults.chat || deleting.id === defaults.investigation) ? t('delete.modelBody') : null}
+        {deletingDefault ? t('delete.modelBody') : deletingRetrieval ? t('delete.retrievalModelBody') : null}
       </ConfirmDialog>
     </section>
   );
@@ -357,23 +382,25 @@ function ManualAdd({ provider, onClose }: { provider: Provider; onClose: () => v
   const add = useAddModels();
   const [model, setModel] = useState('');
   const [capability, setCapability] = useState<Capability>('chat');
+  const trimmed = model.trim();
   // The table is asked once typing pauses; what the admin set stays theirs.
   const [asked, setAsked] = useState('');
   useEffect(() => {
-    const timer = setTimeout(() => setAsked(model.trim()), 300);
+    const timer = setTimeout(() => setAsked(trimmed), 300);
     return () => clearTimeout(timer);
-  }, [model]);
+  }, [trimmed]);
   const lookup = useKnownModel(capability === 'chat' ? asked : '', provider);
+  const known = capability === 'chat' && trimmed !== '' && asked === trimmed ? lookup.data : undefined;
   const [spec, setSpec] = useState<ModelSpec | null>(null);
-  const shown = spec ?? specFrom({ context_window: lookup.data?.context_window ?? 0, max_output: lookup.data?.max_output ?? 0, reasoning: lookup.data?.reasoning ?? false });
+  const shown = spec ?? specFrom({ context_window: known?.context_window ?? 0, max_output: known?.max_output ?? 0, reasoning: known?.reasoning ?? false });
   const values = specValues(shown);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!model.trim() || (capability === 'chat' && values === null)) return;
+    if (!trimmed || (capability === 'chat' && values === null)) return;
     // Values only when the admin set them or the table knew the model: otherwise the server looks
     // the name up itself rather than storing "unknown" over what it knows.
-    const described = spec !== null || !!lookup.data?.described;
-    const entry = capability === 'chat' && values && described ? { model: model.trim(), capability, ...values } : { model: model.trim(), capability };
+    const described = spec !== null || !!known?.described;
+    const entry = capability === 'chat' && values && described ? { model: trimmed, capability, ...values } : { model: trimmed, capability };
     add.mutate({ providerId, models: [entry] }, { onSuccess: onClose });
   };
   return (
@@ -391,15 +418,15 @@ function ManualAdd({ provider, onClose }: { provider: Provider; onClose: () => v
           className="font-mono"
         />
         <CapabilitySelect value={capability} onChange={setCapability} label={t('capability.label')} className="!h-7" />
-        <Button size="sm" type="submit" variant="primary" disabled={!model.trim() || (capability === 'chat' && values === null) || add.isPending}>
+        <Button size="sm" type="submit" variant="primary" disabled={!trimmed || (capability === 'chat' && values === null) || add.isPending}>
           {add.isPending && <Spinner size={13} />}
           {t('models.add')}
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>{t('models.cancel')}</Button>
       </div>
-      {capability === 'chat' && asked !== '' && lookup.data && (
+      {known && (
         <div className="ui-reveal">
-          <ModelSpecFields compact unknown={!lookup.data.described && spec === null} spec={shown} onChange={setSpec} />
+          <ModelSpecFields compact unknown={!known.described} spec={shown} onChange={setSpec} />
         </div>
       )}
       {add.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{add.error.message}</p>}
@@ -419,15 +446,12 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
   const { t } = useTranslation('llm');
   const update = useUpdateModel();
   const setDefaults = useSetDefaults();
-  const client = useQueryClient();
   const enabled = update.isPending && update.variables.enabled !== undefined ? update.variables.enabled : model.enabled;
   const isDefault = (purpose: Purpose) => defaults[purpose] === model.id;
   const usable = model.enabled && provider.enabled;
 
   const toggleDefault = (purpose: Purpose) => {
     const next = { ...defaults, [purpose]: isDefault(purpose) ? null : model.id };
-    // Shown at once; the refetch after the request confirms it (or puts it back).
-    client.setQueryData<{ items: Provider[]; defaults: Defaults }>(['llm', 'providers'], data => (data ? { ...data, defaults: next } : data));
     setDefaults.mutate(next, { onError: error => toast({ title: error.message, tone: 'bad' }) });
   };
 

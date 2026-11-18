@@ -2,6 +2,7 @@
   "title": "巡检任务",
   "create": "新建巡检",
   "readOnly": "只读账号不能改动巡检",
+  "loading": "正在载入",
   "retry": "重试",
   "runNow": "立即运行",
   "runNamed": "立即运行「{{name}}」",

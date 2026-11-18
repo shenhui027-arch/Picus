@@ -45,13 +45,13 @@ export function IncidentListPage() {
   const stale = groups.isPlaceholderData;
   useEffect(() => {
     const last = Math.max(1, Math.ceil(total / pageSize));
-    if (!stale && total > 0 && page > last) {
+    if (groups.data && !stale && page > last) {
       const next = new URLSearchParams(params);
       if (last === 1) next.delete('page');
       else next.set('page', String(last));
       setParams(next, { replace: true });
     }
-  }, [stale, total, page, params, setParams]);
+  }, [groups.data, stale, total, page, params, setParams]);
 
   function update(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
@@ -106,10 +106,11 @@ export function IncidentListPage() {
           <span className="block text-xs text-muted">
             {[`#${primary.id}`, primary.object || primary.service, t('list.alerts', { count: primary.alert_count })].filter(Boolean).join(' · ')}
           </span>
-          {/* Narrow: the status and duration columns fold into a line under the title. */}
+          {/* Narrow: the status, duration and assignee columns fold into a line under the title. */}
           <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
             {statusCell(primary.id, group.status)}
             <span className="text-xs tabular-nums text-muted">{duration}</span>
+            <span className={cx('text-xs', assigneeName(primary) ? 'text-fg' : 'text-muted')}>· {assigneeName(primary) || t('unassigned')}</span>
           </span>
         </Td>
         <Td className={wide}>{statusCell(primary.id, group.status)}</Td>
@@ -162,12 +163,18 @@ export function IncidentListPage() {
             {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
           </div>
         )}
-        {groups.isError && (
-          <EmptyState tone="bad" title={t('list.failed')} action={<Button onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
+        {groups.isError && !groups.data && (
+          <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
+        )}
+        {groups.isError && groups.data && (
+          <div role="alert" className="ui-reveal flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2 text-xs text-warn">
+            <span>{t('list.stale')}</span>
+            <Button size="sm" variant="ghost" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>
+          </div>
         )}
         {groups.data?.total === 0 && (
           filtered
-            ? <EmptyState title={t('list.emptyFiltered')} action={<Button onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
+            ? <EmptyState title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
             : <EmptyState title={t('list.empty')} />
         )}
         {groups.data && groups.data.total > 0 && (
@@ -181,7 +188,7 @@ export function IncidentListPage() {
               </THead>
               <TBody>{groups.data.items.flatMap(rows)}</TBody>
             </Table>
-            <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />
+            {groups.data.total > pageSize && <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />}
           </>
         )}
       </Panel>

@@ -185,14 +185,11 @@
     "cancelledRun": "Withdrawn: the workflow run was cancelled",
     "cancelledDeleted": "Withdrawn: the workflow was deleted",
     "terminal": {
-      "queued": "Window open",
       "active": "Window open",
-      "running": "Window open",
       "notOpened": "Not opened",
       "ran": "Window over",
       "skipped": "Not opened",
       "afterApproval": "Starts once approved",
-      "ended": "Ended",
       "expired": "Expired",
       "endedEarly": "Ended early",
       "reason": {
@@ -333,7 +330,6 @@
     "workflowReason": "The reason text comes from the workflow definition, not from a person writing it at the time",
     "terminalTitle": "Remote terminal, {{duration}}",
     "duration": "Duration",
-    "minutes": "{{count}} min",
     "windowEnds": "The window ends at ",
     "transferLimit": "Transfers",
     "transferMax": "At most {{count}}",
@@ -346,7 +342,9 @@
     "noApproverText": "Nobody may approve their own request. Until an admin adds or enables another operator (or admin) account, this request cannot be approved or run, and it expires when its time is up.",
     "noApproverTag": "No approver",
     "fullReason": "Show the full text",
-    "shortReason": "Show less"
+    "shortReason": "Show less",
+    "failed": "The request could not be loaded",
+    "detailFailed": "Could not load full details: {{message}}"
   },
   "errors": {
     "unknown_action": "There is no such action",

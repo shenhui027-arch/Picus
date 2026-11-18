@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
 import {
-  Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, Field, InfoTip, Input, Panel,
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TBody, Td, Textarea, Th, THead, Tr,
+  Badge, Button, ConfirmDialog, EmptyState, Field, InfoTip, Input, Panel,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TBody, Td, Textarea, Th, THead, toast, Tr,
 } from '../../ui';
 import { useDevices } from '../devices/api';
 import { useTimezone } from '../incidents/time';
@@ -178,16 +178,22 @@ function DeleteProfile({ profile }: { profile: SnmpProfile }) {
   const remove = useDeleteSnmpProfile();
   const [open, setOpen] = useState(false);
   return (
-    <Dialog open={open} onOpenChange={next => { if (!remove.isPending) setOpen(next); }}>
-      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>{t('settings.delete')}</Button>
-      <DialogContent size="sm" title={t('settings.deleteTitle', { name: profile.name })} description={t('settings.deleteConfirm')}>
-        {remove.isError && <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad">{remove.error.message}</p>}
-        <DialogFooter>
-          <Button disabled={remove.isPending} onClick={() => setOpen(false)}>{t('settings.cancel')}</Button>
-          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(profile.id, { onSuccess: () => setOpen(false) })}>{t('settings.confirmDelete')}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <>
+      <Button size="sm" variant="danger" onClick={() => setOpen(true)}>{t('settings.delete')}</Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={next => { if (!remove.isPending) setOpen(next); }}
+        title={t('settings.deleteTitle', { name: profile.name })}
+        confirm={t('settings.confirmDelete')}
+        pending={remove.isPending}
+        onConfirm={() => remove.mutate(profile.id, {
+          onSuccess: () => setOpen(false),
+          onError: error => toast({ title: error.message, tone: 'bad' }),
+        })}
+      >
+        {t('settings.deleteConfirm')}
+      </ConfirmDialog>
+    </>
   );
 }
 
@@ -223,7 +229,7 @@ function ProfileRow({ profile, now, isAdmin, onEdit }: { profile: SnmpProfile; n
 
 /** Settings → network discovery: the SNMP polling profiles, and how each discovery source is doing. */
 export function DiscoverySection() {
-  const { t } = useTranslation('topology');
+  const { t } = useTranslation(['topology', 'telemetry']);
   const me = useMe();
   const timezone = useTimezone();
   const discovery = useDiscovery();

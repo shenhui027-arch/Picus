@@ -225,7 +225,12 @@
     "methods": {
       "label": "接入方式",
       "host": "主機",
-      "kubernetes": "Kubernetes"
+      "kubernetes": "Kubernetes",
+      "upgrade": "主機升級"
+    },
+    "upgrade": {
+      "commandLabel": "Edge 升級命令",
+      "recommended": "平台推薦 Edge {{version}}"
     }
   },
   "errors": {
@@ -417,7 +422,7 @@
     "edgeOutdated": "需要升級 Edge",
     "serverOutdated": "平台版本過舊",
     "upgrade": "可升級到 {{version}}",
-    "upgradeHint": "平台推薦 Edge {{version}}。升級 Edge 不影響平台，見部署文件的 Edge 升級一節。",
+    "upgradeHint": "平台推薦 Edge {{version}}。在「裝置接入 → 主機升級」複製升級命令。",
     "host": "主機",
     "capabilities": "能力",
     "listSep": "、",

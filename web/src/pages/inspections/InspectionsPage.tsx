@@ -116,7 +116,7 @@ export function InspectionsPage() {
         actions={canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>}
       />
       <Panel className="overflow-hidden">
-        {tasks.isPending && <SkeletonRows rows={4} />}
+        {tasks.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={4} /></div>}
         {tasks.isError && !tasks.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void tasks.refetch()}>{t('retry')}</Button>}>{tasks.error.message}</EmptyState>
         )}

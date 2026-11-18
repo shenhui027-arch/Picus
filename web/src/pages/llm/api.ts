@@ -1,13 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
+import { useRef } from 'react';
 import { api, ApiError } from '../../lib/api';
+import { formatNumber } from '../../lib/format';
 
 export type Kind = 'anthropic' | 'openai';
 export type Purpose = 'chat' | 'investigation';
 /** What a model is for: talking, turning text into vectors, or re-ordering search candidates. */
 export type Capability = 'chat' | 'embedding' | 'rerank';
 export const capabilities: Capability[] = ['chat', 'embedding', 'rerank'];
-export type Defaults = Record<Purpose, number | null> & { embedding?: number | null };
+export type Defaults = Record<Purpose, number | null>;
 
 /** A starting point offered when a provider is added. */
 export interface Preset {
@@ -146,8 +148,6 @@ export interface ChatModel {
   enabled: boolean;
   context_window: number;
   reasoning: boolean;
-  /** Absent from older servers, which only had chat models. */
-  capability?: Capability;
   /** Display name of the provider. */
   provider: string;
 }
@@ -158,14 +158,11 @@ export interface ChatModelList {
 }
 
 const llmKey = ['llm'];
+const providersKey = [...llmKey, 'providers'] as const;
 
 /** The usable models and the default for each purpose; for any signed-in user (the chat box's model picker). */
 export function useChatModels() {
-  return useQuery({ queryKey: [...llmKey, 'models'], queryFn: () => api<ChatModelList>('/llm/models'),
-    retry: false,
-    // Vector and rerank models are never offered for talking.
-    select: (data): ChatModelList => ({ ...data, items: data.items.filter(model => !model.capability || model.capability === 'chat') }),
-  });
+  return useQuery({ queryKey: [...llmKey, 'models'], queryFn: () => api<ChatModelList>('/llm/models'), retry: false });
 }
 
 export function usePresets() {
@@ -174,7 +171,7 @@ export function usePresets() {
 
 /** Admin only: every provider with its models, and the defaults. */
 export function useProviders() {
-  return useQuery({ queryKey: [...llmKey, 'providers'], queryFn: () => api<{ items: Provider[]; defaults: Defaults }>('/llm/providers'), retry: false });
+  return useQuery({ queryKey: providersKey, queryFn: () => api<{ items: Provider[]; defaults: Defaults }>('/llm/providers'), retry: false });
 }
 
 /** Asks the provider which models it serves. Kept out of the `llm` key so a refetch of the configuration does not repeat it. */
@@ -190,19 +187,66 @@ export function useDiscover(providerId: number, enabled: boolean) {
   });
 }
 
-/** A change to the configuration; everything under `llm` is refetched after it. */
-function useLlmMutation<Input, Output>(request: (input: Input) => Promise<Output>) {
+function invalidateLlm(client: QueryClient, withKnowledge = false) {
+  void client.invalidateQueries({ queryKey: llmKey });
+  void client.invalidateQueries({ queryKey: ['assistant', 'models'] });
+  if (withKnowledge) void client.invalidateQueries({ queryKey: ['knowledge'] });
+}
+
+function setCachedProvider(client: QueryClient, saved: Provider) {
+  client.setQueryData<{ items: Provider[]; defaults: Defaults }>(providersKey, data =>
+    data ? { ...data, items: data.items.map(item => (item.id === saved.id ? saved : item)) } : data);
+}
+
+/** A change to the configuration; everything under `llm` (and the assistant's model picker) is refetched after it. */
+function useLlmMutation<Input, Output>(request: (input: Input) => Promise<Output>, withKnowledge = false) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: request, onSettled: () => client.invalidateQueries({ queryKey: llmKey }) });
+  return useMutation({ mutationFn: request, onSettled: () => invalidateLlm(client, withKnowledge) });
 }
 
 export const useCreateProvider = () => useLlmMutation((input: ProviderInput) => api<Provider>('/llm/providers', { method: 'POST', body: input }));
 
-export const useUpdateProvider = () => useLlmMutation(({ id, ...input }: ProviderInput & { id: number }) => api<Provider>(`/llm/providers/${id}`, { method: 'PUT', body: input }));
+export type ProviderPatch = Partial<Pick<ProviderInput, 'name' | 'base_url' | 'api_key' | 'clear_key' | 'enabled'>>;
 
-export const useDeleteProvider = () => useLlmMutation((id: number) => api<void>(`/llm/providers/${id}`, { method: 'DELETE' }));
+/**
+ * Serializes updates to one provider so a blur-rename, a switch toggle and a connection save fired
+ * in the same click each build on the previous response instead of overwriting one another.
+ */
+export function useSaveProvider(provider: Provider) {
+  const client = useQueryClient();
+  const latest = useRef({ kind: provider.kind, name: provider.name, base_url: provider.base_url, enabled: provider.enabled });
+  const inFlight = useRef(0);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  if (inFlight.current === 0) {
+    latest.current = { kind: provider.kind, name: provider.name, base_url: provider.base_url, enabled: provider.enabled };
+  }
+  return (patch: ProviderPatch): Promise<Provider> => {
+    inFlight.current += 1;
+    const run = queue.current.catch(() => undefined).then(async () => {
+      const body: ProviderInput = { ...latest.current, api_key: '', ...patch };
+      const saved = await api<Provider>(`/llm/providers/${provider.id}`, { method: 'PUT', body });
+      latest.current = { kind: saved.kind, name: saved.name, base_url: saved.base_url, enabled: saved.enabled };
+      setCachedProvider(client, saved);
+      return saved;
+    }).finally(() => {
+      inFlight.current -= 1;
+      if (inFlight.current === 0) invalidateLlm(client);
+    });
+    queue.current = run;
+    return run;
+  };
+}
 
-export const useTestProvider = () => useLlmMutation((id: number) => api<Provider>(`/llm/providers/${id}/test`, { method: 'POST', body: {} }));
+export const useDeleteProvider = () => useLlmMutation((id: number) => api<void>(`/llm/providers/${id}`, { method: 'DELETE' }), true);
+
+export function useTestProvider() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<Provider>(`/llm/providers/${id}/test`, { method: 'POST', body: {} }),
+    onSuccess: saved => setCachedProvider(client, saved),
+    onSettled: () => invalidateLlm(client),
+  });
+}
 
 export const useAddModels = () =>
   useLlmMutation(({ providerId, models }: { providerId: number; models: { model: string; context_window?: number; reasoning?: boolean; max_output?: number; capability?: Capability }[] }) =>
@@ -210,11 +254,51 @@ export const useAddModels = () =>
 
 export const useUpdateModel = () => useLlmMutation(({ id, ...patch }: ModelPatch & { id: number }) => api<Model>(`/llm/models/${id}`, { method: 'PUT', body: patch }));
 
-export const useDeleteModel = () => useLlmMutation((id: number) => api<void>(`/llm/models/${id}`, { method: 'DELETE' }));
+export const useDeleteModel = () => useLlmMutation((id: number) => api<void>(`/llm/models/${id}`, { method: 'DELETE' }), true);
 
-/** Replaces both defaults at once, as the endpoint does. */
-export const useSetDefaults = () =>
-  useLlmMutation((defaults: Record<Purpose, number | null>) => api<{ defaults: Defaults }>('/llm/defaults', { method: 'PUT', body: { chat: defaults.chat, investigation: defaults.investigation } }));
+let defaultsQueue: Promise<unknown> = Promise.resolve();
+let defaultsInFlight = 0;
+let defaultsBaseline: Defaults | undefined;
+
+/** Replaces both defaults at once, as the endpoint does, keeping consecutive picks serialized and optimistic. */
+export function useSetDefaults() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (defaults: Record<Purpose, number | null>) => {
+      const run = defaultsQueue.catch(() => undefined).then(() =>
+        api<{ defaults: Defaults }>('/llm/defaults', { method: 'PUT', body: { chat: defaults.chat, investigation: defaults.investigation } }));
+      defaultsQueue = run;
+      return run;
+    },
+    onMutate: defaults => {
+      if (defaultsInFlight === 0) {
+        defaultsBaseline = client.getQueryData<{ items: Provider[]; defaults: Defaults }>(providersKey)?.defaults;
+      }
+      defaultsInFlight += 1;
+      void client.cancelQueries({ queryKey: providersKey });
+      client.setQueryData<{ items: Provider[]; defaults: Defaults }>(providersKey, data => (data ? { ...data, defaults } : data));
+    },
+    onError: () => {
+      if (defaultsInFlight === 1 && defaultsBaseline) {
+        const fallback = defaultsBaseline;
+        client.setQueryData<{ items: Provider[]; defaults: Defaults }>(providersKey, data => (data ? { ...data, defaults: fallback } : data));
+      }
+    },
+    onSuccess: ({ defaults }) => {
+      defaultsBaseline = defaults;
+      if (defaultsInFlight === 1) {
+        client.setQueryData<{ items: Provider[]; defaults: Defaults }>(providersKey, data => (data ? { ...data, defaults } : data));
+      }
+    },
+    onSettled: () => {
+      defaultsInFlight -= 1;
+      if (defaultsInFlight === 0) {
+        defaultsBaseline = undefined;
+        invalidateLlm(client);
+      }
+    },
+  });
+}
 
 /** The vector model the knowledge base is indexed with, and where its text goes. */
 export interface EmbeddingConfig {
@@ -272,7 +356,7 @@ export function useSaveEmbedding() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number; measured_input_tokens?: number }>('/llm/embedding', { method: 'PUT', body: input }),
-    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: llmKey }), client.invalidateQueries({ queryKey: ['knowledge'] })]),
+    onSettled: () => invalidateLlm(client, true),
   });
 }
 
@@ -280,15 +364,25 @@ export function useSaveRerank() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { model_id: number | null; confirm_host: string }) => api<RerankConfig>('/llm/rerank', { method: 'PUT', body: input }),
-    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: llmKey }), client.invalidateQueries({ queryKey: ['knowledge'] })]),
+    onSettled: () => invalidateLlm(client, true),
   });
 }
 
 /** A failed vector or rerank save in words; a probe failure names why the model could not be used. */
 export function retrievalError(t: TFunction<'llm'>, error: Error): string {
   if (error instanceof ApiError && (error.code === 'llm.embedding_probe_failed' || error.code === 'llm.rerank_probe_failed') && typeof error.details?.reason === 'string') {
-    const reason = t(`probe.${error.details.reason}`, { status: error.details.status, defaultValue: error.details.reason });
+    const reason = t(`probe.${error.details.reason}`, {
+      status: error.details.status,
+      context: error.code === 'llm.rerank_probe_failed' ? 'rerank' : undefined,
+      defaultValue: error.details.reason,
+    });
     return t('probe.failed', { reason });
+  }
+  if (error instanceof ApiError && error.code === 'llm.embedding_batch_mismatch' && typeof error.details?.min_cosine === 'number') {
+    return t('errors.embedding_batch_mismatch', {
+      ...error.details,
+      min_cosine: formatNumber(error.details.min_cosine, { maximumFractionDigits: 4 }),
+    });
   }
   // The same code has three sentences: every probe was refused (no measured limit), a model too small for any passage, or a service whose context length can be raised.
   if (error instanceof ApiError && error.code === 'llm.embedding_input_too_small') {
@@ -296,10 +390,5 @@ export function retrievalError(t: TFunction<'llm'>, error: Error): string {
     return t('errors.embedding_input_too_small', { ...error.details, context: !measured ? 'rejected' : error.details?.kind === 'model' ? 'model' : undefined });
   }
   return error.message;
-}
-
-/** The request body that changes only `patch` of a saved provider (the stored key is kept). */
-export function providerInput(provider: Provider, patch: Partial<ProviderInput> = {}): ProviderInput & { id: number } {
-  return { id: provider.id, kind: provider.kind, name: provider.name, base_url: provider.base_url, api_key: '', enabled: provider.enabled, ...patch };
 }
 

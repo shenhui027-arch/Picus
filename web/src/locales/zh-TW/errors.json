@@ -25,7 +25,8 @@
     "internal": "伺服器內部錯誤"
   },
   "network": {
-    "unreachable": "連不上伺服器，請檢查網路後重試"
+    "unreachable": "連不上伺服器，請檢查網路後重試",
+    "timeout": "請求超時，請稍後重試"
   },
   "assistant": {
     "busy": "上一條回覆還在生成中",
@@ -53,7 +54,7 @@
     "not_found": "沒有這個叢集",
     "invalid_id": "叢集編號不對",
     "invalid_query": "查詢引數不對",
-    "object_not_found": "集群裡沒有這個物件",
+    "object_not_found": "叢集裡沒有這個物件",
     "unavailable": "叢集暫時讀不到",
     "log_unavailable": "讀不到這段日誌：{{detail}}",
     "name_required": "請填寫名稱",
@@ -184,9 +185,9 @@
     "write_failed": "規則沒有寫入成功：{{detail}}",
     "reload_failed": "規則沒有生效，已回到上一份：{{detail}}",
     "name_conflict": "與內建規則同名，請換一個名稱",
-    "not_loaded": "Prometheus 已過載，但沒有載入平台寫入的規則檔案（應有 {{expected}} 條，實際 {{loaded}} 條）；請檢查它的 rule_files 是否包含規則目錄",
+    "not_loaded": "Prometheus 已重新載入，但沒有載入平台寫入的規則檔案（應有 {{expected}} 條，實際 {{loaded}} 條）；請檢查它的 rule_files 是否包含規則目錄",
     "restore_failed": "規則沒有儲存（{{detail}}）。沒能把規則檔案恢復成上一份，它與已儲存的規則不一致",
-    "restore_reload_failed": "規則沒有儲存（{{detail}}）。規則檔案已回到上一份，但 Prometheus 沒有重新載入；在下次過載之前，它載入的規則可能與已儲存的不一致",
+    "restore_reload_failed": "規則沒有儲存（{{detail}}）。規則檔案已回到上一份，但 Prometheus 沒有重新載入；在下次重新載入之前，它載入的規則可能與已儲存的不一致",
     "expr_too_long": "表示式不能超過 {{max}} 位元組",
     "too_many_labels": "標籤最多 {{max}} 個",
     "label_value_too_long": "標籤「{{name}}」的值不能超過 {{max}} 位元組",

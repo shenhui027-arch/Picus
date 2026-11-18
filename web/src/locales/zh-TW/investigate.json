@@ -61,7 +61,8 @@
     "acceptAttach": "確認併入",
     "dismiss": "保持不變",
     "revert": "撤銷併入",
-    "stale": "已有人調整過這個事件所在的故障組"
+    "stale": "已有人調整過這個事件所在的故障組",
+    "loadFailed": "同期告警讀取失敗：{{message}}"
   },
   "group": {
     "coveredBy": "由故障組 #{{group}} 的調查覆蓋，見<link>主事件 #{{incident}}</link>",
@@ -129,9 +130,14 @@
         "edge_refused": "Edge 拒絕執行",
         "timeout": "執行超時",
         "exit_nonzero": "退出碼非零",
+        "unit_not_authorized": "主機系統未授權 Edge 重啟該服務",
         "no_answer": "沒有收到 Edge 的回答，可能已執行",
         "interrupted": "執行中斷，可能已執行",
-        "execute_deadline": "批准後沒能按時開始執行"
+        "execute_deadline": "批准後沒能按時開始執行",
+        "edge_outdated": "Edge 版本過舊，沒有執行",
+        "server_outdated": "平台版本過舊，與 Edge 協議不相容，沒有執行",
+        "request_not_sent": "請求沒有發出，沒有執行",
+        "requester_disabled": "申請人帳號已停用"
       },
       "exitCode": "退出碼 {{code}}",
       "output": "輸出",
@@ -186,10 +192,13 @@
   "reason": {
     "skipped": {
       "disabled": "自動調查已整體關閉，所以沒有自動調查。需要時可以點「發起調查」",
+      "severity_off": "當前級別的事件沒有開啟自動調查，所以沒有自動調查。需要時可以點「發起調查」",
       "no_model": "還沒有配置事件調查用的預設模型，所以沒有自動調查。配置後可以點「發起調查」",
       "storm": "最近一小時自動調查已達上限，所以沒有自動調查。需要時可以點「發起調查」",
       "flapping": "這是反覆觸發又很快自愈的告警，單獨出現時不自動調查。需要時可以點「發起調查」",
-      "incident_over": "事件已恢復或已關閉，沒有調查。需要時可以點「重新分析」"
+      "incident_over": "事件已恢復或已關閉，沒有調查。需要時可以點「重新分析」",
+      "merged": "兩個故障組合並了，由同組更早排隊的調查覆蓋",
+      "covered": "已併入故障組，由該組的調查覆蓋"
     },
     "failed": {
       "no_model": "還沒有配置事件調查用的預設模型（或它已停用）。配置後可以重新分析",
@@ -197,8 +206,10 @@
       "internal": "伺服器內部錯誤",
       "evidence_unreadable": "調查已結束，但讀取步驟記錄失敗，無法核對依據。可以重新分析",
       "cancelled": "服務停止，調查中斷，可以重新分析",
+      "interrupted": "服務重啟，調查中斷，可以重新分析",
       "no_answer": "模型沒有給出回答",
-      "store_failed": "調查記錄寫入資料庫失敗，調查已停止。可以重新分析"
+      "store_failed": "調查記錄寫入資料庫失敗，調查已停止。可以重新分析",
+      "run_failed": "調查沒有完成，可以重新分析"
     },
     "inconclusive": {
       "no_final_answer": "模型沒有按要求提交結構化結論，只給出了文字回答，所以沒有給出根因。下面是調查中取得的依據，可以重新分析。",
@@ -239,9 +250,12 @@
     "allowProposeHint": "調查可以提出重啟服務、清理檔案等動作，但只會建立待審批單，不會執行；需要維運批准後才執行。"
   },
   "errors": {
+    "not_found": "報告不存在",
     "report_not_found": "報告不存在",
+    "step_not_found": "步驟不存在",
     "judgment_not_found": "沒有這條判斷",
     "judgment_decided": "這條判斷已經處理過，或不能這樣處理",
+    "judgment_stale": "這條判斷已過時，關聯的事件或故障組已變動，請重新整理",
     "since_invalid": "since 應為 RFC3339 時間",
     "incident_not_found": "事件不存在",
     "no_model": "還沒有配置事件調查用的預設模型，請先在「設定 → 模型」裡指定",
@@ -256,7 +270,12 @@
     "notes_conflict": "環境說明在你編輯期間被別人改過了，請重新整理後再改",
     "not_running": "這份調查現在沒有在進行，不能補充線索",
     "steer_invalid": "補充的線索不能為空，且不超過 {{max}} 個字",
-    "steer_full": "這份調查最多保留 {{max}} 條、共 {{chars}} 字的補充線索，已經放不下這條了"
+    "steer_full": "這份調查最多保留 {{max}} 條、共 {{chars}} 字的補充線索，已經放不下這條了",
+    "invalid": "提交的內容格式或範圍不正確",
+    "language_invalid": "不支援的報告語言",
+    "before_invalid": "before 必須是步驟序號",
+    "limit_invalid": "limit 必須在 1 到 {{max}} 之間",
+    "ids_invalid": "ids 須為逗號分隔的步驟編號，最多 {{max}} 個"
   },
   "logEvidence": {
     "open": "在日誌頁開啟",
@@ -278,10 +297,11 @@
       "exact": "其他級別精確",
       "sampled_estimate": "其他級別抽樣估算"
     },
-    "lines_other": "{{mark}}{{count}} 行 / 基線 {{baseline}}"
+    "lines_other": "{{mark}}{{lines}} 行 / 基線 {{baseline}}"
   },
   "rca": {
     "title": "根因候選",
+    "loadFailed": "根因候選讀取失敗：{{message}}",
     "unknown": "未知",
     "missing": "缺失",
     "leadsTitle": "線索",
@@ -368,6 +388,7 @@
     "loadFailed": "讀取環境說明失敗",
     "retry": "重試",
     "candidates": "來自對話回饋的更正（{{count}}）",
+    "candidatesFailed": "更正候選讀取失敗：{{message}}",
     "candidateFrom": "{{who}} · {{at}}",
     "merge": "併入",
     "dismiss": "忽略",
@@ -375,6 +396,7 @@
   },
   "pastCases": {
     "title": "參考的歷史案例",
+    "loadFailed": "歷史案例讀取失敗：{{message}}",
     "kind": {
       "confirmed": "已確認",
       "rejected": "曾被否定",

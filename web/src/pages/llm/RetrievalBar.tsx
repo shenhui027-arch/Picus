@@ -1,6 +1,8 @@
 import { ChevronRight, MoreHorizontal, Send, TriangleAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatNumber } from '../../lib/format';
+import { parseTokens } from '../../lib/tokens';
 import {
   Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, InfoTip, Input, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
   SelectSeparator, SelectTrigger, SelectValue, Spinner, Swap, toast,
@@ -12,6 +14,21 @@ import { hostOf, InputLimit } from './parts';
 
 type Kind = 'embedding' | 'rerank';
 const NONE = 'none';
+const modelNameKey = (name: string) => name.trim().replace(/:latest$/, '');
+
+function parseDimensions(text: string): number | null {
+  const value = text.trim();
+  if (value === '') return 0;
+  if (!/^\d+$/.test(value)) return null;
+  const n = Number(value);
+  return n >= 1 && n <= 4000 ? n : null;
+}
+
+function parseMaxInput(text: string): number | null {
+  if (text.trim() === '') return 0;
+  const n = parseTokens(text);
+  return n !== null && n >= 1 && n <= 1_000_000 ? n : null;
+}
 
 /** The usable models of one kind with their providers, grouped for a picker; only OpenAI-compatible providers serve vectors and rerank. */
 function usable(items: Provider[], capability: Capability) {
@@ -66,7 +83,7 @@ function RetrievalRow({ kind, items }: { kind: Kind; items: Provider[] }) {
         {t(`retrieval.${kind}`)}
         <InfoTip>{t(`retrieval.${kind}Tip`)}</InfoTip>
       </span>
-      <Select value={configured ? String(config.model_id) : NONE} onValueChange={choose} disabled={query.isPending || groups.length === 0}>
+      <Select value={configured ? String(config.model_id) : NONE} onValueChange={choose} disabled={query.isPending || query.isError || (groups.length === 0 && !configured)}>
         <SelectTrigger id={id} aria-label={t(`retrieval.${kind}`)} className="!w-[260px] [&>span]:min-w-0 [&>span]:truncate">
           <SelectValue>
             {configured ? (
@@ -92,8 +109,13 @@ function RetrievalRow({ kind, items }: { kind: Kind; items: Provider[] }) {
       </Select>
 
       {config && configured && <HostLine kind={kind} config={config} onConfirm={() => setPending(config.model_id)} />}
-      {!query.isPending && groups.length === 0 && !configured && <span className="text-[13px] text-dim">{t(`retrieval.${kind}Missing`)}</span>}
-      {query.isError && <span className="text-[13px] text-bad">{query.error.message}</span>}
+      {!query.isPending && !query.isError && groups.length === 0 && !configured && <span className="text-[13px] text-dim">{t(`retrieval.${kind}Missing`)}</span>}
+      {query.isError && (
+        <span role="alert" className="flex items-center gap-2 text-[13px] text-bad">
+          <span>{query.error.message}</span>
+          <Button size="sm" onClick={() => void query.refetch()}>{t('retry')}</Button>
+        </span>
+      )}
 
       {config && configured && (
         <DropdownMenu>
@@ -103,7 +125,7 @@ function RetrievalRow({ kind, items }: { kind: Kind; items: Provider[] }) {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            {kind === 'embedding' && <DropdownMenuItem onSelect={() => setPending(config.model_id)}>{t('retrieval.settings')}</DropdownMenuItem>}
+            {kind === 'embedding' && <DropdownMenuItem disabled={!config.enabled} onSelect={() => setPending(config.model_id)}>{t('retrieval.settings')}</DropdownMenuItem>}
             <DropdownMenuItem tone="danger" onSelect={() => choose(NONE)}>{t(`retrieval.stop_${kind}`)}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -182,31 +204,38 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
   const [queryPrefix, setQueryPrefix] = useState(same?.query_prefix ?? '');
   const [documentPrefix, setDocumentPrefix] = useState(same?.document_prefix ?? '');
   const [batchId, setBatchId] = useState<number | null>(same?.batch_model_id ?? null);
-  const [advanced, setAdvanced] = useState(false);
+  const initialBatch = findModel(items, same?.batch_model_id);
+  const [advanced, setAdvanced] = useState(() => same?.batch_model_id != null && (!initialBatch || !initialBatch.model.enabled || !initialBatch.provider.enabled));
   const mutation = kind === 'embedding' ? saveEmbedding : saveRerank;
 
   if (!target) return null;
   const host = hostFor(target.provider);
+  const targetKey = modelNameKey(target.model.model);
   const batchCandidates = items
     .filter(provider => provider.enabled && provider.kind === 'openai' && provider.id !== target.provider.id)
-    .map(provider => ({ provider, models: provider.models.filter(model => model.enabled && model.capability === 'embedding' && model.model === target.model.model) }))
+    .map(provider => ({
+      provider,
+      models: provider.models.filter(model => model.enabled && model.capability === 'embedding' && modelNameKey(model.model) === targetKey),
+    }))
     .filter(group => group.models.length > 0);
   const batch = findModel(items, batchId);
   const batchHost = batch ? hostFor(batch.provider) : '';
-  const numbersValid = /^\d*$/.test(dimensions.trim()) && /^\d*$/.test(maxInput.trim());
+  const parsedDimensions = parseDimensions(dimensions);
+  const parsedMaxInput = parseMaxInput(maxInput);
+  const numbersValid = parsedDimensions !== null && parsedMaxInput !== null;
   const busy = mutation.isPending;
   const hosts = [host, ...(batchHost ? [batchHost] : [])];
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!numbersValid) return;
+    if (parsedDimensions === null || parsedMaxInput === null) return;
     const done = { onSuccess: onClose };
     if (kind === 'embedding') {
       const input: EmbeddingInput = {
         model_id: modelId,
         confirm_host: host,
-        dimensions: Number(dimensions.trim() || 0),
-        max_input_tokens: Number(maxInput.trim() || 0),
+        dimensions: parsedDimensions,
+        max_input_tokens: parsedMaxInput,
         query_prefix: queryPrefix,
         document_prefix: documentPrefix,
         batch_model_id: batchId,
@@ -216,9 +245,9 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
         onSuccess: data => {
           onClose();
           const n = data.input_limit_source === 'assumed' ? data.max_input_tokens : data.measured_input_tokens || data.max_input_tokens;
-          if (data.input_limit_source === 'assumed') toast({ title: n ? t('retrieval.assumed', { n }) : t('retrieval.assumedPlain'), tone: 'warn' });
-          else if (data.input_limit_source === 'lower_bound' && n) toast({ title: t('retrieval.lowerBound', { n }), tone: 'ok' });
-          else if (data.measured_input_tokens) toast({ title: t('retrieval.measured', { n: data.measured_input_tokens }), tone: 'ok' });
+          if (data.input_limit_source === 'assumed') toast({ title: n ? t('retrieval.assumed', { n: formatNumber(n) }) : t('retrieval.assumedPlain'), tone: 'warn' });
+          else if (data.input_limit_source === 'lower_bound' && n) toast({ title: t('retrieval.lowerBound', { n: formatNumber(n) }), tone: 'ok' });
+          else if (data.measured_input_tokens) toast({ title: t('retrieval.measured', { n: formatNumber(data.measured_input_tokens) }), tone: 'ok' });
         },
       });
     } else {
@@ -263,11 +292,11 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
               </button>
               {advanced && (
                 <div className="ui-reveal grid gap-x-3 gap-y-3 sm:grid-cols-2">
-                  <Field label={<span className="inline-flex items-center gap-1">{t('retrieval.advanced.dimensions')}<InfoTip>{t('retrieval.advanced.dimensionsTip')}</InfoTip></span>} error={/^\d*$/.test(dimensions.trim()) ? undefined : t('edit.contextInvalid')}>
+                  <Field label={<span className="inline-flex items-center gap-1">{t('retrieval.advanced.dimensions')}<InfoTip>{t('retrieval.advanced.dimensionsTip')}</InfoTip></span>} error={parsedDimensions === null ? t('retrieval.advanced.dimensionsInvalid') : undefined}>
                     {control => <Input {...control} inputMode="numeric" value={dimensions} placeholder={t('retrieval.advanced.auto')} onChange={event => setDimensions(event.target.value)} className="font-mono tabular-nums" />}
                   </Field>
-                  <Field label={<span className="inline-flex items-center gap-1">{t('retrieval.advanced.maxInput')}<InfoTip>{t('retrieval.advanced.maxInputTip')}</InfoTip></span>} error={/^\d*$/.test(maxInput.trim()) ? undefined : t('edit.contextInvalid')}>
-                    {control => <Input {...control} inputMode="numeric" value={maxInput} placeholder={t('retrieval.advanced.auto')} onChange={event => setMaxInput(event.target.value)} className="font-mono tabular-nums" />}
+                  <Field label={<span className="inline-flex items-center gap-1">{t('retrieval.advanced.maxInput')}<InfoTip>{t('retrieval.advanced.maxInputTip')}</InfoTip></span>} error={parsedMaxInput === null ? t('retrieval.advanced.maxInputInvalid') : undefined}>
+                    {control => <Input {...control} value={maxInput} placeholder={t('retrieval.advanced.auto')} onChange={event => setMaxInput(event.target.value)} spellCheck={false} className="font-mono tabular-nums" />}
                   </Field>
                   <Field label={<span className="inline-flex items-center gap-1">{t('retrieval.advanced.queryPrefix')}<InfoTip>{t('retrieval.advanced.prefixTip')}</InfoTip></span>}>
                     {control => <Input {...control} value={queryPrefix} spellCheck={false} maxLength={200} onChange={event => setQueryPrefix(event.target.value)} className="font-mono text-xs" />}
@@ -278,7 +307,7 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
                   <div className="sm:col-span-2">
                     <Field label={<span className="inline-flex items-center gap-1">{t('retrieval.advanced.batch')}<InfoTip>{t('retrieval.advanced.batchTip')}</InfoTip></span>}>
                       {control => (
-                        <Select value={batchId === null ? NONE : String(batchId)} onValueChange={value => setBatchId(value === NONE ? null : Number(value))} disabled={batchCandidates.length === 0}>
+                        <Select value={batchId === null ? NONE : String(batchId)} onValueChange={value => setBatchId(value === NONE ? null : Number(value))} disabled={batchCandidates.length === 0 && batchId === null}>
                           <SelectTrigger {...control}><SelectValue>{batch ? <span className="truncate font-mono">{batch.provider.name} · {hostFor(batch.provider)}</span> : <span className="text-dim">{t('retrieval.advanced.batchNone')}</span>}</SelectValue></SelectTrigger>
                           <SelectContent>
                             <SelectItem value={NONE} className="text-muted">{t('retrieval.advanced.batchNone')}</SelectItem>

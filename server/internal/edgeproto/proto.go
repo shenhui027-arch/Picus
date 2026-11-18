@@ -133,6 +133,17 @@ type HostFacts struct {
 	Host         *HostSummary `json:"host,omitempty"`
 }
 
+// ContainerSockets are the only places a runtime socket is looked for when the owner names none,
+// in this order. The Edge and the host installer (the server writes them into install.sh when it
+// serves it) use this one list.
+var ContainerSockets = []string{
+	"/var/run/docker.sock",
+	"/run/podman/podman.sock",
+	"/run/containerd/containerd.sock",
+	"/run/k3s/containerd/containerd.sock",
+	"/run/crio/crio.sock",
+}
+
 // ContainerScope is the owner's container-collection switch as the Edge sees it when it sends facts.
 type ContainerScope struct {
 	Enabled bool `json:"enabled"`

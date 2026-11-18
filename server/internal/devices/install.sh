@@ -365,7 +365,7 @@ preflight_plan() {
   CONTAINER_GROUP=""
   if [ -n "$COLLECT_CONTAINERS" ]; then
     if [ -z "$CONTAINER_SOCKET" ]; then
-      for sock in /var/run/docker.sock /run/podman/podman.sock /run/containerd/containerd.sock /run/k3s/containerd/containerd.sock /run/crio/crio.sock; do
+      for sock in __CONTAINER_SOCKETS__; do
         if [ -S "$sock" ]; then CONTAINER_SOCKET=$sock; break; fi
       done
       if [ -z "$CONTAINER_SOCKET" ]; then

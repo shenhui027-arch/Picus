@@ -196,7 +196,7 @@ function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOp
   const switchID = useId();
   const groups = useMemo(() => groupResults(run.data?.results ?? [], onlyProblems), [run.data, onlyProblems]);
 
-  if (run.isPending) return <div className="px-5 py-4"><SkeletonRows rows={6} className="rounded-[10px] border border-line" /></div>;
+  if (run.isPending) return <div role="status" aria-label={t('loading')} className="px-5 py-4"><SkeletonRows rows={6} className="rounded-[10px] border border-line" /></div>;
   if (run.isError) {
     return <EmptyState tone="bad" title={t('report.failed')} action={<Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>}>{run.error.message}</EmptyState>;
   }
@@ -239,7 +239,7 @@ function History({ task, page, onPage, selected, onPick }: {
   const { t } = useTranslation('inspections');
   const timezone = useTimezone();
   const runs = useRuns(task.id, page, active(task.last_run));
-  if (runs.isPending) return <SkeletonRows rows={5} />;
+  if (runs.isPending) return <div role="status" aria-label={t('loading')}><SkeletonRows rows={5} /></div>;
   if (runs.isError) return <EmptyState tone="bad" title={t('history.failed')} action={<Button size="sm" onClick={() => void runs.refetch()}>{t('retry')}</Button>}>{runs.error.message}</EmptyState>;
   if (runs.data.items.length === 0) return <EmptyState title={t('history.empty')} />;
   return (

@@ -2,6 +2,7 @@
   "title": "巡檢任務",
   "create": "新建巡檢",
   "readOnly": "只讀帳號不能改動巡檢",
+  "loading": "正在載入",
   "retry": "重試",
   "runNow": "立即執行",
   "runNamed": "立即執行「{{name}}」",
@@ -23,7 +24,7 @@
     "devices": "{{count}} 台裝置"
   },
   "list": {
-    "failed": "巡檢任務沒有加載出來",
+    "failed": "巡檢任務沒有載入出來",
     "empty": "還沒有巡檢任務",
     "task": "任務",
     "interval": "週期",
@@ -137,14 +138,14 @@
     "took": "用時 {{span}}"
   },
   "report": {
-    "failed": "報告沒有加載出來",
+    "failed": "報告沒有載入出來",
     "never": "還沒有執行過",
     "onlyProblems": "只看有問題的",
     "noProblems": "這次沒有需要處理的項",
     "more": "+{{count}}"
   },
   "history": {
-    "failed": "歷史執行沒有加載出來",
+    "failed": "歷史執行沒有載入出來",
     "empty": "還沒有執行記錄",
     "manual": "手動 · {{name}}",
     "schedule": "定時"
