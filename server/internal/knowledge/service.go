@@ -68,6 +68,7 @@ type Module struct {
 	dataDir        string
 	history        *gitfetch.Fetcher
 	historyCache   *gitfetch.Cache
+	repoCache      config.RepoCacheConfig
 	traceIntervals int
 	version        string
 	packMu         sync.Mutex
@@ -89,12 +90,15 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 	if cfg.Knowledge.TraceIntervals == 0 {
 		cfg.Knowledge.TraceIntervals = 5
 	}
+	if cfg.Knowledge.RepoCache == (config.RepoCacheConfig{}) {
+		cfg.Knowledge.RepoCache = config.Defaults().Knowledge.RepoCache
+	}
 	packCtx, packCancel := context.WithCancel(context.Background())
 	return &Module{
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
 		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1), dataDir: cfg.DataDir,
-		traceIntervals: cfg.Knowledge.TraceIntervals,
-		version:        "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},
+		traceIntervals: cfg.Knowledge.TraceIntervals, repoCache: cfg.Knowledge.RepoCache,
+		version: "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},
 	}
 }
 

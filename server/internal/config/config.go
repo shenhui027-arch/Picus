@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -283,8 +284,14 @@ type AgentVerdicts struct {
 }
 
 type Knowledge struct {
-	Embedding      IndexConfig `yaml:"embedding"`
-	TraceIntervals int         `yaml:"trace_intervals"` // release intervals read by one trace call
+	Embedding      IndexConfig     `yaml:"embedding"`
+	TraceIntervals int             `yaml:"trace_intervals"` // release intervals read by one trace call
+	RepoCache      RepoCacheConfig `yaml:"repo_cache"`
+}
+
+type RepoCacheConfig struct {
+	PerSourceMB int `yaml:"per_source_mb"`
+	TotalMB     int `yaml:"total_mb"`
 }
 
 // IndexConfig bounds the work sent to the embedding service by one indexing round.
@@ -379,7 +386,8 @@ func Defaults() Config {
 		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
-		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5},
+		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5,
+			RepoCache: RepoCacheConfig{PerSourceMB: 1024, TotalMB: 4096}},
 		Deploy: Deploy{Project: "picus", Ports: Ports{HTTP: "5280", Grafana: "5281", OTLPGRPC: "4317", OTLPHTTP: "4318"},
 			Observability: Observability{Bundled: true, MetricsRetention: "30d"}},
 		Restarts: Restarts{RetentionDays: 90, Single: RestartIncident{Severity: "P4"}, Loop: RestartIncident{Severity: "P2", Notify: true},
@@ -621,6 +629,7 @@ func (c *Config) finish() error {
 		{"knowledge.embedding.batch", c.Knowledge.Embedding.Batch, 1, 128},
 		{"knowledge.embedding.concurrency", c.Knowledge.Embedding.Concurrency, 1, 4},
 		{"knowledge.trace_intervals", c.Knowledge.TraceIntervals, 1, 40},
+		{"knowledge.repo_cache.per_source_mb", c.Knowledge.RepoCache.PerSourceMB, 64, 65536},
 		{"restarts.retention_days", c.Restarts.RetentionDays, 1, 3650},
 		{"restarts.loop_count", c.Restarts.LoopCount, 2, 100},
 	} {
@@ -630,6 +639,12 @@ func (c *Config) finish() error {
 	}
 	if c.Knowledge.Embedding.TokensPerMinute < 0 {
 		bad("knowledge.embedding.tokens_per_minute 不能小于 0：%d", c.Knowledge.Embedding.TokensPerMinute)
+	}
+	if c.Knowledge.RepoCache.TotalMB < c.Knowledge.RepoCache.PerSourceMB {
+		bad("knowledge.repo_cache.total_mb 不能小于 per_source_mb：%d", c.Knowledge.RepoCache.TotalMB)
+	}
+	if int64(c.Knowledge.RepoCache.TotalMB) > math.MaxInt64>>20 {
+		bad("knowledge.repo_cache.total_mb 换算成字节后超出范围：%d", c.Knowledge.RepoCache.TotalMB)
 	}
 	if c.Restarts.LoopWindow <= 0 {
 		bad("restarts.loop_window 应大于 0：%s", c.Restarts.LoopWindow)

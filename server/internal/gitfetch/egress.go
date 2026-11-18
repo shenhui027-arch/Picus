@@ -37,6 +37,7 @@ type Egress struct {
 	remaining  atomic.Int64 // bytes it may still receive
 	redirected atomic.Bool
 	tooLarge   atomic.Bool
+	responded  atomic.Bool
 	maxBytes   int64
 }
 
@@ -72,6 +73,7 @@ func (t repoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.responded.Store(true)
 	if resp.StatusCode/100 == 3 {
 		resp.Body.Close()
 		e.redirected.Store(true)

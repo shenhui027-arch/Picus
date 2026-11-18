@@ -27,6 +27,7 @@ func (m *Module) registerRepos(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/knowledge/repos/{id}", "admin", m.deleteRepo)
 	r.Handle("POST /api/v1/knowledge/repos/{id}/sync", "admin", m.requestRepoSync)
 	m.historyRoutes(r)
+	m.readRoutes(r)
 }
 
 type repoRequest struct {
