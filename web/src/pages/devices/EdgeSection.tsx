@@ -163,21 +163,26 @@ function GrantOptions({ grants, onChange }: { grants: Grants; onChange: (grants:
 function UpgradeCommand() {
   const { t } = useTranslation('devices');
   const recommended = useDevices().data?.recommended_edge;
+  const [copyFailed, setCopyFailed] = useState(false);
   const origin = window.location.origin;
-  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --upgrade${window.location.protocol === 'http:' ? ' --insecure' : ''}`;
+  const insecure = window.location.protocol === 'http:';
+  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --upgrade${insecure ? ' --insecure' : ''}`;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(command);
+      setCopyFailed(false);
       toast({ title: t('edge.copied'), tone: 'ok' });
     } catch {
-      toast({ title: t('edge.copyFailed'), tone: 'warn' });
+      setCopyFailed(true);
     }
   };
   return (
     <div className="flex flex-col gap-3 px-4 py-3.5">
+      {insecure && <WarningBanner title={t('edge.insecureTitle')}>{t('edge.insecureBody')}</WarningBanner>}
       <pre tabIndex={0} aria-label={t('edge.upgrade.commandLabel')} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{command}</pre>
       {recommended && <p className="text-[13px] text-muted">{t('edge.upgrade.recommended', { version: recommended })}</p>}
-      <div className="flex flex-wrap gap-2"><Button onClick={() => void copy()}>{t('edge.copy')}</Button></div>
+      {copyFailed && <p role="alert" className="text-[13px] text-warn">{t('edge.copyFailed')}</p>}
+      <div className="flex flex-wrap gap-2"><Button variant="primary" onClick={() => void copy()}>{t('edge.copy')}</Button></div>
     </div>
   );
 }

@@ -226,11 +226,11 @@
       "label": "Install method",
       "host": "Host",
       "kubernetes": "Kubernetes",
-      "upgrade": "Upgrade"
+      "upgrade": "Upgrade host"
     },
     "upgrade": {
       "commandLabel": "Edge upgrade command",
-      "recommended": "The platform recommends Edge {{version}}. Run it on an enrolled host; credential and grants stay, and a failed upgrade rolls back."
+      "recommended": "The platform recommends Edge {{version}}"
     }
   },
   "errors": {
@@ -422,7 +422,7 @@
     "edgeOutdated": "Edge needs upgrading",
     "serverOutdated": "Platform too old",
     "upgrade": "{{version}} available",
-    "upgradeHint": "The platform recommends Edge {{version}}. Upgrading the Edge leaves the platform alone; see the Edge upgrade section of the deployment guide.",
+    "upgradeHint": "The platform recommends Edge {{version}}. Copy the upgrade command under Enrollment → Upgrade host.",
     "host": "Host",
     "capabilities": "Capabilities",
     "listSep": ", ",
