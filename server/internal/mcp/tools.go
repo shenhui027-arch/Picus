@@ -1,12 +1,14 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -174,28 +176,32 @@ type writeTool struct {
 // after the run started (or a stale agent.Tool someone kept) is still refused.
 func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (agent.ToolResult, error) {
 	var serverID int64
-	var server, tool, kind, transport string
-	var serverOn, toolOn bool
-	err := m.pool.QueryRow(ctx,
-		`SELECT s.id, s.name, s.transport, s.enabled, t.name, t.enabled, t.kind
-		   FROM mcp_tools t JOIN mcp_servers s ON s.id = t.server_id WHERE t.id = $1`, toolID).
-		Scan(&serverID, &server, &transport, &serverOn, &tool, &toolOn, &kind)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && (!serverOn || !toolOn) {
-		return agent.ToolResult{}, &agent.UserError{Message: "这个工具已被停用"}
+	var server, tool string
+	recheck := func(ctx context.Context) error {
+		var kind string
+		var serverOn, toolOn bool
+		err := m.pool.QueryRow(ctx,
+			`SELECT s.id, s.name, s.enabled, t.name, t.enabled, t.kind
+			   FROM mcp_tools t JOIN mcp_servers s ON s.id = t.server_id WHERE t.id = $1`, toolID).
+			Scan(&serverID, &server, &serverOn, &tool, &toolOn, &kind)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (!serverOn || !toolOn) {
+			return &agent.UserError{Message: "这个工具已被停用"}
+		}
+		if err != nil {
+			return err
+		}
+		if kind != "read" {
+			return &agent.UserError{Message: "这是写工具，只能通过审批执行"}
+		}
+		return nil
 	}
-	if err != nil {
+	if err := recheck(ctx); err != nil {
 		return agent.ToolResult{}, err
 	}
-	if kind != "read" {
-		return agent.ToolResult{}, &agent.UserError{Message: "这是写工具，只能通过审批执行"}
+	if len(args) == 0 {
+		args = json.RawMessage("{}")
 	}
-	var arguments map[string]any
-	if len(args) > 0 {
-		if err := json.Unmarshal(args, &arguments); err != nil {
-			return agent.ToolResult{}, &agent.UserError{Message: "工具参数必须是 JSON 对象"}
-		}
-	}
-	res, secrets, err := m.callTool(ctx, serverID, &sdk.CallToolParams{Name: tool, Arguments: arguments})
+	res, secrets, err := m.callTool(ctx, serverID, &sdk.CallToolParams{Name: tool, Arguments: args}, recheck)
 	if err != nil {
 		if ctx.Err() != nil {
 			return agent.ToolResult{}, ctx.Err()
@@ -225,13 +231,18 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 }
 
 // callTool calls through the cached session; when the connection turns out dead it reconnects and tries once more.
-func (m *Module) callTool(ctx context.Context, serverID int64, params *sdk.CallToolParams) (*sdk.CallToolResult, []string, error) {
+func (m *Module) callTool(ctx context.Context, serverID int64, params *sdk.CallToolParams, recheck func(context.Context) error) (*sdk.CallToolResult, []string, error) {
 	var lastErr error
 	var lastSecrets []string
 	for range 2 {
 		cs, secrets, err := m.session(ctx, serverID)
 		if err != nil {
 			return nil, secrets, err
+		}
+		if recheck != nil {
+			if err := recheck(ctx); err != nil {
+				return nil, secrets, err
+			}
 		}
 		res, err := cs.CallTool(ctx, params)
 		if err == nil {
@@ -249,9 +260,11 @@ func (m *Module) callTool(ctx context.Context, serverID int64, params *sdk.CallT
 
 func resultText(res *sdk.CallToolResult) string {
 	var parts []string
+	hasText := false
 	for _, c := range res.Content {
 		if t, ok := c.(*sdk.TextContent); ok {
 			parts = append(parts, t.Text)
+			hasText = hasText || strings.TrimSpace(t.Text) != ""
 			continue
 		}
 		raw, _ := json.Marshal(c)
@@ -262,18 +275,27 @@ func resultText(res *sdk.CallToolResult) string {
 		parts = append(parts, "[非文本内容："+kind.Type+"]")
 	}
 	text := strings.Join(parts, "\n")
-	hasText := false
-	for _, c := range res.Content {
-		if _, ok := c.(*sdk.TextContent); ok {
-			hasText = true
-		}
+	if res.StructuredContent == nil {
+		return text
 	}
-	if !hasText && res.StructuredContent != nil {
-		if raw, err := json.Marshal(res.StructuredContent); err == nil {
-			return string(raw)
-		}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		return text
 	}
-	return text
+	if !hasText {
+		return string(raw)
+	}
+	trimmed := strings.TrimSpace(text)
+	plainDecoder := json.NewDecoder(strings.NewReader(trimmed))
+	plainDecoder.UseNumber()
+	structuredDecoder := json.NewDecoder(bytes.NewReader(raw))
+	structuredDecoder.UseNumber()
+	var plain, structured any
+	if plainDecoder.Decode(&plain) == nil && plainDecoder.InputOffset() == int64(len(trimmed)) &&
+		structuredDecoder.Decode(&structured) == nil && reflect.DeepEqual(plain, structured) {
+		return text
+	}
+	return text + "\n" + string(raw)
 }
 
 // codeRejected is the SDK's code for a request its transport could not deliver (connection
