@@ -12,6 +12,8 @@
     "all": "全部",
     "demo": "演示",
     "requestFailed": "请求失败，请稍后重试",
+    "configureSource": "数据源设置",
+    "contactAdmin": "请联系管理员配置数据源",
     "grafana": {
       "open": "在 Grafana 打开",
       "openPanel": "在 Grafana 打开这个面板",
@@ -50,7 +52,10 @@
       "dependencies": "依赖"
     },
     "noMatch": "没有符合条件的服务",
+    "clearFilters": "清除筛选",
     "noTraced": "还没有服务接入调用链",
+    "abnormalFilter": "异常筛选",
+    "namespaceFilter": "命名空间筛选",
     "onlyAbnormal": "只看异常 · {{count}}",
     "rate": "{{value}} 次/秒",
     "liveness": {
@@ -126,7 +131,9 @@
         "title": "用 OpenTelemetry 上报调用链",
         "serviceName": "服务名",
         "note": "4318 是默认的 OTLP HTTP 端口；完整步骤见使用手册「服务监控 → 接入调用链」。",
-        "copy": "复制环境变量"
+        "copy": "复制环境变量",
+        "copied": "已复制",
+        "copyFailed": "复制失败，请手动选中"
       }
     },
     "instancesHint": "实例数来自调用链上报的 service.instance.id",
@@ -152,12 +159,7 @@
       "error_rate": "错误率 {{percent}}%",
       "slow_p99": "P99 延迟 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
-      "metrics_stale": "调用链指标缺失或已停止更新",
-      "liveness_down": "只有存活检查：抓取失败",
-      "liveness_up": "只有存活检查：存活",
-      "liveness_partial": "只有存活检查：部分异常",
-      "liveness_process_seen": "只有日志，看到同名进程在监听端口，但不能据此判断存活",
-      "logs_only": "只有日志，未接入调用链"
+      "metrics_stale": "调用链指标缺失或已停止更新"
     },
     "warnings": {
       "no_trace_metrics": "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链",
@@ -281,8 +283,6 @@
     },
     "detail": {
       "label": "调用链详情",
-      "pick": "从上面的列表里选一条调用链",
-      "notFound": "找不到这条调用链",
       "summary": "总耗时 {{duration}} · {{spans}} · {{services}}",
       "spans_one": "{{count}} 个跨度",
       "spans_other": "{{count}} 个跨度",
@@ -297,10 +297,10 @@
     }
   },
   "errors": {
-    "prometheus_not_configured": "没有配置 Prometheus 的地址，请到「设置 → 数据源」填写",
-    "loki_not_configured": "没有配置 Loki 的地址，请到「设置 → 数据源」填写",
-    "tempo_not_configured": "没有配置 Tempo 的地址，请到「设置 → 数据源」填写",
-    "prometheus_url_invalid": "Prometheus 的地址不合法，请到「设置 → 数据源」修改",
+    "prometheus_not_configured": "没有配置 Prometheus 的地址",
+    "loki_not_configured": "没有配置 Loki 的地址",
+    "tempo_not_configured": "没有配置 Tempo 的地址",
+    "prometheus_url_invalid": "Prometheus 的地址不合法",
     "response_too_large": "结果太大，请缩小时间范围或加筛选条件",
     "query_timeout": "{{source}} 没有在限定时间内返回结果，可以缩短时间范围后重试",
     "source_unreachable": "连不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",

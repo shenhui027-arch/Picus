@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
-import { formatDuration, formatTime, FilterSelect, GrafanaLink, Skeleton, TimeRangePicker, useSiteTimezone, useTimeRange } from './common';
+import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange } from './common';
 import { TraceDetailPanel } from './TraceDetail';
 import { fetchTraceServices, searchTraces, traceSearchLimit } from './tracesApi';
 
@@ -13,7 +13,7 @@ const durationThresholds = [100, 500, 1000, 5000];
 export function TracesPage() {
   const { t } = useTranslation('telemetry');
   const [params, setParams] = useSearchParams();
-  const { range, seconds, setSeconds, refresh } = useTimeRange(Number(params.get('range')) || undefined);
+  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')));
   const timeZone = useSiteTimezone();
   // Bumped by the search button so that searching again with unchanged filters still re-queries.
   const [searchCount, setSearchCount] = useState(0);
@@ -22,6 +22,11 @@ export function TracesPage() {
   const status = params.get('status') ?? '';
   const minDuration = params.get('min') ?? '';
   const traceParam = params.get('trace') ?? '';
+
+  function runSearch() {
+    refresh();
+    setSearchCount(count => count + 1);
+  }
 
   /** Writes a filter into the URL, drops the explicit selection (the first result becomes the default) and re-searches over a fresh window. */
   function updateFilter(key: string, value: string) {
@@ -36,7 +41,8 @@ export function TracesPage() {
   function changeRange(value: number) {
     setSeconds(value);
     const next = new URLSearchParams(params);
-    next.set('range', String(value));
+    if (value === defaultRangeSeconds) next.delete('range');
+    else next.set('range', String(value));
     next.delete('trace');
     setParams(next, { replace: true });
   }
@@ -47,7 +53,7 @@ export function TracesPage() {
     setParams(next, { replace: true });
   }
 
-  const services = useQuery({ queryKey: ['telemetry', 'trace-services', range.start, range.end], queryFn: () => fetchTraceServices(range), staleTime: 30_000, retry: false });
+  const services = useQuery({ queryKey: ['telemetry', 'trace-services', range.start, range.end, searchCount], queryFn: () => fetchTraceServices(range), staleTime: 30_000, retry: false });
   const search = useQuery({
     queryKey: ['telemetry', 'trace-search', range.start, range.end, service, status, minDuration, searchCount],
     queryFn: () => searchTraces(range, { service, status, minDurationMs: minDuration }),
@@ -75,13 +81,7 @@ export function TracesPage() {
         actions={
           <>
             <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
-            <Button
-              variant="primary"
-              onClick={() => {
-                refresh();
-                setSearchCount(count => count + 1);
-              }}
-            >
+            <Button variant="primary" onClick={runSearch}>
               {t('traces.search')}
             </Button>
           </>
@@ -115,20 +115,20 @@ export function TracesPage() {
           {search.isPending ? (
             <div className="p-4"><Skeleton height={160} /></div>
           ) : search.isError ? (
-            <EmptyState tone="bad" title={search.error.message} action={<Button onClick={() => void search.refetch()}>{t('common.retry')}</Button>} />
+            <SourceErrorState error={search.error} onRetry={runSearch} />
           ) : items.length === 0 ? (
             noServices ? (
               <EmptyState
                 title={t('traces.list.noServices')}
                 action={
                   <span className="flex items-center gap-1">
-                    <Button onClick={() => void services.refetch()}>{t('common.refresh')}</Button>
+                    <Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>
                     <InfoTip>{t('traces.list.noServicesHint')}</InfoTip>
                   </span>
                 }
               />
             ) : (
-              <EmptyState title={t('traces.list.noMatch')} action={<Button onClick={() => void search.refetch()}>{t('common.refresh')}</Button>} />
+              <EmptyState title={t('traces.list.noMatch')} action={<Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>} />
             )
           ) : (
             <Table aria-label={t('traces.list.table')} className="min-w-[760px] tabular-nums">
@@ -150,15 +150,16 @@ export function TracesPage() {
                       key={trace.trace_id}
                       selected={selected}
                       tabIndex={0}
+                      data-quiet-focus
                       aria-selected={selected}
                       onClick={() => select(trace.trace_id)}
                       onKeyDown={event => {
-                        if (event.key === 'Enter' || event.key === ' ') {
+                        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                           event.preventDefault();
                           select(trace.trace_id);
                         }
                       }}
-                      className="scroll-mt-9 motion-fast transition-colors"
+                      className="scroll-mt-9 motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
                       <Td className="py-2 text-muted">
                         <Tooltip content={formatTime(trace.start, timeZone, 'date')}><span>{formatTime(trace.start, timeZone, 'time')}</span></Tooltip>
@@ -181,7 +182,7 @@ export function TracesPage() {
         </div>
       </Panel>
 
-      <TraceDetailPanel traceId={selectedId} range={range} />
+      {selectedId && <TraceDetailPanel traceId={selectedId} />}
     </Page>
   );
 }

@@ -3,7 +3,7 @@ import { groupComponents } from './components';
 import type { ServiceComponent } from './servicesApi';
 
 const component = (name: string, more: Partial<ServiceComponent> = {}): ServiceComponent => ({
-  name, environment: '', evidence: ['logs'], liveness: 'unknown', checks: [], reason: '', runtime: '', host_system: false,
+  name, environment: '', evidence: ['logs'], liveness: 'unknown', checks: [], runtime: '', host_system: false,
   places: [], middleware: [], ...more,
 });
 

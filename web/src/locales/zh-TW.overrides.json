@@ -127,5 +127,8 @@
     "import.formats": "支援 Markdown、純文字、Word（.docx）和 PDF",
     "index.offTip": "有 GPU 的環境可以設定向量模型，加上按語意檢索",
     "index.toSettings": "設定向量模型"
+  },
+  "telemetry": {
+    "services.stats.unknown": "其中 {{count}} 個資料缺失"
   }
 }

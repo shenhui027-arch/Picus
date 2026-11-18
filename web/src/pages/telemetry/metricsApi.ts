@@ -71,7 +71,10 @@ export interface ObjectStatus {
 }
 
 export interface Coverage {
+  source?: string;
   error?: string;
+  error_code?: string;
+  error_params?: Record<string, unknown>;
   devices_error?: string;
   objects: ObjectStatus[];
   hosts: HostBinding[];
@@ -99,9 +102,11 @@ export function deviceSelector(coverage: Coverage, deviceId: number, object: 'ho
 /** What the metrics source holds and how each device is found in it, as last probed. */
 export const coverageQuery = { queryKey: ['telemetry', 'capabilities'], queryFn: () => api<Coverage>('/telemetry/capabilities'), staleTime: 60_000, retry: false } as const;
 
+export const refreshCapabilities = () => api<Coverage>('/telemetry/capabilities/refresh', { method: 'POST' });
+
 /** One query over one range; the key is shared, so the same chart on two pages is one request. */
-export const rangeQuery = (query: string, range: TimeRange) => ({
-  queryKey: ['telemetry', 'metrics', 'range', query, range.start, range.end],
+export const rangeQuery = (query: string, range: TimeRange, refreshSeq = 0) => ({
+  queryKey: refreshSeq ? ['telemetry', 'metrics', 'range', query, range.start, range.end, refreshSeq] : ['telemetry', 'metrics', 'range', query, range.start, range.end],
   queryFn: () => fetchRange(query, range),
   staleTime: 30_000,
   retry: false,
