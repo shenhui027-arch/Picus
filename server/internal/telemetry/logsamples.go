@@ -39,6 +39,7 @@ type logSamplesBody struct {
 	End       int64           `json:"end"`
 	Read      int             `json:"read"`
 	Dropped   int             `json:"dropped"`
+	Matched   int             `json:"matched"`
 	Continued int             `json:"continued"`
 	More      bool            `json:"more"`
 }
@@ -269,6 +270,7 @@ func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, _ auth.User)
 			body.Dropped += physicalCounts[i]
 			continue
 		}
+		body.Matched++
 		if len(selected) >= limit {
 			body.More = true
 			continue

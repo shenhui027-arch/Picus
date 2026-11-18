@@ -349,7 +349,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         const taken = (liveRef.current?.live.assistant.steps ?? []).filter(step => step.kind === 'steer').map(step => step.text);
         const unused = steersRef.current.filter(note => !taken.some(text => text.includes(note)));
         steersRef.current = [];
-        if (unused.length > 0) setDraft(current => (current.trim() === '' ? unused.join('\n') : current));
+        // Back in front of whatever is being typed now, so neither is lost.
+        if (unused.length > 0) setDraft(current => [...unused, current.trim()].filter(Boolean).join('\n'));
         setLiveState(null);
         setPending(null);
         setReplacing(null);

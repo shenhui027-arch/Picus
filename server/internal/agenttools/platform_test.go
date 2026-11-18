@@ -221,7 +221,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"log_stats":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
 		"similar_incidents":    {`{"incident_id":12}`},
 		"log_overview":         {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
-		"log_samples":          {`{"id":"T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`, `{"ref":"S1:T-0a1b2c","order":"latest"}`},
+		"log_samples":          {`{"ref":"S0123456789abcdef:T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
 		"service_anomalies":    {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
 		"trace_error_summary":  {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
 		"get_rca_candidates":   {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},

@@ -246,7 +246,7 @@ func readResultSpec() llm.ToolSpec {
 // readResult shares the run's reference sequence; its calls are tool calls like any other.
 func (r *run) readResult(l *loop, call llm.ToolCall) (reply llm.Message, done *result, stop *outcome) {
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
-	r.countToolCall(l)
+	r.toolCalls++
 	var in struct {
 		Ref      string `json:"ref"`
 		Offset   int    `json:"offset"`

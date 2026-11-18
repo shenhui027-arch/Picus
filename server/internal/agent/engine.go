@@ -110,13 +110,9 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	limits := req.Limits.withDefaults(req.Kind)
 	runCtx, cancel := context.WithTimeout(ctx, limits.MaxDuration)
 	defer cancel()
-	deadline, _ := runCtx.Deadline()
-	reserve := min(finalTurnReserve, time.Until(deadline)/5)
-	workCtx, cancelWork := context.WithDeadline(runCtx, deadline.Add(-reserve))
-	defer cancelWork()
 
 	r := &run{
-		e: e, req: req, limits: limits, id: id, callerCtx: ctx, ctx: runCtx, workCtx: workCtx,
+		e: e, req: req, limits: limits, id: id, callerCtx: ctx, ctx: runCtx,
 		full: map[string]string{}, notified: map[string]bool{},
 	}
 	coordinator := r.coordinator()
@@ -125,9 +121,6 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	var texts []string
 	var stopped *outcome
 	for i, p := range req.Prefetch {
-		if r.toolCalls >= maxRunToolCalls || r.workCtx.Err() != nil {
-			break
-		}
 		if _, ok := r.tools[p.Name]; !ok {
 			continue
 		}
@@ -186,7 +179,6 @@ type run struct {
 	id        int64
 	callerCtx context.Context // cancelled when the caller gives up
 	ctx       context.Context // callerCtx with the deadline of the run
-	workCtx   context.Context // deadline before the coordinator's final turn
 
 	tools           map[string]Tool     // fixed at the start, already filtered by role
 	specialistTools map[string][]string // specialist key -> tool names
@@ -209,7 +201,6 @@ type run struct {
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
 type loop struct {
-	closed      bool   // its closing turn (no tools but the final one) was had
 	parent      *int64 // the delegate step a specialist runs under; nil for the coordinator
 	label       string
 	system      string
@@ -231,9 +222,6 @@ type loop struct {
 
 func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) }
 
-// countToolCall charges the coordinator and every specialist against the same budget.
-func (r *run) countToolCall(*loop) { r.toolCalls++ }
-
 // available lists what a loop may call, for a model that called something else.
 func (r *run) available(l *loop) []string {
 	var names []string
@@ -250,7 +238,6 @@ const (
 	msgBadArguments = "调用 %s 的参数没有通过校验，这次没有执行。请逐条改正后重新调用：\n%s\n收到的参数：%s"
 	msgRepeated     = "（提醒：这次运行里你已经第 %d 次用相同的参数调用这个工具，结果不会因此改变。要看早先的结果用 read_result 按引用号取回；或换一种做法，或基于已有的结果给出结论。）"
 	msgBlankCutOff  = "（平台提醒）输出触到长度上限，没有给出内容；请减少思考，直接给出下一步。"
-	msgClosingCalls = "工具调用已到上限或已进入收尾，本次调用没有执行。"
 )
 
 // maxBlankCuts turns in a row cut off at the output limit with neither text nor a call (all of the
@@ -345,7 +332,8 @@ func (r *run) specs(l *loop) []llm.ToolSpec {
 }
 
 // loop runs one agent until it stops calling tools, its final tool passes its check, or the run has
-// to end. The tools loaded during the loop are removed for its final turn.
+// to end. The system prompt stays the same for every turn of the loop; the tools only grow, by what
+// the model loads.
 func (r *run) loop(l *loop) outcome {
 	lastText := ""
 	for {
@@ -360,43 +348,9 @@ func (r *run) loop(l *loop) outcome {
 				return *stop
 			}
 		}
-		if l.parent != nil && r.workCtx.Err() != nil {
-			return outcome{status: StatusCompleted, text: lastText}
-		}
-		finalTurn := r.toolCalls >= maxRunToolCalls || r.workCtx.Err() != nil
-		if finalTurn && l.closed {
-			// The closing turn was had and the run is still going: it ends for what closed it.
-			stop := r.closingStop(l)
-			r.notice(l, stop)
-			return outcome{status: StatusLimit, stop: stop, text: lastText}
-		}
-		l.closed = l.closed || finalTurn
-		modelCtx := r.workCtx
 		specs := r.specs(l)
-		if finalTurn {
-			hint := "（平台提醒）请用已取得的结果直接给出回答，并说明仍缺少的信息。"
-			if l.final != nil {
-				specs = specs[len(specs)-1:] // The final tool is appended last.
-				hint = fmt.Sprintf("（平台提醒）请用已取得的结果调用 %s 提交结论，并说明仍缺少的信息。", l.final.Name)
-			} else {
-				specs = nil
-			}
-			if l.parent == nil {
-				modelCtx = r.ctx
-			}
-			if n := len(l.messages); n > 0 && l.messages[n-1].Role == llm.RoleUser {
-				l.messages[n-1].Text += "\n\n" + hint
-			} else {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: hint, MidTurn: true})
-			}
-		}
 		parts := r.fit(l, l.system, specs)
-		resp, out, ok := r.modelTurn(modelCtx, l, specs, parts, finalTurn)
-		if !ok && !finalTurn && out.status == StatusLimit && out.stop == "" {
-			r.emit(Event{Type: EventRetry, ParentStepID: l.parent, Message: "已进入收尾，将根据已取得的信息作答",
-				Retry: &Retry{Attempt: 1, Max: 1, Discard: true}})
-			continue
-		}
+		resp, out, ok := r.modelTurn(l, specs, parts)
 		// The run's thinking is that of the turn its text comes from (lastText), so that the two go
 		// back together: a failed turn has none, and leaves the last text and its thinking as they
 		// were unless the text of the reply is what it streamed before it failed.
@@ -421,22 +375,21 @@ func (r *run) loop(l *loop) outcome {
 		} else {
 			l.blankCuts = 0
 		}
-		if blank && !finalTurn && l.blankCuts < maxBlankCuts {
+		if blank && l.blankCuts < maxBlankCuts {
 			// All of the output went into thinking: there is nothing to end on, so the model goes on,
 			// told to think less. The turn goes back as any other, its thinking by the replay rules.
 			l.messages = append(l.messages, assistantMessage(resp, nil), llm.Message{Role: llm.RoleUser, Text: msgBlankCutOff, MidTurn: true})
 			continue
 		}
 
-		if len(calls) == 0 || (finalTurn && cutOff(resp)) {
+		if len(calls) == 0 {
 			switch {
 			case cutOff(resp):
 				r.notice(l, StopMaxTokens)
 				return outcome{status: StatusLimit, stop: StopMaxTokens, text: lastText}
 			case l.final != nil:
-				stop := r.closingStop(l)
-				r.notice(l, stop)
-				return outcome{status: StatusLimit, stop: stop, text: lastText}
+				r.notice(l, StopNoFinalAnswer)
+				return outcome{status: StatusLimit, stop: StopNoFinalAnswer, text: lastText}
 			}
 			return outcome{status: StatusCompleted, text: lastText}
 		}
@@ -449,20 +402,16 @@ func (r *run) loop(l *loop) outcome {
 		}
 
 		l.messages = append(l.messages, assistantMessage(resp, calls))
-		if !finalTurn && r.concurrent(l, calls) {
+		if r.concurrent(l, calls) {
 			if out, stopped := r.interrupted(l); stopped {
 				out.text = lastText
 				return out
 			}
-			count := min(len(calls), maxRunToolCalls-r.toolCalls)
-			if r.workCtx.Err() != nil {
-				count = 0
-			}
-			reminders := make([]string, count)
-			for i, call := range calls[:count] {
+			reminders := make([]string, len(calls))
+			for i, call := range calls {
 				reminders[i] = l.repeated(call)
 			}
-			replies, dones, stop := r.callBatch(l, calls[:count])
+			replies, dones, stop := r.callBatch(l, calls)
 			if stop != nil {
 				if stop.text == "" {
 					stop.text = lastText
@@ -480,21 +429,12 @@ func (r *run) loop(l *loop) outcome {
 					l.results = append(l.results, *dones[i])
 				}
 			}
-			for _, call := range calls[count:] {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Text: msgClosingCalls, IsError: true})
-			}
 			continue
 		}
-		rejectedFinal := false
 		for _, call := range calls {
 			if out, stopped := r.interrupted(l); stopped {
 				out.text = lastText
 				return out
-			}
-			isFinal := l.final != nil && call.Name == l.final.Name
-			if !isFinal && (finalTurn || r.toolCalls >= maxRunToolCalls || r.workCtx.Err() != nil) {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Text: msgClosingCalls, IsError: true})
-				continue
 			}
 			reminder := l.repeated(call)
 			var reply llm.Message
@@ -502,13 +442,11 @@ func (r *run) loop(l *loop) outcome {
 			var done *result
 			var stop *outcome
 			switch {
-			case isFinal:
+			case l.final != nil && call.Name == l.final.Name:
 				reply, final, stop = r.callFinal(l, call)
-				rejectedFinal = final == nil
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
 				reply, stop = r.delegate(l, call)
 			case len(l.declared) > 0 && call.Name == LoadToolsName:
-				r.countToolCall(l)
 				reply, stop = r.loadTools(l, call)
 			default:
 				reply, done, stop = r.callTool(l, call)
@@ -531,20 +469,6 @@ func (r *run) loop(l *loop) outcome {
 			if done != nil {
 				done.message = len(l.messages) - 1
 				l.results = append(l.results, *done)
-			}
-		}
-		if finalTurn {
-			switch {
-			case rejectedFinal:
-				return outcome{status: StatusLimit, stop: StopFinalRejected, text: lastText}
-			case l.final != nil:
-				stop := r.closingStop(l)
-				r.notice(l, stop)
-				return outcome{status: StatusLimit, stop: stop, text: lastText}
-			case strings.TrimSpace(resp.Text) == "":
-				return outcome{status: StatusLimit, text: lastText}
-			default:
-				return outcome{status: StatusCompleted, text: lastText}
 			}
 		}
 	}
@@ -579,7 +503,7 @@ func (r *run) interrupted(l *loop) (outcome, bool) {
 // is sent again after a wait (see retry.go): whatever it had streamed is void, and the viewer is
 // told. A request longer than the context is sent once more after older tool results are
 // compressed. ok is false when the run has to end; out then says how.
-func (r *run) modelTurn(ctx context.Context, l *loop, specs []llm.ToolSpec, parts ContextParts, finalTurn bool) (llm.Response, outcome, bool) {
+func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.Response, outcome, bool) {
 	idx, err := r.begin(Step{Kind: StepModel, Name: l.label, ParentStepID: l.parent}, false)
 	if err != nil {
 		return llm.Response{}, r.storeFailed(err), false
@@ -587,15 +511,16 @@ func (r *run) modelTurn(ctx context.Context, l *loop, specs []llm.ToolSpec, part
 	r.turns++
 	started := time.Now()
 	var (
-		resp       llm.Response
-		partial    strings.Builder
-		retries    int
-		unanswered int           // retries sent because the model came back with nothing
-		tooLong    time.Duration // the wait the service asked for, when it was more than we wait
+		resp            llm.Response
+		partial         strings.Builder
+		retries         int
+		unanswered      int // retries sent because the model came back with nothing
+		overflowRetried bool
+		tooLong         time.Duration // the wait the service asked for, when it was more than we wait
 	)
 	for {
 		partial.Reset()
-		resp, err = r.req.Model.Chat(ctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning, InputTokens: l.estimate(parts.total()),
+		resp, err = r.req.Model.Chat(r.ctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning, InputTokens: l.estimate(parts.total()),
 			OnReasoning: func(delta string) { r.emit(Event{Type: EventThinking, Delta: delta, ParentStepID: l.parent}) }},
 			func(delta string) {
 				partial.WriteString(delta)
@@ -607,20 +532,18 @@ func (r *run) modelTurn(ctx context.Context, l *loop, specs []llm.ToolSpec, part
 		if err == nil && !empty {
 			break
 		}
-		if ctx.Err() != nil {
+		if r.ctx.Err() != nil {
 			// Stopped or out of time, after an empty answer too: the turn ends that way, not as done.
-			err = cmp.Or(err, ctx.Err())
+			err = cmp.Or(err, r.ctx.Err())
 			break
 		}
 		if llm.Classify(err).Kind == llm.FailureOverflow {
-			if !r.notified[noticeCompressed] && r.compress(l, &parts, func() bool { return false }) {
+			if !overflowRetried && r.compress(l, &parts, func() bool { return false }) {
+				overflowRetried = true
 				r.emit(Event{Type: EventRetry, ParentStepID: l.parent, Message: "请求超过模型的上下文窗口，已压缩较早的工具结果并重试",
 					Retry: &Retry{Attempt: 1, Max: 1, Discard: true}})
 				continue
 			}
-			break
-		}
-		if finalTurn {
 			break
 		}
 		wait, again, asked := retryWait(err, retries)
@@ -638,8 +561,8 @@ func (r *run) modelTurn(ctx context.Context, l *loop, specs []llm.ToolSpec, part
 			Message: fmt.Sprintf("%s，%s后第 %d 次重试（最多 %d 次）", why, humanDuration(wait.Round(time.Second)), retries, maxRetries),
 			Retry:   &Retry{Attempt: retries, Max: maxRetries, WaitMS: wait.Milliseconds(), Discard: partial.Len() > 0, Empty: empty}})
 		partial.Reset() // void, whatever comes next
-		if !r.e.wait(ctx, wait) {
-			err = cmp.Or(err, ctx.Err())
+		if !r.e.wait(r.ctx, wait) {
+			err = cmp.Or(err, r.ctx.Err())
 			break
 		}
 	}
@@ -663,9 +586,6 @@ func (r *run) modelTurn(ctx context.Context, l *loop, specs []llm.ToolSpec, part
 			step.Error = msgDurationHit
 			r.notice(l, StopMaxDuration)
 			out = outcome{status: StatusLimit, stop: StopMaxDuration, text: step.Text}
-		case ctx.Err() != nil:
-			step.Error = "已进入收尾，提前结束本轮模型请求"
-			out = outcome{status: StatusLimit}
 		default:
 			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "retries", retries, "err", r.e.redact(err.Error(), new(int)))
 			var reason llm.Reason
@@ -796,7 +716,7 @@ type pending struct {
 // carried out: reply then answers it, and stop is set when the run has to end.
 func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message, stop *outcome) {
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
-	r.countToolCall(l)
+	r.toolCalls++
 	tool, inRun := r.tools[call.Name]
 	if !inRun || !l.allows(call.Name) || call.Name == readResultToolName {
 		hint := ""
@@ -950,9 +870,6 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		if stop.status == StatusLimit {
 			step.Error = msgDurationHit
 		}
-	case r.workCtx.Err() != nil && errors.Is(runErr, context.DeadlineExceeded):
-		step.Status, step.Error = StepError, "已进入收尾，工具调用没有返回结果"
-		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, step.Error), true
 	case timedOut:
 		step.Status = StepError
 		step.Error = fmt.Sprintf("工具在 %s 内没有返回", seconds(r.limits.ToolTimeout))
@@ -1060,10 +977,10 @@ func (p panicError) Error() string { return fmt.Sprintf("tool panicked: %v", p.v
 // execute runs a tool under its timeout. It does not wait past the timeout for a tool that ignores
 // its context; the call is abandoned and its result dropped when it finally returns.
 func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool, bool) {
-	if err := r.workCtx.Err(); err != nil {
+	if err := r.ctx.Err(); err != nil {
 		return ToolResult{}, err, false, false // the call never started
 	}
-	tctx, cancel := context.WithTimeout(r.workCtx, r.limits.ToolTimeout)
+	tctx, cancel := context.WithTimeout(r.ctx, r.limits.ToolTimeout)
 	defer cancel()
 	type answer struct {
 		res ToolResult
@@ -1197,7 +1114,7 @@ func (r *run) check(f *FinalTool, args json.RawMessage) (err error) {
 // specialist works within the time of the run and has no allowance of its own; it is done when it
 // answers in text without calling a tool, and that text is its conclusion.
 func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
-	r.countToolCall(l)
+	r.toolCalls++
 	_, schema := delegateSpec(l.specialists)
 	args, refused, stop := r.arguments(l, call, StepDelegate, schema)
 	if refused != nil {
@@ -1400,13 +1317,4 @@ func (r *run) notice(l *loop, reason string) {
 		}
 	}
 	r.emit(Event{Type: EventNotice, Message: message})
-}
-
-// closingStop is why a run that never submitted its conclusion stops: the total time when its
-// closing turn came from the time running out, no final answer otherwise.
-func (r *run) closingStop(l *loop) string {
-	if l.closed && r.workCtx.Err() != nil {
-		return StopMaxDuration
-	}
-	return StopNoFinalAnswer
 }

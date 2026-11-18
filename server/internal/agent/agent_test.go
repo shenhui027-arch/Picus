@@ -508,18 +508,17 @@ func TestMaxDurationStopsAtOnce(t *testing.T) {
 			return ToolResult{}, ctx.Err()
 		},
 	}
-	model := script(use("查日志。", call("query_logql", `{}`)), say("时间到了：日志没查完。"))
+	model := script(use("查日志。", call("query_logql", `{}`)))
 	start := time.Now()
 	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{slow}, Limits: Limits{MaxDuration: 300 * time.Millisecond}})
-	// The time left for the closing turn lets a chat answer with what it has.
-	if res.Status != StatusCompleted || res.Text != "时间到了：日志没查完。" {
+	if res.Status != StatusLimit || res.StopReason != StopMaxDuration {
 		t.Fatalf("result %+v", res)
 	}
-	if time.Since(start) > 5*time.Second || model.calls() != 2 {
+	if time.Since(start) > 5*time.Second || model.calls() != 1 {
 		t.Fatalf("run did not stop at once: %s, %d model calls", time.Since(start), model.calls())
 	}
 	got := steps(t, e, res.RunID)
-	if len(got) != 3 || got[1].Status != StepError || got[2].Kind != StepModel {
+	if len(got) != 2 || got[1].Status != StepError {
 		t.Fatalf("steps %+v", got)
 	}
 }

@@ -30,9 +30,8 @@ type rcaCandidate struct {
 		Peer      string `json:"peer"`
 	} `json:"first_failure"`
 	Supports []struct {
-		TraceIDs    []string `json:"trace_ids"`
-		TemplateIDs []string `json:"template_ids"`
-		SampleRefs  []string `json:"sample_refs"`
+		TraceIDs   []string `json:"trace_ids"`
+		SampleRefs []string `json:"sample_refs"`
 	} `json:"supports"`
 	Against []string `json:"against"`
 }

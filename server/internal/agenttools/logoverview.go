@@ -3,14 +3,18 @@ package agenttools
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/prometheus/prometheus/promql/parser"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -40,9 +44,8 @@ const logOverviewSchema = `{"type":"object","additionalProperties":false,"proper
     "baseline_end":{"type":"string","description":"基线结束时间，RFC3339，不能晚于故障开始。"}
 }}`
 
-const logSamplesSchema = `{"type":"object","additionalProperties":false,"properties":{
-    "ref":{"type":"string","pattern":"^S[1-9][0-9]*:T-[0-9a-f]{6}$","description":"推荐使用 log_overview 返回的 sample_ref 或 get_rca_candidates 返回的 sample_refs 中的一项。"},
-    "id":{"type":"string","pattern":"^T-[0-9a-f]{6}$","description":"旧参数，仅为兼容；按最近一次登记此模板的查询取样。"},
+const logSamplesSchema = `{"type":"object","additionalProperties":false,"required":["ref"],"properties":{
+    "ref":{"type":"string","pattern":"^S[0-9a-f]{16}:T-[0-9a-f]{6}$","description":"使用 log_overview 返回的 sample_ref 或 get_rca_candidates 返回的 sample_refs 中的一项。"},
     "order":{"type":"string","enum":["first","peak","latest"],"default":"first"},
     "limit":{"type":"integer","minimum":1,"maximum":20,"default":5},
     "window":{"type":"string","enum":["fault","baseline"],"default":"fault"}
@@ -625,20 +628,34 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 	fault.values(q)
 	runID, _ := agent.RunID(ctx)
 	key := templateKey{runID: runID, userID: user.ID}
-	t.templates.mu.Lock()
-	t.templates.sequence[key]++
-	seq := t.templates.sequence[key]
-	t.templates.mu.Unlock()
 
 	var resp logRouteOverview
 	if err := t.get(ctx, user, "/api/v1/telemetry/logs/overview", q, &resp); err != nil {
 		return resp, err
 	}
-	prefix := "S" + strconv.FormatUint(seq, 10) + ":"
+
+	// Canonicalize the selector for the reference without changing the query sent to Loki.
+	selector := strings.TrimSpace(scope.Selector)
+	if len(scope.Services) > 0 {
+		names := slices.Clone(scope.Services)
+		slices.Sort(names)
+		selector = logSelector(slices.Compact(names))
+	}
+	if matchers, err := parser.ParseMetricSelector(selector); err == nil {
+		parts := make([]string, 0, len(matchers))
+		for _, matcher := range matchers {
+			parts = append(parts, matcher.String())
+		}
+		slices.Sort(parts)
+		selector = "{" + strings.Join(slices.Compact(parts), ",") + "}"
+	}
+	q.Set("query", selector)
+	queryKey := q.Encode()
 	stamp := t.now()
 	for i := range resp.Templates {
 		item := &resp.Templates[i]
-		item.SampleRef = prefix + item.ID
+		sum := sha256.Sum256([]byte(queryKey + ":" + item.ID))
+		item.SampleRef = fmt.Sprintf("S%x:%s", sum[:8], item.ID)
 		key.ref = item.SampleRef
 		t.templates.put(key,
 			templateEntry{query: item.Query, text: item.Template, fault: fault, baseline: baseline, inserted: stamp})
@@ -996,17 +1013,15 @@ type cachedTemplate struct {
 }
 
 type templateCache struct {
-	mu       sync.Mutex
-	sequence map[templateKey]uint64 // Keys omit the sample reference.
-	items    map[templateKey]*list.Element
-	order    *list.List
+	mu    sync.Mutex
+	items map[templateKey]*list.Element
+	order *list.List
 }
 
 func newTemplateCache() *templateCache {
 	return &templateCache{
-		sequence: make(map[templateKey]uint64),
-		items:    make(map[templateKey]*list.Element),
-		order:    list.New(),
+		items: make(map[templateKey]*list.Element),
+		order: list.New(),
 	}
 }
 
@@ -1025,23 +1040,13 @@ func (c *templateCache) put(key templateKey, entry templateEntry) {
 	}
 }
 
-func (c *templateCache) get(key templateKey, id string, now time.Time) (cachedTemplate, bool) {
+func (c *templateCache) get(key templateKey, now time.Time) (cachedTemplate, bool) {
 	if c == nil {
 		return cachedTemplate{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	element := c.items[key]
-	if key.ref == "" {
-		suffix := ":" + id
-		for e := c.order.Back(); e != nil; e = e.Prev() {
-			k := e.Value.(cachedTemplate).key
-			if k.runID == key.runID && k.userID == key.userID && strings.HasSuffix(k.ref, suffix) {
-				element = e
-				break
-			}
-		}
-	}
 	if element == nil {
 		return cachedTemplate{}, false
 	}
@@ -1058,7 +1063,7 @@ func (t *toolset) logSamples() agent.Tool {
 	return tool("log_samples",
 		brief("按日志概览或根因候选给出的样本引用读取模板原文和 trace_id。", agent.RoleInvestigation),
 		"按来源查询读取日志原文，每行带时间、级别、服务和 trace_id（有的话），并给出 LogQL 和时间窗。"+
-			"优先用 ref，填 log_overview 返回的 sample_ref 或 get_rca_candidates 返回的 sample_refs 中的一项。id 仅为兼容旧调用，只给 id 时按最近一次登记该模板的查询取样。order 默认 first（最早几行），latest 是最新几行，peak 在每段的高峰中按读到的日志行数取样。"+
+			"ref 填 log_overview 返回的 sample_ref 或 get_rca_candidates 返回的 sample_refs 中的一项。order 默认 first（最早几行），latest 是最新几行，peak 在每段的高峰中按匹配模板的样本数选段。"+
 			"window 默认 fault，可选 baseline；limit 默认 5，最多 20。保留原文换行，长行或输出过大时会截断并标明，more 表示还有未返回的行。",
 		logSamplesSchema, t.runLogSamples)
 }
@@ -1074,7 +1079,6 @@ type logSampleLine struct {
 func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
 		Ref    string `json:"ref"`
-		ID     string `json:"id"`
 		Order  string `json:"order"`
 		Limit  *int   `json:"limit"`
 		Window string `json:"window"`
@@ -1082,15 +1086,12 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
 	}
-	if a.Ref == "" && a.ID == "" {
-		return agent.ToolResult{}, userError("请提供样本引用 ref 或模板 id，优先使用 sample_ref 作为 ref")
+	if a.Ref == "" {
+		return agent.ToolResult{}, userError("请提供样本引用 ref，使用查询结果中的 sample_ref")
 	}
 	runID, _ := agent.RunID(ctx)
-	entry, ok := t.templates.get(templateKey{runID: runID, userID: user.ID, ref: a.Ref}, a.ID, t.now())
+	entry, ok := t.templates.get(templateKey{runID: runID, userID: user.ID, ref: a.Ref}, t.now())
 	if !ok {
-		if a.Ref == "" {
-			return agent.ToolResult{}, userError("没有找到模板 %s：模板 id 来自本次运行的查询结果，请先调用 log_overview", a.ID)
-		}
 		return agent.ToolResult{}, userError("没有找到样本引用 %s：请先调用 log_overview，再用该次查询返回的 sample_ref", a.Ref)
 	}
 	_, id, _ := strings.Cut(entry.key.ref, ":")
@@ -1131,12 +1132,12 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 			TraceID string            `json:"trace_id"`
 			Labels  map[string]string `json:"labels"`
 		} `json:"items"`
-		Total   int    `json:"total"`
 		Query   string `json:"query"`
 		Start   int64  `json:"start"`
 		End     int64  `json:"end"`
 		Read    int    `json:"read"`
 		Dropped int    `json:"dropped"`
+		Matched int    `json:"matched"`
 		More    bool   `json:"more"`
 	}
 	merged := resp
@@ -1151,9 +1152,12 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		if err := t.get(ctx, user, "/api/v1/telemetry/logs/samples", q, &part); err != nil {
 			return agent.ToolResult{}, err
 		}
-		if i == 0 || (a.Order == "peak" && part.Read > merged.Read) {
+		if i == 0 || (a.Order == "peak" && part.Matched > merged.Matched) {
 			merged = part
 		} else if a.Order != "peak" {
+			if len(merged.Items) == 0 && len(part.Items) > 0 {
+				merged.Start, merged.End = part.Start, part.End
+			}
 			merged.Items = append(merged.Items, part.Items...)
 			merged.Read += part.Read
 			merged.Dropped += part.Dropped
@@ -1166,7 +1170,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		Ref      string          `json:"ref"`
 		Template string          `json:"template"`
 		LogQL    string          `json:"logql"`
-		Window   *windowOut      `json:"window,omitempty"`
+		Window   windowOut       `json:"window"`
 		Windows  []windowOut     `json:"windows,omitempty"`
 		Order    string          `json:"order"`
 		Returned int             `json:"returned"`
@@ -1175,10 +1179,8 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		Lines    []logSampleLine `json:"lines"`
 	}{
 		ID: id, Ref: entry.key.ref, Template: entry.text, LogQL: resp.Query,
-		Order: a.Order, More: resp.More, Lines: []logSampleLine{},
-	}
-	if len(spans) == 1 || a.Order == "peak" {
-		out.Window = &windowOut{t.formatTime(time.Unix(resp.Start, 0)), t.formatTime(time.Unix(resp.End, 0))}
+		Window: windowOut{t.formatTime(time.Unix(resp.Start, 0)), t.formatTime(time.Unix(resp.End, 0))},
+		Order:  a.Order, More: resp.More, Lines: []logSampleLine{},
 	}
 	if len(spans) > 1 {
 		out.Windows = t.logSpansOut(spans)
@@ -1189,7 +1191,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		out.Note = fmt.Sprintf("logql 多选中了 %d 行不属于这个模板的日志，已略去。", resp.Dropped)
 	}
 	if len(spans) > 1 && a.Order == "peak" {
-		out.Note = appendLogNote(out.Note, "每个基线段单独找高峰，取读到日志行数最多的一段；高峰排序会受读取上限影响。")
+		out.Note = appendLogNote(out.Note, "每个基线段单独找高峰，取匹配模板的样本数最多的一段；高峰排序会受读取上限影响。")
 	}
 	for _, item := range resp.Items {
 		if len(out.Lines) >= limit {
