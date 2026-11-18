@@ -112,7 +112,7 @@
     "name": "Name",
     "expr": "Expression",
     "trial": "Test",
-    "trialCount_one": "{{count}} series currently match",
+    "trialCount_one": "{{count}} series currently matches",
     "trialCount_other": "{{count}} series currently match",
     "trialMore_one": "{{count}} more not shown",
     "trialMore_other": "{{count}} more not shown",

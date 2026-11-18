@@ -40,7 +40,7 @@
     "failed": "Failed",
     "interrupted": "Interrupted",
     "skipped": "Skipped",
-    "cancelled": "Cancelled"
+    "cancelled": "Canceled"
   },
   "stepStatus": {
     "pending": "Pending",
@@ -264,7 +264,7 @@
     "cancelTitle": "Cancel run #{{id}}?",
     "cancelText": "Steps that have not finished will not run; requests it filed that still await approval are withdrawn. Actions already carried out are not rolled back.",
     "cancelConfirm": "Cancel run",
-    "cancelled": "Cancelled run #{{id}}",
+    "cancelled": "Canceled run #{{id}}",
     "cancelFailed": "Could not cancel the run",
     "openVersion": "Open the version this run used",
     "badIncident": "An incident number is a positive whole number, such as #12"
@@ -308,7 +308,7 @@
     "proposal_refused": "The action could not be filed: {{detail}}",
     "rejected": "The approval was rejected",
     "expired": "Nobody decided in time; the request expired",
-    "cancelled": "Cancelled",
+    "cancelled": "Canceled",
     "approval_timeout": "Waiting for approval and execution timed out",
     "action_failed": "The action failed",
     "action_unknown": "The outcome of the action is unknown",

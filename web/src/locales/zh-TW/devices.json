@@ -98,7 +98,7 @@
     "offlineLast": "Edge 離線，沒有當前資料。最後一次採集在 {{time}}。",
     "offlineNever": "Edge 離線，沒有當前資料。還沒有採集過資料。",
     "host": "主機資訊",
-    "interfaces": "網絡卡與 IP",
+    "interfaces": "網路卡與 IP",
     "disks": "磁碟",
     "usageLabel": "{{label}} {{percent}}%",
     "diskAt": "磁碟 {{mountpoint}}",

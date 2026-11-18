@@ -162,9 +162,12 @@
     "skipped": "Not answered",
     "expired": "Expired",
     "trace": {
-      "back": "Traced {{done}} version intervals back from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
-      "forward": "Traced {{done}} version intervals forward from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
-      "more": "Trace {{n}} more versions",
+      "back_one": "Traced {{done}} version interval back from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
+      "back_other": "Traced {{done}} version intervals back from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
+      "forward_one": "Traced {{done}} version interval forward from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
+      "forward_other": "Traced {{done}} version intervals forward from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
+      "more_one": "Trace {{n}} more version",
+      "more_other": "Trace {{n}} more versions",
       "until_found": "Keep tracing until the cause is found",
       "stop": "Stop"
     }

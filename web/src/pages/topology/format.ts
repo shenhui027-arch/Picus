@@ -186,6 +186,8 @@ export function noteText(note: Coded): string {
       return tt('note.targets_invalid', { targets: asList(params.targets) });
     case 'identity_conflict':
       return tt('note.identity_conflict', { ...params, alias_type: word('aliasType', 'alias_type') });
+    case 'probe_summary':
+      return tt('note.probe_summary', { ...params, count: asNumber(params.probed) });
     default:
       return codeText('note', note.code, params);
   }

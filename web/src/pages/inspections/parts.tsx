@@ -102,7 +102,7 @@ export function useReadingNote(): (checkID: string, text: string) => string {
     if (checkID === 'cert' && iso) return t('expiresAt', { time: moment(iso, false) });
     if (checkID === 'time' && iso) return t('edgeClock', { time: moment(iso, true) });
     const load = checkID === 'load' ? text.match(/load1\s+([\d.]+)\s*\/\s*(\d+)/) : null;
-    if (load) return t('load', { load: load[1], cores: load[2] });
+    if (load) return t('load', { load: load[1], cores: load[2], count: Number(load[2]) });
     return text;
   };
 }

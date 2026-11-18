@@ -1,6 +1,6 @@
 {
   "title": "審批",
-  "readOnly": "只讀帳號不能發起或審批動作",
+  "readOnly": "唯讀帳號不能發起或審批動作",
   "retry": "重試",
   "scope": {
     "label": "範圍",
@@ -240,7 +240,7 @@
     "title": "執行輸出",
     "truncated": "已截斷",
     "truncatedMark": "… 輸出過長，後面的部分沒有保留",
-    "hidden": "只讀帳號不能檢視執行輸出",
+    "hidden": "唯讀帳號不能檢視執行輸出",
     "terminalTitle": "會話",
     "mcpTitle": "返回內容"
   },
@@ -276,7 +276,7 @@
     "reject": "拒絕",
     "cancel": "撤回",
     "needsOther": "需要另一位維運批准",
-    "readOnly": "只讀帳號不能審批",
+    "readOnly": "唯讀帳號不能審批",
     "cancelTitle": "撤回這個申請？",
     "cancelText": "撤回後這個申請不會再執行，要執行需重新發起。",
     "cancelled": "已撤回申請",
@@ -400,8 +400,8 @@
   "mcp": {
     "call": "將要呼叫",
     "arguments": "引數",
-    "argsHidden": "只讀帳號不能檢視引數",
-    "contextHidden": "只讀帳號不能檢視提出時的上下文",
+    "argsHidden": "唯讀帳號不能檢視引數",
+    "contextHidden": "唯讀帳號不能檢視提出時的上下文",
     "credentialHidden": "[service credential] 處是該服務自己的憑據，已隱藏；執行時用真實值。",
     "consequence": "批准後平台會按上面的引數呼叫一次外部服務，無法撤銷。",
     "context": "提出時的上下文"
