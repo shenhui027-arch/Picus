@@ -85,8 +85,9 @@ const (
 )
 
 type RestartsListParams struct {
-	Epoch string `json:"epoch"` // of the last answer; "" the first time
-	After uint64 `json:"after"` // the last Seq received under Epoch
+	Epoch string   `json:"epoch"`           // of the last answer; "" the first time
+	After uint64   `json:"after"`           // the last Seq received under Epoch
+	Check []string `json:"check,omitempty"` // tracked object keys to check for deletion
 }
 
 type RestartsList struct {
@@ -99,22 +100,37 @@ type RestartsList struct {
 	// Through is the time before which every record is already buffered. Taking this page and all
 	// following pages catches the server up to Through, even while an observer is replaying history.
 	Through time.Time `json:"through"`
+	// FormThrough is the per-form replay watermark; Pending supplies object-specific holds.
+	FormThrough map[string]time.Time `json:"form_through,omitempty"`
 	// Observers says, per form, whether this Edge can observe it right now.
 	Observers []RestartObserver `json:"observers"`
 	// Gaps are the stretches of this epoch, and of the Edge's downtime before it, in which a form
 	// could not be observed. The whole list every time, newest MaxRestartGaps.
 	Gaps []RestartGap `json:"gaps"`
-	// Removed are objects confirmed deleted during this epoch. The whole list every time,
-	// keeping the newest MaxRestartGaps entries.
+	// Removed includes the newest MaxRestartGaps tracked deletions plus confirmations for Check.
 	Removed []RestartRemoved `json:"removed"`
+	// RemovalChecked means systemd deletions include a check of the unit search paths.
+	RemovalChecked bool `json:"removal_checked,omitempty"`
 	// Pending are objects currently down and still waiting to come back. The whole list every time.
 	Pending []RestartPending `json:"pending"`
+	// Running are tracked objects positively observed running after their form's latest gap.
+	Running []RestartRunning `json:"running,omitempty"`
+	// SelfObjects identifies the Edge's own systemd units even when there are no new records.
+	SelfObjects []string `json:"self_objects,omitempty"`
 }
 
 // RestartPending is an object whose restart has not completed yet.
 type RestartPending struct {
 	Form   string `json:"form"`
 	Object string `json:"object"`
+}
+
+// RestartRunning is the last positive observation of a running object.
+type RestartRunning struct {
+	Form   string    `json:"form"`
+	Object string    `json:"object"`
+	At     time.Time `json:"at"`
+	Since  time.Time `json:"since"`
 }
 
 // RestartRemoved is an object the runtime confirmed no longer exists.

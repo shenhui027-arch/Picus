@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -20,13 +22,14 @@ type unitProps struct {
 	code, status        int
 	restarts            *int
 	activeState, result string
+	gaveUp              *edgeproto.RestartRecord
 }
 
 // unitPoller compares property snapshots without reading the clock or running commands; at is when
 // the snapshot was taken. The first snapshot after loading saved starts is backfill; new units only
 // establish a baseline, as does the first start of a unit that had never run. Unlisted units keep
-// their baselines for 24 hours unless watchUnits confirms their removal first. A give-up without
-// an exit time is dated at, an upper bound.
+// their ordinary baselines for 24 hours. A give-up is kept until the unit starts again or is
+// confirmed removed. A give-up without an exit time is dated at, an upper bound.
 type unitPoller struct {
 	units    map[string]unitProps
 	backfill bool
@@ -43,10 +46,30 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		if !seen {
 			continue
 		}
+		startLimited := unit.activeState == "failed" && (unit.result == "start-limit" || unit.result == "start-limit-hit")
+		newGiveUp := previous.gaveUp != nil && startLimited && unit.exit.After(*previous.gaveUp.DownAt)
+		if previous.gaveUp != nil && !newGiveUp {
+			unit.gaveUp = previous.gaveUp
+			down := *unit.gaveUp.DownAt
+			if unit.activeState == "active" && !unit.start.IsZero() && !unit.start.Before(down.Truncate(time.Second)) {
+				r := *unit.gaveUp
+				up := unit.start
+				if up.Before(down) {
+					up = down
+				}
+				r.UpAt, r.Trigger, r.Restarts = &up, edgeproto.TriggerManual, unit.restarts
+				// The platform fills the original row by down time and keeps its give-up flag.
+				r.GaveUp = false
+				records = append(records, r)
+				unit.gaveUp = nil
+			}
+			next[unit.id] = unit
+			continue
+		}
 		r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit.id, Name: unit.id,
 			Restarts: unit.restarts, Trigger: edgeproto.TriggerUnknown, Reason: edgeproto.ReasonUnknown,
 			Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionCountOnly}
-		if !previous.start.IsZero() && !unit.start.IsZero() && !unit.start.Equal(previous.start) {
+		if !newGiveUp && !previous.start.IsZero() && !unit.start.IsZero() && !unit.start.Equal(previous.start) {
 			up := unit.start
 			r.UpAt = &up
 			// Exit properties must belong to the previous run, not one that started and exited
@@ -89,10 +112,9 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 			}
 			records = append(records, r)
 		}
-		// Saved starts carry no prior ActiveState, so the first snapshot cannot prove a transition.
-		if previous.activeState != "" && previous.activeState != "failed" && unit.activeState == "failed" &&
-			(unit.result == "start-limit" || unit.result == "start-limit-hit") {
-			r.UpAt, r.DownAt = nil, nil
+		// A later exit can prove a new failure even when the preceding state was restored.
+		if startLimited && (previous.activeState != "" || newGiveUp) {
+			r.UpAt = nil
 			r.ExitCode, r.Signal = nil, ""
 			switch unit.code {
 			case 1:
@@ -110,10 +132,12 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 			}
 			r.DownAt, r.Precision = &down, precision
 			records = append(records, r)
+			unit.gaveUp = &r
+			next[unit.id] = unit
 		}
 	}
 	for id, unit := range m.units {
-		if _, listed := next[id]; !listed && at.Sub(unit.seen) <= 24*time.Hour {
+		if _, listed := next[id]; !listed && (unit.gaveUp != nil || at.Sub(unit.seen) <= 24*time.Hour) {
 			next[id] = unit
 		}
 	}
@@ -121,22 +145,27 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 	return records
 }
 
-// unitsGone returns the Ids whose LoadState is not-found. Each fixed systemctl command uses LANG=C,
-// a five-second deadline and at most one hundred units. Any failed batch discards the whole result.
-// Known limit: systemd 219 also reports not-found for some loading errors, such as symlink loops;
-// this check cannot distinguish those errors from a missing unit file.
-func unitsGone(ctx context.Context, units []string) []string {
+// unitsGone confirms missing units and optionally reads which requested units are running.
+// A failed batch discards the whole result.
+func unitsGone(ctx context.Context, units []string, running ...*map[string]edgeproto.RestartRunning) []string {
 	path := journalProgram("systemctl")
 	if path == "" {
 		return nil
 	}
-	var gone []string
+	var gone, unitPaths []string
+	active := map[string]edgeproto.RestartRunning{}
+	pathsRead := false
 	for len(units) > 0 {
 		batch := units[:min(100, len(units))]
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		args := append([]string{"show", "-p", "Id", "-p", "LoadState", "--"}, batch...)
+		args := []string{"show", "--all", "-p", "Id", "-p", "LoadState", "-p", "LoadError", "-p", "FragmentPath"}
+		if len(running) != 0 {
+			args = append(args, "-p", "ActiveState", "-p", "SubState", "-p", "ActiveEnterTimestamp", "-p", "ExecMainStartTimestamp")
+		}
+		args = append(append(args, "--"), batch...)
 		cmd := exec.CommandContext(callCtx, path, args...)
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+		at := time.Now().UTC()
 		data, err := cmd.Output()
 		cancel()
 		if err != nil {
@@ -144,7 +173,9 @@ func unitsGone(ctx context.Context, units []string) []string {
 		}
 		units = units[len(batch):]
 		for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
-			var id, state string
+			var id, state, loadError, fragment, activeState, subState string
+			var since, mainStart time.Time
+			var haveError, haveFragment bool
 			for _, line := range strings.Split(block, "\n") {
 				key, value, _ := strings.Cut(line, "=")
 				switch key {
@@ -152,14 +183,143 @@ func unitsGone(ctx context.Context, units []string) []string {
 					id = value
 				case "LoadState":
 					state = value
+				case "LoadError":
+					loadError, haveError = value, true
+				case "FragmentPath":
+					fragment, haveFragment = value, true
+				case "ActiveState":
+					activeState = value
+				case "SubState":
+					subState = value
+				case "ActiveEnterTimestamp":
+					since = parseUnitTimestamp(value)
+				case "ExecMainStartTimestamp":
+					mainStart = parseUnitTimestamp(value)
 				}
 			}
-			if id != "" && state == "not-found" {
-				gone = append(gone, id)
+			if !restartUnitName(id) {
+				continue
+			}
+			if activeState == "active" && subState == "running" {
+				if mainStart.After(since) {
+					since = mainStart
+				}
+				if !since.IsZero() {
+					active[id] = edgeproto.RestartRunning{At: at, Since: since}
+				}
+			}
+			if haveError && haveFragment && unitLoadMissing(state, loadError, fragment) {
+				if !pathsRead {
+					pathsRead = true
+					pathCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+					cmd := exec.CommandContext(pathCtx, path, "show", "-p", "UnitPath")
+					cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+					out, err := cmd.Output()
+					stop()
+					if err == nil {
+						unitPaths = parseUnitPaths(string(out))
+					}
+				}
+				if len(unitPaths) == 0 {
+					continue
+				}
+				names := []string{id}
+				if base, instance, ok := strings.Cut(id, "@"); ok && instance != ".service" {
+					names = append(names, base+"@.service")
+				}
+				missing := true
+				for _, dir := range unitPaths {
+					for _, name := range names {
+						if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+							missing = false
+							break
+						}
+					}
+					if !missing {
+						break
+					}
+				}
+				if missing {
+					gone = append(gone, id)
+				}
 			}
 		}
 	}
+	if len(running) != 0 {
+		*running[0] = active
+	}
 	return gone
+}
+
+func parseUnitPaths(output string) []string {
+	value, ok := strings.CutPrefix(strings.TrimSpace(output), "UnitPath=")
+	if !ok || strings.ContainsAny(value, "\r\n\t") {
+		return nil
+	}
+	var paths []string
+	for value = strings.TrimLeft(value, " "); value != ""; value = strings.TrimLeft(value, " ") {
+		var token string
+		var err error
+		if value[0] == '"' {
+			token, err = strconv.QuotedPrefix(value)
+			if err != nil {
+				return nil
+			}
+			value = value[len(token):]
+			if value != "" && value[0] != ' ' {
+				return nil
+			}
+			token, err = strconv.Unquote(token)
+		} else {
+			token, value, _ = strings.Cut(value, " ")
+			// Older systemd escapes spaces and backslashes as \xNN in unquoted paths.
+			if strings.ContainsAny(token, "\"'") {
+				return nil
+			}
+			if strings.Contains(token, "\\") {
+				token, err = strconv.Unquote(`"` + token + `"`)
+			}
+		}
+		if err != nil || !filepath.IsAbs(token) || strings.ContainsRune(token, 0) {
+			return nil
+		}
+		paths = append(paths, token)
+	}
+	return paths
+}
+
+func parseUnitTimestamp(value string) time.Time {
+	if value == "" || value == "n/a" {
+		return time.Time{}
+	}
+	// Drop systemctl's timezone abbreviation and interpret wall time in the host's zone.
+	// During the repeated hour at a DST fallback, equal wall seconds cannot be distinguished.
+	if end := strings.LastIndexByte(value, ' '); end >= 0 {
+		value = value[:end]
+	}
+	at, err := time.ParseInLocation("Mon 2006-01-02 15:04:05", value, time.Local)
+	if err != nil {
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
+func unitLoadMissing(loadState, loadError, fragmentPath string) bool {
+	if loadState != "not-found" {
+		return false
+	}
+	// With --all, systemd 219 prints the empty LoadError tuple as a quoted empty message.
+	loadError = strings.TrimSpace(loadError)
+	name, _, _ := strings.Cut(loadError, " ")
+	if loadError != "" && loadError != `""` && name != "org.freedesktop.DBus.Error.FileNotFound" &&
+		name != "org.freedesktop.systemd1.NoSuchUnit" {
+		return false
+	}
+	if fragmentPath == "" {
+		return true
+	}
+	_, err := os.Lstat(fragmentPath)
+	return os.IsNotExist(err)
 }
 
 // watchUnits polls every fifteen seconds when journal access is unavailable. Each fixed systemctl
@@ -168,8 +328,7 @@ func unitsGone(ctx context.Context, units []string) []string {
 // Saved starts recover only the last run per unit across Edge downtime, always with unknown trigger.
 // After a restart, only the persisted baseline can recover records, so it must never advance past
 // records the server has not yet taken. Dirty baselines are saved only when all records were taken.
-// Listed units with LOAD not-found and unlisted units confirmed not-found are reported removed
-// and lose their baselines immediately.
+// Units confirmed missing are reported removed and lose their baselines immediately.
 // Records for the Edge's own systemd unit are marked Self before buffering.
 func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *slog.Logger, why string) {
 	l.mu.Lock()
@@ -180,7 +339,9 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 	l.observe(o)
 	l.hold(edgeproto.FormSystemd, time.Time{})
 
-	starts := store.get().Units
+	saved := store.get()
+	starts := saved.Units
+	ownUnit := selfUnit()
 	m := unitPoller{units: map[string]unitProps{}, backfill: true}
 	// Saved starts have no last-seen time; restored units get a fresh 24-hour retention window.
 	seenAt := time.Now().UTC()
@@ -191,8 +352,13 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		}
 		m.units[id] = unit
 	}
+	for id, record := range saved.systemdGiveUps(ownUnit) {
+		unit := m.units[id]
+		unit.id, unit.seen, unit.gaveUp = id, seenAt, &record
+		m.units[id] = unit
+		l.add(record)
+	}
 	path := journalProgram("systemctl")
-	ownUnit := selfUnit()
 	read := func(args ...string) ([]byte, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -200,46 +366,33 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 		return cmd.Output()
 	}
-	parseTime := func(value string) time.Time {
-		if value == "" || value == "n/a" {
-			return time.Time{}
-		}
-		// Drop systemctl's timezone abbreviation and interpret wall time in the host's zone.
-		// Known limit: during the repeated hour at a DST fallback, starts at the same wall second
-		// cannot be distinguished.
-		if end := strings.LastIndexByte(value, ' '); end >= 0 {
-			value = value[:end]
-		}
-		at, err := time.ParseInLocation("Mon 2006-01-02 15:04:05", value, time.Local)
-		if err != nil {
-			return time.Time{}
-		}
-		return at.UTC()
-	}
 	dirty := false
 	poll := func() error {
 		data, err := read("list-units", "--type=service", "--all", "--no-legend", "--plain")
 		if err != nil {
 			return err
 		}
-		var names, gone []string
+		var names, missing []string
 		listed := map[string]bool{}
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 && !strings.HasSuffix(fields[0], "@.service") {
 				listed[fields[0]] = true
 				if fields[1] == "not-found" {
-					gone = append(gone, fields[0])
+					missing = append(missing, fields[0])
 				} else {
 					names = append(names, fields[0])
 				}
 			}
 		}
+		at := time.Now().UTC()
+		running := map[string]edgeproto.RestartRunning{}
 		var units []unitProps
 		for len(names) > 0 {
 			batch := names[:min(100, len(names))]
 			args := []string{"show", "-p", "Id", "-p", "ExecMainStartTimestamp", "-p", "ExecMainExitTimestamp",
-				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "Result", "--"}
+				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "SubState",
+				"-p", "ActiveEnterTimestamp", "-p", "Result", "--"}
 			data, err := read(append(args, batch...)...)
 			if err != nil {
 				return err
@@ -247,15 +400,17 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			names = names[len(batch):]
 			for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
 				var unit unitProps
+				var subState string
+				var since time.Time
 				for _, line := range strings.Split(block, "\n") {
 					key, value, _ := strings.Cut(line, "=")
 					switch key {
 					case "Id":
 						unit.id = value
 					case "ExecMainStartTimestamp":
-						unit.start = parseTime(value)
+						unit.start = parseUnitTimestamp(value)
 					case "ExecMainExitTimestamp":
-						unit.exit = parseTime(value)
+						unit.exit = parseUnitTimestamp(value)
 					case "ExecMainCode":
 						unit.code, _ = strconv.Atoi(value)
 					case "ExecMainStatus":
@@ -266,34 +421,76 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 						}
 					case "ActiveState":
 						unit.activeState = value
+					case "SubState":
+						subState = value
+					case "ActiveEnterTimestamp":
+						since = parseUnitTimestamp(value)
 					case "Result":
 						unit.result = value
 					}
 				}
 				if unit.id != "" {
 					units = append(units, unit)
+					if unit.activeState == "active" && subState == "running" {
+						if unit.start.After(since) {
+							since = unit.start
+						}
+						if !since.IsZero() {
+							running[unit.id] = edgeproto.RestartRunning{At: at, Since: since}
+						}
+					}
 				}
 			}
 		}
-		var missing []string
 		for id := range m.units {
 			if !listed[id] {
 				missing = append(missing, id)
 			}
 		}
-		at := time.Now().UTC()
-		for _, id := range append(gone, unitsGone(ctx, missing)...) {
+		l.mu.Lock()
+		for id := range l.Running[edgeproto.FormSystemd] {
+			if _, active := running[id]; !active {
+				delete(l.Running[edgeproto.FormSystemd], id)
+			}
+		}
+		l.mu.Unlock()
+		gone := unitsGone(ctx, missing)
+		for _, id := range gone {
 			l.removed(edgeproto.FormSystemd, id, at)
 			delete(m.units, id)
+		}
+		if len(gone) != 0 {
+			if err := store.update(func(st *restartState) {
+				for _, id := range gone {
+					delete(st.JournalGaveUp, id)
+					delete(st.UnitGaveUp, id)
+				}
+			}); err != nil {
+				log.Warn("保存系统服务删除跟踪状态失败", "error", err)
+			}
 		}
 		for _, r := range m.look(at, units) {
 			if r.Source == edgeproto.RestartPassive {
 				r.Ports = showUnit(ctx, r.Object).ports
 			}
 			r.Self = r.Object == ownUnit
+			if r.GaveUp {
+				if err := store.update(func(st *restartState) {
+					if st.UnitGaveUp == nil {
+						st.UnitGaveUp = map[string]edgeproto.RestartRecord{}
+					}
+					st.UnitGaveUp[r.Object] = r
+					delete(st.JournalGaveUp, r.Object)
+				}); err != nil {
+					log.Warn("保存系统服务放弃拉起状态失败", "error", err)
+				}
+			}
 			l.add(r)
 			dirty = true
 		}
+		l.mu.Lock()
+		l.Running[edgeproto.FormSystemd] = running
+		l.mu.Unlock()
 		next := make(map[string]int64, len(m.units))
 		for id, unit := range m.units {
 			if unit.start.IsZero() {
