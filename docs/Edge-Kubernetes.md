@@ -7,7 +7,7 @@ Edge 以 DaemonSet 运行，每个节点一个，上报节点的资产信息。E
 ## 前提
 
 - 平台的 `application.yaml` 里配置了 `server.public_url`（节点访问 Picus 用的地址）；Edge 镜像 `edge.image` 留空时就是 `picus/picus-edge:<版本>`（用了 `--registry` 时带上仓库前缀），即发布包里带的镜像（见 [部署.md](部署.md) 第 16 节）。没配置时下载清单会返回 409（`devices.daemonset_not_configured`）。`server.public_url` 要用节点和集群 DNS 都能解析的名字或 IP；它是 `http://` 时清单会让 Edge 以明文连接，凭据和上报数据明文传输，只应在可信内网里这样用。
-- 集群每个节点都能访问 `server.public_url`（Edge 只出不进），并拿得到 Edge 镜像：发布包里的 `images/picus-edge-<版本>.tar.gz` 就是它（离线镜像包里也有），导入方法见下一节，节点不需要连外网。镜像版本与平台一致。
+- 集群每个节点都能访问 `server.public_url`（Edge 只出不进），并拿得到清单引用的 Edge 镜像。平台发布包和离线镜像包都带有 Edge 镜像，导入方法见下一节。Edge 可以按 [升级](#升级) 一节单独更新。
 - 有权限创建命名空间、Secret、DaemonSet 的 `kubectl`。
 
 ## 离线安装：导入 Edge 镜像
@@ -121,7 +121,18 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 
 ## 升级
 
-平台用 `install.sh upgrade` 升级后，`edge.image` 留空时清单里的镜像自动换成新版本；推到了别的仓库则把 `edge.image` 改成新版本的名字并 `apply`。按上一节导入新版本的 Edge 镜像，重新下载清单，再 `kubectl apply -f picus-edge.yaml`。滚动更新，同一时间最多一个节点的 Edge 重启。
+离线环境先按 [离线安装](#离线安装导入-edge-镜像) 导入新版本的 Edge 镜像。使用带摘要的镜像引用时，先确认节点运行时或内网仓库能按该引用找到镜像。
+
+使用新版本清单时，确认其中的镜像是目标版本，再执行 `kubectl apply -f picus-edge.yaml`。`edge.image` 留空时，平台生成的清单引用该平台发布包附带的 Edge 镜像。需要让平台生成引用指定镜像的清单时，在平台的 `application.yaml` 里设置 `edge.image`，执行 `sh /opt/picus/install.sh apply` 后重新下载清单。
+
+只更新 DaemonSet 镜像时，也可以直接执行：
+
+```bash
+kubectl -n picus-edge set image daemonset/picus-edge edge='picus/picus-edge:<版本>@sha256:<摘要>'
+kubectl -n picus-edge rollout status daemonset/picus-edge
+```
+
+将命名空间、镜像仓库、版本和摘要换成实际值。节点的 hostPath 状态目录 `/var/lib/picus-edge-k8s` 保留设备凭据，Pod 重建后沿用。清单以 `maxUnavailable: 1` 控制滚动更新。主机版流程见 [Edge 升级](部署.md#edge-升级)。
 
 ## 卸载
 

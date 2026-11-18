@@ -1,6 +1,8 @@
 #!/bin/sh
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]]
+# Omit --token when reinstalling an enrolled Edge. To upgrade the binary and keep the existing settings:
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --upgrade [--insecure]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
 # --allow-terminal lets people approved on the platform open an interactive shell here, as
 # --terminal-user (never root, or a member of a group that amounts to root, unless
@@ -39,6 +41,8 @@ set -eu
 SERVER=""
 TOKEN=""
 INSECURE=""
+UPGRADE=""
+INSTALL_ONLY=""
 ALLOW_ACTIONS=""
 ACTION_UNITS=""
 ACTION_CLEAN_DIRS=""
@@ -59,9 +63,14 @@ CONTAINER_SOCKET=""
 RESTART_HOOKS=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --server | --insecure | --upgrade) ;;
+    *) INSTALL_ONLY="$1" ;;
+  esac
+  case "$1" in
     --server) [ $# -ge 2 ] || { echo "--server 需要一个参数" >&2; exit 2; }; SERVER="$2"; shift 2 ;;
     --token) [ $# -ge 2 ] || { echo "--token 需要一个参数" >&2; exit 2; }; TOKEN="$2"; shift 2 ;;
     --insecure) INSECURE=1; shift ;;
+    --upgrade) UPGRADE=1; shift ;;
     --allow-actions) ALLOW_ACTIONS=1; shift ;;
     --action-units) [ $# -ge 2 ] || { echo "--action-units 需要一个参数" >&2; exit 2; }; ACTION_UNITS="$2"; UNITS_GIVEN=1; shift 2 ;;
     --action-clean-dirs) [ $# -ge 2 ] || { echo "--action-clean-dirs 需要一个参数" >&2; exit 2; }; ACTION_CLEAN_DIRS="$2"; DIRS_GIVEN=1; shift 2 ;;
@@ -80,8 +89,12 @@ while [ $# -gt 0 ]; do
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
-if [ -z "$SERVER" ] || [ -z "$TOKEN" ]; then
-  echo "用法：install.sh --server <平台地址> --token <一次性令牌> [--insecure] [--allow-actions] [--action-units <逗号分隔的单元，结尾可用 *>] [--action-clean-dirs <逗号分隔的目录>] [--inspect-cert-targets <逗号分隔的 host:port>] [--allow-terminal --terminal-user <用户> [--terminal-shell <路径>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <MB>] [--terminal-max-window-mb <MB>]] [--collect-containers [--container-socket <路径>]]" >&2
+if [ -z "$SERVER" ]; then
+  echo "用法：install.sh --server <平台地址> [--insecure] --upgrade，或 install.sh --server <平台地址> [--token <一次性令牌>] [安装参数…]" >&2
+  exit 2
+fi
+if [ -n "$UPGRADE" ] && [ -n "$INSTALL_ONLY" ]; then
+  echo "--upgrade 不能与 $INSTALL_ONLY 一起使用。要修改授权或配置，请重新运行安装命令。" >&2
   exit 2
 fi
 if [ -z "$ALLOW_ACTIONS" ] && { [ -n "$UNITS_GIVEN" ] || [ -n "$DIRS_GIVEN" ]; }; then
@@ -220,7 +233,11 @@ fetch_verify() {
 
   TMP=$(mktemp)
   RESTART_BACKUP=""
-  trap 'cleanup_pty_probe; rm -f "$TMP"; if [ -n "$RESTART_BACKUP" ]; then rm -rf "$RESTART_BACKUP"; fi' EXIT
+  if [ -n "$UPGRADE" ]; then
+    trap 'rm -f "$TMP"' EXIT
+  else
+    trap 'cleanup_pty_probe; rm -f "$TMP"; if [ -n "$RESTART_BACKUP" ]; then rm -rf "$RESTART_BACKUP"; fi' EXIT
+  fi
 
   echo "下载 picus-edge（$ARCH）"
   curl -fsSL "$SERVER/api/v1/devices/edge/download/$ARCH" -o "$TMP"
@@ -244,6 +261,25 @@ preflight_plan() {
   if [ ! -d /run/systemd/system ] || ! systemctl show -p Version >/dev/null 2>&1; then
     echo "systemd 管理器未运行或无法连接，无法安装 picus-edge。" >&2
     exit 1
+  fi
+  # Both paths replace the same binary and restart the same unit.
+  (umask 077; : >> /run/picus-edge-install.lock)
+  exec 9>/run/picus-edge-install.lock
+  if ! flock -n 9; then
+    echo "无法锁定 picus-edge 安装目录，请确认 flock 可用且没有其他安装或升级正在运行。" >&2
+    exit 1
+  fi
+  if [ -n "$UPGRADE" ]; then
+    if [ ! -f "$BIN" ] || [ ! -f "$STATE/credential.json" ] ||
+      [ "$(systemctl show -p LoadState picus-edge.service)" != "LoadState=loaded" ]; then
+      echo "找不到 picus-edge 二进制、设备凭据或已加载的服务单元，请先安装 picus-edge。" >&2
+      exit 1
+    fi
+    return
+  fi
+  if [ ! -f "$STATE/credential.json" ] && [ -z "$TOKEN" ]; then
+    echo "未找到设备凭据，首次安装需要 --token <一次性令牌>。" >&2
+    exit 2
   fi
   SYSTEMD_VERSION=$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 }' | sed 's/[^0-9].*//')
   [ -n "$SYSTEMD_VERSION" ] || SYSTEMD_VERSION=0
@@ -982,8 +1018,70 @@ start_selftest() {
   [ -z "$RESTART_NOTE" ] || printf '%s\n' "$RESTART_NOTE"
 }
 
+wait_for_connection() {
+  expected_version=$1
+  restarted_at=$2
+  deadline=$(($(date +%s) + 60))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if [ -f "$STATE/status.json" ] && report=$(cat "$STATE/status.json" 2>/dev/null); then
+      reported_version=$(printf '%s\n' "$report" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+      connected_at=$(printf '%s\n' "$report" | sed -n 's/.*"connected_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+      if [ "$reported_version" = "$expected_version" ] && [ -n "$connected_at" ] &&
+        connected_ns=$(date -u -d "$connected_at" +%s%N 2>/dev/null) && [ "$connected_ns" -gt "$restarted_at" ] &&
+        systemctl is-active --quiet picus-edge.service; then
+        link_status=$(printf '%s\n' "$report" | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+        case "$link_status" in
+          edge_outdated) echo "Edge 已连接，但协议版本低于平台要求（edge_outdated）。" ;;
+          server_outdated) echo "Edge 已连接，但平台协议版本过旧（server_outdated）。" ;;
+        esac
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+upgrade() {
+  old_version=$("$BIN" version)
+  if [ "$(sha256 "$BIN")" = "$GOT" ]; then
+    echo "已是最新版本 $old_version"
+    return
+  fi
+
+  trap 'rm -f "$TMP" "$BIN.new"' EXIT
+  # Create the replacement in the binary's directory so it has the destination's SELinux label.
+  install -m 0755 "$TMP" "$BIN.new"
+  cp -p "$BIN" "$BIN.previous"
+  mv -f "$BIN.new" "$BIN"
+
+  if new_version=$("$BIN" version) && restarted_at=$(date -u +%s%N) &&
+    systemctl restart picus-edge.service && wait_for_connection "$new_version" "$restarted_at"; then
+    echo "已从 $old_version 升级到 $new_version，已重连。上一版本保存在 $BIN.previous。"
+    return
+  fi
+
+  echo "升级后的 Edge 未能确认重连，正在回滚。" >&2
+  if ! mv -f "$BIN.previous" "$BIN"; then
+    echo "无法恢复 $BIN.previous，请手工回滚。" >&2
+    return 1
+  fi
+  systemctl reset-failed picus-edge.service >/dev/null 2>&1 || true
+  if restarted_at=$(date -u +%s%N) && systemctl restart picus-edge.service &&
+    wait_for_connection "$old_version" "$restarted_at"; then
+    echo "已回滚到 $old_version，已重连" >&2
+  else
+    echo "已回滚到 $old_version，但仍未重连，请检查 journalctl -u picus-edge" >&2
+  fi
+  return 1
+}
+
 preflight_plan
 fetch_verify
+if [ -n "$UPGRADE" ]; then
+  upgrade
+  exit 0
+fi
 register
 render_config
 start_selftest
