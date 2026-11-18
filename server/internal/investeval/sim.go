@@ -212,22 +212,17 @@ type knowledgeStub struct {
 }
 
 func (st knowledgeStub) Register(r *httpapi.Router) {
+	start := st.sim.Start
 	through := st.sim.Now
 	if st.now.Before(through) {
 		through = st.now
-	}
-	memory := map[string]bool{}
-	for _, fault := range st.sim.Faults {
-		if fault.Kind == "memory" {
-			memory[fault.Target] = true
-		}
 	}
 	var records []restarts.Record
 	for _, line := range st.sim.Lines {
 		if line.NS > through.UnixNano() {
 			break
 		}
-		if !memory[line.Service] || line.Truth != line.Service+"/start" {
+		if line.Truth != line.Service+"/start" {
 			continue
 		}
 		// The start log names the new instance. The simulator keeps the exit time private.
@@ -243,9 +238,13 @@ func (st knowledgeStub) Register(r *httpapi.Router) {
 		} else {
 			_, instance, _ = strings.Cut(line.Text, " instance=")
 		}
+		slot, ok := st.sim.OOMRestartSlots[instance]
+		if !ok {
+			continue
+		}
 		up := time.Unix(0, line.NS).UTC()
 		records = append(records, restarts.Record{
-			ID: int64(len(records) + 1), ObjectKey: restarts.FormProcess + "/sim/" + instance,
+			ID: int64(len(records) + 1), ObjectKey: restarts.FormProcess + "/sim/" + slot,
 			Form: restarts.FormProcess, Name: instance, Attrs: map[string]any{"service": line.Service, "instance": instance},
 			UpAt: &up, Reason: edgeproto.ReasonOOMKill, Trigger: edgeproto.TriggerAuto, Abnormal: true,
 			Source: edgeproto.RestartBackfill, Precision: edgeproto.PrecisionCountOnly, CreatedAt: up,
@@ -327,6 +326,31 @@ func (st knowledgeStub) Register(r *httpapi.Router) {
 		coverage := restarts.Coverage{State: restarts.CoverageObserved, Missing: []restarts.CoverageGap{}, Through: &through}
 		if idScope && len(objects) == 0 {
 			coverage.State, coverage.Through = restarts.CoverageUnknown, nil
+		} else {
+			if from.Before(start) {
+				gapEnd := start
+				if to.Before(gapEnd) {
+					gapEnd = to
+				}
+				coverage.Missing = append(coverage.Missing, restarts.CoverageGap{
+					Host: "sim", Form: restarts.FormProcess, Reason: "not_observed_yet", From: &from, To: &gapEnd,
+				})
+			}
+			if to.After(through) {
+				gapStart := through
+				if from.After(gapStart) {
+					gapStart = from
+				}
+				coverage.Missing = append(coverage.Missing, restarts.CoverageGap{
+					Host: "sim", Form: restarts.FormProcess, Reason: "not_pulled", From: &gapStart, To: &to,
+				})
+			}
+			switch {
+			case !to.After(start) || !from.Before(through):
+				coverage.State = restarts.CoverageUnobservable
+			case len(coverage.Missing) > 0:
+				coverage.State = restarts.CoveragePartial
+			}
 		}
 		name := strings.ToLower(q.Get("name"))
 		items := []restarts.Record{}
