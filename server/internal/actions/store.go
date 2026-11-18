@@ -162,39 +162,43 @@ type newRequest struct {
 	deviceID                                                                                                     int64
 	incidentID, requestedByID, originID, originAuthorID                                                          *int64
 
+	originStepID string
+	deadline     *time.Time
+
 	external          *MCPCall
 	externalArguments json.RawMessage
 }
 
 func insertRequest(ctx context.Context, db querier, n newRequest) (Request, error) {
+	// Workflow requests use the internal arguments JSON to store their step ID.
 	r, err := scanRequest(db.QueryRow(ctx,
 		`INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source, incident_id,
 		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at, external, external_arguments,
 		     reason_full)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending', now() + make_interval(secs => $17), $18, $19, $20)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending',
+		     LEAST(now() + make_interval(secs => $17), $21::timestamptz), $18,
+		     CASE WHEN $8 = 'workflow' THEN jsonb_build_object('workflow_step_id', $22::text) ELSE $19::jsonb END, $20)
 		 RETURNING `+selectColumns(true),
 		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
 		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds(), n.external, n.externalArguments,
-		n.reasonFull))
+		n.reasonFull, n.deadline, n.originStepID))
 	if err != nil {
 		return r, fmt.Errorf("insert action request: %w", err)
 	}
 	return r, nil
 }
 
-// findPending returns a still-pending request for the same device, action and params. Workflow
-// proposals also require the same requester and version author, including their known ids. Any
-// other proposal (a conversation's, an investigation's) reuses only one filed from that same place:
-// what became of a request goes back to where it was filed (the notice, get_action_status, the
-// report), so a request taken over from elsewhere would leave the second place without word of it.
+// findPending matches the device, action, params and origin of a still-pending request. Workflow
+// requests also match the step, requester and version author, including their known ids.
 func findPending(ctx context.Context, db querier, n newRequest) (Request, bool, error) {
 	r, err := scanRequest(db.QueryRow(ctx, `SELECT `+selectColumns(true)+` FROM action_requests
 		 WHERE status = 'pending' AND expires_at > now() AND device_id = $1 AND action = $2 AND params = $3::jsonb
-		 AND CASE WHEN $4::text = 'workflow' THEN requested_by = $5 AND origin_author = $6
-		     AND requested_by_id IS NOT DISTINCT FROM $7::bigint AND origin_author_id IS NOT DISTINCT FROM $8::bigint
-		 ELSE origin_kind = $9 AND origin_id IS NOT DISTINCT FROM $10::bigint END
+		 AND origin_kind = $9 AND origin_id IS NOT DISTINCT FROM $10::bigint
+		 AND ($4::text <> 'workflow' OR (external_arguments->>'workflow_step_id' = $11
+		     AND requested_by = $5 AND origin_author = $6
+		     AND requested_by_id IS NOT DISTINCT FROM $7::bigint AND origin_author_id IS NOT DISTINCT FROM $8::bigint))
 		 ORDER BY id LIMIT 1 FOR UPDATE`, n.deviceID, n.action, n.params, n.source,
-		n.requestedBy, n.originAuthor, n.requestedByID, n.originAuthorID, n.originKind, n.originID))
+		n.requestedBy, n.originAuthor, n.requestedByID, n.originAuthorID, n.originKind, n.originID, n.originStepID))
 	if errors.Is(err, errNotFound) {
 		return r, false, nil
 	}

@@ -179,6 +179,11 @@ func (e *env) recordWithdraw(_ context.Context, _ pgx.Tx, actor, kind string, id
 	return nil
 }
 
+// recordWithdrawOne records a single-request withdrawal like recordWithdraw; the request counts as withdrawn.
+func (e *env) recordWithdrawOne(ctx context.Context, tx pgx.Tx, actor, kind string, id, _ int64, reason string) (bool, error) {
+	return true, e.recordWithdraw(ctx, tx, actor, kind, id, reason)
+}
+
 func (e *env) withdrawals() []withdrawal {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -213,7 +218,7 @@ func newEnvWith(t *testing.T, mutate func(e *env, d *Deps)) *env {
 	tool := agent.Tool{Name: "get_stat", MinRole: "viewer", Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 		return agent.ToolResult{Content: `{"n":5}`, Summary: "n is 5"}, nil
 	}}
-	deps := Deps{Tools: []agent.Tool{tool}, Actions: e.acts, Notifier: e.notifier, Withdraw: e.recordWithdraw}
+	deps := Deps{Tools: []agent.Tool{tool}, Actions: e.acts, Notifier: e.notifier, Withdraw: e.recordWithdraw, WithdrawOne: e.recordWithdrawOne}
 	if mutate != nil {
 		mutate(e, &deps)
 	}

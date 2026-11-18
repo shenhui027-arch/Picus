@@ -148,6 +148,9 @@ type Origin struct {
 	OnBehalfOfID int64  // 0 = unknown
 	Author       string // username, "" = unknown
 	AuthorID     int64  // 0 = unknown
+
+	StepID   string     // workflow step, if any
+	Deadline *time.Time // workflow step deadline, if any
 }
 
 // requester is who a request is filed for.
@@ -186,8 +189,9 @@ func (m *Module) ProposeFromAI(ctx context.Context, p Proposal, o Origin) (req R
 }
 
 // ProposeFromWorkflow files a candidate for approval on behalf of the run's requester.
-// An identical pending request is reused only for the same requester and version author. Neither
-// person may decide it unless self-approval is enabled.
+// An identical pending request is reused only for the same run, step, requester and version author.
+// The request expires no later than the step deadline. Neither person may decide it unless
+// self-approval is enabled.
 func (m *Module) ProposeFromWorkflow(ctx context.Context, p Proposal, o Origin) (Request, bool, error) {
 	if o.Kind != OriginWorkflow {
 		return Request{}, false, fmt.Errorf("unknown workflow proposal origin %q", o.Kind)
@@ -247,7 +251,7 @@ func (m *Module) Catalog() []actioncatalog.Action { return actioncatalog.List() 
 
 // propose validates p and files it as a pending request. source is "ai", "workflow", or "" to choose between
 // "manual" and "incident". With an automated origin, an identical pending request is returned
-// instead of filing another (existing = true). Workflow reuse also preserves the requester and author.
+// instead of filing another (existing = true).
 func (m *Module) propose(ctx context.Context, p Proposal, who requester, source string, origin *Origin) (Request, bool, error) {
 	action, steps, err := stepsFor(p.Action, p.Params)
 	if err != nil {
@@ -312,6 +316,8 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 			n.originID = &id
 		}
 		if source == "workflow" {
+			n.originStepID = origin.StepID
+			n.deadline = origin.Deadline
 			n.originAuthor = origin.Author
 			if origin.AuthorID != 0 {
 				id := origin.AuthorID
@@ -323,7 +329,7 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 	var existing bool
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		if origin != nil {
-			// Two runs proposing the same thing at once must not both file it.
+			// Serialize the lookup and insert for proposals for the same device and action.
 			key := "action_requests:" + strconv.FormatInt(device.ID, 10) + ":" + action.ID
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
 				return fmt.Errorf("lock proposals: %w", err)
@@ -476,7 +482,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 			return nil
 		}
 		var expired bool
-		if err := tx.QueryRow(ctx, `SELECT $1::timestamptz <= now()`, req.ExpiresAt).Scan(&expired); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT $1::timestamptz <= clock_timestamp()`, req.ExpiresAt).Scan(&expired); err != nil {
 			return fmt.Errorf("check expiry: %w", err)
 		}
 		if expired {
@@ -703,4 +709,27 @@ func (m *Module) forUser(r Request, user auth.User, now time.Time) Request {
 		}
 	}
 	return r
+}
+
+// WithdrawOne is WithdrawByOrigin for one request of the origin: it cancels the request when it is
+// still pending and says whether it did (false: it was decided meanwhile, or is another origin's).
+func WithdrawOne(ctx context.Context, tx pgx.Tx, actor, originKind string, originID, requestID int64, reason string) (bool, error) {
+	rows, err := tx.Query(ctx, `UPDATE action_requests SET status = 'cancelled', decided_by = $3,
+		decided_at = now(), error_code = $4 WHERE id = $5 AND status = 'pending' AND origin_kind = $1 AND origin_id = $2
+		RETURNING `+endedColumns, originKind, originID, actor, reason, requestID)
+	if err != nil {
+		return false, fmt.Errorf("withdraw action request: %w", err)
+	}
+	ended, err := collectEnded(rows)
+	if err != nil {
+		return false, fmt.Errorf("withdraw action request: %w", err)
+	}
+	for _, r := range ended {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "action.cancel", target(r.ID), auditDetail(r, map[string]any{
+			"reason": reason, "requested_by": r.RequestedBy, "origin_kind": originKind, "origin_id": originID,
+		})); err != nil {
+			return false, err
+		}
+	}
+	return len(ended) > 0, nil
 }
