@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Button } from '../../ui';
-import { SeverityBadge } from '../incidents/parts';
+import { incidentTitle, SeverityBadge } from '../incidents/parts';
 import { useDecideJudgment, useJudgments, type Judgment, type Relation } from './api';
 
 const order: Relation[] = ['cause', 'symptom', 'unknown', 'unrelated'];
@@ -11,6 +11,7 @@ const dot: Record<Relation, string> = { cause: 'bg-bad', symptom: 'bg-warn', unk
 /** One judgment: the incident, why, and what a person may do about it. */
 function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number; canOperate: boolean }) {
   const { t } = useTranslation('investigate');
+  const { t: tIncidents } = useTranslation('incidents');
   const decide = useDecideJudgment(reportId);
   const inc = item.incident;
   // A proposal about where the incident is goes stale once someone moved it: no buttons then.
@@ -23,7 +24,7 @@ function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number;
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {inc && <SeverityBadge severity={inc.severity} />}
         <Link to={`/incidents/${item.incident_id}`} className="min-w-0 font-medium text-fg hover:underline">
-          {inc ? inc.title : `#${item.incident_id}`}
+          {inc ? incidentTitle(inc, tIncidents) : `#${item.incident_id}`}
         </Link>
         <span className="text-xs text-dim">#{item.incident_id}{inc?.object ? ` · ${inc.object}` : ''}{!item.in_group && ` · ${t('related.outside')}`}</span>
         {item.effect && <span className="text-xs text-muted">{t(`related.effect.${item.effect}`)}</span>}
@@ -51,6 +52,13 @@ function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number;
 export function RelatedAlerts({ reportId, canOperate, heading }: { reportId: number; canOperate: boolean; heading: (text: string) => ReactNode }) {
   const { t } = useTranslation('investigate');
   const judgments = useJudgments(reportId, true);
+  if (judgments.isError) {
+    return (
+      <p role="alert" className="m-0 text-[13px] text-bad-text">
+        {t('related.loadFailed', { message: judgments.error.message })} <button type="button" className="font-semibold underline" onClick={() => void judgments.refetch()}>{t('retry')}</button>
+      </p>
+    );
+  }
   const items = judgments.data?.items ?? [];
   if (items.length === 0) return null;
   return (

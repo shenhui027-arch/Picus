@@ -225,7 +225,12 @@
     "methods": {
       "label": "接入方式",
       "host": "主机",
-      "kubernetes": "Kubernetes"
+      "kubernetes": "Kubernetes",
+      "upgrade": "主机升级"
+    },
+    "upgrade": {
+      "commandLabel": "Edge 升级命令",
+      "recommended": "平台推荐 Edge {{version}}"
     }
   },
   "errors": {
@@ -417,7 +422,7 @@
     "edgeOutdated": "需要升级 Edge",
     "serverOutdated": "平台版本过旧",
     "upgrade": "可升级到 {{version}}",
-    "upgradeHint": "平台推荐 Edge {{version}}。升级 Edge 不影响平台，见部署文档的 Edge 升级一节。",
+    "upgradeHint": "平台推荐 Edge {{version}}。在「设备接入 → 主机升级」复制升级命令。",
     "host": "主机",
     "capabilities": "能力",
     "listSep": "、",

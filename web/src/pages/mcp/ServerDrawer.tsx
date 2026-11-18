@@ -1,11 +1,11 @@
 import { ChevronRight, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatAgo, formatRecent } from '../../lib/format';
-import { Badge, Button, Drawer, EmptyState, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
+import { formatAgo, formatNumber, formatRecent } from '../../lib/format';
+import { Badge, Button, ConfirmDialog, Drawer, EmptyState, IconButton, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useServerTools, useUpdateTool, type McpServer, type McpTool, type ToolKind } from './api';
-import { Confirm, CopyButton, Expand, IconButton, SearchBox, ServerStatus, SkeletonRows, WriteCount } from './parts';
+import { CopyButton, Expand, SearchBox, ServerStatus, SkeletonRows, WriteCount } from './parts';
 import { addressOf, type ServerActions } from './server';
 import { paramsOf, summaryOf } from './text';
 
@@ -56,9 +56,8 @@ function KindPicker({ value, disabled, onPick }: { value: ToolKind; disabled: bo
   );
 }
 
-function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: number; tool: McpTool; admin: boolean; expanded: boolean; onToggle: () => void }) {
+function ToolRow({ serverID, tool, expanded, onToggle }: { serverID: number; tool: McpTool; expanded: boolean; onToggle: () => void }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'tool' });
-  const { t: tc } = useTranslation('mcp');
   const timezone = useTimezone();
   const update = useUpdateTool(serverID, tool.id);
   const [confirming, setConfirming] = useState(false);
@@ -89,6 +88,7 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
   const save = (input: { enabled: boolean; kind: ToolKind }, onSuccess?: () => void) => update.mutate({ ...input, seen_kind: tool.kind, seen_reconfirm: tool.reconfirm }, { onSuccess });
 
   function pick(kind: ToolKind) {
+    update.reset();
     // Marking a write tool read-only lets the agent call it directly, so it needs a deliberate second step.
     if (kind === 'read') setConfirming(true);
     // A tool that becomes a write tool starts disabled (the server does the same), so it needs its own deliberate enabling.
@@ -97,9 +97,10 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
 
   const enable = (
     <Switch
-      checked={shown.enabled} aria-label={t('enable', { name: tool.name })} disabled={!admin}
+      checked={shown.enabled} aria-label={t('enable', { name: tool.name })}
       onCheckedChange={enabled => {
         if (update.isPending) return;
+        update.reset();
         // Allowing a write tool decides about every later call, so it is asked about.
         if (enabled && write) setConfirmingWrite(true);
         else if (enabled && nowRead) setConfirmingRelabel(true);
@@ -132,37 +133,48 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
           <Params schema={tool.schema} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-panel-2 pt-3 text-xs text-dim">
             <span className="font-medium">{t('marking')}</span>
-            {admin ? <KindPicker value={shown.kind} disabled={update.isPending} onPick={pick} /> : <Badge tone={write ? 'warn' : 'neutral'}>{write ? t('kind.write') : t('kind.read')}</Badge>}
+            <KindPicker value={shown.kind} disabled={update.isPending} onPick={pick} />
             <span>{t('sourceOf', { source: t(`source.${tool.kind_source}`) })}</span>
             {tool.last_called_at && (
               <Tooltip content={formatRecent(tool.last_called_at, timezone)}>
-                <span className="ml-auto">{t('lastCall', { time: formatAgo(tool.last_called_at) })}</span>
+                <span tabIndex={0} className="ml-auto rounded-sm">{t('lastCall', { time: formatAgo(tool.last_called_at) })}</span>
               </Tooltip>
             )}
           </div>
-          {update.isError && <p role="alert" className="ui-reveal text-xs text-bad">{update.error.message}</p>}
+          {update.isError && !confirmingWrite && !confirmingRelabel && !confirming && (
+            <p role="alert" className="ui-reveal text-xs text-bad">{update.error.message}</p>
+          )}
         </div>
       </Expand>
-      <Confirm
-        open={confirmingWrite} title={t('confirmWrite.title', { name: tool.name })} text={t('confirmWrite.text')} confirmLabel={t('confirmWrite.action')} cancelLabel={tc('cancel')} pending={update.isPending} error={update.isError ? update.error.message : undefined}
-        onClose={() => setConfirmingWrite(false)}
+      <ConfirmDialog
+        open={confirmingWrite} onOpenChange={next => { if (!next) { update.reset(); setConfirmingWrite(false); } }}
+        tone="primary" title={t('confirmWrite.title', { name: tool.name })} confirm={t('confirmWrite.action')} pending={update.isPending}
+        error={update.isError ? update.error.message : undefined}
         onConfirm={() => save({ enabled: true, kind: tool.kind }, () => setConfirmingWrite(false))}
-      />
-      <Confirm
-        open={confirmingRelabel} title={t('confirmRelabel.title', { name: tool.name })} text={t('confirmRelabel.text')} confirmLabel={t('confirmRelabel.action')} cancelLabel={tc('cancel')} pending={update.isPending} error={update.isError ? update.error.message : undefined}
-        onClose={() => setConfirmingRelabel(false)}
+      >
+        {t('confirmWrite.text')}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirmingRelabel} onOpenChange={next => { if (!next) { update.reset(); setConfirmingRelabel(false); } }}
+        tone="primary" title={t('confirmRelabel.title', { name: tool.name })} confirm={t('confirmRelabel.action')} pending={update.isPending}
+        error={update.isError ? update.error.message : undefined}
         onConfirm={() => save({ enabled: true, kind: 'read' }, () => setConfirmingRelabel(false))}
-      />
-      <Confirm
-        open={confirming} title={t('confirmRead.title', { name: tool.name })} text={t('confirmRead.text')} confirmLabel={t('confirmRead.action')} cancelLabel={tc('cancel')} pending={update.isPending}
-        onClose={() => setConfirming(false)}
+      >
+        {t('confirmRelabel.text')}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirming} onOpenChange={next => { if (!next) { update.reset(); setConfirming(false); } }}
+        tone="primary" title={t('confirmRead.title', { name: tool.name })} confirm={t('confirmRead.action')} pending={update.isPending}
+        error={update.isError ? update.error.message : undefined}
         onConfirm={() => save({ enabled: tool.enabled, kind: 'read' }, () => setConfirming(false))}
-      />
+      >
+        {t('confirmRead.text')}
+      </ConfirmDialog>
     </li>
   );
 }
 
-function Tools({ server, admin }: { server: McpServer; admin: boolean }) {
+function Tools({ server }: { server: McpServer }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'tools' });
   const { t: tc } = useTranslation('mcp');
   const tools = useServerTools(server.id);
@@ -179,7 +191,9 @@ function Tools({ server, admin }: { server: McpServer; admin: boolean }) {
     <section aria-label={t('title')} className="flex flex-col">
       <div className="flex flex-wrap items-center gap-2 px-5 pb-2.5 pt-4">
         <h3 className="text-[13px] font-semibold">{t('title')}</h3>
-        <span className="text-xs tabular-nums text-dim">{tools.data ? tc('toolsEnabled', { enabled: items.filter(tool => tool.enabled).length, count: tools.data.total }) : server.tool_count}</span>
+        <span className="text-xs tabular-nums text-dim">
+          {tools.data ? tc('toolsEnabled', { enabled: formatNumber(items.filter(tool => tool.enabled).length), count: formatNumber(tools.data.total) }) : formatNumber(server.tool_count)}
+        </span>
         {writeCount > 0 && <WriteCount count={writeCount} />}
         {filterable && (
           <div className="ml-auto flex items-center gap-2">
@@ -202,7 +216,7 @@ function Tools({ server, admin }: { server: McpServer; admin: boolean }) {
         <ul className="m-0 list-none border-b border-panel-2 p-0">
           {shown.map(tool => (
             <ToolRow
-              key={tool.id} serverID={server.id} tool={tool} admin={admin} expanded={expanded === tool.id}
+              key={tool.id} serverID={server.id} tool={tool} expanded={expanded === tool.id}
               onToggle={() => setExpanded(expanded === tool.id ? null : tool.id)}
             />
           ))}
@@ -222,8 +236,8 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** One MCP service: how it is connected, and its tools. */
-export function ServerDrawer({ open, server, admin, actions, testError, onClose }: {
-  open: boolean; server: McpServer | null; admin: boolean; actions: ServerActions; testError: string; onClose: () => void;
+export function ServerDrawer({ open, server, actions, testError, onClose }: {
+  open: boolean; server: McpServer | null; actions: ServerActions; testError: string; onClose: () => void;
 }) {
   const { t } = useTranslation('mcp');
   const timezone = useTimezone();
@@ -238,14 +252,14 @@ export function ServerDrawer({ open, server, admin, actions, testError, onClose 
           <ServerStatus server={server} />
         </span>
       )}
-      actions={server && admin && (
+      actions={server && (
         <>
           <Button size="sm" disabled={busy} onClick={() => actions.test(server)}>
             <RefreshCw size={14} aria-hidden className={busy ? 'animate-spin' : ''} />
             {busy ? t('actions.testing') : t('actions.test')}
           </Button>
           <IconButton label={t('actions.editNamed', { name: server.name })} onClick={() => actions.edit(server)}><Pencil size={15} aria-hidden /></IconButton>
-          <IconButton label={t('actions.removeNamed', { name: server.name })} onClick={() => actions.remove(server)} className="hover:text-bad"><Trash2 size={15} aria-hidden /></IconButton>
+          <IconButton tone="danger" label={t('actions.removeNamed', { name: server.name })} onClick={() => actions.remove(server)}><Trash2 size={15} aria-hidden /></IconButton>
         </>
       )}
     >
@@ -272,7 +286,7 @@ export function ServerDrawer({ open, server, admin, actions, testError, onClose 
             </p>
           )}
           <div className="border-t border-line">
-            <Tools key={server.id} server={server} admin={admin} />
+            <Tools key={server.id} server={server} />
           </div>
         </>
       )}

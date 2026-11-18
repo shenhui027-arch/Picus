@@ -46,6 +46,8 @@
     "retry": "重試",
     "refreshFailed": "重新整理失敗，顯示的是上一次讀到的拓撲",
     "emptyTitle": "還沒有發現任何節點",
+    "neverScannedTitle": "還沒有執行過拓撲發現",
+    "scanNow": "立即掃描",
     "emptyHelp": "服務接入呼叫鏈、主機裝上 Edge、交換機設定 SNMP 後，節點會自動出現。",
     "emptyEdgeLink": "接入機器",
     "emptySnmpLink": "設定 SNMP",
@@ -53,7 +55,7 @@
     "showAll": "看全部"
   },
   "warning": {
-    "status_source_unavailable": "{{source}}讀不到，相關節點的狀態未知",
+    "status_source_unavailable": "{{source}} 讀不到，相關節點的狀態未知",
     "incidentNoMatch": "沒有找到與事件 #{{id}} 有關的節點",
     "incidentNotFound": "事件 #{{id}} 不存在"
   },
@@ -149,7 +151,7 @@
     "members_unhealthy": "{{count}}/{{total}} 個服務異常",
     "snmp_failed": "SNMP 輪詢失敗：{{detail}}",
     "unmanaged": "未納管",
-    "source_unavailable": "{{source}}讀不到",
+    "source_unavailable": "{{source}} 讀不到",
     "replicas_ready": "{{ready}}/{{desired}} 就緒",
     "job_failed": "任務失敗",
     "workload_idle": "副本數為 0",
@@ -171,7 +173,7 @@
     "unknown": "執行時沒報告狀態"
   },
   "container": {
-    "image": "映象",
+    "image": "映像",
     "state": "狀態",
     "runtime": "執行時",
     "pod": "Pod",
@@ -282,7 +284,7 @@
     "clearSelection": "取消選擇",
     "kubeWorkload": "在叢集中檢視",
     "metrics": "指標",
-    "middlewareDetail": "例項詳情",
+    "middlewareDetail": "實例詳情",
     "serviceDetail": "服務詳情"
   },
   "impactCount": {
@@ -298,8 +300,8 @@
     "host_other": "{{count}} 台主機",
     "container_one": "{{count}} 個容器",
     "container_other": "{{count}} 個容器",
-    "network_device_one": "{{count}} 台網絡裝置",
-    "network_device_other": "{{count}} 台網絡裝置",
+    "network_device_one": "{{count}} 台網路裝置",
+    "network_device_other": "{{count}} 台網路裝置",
     "interface_one": "{{count}} 個介面",
     "interface_other": "{{count}} 個介面",
     "nodes_one": "{{count}} 個節點",
@@ -388,7 +390,7 @@
     "secret_unreadable": "已儲存的憑據無法解密",
     "edge_offline": "Edge 離線",
     "edge_outdated": "Edge 版本太舊，不支援轉發 Kubernetes 請求",
-    "edge_not_configured": "Edge 啟動時沒有配置 --kube-api",
+    "edge_not_configured": "Edge 啟動時沒有設定 --kube-api",
     "edge_busy": "Edge 正忙",
     "edge_missing": "轉發的 Edge 已不存在",
     "too_large": "單次應答超出隧道能承載的大小",
@@ -519,8 +521,8 @@
     "relation_exists": "這條關係已經存在",
     "relation_not_found": "關係不存在，可能已被刪除",
     "scan_running": "正在掃描，請稍候",
-    "snmp_profile_not_found": "SNMP 配置不存在",
-    "snmp_name_taken": "已有同名的 SNMP 配置",
+    "snmp_profile_not_found": "SNMP 設定不存在",
+    "snmp_name_taken": "已有同名的 SNMP 設定",
     "snmp_edge_unavailable": "請選擇一台已接入的 Edge 執行掃描",
     "snmp_version_invalid": "SNMP 版本只能是 2c 或 3",
     "snmp_credential_too_long": "憑據太長",

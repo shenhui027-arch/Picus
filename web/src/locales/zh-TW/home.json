@@ -113,6 +113,28 @@
     "less": "收起",
     "system": "系統",
     "schedule": "定時任務",
+    "actors": {
+      "ai": "AI 助手",
+      "workflow": "工作流",
+      "investigator": "自動調查"
+    },
+    "sentence": {
+      "withSubject": "{{actor}} {{what}} {{subject}}",
+      "withoutSubject": "{{actor}} {{what}}",
+      "subjectOnly": "{{what}} {{subject}}"
+    },
+    "action": {
+      "verbs": {
+        "service_restart": "重啟了服務",
+        "files_cleanup": "清理了舊檔案",
+        "diag_collect": "採集了診斷資訊"
+      },
+      "onHost": "{{actor}} 在 {{subject}} {{what}}",
+      "otherOnHost": "{{actor}} 在 {{subject}} 執行了 {{what}}",
+      "otherWithoutHost": "{{actor}} 執行了 {{what}}",
+      "mcpCall": "{{actor}} 呼叫了外部工具",
+      "mcpCallSubject": "{{actor}} 呼叫了外部工具 {{subject}}"
+    },
     "sources": {
       "action": "執行的操作",
       "workflow": "工作流執行",
@@ -126,6 +148,12 @@
       "incident": "因事件運行了工作流",
       "schedule": "運行了工作流",
       "other": "運行了工作流"
+    },
+    "workflowSentence": {
+      "manual": "{{actor}} 手動運行了工作流 {{subject}}",
+      "incident": "{{actor}} 因事件運行了工作流 {{subject}}",
+      "schedule": "{{actor}} 運行了工作流 {{subject}}",
+      "other": "{{actor}} 運行了工作流 {{subject}}"
     },
     "config": {
       "datasource_update": "更新了資料來源",
@@ -185,8 +213,18 @@
       "postmortem_create": "建立了事件復盤",
       "postmortem_confirm": "確認了事件復盤"
     },
+    "configSentence": {
+      "user_role": "{{actor}} 修改了 {{subject}} 的角色",
+      "user_password_reset": "{{actor}} 重置了 {{subject}} 的密碼",
+      "imbot_platform_update": "{{actor}} 更新了 {{subject}} 的 IM 平台設定",
+      "device_enroll": "新主機接入 {{subject}}",
+      "postmortem_create": "{{actor}} 建立了事件 {{subject}} 的復盤",
+      "postmortem_confirm": "{{actor}} 確認了事件 {{subject}} 的復盤"
+    },
     "terminal": {
       "window": "開了遠端終端",
+      "onHost": "{{actor}} 在 {{subject}} 開了遠端終端",
+      "withoutHost": "{{actor}} 開了遠端終端",
       "active": "進行中",
       "ended": "已結束"
     },
@@ -194,6 +232,7 @@
       "online": "Edge 上線",
       "offline": "Edge 離線",
       "scope": "授權範圍變化",
+      "scopeGrants": "授權範圍變化：{{grants}}",
       "grants": {
         "actions": "動作",
         "terminal": "遠端終端",

@@ -38,7 +38,7 @@ export function DialogContent({ title, description, size = 'md', align = 'center
             <Primitive.Title className="text-sm font-semibold">{title}</Primitive.Title>
             {description && <Primitive.Description className="mt-1 text-[13px] leading-5 text-muted">{description}</Primitive.Description>}
           </div>
-          <Primitive.Close aria-label={t('dialog.close')} className="-mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg">
+          <Primitive.Close aria-label={t('dialog.close')} className="motion-fast -mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
             <X size={16} aria-hidden />
           </Primitive.Close>
         </div>
@@ -56,7 +56,7 @@ export function DialogFooter({ children }: { children: ReactNode }) {
  * A yes/no before something that cannot be taken back: the consequence is the description. The
  * confirm button is `danger` unless `tone="primary"` (a reversible but noticeable change).
  */
-export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pending, tone = 'danger', onConfirm }: {
+export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pending, tone = 'danger', error, onConfirm }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -64,12 +64,14 @@ export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pe
   confirm: string;
   pending?: boolean;
   tone?: 'danger' | 'primary';
+  error?: string;
   onConfirm: () => void;
 }) {
   const { t } = useTranslation('ui');
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogContent size="sm" title={title} description={children}>
+        {error && <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{error}</p>}
         <DialogFooter>
           <Button data-autofocus onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
           <Button variant={tone} disabled={pending} onClick={onConfirm}>

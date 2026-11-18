@@ -1,12 +1,12 @@
 import { Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, Page, PageHeader,
-  Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
+  Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, Page, PageHeader,
+  Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { SkeletonRows } from '../mcp/parts';
 import { isUnsaved, useDeleteRule, useAlertRules, useToggleRule, type Rule, type RuleSource } from './api';
@@ -140,41 +140,62 @@ export function AlertRulesPage() {
 
       {loadError && (
         <div className="ui-reveal">
-          <WarningBanner title={t('loadError')}>{errorText(loadError.code, loadError.params, loadError.message)}</WarningBanner>
+          <WarningBanner
+            title={t(items.length === 0 ? 'loadErrorEmpty' : 'loadError')}
+            actions={
+              <>
+                <Button size="sm" disabled={rules.isFetching} onClick={() => void rules.refetch()}>
+                  {rules.isFetching && <Spinner size={13} />}{t('retry')}
+                </Button>
+                {isAdmin && <Link to="/settings/datasources" className={buttonClass({ size: 'sm' })}>{t('datasources')}</Link>}
+              </>
+            }
+          >
+            {errorText(loadError.code, loadError.params, loadError.message)}
+          </WarningBanner>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="relative w-[260px] max-w-full">
-          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-          <Input aria-label={t('filters.search')} placeholder={t('filters.search')} className="pl-8" value={search} onChange={event => setSearch(event.target.value)} />
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="relative w-[260px] max-w-full">
+            <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
+            <Input aria-label={t('filters.search')} placeholder={t('filters.search')} className="pl-8" value={search} onChange={event => setSearch(event.target.value)} />
+          </div>
+          <ToggleChips
+            single aria-label={t('filters.state')} value={[state]} onChange={([next]) => setState(next)}
+            options={stateFilters.map(value => ({
+              value,
+              label: (
+                <>
+                  {t(`filters.states.${value}`)}
+                  <span className={`tabular-nums ${state === value ? 'text-accent-text/80' : 'text-dim'}`}>
+                    {loadError && (value === 'firing' || value === 'pending' || value === 'inactive') ? '—' : counts[value]}
+                  </span>
+                </>
+              ),
+            }))}
+          />
+          <FilterBox label={t('filters.source')}>
+            <Select value={source || any} onValueChange={value => setSource(value === any ? '' : value)}>
+              <SelectTrigger aria-label={t('filters.source')} className={filterTrigger}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={any}>{t('filters.all')}</SelectItem>
+                {sources.map(value => <SelectItem key={value} value={value}>{t(`source.${value}`)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </FilterBox>
+          <FilterBox label={t('filters.level')}>
+            <Select value={level || any} onValueChange={value => setLevel(value === any ? '' : value)}>
+              <SelectTrigger aria-label={t('filters.level')} className={filterTrigger}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={any}>{t('filters.all')}</SelectItem>
+                {severities.map(item => <SelectItem key={item.incident_severity} value={item.incident_severity}>{item.incident_severity} · {item.value}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </FilterBox>
         </div>
-        <ToggleChips
-          single aria-label={t('filters.state')} value={[state]} onChange={([next]) => setState(next)}
-          options={stateFilters.map(value => ({
-            value,
-            label: <>{t(`filters.states.${value}`)}<span className="tabular-nums text-dim">{counts[value]}</span></>,
-          }))}
-        />
-        <FilterBox label={t('filters.source')}>
-          <Select value={source || any} onValueChange={value => setSource(value === any ? '' : value)}>
-            <SelectTrigger aria-label={t('filters.source')} className={filterTrigger}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={any}>{t('filters.all')}</SelectItem>
-              {sources.map(value => <SelectItem key={value} value={value}>{t(`source.${value}`)}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </FilterBox>
-        <FilterBox label={t('filters.level')}>
-          <Select value={level || any} onValueChange={value => setLevel(value === any ? '' : value)}>
-            <SelectTrigger aria-label={t('filters.level')} className={filterTrigger}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={any}>{t('filters.all')}</SelectItem>
-              {severities.map(item => <SelectItem key={item.incident_severity} value={item.incident_severity}>{item.incident_severity} · {item.value}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </FilterBox>
-      </div>
+      )}
 
       <Panel className="overflow-hidden">
         {rules.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={6} /></div>}
@@ -183,7 +204,7 @@ export function AlertRulesPage() {
         )}
         {data && items.length === 0 && (
           <div className="page-enter">
-            <EmptyState title={t('list.empty')} action={canWrite ? <Button size="sm" onClick={create}>{t('create')}</Button> : undefined} />
+            <EmptyState title={t(loadError ? 'list.emptyLoadError' : 'list.empty')} action={canWrite ? <Button size="sm" onClick={create}>{t('create')}</Button> : undefined} />
           </div>
         )}
         {data && items.length > 0 && shown.length === 0 && (

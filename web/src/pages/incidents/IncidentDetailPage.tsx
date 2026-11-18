@@ -16,11 +16,10 @@ import { FlappingBadge, GroupPanel, JoinGroup } from './group';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 
-const kindTone: Record<Exclude<TimelineEntry['kind'], 'system'>, Tone> = { alert: 'bad', human: 'neutral', ai: 'accent' };
+const kindTone: Record<TimelineEntry['kind'], Tone> = { alert: 'bad', human: 'neutral', system: 'neutral', ai: 'accent' };
 
 function KindChip({ kind }: { kind: TimelineEntry['kind'] }) {
   const { t } = useTranslation('incidents');
-  if (kind === 'system') return <span className="inline-block shrink-0 whitespace-nowrap rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 text-dim">{t('detail.kind.system')}</span>;
   return <StatusPill tone={kindTone[kind]}>{t(`detail.kind.${kind}`)}</StatusPill>;
 }
 
@@ -33,9 +32,35 @@ function groupLabels(groupKey: string): Record<string, string> | null {
   return null;
 }
 
+/** The rule and scope/object pairs of Picus's own `obj:[...]` identity key; null for any other key. */
+function identityParts(groupKey: string): string[] | null {
+  if (!groupKey.startsWith('obj:')) return null;
+  try {
+    const value: unknown = JSON.parse(groupKey.slice(4));
+    if (Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string')) return value;
+  } catch { /* shown as it is */ }
+  return null;
+}
+
 function GroupKey({ value }: { value: string }) {
   const labels = groupLabels(value);
-  return labels ? <Labels labels={labels} /> : <span className="break-all font-mono text-xs leading-5">{value}</span>;
+  if (labels) return <Labels labels={labels} />;
+  const parts = identityParts(value);
+  if (parts) {
+    return (
+      <span className="flex flex-wrap gap-1">
+        {parts.map((part, index) => {
+          const eq = part.indexOf('=');
+          return (
+            <span key={`${index}:${part}`} className="max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] leading-5 text-code-fg" title={part}>
+              {eq > 0 ? <>{part.slice(0, eq)}<span className="text-dim">=</span>{part.slice(eq + 1)}</> : part}
+            </span>
+          );
+        })}
+      </span>
+    );
+  }
+  return <span className="font-mono text-xs leading-5 [overflow-wrap:anywhere]">{value}</span>;
 }
 
 function BackLink() {
@@ -50,7 +75,7 @@ function BackLink() {
 /** A disabled button shows no tooltip of its own, so the reason hangs on a focusable wrapper. */
 function WithReason({ reason, children }: { reason: string | null; children: ReactElement }) {
   if (!reason) return children;
-  return <Tooltip content={reason}><span tabIndex={0} className="inline-flex">{children}</span></Tooltip>;
+  return <Tooltip content={reason}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{children}</span></Tooltip>;
 }
 
 /** The actions a person can take on an incident; each is enabled only where its state allows it. */
@@ -77,30 +102,30 @@ function Actions({ incident }: { incident: Incident }) {
   const close = reasonFor(closedReason);
 
   return (
-    <div className="flex flex-wrap items-start gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {confirmingTakeover ? (
-        <span className="ui-reveal inline-flex items-center gap-2 text-[13px]">
+        <span className="ui-reveal inline-flex flex-wrap items-center gap-2 text-[13px]">
           <span className="text-muted">{t('actions.takeoverPrompt', { name: assigneeName(incident) })}</span>
-          <Button disabled={action.isPending} onClick={() => run({ action: 'acknowledge', takeover: true })}>{t('actions.confirmTakeover')}</Button>
-          <Button variant="ghost" onClick={() => setConfirmingTakeover(false)}>{t('actions.cancel')}</Button>
+          <Button size="sm" disabled={action.isPending} onClick={() => run({ action: 'acknowledge', takeover: true })}>{t('actions.confirmTakeover')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirmingTakeover(false)}>{t('actions.cancel')}</Button>
         </span>
       ) : (
         <WithReason reason={ack}>
-          <Button disabled={disabled(ack)} onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}>{takeover ? t('actions.takeover') : t('actions.acknowledge')}</Button>
+          <Button size="sm" disabled={disabled(ack)} onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}>{takeover ? t('actions.takeover') : t('actions.acknowledge')}</Button>
         </WithReason>
       )}
       <WithReason reason={resolve}>
-        <Button variant="success" disabled={disabled(resolve)} onClick={() => run({ action: 'resolve' })}>{t('actions.resolve')}</Button>
+        <Button size="sm" variant="success" disabled={disabled(resolve)} onClick={() => run({ action: 'resolve' })}>{t('actions.resolve')}</Button>
       </WithReason>
       {confirmingClose ? (
-        <span className="ui-reveal inline-flex items-center gap-2 text-[13px]">
+        <span className="ui-reveal inline-flex flex-wrap items-center gap-2 text-[13px]">
           <span className="text-muted">{t('actions.closePrompt')}</span>
-          <Button variant="danger" disabled={action.isPending} onClick={() => run({ action: 'close' })}>{t('actions.confirmClose')}</Button>
-          <Button variant="ghost" onClick={() => setConfirmingClose(false)}>{t('actions.cancel')}</Button>
+          <Button size="sm" variant="danger" disabled={action.isPending} onClick={() => run({ action: 'close' })}>{t('actions.confirmClose')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirmingClose(false)}>{t('actions.cancel')}</Button>
         </span>
       ) : (
         <WithReason reason={close}>
-          <Button disabled={disabled(close)} onClick={() => setConfirmingClose(true)}>{t('actions.close')}</Button>
+          <Button size="sm" disabled={disabled(close)} onClick={() => setConfirmingClose(true)}>{t('actions.close')}</Button>
         </WithReason>
       )}
       {action.isError && <p role="alert" className="basis-full text-[13px] text-bad">{action.error.message}</p>}
@@ -126,9 +151,9 @@ export function IncidentDetailPage() {
 
   if (detail.isPending) {
     return (
-      <div role="status" aria-label={t('detail.loading')} className="flex flex-col gap-3 px-7 py-5">
-        <div className="ui-skeleton h-6 w-72 rounded-md" />
-        <div className="ui-skeleton h-4 w-96 rounded-md" />
+      <div role="status" aria-label={t('detail.loading')} className="flex flex-col gap-3 px-4 py-5 md:px-7">
+        <div className="ui-skeleton h-6 w-72 max-w-full rounded-md" />
+        <div className="ui-skeleton h-4 w-96 max-w-full rounded-md" />
         <div className="ui-skeleton h-40 rounded-[10px]" />
       </div>
     );
@@ -136,12 +161,12 @@ export function IncidentDetailPage() {
   if (detail.isError) {
     const missing = detail.error instanceof ApiError && detail.error.status === 404;
     return (
-      <div className="flex flex-col gap-3 px-7 py-5">
+      <div className="flex flex-col gap-3 px-4 py-5 md:px-7">
         <BackLink />
         <Panel>
           {missing
             ? <EmptyState title={t('detail.notFound')} />
-            : <EmptyState tone="bad" title={t('detail.failed')} action={<Button onClick={() => void detail.refetch()}>{t('detail.retry')}</Button>}>{detail.error.message}</EmptyState>}
+            : <EmptyState tone="bad" title={t('detail.failed')} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('detail.retry')}</Button>}>{detail.error.message}</EmptyState>}
         </Panel>
       </div>
     );
@@ -155,34 +180,34 @@ export function IncidentDetailPage() {
 
   return (
     <div>
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-2.5 border-b border-panel-2 px-7 py-4">
-        <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-1.5">
-          <BackLink />
-          <h1 className="text-lg font-semibold leading-[26px]">{incidentTitle(incident, t)}</h1>
-          <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
-            <SeverityBadge severity={incident.severity} />
-            <IncidentStatusPill status={incident.status} />
-            <span className="text-muted">#{incident.id}</span>
-            {self && <FlappingBadge member={self} />}
-            {incident.object
-              ? <span className="font-mono text-xs text-muted">{incident.rule} · {incident.object}</span>
-              : incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>}
-          </div>
-          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted">
-            <span>{t('detail.service')} <span className="font-mono text-xs text-fg">{incident.service || '—'}</span></span>
-            <span>{t('detail.started')} {formatTime(incident.started_at, timezone)}</span>
-            <span>{t('detail.lastSeen')} {formatAgo(incident.last_seen_at)}</span>
-            <span>{t('detail.alerts', { total: incident.alert_count, firing: incident.firing_count })}</span>
-            <span>{t('detail.assignee')} {assigneeName(incident) ? <span className="text-fg">{assigneeName(incident)}</span> : t('unassigned')}</span>
+      <header className="flex flex-col gap-2 border-b border-panel-2 px-4 py-4 md:px-7">
+        <div><BackLink /></div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+          <h1 className="min-w-0 flex-[1_1_280px] text-xl font-semibold leading-7">{incidentTitle(incident, t)}</h1>
+          <div className="flex flex-wrap items-start gap-2">
+            <Actions key={incident.id} incident={incident} />
+            <JoinGroup incident={incident} group={group} />
+            {subject && <AskAssistant variant="button" subject={subject} />}
+            <Link to={`/topology?incident=${incident.id}`} className={buttonClass({ size: 'sm' })}>
+              <Network size={14} aria-hidden />{t('detail.topology')}
+            </Link>
           </div>
         </div>
-        <Actions incident={incident} />
-        <div className="flex flex-wrap items-center gap-2 self-start pt-[3px]">
-          <JoinGroup incident={incident} group={group} />
-          {subject && <AskAssistant variant="button" subject={subject} />}
-          <Link to={`/topology?incident=${incident.id}`} className={buttonClass({ size: 'sm' })}>
-            <Network size={14} aria-hidden />{t('detail.topology')}
-          </Link>
+        <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
+          <SeverityBadge severity={incident.severity} />
+          <IncidentStatusPill status={incident.status} />
+          <span className="text-muted">#{incident.id}</span>
+          {self && <FlappingBadge member={self} />}
+          {incident.object
+            ? <span className="font-mono text-xs text-muted">{incident.rule} · {incident.object}</span>
+            : incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>}
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted">
+          <span>{t('detail.service')} <span className="font-mono text-xs text-fg">{incident.service || '—'}</span></span>
+          <span>{t('detail.started')} {formatTime(incident.started_at, timezone)}</span>
+          <span>{t('detail.lastSeen')} {formatAgo(incident.last_seen_at)}</span>
+          <span>{t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}</span>
+          <span>{t('detail.assignee')} {assigneeName(incident) ? <span className="text-fg">{assigneeName(incident)}</span> : t('unassigned')}</span>
         </div>
       </header>
 
@@ -208,7 +233,7 @@ export function IncidentDetailPage() {
               {labels.map(([key, value]) => (
                 <div key={key} className="contents">
                   <dt className="font-mono text-xs leading-5 text-muted">{key}</dt>
-                  <dd className="break-all font-mono text-xs leading-5">{value}</dd>
+                  <dd className="font-mono text-xs leading-5 [overflow-wrap:anywhere]">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -238,7 +263,7 @@ function Sections({ incident, children }: { incident: Incident; children: ReactN
   const available = over || existing;
   const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
 
-  if (!available) return <div className="flex flex-col gap-4 px-7 pb-7 pt-5">{children}</div>;
+  if (!available) return <div className="flex flex-col gap-4 px-4 pb-7 pt-5 md:px-7">{children}</div>;
   const select = (value: string) => {
     const next = new URLSearchParams(params);
     if (value === postmortemTab) next.set('tab', value);
@@ -246,7 +271,7 @@ function Sections({ incident, children }: { incident: Incident; children: ReactN
     setParams(next, { replace: true });
   };
   return (
-    <Tabs value={tab} onValueChange={select} className="px-7 pb-7 pt-2">
+    <Tabs value={tab} onValueChange={select} className="px-4 pb-7 pt-2 md:px-7">
       <TabsList>
         <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
         <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} />}</TabsTrigger>

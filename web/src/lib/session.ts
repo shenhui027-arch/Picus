@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api, ApiError, onPasswordChangeRequired } from './api';
+import { api, ApiError, onPasswordChangeRequired, onSessionExpired } from './api';
 import { assistantDock } from './assistantDock';
 
 export interface User {
@@ -29,12 +29,30 @@ const meKey = ['me'];
 const skipKey = ['password-prompt-skipped'];
 const skipStorage = 'picus.skipPasswordPrompt';
 
+function readSkipStorage(): boolean {
+  try { return sessionStorage.getItem(skipStorage) === '1'; } catch { return false; }
+}
+
+function clearSkipStorage() {
+  try { sessionStorage.removeItem(skipStorage); } catch { /* storage off */ }
+}
+
+/** Clears cached data and tab state belonging to the previous session while keeping auth/public queries alive. */
+function resetSessionState(client: QueryClient) {
+  clearSkipStorage();
+  client.setQueryData(skipKey, false);
+  assistantDock.reset();
+  client.removeQueries({
+    predicate: query => query.queryKey[0] !== meKey[0] && query.queryKey[0] !== skipKey[0] && query.queryKey[0] !== 'system-public',
+  });
+}
+
 /** Whether the user dismissed the change-password prompt. Kept for the browser tab, so a reload does not ask again; sign-out forgets it. */
 export function usePasswordPromptSkipped() {
   const client = useQueryClient();
-  const { data: skipped = false } = useQuery({ queryKey: skipKey, queryFn: () => sessionStorage.getItem(skipStorage) === '1', staleTime: Infinity });
+  const { data: skipped = false } = useQuery({ queryKey: skipKey, queryFn: readSkipStorage, staleTime: Infinity });
   const skip = () => {
-    sessionStorage.setItem(skipStorage, '1');
+    try { sessionStorage.setItem(skipStorage, '1'); } catch { /* storage off */ }
     client.setQueryData(skipKey, true);
   };
   return [skipped, skip] as const;
@@ -48,7 +66,11 @@ export function useMe() {
       try {
         return await api<User>('/auth/me');
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return null;
+        if (error instanceof ApiError && error.status === 401) {
+          clearSkipStorage();
+          assistantDock.reset();
+          return null;
+        }
         throw error;
       }
     },
@@ -61,7 +83,10 @@ export function useLogin() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (credentials: { username: string; password: string }) => api<User>('/auth/login', { method: 'POST', body: credentials }),
-    onSuccess: (user) => client.setQueryData(meKey, user),
+    onSuccess: user => {
+      resetSessionState(client);
+      client.setQueryData(meKey, user);
+    },
   });
 }
 
@@ -73,10 +98,7 @@ export function useLogout() {
     // signed-out, because the app is watching it to decide between the console and the login page.
     onSuccess: () => {
       client.setQueryData(meKey, null);
-      sessionStorage.removeItem(skipStorage);
-      // The drawer's conversation belongs to the account that just left.
-      assistantDock.reset();
-      client.removeQueries({ predicate: query => query.queryKey[0] !== meKey[0] });
+      resetSessionState(client);
     },
   });
 }
@@ -96,6 +118,15 @@ export function useChangePassword() {
  */
 export function followPasswordChangeRequired(client: QueryClient) {
   return onPasswordChangeRequired(() => client.setQueryData<User | null>(meKey, user => (user ? { ...user, must_change_password: true } : user)));
+}
+
+/** Returns to the login page and clears the ended session's cache whenever an API call reports an expired session. */
+export function followSessionExpired(client: QueryClient) {
+  return onSessionExpired(() => {
+    if (!client.getQueryData<User | null>(meKey)) return;
+    client.setQueryData(meKey, null);
+    resetSessionState(client);
+  });
 }
 
 export interface ComponentStatus {

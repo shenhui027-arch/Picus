@@ -46,6 +46,8 @@
     "retry": "重试",
     "refreshFailed": "刷新失败，显示的是上一次读到的拓扑",
     "emptyTitle": "还没有发现任何节点",
+    "neverScannedTitle": "还没有运行过拓扑发现",
+    "scanNow": "立即扫描",
     "emptyHelp": "服务接入调用链、主机装上 Edge、交换机配置 SNMP 后，节点会自动出现。",
     "emptyEdgeLink": "接入机器",
     "emptySnmpLink": "配置 SNMP",
@@ -53,7 +55,7 @@
     "showAll": "看全部"
   },
   "warning": {
-    "status_source_unavailable": "{{source}}读不到，相关节点的状态未知",
+    "status_source_unavailable": "{{source}} 读不到，相关节点的状态未知",
     "incidentNoMatch": "没有找到与事件 #{{id}} 有关的节点",
     "incidentNotFound": "事件 #{{id}} 不存在"
   },
@@ -149,7 +151,7 @@
     "members_unhealthy": "{{count}}/{{total}} 个服务异常",
     "snmp_failed": "SNMP 轮询失败：{{detail}}",
     "unmanaged": "未纳管",
-    "source_unavailable": "{{source}}读不到",
+    "source_unavailable": "{{source}} 读不到",
     "replicas_ready": "{{ready}}/{{desired}} 就绪",
     "job_failed": "任务失败",
     "workload_idle": "副本数为 0",

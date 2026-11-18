@@ -4,13 +4,14 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, toast, Tooltip } from '../../ui';
-import { Chat } from './Chat';
+import { Chat, type ChatHeader } from './Chat';
+import { HistoryMenu } from './HistoryMenu';
 import { useCompactConversation, useDeleteConversation, useRenameConversation } from './api';
 
 const iconButton = 'grid size-7 place-items-center rounded-md motion-fast transition-colors';
 
 /** Title, rename and delete of the open conversation. */
-function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string | undefined; title: string; busy: boolean; onDeleted: () => void; onBeforeDelete: () => void }) {
+function TitleBar({ id, title, busy, canNew, onNew, onDeleted, onBeforeDelete }: ChatHeader & { onDeleted: () => void }) {
   const { t } = useTranslation('assistant');
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
@@ -75,7 +76,7 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
         </form>
       ) : (
         <>
-          <h1 className="m-0 min-w-0 truncate text-base font-semibold leading-6">{title}</h1>
+          <h1 className="m-0 min-w-0 truncate text-xl font-semibold leading-7">{title}</h1>
           {id !== undefined && !confirming && (
             <span className="flex items-center gap-0.5">
               <Tooltip content={t('title.rename')}>
@@ -150,8 +151,10 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
           )}
         </>
       )}
-      <span className="ml-auto" />
-      <Button onClick={() => navigate('/assistant')}>{t('newConversation')}</Button>
+      <span className="ml-auto flex items-center gap-1.5">
+        <HistoryMenu currentId={id} onOpen={next => navigate(`/assistant/${next}`)} />
+        {canNew && <Button onClick={onNew}>{t('newConversation')}</Button>}
+      </span>
     </header>
   );
 }

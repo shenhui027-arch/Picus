@@ -159,6 +159,34 @@ function GrantOptions({ grants, onChange }: { grants: Grants; onChange: (grants:
   );
 }
 
+/** The command that upgrades an enrolled host's Edge in place: no token, grants and credential kept. */
+function UpgradeCommand() {
+  const { t } = useTranslation('devices');
+  const recommended = useDevices().data?.recommended_edge;
+  const [copyFailed, setCopyFailed] = useState(false);
+  const origin = window.location.origin;
+  const insecure = window.location.protocol === 'http:';
+  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --upgrade${insecure ? ' --insecure' : ''}`;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyFailed(false);
+      toast({ title: t('edge.copied'), tone: 'ok' });
+    } catch {
+      setCopyFailed(true);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3 px-4 py-3.5">
+      {insecure && <WarningBanner title={t('edge.insecureTitle')}>{t('edge.insecureBody')}</WarningBanner>}
+      <pre tabIndex={0} aria-label={t('edge.upgrade.commandLabel')} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{command}</pre>
+      {recommended && <p className="text-[13px] text-muted">{t('edge.upgrade.recommended', { version: recommended })}</p>}
+      {copyFailed && <p role="alert" className="text-[13px] text-warn">{t('edge.copyFailed')}</p>}
+      <div className="flex flex-wrap gap-2"><Button variant="primary" onClick={() => void copy()}>{t('edge.copy')}</Button></div>
+    </div>
+  );
+}
+
 /** Enrollment of new machines: the install command with a one-time token, and a count of what is already enrolled. */
 export function EdgeSection() {
   const { t } = useTranslation('devices');
@@ -200,6 +228,7 @@ export function EdgeSection() {
           <TabsList aria-label={t('edge.methods.label')} className="px-3">
             <TabsTrigger value="host" className="motion-fast transition-colors">{t('edge.methods.host')}</TabsTrigger>
             <TabsTrigger value="kubernetes" className="motion-fast transition-colors">{t('edge.methods.kubernetes')}</TabsTrigger>
+            <TabsTrigger value="upgrade" className="motion-fast transition-colors">{t('edge.methods.upgrade')}</TabsTrigger>
           </TabsList>
           <TabsContent value="host" className="pt-0">
             <div className="flex flex-col gap-3 px-4 py-3.5">
@@ -221,6 +250,7 @@ export function EdgeSection() {
             </div>
           </TabsContent>
           <TabsContent value="kubernetes" className="pt-0"><KubernetesInstall /></TabsContent>
+          <TabsContent value="upgrade" className="pt-0"><UpgradeCommand /></TabsContent>
         </Tabs>
       </Panel>
 

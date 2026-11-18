@@ -1,10 +1,10 @@
+import type { TFunction } from 'i18next';
 import { Minus, Plus } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Switch, Tabs, TabsList, TabsTrigger, Textarea } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, Field, IconButton, InfoTip, Input, Switch, Tabs, TabsList, TabsTrigger, Textarea } from '../../ui';
 import { useConnectServer, useCreateServer, useUpdateServer, type McpServer, type Transport } from './api';
-import { IconButton } from './parts';
 
 interface Pair {
   id: number;
@@ -12,31 +12,49 @@ interface Pair {
   value: string;
 }
 
+const maxNameRunes = 60;
+const maxArgs = 32;
+const maxEntries = 20;
+const maxValueBytes = 4096;
+const headerNamePattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const reservedHeaders = new Set([
+  'host', 'content-length', 'content-type', 'accept', 'transfer-encoding', 'connection', 'mcp-session-id', 'mcp-protocol-version',
+]);
+const byteLength = (text: string) => new TextEncoder().encode(text).length;
+
 /** Editable key/value rows for credentials. Stored values are never shown, so rows always start empty. */
-function PairList({ label, keyLabel, keyPlaceholder, valueLabel, pairs, onChange, disabled }: {
-  label: string; keyLabel: string; keyPlaceholder?: string; valueLabel: string; pairs: Pair[]; onChange: (pairs: Pair[]) => void; disabled: boolean;
+function PairList({ label, keyLabel, keyPlaceholder, valueLabel, pairs, invalidIDs, error, onChange, disabled }: {
+  label: string; keyLabel: string; keyPlaceholder?: string; valueLabel: string; pairs: Pair[];
+  invalidIDs?: ReadonlySet<number>; error?: string; onChange: (pairs: Pair[]) => void; disabled: boolean;
 }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'dialog' });
   const nextID = useRef(1);
   const set = (id: number, patch: Partial<Pair>) => onChange(pairs.map(pair => (pair.id === id ? { ...pair, ...patch } : pair)));
   return (
-    <fieldset className="flex flex-col gap-1.5 disabled:opacity-60" disabled={disabled}>
-      <legend className="mb-1.5 text-[13px] font-medium">{label}</legend>
-      {pairs.map(pair => (
-        <div key={pair.id} className="flex items-center gap-2">
-          <Input
-            aria-label={keyLabel} autoComplete="off" value={pair.key} onChange={event => set(pair.id, { key: event.target.value })}
-            placeholder={keyPlaceholder ?? keyLabel} className="flex-[2_1_0] font-mono"
-          />
-          <Input
-            aria-label={valueLabel} type="password" autoComplete="off" value={pair.value} onChange={event => set(pair.id, { value: event.target.value })}
-            placeholder={valueLabel} className="flex-[3_1_0]"
-          />
-          <IconButton label={t('removeRow')} onClick={() => onChange(pairs.length === 1 ? [{ ...pair, key: '', value: '' }] : pairs.filter(item => item.id !== pair.id))}>
-            <Minus size={15} aria-hidden />
-          </IconButton>
-        </div>
-      ))}
+    <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0 disabled:opacity-60" disabled={disabled}>
+      <legend className="mb-1.5 p-0 text-[13px] font-medium">{label}</legend>
+      {pairs.map(pair => {
+        const bad = !disabled && invalidIDs?.has(pair.id);
+        return (
+          <div key={pair.id} className="flex items-center gap-2">
+            <Input
+              aria-label={keyLabel} aria-invalid={bad || undefined} autoComplete="off" value={pair.key}
+              onChange={event => set(pair.id, { key: event.target.value })}
+              placeholder={keyPlaceholder ?? keyLabel} className={`flex-[2_1_0] font-mono ${bad && !pair.key.trim() ? 'border-bad' : ''}`}
+            />
+            <Input
+              aria-label={valueLabel} aria-invalid={bad || undefined} type="password" autoComplete="off" value={pair.value}
+              onChange={event => set(pair.id, { value: event.target.value })}
+              placeholder={valueLabel} className={`flex-[3_1_0] ${bad && !pair.value ? 'border-bad' : ''}`}
+            />
+            <IconButton label={t('removeRow')} onClick={() => onChange(pairs.length === 1 ? [{ ...pair, key: '', value: '' }] : pairs.filter(item => item.id !== pair.id))}>
+              <Minus size={15} aria-hidden />
+            </IconButton>
+          </div>
+        );
+      })}
+      {!disabled && error && <p role="alert" className="ui-reveal m-0 text-xs text-bad">{error}</p>}
       <div>
         <Button size="sm" variant="ghost" aria-label={t('addRowNamed', { name: label })} onClick={() => onChange([...pairs, { id: nextID.current++, key: '', value: '' }])} className="-ml-2">
           <Plus size={14} aria-hidden />{t('addRow')}
@@ -46,7 +64,59 @@ function PairList({ label, keyLabel, keyPlaceholder, valueLabel, pairs, onChange
   );
 }
 
-const toRecord = (pairs: Pair[]) => Object.fromEntries(pairs.filter(pair => pair.key.trim() !== '').map(pair => [pair.key.trim(), pair.value]));
+function validatePairs(pairs: Pair[], transport: Transport, t: TFunction<'mcp'>): { record: Record<string, string>; error?: string; badIDs: Set<number> } {
+  const filled = pairs.filter(pair => pair.key.trim() !== '' || pair.value !== '');
+  const badIDs = new Set<number>();
+  if (filled.length > maxEntries) return { record: {}, error: t('dialog.tooManyPairs'), badIDs };
+  const seen = new Set<string>();
+  const record: Record<string, string> = {};
+  for (const pair of filled) {
+    const key = pair.key.trim();
+    if (!key || pair.value === '') {
+      badIDs.add(pair.id);
+      return { record: {}, error: t('dialog.pairIncomplete'), badIDs };
+    }
+    const normalized = transport === 'http' ? key.toLowerCase() : key;
+    if (seen.has(normalized)) {
+      badIDs.add(pair.id);
+      return { record: {}, error: t('dialog.pairDuplicate', { name: key }), badIDs };
+    }
+    seen.add(normalized);
+    if (transport === 'http') {
+      if (reservedHeaders.has(normalized)) {
+        badIDs.add(pair.id);
+        return { record: {}, error: t('dialog.reservedHeader', { name: key }), badIDs };
+      }
+      if (!headerNamePattern.test(key)) {
+        badIDs.add(pair.id);
+        return { record: {}, error: t('dialog.badHeaderName', { name: key }), badIDs };
+      }
+    } else if (!envNamePattern.test(key)) {
+      badIDs.add(pair.id);
+      return { record: {}, error: t('dialog.badEnvName', { name: key }), badIDs };
+    }
+    if (byteLength(pair.value) > maxValueBytes || /[\x00\r\n]/.test(pair.value)) {
+      badIDs.add(pair.id);
+      return { record: {}, error: t('dialog.badPairValue', { name: key }), badIDs };
+    }
+    record[key] = pair.value;
+  }
+  return { record, badIDs };
+}
+
+function validateHttpUrl(raw: string, t: TFunction<'mcp'>): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed || byteLength(trimmed) > 2048) return t('dialog.badUrl');
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return t('dialog.badUrl');
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.host) return t('dialog.badUrl');
+  if (parsed.username || parsed.password) return t('dialog.urlHasUser');
+  return undefined;
+}
 
 /** HTTP or a local process. */
 function TransportPicker({ value, stdioAllowed, onChange }: { value: Transport; stdioAllowed: boolean; onChange: (transport: Transport) => void }) {
@@ -68,13 +138,17 @@ function TransportPicker({ value, stdioAllowed, onChange }: { value: Transport; 
 }
 
 /** Adds an MCP service, or edits one; after saving it connects once and shows how that went. */
-export function ServerDialog({ open, server, stdioAllowed, onDone }: { open: boolean; server?: McpServer; stdioAllowed: boolean; onDone: () => void }) {
+export function ServerDialog({ open, server, stdioAllowed, onSaved, onDone }: {
+  open: boolean; server?: McpServer; stdioAllowed: boolean; onSaved?: (id: number) => void; onDone: () => void;
+}) {
   const { t } = useTranslation('mcp');
   const create = useCreateServer();
   const update = useUpdateServer(server?.id ?? 0);
   const connect = useConnectServer();
   const mutation = server ? update : create;
   const formID = useId();
+  const enabledID = useId();
+  const clearID = useId();
   const [name, setName] = useState(server?.name ?? '');
   const [transport, setTransport] = useState<Transport>(server?.transport ?? 'http');
   const [url, setUrl] = useState(server?.url ?? '');
@@ -84,29 +158,42 @@ export function ServerDialog({ open, server, stdioAllowed, onDone }: { open: boo
   const [env, setEnv] = useState<Pair[]>([{ id: 0, key: '', value: '' }]);
   const [clear, setClear] = useState(false);
   const [enabled, setEnabled] = useState(server?.enabled ?? true);
+  const [tried, setTried] = useState(false);
   const [saved, setSaved] = useState<McpServer | null>(null);
   const [connectError, setConnectError] = useState('');
   const keeps = !!server?.has_credentials;
-  const enabledID = useId();
+
+  const trimmedName = name.trim();
+  const nameLen = Array.from(trimmedName).length;
+  const nameError = nameLen < 1 || nameLen > maxNameRunes ? t('dialog.badName') : undefined;
+  const urlError = transport === 'http' ? validateHttpUrl(url, t) : undefined;
+  const trimmedCommand = command.trim();
+  const commandError = transport === 'stdio' && (!trimmedCommand || byteLength(trimmedCommand) > 1024) ? t('dialog.badCommand') : undefined;
+  const parsedArgs = transport === 'stdio' ? args.split('\n').map(line => line.trim()).filter(Boolean) : [];
+  const argsError = transport === 'stdio' && parsedArgs.length > maxArgs ? t('dialog.tooManyArgs') : undefined;
+  const pairCheck = clear
+    ? { record: {} as Record<string, string>, error: undefined, badIDs: new Set<number>() }
+    : validatePairs(transport === 'http' ? headers : env, transport, t);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const pairs = transport === 'http' ? headers : env;
+    setTried(true);
+    if (nameError || urlError || commandError || argsError || pairCheck.error) return;
     // No filled row means "keep what is stored" (the field is left out); clearing is its own flag.
-    const record = toRecord(pairs);
-    const credentials = !clear && Object.keys(record).length > 0 ? record : undefined;
+    const credentials = !clear && Object.keys(pairCheck.record).length > 0 ? pairCheck.record : undefined;
     const body = {
-      name: name.trim(),
+      name: trimmedName,
       transport,
       url: transport === 'http' ? url.trim() : '',
-      command: transport === 'stdio' ? command.trim() : '',
-      args: transport === 'stdio' ? args.split('\n').map(line => line.trim()).filter(Boolean) : [],
+      command: transport === 'stdio' ? trimmedCommand : '',
+      args: parsedArgs,
       ...(transport === 'http' ? { headers: credentials } : { env: credentials }),
       ...(clear ? { clear_credentials: true } : {}),
       enabled,
     };
     mutation.mutate(body, {
       onSuccess: result => {
+        onSaved?.(result.id);
         setSaved(result);
         // A failed connection is not a failed save: the service is stored, and the result is shown below.
         connect.mutate(result.id, {
@@ -143,52 +230,53 @@ export function ServerDialog({ open, server, stdioAllowed, onDone }: { open: boo
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onDone(); }}>
-      <DialogContent
-        size="lg" title={server ? t('dialog.edit', { name: server.name }) : t('addServer')}
-        onOpenAutoFocus={event => {
-          const field = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-autofocus]');
-          if (!field) return;
-          event.preventDefault();
-          field.focus();
-        }}
-      >
-        <form id={formID} onSubmit={submit} className="flex flex-col gap-4 pt-1">
-          <Field label={t('dialog.name')}>
-            {control => <Input {...control} required data-autofocus value={name} onChange={event => setName(event.target.value)} />}
+      <DialogContent size="lg" align="top" title={server ? t('dialog.edit', { name: server.name }) : t('addServer')}>
+        <form id={formID} onSubmit={submit} noValidate className="flex flex-col gap-4 pt-1">
+          <Field label={t('dialog.name')} error={tried ? nameError : undefined}>
+            {control => <Input {...control} data-autofocus maxLength={maxNameRunes} value={name} onChange={event => setName(event.target.value)} />}
           </Field>
           <TransportPicker value={transport} stdioAllowed={stdioAllowed} onChange={setTransport} />
           {transport === 'http' ? (
             <>
-              <Field label={t('dialog.address')} hint={t('dialog.trustNote')}>
-                {control => <Input {...control} type="text" required autoComplete="off" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…/mcp" className="font-mono" />}
+              <Field label={t('dialog.address')} hint={t('dialog.trustNote')} error={tried ? urlError : undefined}>
+                {control => <Input {...control} type="text" autoComplete="off" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…/mcp" className="font-mono" />}
               </Field>
-              <PairList label={t('dialog.headers')} keyLabel={t('dialog.headerName')} keyPlaceholder="Authorization" valueLabel={t('dialog.headerValue')} pairs={headers} onChange={setHeaders} disabled={clear} />
+              <PairList
+                label={t('dialog.headers')} keyLabel={t('dialog.headerName')} keyPlaceholder="Authorization" valueLabel={t('dialog.headerValue')}
+                pairs={headers} invalidIDs={tried ? pairCheck.badIDs : undefined} error={tried ? pairCheck.error : undefined}
+                onChange={setHeaders} disabled={clear}
+              />
             </>
           ) : (
             <>
-              <Field label={t('dialog.command')}>
-                {control => <Input {...control} required autoComplete="off" value={command} onChange={event => setCommand(event.target.value)} className="font-mono" />}
+              <Field label={t('dialog.command')} error={tried ? commandError : undefined}>
+                {control => <Input {...control} autoComplete="off" value={command} onChange={event => setCommand(event.target.value)} className="font-mono" />}
               </Field>
-              <Field label={t('dialog.args')}>
+              <Field label={t('dialog.args')} error={tried ? argsError : undefined}>
                 {control => <Textarea {...control} rows={3} placeholder={t('dialog.argsPlaceholder')} value={args} onChange={event => setArgs(event.target.value)} className="font-mono" />}
               </Field>
-              <PairList label={t('dialog.env')} keyLabel={t('dialog.envName')} valueLabel={t('dialog.envValue')} pairs={env} onChange={setEnv} disabled={clear} />
+              <PairList
+                label={t('dialog.env')} keyLabel={t('dialog.envName')} valueLabel={t('dialog.envValue')}
+                pairs={env} invalidIDs={tried ? pairCheck.badIDs : undefined} error={tried ? pairCheck.error : undefined}
+                onChange={setEnv} disabled={clear}
+              />
             </>
           )}
           {keeps && (
-            <div className="-mt-2 flex flex-col gap-1.5">
-              <p className="text-xs text-dim">{t('dialog.credentialsKeep')}</p>
-              <label className="inline-flex items-center gap-2 text-[13px]">
-                <input type="checkbox" checked={clear} onChange={event => setClear(event.target.checked)} className="accent-accent" />{t('dialog.clearCredentials')}
-              </label>
+            <div className="-mt-2 flex flex-col gap-2">
+              <p className="m-0 text-xs text-dim">{t('dialog.credentialsKeep')}</p>
+              <div className="flex items-center gap-2 text-[13px]">
+                <Switch id={clearID} checked={clear} onCheckedChange={setClear} />
+                <label htmlFor={clearID} className="cursor-pointer select-none">{t('dialog.clearCredentials')}</label>
+              </div>
             </div>
           )}
-          {mutation.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{mutation.error.message}</p>}
+          {mutation.isError && <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{mutation.error.message}</p>}
         </form>
         <DialogFooter>
           <div className="mr-auto flex items-center gap-2 text-[13px]">
             <Switch id={enabledID} checked={enabled} onCheckedChange={setEnabled} />
-            <label htmlFor={enabledID}>{t('dialog.enabled')}</label>
+            <label htmlFor={enabledID} className="cursor-pointer select-none">{t('dialog.enabled')}</label>
           </div>
           <Button onClick={onDone}>{t('cancel')}</Button>
           <Button type="submit" form={formID} variant="primary" disabled={mutation.isPending}>{mutation.isPending ? t('dialog.saving') : t('dialog.save')}</Button>

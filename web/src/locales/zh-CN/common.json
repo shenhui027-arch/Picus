@@ -1,5 +1,7 @@
 {
   "loading": "正在载入",
+  "retry": "重试",
+  "pageLoadFailed": "页面载入失败",
   "logout": "退出登录",
   "roles": {
     "admin": "管理员",
@@ -102,6 +104,7 @@
   },
   "assistantDock": {
     "entry": "问 Picus",
-    "label": "Picus 助手"
+    "label": "Picus 助手",
+    "close": "关闭"
   }
 }

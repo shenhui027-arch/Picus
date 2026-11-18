@@ -1,10 +1,10 @@
 import type { TFunction } from 'i18next';
 import { ChevronRight } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatClock } from '../../lib/format';
-import { Badge, type Tone } from '../../ui';
+import { formatClock, formatNumber } from '../../lib/format';
+import { Badge, Tooltip, type Tone } from '../../ui';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
@@ -104,7 +104,7 @@ function TraceLinks({ ids }: { ids: string[] | undefined }) {
   return (
     <>
       {ids.map(id => (
-        <Link key={id} to={`/traces?trace=${encodeURIComponent(id)}`} target="_blank" aria-label={t('openTrace', { id })} className="font-mono text-[11px] text-accent-fg hover:underline">{id.slice(0, 8)}</Link>
+        <Link key={id} to={`/traces?trace=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer" aria-label={t('openTrace', { id })} className="font-mono text-[11px] text-accent-fg hover:underline">{id.slice(0, 8)}</Link>
       ))}
     </>
   );
@@ -181,7 +181,7 @@ function CandidateRow({ index, candidate, selected, reason, reasonMark }: { inde
         <div className="ml-[26px] flex flex-col gap-2 border-l border-line pl-3">
           <p className="m-0 flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-muted">
             <span>{t('firstFailure')} {firstText ? <Mono>{firstText}</Mono> : <span className="text-dim">{t('missing')}</span>}</span>
-            {onset && <span title={t('onsetHint')}>{t('onset')} <Mono>{onset}</Mono>{candidate.onset?.metric && <span className="text-dim"> · {candidate.onset.metric}</span>}</span>}
+            {onset && <Tooltip content={t('onsetHint')}><span tabIndex={0}>{t('onset')} <Mono>{onset}</Mono>{candidate.onset?.metric && <span className="text-dim"> · {candidate.onset.metric}</span>}</span></Tooltip>}
           </p>
           {(candidate.recurring?.earlier?.length ?? 0) > 0 && (
             <p className="m-0 text-xs text-muted">
@@ -210,8 +210,27 @@ function CandidateRow({ index, candidate, selected, reason, reasonMark }: { inde
 /** A long line shows its first two lines until clicked. */
 function Line({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const check = () => setClipped(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, open]);
   // The clamp sits on the text, not the item: a clamped item loses its bullet.
-  return <li onClick={() => setOpen(value => !value)} className="cursor-pointer break-words"><span className={open ? '' : 'line-clamp-2'}>{text}</span></li>;
+  const body = <span ref={ref} className={open ? '' : 'line-clamp-2'}>{text}</span>;
+  if (!clipped && !open) return <li className="break-words">{body}</li>;
+  return (
+    <li className="break-words">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="block w-full cursor-pointer break-words text-left">
+        {body}
+      </button>
+    </li>
+  );
 }
 
 function Lines({ items }: { items: string[] }) {
@@ -267,7 +286,7 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
       {data.verdict === 'no_anomaly' && (data.elevated?.length ?? 0) > 0 ? (
         <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-warn">
           <span>{t('elevated')}</span>
-          {data.elevated?.map(item => <span key={item.object}><Mono>{item.object ?? t('unknown')}</Mono> {typeof item.baseline === 'number' ? `${(item.baseline * 100).toFixed(1)}%` : t('missing')}</span>)}
+          {data.elevated?.map(item => <span key={item.object}><Mono>{item.object ?? t('unknown')}</Mono> {typeof item.baseline === 'number' ? formatNumber(item.baseline, { style: 'percent', maximumFractionDigits: 1 }) : t('missing')}</span>)}
         </p>
       ) : null}
       {none ? null : (
@@ -335,8 +354,8 @@ function Anomalies({ data }: { data: AnomaliesData }) {
 }
 
 function Traces({ data }: { data: TracesData }) {
-  const { t, i18n } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const percent = (value: number | undefined) => (value === undefined ? t('missing') : new Intl.NumberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(value));
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const percent = (value: number | undefined) => (value === undefined ? t('missing') : formatNumber(value, { style: 'percent', maximumFractionDigits: 1 }));
   const notes = [...(data.missing ?? []), ...(data.incomplete ?? [])].map(line);
   return (
     <div className="flex flex-col gap-1.5">
@@ -353,7 +372,7 @@ function Traces({ data }: { data: TracesData }) {
           <li key={`s${i}`} className="flex flex-wrap items-start gap-x-2 gap-y-0.5">
             <Badge tone="warn">{t('slow')}</Badge>
             <Mono>{placeText(item) ?? t('unknown')}</Mono>
-            <span className="tabular-nums text-dim">{t('median', { slow: item.slow_median_ms ?? t('missing'), normal: item.normal_median_ms ?? t('missing') })}</span>
+            <span className="tabular-nums text-dim">{t('median', { slow: item.slow_median_ms === undefined ? t('missing') : formatNumber(item.slow_median_ms), normal: item.normal_median_ms === undefined ? t('missing') : formatNumber(item.normal_median_ms) })}</span>
             <TraceLinks ids={item.trace_ids} />
           </li>
         ))}

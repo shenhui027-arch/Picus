@@ -99,8 +99,10 @@
   "reason": {
     "rootCause": "先填写根因",
     "blankLine": "时间线里有空白的记录",
+    "blankItem": "后续改进里有未填写内容的事项",
     "noModel": "没有配置可用的模型，无法起草",
-    "reopened": "事件恢复后才能进行这一步"  },
+    "reopened": "事件恢复后才能进行这一步"
+  },
   "discard": {
     "title": "放弃未保存的改动？",
     "text": "离开后这次的改动不会保留。",

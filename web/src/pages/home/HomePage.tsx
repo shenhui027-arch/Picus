@@ -18,10 +18,14 @@ function Freshness({ at, failed }: { at: number; failed: boolean }) {
   const { t } = useTranslation('home');
   const client = useQueryClient();
   const timezone = useTimezone();
-  const fetching = useIsFetching({ queryKey: ['home'] }) > 0;
+  const fetchingHome = useIsFetching({ queryKey: ['home'] });
+  const fetchingComponents = useIsFetching({ queryKey: ['system-components'] });
+  const fetchingRestarts = useIsFetching({ queryKey: ['restarts', 'summary', 24] });
+  const fetching = fetchingHome + fetchingComponents + fetchingRestarts > 0;
   const refresh = () => {
     void client.refetchQueries({ queryKey: ['home'], type: 'active' });
     void client.refetchQueries({ queryKey: ['system-components'], type: 'active' });
+    void client.refetchQueries({ queryKey: ['restarts', 'summary', 24], type: 'active' });
   };
   return (
     <Tooltip content={failed ? t('refresh.failedTip') : t('refresh.tip')}>
@@ -30,7 +34,7 @@ function Freshness({ at, failed }: { at: number; failed: boolean }) {
         className="motion-fast inline-flex h-7 items-center gap-2 rounded-md px-2 text-xs tabular-nums text-dim transition-colors hover:bg-panel hover:text-muted"
       >
         <span aria-hidden className={cx('size-1.5 rounded-full', failed ? 'bg-warn' : 'bg-ok', fetching && 'home-pulse')} />
-        {at > 0 ? t('refresh.updated', { time: formatClock(at, timezone) }) : t('refresh.loading')}
+        {at > 0 ? t('refresh.updated', { time: formatClock(at, timezone) }) : failed ? t('loadFailed') : t('refresh.loading')}
       </button>
     </Tooltip>
   );
@@ -41,6 +45,7 @@ export function HomePage() {
   const { t } = useTranslation('home');
   const role = useMe().data?.role;
   const viewer = role === 'viewer';
+  const admin = role === 'admin';
   const assets = useHomeAssets();
   const incidents = useHomeIncidents();
   const changes = useHomeChanges();
@@ -49,10 +54,18 @@ export function HomePage() {
 
   const blocks = viewer ? [assets, incidents, changes] : [assets, incidents, changes, todo];
   const updated = Math.max(...blocks.map(block => block.dataUpdatedAt));
-  const failed = blocks.some(block => block.isError) || !!incidents.data?.stale || !!assets.data?.items.some(asset => asset.stale);
-  const toTodo = () => {
+  const failed =
+    blocks.some(block => block.isError) ||
+    components.isError ||
+    incidents.data?.state === 'error' ||
+    incidents.data?.findings_state === 'error' ||
+    !!incidents.data?.stale ||
+    !!assets.data?.items.some(asset => asset.state === 'error' || asset.stale || asset.partial) ||
+    !!changes.data?.sources?.some(source => source.state === 'error') ||
+    (!viewer && !!todo.data?.sources?.some(source => source.state === 'error'));
+  const scrollTo = (id: string) => {
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document.getElementById('home-todo')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   };
 
   return (
@@ -63,13 +76,16 @@ export function HomePage() {
           <Freshness at={updated} failed={failed} />
         </header>
 
-        <Tiles incidents={incidents} assets={assets} todo={todo} components={components} viewer={viewer} onTodo={toTodo} />
+        <Tiles
+          incidents={incidents} assets={assets} todo={todo} components={components} viewer={viewer}
+          onTodo={() => scrollTo('home-todo')} onComponents={() => scrollTo('home-components')}
+        />
 
         {/* Two columns when there is room; one column otherwise, with what waits for me first. */}
         <div className="flex flex-col gap-4 @[1000px]:grid @[1000px]:grid-cols-[minmax(0,1fr)_360px] @[1000px]:items-start">
           <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
             <IncidentsPanel query={incidents} className="order-2" />
-            <AssetsPanel query={assets} admin={role === 'admin'} className="order-3" />
+            <AssetsPanel query={assets} admin={admin} className="order-3" />
           </div>
           <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
             {!viewer && <TodoPanel id="home-todo" query={todo} className="order-1" />}
@@ -77,7 +93,7 @@ export function HomePage() {
           </div>
         </div>
 
-        <ComponentsStrip query={components} />
+        <ComponentsStrip id="home-components" query={components} admin={admin} />
       </div>
     </div>
   );

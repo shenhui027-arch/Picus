@@ -69,7 +69,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
           onDoubleClick={onToggleMaximize}
         >
           <span className="tabular-nums">{index}</span>
-          <span aria-hidden className={cx('size-1.5 rounded-full motion-base transition-colors', state.phase === 'live' ? 'bg-ok' : connecting ? 'bg-warn' : 'bg-line-strong')} />
+          <span aria-hidden className={cx('size-1.5 rounded-full motion-base transition-colors', state.phase === 'live' ? 'bg-ok' : connecting ? 'bg-warn' : 'bg-dim')} />
           <span className="min-w-0 flex-1 truncate">{t(`pane.phase.${state.phase}`)}</span>
           <BarButton label={t('cmd.maximize')} shortcut="Z" onClick={onToggleMaximize} className="size-5"><Maximize2 size={11} aria-hidden /></BarButton>
           <BarButton label={t('cmd.closePane')} shortcut="W" onClick={onClose} className="size-5 hover:bg-bad-soft hover:text-bad-text"><X size={12} aria-hidden /></BarButton>
@@ -117,8 +117,8 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
                   <Link to="/terminal" className="motion-fast inline-flex h-7 items-center rounded-lg border border-line-strong px-2.5 text-[13px] font-medium transition-colors hover:bg-panel-2">{t('state.back')}</Link>
                 )}
                 {canReconnect && (
-                  // Not focused on its own: keys typed into the ended pane must not press it. Enter in the pane does.
-                  <Button size="sm" variant="primary" tabIndex={-1} aria-keyshortcuts="Enter" onMouseDown={event => event.preventDefault()} onClick={() => pane.reconnect()}>
+                  // Not auto-focused: keys typed into the ended pane stay there; Enter in the pane or Tab + Enter here reconnects.
+                  <Button size="sm" variant="primary" aria-keyshortcuts="Enter" onMouseDown={event => event.preventDefault()} onClick={() => pane.reconnect()}>
                     <RotateCcw size={13} aria-hidden />{t('pane.reconnect')}<span aria-hidden className="text-[11px] opacity-60">↵</span>
                   </Button>
                 )}

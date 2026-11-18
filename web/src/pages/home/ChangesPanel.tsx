@@ -1,5 +1,6 @@
 import type { UseQueryResult } from '@tanstack/react-query';
-import { useState } from 'react';
+import type { TFunction } from 'i18next';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
@@ -7,7 +8,7 @@ import { dayKey, formatDateTime } from '../../lib/format';
 import { Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { settingsSections } from '../../app/settings';
-import { useMe } from '../../lib/session';
+import { useMe, type User } from '../../lib/session';
 import { useActionName } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import type { Change, HomeChanges } from './api';
@@ -42,12 +43,14 @@ const adminSettings = new Set(settingsSections.filter(section => section.adminOn
 /** Where a non-admin goes instead of an admin-only settings section; absent means no link. */
 const readerPages: Record<string, string> = { '/settings/kubernetes': '/kube' };
 
-function target(change: Change, admin: boolean): string | null {
+function target(change: Change, me: User | null | undefined): string | null {
   switch (change.kind) {
     case 'action': return `/approvals?scope=all&id=${change.id}`;
     case 'workflow': return `/workflows/${change.parent_id}/runs/${change.id}`;
-    // An open window is worked in; an ended one only has its recordings, listed on the terminal page.
-    case 'terminal': return change.status === 'active' ? `/terminal/w/${change.id}` : '/terminal';
+    // Only the requester can work inside an open window; other operators go to the session list, and viewers have no terminal page.
+    case 'terminal':
+      if (!me || me.role === 'viewer') return null;
+      return change.status === 'active' && change.actor === me.username ? `/terminal/w/${change.id}` : '/terminal';
     // Only in a machine's own feed, on its own page.
     case 'edge': return null;
     case 'config': {
@@ -56,7 +59,7 @@ function target(change: Change, admin: boolean): string | null {
       const deleted = change.action.endsWith('.delete');
       const page = configPages.find(([prefix]) => change.action.startsWith(prefix))?.[1](deleted ? 0 : change.id) ?? null;
       // The feed shows some configuration changes to every role; their settings page may still be admin-only.
-      if (page && !admin && adminSettings.has(page)) return readerPages[page] ?? null;
+      if (page && me?.role !== 'admin' && adminSettings.has(page)) return readerPages[page] ?? null;
       return page;
     }
   }
@@ -82,41 +85,116 @@ function When({ at, timezone }: { at: string; timezone: string | undefined }) {
   );
 }
 
+/** An Edge acting for itself (enrolling) is named by the subject already; system actors get localized names. */
+function actorLabel(change: Change, t: TFunction<['home', 'actions', 'workflows']>): string {
+  if (change.kind === 'edge' || change.actor.startsWith('edge')) return '';
+  if (change.actor_name) return change.actor_name;
+  switch (change.actor) {
+    case '':
+    case 'system':
+      return t(change.kind === 'workflow' && change.action === 'schedule' ? 'changes.schedule' : 'changes.system');
+    case 'ai':
+      return t('changes.actors.ai');
+    case 'workflow':
+    case 'picus-workflow':
+      return t('changes.actors.workflow');
+    case 'picus-investigator':
+      return t('changes.actors.investigator');
+    default:
+      return change.actor;
+  }
+}
+
+/** Renders a localized sentence template while keeping each token's visual emphasis. */
+function renderTemplate(template: string, tokens: { actor: string; what: string; subject: string; grants: string }): ReactNode {
+  return template.split(/(\{\{(?:actor|what|subject|grants)\}\})/g).map((part, index) => {
+    switch (part) {
+      case '{{actor}}': return tokens.actor ? <span key={index} className="font-medium text-fg">{tokens.actor}</span> : null;
+      case '{{what}}': return tokens.what ? <span key={index} className="text-muted">{tokens.what}</span> : null;
+      case '{{subject}}': return tokens.subject ? <span key={index} className="break-words font-mono text-xs text-fg">{tokens.subject}</span> : null;
+      case '{{grants}}': return tokens.grants ? <span key={index} className="text-fg">{tokens.grants}</span> : null;
+      default: return part ? <span key={index} className="text-muted">{part}</span> : null;
+    }
+  });
+}
+
 function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change; here?: string; timezone: string | undefined; arrived: boolean; gone: boolean; onGone: () => void }) {
   const { t } = useTranslation(['home', 'actions', 'workflows']);
   const actionName = useActionName();
   const auditName = useAuditActionName();
-  const link = target(change, useMe().data?.role === 'admin');
+  const me = useMe().data;
+  const link = target(change, me);
   // A change that points at the page it is listed on has nowhere new to go.
   const to = link === here ? null : link;
-  // An Edge acting for itself (enrolling) is named by the subject already; the sentence goes without it.
-  const actor = change.kind === 'edge' || change.actor.startsWith('edge') ? '' : change.actor_name || change.actor || t(change.kind === 'workflow' && change.action === 'schedule' ? 'changes.schedule' : 'changes.system');
-  const what = change.kind === 'action'
-    ? actionName(change.action)
-    : change.kind === 'workflow'
-      ? t(`changes.workflow.${change.action}`, { defaultValue: t('changes.workflow.other') })
-      : change.kind === 'terminal'
-        ? t('changes.terminal.window')
-        : auditName(change.action) ?? change.action;
+  const actor = actorLabel(change, t);
+  // Most audit entries name their object by id only.
+  const grants = (change.changed ?? []).map(grant => t(`changes.edge.grants.${grant}`, { defaultValue: grant })).join(t('todo.listSeparator'));
+  const subject = change.subject || (change.kind === 'config' && change.id > 0 ? `#${change.id}` : '');
+
+  let what = '';
+  let template = '{{what}}';
+  switch (change.kind) {
+    case 'edge':
+      if (change.action === 'edge.scope' && grants) {
+        template = t('changes.edge.scopeGrants');
+      } else {
+        what = auditName(change.action) ?? change.action;
+      }
+      break;
+    case 'workflow': {
+      const wfKey = ['manual', 'incident', 'schedule'].includes(change.action) ? change.action : 'other';
+      if (subject) {
+        template = t(`changes.workflowSentence.${wfKey}`);
+      } else {
+        what = t(`changes.workflow.${wfKey}`);
+        template = t('changes.sentence.withoutSubject');
+      }
+      break;
+    }
+    case 'terminal':
+      template = subject ? t('changes.terminal.onHost') : t('changes.terminal.withoutHost');
+      break;
+    case 'action': {
+      if (change.action === 'mcp.call') {
+        template = subject ? t('changes.action.mcpCallSubject') : t('changes.action.mcpCall');
+      } else {
+        const verb = t(`changes.action.verbs.${change.action.replaceAll('.', '_')}`, { defaultValue: '' });
+        if (verb) {
+          what = verb;
+          template = subject ? t('changes.action.onHost') : t('changes.sentence.withoutSubject');
+        } else {
+          what = actionName(change.action);
+          template = subject ? t('changes.action.otherOnHost') : t('changes.action.otherWithoutHost');
+        }
+      }
+      break;
+    }
+    case 'config': {
+      what = auditName(change.action) ?? change.action;
+      const custom = subject ? t(`changes.configSentence.${change.action.replaceAll('.', '_')}`, { defaultValue: '' }) : '';
+      if (custom && (actor || !custom.includes('{{actor}}'))) template = custom;
+      else if (actor && subject) template = t('changes.sentence.withSubject');
+      else if (actor) template = t('changes.sentence.withoutSubject');
+      else if (subject) template = t('changes.sentence.subjectOnly');
+      break;
+    }
+  }
+
   const tone = change.kind === 'edge' ? edgeTone[change.action] : statusTone[change.status];
   const status = tone && change.kind !== 'edge' && (change.kind === 'workflow'
     ? t(`workflows:runStatus.${change.status}`, { defaultValue: change.status })
     : change.kind === 'terminal'
       ? t(`changes.terminal.${change.status}`, { defaultValue: change.status })
       : t(`actions:status.${change.status}`, { defaultValue: change.status }));
-  // Most audit entries name their object by id only.
-  const grants = (change.changed ?? []).map(grant => t(`changes.edge.grants.${grant}`, { defaultValue: grant })).join(t('todo.listSeparator'));
-  const subject = change.subject || (change.kind === 'config' && change.id > 0 ? `#${change.id}` : '');
-  const sentence = (
-    <>
-      {actor && <><span className="font-medium text-fg">{actor}</span> </>}<span className="text-muted">{what}</span>
-      {subject && <> <span className="break-words font-mono text-xs text-fg">{subject}</span></>}
-      {grants && <> <span className="text-fg">{grants}</span></>}
-    </>
-  );
+  const sentence = renderTemplate(template, { actor, what, subject, grants });
   return (
     <li
-      className={cx('group relative flex gap-2 px-4 py-2 text-[13px] leading-5', to && 'motion-fast transition-colors hover:bg-panel-2 has-[a:focus-visible]:bg-panel-2', arrived && 'ui-reveal', gone && 'ui-leave')}
+      className={cx(
+        'group relative flex gap-2 px-4 py-2 text-[13px] leading-5',
+        to && 'motion-fast transition-colors hover:bg-panel-2 has-[a:focus-visible]:bg-panel-2 has-[a:focus-visible]:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]',
+        arrived && 'ui-reveal',
+        gone && 'ui-leave',
+      )}
       onAnimationEnd={gone ? onGone : undefined}
     >
       <When at={change.at} timezone={timezone} />

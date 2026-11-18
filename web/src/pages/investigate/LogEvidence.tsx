@@ -2,6 +2,7 @@ import { ExternalLink } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Tooltip, type Tone } from '../../ui';
+import { formatNumber } from '../../lib/format';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { formatWindow } from './format';
@@ -117,7 +118,12 @@ function Row({ id, change, level, service, lines, baseline, estimated, baselineE
       {service && <span className="shrink-0 font-mono text-muted">{service}</span>}
       {lines !== undefined && (
         <span className="shrink-0 tabular-nums text-muted">
-          {t('lines', { count: lines, mark: estimated ? '≈' : '', baseline: baseline === undefined ? '—' : `${baselineEstimated ? '≈' : ''}${baseline}` })}
+          {t('lines', {
+            count: lines,
+            lines: formatNumber(lines),
+            mark: estimated ? '≈' : '',
+            baseline: baseline === undefined ? '—' : `${baselineEstimated ? '≈' : ''}${formatNumber(baseline)}`,
+          })}
         </span>
       )}
       <span className="min-w-0 flex-1 break-all font-mono text-code-fg">{text}</span>

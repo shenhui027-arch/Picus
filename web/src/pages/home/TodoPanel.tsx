@@ -131,7 +131,7 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
                   <ul>
                     {group.rows.map(({ item, key: id, gone }) => (
                       <li key={id} className={cx(arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? () => done(id) : undefined}>
-                        <Link to={target(item)} data-quiet-focus className="motion-fast mx-1.5 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2">
+                        <Link to={target(item)} data-quiet-focus className="motion-fast mx-1.5 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]">
                           <Lines item={item} />
                         </Link>
                       </li>

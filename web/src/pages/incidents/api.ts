@@ -105,13 +105,14 @@ export interface IncidentFilter {
 }
 
 /** Fault groups, newest activity first, filtered like the incident list. */
-export function useIncidentGroups(filter: IncidentFilter) {
+export function useIncidentGroups(filter: IncidentFilter, enabled = true) {
   const params = new URLSearchParams({ page: String(filter.page), page_size: String(pageSize) });
   if (filter.status) params.set('status', filter.status);
   if (filter.severity) params.set('severity', filter.severity);
   return useQuery({
     queryKey: ['incidents', 'groups', filter],
     queryFn: () => api<{ items: IncidentGroup[]; total: number }>(`/incidents/groups?${params}`),
+    enabled,
     refetchInterval: refreshMs,
     placeholderData: keepPreviousData,
     retry: false,
@@ -159,7 +160,10 @@ export function useIncidentAction(id: string) {
       api<IncidentDetail>(`/incidents/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: takeover ? { takeover: true } : {} }),
     onSuccess: detail => {
       client.setQueryData(['incidents', 'detail', id], detail);
-      void client.invalidateQueries({ queryKey: ['incidents', 'list'] });
+      void client.invalidateQueries({ queryKey: ['incidents', 'groups'] });
+      void client.invalidateQueries({ queryKey: ['incidents', 'detail'], predicate: query => query.queryKey[2] !== id });
+      void client.invalidateQueries({ queryKey: ['postmortems', 'incident', detail.incident.id] });
+      void client.invalidateQueries({ queryKey: ['home'] });
     },
   });
 }

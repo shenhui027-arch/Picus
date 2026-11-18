@@ -24,8 +24,17 @@ export function ImportDialog({ open, onDone }: { open: boolean; onDone: () => vo
       setProblem(t('invalidFile'));
       return;
     }
-    if (!bundle || typeof bundle !== 'object' || !Array.isArray((bundle as { skills?: unknown }).skills)) {
+    if (
+      !bundle ||
+      typeof bundle !== 'object' ||
+      (bundle as { picus_skills?: unknown }).picus_skills !== 1 ||
+      !Array.isArray((bundle as { skills?: unknown }).skills)
+    ) {
       setProblem(t('invalidFile'));
+      return;
+    }
+    if ((bundle as { skills: unknown[] }).skills.length === 0) {
+      setProblem(t('emptyFile'));
       return;
     }
     importSkills.mutate(bundle, { onSuccess: data => setResults(data.results) });

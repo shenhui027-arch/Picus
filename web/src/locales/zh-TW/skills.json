@@ -25,6 +25,15 @@
     "builtin": "內建",
     "custom": "自建"
   },
+  "categories": {
+    "Kubernetes": "Kubernetes",
+    "主机": "主機",
+    "发布": "釋出",
+    "容器": "容器",
+    "数据库": "資料庫",
+    "日志": "日誌",
+    "服务": "服務"
+  },
   "state": {
     "enabled": "已啟用",
     "disabled": "已停用"
@@ -63,6 +72,7 @@
     "name": "名稱",
     "category": "分類（可選）",
     "description": "一句話說明",
+    "required": "必填",
     "counter": "{{length}} / {{max}}，超出了限制",
     "tools": "建議工具",
     "toolsLoading": "正在載入平台的工具",
@@ -71,6 +81,8 @@
     "typeToolLabel": "手填工具名",
     "typeToolPlaceholder": "手填工具名，例如 query_promql",
     "addToolLabel": "新增工具名",
+    "badToolName": "工具名「{{name}}」不合法：只能含字母、數字、底線和連字號，1–64 個字元",
+    "tooManyTools": "建議工具最多 {{max}} 個",
     "instructions": "正文",
     "markdown": "Markdown",
     "tabEdit": "編輯",
@@ -91,6 +103,7 @@
     "fileLabel": "選擇技能包檔案",
     "importing": "正在匯入",
     "invalidFile": "這不是 Picus 的技能包：檔案需要是 JSON，並包含 skills 列表。請用「匯出」得到的檔案。",
+    "emptyFile": "這個技能包裡沒有技能。",
     "summary": "共 {{total}} 個，建立 {{created}} 個，跳過 {{skipped}} 個。",
     "created": "已建立",
     "skipped": "已跳過",
@@ -98,6 +111,7 @@
   },
   "errors": {
     "not_found": "技能不存在",
+    "invalid": "填寫的內容有不合規的地方，請檢查後重試",
     "name_taken": "已有同名的技能，請換一個名稱",
     "builtin_edit": "內建技能不能直接編輯，請複製為自建後再改",
     "builtin_delete": "內建技能不能刪除，可以停用它"
