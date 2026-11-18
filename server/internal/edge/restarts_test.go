@@ -2,9 +2,15 @@ package edge
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -307,5 +313,38 @@ func TestJournalManualStartAfterGiveUpOn219(t *testing.T) {
 	}, false)
 	if len(got) != 2 || !got[0].GaveUp || got[1].UpAt == nil || got[1].DownAt == nil || !got[1].DownAt.Equal(*got[0].DownAt) {
 		t.Fatalf("records = %+v", got)
+	}
+}
+
+// A container the platform still has a restart incident for is checked against the current runtime
+// when its owner was never recorded (seen before ownership was tracked); one another runtime owns
+// is left alone.
+func TestUnownedContainerIsCheckedForRemoval(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("container collection is Linux only")
+	}
+	socket := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, unowned, other := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `[{"Id":%q}]`, listed)
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Close() })
+
+	l := newRestartLog()
+	l.containerSocket = socket
+	l.containerOwners = map[string]string{listed: socket, other: "/run/other.sock"}
+	raw, _ := json.Marshal(edgeproto.RestartsListParams{Check: []string{"container/7/" + listed, "container/7/" + unowned, "container/7/" + other}})
+	got, err := l.method(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := got.(edgeproto.RestartsList).Removed
+	if len(removed) != 1 || removed[0].Object != unowned {
+		t.Fatalf("removed: %+v", removed)
 	}
 }
