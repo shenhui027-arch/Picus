@@ -867,6 +867,7 @@ func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) out
 //  2. settleWaiting.
 //  3. Requeue runs that have no advance job and are ready to be driven.
 //  4. Finished runs older than retainRuns days are deleted, deleteBatch at a time.
+//  5. Interrupt running runs that have no driver.
 func (m *Module) tick(ctx context.Context) error {
 	var problems []error
 	if err := m.fireSchedules(ctx); err != nil {
@@ -902,6 +903,10 @@ func (m *Module) tick(ctx context.Context) error {
 	})
 	if err != nil {
 		m.log.Error("retain workflow runs", "error", err)
+		problems = append(problems, err)
+	}
+	if err := m.interruptOrphans(ctx); err != nil {
+		m.log.Error("interrupt orphaned workflow runs", "error", err)
 		problems = append(problems, err)
 	}
 	return errors.Join(problems...)
@@ -957,10 +962,9 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 
 // settleWaiting looks at every parked run. For each, in one transaction that locks the run row and
 // rechecks it is still "waiting", every step with a wait is checked (settle); when at least one
-// ended, the advance job is queued in the same transaction (the run stays "waiting" until the job
-// claims it).
+// ended, the run moves to "queued" in the same transaction as its advance job.
 func (m *Module) settleWaiting(ctx context.Context) error {
-	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'waiting' ORDER BY id`)
+	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status IN ('waiting', 'queued') ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("list waiting workflow runs: %w", err)
 	}
@@ -979,7 +983,7 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("lock waiting workflow run: %w", err)
 			}
-			if status != RunWaiting {
+			if status != RunWaiting && status != RunQueued {
 				return nil
 			}
 			steps, err := runSteps(ctx, tx, id)
@@ -1010,6 +1014,9 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 			}
 			for _, step := range after {
 				if !stepEnded(previous[step.StepID]) && stepEnded(step.Status) {
+					if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE id = $1 AND status = 'waiting'`, id); err != nil {
+						return fmt.Errorf("queue settled workflow run: %w", err)
+					}
 					if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
 						return err
 					}
@@ -1107,20 +1114,25 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 		for _, delivery := range deliveries {
 			byID[delivery.ID] = delivery
 		}
-		allEnded, anyFailed := len(s.wait.Deliveries) > 0, false
+		var unfinished []int64
+		anyFailed := false
 		for _, id := range s.wait.Deliveries {
 			delivery, exists := byID[id]
 			if !exists || (delivery.Status != "sent" && delivery.Status != "failed") {
-				allEnded = false
+				unfinished = append(unfinished, id)
 			}
 			anyFailed = anyFailed || delivery.Status == "failed"
 		}
+		allEnded := len(s.wait.Deliveries) > 0 && len(unfinished) == 0
 		switch {
 		case allEnded && anyFailed:
 			o.status, o.reasonCode, o.wait = StepFailed, "delivery_failed", nil
 		case allEnded:
 			o.status, o.wait = StepSucceeded, nil
 		case expired:
+			if err := m.deps.Notifier.Abandon(callCtx, tx, unfinished, "工作流节点已超时，停止重试"); err != nil {
+				return false, err
+			}
 			o.status, o.reasonCode, o.wait = StepUnknown, "delivery_unknown", nil
 		}
 	default:
@@ -1141,24 +1153,18 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 	return changed, nil
 }
 
-// MarkInterrupted is called once at startup, after the queue started. Runs that were "running"
-// when the server last stopped (started before m.booted) are interrupted (interruptRun). Every
-// run still queued gets its advance job again: a duplicate does nothing.
+// MarkInterrupted is called once at startup, after the queue started. It interrupts runs without a
+// driver and queues an advance job for each queued run. Waiting runs are queued too: a branch that
+// became ready while no driver slot was free may have lost its wake-up, and a driver that finds
+// nothing ready parks the run again.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
-	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'running' AND started_at < $1 ORDER BY id`, m.booted)
-	if err != nil {
-		return fmt.Errorf("list interrupted workflow runs: %w", err)
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return fmt.Errorf("list interrupted workflow runs: %w", err)
-	}
-	for _, id := range ids {
-		if err := m.interruptRun(ctx, m.pool, id); err != nil {
-			return err
-		}
+	if err := m.interruptOrphans(ctx); err != nil {
+		return err
 	}
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE status = 'waiting'`); err != nil {
+			return fmt.Errorf("queue waiting workflow runs: %w", err)
+		}
 		rows, err := tx.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'queued' ORDER BY id FOR UPDATE`)
 		if err != nil {
 			return fmt.Errorf("list queued workflow runs: %w", err)
@@ -1177,6 +1183,32 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+func (m *Module) interruptOrphans(ctx context.Context) error {
+	readCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+	// Keep drivers registered while reading the snapshot so a parked run cannot look orphaned.
+	m.mu.Lock()
+	rows, err := m.pool.Query(readCtx, `SELECT id FROM workflow_runs WHERE status = 'running' ORDER BY id`)
+	if err != nil {
+		m.mu.Unlock()
+		cancel()
+		return fmt.Errorf("list running workflow runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	ids = slices.DeleteFunc(ids, func(id int64) bool { return m.drivers[id] != nil })
+	m.mu.Unlock()
+	cancel()
+	if err != nil {
+		return fmt.Errorf("list running workflow runs: %w", err)
+	}
+	var problems []error
+	for _, id := range ids {
+		if err := m.interruptRun(ctx, m.pool, id); err != nil {
+			problems = append(problems, fmt.Errorf("interrupt workflow run %d: %w", id, err))
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // interruptRun ends a run as interrupted, in one transaction: steps that were running or

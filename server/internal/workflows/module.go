@@ -45,6 +45,7 @@ type Notifier interface {
 	Channels(ctx context.Context) ([]notify.ChannelRef, error)
 	SendTo(ctx context.Context, tx pgx.Tx, out notify.Outgoing) ([]int64, error)
 	Deliveries(ctx context.Context, ids []int64) ([]notify.DeliveryState, error)
+	Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reason string) error
 }
 
 // Incidents is the part of incidents.Service used by triggers.
@@ -206,11 +207,10 @@ type triggerPayload struct {
 
 // Module serves /api/v1/workflows and runs the workflows.
 type Module struct {
-	pool   *pgxpool.Pool
-	queue  *jobs.Queue
-	deps   Deps
-	log    *slog.Logger
-	booted time.Time
+	pool  *pgxpool.Pool
+	queue *jobs.Queue
+	deps  Deps
+	log   *slog.Logger
 
 	// Runs are driven under ctx, outside the job that started them; Stop cancels it and waits.
 	ctx     context.Context
@@ -231,7 +231,7 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, deps Deps, log *slog.Logger) *Mo
 		log = slog.Default()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Module{pool: pool, queue: queue, deps: deps, log: log, booted: time.Now(),
+	m := &Module{pool: pool, queue: queue, deps: deps, log: log,
 		ctx: ctx, cancel: cancel, slots: make(chan struct{}, maxDriving), drivers: map[int64]context.CancelFunc{}}
 	jobs.AddWorker[advanceArgs](queue, advanceWorker{m: m})
 	jobs.AddWorker[tickArgs](queue, tickWorker{m: m})

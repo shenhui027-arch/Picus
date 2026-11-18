@@ -70,7 +70,7 @@ func TestAStateChangeOfAFixedMessageIsSentAsANewOne(t *testing.T) {
 	}
 	conn, incident := &fixedPlatform{fixed: true}, &oneIncident{status: incidents.StatusFiring}
 	bot := botWith(t, DingTalk, conn, Deps{Incidents: incident})
-	if err := bot.Deliver(ctx, DingTalk, "chat-1", 7, "", ""); err != nil {
+	if err := bot.Deliver(ctx, 0, DingTalk, "chat-1", 7, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	incident.status = incidents.StatusAcknowledged

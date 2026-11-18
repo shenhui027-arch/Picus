@@ -11,7 +11,7 @@ import (
 type Bot interface {
 	// Deliver posts a notification into a chat of the bot. For an incident (incidentID != 0) the
 	// bot builds a card people can act on; anything else goes out as title and text.
-	Deliver(ctx context.Context, platform, chat string, incidentID int64, title, text string) error
+	Deliver(ctx context.Context, deliveryID int64, platform, chat string, incidentID int64, title, text string) error
 }
 
 // UseBot lets channels of kind "imbot" deliver through the IM bot. Call it before serving.
@@ -24,7 +24,7 @@ func targetFits(kind, address string) bool {
 }
 
 // viaBot sends msg to the chat an "imbot://<platform>/<chat id>" address names.
-func (s *Service) viaBot(ctx context.Context, address string, msg Message) error {
+func (s *Service) viaBot(ctx context.Context, deliveryID int64, address string, msg Message) error {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != kindIMBot || u.Host == "" || s.bot == nil {
 		return errors.New("IM 机器人渠道的目标无效")
@@ -33,5 +33,5 @@ func (s *Service) viaBot(ctx context.Context, address string, msg Message) error
 	if msg.Incident != nil {
 		incidentID = msg.Incident.ID
 	}
-	return s.bot.Deliver(ctx, u.Host, strings.TrimPrefix(u.Path, "/"), incidentID, msg.Title, msg.Text)
+	return s.bot.Deliver(ctx, deliveryID, u.Host, strings.TrimPrefix(u.Path, "/"), incidentID, msg.Title, msg.Text)
 }
