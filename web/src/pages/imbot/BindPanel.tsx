@@ -27,6 +27,8 @@ export function BindPanel() {
   const field = useRef<HTMLDivElement>(null);
   const autoLooked = useRef(false);
   const items = mine.data?.items ?? [];
+  // The code stays put while it is being looked up or bound, so the account shown is the one the code binds.
+  const busy = lookup.isPending || bind.isPending;
   const isNew = useArrivals(items.map(item => item.id));
 
   const fail = (message: string) => {
@@ -63,7 +65,7 @@ export function BindPanel() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (code.length === codeLength && !lookup.isPending) find(code);
+    if (code.length === codeLength && !busy) find(code);
   };
 
   const confirm = () =>
@@ -113,6 +115,7 @@ export function BindPanel() {
               aria-label={t('bind.code')}
               aria-invalid={error ? true : undefined}
               value={code}
+              readOnly={busy}
               onChange={event => edit(event.target.value)}
               maxLength={codeLength}
               placeholder={t('bind.codePlaceholder')}
@@ -122,7 +125,7 @@ export function BindPanel() {
               className="!w-[168px] font-mono tracking-[0.18em]"
             />
           </div>
-          <Button type="submit" disabled={code.length !== codeLength || lookup.isPending}>
+          <Button type="submit" disabled={code.length !== codeLength || busy}>
             {lookup.isPending && <Spinner />}
             {t('bind.lookup')}
           </Button>
@@ -140,7 +143,7 @@ export function BindPanel() {
                   {bind.isPending && <Spinner />}
                   {t('bind.confirm')}
                 </Button>
-                <Button type="button" size="sm" onClick={() => setCandidate(null)}>{t('bind.cancel')}</Button>
+                <Button type="button" size="sm" disabled={bind.isPending} onClick={() => setCandidate(null)}>{t('bind.cancel')}</Button>
               </div>
             </div>
           )}

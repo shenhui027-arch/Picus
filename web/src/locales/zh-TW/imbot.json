@@ -1,5 +1,4 @@
 {
-  "title": "IM 機器人",
   "listLabel": "IM 平台",
   "platform": {
     "feishu": "飛書",
@@ -35,7 +34,7 @@
   "streamOfficialTip": "長連線只連線飛書官方地址；私有化部署或自定義介面地址請用 HTTP 回撥",
   "baseUrlTip": "必須是 https。改了介面地址或應用 ID，需要重新填寫金鑰",
   "appChangeTitle": "更換 {{platform}} 的應用 ID？",
-  "appChangeBody": "儲存後會清空這個平台上的全部 IM 繫結和已記錄的群，所有人需要重新繫結。",
+  "appChangeBody": "儲存後會清空這個平台上的全部 IM 綁定和已記錄的群，所有人需要重新綁定。",
   "field": {
     "mode": "接入方式",
     "callbackUrl": "回撥地址",
@@ -78,20 +77,20 @@
   "save": "儲存",
   "saved": "已儲存",
   "bind": {
-    "title": "繫結 IM",
-    "loading": "正在讀取繫結",
-    "failed": "繫結讀取失敗",
-    "empty": "在 IM 裡私聊機器人傳送「繫結」，獲取繫結碼。",
-    "code": "繫結碼",
-    "codePlaceholder": "8 位繫結碼",
+    "title": "綁定 IM",
+    "loading": "正在讀取綁定",
+    "failed": "綁定讀取失敗",
+    "empty": "在 IM 裡私聊機器人傳送「綁定」，獲取綁定碼。",
+    "code": "綁定碼",
+    "codePlaceholder": "8 位綁定碼",
     "lookup": "查詢",
-    "effect": "繫結後，這個 IM 帳號在 IM 裡的操作等同於你本人",
-    "confirm": "確認繫結",
+    "effect": "綁定後，這個 IM 帳號在 IM 裡的操作等同於你本人",
+    "confirm": "確認綁定",
     "cancel": "取消",
-    "done": "已繫結",
+    "done": "已綁定",
     "remove": "解除",
-    "removed": "已解除繫結",
-    "removeTitle": "解除 {{platform}} · {{name}} 的繫結？",
+    "removed": "已解除綁定",
+    "removeTitle": "解除 {{platform}} · {{name}} 的綁定？",
     "removeBody": "解除後，這個 IM 帳號不能再用機器人執行你的操作。"
   }
 }

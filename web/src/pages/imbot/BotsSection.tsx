@@ -8,7 +8,7 @@ import {
 } from '../../ui';
 import { usePlatforms, useSavePlatform, useTestPlatform, type BotMode, type BotState, type Platform, type PlatformId, type PlatformInput, type TestResult } from './api';
 
-export const stateTone: Record<BotState, Tone> = { disabled: 'neutral', connecting: 'info', connected: 'ok', listening: 'ok', error: 'bad' };
+const stateTone: Record<BotState, Tone> = { disabled: 'neutral', connecting: 'info', connected: 'ok', listening: 'ok', error: 'bad' };
 const dotColor: Record<BotState, string> = { disabled: 'bg-line-strong', connecting: 'bg-info', connected: 'bg-ok', listening: 'bg-ok', error: 'bg-bad' };
 
 const officialUrl: Record<PlatformId, string> = {
@@ -118,6 +118,12 @@ function PlatformDetail({ platform }: { platform: Platform }) {
   const [confirming, setConfirming] = useState(false);
 
   const baseline = baselineOf(platform);
+  // Someone else saved meanwhile (the list polls): an untouched form follows, one being edited keeps its edits.
+  const [seen, setSeen] = useState(baseline);
+  if (keys.some(key => seen[key] !== baseline[key])) {
+    setSeen(baseline);
+    if (!keys.some(key => draft[key] !== seen[key]) && !secretKeys.some(key => draft[key].trim() !== '')) setDraft(baseline);
+  }
   const dirty = keys.some(key => draft[key] !== baseline[key]) || secretKeys.some(key => draft[key].trim() !== '');
   // The mode is chosen only where both exist; DingTalk has Stream alone, WeCom callbacks alone.
   const chooseMode = platform.supports_stream && platform.supports_callback;
@@ -126,10 +132,13 @@ function PlatformDetail({ platform }: { platform: Platform }) {
   // A new address or app ID drops the stored secrets on the server, so they have to be typed again.
   const credentialsChanged = draft.base_url.trim() !== baseline.base_url || draft.app_id.trim() !== baseline.app_id;
   const needsToken = id === 'wecom' || (id === 'feishu' && callbackMode);
-  const secretMissing = credentialsChanged && (
-    draft.app_secret.trim() === '' ||
-    (needsToken && ((platform.has_verify_token && draft.verify_token.trim() === '') || (platform.has_encrypt_key && draft.encrypt_key.trim() === '')))
-  );
+  // The secrets still to type again are marked, so a save held back by them says why.
+  const missing = {
+    app_secret: credentialsChanged && draft.app_secret.trim() === '',
+    verify_token: credentialsChanged && needsToken && platform.has_verify_token && draft.verify_token.trim() === '',
+    encrypt_key: credentialsChanged && needsToken && platform.has_encrypt_key && draft.encrypt_key.trim() === '',
+  };
+  const secretMissing = missing.app_secret || missing.verify_token || missing.encrypt_key;
   // Changing the app ID wipes this platform's bindings, which cannot be undone.
   const appChanged = baseline.app_id !== '' && draft.app_id.trim() !== baseline.app_id;
   const set = <K extends keyof PlatformInput>(key: K, value: PlatformInput[K]) => {
@@ -220,7 +229,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
         <Row label={t(`field.${id}.app_secret`)}>
           {fid => (
             <Input id={fid}
-              type="password" autoComplete="new-password" value={draft.app_secret} onChange={event => set('app_secret', event.target.value)}
+              type="password" autoComplete="new-password" value={draft.app_secret} onChange={event => set('app_secret', event.target.value)} aria-invalid={missing.app_secret || undefined}
               placeholder={keeps(platform.has_app_secret)} maxLength={512} spellCheck={false} className="font-mono"
             />
           )}
@@ -243,7 +252,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
           <Row label={t(`field.${id}.verify_token`)}>
             {fid => (
               <Input id={fid}
-                type="password" autoComplete="new-password" value={draft.verify_token} onChange={event => set('verify_token', event.target.value)}
+                type="password" autoComplete="new-password" value={draft.verify_token} onChange={event => set('verify_token', event.target.value)} aria-invalid={missing.verify_token || undefined}
                 placeholder={keeps(platform.has_verify_token)} maxLength={512} spellCheck={false} className="font-mono"
               />
             )}
@@ -253,7 +262,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
           <Row label={t(`field.${id}.encrypt_key`)}>
             {fid => (
               <Input id={fid}
-                type="password" autoComplete="new-password" value={draft.encrypt_key} onChange={event => set('encrypt_key', event.target.value)}
+                type="password" autoComplete="new-password" value={draft.encrypt_key} onChange={event => set('encrypt_key', event.target.value)} aria-invalid={missing.encrypt_key || undefined}
                 placeholder={keeps(platform.has_encrypt_key)} maxLength={512} spellCheck={false} className="font-mono"
               />
             )}
@@ -369,10 +378,11 @@ function CallbackUrl({ id, url }: { id: string; url: string }) {
 }
 
 function Skeleton() {
+  const { t } = useTranslation('imbot');
   return (
-    <div role="status" className="flex max-w-[1120px] flex-col gap-4">
-      <div className="grid min-h-[480px] grid-cols-[232px_minmax(0,1fr)] overflow-hidden rounded-[10px] border border-line bg-panel">
-        <div className="flex flex-col gap-0.5 border-r border-line p-2">
+    <div role="status" aria-label={t('loading')} className="@container flex max-w-[1120px] flex-col gap-4">
+      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+        <div className="flex flex-col gap-0.5 border-b border-line p-2 @2xl:border-b-0 @2xl:border-r">
           {[70, 55, 80].map((w, i) => (
             <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">
               <span className="ui-skeleton size-6 rounded-md" />

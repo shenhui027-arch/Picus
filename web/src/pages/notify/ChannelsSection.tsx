@@ -19,15 +19,17 @@ const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying:
 /** WeCom and the IM bot have no secret; the other kinds each name it differently. */
 const hasSecret = (kind: ChannelKind): kind is Exclude<ChannelKind, 'wecom' | 'imbot'> => kind !== 'wecom' && kind !== 'imbot';
 
-/** An IM bot channel's stored address (imbot://feishu/…) in words, like "飞书 · 群"; null for any other address. */
+/** An IM bot channel's stored address (imbot://feishu/…) in words, like "飞书 · 告警群"; null for any other address. */
 function useImbotTarget() {
   const { t } = useTranslation(['notify', 'imbot']);
+  const chats = useChats();
   return (target: string): string | null => {
     const match = /^imbot:\/\/([a-z]+)\/(.*)$/.exec(target);
     if (!match) return null;
     let chat = match[2];
     try { chat = decodeURIComponent(chat); } catch { /* masked tail: keep as is */ }
-    return `${t(`imbot:platform.${match[1]}`, { defaultValue: match[1] })} · ${chat === boundChat ? t('notify:target.bound') : t('notify:target.group')}`;
+    const group = chats.data?.items.find(item => item.platform === match[1] && item.chat_id === chat)?.name;
+    return `${t(`imbot:platform.${match[1]}`, { defaultValue: match[1] })} · ${chat === boundChat ? t('notify:target.bound') : group || t('notify:target.group')}`;
   };
 }
 
@@ -67,6 +69,12 @@ function ImbotTarget({ platform, chat, onPlatform, onChat, keep }: {
           </Select>
         )}
       </Field>
+      {(platforms.isError || chats.isError) && (
+        <p role="alert" className="ui-reveal flex items-center gap-2 text-[13px] text-bad sm:col-span-2">
+          {t('notify:form.imbotFailed')}
+          <Button size="sm" variant="ghost" onClick={() => { void platforms.refetch(); void chats.refetch(); }}>{t('notify:channels.retry')}</Button>
+        </p>
+      )}
     </>
   );
 }
@@ -96,7 +104,8 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   const secretKind = hasSecret(kind) ? kind : null;
   // Undecryptable credentials cannot be kept, so the address (and secret) must be entered again.
   const broken = channel?.credentials_ok === false;
-  const keepsSecret = !!channel?.has_secret && !broken;
+  // A new address does not take the old secret along: it is sent again or dropped.
+  const keepsSecret = !!channel?.has_secret && !broken && !plainUrl.trim();
   const botUrl = botPlatform && botChat ? imbotUrl(botPlatform, botChat) : '';
   // An existing IM bot channel keeps its address unless both selects are set; half a choice is not one.
   const botIncomplete = kind === 'imbot' && (!channel || broken ? !botUrl : !!botPlatform !== !!botChat);
@@ -105,8 +114,9 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   function submit(event: FormEvent) {
     event.preventDefault();
     const url = kind === 'imbot' ? botUrl : plainUrl;
-    const sentSecret = secretKind && !clearSecret ? secret : '';
-    if (channel) update.mutate({ name, url, secret: sentSecret, clear_secret: clearSecret, enabled }, { onSuccess: onDone });
+    const dropSecret = keepsSecret ? clearSecret : !!channel?.has_secret && !secret;
+    const sentSecret = secretKind && !dropSecret ? secret : '';
+    if (channel) update.mutate({ name, url, secret: sentSecret, clear_secret: dropSecret, enabled }, { onSuccess: onDone });
     else create.mutate({ name, kind, url, secret: sentSecret, enabled }, { onSuccess: onDone });
   }
 
@@ -116,7 +126,7 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
         <Field label={t('form.name')}>{control => <Input {...control} required value={name} onChange={event => setName(event.target.value)} />}</Field>
         <Field label={t('form.kind')}>
           {control => (
-            <Select value={kind} disabled={!!channel} onValueChange={value => setKind(value as ChannelKind)}>
+            <Select value={kind} disabled={!!channel} onValueChange={value => { setKind(value as ChannelKind); setSecret(''); create.reset(); }}>
               <SelectTrigger {...control}><SelectValue /></SelectTrigger>
               <SelectContent>{kinds.map(value => <SelectItem key={value} value={value}>{t(`kind.${value}`)}</SelectItem>)}</SelectContent>
             </Select>
@@ -144,7 +154,7 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
             <Field label={t(`form.secret.${secretKind}`)}>
               {control => (
                 <Input
-                  {...control} type="password" autoComplete="off" value={secret} disabled={clearSecret} onChange={event => setSecret(event.target.value)}
+                  {...control} type="password" autoComplete="off" value={secret} disabled={keepsSecret && clearSecret} onChange={event => setSecret(event.target.value)}
                   placeholder={keepsSecret ? t('form.secretKeep') : ''}
                 />
               )}
@@ -213,7 +223,6 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
         )}
         <div role="status">
           {test.isPending && <span className="mt-1 block text-xs text-muted">{t('channels.testing')}</span>}
-          {test.data && test.data.status !== 'sent' && <span className="mt-1 block max-w-[260px] break-words text-xs text-bad">{t('channels.testFailed', { reason: test.data.error })}</span>}
           {test.isError && <span className="mt-1 block text-xs text-bad">{t('channels.testFailed', { reason: test.error.message })}</span>}
         </div>
       </Td>
@@ -260,7 +269,7 @@ function DeliveriesPanel() {
   const stale = deliveries.isPlaceholderData;
   useEffect(() => {
     const last = Math.max(1, Math.ceil(total / deliveriesPageSize));
-    if (!stale && total > 0 && page > last) setPage(last);
+    if (!stale && page > last) setPage(last);
   }, [stale, total, page]);
   return (
     <Panel title={t('deliveries.title')} className="overflow-x-auto">
@@ -304,7 +313,9 @@ function DeliveriesPanel() {
 export function ChannelsSection() {
   const { t } = useTranslation('notify');
   const channels = useChannels();
-  const [editing, setEditing] = useState<Channel | 'new' | null>(null);
+  const [editing, setEditing] = useState<number | 'new' | null>(null);
+  // Looked up in the live list, so a channel deleted meanwhile closes its form.
+  const form = editing === 'new' ? 'new' : channels.data?.items.find(channel => channel.id === editing) ?? null;
   const forbidden = channels.error instanceof ApiError && channels.error.status === 403;
   const broken = channels.data?.items.filter(channel => !channel.credentials_ok).length ?? 0;
 
@@ -312,7 +323,7 @@ export function ChannelsSection() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="min-w-0 flex-[1_1_320px] text-base font-semibold leading-6">{t('title')}</h2>
-        {channels.data && !editing && <Button variant="primary" onClick={() => setEditing('new')}>{t('channels.add')}</Button>}
+        {channels.data && !form && <Button variant="primary" onClick={() => setEditing('new')}>{t('channels.add')}</Button>}
       </div>
       {channels.isPending && <Panel>{skeleton(t('channels.loading'))}</Panel>}
       {forbidden && <Panel><EmptyState title={t('channels.forbidden')} /></Panel>}
@@ -322,10 +333,10 @@ export function ChannelsSection() {
       {channels.data && (
         <>
           {broken > 0 && <WarningBanner title={t('channels.brokenBanner', { count: broken })} />}
-          {editing && <ChannelForm key={editing === 'new' ? 'new' : editing.id} channel={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />}
+          {form && <ChannelForm key={form === 'new' ? 'new' : form.id} channel={form === 'new' ? undefined : form} onDone={() => setEditing(null)} />}
           <Panel className="overflow-x-auto">
             {channels.data.total === 0 ? (
-              <EmptyState title={t('channels.empty')} action={editing ? undefined : <Button onClick={() => setEditing('new')}>{t('channels.add')}</Button>} />
+              <EmptyState title={t('channels.empty')} action={form ? undefined : <Button onClick={() => setEditing('new')}>{t('channels.add')}</Button>} />
             ) : (
               <Table className="min-w-[820px]">
                 <THead>
@@ -335,7 +346,7 @@ export function ChannelsSection() {
                   </Tr>
                 </THead>
                 <TBody>
-                  {channels.data.items.map(channel => <ChannelRow key={channel.id} channel={channel} onEdit={() => setEditing(channel)} />)}
+                  {channels.data.items.map(channel => <ChannelRow key={channel.id} channel={channel} onEdit={() => setEditing(channel.id)} />)}
                 </TBody>
               </Table>
             )}
