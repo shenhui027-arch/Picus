@@ -70,6 +70,7 @@
     "secret_unreadable": "The saved password or token can't be decrypted; enter it again",
     "grafana_not_configured": "Set up Grafana with an address and a service account token first",
     "grafana_auth": "Grafana refused the token, or it may not read data sources",
+    "grafana_unreachable": "Can't reach Grafana: check its address and that it's running",
     "grafana_kind": "Only Prometheus, Loki and Tempo can go through Grafana",
     "grafana_unknown_source": "Grafana has no such data source, or it's of another kind",
     "invalid_grafana_uid": "That Grafana data source id is too long"

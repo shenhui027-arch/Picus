@@ -18,7 +18,8 @@ export function SettingsPage() {
   const { pathname } = useLocation();
   // On the strip the chosen tab may sit past the edge; bring it into view (a no-op in the side list).
   useEffect(() => {
-    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: reduce ? 'auto' : 'smooth' });
   }, [pathname]);
   return (
     <div className="flex h-full flex-col">
@@ -36,10 +37,10 @@ export function SettingsPage() {
               key={section.path}
               to={`/settings/${section.path}`}
               className={({ isActive }) => cx(
-                'flex min-h-[34px] items-center rounded-lg px-2.5 text-sm',
-                'max-md:motion-fast max-md:-mb-px max-md:shrink-0 max-md:whitespace-nowrap max-md:rounded-none max-md:border-b-2 max-md:px-3 max-md:transition-colors',
+                'motion-fast flex min-h-[34px] items-center rounded-lg px-2.5 text-sm transition-colors',
+                'max-md:-mb-px max-md:shrink-0 max-md:whitespace-nowrap max-md:rounded-none max-md:border-b-2 max-md:px-3',
                 isActive
-                  ? 'bg-[#1f1f29] font-medium text-white max-md:border-accent-fg max-md:bg-transparent max-md:font-semibold max-md:text-fg'
+                  ? 'bg-bubble font-medium text-white max-md:border-accent-fg max-md:bg-transparent max-md:font-semibold max-md:text-fg'
                   : 'text-muted hover:bg-panel hover:text-fg max-md:border-transparent max-md:hover:bg-transparent',
               )}
             >

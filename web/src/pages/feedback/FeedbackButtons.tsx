@@ -32,6 +32,8 @@ function Thumbs({ current, pending, error, onSend }: Props) {
   }
 
   function submit(value: string) {
+    // Enter submits the form even while the button is disabled.
+    if (pending || correctionLength(value) > MAX_CORRECTION) return;
     const give = correctionToSend(current, value);
     if (give) onSend(give, () => setOpen(false));
     else setOpen(false);
@@ -83,6 +85,7 @@ function Thumbs({ current, pending, error, onSend }: Props) {
           <button
             type="button"
             aria-label={t('edit')}
+            disabled={pending}
             onClick={edit}
             className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-dim transition-[background-color,color] hover:bg-panel-2 hover:text-fg"
           >
@@ -112,6 +115,9 @@ function Thumbs({ current, pending, error, onSend }: Props) {
             {t('send')}
           </Button>
         </form>
+      )}
+      {open && length > MAX_CORRECTION && (
+        <span role="alert" className="ui-reveal text-xs text-bad">{t('errors.correction_too_long', { max: MAX_CORRECTION, size: length })}</span>
       )}
       {error && <span role="alert" className="ui-reveal text-xs text-bad">{error}</span>}
     </span>

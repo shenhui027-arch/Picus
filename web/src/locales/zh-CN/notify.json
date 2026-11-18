@@ -11,7 +11,8 @@
     "created": "创建",
     "reopened": "再次触发",
     "resolved": "恢复",
-    "test": "测试"
+    "test": "测试",
+    "workflow": "工作流"
   },
   "status": {
     "pending": "等待",
@@ -77,7 +78,8 @@
     "imbotBound": "所有已绑定的人（私聊）",
     "imbotKeep": "留空表示不改（当前：{{target}}）",
     "imbotNoPlatform": "还没有启用的 IM 平台，请先在「IM 机器人」里启用",
-    "imbotNoChats": "把机器人拉进群并 @ 它一次后，群会出现在这里"
+    "imbotNoChats": "把机器人拉进群并 @ 它一次后，群会出现在这里",
+    "imbotFailed": "IM 平台或会话读取失败"
   },
   "deliveries": {
     "title": "最近发送",

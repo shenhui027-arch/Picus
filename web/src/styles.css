@@ -302,7 +302,7 @@ body {
 .sc-bird { position: absolute; top: 24%; right: calc(100% - 3px); width: clamp(96px, 24cqw, 146px); overflow: visible; }
 .sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
 
-.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(8px); transition: opacity var(--motion-slow) ease, transform var(--motion-slow) var(--ease-smooth); }
+.sc-saying { opacity: 0; transform: translateY(8px); transition: opacity var(--motion-slow) ease, transform var(--motion-slow) var(--ease-smooth); }
 .sc-saying.sc-on { opacity: 1; transform: none; }
 /* The active turn is a longer pill whose fill grows over the time the scene stays (a transform, not a width). */
 .sc-turn { position: relative; width: 8px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--sc-paper) 36%, transparent); }

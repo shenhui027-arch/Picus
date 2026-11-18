@@ -81,7 +81,7 @@
       "closed": "事件已關閉",
       "alreadyMine": "你已經是這個事件的負責人",
       "alreadyResolved": "事件已經是已恢復狀態",
-      "forbidden": "只有運維及以上角色可以操作事件"
+      "forbidden": "只有維運及以上角色可以操作事件"
     }
   },
   "errors": {

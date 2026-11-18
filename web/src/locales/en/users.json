@@ -3,6 +3,7 @@
   "loading": "Loading users",
   "failed": "Couldn't load users",
   "retry": "Retry",
+  "bindingsFailed": "Couldn't load IM bindings",
   "columns": {
     "user": "User",
     "role": "Role",

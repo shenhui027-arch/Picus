@@ -3,6 +3,7 @@
   "loading": "正在读取用户",
   "failed": "用户读取失败",
   "retry": "重试",
+  "bindingsFailed": "IM 绑定读取失败",
   "columns": {
     "user": "用户",
     "role": "角色",

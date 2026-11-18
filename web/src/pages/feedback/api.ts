@@ -36,6 +36,8 @@ export function useReplyFeedback(conversationId: number, messageId: number) {
         ? api<Feedback>(`/feedback/messages/${messageId}`, { method: 'PUT', body: give })
         : api<undefined>(`/feedback/messages/${messageId}`, { method: 'DELETE' }).then(() => null),
     onSuccess: next => put(next ?? null),
+    // The list is read again behind the change: a first read still on its way (or one that failed) would leave it wrong.
+    onSettled: () => { void client.invalidateQueries({ queryKey: key }); },
   });
 }
 
