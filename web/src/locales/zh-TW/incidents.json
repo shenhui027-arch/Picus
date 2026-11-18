@@ -130,6 +130,7 @@
     },
     "reason": {
       "same_object": "同一物件",
+      "same_service": "同一服務",
       "same_node": "拓撲上是同一節點：{{path}}",
       "runs_on": "運行於：{{path}}",
       "calls": "呼叫依賴：{{path}}",

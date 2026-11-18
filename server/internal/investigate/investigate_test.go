@@ -220,8 +220,8 @@ func fire(t *testing.T, severity string) int64 {
 	name := fmt.Sprintf("HighCPU%d", alertSeq.Add(1))
 	payload := map[string]any{"alerts": []map[string]any{{
 		"status": "firing",
-		// Each its own incident and fault group: the same service would make them one fault.
-		"labels":      map[string]string{"alertname": name, "severity": severity, "service": "api", "incident_key": name},
+		// Each its own incident and fault group: one service would make them one fault.
+		"labels":      map[string]string{"alertname": name, "severity": severity, "service": "api-" + name, "incident_key": name},
 		"annotations": map[string]string{"summary": name + " 告警"},
 		"startsAt":    time.Now().Add(-5 * time.Minute).Format(time.RFC3339),
 		"fingerprint": name,

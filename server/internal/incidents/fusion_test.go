@@ -824,3 +824,35 @@ func TestRegroupHooks(t *testing.T) {
 		t.Fatal("a regroup reached the change hooks")
 	}
 }
+
+// An alert about a whole service, naming no object (a cluster-level aggregate), joins the fault of
+// that service going on instead of making a group of its own.
+func TestServiceWideAlertJoinsItsServicesFault(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("NodeDown", "fp1", t0, "host", "node-1", "job", "quorum"))
+	e.mustSend(firing("QuorumLost", "fp2", t0.Add(time.Minute), "job", "quorum"))
+	down := e.incidentOf("NodeDown", "node-1")
+	var lost Incident
+	for _, inc := range e.all() {
+		if inc.ID != down.ID {
+			lost = inc
+		}
+	}
+	g := e.group(down.ID)
+	if !slices.Contains(memberIDs(g), lost.ID) || !slices.Contains(reasonCodes(memberOf(g, lost.ID)), "same_service") {
+		t.Fatalf("group: %+v", g)
+	}
+}
+
+// A group whose members have all recovered takes no new member: what fires next is another fault.
+func TestEndedGroupTakesNoNewMember(t *testing.T) {
+	e := newEnv(t, testToken)
+	cpu := firing("HighCPU", "fp1", t0, "host", "node-1")
+	e.mustSend(cpu)
+	e.mustSend(resolved(cpu))
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(2*time.Minute), "host", "node-1"))
+	a, b := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1")
+	if e.group(a.ID).ID == e.group(b.ID).ID {
+		t.Fatalf("joined an ended group: %+v", e.group(b.ID))
+	}
+}

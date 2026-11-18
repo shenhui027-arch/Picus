@@ -246,6 +246,7 @@ func TestSignalsAreShownAndJudged(t *testing.T) {
 		return judge(map[string]any{"signal_id": "restart:7", "relation": RelationSymptom, "reason": "被拉起的进程是受影响的一方", "refs": []string{"E1"}})
 	})
 	setup(t, model)
+	endEarlierIncidents(t)
 	signals := &fakeSignals{}
 	testModule.noConcurrentPrefetch = false
 	testModule.SetSignals(signals)
@@ -316,6 +317,42 @@ func endEarlierIncidents(t *testing.T) {
 	} {
 		if _, err := testPool.Exec(context.Background(), sql); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// Every alert shown outside the group has to be accounted for, one by one or as a kind.
+func TestOutsideAlertsAreAccountedFor(t *testing.T) {
+	now := time.Now().Add(-2 * time.Minute)
+	var x, y int64
+	var mu sync.Mutex
+	var requests []string
+	model := llmtest.NewFunc(func(n int, req llm.Request) llmtest.Step {
+		mu.Lock()
+		requests = append(requests, allText(req))
+		mu.Unlock()
+		if n == 0 {
+			return judge()
+		}
+		return judge(map[string]any{"incident_ids": []int64{x, y}, "relation": RelationUnknown, "reason": "缺少两者共同依赖的观测", "refs": []string{}})
+	})
+	setup(t, model)
+	endEarlierIncidents(t)
+	testModule.noConcurrentPrefetch = false
+	x = alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", unique("billing"), "severity", "warning")
+	y = alert(t, "Latency", now.Add(-time.Minute), false, "service", unique("search"), "severity", "warning")
+	a := alert(t, "HostDown", now, false, "host", unique("node"), "severity", "critical")
+	report := settled(t, a)
+	mu.Lock()
+	second := requests[min(1, len(requests)-1)]
+	mu.Unlock()
+	if !strings.Contains(second, fmt.Sprintf("组外同期告警 #%d、#%d 没有在 related 里交代", min(x, y), max(x, y))) {
+		t.Fatalf("not sent back:\n%s", second[len(second)-min(len(second), 600):])
+	}
+	judged := judgmentsOf(t, report.ID)
+	for _, id := range []int64{x, y} {
+		if j := judged[id]; j.Relation != RelationUnknown || j.InGroup {
+			t.Fatalf("judgment of #%d: %+v", id, j)
 		}
 	}
 }

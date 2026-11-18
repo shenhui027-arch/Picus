@@ -130,6 +130,7 @@
     },
     "reason": {
       "same_object": "Same object",
+      "same_service": "Same service",
       "same_node": "Same topology node: {{path}}",
       "runs_on": "Runs on: {{path}}",
       "calls": "Calls or depends on: {{path}}",

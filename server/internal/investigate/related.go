@@ -21,9 +21,9 @@ import (
 )
 
 // Fusion analysis: an investigation is shown every alert that fired around its fault (concurrent
-// alerts, prefetched), and must say of each member of the fault group, and of anything outside it
-// that it finds related, whether it is a symptom of the same cause, the cause, unrelated, or cannot
-// be told. Those judgments are stored with the report (investigation_related): one outside the group
+// alerts, prefetched), and must say of each member of the fault group and every incident shown
+// outside it whether it is a symptom of the same cause, the cause, unrelated, or cannot be told.
+// Those judgments are stored with the report (investigation_related): one outside the group
 // judged related is put into the group (an investigation's membership, a person can take it out
 // again); one inside judged unrelated is only proposed for removal, a person decides. What people
 // decide is kept, for the case library to learn from (Judgments).
@@ -117,6 +117,31 @@ func (r *concurrentRun) shown() (incidents map[int64]bool, signals map[string]bo
 	return incidents, signals
 }
 
+// shownOutside lists incidents shown outside the group, excluding the latest view's members and
+// incidents passed in system notes.
+func (r *concurrentRun) shownOutside() map[int64]bool {
+	outside := map[int64]bool{}
+	if r == nil {
+		return outside
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, v := range r.views {
+		for _, a := range v.Outside {
+			outside[a.ID] = true
+		}
+	}
+	if len(r.views) > 0 {
+		for _, a := range r.views[len(r.views)-1].InGroup {
+			delete(outside, a.ID)
+		}
+	}
+	for _, id := range r.injected {
+		delete(outside, id)
+	}
+	return outside
+}
+
 // prefetched says whether the prefetch showed the incident: what the model widened the window to
 // see is never put into the group by itself.
 func (r *concurrentRun) prefetched(id int64) bool {
@@ -148,32 +173,36 @@ const promptFusion = `同期告警（融合分析）：
 - 调查中要明确回答：这些告警里哪些是同一个根因的表现（symptom），哪个最可能是起因（cause），哪些无关（unrelated，说明依据），哪些判断不了（unknown，写明还缺什么）。
 - 时间上先发生不等于原因；规则归组只说明可能相关，不说明因果；拓扑上依赖关系的方向、指标和日志的先后才是依据。
 - 标为反复自愈（flapping）的告警是环境里经常出现又很快恢复的抖动，默认不当作根因或前置信号，除非本次有独立证据表明它这次不同。
-- 组外的告警如果你认为相关，也要写进 related 说出来；组内你认为无关的，标 unrelated 并说明依据（系统不会自动移出，由人确认）。
+- 展示过的组外告警也必须全部在 related 里交代：相关的逐条写 cause 或 symptom；无关或判断不了的可以逐条写，也可以按规则和对象归成几类，用 incident_ids 一条写完，关系写 unrelated 或 unknown，并写明依据或还缺什么，不能整块不提。组内你认为无关的，标 unrelated 并说明依据（系统不会自动移出，由人确认）。
 - 同期告警结果里的 signals 是告警之外的事实信号（例如进程、容器、Pod 退出后被重新拉起的记录：挂掉与拉起时间、原因、是否人为）。进程确实退出过是事实，不要因为恢复得快就按反复自愈的抖动降权；但它在时间上靠前也不等于是根因，要用依赖关系和其他证据判断。与本次故障有关的信号也写进 related（用 signal_id）。
-- 提交 submit_report 时在 related 里逐条交代：故障组内除本次调查的事件外，每个成员都必须有一条（判断不了就写 unknown 和缺什么），运行中系统补充的组内成员也要交代；incident_id 只能取同期告警结果或系统补充说明里出现过的事件编号。`
+- 提交 submit_report 时在 related 里交代全部展示过的告警：故障组内除本次调查的事件外，每个成员都必须逐条写（判断不了就写 unknown 和缺什么），运行中系统补充的组内成员也要交代；组外的 cause、symptom 逐条写，unrelated、unknown 可以逐条或按规则和对象用 incident_ids 归并，说明依据或还缺什么。incident_id 和 incident_ids 只能取同期告警结果或系统补充说明里出现过的事件编号。`
 
 // relatedEntry is one judgment in submit_report.
 type relatedEntry struct {
-	IncidentID int64    `json:"incident_id"`
-	SignalID   string   `json:"signal_id"` // instead of incident_id: a concurrent signal (a restart, ...)
-	Relation   string   `json:"relation"`
-	Reason     string   `json:"reason"`
-	Refs       []string `json:"refs"`
+	IncidentID  int64    `json:"incident_id"`
+	IncidentIDs []int64  `json:"incident_ids"`
+	SignalID    string   `json:"signal_id"` // instead of incident_id: a concurrent signal (a restart, ...)
+	Relation    string   `json:"relation"`
+	Reason      string   `json:"reason"`
+	Refs        []string `json:"refs"`
+	Item        int      `json:"-"` // the submitted entry's position, starting at one
+	Batch       bool     `json:"-"` // expanded from incident_ids
 }
 
 const relatedDescription = `
-- related：同期告警的判断，格式为 [{"incident_id":12,"relation":"symptom","reason":"…","refs":["E3"]}]。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了，reason 写缺什么）；reason 用 {{language}} 写依据；refs 可选，是支撑这条判断的引用号。故障组内除本次调查的事件外每个成员都要有一条，运行中系统补充的组内成员也要交代；incident_id 必须出现在本次 concurrent_alerts 的结果或系统补充说明里。交代 signals 里的信号（如重启记录）时用 {"signal_id":"…"} 代替 incident_id。`
+- related：同期告警的判断，格式为 [{"incident_id":12,"relation":"symptom","reason":"…","refs":["E3"]}]。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了，reason 写缺什么）；reason 用 {{language}} 写依据；refs 可选，是支撑这条判断的引用号。故障组内除本次调查的事件外每个成员都要逐条写，运行中系统补充的组内成员也要交代。展示过的组外告警也必须全部交代：cause、symptom 逐条写，unrelated、unknown 可以逐条写，也可以按规则和对象用 {"incident_ids":[12,13],"relation":"unknown","reason":"还缺什么"} 归并说明，不能整块省略。incident_id、incident_ids（整数数组）、signal_id 三选一；事件编号必须出现在本次 concurrent_alerts 的结果或系统补充说明里，incident_ids 只用于组外的 unrelated、unknown。交代 signals 里的信号（如重启记录）时用 {"signal_id":"…"}。`
 
 var relatedSchema = map[string]any{
-	"type": "array", "description": "同期告警的判断：组内每个成员（本次调查的事件除外）一条，组外认为相关的也写",
+	"type": "array", "description": "同期告警的判断：组内每个成员（本次调查的事件除外）逐条写；展示过的组外告警全部交代，cause、symptom 逐条写，unrelated、unknown 可按规则和对象用 incident_ids 归并，说明依据或还缺什么",
 	"items": map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"relation", "reason"},
 		"properties": map[string]any{
-			"incident_id": map[string]any{"type": "integer", "description": "concurrent_alerts 结果或系统补充说明里的事件编号；交代信号时不填"},
-			"signal_id":   map[string]any{"type": "string", "description": "concurrent_alerts 结果里 signals 的 id；交代事件时不填"},
-			"relation":    map[string]any{"type": "string", "enum": relations, "description": "symptom、cause、unrelated 或 unknown"},
-			"reason":      map[string]any{"type": "string", "description": "依据；unknown 时写还缺什么"},
-			"refs":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "支撑这条判断的引用号，如 E3"},
+			"incident_id":  map[string]any{"type": "integer", "description": "concurrent_alerts 结果或系统补充说明里的事件编号；与 incident_ids、signal_id 三选一"},
+			"incident_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "按规则和对象归为同类的组外事件编号，只用于 unrelated、unknown，说明依据或还缺什么；与 incident_id、signal_id 三选一"},
+			"signal_id":    map[string]any{"type": "string", "description": "concurrent_alerts 结果里 signals 的 id；与 incident_id、incident_ids 三选一"},
+			"relation":     map[string]any{"type": "string", "enum": relations, "description": "symptom、cause、unrelated 或 unknown"},
+			"reason":       map[string]any{"type": "string", "description": "依据；unknown 时写还缺什么"},
+			"refs":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "支撑这条判断的引用号，如 E3"},
 		},
 	},
 }
@@ -294,18 +323,40 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 		Related []relatedEntry `json:"related"`
 	}
 	_ = json.Unmarshal(args, &in)
-	return in.Related
+	out := make([]relatedEntry, 0, len(in.Related))
+	for i, e := range in.Related {
+		e.Item = i + 1
+		if e.IncidentIDs != nil && (len(e.IncidentIDs) == 0 || e.SignalID != "" || e.IncidentID != 0) {
+			// Kept whole to be sent back: an empty list, or one mixed with another field.
+			e.IncidentID, e.Batch = 0, true
+			out = append(out, e)
+		} else if e.IncidentIDs != nil {
+			for _, id := range e.IncidentIDs {
+				entry := e
+				entry.IncidentID, entry.Batch = id, true
+				out = append(out, entry)
+			}
+		} else {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
-// checkRelated lists what is wrong with the related judgments: a member of the group not accounted
-// for, an incident the concurrent alerts did not show, a relation that is not one of the four, an
-// empty reason, a ref that is no successful call of the run.
+// checkRelated lists what is wrong with the related judgments: a member or shown outside incident
+// not accounted for, an invalid batch, an incident the concurrent alerts did not show, a relation
+// that is not one of the four, an empty reason, a ref that is no successful call of the run.
 func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) []string {
 	entries := decodeRelated(args)
 	view, ok := run.latest()
 	known, knownSignals := run.shown()
 	var problems []string
-	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
+	bad := func(format string, a ...any) {
+		problem := fmt.Sprintf(format, a...)
+		if !slices.Contains(problems, problem) {
+			problems = append(problems, problem)
+		}
+	}
 	if !ok && len(known) == 0 {
 		if len(entries) > 0 {
 			bad("related 里的事件必须来自本次 concurrent_alerts 的结果或系统补充说明，本次没有成功取得同期告警，也没有系统补充的成员，related 请留空")
@@ -313,46 +364,6 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 		return problems
 	}
 	byRef, _ := citable(steps)
-	seen := map[int64]bool{}
-	seenSignals := map[string]bool{}
-	for i, e := range entries {
-		switch {
-		case e.SignalID != "" && e.IncidentID != 0:
-			bad("第 %d 条 related 只能填 incident_id 或 signal_id 其中一个", i+1)
-		case e.SignalID != "":
-			if !knownSignals[e.SignalID] {
-				bad("第 %d 条 related 的信号 %q 不在本次 concurrent_alerts 的结果里", i+1, e.SignalID)
-			}
-		case !known[e.IncidentID]:
-			bad("第 %d 条 related 的事件 #%d 不在本次 concurrent_alerts 的结果或系统补充说明里", i+1, e.IncidentID)
-		}
-		if e.IncidentID != 0 {
-			if e.IncidentID == view.Investigated {
-				bad("第 %d 条 related 不要判断本次调查的事件自身", i+1)
-			}
-			if seen[e.IncidentID] {
-				bad("第 %d 条 related 的事件 #%d 重复出现", i+1, e.IncidentID)
-			}
-			seen[e.IncidentID] = true
-		}
-		if e.SignalID != "" {
-			if seenSignals[e.SignalID] {
-				bad("第 %d 条 related 的信号 %q 重复出现", i+1, e.SignalID)
-			}
-			seenSignals[e.SignalID] = true
-		}
-		if !slices.Contains(relations, e.Relation) {
-			bad("第 %d 条 related 的 relation 只能是 symptom、cause、unrelated 或 unknown", i+1)
-		}
-		if strings.TrimSpace(e.Reason) == "" {
-			bad("第 %d 条 related 的 reason 不能为空（unknown 时写还缺什么）", i+1)
-		}
-		for _, ref := range e.Refs {
-			if _, ok := byRef[ref]; !ok {
-				bad("第 %d 条 related 引用的 %q 不是本次运行里成功工具调用的引用号", i+1, ref)
-			}
-		}
-	}
 	required := map[int64]bool{}
 	for _, a := range view.InGroup {
 		required[a.ID] = true
@@ -362,6 +373,53 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 		required[id] = true
 	}
 	run.mu.Unlock()
+	seen := map[int64]bool{}
+	seenSignals := map[string]bool{}
+	for _, e := range entries {
+		if e.Batch && e.IncidentID == 0 {
+			bad("第 %d 条 related 的 incident_ids 不能为空，也不能和 incident_id、signal_id 同填", e.Item)
+			continue
+		}
+		if e.Batch && (e.Relation != RelationUnrelated && e.Relation != RelationUnknown || required[e.IncidentID]) {
+			bad("第 %d 条 related 用 incident_ids 归并的只能是组外的 unrelated 或 unknown；组内成员和 cause、symptom 要逐条写", e.Item)
+		}
+		switch {
+		case e.SignalID != "" && e.IncidentID != 0:
+			bad("第 %d 条 related 的 incident_id、incident_ids、signal_id 只能填其中一个", e.Item)
+		case e.SignalID != "":
+			if !knownSignals[e.SignalID] {
+				bad("第 %d 条 related 的信号 %q 不在本次 concurrent_alerts 的结果里", e.Item, e.SignalID)
+			}
+		case !known[e.IncidentID]:
+			bad("第 %d 条 related 的事件 #%d 不在本次 concurrent_alerts 的结果或系统补充说明里", e.Item, e.IncidentID)
+		}
+		if e.IncidentID != 0 {
+			if e.IncidentID == view.Investigated {
+				bad("第 %d 条 related 不要判断本次调查的事件自身", e.Item)
+			}
+			if seen[e.IncidentID] {
+				bad("第 %d 条 related 的事件 #%d 重复出现", e.Item, e.IncidentID)
+			}
+			seen[e.IncidentID] = true
+		}
+		if e.SignalID != "" {
+			if seenSignals[e.SignalID] {
+				bad("第 %d 条 related 的信号 %q 重复出现", e.Item, e.SignalID)
+			}
+			seenSignals[e.SignalID] = true
+		}
+		if !slices.Contains(relations, e.Relation) {
+			bad("第 %d 条 related 的 relation 只能是 symptom、cause、unrelated 或 unknown", e.Item)
+		}
+		if strings.TrimSpace(e.Reason) == "" {
+			bad("第 %d 条 related 的 reason 不能为空（unknown 时写还缺什么）", e.Item)
+		}
+		for _, ref := range e.Refs {
+			if _, ok := byRef[ref]; !ok {
+				bad("第 %d 条 related 引用的 %q 不是本次运行里成功工具调用的引用号", e.Item, ref)
+			}
+		}
+	}
 	var missing []string
 	for id := range required {
 		if id != view.Investigated && !seen[id] {
@@ -371,6 +429,24 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 	if len(missing) > 0 {
 		slices.Sort(missing)
 		bad("故障组成员 %s 没有在 related 里交代：每个成员都要写明是 symptom、cause、unrelated 还是 unknown（判断不了就写 unknown 和缺什么）", strings.Join(missing, "、"))
+	}
+	var outside []int64
+	for id := range run.shownOutside() {
+		if id != view.Investigated && !seen[id] {
+			outside = append(outside, id)
+		}
+	}
+	if len(outside) > 0 {
+		slices.Sort(outside)
+		missing = nil
+		for _, id := range outside[:min(len(outside), 20)] {
+			missing = append(missing, fmt.Sprintf("#%d", id))
+		}
+		listed := strings.Join(missing, "、")
+		if len(outside) > 20 {
+			listed += fmt.Sprintf(" 等 %d 条", len(outside))
+		}
+		bad("组外同期告警 %s 没有在 related 里交代：可以逐条写，也可以用 incident_ids 把同一类（规则、对象相近）的归成一条，关系写 unrelated 或 unknown 并说明依据或还缺什么", listed)
 	}
 	return problems
 }
@@ -623,6 +699,9 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	seen, seenSignals := map[int64]bool{}, map[string]bool{}
 	valid := make([]relatedEntry, 0, len(entries))
 	for _, e := range entries {
+		if e.Batch && (e.IncidentID == 0 || e.Relation != RelationUnrelated && e.Relation != RelationUnknown || inGroup[e.IncidentID]) {
+			continue
+		}
 		duplicate := e.IncidentID != 0 && seen[e.IncidentID] || e.SignalID != "" && seenSignals[e.SignalID]
 		if duplicate || e.SignalID != "" && e.IncidentID != 0 {
 			continue
@@ -655,6 +734,11 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		if id != view.Investigated && !seen[id] {
 			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: "调查没有交代这个成员"})
 			unaccounted++
+		}
+	}
+	for id := range run.shownOutside() {
+		if id != view.Investigated && !seen[id] {
+			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: "本次调查未完成此项关系评估"})
 		}
 	}
 	for _, e := range valid {

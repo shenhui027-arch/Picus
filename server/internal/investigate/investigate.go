@@ -483,7 +483,23 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			}
 			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
 		}
-		if err := saveFinished(saveCtx, m.pool, reportID, f); err != nil {
+		if err := pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
+			// The groups' lock before the report's row, as every change of the groups takes them.
+			if m.incidents != nil {
+				if err := m.incidents.LockGroupsIn(saveCtx, tx); err != nil {
+					return err
+				}
+			}
+			if err := saveFinished(saveCtx, tx, reportID, f); err != nil {
+				return err
+			}
+			if err := pgx.BeginFunc(saveCtx, tx, func(tx pgx.Tx) error {
+				return m.anchorToPrimary(saveCtx, tx, reportID)
+			}); err != nil {
+				m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
+			}
+			return nil
+		}); err != nil {
 			m.log.Error("record investigation outcome", "report", reportID, "error", err)
 		} else if f.runID != nil {
 			m.lateJoiners(saveCtx, reportID) // members that joined while it ran but were never passed to it (group.go)
@@ -616,6 +632,32 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	}
 	runID := res.RunID
 	f.runID, f.toolCalls, f.durationMS = &runID, res.ToolCalls, res.Duration.Milliseconds()
+}
+
+// anchorToPrimary moves a finished group report to the current primary when the run saw it,
+// keeping the incident it actually investigated in its reason params. tx holds the groups' lock.
+func (m *Module) anchorToPrimary(ctx context.Context, tx pgx.Tx, reportID int64) error {
+	if m.incidents == nil {
+		return nil
+	}
+	report, err := getReport(ctx, tx, reportID)
+	if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) {
+		return err
+	}
+	group, err := m.reportGroup(ctx, tx, report)
+	if err != nil || group == nil {
+		return err
+	}
+	primary := member(group, group.PrimaryID)
+	if primary == nil || group.PrimaryID == report.IncidentID || !looked(report, *primary) {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET incident_id = $2,
+		reason_params = reason_params || jsonb_build_object('investigated', $3::bigint) WHERE id = $1`,
+		reportID, group.PrimaryID, report.IncidentID); err != nil {
+		return fmt.Errorf("anchor investigation %d to the group's primary: %w", reportID, err)
+	}
+	return nil
 }
 
 type incidentDetail struct {
