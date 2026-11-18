@@ -85,6 +85,9 @@ type Module struct {
 // decide it as well; each such decision is marked self_approval in the request and its audit.
 func (m *Module) AllowSelfApproval(on bool) { m.selfApproval = on }
 
+// SelfApprovalAllowed reports whether the module allows users to decide their own requests.
+func (m *Module) SelfApprovalAllowed() bool { return m.selfApproval }
+
 // barred reports whether user may not decide r because it is their own and self-approval is off.
 func (m *Module) barred(r Request, user auth.User) bool {
 	return !m.selfApproval && isOwn(r, user)

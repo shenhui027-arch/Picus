@@ -108,7 +108,11 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	note := "已创建待审批单，尚未执行；需要另一位 operator 以上的人在控制台批准。"
+	approver := "另一位"
+	if settings, ok := m.approvals.(interface{ SelfApprovalAllowed() bool }); ok && settings.SelfApprovalAllowed() {
+		approver = "一位"
+	}
+	note := "已创建待审批单，尚未执行；需要" + approver + " operator 以上的人在控制台批准。"
 	summary := fmt.Sprintf("已提交外部工具调用 #%d，等待审批", req.ID)
 	if existing {
 		note = "同样的调用已经在等待审批，没有再建新的；它尚未执行。"

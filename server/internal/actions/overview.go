@@ -14,7 +14,7 @@ func (m *Module) Awaiting(ctx context.Context, user auth.User, limit int) (items
 	if !user.Can("operator") {
 		return []Request{}, 0, nil
 	}
-	f := listFilter{canDecide: true}
+	f := listFilter{canDecide: true, selfApproval: m.selfApproval}
 	where := f.where("todo")
 	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM action_requests WHERE `+where,
 		user.Username, user.ID).Scan(&total); err != nil {

@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/actioncatalog"
-	"picus/internal/auth"
 )
 
 // Request is an action request as the console shows it.
@@ -126,15 +125,21 @@ func scanRequest(row pgx.Row) (Request, error) {
 	if r.Steps == nil {
 		r.Steps = []actioncatalog.Step{}
 	}
-	// A cancel records who withdrew it in the same columns; only a decision marks a self-approval.
-	if (r.DecidedByID != nil || r.DecidedBy != "") && r.Status != StatusPending && r.Status != StatusCancelled {
-		decider := auth.User{Username: r.DecidedBy}
-		if r.DecidedByID != nil {
-			decider.ID = *r.DecidedByID
-		}
-		r.SelfApproval = isOwn(r, decider)
+	// A pending withdrawal may use the decision columns. A cancellation after approval keeps
+	// the original decision and its execution deadline.
+	if r.Status != StatusPending && (r.Status != StatusCancelled || r.ExecuteBy != nil) {
+		r.SelfApproval = sameActor(r.DecidedByID, r.DecidedBy, r.RequestedByID, r.RequestedBy) ||
+			sameActor(r.DecidedByID, r.DecidedBy, r.OriginAuthorID, r.OriginAuthor)
 	}
 	return r, err
+}
+
+// sameActor compares recorded identities, falling back to names when either ID is missing.
+func sameActor(id *int64, name string, otherID *int64, otherName string) bool {
+	if id != nil && otherID != nil {
+		return *id == *otherID
+	}
+	return name != "" && name == otherName
 }
 
 // getRequest reads one request; lock takes its row lock for the rest of the transaction.
