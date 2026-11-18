@@ -19,7 +19,6 @@ export const limits = { name: 80, steps: 40, inputs: 10, inputBytes: 4096, inter
 /** The longest a step of this type may be given: an AI step is capped lower than the rest. */
 export const timeoutMax = (type: StepType) => (type === 'ai' ? limits.aiTimeoutMax : limits.waitMax);
 export const inputName = /^[A-Za-z0-9_]+$/;
-export const stepIdPattern = /^[a-z0-9_-]{1,40}$/;
 
 /** Default timeout in seconds when a step leaves it empty. */
 export function defaultTimeout(step: Step): number {

@@ -100,7 +100,6 @@ type FakeEmbeddings struct {
 	mu       sync.Mutex
 	requests int
 	reranks  int
-	auths    []string
 	inputs   []string
 	// Fail, when set, is asked before each request; a status other than 0 is answered instead,
 	// with Retry-After when retryAfter is not empty. A status of -1 closes the connection unanswered.
@@ -161,7 +160,6 @@ func (f *FakeEmbeddings) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.requests++
-	f.auths = append(f.auths, r.Header.Get("Authorization"))
 	f.inputs = append(f.inputs, body.Input...)
 	fail := f.Fail
 	f.mu.Unlock()
@@ -268,13 +266,6 @@ func (f *FakeEmbeddings) rerank(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"model": body.Model, "results": results})
-}
-
-// Auths are the Authorization headers of the embeddings requests so far.
-func (f *FakeEmbeddings) Auths() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.auths...)
 }
 
 // Reranks is the number of rerank requests so far.

@@ -226,12 +226,6 @@ func DetectErrorRateOnset(failed, total Series, opt OnsetOptions) Onset {
 	return result
 }
 
-// Overlaps tells whether two onsets began at the same time as far as the data can say.
-func Overlaps(a, b Onset) bool {
-	return a.Status == StatusAnomalous && b.Status == StatusAnomalous &&
-		!a.End.Before(b.Start) && !b.End.Before(a.Start)
-}
-
 func onsetOptions(opt OnsetOptions) OnsetOptions {
 	defaults := DefaultOnsetOptions()
 	if opt.Threshold <= 0 {

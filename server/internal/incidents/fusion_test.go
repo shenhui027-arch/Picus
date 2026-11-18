@@ -703,7 +703,7 @@ func TestGroupListFoldsMembers(t *testing.T) {
 	}
 }
 
-func TestChooseIsDeterministic(t *testing.T) {
+func TestRelatedIsDeterministic(t *testing.T) {
 	f := fuser{cfg: config.Defaults().Fusion}
 	self := &fusionItem{ID: 9, ObjectKey: "host:a", StartedAt: t0}
 	candidates := []*fusionItem{
@@ -712,10 +712,16 @@ func TestChooseIsDeterministic(t *testing.T) {
 		{ID: 4, GroupID: 40, ObjectKey: "host:a", StartedAt: t0.Add(time.Hour)},
 	}
 	starts := map[int64]time.Time{20: t0, 30: t0, 40: t0}
+	want := [][2]int64{{20, 2}, {30, 3}, {40, 4}}
 	for range 5 {
-		got, ok := f.choose(self, candidates, starts)
-		if !ok || got.groupID != 20 || got.relatedTo != 2 {
-			t.Fatalf("choice: %+v", got)
+		got := f.related(self, candidates, starts)
+		if len(got) != len(want) {
+			t.Fatalf("related: %+v, want %d groups", got, len(want))
+		}
+		for i, pick := range got {
+			if pair := [2]int64{pick.groupID, pick.relatedTo}; pair != want[i] {
+				t.Fatalf("related[%d]: group and incident %v, want %v", i, pair, want[i])
+			}
 		}
 		slices.Reverse(candidates)
 	}

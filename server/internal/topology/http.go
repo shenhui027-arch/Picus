@@ -770,10 +770,9 @@ func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth
 		return
 	}
 	type sourceView struct {
-		Source            string `json:"source"`
-		IntervalSeconds   int    `json:"interval_seconds"`
-		StaleAfterSeconds int    `json:"stale_after_seconds"`
-		Runs              []run  `json:"runs"`
+		Source          string `json:"source"`
+		IntervalSeconds int    `json:"interval_seconds"`
+		Runs            []run  `json:"runs"`
 	}
 	views := make([]sourceView, 0, len(sources))
 	for _, source := range sources {
@@ -784,8 +783,7 @@ func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth
 		if source == string(discover.SourceSNMP) {
 			interval = m.snmpInterval
 		}
-		view := sourceView{Source: source, IntervalSeconds: int(interval.Seconds()),
-			StaleAfterSeconds: int(m.staleAfterFor(source).Seconds()), Runs: []run{}}
+		view := sourceView{Source: source, IntervalSeconds: int(interval.Seconds()), Runs: []run{}}
 		for _, rn := range runs {
 			if rn.Source != source {
 				continue

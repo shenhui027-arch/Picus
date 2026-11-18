@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
 export type PlatformId = 'feishu' | 'dingtalk' | 'wecom';
-export const platformIds: PlatformId[] = ['feishu', 'dingtalk', 'wecom'];
 export type BotMode = 'stream' | 'callback';
 export type BotState = 'disabled' | 'connecting' | 'connected' | 'listening' | 'error';
 

@@ -121,7 +121,6 @@ type GrafanaSource struct {
 type Topology struct {
 	Interval        time.Duration `yaml:"interval"`
 	SNMPInterval    time.Duration `yaml:"snmp_interval"`
-	StaleAfter      time.Duration `yaml:"stale_after"` // No longer used; retained for existing configuration files.
 	FreshnessFactor int           `yaml:"freshness_factor"`
 	Freshness       Freshness     `yaml:"freshness"`
 }
@@ -588,7 +587,7 @@ func (c *Config) finish() error {
 	}
 
 	for key, value := range map[string]time.Duration{"topology.interval": c.Topology.Interval,
-		"topology.snmp_interval": c.Topology.SNMPInterval, "topology.stale_after": c.Topology.StaleAfter} {
+		"topology.snmp_interval": c.Topology.SNMPInterval} {
 		if value < 0 {
 			bad("%s 不能为负：%s", key, value)
 		}

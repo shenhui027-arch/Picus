@@ -26,10 +26,6 @@ const (
 
 var knowledgeRefPattern = regexp.MustCompile(`^K(\d+):(\d+)@([0-9a-f]{12}\.\d+(?:\.\d+)?)$`)
 
-// oldKnowledgeRef is a ref from before refs carried the content version: from an old conversation,
-// or written from memory.
-var oldKnowledgeRef = regexp.MustCompile(`^K\d+:\d+$`)
-
 const knowledgeReadSchema = `{
   "type": "object",
   "additionalProperties": false,
@@ -59,9 +55,6 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 	}
 	match := knowledgeRefPattern.FindStringSubmatch(a.Ref)
 	if match == nil {
-		if oldKnowledgeRef.MatchString(a.Ref) {
-			return agent.ToolResult{}, userError("这是旧格式的 ref（没有内容版本），不能再用：请重新 search_knowledge，用新结果里的 ref")
-		}
 		return agent.ToolResult{}, userError("ref 应为 search_knowledge 命中里的 ref，如 K12:3@1a2b3c4d5e6f.3；请重新 search_knowledge")
 	}
 	id, idErr := strconv.ParseInt(match[1], 10, 64)

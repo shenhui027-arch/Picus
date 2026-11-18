@@ -109,7 +109,7 @@ func TestReadKnowledgeErrors(t *testing.T) {
 		t.Fatal("a current ref is refused")
 	}
 	for _, c := range []struct{ args, want string }{
-		{`{"ref":"K7:2"}`, "这是旧格式的 ref（没有内容版本），不能再用：请重新 search_knowledge，用新结果里的 ref"},
+		{`{"ref":"K7:2"}`, "ref 应为"},
 		{`{"ref":"7:2@1a2b3c4d5e6f.3"}`, "ref 应为"},
 		{`{"ref":"` + knowledgeReadRef + `","from":-1}`, "from 和 offset"},
 		{`{"ref":"` + knowledgeReadRef + `","offset":-1}`, "from 和 offset"},

@@ -182,7 +182,6 @@ export interface Discovery {
   sources: {
     source: string;
     interval_seconds: number;
-    stale_after_seconds: number;
     runs: DiscoveryRun[] | null;
   }[] | null;
 }
