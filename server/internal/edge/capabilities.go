@@ -35,7 +35,8 @@ func (o *outcomes) fail(name, state, reason, detail string) {
 }
 
 // capabilities overlays actual failures on the owner's grants and existing host checks.
-func (a *Agent) capabilities() []edgeproto.Capability {
+// info is the container runtime as this facts report found it, so both say the same.
+func (a *Agent) capabilities(info ContainerInfo) []edgeproto.Capability {
 	h := theHost()
 	capability := func(name string, granted bool) edgeproto.Capability {
 		if !granted {
@@ -71,7 +72,6 @@ func (a *Agent) capabilities() []edgeproto.Capability {
 	}
 
 	container := capability(edgeproto.CapContainers, a.Containers.Enabled)
-	info := h.Container()
 	if container.Granted {
 		switch {
 		case errors.Is(info.Err, os.ErrPermission):

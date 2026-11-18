@@ -82,7 +82,7 @@ func sampleCapabilities(t *testing.T, sample string, prepare func(*Agent)) map[s
 		prepare(a)
 	}
 	got := map[string]edgeproto.Capability{}
-	for _, c := range a.capabilities() {
+	for _, c := range a.capabilities(theHost().Container()) {
 		got[c.Name] = c
 	}
 	return got

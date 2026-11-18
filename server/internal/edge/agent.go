@@ -394,8 +394,9 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 			facts.KubeAPI = a.Kube.APIURL
 		}
 		facts.Terminal = a.Terminal.scope(&a.factsPTY)
-		facts.Containers = a.Containers.scope(ctx)
-		facts.Capabilities = a.capabilities()
+		var runtime ContainerInfo
+		facts.Containers, runtime = a.Containers.scope(ctx)
+		facts.Capabilities = a.capabilities(runtime)
 		facts.Host = hostSummary(theHost())
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}

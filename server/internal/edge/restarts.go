@@ -189,7 +189,8 @@ func (l *restartLog) observe(o edgeproto.RestartObserver) {
 	if o.Observable && why == "" {
 		// Watching unit properties: the journal check that sent it there said why.
 		why = l.journalWhy
-	} else if o.Form == edgeproto.FormSystemd {
+	} else if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {
+		// Only the journal check says why unit properties are watched; a failed poll does not.
 		l.journalWhy = o.Reason
 	}
 	switch why {

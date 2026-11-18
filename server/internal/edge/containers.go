@@ -3,7 +3,6 @@ package edge
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"runtime"
 	"sort"
@@ -44,32 +43,28 @@ var containerSockets = []string{
 }
 
 // ContainerSocket returns the configured socket or the first available default socket.
-func (h *Host) ContainerSocket(cfg ContainerConfig) (string, error) {
+func (h *Host) ContainerSocket(cfg ContainerConfig) string {
 	if cfg.Socket != "" {
-		return cfg.Socket, nil
+		return cfg.Socket
 	}
-	var denied error
 	for _, path := range containerSockets {
-		st, err := os.Stat(h.env.root + path)
-		if err == nil && st.Mode()&os.ModeSocket != 0 {
-			return path, nil
-		}
-		if denied == nil && errors.Is(err, os.ErrPermission) {
-			denied = err
+		if st, err := os.Stat(h.env.root + path); err == nil && st.Mode()&os.ModeSocket != 0 {
+			return path
 		}
 	}
-	return "", denied
+	return ""
 }
 
-func (c ContainerConfig) scope(ctx context.Context) *edgeproto.ContainerScope {
+// scope also returns what it found, for the capabilities of the same facts report.
+func (c ContainerConfig) scope(ctx context.Context) (*edgeproto.ContainerScope, ContainerInfo) {
 	if !c.Enabled {
-		return &edgeproto.ContainerScope{}
+		return &edgeproto.ContainerScope{}, ContainerInfo{}
 	}
 	if runtime.GOOS != "linux" {
-		return &edgeproto.ContainerScope{Enabled: true, Configured: c.Socket}
+		return &edgeproto.ContainerScope{Enabled: true, Configured: c.Socket}, ContainerInfo{}
 	}
 	info := theHost().RefreshContainer(ctx, c, 3*time.Second) // topology.observe reports read failures.
-	return &edgeproto.ContainerScope{Enabled: true, Socket: info.Socket, Configured: c.Socket, Runtime: info.Runtime}
+	return &edgeproto.ContainerScope{Enabled: true, Socket: info.Socket, Configured: c.Socket, Runtime: info.Runtime}, info
 }
 
 // containers fills obs.Containers, or says in obs.Missing["containers"] why it could not:
@@ -85,27 +80,23 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 		return
 	}
 	// Loading the list negotiates the API itself, under the collection deadline.
-	socket, err := theHost().ContainerSocket(cfg)
-	if err != nil {
-		c.missing("containers", edgeproto.MissingReadFailed+": "+err.Error())
-		c.outcomes.fail(edgeproto.CapContainers, edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, err.Error())
-		return
-	}
+	socket := theHost().ContainerSocket(cfg)
 	if socket == "" {
 		c.missing("containers", edgeproto.MissingRuntimeNotFound)
 		c.outcomes.fail(edgeproto.CapContainers, edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到容器运行时 socket")
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, containersDeadline)
+	listCtx, cancel := context.WithTimeout(ctx, containersDeadline)
 	defer cancel()
-	list, err := listContainers(ctx, socket)
+	list, err := listContainers(listCtx, socket)
 	if err != nil {
 		c.missing("containers", edgeproto.MissingReadFailed+": "+err.Error())
-		reason := edgeproto.ReasonTemporaryFailure
-		if errors.Is(err, os.ErrPermission) {
-			reason = edgeproto.ReasonPermissionDenied
-		}
-		if ctx.Err() != context.Canceled {
+		// The round running out of time or being cancelled says nothing about the runtime.
+		if ctx.Err() == nil {
+			reason := edgeproto.ReasonTemporaryFailure
+			if strings.Contains(err.Error(), "permission denied") {
+				reason = edgeproto.ReasonPermissionDenied
+			}
 			c.outcomes.fail(edgeproto.CapContainers, edgeproto.StateUnavailable, reason, err.Error())
 		}
 		return
@@ -133,9 +124,6 @@ func listContainers(ctx context.Context, socket string) ([]edgeproto.Container, 
 	}
 	if list, dockerErr := dockerContainers(ctx, socket); dockerErr == nil {
 		return list, nil
-	} else if errors.Is(dockerErr, os.ErrPermission) {
-		// gRPC converts dial errors to a status; the Docker dial keeps the socket error.
-		return nil, dockerErr
 	}
 	return nil, err
 }
@@ -156,8 +144,6 @@ func runtimeName(ctx context.Context, root, socket string) (api, name string, er
 	}
 	if name, dockerErr := dockerRuntimeName(ctx, address); dockerErr == nil {
 		return "docker", name, nil
-	} else if errors.Is(dockerErr, os.ErrPermission) {
-		return "", "", dockerErr
 	}
 	return "", "", err
 }

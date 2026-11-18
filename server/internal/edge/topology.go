@@ -389,6 +389,7 @@ func (c *collector) lldp(ctx context.Context) {
 		c.outcomes.fail(edgeproto.CapTopologyLLDP, edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到 lldpcli")
 		return
 	}
+	round := ctx // the whole observation's deadline: running out of it says nothing about lldpd
 	ctx, cancel := context.WithTimeout(ctx, lldpcliDeadline)
 	defer cancel()
 	// Fixed program, fixed arguments, no shell: nothing in here comes from the server.
@@ -405,7 +406,7 @@ func (c *collector) lldp(ctx context.Context) {
 		if errors.Is(err, os.ErrNotExist) {
 			reason = edgeproto.ReasonMissingDependency
 		}
-		if ctx.Err() != context.Canceled {
+		if round.Err() == nil {
 			c.outcomes.fail(edgeproto.CapTopologyLLDP, edgeproto.StateUnavailable, reason, detail)
 		}
 		why := detail
