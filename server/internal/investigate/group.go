@@ -139,26 +139,25 @@ func member(g *incidents.Group, id int64) *incidents.GroupMember {
 	return nil
 }
 
-// investigationTarget is the member a group investigation runs on: the primary while it is going on,
-// else the member that triggered it, else another member going on. A primary still in an earlier
-// round would anchor the investigation to that round's times.
+// investigationTarget is the member a group investigation runs on: the primary unless it ended
+// before the member going on (the trigger, else another) began this round, then that member. A
+// primary still in an earlier round would anchor the investigation to that round's times.
 func investigationTarget(g *incidents.Group, trigger int64) int64 {
-	going := func(id int64) bool {
-		gm := member(g, id)
+	going := func(gm *incidents.GroupMember) bool {
 		return gm != nil && (gm.Status == incidents.StatusFiring || gm.Status == incidents.StatusAcknowledged)
 	}
-	if going(g.PrimaryID) {
+	primary := member(g, g.PrimaryID)
+	if primary == nil || going(primary) {
 		return g.PrimaryID
 	}
-	if going(trigger) {
-		return trigger
+	current := member(g, trigger)
+	for i := 0; !going(current) && i < len(g.Members); i++ {
+		current = &g.Members[i]
 	}
-	for _, gm := range g.Members {
-		if going(gm.ID) {
-			return gm.ID
-		}
+	if !going(current) || current.EpisodeStartedAt == nil || primary.ResolvedAt == nil || !primary.ResolvedAt.Before(*current.EpisodeStartedAt) {
+		return g.PrimaryID
 	}
-	return g.PrimaryID
+	return current.ID
 }
 
 // onGroupChange is onChange for an incident opened, reopened or regrouped: it runs inside the
