@@ -403,6 +403,16 @@ export function documentLink(id: number, lines?: { start: number | null; end: nu
   return lines?.start != null ? `/knowledge/documents/${id}?lines=${lines.start}-${lines.end ?? lines.start}` : `/knowledge/documents/${id}`;
 }
 
+/** The link to where a search hit is, in the version it was found in: the page says when that changed. */
+export function hitLink(hit: Pick<SearchHit, 'document' | 'chunk'>): string {
+  const query = new URLSearchParams({ version: hit.document.version });
+  const { section, ordinal, start_line: start, end_line: end } = hit.chunk;
+  if (start != null) query.set('lines', `${start}-${end ?? start}`);
+  else if (section >= 0) query.set('section', String(section));
+  else query.set('ordinal', String(ordinal));
+  return `/knowledge/documents/${hit.document.id}?${query}`;
+}
+
 export type RepoStatus = 'pending' | 'syncing' | 'ok' | 'partial' | 'failed';
 
 export interface Repo {

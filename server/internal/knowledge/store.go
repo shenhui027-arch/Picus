@@ -109,6 +109,10 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	if fileAttrs == nil {
 		fileAttrs = []string{} // NULL would make every ANY/ALL test below unknown
 	}
+	version := chunkerVersion
+	if doc.format == "pdf" {
+		version = pdfChunkerVersion
+	}
 	// xmax is set only on a row the upsert updated, which tells a replacement from a new document.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version,
@@ -131,7 +135,7 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 			AND knowledge_documents.incident_id IS NULL AND knowledge_documents.doc_type <> 'case')
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
-		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, chunkerVersion,
+		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, version,
 		doc.service, doc.environment, doc.verifiedAt, fileAttrs, doc.importedFrom,
 	).Scan(&id, &replaced)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -462,7 +462,11 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 			probeCtx, cancel := context.WithTimeout(ctx, m.indexConfig.RequestTimeout)
 			probeVectors, _, probeErr := embedder.Embed(probeCtx, llm.ProbeTexts[:1])
 			cancel()
-			if ctx.Err() != nil {
+			if roundErr := ctx.Err(); roundErr != nil {
+				if roundErr == context.DeadlineExceeded && triedTimeout > m.indexConfig.RequestTimeout && embedErr.Kind == llm.EmbedTimeout {
+					slow = true
+					break
+				}
 				return true, nil
 			}
 			var probeFailure *llm.EmbedError
@@ -546,7 +550,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		}
 		return m.embedBatch(ctx, sp, embedder, fallback, batchHost, inputs[mid:], reserve)
 	}
-	return false, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr, slow, false)
+	return ctx.Err() != nil, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr, slow, false)
 }
 
 func validateEmbeddingResult(vectors [][]float32, dimensions int) (*llm.EmbedError, bool) {

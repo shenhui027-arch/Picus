@@ -185,7 +185,9 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding, budget *pd
 				if op == "TD" {
 					leading = -ty
 				}
-				moveLine(tx, ty, false)
+				if b == 0 && c == 0 {
+					moveLine(tx, ty, false)
+				}
 			}
 		case "T*":
 			moveLine(0, -leading, true)

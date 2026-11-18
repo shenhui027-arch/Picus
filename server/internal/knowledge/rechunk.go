@@ -39,7 +39,9 @@ func (w rechunkWorker) Work(ctx context.Context, _ *jobs.Job[rechunkArgs]) error
 	skipped, next := w.m.rechunkSchedule()
 	var more bool
 	if err := w.m.store.pool.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM knowledge_documents WHERE chunker_version < $1 AND id <> ALL($2::bigint[]))`, chunkerVersion, skipped).Scan(&more); err != nil {
+		SELECT 1 FROM knowledge_documents
+		WHERE (chunker_version < $1 OR (format = 'pdf' AND chunker_version < $3))
+		AND id <> ALL($2::bigint[]))`, chunkerVersion, skipped, pdfChunkerVersion).Scan(&more); err != nil {
 		return fmt.Errorf("check remaining rechunks: %w", err)
 	}
 	if more {
@@ -80,7 +82,8 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	skipped, _ := m.rechunkSchedule()
 	err := m.store.pool.QueryRow(ctx, `
 		SELECT id, path, format, original, sha256, repo_id, incident_id IS NOT NULL FROM knowledge_documents
-		WHERE chunker_version < $1 AND id <> ALL($2::bigint[]) ORDER BY id LIMIT 1`, chunkerVersion, skipped).
+		WHERE (chunker_version < $1 OR (format = 'pdf' AND chunker_version < $3))
+		AND id <> ALL($2::bigint[]) ORDER BY id LIMIT 1`, chunkerVersion, skipped, pdfChunkerVersion).
 		Scan(&id, &filePath, &format, &original, &sha, &repoID, &isCase)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -89,6 +92,12 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("load document for rechunk: %w", err)
 	}
 	var file parsedFile
+	version := chunkerVersion
+	var body *string
+	if format == "pdf" {
+		version = pdfChunkerVersion
+		body = &file.Body
+	}
 	var parseErr error
 	if repoID == nil {
 		file, parseErr = m.parser.parse(ctx, filePath, format, original)
@@ -107,7 +116,7 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	var title string
 	var writeErr error
 	err = tx.QueryRow(ctx, `SELECT title FROM knowledge_documents
-		WHERE id = $1 AND sha256 = $2 AND chunker_version < $3 FOR UPDATE`, id, sha, chunkerVersion).Scan(&title)
+		WHERE id = $1 AND sha256 = $2 AND chunker_version < $3 FOR UPDATE`, id, sha, version).Scan(&title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return true, nil
 	}
@@ -151,11 +160,12 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		if err := tx.QueryRow(ctx, `UPDATE knowledge_documents
 			SET rechunk_failures = rechunk_failures + 1,
 			    chunker_version = CASE WHEN rechunk_failures + 1 >= 3 THEN $2 ELSE chunker_version END
-			WHERE id = $1 RETURNING rechunk_failures`, id, chunkerVersion).Scan(&failures); err != nil {
+			WHERE id = $1 RETURNING rechunk_failures`, id, version).Scan(&failures); err != nil {
 			return true, fmt.Errorf("record document rechunk failure: %w", err)
 		}
 	} else {
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = $2, rechunk_failures = 0 WHERE id = $1`, id, chunkerVersion); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents
+			SET chunker_version = $2, rechunk_failures = 0, body = coalesce($3::text, body) WHERE id = $1`, id, version, body); err != nil {
 			return true, fmt.Errorf("mark document rechunked: %w", err)
 		}
 	}

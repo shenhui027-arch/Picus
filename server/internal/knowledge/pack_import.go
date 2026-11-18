@@ -72,6 +72,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 	}
 	documentIDs, repoIDs := []int64{}, []int64{}
 	repos := map[string]*offlinePackIndex{}
+	fileAttrs := []string{"type", "owner", "service", "environment", "verified_at"}
 	defer func() {
 		for _, repo := range repos {
 			if repo.cancel != nil {
@@ -100,10 +101,11 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 				if p.doc.SHA256 == d.SHA256 {
 					err := pgx.BeginFunc(ctx, m.store.pool, func(tx pgx.Tx) error {
 						tag, err := tx.Exec(ctx, `UPDATE knowledge_documents SET doc_type = $2, service = $3,
-							environment = $4, owner = $5, source = $6, verified_at = $7::text::date
+							environment = $4, owner = $5, source = $6, verified_at = $7::text::date,
+							attrs_edited = ARRAY(SELECT a FROM unnest(attrs_edited) AS a WHERE a <> ALL($10::text[]))
 							WHERE id = $1 AND imported_from = $8 AND sha256 = $9
 							AND repo_id IS NULL AND incident_id IS NULL AND doc_type <> 'case'`,
-							p.id, d.Type, d.Service, d.Environment, d.Owner, d.Source, d.VerifiedAt, job.Origin, d.SHA256)
+							p.id, d.Type, d.Service, d.Environment, d.Owner, d.Source, d.VerifiedAt, job.Origin, d.SHA256, fileAttrs)
 						if err != nil {
 							return err
 						}
@@ -131,7 +133,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			doc.title, doc.docType, doc.owner, doc.source = d.Title, d.Type, d.Owner, d.Source
 			doc.service, doc.environment, doc.verifiedAt = d.Service, d.Environment, d.VerifiedAt
 			doc.updatedAt, doc.importedFrom = d.UpdatedAt, job.Origin
-			doc.fileAttrs = []string{"type", "owner", "service", "environment", "verified_at"}
+			doc.fileAttrs = fileAttrs
 			stored, replaced, err := m.store.save(ctx, doc)
 			if errors.Is(err, errPackConflict) {
 				result.Conflicts++

@@ -304,7 +304,7 @@ func (s *store) claimRepo(ctx context.Context) (repoRow, bool, error) {
 	staleAfter := repoSyncTimeout + repoFilesFinishTimeout + repoSyncFinishTimeout
 	r, err := scanRepo(s.pool.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET sync_started_at = now(), sync_requested = false, last_attempt_at = now(),
-			force_compare = r.force_compare OR r.sync_started_at IS NOT NULL
+			force_compare = r.force_compare OR r.sync_started_at IS NOT NULL OR r.status = 'failed'
 		WHERE r.id = (SELECT id FROM knowledge_repos
 			WHERE NOT offline AND ((sync_started_at IS NULL AND (sync_requested OR next_sync_at <= now()))
 				OR sync_started_at <= now() - make_interval(secs => $1))

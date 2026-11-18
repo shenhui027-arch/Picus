@@ -80,6 +80,8 @@ export function DocumentPage() {
     );
   }
   const code = data.type === 'code';
+  // A citation of an older version: say so, and do not jump to a place that may now hold other text.
+  const stale = !!citedVersion && citedVersion !== data.version;
   // Repository files follow their source and cases follow their incident, so neither is edited here.
   const editable = canEdit && data.repo_id == null && data.incident_id == null;
 
@@ -99,7 +101,7 @@ export function DocumentPage() {
         }
       />
       <Panel className="px-5 py-[18px]">
-        {citedVersion && citedVersion !== data.version && (
+        {stale && (
           <p role="status" className="ui-reveal mb-3 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-warn">{t('document.staleCitation')}</p>
         )}
         {data.repo_id == null && <Attributes doc={data} onEdit={editable ? () => setDialog({ kind: 'edit', id: data.id }) : undefined} />}
@@ -115,11 +117,11 @@ export function DocumentPage() {
         )}
         {code ? (
           <div className="grid gap-4 lg:items-start lg:has-[>aside]:grid-cols-[minmax(0,1fr)_300px]">
-            <DocumentBody doc={data} target={target} onWord={openSymbol} />
+            <DocumentBody doc={data} target={stale ? undefined : target} onWord={openSymbol} />
             <SymbolsPane doc={data} symbol={symbol} onSymbol={openSymbol} />
           </div>
         ) : (
-          <DocumentBody doc={data} target={target} />
+          <DocumentBody doc={data} target={stale ? undefined : target} />
         )}
       </Panel>
       <DocumentLinks key={data.id} doc={data} />
