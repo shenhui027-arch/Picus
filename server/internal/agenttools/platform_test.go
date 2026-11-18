@@ -193,7 +193,8 @@ func TestSearchKnowledgeSharesTheContentBudgetInRankOrder(t *testing.T) {
 	}
 }
 
-func TestSearchKnowledgeKeepsRepositoryHitsWithoutContent(t *testing.T) {
+// Code is not in the knowledge base any more: a code document still in the index is left out.
+func TestSearchKnowledgeLeavesOutCode(t *testing.T) {
 	f := newFake(map[string]reply{
 		knowledgeFind: ok(`{"items":[{"document":{"id":9,"version":"1a2b3c4d5e6f.3","title":"pool.go","type":"code","repo_id":2,"source":"core","repo_path":"pool.go","repo_commit":"0123456789abcdef","updated_at":"2026-11-13T02:00:00Z"},
  "chunk":{"ordinal":3,"section":0,"start_line":10,"end_line":20},"snippet":"func Start() {}"}],"total":1,"semantic":{"used":true}}`),
@@ -201,13 +202,8 @@ func TestSearchKnowledgeKeepsRepositoryHitsWithoutContent(t *testing.T) {
 	})
 	_, out := mustRun(t, f, "search_knowledge", `{"query":"Start"}`)
 	hits := asList(t, out["hits"])
-	if len(hits) != 1 {
+	if len(hits) != 0 {
 		t.Fatalf("hits = %v", hits)
-	}
-	hit := asMap(t, hits[0])
-	if hit["content"] != nil || hit["content_truncated"] != nil || hit["read_more"] != nil || hit["snippet"] != "func Start() {}" ||
-		hit["ref"] != "K9:3@1a2b3c4d5e6f.3" || hit["link"] != "/knowledge/documents/9?version=1a2b3c4d5e6f.3&lines=10-20" || hit["lines"] != "L10-L20" {
-		t.Fatalf("repository hit = %v", hit)
 	}
 }
 
@@ -216,29 +212,34 @@ func TestSearchKnowledgeKeepsRepositoryHitsWithoutContent(t *testing.T) {
 func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 	// Each tool gets enough samples to use every parameter in its schema at least once.
 	samples := map[string][]string{
-		"query_promql":            {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"query_logql":             {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"log_stats":               {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
-		"similar_incidents":       {`{"incident_id":12}`},
-		"log_overview":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
-		"log_samples":             {`{"ref":"S0123456789abcdef:T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
-		"service_anomalies":       {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
-		"trace_error_summary":     {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
-		"get_rca_candidates":      {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
-		"query_traces":            {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"get_trace":               {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
-		"get_service_overview":    {`{"lookback_minutes":5,"service":"a"}`},
-		"query_devices":           {`{"name":"a"}`, `{"id":1}`},
-		"query_incidents":         {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
-		"search_knowledge":        {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`, `{"query":"a","repo":"core"}`},
-		"read_knowledge":          {`{"ref":"K7:1@1a2b3c4d5e6f.3","from":1,"offset":0}`},
-		"find_definition":         {`{"name":"Start","repo":"","limit":5}`},
-		"find_references":         {`{"name":"Start","repo":"","limit":5}`},
-		"repo_versions":           {`{"repo":"core"}`},
-		"version_commits":         {`{"repo":"core","to":"1.0.1","from":"1.0.0","offset":0,"limit":5}`},
-		"commit_detail":           {`{"repo":"core","commit":"0123456789abcdef0123456789abcdef01234567"}`},
-		"trace_versions":          {`{"repo":"core","direction":"back","path":"pool","keyword":"leak","symbol":"reuseConn"}`, `{"repo":"core","cursor":"abc"}`},
-		"get_topology":            {`{"node":"a","depth":2,"impact":false}`},
+		"query_promql":         {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"query_logql":          {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"log_stats":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"similar_incidents":    {`{"incident_id":12}`},
+		"log_overview":         {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"log_samples":          {`{"ref":"S0123456789abcdef:T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
+		"service_anomalies":    {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
+		"trace_error_summary":  {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
+		"get_rca_candidates":   {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
+		"query_traces":         {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"get_trace":            {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
+		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
+		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
+		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
+		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`},
+		"read_knowledge":       {`{"ref":"K7:1@1a2b3c4d5e6f.3","from":1,"offset":0}`},
+		"find_definition":      {`{"name":"Start","repo":"","limit":5}`, `{"name":"Start","repo":"core","path":"pool","rev":"1.0.1"}`},
+		"find_references":      {`{"name":"Start","repo":"","limit":5}`, `{"name":"Start","repo":"core","path":"pool","rev":"1.0.1"}`},
+		"read_code":            {`{"repo":"core","path":"pool/pool.go","rev":"1.0.1","line":10,"lines":50}`},
+		"search_code":          {`{"repo":"core","query":"exhausted","regex":true,"case_sensitive":true,"path":"pool","lang":"go","rev":"1.0.1","limit":5,"from":"pool/a.go","from_line":3}`},
+		"code_calls":           {`{"repo":"core","name":"Get","path":"pool/pool.go","line":3,"direction":"callers","depth":2,"rev":"1.0.1"}`},
+		"code_imports":         {`{"repo":"core","path":"pool/pool.go","direction":"imported_by","rev":"1.0.1"}`},
+		"compare_versions":     {`{"repo":"core","from":"1.0.0","to":"1.0.1","path":"pool"}`},
+		"repo_versions":        {`{"repo":"core"}`},
+		"version_commits":      {`{"repo":"core","to":"1.0.1","from":"1.0.0","offset":0,"limit":5}`},
+		"commit_detail":        {`{"repo":"core","commit":"0123456789abcdef0123456789abcdef01234567"}`},
+		"trace_versions":       {`{"repo":"core","direction":"back","path":"pool","keyword":"leak","symbol":"reuseConn"}`, `{"repo":"core","cursor":"abc"}`},
+		"get_topology":         {`{"node":"a","depth":2,"impact":false}`},
 		"get_metric_capabilities": {`{}`, `{"device":"web-1"}`},
 		"query_kube": {
 			`{"action":"list","cluster":"prod","resource":"pods","namespace":"a","q":"x","health":"unhealthy","node":"n","limit":5}`,
@@ -296,13 +297,19 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"query_promql": `{"query":"up"}`, "query_logql": `{"query":"{a=\"b\"}"}`, "query_traces": `{}`,
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`, "similar_incidents": `{"incident_id":12}`,
+<<<<<<< HEAD
 		"read_knowledge":  `{"ref":"K7:1@1a2b3c4d5e6f.3"}`,
 		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`, "get_restarts": `{}`, "get_metric_capabilities": `{}`,
+=======
+		"read_knowledge": `{"ref":"K7:1@1a2b3c4d5e6f.3"}`,
+		"get_restarts":   `{}`,
+>>>>>>> b08aab40 (feat(code): 智能体按版本读代码、查图谱，控制台新增源码浏览页)
 	}
 	for _, tool := range tools {
 		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") ||
 			tool.Name == "service_anomalies" || tool.Name == "trace_error_summary" || tool.Name == "get_rca_candidates" ||
-			tool.Name == "repo_versions" || tool.Name == "version_commits" || tool.Name == "commit_detail" || tool.Name == "trace_versions" { // not backed by the fake modules here (the version history tools are tested through the real routes in knowledge); the log and RCA tools go through the real routes in logeval_test.go and rcaeval_test.go
+			tool.Name == "repo_versions" || tool.Name == "version_commits" || tool.Name == "commit_detail" || tool.Name == "trace_versions" ||
+			tool.Name == "find_definition" || tool.Name == "find_references" || codeTools[tool.Name] { // not backed by the fake modules here (the version history tools are tested through the real routes in knowledge); the log and RCA tools go through the real routes in logeval_test.go and rcaeval_test.go
 			continue
 		}
 		if _, err := tool.Run(context.Background(), viewer, json.RawMessage(calls[tool.Name])); err != nil {
@@ -310,8 +317,13 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
+<<<<<<< HEAD
 	if len(seen) != 15 { // similar_incidents reads the incident, then searches
 		t.Fatalf("%d calls reached the modules, want 15", len(seen))
+=======
+	if len(seen) != 12 { // similar_incidents reads the incident, then searches
+		t.Fatalf("%d calls reached the modules, want 12", len(seen))
+>>>>>>> b08aab40 (feat(code): 智能体按版本读代码、查图谱，控制台新增源码浏览页)
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {
@@ -378,6 +390,7 @@ func TestTraceVersionsPassesCoverageAndOmittedReferences(t *testing.T) {
 // knowledge base off, these are the tools that go.
 func TestKnowledgeToolsDeclareTheirCapability(t *testing.T) {
 	want := map[string]bool{"search_knowledge": true, "read_knowledge": true, "find_definition": true, "find_references": true,
+		"read_code": true, "search_code": true, "code_calls": true, "code_imports": true, "compare_versions": true,
 		"repo_versions": true, "version_commits": true, "commit_detail": true, "trace_versions": true, "similar_incidents": true}
 	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
 		if got := tool.Capability == agent.CapabilityKnowledge; got != want[tool.Name] {
@@ -385,3 +398,6 @@ func TestKnowledgeToolsDeclareTheirCapability(t *testing.T) {
 		}
 	}
 }
+
+// codeTools read repositories through the knowledge module's real routes (knowledge/code_tools_test.go).
+var codeTools = map[string]bool{"read_code": true, "search_code": true, "code_calls": true, "code_imports": true, "compare_versions": true}

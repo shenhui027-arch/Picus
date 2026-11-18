@@ -3,6 +3,7 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -12,192 +13,49 @@ import (
 	"picus/internal/auth"
 )
 
-// The two code navigation tools read the knowledge base's symbol index through its GET routes,
-// like search_knowledge. Both match by name only, and say so in every result.
-
 const (
 	defaultDefinitionLimit = 10
 	defaultReferenceLimit  = 30
-	symbolNote             = "按名字匹配，不做类型解析：同名的不同符号会一起出现，同名的局部变量、字段也可能算作引用。只覆盖按语法树切片的文件（Go、Python、JavaScript、TypeScript、Java），解析失败或其它语言的文件不在其中。"
+	symbolNote             = "按名字出现，未做解析。同名符号、局部变量和字段可能一起出现；要查调用关系用 code_calls。"
 )
 
 const symbolSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "name": {"type": "string", "description": "符号名，按原样精确匹配（区分大小写），只写名字本身，不带包名、类名或括号，例如 handleRequest、Config、parse_args。"},
-    "repo": {"type": "string", "description": "只在这个代码仓库来源里找（search_knowledge 结果里的 repo）。不填则找全部来源。"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": %d, "description": "最多返回多少条，默认 %d，上限 %d。"}
+    "name": {"type": "string", "description": "只填符号名，区分大小写，不带包名、类名或括号。"},
+    "repo": {"type": "string", "description": "仓库来源名，省略时查所有已有图谱的来源。"},
+    "path": {"type": "string", "description": "只查此路径前缀下的文件。"},
+    "rev": {"type": "string", "description": "标签、分支或完整提交号，省略时查来源当前图谱。"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": %d, "description": "合计最多返回多少条，默认 %d，上限 %d。"}
   },
   "required": ["name"]
 }`
 
-// findDefinition: GET /api/v1/knowledge/symbols/definitions. Each hit: repo, path, kind, the
-// symbol path (container › name), lines "L10-L48", the signature line, and link
-// "/knowledge/documents/<id>?lines=<start>-<end>". The result carries total, returned, the note
-// above, and when the name is declared in more than one place, a line saying so. An unknown repo
-// name is the model's error: say which sources exist.
 func (t *toolset) findDefinition() agent.Tool {
 	return knowledgeTool("find_definition",
-		brief("已知函数或类型名、要找它在哪里定义时用：返回定义所在的仓库、文件和声明行。"),
-		"在知识库的代码仓库来源里按符号名找定义，返回来源、路径、所属符号、声明行和原文链接。"+
-			"何时用：报错已经定位到某个函数后，找它的定义，查看它在哪个文件、属于哪个类型。"+
-			"参数：name 必填，只写符号名，区分大小写；repo 可选，填仓库来源名，不填则查全部来源；limit 默认 10，上限 50。"+
-			symbolNote+"没结果不代表代码里没有，可以再用 search_knowledge 按关键词找。"+
-			"每条结果带 link，引用时写成 Markdown 链接 [路径与行号](link)，用户可以回到原文。",
+		brief("已知函数或类型名时，查代码图谱中的定义位置和声明。"),
+		"按名字查代码图谱中的声明，返回仓库、完整提交号、路径、行号、符号和声明行。"+
+			"日志或堆栈给出名字时，用 name 定位定义，有同名声明时按 repo 和 path 缩小范围，再用 read_code 看上下文。"+
+			"省略 repo 时查已有图谱的来源；显式指定 rev 时只查这个版本的图谱。limit 默认 10、上限 50。图谱里没找到时，可以用 search_code 按代码原文找。",
 		fmt.Sprintf(symbolSchema, 50, defaultDefinitionLimit, 50), t.runDefinition)
 }
 
 func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
-	q, err := t.symbolQuery(ctx, user, raw, defaultDefinitionLimit)
-	if err != nil {
-		return agent.ToolResult{}, err
-	}
-	var resp struct {
-		Items []struct {
-			Name       string `json:"name"`
-			Kind       string `json:"kind"`
-			Container  string `json:"container"`
-			DocumentID int64  `json:"document_id"`
-			Repo       string `json:"repo"`
-			Path       string `json:"path"`
-			Commit     string `json:"commit"`
-			StartLine  int    `json:"start_line"`
-			EndLine    int    `json:"end_line"`
-			Signature  string `json:"signature"`
-		} `json:"items"`
-		Total int `json:"total"`
-	}
-	if err := t.get(ctx, user, "/api/v1/knowledge/symbols/definitions", q, &resp); err != nil {
-		return agent.ToolResult{}, err
-	}
-	type hit struct {
-		Repo      string `json:"repo"`
-		Path      string `json:"path"`
-		Commit    string `json:"commit"`
-		Kind      string `json:"kind"`
-		Symbol    string `json:"symbol"`
-		Lines     string `json:"lines"`
-		Signature string `json:"signature"`
-		Link      string `json:"link"`
-	}
-	out := struct {
-		Name     string        `json:"name"`
-		Total    int           `json:"total"`
-		Returned int           `json:"returned"`
-		Hits     []hit         `json:"hits"`
-		Note     string        `json:"note"`
-		Partial  []partialRepo `json:"partial_repos,omitempty"`
-	}{Name: q.Get("name"), Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}, Note: symbolNote}
-	for _, item := range resp.Items {
-		h := hit{
-			Repo: item.Repo, Path: item.Path, Commit: item.Commit[:min(12, len(item.Commit))], Kind: item.Kind,
-			Symbol: item.Name, Lines: fmt.Sprintf("L%d", item.StartLine), Signature: clip(singleLine(item.Signature), maxSnippetRunes),
-			Link: fmt.Sprintf("/knowledge/documents/%d?lines=%d-%d", item.DocumentID, item.StartLine, item.EndLine),
-		}
-		if item.Container != "" {
-			h.Symbol = item.Container + " › " + item.Name
-		}
-		if item.EndLine != item.StartLine {
-			h.Lines = fmt.Sprintf("L%d-L%d", item.StartLine, item.EndLine)
-		}
-		out.Hits = append(out.Hits, h)
-	}
-	var hint string
-	out.Partial, hint = t.partialHint(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo }))
-	out.Note += hint
-	if resp.Total > 1 {
-		out.Note += fmt.Sprintf("这个名字有 %d 处定义，可能不是同一个符号，请按路径和所属类型分辨。", resp.Total)
-	}
-	if len(resp.Items) == 0 {
-		out.Note += "没有找到定义：名字可能不同，仓库来源可能尚未同步，或文件没有成功按语法树切片。没结果不代表代码里没有，可以再用 search_knowledge 按关键词找。"
-		return result(out, "没有匹配的定义")
-	}
-	return result(out, fmt.Sprintf("%d 处定义匹配，返回 %d 处", resp.Total, len(resp.Items)))
+	return t.symbolQuery(ctx, user, raw, "definitions", defaultDefinitionLimit)
 }
 
-// findReferences: GET /api/v1/knowledge/symbols/references. Hits grouped by file in the order
-// returned: repo, path, link to the file, and its lines (line, the enclosing symbol path, the
-// line's text), each line linking "/knowledge/documents/<id>?lines=<line>". The result carries
-// total lines, files, returned lines, and the note above.
 func (t *toolset) findReferences() agent.Tool {
 	return knowledgeTool("find_references",
-		brief("已知函数或配置项名、要找谁调用或用到它时用：返回按文件分组的引用行。"),
-		"在知识库的代码仓库来源里按符号名找引用，按文件分组返回引用行、所在符号和原文链接。"+
-			"何时用：看谁调用了某个函数、哪些地方用到某个配置项，了解改动可能影响哪些代码。"+
-			"参数：name 必填，只写符号名，区分大小写；repo 可选，填仓库来源名，不填则查全部来源；limit 默认 30，上限 200，按引用行计数。"+
-			symbolNote+"没结果不代表代码里没有，可以再用 search_knowledge 按关键词找。"+
-			"每个文件和每条引用带 link，引用时写成 Markdown 链接 [路径与行号](link)，用户可以回到原文。",
+		brief("按名字查图谱，定位符号名出现在哪些代码行。"),
+		"按名字查代码图谱，返回每次出现的仓库、完整提交号、路径、行号、所在符号和行文本。"+
+			"查配置项或符号名的使用位置时，填 name，有目标范围时可按 repo 和 path 筛选。"+
+			symbolNote+"省略 repo 时查已有图谱的来源；显式指定 rev 时只查这个版本的图谱。limit 默认 30、上限 200。",
 		fmt.Sprintf(symbolSchema, 200, defaultReferenceLimit, 200), t.runReferences)
 }
 
 func (t *toolset) runReferences(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
-	q, err := t.symbolQuery(ctx, user, raw, defaultReferenceLimit)
-	if err != nil {
-		return agent.ToolResult{}, err
-	}
-	var resp struct {
-		Items []struct {
-			DocumentID int64  `json:"document_id"`
-			Repo       string `json:"repo"`
-			Path       string `json:"path"`
-			Commit     string `json:"commit"`
-			Line       int    `json:"line"`
-			Text       string `json:"text"`
-			In         string `json:"in"`
-		} `json:"items"`
-		Total int `json:"total"`
-		Files int `json:"files"`
-	}
-	if err := t.get(ctx, user, "/api/v1/knowledge/symbols/references", q, &resp); err != nil {
-		return agent.ToolResult{}, err
-	}
-	type line struct {
-		Line string `json:"line"`
-		In   string `json:"in"`
-		Text string `json:"text"`
-		Link string `json:"link"`
-	}
-	type hit struct {
-		Repo   string `json:"repo"`
-		Path   string `json:"path"`
-		Commit string `json:"commit"`
-		Link   string `json:"link"`
-		Lines  []line `json:"lines"`
-	}
-	out := struct {
-		Name     string        `json:"name"`
-		Total    int           `json:"total"`
-		Files    int           `json:"files"`
-		Returned int           `json:"returned"`
-		Hits     []hit         `json:"hits"`
-		Note     string        `json:"note"`
-		Partial  []partialRepo `json:"partial_repos,omitempty"`
-	}{Name: q.Get("name"), Total: resp.Total, Files: resp.Files, Returned: len(resp.Items), Hits: []hit{}, Note: symbolNote}
-	byDocument := map[int64]int{}
-	for _, item := range resp.Items {
-		i, ok := byDocument[item.DocumentID]
-		if !ok {
-			i = len(out.Hits)
-			byDocument[item.DocumentID] = i
-			out.Hits = append(out.Hits, hit{
-				Repo: item.Repo, Path: item.Path, Commit: item.Commit[:min(12, len(item.Commit))],
-				Link: fmt.Sprintf("/knowledge/documents/%d", item.DocumentID), Lines: []line{},
-			})
-		}
-		out.Hits[i].Lines = append(out.Hits[i].Lines, line{
-			Line: fmt.Sprintf("L%d", item.Line), In: item.In, Text: clip(singleLine(item.Text), maxSnippetRunes),
-			Link: fmt.Sprintf("/knowledge/documents/%d?lines=%d", item.DocumentID, item.Line),
-		})
-	}
-	var hint string
-	out.Partial, hint = t.partialHint(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo }))
-	out.Note += hint
-	if len(resp.Items) == 0 {
-		out.Note += "没有找到引用：名字可能不同，仓库来源可能尚未同步，或文件没有成功按语法树切片。没结果不代表代码里没有，可以再用 search_knowledge 按关键词找。"
-		return result(out, "没有匹配的引用")
-	}
-	return result(out, fmt.Sprintf("%d 行引用，涉及 %d 个文件，返回 %d 行", resp.Total, resp.Files, len(resp.Items)))
+	return t.symbolQuery(ctx, user, raw, "references", defaultReferenceLimit)
 }
 
 // repoID maps a source name to its id through GET /api/v1/knowledge/repos; 0 for "".
@@ -228,26 +86,180 @@ func (t *toolset) repoID(ctx context.Context, user auth.User, name string) (int6
 	return 0, userError("没有名为 %q 的仓库来源。现有来源：%s", name, available)
 }
 
-func (t *toolset) symbolQuery(ctx context.Context, user auth.User, raw json.RawMessage, defaultLimit int) (url.Values, error) {
+func (t *toolset) symbolQuery(ctx context.Context, user auth.User, raw json.RawMessage, endpoint string, defaultLimit int) (agent.ToolResult, error) {
 	var a struct {
 		Name  string `json:"name"`
 		Repo  string `json:"repo"`
+		Path  string `json:"path"`
+		Rev   string `json:"rev"`
 		Limit *int   `json:"limit"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
-		return nil, err
+		return agent.ToolResult{}, err
 	}
-	repoID, err := t.repoID(ctx, user, a.Repo)
-	if err != nil {
-		return nil, err
+	type source = struct {
+		ID          int64  `json:"id"`
+		Name        string `json:"name"`
+		GraphCommit string `json:"graph_commit"`
+	}
+	var repos struct {
+		Items []source `json:"items"`
+	}
+	if a.Repo != "" {
+		id, err := t.repoID(ctx, user, a.Repo)
+		if err != nil {
+			return agent.ToolResult{}, err
+		}
+		repos.Items = []source{{ID: id, Name: a.Repo}}
+	} else if err := t.get(ctx, user, "/api/v1/knowledge/repos", nil, &repos); err != nil {
+		return agent.ToolResult{}, err
 	}
 	limit := defaultLimit
 	if a.Limit != nil {
 		limit = *a.Limit
+		if endpoint == "definitions" {
+			limit = min(limit, 50)
+		}
 	}
-	q := url.Values{"name": {strings.TrimSpace(a.Name)}, "limit": {strconv.Itoa(limit)}}
-	if repoID != 0 {
-		q.Set("repo", strconv.FormatInt(repoID, 10))
+	q := url.Values{"name": {a.Name}, "path": {a.Path}, "rev": {a.Rev}, "limit": {strconv.Itoa(limit)}, "lines": {"1"}}
+	type hit = struct {
+		Repo      string `json:"repo"`
+		Commit    string `json:"commit"`
+		Path      string `json:"path"`
+		Kind      string `json:"kind,omitempty"`
+		Symbol    string `json:"symbol"`
+		Line      int    `json:"line,omitempty"`
+		StartLine int    `json:"start_line,omitempty"`
+		EndLine   int    `json:"end_line,omitempty"`
+		Signature string `json:"signature,omitempty"`
+		Text      string `json:"text,omitempty"`
+		Link      string `json:"link"`
+		Ref       string `json:"ref"`
 	}
-	return q, nil
+	out := struct {
+		Name        string `json:"name"`
+		Hits        []hit  `json:"hits"`
+		Returned    int    `json:"returned"`
+		Truncated   bool   `json:"truncated"`
+		SourceError string `json:"source_error,omitempty"`
+		Note        string `json:"note,omitempty"`
+	}{Name: a.Name, Hits: []hit{}}
+	kind := "定义"
+	if endpoint == "references" {
+		kind, out.Note = "引用", symbolNote
+	}
+	queried, failed := 0, 0
+	var firstErr error
+	var firstFailedRepo string
+	for _, src := range repos.Items {
+		base := fmt.Sprintf("/api/v1/knowledge/repos/%d/graph", src.ID)
+		var err error
+		if a.Repo == "" && src.GraphCommit == "" {
+			if user.Can("admin") {
+				continue
+			}
+			// The viewer's repository list does not contain graph_commit.
+			var coverage json.RawMessage
+			err = t.get(ctx, user, base, nil, &coverage)
+			var route *routeError
+			if errors.As(err, &route) && route.code == "knowledge.graph_not_built" {
+				continue
+			}
+		}
+		var resp struct {
+			Commit      string `json:"commit"`
+			Truncated   bool   `json:"truncated"`
+			SourceError string `json:"source_error"`
+			Definitions []struct {
+				Path      string `json:"path"`
+				Name      string `json:"name"`
+				Kind      string `json:"kind"`
+				Container string `json:"container"`
+				StartLine int    `json:"start_line"`
+				EndLine   int    `json:"end_line"`
+				Signature string `json:"signature"`
+			} `json:"definitions"`
+			References []struct {
+				Path  string `json:"path"`
+				Lines []struct {
+					Line   int    `json:"line"`
+					Symbol string `json:"symbol"`
+					Text   string `json:"text"`
+				} `json:"lines"`
+			} `json:"references"`
+		}
+		if err == nil {
+			err = t.get(ctx, user, base+"/"+endpoint, q, &resp)
+		}
+		if err != nil {
+			if a.Repo != "" || ctx.Err() != nil {
+				return agent.ToolResult{}, err
+			}
+			failed++
+			if firstErr == nil {
+				firstErr, firstFailedRepo = err, src.Name
+			}
+			continue
+		}
+		queried++
+		out.Truncated = out.Truncated || resp.Truncated
+		if out.SourceError == "" {
+			out.SourceError = resp.SourceError
+		}
+		for _, d := range resp.Definitions {
+			symbol := d.Name
+			if d.Container != "" {
+				symbol = d.Container + " › " + d.Name
+			}
+			out.Hits = append(out.Hits, hit{Repo: src.Name, Commit: resp.Commit, Path: d.Path, Kind: d.Kind, Symbol: symbol,
+				StartLine: d.StartLine, EndLine: d.EndLine, Signature: clip(d.Signature, maxSnippetRunes),
+				Link: codeLink(src.ID, resp.Commit, d.Path, d.StartLine, d.EndLine),
+				Ref:  codeRef(src.Name, resp.Commit, d.Path, d.StartLine, d.EndLine)})
+		}
+		for _, f := range resp.References {
+			for _, line := range f.Lines {
+				out.Hits = append(out.Hits, hit{Repo: src.Name, Commit: resp.Commit, Path: f.Path, Symbol: line.Symbol,
+					Line: line.Line, Text: clip(line.Text, maxSnippetRunes),
+					Link: codeLink(src.ID, resp.Commit, f.Path, line.Line, line.Line),
+					Ref:  codeRef(src.Name, resp.Commit, f.Path, line.Line, line.Line)})
+			}
+		}
+		if len(out.Hits) > limit {
+			out.Hits = out.Hits[:limit]
+			out.Truncated = true
+		}
+	}
+	if queried == 0 {
+		if firstErr != nil {
+			return agent.ToolResult{}, firstErr
+		}
+		out.Note += "没有可查询的代码图谱。"
+		return result(out, "没有可查询的代码图谱")
+	}
+	if failed > 0 {
+		out.Note += fmt.Sprintf("%d 个来源查询图谱失败，例如 %s：%s。", failed, clip(firstFailedRepo, maxSnippetRunes), clip(firstErr.Error(), maxSnippetRunes))
+	}
+	if out.SourceError != "" {
+		out.Note += "部分源码行未能从 Git 服务读取，仍可查看图谱记录的位置。"
+	}
+	for len(out.Hits) > 0 {
+		out.Returned = len(out.Hits)
+		body, err := marshal(out)
+		if err != nil {
+			return agent.ToolResult{}, err
+		}
+		if len(body) <= knowledgeResultBytes {
+			break
+		}
+		out.Hits = out.Hits[:len(out.Hits)-1]
+		out.Truncated = true
+	}
+	out.Returned = len(out.Hits)
+	if out.Returned == 0 && !out.Truncated {
+		if failed > 0 {
+			return result(out, "部分图谱查询失败，已查询的图谱中没有匹配的"+kind)
+		}
+		return result(out, "图谱中没有匹配的"+kind)
+	}
+	return result(out, fmt.Sprintf("返回 %d 处%s", out.Returned, kind))
 }

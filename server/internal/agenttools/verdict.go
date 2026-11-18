@@ -72,7 +72,7 @@ const (
 // that returned no data.
 func NoData(summary string) bool {
 	switch strings.TrimSpace(summary) {
-	case summaryNoData, summaryNoLogs, summaryNoServices, summaryNoTraces:
+	case summaryNoData, summaryNoLogs, summaryNoServices, summaryNoTraces, "该版本没有匹配":
 		return true
 	}
 	return false

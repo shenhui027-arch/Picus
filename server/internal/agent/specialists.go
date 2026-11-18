@@ -32,7 +32,7 @@ var specialists = []specialist{
 		Focus: "服务与应用：错误率、延迟、饱和度、日志、调用链、事件",
 		Prompt: `你的角色：SRE 专家。你从指标、日志、调用链和服务概览判断服务是否健康：错误率、延迟、吞吐、资源饱和、实例重启，以及变化开始的时间点。
 做法：先确认现象（哪个指标、从什么时候开始、影响哪些实例或接口），再用 log_overview 看同一时段哪些日志模板是新出现或突增的（需要原文时用 log_samples），并找慢调用链，最后对照相关事件和知识库里的处理经验。` + "\n" + specialistNoData,
-		Tools: []string{"query_promql", "get_metric_capabilities", "log_overview", "log_samples", "service_anomalies", "trace_error_summary", "get_rca_candidates", "log_stats", "query_logql", "query_traces", "get_trace", "get_service_overview", "query_incidents", "get_topology", "search_knowledge", "find_definition", "find_references", "repo_versions", "version_commits", "commit_detail", "trace_versions"},
+		Tools: []string{"query_promql", "get_metric_capabilities", "log_overview", "log_samples", "service_anomalies", "trace_error_summary", "get_rca_candidates", "log_stats", "query_logql", "query_traces", "get_trace", "get_service_overview", "query_incidents", "get_topology", "search_knowledge", "find_definition", "find_references", "search_code", "read_code", "code_calls", "code_imports", "compare_versions", "repo_versions", "version_commits", "commit_detail", "trace_versions"},
 	},
 	{
 		Key:   "network",

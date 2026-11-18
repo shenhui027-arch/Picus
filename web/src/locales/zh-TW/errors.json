@@ -239,6 +239,11 @@
     "trace_source_moved": "追溯的來源已改地址，請重新開始追溯",
     "trace_stopped": "使用者選擇了停止追溯",
     "trace_version_changed": "追溯開始後在用版本改了，請重新開始追溯",
-    "trace_version_required": "追溯需要來源設定語義化的在用版本"
+    "trace_version_required": "追溯需要來源設定語義化的在用版本",
+    "graph_not_built": "這個版本沒有程式碼圖譜",
+    "graph_stale": "同步期間來源配置變了，圖譜下次同步重建",
+    "repo_path_excluded": "這個路徑不在來源的收錄範圍內",
+    "repo_path_not_found": "該版本沒有這個檔案或目錄",
+    "repo_path_invalid": "路徑寫法有誤"
   }
 }

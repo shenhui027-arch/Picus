@@ -307,6 +307,7 @@ func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
 // the incident is about. A no_fault or a root cause that leans on them alone is sent back.
 var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools", "ask_user", "propose_action",
 	"repo_versions", "find_definition", "find_references", "trace_versions", "version_commits", "commit_detail",
+	"read_code", "search_code", "compare_versions", "code_calls", "code_imports",
 	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
 // observes reports whether source, the call a finding traces back to, observed the system this
@@ -895,6 +896,10 @@ func evidenceOf(byRef map[string]agent.Step, ref, finding string) Evidence {
 		}
 	case "search_knowledge": // its hits carry their sections: the one the finding names, or the only one
 		if title, heading, link, ok := agenttools.KnowledgeHitSource(source.Result, finding); ok {
+			item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
+		}
+	case "read_code", "search_code", "code_calls", "find_definition", "find_references":
+		if title, heading, link, ok := agenttools.CodeSource(source.Name, source.Result, finding); ok {
 			item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
 		}
 	}

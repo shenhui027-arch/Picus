@@ -595,7 +595,7 @@ func (r *compactionRefs) add(step agent.Step) {
 			}
 			r.Objects = appendRef(r.Objects, strings.TrimSpace(kind+" "+name))
 		}
-	case "repo_versions", "trace_versions", "find_definition", "find_references":
+	case "repo_versions", "trace_versions", "find_definition", "find_references", "read_code", "search_code", "compare_versions", "code_calls", "code_imports":
 		r.Repos = appendRef(r.Repos, args.str("repo"))
 	case "version_commits":
 		if repo := args.str("repo"); repo != "" {

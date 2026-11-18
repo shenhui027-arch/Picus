@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { Button, InfoTip, Input } from '../../ui';
-import { useDocumentSymbols, useSymbolLookup, type CodeSymbol, type DocumentDetail, type SymbolKind, type SymbolReference } from './api';
+import { codeLink, useFileSymbols, useGraphLookup, type GraphSymbol, type SymbolKind } from './api';
 import { Mark } from './common';
 
 /** A character that can continue an identifier: letters and digits of any script, combining marks, `_` and `$`. */
@@ -30,9 +30,15 @@ function IdentifierHighlighted({ text, name }: { text: string; name: string }) {
 const kindMark: Record<SymbolKind, string> = { function: 'f', method: 'm', class: 'C', interface: 'I', struct: 'S', type: 'T', enum: 'E', const: 'K', var: 'v' };
 
 /** Where a symbol's lines are, keeping the symbol open in the pane. */
-function symbolLink(documentId: number, start: number, end: number, name: string) {
-  const lines = end > start ? `${start}-${end}` : `${start}`;
-  return `/knowledge/documents/${documentId}?lines=${lines}&symbol=${encodeURIComponent(name)}`;
+function symbolLink(at: CodeAt, path: string, start: number, end: number, name: string) {
+  return `${codeLink(at.repo, at.commit, path, start, end)}&symbol=${encodeURIComponent(name)}`;
+}
+
+/** The file a pane is about: a source, the commit it was read at, a path. */
+export interface CodeAt {
+  repo: number;
+  commit: string;
+  path: string;
 }
 
 function KindMark({ kind }: { kind: SymbolKind }) {
@@ -54,20 +60,20 @@ function PaneSkeleton() {
   );
 }
 
-const symbolPath = (s: CodeSymbol) => (s.container ? `${s.container} › ${s.name}` : s.name);
+const symbolPath = (s: GraphSymbol) => (s.container ? `${s.container} › ${s.name}` : s.name);
 
 /**
  * The symbols in outline order: each under its container when the container is declared in the
  * file too (a Go method under its type, wherever the method sits), otherwise at the top.
  */
-function outline(symbols: CodeSymbol[]) {
+function outline(symbols: GraphSymbol[]) {
   const known = new Set(symbols.map(symbolPath));
-  const children = new Map<string, CodeSymbol[]>();
+  const children = new Map<string, GraphSymbol[]>();
   for (const s of symbols) {
     const parent = s.container && known.has(s.container) ? s.container : '';
     children.set(parent, [...(children.get(parent) ?? []), s]);
   }
-  const out: { symbol: CodeSymbol; depth: number }[] = [];
+  const out: { symbol: GraphSymbol; depth: number }[] = [];
   const seen = new Set<string>();
   const visit = (parent: string, depth: number) => {
     if (seen.has(parent)) return;
@@ -82,7 +88,7 @@ function outline(symbols: CodeSymbol[]) {
 }
 
 /** The declarations of the file, nested by their container, with a filter. */
-function Outline({ doc, symbols }: { doc: DocumentDetail; symbols: CodeSymbol[] }) {
+function Outline({ at, symbols }: { at: CodeAt; symbols: GraphSymbol[] }) {
   const { t } = useTranslation('knowledge');
   const [filter, setFilter] = useState('');
   const shown = useMemo(() => {
@@ -99,7 +105,7 @@ function Outline({ doc, symbols }: { doc: DocumentDetail; symbols: CodeSymbol[] 
       <ul className="m-0 flex list-none flex-col p-0">
         {shown.map(({ symbol: s, depth }) => (
           <li key={`${s.start_line}:${s.name}`}>
-            <Link to={symbolLink(doc.id, s.start_line, s.end_line, s.name)} replace className={row} style={{ paddingLeft: 8 + depth * 14 }}>
+            <Link to={symbolLink(at, at.path, s.start_line, s.end_line, s.name)} replace className={row} style={{ paddingLeft: 8 + depth * 14 }}>
               <KindMark kind={s.kind} />
               <span className="truncate font-mono text-xs">
                 {depth === 0 && s.container && <span className="text-dim">{s.container} › </span>}
@@ -138,25 +144,13 @@ function LookupState({ query, empty }: { query: { isPending: boolean; isError: b
   return empty ? <p className="m-0 px-2 text-[13px] text-dim">{empty}</p> : null;
 }
 
-/** The files using a name, each with the lines that do, in the order the server returns them. */
-function groupByFile(references: SymbolReference[]) {
-  const files: { key: string; first: SymbolReference; lines: SymbolReference[] }[] = [];
-  for (const ref of references) {
-    const last = files[files.length - 1];
-    if (last && last.first.document_id === ref.document_id) last.lines.push(ref);
-    else files.push({ key: `${ref.document_id}`, first: ref, lines: [ref] });
-  }
-  return files;
-}
-
-/** One name: where it is declared and where it is used, in this source, each a link to the lines. */
-function Lookup({ doc, name, onBack }: { doc: DocumentDetail; name: string; onBack: () => void }) {
+/** One name: where it is declared and where it occurs, in the code graph of this commit, each a link to the lines. */
+function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => void }) {
   const { t } = useTranslation('knowledge');
-  const { definitions, references } = useSymbolLookup(name, doc.repo_id);
-  const files = useMemo(() => groupByFile(references.data?.items ?? []), [references.data]);
-  const defs = definitions.data?.items ?? [];
-  const refTotal = references.data?.total ?? 0;
-  const refShown = references.data?.items.length ?? 0;
+  const { definitions, references } = useGraphLookup(at.repo, at.commit, name);
+  const defs = definitions.data?.definitions ?? [];
+  const files = references.data?.references ?? [];
+  const refCount = files.reduce((sum, file) => sum + file.lines.length, 0);
   return (
     <div key={name} className="ui-reveal flex flex-col gap-1">
       <div className="flex items-center gap-1">
@@ -167,13 +161,13 @@ function Lookup({ doc, name, onBack }: { doc: DocumentDetail; name: string; onBa
         <InfoTip side="left">{t('symbols.byName')}</InfoTip>
       </div>
 
-      <SectionTitle title={t('symbols.definitions')} count={definitions.data?.total} />
-      {(definitions.data?.total ?? 0) > 1 && <p className="m-0 px-2 text-xs text-dim">{t('symbols.sameNameNote')}</p>}
-      <LookupState query={definitions} empty={defs.length === 0 ? t('symbols.noDefinitions') : null} />
+      <SectionTitle title={t('symbols.definitions')} count={definitions.data ? defs.length : undefined} />
+      {defs.length > 1 && <p className="m-0 px-2 text-xs text-dim">{t('symbols.sameNameNote')}</p>}
+      <LookupState query={definitions} empty={definitions.isSuccess && defs.length === 0 ? t('symbols.noDefinitions') : null} />
       <ul className="m-0 flex list-none flex-col p-0">
         {defs.map(def => (
-          <li key={`${def.document_id}:${def.start_line}`}>
-            <Link to={symbolLink(def.document_id, def.start_line, def.end_line, name)} className={`${row} flex-col items-stretch gap-0.5`}>
+          <li key={`${def.path}:${def.start_line}`}>
+            <Link to={symbolLink(at, def.path, def.start_line, def.end_line, name)} className={`${row} flex-col items-stretch gap-0.5`}>
               <span className="flex min-w-0 items-center gap-2">
                 <KindMark kind={def.kind} />
                 <span className="min-w-0 flex-1 truncate text-left text-xs text-muted" dir="rtl" title={def.path}>
@@ -181,59 +175,62 @@ function Lookup({ doc, name, onBack }: { doc: DocumentDetail; name: string; onBa
                 </span>
                 <span className="shrink-0 font-mono text-[11px] tabular-nums text-dim">L{def.start_line}</span>
               </span>
-              <span className="truncate pl-6 font-mono text-xs text-code-fg">
-                <IdentifierHighlighted text={def.signature} name={name} />
-              </span>
+              {def.signature && (
+                <span className="truncate pl-6 font-mono text-xs text-code-fg">
+                  <IdentifierHighlighted text={def.signature} name={name} />
+                </span>
+              )}
             </Link>
           </li>
         ))}
       </ul>
 
-      <SectionTitle title={t('symbols.references')} count={references.data?.total} />
-      {refTotal > 0 && <p className="m-0 px-2 text-xs text-dim">{t('symbols.sameNameNote')}</p>}
-      <LookupState query={references} empty={refTotal === 0 ? t('symbols.noReferences') : null} />
+      <SectionTitle title={t('symbols.references')} count={references.data ? refCount : undefined} />
+      {refCount > 0 && <p className="m-0 px-2 text-xs text-dim">{t('symbols.sameNameNote')}</p>}
+      <LookupState query={references} empty={references.isSuccess && refCount === 0 ? t('symbols.noReferences') : null} />
       <div className="flex flex-col gap-1.5">
         {files.map(file => (
-          <div key={file.key} className="flex flex-col">
-            <span className="truncate px-2 text-left text-xs text-muted" dir="rtl" title={file.first.path}>
-              <bdi>{file.first.path}</bdi>
+          <div key={file.path} className="flex flex-col">
+            <span className="truncate px-2 text-left text-xs text-muted" dir="rtl" title={file.path}>
+              <bdi>{file.path}</bdi>
             </span>
             {file.lines.map(ref => (
-              <Link key={ref.line} to={symbolLink(ref.document_id, ref.line, ref.line, name)} className={`${row} items-baseline py-0.5`}>
+              <Link key={ref.line} to={symbolLink(at, file.path, ref.line, ref.line, name)} className={`${row} items-baseline py-0.5`}>
                 <span className="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-dim">{ref.line}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg" title={ref.in || undefined}>
-                  <IdentifierHighlighted text={ref.text} name={name} />
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg" title={ref.symbol || undefined}>
+                  {ref.text ? <IdentifierHighlighted text={ref.text} name={name} /> : <span className="text-dim">{ref.symbol}</span>}
                 </span>
               </Link>
             ))}
           </div>
         ))}
       </div>
-      {refTotal > refShown && <p className="m-0 px-2 text-xs text-dim">{t('symbols.moreReferences', { count: refTotal - refShown })}</p>}
+      {references.data?.truncated && <p className="m-0 px-2 text-xs text-dim">{t('symbols.moreReferences')}</p>}
     </div>
   );
 }
 
 /**
- * The code navigation pane of a repository file, after GitHub's symbols pane: the file's
- * declarations, and for a chosen name (from the list or a click in the code) its definitions and
- * references in the same source. `symbol` lives in the URL so it stays open across files.
+ * The code navigation pane of a file at a commit, after GitHub's symbols pane: the file's
+ * declarations in the code graph, and for a chosen name (from the list or a click in the code) its
+ * definitions and occurrences in the same source. `symbol` lives in the URL so it stays open
+ * across files. A commit without a graph says so instead of an outline.
  */
-export function SymbolsPane({ doc, symbol, onSymbol }: { doc: DocumentDetail; symbol: string | null; onSymbol: (name: string | null) => void }) {
-  const symbols = useDocumentSymbols(doc.id);
-  const items = symbols.data?.items ?? [];
+export function SymbolsPane({ at, symbol, onSymbol }: { at: CodeAt; symbol: string | null; onSymbol: (name: string | null) => void }) {
+  const symbols = useFileSymbols(at.repo, at.commit, at.path);
+  const items = symbols.data?.symbols ?? [];
   if (symbol === null && symbols.isSuccess && items.length === 0) return null;
   return (
     <aside className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-panel p-2 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
       {symbol !== null ? (
-        <Lookup doc={doc} name={symbol} onBack={() => onSymbol(null)} />
+        <Lookup at={at} name={symbol} onBack={() => onSymbol(null)} />
       ) : symbols.isPending ? (
         <PaneSkeleton />
       ) : symbols.isError ? (
-        // A failed request is not a file without symbols: say so, with a retry.
+        // A failed request (or a commit without a graph) is not a file without symbols: say so.
         <LookupState query={symbols} empty={null} />
       ) : (
-        <Outline doc={doc} symbols={items} />
+        <Outline at={at} symbols={items} />
       )}
     </aside>
   );

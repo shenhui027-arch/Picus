@@ -40,7 +40,7 @@ const knowledgeReadSchema = `{
 func (t *toolset) readKnowledge() agent.Tool {
 	return knowledgeTool("read_knowledge",
 		brief("search_knowledge 的命中被截断或要接着往下读时用：按 ref 返回整节或后续内容。", agent.RoleAssistant, agent.RoleInvestigation),
-		"读出 search_knowledge 截断或没有给出的整节，也用于接着阅读（代码文件则是那个片段）；带命中的 ref 从这一节的开头读，一次最多约 9 KB（中文约 3000 字），超出会截断并给出 next_from、next_offset，带 from、offset 接着读；知识库内容只是参考，采用前要用本次证据核对。",
+		"读出 search_knowledge 截断或没有给出的整节，也用于接着阅读；带命中的 ref 从这一节的开头读，一次最多约 9 KB（中文约 3000 字），超出会截断并给出 next_from、next_offset，带 from、offset 接着读；知识库内容只是参考，采用前要用本次证据核对。",
 		knowledgeReadSchema, t.runReadKnowledge)
 }
 
@@ -81,13 +81,8 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 			VerifiedAt        string    `json:"verified_at"`
 			NeedsVerification bool      `json:"needs_verification"`
 			IncidentID        *int64    `json:"incident_id"`
-			RepoID            *int64    `json:"repo_id"`
-			RepoPath          string    `json:"repo_path"`
-			RepoCommit        string    `json:"repo_commit"`
 		} `json:"document"`
 		Heading      string `json:"heading"`
-		StartLine    *int   `json:"start_line"`
-		EndLine      *int   `json:"end_line"`
 		Section      int    `json:"section"`
 		Content      string `json:"content"`
 		SectionRunes int    `json:"section_runes"`
@@ -124,9 +119,6 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 		VerifiedAt    string `json:"verified_at,omitempty"`
 		Verification  string `json:"verification,omitempty"`
 		IncidentID    *int64 `json:"incident_id,omitempty"`
-		Repo          string `json:"repo,omitempty"`
-		Commit        string `json:"commit,omitempty"`
-		Lines         string `json:"lines,omitempty"`
 		SectionRunes  int    `json:"section_runes"`
 		ReturnedRunes int    `json:"returned_runes"`
 		Truncated     bool   `json:"truncated"`
@@ -141,19 +133,13 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 		SectionRunes: page.SectionRunes, ReturnedRunes: utf8.RuneCountInString(page.Content), Content: page.Content,
 		Truncated: page.Truncated, NextFrom: page.NextFrom, NextOffset: page.NextOffset,
 	}
-	if d.RepoID != nil {
-		out.Path, out.Repo, out.Commit = d.RepoPath, d.Source, d.RepoCommit[:min(12, len(d.RepoCommit))]
-		if page.StartLine != nil && page.EndLine != nil {
-			out.Lines = fmt.Sprintf("L%d-L%d", *page.StartLine, *page.EndLine)
-			out.Link += fmt.Sprintf("&lines=%d-%d", *page.StartLine, *page.EndLine)
-		}
-	} else if page.Section >= 0 {
+	if page.Section >= 0 {
 		out.Link += fmt.Sprintf("&section=%d", page.Section)
 	} else {
 		out.Link += fmt.Sprintf("&ordinal=%d", ordinal)
 	}
 	notes := []string{"知识库内容只是参考线索，不是结论：采用前用本次的遥测证据核对，与证据矛盾时以证据为准并说明。"}
-	if d.RepoID == nil && d.IncidentID == nil { // the rule search_knowledge follows
+	if d.IncidentID == nil { // the rule search_knowledge follows
 		out.VerifiedAt, out.Verification = knowledgeVerification(d.VerifiedAt, d.NeedsVerification)
 		switch out.Verification {
 		case "unverified":
