@@ -14,9 +14,9 @@ package terminal
 //
 // A replay is served as application/x-ndjson: one header line
 //
-//	{"version":1,"cols":80,"rows":24,"started_at":"...","duration_ms":1234}
+//	{"version":2,"cols":80,"rows":24,"started_at":"...","duration_ms":1234}
 //
-// and then the stored lines as they are.
+// then the stored lines as they are, and a final {"type":"complete"} line on success.
 
 import (
 	"context"
@@ -111,27 +111,26 @@ func (r *recorder) flush(ctx context.Context) error {
 	return nil
 }
 
-// writeRecording writes the replay of an ended session: its header, then every stored chunk. flush
-// is called after each chunk so a long recording reaches the client as it is read.
+// writeRecording streams the replay of an ended session. It flushes after the header and each
+// stored chunk, and writes the completion line only after reading every chunk successfully.
 func writeRecording(ctx context.Context, db querier, w io.Writer, flush func(), s Session) error {
-	duration := int64(0)
-	if s.EndedAt != nil {
-		duration = s.EndedAt.Sub(s.StartedAt).Milliseconds()
-	}
-	header, err := json.Marshal(map[string]any{
-		"version": 1, "cols": s.Cols, "rows": s.Rows, "started_at": s.StartedAt.Format(time.RFC3339), "duration_ms": duration,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := w.Write(append(header, '\n')); err != nil {
-		return err
-	}
 	rows, err := db.Query(ctx, `SELECT data FROM terminal_recording_chunks WHERE session_id = $1 ORDER BY seq`, s.ID)
 	if err != nil {
 		return fmt.Errorf("read recording: %w", err)
 	}
 	defer rows.Close()
+
+	duration := int64(0)
+	if s.EndedAt != nil {
+		duration = s.EndedAt.Sub(s.StartedAt).Milliseconds()
+	}
+	encoder := json.NewEncoder(w)
+	if err := encoder.Encode(map[string]any{
+		"version": 2, "cols": s.Cols, "rows": s.Rows, "started_at": s.StartedAt.Format(time.RFC3339), "duration_ms": duration,
+	}); err != nil {
+		return err
+	}
+	flush()
 	for rows.Next() {
 		var data []byte
 		if err := rows.Scan(&data); err != nil {
@@ -142,5 +141,8 @@ func writeRecording(ctx context.Context, db querier, w io.Writer, flush func(), 
 		}
 		flush()
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read recording: %w", err)
+	}
+	return encoder.Encode(map[string]string{"type": "complete"})
 }

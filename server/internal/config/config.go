@@ -383,7 +383,7 @@ func (c Config) Component(name string) Component {
 // Defaults is the configuration of an empty file.
 func Defaults() Config {
 	return Config{
-		Server:   Server{SiteName: "默认站点", Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
+		Server:   Server{Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
@@ -546,9 +546,14 @@ func (c *Config) finish() error {
 		bad("agent.redaction 有误：%v", err)
 	}
 
-	c.Server.PublicURL = strings.TrimRight(c.Server.PublicURL, "/")
-	if !httpURL(c.Server.PublicURL) {
-		bad("server.public_url 应为 http:// 或 https:// 开头的地址：%q", c.Server.PublicURL)
+	if c.Server.PublicURL != "" {
+		u, err := url.Parse(c.Server.PublicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(c.Server.PublicURL, "#") {
+			bad("server.public_url 应为不含用户信息、查询串或片段的 http:// 或 https:// 地址")
+		} else {
+			c.Server.PublicURL = strings.TrimRight(u.String(), "/")
+		}
 	}
 	if _, err := time.LoadLocation(c.Server.Timezone); err != nil || c.Server.Timezone == "" {
 		bad("server.timezone %q 不是已知的时区（如 Asia/Shanghai）", c.Server.Timezone)

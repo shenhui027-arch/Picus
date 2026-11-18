@@ -169,8 +169,15 @@ func (m *Module) recording(w http.ResponseWriter, r *http.Request, user auth.Use
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	flusher := http.NewResponseController(w)
-	if err := writeRecording(r.Context(), m.pool, w, func() { _ = flusher.Flush() }, s); err != nil {
-		// The status line is out already; all that is left is to stop and say why.
+	started := false
+	if err := writeRecording(r.Context(), m.pool, w, func() {
+		started = true
+		_ = flusher.Flush()
+	}, s); err != nil {
+		if !started {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
 		m.log.Warn("send terminal recording", "session", s.ID, "error", err)
 	}
 }
