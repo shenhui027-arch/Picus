@@ -165,7 +165,7 @@ func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 }
 
 // syncTools keeps manual kinds and disables enabled tools when the inferred kind changes,
-// a read tool's definition changes, or a manual read tool is classified as write.
+// or a read tool's definition changes (an administrator's own kind is kept).
 func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteTool) error {
 	rows, err := tx.Query(ctx, `SELECT id, name, kind_source FROM mcp_tools WHERE server_id = $1 FOR UPDATE`, serverID)
 	if err != nil {
@@ -194,11 +194,11 @@ func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteToo
 			keep[s.id] = true
 			if s.source == "manual" {
 				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3::jsonb,
-					enabled = CASE WHEN enabled AND kind = 'read' AND ($4 = 'write' OR description <> $2 OR input_schema <> $3::jsonb)
+					enabled = CASE WHEN enabled AND kind = 'read' AND (description <> $2 OR input_schema <> $3::jsonb)
 						THEN FALSE ELSE enabled END,
-					reconfirm = CASE WHEN enabled AND kind = 'read' AND ($4 = 'write' OR description <> $2 OR input_schema <> $3::jsonb)
+					reconfirm = CASE WHEN enabled AND kind = 'read' AND (description <> $2 OR input_schema <> $3::jsonb)
 						THEN 'kind' ELSE reconfirm END
-					WHERE id = $1`, s.id, t.Description, t.Schema, t.Kind)
+					WHERE id = $1`, s.id, t.Description, t.Schema)
 			} else {
 				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3::jsonb,
 					enabled = CASE WHEN enabled AND (kind <> $4 OR (kind = 'read' AND (description <> $2 OR input_schema <> $3::jsonb)))
