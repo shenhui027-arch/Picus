@@ -269,9 +269,14 @@ func (m *Module) settleStable(ctx context.Context) {
 			}
 		}
 		if gapEnd.After(start) {
-			running := slices.ContainsFunc(cursor.Running, func(item edgeproto.RestartRunning) bool {
-				return item.Form == form && item.Object == parts[2] && item.At.After(gapEnd)
+			start = gapEnd
+			i := slices.IndexFunc(cursor.Running, func(item edgeproto.RestartRunning) bool {
+				return item.Form == form && item.Object == parts[2] && item.At.After(gapEnd) && !item.Since.IsZero()
 			})
+			running := i >= 0
+			if running && cursor.Running[i].Since.After(start) {
+				start = cursor.Running[i].Since
+			}
 			if form == FormPod {
 				var cluster kubeCursor
 				if _, _, err := loadCursor(ctx, m.pool, host, &cluster); err != nil {
@@ -286,9 +291,8 @@ func (m *Module) settleStable(ctx context.Context) {
 				m.log.Debug("重启事件未恢复：缺口后未确认对象在运行", "object", objectKey, "gap_end", gapEnd)
 				continue
 			}
-			start = gapEnd
 			if now.Sub(start) < window {
-				m.log.Debug("重启事件未恢复：缺口后未满稳定窗口", "object", objectKey, "start", start)
+				m.log.Debug("重启事件未恢复：本次运行未满稳定窗口", "object", objectKey, "start", start)
 				continue
 			}
 			coverage, err = m.Coverage(ctx, start, now, refs)

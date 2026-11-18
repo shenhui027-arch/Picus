@@ -115,8 +115,6 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			check = append(check[offset:], check[:end-len(check)]...)
 		}
 	}
-	var checked []edgeproto.RestartRemoved
-	var checkedEpoch string
 	for range maxPullsPerRound {
 		var cursor edgeCursor
 		pulledAt, found, err := loadCursor(ctx, m.pool, host, &cursor)
@@ -139,21 +137,6 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		} else if err := json.Unmarshal(raw, &answer); err != nil {
 			return err
 		}
-		if answer.Epoch != checkedEpoch {
-			checked, checkedEpoch = nil, answer.Epoch
-		}
-		// Explicit checks are sent only on page one; hold their confirmations until the records catch up.
-		if answer.More && len(check) != 0 {
-			for _, item := range answer.Removed {
-				if item.Form == FormSystemd && !answer.RemovalChecked {
-					continue
-				}
-				if slices.Contains(check, item.Form+"/"+device+"/"+item.Object) {
-					checked = append(checked, item)
-				}
-			}
-		}
-		check = nil
 		next := cursor
 		if answer.Epoch != next.Epoch {
 			next = edgeCursor{Epoch: answer.Epoch}
@@ -201,7 +184,7 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 				}
 			}
 			if !answer.More {
-				for _, item := range append(checked, answer.Removed...) {
+				for _, item := range answer.Removed {
 					if item.Form == FormSystemd && !answer.RemovalChecked {
 						continue
 					}

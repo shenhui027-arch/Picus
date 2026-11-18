@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -19,7 +20,7 @@ import (
 // The container watcher, on only when the owner turned container collection on, on the same socket
 // (containers.go). For the Docker Engine API (Docker, Podman) it follows
 //
-//	GET /events?since=<unix>&filters={"type":["container"],"event":["kill","oom","die","stop","start","destroy"]}
+//	GET /events?since=<unix>&filters={"type":["container"],"event":["kill","oom","die","stop","start","destroy","pause","unpause"]}
 //
 // and turns each container's events into records:
 //
@@ -435,7 +436,33 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		from = started
 	}
 	m := newContainerMachine(name)
-	known := store.get().Containers
+	saved := store.get()
+	known := saved.Containers
+	owners := saved.ContainerOwners
+	if owners == nil {
+		owners = map[string]string{}
+	}
+	maps.DeleteFunc(known, func(id string, _ int) bool { return owners[id] != socket })
+	l.mu.Lock()
+	l.containerOwners = maps.Clone(owners)
+	l.mu.Unlock()
+	rememberOwner := func(id string) {
+		if owners[id] != "" {
+			return
+		}
+		owners[id] = socket
+		l.mu.Lock()
+		l.containerOwners[id] = socket
+		l.mu.Unlock()
+		if err := store.update(func(st *restartState) {
+			if st.ContainerOwners == nil {
+				st.ContainerOwners = map[string]string{}
+			}
+			st.ContainerOwners[id] = socket
+		}); err != nil {
+			log.Warn("保存容器所属运行时失败", "error", err)
+		}
+	}
 	client := newDockerClient(socket)
 	defer client.CloseIdleConnections()
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -453,7 +480,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		defer close(done)
 		last, wait := from, 5*time.Second
 		for streamCtx.Err() == nil {
-			filters := `{"type":["container"],"event":["kill","oom","die","stop","start","destroy"]}`
+			filters := `{"type":["container"],"event":["kill","oom","die","stop","start","destroy","pause","unpause"]}`
 			q := url.Values{"since": {strconv.FormatInt(last.Unix(), 10)}, "filters": {filters}}
 			req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, "http://docker/events?"+q.Encode(), nil)
 			var resp *http.Response
@@ -524,7 +551,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			lastEvent = time.Unix(0, ev.TimeNano).UTC()
 			if ev.Type == "container" {
 				switch ev.Action {
-				case "stop", "die", "kill", "oom", "destroy":
+				case "stop", "die", "kill", "oom", "destroy", "pause":
 					l.mu.Lock()
 					delete(l.Running[edgeproto.FormContainer], ev.Actor.ID)
 					l.mu.Unlock()
@@ -558,6 +585,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 				} else {
 					m.settle(&r, nil, time.Time{})
 				}
+				rememberOwner(r.Object)
 				l.add(r)
 			}
 			if ev.Type == "container" && ev.Action == "destroy" && ev.Actor.Attributes["io.kubernetes.pod.name"] == "" {
@@ -612,7 +640,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		case <-timer.C:
 			now := time.Now().UTC()
 			counts, err := dockerCounts(ctx, socket)
-			running := make(map[string]time.Time)
+			running := make(map[string]edgeproto.RestartRunning)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Warn("读取容器重启计数失败", "error", err)
@@ -631,12 +659,15 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 				listed := make(map[string]bool, len(counts))
 				for _, c := range counts {
 					listed[c.ID] = true
+					if owners[c.ID] == "" {
+						owners[c.ID] = socket
+					}
 					if c.Running {
-						running[c.ID] = now
+						running[c.ID] = edgeproto.RestartRunning{At: now, Since: c.StartedAt}
 					}
 				}
 				for id := range known {
-					if !listed[id] {
+					if owners[id] == socket && !listed[id] {
 						l.removed(edgeproto.FormContainer, id, now)
 					}
 				}
@@ -645,7 +676,13 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					l.add(r)
 				}
 				known, first = next, false
-				if err := store.update(func(st *restartState) { st.Containers = next }); err != nil {
+				l.mu.Lock()
+				l.containerOwners = maps.Clone(owners)
+				l.mu.Unlock()
+				if err := store.update(func(st *restartState) {
+					st.Containers = next
+					st.ContainerOwners = maps.Clone(owners)
+				}); err != nil {
 					log.Warn("保存容器重启计数失败", "error", err)
 				}
 			}
@@ -685,6 +722,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 				} else if !detail.State.Running && !detail.State.Restarting && policy.Name == "on-failure" && policy.MaximumRetryCount > 0 && detail.RestartCount >= policy.MaximumRetryCount {
 					if r, ok := m.gaveUp(id, strings.TrimPrefix(detail.Name, "/"), detail.Config.Image); ok {
 						r.Restarts = &detail.RestartCount
+						rememberOwner(id)
 						l.add(r)
 					}
 				}

@@ -255,7 +255,7 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 	for {
 		started := time.Now().UTC()
 		seen, err := listBareProcesses(ctx)
-		running := make(map[string]time.Time, len(seen))
+		running := make(map[string]edgeproto.RestartRunning, len(seen))
 		if err != nil {
 			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, err.Error()
 		} else {
@@ -263,7 +263,9 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 		}
 		if err == nil {
 			for _, p := range seen {
-				running[p.Signature] = started
+				if since := running[p.Signature].Since; !p.Started.IsZero() && (since.IsZero() || p.Started.Before(since)) {
+					running[p.Signature] = edgeproto.RestartRunning{At: started, Since: p.Started}
+				}
 			}
 		}
 		l.mu.Lock()

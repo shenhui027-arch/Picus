@@ -38,10 +38,12 @@ const recordColumns = `id, object_key, form, device_id, cluster_id, name, node_i
 // on the matching partial unique index DO UPDATE, RETURNING the row and whether it was inserted (xmax = 0).
 func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error) {
 	var out Record
-	if r.Form == FormSystemd && r.GaveUp && r.UpAt == nil {
-		// The Edge can replay a saved give-up before it knows the platform received its recovery.
+	giveUpReplay := r.UpAt == nil && r.GaveUp
+	giveUpRecovery := r.UpAt != nil && r.Reason == edgeproto.ReasonStartLimit && r.Trigger == edgeproto.TriggerManual
+	if r.Form == FormSystemd && r.DownAt != nil && (giveUpReplay || giveUpRecovery) {
+		// A change of observer can replay the same recovery with different up-time precision.
 		err := tx.QueryRow(ctx, `SELECT to_jsonb(r) FROM restart_records r
-			WHERE object_key = $1 AND down_at = $2 AND up_at IS NOT NULL
+			WHERE object_key = $1 AND down_at = $2 AND gave_up AND up_at IS NOT NULL
 			ORDER BY up_at DESC LIMIT 1`, r.ObjectKey, r.DownAt).Scan(&out)
 		if err == nil {
 			ms := out.UpAt.Sub(*out.DownAt).Milliseconds()

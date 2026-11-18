@@ -130,6 +130,7 @@ type RestartRunning struct {
 	Form   string    `json:"form"`
 	Object string    `json:"object"`
 	At     time.Time `json:"at"`
+	Since  time.Time `json:"since"`
 }
 
 // RestartRemoved is an object the runtime confirmed no longer exists.

@@ -199,7 +199,7 @@ func TestStableAfterAGapAndBesideAnotherHeldObject(t *testing.T) {
 			FormThrough: map[string]time.Time{edgeproto.FormSystemd: now},
 			Gaps:        []edgeproto.RestartGap{{Form: edgeproto.FormSystemd, From: now.Add(-25 * time.Minute), To: now.Add(-20 * time.Minute), Reason: "edge_down"}},
 			Pending:     []edgeproto.RestartPending{{Form: edgeproto.FormContainer, Object: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},
-			Running:     []edgeproto.RestartRunning{{Form: edgeproto.FormSystemd, Object: "app.service", At: now}},
+			Running:     []edgeproto.RestartRunning{{Form: edgeproto.FormSystemd, Object: "app.service", At: now, Since: now.Add(-35 * time.Minute)}},
 		}, nil
 	})
 	for i := range 4 {

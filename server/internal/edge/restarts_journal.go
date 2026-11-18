@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -687,18 +686,17 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 		self, _ = filepath.EvalSymlinks(executable)
 	}
 	m := newJournalMachine()
-	maps.Copy(m.gaveUp, prev.JournalGaveUp)
 	ownUnit := selfUnit()
 	recorded := map[string]bool{}
 	for _, unit := range prev.Recorded {
 		recorded[unit] = true
 	}
-	for unit, down := range m.gaveUp {
+	restored := prev.systemdGiveUps(ownUnit)
+	for unit, record := range restored {
+		m.gaveUp[unit] = *record.DownAt
 		recorded[unit] = true
 		// The state may have reached disk before the platform received the give-up record.
-		l.add(edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit, Name: unit, DownAt: &down,
-			Reason: edgeproto.ReasonStartLimit, Trigger: edgeproto.TriggerUnknown, Source: edgeproto.RestartBackfill,
-			Precision: edgeproto.PrecisionDownBound, GaveUp: true, Self: unit == ownUnit})
+		l.add(record)
 	}
 	last := from
 	cursor := ""
@@ -794,12 +792,8 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 						units = append(units, unit)
 					}
 					now := time.Now().UTC()
-					var active []string
-					gone := unitsGone(ctx, units, &active)
-					running := make(map[string]time.Time, len(active))
-					for _, unit := range active {
-						running[unit] = now
-					}
+					var running map[string]edgeproto.RestartRunning
+					gone := unitsGone(ctx, units, &running)
 					for _, unit := range gone {
 						l.removed(edgeproto.FormSystemd, unit, now)
 						delete(recorded, unit)
@@ -859,6 +853,11 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 							l.mu.Unlock()
 						}
 						if record, ok := m.feed(ev, ev.at.Before(started)); ok {
+							if old, ok := restored[record.Object]; ok && record.UpAt != nil &&
+								record.DownAt != nil && old.DownAt.Equal(*record.DownAt) {
+								record.Precision = old.Precision
+								delete(restored, record.Object)
+							}
 							if !ev.at.Before(started) {
 								details := showUnit(ctx, ev.unit)
 								if record.Restarts == nil {
@@ -879,6 +878,7 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 											st.JournalGaveUp = map[string]time.Time{}
 										}
 										st.JournalGaveUp[record.Object] = *record.DownAt
+										delete(st.UnitGaveUp, record.Object)
 									}
 								}); err != nil {
 									log.Warn("保存系统服务重启跟踪状态失败", "error", err)

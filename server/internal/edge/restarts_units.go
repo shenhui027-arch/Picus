@@ -146,30 +146,34 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 
 // unitsGone confirms missing units and optionally reads which requested units are running.
 // A failed batch discards the whole result.
-func unitsGone(ctx context.Context, units []string, running ...*[]string) []string {
+func unitsGone(ctx context.Context, units []string, running ...*map[string]edgeproto.RestartRunning) []string {
 	path := journalProgram("systemctl")
 	if path == "" {
 		return nil
 	}
-	var gone, active, unitPaths []string
+	var gone, unitPaths []string
+	active := map[string]edgeproto.RestartRunning{}
+	pathsRead := false
 	for len(units) > 0 {
 		batch := units[:min(100, len(units))]
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		args := []string{"show", "--all", "-p", "Id", "-p", "LoadState", "-p", "LoadError", "-p", "FragmentPath"}
 		if len(running) != 0 {
-			args = append(args, "-p", "ActiveState", "-p", "SubState")
+			args = append(args, "-p", "ActiveState", "-p", "SubState", "-p", "ActiveEnterTimestamp", "-p", "ExecMainStartTimestamp")
 		}
 		args = append(append(args, "--"), batch...)
 		cmd := exec.CommandContext(callCtx, path, args...)
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+		at := time.Now().UTC()
 		data, err := cmd.Output()
+		cancel()
 		if err != nil {
-			cancel()
 			return nil
 		}
 		units = units[len(batch):]
 		for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
 			var id, state, loadError, fragment, activeState, subState string
+			var since, mainStart time.Time
 			var haveError, haveFragment bool
 			for _, line := range strings.Split(block, "\n") {
 				key, value, _ := strings.Cut(line, "=")
@@ -186,25 +190,37 @@ func unitsGone(ctx context.Context, units []string, running ...*[]string) []stri
 					activeState = value
 				case "SubState":
 					subState = value
+				case "ActiveEnterTimestamp":
+					since = parseUnitTimestamp(value)
+				case "ExecMainStartTimestamp":
+					mainStart = parseUnitTimestamp(value)
 				}
 			}
 			if !restartUnitName(id) {
 				continue
 			}
+			if activeState == "active" && subState == "running" {
+				if mainStart.After(since) {
+					since = mainStart
+				}
+				if !since.IsZero() {
+					active[id] = edgeproto.RestartRunning{At: at, Since: since}
+				}
+			}
 			if haveError && haveFragment && unitLoadMissing(state, loadError, fragment) {
-				if unitPaths == nil {
-					cmd := exec.CommandContext(callCtx, path, "show", "-p", "UnitPath")
+				if !pathsRead {
+					pathsRead = true
+					pathCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+					cmd := exec.CommandContext(pathCtx, path, "show", "-p", "UnitPath")
 					cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
-					if out, err := cmd.Output(); err == nil {
-						key, value, _ := strings.Cut(strings.TrimSpace(string(out)), "=")
-						if key == "UnitPath" {
-							unitPaths = strings.Fields(value)
-						}
+					out, err := cmd.Output()
+					stop()
+					if err == nil {
+						unitPaths = parseUnitPaths(string(out))
 					}
-					if len(unitPaths) == 0 {
-						unitPaths = []string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system",
-							"/usr/lib/systemd/system", "/lib/systemd/system"}
-					}
+				}
+				if len(unitPaths) == 0 {
+					continue
 				}
 				names := []string{id}
 				if base, instance, ok := strings.Cut(id, "@"); ok && instance != ".service" {
@@ -226,16 +242,65 @@ func unitsGone(ctx context.Context, units []string, running ...*[]string) []stri
 					gone = append(gone, id)
 				}
 			}
-			if activeState == "active" && subState == "running" {
-				active = append(active, id)
-			}
 		}
-		cancel()
 	}
 	if len(running) != 0 {
 		*running[0] = active
 	}
 	return gone
+}
+
+func parseUnitPaths(output string) []string {
+	value, ok := strings.CutPrefix(strings.TrimSpace(output), "UnitPath=")
+	if !ok || strings.ContainsAny(value, "\r\n\t") {
+		return nil
+	}
+	var paths []string
+	for value = strings.TrimLeft(value, " "); value != ""; value = strings.TrimLeft(value, " ") {
+		var token string
+		var err error
+		if value[0] == '"' {
+			token, err = strconv.QuotedPrefix(value)
+			if err != nil {
+				return nil
+			}
+			value = value[len(token):]
+			if value != "" && value[0] != ' ' {
+				return nil
+			}
+			token, err = strconv.Unquote(token)
+		} else {
+			token, value, _ = strings.Cut(value, " ")
+			// Older systemd escapes spaces and backslashes as \xNN in unquoted paths.
+			if strings.ContainsAny(token, "\"'") {
+				return nil
+			}
+			if strings.Contains(token, "\\") {
+				token, err = strconv.Unquote(`"` + token + `"`)
+			}
+		}
+		if err != nil || !filepath.IsAbs(token) || strings.ContainsRune(token, 0) {
+			return nil
+		}
+		paths = append(paths, token)
+	}
+	return paths
+}
+
+func parseUnitTimestamp(value string) time.Time {
+	if value == "" || value == "n/a" {
+		return time.Time{}
+	}
+	// Drop systemctl's timezone abbreviation and interpret wall time in the host's zone.
+	// During the repeated hour at a DST fallback, equal wall seconds cannot be distinguished.
+	if end := strings.LastIndexByte(value, ' '); end >= 0 {
+		value = value[:end]
+	}
+	at, err := time.ParseInLocation("Mon 2006-01-02 15:04:05", value, time.Local)
+	if err != nil {
+		return time.Time{}
+	}
+	return at.UTC()
 }
 
 func unitLoadMissing(loadState, loadError, fragmentPath string) bool {
@@ -275,6 +340,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 
 	saved := store.get()
 	starts := saved.Units
+	ownUnit := selfUnit()
 	m := unitPoller{units: map[string]unitProps{}, backfill: true}
 	// Saved starts have no last-seen time; restored units get a fresh 24-hour retention window.
 	seenAt := time.Now().UTC()
@@ -285,36 +351,19 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		}
 		m.units[id] = unit
 	}
-	for id, record := range saved.UnitGaveUp {
+	for id, record := range saved.systemdGiveUps(ownUnit) {
 		unit := m.units[id]
 		unit.id, unit.seen, unit.gaveUp = id, seenAt, &record
 		m.units[id] = unit
 		l.add(record)
 	}
 	path := journalProgram("systemctl")
-	ownUnit := selfUnit()
 	read := func(args ...string) ([]byte, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(callCtx, path, args...)
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 		return cmd.Output()
-	}
-	parseTime := func(value string) time.Time {
-		if value == "" || value == "n/a" {
-			return time.Time{}
-		}
-		// Drop systemctl's timezone abbreviation and interpret wall time in the host's zone.
-		// Known limit: during the repeated hour at a DST fallback, starts at the same wall second
-		// cannot be distinguished.
-		if end := strings.LastIndexByte(value, ' '); end >= 0 {
-			value = value[:end]
-		}
-		at, err := time.ParseInLocation("Mon 2006-01-02 15:04:05", value, time.Local)
-		if err != nil {
-			return time.Time{}
-		}
-		return at.UTC()
 	}
 	dirty := false
 	poll := func() error {
@@ -336,12 +385,13 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			}
 		}
 		at := time.Now().UTC()
-		running := map[string]time.Time{}
+		running := map[string]edgeproto.RestartRunning{}
 		var units []unitProps
 		for len(names) > 0 {
 			batch := names[:min(100, len(names))]
 			args := []string{"show", "-p", "Id", "-p", "ExecMainStartTimestamp", "-p", "ExecMainExitTimestamp",
-				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "--"}
+				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "SubState",
+				"-p", "ActiveEnterTimestamp", "-p", "Result", "--"}
 			data, err := read(append(args, batch...)...)
 			if err != nil {
 				return err
@@ -350,15 +400,16 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
 				var unit unitProps
 				var subState string
+				var since time.Time
 				for _, line := range strings.Split(block, "\n") {
 					key, value, _ := strings.Cut(line, "=")
 					switch key {
 					case "Id":
 						unit.id = value
 					case "ExecMainStartTimestamp":
-						unit.start = parseTime(value)
+						unit.start = parseUnitTimestamp(value)
 					case "ExecMainExitTimestamp":
-						unit.exit = parseTime(value)
+						unit.exit = parseUnitTimestamp(value)
 					case "ExecMainCode":
 						unit.code, _ = strconv.Atoi(value)
 					case "ExecMainStatus":
@@ -371,6 +422,8 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 						unit.activeState = value
 					case "SubState":
 						subState = value
+					case "ActiveEnterTimestamp":
+						since = parseUnitTimestamp(value)
 					case "Result":
 						unit.result = value
 					}
@@ -378,7 +431,12 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 				if unit.id != "" {
 					units = append(units, unit)
 					if unit.activeState == "active" && subState == "running" {
-						running[unit.id] = at
+						if unit.start.After(since) {
+							since = unit.start
+						}
+						if !since.IsZero() {
+							running[unit.id] = edgeproto.RestartRunning{At: at, Since: since}
+						}
 					}
 				}
 			}
@@ -421,6 +479,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 						st.UnitGaveUp = map[string]edgeproto.RestartRecord{}
 					}
 					st.UnitGaveUp[r.Object] = r
+					delete(st.JournalGaveUp, r.Object)
 				}); err != nil {
 					log.Warn("保存系统服务放弃拉起状态失败", "error", err)
 				}

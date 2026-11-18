@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,14 +59,15 @@ type restartLog struct {
 	records []edgeproto.RestartRecord // Seq order, at most edgeproto.MaxRestartBuffer
 	// dropped is the highest Seq dropped from the front of a full buffer; 0 when none was.
 	dropped         uint64
-	taken           uint64                                        // highest Seq the server has confirmed under this epoch
-	observers       map[string]edgeproto.RestartObserver          // by form
-	gaps            []edgeproto.RestartGap                        // oldest first, at most edgeproto.MaxRestartGaps
-	removals        []edgeproto.RestartRemoved                    // oldest first, at most edgeproto.MaxRestartGaps
-	holds           map[string]struct{ replay, legacy time.Time } // replay and legacy catch-up holds by form
-	pendings        map[string][]string                           // objects still waiting to come back, by form
-	Running         map[string]map[string]time.Time               // latest positive runtime snapshot, by form and object
-	containerSocket string                                        // selected container socket while its event stream is connected
+	taken           uint64                                         // highest Seq the server has confirmed under this epoch
+	observers       map[string]edgeproto.RestartObserver           // by form
+	gaps            []edgeproto.RestartGap                         // oldest first, at most edgeproto.MaxRestartGaps
+	removals        []edgeproto.RestartRemoved                     // oldest first, at most edgeproto.MaxRestartGaps
+	holds           map[string]struct{ replay, legacy time.Time }  // replay and legacy catch-up holds by form
+	pendings        map[string][]string                            // objects still waiting to come back, by form
+	Running         map[string]map[string]edgeproto.RestartRunning // latest positive runtime snapshot, by form and object
+	containerSocket string                                         // selected container socket while its event stream is connected
+	containerOwners map[string]string                              // runtime socket by observed container ID
 	// acked is called with Through when restarts.list confirms the server has every record
 	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
 	// under mu (watchRestarts sets it while the tunnel may already ask).
@@ -78,7 +80,7 @@ func newRestartLog() *restartLog {
 	rand.Read(epoch[:])
 	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{},
 		holds: map[string]struct{ replay, legacy time.Time }{}, pendings: map[string][]string{},
-		Running: map[string]map[string]time.Time{}}
+		Running: map[string]map[string]edgeproto.RestartRunning{}}
 }
 
 // add appends r under the next Seq (overwriting r.Seq), dropping the oldest record when the buffer
@@ -247,9 +249,10 @@ func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList
 		}
 	}
 	for form, end := range gapEnds {
-		for object, at := range l.Running[form] {
-			if at.After(end) {
-				out.Running = append(out.Running, edgeproto.RestartRunning{Form: form, Object: object, At: at})
+		for object, sample := range l.Running[form] {
+			if sample.At.After(end) && !sample.Since.IsZero() {
+				sample.Form, sample.Object = form, object
+				out.Running = append(out.Running, sample)
 			}
 		}
 	}
@@ -278,6 +281,7 @@ func (l *restartLog) method(ctx context.Context, raw json.RawMessage) (any, erro
 		}
 	}
 	var units, ids []string
+	checked := map[edgeproto.RestartPending]bool{}
 	for _, key := range p.Check[:min(len(p.Check), 64)] {
 		parts := strings.SplitN(key, "/", 3)
 		if len(parts) != 3 {
@@ -287,11 +291,13 @@ func (l *restartLog) method(ctx context.Context, raw json.RawMessage) (any, erro
 		case edgeproto.FormSystemd:
 			if restartUnitName(parts[2]) {
 				units = append(units, parts[2])
+				checked[edgeproto.RestartPending{Form: parts[0], Object: parts[2]}] = true
 			}
 		case edgeproto.FormContainer:
 			if len(parts[2]) == 64 {
 				if _, err := hex.DecodeString(parts[2]); err == nil {
 					ids = append(ids, parts[2])
+					checked[edgeproto.RestartPending{Form: parts[0], Object: parts[2]}] = true
 				}
 			}
 		}
@@ -306,8 +312,9 @@ func (l *restartLog) method(ctx context.Context, raw json.RawMessage) (any, erro
 	if len(ids) != 0 {
 		l.mu.Lock()
 		socket := l.containerSocket
+		ids = slices.DeleteFunc(ids, func(id string) bool { return l.containerOwners[id] != socket })
 		l.mu.Unlock()
-		if socket != "" {
+		if socket != "" && len(ids) != 0 {
 			at := time.Now().UTC()
 			readCtx, cancel := context.WithTimeout(ctx, containersDeadline)
 			client := newDockerClient(socket)
@@ -336,6 +343,10 @@ func (l *restartLog) method(ctx context.Context, raw json.RawMessage) (any, erro
 		}
 	}
 	out := l.list(p)
+	// A fresh check supersedes any buffered removal for the same object.
+	out.Removed = slices.DeleteFunc(out.Removed, func(item edgeproto.RestartRemoved) bool {
+		return checked[edgeproto.RestartPending{Form: item.Form, Object: item.Object}]
+	})
 	out.Removed = append(out.Removed, removed...)
 	if unit := selfUnit(); unit != "" {
 		out.SelfObjects = []string{unit}
@@ -353,6 +364,8 @@ type restartState struct {
 	Acked time.Time `json:"acked"`
 	// Containers are the restart counters last seen, by container id.
 	Containers map[string]int `json:"containers,omitempty"`
+	// ContainerOwners keeps the verified runtime socket even after a container disappears.
+	ContainerOwners map[string]string `json:"container_owners,omitempty"`
 	// Units are main-process start times in Unix seconds, by service unit, saved only after every
 	// record was taken. Recently unloaded units keep their baselines too.
 	Units map[string]int64 `json:"units,omitempty"`
@@ -361,6 +374,23 @@ type restartState struct {
 	// Give-ups remain available for pairing until the recovery record is acknowledged.
 	JournalGaveUp map[string]time.Time               `json:"journal_gave_up,omitempty"`
 	UnitGaveUp    map[string]edgeproto.RestartRecord `json:"unit_gave_up,omitempty"`
+}
+
+// systemdGiveUps restores both observers' records, keeping the newest down time per unit.
+func (st restartState) systemdGiveUps(ownUnit string) map[string]edgeproto.RestartRecord {
+	out := make(map[string]edgeproto.RestartRecord, len(st.JournalGaveUp)+len(st.UnitGaveUp))
+	for unit, down := range st.JournalGaveUp {
+		out[unit] = edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit, Name: unit, DownAt: &down,
+			Reason: edgeproto.ReasonStartLimit, Trigger: edgeproto.TriggerUnknown, Source: edgeproto.RestartBackfill,
+			Precision: edgeproto.PrecisionDownBound, GaveUp: true, Self: unit == ownUnit}
+	}
+	for unit, record := range st.UnitGaveUp {
+		if journal := out[unit]; record.DownAt != nil && (journal.DownAt == nil || !record.DownAt.Before(*journal.DownAt)) {
+			record.Self = unit == ownUnit
+			out[unit] = record
+		}
+	}
+	return out
 }
 
 // restartStore keeps restartState in memory and in the state file. An empty dir keeps it in memory
@@ -405,6 +435,7 @@ func (s *restartStore) get() restartState {
 		}
 	}
 	st.Recorded = append([]string(nil), s.st.Recorded...)
+	st.ContainerOwners = maps.Clone(s.st.ContainerOwners)
 	st.JournalGaveUp = maps.Clone(s.st.JournalGaveUp)
 	st.UnitGaveUp = maps.Clone(s.st.UnitGaveUp)
 	return st
@@ -499,10 +530,15 @@ func watchRestarts(ctx context.Context, l *restartLog, dir string, containers Co
 		l.mu.Unlock()
 		save(func(st *restartState) {
 			for _, r := range paired {
-				if down, ok := st.JournalGaveUp[r.Object]; ok && down.Equal(*r.DownAt) {
+				journal := st.JournalGaveUp[r.Object]
+				property := st.UnitGaveUp[r.Object].DownAt
+				if !journal.Equal(*r.DownAt) && (property == nil || !property.Equal(*r.DownAt)) {
+					continue
+				}
+				if !journal.After(*r.DownAt) {
 					delete(st.JournalGaveUp, r.Object)
 				}
-				if old, ok := st.UnitGaveUp[r.Object]; ok && old.DownAt != nil && old.DownAt.Equal(*r.DownAt) {
+				if property != nil && !property.After(*r.DownAt) {
 					delete(st.UnitGaveUp, r.Object)
 				}
 			}
