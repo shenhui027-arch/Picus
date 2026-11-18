@@ -22,7 +22,7 @@ docker tag picus/picus-edge:<版本> registry.example.com/picus/picus-edge:<版�
 docker push registry.example.com/picus/picus-edge:<版本>
 ```
 
-然后在平台的 `application.yaml` 里设 `edge.image: registry.example.com/picus/picus-edge:<版本>`，执行 `sh /opt/picus/install.sh apply`。私有仓库要认证时自行给集群配置拉取凭据。
+然后在平台的 `application.yaml` 里设 `edge.image: registry.example.com/picus/picus-edge:<版本>`，执行 `sudo sh /opt/picus/install.sh apply`。私有仓库要认证时自行给集群配置拉取凭据。
 
 **直接导入每个节点的容器运行时**（没有仓库时；每个节点都要做，包括以后新加的节点）。把镜像文件拷到节点上：
 
@@ -123,7 +123,7 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 
 离线环境先按 [离线安装](#离线安装导入-edge-镜像) 导入新版本的 Edge 镜像。使用带摘要的镜像引用时，先确认节点运行时或内网仓库能按该引用找到镜像。
 
-使用新版本清单时，确认其中的镜像是目标版本，再执行 `kubectl apply -f picus-edge.yaml`。`edge.image` 留空时，平台生成的清单引用该平台发布包附带的 Edge 镜像。需要让平台生成引用指定镜像的清单时，在平台的 `application.yaml` 里设置 `edge.image`，执行 `sh /opt/picus/install.sh apply` 后重新下载清单。
+使用新版本清单时，确认其中的镜像是目标版本，再执行 `kubectl apply -f picus-edge.yaml`。`edge.image` 留空时，平台生成的清单引用该平台发布包附带的 Edge 镜像。需要让平台生成引用指定镜像的清单时，在平台的 `application.yaml` 里设置 `edge.image`，执行 `sudo sh /opt/picus/install.sh apply` 后重新下载清单。
 
 只更新 DaemonSet 镜像时，也可以直接执行：
 

@@ -263,10 +263,18 @@ preflight_plan() {
     exit 1
   fi
   # Both paths replace the same binary and restart the same unit.
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "找不到 flock，请先安装 util-linux。" >&2
+    exit 1
+  fi
+  if [ -n "$UPGRADE" ] && ! command -v timeout >/dev/null 2>&1; then
+    echo "找不到 timeout，请先安装 coreutils。" >&2
+    exit 1
+  fi
   (umask 077; : >> /run/picus-edge-install.lock)
   exec 9>/run/picus-edge-install.lock
   if ! flock -n 9; then
-    echo "无法锁定 picus-edge 安装目录，请确认 flock 可用且没有其他安装或升级正在运行。" >&2
+    echo "无法锁定 picus-edge 安装目录，请确认没有其他安装或升级正在运行。" >&2
     exit 1
   fi
   if [ -n "$UPGRADE" ]; then
@@ -1020,15 +1028,14 @@ start_selftest() {
 
 wait_for_connection() {
   expected_version=$1
-  restarted_at=$2
-  deadline=$(($(date +%s) + 60))
-  while [ "$(date +%s)" -lt "$deadline" ]; do
+  attempts=60
+  while [ "$attempts" -gt 0 ]; do
     if [ -f "$STATE/status.json" ] && report=$(cat "$STATE/status.json" 2>/dev/null); then
       reported_version=$(printf '%s\n' "$report" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-      connected_at=$(printf '%s\n' "$report" | sed -n 's/.*"connected_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-      if [ "$reported_version" = "$expected_version" ] && [ -n "$connected_at" ] &&
-        connected_ns=$(date -u -d "$connected_at" +%s%N 2>/dev/null) && [ "$connected_ns" -gt "$restarted_at" ] &&
-        systemctl is-active --quiet picus-edge.service; then
+      reported_pid=$(printf '%s\n' "$report" | sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*[,}].*/\1/p')
+      if [ "$reported_version" = "$expected_version" ] && [ -n "$reported_pid" ] && [ "$reported_pid" != 0 ] &&
+        systemctl is-active --quiet picus-edge.service &&
+        main_pid=$(systemctl show -p MainPID picus-edge.service) && [ "$main_pid" = "MainPID=$reported_pid" ]; then
         link_status=$(printf '%s\n' "$report" | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
         case "$link_status" in
           edge_outdated) echo "Edge 已连接，但协议版本低于平台要求（edge_outdated）。" ;;
@@ -1038,8 +1045,28 @@ wait_for_connection() {
       fi
     fi
     sleep 1
+    attempts=$((attempts - 1))
   done
   return 1
+}
+
+rollback_upgrade() {
+  echo "升级未完成，正在回滚。" >&2
+  if ! mv -f "$BIN.previous" "$BIN"; then
+    echo "无法恢复 $BIN.previous，请手工回滚。" >&2
+    return
+  fi
+  if command -v restorecon >/dev/null 2>&1 && ! restorecon "$BIN"; then
+    echo "无法恢复 $BIN 的 SELinux 标签。" >&2
+  fi
+  systemctl reset-failed picus-edge.service >/dev/null 2>&1 || true
+  if timeout -k 5 60 systemctl restart picus-edge.service && wait_for_connection "$old_version"; then
+    echo "已回滚到 $old_version，已重连。" >&2
+  elif systemctl is-active --quiet picus-edge.service; then
+    echo "已回滚到 $old_version，二进制已恢复，重连未确认（旧版不报告连接状态），请在设备页确认" >&2
+  else
+    echo "已回滚到 $old_version，二进制已恢复，picus-edge.service 未运行，请检查 journalctl -u picus-edge。" >&2
+  fi
 }
 
 upgrade() {
@@ -1049,29 +1076,30 @@ upgrade() {
     return
   fi
 
-  trap 'rm -f "$TMP" "$BIN.new"' EXIT
-  # Create the replacement in the binary's directory so it has the destination's SELinux label.
+  replacement_pending=0
+  trap '
+    trap "" INT TERM
+    if [ "$replacement_pending" = 1 ] && [ ! -e "$BIN.new" ]; then
+      rollback_upgrade
+    fi
+    rm -f "$TMP" "$BIN.new" "$BIN.previous.tmp"
+  ' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
   install -m 0755 "$TMP" "$BIN.new"
-  cp -p "$BIN" "$BIN.previous"
+  cp -p "$BIN" "$BIN.previous.tmp"
+  mv -f "$BIN.previous.tmp" "$BIN.previous"
+  # Arm rollback before the rename. Once it consumes .new, the new binary is in place.
+  replacement_pending=1
   mv -f "$BIN.new" "$BIN"
 
-  if new_version=$("$BIN" version) && restarted_at=$(date -u +%s%N) &&
-    systemctl restart picus-edge.service && wait_for_connection "$new_version" "$restarted_at"; then
+  if { ! command -v restorecon >/dev/null 2>&1 || restorecon "$BIN"; } &&
+    new_version=$("$BIN" version) && timeout -k 5 60 systemctl restart picus-edge.service &&
+    wait_for_connection "$new_version"; then
+    replacement_pending=0
     echo "已从 $old_version 升级到 $new_version，已重连。上一版本保存在 $BIN.previous。"
     return
-  fi
-
-  echo "升级后的 Edge 未能确认重连，正在回滚。" >&2
-  if ! mv -f "$BIN.previous" "$BIN"; then
-    echo "无法恢复 $BIN.previous，请手工回滚。" >&2
-    return 1
-  fi
-  systemctl reset-failed picus-edge.service >/dev/null 2>&1 || true
-  if restarted_at=$(date -u +%s%N) && systemctl restart picus-edge.service &&
-    wait_for_connection "$old_version" "$restarted_at"; then
-    echo "已回滚到 $old_version，已重连" >&2
-  else
-    echo "已回滚到 $old_version，但仍未重连，请检查 journalctl -u picus-edge" >&2
   fi
   return 1
 }

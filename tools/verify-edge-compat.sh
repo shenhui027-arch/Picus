@@ -19,6 +19,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/picus-edge-compat.XXXXXXXX")
 suffix=${workdir##*.}
 project=picus-edge-compat-${suffix,,}
+run_label=com.picus.edge-compat.run
 dev_env=$root/deploy/config/dev/compose.env
 compose=(docker compose -p "$project" --env-file "$dev_env" -f "$workdir/compose.json")
 cookies=$workdir/cookies
@@ -26,16 +27,48 @@ edge=
 device_id=
 
 cleanup() {
-  if [[ -n $edge ]]; then
-    docker rm -fv "$edge" >/dev/null || echo "清理验收 Edge 容器失败。" >&2
+  local result=$? failed=0 containers built_image
+  local filter="label=$run_label=$project"
+  local -a ids
+  trap '' INT TERM
+
+  if containers=$(docker ps -aq --filter "$filter"); then
+    if [[ -n $containers ]]; then
+      mapfile -t ids <<< "$containers"
+      docker rm -fv "${ids[@]}" >/dev/null || failed=1
+    fi
+  else
+    failed=1
   fi
   if [[ -s $workdir/compose.json ]]; then
-    "${compose[@]}" down -v >/dev/null || echo "清理验收平台失败，Compose 项目为 $project。" >&2
+    "${compose[@]}" down -v >/dev/null || failed=1
     if [[ -z $image ]]; then
-      docker image rm "$project-picus" >/dev/null 2>&1 || true
+      if built_image=$(docker image ls -q "$project-picus"); then
+        [[ -z $built_image ]] || docker image rm "$project-picus" >/dev/null || failed=1
+      else
+        failed=1
+      fi
     fi
   fi
-  rm -rf -- "$workdir"
+  rm -f -- "$cookies" || failed=1
+  if (( ! failed )) && rm -rf -- "$workdir"; then
+    exit "$result"
+  fi
+
+  {
+    printf '清理验收资源失败，Compose 项目为 %s，工作目录为 %s。可在 Bash 中重试：\n' "$project" "$workdir"
+    printf '  ids=$(docker ps -aq --filter %q) && { [[ -z $ids ]] || docker rm -fv $ids; }\n' "$filter"
+    if [[ -s $workdir/compose.json ]]; then
+      printf '  '
+      printf '%q ' "${compose[@]}" down -v
+      printf '\n'
+      if [[ -z $image ]]; then
+        printf '  ids=$(docker image ls -q %q) && { [[ -z $ids ]] || docker image rm %q; }\n' "$project-picus" "$project-picus"
+      fi
+    fi
+    printf '重试成功后删除工作目录 %q。\n' "$workdir"
+  } >&2
+  exit 1
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -81,8 +114,9 @@ enroll() {
   # ephemeral loopback port. Keep the dev configuration and project-owned state volumes.
   unset POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD IMAGE_REGISTRY GRAFANA_ADMIN_PASSWORD
   docker compose -p "$project" --env-file "$dev_env" -f "$root/deploy/compose.yaml" config --format json |
-    jq --arg image "$image" --arg build_tag "$project-picus" '
-      .services |= with_entries(select(.key == "picus" or .key == "postgres") | del(.value.container_name)) |
+    jq --arg image "$image" --arg build_tag "$project-picus" --arg label "$run_label" --arg run "$project" '
+      .services |= with_entries(select(.key == "picus" or .key == "postgres") |
+        del(.value.container_name) | .value.labels[$label] = $run) |
       .volumes |= with_entries(select(.key == "picus-data" or .key == "postgres-data" or .key == "prometheus-rules")) |
       .services.picus.ports = [{target: 8080, host_ip: "127.0.0.1"}] |
       .services.picus |= (if $image == "" then .image = $build_tag else .image = $image | del(.build) end)
@@ -101,6 +135,7 @@ enroll() {
   token=$(api devices/enrollment-tokens --data '{}' | jq -ej '.token | strings | select(length > 0)') || return 1
 
   edge=$(docker create --platform linux/amd64 --network "${project}_default" --hostname compat-legacy-edge \
+    --label "$run_label=$project" \
     alpine:3.21 sh -ec '
       while [ ! -s /var/lib/picus-edge/credential.json ]; do sleep 1; done
       exec picus-edge run
@@ -128,15 +163,15 @@ wait_for_device() {
   [[ -n $device_id ]] && wait_for "$1" device_matches "$2"
 }
 
-seen_at() {
+device_timestamp() {
   local stamp
-  stamp=$(api "devices/$device_id" 2>/dev/null | jq -ej '.device.last_seen_at | strings') || return 1
+  stamp=$(api "devices/$device_id" 2>/dev/null | jq -ej "$1 | strings") || return 1
   date -u -d "$stamp" +%s%N
 }
 
-seen_after() {
-  local seen
-  seen=$(seen_at) && [[ $seen -gt $1 ]]
+timestamp_after() {
+  local stamp
+  stamp=$(device_timestamp "$1") && [[ $stamp -gt $2 ]]
 }
 
 online='.device.status == "online" and .device.edge_version == $version'
@@ -144,8 +179,9 @@ protocol='.device.edge_link.protocol == 1'
 live_link="$online and $protocol"
 heartbeat() {
   local before
-  wait_for_device 30 '.device.metrics != null' || return 1
-  before=$(seen_at) && wait_for 45 seen_after "$before"
+  [[ -n $device_id ]] || return 1
+  before=$(wait_for 30 device_timestamp '.device.metrics.at') &&
+    wait_for 45 timestamp_after '.device.metrics.at' "$before"
 }
 
 inspection_finished() {
@@ -170,20 +206,20 @@ read_only_rpc() {
 }
 
 reconnected() {
-  device_matches "$live_link" && seen_after "$1"
+  device_matches "$live_link" && timestamp_after '.device.last_seen_at' "$1"
 }
 
 edge_reconnect() {
-  local before
-  [[ -n $device_id ]] || return 1
-  before=$(seen_at) && docker restart "$edge" >/dev/null &&
-    wait_for 60 reconnected "$before" && [[ $(credential_hash) == "$credential" ]]
+  device_matches "$live_link" && docker stop "$edge" >/dev/null &&
+    wait_for_device 60 '.device.id == $id and .device.edge_link == null' &&
+    docker start "$edge" >/dev/null &&
+    wait_for_device 60 "$live_link" && [[ $(credential_hash) == "$credential" ]]
 }
 
 platform_reconnect() {
   local before old_container new_container edge_started
   [[ -n $device_id ]] || return 1
-  before=$(seen_at) || return 1
+  before=$(device_timestamp '.device.last_seen_at') || return 1
   old_container=$("${compose[@]}" ps -q picus) || return 1
   edge_started=$(docker inspect -f '{{.State.StartedAt}}' "$edge") || return 1
   "${compose[@]}" up -d --no-deps --force-recreate --no-build picus || return 1
@@ -209,7 +245,7 @@ check() {
 check '旧 Edge 注册成功' enroll
 check "设备在线且版本为旧版本（${old_version:-未知}）" wait_for_device 60 "$online"
 check '协商协议为 1' wait_for_device 15 "$protocol"
-check '心跳推进 last_seen_at' heartbeat
+check '心跳推进 metrics.at' heartbeat
 check '只读巡检 RPC（inspect.run 时间检查）' read_only_rpc
 check '重启 Edge 后重连，凭据未变' edge_reconnect
 check '单独重建平台后重连，Edge 版本与凭据未变' platform_reconnect

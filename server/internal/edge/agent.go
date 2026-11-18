@@ -476,11 +476,13 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 			}
 			if a.StateDir != "" {
 				status := struct {
+					PID         int    `json:"pid"`
 					Version     string `json:"version"`
 					Protocol    int    `json:"protocol"`
 					Status      string `json:"status"`
 					ConnectedAt string `json:"connected_at"`
 				}{
+					PID:         os.Getpid(),
 					Version:     a.Version,
 					Protocol:    ack.Protocol,
 					Status:      ack.Status,
