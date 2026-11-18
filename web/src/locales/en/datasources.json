@@ -103,8 +103,16 @@
     },
     "bound": "Devices matched {{bound}}/{{total}}",
     "allBound": "Every device was found in the metrics",
-    "unbound": "Not matched: {{names}}",
     "missing": "{{count}} more not present",
-    "checked": "{{count}} checked"
+    "checked": "{{count}} checked",
+    "loading": "Reading metric coverage",
+    "refreshFailed": "Couldn't probe again",
+    "separator": ", ",
+    "more": " and {{count}} more",
+    "state": {
+      "unmatched": "{{name}} (not found)",
+      "ambiguous": "{{name}} (several hosts fit)",
+      "unknown": "{{name}} (lookup incomplete)"
+    }
   }
 }

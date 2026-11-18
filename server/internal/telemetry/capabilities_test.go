@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/common/model"
+
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
@@ -72,11 +74,12 @@ func TestCapabilitiesReportWhatIsThereAndBindDevices(t *testing.T) {
 	if process := status[ObjectProcess]; process.Status != "absent" {
 		t.Errorf("process: %+v", process)
 	}
-	want := map[int64]string{1: "instance=10.0.0.5:9100/hostname", 2: "instance=10.0.0.9:9100/ip", 3: ""}
+	// cache's name matches no host and every lookup finished, so it is known not to be there.
+	want := map[int64]string{1: "bound instance=10.0.0.5:9100/hostname", 2: "bound instance=10.0.0.9:9100/ip", 3: "unmatched"}
 	for _, host := range caps.Hosts {
-		got := ""
+		got := host.State
 		if host.Label != "" {
-			got = host.Label + "=" + host.Value + "/" + host.MatchedBy
+			got += " " + host.Label + "=" + host.Value + "/" + host.MatchedBy
 		}
 		if got != want[host.DeviceID] {
 			t.Errorf("device %d bound as %q, want %q", host.DeviceID, got, want[host.DeviceID])
@@ -84,5 +87,18 @@ func TestCapabilitiesReportWhatIsThereAndBindDevices(t *testing.T) {
 	}
 	if len(caps.Hosts) != 3 {
 		t.Errorf("%d bindings, want one per device", len(caps.Hosts))
+	}
+}
+
+// Two hosts share a device's short name and neither is its full name: the device is not bound to
+// either of them.
+func TestHostsSharingAShortNameAreAmbiguous(t *testing.T) {
+	hosts := model.Vector{
+		{Metric: model.Metric{"nodename": "web.prod.example", "instance": "10.0.1.1:9100"}},
+		{Metric: model.Metric{"nodename": "web.test.example", "instance": "10.0.2.1:9100"}},
+	}
+	got := bindHosts([]devices.Device{{ID: 1, Name: "web", Facts: edgeproto.HostFacts{Hostname: "web"}}}, hosts, nil, "instance", false)
+	if len(got) != 1 || got[0].State != "ambiguous" || got[0].Label != "" {
+		t.Fatalf("binding: %+v", got)
 	}
 }

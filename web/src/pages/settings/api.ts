@@ -189,10 +189,8 @@ export type MetricObject = 'host' | 'container' | 'pod' | 'process';
 
 export interface SeriesCaps {
   name: string;
-  schema: string;
   meaning: string;
   present: boolean;
-  labels?: string[];
 }
 
 export interface ObjectCaps {
@@ -200,15 +198,14 @@ export interface ObjectCaps {
   status: 'available' | 'absent' | 'failed';
   schema?: string;
   series: SeriesCaps[];
-  labels?: Record<string, string>;
   reason?: string;
 }
 
 export interface HostBinding {
   device_id: number;
   device: string;
-  label?: string;
-  value?: string;
+  /** bound: found in the metrics; unmatched: looked everywhere, not there; ambiguous: several hosts fit; unknown: the lookup did not finish. */
+  state: 'bound' | 'unmatched' | 'ambiguous' | 'unknown';
 }
 
 /** What the metrics source holds for each kind of object, as last probed. */
@@ -216,6 +213,7 @@ export interface Capabilities {
   probed_at: string;
   source: string;
   error?: string;
+  devices_error?: string;
   objects: ObjectCaps[];
   hosts: HostBinding[];
 }
@@ -236,7 +234,11 @@ export function useRefreshCapabilities() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api<Capabilities>('/telemetry/capabilities/refresh', { method: 'POST' }),
-    onSuccess: caps => client.setQueryData(capabilitiesKey, caps),
+    // A poll still in flight must not put the older answer back.
+    onSuccess: async caps => {
+      await client.cancelQueries({ queryKey: capabilitiesKey });
+      client.setQueryData(capabilitiesKey, caps);
+    },
   });
 }
 

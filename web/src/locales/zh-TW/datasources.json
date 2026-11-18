@@ -103,8 +103,16 @@
     },
     "bound": "裝置對上 {{bound}}/{{total}}",
     "allBound": "每台裝置都在指標裡找到了",
-    "unbound": "對不上：{{names}}",
     "missing": "另有 {{count}} 項沒有",
-    "checked": "查過 {{count}} 項"
+    "checked": "查過 {{count}} 項",
+    "loading": "正在讀取指標能力",
+    "refreshFailed": "重新探測失敗",
+    "separator": "、",
+    "more": " 等另 {{count}} 台",
+    "state": {
+      "unmatched": "{{name}}（對不上）",
+      "ambiguous": "{{name}}（有多個相近的主機）",
+      "unknown": "{{name}}（這次沒查全）"
+    }
   }
 }

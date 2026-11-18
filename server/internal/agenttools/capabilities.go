@@ -47,11 +47,13 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 			if caps.Error != "" {
 				out.Conclusions = append(out.Conclusions, "指标能力探测失败："+caps.Error)
 			}
+			if caps.DevicesError != "" {
+				out.Conclusions = append(out.Conclusions, caps.DevicesError)
+			}
 			objectNames := map[string]string{
 				telemetry.ObjectHost: "主机", telemetry.ObjectContainer: "容器",
 				telemetry.ObjectPod: "Pod", telemetry.ObjectProcess: "进程",
 			}
-			hostAvailable := false
 			for _, obj := range caps.Objects {
 				labels := obj.Labels
 				if labels == nil {
@@ -72,32 +74,47 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 				}
 				out.Objects = append(out.Objects, item)
 				if obj.Status == "absent" {
-					out.Conclusions = append(out.Conclusions, "该环境的指标数据源里没有"+objectNames[obj.Object]+"类指标")
-				}
-				if obj.Object == telemetry.ObjectHost {
-					hostAvailable = obj.Status == "available"
+					out.Conclusions = append(out.Conclusions, "在最近 15 分钟、按 Picus 的通行指标清单，该环境的指标数据源里没有"+objectNames[obj.Object]+"类指标")
 				}
 			}
 
-			if device := strings.TrimSpace(args.Device); device != "" {
+			if device := strings.TrimSpace(args.Device); device != "" && caps.DevicesError == "" {
 				id, idErr := strconv.ParseInt(device, 10, 64)
+				var byName *telemetry.HostBinding
+				nameMatches := 0
 				for i := range caps.Hosts {
 					h := &caps.Hosts[i]
 					if idErr == nil && h.DeviceID == id {
 						out.Binding = h
 						break
 					}
-					if out.Binding == nil && strings.EqualFold(h.Device, device) {
-						out.Binding = h
+					if strings.EqualFold(h.Device, device) {
+						byName = h
+						nameMatches++
 					}
 				}
-				switch {
-				case out.Binding == nil:
-					out.Conclusions = append(out.Conclusions, "设备绑定列表里没有这台设备："+device)
-				case out.Binding.Label != "":
-					out.Selector = "{" + out.Binding.Label + "=" + strconv.Quote(out.Binding.Value) + "}"
-				case hostAvailable:
-					out.Conclusions = append(out.Conclusions, "数据源里有主机指标，但对不上这台设备（主机名和 IP 都没匹配到）")
+				if out.Binding == nil {
+					switch nameMatches {
+					case 0:
+						out.Conclusions = append(out.Conclusions, "设备绑定列表里没有这台设备："+device)
+					case 1:
+						out.Binding = byName
+					default:
+						out.Conclusions = append(out.Conclusions, "有多台设备叫 "+device+"，请用设备 ID")
+					}
+				}
+				if out.Binding != nil {
+					switch out.Binding.State {
+					case "bound":
+						out.Selector = "{" + out.Binding.Label + "=" + strconv.Quote(out.Binding.Value) + "}"
+						out.Conclusions = append(out.Conclusions, "这个选择器适用于主机类序列（node_* 或 system_*）；容器、进程等其他导出器的 instance 端口不同，不要直接套用")
+					case "unmatched":
+						out.Conclusions = append(out.Conclusions, "数据源里有主机指标，但对不上这台设备（主机名和 IP 都没匹配到）")
+					case "ambiguous":
+						out.Conclusions = append(out.Conclusions, "数据源里有多台主机与这台设备的名字相近，无法确定是哪一台")
+					case "unknown":
+						out.Conclusions = append(out.Conclusions, "主机对应关系这次没有查全，无法判断这台设备有没有指标")
+					}
 				}
 			}
 

@@ -3,9 +3,11 @@ package telemetry
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -18,6 +20,7 @@ import (
 	"github.com/prometheus/common/model"
 	"golang.org/x/sync/errgroup"
 
+	"picus/internal/config"
 	"picus/internal/devices"
 )
 
@@ -33,11 +36,12 @@ const capabilityInterval = time.Hour
 
 // Capabilities is what the metrics source holds for each kind of object, as last probed.
 type Capabilities struct {
-	ProbedAt time.Time     `json:"probed_at"`
-	Source   string        `json:"source"`
-	Error    string        `json:"error,omitempty"`
-	Objects  []ObjectCaps  `json:"objects"`
-	Hosts    []HostBinding `json:"hosts"`
+	ProbedAt     time.Time     `json:"probed_at"`
+	Source       string        `json:"source"`
+	Error        string        `json:"error,omitempty"`
+	DevicesError string        `json:"devices_error,omitempty"`
+	Objects      []ObjectCaps  `json:"objects"`
+	Hosts        []HostBinding `json:"hosts"`
 }
 
 type ObjectCaps struct {
@@ -61,6 +65,7 @@ type SeriesCaps struct {
 type HostBinding struct {
 	DeviceID  int64  `json:"device_id"`
 	Device    string `json:"device"`
+	State     string `json:"state"`
 	Schema    string `json:"schema,omitempty"`
 	Label     string `json:"label,omitempty"`
 	Value     string `json:"value,omitempty"`
@@ -122,7 +127,6 @@ var probeSeries = []struct{ object, schema, name, meaning string }{
 	{ObjectPod, "kube_state_metrics", "kube_pod_container_resource_requests", "Pod 容器资源请求量"},
 	{ObjectPod, "kube_state_metrics", "kube_pod_container_resource_limits", "Pod 容器资源上限"},
 	{ObjectPod, "kube_state_metrics", "kube_deployment_status_replicas_available", "Deployment 可用副本数"},
-	{ObjectPod, "kube_state_metrics", "kube_node_status_condition", "Kubernetes 节点状态"},
 
 	{ObjectProcess, "process_exporter", "namedprocess_namegroup_cpu_seconds_total", "进程组累计 CPU 时间"},
 	{ObjectProcess, "process_exporter", "namedprocess_namegroup_memory_bytes", "进程组内存用量"},
@@ -138,44 +142,29 @@ var probeSeries = []struct{ object, schema, name, meaning string }{
 // capabilityState is the last probe, the lock that keeps probes from overlapping, and the request
 // for an early probe.
 type capabilityState struct {
-	mu   sync.Mutex
-	last atomic.Pointer[Capabilities]
+	mu   sync.Mutex // one probe at a time; reading the last result does not wait for it
+	last atomic.Pointer[keyedCapabilities]
 	kick chan struct{}
+}
+
+// keyedCapabilities is a probe result with the identity of the source it was probed from.
+type keyedCapabilities struct {
+	key  string
+	caps Capabilities
 }
 
 // UseDevices supplies the devices to bind. Call it before starting the probe.
 func (m *Module) UseDevices(d DeviceLister) { m.devices = d }
 
-// Capabilities returns the last probe, probing now when there has been none.
+// Capabilities returns the last probe for the current source, probing now if needed.
 func (m *Module) Capabilities(ctx context.Context) Capabilities {
-	if cached := m.capabilities.last.Load(); cached != nil {
-		return *cached
-	}
-	m.capabilities.mu.Lock()
-	defer m.capabilities.mu.Unlock()
-	if cached := m.capabilities.last.Load(); cached != nil {
-		return *cached
-	}
-	caps := m.probe(ctx)
-	if ctx.Err() == nil {
-		m.capabilities.last.Store(&caps)
-	}
+	caps, _ := m.probe(ctx, false)
 	return caps
 }
 
 // RefreshCapabilities probes now and keeps the result. Probes never overlap.
 func (m *Module) RefreshCapabilities(ctx context.Context) Capabilities {
-	m.capabilities.mu.Lock()
-	defer m.capabilities.mu.Unlock()
-	if ctx.Err() != nil {
-		if cached := m.capabilities.last.Load(); cached != nil {
-			return *cached
-		}
-	}
-	caps := m.probe(ctx)
-	if ctx.Err() == nil {
-		m.capabilities.last.Store(&caps)
-	}
+	caps, _ := m.probe(ctx, true)
 	return caps
 }
 
@@ -187,35 +176,81 @@ func (m *Module) ProbeSoon() {
 	}
 }
 
-// StartCapabilityProbe probes once and then every capabilityInterval until ctx ends.
+// StartCapabilityProbe probes periodically and retries sooner after a failure.
 func (m *Module) StartCapabilityProbe(ctx context.Context) {
-	m.RefreshCapabilities(ctx)
-	ticker := time.NewTicker(capabilityInterval)
-	defer ticker.Stop()
-	for {
+	for ctx.Err() == nil {
+		caps := m.RefreshCapabilities(ctx)
+		interval := capabilityInterval
+		if caps.Error != "" {
+			interval = time.Minute
+		}
+		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
-			return
-		case <-ticker.C:
+		case <-timer.C:
 		case <-m.capabilities.kick:
 		}
-		m.RefreshCapabilities(ctx)
+		timer.Stop()
 	}
 }
 
-func (m *Module) probe(ctx context.Context) Capabilities {
+func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
+	state := m.capabilities
+	sourceKey := func(base config.Component) string {
+		sum := sha256.Sum256([]byte(base.URL + "\x00" + base.AuthHeader))
+		return hex.EncodeToString(sum[:])
+	}
+	if last := state.last.Load(); !refresh && last != nil && last.key == sourceKey(m.source(prometheusSource.name)) {
+		return last.caps, true
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	base := m.source(prometheusSource.name)
+	key := sourceKey(base)
+	last := state.last.Load()
+	sameSource := last != nil && last.key == key
+	if !refresh && sameSource {
+		return last.caps, ctx.Err() == nil
+	}
+
+	now := m.now()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	out := Capabilities{ProbedAt: now, Source: base.Label}
 
 	var devs []devices.Device
 	if m.devices != nil {
 		if listed, err := m.devices.Devices(ctx); err == nil {
 			devs = listed
+		} else {
+			out.DevicesError = "读取设备列表失败"
 		}
 	}
 
-	prom, base, err := m.promAPI()
-	out := Capabilities{Source: base.Label}
+	// Use the same source snapshot for the client, label lookups, and cache key.
+	probeModule := *m
+	probeModule.source = func(string) config.Component { return base }
+	prom, _, err := probeModule.promAPI()
+	errorText := func(err error) string {
+		_, code, _, params := m.classify(prometheusSource, err)
+		switch code {
+		case "telemetry.prometheus_not_configured":
+			return "没有配置 Prometheus 的地址"
+		case "telemetry.query_timeout":
+			return "Prometheus 查询超时"
+		case "telemetry.source_unreachable":
+			return "连不上 Prometheus"
+		case "telemetry.query_rejected", "telemetry.query_invalid":
+			return "探测查询被拒绝"
+		case "telemetry.upstream_error":
+			switch params["upstream_status"] {
+			case http.StatusUnauthorized, http.StatusForbidden:
+				return "Prometheus 或 Grafana 拒绝了认证"
+			}
+		}
+		return "Prometheus 返回了无法识别的结果"
+	}
 	series := make([]SeriesCaps, len(probeSeries))
 	names := make([]string, len(probeSeries))
 	for i, entry := range probeSeries {
@@ -223,72 +258,77 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 		series[i] = SeriesCaps{Name: entry.name, Schema: entry.schema, Meaning: entry.meaning}
 	}
 
-	now := m.now()
 	present := make(map[string]bool)
 	if err == nil {
 		query := `count by (__name__) ({__name__=~"` + strings.Join(names, "|") + `"})`
 		queryCtx, stop := context.WithTimeout(ctx, m.timeout)
-		value, _, queryErr := prom.Query(queryCtx, query, now)
+		value, warnings, queryErr := prom.Query(queryCtx, query, now)
 		stop()
-		if vector, ok := value.(model.Vector); queryErr == nil && ok {
+		if vector, ok := value.(model.Vector); queryErr == nil && ok && len(warnings) == 0 {
 			for _, sample := range vector {
 				present[string(sample.Metric[model.MetricNameLabel])] = true
 			}
 		} else if queryErr != nil {
 			err = queryErr
 		} else {
-			err = &badResponseError{errors.New("指标清单查询未返回瞬时向量")}
+			err = &badResponseError{errors.New("指标清单查询未返回完整的瞬时向量")}
 		}
 	}
 	if err != nil {
-		var upstream *v1.Error
-		if errors.As(err, &upstream) {
-			clean := *upstream
-			clean.Msg = redactAuth(clean.Msg, base.AuthHeader)
-			clean.Detail = redactAuth(clean.Detail, base.AuthHeader)
-			err = &clean
-		}
-		_, _, out.Error, _ = m.classify(prometheusSource, err)
+		out.Error = errorText(err)
 	}
 
-	labelFailed := make([]bool, len(series))
+	labelErrors := make([]error, len(series))
 	var nodeHosts model.Vector
 	var otelHosts []string
-	var nodeReason, otelReason string
+	var nodeErr, otelErr error
 	if err == nil {
 		var probes errgroup.Group
 		probes.SetLimit(4)
 
-		nodeAvailable, otelAvailable := false, false
+		start, end := now.Add(-15*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)
+		nodeAvailable := false
+		var otelSeries []string
 		for _, entry := range probeSeries {
 			if entry.object == ObjectHost && present[entry.name] {
-				nodeAvailable = nodeAvailable || entry.schema == "node_exporter"
-				otelAvailable = otelAvailable || entry.schema == "otel_hostmetrics"
+				switch entry.schema {
+				case "node_exporter":
+					nodeAvailable = true
+				case "otel_hostmetrics":
+					otelSeries = append(otelSeries, entry.name)
+				}
 			}
 		}
 		if len(devs) > 0 && nodeAvailable {
 			probes.Go(func() error {
 				const hostLimit = 5000
-				value, _, err := prom.Query(ctx, "node_uname_info", now, v1.WithLimit(hostLimit))
-				vector, ok := value.(model.Vector)
-				if err != nil || !ok {
-					nodeReason = "查询 node_uname_info 失败，未能核对设备的主机标签"
-				} else {
-					nodeHosts = vector[:min(len(vector), hostLimit)]
+				value, warnings, err := prom.Query(ctx, "node_uname_info", now, v1.WithLimit(hostLimit))
+				if err != nil {
+					nodeErr = err
+					return nil
 				}
+				vector, ok := value.(model.Vector)
+				if !ok || len(warnings) > 0 || len(vector) >= hostLimit {
+					nodeErr = &badResponseError{errors.New("主机清单查询未返回完整的瞬时向量")}
+				}
+				nodeHosts = vector[:min(len(vector), hostLimit)]
 				return nil
 			})
 		}
 		// A device may report only through OTel while others run node_exporter: both are looked at.
-		if len(devs) > 0 && otelAvailable {
+		if len(devs) > 0 && len(otelSeries) > 0 {
 			probes.Go(func() error {
-				params := url.Values{"match[]": {"system_cpu_time_seconds_total"}}
+				params := url.Values{"match[]": otelSeries, "start": {start}, "end": {end}}
 				var response struct {
 					Status string   `json:"status"`
 					Data   []string `json:"data"`
 				}
-				if err := m.getJSON(ctx, base, "/api/v1/label/host_name/values", params, &response); err != nil || response.Status != "success" {
-					otelReason = "查询 host_name 标签值失败，未能核对设备的主机标签"
+				otelErr = m.getJSON(ctx, base, "/api/v1/label/host_name/values", params, &response)
+				if otelErr != nil {
+					return nil
+				}
+				if response.Status != "success" {
+					otelErr = &badResponseError{errors.New("主机标签值查询未成功")}
 				} else {
 					otelHosts = response.Data
 				}
@@ -296,7 +336,6 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 			})
 		}
 
-		start, end := now.Add(-time.Hour).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)
 		for i, entry := range probeSeries {
 			if !present[entry.name] {
 				continue
@@ -308,8 +347,12 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 					Status string   `json:"status"`
 					Data   []string `json:"data"`
 				}
-				if err := m.getJSON(ctx, base, "/api/v1/labels", params, &response); err != nil || response.Status != "success" {
-					labelFailed[i] = true
+				labelErrors[i] = m.getJSON(ctx, base, "/api/v1/labels", params, &response)
+				if labelErrors[i] != nil {
+					return nil
+				}
+				if response.Status != "success" {
+					labelErrors[i] = &badResponseError{errors.New("标签查询未成功")}
 					return nil
 				}
 				labels := slices.DeleteFunc(response.Data, func(label string) bool { return label == "__name__" })
@@ -321,18 +364,39 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 		_ = probes.Wait()
 	}
 
+	nodeLabel := "instance"
+	for i, s := range series {
+		if s.Name != "node_cpu_seconds_total" {
+			continue
+		}
+		if labelErrors[i] != nil {
+			nodeHosts = nil
+			if nodeErr == nil {
+				nodeErr = labelErrors[i]
+			}
+		} else if slices.Contains(s.Labels, "host_name") {
+			nodeLabel = "host_name"
+		}
+		break
+	}
+
 	for _, kind := range []string{ObjectHost, ObjectContainer, ObjectPod, ObjectProcess} {
 		obj := ObjectCaps{Object: kind, Status: "absent", Labels: map[string]string{}}
 		if out.Error != "" {
 			obj.Status = "failed"
+			obj.Reason = out.Error
 		}
 		var schemas []string
 		seenLabels := map[string]bool{}
-		failedLabels := 0
+		podLabelsFailed := false
 		for i, entry := range probeSeries {
 			s := series[i]
-			podUsage := kind == ObjectPod && (s.Name == "container_cpu_usage_seconds_total" ||
-				s.Name == "container_memory_working_set_bytes") && slices.Contains(s.Labels, "pod")
+			podUsage := kind == ObjectPod && s.Present && (s.Name == "container_cpu_usage_seconds_total" ||
+				s.Name == "container_memory_working_set_bytes")
+			if podUsage {
+				podLabelsFailed = podLabelsFailed || labelErrors[i] != nil
+				podUsage = slices.Contains(s.Labels, "pod")
+			}
 			if entry.object != kind && !podUsage {
 				continue
 			}
@@ -340,12 +404,14 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 			if !s.Present {
 				continue
 			}
-			obj.Status = "available"
+			if kind != ObjectPod || podUsage || strings.HasPrefix(s.Name, "kube_pod_") {
+				obj.Status = "available"
+			}
 			if !slices.Contains(schemas, s.Schema) {
 				schemas = append(schemas, s.Schema)
 			}
-			if labelFailed[i] {
-				failedLabels++
+			if labelErrors[i] != nil && obj.Reason == "" {
+				obj.Reason = errorText(labelErrors[i])
 			}
 			for _, label := range s.Labels {
 				seenLabels[label] = true
@@ -355,9 +421,6 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 			}
 		}
 		obj.Schema = strings.Join(schemas, "+")
-		if failedLabels > 0 {
-			obj.Reason = fmt.Sprintf("有 %d 个指标的标签查询失败", failedLabels)
-		}
 		setLabel := func(role, label string) {
 			if seenLabels[label] {
 				obj.Labels[role] = label
@@ -370,14 +433,12 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 			} else {
 				setLabel("host", "instance")
 			}
-			for _, reason := range []string{nodeReason, otelReason} {
-				if reason == "" {
-					continue
+			if obj.Reason == "" {
+				if nodeErr != nil {
+					obj.Reason = errorText(nodeErr)
+				} else if otelErr != nil {
+					obj.Reason = errorText(otelErr)
 				}
-				if obj.Reason != "" {
-					obj.Reason += "。"
-				}
-				obj.Reason += reason
 			}
 		case ObjectContainer:
 			setLabel("container_id", "id")
@@ -393,6 +454,10 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 				setLabel("host", "instance")
 			}
 		case ObjectPod:
+			if obj.Status == "absent" && podLabelsFailed {
+				obj.Status = "failed"
+				obj.Reason = "标签查询失败，无法判断是否有 Pod 维度"
+			}
 			for _, label := range []string{"namespace", "pod", "node", "container", "cluster"} {
 				setLabel(label, label)
 			}
@@ -402,25 +467,54 @@ func (m *Module) probe(ctx context.Context) Capabilities {
 		}
 		out.Objects = append(out.Objects, obj)
 	}
-	out.Hosts = bindHosts(devs, nodeHosts, otelHosts)
-	out.ProbedAt = time.Now()
-	return out
+	out.Hosts = bindHosts(devs, nodeHosts, otelHosts, nodeLabel, err != nil || nodeErr != nil || otelErr != nil)
+	current := m.source(prometheusSource.name)
+	currentKey := sourceKey(current)
+	complete := ctx.Err() == nil
+	if currentKey != key {
+		if latest := state.last.Load(); latest != nil && latest.key == currentKey {
+			return latest.caps, complete
+		}
+		return Capabilities{
+			Source: current.Label, Error: "探测期间指标数据源已切换，请重试",
+			Objects: []ObjectCaps{}, Hosts: []HostBinding{},
+		}, complete
+	}
+	if !complete {
+		const timeoutMessage = "本次探测超时，显示的是上一次的结果"
+		if sameSource {
+			previous := last.caps
+			previous.Error = timeoutMessage
+			return previous, false
+		}
+		out.Error = timeoutMessage
+	}
+	state.last.Store(&keyedCapabilities{key: key, caps: out})
+	return out, complete
 }
 
-func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string) []HostBinding {
+func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string, nodeLabel string, lookupFailed bool) []HostBinding {
+	const (
+		shortMatch = 1
+		exactMatch = 2
+	)
 	shortHost := func(name string) string {
 		short, _, _ := strings.Cut(name, ".")
-		return strings.ToLower(short)
+		return short
 	}
 	bindings := make([]HostBinding, 0, len(devs))
 	for _, d := range devs {
 		binding := HostBinding{DeviceID: d.ID, Device: d.Name}
-		hostname, name := shortHost(d.Facts.Hostname), shortHost(d.Name)
-		matchesName := func(value string) bool {
-			short := shortHost(value)
-			return short != "" && (short == hostname || short == name)
-		}
+		hostname, name := strings.ToLower(d.Facts.Hostname), strings.ToLower(d.Name)
 		ips := map[netip.Addr]bool{}
+		shortNames := map[string]bool{}
+		for _, alias := range []string{hostname, name} {
+			if ip, err := netip.ParseAddr(alias); err == nil {
+				ips[ip.Unmap()] = true
+			} else if short := shortHost(alias); short != "" {
+				shortNames[short] = true
+			}
+		}
 		for _, iface := range d.Facts.Interfaces {
 			for _, addr := range iface.Addrs {
 				host, _, _ := strings.Cut(addr, "/")
@@ -429,37 +523,68 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 				}
 			}
 		}
+
+		best := binding
+		bestLevel, missingLevel := 0, 0
+		ambiguous := false
+		consider := func(schema, label, value string, aliases ...string) {
+			level, matchedBy := 0, ""
+			for _, alias := range aliases {
+				if alias == "" {
+					continue
+				}
+				if ip, err := netip.ParseAddr(alias); err == nil {
+					if ips[ip.Unmap()] {
+						level, matchedBy = exactMatch, "ip"
+					}
+					continue
+				}
+				alias = strings.ToLower(alias)
+				if alias == hostname || alias == name {
+					level, matchedBy = exactMatch, "hostname"
+					break
+				}
+				if level == 0 && shortNames[shortHost(alias)] {
+					level, matchedBy = shortMatch, "hostname"
+				}
+			}
+			if level == 0 {
+				return
+			}
+			if value == "" {
+				missingLevel = max(missingLevel, level)
+				return
+			}
+			if level > bestLevel {
+				best.Schema, best.Label, best.Value, best.MatchedBy = schema, label, value, matchedBy
+				bestLevel, ambiguous = level, false
+			} else if level == bestLevel && value != best.Value {
+				ambiguous = true
+			}
+		}
 		for _, sample := range nodeHosts {
 			instance := string(sample.Metric["instance"])
 			host := instance
 			if h, _, err := net.SplitHostPort(instance); err == nil {
 				host = h
 			}
-			ip, ipErr := netip.ParseAddr(host)
-			hostName := string(sample.Metric["host_name"])
-			switch {
-			case matchesName(hostName):
-				binding.Label, binding.Value, binding.MatchedBy = "host_name", hostName, "hostname"
-			case instance != "" && matchesName(string(sample.Metric["nodename"])):
-				binding.Label, binding.Value, binding.MatchedBy = "instance", instance, "hostname"
-			case ipErr == nil && ips[ip.Unmap()]:
-				binding.Label, binding.Value, binding.MatchedBy = "instance", instance, "ip"
-			case ipErr != nil && matchesName(host):
-				binding.Label, binding.Value, binding.MatchedBy = "instance", instance, "hostname"
-			default:
-				continue
-			}
-			binding.Schema = "node_exporter"
-			break
+			consider("node_exporter", nodeLabel, string(sample.Metric[model.LabelName(nodeLabel)]),
+				string(sample.Metric["host_name"]), string(sample.Metric["nodename"]), host)
 		}
-		if binding.Label == "" {
-			for _, hostName := range otelHosts {
-				if matchesName(hostName) {
-					binding.Schema = "otel_hostmetrics"
-					binding.Label, binding.Value, binding.MatchedBy = "host_name", hostName, "hostname"
-					break
-				}
-			}
+		for _, hostName := range otelHosts {
+			consider("otel_hostmetrics", "host_name", hostName, hostName)
+		}
+
+		switch {
+		case bestLevel > missingLevel && !ambiguous && (bestLevel == exactMatch || !lookupFailed):
+			binding = best
+			binding.State = "bound"
+		case lookupFailed || missingLevel > 0 && missingLevel >= bestLevel:
+			binding.State = "unknown"
+		case ambiguous:
+			binding.State = "ambiguous"
+		default:
+			binding.State = "unmatched"
 		}
 		bindings = append(bindings, binding)
 	}
