@@ -1,10 +1,9 @@
+import { useIsMutating } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui';
-import { useCreateNode, type NodeKind, type TopoNode } from './api';
+import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '../../ui';
+import { createNodeKey, useCreateNode, type NodeKind, type TopoNode } from './api';
 import { kinds } from './labels';
-
-const textareaClass = 'motion-fast w-full rounded-lg border border-line-strong bg-bg px-2.5 py-1.5 text-[13px] leading-5 text-fg transition-colors placeholder:text-dim hover:border-dim focus-visible:border-accent-fg';
 
 /** The form inside the dialog; it is mounted afresh each time the dialog opens, so it starts empty. */
 function NewNodeForm({ nameRef, onDone, onCreated }: { nameRef: RefObject<HTMLInputElement | null>; onDone: () => void; onCreated: (node: TopoNode) => void }) {
@@ -39,9 +38,10 @@ function NewNodeForm({ nameRef, onDone, onCreated }: { nameRef: RefObject<HTMLIn
       <Field label={t('newNode.subtype')}>
         {control => <Input {...control} value={subtype} onChange={event => setSubtype(event.target.value)} placeholder={t('newNode.subtypePlaceholder')} />}
       </Field>
-      <Field label={t('newNode.description')} error={create.isError ? create.error.message : undefined}>
-        {control => <textarea {...control} rows={2} value={description} onChange={event => setDescription(event.target.value)} className={textareaClass} />}
+      <Field label={t('newNode.description')}>
+        {control => <Textarea {...control} rows={2} value={description} onChange={event => setDescription(event.target.value)} />}
       </Field>
+      {create.isError && <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad">{create.error.message}</p>}
       <DialogFooter>
         <Button onClick={onDone} disabled={create.isPending}>{t('newNode.cancel')}</Button>
         <Button type="submit" variant="primary" disabled={create.isPending || name.trim() === ''}>{t(create.isPending ? 'newNode.creating' : 'newNode.create')}</Button>
@@ -54,8 +54,10 @@ function NewNodeForm({ nameRef, onDone, onCreated }: { nameRef: RefObject<HTMLIn
 export function NewNodeDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (node: TopoNode) => void }) {
   const { t } = useTranslation('topology');
   const nameRef = useRef<HTMLInputElement>(null);
+  // A node on its way keeps the dialog open until the answer comes.
+  const creating = useIsMutating({ mutationKey: createNodeKey }) > 0;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next => { if (!creating) onOpenChange(next); }}>
       <DialogContent title={t('newNode.title')} onOpenAutoFocus={event => { event.preventDefault(); nameRef.current?.focus(); }}>
         <NewNodeForm nameRef={nameRef} onDone={() => onOpenChange(false)} onCreated={onCreated} />
       </DialogContent>

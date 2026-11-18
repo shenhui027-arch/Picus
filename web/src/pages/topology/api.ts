@@ -280,7 +280,12 @@ export function useDiscovery(watch = false) {
 }
 
 export function useRunDiscovery() {
-  return useMutation({ mutationFn: () => api<{ started: boolean }>('/topology/discovery/run', { method: 'POST', body: {} }) });
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ started: boolean }>('/topology/discovery/run', { method: 'POST', body: {} }),
+    // A state read still on its way was asked before the run began; it must not be taken for the run's end.
+    onSettled: () => client.cancelQueries({ queryKey: discoveryKey }),
+  });
 }
 
 /** After a scan or a manual change, everything derived from the graph is out of date. */
@@ -289,9 +294,12 @@ export function useInvalidateTopology() {
   return () => client.invalidateQueries({ queryKey: topologyKey });
 }
 
+export const createNodeKey = [...topologyKey, 'create-node'];
+
 export function useCreateNode() {
   const client = useQueryClient();
   return useMutation({
+    mutationKey: createNodeKey,
     mutationFn: (input: { kind: NodeKind; name: string; subtype?: string; description?: string }) => api<TopoNode>('/topology/nodes', { method: 'POST', body: input }),
     onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
   });
@@ -360,12 +368,25 @@ export function useOffline(state: 'disconnected' | 'known_offline', enabled: boo
   });
 }
 
+/** The server takes at most this many objects per confirmation. */
+const maxConfirm = 500;
+
+type ConfirmResult = { done: string[] | null; refused: { object: string; reason: string }[] | null };
+
+/** Confirms any number of objects, a server-sized batch at a time. */
 export function useConfirmOffline() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { action: 'remove' | 'keep'; objects: string[] }) =>
-      api<{ done: string[] | null; refused: { object: string; reason: string }[] | null }>('/topology/offline/confirm', { method: 'POST', body: input }),
-    onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
+    mutationFn: async ({ action, objects }: { action: 'remove' | 'keep'; objects: string[] }) => {
+      const result = { done: [] as string[], refused: [] as NonNullable<ConfirmResult['refused']> };
+      for (let start = 0; start < objects.length; start += maxConfirm) {
+        const part = await api<ConfirmResult>('/topology/offline/confirm', { method: 'POST', body: { action, objects: objects.slice(start, start + maxConfirm) } });
+        result.done.push(...(part.done ?? []));
+        result.refused.push(...(part.refused ?? []));
+      }
+      return result;
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: topologyKey }),
   });
 }
 
@@ -391,7 +412,8 @@ export interface PresenceChange {
 export function usePresenceWatch(cursor: number | undefined) {
   const client = useQueryClient();
   const query = useQuery({
-    queryKey: [...topologyKey, 'presence-watch', cursor],
+    // Outside topologyKey: refreshing the topology must not ask again after a cursor about to be replaced.
+    queryKey: ['topology-presence-watch', cursor],
     queryFn: () => api<{ changes: PresenceChange[] | null; cursor: number }>(`/topology/presence/changes?after=${cursor}&limit=1`),
     enabled: cursor !== undefined,
     refetchInterval: 5_000,

@@ -530,7 +530,12 @@
     "snmp_target_invalid": "A scan target isn’t recognized. Check the address, subnet or port.",
     "snmp_target_too_large": "The subnet is too large. IPv4 allows /22 at most.",
     "snmp_target_not_private": "Scan targets must be private addresses",
-    "stopping": "The server is shutting down. Try again shortly."
+    "stopping": "The server is shutting down. Try again shortly.",
+    "invalid_objects": "Confirm 1 to 500 items at a time",
+    "invalid_action": "Items can only be removed or kept as known offline",
+    "invalid_state": "Only items to confirm or kept as known offline can be listed",
+    "invalid_after": "The change position is not valid",
+    "invalid_limit": "Read 1 to 500 changes at a time"
   },
   "presence": {
     "state": {
@@ -606,6 +611,9 @@
     "managed": "Managed",
     "lastSeen": "Last seen",
     "with_one": "with {{count}} more",
-    "with_other": "with {{count}} more"
+    "with_other": "with {{count}} more",
+    "entryKnown_one": "{{count}} known offline",
+    "entryKnown_other": "{{count}} known offline",
+    "refreshFailed": "Refresh failed. Showing the last list loaded."
   }
 }

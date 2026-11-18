@@ -8,7 +8,7 @@ import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
 import { TopologyCanvas } from './Canvas';
 import { codeText, formatAge, siteTime } from './format';
-import { layerOrder, typeChips, type TypeChip } from './labels';
+import { goneState, kindLayer, layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
 import { NodePanel } from './NodePanel';
 import { OfflinePanel } from './OfflinePanel';
@@ -55,7 +55,8 @@ export function TopologyPage() {
   const [params, setParams] = useSearchParams();
   const me = useMe();
   const timezone = useTimezone();
-  const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
+  const isAdmin = me.data?.role === 'admin';
+  const canOperate = isAdmin || me.data?.role === 'operator';
 
   const app = positiveInt(params.get('app'));
   const type = (typeChips.find(chip => chip.key === params.get('type'))?.key ?? null) as TypeChip | null;
@@ -75,7 +76,6 @@ export function TopologyPage() {
       return next;
     }, { replace: true });
   }, [setParams]);
-  const setParam = (key: string, value: string | null) => update(next => (value === null ? next.delete(key) : next.set(key, value)));
   const writeCollapsed = (next: URLSearchParams, layers: Set<Layer>) => {
     const list = layerOrder.filter(layer => layers.has(layer));
     if (list.length) next.set('collapsed', list.join(','));
@@ -84,14 +84,6 @@ export function TopologyPage() {
 
   // The box selection is a passing look at a few nodes, so it stays out of the URL.
   const [boxIds, setBoxIds] = useState<number[]>([]);
-  const select = useCallback((id: number | null) => {
-    setBoxIds([]);
-    update(next => (id === null ? next.delete('node') : next.set('node', String(id))));
-  }, [update]);
-  const boxSelect = useCallback((ids: number[]) => {
-    setBoxIds(ids);
-    if (ids.length > 0) update(next => next.delete('node'));
-  }, [update]);
   const toggleLayer = useCallback((layer: Layer) => update(next => {
     const layers = new Set(layerOrder.filter(item => (next.get('collapsed') ?? '').split(',').includes(item)));
     if (layers.has(layer)) layers.delete(layer);
@@ -117,38 +109,74 @@ export function TopologyPage() {
   const hideOffline = params.get('offline') === 'hide';
   const [offlineOpen, setOfflineOpen] = useState(false);
   const waiting = data ? data.offline.nodes + data.offline.edges : 0;
-  const anyGone = (data?.nodes ?? []).some(node => node.presence?.state === 'disconnected' || node.presence?.state === 'known_offline')
-    || (data?.edges ?? []).some(edge => edge.presence?.state === 'disconnected' || edge.presence?.state === 'known_offline');
+  const knownOffline = data?.offline.known_offline ?? 0;
+  const anyGone = (data?.nodes ?? []).some(node => goneState(node.presence?.state)) || (data?.edges ?? []).some(edge => goneState(edge.presence?.state));
 
-  // The call flow unless the deployment view is asked for, or the URL points at what only it shows
-  // (a machine selected from elsewhere, a machine filter), or the call flow would have nothing to show.
+  // The view a person picked. Without one: the call flow, unless the URL points at what only the deployment
+  // view shows (a machine selected from elsewhere, a machine filter), or the call flow would have nothing to show.
+  const viewParam = params.get('view');
   const shown = useMemo(() => {
     const allNodes = data?.nodes ?? [];
     const nodes = onlyUnmanaged ? allNodes.filter(node => node.discovered) : allNodes;
     const selectedKind = nodes.find(node => node.id === selectedId)?.kind;
     const flow = viewGraph('flow', nodes, data?.edges ?? []);
-    const infra = params.get('view') === 'infra' || containers || interfaces || onlyUnmanaged || (type !== null && !flowChips.some(chip => chip.key === type))
-      || (selectedKind !== undefined && !viewShows('flow', selectedKind)) || (flow.nodes.length === 0 && nodes.length > 0);
+    const infra = viewParam === 'infra' || (viewParam !== 'flow' && (containers || interfaces || onlyUnmanaged || (type !== null && !flowChips.some(chip => chip.key === type))
+      || (selectedKind !== undefined && !viewShows('flow', selectedKind)) || (flow.nodes.length === 0 && nodes.length > 0)));
     return infra ? { mode: 'infra' as ViewMode, visible: viewGraph('infra', nodes, data?.edges ?? []) } : { mode: 'flow' as ViewMode, visible: flow };
-  }, [data, onlyUnmanaged, params, containers, interfaces, type, selectedId]);
+  }, [data, onlyUnmanaged, viewParam, containers, interfaces, type, selectedId]);
   const { mode, visible } = shown;
   const fitKey = JSON.stringify([mode, query, onlyUnmanaged, collapsedParam]);
   const boxSet = useMemo(() => new Set(boxIds), [boxIds]);
   const boxNodes = useMemo(() => visible.nodes.filter(node => boxSet.has(node.id)), [visible.nodes, boxSet]);
+  const shownCount = hideOffline ? visible.nodes.filter(node => !goneState(node.presence?.state)).length : visible.nodes.length;
 
-  const locateNode = useCallback((id: number) => {
-    const target = visible.nodes.find(node => node.id === id);
-    const layer = target?.layer;
+  // The deployment view stays once on screen: dropping what led to it (a selected machine, a machine filter) does not switch back.
+  const keepView = useCallback((next: URLSearchParams) => {
+    if (mode === 'infra' && !next.has('view')) next.set('view', 'infra');
+  }, [mode]);
+  const select = useCallback((id: number | null) => {
+    setBoxIds([]);
+    update(next => {
+      keepView(next);
+      if (id === null) next.delete('node');
+      else next.set('node', String(id));
+    });
+  }, [update, keepView]);
+  const boxSelect = useCallback((ids: number[]) => {
+    setBoxIds(ids);
+    if (ids.length > 0) update(next => { keepView(next); next.delete('node'); });
+  }, [update, keepView]);
+
+  /**
+   * Selects a node and brings it on screen: its view, its layer expanded, gone nodes shown again. A
+   * node missing from this graph (`hint` says what it is) was left out by a filter or folded into its
+   * owner, so what would leave it out goes.
+   */
+  const locateNode = useCallback((id: number, hint?: { kind: NodeKind; gone?: boolean }) => {
+    const target = data?.nodes?.find(node => node.id === id);
+    const kind = target?.kind ?? hint?.kind;
     setBoxIds([]);
     update(next => {
       next.set('node', String(id));
-      // Going to a node that is hidden as gone shows what is gone again.
-      if (target?.presence && (target.presence.state === 'disconnected' || target.presence.state === 'known_offline')) next.delete('offline');
+      if (target) {
+        if (goneState(target.presence?.state)) next.delete('offline');
+        if (!target.discovered) next.delete('unmanaged');
+      } else if (kind) {
+        if (hint?.gone) next.delete('offline');
+        if (!typeChips.find(chip => chip.key === next.get('type'))?.kinds.some(item => item === kind)) next.delete('type');
+        for (const key of ['app', 'unmanaged']) next.delete(key);
+        if (next.has('incident')) next.set('scope', 'all');
+        if (kind === 'container') next.set('containers', '1');
+        if (kind === 'interface') next.set('interfaces', '1');
+      }
+      if (kind && !viewShows('flow', kind)) next.set('view', 'infra');
+      else keepView(next);
+      const layer = target?.layer ?? (kind && kindLayer[kind]);
       const layers = new Set(layerOrder.filter(item => (next.get('collapsed') ?? '').split(',').includes(item)));
       if (layer && layers.delete(layer)) writeCollapsed(next, layers);
     });
     setLocate(previous => ({ id, seq: (previous?.seq ?? 0) + 1 }));
-  }, [visible.nodes, update]);
+  }, [data, update, keepView]);
 
   // Re-scan: start it, then poll the discovery state until the run is over and reload the graph.
   const run = useRunDiscovery();
@@ -165,6 +193,12 @@ export function TopologyPage() {
     if (finishedWatched) setWatchSince(null);
     if (finishedWatched || finishedOther) void invalidate();
   }, [discovery.data, discovery.dataUpdatedAt, watchSince, invalidate]);
+  // The state cannot be read while waiting for a scan: stop waiting and say why, so the button works again.
+  useEffect(() => {
+    if (watchSince === null || !discovery.isError || discovery.errorUpdatedAt <= watchSince) return;
+    setWatchSince(null);
+    toast({ title: discovery.error.message, tone: 'bad' });
+  }, [watchSince, discovery.isError, discovery.errorUpdatedAt, discovery.error]);
   // The discovery state is polled more often than the graph, so it has the final word.
   const scanning = run.isPending || watchSince !== null || (discovery.data ? discovery.data.running : data?.discovery.running === true);
   const rescan = () => {
@@ -181,17 +215,39 @@ export function TopologyPage() {
 
   const [creating, setCreating] = useState(false);
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
-  const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); });
+  const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); next.set('view', 'infra'); });
   const setMode = (value: ViewMode) => update(next => {
     if (value === 'infra') return next.set('view', 'infra');
+    next.set('view', 'flow');
     // What only the deployment view shows goes with it.
-    for (const key of ['view', 'unmanaged', 'containers', 'interfaces']) next.delete(key);
+    for (const key of ['unmanaged', 'containers', 'interfaces']) next.delete(key);
     if (!flowChips.some(chip => chip.key === next.get('type'))) next.delete('type');
     const selectedKind = data?.nodes?.find(node => node.id === selectedId)?.kind;
     if (selectedKind && !viewShows('flow', selectedKind)) next.delete('node');
   });
   const chips = mode === 'flow' ? flowChips : typeChips;
-  const clearFilters = () => update(next => { for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers']) next.delete(key); if (incident !== undefined) next.set('scope', 'all'); });
+  const setFilter = (key: string, value: string | null) => update(next => {
+    keepView(next);
+    if (value === null) next.delete(key);
+    else next.set(key, value);
+  });
+  // Showing everything also lets go of an empty call flow picked by hand.
+  const clearFilters = () => update(next => {
+    for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers']) next.delete(key);
+    if (next.get('view') === 'flow') next.delete('view');
+    if (incident !== undefined) next.set('scope', 'all');
+  });
+  // Hiding what is gone lets go of a selection that would vanish with it.
+  const setHideOffline = (hide: boolean) => {
+    if (!hide) return setFilter('offline', null);
+    const gone = new Set((data?.nodes ?? []).filter(node => goneState(node.presence?.state)).map(node => node.id));
+    setBoxIds(ids => (ids.some(id => gone.has(id)) ? ids.filter(id => !gone.has(id)) : ids));
+    update(next => {
+      keepView(next);
+      next.set('offline', 'hide');
+      if (selectedId !== null && gone.has(selectedId)) next.delete('node');
+    });
+  };
 
   const discoveryLine = data && (
     <span className="whitespace-nowrap text-[13px] text-muted">
@@ -203,8 +259,8 @@ export function TopologyPage() {
       )}
     </span>
   );
-  // What waits for a person: quiet, one line; it only shows when there is something to decide.
-  const offlineEntry = data && waiting > 0 && (
+  // What waits for a person: quiet, one line; once nothing waits, a fainter one for what is kept as known offline.
+  const offlineEntry = data && (waiting > 0 ? (
     <button
       type="button"
       onClick={() => setOfflineOpen(true)}
@@ -214,7 +270,17 @@ export function TopologyPage() {
       <span aria-hidden className="size-1.5 rounded-full bg-warn" />
       {t('offline.entry', { count: waiting })}
     </button>
-  );
+  ) : knownOffline > 0 && (
+    <button
+      type="button"
+      onClick={() => setOfflineOpen(true)}
+      className="topo-pop motion-fast inline-flex h-[30px] items-center gap-2 rounded-full border border-line-strong px-3 text-[13px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+      data-shown="true"
+    >
+      <span aria-hidden className="size-1.5 rounded-full bg-line-strong" />
+      {t('offline.entryKnown', { count: knownOffline })}
+    </button>
+  ));
   const incidentUnmatched = incidentScope && data?.incident && (data.incident.matched ?? []).length === 0 ? data.incident : null;
   const warnings = data?.warnings ?? [];
 
@@ -243,7 +309,7 @@ export function TopologyPage() {
             onChange={([value]) => setMode(value)}
             className="mr-1"
           />
-          <Select value={app ? String(app) : allApps} onValueChange={value => setParam('app', value === allApps ? null : value)}>
+          <Select value={app ? String(app) : allApps} onValueChange={value => setFilter('app', value === allApps ? null : value)}>
             <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
               <span className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 text-dim">{t('filter.application')}</span>
@@ -255,28 +321,28 @@ export function TopologyPage() {
               {(data?.applications ?? []).map(item => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}
             </SelectContent>
           </Select>
-          <button type="button" aria-pressed={type === null} onClick={() => setParam('type', null)} className={type === null ? chipOn : chipOff}>{t('filter.all')}</button>
+          <button type="button" aria-pressed={type === null} onClick={() => setFilter('type', null)} className={type === null ? chipOn : chipOff}>{t('filter.all')}</button>
           {chips.map(chip => (
-            <button key={chip.key} type="button" aria-pressed={type === chip.key} onClick={() => setParam('type', chip.key)} className={type === chip.key ? chipOn : chipOff}>{t(`chip.${chip.key}`)}</button>
+            <button key={chip.key} type="button" aria-pressed={type === chip.key} onClick={() => setFilter('type', chip.key)} className={type === chip.key ? chipOn : chipOff}>{t(`chip.${chip.key}`)}</button>
           ))}
           {onlyUnmanaged && (
-            <button type="button" aria-pressed="true" onClick={() => setParam('unmanaged', null)} className={chipOn} title={t('filter.clearUnmanaged')}>{t('filter.onlyUnmanaged')} ×</button>
+            <button type="button" aria-pressed="true" onClick={() => setFilter('unmanaged', null)} className={chipOn} title={t('filter.clearUnmanaged')}>{t('filter.onlyUnmanaged')} ×</button>
           )}
-          {data && <span className="text-xs text-dim">{t('filter.counts', { nodes: visible.nodes.length, edges: visible.edges.length, total: data.total_nodes })}</span>}
+          {data && <span className="text-xs text-dim">{t('filter.counts', { nodes: shownCount, edges: visible.edges.length, total: data.total_nodes })}</span>}
           <span className="ml-auto flex flex-wrap items-center gap-x-4">
             {incident !== undefined && (
               <FilterSwitch
                 label={t('filter.incidentOnly')}
                 checked={incidentScope}
-                onChange={checked => setParam('scope', checked ? null : 'all')}
+                onChange={checked => setFilter('scope', checked ? null : 'all')}
                 title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
               />
             )}
-            {anyGone && <FilterSwitch label={t('filter.showOffline')} checked={!hideOffline} onChange={checked => setParam('offline', checked ? null : 'hide')} />}
+            {anyGone && <FilterSwitch label={t('filter.showOffline')} checked={!hideOffline} onChange={checked => setHideOffline(!checked)} />}
             {mode === 'infra' && (
               <>
-                <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setParam('containers', checked ? '1' : null)} />
-                <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setParam('interfaces', checked ? '1' : null)} />
+                <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
+                <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
               </>
             )}
           </span>
@@ -306,12 +372,12 @@ export function TopologyPage() {
             {data && data.total_nodes === 0 && (
               <EmptyState
                 title={t('state.emptyTitle')}
-                action={
+                action={isAdmin && (
                   <span className="flex gap-2">
                     <Link to="/settings/edge" className={linkButton}>{t('state.emptyEdgeLink')}</Link>
                     <Link to="/settings/discovery" className={linkButton}>{t('state.emptySnmpLink')}</Link>
                   </span>
-                }
+                )}
               >
                 {t('state.emptyHelp')}
               </EmptyState>
@@ -328,6 +394,8 @@ export function TopologyPage() {
                     edges={visible.edges}
                     selectedId={selectedId}
                     impact={impact.data}
+                    impactPending={impact.isPending}
+                    now={data.now}
                     onSelect={select}
                     boxSelected={boxSet}
                     onBoxSelect={boxSelect}
@@ -343,11 +411,11 @@ export function TopologyPage() {
             )}
           </div>
         </section>
-        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} onSelect={select} />
+        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} isAdmin={isAdmin} onSelect={select} onLocate={locateNode} />
       </div>
 
-      <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => select(node.id)} />
-      <OfflinePanel open={offlineOpen} onClose={() => setOfflineOpen(false)} canOperate={canOperate} onSelect={locateNode} />
+      <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => locateNode(node.id, { kind: node.kind })} />
+      <OfflinePanel open={offlineOpen} onClose={() => setOfflineOpen(false)} canOperate={canOperate} defaultTab={waiting === 0 && knownOffline > 0 ? 'known_offline' : 'disconnected'} onSelect={locateNode} />
     </div>
   );
 }

@@ -530,7 +530,12 @@
     "snmp_target_invalid": "扫描目标无法识别，请检查地址、网段或端口",
     "snmp_target_too_large": "网段太大，IPv4 最大 /22",
     "snmp_target_not_private": "扫描目标只允许私网地址",
-    "stopping": "服务正在停止，稍后再试"
+    "stopping": "服务正在停止，稍后再试",
+    "invalid_objects": "一次确认 1 到 500 个对象",
+    "invalid_action": "只能移除或保留为已知下线",
+    "invalid_state": "只能查看待确认或已知下线",
+    "invalid_after": "变化位置不正确",
+    "invalid_limit": "一次读取 1 到 500 条变化"
   },
   "presence": {
     "state": {
@@ -606,6 +611,9 @@
     "managed": "已纳管",
     "lastSeen": "最后看到",
     "with_one": "连同 {{count}} 项",
-    "with_other": "连同 {{count}} 项"
+    "with_other": "连同 {{count}} 项",
+    "entryKnown_one": "{{count}} 个已知下线",
+    "entryKnown_other": "{{count}} 个已知下线",
+    "refreshFailed": "刷新失败，显示的是上一次读到的列表"
   }
 }
