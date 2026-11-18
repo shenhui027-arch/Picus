@@ -158,9 +158,7 @@ func (a *Agent) defaults() {
 			return CollectTopology(ctx, containers), nil
 		}
 		a.restarts = newRestartLog()
-		a.methods[edgeproto.MethodRestartsList] = func(ctx context.Context, raw json.RawMessage) (any, error) {
-			return a.restarts.method(ctx, raw, containers)
-		}
+		a.methods[edgeproto.MethodRestartsList] = a.restarts.method
 	}
 	if a.spawn == nil {
 		a.spawn = startShell

@@ -442,7 +442,13 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 	events := make(chan dockerEvent)
 	failures := make(chan error)
 	done := make(chan struct{})
-	defer func() { cancel(); <-done }()
+	defer func() {
+		l.mu.Lock()
+		l.containerSocket = ""
+		l.mu.Unlock()
+		cancel()
+		<-done
+	}()
 	go func() {
 		defer close(done)
 		last, wait := from, 5*time.Second
@@ -516,6 +522,14 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			return
 		case ev := <-events:
 			lastEvent = time.Unix(0, ev.TimeNano).UTC()
+			if ev.Type == "container" {
+				switch ev.Action {
+				case "stop", "die", "kill", "oom", "destroy":
+					l.mu.Lock()
+					delete(l.Running[edgeproto.FormContainer], ev.Actor.ID)
+					l.mu.Unlock()
+				}
+			}
 			backfill := lastEvent.Before(started)
 			if replaying {
 				if !lastEvent.Before(replayUntil) {
@@ -560,6 +574,13 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		case err := <-failures:
 			now := time.Now().UTC()
 			o.Observable, o.Reason, o.Detail = err == nil, "", ""
+			l.mu.Lock()
+			if err == nil {
+				l.containerSocket = socket
+			} else {
+				l.containerSocket = ""
+			}
+			l.mu.Unlock()
 			if err != nil {
 				o.Reason, o.Detail = edgeproto.ObserverStreamFailed, err.Error()
 				if interruptedAt.IsZero() {

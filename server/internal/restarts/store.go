@@ -38,6 +38,20 @@ const recordColumns = `id, object_key, form, device_id, cluster_id, name, node_i
 // on the matching partial unique index DO UPDATE, RETURNING the row and whether it was inserted (xmax = 0).
 func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error) {
 	var out Record
+	if r.Form == FormSystemd && r.GaveUp && r.UpAt == nil {
+		// The Edge can replay a saved give-up before it knows the platform received its recovery.
+		err := tx.QueryRow(ctx, `SELECT to_jsonb(r) FROM restart_records r
+			WHERE object_key = $1 AND down_at = $2 AND up_at IS NOT NULL
+			ORDER BY up_at DESC LIMIT 1`, r.ObjectKey, r.DownAt).Scan(&out)
+		if err == nil {
+			ms := out.UpAt.Sub(*out.DownAt).Milliseconds()
+			out.DowntimeMS = &ms
+			return out, false, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Record{}, false, err
+		}
+	}
 	if r.Form == FormContainer && r.UpAt != nil {
 		set := `down_at = COALESCE($3, down_at), up_at = $2, exit_code = COALESCE($4, exit_code), signal = $5, reason = $6,
 			trigger = $7, source = $8, precision = $9, restarts = COALESCE($10, restarts), abnormal = $11`

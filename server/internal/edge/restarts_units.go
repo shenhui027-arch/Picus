@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -27,8 +28,8 @@ type unitProps struct {
 // unitPoller compares property snapshots without reading the clock or running commands; at is when
 // the snapshot was taken. The first snapshot after loading saved starts is backfill; new units only
 // establish a baseline, as does the first start of a unit that had never run. Unlisted units keep
-// their baselines for 24 hours unless watchUnits confirms their removal first. A give-up without
-// an exit time is dated at, an upper bound.
+// their ordinary baselines for 24 hours. A give-up is kept until the unit starts again or is
+// confirmed removed. A give-up without an exit time is dated at, an upper bound.
 type unitPoller struct {
 	units    map[string]unitProps
 	backfill bool
@@ -135,7 +136,7 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		}
 	}
 	for id, unit := range m.units {
-		if _, listed := next[id]; !listed && at.Sub(unit.seen) <= 24*time.Hour {
+		if _, listed := next[id]; !listed && (unit.gaveUp != nil || at.Sub(unit.seen) <= 24*time.Hour) {
 			next[id] = unit
 		}
 	}
@@ -150,7 +151,7 @@ func unitsGone(ctx context.Context, units []string, running ...*[]string) []stri
 	if path == "" {
 		return nil
 	}
-	var gone, active []string
+	var gone, active, unitPaths []string
 	for len(units) > 0 {
 		batch := units[:min(100, len(units))]
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -162,8 +163,8 @@ func unitsGone(ctx context.Context, units []string, running ...*[]string) []stri
 		cmd := exec.CommandContext(callCtx, path, args...)
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 		data, err := cmd.Output()
-		cancel()
 		if err != nil {
+			cancel()
 			return nil
 		}
 		units = units[len(batch):]
@@ -187,16 +188,49 @@ func unitsGone(ctx context.Context, units []string, running ...*[]string) []stri
 					subState = value
 				}
 			}
-			if id == "" {
+			if !restartUnitName(id) {
 				continue
 			}
 			if haveError && haveFragment && unitLoadMissing(state, loadError, fragment) {
-				gone = append(gone, id)
+				if unitPaths == nil {
+					cmd := exec.CommandContext(callCtx, path, "show", "-p", "UnitPath")
+					cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+					if out, err := cmd.Output(); err == nil {
+						key, value, _ := strings.Cut(strings.TrimSpace(string(out)), "=")
+						if key == "UnitPath" {
+							unitPaths = strings.Fields(value)
+						}
+					}
+					if len(unitPaths) == 0 {
+						unitPaths = []string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system",
+							"/usr/lib/systemd/system", "/lib/systemd/system"}
+					}
+				}
+				names := []string{id}
+				if base, instance, ok := strings.Cut(id, "@"); ok && instance != ".service" {
+					names = append(names, base+"@.service")
+				}
+				missing := true
+				for _, dir := range unitPaths {
+					for _, name := range names {
+						if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+							missing = false
+							break
+						}
+					}
+					if !missing {
+						break
+					}
+				}
+				if missing {
+					gone = append(gone, id)
+				}
 			}
 			if activeState == "active" && subState == "running" {
 				active = append(active, id)
 			}
 		}
+		cancel()
 	}
 	if len(running) != 0 {
 		*running[0] = active
@@ -211,7 +245,8 @@ func unitLoadMissing(loadState, loadError, fragmentPath string) bool {
 	// With --all, systemd 219 prints the empty LoadError tuple as a quoted empty message.
 	loadError = strings.TrimSpace(loadError)
 	name, _, _ := strings.Cut(loadError, " ")
-	if loadError != "" && loadError != `""` && name != "org.freedesktop.DBus.Error.FileNotFound" {
+	if loadError != "" && loadError != `""` && name != "org.freedesktop.DBus.Error.FileNotFound" &&
+		name != "org.freedesktop.systemd1.NoSuchUnit" {
 		return false
 	}
 	if fragmentPath == "" {
@@ -238,7 +273,8 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 	l.observe(o)
 	l.hold(edgeproto.FormSystemd, time.Time{})
 
-	starts := store.get().Units
+	saved := store.get()
+	starts := saved.Units
 	m := unitPoller{units: map[string]unitProps{}, backfill: true}
 	// Saved starts have no last-seen time; restored units get a fresh 24-hour retention window.
 	seenAt := time.Now().UTC()
@@ -248,6 +284,12 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			unit.start = time.Unix(stamp, 0).UTC()
 		}
 		m.units[id] = unit
+	}
+	for id, record := range saved.UnitGaveUp {
+		unit := m.units[id]
+		unit.id, unit.seen, unit.gaveUp = id, seenAt, &record
+		m.units[id] = unit
+		l.add(record)
 	}
 	path := journalProgram("systemctl")
 	ownUnit := selfUnit()
@@ -346,15 +388,43 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 				missing = append(missing, id)
 			}
 		}
-		for _, id := range unitsGone(ctx, missing) {
+		l.mu.Lock()
+		for id := range l.Running[edgeproto.FormSystemd] {
+			if _, active := running[id]; !active {
+				delete(l.Running[edgeproto.FormSystemd], id)
+			}
+		}
+		l.mu.Unlock()
+		gone := unitsGone(ctx, missing)
+		for _, id := range gone {
 			l.removed(edgeproto.FormSystemd, id, at)
 			delete(m.units, id)
+		}
+		if len(gone) != 0 {
+			if err := store.update(func(st *restartState) {
+				for _, id := range gone {
+					delete(st.JournalGaveUp, id)
+					delete(st.UnitGaveUp, id)
+				}
+			}); err != nil {
+				log.Warn("保存系统服务删除跟踪状态失败", "error", err)
+			}
 		}
 		for _, r := range m.look(at, units) {
 			if r.Source == edgeproto.RestartPassive {
 				r.Ports = showUnit(ctx, r.Object).ports
 			}
 			r.Self = r.Object == ownUnit
+			if r.GaveUp {
+				if err := store.update(func(st *restartState) {
+					if st.UnitGaveUp == nil {
+						st.UnitGaveUp = map[string]edgeproto.RestartRecord{}
+					}
+					st.UnitGaveUp[r.Object] = r
+				}); err != nil {
+					log.Warn("保存系统服务放弃拉起状态失败", "error", err)
+				}
+			}
 			l.add(r)
 			dirty = true
 		}

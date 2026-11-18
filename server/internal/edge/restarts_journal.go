@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -308,6 +309,9 @@ func (m *journalMachine) feed(ev journalEvent, backfill bool) (edgeproto.Restart
 	}
 	t := m.units[ev.unit]
 	if down, gaveUp := m.gaveUp[ev.unit]; gaveUp {
+		if ev.at.Before(down) {
+			return edgeproto.RestartRecord{}, false
+		}
 		switch ev.kind {
 		case journalGaveUp:
 			delete(m.units, ev.unit)
@@ -683,10 +687,18 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 		self, _ = filepath.EvalSymlinks(executable)
 	}
 	m := newJournalMachine()
+	maps.Copy(m.gaveUp, prev.JournalGaveUp)
 	ownUnit := selfUnit()
 	recorded := map[string]bool{}
 	for _, unit := range prev.Recorded {
 		recorded[unit] = true
+	}
+	for unit, down := range m.gaveUp {
+		recorded[unit] = true
+		// The state may have reached disk before the platform received the give-up record.
+		l.add(edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit, Name: unit, DownAt: &down,
+			Reason: edgeproto.ReasonStartLimit, Trigger: edgeproto.TriggerUnknown, Source: edgeproto.RestartBackfill,
+			Precision: edgeproto.PrecisionDownBound, GaveUp: true, Self: unit == ownUnit})
 	}
 	last := from
 	cursor := ""
@@ -808,7 +820,13 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 							next = append(next, unit)
 						}
 						sort.Strings(next)
-						if err := store.update(func(st *restartState) { st.Recorded = next }); err != nil {
+						if err := store.update(func(st *restartState) {
+							st.Recorded = next
+							for _, unit := range gone {
+								delete(st.JournalGaveUp, unit)
+								delete(st.UnitGaveUp, unit)
+							}
+						}); err != nil {
 							log.Warn("保存系统服务删除跟踪状态失败", "error", err)
 						}
 						l.hold(edgeproto.FormSystemd, replayHold, m.oldest(now))
@@ -834,6 +852,12 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 						replayTimer.Reset(5 * time.Second)
 					}
 					if ev, ok := classifyJournal(entry, self); ok {
+						switch ev.kind {
+						case journalStopping, journalExited, journalHookStop, journalResult, journalGaveUp, journalOOM:
+							l.mu.Lock()
+							delete(l.Running[edgeproto.FormSystemd], ev.unit)
+							l.mu.Unlock()
+						}
 						if record, ok := m.feed(ev, ev.at.Before(started)); ok {
 							if !ev.at.Before(started) {
 								details := showUnit(ctx, ev.unit)
@@ -843,13 +867,24 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 								record.Ports = details.ports
 							}
 							record.Self = record.Object == ownUnit
-							l.add(record)
-							if !recorded[record.Object] {
+							first := !recorded[record.Object]
+							if first || record.GaveUp {
 								recorded[record.Object] = true
-								if err := store.update(func(st *restartState) { st.Recorded = append(st.Recorded, record.Object) }); err != nil {
-									log.Warn("保存系统服务删除跟踪状态失败", "error", err)
+								if err := store.update(func(st *restartState) {
+									if first {
+										st.Recorded = append(st.Recorded, record.Object)
+									}
+									if record.GaveUp {
+										if st.JournalGaveUp == nil {
+											st.JournalGaveUp = map[string]time.Time{}
+										}
+										st.JournalGaveUp[record.Object] = *record.DownAt
+									}
+								}); err != nil {
+									log.Warn("保存系统服务重启跟踪状态失败", "error", err)
 								}
 							}
+							l.add(record)
 						}
 						pending := make([]string, 0, len(m.units))
 						for unit := range m.units {

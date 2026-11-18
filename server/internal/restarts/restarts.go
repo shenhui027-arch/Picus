@@ -97,9 +97,10 @@ type Module struct {
 	opts      Options
 	log       *slog.Logger
 
-	mu      sync.Mutex
-	kube    Kube                       // nil: no clusters; guarded by mu
-	pending map[string]map[string]bool // object keys waiting to come back, by host; guarded by mu
+	mu           sync.Mutex
+	kube         Kube                       // nil: no clusters; guarded by mu
+	pending      map[string]map[string]bool // object keys waiting to come back, by host; guarded by mu
+	checkOffsets map[int64]int              // next deletion check by device; guarded by mu
 
 	lastPrune time.Time // touched by the loop only
 
@@ -115,7 +116,7 @@ func New(pool *pgxpool.Pool, devicesModule Devices, topologyModule Topology, inc
 		opts.Location = time.UTC
 	}
 	m := &Module{pool: pool, devices: devicesModule, topology: topologyModule, incidents: incidentService, opts: opts, log: log,
-		pending: map[string]map[string]bool{}, ctx: ctx, cancel: cancel}
+		pending: map[string]map[string]bool{}, checkOffsets: map[int64]int{}, ctx: ctx, cancel: cancel}
 	if opts.Interval > 0 {
 		m.wg.Add(1)
 		go m.loop()
@@ -268,7 +269,9 @@ func (m *Module) settleStable(ctx context.Context) {
 			}
 		}
 		if gapEnd.After(start) {
-			running := slices.Contains(cursor.Running, edgeproto.RestartPending{Form: form, Object: parts[2]})
+			running := slices.ContainsFunc(cursor.Running, func(item edgeproto.RestartRunning) bool {
+				return item.Form == form && item.Object == parts[2] && item.At.After(gapEnd)
+			})
 			if form == FormPod {
 				var cluster kubeCursor
 				if _, _, err := loadCursor(ctx, m.pool, host, &cluster); err != nil {

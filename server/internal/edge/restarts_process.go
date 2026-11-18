@@ -261,6 +261,19 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 		} else {
 			o.Observable, o.Reason, o.Detail = true, "", ""
 		}
+		if err == nil {
+			for _, p := range seen {
+				running[p.Signature] = started
+			}
+		}
+		l.mu.Lock()
+		// Revoke disappeared signatures before any removal or restart records are buffered.
+		for signature := range l.Running[edgeproto.FormProcess] {
+			if _, present := running[signature]; !present {
+				delete(l.Running[edgeproto.FormProcess], signature)
+			}
+		}
+		l.mu.Unlock()
 		if seen != nil {
 			at := time.Now().UTC()
 			records, removed := m.look(at, seen, err == nil)
@@ -268,9 +281,6 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 				l.add(r)
 			}
 			if err == nil {
-				for _, p := range seen {
-					running[p.Signature] = started
-				}
 				for _, signature := range removed {
 					l.removed(edgeproto.FormProcess, signature, at)
 				}

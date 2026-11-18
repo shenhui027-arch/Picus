@@ -26,7 +26,7 @@ type edgeCursor struct {
 	After       uint64                     `json:"after"`
 	Through     time.Time                  `json:"through"`
 	FormThrough map[string]time.Time       `json:"form_through,omitempty"`
-	Running     []edgeproto.RestartPending `json:"running,omitempty"`
+	Running     []edgeproto.RestartRunning `json:"running,omitempty"`
 }
 
 // kubeCursor is the restart counters of one cluster as last read (restart_cursors.state).
@@ -91,12 +91,11 @@ func (m *Module) pullEdges(ctx context.Context) {
 func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	host := deviceHost(d.ID)
 	device := strconv.FormatInt(d.ID, 10)
-	rows, err := m.pool.Query(ctx, `SELECT object_key FROM (
-		SELECT DISTINCT labels->>'restart_object' AS object_key FROM incidents
+	rows, err := m.pool.Query(ctx, `SELECT DISTINCT labels->>'restart_object' AS object_key FROM incidents
 		WHERE status IN ('firing', 'acknowledged') AND labels->>'source' = 'restarts'
 		AND (starts_with(labels->>'restart_object', 'systemd/' || $1 || '/')
 		  OR starts_with(labels->>'restart_object', 'container/' || $1 || '/'))
-	) tracked ORDER BY random() LIMIT 64`, device)
+		ORDER BY object_key`, device)
 	if err != nil {
 		return err
 	}
@@ -104,6 +103,20 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 	if err != nil {
 		return err
 	}
+	if len(check) > 64 {
+		m.mu.Lock()
+		offset := m.checkOffsets[d.ID] % len(check)
+		end := offset + 64
+		m.checkOffsets[d.ID] = end % len(check)
+		m.mu.Unlock()
+		if end <= len(check) {
+			check = check[offset:end]
+		} else {
+			check = append(check[offset:], check[:end-len(check)]...)
+		}
+	}
+	var checked []edgeproto.RestartRemoved
+	var checkedEpoch string
 	for range maxPullsPerRound {
 		var cursor edgeCursor
 		pulledAt, found, err := loadCursor(ctx, m.pool, host, &cursor)
@@ -126,6 +139,21 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		} else if err := json.Unmarshal(raw, &answer); err != nil {
 			return err
 		}
+		if answer.Epoch != checkedEpoch {
+			checked, checkedEpoch = nil, answer.Epoch
+		}
+		// Explicit checks are sent only on page one; hold their confirmations until the records catch up.
+		if answer.More && len(check) != 0 {
+			for _, item := range answer.Removed {
+				if item.Form == FormSystemd && !answer.RemovalChecked {
+					continue
+				}
+				if slices.Contains(check, item.Form+"/"+device+"/"+item.Object) {
+					checked = append(checked, item)
+				}
+			}
+		}
+		check = nil
 		next := cursor
 		if answer.Epoch != next.Epoch {
 			next = edgeCursor{Epoch: answer.Epoch}
@@ -173,7 +201,10 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 				}
 			}
 			if !answer.More {
-				for _, item := range answer.Removed {
+				for _, item := range append(checked, answer.Removed...) {
+					if item.Form == FormSystemd && !answer.RemovalChecked {
+						continue
+					}
 					key := item.Form + "/" + device + "/" + item.Object
 					if err := m.resolveRemoved(ctx, tx, key, item.At); err != nil {
 						return err

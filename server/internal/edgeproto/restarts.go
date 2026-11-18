@@ -109,10 +109,12 @@ type RestartsList struct {
 	Gaps []RestartGap `json:"gaps"`
 	// Removed includes the newest MaxRestartGaps tracked deletions plus confirmations for Check.
 	Removed []RestartRemoved `json:"removed"`
+	// RemovalChecked means systemd deletions include a check of the unit search paths.
+	RemovalChecked bool `json:"removal_checked,omitempty"`
 	// Pending are objects currently down and still waiting to come back. The whole list every time.
 	Pending []RestartPending `json:"pending"`
 	// Running are tracked objects positively observed running after their form's latest gap.
-	Running []RestartPending `json:"running,omitempty"`
+	Running []RestartRunning `json:"running,omitempty"`
 	// SelfObjects identifies the Edge's own systemd units even when there are no new records.
 	SelfObjects []string `json:"self_objects,omitempty"`
 }
@@ -121,6 +123,13 @@ type RestartsList struct {
 type RestartPending struct {
 	Form   string `json:"form"`
 	Object string `json:"object"`
+}
+
+// RestartRunning is the last positive observation of a running object.
+type RestartRunning struct {
+	Form   string    `json:"form"`
+	Object string    `json:"object"`
+	At     time.Time `json:"at"`
 }
 
 // RestartRemoved is an object the runtime confirmed no longer exists.
