@@ -483,21 +483,30 @@ cmd_install() {
   need_version
   mkdir -p "$DIR"
   check_dir install
-  verify_pkg
-  verify_bundle
   if [ -f "$DIR/application.yaml" ]; then
     HAVE_CONFIG=1
-    current=$(installed_version)
-    [ "$current" = "$VERSION" ] || die "$DIR 里已安装 Picus $current，与发布包版本 $VERSION 不同。请改用：sh $0 upgrade --dir $DIR"
+  fi
+  if [ -f "$ENVF" ]; then
+    installed_project=$(env_get COMPOSE_PROJECT_NAME)
+    if [ -n "$installed_project" ]; then
+      [ "${PROJECT-$installed_project}" = "$installed_project" ] ||
+        die "该目录已有项目 $installed_project 的安装，请用 upgrade，或确认后先 uninstall。"
+      PROJECT=$installed_project
+    fi
     # The checks below use the settings of the last start; render refreshes them before anything starts.
-    if [ -f "$ENVF" ]; then
-      PROJECT=$(env_get COMPOSE_PROJECT_NAME)
+    if [ -n "$HAVE_CONFIG" ]; then
       DATA_ROOT=$(env_get DATA_ROOT)
       REGISTRY=$(env_get IMAGE_REGISTRY)
       case $(env_get COMPOSE_FILE) in *external-observability*) NO_OBS=1 ;; *) NO_OBS="" ;; esac
       PORT=$(env_get HTTP_PORT) GRAFANA_PORT=$(env_get GRAFANA_PORT)
       OTLP_GRPC_PORT=$(env_get OTLP_GRPC_PORT) OTLP_HTTP_PORT=$(env_get OTLP_HTTP_PORT)
     fi
+  fi
+  verify_pkg
+  verify_bundle
+  if [ -n "$HAVE_CONFIG" ]; then
+    current=$(installed_version)
+    [ "$current" = "$VERSION" ] || die "$DIR 里已安装 Picus $current，与发布包版本 $VERSION 不同。请改用：sh $0 upgrade --dir $DIR"
   fi
   PROJECT=${PROJECT:-picus} PORT=${PORT:-5280} GRAFANA_PORT=${GRAFANA_PORT:-5281}
   OTLP_GRPC_PORT=${OTLP_GRPC_PORT:-4317} OTLP_HTTP_PORT=${OTLP_HTTP_PORT:-4318}
@@ -904,8 +913,9 @@ case $CMD in
 esac
 
 OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT="" NO_OBS="" REGISTRY=""
-BUNDLE="" PROJECT="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
+BUNDLE="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
 OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300
+unset PROJECT
 while [ $# -gt 0 ]; do
   case $1 in
     -*) case " $ALLOWED " in *" $1 "*) ;; *) bad_usage "$CMD 不支持选项 $1" ;; esac ;;
@@ -963,7 +973,7 @@ check_text --data-dir "$DATA_ROOT"
 # A leading zero would read as octal in shell arithmetic.
 case $KEEP in '') ;; 0* | *[!0-9]*) bad_usage "--keep 应为正整数：$KEEP" ;; esac
 case $WAIT_TIMEOUT in '' | 0* | *[!0-9]*) bad_usage "--wait-timeout 应为正整数（秒）：$WAIT_TIMEOUT" ;; esac
-if [ -n "$PROJECT" ] && ! printf '%s\n' "$PROJECT" | grep -Eq '^[a-z0-9][a-z0-9_-]*$'; then
+if [ -n "${PROJECT:-}" ] && ! printf '%s\n' "$PROJECT" | grep -Eq '^[a-z0-9][a-z0-9_-]*$'; then
   bad_usage "--project 只能用小写字母、数字、- 和 _，并以字母或数字开头：$PROJECT"
 fi
 if [ -n "$DATA_ROOT" ]; then

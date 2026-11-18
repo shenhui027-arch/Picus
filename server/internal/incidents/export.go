@@ -47,7 +47,7 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 		return Incident{}, fmt.Errorf("lock group key: %w", err)
 	}
 	text := firstNonEmpty(in.TimelineText, "事件创建")
-	inc, found, err := lockOpenIncident(ctx, tx, in.GroupKey, in.GroupKey)
+	inc, found, err := lockOpenIncident(ctx, tx, in.GroupKey)
 	if err != nil {
 		return Incident{}, err
 	}

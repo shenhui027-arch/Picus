@@ -2,7 +2,6 @@ package incidents
 
 import (
 	"encoding/json"
-	"sort"
 	"strings"
 	"time"
 )
@@ -39,60 +38,34 @@ func (a webhookAlert) startedAt(received time.Time) time.Time {
 
 // alertGroup is the alerts of one webhook body that merge into the same incident.
 type alertGroup struct {
-	key       string
-	legacyKey string
-	alerts    []webhookAlert
+	key    string
+	alerts []webhookAlert
 	// Set when the incident is about one rule on one object (identity.go).
 	rule   string
 	object Object
-	// identity is the rule-and-object key of a group routed to an incident opened under an older key
-	// (key): it goes there only while that incident is still going on.
-	identity string
 }
 
-// router finds, for an alert about a known object, the incident opened before the identity upgrade
-// that still holds it, firing, under one of the older keys; "" when there is none.
-type router func(alert webhookAlert, olderKeys []string) (string, error)
-
-// groups splits the body by group key, keeping the order alerts arrived in. An alert about a known
-// object goes by its rule and object; route sends it to an older incident that still holds it, so
-// incidents opened before the upgrade finish under their old key.
-func (p webhookPayload) groups(route router) ([]alertGroup, error) {
+// groups splits the body by group key, keeping the order alerts arrived in.
+func (p webhookPayload) groups() []alertGroup {
 	var groups []alertGroup
 	index := map[string]int{}
 	for _, alert := range p.Alerts {
-		g := alertGroup{key: p.groupKey(alert), legacyKey: p.legacyGroupKey(alert)}
+		g := alertGroup{key: p.groupKey(alert)}
 		if alert.Labels["incident_key"] == "" {
 			rule := ruleOf(alert.Labels)
 			if identity := identityKey(rule, alert.Labels); identity != "" {
-				older := []string{g.key, g.legacyKey}
-				g.key, g.legacyKey, g.rule, g.object = identity, identity, rule, objectOf(alert.Labels)
-				if route != nil {
-					key, err := route(alert, older)
-					if err != nil {
-						return nil, err
-					}
-					if key != "" {
-						g.key, g.legacyKey, g.identity = key, older[1], identity
-					}
-				}
+				g.key, g.rule, g.object = identity, rule, objectOf(alert.Labels)
 			}
 		}
-		// Alerts about different objects routed to one older incident stay apart: should that incident
-		// be gone by the time they are applied, each goes by its own rule and object.
-		at := g.key
-		if g.identity != "" {
-			at += "\x00" + g.identity
-		}
-		i, ok := index[at]
+		i, ok := index[g.key]
 		if !ok {
 			i = len(groups)
-			index[at] = i
+			index[g.key] = i
 			groups = append(groups, g)
 		}
 		groups[i].alerts = append(groups[i].alerts, alert)
 	}
-	return groups, nil
+	return groups
 }
 
 // groupKey honours an explicit incident_key label; otherwise Alertmanager's group_by decides,
@@ -110,32 +83,6 @@ func (p webhookPayload) groupKey(alert webhookAlert) string {
 func joinLabels(labels map[string]string) string {
 	encoded, _ := json.Marshal(labels)
 	return string(encoded)
-}
-
-// legacyGroupKey is only a fallback for unclosed incidents opened before the key encoding upgrade.
-func (p webhookPayload) legacyGroupKey(alert webhookAlert) string {
-	key := alert.Labels["incident_key"]
-	if key == "" {
-		labels := p.GroupLabels
-		if len(labels) == 0 {
-			labels = alert.Labels
-		}
-		names := make([]string, 0, len(labels))
-		for name := range labels {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		parts := make([]string, len(names))
-		for i, name := range names {
-			parts[i] = name + "=" + labels[name]
-		}
-		key = strings.Join(parts, ",")
-	}
-	// Disable legacy fallback when the old key could match an incident created with the new encoding.
-	if strings.HasPrefix(key, "key:") || strings.HasPrefix(key, "{") {
-		return p.groupKey(alert)
-	}
-	return key
 }
 
 // severity maps the severity label to P1..P4; "P1" sorts before "P4", so the most severe of
@@ -186,7 +133,7 @@ func (p webhookPayload) description(g alertGroup, alert webhookAlert) string {
 	return firstNonEmpty(p.CommonAnnotations["description"], alert.Annotations["description"])
 }
 
-// labels of the incident: those its alerts share; the body's common labels when merging the old way.
+// labels of the incident are shared by its alerts, or taken from the body for a group without an object.
 func (p webhookPayload) labels(g alertGroup) map[string]string {
 	if g.object.Kind != "" {
 		return commonLabels(g.alerts)
