@@ -183,15 +183,7 @@ check_dir() {  # check_dir [install]
   esac
 }
 
-# Installations made before application.yaml kept their settings in .env; they are not converted.
-old_install() {
-  [ -f "$DIR/.env" ] && [ ! -f "$DIR/application.yaml" ] || return 0
-  die "$DIR 是旧版安装（设置在 .env 里）。新版的设置都在 application.yaml 里，不做自动转换：
-请先用旧版的 install.sh 备份，执行 uninstall --purge 后用新版全新安装，再按 docs/部署.md「恢复到新机器」恢复数据。"
-}
-
 need_install() {
-  old_install
   [ -f "$DIR/application.yaml" ] || die "$DIR 下没有 application.yaml：这里还没有安装 Picus（用 --dir 指定安装目录）。"
   check_dir
 }
@@ -491,7 +483,6 @@ cmd_install() {
   need_version
   mkdir -p "$DIR"
   check_dir install
-  old_install
   verify_pkg
   verify_bundle
   if [ -f "$DIR/application.yaml" ]; then
