@@ -44,7 +44,8 @@ const repoFormat = "repo"
 // workerResponse is what a worker writes: the parsed file, or why it could not be parsed.
 type workerResponse struct {
 	File    *parsedFile `json:"file,omitempty"`
-	Repo    *parsedRepo `json:"repo,omitempty"`    // for repoFormat
+	Repo    *parsedRepo `json:"repo,omitempty"` // for repoFormat
+	Facts   *codeFacts  `json:"facts,omitempty"`
 	Error   string      `json:"error,omitempty"`   // a userError's message, shown as is
 	Failure string      `json:"failure,omitempty"` // an unexpected error, logged
 }
@@ -155,6 +156,16 @@ func RunParseWorker(stdin io.Reader, stdout io.Writer) int {
 	if req.Format == repoFormat {
 		repo := toParsedRepo(splitText(req.Path, string(data)))
 		resp.Repo = &repo
+	} else if req.Format == graphFormat {
+		facts, err := readFacts(req.Path, string(data))
+		switch {
+		case err == nil:
+			resp.Facts = &facts
+		case errors.Is(err, errNoParser), errors.Is(err, errLongLines):
+			resp.Error = err.Error()
+		default:
+			resp.Failure = err.Error()
+		}
 	} else {
 		file, err := parseFile(req.Path, req.Format, data)
 		var ue *userError
@@ -326,7 +337,7 @@ func (p *parser) runWorker(ctx context.Context, filePath, format string, data []
 		return workerResponse{}, userErrorf("文件解析失败，文件可能已损坏或结构异常")
 	}
 	var resp workerResponse
-	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil || (resp.File == nil && resp.Repo == nil && resp.Error == "" && resp.Failure == "") {
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil || (resp.File == nil && resp.Repo == nil && resp.Facts == nil && resp.Error == "" && resp.Failure == "") {
 		logFailure("invalid output")
 		return workerResponse{}, userErrorf("文件解析失败，文件可能已损坏或结构异常")
 	}
@@ -354,6 +365,26 @@ func (p *parser) parseRepo(ctx context.Context, filePath, text string) (repoSpli
 		return repoSplit{}, errors.New("parse worker answered without a repository file")
 	}
 	return resp.Repo.split(), nil
+}
+
+func (p *parser) parseFacts(ctx context.Context, filePath, text string) (codeFacts, error) {
+	resp, err := p.runWorker(ctx, filePath, graphFormat, []byte(text), p.repoTimeout)
+	var ue *userError
+	if errors.As(err, &ue) {
+		switch ue.message {
+		case errNoParser.Error():
+			err = errNoParser
+		case errLongLines.Error():
+			err = errLongLines
+		}
+	}
+	if err != nil {
+		return codeFacts{}, err
+	}
+	if resp.Facts == nil {
+		return codeFacts{}, errors.New("parse worker answered without code facts")
+	}
+	return *resp.Facts, nil
 }
 
 // cappedBuffer keeps at most limit bytes. Past that it drops the rest, and when overflow is set

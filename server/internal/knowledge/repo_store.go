@@ -27,7 +27,7 @@ const repoColumns = `r.id, r.name, r.url, r.branch, r.token_sealed, r.include_pa
 	r.last_commit, r.last_synced_at, r.last_attempt_at, r.error_code, r.error_detail, r.stats,
 	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled,
 	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare,
-	r.history_status, r.history_detail, r.history_checked_at, r.offline`
+	r.history_status, r.history_detail, r.history_checked_at, r.offline, r.graph_commit`
 
 func scanRepo(row pgx.Row) (repoRow, error) {
 	var r repoRow
@@ -36,7 +36,7 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 		&r.IntervalMinutes, &r.Status, &r.LastCommit, &r.LastSyncedAt, &r.LastAttemptAt, &r.ErrorCode, &r.ErrorDetail,
 		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion,
 		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare,
-		&r.History.Status, &r.History.Detail, &r.History.CheckedAt, &r.Offline); err != nil {
+		&r.History.Status, &r.History.Detail, &r.History.CheckedAt, &r.Offline, &r.GraphCommit); err != nil {
 		return repoRow{}, err
 	}
 	if err := json.Unmarshal(stats, &r.Stats); err != nil {

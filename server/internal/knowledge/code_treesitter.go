@@ -56,6 +56,9 @@ type syntaxLang struct {
 	refs   map[string]bool
 	params map[string]bool
 	stop   map[string]bool
+	// calls maps a call node to its callee field.
+	calls   map[string]string
+	imports map[string]bool
 }
 
 type declarator struct {
@@ -101,6 +104,8 @@ var pythonLang = &syntaxLang{
 	refs:           set("identifier"),
 	params:         set("parameters", "lambda_parameters"),
 	stop:           set("self", "cls", "print", "len", "str", "int", "float", "bool", "dict", "list", "set", "tuple", "range", "isinstance", "super", "object", "Exception"),
+	calls:          map[string]string{"call": "function"},
+	imports:        set("import_statement", "import_from_statement"),
 }
 
 var javascriptLang = &syntaxLang{
@@ -121,6 +126,8 @@ var javascriptLang = &syntaxLang{
 	refs:           set("identifier", "property_identifier", "shorthand_property_identifier"),
 	params:         set("formal_parameters"),
 	stop:           set("undefined", "console", "require", "module", "exports", "window", "document"),
+	calls:          map[string]string{"call_expression": "function", "new_expression": "constructor"},
+	imports:        set("import_statement", "variable_declarator"),
 }
 
 // typescriptDecls adds the type-level declarations of TypeScript to those of JavaScript.
@@ -142,6 +149,8 @@ var typescriptLang = &syntaxLang{
 	refs:           set("identifier", "property_identifier", "shorthand_property_identifier", "type_identifier"),
 	params:         javascriptLang.params,
 	stop:           set("undefined", "console", "require", "module", "exports", "window", "document", "string", "number", "boolean", "any", "unknown", "void", "never", "Promise"),
+	calls:          javascriptLang.calls,
+	imports:        javascriptLang.imports,
 }
 
 var tsxLang = &syntaxLang{
@@ -154,6 +163,8 @@ var tsxLang = &syntaxLang{
 	refs:           typescriptLang.refs,
 	params:         typescriptLang.params,
 	stop:           typescriptLang.stop,
+	calls:          typescriptLang.calls,
+	imports:        typescriptLang.imports,
 }
 
 var javaLang = &syntaxLang{
@@ -171,6 +182,8 @@ var javaLang = &syntaxLang{
 	refs:     set("identifier", "type_identifier"),
 	params:   set("formal_parameters"),
 	stop:     set("String", "Object", "Override", "System", "out", "println", "this", "super"),
+	calls:    map[string]string{"method_invocation": "name", "object_creation_expression": "type"},
+	imports:  set("import_declaration"),
 }
 
 // units parses a file with the grammar. A parse that fails, stops early (time or memory limit)
