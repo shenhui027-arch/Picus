@@ -35,7 +35,6 @@ func Bytes(b []byte) Value     { return Value{gosnmp.OctetString, b} }
 func OID(s string) Value       { return Value{gosnmp.ObjectIdentifier, "." + strings.TrimPrefix(s, ".")} }
 func IP(s string) Value        { return Value{gosnmp.IPAddress, s} }
 func Gauge(n uint32) Value     { return Value{gosnmp.Gauge32, uint(n)} }
-func Counter(n uint32) Value   { return Value{gosnmp.Counter32, uint(n)} }
 func TimeTicks(n uint32) Value { return Value{gosnmp.TimeTicks, uint(n)} }
 
 type oid []uint32

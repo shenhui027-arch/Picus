@@ -258,23 +258,13 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 	return attached, err
 }
 
-// RemoveFromGroup takes an incident out of its group for a person, as the console's "remove" does.
-func (s *Service) RemoveFromGroup(ctx context.Context, incidentID, expectedGroup int64, user auth.User) error {
-	return s.regroup(ctx, incidentID, "remove", 0, expectedGroup, user)
-}
-
-// RemoveFromGroupIn is RemoveFromGroup inside the caller's transaction. It does not read the
+// RemoveFromGroupIn removes an incident from its group in the caller's transaction. It does not read the
 // topology (the caller holds a connection): the new primaries are chosen by severity and time.
 func (s *Service) RemoveFromGroupIn(ctx context.Context, tx pgx.Tx, incidentID, expectedGroup int64, user auth.User) error {
 	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "remove", 0, expectedGroup, user)
 }
 
-// MoveToGroup puts an incident into another group for a person, as the console's "move" does.
-func (s *Service) MoveToGroup(ctx context.Context, incidentID, groupID int64, user auth.User) error {
-	return s.regroup(ctx, incidentID, "move", groupID, 0, user)
-}
-
-// MoveToGroupIn is MoveToGroup inside the caller's transaction, likewise.
+// MoveToGroupIn moves an incident to another group in the caller's transaction.
 func (s *Service) MoveToGroupIn(ctx context.Context, tx pgx.Tx, incidentID, groupID, expectedGroup int64, user auth.User) error {
 	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "move", groupID, expectedGroup, user)
 }

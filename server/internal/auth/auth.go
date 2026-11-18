@@ -72,15 +72,14 @@ func NewService(pool *pgxpool.Pool) *Service {
 const defaultAdminPassword = "123456"
 
 // Bootstrap creates the first administrator ("admin") when the user table is empty. It uses the
-// configured password, or defaultAdminPassword when that is empty. On a table that has users it
-// settles InitialPassword instead (settleInitialPasswords).
+// configured password, or defaultAdminPassword when that is empty.
 func (s *Service) Bootstrap(ctx context.Context, password string) error {
 	var count int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count); err != nil {
 		return fmt.Errorf("count users: %w", err)
 	}
 	if count > 0 {
-		return s.settleInitialPasswords(ctx)
+		return nil
 	}
 	initial := password == ""
 	if initial {
@@ -94,46 +93,6 @@ func (s *Service) Bootstrap(ctx context.Context, password string) error {
 		`INSERT INTO users (username, password_hash, role, initial_password) VALUES ('admin', $1, 'admin', $2)`, string(hash), initial)
 	if err != nil {
 		return fmt.Errorf("create admin: %w", err)
-	}
-	return nil
-}
-
-// settleInitialPasswords moves every account flagged InitialPassword whose password is not the
-// factory one over to MustChangePassword. Older versions set the flag on created and reset accounts
-// too; the migration moved those it could tell apart, all but the first administrator, whose
-// password only bcrypt can tell. Only that account can carry the flag now, so this costs at most one
-// comparison per start, and none once the factory password is gone.
-func (s *Service) settleInitialPasswords(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, `SELECT id, password_hash FROM users WHERE initial_password`)
-	if err != nil {
-		return fmt.Errorf("list initial passwords: %w", err)
-	}
-	type flagged struct {
-		id   int64
-		hash string
-	}
-	var accounts []flagged
-	for rows.Next() {
-		var a flagged
-		if err := rows.Scan(&a.id, &a.hash); err != nil {
-			rows.Close()
-			return err
-		}
-		accounts = append(accounts, a)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, a := range accounts {
-		if bcrypt.CompareHashAndPassword([]byte(a.hash), []byte(defaultAdminPassword)) == nil {
-			continue
-		}
-		// The hash in the condition keeps a password changed meanwhile from being flagged.
-		if _, err := s.pool.Exec(ctx, `UPDATE users SET initial_password = FALSE, must_change_password = TRUE
-			WHERE id = $1 AND initial_password AND password_hash = $2`, a.id, a.hash); err != nil {
-			return fmt.Errorf("settle initial password: %w", err)
-		}
 	}
 	return nil
 }

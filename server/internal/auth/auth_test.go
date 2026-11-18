@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/crypto/bcrypt"
 
 	"picus/internal/store"
 )
@@ -85,39 +84,6 @@ func TestBootstrapUsesDefaultOrConfiguredPassword(t *testing.T) {
 	_, user, err = service.Login(ctx, "admin", "chosen-by-operator", "10.0.0.1")
 	if err != nil || user.InitialPassword {
 		t.Fatalf("configured login: user %+v, err %v", user, err)
-	}
-}
-
-// Older versions flagged the first administrator as on the initial password after a reset too.
-// A restart settles it: still the factory password stays a suggestion, anything else must be changed.
-func TestBootstrapSettlesAnInitialPasswordThatIsNotTheFactoryOne(t *testing.T) {
-	ctx := context.Background()
-	service := newService(t)
-	if err := service.Bootstrap(ctx, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Bootstrap(ctx, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, user, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1"); err != nil || !user.InitialPassword || user.MustChangePassword {
-		t.Fatalf("factory password after a restart: %+v, err %v", user, err)
-	}
-
-	hash, err := bcrypt.GenerateFromPassword([]byte("reset-by-old-version"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := testPool.Exec(ctx, `UPDATE users SET password_hash = $1, initial_password = TRUE WHERE username = 'admin'`, string(hash)); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Bootstrap(ctx, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, user, err := service.Login(ctx, "admin", "reset-by-old-version", "10.0.0.1"); err != nil || user.InitialPassword || !user.MustChangePassword {
-		t.Fatalf("reset password after a restart: %+v, err %v", user, err)
-	}
-	if inUse, err := service.InitialPasswordInUse(ctx); err != nil || inUse {
-		t.Fatalf("factory password warning: %v, err %v", inUse, err)
 	}
 }
 

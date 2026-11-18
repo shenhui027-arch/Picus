@@ -120,6 +120,8 @@ func run(log *slog.Logger, path string) error {
 	alertRulesModule.UseSources(sources)
 	alertRulesModule.Sync(ctx)
 	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.Server.PublicURL, edgeImage(cfg), log, version)
+	telemetryModule.UseDevices(devicesModule)
+	sources.OnChange(telemetryModule.ProbeSoon)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	knowledgeModule.UseVersion(version)
 	knowledgeModule.StartRepoSync(ctx, secretBox)
@@ -171,10 +173,6 @@ func run(log *slog.Logger, path string) error {
 	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
-	// Backfill what is known of models carried over from before providers.
-	if err := llmService.Backfill(ctx); err != nil {
-		return err
-	}
 	knowledgeModule.UseEmbeddings(llmService, queue, cfg.Knowledge.Embedding)
 	knowledgeModule.DetectVector(ctx)
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
@@ -325,6 +323,7 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	devicesModule.Listening()
+	go telemetryModule.StartCapabilityProbe(ctx)
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)

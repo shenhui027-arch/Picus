@@ -67,7 +67,6 @@ type rcaRow struct {
 	baseBytes   int
 	baseQueries [3]int // Prometheus queries, Tempo searches + traces, Loki queries
 
-	implemented  bool
 	verdict      string
 	candRank     int // 1-based among the candidates, 0 when absent
 	candBytes    int
@@ -136,14 +135,15 @@ func TestRCAEval(t *testing.T) {
 	close(work)
 	wg.Wait()
 
-	implemented := false
 	for _, r := range rows {
-		implemented = implemented || r.implemented
+		if r.ungenerated != "" {
+			continue
+		}
 		// A known limitation still counts as a miss in the report; it only does not fail the gate,
 		// and it has to keep failing: once it passes, it must be taken off the list.
 		// Only the listed way of failing is tolerated: the entry's verdict and what follows from
 		// it. Any other verdict's problems fail the gate as usual.
-		if limit, known := rcaKnownLimits[fmt.Sprintf("%s/%d", r.name, r.seed)]; known && r.implemented && (r.verdict == limit.verdict || len(r.problems) == 0) {
+		if limit, known := rcaKnownLimits[fmt.Sprintf("%s/%d", r.name, r.seed)]; known && (r.verdict == limit.verdict || len(r.problems) == 0) {
 			if len(r.problems) == 0 {
 				t.Errorf("%s/%d: listed as a known limitation (%s) but it passes now: remove it from rcaKnownLimits", r.name, r.seed, limit.why)
 			}
@@ -155,7 +155,7 @@ func TestRCAEval(t *testing.T) {
 		for _, p := range r.problems {
 			t.Errorf("%s/%d: %s", r.name, r.seed, p)
 		}
-		if (r.name == "c27" || r.name == "c28" || r.name == "c29" || r.name == "c30") && r.implemented {
+		if r.name == "c27" || r.name == "c28" || r.name == "c29" || r.name == "c30" {
 			t.Logf("%s/%d: 根因 %s 排名 %d，verdict %q", r.name, r.seed, r.root, r.candRank, r.verdict)
 		}
 	}
@@ -165,9 +165,6 @@ func TestRCAEval(t *testing.T) {
 		if err := os.WriteFile(path, []byte(report), 0o644); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if !implemented {
-		t.Log("第二期工具（get_rca_candidates、service_anomalies、trace_error_summary）还不在 Builtin 里：只报告基线，不判定。")
 	}
 }
 
@@ -303,10 +300,6 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 	row.baseQueries = [3]int{prom.Queries(), tempo.Searches() + tempo.Fetched(), loki.Queries()}
 
 	// ---- the tools, by their contract ----
-	if _, ok := byName["get_rca_candidates"]; !ok {
-		return row
-	}
-	row.implemented = true
 	p0, t0, l0 := prom.Queries(), tempo.Fetched(), loki.Queries()
 	args := with(map[string]any{"service": sc.AlertService})
 	text, err := call("get_rca_candidates", args)
@@ -464,91 +457,87 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 		}
 	}
 
-	if _, ok := byName["service_anomalies"]; ok {
-		text, err := call("service_anomalies", args)
-		row.anomBytes = len(text)
-		var out struct {
-			Services []struct {
-				Service string `json:"service"`
-				Metrics []struct {
-					Metric     string `json:"metric"`
-					Status     string `json:"status"`
-					Source     string `json:"source"`
-					OnsetStart string `json:"onset_start"`
-					OnsetEnd   string `json:"onset_end"`
-				} `json:"metrics"`
-			} `json:"services"`
+	text, err = call("service_anomalies", args)
+	row.anomBytes = len(text)
+	var anomalies struct {
+		Services []struct {
+			Service string `json:"service"`
+			Metrics []struct {
+				Metric     string `json:"metric"`
+				Status     string `json:"status"`
+				Source     string `json:"source"`
+				OnsetStart string `json:"onset_start"`
+				OnsetEnd   string `json:"onset_end"`
+			} `json:"metrics"`
+		} `json:"services"`
+	}
+	switch {
+	case err != nil:
+		fail("service_anomalies failed: %s", text)
+	case json.Unmarshal([]byte(text), &anomalies) != nil:
+		fail("service_anomalies answered something that is not the agreed JSON")
+	default:
+		if row.anomBytes > rcaAnomBytes {
+			fail("service_anomalies is %d bytes, want at most %d", row.anomBytes, rcaAnomBytes)
 		}
-		switch {
-		case err != nil:
-			fail("service_anomalies failed: %s", text)
-		case json.Unmarshal([]byte(text), &out) != nil:
-			fail("service_anomalies answered something that is not the agreed JSON")
-		default:
-			if row.anomBytes > rcaAnomBytes {
-				fail("service_anomalies is %d bytes, want at most %d", row.anomBytes, rcaAnomBytes)
-			}
-			var earliest time.Time
-			for _, s := range out.Services {
-				missing := false
-				for _, m := range s.Metrics {
-					missing = missing || m.Status == "missing"
-					// Whatever is not missing for a service without span metrics of its own was
-					// measured by its callers, and has to say so: the model must not read it as
-					// something the service reported itself.
-					if (contains(sc.NoSpanMetrics, s.Service) || contains(sc.Untraced, s.Service)) && m.Status != "missing" &&
-						m.Source != "callers" && !strings.HasPrefix(m.Metric, "caller_") {
-						fail("service_anomalies shows %s of %s, which has no span metrics of its own, without saying it comes from its callers", m.Metric, s.Service)
-					}
-					if s.Service == sc.RootObject && m.Status == "anomalous" {
-						if at, err := time.Parse(time.RFC3339, m.OnsetStart); err == nil && (earliest.IsZero() || at.Before(earliest)) {
-							earliest = at
-						}
-					}
+		var earliest time.Time
+		for _, s := range anomalies.Services {
+			missing := false
+			for _, m := range s.Metrics {
+				missing = missing || m.Status == "missing"
+				// Whatever is not missing for a service without span metrics of its own was
+				// measured by its callers, and has to say so: the model must not read it as
+				// something the service reported itself.
+				if (contains(sc.NoSpanMetrics, s.Service) || contains(sc.Untraced, s.Service)) && m.Status != "missing" &&
+					m.Source != "callers" && !strings.HasPrefix(m.Metric, "caller_") {
+					fail("service_anomalies shows %s of %s, which has no span metrics of its own, without saying it comes from its callers", m.Metric, s.Service)
 				}
-				if contains(sc.NoSpanMetrics, s.Service) || contains(sc.Untraced, s.Service) {
-					// Its own span metrics have to be reported missing. Rows derived from its callers'
-					// edges may well be normal: that is true and useful, not a claim about the service.
-					if !missing {
-						fail("service_anomalies does not report the missing metrics of %s as missing", s.Service)
+				if s.Service == sc.RootObject && m.Status == "anomalous" {
+					if at, err := time.Parse(time.RFC3339, m.OnsetStart); err == nil && (earliest.IsZero() || at.Before(earliest)) {
+						earliest = at
 					}
 				}
 			}
-			for _, gone := range append(append([]string{}, sc.NoSpanMetrics...), sc.Untraced...) {
-				listed := false
-				for _, s := range out.Services {
-					listed = listed || s.Service == gone
-				}
-				if !listed {
-					fail("service_anomalies does not list %s, whose metrics are missing", gone)
+			if contains(sc.NoSpanMetrics, s.Service) || contains(sc.Untraced, s.Service) {
+				// Its own span metrics have to be reported missing. Rows derived from its callers'
+				// edges may well be normal: that is true and useful, not a claim about the service.
+				if !missing {
+					fail("service_anomalies does not report the missing metrics of %s as missing", s.Service)
 				}
 			}
-			if !earliest.IsZero() {
-				row.onsetErr = fmt.Sprintf("%+.0f", earliest.Sub(sc.FaultAt).Seconds())
+		}
+		for _, gone := range append(append([]string{}, sc.NoSpanMetrics...), sc.Untraced...) {
+			listed := false
+			for _, s := range anomalies.Services {
+				listed = listed || s.Service == gone
 			}
+			if !listed {
+				fail("service_anomalies does not list %s, whose metrics are missing", gone)
+			}
+		}
+		if !earliest.IsZero() {
+			row.onsetErr = fmt.Sprintf("%+.0f", earliest.Sub(sc.FaultAt).Seconds())
 		}
 	}
-	if _, ok := byName["trace_error_summary"]; ok {
-		text, err := call("trace_error_summary", args)
-		row.errorBytes = len(text)
-		var out struct {
-			Locations []struct {
-				Service   string   `json:"service"`
-				Operation string   `json:"operation"`
-				Peer      string   `json:"peer"`
-				Message   string   `json:"message"`
-				Share     float64  `json:"share"`
-				TraceIDs  []string `json:"trace_ids"`
-			} `json:"locations"`
-		}
-		switch {
-		case err != nil:
-			fail("trace_error_summary failed: %s", text)
-		case json.Unmarshal([]byte(text), &out) != nil:
-			fail("trace_error_summary answered something that is not the agreed JSON")
-		case row.errorBytes > rcaErrorBytes:
-			fail("trace_error_summary is %d bytes, want at most %d", row.errorBytes, rcaErrorBytes)
-		}
+	text, err = call("trace_error_summary", args)
+	row.errorBytes = len(text)
+	var summary struct {
+		Locations []struct {
+			Service   string   `json:"service"`
+			Operation string   `json:"operation"`
+			Peer      string   `json:"peer"`
+			Message   string   `json:"message"`
+			Share     float64  `json:"share"`
+			TraceIDs  []string `json:"trace_ids"`
+		} `json:"locations"`
+	}
+	switch {
+	case err != nil:
+		fail("trace_error_summary failed: %s", text)
+	case json.Unmarshal([]byte(text), &summary) != nil:
+		fail("trace_error_summary answered something that is not the agreed JSON")
+	case row.errorBytes > rcaErrorBytes:
+		fail("trace_error_summary is %d bytes, want at most %d", row.errorBytes, rcaErrorBytes)
 	}
 	return row
 }
@@ -583,7 +572,6 @@ func rcaReport(rows []rcaRow) string {
 	byClass := map[string]*agg{}
 	var order []string
 	total := agg{}
-	implemented := false
 	var ungenerated []string
 	for _, r := range rows {
 		if r.ungenerated != "" {
@@ -607,31 +595,28 @@ func rcaReport(rows []rcaRow) string {
 		if r.baseRank > 0 {
 			rank = fmt.Sprint(r.baseRank)
 		}
-		cand, candBytes, sym, onset, queries := "未实现", "—", "—", "—", "—"
-		if r.implemented {
-			implemented = true
-			cand = "未进"
-			if r.candRank > 0 {
-				cand = fmt.Sprint(r.candRank)
-			}
-			if r.root == "" {
-				cand = "（应为无候选）"
-			}
-			candBytes, sym, queries = fmt.Sprint(r.candBytes), fmt.Sprint(r.symptomsTop3), fmt.Sprintf("%d/%d/%d", r.queries[0], r.queries[1], r.queries[2])
-			if r.onsetErr != "" {
-				onset = r.onsetErr
-			}
+		cand := "未进"
+		if r.candRank > 0 {
+			cand = fmt.Sprint(r.candRank)
 		}
-		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %d | %s | %s | %s | %s | %s |\n",
-			r.name, r.seed, r.kind, root, r.alert, seen, rank, r.baseBytes, cand, candBytes, sym, onset, queries)
+		if r.root == "" {
+			cand = "（应为无候选）"
+		}
+		onset := r.onsetErr
+		if onset == "" {
+			onset = "—"
+		}
+		queries := fmt.Sprintf("%d/%d/%d", r.queries[0], r.queries[1], r.queries[2])
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %d | %s | %d | %d | %s | %s |\n",
+			r.name, r.seed, r.kind, root, r.alert, seen, rank, r.baseBytes, cand, r.candBytes, r.symptomsTop3, onset, queries)
 		a.n++
 		total.n++
 		if r.baseSeen {
 			a.seen++
 			total.seen++
 		}
-		hit1 := r.candRank == 1 || r.root == "" && r.implemented && len(r.problems) == 0
-		hit3 := r.candRank >= 1 && r.candRank <= rcaTopN || r.root == "" && r.implemented && len(r.problems) == 0
+		hit1 := r.candRank == 1 || r.root == "" && len(r.problems) == 0
+		hit3 := r.candRank >= 1 && r.candRank <= rcaTopN || r.root == "" && len(r.problems) == 0
 		if hit1 {
 			a.top1++
 			total.top1++
@@ -647,17 +632,11 @@ func rcaReport(rows []rcaRow) string {
 	for _, r := range rows {
 		kinds[r.name] = r.kind
 	}
-	rate := func(k, n int) string {
-		if !implemented {
-			return "未实现"
-		}
-		return fmt.Sprintf("%d/%d", k, n)
-	}
 	for _, name := range order {
 		a := byClass[name]
-		fmt.Fprintf(&b, "| %s | %s | %d/%d | %s | %s |\n", name, kinds[name], a.seen, a.n, rate(a.top1, a.n), rate(a.top3, a.n))
+		fmt.Fprintf(&b, "| %s | %s | %d/%d | %d/%d | %d/%d |\n", name, kinds[name], a.seen, a.n, a.top1, a.n, a.top3, a.n)
 	}
-	fmt.Fprintf(&b, "| 合计 | | %d/%d | %s | %s |\n", total.seen, total.n, rate(total.top1, total.n), rate(total.top3, total.n))
+	fmt.Fprintf(&b, "| 合计 | | %d/%d | %d/%d | %d/%d |\n", total.seen, total.n, total.top1, total.n, total.top3, total.n)
 	b.WriteString("\n「基线可见」只说明根因对象的名字出现在了给模型的文本里（边要两端都出现），不说明模型能认出它；数据存储、主机和边不会出现在服务概览的列表里，基线排名对它们恒为「—」。\n")
 	if len(ungenerated) > 0 {
 		fmt.Fprintf(&b, "\n生成器在这些种子下造不出场景（没有一次抽样在故障之后触发告警），未参与统计：%s\n", strings.Join(ungenerated, "、"))

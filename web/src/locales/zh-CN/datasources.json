@@ -84,5 +84,35 @@
     "pick": "选择数据源",
     "none": "Grafana 里没有这类数据源",
     "loading": "正在读取 Grafana 数据源"
+  },
+  "caps": {
+    "title": "指标能力",
+    "probed": "{{source}} · {{when}} 探测",
+    "refresh": "重新探测",
+    "failed": "读取指标能力失败",
+    "object": {
+      "host": "主机",
+      "container": "容器",
+      "pod": "Pod",
+      "process": "进程"
+    },
+    "status": {
+      "available": "有",
+      "absent": "没有",
+      "failed": "探测失败"
+    },
+    "bound": "设备对上 {{bound}}/{{total}}",
+    "allBound": "每台设备都在指标里找到了",
+    "missing": "另有 {{count}} 项没有",
+    "checked": "查过 {{count}} 项",
+    "loading": "正在读取指标能力",
+    "refreshFailed": "重新探测失败",
+    "separator": "、",
+    "more": " 等另 {{count}} 台",
+    "state": {
+      "unmatched": "{{name}}（对不上）",
+      "ambiguous": "{{name}}（有多个相近的主机）",
+      "unknown": "{{name}}（这次没查全）"
+    }
   }
 }

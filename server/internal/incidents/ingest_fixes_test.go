@@ -38,18 +38,9 @@ func TestAlertOfAClosedIncidentStaysOutOfTheNextOne(t *testing.T) {
 	}
 }
 
-// Label sets that the old "name=value,..." key could not tell apart open separate incidents, and an
-// incident opened under an old key still receives its group's alerts.
+// Label values containing separators do not collide with labels in separate fields.
 func TestGroupKeysAreUnambiguous(t *testing.T) {
 	e := newEnv(t, testToken)
-	ctx := context.Background()
-	var legacy int64
-	if err := e.pool.QueryRow(ctx,
-		`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
-		 VALUES ('alertname=Legacy', 'Legacy', 'P3', 'firing', $1, now()) RETURNING id`, t0).Scan(&legacy); err != nil {
-		t.Fatal(err)
-	}
-
 	a, b := firing("", "fp1", t0), firing("", "fp2", t0)
 	a.Labels = map[string]string{"a": "x,b=y"}
 	b.Labels = map[string]string{"a": "x", "b": "y"}
@@ -61,18 +52,12 @@ func TestGroupKeysAreUnambiguous(t *testing.T) {
 	if rec := e.do("POST", "/api/v1/incidents/alertmanager", string(body), map[string]string{"Authorization": "Bearer " + testToken}); rec.Code != http.StatusOK {
 		t.Fatalf("webhook: %d %s", rec.Code, rec.Body)
 	}
-	e.mustSend(firing("Legacy", "fp3", t0))
-
 	items := e.all()
-	if len(items) != 3 {
-		t.Fatalf("want the legacy incident and one per label set, got %+v", items)
+	if len(items) != 2 {
+		t.Fatalf("want one incident per label set, got %+v", items)
 	}
 	for _, inc := range items {
-		want := 1
-		if inc.ID == legacy {
-			want = 2 // the row inserted above and the alert just merged into it
-		}
-		if inc.AlertCount != want {
+		if inc.AlertCount != 1 {
 			t.Errorf("incident %d (%s) counts %d alerts", inc.ID, inc.GroupKey, inc.AlertCount)
 		}
 	}
