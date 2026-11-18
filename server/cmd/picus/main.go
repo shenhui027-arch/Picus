@@ -129,6 +129,7 @@ func run(log *slog.Logger, path string) error {
 	incidentService.UseTopology(topologyModule)
 	telemetryModule.SetSockets(topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
+	actionsModule.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{

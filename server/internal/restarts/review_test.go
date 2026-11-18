@@ -184,3 +184,41 @@ func TestLoopIncidentSettlesWhenStable(t *testing.T) {
 		t.Fatalf("incident %s, want resolved after a stable window", inc.Status)
 	}
 }
+
+// As on a real host: another object there still holds the Edge's whole-host watermark back, and the
+// Edge restarted after the object came up. The object's own form caught up, and the Edge saw it
+// running after that gap, so a full window since the gap settles the loop.
+func TestStableAfterAGapAndBesideAnotherHeldObject(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var batch []edgeproto.RestartRecord
+	f := e.online(func(edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
+		now := time.Now().UTC()
+		return edgeproto.RestartsList{Epoch: "e1", Records: batch, Observers: observedAll,
+			Through:     now.Add(-time.Hour),
+			FormThrough: map[string]time.Time{edgeproto.FormSystemd: now},
+			Gaps:        []edgeproto.RestartGap{{Form: edgeproto.FormSystemd, From: now.Add(-25 * time.Minute), To: now.Add(-20 * time.Minute), Reason: "edge_down"}},
+			Pending:     []edgeproto.RestartPending{{Form: edgeproto.FormContainer, Object: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},
+			Running:     []edgeproto.RestartRunning{{Form: edgeproto.FormSystemd, Object: "app.service", At: now, Since: now.Add(-35 * time.Minute)}},
+		}, nil
+	})
+	for i := range 4 {
+		start := time.Duration(38-i) * time.Minute
+		batch = []edgeproto.RestartRecord{crash(uint64(i+1), ago(start), ago(start-5*time.Second))}
+		if err := e.m.pullEdge(ctx, f.device); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch = nil
+	if _, err := testPool.Exec(ctx, `UPDATE restart_observers SET first_observed_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	loop := e.records(t)[0]
+	if err := e.m.pullEdge(ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	e.m.settleStable(ctx)
+	if inc := e.incident(t, loop); inc.Status != incidents.StatusResolved {
+		t.Fatalf("incident %s, want resolved", inc.Status)
+	}
+}
