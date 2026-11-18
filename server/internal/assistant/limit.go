@@ -47,7 +47,7 @@ type activeReply struct {
 	cancel       context.CancelFunc
 	done         chan struct{}
 	compacting   bool // a compaction by hand, not a reply
-	// steering takes what the user adds while the reply is being written; nil for a compaction.
+	// steering is opened only for a console reply that owns the conversation.
 	steering *agent.Steering
 }
 
@@ -84,9 +84,16 @@ func (r *replies) track(conversationID, userID int64, cancel context.CancelFunc)
 	if r.active == nil {
 		r.active = make(map[*activeReply]bool)
 	}
-	a := &activeReply{conversation: conversationID, user: userID, cancel: cancel, done: make(chan struct{}), steering: &agent.Steering{}}
+	a := &activeReply{conversation: conversationID, user: userID, cancel: cancel, done: make(chan struct{})}
 	r.active[a] = true
 	return a
+}
+
+func (r *replies) openSteering(a *activeReply) *agent.Steering {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a.steering = &agent.Steering{}
+	return a.steering
 }
 
 // steer passes note to the reply being written in a conversation; false when none is, or it has

@@ -11,7 +11,7 @@ i18n:
 应用报「Too many connections」、连接超时，或数据库连接数接近上限并持续不降。
 
 ## 步骤
-1. 用 `log_overview` 查连接报错的新模板和突增模板。已知报错服务时传 `service`（会扩展依赖），否则用 `selector={service_name=~".+"}`。用 `start`、`end`、`baseline_start`、`baseline_end` 给出异常前后等长且有界的 RFC3339 窗口。找到模板后用 `log_samples(id=<模板 ID>)` 取原文，或用 `query_logql` 在明确的 `start`、`end` 内查 `{service_name=~".+"} |~ "(?i)too many connections|pool|connection refused"`。
+1. 用 `log_overview` 查连接报错的新模板和突增模板。已知报错服务时传 `service`（会扩展依赖），否则用 `selector={service_name=~".+"}`。用 `start`、`end`、`baseline_start`、`baseline_end` 给出异常前后等长且有界的 RFC3339 窗口。找到模板后用 `log_samples(ref=<sample_ref>)` 取原文，或用 `query_logql` 在明确的 `start`、`end` 内查 `{service_name=~".+"} |~ "(?i)too many connections|pool|connection refused"`。
 2. 若现场有数据库或连接池指标，用 `query_promql` 对齐同一实例的已用连接、容量上限和正在执行的连接。现场已接入 mysqld_exporter 时，例如可查 `mysql_global_status_threads_connected`、`mysql_global_variables_max_connections`、`mysql_global_status_threads_running` 和 `rate(mysql_global_status_aborted_connects[5m])`。这些指标缺失时，连接数、容量和具体持有方需要人确认。
 3. 日志有 `trace_id` 时用 `get_trace(trace_id=<ID>)`。否则在故障窗口用 `query_traces` 按 `service`、`start`、`end` 和 `min_duration_ms` 抽样，再用返回的 ID 取链路详情。长时间的数据库调用可以支持慢查询或等待的线索，连接池占用需要日志、指标或人确认。
 4. 用 `query_promql` 查看流量变化，按同一 `service`、`service_namespace`、`deployment_environment` 筛选 `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"` 的 `traces_spanmetrics_calls_total`，用 `sum(rate(...[5m]))` 得到入口请求每秒。发布时间由变更记录或人确认。

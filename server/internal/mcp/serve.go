@@ -40,16 +40,16 @@ func (m *Module) registerEndpoint(r *httpapi.Router) {
 	// machine (a localhost peer with a public Host header); callers here use bearer tokens, which a
 	// browser holds no ambient copy of, so DNS rebinding gets an attacker nothing.
 	handler := sdk.NewStreamableHTTPHandler(func(req *http.Request) *sdk.Server {
-		name, _ := req.Context().Value(tokenKey{}).(string)
-		return m.mcpServer(auth.User{Username: "mcp:" + name, DisplayName: "MCP 令牌 " + name, Role: "viewer"})
+		user, _ := req.Context().Value(tokenKey{}).(auth.User)
+		return m.mcpServer(user)
 	}, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
 	serve := func(w http.ResponseWriter, req *http.Request) {
-		name, ok := m.authenticate(w, req)
+		user, ok := m.authenticate(w, req)
 		if !ok {
 			return
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, 1<<20)
-		handler.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), tokenKey{}, name)))
+		handler.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), tokenKey{}, user)))
 	}
 	for _, method := range []string{"POST", "GET", "DELETE"} {
 		r.HandlePublic(method+" "+endpointPath, serve)
@@ -57,11 +57,11 @@ func (m *Module) registerEndpoint(r *httpapi.Router) {
 }
 
 // authenticate checks the bearer token and answers 401 itself when it is not valid.
-func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (name string, ok bool) {
-	deny := func() (string, bool) {
+func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
+	deny := func() (auth.User, bool) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "mcp.unauthorized", "缺少或不正确的访问令牌")
-		return "", false
+		return auth.User{}, false
 	}
 	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
 	token = strings.TrimSpace(token)
@@ -70,16 +70,17 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (name stri
 	}
 	hash := sha256.Sum256([]byte(token))
 	var id int64
+	var name string
 	err := m.pool.QueryRow(r.Context(), `SELECT id, name FROM mcp_tokens WHERE token_hash = $1`, hash[:]).Scan(&id, &name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return deny()
 	}
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
-		return "", false
+		return auth.User{}, false
 	}
 	m.touch(r.Context(), id)
-	return name, true
+	return auth.User{ID: id, Username: "mcp:" + name, DisplayName: "MCP 令牌 " + name, Role: "viewer"}, true
 }
 
 // touch records every authenticated use of a token.
@@ -101,6 +102,8 @@ func (m *Module) offered() []agent.Tool {
 }
 
 func (m *Module) mcpServer(user auth.User) *sdk.Server {
+	tokenID := user.ID
+	user.ID = 0 // Tools still run as a synthetic viewer.
 	server := sdk.NewServer(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, &sdk.ServerOptions{
 		Instructions: "Picus 运维平台的工具。这里的工具都是只读的：只查询指标、日志、调用链、设备、事件和知识库，不会修改任何东西。",
 	})
@@ -119,6 +122,11 @@ func (m *Module) mcpServer(user auth.User) *sdk.Server {
 			}
 			ctx, cancel := context.WithTimeout(ctx, serveCallLimit)
 			defer cancel()
+			switch t.Name {
+			case "log_overview", "get_rca_candidates", "log_samples":
+				// Keep MCP token scopes apart from persisted run IDs.
+				ctx = agent.WithRunID(ctx, -tokenID)
+			}
 			res, err := t.Run(ctx, user, args)
 			var ue *agent.UserError
 			switch {

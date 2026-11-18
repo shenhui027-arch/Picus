@@ -107,7 +107,7 @@ func (t *toolset) traceErrorSummary() agent.Tool {
 func (t *toolset) getRCACandidates() agent.Tool {
 	return tool("get_rca_candidates",
 		brief("要知道一次告警最可能是哪个下游依赖导致时用：合并指标、调用链和日志，返回带支持与反证的根因候选。", agent.RoleInvestigation),
-		"从告警服务出发，合并指标异常起点、调用链终止错误与自耗时、受影响范围的日志模板，按确定性规则列出根因候选、各信号名次、支持与反证、被排除对象和盲区。任何一路不可用都列为未知，不当作正常。候选的 template_ids 可直接交给本次运行的 log_samples，trace_ids 可交给 get_trace。先尝试推翻首位候选，再决定结论。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runRCACandidates)
+		"从告警服务出发，合并指标异常起点、调用链终止错误与自耗时、受影响范围的日志模板，按确定性规则列出根因候选、各信号名次、支持与反证、被排除对象和盲区。任何一路不可用都列为未知，不当作正常。候选的 sample_refs 可直接交给本次运行的 log_samples，trace_ids 可交给 get_trace。先尝试推翻首位候选，再决定结论。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runRCACandidates)
 }
 
 type rcaMetricOutput struct {
@@ -1080,6 +1080,7 @@ type rcaEvidenceOutput struct {
 	Text        string   `json:"text"`
 	TraceIDs    []string `json:"trace_ids,omitempty"`
 	TemplateIDs []string `json:"template_ids,omitempty"`
+	SampleRefs  []string `json:"sample_refs,omitempty"`
 	Query       string   `json:"query,omitempty"`
 }
 
@@ -1327,6 +1328,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	if logErr == nil {
 		logs, logErr = t.readLogOverview(ctx, user, fault, scope, baseline)
 	}
+	sampleRefs := make(map[string]string, len(logs.Templates))
 	if logErr != nil {
 		in.Unchecked = append(in.Unchecked, "日志不可用："+logErr.Error())
 	} else {
@@ -1358,6 +1360,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 				at = time.Unix(0, ns)
 			}
 			o.Templates = append(o.Templates, rca.LogSignal{ID: row.ID, Change: row.Change, Level: row.Level, Lines: int(row.Count), FirstSeen: at, Text: row.Template})
+			sampleRefs[row.ID] = row.SampleRef
 		}
 		for _, row := range logs.Unmerged {
 			if row.Count > 0 {
@@ -1388,7 +1391,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		}
 	}
 	answer := rca.Rank(in)
-	out := t.rcaCandidates(answer, in, fault)
+	out := t.rcaCandidates(answer, in, fault, sampleRefs)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -1423,7 +1426,7 @@ func (t *toolset) rcaRecurring(metrics []rca.MetricOnset) *rcaRecurringOutput {
 }
 
 // Caller-observed failures also belong to the callee, so its inbound caller metrics can describe its recurrence.
-func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) rcaCandidatesOutput {
+func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, sampleRefs map[string]string) rcaCandidatesOutput {
 	out := rcaCandidatesOutput{
 		Verdict: answer.Verdict, AlertService: in.Alert, AlertAt: t.formatTime(in.AlertAt), Window: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
 		Candidates: []rcaCandidateOutput{}, Affected: append([]string{}, answer.Affected...), Excluded: []rcaExcludedOutput{},
@@ -1576,7 +1579,14 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) r
 			}
 		}
 		for _, e := range supports {
-			row.Supports = append(row.Supports, rcaEvidenceOutput{e.Signal, e.Text, rcaExampleIDs(e.TraceIDs), append([]string{}, e.TemplateIDs...), e.Query})
+			refs := make([]string, len(e.TemplateIDs))
+			for i, id := range e.TemplateIDs {
+				refs[i] = sampleRefs[id]
+			}
+			row.Supports = append(row.Supports, rcaEvidenceOutput{
+				Signal: e.Signal, Text: e.Text, TraceIDs: rcaExampleIDs(e.TraceIDs),
+				TemplateIDs: slices.Clone(e.TemplateIDs), SampleRefs: refs, Query: e.Query,
+			})
 		}
 		againstRows := c.Against
 		if insufficientBaseline {

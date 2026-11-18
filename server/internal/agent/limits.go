@@ -8,8 +8,8 @@ import (
 
 // DefaultLimits gives the limits of a run of the given kind. Chat answers a person who is waiting,
 // so it is held shorter; an investigation runs in the background and may dig further; a workflow
-// step has at most fifteen minutes. There is no cap on turns or calls: the total time is what stops
-// a run, beside the final tool sent back too often. Every tool only queries, and a query gets a minute. Tool results are kept to a dozen KB or so because local models often
+// step has at most fifteen minutes. A run also has a shared tool budget. Tool calls get up to a
+// minute. Tool results are kept to a dozen KB or so because local models often
 // have small context windows and a single oversized log query would otherwise crowd out everything
 // else.
 func DefaultLimits(kind string) Limits {
@@ -39,6 +39,11 @@ func DefaultLimits(kind string) Limits {
 
 // toolTimeout is how long one tool call may take by default.
 const toolTimeout = time.Minute
+
+// Ongrid caps tool calls and HolmesGPT reserves its last model turn for an answer. Allow room
+// for Picus investigations with parallel calls and specialists, with one shared cap.
+const maxRunToolCalls = 96
+const finalTurnReserve = time.Minute
 
 // DefaultFinalRejections is how many calls of the final tool may be sent back unless set otherwise,
 // whatever the kind. A model that can correct itself fixes what Check names (a citation that does

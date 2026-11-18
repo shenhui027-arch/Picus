@@ -14,7 +14,7 @@ i18n:
 1. 用 `get_service_overview(service=<服务>)` 看最近 5 分钟的 `rps`、`error_rate`、`p99_seconds` 和 `instances`。同名服务按 `namespace`、`environment` 选定部署。
 2. 用 `query_promql` 查趋势。总请求每秒 T 用 `sum(rate(traces_spanmetrics_calls_total{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`。错误每秒 E 用同一查询加 `status_code="STATUS_CODE_ERROR"`。未设置的命名空间或环境用空值；不确定时先按这两个标签分组确认。按接口比较时，两边都用 `sum by (span_name)`。
 3. 错误率是 E/T，可用 `((E or (0 * T)) / T) and (T > 0)`（将 E、T 换成实际表达式）。同一时间点 T 有正值而 E 无序列时按零错误处理。T 有样本且为 0 是无流量，T 缺失或不可用是无数据，两者都不给错误率。先用错误率找起点，再结合错误每秒和请求量判断影响。
-4. 用 `log_overview` 对比起点前后等长的窗口，传 RFC3339 的 `start`、`end`、`baseline_start`、`baseline_end`，结束时间不超过现在。`service` 会扩展上下游；只看目标流时用已核实的 `selector`。查看先出现的模板和突增模板，用 `log_samples(id=<模板 ID>)` 取原文。
+4. 用 `log_overview` 对比起点前后等长的窗口，传 RFC3339 的 `start`、`end`、`baseline_start`、`baseline_end`，结束时间不超过现在。`service` 会扩展上下游；只看目标流时用已核实的 `selector`。查看先出现的模板和突增模板，用 `log_samples(ref=<sample_ref>)` 取原文。
 5. 日志有 `trace_id` 时用 `get_trace(trace_id=<ID>)` 查链路。否则在故障窗口用 `query_traces` 按 `service` 抽样，可加 `status=error`；服务与错误条件同落一个 span，入口成功而下游失败的链路可能漏掉，必要时去掉 `status` 或改查已知下游。结合链路顺序与 `get_topology(node=<服务>)` 核实影响范围。
 6. 用 `query_incidents` 的近期列表核对同期告警。发布时间由变更记录或人确认；用 `search_knowledge` 查已知处理办法。
 

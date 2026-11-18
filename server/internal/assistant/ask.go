@@ -96,7 +96,7 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 		m.abandon(turn, ctx.Err() != nil)
 		return AskResult{}, err
 	}
-	reply, err := m.run(ctx, asker, turn, in)
+	reply, err := m.run(ctx, asker, turn, asked, &in, nil)
 	if err != nil {
 		return AskResult{}, fmt.Errorf("store assistant reply: %w", err)
 	}

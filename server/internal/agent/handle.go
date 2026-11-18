@@ -15,34 +15,41 @@ const maxFullResult = 2 << 20
 // readResultBytes is the size of one read_result answer.
 const readResultBytes = 8 << 10
 
+// Leave room for page metadata, including offsets and the reference.
+const readResultBodyBytes = readResultBytes - 1024
+
 // split cuts a tool result into the items read_result pages over. The largest top-level array
-// of an object is used when it has at least two elements and the surrounding fields fit outside;
-// a top-level array is used as it is. Other results use lines or bounded chunks so long lines
-// remain reachable through paging. The first screen and read_result must pass the same outside.
+// of an object is used when it has at least two elements and its fields and an item fit a page.
+// Oversized elements and lines use bounded chunks so they remain reachable in full. The first
+// screen and read_result must pass the same outside.
 func split(content string, outside int) (before string, items []string, after string, mode string) {
-	text := func() (string, []string, string, string) {
-		items := strings.Split(content, "\n")
-		if items[len(items)-1] == "" {
-			items = items[:len(items)-1]
-		}
-		longest := 0
-		for _, item := range items {
-			longest = max(longest, len(item))
-		}
-		if len(items) != 1 && longest <= 4096 {
-			return "", items, "", "lines"
-		}
+	chunks := func() (string, []string, string, string) {
 		var chunks []string
 		for remaining := content; remaining != ""; {
 			chunk, _ := truncate(remaining, 4096)
 			// Escaping can expand a chunk; leave room for page metadata so it stays reachable whole.
-			for len(resultJSON(chunk)) > readResultBytes-1024 {
+			for len(resultJSON(chunk)) > readResultBodyBytes {
 				chunk, _ = truncate(chunk, len(chunk)/2)
 			}
 			chunks = append(chunks, chunk)
 			remaining = remaining[len(chunk):]
 		}
 		return "", chunks, "", "bytes"
+	}
+	text := func() (string, []string, string, string) {
+		lines := strings.Split(content, "\n")
+		if lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		if len(lines) == 1 {
+			return chunks()
+		}
+		for _, line := range lines {
+			if len(line) > 4096 || len(resultJSON(line)) > readResultBodyBytes {
+				return chunks()
+			}
+		}
+		return "", lines, "", "lines"
 	}
 	if !json.Valid([]byte(content)) {
 		return text()
@@ -54,7 +61,6 @@ func split(content string, outside int) (before string, items []string, after st
 		start := int(d.InputOffset()) - 1
 		end := len(strings.TrimRight(content, " \t\r\n"))
 		before, items, after = arrayParts(content, start, end)
-		return before, items, after, "items"
 	case json.Delim('{'):
 		largest := 0
 		for d.More() {
@@ -66,16 +72,33 @@ func split(content string, outside int) (before string, items []string, after st
 			}
 			end := int(d.InputOffset())
 			prefix, elements, suffix := arrayParts(content, end-len(value), end)
+			if len(elements) == 1 && len(elements[0]) > readResultBodyBytes {
+				return chunks()
+			}
 			if len(elements) >= 2 {
 				before, items, after = prefix, elements, suffix
 				largest = len(value)
 			}
 		}
-		if largest > 0 && len(before)+len(after) <= outside {
-			return before, items, after, "items"
+		if largest == 0 {
+			return text()
+		}
+	default:
+		return text()
+	}
+	surrounding := 0
+	if token == json.Delim('{') {
+		surrounding = len(before) + len(after)
+		if surrounding > outside || surrounding > readResultBodyBytes {
+			return chunks()
 		}
 	}
-	return text()
+	for _, item := range items {
+		if len(item)+surrounding > readResultBodyBytes {
+			return chunks()
+		}
+	}
+	return before, items, after, "items"
 }
 
 // arrayParts keeps the surrounding document verbatim; only whitespace between elements may
@@ -147,7 +170,7 @@ func resultJSON(value any) string {
 
 // page answers one read_result call over the full text of a result.
 func page(full string, ref string, offset int, contains string, max int, outside int) (content string, summary string) {
-	_, items, _, mode := split(full, outside)
+	before, items, after, mode := split(full, outside)
 	body := struct {
 		Ref        string            `json:"ref"`
 		Mode       string            `json:"mode"`
@@ -156,6 +179,7 @@ func page(full string, ref string, offset int, contains string, max int, outside
 		Offset     int               `json:"offset"`
 		Returned   int               `json:"returned"`
 		NextOffset *int              `json:"next_offset,omitempty"`
+		Context    json.RawMessage   `json:"context,omitempty"`
 		Items      []json.RawMessage `json:"items"`
 	}{Ref: ref, Mode: mode, Total: len(items), Offset: offset, Items: []json.RawMessage{}}
 	unit := resultUnit(mode)
@@ -175,6 +199,9 @@ func page(full string, ref string, offset int, contains string, max int, outside
 		offset = 0
 	}
 	body.Offset = offset
+	if offset == 0 && mode == "items" && strings.HasPrefix(strings.TrimSpace(before), "{") {
+		body.Context = json.RawMessage(before + after)
+	}
 	encode := func() string {
 		body.Returned = len(body.Items)
 		body.NextOffset = nil
@@ -193,27 +220,7 @@ func page(full string, ref string, offset int, contains string, max int, outside
 		if len(encode()) <= max {
 			continue
 		}
-		if len(body.Items) > 1 {
-			body.Items = body.Items[:len(body.Items)-1]
-			break
-		}
-		// A partial JSON value must become a string to keep the page itself valid JSON. Search
-		// the encoded size because quotes, control characters and metadata also use the budget.
-		marker := "…[这一" + unit + "已截断]"
-		best := json.RawMessage(resultJSON(marker))
-		low, high := 0, min(len(item), max)
-		for low <= high {
-			mid := low + (high-low)/2
-			cut, _ := truncate(item, mid)
-			body.Items[0] = json.RawMessage(resultJSON(cut + marker))
-			if len(encode()) <= max {
-				best = body.Items[0]
-				low = mid + 1
-			} else {
-				high = mid - 1
-			}
-		}
-		body.Items[0] = best
+		body.Items = body.Items[:len(body.Items)-1]
 		break
 	}
 	content = encode()
@@ -231,7 +238,7 @@ func page(full string, ref string, offset int, contains string, max int, outside
 func readResultSpec() llm.ToolSpec {
 	return llm.ToolSpec{
 		Name:        readResultToolName,
-		Description: "取回某次工具结果里没给全或已省略的部分：结果开头注明「结果未给全」，较早的结果被省略只留了摘要，或工具只给了「结论」而你确实需要明细时用。参数：ref 是那次调用的引用号（如 E3）；offset 从第几条、行或段开始，从 0 数（mode 为 items、lines 或 bytes）；contains 可选，只要包含这个关键字的条目、行或段。bytes 模式的段按原文顺序切分，无分隔符拼接即可还原原文。每次最多返回约 8 KB，next_offset 不为空时说明还有后续。",
+		Description: "取回某次工具结果里没给全或已省略的部分：结果开头注明「结果未给全」，较早的结果被省略只留了摘要，或工具只给了「结论」而你确实需要明细时用。参数：ref 是那次调用的引用号（如 E3）；offset 从第几条、行或段开始，从 0 数（mode 为 items、lines 或 bytes）；contains 可选，只要包含这个关键字的条目、行或段。对象按数组分页时，offset=0 的 context 保留外围字段，分页的数组在其中留空。bytes 模式的段按原文顺序切分，无分隔符拼接即可还原已保存的原文。每次最多返回约 8 KB，next_offset 不为空时说明还有后续。",
 		Schema:      json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"ref":{"type":"string"},"offset":{"type":"integer","minimum":0},"contains":{"type":"string"}},"required":["ref"]}`),
 	}
 }
