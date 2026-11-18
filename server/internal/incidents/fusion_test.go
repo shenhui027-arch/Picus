@@ -878,3 +878,29 @@ func TestReopenedAggregateJoinsTheCurrentFault(t *testing.T) {
 		t.Fatalf("reopened %d in group %d, fault group %d", again.ID, again.GroupID, down.GroupID)
 	}
 }
+
+// An incident the system resolved (its object removed) has ended: it is not concurrent with what
+// fires after.
+func TestSystemResolvedIncidentLeavesLaterWindows(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	now := time.Now()
+	e.mustSend(firing("ContainerRestarting", "fp1", now.Add(-6*time.Hour), "host", "node-1"))
+	old := e.incidentOf("ContainerRestarting", "node-1")
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.service.ResolveSystem(ctx, tx, old.ID, "对象已被删除", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.mustSend(firing("ErrorRate", "fp2", now, "service", "checkout"))
+	inc := e.incidentOf("ErrorRate", "checkout")
+	c, err := e.service.Concurrent(ctx, inc.ID, now.Add(time.Minute), now.Add(40*time.Minute), 30)
+	if err != nil || slices.ContainsFunc(c.Outside, func(it ConcurrentItem) bool { return it.ID == old.ID }) {
+		t.Fatalf("concurrent: %+v %v", c.Outside, err)
+	}
+}

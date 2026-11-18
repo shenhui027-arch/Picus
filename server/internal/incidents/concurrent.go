@@ -79,7 +79,18 @@ func Fold(cats []ConcurrentCategory, it ConcurrentItem) []ConcurrentCategory {
 }
 
 func categoryOf(it ConcurrentItem) Category {
-	c := Category{Rule: firstNonEmpty(it.Rule, ruleOf(it.Labels)), ObjectKind: it.ObjectKind}
+	c := Category{
+		Rule:       firstNonEmpty(it.Rule, ruleOf(it.Labels), strings.TrimSpace(it.Labels["source"])),
+		ObjectKind: firstNonEmpty(it.ObjectKind, strings.TrimSpace(it.Labels["restart_form"])),
+	}
+	// A restart incident's object key is form/host/name, or pod/cluster/namespace/pod/container.
+	if key := strings.Split(it.Labels["restart_object"], "/"); len(key) >= 3 {
+		c.Scope = key[1]
+		if key[0] == ObjectPod {
+			c.Scope = key[1] + "/" + key[2]
+		}
+		return c
+	}
 	parts := objectParts(it.Labels)
 	if c.ObjectKind == "" && len(parts) > 0 {
 		c.ObjectKind = parts[0].kind
