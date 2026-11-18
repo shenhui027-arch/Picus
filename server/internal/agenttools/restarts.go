@@ -36,13 +36,14 @@ const restartsSchema = `{
 func (t *toolset) getRestarts() agent.Tool {
 	return tool("get_restarts",
 		brief("要确认服务、容器、Pod 或进程在某段时间里是否挂过、被自动拉起过时用：返回重启记录（挂掉时间、拉起时间、原因）；不说明现在是否在运行。"),
-		"查询重启记录：systemd 服务、容器、Kubernetes Pod 的容器和没有守护者的监听进程，每次挂掉又被拉起（或被放弃拉起）都有一条，"+
-			"即使几秒内就恢复了。每条有挂掉时间 down_at、拉起时间 up_at、中断时长、原因 reason（exit-code 非零退出、signal 被信号终止、core-dump、"+
+		"查询重启记录：systemd 服务、容器、Kubernetes Pod 的容器和没有守护者的监听进程，可查询停止和拉起记录，"+
+			"即使几秒内就恢复了。记录可包含挂掉时间 down_at、拉起时间 up_at、中断时长、原因 reason（exit-code 非零退出、signal 被信号终止、core-dump、"+
 			"oom-kill、watchdog、timeout、start-limit-hit 被放弃拉起、success 正常退出、stopped 被停止）、退出码与信号、触发方式 trigger（auto 自动拉起、"+
 			"manual 人为、unknown）、累计次数、来源 source（passive 被动观察、hook 钩子、backfill 补记、kube）和精度 precision（exact、"+
 			"down_upper_bound 挂掉时间只是上界、count_only 只看到次数变化）。coverage 说明这段时间是否在观察中，through 是已追平的时间：observed 时没有记录可确认截至 through 没有重启；"+
 			"partial 或 unobservable 时没有记录不代表没有重启，missing 列出哪台主机的哪种对象看不到、为什么。"+
-			"这是过去的中断记录，不是当前状态：挂掉后还没被拉起的那次可能还没有记录，所以最后一条是拉起、之后没有新记录，都不能说明它现在在运行；现状用指标、存活检查或服务状态确认。"+
+			"遇到服务级或无主机的宕机告警，可省略 host，把服务名或实例名填到 name，在所有 Edge 的记录里按名称子串查找。记录可能只有停止时间（尚未拉起），停止方式看 reason、退出码和信号。"+
+			"当前运行状态用指标、存活检查或服务状态确认。"+
 			"何时用：告警或故障时间附近，确认相关服务是否崩溃重启过（重启快的话指标和存活检查可能看不出）。",
 		restartsSchema, t.runRestarts)
 }

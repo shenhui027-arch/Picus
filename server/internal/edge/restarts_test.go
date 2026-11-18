@@ -218,10 +218,12 @@ func TestContainerEvents(t *testing.T) {
 		!sameTime(got[0].DownAt, at(10*time.Millisecond)) || !sameTime(got[0].UpAt, at(600*time.Millisecond)) || got[0].Name != "web" {
 		t.Errorf("kill + policy: %+v", got)
 	}
-	// docker restart: a person's.
+	// docker restart: a person's. The stop is recorded at once, before the container is back (an
+	// investigation may run in between), and the start completes it with the same down time.
 	got = feed(ev("kill", "c1", 0, map[string]string{"signal": "15"}), ev("die", "c1", time.Second, map[string]string{"exitCode": "0"}),
 		ev("stop", "c1", time.Second, nil), ev("start", "c1", 2*time.Second, nil), ev("restart", "c1", 2*time.Second, nil))
-	if len(got) != 1 || got[0].Trigger != edgeproto.TriggerManual {
+	if len(got) != 2 || got[0].UpAt != nil || got[0].Trigger != edgeproto.TriggerManual || got[0].Reason != edgeproto.ReasonStopped ||
+		!sameTime(got[1].DownAt, at(time.Second)) || !sameTime(got[1].UpAt, at(2*time.Second)) || got[1].Trigger != edgeproto.TriggerManual {
 		t.Errorf("docker restart: %+v", got)
 	}
 	// OOM.

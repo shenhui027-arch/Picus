@@ -177,6 +177,7 @@ func (a *Agent) defaults() {
 			return collectTopology(ctx, containers, &a.outcomes), nil
 		}
 		a.restarts = newRestartLog()
+		a.outcomes.factsChanged = make(chan struct{}, 1)
 		a.restarts.outcomes = &a.outcomes
 		a.methods[edgeproto.MethodRestartsList] = a.restarts.method
 	}
@@ -381,8 +382,8 @@ func withoutURL(err error) error {
 	return err
 }
 
-// sendLoop writes hello, facts and heartbeat, then heartbeats and facts on their timers. It
-// returns nil only when ctx ends.
+// sendLoop writes hello, facts and heartbeat, then reports on timers and capability changes.
+// It returns nil only when ctx ends.
 func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) error {
 	sendFacts := func() error {
 		facts, err := CollectFacts(ctx)
@@ -441,10 +442,12 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 			if err := sendHeartbeat(); err != nil {
 				return ctxOr(ctx, err)
 			}
+			continue
 		case <-fc.C:
-			if err := sendFacts(); err != nil {
-				return ctxOr(ctx, err)
-			}
+		case <-a.outcomes.factsChanged:
+		}
+		if err := sendFacts(); err != nil {
+			return ctxOr(ctx, err)
 		}
 	}
 }

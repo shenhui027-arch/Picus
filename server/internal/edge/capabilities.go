@@ -11,8 +11,9 @@ import (
 
 // outcomes holds the latest actual result of each capability, noted where the work is done.
 type outcomes struct {
-	mu sync.Mutex
-	m  map[string]outcome
+	mu           sync.Mutex
+	m            map[string]outcome
+	factsChanged chan struct{}
 }
 
 type outcome struct{ state, reason, detail string }
@@ -31,7 +32,14 @@ func (o *outcomes) fail(name, state, reason, detail string) {
 	if o.m == nil {
 		o.m = make(map[string]outcome)
 	}
+	prev, observed := o.m[name]
 	o.m[name] = outcome{state, reason, firstLine(detail)}
+	if (name == edgeproto.CapRestartsContainers || name == edgeproto.CapRestartsSystemd) && (observed && prev.state == "") != (state == "") {
+		select {
+		case o.factsChanged <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // capabilities overlays actual failures on the owner's grants and existing host checks.
@@ -118,11 +126,12 @@ func (a *Agent) capabilities(info ContainerInfo) []edgeproto.Capability {
 	report := all[:0]
 	for _, c := range all {
 		result, observed := a.outcomes.m[c.Name]
-		if !observed && (c.Name == edgeproto.CapRestartsSystemd || c.Name == edgeproto.CapRestartsContainers) {
-			continue
-		}
-		if c.Granted && result.state != "" {
-			c.State, c.Reason, c.Detail = result.state, result.reason, result.detail
+		if c.Granted {
+			if !observed && (c.Name == edgeproto.CapRestartsSystemd || c.Name == edgeproto.CapRestartsContainers) {
+				c.State, c.Reason = edgeproto.StateUnavailable, edgeproto.ReasonTemporaryFailure
+			} else if result.state != "" {
+				c.State, c.Reason, c.Detail = result.state, result.reason, result.detail
+			}
 		}
 		report = append(report, c)
 	}

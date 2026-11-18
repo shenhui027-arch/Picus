@@ -35,8 +35,12 @@ func TestCapabilitiesOfSamples(t *testing.T) {
 	} {
 		t.Run(sample, func(t *testing.T) {
 			got := sampleCapabilities(t, sample, nil)
-			if len(got) != 10 {
-				t.Errorf("%d capabilities, want the 10 that need no observer", len(got))
+			if len(got) != 12 {
+				t.Errorf("%d capabilities, want 12", len(got))
+			}
+			// An observer not started yet is reported unavailable, not left out.
+			if c := got[edgeproto.CapRestartsContainers]; c.Granted && c.State != edgeproto.StateUnavailable {
+				t.Errorf("container restarts before the observer = %+v", c)
 			}
 			for name, w := range expect {
 				if c := got[name]; c.State != w.state || c.Reason != w.reason {
