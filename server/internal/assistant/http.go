@@ -267,13 +267,6 @@ func (m *Module) step(w http.ResponseWriter, r *http.Request, user auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": publicStep(step)})
 }
 
-// Thinking states of a model step, as GET /steps/{id}/thinking gives them.
-const (
-	thinkingSaved    = "saved"     // the text is given
-	thinkingNotSaved = "not_saved" // too large to keep, or the turn kept none: nothing is stored
-	thinkingHidden   = "hidden"    // the service gave its thinking only in a form people cannot read
-)
-
 // stepThinking gives the stored thinking text of one model turn of the user's own conversation, on
 // request: it is in no list, and its opaque state never leaves the server.
 func (m *Module) stepThinking(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -282,12 +275,12 @@ func (m *Module) stepThinking(w http.ResponseWriter, r *http.Request, user auth.
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
 		return
 	}
-	var text *string
-	var withState bool
-	err = m.pool.QueryRow(r.Context(), `SELECT s.reasoning_text, s.reasoning_state IS NOT NULL FROM agent_steps s
+	ctx := r.Context()
+	var runID int64
+	err = m.pool.QueryRow(ctx, `SELECT s.run_id FROM agent_steps s
 		WHERE s.id = $1 AND s.kind = 'model' AND EXISTS (
 			SELECT 1 FROM assistant_messages m JOIN assistant_conversations c ON c.id = m.conversation_id
-			WHERE m.run_id = s.run_id AND c.user_id = $2)`, id, user.ID).Scan(&text, &withState)
+			WHERE m.run_id = s.run_id AND c.user_id = $2)`, id, user.ID).Scan(&runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
 		return
@@ -296,14 +289,16 @@ func (m *Module) stepThinking(w http.ResponseWriter, r *http.Request, user auth.
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	switch {
-	case text != nil && *text != "":
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"state": thinkingSaved, "text": *text})
-	case withState:
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"state": thinkingHidden, "text": ""})
-	default:
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"state": thinkingNotSaved, "text": ""})
+	thinking, err := m.runner.RunThinking(ctx, runID, id)
+	if errors.Is(err, agent.ErrNoStep) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
+		return
 	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, thinking)
 }
 
 func (m *Module) rename(w http.ResponseWriter, r *http.Request, user auth.User) {

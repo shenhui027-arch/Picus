@@ -33,6 +33,8 @@ export interface Step {
   usage?: StepUsage;
   /** Model steps: how many times the call was sent again after a passing failure or an empty answer. */
   retries?: number;
+  /** A model step with stored thinking, fetched on request (the usage may not count its tokens). */
+  thought?: boolean;
 }
 
 /** A model call about to be sent again; mirrors `agent.Retry` on the server. */

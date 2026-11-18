@@ -311,6 +311,8 @@ type Step struct {
 	// Redacted is how many credentials were masked in what the tool returned, before the model read
 	// it and before it was stored (package redact).
 	Redacted int `json:"redacted,omitempty"`
+	// Thought only reports whether a model step has stored thinking. Its text is fetched on demand.
+	Thought bool `json:"thought,omitempty"`
 	// Reasoning is the thinking of a model step as stored (nil when there was none or it was too
 	// large to keep); loaded by Engine.Step only. It never leaves the server: no JSON, no logs.
 	Reasoning *llm.Reasoning `json:"-"`

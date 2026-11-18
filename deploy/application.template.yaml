@@ -65,6 +65,10 @@ topology:
     snmp: 0s
     devices: 0s
 
+approval:
+  # 单人环境可开启。开启后可以审批自己提出的请求，审批记录和审计会标记为自批。
+  allow_self_approval: false
+
 terminal:
   # 会话连续这么久没有键盘输入就自动结束。
   idle_timeout: 10m
