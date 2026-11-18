@@ -1,37 +1,52 @@
 import { Sparkles } from 'lucide-react';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import { assistantDock, useAssistantDock } from '../lib/assistantDock';
+import { DrawerShellHeader, ErrorBoundary, lazyRetry } from './ErrorBoundary';
 
 // The conversation view loads with the first opening, not with the shell.
-const DockPanel = lazy(() => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel })));
+const DockPanel = lazyRetry<{ open: boolean; onClose: () => void }>(() => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel })));
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 const shortcut = isMac ? 'Meta+I' : 'Control+I';
 
-/** The assistant page is the assistant: there the drawer stays shut and its entry hidden, so one conversation is not open twice. */
+/** The assistant page is the assistant: there the drawer stays shut, so one conversation is not open twice. */
 function onAssistantPage(pathname: string) {
   return pathname === '/assistant' || pathname.startsWith('/assistant/');
 }
 
-/** The sidebar's way in: a quiet input-like bar with the shortcut on its right. */
+/** The sidebar's way in: a quiet input-like bar with the shortcut on its right. Stays mounted on `/assistant` so the sidebar never jumps. */
 export function AssistantEntry() {
   const { t } = useTranslation();
   const { open } = useAssistantDock();
   const { pathname } = useLocation();
-  if (onAssistantPage(pathname)) return null;
+  const onPage = onAssistantPage(pathname);
+  const active = open || onPage;
   return (
     <button
       type="button"
-      aria-expanded={open}
+      data-assistant-trigger
+      aria-expanded={onPage ? undefined : open}
       aria-keyshortcuts={shortcut}
-      onClick={() => assistantDock.toggle()}
-      className="group flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-panel/50 pl-2.5 pr-1.5 text-left text-[13px] text-dim motion-fast transition-colors hover:border-line-strong hover:bg-panel hover:text-muted aria-expanded:border-accent-fg/30 aria-expanded:bg-accent-soft aria-expanded:text-accent-text"
+      onClick={() => {
+        if (onPage) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
+        else assistantDock.toggle();
+      }}
+      className={`group flex h-8 shrink-0 items-center gap-2 rounded-lg border pl-2.5 pr-1.5 text-left text-[13px] motion-fast transition-colors ${
+        active
+          ? 'border-accent-fg/30 bg-accent-soft text-accent-text'
+          : 'border-line bg-panel/50 text-dim hover:border-line-strong hover:bg-panel hover:text-muted'
+      }`}
     >
       <Sparkles size={14} aria-hidden className="shrink-0 text-accent-fg" />
       <span className="min-w-0 flex-1 truncate">{t('assistantDock.entry')}</span>
-      <kbd aria-hidden className="rounded border border-line bg-bg/60 px-1 font-mono text-[10.5px] leading-4 text-dim motion-fast transition-colors group-aria-expanded:border-accent-fg/25 group-aria-expanded:text-accent-text">
+      <kbd
+        aria-hidden
+        className={`rounded border bg-bg/60 px-1 font-mono text-[10.5px] leading-4 motion-fast transition-colors ${
+          active ? 'border-accent-fg/25 text-accent-text' : 'border-line text-dim'
+        }`}
+      >
         {isMac ? '⌘' : 'Ctrl'} I
       </kbd>
     </button>
@@ -67,7 +82,8 @@ export function AssistantDrawer() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.isComposing || event.shiftKey || event.altKey || (event.key.toLowerCase() !== 'i' && event.code !== 'KeyI')) return;
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || (event.key.toLowerCase() !== 'i' && event.code !== 'KeyI')) return;
+      if ((event.target as Element | null)?.closest?.('.xterm')) return;
       // A modal dialog is open (Radix locks the page's pointer events): the shortcut is not for the page behind it.
       if (document.body.style.pointerEvents === 'none') return;
       if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
@@ -89,11 +105,14 @@ export function AssistantDrawer() {
       if (active instanceof HTMLElement && !aside?.contains(active)) returnRef.current = active;
     } else if (aside && active instanceof HTMLElement && aside.contains(active)) {
       const target = returnRef.current;
+      const fallback = document.querySelector<HTMLElement>('[data-assistant-trigger], [data-nav-trigger]');
       if (target?.isConnected) target.focus({ preventScroll: true });
+      else if (fallback) fallback.focus({ preventScroll: true });
       else active.blur();
     }
   }, [open]);
 
+  const close = () => assistantDock.close();
   if (!mounted) return null;
   return (
     <div
@@ -112,16 +131,25 @@ export function AssistantDrawer() {
           // Escape that an open menu, popover or tooltip took is theirs.
           if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
           event.preventDefault();
-          assistantDock.close();
+          close();
         }}
         onAnimationEnd={event => {
           if (event.target === event.currentTarget && event.animationName.startsWith('dock-out')) setShown(false);
         }}
         className="assistant-dock flex h-full w-[min(440px,100vw)] flex-col border-l border-panel-2 bg-bg outline-none max-dock:shadow-2xl max-dock:shadow-black/60 dock:w-[440px]"
       >
-        <Suspense fallback={null}>
-          <DockPanel open={open} onClose={() => assistantDock.close()} />
-        </Suspense>
+        <ErrorBoundary variant="drawer" resetKey={pathname} onClose={close}>
+          <Suspense
+            fallback={
+              <>
+                <DrawerShellHeader onClose={close} />
+                <p role="status" className="px-4 py-5 text-[13px] text-muted">{t('loading')}</p>
+              </>
+            }
+          >
+            <DockPanel open={open} onClose={close} />
+          </Suspense>
+        </ErrorBoundary>
       </aside>
     </div>
   );
