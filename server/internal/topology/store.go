@@ -17,9 +17,10 @@ import (
 )
 
 var (
-	errNotFound  = errors.New("not found")
-	errExists    = errors.New("already exists")
-	errNameTaken = errors.New("name taken")
+	errNotFound    = errors.New("not found")
+	errExists      = errors.New("already exists")
+	errNameTaken   = errors.New("name taken")
+	errNodeManaged = errors.New("node is managed")
 )
 
 type store struct {
@@ -202,17 +203,41 @@ func (s *store) createNode(ctx context.Context, actor, kind, name string, attrs 
 	return id, err
 }
 
-func (s *store) deleteNode(ctx context.Context, actor string, id int64) error {
-	return s.inTx(ctx, func(tx pgx.Tx) error {
-		var kind, name string
-		err := tx.QueryRow(ctx, `DELETE FROM topology_nodes WHERE id = $1 RETURNING kind, name`, id).Scan(&kind, &name)
+func (m *Module) deleteNode(ctx context.Context, actor string, id int64) error {
+	return m.store.inTx(ctx, func(tx pgx.Tx) error {
+		n := nodeRow{ID: id}
+		o := presenceObject{object: nodeObject(id), nodeID: id}
+		err := tx.QueryRow(ctx,
+			`SELECT n.kind, n.key, COALESCE(n.owner_id, 0), n.name, n.attrs, n.manual, COALESCE(p.state, '')
+			 FROM topology_nodes n LEFT JOIN topology_presence p ON p.object = $2 WHERE n.id = $1`, id, o.object).
+			Scan(&n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual, &o.state)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
-		return auth.AuditIn(ctx, tx, actor, "topology.node.delete", fmt.Sprintf("topology_node/%d %s %s", id, kind, name))
+		if attrInt(n.Attrs, discover.AttrDeviceID) > 0 {
+			return errNodeManaged
+		}
+
+		o.name = n.Name
+		batch := &pgx.Batch{}
+		if n.Manual {
+			batch.Queue(`DELETE FROM topology_nodes WHERE id = $1`, id)
+			if o.state != "" {
+				batch.Queue(`INSERT INTO topology_presence_changes (object, node_id, name, from_state, to_state, actor)
+					VALUES ($1, $2, $3, $4, 'removed', $5)`, o.object, id, o.name, o.state, actor)
+				batch.Queue(`DELETE FROM topology_presence WHERE object = $1`, o.object)
+			}
+		} else {
+			g := &graph{nodes: map[int64]*gnode{id: {row: &n}}}
+			queueRemoval(batch, g, o, actor)
+		}
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return err
+		}
+		return auth.AuditIn(ctx, tx, actor, "topology.node.delete", fmt.Sprintf("topology_node/%d %s %s", id, n.Kind, n.Name))
 	})
 }
 
@@ -500,14 +525,18 @@ func (s *store) lastFinished(ctx context.Context) (*time.Time, error) {
 }
 
 // markSNMP records the outcome of this round's poll of the network devices in ids.
-func (s *store) markSNMP(ctx context.Context, ids []int64, profileID int64, reason string) error {
+func (s *store) markSNMP(ctx context.Context, ids []int64, profileID int64, problem *reason) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	var code string
+	if problem != nil {
+		code = problem.Code
+	}
 	_, err := s.pool.Exec(ctx,
 		`UPDATE topology_nodes SET attrs = jsonb_set(attrs, '{snmp}',
-		 COALESCE(attrs->'snmp', '{}'::jsonb) || jsonb_build_object($3::text, jsonb_build_object('ok', $2::text = '', 'error', $2::text)))
-		 WHERE id = ANY($1)`, ids, reason, strconv.FormatInt(profileID, 10))
+		 COALESCE(attrs->'snmp', '{}'::jsonb) || jsonb_build_object($2::text, jsonb_build_object('ok', $3::boolean, 'reason_code', $4::text)))
+		 WHERE id = ANY($1)`, ids, strconv.FormatInt(profileID, 10), problem == nil, code)
 	return err
 }
 

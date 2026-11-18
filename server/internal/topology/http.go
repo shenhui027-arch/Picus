@@ -509,18 +509,17 @@ func tone(v, warn, bad float64) string {
 }
 
 func newImpactCounts() map[string]int {
-	return map[string]int{"service": 0, "workload": 0, "application": 0, "middleware": 0, "host": 0, "total": 0}
+	counts := map[string]int{"total": 0}
+	for _, kind := range discover.Kinds {
+		counts[string(kind)] = 0
+	}
+	return counts
 }
 
 // impactBucket is the figure an affected node of kind is counted under; "" for none.
 func impactBucket(kind string) string {
-	switch kind {
-	case "service", "workload", "application", "host":
+	if kinds[kind] {
 		return kind
-	case "middleware", "external":
-		return "middleware"
-	case "container", "network_device":
-		return "host"
 	}
 	return ""
 }
@@ -556,8 +555,8 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 		items = append(items, itemView{peerOf(n), item.hops, item.via, item.path, names, item.stale, item.redundant})
 		if bucket := impactBucket(n.kind()); bucket != "" {
 			counts[bucket]++
+			counts["total"]++
 		}
-		counts["total"]++
 		for _, e := range item.edges {
 			if !seenEdge[e] {
 				seenEdge[e] = true
@@ -615,14 +614,16 @@ func (m *Module) deleteNodeHandler(w http.ResponseWriter, r *http.Request, user 
 	if !ok {
 		return
 	}
-	if err := m.store.deleteNode(r.Context(), user.Username, id); errors.Is(err, errNotFound) {
+	switch err := m.deleteNode(r.Context(), user.Username, id); {
+	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.node_not_found", "节点不存在，可能已被删除")
-		return
-	} else if err != nil {
+	case errors.Is(err, errNodeManaged):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "topology.node_managed", "不能删除已纳管的节点")
+	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 type edgeRequest struct {

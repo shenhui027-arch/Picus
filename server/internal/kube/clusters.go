@@ -435,11 +435,7 @@ func (m *Module) rbacManifest(w http.ResponseWriter, _ *http.Request, _ auth.Use
 // rbacYAML is the least a cluster has to grant: a ServiceAccount, a ClusterRole that may get and list
 // exactly what the console shows (no secrets, no configmaps, no write verbs, no
 // pods/exec), the binding, and a long-lived token Secret for the account.
-const rbacYAML = `# Picus 只读接入所需的最小权限。
-# 只有 get / list，不含 secrets、configmaps，也不含任何写权限（create / update / patch / delete / exec）。
-# 需要集群级的 list（ClusterRole + ClusterRoleBinding）；只有命名空间权限的账号无法使用。
-# pods/log 只用于查看 Pod 日志，不需要时可以删掉。
-apiVersion: v1
+const rbacYAML = `apiVersion: v1
 kind: Namespace
 metadata:
   name: picus

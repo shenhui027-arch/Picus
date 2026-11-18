@@ -36,7 +36,7 @@ var sources = []string{string(discover.SourceTraces), string(discover.SourceDevi
 // for the console. cluster_unreachable carries package kube's reason as params: "reason" (its
 // code) plus that reason's own parameters.
 type failure struct {
-	Code   string         `json:"code"` // edge_outdated, edge_busy, device_offline, device_missing, upstream_unreachable, no_responders, cluster_unreachable, failed
+	Code   string         `json:"code"`
 	Detail string         `json:"detail"`
 	Params map[string]any `json:"params,omitempty"`
 }
@@ -168,21 +168,30 @@ func (m *Module) record(ctx context.Context, source, scope, label string, fn fun
 		}
 		return
 	}
+	snmp := source == string(discover.SourceSNMP)
 	result, err := func() (result outcome, err error) {
 		defer func() {
 			if r := recover(); r != nil {
 				m.log.Error("topology source panicked", "source", source, "scope", scope, "panic", r)
-				err = fail("failed", "internal error")
+				if snmp {
+					err = fail("internal", "")
+				} else {
+					err = fail("failed", "internal error")
+				}
 			}
 		}()
 		return fn(ctx)
 	}()
 	var f *failure
-	if err != nil && !errors.As(err, &f) {
+	if err != nil && (!errors.As(err, &f) || (snmp && f.Code == "failed")) {
 		if ctx.Err() == nil {
 			m.log.Error("topology source failed", "source", source, "scope", scope, "error", err)
 		}
-		f = &failure{Code: "failed", Detail: err.Error()}
+		if snmp {
+			f = &failure{Code: "internal"}
+		} else {
+			f = &failure{Code: "failed", Detail: err.Error()}
+		}
 	}
 	// The outcome is stored even when the round is being cancelled, so the page does not show a run that never ends.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
@@ -578,19 +587,19 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 	}
 	skipped := map[string]bool{}
 	// Only a complete probe can establish that a previously known device stopped answering.
-	markFailing := func(walkedOK map[string]bool, failed map[string]string) error {
+	markFailing := func(walkedOK, failed map[string]bool) error {
 		for address, id := range known {
 			if walkedOK[address] || skipped[address] {
 				continue
 			}
-			detail, walkFailed := failed[address]
-			if !walkFailed {
+			code := "snmp_walk_failed"
+			if !failed[address] {
 				if !probed || probe.Truncated {
 					continue
 				}
-				detail = "no answer to the probe"
+				code = "snmp_no_probe_answer"
 			}
-			if err := m.store.markSNMP(ctx, []int64{id}, p.ID, detail); err != nil {
+			if err := m.store.markSNMP(ctx, []int64{id}, p.ID, because(code, nil)); err != nil {
 				return err
 			}
 		}
@@ -622,7 +631,7 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 	wg.Wait()
 
 	var good []edgeproto.SNMPDevice
-	failed := map[string]string{}
+	failed := map[string]bool{}
 	for _, r := range results {
 		if r.err != nil {
 			var f *failure
@@ -631,8 +640,9 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 				notes = append(notes, discover.Note{Code: "walk_skipped", Params: map[string]any{"address": r.device.Address, "reason": f.Code}})
 				continue
 			}
-			failed[r.device.Address] = r.err.Error()
-			notes = append(notes, discover.Note{Code: "walk_failed", Params: map[string]any{"address": r.device.Address, "detail": r.err.Error()}})
+			failed[r.device.Address] = true
+			m.log.Debug("SNMP walk failed", "profile_id", p.ID, "address", r.device.Address, "error", r.err)
+			notes = append(notes, discover.Note{Code: "walk_failed", Params: map[string]any{"address": r.device.Address}})
 			continue
 		}
 		good = append(good, r.device)
@@ -642,7 +652,7 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 			return outcome{}, err
 		}
 		if len(failed) > 0 {
-			return outcome{notes: notes}, fail("failed", "every walk failed")
+			return outcome{notes: notes}, fail("snmp_walks_failed", "")
 		}
 		return outcome{notes: notes}, nil
 	}
@@ -664,7 +674,7 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 			okIDs = append(okIDs, res.ids[n.Ref])
 		}
 	}
-	if err := m.store.markSNMP(ctx, okIDs, p.ID, ""); err != nil {
+	if err := m.store.markSNMP(ctx, okIDs, p.ID, nil); err != nil {
 		return outcome{}, err
 	}
 	if err := markFailing(walkedOK, failed); err != nil {

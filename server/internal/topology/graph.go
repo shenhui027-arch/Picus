@@ -505,17 +505,23 @@ func snmpStatus(attrs map[string]any) (string, *reason) {
 	if len(polls) == 0 {
 		return statusUnknown, nil
 	}
-	var detail string
+	walkFailed := false
 	for _, raw := range polls {
 		poll, _ := raw.(map[string]any)
 		if ok, _ := poll["ok"].(bool); ok {
 			return statusOK, nil
 		}
-		if detail == "" {
-			detail, _ = poll["error"].(string)
+		code, _ := poll["reason_code"].(string)
+		// Older polls stored the probe outcome as text. Other old details are untrusted.
+		if code == "snmp_no_probe_answer" || (code == "" && poll["error"] == "no answer to the probe") {
+			continue
 		}
+		walkFailed = true
 	}
-	return statusOffline, because("snmp_failed", map[string]any{"detail": detail})
+	if walkFailed {
+		return statusOffline, because("snmp_walk_failed", map[string]any{"detail": "未能读取设备的 SNMP 数据"})
+	}
+	return statusOffline, because("snmp_no_probe_answer", nil)
 }
 
 // attrInt reads a whole number from attrs, which come back from JSONB as float64.
