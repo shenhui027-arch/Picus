@@ -20,6 +20,7 @@
     "title": "About this platform",
     "loading": "Loading system information",
     "failed": "Couldn't load system information",
+    "retry": "Retry",
     "product": "Product",
     "version": "Version",
     "site": "Site",

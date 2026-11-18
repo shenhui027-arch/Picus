@@ -3,6 +3,7 @@
   "loading": "正在讀取使用者",
   "failed": "使用者讀取失敗",
   "retry": "重試",
+  "bindingsFailed": "IM 綁定讀取失敗",
   "columns": {
     "user": "使用者",
     "role": "角色",
@@ -39,7 +40,7 @@
     "resetPassword": "重置密碼",
     "disable": "停用",
     "enable": "啟用",
-    "unbindIm": "解除 {{platform}} 繫結"
+    "unbindIm": "解除 {{platform}} 綁定"
   },
   "form": {
     "username": "使用者名稱",
@@ -96,9 +97,9 @@
     "password_factory": "不能把口令重置為出廠口令"
   },
   "unbindIm": {
-    "title": "解除 {{user}} 的 {{platform}} 繫結？",
+    "title": "解除 {{user}} 的 {{platform}} 綁定？",
     "body": "解除後，這個 IM 帳號不能再用機器人執行該使用者的操作。",
-    "confirm": "解除繫結",
-    "done": "已解除繫結"
+    "confirm": "解除綁定",
+    "done": "已解除綁定"
   }
 }

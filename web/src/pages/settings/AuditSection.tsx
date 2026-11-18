@@ -4,9 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { formatClock } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import {
-  Button, Drawer, EmptyState, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept,
+  Button, Count, Drawer, EmptyState, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept,
 } from '../../ui';
-import { useAuditActionName } from '../home/parts';
 import { auditPageSize, auditRanges, useAuditLog, type AuditRange, type AuditRow } from './api';
 
 /** Settings → audit log: who changed what, from where. Read only. */
@@ -28,14 +27,14 @@ export function AuditSection() {
   // A page past the end (the window moved on) has nothing to show: go to the last page.
   useEffect(() => {
     const last = Math.max(1, Math.ceil(total / auditPageSize));
-    if (!stale && total > 0 && page > last) setPage(last);
+    if (!stale && page > last) setPage(last);
   }, [stale, total, page]);
 
   const clear = () => { setActor(''); setAction(''); setRange('all'); setPage(1); setCleared(count => count + 1); };
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
-      <Panel title={<>{t('title')}{log.data && <span className="ml-2 font-normal tabular-nums text-dim">{total}</span>}</>}>
+      <Panel title={<>{t('title')}{log.data && <Count value={total} className="ml-2 font-normal text-dim" />}</>}>
         <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 px-4 py-2.5">
           <PrefixInput key={`actor-${cleared}`} label={t('filter.actor')} value={actor} onCommit={value => { setActor(value); setPage(1); }} />
           <PrefixInput key={`action-${cleared}`} label={t('filter.action')} value={action} onCommit={value => { setAction(value); setPage(1); }} mono />
@@ -67,7 +66,11 @@ export function AuditSection() {
                 </THead>
                 <TBody>
                   {log.data.items.map(row => (
-                    <Tr key={row.id} selected={open?.id === row.id} onClick={() => setOpen(row)}>
+                    <Tr
+                      key={row.id} selected={open?.id === row.id} onClick={() => setOpen(row)} tabIndex={0} aria-selected={open?.id === row.id}
+                      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(row); } }}
+                      data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                    >
                       <Td className="whitespace-nowrap text-muted">{formatClock(row.at, timezone, true)}</Td>
                       <Td className="max-w-0 truncate">{row.actor || <span className="text-dim">—</span>}</Td>
                       <Td className="max-w-0 truncate"><ActionName action={row.action} /></Td>
@@ -87,9 +90,15 @@ export function AuditSection() {
   );
 }
 
-/** The action in words where the change feed has them, its code on hover (what the filter and support go by); the code alone otherwise. */
+/** The name of an audit action ("user.role" → "修改用户角色"); undefined when there is none, so the code itself is shown. */
+function useActionName(): (action: string) => string | undefined {
+  const { t } = useTranslation('audit');
+  return action => t(`actions.${action.replaceAll('.', '_')}`, { defaultValue: '' }) || undefined;
+}
+
+/** The action by name, its code on hover (what the filter and support go by); the code alone when it has no name. */
 function ActionName({ action }: { action: string }) {
-  const name = useAuditActionName()(action);
+  const name = useActionName()(action);
   if (!name) return <span className="font-mono text-xs">{action}</span>;
   return (
     <Tooltip content={<span className="font-mono">{action}</span>}>
@@ -142,7 +151,7 @@ function EntryDrawer({ entry, timezone, onClose }: { entry: AuditRow | null; tim
   const { t } = useTranslation('audit');
   const kept = useKept(entry);
   const detail = Object.entries(kept?.detail ?? {});
-  const name = useAuditActionName()(kept?.action ?? '');
+  const name = useActionName()(kept?.action ?? '');
   return (
     <Drawer open={!!entry} onClose={onClose} width="w-[min(480px,100vw)]" title={kept ? name ?? <span className="font-mono text-[15px]">{kept.action}</span> : ''}>
       {kept && (

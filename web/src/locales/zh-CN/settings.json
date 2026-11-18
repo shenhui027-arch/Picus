@@ -20,6 +20,7 @@
     "title": "关于这套平台",
     "loading": "正在读取系统信息",
     "failed": "系统信息读取失败",
+    "retry": "重试",
     "product": "产品",
     "version": "版本",
     "site": "站点",
