@@ -79,7 +79,7 @@
     "label": "補充線索",
     "placeholder": "補充線索或糾正方向，會在當前這批查詢結束後交給調查",
     "send": "補充",
-    "sent": "線索已保存，調查會在下一步用上。"
+    "sent": "線索已保存。"
   },
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候選",

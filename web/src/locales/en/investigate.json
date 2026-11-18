@@ -81,7 +81,7 @@
     "label": "Add a clue",
     "placeholder": "Add a clue or correct the course; it is handed over once the current queries finish",
     "send": "Add",
-    "sent": "Clue saved; the investigation takes it at its next step."
+    "sent": "Clue saved."
   },
   "rootCause": "Root cause",
   "rejectedRootCause": "Rejected root cause candidate",

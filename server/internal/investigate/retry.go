@@ -91,16 +91,19 @@ const carryAttempt = `earlier_runs = CASE WHEN COALESCE(run_id, $run) IS NULL TH
 		          WHERE kept.k <= $maxNotes AND kept.total <= $maxRunes),
 		        run_id = NULL`
 
-// stepClues recovers user steer steps from runs interrupted during an upgrade. Each step is one
-// batch, signed by its first author. Skip a step whose recovered text is already stored.
-const stepClues = `COALESCE((SELECT jsonb_agg(jsonb_build_object(
+// stepClues recovers user steer steps only when no stored clue dates from the interrupted run's
+// start or later. Each step is one batch, signed by its first author.
+const stepClues = `COALESCE((SELECT (
+		              SELECT jsonb_agg(jsonb_build_object(
 		                 'at', s.started_at,
 		                 'who', CASE WHEN strpos(s.text, '：') > 0 THEN left(s.text, strpos(s.text, '：') - 1) ELSE '' END,
-		                 'text', clue.text) ORDER BY s.seq)
+		                 'text', left(CASE WHEN strpos(s.text, '：') > 0 THEN substr(s.text, strpos(s.text, '：') + 1) ELSE s.text END, $maxRunes)) ORDER BY s.seq)
 		              FROM agent_steps s
-		              CROSS JOIN LATERAL (SELECT left(CASE WHEN strpos(s.text, '：') > 0 THEN substr(s.text, strpos(s.text, '：') + 1) ELSE s.text END, $maxRunes) AS text) clue
-		              WHERE s.run_id = investigation_reports.run_id AND s.kind = 'steer' AND s.name <> 'system'
-		                AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(investigation_reports.steer_notes) n WHERE n->>'text' = clue.text)), '[]'::jsonb)`
+		              WHERE s.run_id = r.id AND s.kind = 'steer' AND s.name <> 'system'
+		          ) FROM agent_runs r
+		          WHERE r.id = investigation_reports.run_id
+		            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(investigation_reports.steer_notes) n
+		                            WHERE (n->>'at')::timestamptz >= r.started_at)), '[]'::jsonb)`
 
 // requeue queues the running report id again for cause, when it has retries left, and returns the
 // retries it had used before; ok is false when they are used up (or the report is no longer

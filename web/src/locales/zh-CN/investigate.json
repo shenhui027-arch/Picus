@@ -79,7 +79,7 @@
     "label": "补充线索",
     "placeholder": "补充线索或纠正方向，会在当前这批查询结束后交给调查",
     "send": "补充",
-    "sent": "线索已保存，调查会在下一步用上。"
+    "sent": "线索已保存。"
   },
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候选",
