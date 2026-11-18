@@ -231,7 +231,7 @@ func run(log *slog.Logger, path string) error {
 		return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals, incidentID), agenttools.ActionStatus(actionsModule, origin, incidentID)}
 	})
 	investigateModule.SetActionReader(actionsModule)
-	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL}, log)
+	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage}, log)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

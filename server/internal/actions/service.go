@@ -36,7 +36,7 @@ const (
 	executeWindow = 10 * time.Minute
 	maxReason     = 500 // characters
 	maxNote       = 500 // characters
-	// maxReasonFull bounds the whole reason kept of an AI proposal whose reason is longer than
+	// maxReasonFull bounds the whole reason kept of an automated proposal whose reason is longer than
 	// maxReason (Request.ReasonFull).
 	maxReasonFull = 8000 // characters
 	// expireInterval is how often pending requests past their time are marked expired.
@@ -159,12 +159,11 @@ type requester struct {
 	id                *int64
 }
 
-// MaxReason is how many characters of a reason a request shows. An AI proposal with a longer reason
-// is filed with the reason shortened to it and the whole reason kept in Request.ReasonFull; anyone
-// else is refused.
+// MaxReason is how many characters of a reason a request shows. An automated proposal with a longer
+// reason is filed with the reason shortened to it and the full text bounded by MaxReasonFull.
 const MaxReason = maxReason
 
-// MaxReasonFull is how many characters of an AI proposal's reason are kept in Request.ReasonFull.
+// MaxReasonFull is how many characters of an automated proposal's reason are kept in Request.ReasonFull.
 const MaxReasonFull = maxReasonFull
 
 // ProposeFromAI files a pending request the AI suggests. A still-pending request for the same device, action and params is returned instead of a new one (existing = true).
@@ -263,8 +262,8 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 	}
 	var reasonFull string
 	if utf8.RuneCountInString(reason) > maxReason {
-		// A person sees the limit as they type; the AI's long reason is kept rather than lost.
-		if source != "ai" {
+		// A person sees the limit as they type; automated proposals keep a bounded full reason.
+		if source != "ai" && source != "workflow" {
 			return Request{}, false, refuse(http.StatusBadRequest, "reason_too_long", "原因最多 500 字")
 		}
 		reasonFull = shorten(reason, maxReasonFull)

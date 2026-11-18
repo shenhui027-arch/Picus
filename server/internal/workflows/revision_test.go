@@ -200,14 +200,14 @@ func TestApprovalBarsEnablerAuthorAndRequester(t *testing.T) {
 
 	// Ann writes and enables v1; Ben changes the step and keeps it enabled: Ben is now both the
 	// author of the version that runs and the one who confirmed it.
-	w, err := e.m.save(ctx, ann, 0, "wf", "", incidentProposeDef("r1"), nil)
+	w, err := e.save(ctx, ann, 0, "wf", "", incidentProposeDef("r1"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.m.setEnabled(ctx, ann, w.ID, true, w.Version); err != nil {
 		t.Fatal(err)
 	}
-	w, err = e.m.save(ctx, ben, w.ID, "wf", "", incidentProposeDef("r2"), boolPtr(true))
+	w, err = e.save(ctx, ben, w.ID, "wf", "", incidentProposeDef("r2"), boolPtr(true))
 	if err != nil || w.Version != 2 || !w.Enabled || w.EnabledBy != "ben" {
 		t.Fatalf("after Ben's save: %+v %v", w, err)
 	}
@@ -236,7 +236,7 @@ func TestApprovalBarsEnablerAuthorAndRequester(t *testing.T) {
 	}
 
 	// Ann wrote and enabled her own workflow; Cat runs it by hand.
-	other, err := e.m.save(ctx, ann, 0, "wf2", "", incidentProposeDef("r3"), nil)
+	other, err := e.save(ctx, ann, 0, "wf2", "", incidentProposeDef("r3"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestEnablingPinsVersionAndSavingConfirms(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	w := e.create(incidentQueryDef(map[string]any{"a": "1"}))
-	w, err := e.m.save(ctx, adminUser, w.ID, "wf", "", incidentQueryDef(map[string]any{"a": "2"}), nil)
+	w, err := e.save(ctx, adminUser, w.ID, "wf", "", incidentQueryDef(map[string]any{"a": "2"}), nil)
 	if err != nil || w.Version != 2 {
 		t.Fatalf("second version: %+v %v", w, err)
 	}
@@ -287,7 +287,7 @@ func TestEnablingPinsVersionAndSavingConfirms(t *testing.T) {
 	}
 	moved := incidentQueryDef(map[string]any{"a": "2"})
 	moved.Trigger.Position, moved.Steps[0].Position = Position{X: 10, Y: 20}, Position{X: 30, Y: 40}
-	if w, err = e.m.save(ctx, adminUser, w.ID, "wf", "", moved, nil); err != nil || w.Version != 2 || !w.Enabled || versions() != 2 {
+	if w, err = e.save(ctx, adminUser, w.ID, "wf", "", moved, nil); err != nil || w.Version != 2 || !w.Enabled || versions() != 2 {
 		t.Fatalf("moving nodes: %+v %v (%d versions)", w, err, versions())
 	}
 	if got, err := getVersion(ctx, testPool, w.ID, 2); err != nil || got.Definition.Steps[0].Position.X != 30 {
@@ -295,13 +295,13 @@ func TestEnablingPinsVersionAndSavingConfirms(t *testing.T) {
 	}
 
 	changed := incidentQueryDef(map[string]any{"a": "3"})
-	if _, err := e.m.save(ctx, adminUser, w.ID, "wf", "", changed, nil); requestCode(err) != "confirm_enabled_required" {
+	if _, err := e.save(ctx, adminUser, w.ID, "wf", "", changed, nil); requestCode(err) != "confirm_enabled_required" {
 		t.Fatalf("changing an enabled workflow without saying what happens to the trigger: %v", err)
 	}
 	if cur, _ := getWorkflow(ctx, testPool, w.ID, false); cur.Version != 2 || versions() != 2 {
 		t.Fatalf("the refused save left something behind: version %d, %d versions", cur.Version, versions())
 	}
-	if w, err = e.m.save(ctx, adminUser, w.ID, "wf", "", changed, boolPtr(false)); err != nil || w.Version != 3 || w.Enabled || w.NextRunAt != nil {
+	if w, err = e.save(ctx, adminUser, w.ID, "wf", "", changed, boolPtr(false)); err != nil || w.Version != 3 || w.Enabled || w.NextRunAt != nil {
 		t.Fatalf("keep_enabled=false: %+v %v", w, err)
 	}
 }
@@ -655,5 +655,26 @@ func TestAISkillTextIsRedacted(t *testing.T) {
 	}
 	if got := runner.reqs[0].Instructions; strings.Contains(got, "hunter2") || !strings.Contains(got, "password=[REDACTED]") {
 		t.Errorf("instructions %q", got)
+	}
+}
+
+// A save made against an older read is refused, even when the newer save kept the version (a rename).
+func TestSaveRefusesAStaleBase(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	def := incidentQueryDef(map[string]any{"a": "1"})
+	w, err := e.save(ctx, adminUser, 0, "wf", "", def, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := w.UpdatedAt
+	if _, err := e.save(ctx, adminUser, w.ID, "renamed", "", def, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.save(ctx, adminUser, w.ID, "mine", "", def, nil, w.Version, &read); requestCode(err) != "version_conflict" {
+		t.Fatalf("stale base: %v", err)
+	}
+	if _, err := e.m.save(ctx, adminUser, w.ID, "mine", "", def, nil, 0, nil); requestCode(err) != "edit_revision_required" {
+		t.Fatalf("no base: %v", err)
 	}
 }

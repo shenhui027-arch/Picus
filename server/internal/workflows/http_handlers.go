@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/auth"
@@ -109,11 +110,13 @@ func (m *Module) saveHTTP(w http.ResponseWriter, r *http.Request, user auth.User
 		Description string     `json:"description"`
 		Definition  Definition `json:"definition"`
 		KeepEnabled *bool      `json:"keep_enabled"`
+		Version     int        `json:"version"`
+		UpdatedAt   *time.Time `json:"updated_at"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	item, err := m.save(r.Context(), user, id, body.Name, body.Description, body.Definition, body.KeepEnabled)
+	item, err := m.save(r.Context(), user, id, body.Name, body.Description, body.Definition, body.KeepEnabled, body.Version, body.UpdatedAt)
 	if err != nil {
 		m.writeError(w, r, err)
 		return

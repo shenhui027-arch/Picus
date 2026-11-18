@@ -31,7 +31,8 @@
   "assistant": {
     "busy": "上一條回覆還在生成中",
     "context_invalid": "頁面對象無效，請去掉對象後重試",
-    "question_expired": "這個問題已過期，請直接發訊息繼續"
+    "question_expired": "這個問題已過期，請直接發訊息繼續",
+    "model_invalid": "請選擇可用的對話模型"
   },
   "workflows": {
     "not_found": "這個工作流不存在或已被刪除",
@@ -48,7 +49,8 @@
     "version_conflict": "這個工作流剛儲存了新版本，請確認最新的定義後再啟用",
     "confirm_enabled_required": "這個工作流已啟用，儲存新定義前需要確認是否繼續啟用",
     "run_not_cancellable": "這次執行已經結束，不能取消",
-    "input_too_long": "輸入引數 {{name}} 太長，最多 4096 位元組"
+    "input_too_long": "輸入引數 {{name}} 太長，最多 4096 位元組",
+    "edit_revision_required": "缺少讀取時的版本資訊，請重新整理頁面後再儲存"
   },
   "kube": {
     "not_found": "沒有這個叢集",

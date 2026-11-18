@@ -153,8 +153,8 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
   const [runLimits, setRunLimits] = useState<RunLimits>(initial.runLimits);
-  /** The saved version the draft was taken from. */
-  const [base, setBase] = useState(workflow?.version ?? 0);
+  /** The saved state the draft was taken from: a layout or name change keeps the version but not the time. */
+  const [base, setBase] = useState({ version: workflow?.version ?? 0, updatedAt: workflow?.updated_at ?? '' });
   // A template is a draft nobody has saved yet.
   const [edits, setEdits] = useState<Edits>(template ? { ...clean, content: true } : clean);
   const [issues, setIssues] = useState<Issue[]>([]);
@@ -180,9 +180,10 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const trigger = definition.trigger;
 
   // Someone saved a newer version (seen on a refetch): a draft with nothing unsaved follows it; one with edits keeps them, and saving asks first.
-  if (workflow?.definition && workflow.version !== base && !dirty) {
+  const newer = !!workflow && (workflow.version !== base.version || workflow.updated_at !== base.updatedAt);
+  if (workflow?.definition && newer && !dirty) {
     const next = draftOf(workflow.definition, workflow.name, workflow.description);
-    setBase(workflow.version);
+    setBase({ version: workflow.version, updatedAt: workflow.updated_at });
     setNodes(next.nodes);
     setEdges(next.edges);
     setName(next.name);
@@ -190,7 +191,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     setRunLimits(next.runLimits);
     setIssues([]);
   }
-  const stale = !!workflow && workflow.version !== base;
+  const stale = newer;
 
   // Leaving with unsaved edits asks first: the browser for a reload or a closed tab, the router for any move to another page.
   const leave = useLeaveGuard(dirty && canOperate);
@@ -371,7 +372,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     const handlers = {
       onSuccess: (result: Workflow) => {
         setEdits(clean);
-        setBase(result.version);
+        setBase({ version: result.version, updatedAt: result.updated_at });
         setIssues([]);
         setConfirmSave(false);
         client.setQueryData<Workflow>(['workflows', 'one', result.id], { ...result, definition: result.definition ?? definition });
@@ -391,6 +392,11 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
           return;
         }
         setConfirmSave(false);
+        // Saved by someone else while this draft was open: read what is there now, then ask whether to replace it.
+        if (error instanceof ApiError && error.code === 'workflows.version_conflict') {
+          void client.refetchQueries({ queryKey: ['workflows', 'one', workflowID], exact: true }).then(() => setConfirmOverwrite(true));
+          return;
+        }
         if (error instanceof ApiError && error.code === 'workflows.invalid' && Array.isArray(error.details?.issues)) showIssues(error.details.issues as Issue[]);
         else if (error instanceof ApiError && (error.code === 'workflows.name_required' || error.code === 'workflows.name_too_long')) {
           setNameBad(count => count + 1);
@@ -398,7 +404,9 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
         } else toast({ title: t('editor.saveFailed'), description: error.message, tone: 'bad' });
       },
     };
-    if (saved) update.mutate(input, handlers);
+    // Replacing a newer save (agreed to) is made against that save; otherwise against the one the draft came from.
+    const against = stale && workflow ? { version: workflow.version, updated_at: workflow.updated_at } : { version: base.version, updated_at: base.updatedAt };
+    if (saved) update.mutate({ ...input, ...against }, handlers);
     else create.mutate(input, handlers);
   };
 
