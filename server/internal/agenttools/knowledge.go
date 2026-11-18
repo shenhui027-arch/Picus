@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,9 +27,8 @@ const knowledgeSchema = `{
   "additionalProperties": false,
   "properties": {
     "query": {"type": "string", "description": "可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。"},
-    "type": {"type": "string", "enum": ["sop", "runbook", "case", "manual", "code"], "description": "只在这类文档里找：sop 操作规程、runbook 故障手册、case 历史案例、manual 产品手册、code 代码仓库里的文件。不填则不限。"},
-    "source": {"type": "string", "description": "只在指定来源里找：imported 为导入文档，case 为历史案例，也可以填写代码仓库的名字。不填则不限。"},
-    "repo": {"type": "string", "description": "只在这个代码仓库来源里找，填来源名；与 source 填仓库名相同，和 find_definition、repo_versions、trace_versions 等工具的 repo 是同一个名字。"},
+    "type": {"type": "string", "enum": ["sop", "runbook", "case", "manual"], "description": "只在这类文档里找：sop 操作规程、runbook 故障手册、case 历史案例、manual 产品手册。不填则不限。"},
+    "source": {"type": "string", "enum": ["imported", "case"], "description": "只在指定来源里找：imported 为导入文档，case 为历史案例。不填则不限。"},
     "service": {"type": "string", "description": "只在属于这个服务或组件的文档里找。用户明确说了服务时才填，取值要与知识库里的一致。"},
     "environment": {"type": "string", "description": "只在属于这个环境的文档里找。用户明确说了环境时才填，取值要与知识库里的一致。"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "最多返回多少篇文档，默认 5，上限 8。"},
@@ -41,11 +39,11 @@ const knowledgeSchema = `{
 
 func (t *toolset) searchKnowledge() agent.Tool {
 	return knowledgeTool("search_knowledge",
-		brief("要找 SOP、Runbook、历史案例、手册或报错所在代码时用：返回命中的文档段落和代码片段。", agent.RoleAssistant, agent.RoleInvestigation),
-		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题、最相关的一段摘录和所在整节，并给出总命中数。"+
-			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤；报错原文在代码里的位置。代码命中带所在的函数或类型（heading），要看某个函数、类型的定义或调用处时，改用 find_definition、find_references。"+
-			"参数：query 必填；type、source、repo（代码仓库来源名，与其它代码工具相同）、service、environment 可选；limit 默认 5，上限 8；neighbors 默认不开，开了会另给 linked。"+
-			"文档类命中直接返回所在的整节（content），snippet 是其中匹配上的那一段；整节被截断或没有给出时（content_truncated），用 read_knowledge 带上它的 ref 读全，想看相邻的节也用它。代码命中不变。"+
+		brief("查 SOP、Runbook、历史案例或产品手册，返回命中的文档段落。", agent.RoleAssistant, agent.RoleInvestigation),
+		"在知识库（SOP、Runbook、历史案例、产品手册）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题、最相关的一段摘录和所在整节，并给出总命中数。"+
+			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤。"+
+			"参数：query 必填；type、source、service、environment 可选；limit 默认 5，上限 8；neighbors 默认不开，开了会另给 linked。"+
+			"命中直接返回所在的整节（content），snippet 是其中匹配上的那一段；整节被截断或没有给出时（content_truncated），用 read_knowledge 带上它的 ref 读全，想看相邻的节也用它。"+
 			"只按关键词检索时（note 会写明），没有命中只说明文档里没有这些词，可以换近义词或更短的词再试。每条命中带 ref 和 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
 		knowledgeSchema, t.runKnowledge)
 }
@@ -55,7 +53,6 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Query       string `json:"query"`
 		Type        string `json:"type"`
 		Source      string `json:"source"`
-		Repo        string `json:"repo"`
 		Service     string `json:"service"`
 		Environment string `json:"environment"`
 		Limit       *int   `json:"limit"`
@@ -85,36 +82,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if environment := strings.TrimSpace(a.Environment); environment != "" {
 		q.Set("environment", environment)
 	}
-	source, repo := strings.TrimSpace(a.Source), strings.TrimSpace(a.Repo)
-	if repo != "" {
-		if source != "" && source != repo {
-			return agent.ToolResult{}, userError("source 和 repo 指向不同的来源，只填一个（代码仓库用 repo）")
-		}
-		source = repo
-	}
-	if source != "" {
-		if source != "imported" && source != "case" {
-			var repos struct {
-				Items []struct {
-					ID   int64  `json:"id"`
-					Name string `json:"name"`
-				} `json:"items"`
-			}
-			if err := t.get(ctx, user, "/api/v1/knowledge/repos", nil, &repos); err != nil {
-				return agent.ToolResult{}, err
-			}
-			var repoID int64
-			for _, repo := range repos.Items {
-				if repo.Name == source {
-					repoID = repo.ID
-					break
-				}
-			}
-			if repoID == 0 {
-				return agent.ToolResult{}, userError("没有名为 %q 的代码仓库", source)
-			}
-			source = "repo:" + strconv.FormatInt(repoID, 10)
-		}
+	if source := strings.TrimSpace(a.Source); source != "" {
 		q.Set("source", source)
 	}
 	var resp struct {
@@ -129,9 +97,6 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				UpdatedAt         time.Time `json:"updated_at"`
 				NeedsReview       bool      `json:"needs_review"`
 				IncidentID        *int64    `json:"incident_id"`
-				RepoID            *int64    `json:"repo_id"`
-				RepoPath          string    `json:"repo_path"`
-				RepoCommit        string    `json:"repo_commit"`
 				Service           string    `json:"service"`
 				Environment       string    `json:"environment"`
 				VerifiedAt        *string   `json:"verified_at"`
@@ -142,8 +107,6 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				Heading     string `json:"heading"`
 				HeadingPath string `json:"heading_path"`
 				Section     int    `json:"section"`
-				StartLine   *int   `json:"start_line"`
-				EndLine     *int   `json:"end_line"`
 			} `json:"chunk"`
 			Snippet  string   `json:"snippet"`
 			MoreHits int      `json:"more_hits"`
@@ -183,7 +146,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		return agent.ToolResult{}, err
 	}
 	// Nothing under the filter says little about the knowledge base: the value may differ by a
-	// letter, and code files and incident cases carry neither attribute. Look once more without
+	// letter, and incident cases carry neither attribute. Look once more without
 	// it and say so, rather than report that nothing is known.
 	var dropped []string
 	if len(resp.Items) == 0 {
@@ -201,30 +164,35 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		}
 	}
 
-	excluded := 0
-	if own := t.ownIncidents(ctx, user); own != nil {
-		kept := resp.Items[:0]
-		page := resp
-		for n := 1; ; n++ {
-			for _, item := range page.Items {
-				if id := item.Document.IncidentID; id != nil && own[*id] {
-					excluded++
-					continue
-				}
-				kept = append(kept, item)
+	own := t.ownIncidents(ctx, user)
+	kept := resp.Items[:0]
+	page := resp
+	excluded, oldCode, n := 0, 0, 1
+	for ; ; n++ {
+		for _, item := range page.Items {
+			if item.Document.Type == "code" {
+				oldCode++
+				continue
 			}
-			if len(kept) >= limit || n >= 3 || n*limit >= resp.Total {
-				break
+			if id := item.Document.IncidentID; id != nil && own[*id] {
+				excluded++
+				continue
 			}
-			q.Set("page", strconv.Itoa(n+1))
-			page.Items = nil
-			if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &page); err != nil {
-				return agent.ToolResult{}, err
-			}
+			kept = append(kept, item)
 		}
-		resp.Items = kept[:min(len(kept), limit)]
-		resp.Total -= excluded
+		if len(kept) >= limit || n >= 3 || n*limit >= resp.Total || len(page.Items) == 0 {
+			break
+		}
+		q.Set("page", strconv.Itoa(n+1))
+		page.Items = nil
+		if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &page); err != nil {
+			return agent.ToolResult{}, err
+		}
 	}
+	more := n*limit < resp.Total
+	totalIsUpperBound := more && (a.Type == "" && q.Get("source") == "" || own != nil)
+	resp.Items = kept[:min(len(kept), limit)]
+	resp.Total -= excluded + oldCode
 
 	type hit struct {
 		DocumentID  int64  `json:"document_id"`
@@ -240,7 +208,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		NeedsReview bool   `json:"needs_review,omitempty"`
 		// When someone last checked the document against reality, which a recent edit does not
 		// say: "unverified" (never), "expired" (too long ago), absent when the check is current
-		// and for repository files and cases, which are not checked this way.
+		// and for cases, which are not checked this way.
 		VerifiedAt       string   `json:"verified_at,omitempty"`
 		Verification     string   `json:"verification,omitempty"`
 		IncidentID       *int64   `json:"incident_id,omitempty"`
@@ -252,9 +220,6 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		ContentTruncated bool     `json:"content_truncated,omitempty"`
 		ReadMore         string   `json:"read_more,omitempty"`
 		MoreHits         int      `json:"more_hits_in_document,omitempty"`
-		Repo             string   `json:"repo,omitempty"`
-		Commit           string   `json:"commit,omitempty"`
-		Lines            string   `json:"lines,omitempty"`
 		Link             string   `json:"link"`
 	}
 	// linked carries no snippet: a neighbour is a document to consider, not a passage that matched.
@@ -268,20 +233,22 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Direction  string `json:"direction"`
 	}
 	out := struct {
-		Query           string        `json:"query"`
-		Terms           []string      `json:"terms,omitempty"`
-		Match           string        `json:"match,omitempty"`
-		IgnoredKeywords int           `json:"ignored_keywords,omitempty"`
-		Total           int           `json:"total"`
-		Returned        int           `json:"returned"`
-		Hits            []hit         `json:"hits"`
-		Linked          *[]linked     `json:"linked,omitempty"`
-		Note            string        `json:"note,omitempty"`
-		PartialRepos    []partialRepo `json:"partial_repos,omitempty"`
+		Query           string    `json:"query"`
+		Terms           []string  `json:"terms,omitempty"`
+		Match           string    `json:"match,omitempty"`
+		IgnoredKeywords int       `json:"ignored_keywords,omitempty"`
+		Total           int       `json:"total"`
+		Returned        int       `json:"returned"`
+		Hits            []hit     `json:"hits"`
+		Linked          *[]linked `json:"linked,omitempty"`
+		Note            string    `json:"note,omitempty"`
 	}{Query: query, Terms: resp.Terms, Match: resp.Match, IgnoredKeywords: resp.IgnoredKeywords, Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}}
 	if a.Neighbors {
 		list := []linked{}
 		for _, n := range resp.Neighbors {
+			if n.Document.Type == "code" {
+				continue
+			}
 			list = append(list, linked{DocumentID: n.Document.ID, Title: n.Document.Title, Path: n.Document.Path, Type: n.Document.Type,
 				Link: fmt.Sprintf("/knowledge/documents/%d", n.Document.ID), ViaTitle: n.ViaDocument.Title, Direction: n.Direction})
 		}
@@ -299,7 +266,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			Link: fmt.Sprintf("/knowledge/documents/%d?version=%s", d.ID, d.Version),
 		}
 		switch {
-		case d.RepoID != nil || d.IncidentID != nil:
+		case d.IncidentID != nil:
 		case d.VerifiedAt == nil:
 			h.Verification = "unverified"
 		default:
@@ -308,18 +275,12 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				h.Verification, expired = "expired", true
 			}
 		}
-		if d.RepoID != nil {
-			h.Path, h.Repo, h.Commit = d.RepoPath, d.Source, d.RepoCommit[:min(12, len(d.RepoCommit))]
-			if c := item.Chunk; c.StartLine != nil && c.EndLine != nil {
-				h.Lines = fmt.Sprintf("L%d-L%d", *c.StartLine, *c.EndLine)
-				h.Link += fmt.Sprintf("&lines=%d-%d", *c.StartLine, *c.EndLine)
-			}
-		} else if item.Chunk.Section >= 0 {
+		if item.Chunk.Section >= 0 {
 			h.Link += fmt.Sprintf("&section=%d", item.Chunk.Section)
 		} else {
 			h.Link += fmt.Sprintf("&ordinal=%d", item.Chunk.Ordinal)
 		}
-		if section := item.Section; d.RepoID == nil && section != nil {
+		if section := item.Section; section != nil {
 			h.Content, h.ContentTruncated = section.Content, section.Truncated
 		}
 		out.Hits = append(out.Hits, h)
@@ -344,12 +305,17 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if excluded > 0 {
 		notes = append(notes, fmt.Sprintf("已排除本事件及同一故障组的 %d 条案例", excluded))
 	}
+	if totalIsUpperBound {
+		notes = append(notes, "未逐条核对后续页，total 是文档匹配数上限。")
+	}
 	if len(dropped) > 0 {
 		filter := strings.Join(dropped, "、")
 		if len(resp.Items) > 0 {
 			notes = append(notes, "按 "+filter+" 过滤后没有文档，以下是不带过滤的结果；这两项要与知识库里的取值完全一致。")
-		} else {
+		} else if !more {
 			notes = append(notes, "按 "+filter+" 过滤后没有文档，去掉过滤再查也没有。")
+		} else {
+			notes = append(notes, "按 "+filter+" 过滤后没有文档，已去掉过滤查看前几页。")
 		}
 	}
 	if expired {
@@ -366,7 +332,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if !resp.Semantic.Reranked && resp.Semantic.RerankReason != "" && resp.Semantic.RerankReason != "not_configured" {
 		notes = append(notes, "本次没有重排，因为"+knowledgeRerankReason(resp.Semantic.RerankReason)+"。")
 	}
-	if len(resp.Items) == 0 {
+	if len(resp.Items) == 0 && more {
+		notes = append(notes, "已查看的结果没有返回文档，可以缩小检索范围再试。")
+	} else if len(resp.Items) == 0 {
 		notes = append(notes, "知识库里没有匹配的文档，可以换一种描述或用更短的关键词再试。")
 	} else {
 		switch resp.Match {
@@ -379,14 +347,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if out.Linked != nil && len(*out.Linked) > 0 {
 		notes = append(notes, "linked 是命中文档链接到的或链接到它们的文档，没有按相关性排序。")
 	}
-	// A search with no hits, or with code hits, may have missed what a cut-short source left out.
-	if names := reposOf(out.Hits, func(h hit) string { return h.Repo }); len(out.Hits) == 0 || len(names) > 0 {
-		var hint string
-		if out.PartialRepos, hint = t.partialHint(ctx, user, names); hint != "" {
-			notes = append(notes, hint)
-		}
-	}
-	if slices.ContainsFunc(out.Hits, func(h hit) bool { return h.Repo == "" }) {
+	if len(out.Hits) > 0 {
 		notes = append(notes, "知识库内容只是参考线索，不是结论：采用前用本次的证据核对，与证据矛盾时以证据为准。")
 	}
 	if contentCut {
@@ -394,7 +355,13 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 	out.Note = strings.Join(notes, " ")
 	if len(resp.Items) == 0 {
+		if more {
+			return result(out, "已查看的结果没有匹配的文档")
+		}
 		return result(out, "没有匹配的文档")
+	}
+	if totalIsUpperBound {
+		return result(out, fmt.Sprintf("返回 %d 篇匹配文档", len(resp.Items)))
 	}
 	return result(out, fmt.Sprintf("%d 篇文档匹配，返回 %d 篇", resp.Total, len(resp.Items)))
 }

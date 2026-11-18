@@ -31,10 +31,10 @@ func (t *toolset) repoVersions() agent.Tool {
 	return knowledgeTool("repo_versions",
 		brief("要知道代码仓库在用哪个版本及其前后版本时用：返回在用版本、发布线和相邻版本。"),
 		"查看代码仓库来源的在用版本、发布线、相邻版本、较新发布线和历史读取状态。"+
-			"何时用：已知仓库来源名时先用本工具确认在用版本；未知时先用报错原文做 search_knowledge 检索，取得仓库来源名后再用本工具。"+
+			"何时用：查代码前先用本工具确认在用版本；不知道仓库来源名时，先用 find_definition 不填 repo 查全部来源，结果里带来源名。"+
 			"参数：repo 必填，填仓库来源名。每步只取一点：先看版本位置，同一发布线的前后版本各最多 10 个，再选一个区间调用 version_commits。"+
 			historyNote,
-		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名，未知时取 search_knowledge 的 repo。"}},"required":["repo"]}`,
+		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名，未知时取 find_definition 结果里的 repo。"}},"required":["repo"]}`,
 		t.runRepoVersions)
 }
 

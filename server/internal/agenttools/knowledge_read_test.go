@@ -71,7 +71,6 @@ func TestReadKnowledgeVerification(t *testing.T) {
 		{"unverified", "", "", "unverified", "这篇文档从未核实过。"},
 		{"expired", `,"verified_at":"2026-01-01","needs_verification":true`, "2026-01-01", "expired", "这篇文档的核实已过期（上次核实 2026-01-01）。"},
 		{"current", `,"verified_at":"2026-11-12"`, "2026-11-12", "", ""},
-		{"repository", `,"repo_id":2,"source":"core","repo_path":"pool.go","repo_commit":"0123456789abcdef","verified_at":"2026-01-01","needs_verification":true`, "", "", ""},
 		{"case", `,"type":"case","incident_id":41,"verified_at":"2026-01-01","needs_verification":true`, "", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -85,9 +84,6 @@ func TestReadKnowledgeVerification(t *testing.T) {
 			note := out["note"].(string)
 			if c.note != "" && !strings.Contains(note, c.note) || c.note == "" && strings.Contains(note, "核实") {
 				t.Fatalf("note = %q", note)
-			}
-			if c.name == "repository" && (out["link"] != "/knowledge/documents/7?version=1a2b3c4d5e6f.3&lines=10-20" || out["commit"] != "0123456789ab" || out["repo"] != "core" || out["path"] != "pool.go") {
-				t.Fatalf("repository = %v", out)
 			}
 		})
 	}
@@ -142,7 +138,6 @@ func TestSearchKnowledgeVerificationMatchesReads(t *testing.T) {
 		{`,"verified_at":"2026-01-01","needs_verification":true`, "2026-01-01", "expired"},
 		{`,"verified_at":"2026-11-12"`, "2026-11-12", ""},
 		{`,"type":"case","incident_id":41,"verified_at":"2026-01-01","needs_verification":true`, "", ""},
-		{`,"repo_id":2,"source":"core","verified_at":"2026-01-01","needs_verification":true`, "", ""},
 	} {
 		body := `{"items":[{"document":{"id":7,"version":"1a2b3c4d5e6f.3","type":"runbook","title":"排查","updated_at":"2026-11-13T02:00:00Z"` + c.metadata + `},"chunk":{"ordinal":2,"section":1}}],"total":1}`
 		f := newFake(map[string]reply{
@@ -203,29 +198,5 @@ func TestKnowledgeHitSourceIsTheHitTheFindingNames(t *testing.T) {
 // correct the call.
 func TestUnknownArgumentNamesTheFields(t *testing.T) {
 	_, err := run(t, newFake(nil), nil, "search_knowledge", `{"query":"日志","repository":"core"}`)
-	wantUserError(t, err, `不认识的字段 "repository"；这个工具可用的字段：query、type、source、repo、service、environment、limit、neighbors`)
-}
-
-// repo names a repository source in search_knowledge as in the code and history tools; source
-// still does, and the two may not disagree.
-func TestSearchKnowledgeTakesRepo(t *testing.T) {
-	routes := map[string]reply{
-		knowledgeFind:                 ok(`{"items":[],"total":0,"semantic":{"used":false,"reason":"not_configured"}}`),
-		"GET /api/v1/knowledge/repos": ok(`{"items":[{"id":2,"name":"core","status":"ok"}]}`),
-	}
-	for _, args := range []string{`{"query":"池","repo":"core"}`, `{"query":"池","source":"core"}`, `{"query":"池","source":"core","repo":"core"}`} {
-		f := newFake(routes)
-		mustRun(t, f, "search_knowledge", args)
-		var searched bool
-		for _, call := range f.all() {
-			if call.path == "/api/v1/knowledge/search" {
-				searched = call.query.Get("source") == "repo:2"
-			}
-		}
-		if !searched {
-			t.Fatalf("%s did not search repository 2", args)
-		}
-	}
-	_, err := run(t, newFake(routes), nil, "search_knowledge", `{"query":"池","source":"imported","repo":"core"}`)
-	wantUserError(t, err, "source 和 repo 指向不同的来源")
+	wantUserError(t, err, `不认识的字段 "repository"；这个工具可用的字段：query、type、source、service、environment、limit、neighbors`)
 }

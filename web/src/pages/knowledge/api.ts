@@ -439,6 +439,9 @@ export interface Repo {
   vector_enabled: boolean;
   status: RepoStatus;
   last_commit: string;
+  /** The commit the code graph is published at; '' before the first graph. */
+  graph_commit: string;
+  graph?: RepoGraph;
   /** The last sync that succeeded. */
   last_synced_at: string | null;
   last_attempt_at: string | null;
@@ -467,6 +470,8 @@ export interface Repo {
     /** Release notes files left out (too large, binary, a too long line, a path taken). */
     notes_skipped: number;
     notes_error: string;
+    /** Why the graph could not be built this time (the published one, if any, stays). */
+    graph_error?: string;
   };
   documents: number;
   created_by: string;
@@ -713,58 +718,130 @@ export function useIndexAction() {
 
 export type SymbolKind = 'function' | 'method' | 'class' | 'interface' | 'struct' | 'type' | 'enum' | 'const' | 'var';
 
-/** A declaration in a repository file, found by its syntax tree. */
-export interface CodeSymbol {
-  name: string;
-  kind: SymbolKind;
-  /** Symbol path of the enclosing declaration ("Server", "Outer › Inner"); empty at file level. */
-  container: string;
-  document_id: number;
-  repo_id: number;
-  repo: string;
-  path: string;
-  commit: string;
-  start_line: number;
-  end_line: number;
-  /** The declaration's line that holds its name. */
-  signature: string;
-}
-
-/** One line that uses a name; `in` is the symbol path of the declaration around it. */
-export interface SymbolReference {
-  document_id: number;
-  repo_id: number;
-  repo: string;
-  path: string;
-  commit: string;
-  line: number;
-  text: string;
-  in: string;
-}
-
 export const referencesShown = 100;
 
-/** The declarations of one repository file, in line order. */
-export function useDocumentSymbols(id: number | null) {
+
+/** What one build of a source's code graph read, by language too. */
+export interface RepoGraphStats {
+  files: number;
+  parsed: number;
+  reused: number;
+  failed: number;
+  large: number;
+  binary: number;
+  long_lines: number;
+  no_parser: number;
+  symbols: number;
+  calls: number;
+  imports: number;
+  languages: Record<string, { files: number; parsed: number; symbols: number; calls: number; imports: number }>;
+  /** More files than a graph takes: the first ones in tree order were read. */
+  truncated: boolean;
+}
+
+/** A source's published code graph: the commit it describes and what it holds. */
+export interface RepoGraph {
+  commit: string;
+  ref: string;
+  published_at: string;
+  stats: RepoGraphStats;
+}
+
+/** A file read at a version from the Git server; `commit` is the full commit it was read at. */
+export interface CodeFile {
+  commit: string;
+  path: string;
+  size: number;
+  text: string;
+  too_large?: boolean;
+  binary?: boolean;
+}
+
+export interface CodeTree {
+  commit: string;
+  path: string;
+  entries: { name: string; dir: boolean }[];
+  truncated: boolean;
+}
+
+/** A declaration in the code graph. */
+export interface GraphSymbol {
+  path: string;
+  lang: string;
+  name: string;
+  kind: SymbolKind;
+  container?: string;
+  start_line: number;
+  end_line: number;
+  /** Its first line, read from the Git server; absent when the server could not be read. */
+  signature?: string;
+}
+
+export interface GraphReferences {
+  commit: string;
+  references: { path: string; lines: { line: number; symbol?: string; text?: string }[] }[];
+  truncated: boolean;
+  source_error?: string;
+}
+
+/** The code page's link: a file at a commit, with lines marked. */
+export function codeLink(repo: number, rev: string, path: string, start?: number, end?: number): string {
+  const params = new URLSearchParams();
+  if (rev) params.set('rev', rev);
+  if (path) params.set('path', path);
+  if (start) params.set('lines', end && end > start ? `${start}-${end}` : `${start}`);
+  const text = params.toString();
+  return `/knowledge/repos/${repo}/code${text ? `?${text}` : ''}`;
+}
+
+/** A whole file at a version ('' = the version in use). Never refetched: a commit's file does not change. */
+export function useCodeFile(repo: number | null, rev: string, path: string) {
   return useQuery({
-    queryKey: ['knowledge', 'document', id, 'symbols'],
-    queryFn: () => api<{ items: CodeSymbol[] }>(`/knowledge/documents/${id}/symbols`),
-    enabled: id !== null,
+    queryKey: ['code', repo, 'file', rev, path],
+    queryFn: () => api<CodeFile>(`/knowledge/repos/${repo}/file${query({ rev, path, full: 1 })}`),
+    enabled: repo !== null && path !== '',
+    staleTime: Infinity,
+    retry: false,
   });
 }
 
-/** Where a name is declared and where it is used, in one source; matched by name only. Idle while `name` is null. */
-export function useSymbolLookup(name: string | null, repo: number | null) {
-  const params = { name: name ?? '', repo: repo ?? undefined };
+/** One directory at a version. */
+export function useCodeTree(repo: number | null, rev: string, dir: string) {
+  return useQuery({
+    queryKey: ['code', repo, 'tree', rev, dir],
+    queryFn: () => api<CodeTree>(`/knowledge/repos/${repo}/tree${query({ rev, path: dir })}`),
+    enabled: repo !== null,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** The declarations of one file in the code graph, at `commit`. */
+export function useFileSymbols(repo: number | null, commit: string, path: string) {
+  return useQuery({
+    queryKey: ['code', repo, 'symbols', commit, path],
+    queryFn: () => api<{ commit: string; status: string; symbols: GraphSymbol[] }>(`/knowledge/repos/${repo}/graph/symbols${query({ rev: commit, path })}`),
+    enabled: repo !== null && commit !== '' && path !== '',
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** Where a name is declared and where it occurs, in the code graph at `commit`. Idle while `name` is null. */
+export function useGraphLookup(repo: number | null, commit: string, name: string | null) {
+  const enabled = repo !== null && commit !== '' && name !== null;
+  const params = { rev: commit, name: name ?? '', lines: 1 };
   const definitions = useQuery({
-    queryKey: ['knowledge', 'symbols', 'definitions', params],
-    queryFn: () => api<{ items: CodeSymbol[]; total: number }>(`/knowledge/symbols/definitions${query({ ...params, limit: 50 })}`),
-    enabled: name !== null,
+    queryKey: ['code', repo, 'definitions', params],
+    queryFn: () => api<{ definitions: GraphSymbol[]; truncated: boolean; source_error?: string }>(`/knowledge/repos/${repo}/graph/definitions${query({ ...params, limit: 50 })}`),
+    enabled,
+    staleTime: Infinity,
   });
   const references = useQuery({
-    queryKey: ['knowledge', 'symbols', 'references', params],
-    queryFn: () => api<{ items: SymbolReference[]; total: number; files: number }>(`/knowledge/symbols/references${query({ ...params, limit: referencesShown })}`),
-    enabled: name !== null,
+    queryKey: ['code', repo, 'references', params],
+    queryFn: () => api<GraphReferences>(`/knowledge/repos/${repo}/graph/references${query({ ...params, limit: referencesShown })}`),
+    enabled,
+    staleTime: Infinity,
   });
   return { definitions, references };
 }

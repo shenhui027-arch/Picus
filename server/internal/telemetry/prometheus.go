@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,22 +55,161 @@ type panel struct {
 	Legend string `json:"legend"`
 }
 
-// panels are the host dashboards; $host is replaced by the console. Metric names follow what
-// the OTel Collector hostmetrics receiver produces after Prometheus remote write. Memory total sums only
-// used|free|buffered|cached because slab_reclaimable and slab_unreclaimable overlap with cached/used, so adding
-// every state would inflate the denominator and understate usage. CPU time has
-// no per-core label there, so idle is taken as a share of all states rather than averaged.
-var panels = []panel{
-	{"cpu", "CPU 使用率", `100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle",host_name=~"$host"}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name=~"$host"}[$__rate_interval])))`, "percent", "{{host_name}}"},
-	{"memory", "内存使用率", `100 * sum by (host_name) (system_memory_usage_bytes{state="used",host_name=~"$host"}) / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached",host_name=~"$host"})`, "percent", "{{host_name}}"},
-	{"load", "系统负载（1 分钟）", `system_cpu_load_average_1m{host_name=~"$host"}`, "number", "{{host_name}}"},
-	{"disk_usage", "磁盘使用率", `100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used",host_name=~"$host"}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name=~"$host"})`, "percent", "{{host_name}} {{mountpoint}}"},
-	{"disk_io", "磁盘读写", `sum by (host_name, direction) (rate(system_disk_io_bytes_total{host_name=~"$host"}[$__rate_interval]))`, "bytes_per_second", "{{host_name}} {{direction}}"},
-	{"network", "网络吞吐", `sum by (host_name, direction) (rate(system_network_io_bytes_total{device!="lo",host_name=~"$host"}[$__rate_interval]))`, "bytes_per_second", "{{host_name}} {{direction}}"},
+type panelSet struct {
+	Object     string  `json:"object"`
+	Schema     string  `json:"schema"`
+	HostLabel  string  `json:"host_label"`
+	HostMetric string  `json:"host_metric"`
+	Items      []panel `json:"items"`
 }
 
-func (m *Module) metricPanels(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-	httpapi.WriteJSON(w, http.StatusOK, list(panels))
+const nodeFilesystemFilter = `fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"`
+
+// The console substitutes $sel with the matchers for the selected object.
+func panelsFor(object string, caps Capabilities) panelSet {
+	out := panelSet{Object: object, Items: []panel{}}
+	var obj ObjectCaps
+	for _, candidate := range caps.Objects {
+		if candidate.Object == object && candidate.Status == "available" {
+			obj = candidate
+			break
+		}
+	}
+	if obj.Object == "" {
+		return out
+	}
+	out.Schema = obj.Schema
+	probed := make(map[string]SeriesCaps, len(obj.Series))
+	for _, series := range obj.Series {
+		probed[series.Name] = series
+	}
+	add := func(item panel, metrics ...string) {
+		for _, metric := range metrics {
+			if !probed[metric].Present {
+				return
+			}
+		}
+		out.Items = append(out.Items, item)
+	}
+	switch object {
+	case ObjectHost:
+		out.Schema, _, _ = strings.Cut(obj.Schema, "+")
+		out.HostLabel = obj.Labels["host"]
+		label := out.HostLabel
+		legend := "{{" + label + "}}"
+		switch out.Schema {
+		case "node_exporter":
+			out.HostMetric = "node_uname_info"
+			if label == "" {
+				break
+			}
+			fs := `{` + nodeFilesystemFilter + `,$sel}`
+			network := `{device!~"lo|veth.*|docker.*|br-.*|cali.*|flannel.*|cni.*",$sel}`
+			directional := func(metric, selector, direction string) string {
+				return fmt.Sprintf(`label_replace(rate(%s%s[$__rate_interval]), "direction", "%s", "__name__", ".*")`, metric, selector, direction)
+			}
+			add(panel{"cpu", "CPU 使用率", fmt.Sprintf(`100 * (1 - avg by (%s) (rate(node_cpu_seconds_total{mode="idle",$sel}[$__rate_interval])))`, label), "percent", legend}, "node_cpu_seconds_total")
+			add(panel{"memory", "内存使用率", fmt.Sprintf(`100 * (1 - sum by (%[1]s) (node_memory_MemAvailable_bytes{$sel}) / sum by (%[1]s) (node_memory_MemTotal_bytes{$sel}))`, label), "percent", legend},
+				"node_memory_MemAvailable_bytes", "node_memory_MemTotal_bytes")
+			add(panel{"load", "系统负载（1 分钟）", `node_load1{$sel}`, "number", legend}, "node_load1")
+			add(panel{"disk_usage", "磁盘使用率", `100 * (1 - node_filesystem_avail_bytes` + fs + ` / node_filesystem_size_bytes` + fs + `)`, "percent", legend + " {{mountpoint}}"},
+				"node_filesystem_avail_bytes", "node_filesystem_size_bytes")
+			add(panel{"disk_io", "磁盘读写", `sum by (` + label + `, direction) (` + directional("node_disk_read_bytes_total", `{$sel}`, "read") + ` or ` + directional("node_disk_written_bytes_total", `{$sel}`, "write") + `)`, "bytes_per_second", legend + " {{direction}}"},
+				"node_disk_read_bytes_total", "node_disk_written_bytes_total")
+			add(panel{"network", "网络吞吐", `sum by (` + label + `, direction) (` + directional("node_network_receive_bytes_total", network, "receive") + ` or ` + directional("node_network_transmit_bytes_total", network, "transmit") + `)`, "bytes_per_second", legend + " {{direction}}"},
+				"node_network_receive_bytes_total", "node_network_transmit_bytes_total")
+			add(panel{"units_failed", "失败单元", `node_systemd_unit_state{state="failed",$sel} == 1`, "number", "{{name}}"}, "node_systemd_unit_state")
+		case "otel_hostmetrics":
+			out.HostMetric = "system_cpu_time_seconds_total"
+			// Slab states overlap with cached and used. OTel CPU time has no per-core label.
+			add(panel{"cpu", "CPU 使用率", `100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle",$sel}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{$sel}[$__rate_interval])))`, "percent", legend}, "system_cpu_time_seconds_total")
+			add(panel{"memory", "内存使用率", `100 * sum by (host_name) (system_memory_usage_bytes{state="used",$sel}) / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached",$sel})`, "percent", legend}, "system_memory_usage_bytes")
+			add(panel{"load", "系统负载（1 分钟）", `system_cpu_load_average_1m{$sel}`, "number", legend}, "system_cpu_load_average_1m")
+			add(panel{"disk_usage", "磁盘使用率", `100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used",$sel}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free",$sel})`, "percent", legend + " {{mountpoint}}"}, "system_filesystem_usage_bytes")
+			add(panel{"disk_io", "磁盘读写", `sum by (host_name, direction) (rate(system_disk_io_bytes_total{$sel}[$__rate_interval]))`, "bytes_per_second", legend + " {{direction}}"}, "system_disk_io_bytes_total")
+			add(panel{"network", "网络吞吐", `sum by (host_name, direction) (rate(system_network_io_bytes_total{device!="lo",$sel}[$__rate_interval]))`, "bytes_per_second", legend + " {{direction}}"}, "system_network_io_bytes_total")
+		}
+	case ObjectContainer, ObjectPod:
+		label := obj.Labels["container"]
+		if object == ObjectPod {
+			label = "container"
+		}
+		if label == "" {
+			break
+		}
+		filters := label + `!=""`
+		if label == "container" {
+			filters += `,container!="POD"`
+		}
+		sel := `{` + filters + `,$sel}`
+		groupFor := func(metrics ...string) (string, string) {
+			key := label
+			legend := "{{" + label + "}}"
+			if object == ObjectContainer {
+				for _, scope := range []string{"namespace", "pod"} {
+					// Keep the dimension if either side of a ratio has it, so they cannot match across scopes.
+					if slices.ContainsFunc(metrics, func(metric string) bool {
+						return slices.Contains(probed[metric].Labels, scope)
+					}) {
+						key += ", " + scope
+						legend += " {{" + scope + "}}"
+					}
+				}
+			}
+			return "(" + key + ")", legend
+		}
+		sum := func(key, query string) string { return `sum by ` + key + ` (` + query + `)` }
+		rate := func(metric string) string { return `rate(` + metric + sel + `[$__rate_interval])` }
+		cpuKey, cpuLegend := groupFor("container_cpu_usage_seconds_total")
+		memKey, memLegend := groupFor("container_memory_working_set_bytes")
+		workingSet := `container_memory_working_set_bytes` + sel
+		cpu, memory := sum(cpuKey, rate("container_cpu_usage_seconds_total")), sum(memKey, workingSet)
+		if object == ObjectContainer {
+			cpu, memory = `topk(10, `+cpu+`)`, `topk(10, `+memory+`)`
+		}
+		add(panel{"cpu", "CPU 核数", cpu, "number", cpuLegend}, "container_cpu_usage_seconds_total")
+		add(panel{"memory", "内存工作集", memory, "bytes", memLegend}, "container_memory_working_set_bytes")
+		if object == ObjectContainer {
+			key, legend := groupFor("container_memory_working_set_bytes", "container_spec_memory_limit_bytes")
+			add(panel{"memory_limit", "内存占上限", `100 * ` + sum(key, workingSet) + ` / (max by ` + key + ` (container_spec_memory_limit_bytes` + sel + `) > 0)`, "percent", legend},
+				"container_memory_working_set_bytes", "container_spec_memory_limit_bytes")
+		} else {
+			podKey := `(namespace, pod, container)`
+			legend := memLegend
+			if obj.Labels["cluster"] != "" {
+				podKey = `(namespace, pod, container, cluster)`
+				legend += " {{cluster}}"
+			}
+			add(panel{"memory_limit", "内存占上限", `100 * ` + sum(podKey, workingSet) + ` / on ` + podKey + ` (max by ` + podKey + ` (kube_pod_container_resource_limits{resource="memory",$sel}) > 0)`, "percent", legend},
+				"container_memory_working_set_bytes", "kube_pod_container_resource_limits")
+		}
+		throttleKey, throttleLegend := groupFor("container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_periods_total")
+		add(panel{"throttling", "CPU 限流率", `100 * ` + sum(throttleKey, rate("container_cpu_cfs_throttled_periods_total")) + ` / (` + sum(throttleKey, rate("container_cpu_cfs_periods_total")) + ` > 0)`, "percent", throttleLegend},
+			"container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_periods_total")
+		if object == ObjectContainer {
+			oomKey, oomLegend := groupFor("container_oom_events_total")
+			fsKey, fsLegend := groupFor("container_fs_usage_bytes")
+			add(panel{"oom", "OOM 次数", sum(oomKey, `increase(container_oom_events_total`+sel+`[$__rate_interval])`), "number", oomLegend}, "container_oom_events_total")
+			add(panel{"fs_usage", "可写层用量", `topk(10, ` + sum(fsKey, `container_fs_usage_bytes`+sel) + `)`, "bytes", fsLegend}, "container_fs_usage_bytes")
+		} else {
+			add(panel{"restarts", "重启次数", `increase(kube_pod_container_status_restarts_total{$sel}[$__rate_interval])`, "number", "{{container}}"}, "kube_pod_container_status_restarts_total")
+		}
+	case ObjectProcess:
+		const legend = "{{groupname}}"
+		add(panel{"cpu", "CPU 核数", `topk(10, sum by (groupname) (rate(namedprocess_namegroup_cpu_seconds_total{$sel}[$__rate_interval])))`, "number", legend}, "namedprocess_namegroup_cpu_seconds_total")
+		add(panel{"memory", "常驻内存", `sum by (groupname) (namedprocess_namegroup_memory_bytes{memtype="resident",$sel})`, "bytes", legend}, "namedprocess_namegroup_memory_bytes")
+		add(panel{"fd_ratio", "文件描述符使用率", `100 * max by (groupname) (namedprocess_namegroup_worst_fd_ratio{$sel})`, "percent", legend}, "namedprocess_namegroup_worst_fd_ratio")
+		add(panel{"threads", "线程数", `namedprocess_namegroup_num_threads{$sel}`, "number", legend}, "namedprocess_namegroup_num_threads")
+	}
+	return out
+}
+
+func (m *Module) metricPanels(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	object := r.URL.Query().Get("object")
+	if object == "" {
+		object = ObjectHost
+	}
+	httpapi.WriteJSON(w, http.StatusOK, panelsFor(object, m.Capabilities(r.Context())))
 }
 
 // promAPI builds a client and returns the source setting it used.

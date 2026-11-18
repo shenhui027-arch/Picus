@@ -483,80 +483,25 @@ func TestCorrectionsAreRespected(t *testing.T) {
 	}
 }
 
-// Incidents opened before the identity upgrade finish under their old key: their alerts recover
-// there, they are not reopened, and alerts about other objects open incidents of their own.
-func TestOlderIncidentsFinishUnderTheirKey(t *testing.T) {
+// Repeats keep a manually resolved object incident resolved until its alert fires again.
+func TestObjectIncidentResolvedByHandKeepsItsAlert(t *testing.T) {
 	e := newEnv(t, testToken)
-	ctx := context.Background()
-	var legacy int64
-	if err := e.pool.QueryRow(ctx,
-		`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
-		 VALUES ('{"alertname":"CPU"}', 'CPU', 'P3', 'firing', $1, now()) RETURNING id`, t0).Scan(&legacy); err != nil {
-		t.Fatal(err)
+	operator := e.login("ops", "operator")
+	alert := firing("CPU", "fp1", t0, "host", "node-1")
+	e.mustSend(alert)
+	id := e.only().ID
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{}`, operator); rec.Code != http.StatusOK {
+		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
 	}
-	old := firing("CPU", "fp1", t0, "host", "node-1")
-	if _, err := e.pool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, starts_at, last_received_at)
-		VALUES ($1, 'fp1', 'firing', $2, $3, now())`, legacy, old.Labels, old.StartsAt); err != nil {
-		t.Fatal(err)
+	e.mustSend(alert)
+	e.mustSend(alert)
+	if inc := e.only(); inc.ID != id || inc.Status != StatusResolved {
+		t.Fatalf("repeat reopened: %+v", inc)
 	}
-
-	e.mustSend(old, firing("CPU", "fp2", t0, "host", "node-2"))
-	if items := e.all(); len(items) != 2 || e.incidentOf("CPU", "node-2").ID == legacy {
-		t.Fatalf("incidents: %+v", items)
-	}
-	if inc, _ := getIncident(ctx, e.pool, legacy); inc.AlertCount != 1 {
-		t.Fatalf("legacy took another alert: %+v", inc)
-	}
-	e.mustSend(resolved(old))
-	if inc, _ := getIncident(ctx, e.pool, legacy); inc.Status != StatusResolved {
-		t.Fatalf("legacy not resolved by its alert: %+v", inc)
-	}
+	e.mustSend(resolved(alert))
 	e.mustSend(firing("CPU", "fp1", t0.Add(time.Hour), "host", "node-1"))
-	if inc, _ := getIncident(ctx, e.pool, legacy); inc.Status != StatusResolved {
-		t.Fatalf("legacy reopened: %+v", inc)
-	}
-	if len(e.all()) != 3 || e.incidentOf("CPU", "node-1").Status != StatusFiring {
-		t.Fatalf("incidents: %+v", e.all())
-	}
-}
-
-// An older incident a person marked recovered while its alert still fires keeps that alert: the
-// repeats Alertmanager goes on sending neither reopen it nor open an incident beside it.
-func TestOlderIncidentResolvedByHandKeepsItsAlert(t *testing.T) {
-	e := newEnv(t, testToken)
-	ctx := context.Background()
-	var legacy int64
-	if err := e.pool.QueryRow(ctx,
-		`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, resolved_at)
-		 VALUES ('{"alertname":"CPU"}', 'CPU', 'P3', 'resolved', $1, now(), now()) RETURNING id`, t0).Scan(&legacy); err != nil {
-		t.Fatal(err)
-	}
-	old := firing("CPU", "fp1", t0, "host", "node-1")
-	if _, err := e.pool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, starts_at, last_received_at)
-		VALUES ($1, 'fp1', 'firing', $2, $3, now())`, legacy, old.Labels, old.StartsAt); err != nil {
-		t.Fatal(err)
-	}
-	e.mustSend(old)
-	e.mustSend(old)
-	if items := e.all(); len(items) != 1 || items[0].ID != legacy || items[0].Status != StatusResolved {
-		t.Fatalf("incidents: %+v", items)
-	}
-	// Its recovery still lands there, and a later firing goes by rule and object.
-	e.mustSend(resolved(old))
-	e.mustSend(firing("CPU", "fp1", t0.Add(time.Hour), "host", "node-1"))
-	if items := e.all(); len(items) != 2 || e.incidentOf("CPU", "node-1").Status != StatusFiring {
-		t.Fatalf("incidents: %+v", e.all())
-	}
-}
-
-// Two objects of one body routed to one older incident are two groups of alerts: once that incident
-// is closed, each opens an incident of its own.
-func TestRoutedAlertsKeepTheirObjects(t *testing.T) {
-	p := webhookPayload{Alerts: []webhookAlert{firing("CPU", "fp1", t0, "host", "node-1"), firing("CPU", "fp2", t0, "host", "node-2")},
-		GroupLabels: map[string]string{"alertname": "CPU"}}
-	groups, err := p.groups(func(webhookAlert, []string) (string, error) { return `{"alertname":"CPU"}`, nil })
-	if err != nil || len(groups) != 2 || groups[0].key != groups[1].key || groups[0].identity == groups[1].identity {
-		t.Fatalf("groups: %+v %v", groups, err)
+	if inc := e.only(); inc.ID != id || inc.Status != StatusFiring {
+		t.Fatalf("new firing did not reopen: %+v", inc)
 	}
 }
 
@@ -783,24 +728,16 @@ func TestTargetIdentityIgnoresTheScraperButKeepsTheEnvironment(t *testing.T) {
 	}
 }
 
-// A late redelivery of a firing an older incident already recovered from opens nothing new.
-func TestLateRedeliveryToAnOlderIncidentOpensNothing(t *testing.T) {
+// A late redelivery of a recovered firing leaves its object incident resolved.
+func TestLateRedeliveryLeavesObjectIncidentResolved(t *testing.T) {
 	e := newEnv(t, testToken)
-	ctx := context.Background()
-	var legacy int64
-	if err := e.pool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
-		VALUES ('{"alertname":"CPU"}', 'CPU', 'P3', 'firing', $1, now()) RETURNING id`, t0).Scan(&legacy); err != nil {
-		t.Fatal(err)
-	}
-	old := firing("CPU", "fp1", t0, "host", "node-1")
-	if _, err := e.pool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, starts_at, last_received_at)
-		VALUES ($1, 'fp1', 'firing', $2, $3, now())`, legacy, old.Labels, old.StartsAt); err != nil {
-		t.Fatal(err)
-	}
-	e.mustSend(resolved(old))
-	e.mustSend(old)
-	if items := e.all(); len(items) != 1 || items[0].ID != legacy || items[0].Status != StatusResolved {
-		t.Fatalf("incidents: %+v", items)
+	alert := firing("CPU", "fp1", t0, "host", "node-1")
+	e.mustSend(alert)
+	id := e.only().ID
+	e.mustSend(resolved(alert))
+	e.mustSend(alert)
+	if inc := e.only(); inc.ID != id || inc.Status != StatusResolved {
+		t.Fatalf("late delivery reopened: %+v", inc)
 	}
 }
 

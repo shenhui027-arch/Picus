@@ -118,7 +118,7 @@ func TestHistoryAloneIsNoGround(t *testing.T) {
 	args, _ := json.Marshal(map[string]any{"conclusion": "root_cause", "root_cause": "db-main 连接耗尽",
 		"evidence": []map[string]string{{"ref": "E1", "finding": "事件 3 的案例说是 db-main（仅供参考）"}}})
 	err := check(args, steps)
-	if err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库内容") {
+	if err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库或代码") {
 		t.Fatalf("check: %v", err)
 	}
 	steps = append(steps, agent.Step{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Result: `{"series":[]}`})

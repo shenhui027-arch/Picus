@@ -102,11 +102,11 @@ func (r *concurrentRun) latest() (concurrentView, bool) {
 	return r.views[len(r.views)-1], true
 }
 
-// shown lists every incident and signal any view or system note showed: the ids a judgment may name.
-func (r *concurrentRun) shown() (incidents map[int64]bool, signals map[string]bool) {
-	incidents, signals = map[int64]bool{}, map[string]bool{}
+// shown lists every incident any view or system note showed: the ids a judgment may name.
+func (r *concurrentRun) shown() map[int64]bool {
+	incidents := map[int64]bool{}
 	if r == nil {
-		return incidents, signals
+		return incidents
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -117,14 +117,11 @@ func (r *concurrentRun) shown() (incidents map[int64]bool, signals map[string]bo
 		for _, a := range v.Outside {
 			incidents[a.ID] = true
 		}
-		for _, s := range v.Signals {
-			signals[s.ID] = true
-		}
 	}
 	for _, id := range r.injected {
 		incidents[id] = true
 	}
-	return incidents, signals
+	return incidents
 }
 
 // shownOutside lists incidents shown outside the group, excluding the latest view's members and
@@ -184,14 +181,12 @@ const promptFusion = `同期告警（融合分析）：
 - 时间上先发生不等于原因；规则归组只说明可能相关，不说明因果；拓扑上依赖关系的方向、指标和日志的先后才是依据。
 - 标为反复自愈（flapping）的告警是环境里经常出现又很快恢复的抖动，默认不当作根因或前置信号，除非本次有独立证据表明它这次不同。
 - 展示过的组外告警也必须全部在 related 里交代：相关的逐条写 cause 或 symptom；无关或判断不了的可以逐条写，也可以按规则和对象归成几类，用 incident_ids 一条写完，关系写 unrelated 或 unknown，并写明依据或还缺什么，不能整块不提。组内你认为无关的，标 unrelated 并说明依据（系统不会自动移出，由人确认）。
-- 同期告警结果里的 signals 是告警之外的事实信号（例如进程、容器、Pod 退出后被重新拉起的记录：挂掉与拉起时间、原因、是否人为）。进程确实退出过是事实，不要因为恢复得快就按反复自愈的抖动降权；但它在时间上靠前也不等于是根因，要用依赖关系和其他证据判断。与本次故障有关的信号也写进 related（用 signal_id）。
 - 提交 submit_report 时在 related 里交代全部展示过的告警：故障组内除本次调查的事件外，每个成员都必须逐条写（判断不了就写 unknown 和缺什么），运行中系统补充的组内成员也要交代；组外的 cause、symptom 逐条写，unrelated、unknown 可以逐条或按规则和对象用 incident_ids 归并，说明依据或还缺什么。incident_id 和 incident_ids 只能取同期告警结果或系统补充说明里出现过的事件编号。`
 
 // relatedEntry is one judgment in submit_report.
 type relatedEntry struct {
 	IncidentID  int64    `json:"incident_id"`
 	IncidentIDs []int64  `json:"incident_ids"`
-	SignalID    string   `json:"signal_id"` // instead of incident_id: a concurrent signal (a restart, ...)
 	Relation    string   `json:"relation"`
 	Reason      string   `json:"reason"`
 	Refs        []string `json:"refs"`
@@ -200,16 +195,15 @@ type relatedEntry struct {
 }
 
 const relatedDescription = `
-- related：同期告警的判断，格式为 [{"incident_id":12,"relation":"symptom","reason":"…","refs":["E3"]}]。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了，reason 写缺什么）；reason 用 {{language}} 写依据；refs 可选，是支撑这条判断的引用号。故障组内除本次调查的事件外每个成员都要逐条写，运行中系统补充的组内成员也要交代。展示过的组外告警也必须全部交代：cause、symptom 逐条写，unrelated、unknown 可以逐条写，也可以按规则和对象用 {"incident_ids":[12,13],"relation":"unknown","reason":"还缺什么"} 归并说明，不能整块省略。incident_id、incident_ids（整数数组）、signal_id 三选一；事件编号必须出现在本次 concurrent_alerts 的结果或系统补充说明里，incident_ids 只用于组外的 unrelated、unknown。交代 signals 里的信号（如重启记录）时用 {"signal_id":"…"}。`
+- related：同期告警的判断，格式为 [{"incident_id":12,"relation":"symptom","reason":"…","refs":["E3"]}]。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了，reason 写缺什么）；reason 用 {{language}} 写依据；refs 可选，是支撑这条判断的引用号。故障组内除本次调查的事件外每个成员都要逐条写，运行中系统补充的组内成员也要交代。展示过的组外告警也必须全部交代：cause、symptom 逐条写，unrelated、unknown 可以逐条写，也可以按规则和对象用 {"incident_ids":[12,13],"relation":"unknown","reason":"还缺什么"} 归并说明，不能整块省略。incident_id 和 incident_ids（整数数组）二选一；事件编号必须出现在本次 concurrent_alerts 的结果或系统补充说明里，incident_ids 只用于组外的 unrelated、unknown。`
 
 var relatedSchema = map[string]any{
 	"type": "array", "description": "同期告警的判断：组内每个成员（本次调查的事件除外）逐条写；展示过的组外告警全部交代，cause、symptom 逐条写，unrelated、unknown 可按规则和对象用 incident_ids 归并，说明依据或还缺什么",
 	"items": map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"relation", "reason"},
 		"properties": map[string]any{
-			"incident_id":  map[string]any{"type": "integer", "description": "concurrent_alerts 结果或系统补充说明里的事件编号；与 incident_ids、signal_id 三选一"},
-			"incident_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "按规则和对象归为同类的组外事件编号，只用于 unrelated、unknown，说明依据或还缺什么；与 incident_id、signal_id 三选一"},
-			"signal_id":    map[string]any{"type": "string", "description": "concurrent_alerts 结果里 signals 的 id；与 incident_id、incident_ids 三选一"},
+			"incident_id":  map[string]any{"type": "integer", "description": "concurrent_alerts 结果或系统补充说明里的事件编号；与 incident_ids 二选一"},
+			"incident_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "按规则和对象归为同类的组外事件编号，只用于 unrelated、unknown，说明依据或还缺什么；与 incident_id 二选一"},
 			"relation":     map[string]any{"type": "string", "enum": relations, "description": "symptom、cause、unrelated 或 unknown"},
 			"reason":       map[string]any{"type": "string", "description": "依据；unknown 时写还缺什么"},
 			"refs":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "支撑这条判断的引用号，如 E3"},
@@ -275,47 +269,7 @@ type concurrentView struct {
 	Outside        []alertView `json:"outside"`
 	InGroupOmitted int         `json:"in_group_omitted,omitempty"`
 	OutsideOmitted int         `json:"outside_omitted,omitempty"`
-	// Signals are the other facts of the window that are not alerts (a process or container that
-	// exited and was started again, ...), earliest first.
-	Signals        []signalView `json:"signals,omitempty"`
-	SignalsOmitted int          `json:"signals_omitted,omitempty"`
-	Note           string       `json:"note"`
-}
-
-// Signal is one fact of the fault window that is not an alert, from a SignalSource: a restart of a
-// process, container or pod (it died, and was started again), or another kind later. ID is stable
-// within the source, so a judgment can name it.
-type Signal struct {
-	ID      string     `json:"id"`
-	Kind    string     `json:"kind"`   // e.g. "restart"
-	Object  string     `json:"object"` // what it happened to, by name
-	At      time.Time  `json:"at"`     // when it happened (a restart: when it died)
-	EndAt   *time.Time `json:"end_at"` // when it was over (a restart: when it was up again); nil when not
-	Summary string     `json:"summary"`
-	Cause   string     `json:"cause"`  // why, as the source knows it
-	Manual  bool       `json:"manual"` // a person did it
-}
-
-// SignalSource finds the signals of a window about the given objects (names as incidents carry them).
-type SignalSource interface {
-	Signals(ctx context.Context, from, to time.Time, objects []string) ([]Signal, error)
-}
-
-// SetSignals adds a source of concurrent signals. Call it before the queue starts.
-func (m *Module) SetSignals(s SignalSource) { m.signals = s }
-
-// maxSignals is how many signals the concurrent alerts list.
-const maxSignals = 30
-
-type signalView struct {
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`
-	Object  string `json:"object"`
-	At      string `json:"at"`
-	EndAt   string `json:"end_at,omitempty"`
-	Summary string `json:"summary"`
-	Cause   string `json:"cause,omitempty"`
-	Manual  bool   `json:"manual,omitempty"`
+	Note           string      `json:"note"`
 }
 
 type alertView struct {
@@ -341,7 +295,7 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 	out := make([]relatedEntry, 0, len(in.Related))
 	for i, e := range in.Related {
 		e.Item = i + 1
-		if e.IncidentIDs != nil && (len(e.IncidentIDs) == 0 || e.SignalID != "" || e.IncidentID != 0) {
+		if e.IncidentIDs != nil && (len(e.IncidentIDs) == 0 || e.IncidentID != 0) {
 			// Kept whole to be sent back: an empty list, or one mixed with another field.
 			e.IncidentID, e.Batch = 0, true
 			out = append(out, e)
@@ -364,7 +318,7 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) (problems []string, omissionsOnly bool) {
 	entries := decodeRelated(args)
 	view, ok := run.latest()
-	known, knownSignals := run.shown()
+	known := run.shown()
 	bad := func(format string, a ...any) {
 		problem := fmt.Sprintf(format, a...)
 		if !slices.Contains(problems, problem) {
@@ -388,23 +342,15 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 	}
 	run.mu.Unlock()
 	seen := map[int64]bool{}
-	seenSignals := map[string]bool{}
 	for _, e := range entries {
 		if e.Batch && e.IncidentID == 0 {
-			bad("第 %d 条 related 的 incident_ids 不能为空，也不能和 incident_id、signal_id 同填", e.Item)
+			bad("第 %d 条 related 的 incident_ids 不能为空，也不能和 incident_id 同填", e.Item)
 			continue
 		}
 		if e.Batch && (e.Relation != RelationUnrelated && e.Relation != RelationUnknown || required[e.IncidentID]) {
 			bad("第 %d 条 related 用 incident_ids 归并的只能是组外的 unrelated 或 unknown；组内成员和 cause、symptom 要逐条写", e.Item)
 		}
-		switch {
-		case e.SignalID != "" && e.IncidentID != 0:
-			bad("第 %d 条 related 的 incident_id、incident_ids、signal_id 只能填其中一个", e.Item)
-		case e.SignalID != "":
-			if !knownSignals[e.SignalID] {
-				bad("第 %d 条 related 的信号 %q 不在本次 concurrent_alerts 的结果里", e.Item, e.SignalID)
-			}
-		case !known[e.IncidentID]:
+		if !known[e.IncidentID] {
 			bad("第 %d 条 related 的事件 #%d 不在本次 concurrent_alerts 的结果或系统补充说明里", e.Item, e.IncidentID)
 		}
 		if e.IncidentID != 0 {
@@ -415,12 +361,6 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 				bad("第 %d 条 related 的事件 #%d 重复出现", e.Item, e.IncidentID)
 			}
 			seen[e.IncidentID] = true
-		}
-		if e.SignalID != "" {
-			if seenSignals[e.SignalID] {
-				bad("第 %d 条 related 的信号 %q 重复出现", e.Item, e.SignalID)
-			}
-			seenSignals[e.SignalID] = true
 		}
 		if !slices.Contains(relations, e.Relation) {
 			bad("第 %d 条 related 的 relation 只能是 symptom、cause、unrelated 或 unknown", e.Item)
@@ -509,17 +449,6 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 				return agent.ToolResult{}, err
 			}
 			view := concurrentViewOf(c, inc.ID, m.loc)
-			signalsRead := true
-			if m.signals != nil {
-				signals, err := m.signals.Signals(ctx, from, to, objectsOf(c))
-				if err != nil {
-					signalsRead = false
-					// The alerts stand on their own; say what could not be read.
-					view.Note += "同期的其他信号（如进程、容器重启记录）这次没能读取：" + err.Error() + "。"
-				} else {
-					view.Signals, view.SignalsOmitted = signalViews(signals, m.loc)
-				}
-			}
 			scores := map[int64]int{}
 			for _, it := range c.Outside {
 				scores[it.ID] = it.Score
@@ -527,11 +456,11 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 			fitView(&view, scores)
 			raw, _ := json.Marshal(view)
 			run.add(view, first)
-			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条，其他信号 %d 条",
-				len(view.InGroup)+view.InGroupOmitted, len(view.Outside)+view.OutsideOmitted, len(view.Signals)+view.SignalsOmitted)}
-			if signalsRead && view.InGroupOmitted == 0 && len(view.Outside) == 0 && view.OutsideOmitted == 0 && len(view.Signals) == 0 &&
+			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条",
+				len(view.InGroup)+view.InGroupOmitted, len(view.Outside)+view.OutsideOmitted)}
+			if view.InGroupOmitted == 0 && len(view.Outside) == 0 && view.OutsideOmitted == 0 &&
 				!slices.ContainsFunc(view.InGroup, func(a alertView) bool { return a.ID != inc.ID }) {
-				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警、事件或信号。", view.Window[0], view.Window[1])
+				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警或事件。", view.Window[0], view.Window[1])
 			}
 			return result, nil
 		},
@@ -668,9 +597,7 @@ func topologyText(l incidents.Link) string {
 // Judgment is one stored judgment of an investigation about a concurrent incident, with what came of it.
 type Judgment struct {
 	ReportID   int64    `json:"report_id"`
-	IncidentID int64    `json:"incident_id"` // 0 for a signal
-	SignalID   string   `json:"signal_id"`   // a concurrent signal judged instead of an incident
-	Subject    string   `json:"subject"`     // what the signal was
+	IncidentID int64    `json:"incident_id"`
 	GroupID    int64    `json:"group_id"`
 	InGroup    bool     `json:"in_group"` // was a member of the group when judged
 	Relation   string   `json:"relation"`
@@ -694,7 +621,7 @@ const relatedNotAssessed = "本次调查未完成此项关系评估"
 func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted int, written []int64) {
 	entries := decodeRelated(final)
 	view, ok := run.latest()
-	known, knownSignals := run.shown()
+	known := run.shown()
 	if !ok && len(known) == 0 {
 		return 0, nil
 	}
@@ -702,36 +629,20 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	for _, a := range view.InGroup {
 		inGroup[a.ID] = true
 	}
-	subjects := map[string]string{}
 	run.mu.Lock()
 	for _, id := range run.injected {
 		inGroup[id] = true
 	}
-	for _, v := range run.views {
-		for _, s := range v.Signals {
-			subjects[s.ID] = strings.TrimSpace(s.Object + " " + s.Summary)
-		}
-	}
 	run.mu.Unlock()
 	byRef, _ := citable(steps)
-	seen, seenSignals := map[int64]bool{}, map[string]bool{}
+	seen := map[int64]bool{}
 	valid := make([]relatedEntry, 0, len(entries))
 	for _, e := range entries {
 		if e.Batch && (e.IncidentID == 0 || e.Relation != RelationUnrelated && e.Relation != RelationUnknown || inGroup[e.IncidentID]) {
 			continue
 		}
-		duplicate := e.IncidentID != 0 && seen[e.IncidentID] || e.SignalID != "" && seenSignals[e.SignalID]
-		if duplicate || e.SignalID != "" && e.IncidentID != 0 {
+		if seen[e.IncidentID] || !known[e.IncidentID] || e.IncidentID == view.Investigated {
 			continue
-		}
-		if e.SignalID != "" {
-			if !knownSignals[e.SignalID] {
-				continue
-			}
-		} else {
-			if !known[e.IncidentID] || e.IncidentID == view.Investigated {
-				continue
-			}
 		}
 		if !slices.Contains(relations, e.Relation) || strings.TrimSpace(e.Reason) == "" ||
 			slices.ContainsFunc(e.Refs, func(ref string) bool {
@@ -740,12 +651,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			}) {
 			continue
 		}
-		if e.IncidentID != 0 {
-			seen[e.IncidentID] = true
-		}
-		if e.SignalID != "" {
-			seenSignals[e.SignalID] = true
-		}
+		seen[e.IncidentID] = true
 		valid = append(valid, e)
 	}
 	missingMemberReason := "调查没有交代这个成员"
@@ -767,14 +673,10 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		effect := ""
 		var sourceGroup int64
 		incidentID := e.IncidentID
-		if e.SignalID != "" {
-			incidentID = 0
-		}
 		refs, _ := json.Marshal(orEmpty(e.Refs))
 		reason := clip(e.Reason, maxText)
 		switch {
-		case view.GroupID == 0 || e.SignalID != "":
-			// A signal is only judged; it has no membership to change.
+		case view.GroupID == 0:
 		case inGroup[e.IncidentID] && e.Relation == RelationUnrelated:
 			effect = "suggest_remove"
 		case !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom):
@@ -796,9 +698,9 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 									return err
 								}
 							}
-							if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
-								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
-								reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
+							if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, refs, effect, source_group)
+								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (report_id, incident_id) DO NOTHING`,
+								reportID, incidentID, view.GroupID, inGroup[incidentID],
 								e.Relation, reason, string(refs), effect, sourceGroup); err != nil {
 								return fmt.Errorf("save related judgment: %w", err)
 							}
@@ -820,12 +722,12 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 				}
 			}
 		}
-		tag, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
-			reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
+		tag, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, refs, effect, source_group)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (report_id, incident_id) DO NOTHING`,
+			reportID, incidentID, view.GroupID, inGroup[incidentID],
 			e.Relation, reason, string(refs), effect, sourceGroup)
 		if err != nil {
-			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "signal", e.SignalID, "error", err)
+			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "error", err)
 		} else if suggestOnly && tag.RowsAffected() > 0 && seen[incidentID] {
 			written = append(written, incidentID)
 		}
@@ -833,13 +735,13 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	return unaccounted, written
 }
 
-const judgmentColumns = `report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, decision, decided_by_name, decided_at, created_at`
+const judgmentColumns = `report_id, incident_id, group_id, in_group, relation, reason, refs, effect, decision, decided_by_name, decided_at, created_at`
 
 func scanJudgments(rows pgx.Rows) ([]Judgment, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Judgment, error) {
 		var j Judgment
 		var refs []byte
-		err := row.Scan(&j.ReportID, &j.IncidentID, &j.SignalID, &j.Subject, &j.GroupID, &j.InGroup, &j.Relation, &j.Reason, &refs, &j.Effect, &j.Decision, &j.DecidedByName, &j.DecidedAt, &j.CreatedAt)
+		err := row.Scan(&j.ReportID, &j.IncidentID, &j.GroupID, &j.InGroup, &j.Relation, &j.Reason, &refs, &j.Effect, &j.Decision, &j.DecidedByName, &j.DecidedAt, &j.CreatedAt)
 		if err == nil {
 			err = json.Unmarshal(refs, &j.Refs)
 		}
@@ -880,9 +782,6 @@ func (m *Module) related(w http.ResponseWriter, r *http.Request, raw string) {
 	for i := range items {
 		if m.incidents == nil {
 			break
-		}
-		if items[i].IncidentID == 0 {
-			continue
 		}
 		if inc, err := m.incidents.Incident(r.Context(), items[i].IncidentID); err == nil {
 			items[i].Incident = &inc
@@ -936,7 +835,7 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 		var groupID, sourceGroup int64
 		var effect string
 		if err := tx.QueryRow(ctx, `SELECT group_id, source_group, effect FROM investigation_related
-			WHERE report_id = $1 AND incident_id = $2 AND signal_id = '' AND decision = '' AND effect = ANY($3) FOR UPDATE`,
+			WHERE report_id = $1 AND incident_id = $2 AND decision = '' AND effect = ANY($3) FOR UPDATE`,
 			id, incidentID, allowed).Scan(&groupID, &sourceGroup, &effect); err != nil {
 			return err
 		}
@@ -956,7 +855,7 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE investigation_related SET decision = $3, decided_by = $4, decided_by_name = $5, decided_at = now()
-			WHERE report_id = $1 AND incident_id = $2 AND signal_id = ''`,
+			WHERE report_id = $1 AND incident_id = $2`,
 			id, incidentID, decision, user.Username, firstNonEmpty(user.DisplayName, user.Username)); err != nil {
 			return err
 		}
@@ -1018,40 +917,4 @@ func delegateBrief(d incidentDetail) string {
 	}
 	b.WriteString("只需完成委派给你的子任务，不必判断这些事件之间的关系。")
 	return b.String()
-}
-
-// objectsOf names the objects of the concurrent alerts, for the signal source to look up.
-func objectsOf(c incidents.ConcurrentAlerts) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, it := range append(slices.Clone(c.InGroup), c.Outside...) {
-		for _, name := range []string{it.Object, it.Service} {
-			if name = strings.TrimSpace(name); name != "" && !seen[name] {
-				seen[name] = true
-				out = append(out, name)
-			}
-		}
-	}
-	return out
-}
-
-// signalViews orders the signals earliest first, keeping maxSignals of them: the earliest, since the
-// first sign of a fault is the one that matters; omitted counts the rest.
-func signalViews(signals []Signal, loc *time.Location) (views []signalView, omitted int) {
-	signals = slices.Clone(signals)
-	slices.SortStableFunc(signals, func(a, b Signal) int { return a.At.Compare(b.At) })
-	if len(signals) > maxSignals {
-		omitted = len(signals) - maxSignals
-		signals = signals[:maxSignals]
-	}
-	views = []signalView{}
-	for _, s := range signals {
-		v := signalView{ID: s.ID, Kind: s.Kind, Object: s.Object, At: s.At.In(loc).Format(time.RFC3339),
-			Summary: clip(s.Summary, maxTimelineText), Cause: clip(s.Cause, maxTimelineText), Manual: s.Manual}
-		if s.EndAt != nil {
-			v.EndAt = s.EndAt.In(loc).Format(time.RFC3339)
-		}
-		views = append(views, v)
-	}
-	return views, omitted
 }

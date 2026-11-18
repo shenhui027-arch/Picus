@@ -208,8 +208,10 @@
       "overview": "Summary",
       "containers": "Containers",
       "events": "Events",
-      "logs": "Logs"
-    }
+      "logs": "Logs",
+      "metrics": "Resources"
+    },
+    "metrics": "Last hour"
   },
   "container": {
     "init": "init",

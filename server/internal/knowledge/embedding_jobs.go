@@ -44,7 +44,7 @@ func (m *Module) UseEmbeddings(models EmbeddingSource, queue *jobs.Queue, cfg In
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := queue.Insert(ctx, rechunkArgs{}, nil); err != nil {
-		m.log.Error("queue knowledge rechunk", "error", err)
+		m.log.Error("queue repository document version update", "error", err)
 	}
 	m.wakeIndexer()
 }

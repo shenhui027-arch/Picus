@@ -88,7 +88,8 @@ func matchesAny(rules []string, filePath string) bool {
 	segments := strings.Split(filePath, "/")
 	for _, rule := range rules {
 		if strings.Contains(rule, "/") {
-			if filePath == rule || strings.HasPrefix(filePath, rule+"/") {
+			prefix := strings.TrimSuffix(rule, "/")
+			if filePath == rule || strings.HasPrefix(filePath, prefix+"/") {
 				return true
 			}
 			continue

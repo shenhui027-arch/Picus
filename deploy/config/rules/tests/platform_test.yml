@@ -1,7 +1,8 @@
-# Run: promtool test rules tests/*.yml  (from deploy/config/rules, with ../platform.yml mounted alongside)
+# Run: promtool test rules tests/*.yml  (from deploy/config/rules)
 rule_files:
   - ../platform.yml
   - ../host.yml
+  - ../pack/exporters.yml
 evaluation_interval: 15s
 tests:
   - interval: 15s
@@ -25,18 +26,73 @@ tests:
             exp_annotations:
               summary: '平台组件 loki 不可用'
               description: 'loki（loki:3100）已连续 1 分钟无法抓取指标，当前 up = 0。'
+  # The bundled stack's host metrics: one incident per machine (instance = host_name).
   - interval: 1m
     input_series:
-      - series: 'up{job="node", instance="web-1"}'
-        values: '1x5 0x10'
+      - series: 'system_cpu_time_seconds_total{host_name="web-1", state="idle"}'
+        values: '0+6x20'
+      - series: 'system_cpu_time_seconds_total{host_name="web-1", state="user"}'
+        values: '0+54x20'
+      - series: 'system_cpu_time_seconds_total{host_name="db-1", state="idle"}'
+        values: '0+54x20'
+      - series: 'system_cpu_time_seconds_total{host_name="db-1", state="user"}'
+        values: '0+6x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: HostHighCpuUsage
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              host_name: web-1
+              instance: web-1
+            exp_annotations:
+              summary: '主机 web-1 CPU 使用率过高'
+              description: 'web-1 的 CPU 使用率为 90.0%，已持续 10 分钟超过 85%。'
+  - interval: 1m
+    input_series:
+      - series: 'system_filesystem_usage_bytes{host_name="web-1", mountpoint="/data", state="used"}'
+        values: '96x15'
+      - series: 'system_filesystem_usage_bytes{host_name="web-1", mountpoint="/data", state="free"}'
+        values: '4x15'
     alert_rule_test:
       - eval_time: 10m
-        alertname: HostDown
+        alertname: HostDiskSpaceCritical
         exp_alerts:
           - exp_labels:
               severity: critical
-              job: node
+              host_name: web-1
               instance: web-1
+              mountpoint: /data
             exp_annotations:
-              summary: '主机 web-1 失联'
-              description: '主机 web-1 已连续 2 分钟无法抓取指标，当前 up = 0。'
+              summary: '主机 web-1 磁盘 /data 即将写满'
+              description: 'web-1 的 /data 已使用 96.0%，超过 95%。'
+  # The rule pack for exporters: a container OOM and a failed unit each raise their alert once.
+  - interval: 1m
+    input_series:
+      - series: 'container_oom_events_total{instance="10.0.0.5:8080", name="api", image="api:1"}'
+        values: '0x5 1x10'
+      - series: 'node_systemd_unit_state{instance="10.0.0.5:9100", name="nginx.service", state="failed"}'
+        values: '0x2 1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ContainerOomKilled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: 10.0.0.5:8080
+              container: api
+            exp_annotations:
+              summary: '容器 api 发生 OOM'
+              description: '10.0.0.5:8080 上容器 api 最近 10 分钟有 1 次 OOM。'
+      - eval_time: 9m
+        alertname: SystemdUnitFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: 10.0.0.5:9100
+              name: nginx.service
+              state: failed
+              unit: nginx.service
+            exp_annotations:
+              summary: 'systemd 单元 nginx.service 失败'
+              description: '10.0.0.5:9100 上 nginx.service 已处于 failed 状态 5 分钟。'

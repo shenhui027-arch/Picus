@@ -183,136 +183,6 @@ case "$SERVER" in
     ;;
   *) echo "平台地址不正确：$SERVER（应形如 https://picus.example.com）" >&2; exit 2 ;;
 esac
-if [ "$(id -u)" -ne 0 ]; then
-  echo "请用 root 运行（在命令前加 sudo）。" >&2
-  exit 1
-fi
-if ! command -v systemctl >/dev/null 2>&1; then
-  echo "这台机器没有 systemd，安装脚本只支持 systemd。" >&2
-  exit 1
-fi
-# The systemd version decides which directives the unit uses: an older systemd warns about the ones
-# it does not know ("Unknown lvalue") and leaves them out, which would quietly loosen the sandbox.
-SYSTEMD_VERSION=$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 }' | sed 's/[^0-9].*//')
-[ -n "$SYSTEMD_VERSION" ] || SYSTEMD_VERSION=0
-if ! command -v useradd >/dev/null 2>&1; then
-  echo "找不到 useradd，无法创建专用用户 picus-edge。请先安装 shadow-utils（或 passwd）软件包。" >&2
-  exit 1
-fi
-if [ -n "$ACTION_UNITS" ] && [ "$SYSTEMD_VERSION" -ge 226 ] && [ ! -d /etc/polkit-1 ] && ! command -v pkaction >/dev/null 2>&1; then
-  echo "restart 需要 polkit 授权，没有 polkit 无法以非 root 重启服务。请先安装 polkit。" >&2
-  exit 1
-fi
-if [ -n "$ACTION_CLEAN_DIRS" ] && ! command -v setfacl >/dev/null 2>&1; then
-  echo "清理目录需要 setfacl 授权，请先安装 acl 软件包。" >&2
-  exit 1
-fi
-
-# The Edge checks all of this again at every start (it reads /etc/passwd and /etc/shells itself,
-# so users only known to LDAP or SSSD are refused); checking here keeps a bad choice from becoming
-# a unit that never starts.
-TERMINAL_HOME=""
-if [ -n "$ALLOW_TERMINAL" ]; then
-  if ! printf '%s\n' "$TERMINAL_USER" | LC_ALL=C grep -Eq '^[A-Za-z_][A-Za-z0-9_.-]*$'; then
-    echo "终端用户名格式不正确：$TERMINAL_USER" >&2
-    exit 2
-  fi
-  # A shell under the Edge's own account could read the device credential (the Edge refuses it too).
-  if [ "$TERMINAL_USER" = picus-edge ]; then
-    echo "终端用户不能是 picus-edge：终端里能读到设备凭据，请指定另一个系统用户。" >&2
-    exit 2
-  fi
-  entry=$(awk -F: -v u="$TERMINAL_USER" '$1 == u { print; exit }' /etc/passwd)
-  if [ -z "$entry" ]; then
-    echo "/etc/passwd 里没有用户 $TERMINAL_USER（请先创建这个用户）。" >&2
-    exit 2
-  fi
-  uid=$(printf '%s\n' "$entry" | cut -d: -f3)
-  if [ "$uid" = 0 ] && [ -z "$TERMINAL_ROOT" ]; then
-    echo "终端用户 $TERMINAL_USER 是 root（uid 0）；确要让终端以 root 运行，需同时指定 --terminal-allow-root。" >&2
-    exit 2
-  fi
-  # Groups whose members can take the host over count as root (the Edge's list is the same).
-  gid=$(printf '%s\n' "$entry" | cut -d: -f4)
-  privileged=$(awk -F: -v u="$TERMINAL_USER" -v g="$gid" '
-    BEGIN { split("docker lxd incus-admin disk sudo wheel libvirt", l, " "); for (i in l) priv[l[i]] = 1 }
-    {
-      member = ($3 == g)
-      n = split($4, m, ",")
-      for (i = 1; i <= n; i++) if (m[i] == u) member = 1
-      if (member && ($3 == 0 || ($1 in priv))) out = out (out == "" ? "" : ",") $1
-    }
-    END { if (g == 0 && out == "") out = "gid 0"; print out }' /etc/group)
-  if [ -n "$privileged" ] && [ -z "$TERMINAL_ROOT" ]; then
-    echo "终端用户 $TERMINAL_USER 属于等同 root 的组（$privileged）；确要这样运行终端，需同时指定 --terminal-allow-root。" >&2
-    exit 2
-  fi
-  TERMINAL_HOME=$(printf '%s\n' "$entry" | cut -d: -f6)
-  shell=${TERMINAL_SHELL:-$(printf '%s\n' "$entry" | cut -d: -f7)}
-  if ! printf '%s\n' "$shell" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/+-]+$' || ! grep -qxF -- "$shell" /etc/shells 2>/dev/null; then
-    echo "shell $shell 不在 /etc/shells 里（nologin、false 不能用）；用 --terminal-shell 指定一个登录 shell。" >&2
-    exit 2
-  fi
-  if [ ! -f "$shell" ] || [ ! -x "$shell" ]; then
-    echo "shell $shell 不是可执行文件。" >&2
-    exit 2
-  fi
-  if ! printf '%s\n' "$TERMINAL_HOME" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+-]*$'; then
-    echo "用户 $TERMINAL_USER 的 home 目录路径无法写进 systemd 单元：$TERMINAL_HOME" >&2
-    exit 2
-  fi
-fi
-
-# The Edge reaches the runtime as picus-edge, through the socket's group; a socket only root's group
-# may use would leave the switch on and the containers missing.
-CONTAINER_GROUP=""
-if [ -n "$COLLECT_CONTAINERS" ]; then
-  if [ -z "$CONTAINER_SOCKET" ]; then
-    for sock in /var/run/docker.sock /run/podman/podman.sock /run/containerd/containerd.sock /run/k3s/containerd/containerd.sock /run/crio/crio.sock; do
-      if [ -S "$sock" ]; then CONTAINER_SOCKET=$sock; break; fi
-    done
-    if [ -z "$CONTAINER_SOCKET" ]; then
-      echo "没有在常见位置找到容器运行时的套接字；用 --container-socket 指定。" >&2
-      exit 2
-    fi
-  fi
-  case "$CONTAINER_SOCKET" in
-    *'
-'*) echo "容器运行时套接字路径不能包含换行符。" >&2; exit 2 ;;
-  esac
-  if ! printf '%s\n' "$CONTAINER_SOCKET" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+-]+$' || [ ! -S "$CONTAINER_SOCKET" ]; then
-    echo "容器运行时套接字不存在或路径不正确：$CONTAINER_SOCKET" >&2
-    exit 2
-  fi
-  if [ "$(stat -L -c %g "$CONTAINER_SOCKET")" = 0 ]; then
-    echo "套接字 $CONTAINER_SOCKET 只对 root 组开放，以 picus-edge 运行的 Edge 连不上；先把它交给一个专用的组（如 docker）。" >&2
-    exit 2
-  fi
-  CONTAINER_GROUP=$(stat -L -c %G "$CONTAINER_SOCKET")
-  if [ "$CONTAINER_GROUP" = UNKNOWN ]; then
-    echo "套接字 $CONTAINER_SOCKET 的属组（gid $(stat -L -c %g "$CONTAINER_SOCKET")）在 /etc/group 里没有名字，无法写进 systemd 单元；先给这个组起名或把套接字交给一个有名字的组。" >&2
-    exit 2
-  fi
-fi
-
-case "$(uname -m)" in
-  x86_64 | amd64) ARCH=amd64; WANT=$SHA256_AMD64 ;;
-  aarch64 | arm64) ARCH=arm64; WANT=$SHA256_ARM64 ;;
-  *) echo "不支持的 CPU 架构：$(uname -m)（只支持 x86_64 和 aarch64）" >&2; exit 1 ;;
-esac
-if [ -z "$WANT" ]; then
-  echo "这个平台没有附带 $ARCH 的 Edge，无法安装。" >&2
-  exit 1
-fi
-
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
-elif command -v shasum >/dev/null 2>&1; then
-  sha256() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
-else
-  echo "找不到 sha256sum 或 shasum，无法校验下载的文件，已中止。" >&2
-  exit 1
-fi
 
 BIN=/usr/local/bin/picus-edge
 STATE=/var/lib/picus-edge
@@ -328,33 +198,181 @@ cleanup_pty_probe() {
   fi
 }
 
-TMP=$(mktemp)
-RESTART_BACKUP=""
-trap 'cleanup_pty_probe; rm -f "$TMP"; if [ -n "$RESTART_BACKUP" ]; then rm -rf "$RESTART_BACKUP"; fi' EXIT
+fetch_verify() {
+  case "$(uname -m)" in
+    x86_64 | amd64) ARCH=amd64; WANT=$SHA256_AMD64 ;;
+    aarch64 | arm64) ARCH=arm64; WANT=$SHA256_ARM64 ;;
+    *) echo "不支持的 CPU 架构：$(uname -m)（只支持 x86_64 和 aarch64）" >&2; exit 1 ;;
+  esac
+  if [ -z "$WANT" ]; then
+    echo "这个平台没有附带 $ARCH 的 Edge，无法安装。" >&2
+    exit 1
+  fi
 
-echo "下载 picus-edge（$ARCH）"
-curl -fsSL "$SERVER/api/v1/devices/edge/download/$ARCH" -o "$TMP"
-GOT=$(sha256 "$TMP")
-if [ "$GOT" != "$WANT" ]; then
-  rm -f "$TMP"
-  echo "下载的文件校验失败（SHA-256 不一致），已中止，没有安装任何东西。" >&2
-  exit 1
-fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
+  elif command -v shasum >/dev/null 2>&1; then
+    sha256() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+  else
+    echo "找不到 sha256sum 或 shasum，无法校验下载的文件，已中止。" >&2
+    exit 1
+  fi
 
-# Stop a running copy first so the binary can be replaced; a fresh install has nothing to stop.
-systemctl stop picus-edge.service >/dev/null 2>&1 || true
-install -m 0755 "$TMP" "$BIN"
+  TMP=$(mktemp)
+  RESTART_BACKUP=""
+  trap 'cleanup_pty_probe; rm -f "$TMP"; if [ -n "$RESTART_BACKUP" ]; then rm -rf "$RESTART_BACKUP"; fi' EXIT
 
-if ! id -u "$USER_NAME" >/dev/null 2>&1; then
-  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
-fi
-install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
+  echo "下载 picus-edge（$ARCH）"
+  curl -fsSL "$SERVER/api/v1/devices/edge/download/$ARCH" -o "$TMP"
+  GOT=$(sha256 "$TMP")
+  if [ "$GOT" != "$WANT" ]; then
+    rm -f "$TMP"
+    echo "下载的文件校验失败（SHA-256 不一致），已中止，没有安装任何东西。" >&2
+    exit 1
+  fi
+}
 
-PRIVATE_DEVICES=yes
-if [ -n "$ALLOW_TERMINAL" ]; then
-  # Check whether the service user can open the private devpts master on this machine.
-  install -d -m 0755 /run/systemd/system
-  cat > /run/systemd/system/picus-edge-ptyprobe.service <<EOF
+preflight_plan() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "请用 root 运行（在命令前加 sudo）。" >&2
+    exit 1
+  fi
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "这台机器没有 systemd，安装脚本只支持 systemd。" >&2
+    exit 1
+  fi
+  if [ ! -d /run/systemd/system ] || ! systemctl show -p Version >/dev/null 2>&1; then
+    echo "systemd 管理器未运行或无法连接，无法安装 picus-edge。" >&2
+    exit 1
+  fi
+  SYSTEMD_VERSION=$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 }' | sed 's/[^0-9].*//')
+  [ -n "$SYSTEMD_VERSION" ] || SYSTEMD_VERSION=0
+  plan_unit_features "$SYSTEMD_VERSION"
+  if ! command -v useradd >/dev/null 2>&1; then
+    echo "找不到 useradd，无法创建专用用户 picus-edge。请先安装 shadow-utils（或 passwd）软件包。" >&2
+    exit 1
+  fi
+  if [ -n "$ACTION_UNITS" ] && [ -n "$F_POLKIT_RESTART" ] && [ ! -d /etc/polkit-1 ] && ! command -v pkaction >/dev/null 2>&1; then
+    echo "restart 需要 polkit 授权，没有 polkit 无法以非 root 重启服务。请先安装 polkit。" >&2
+    exit 1
+  fi
+  if [ -n "$ACTION_CLEAN_DIRS" ] && ! command -v setfacl >/dev/null 2>&1; then
+    echo "清理目录需要 setfacl 授权，请先安装 acl 软件包。" >&2
+    exit 1
+  fi
+
+  # The Edge checks all of this again at every start (it reads /etc/passwd and /etc/shells itself,
+  # so users only known to LDAP or SSSD are refused); checking here keeps a bad choice from becoming
+  # a unit that never starts.
+  TERMINAL_HOME=""
+  if [ -n "$ALLOW_TERMINAL" ]; then
+    if ! printf '%s\n' "$TERMINAL_USER" | LC_ALL=C grep -Eq '^[A-Za-z_][A-Za-z0-9_.-]*$'; then
+      echo "终端用户名格式不正确：$TERMINAL_USER" >&2
+      exit 2
+    fi
+    # A shell under the Edge's own account could read the device credential (the Edge refuses it too).
+    if [ "$TERMINAL_USER" = picus-edge ]; then
+      echo "终端用户不能是 picus-edge：终端里能读到设备凭据，请指定另一个系统用户。" >&2
+      exit 2
+    fi
+    entry=$(awk -F: -v u="$TERMINAL_USER" '$1 == u { print; exit }' /etc/passwd)
+    if [ -z "$entry" ]; then
+      echo "/etc/passwd 里没有用户 $TERMINAL_USER（请先创建这个用户）。" >&2
+      exit 2
+    fi
+    uid=$(printf '%s\n' "$entry" | cut -d: -f3)
+    if [ "$uid" = 0 ] && [ -z "$TERMINAL_ROOT" ]; then
+      echo "终端用户 $TERMINAL_USER 是 root（uid 0）；确要让终端以 root 运行，需同时指定 --terminal-allow-root。" >&2
+      exit 2
+    fi
+    # Groups whose members can take the host over count as root (the Edge's list is the same).
+    gid=$(printf '%s\n' "$entry" | cut -d: -f4)
+    privileged=$(awk -F: -v u="$TERMINAL_USER" -v g="$gid" '
+      BEGIN { split("docker lxd incus-admin disk sudo wheel libvirt", l, " "); for (i in l) priv[l[i]] = 1 }
+      {
+        member = ($3 == g)
+        n = split($4, m, ",")
+        for (i = 1; i <= n; i++) if (m[i] == u) member = 1
+        if (member && ($3 == 0 || ($1 in priv))) out = out (out == "" ? "" : ",") $1
+      }
+      END { if (g == 0 && out == "") out = "gid 0"; print out }' /etc/group)
+    if [ -n "$privileged" ] && [ -z "$TERMINAL_ROOT" ]; then
+      echo "终端用户 $TERMINAL_USER 属于等同 root 的组（$privileged）；确要这样运行终端，需同时指定 --terminal-allow-root。" >&2
+      exit 2
+    fi
+    TERMINAL_HOME=$(printf '%s\n' "$entry" | cut -d: -f6)
+    shell=${TERMINAL_SHELL:-$(printf '%s\n' "$entry" | cut -d: -f7)}
+    if ! printf '%s\n' "$shell" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/+-]+$' || ! grep -qxF -- "$shell" /etc/shells 2>/dev/null; then
+      echo "shell $shell 不在 /etc/shells 里（nologin、false 不能用）；用 --terminal-shell 指定一个登录 shell。" >&2
+      exit 2
+    fi
+    if [ ! -f "$shell" ] || [ ! -x "$shell" ]; then
+      echo "shell $shell 不是可执行文件。" >&2
+      exit 2
+    fi
+    if ! printf '%s\n' "$TERMINAL_HOME" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+-]*$'; then
+      echo "用户 $TERMINAL_USER 的 home 目录路径无法写进 systemd 单元：$TERMINAL_HOME" >&2
+      exit 2
+    fi
+  fi
+
+  # The Edge reaches the runtime as picus-edge, through the socket's group; a socket only root's group
+  # may use would leave the switch on and the containers missing.
+  CONTAINER_GROUP=""
+  if [ -n "$COLLECT_CONTAINERS" ]; then
+    if [ -z "$CONTAINER_SOCKET" ]; then
+      for sock in /var/run/docker.sock /run/podman/podman.sock /run/containerd/containerd.sock /run/k3s/containerd/containerd.sock /run/crio/crio.sock; do
+        if [ -S "$sock" ]; then CONTAINER_SOCKET=$sock; break; fi
+      done
+      if [ -z "$CONTAINER_SOCKET" ]; then
+        echo "没有在常见位置找到容器运行时的套接字；用 --container-socket 指定。" >&2
+        exit 2
+      fi
+    fi
+    case "$CONTAINER_SOCKET" in
+      *'
+'*) echo "容器运行时套接字路径不能包含换行符。" >&2; exit 2 ;;
+    esac
+    if ! printf '%s\n' "$CONTAINER_SOCKET" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+-]+$' || [ ! -S "$CONTAINER_SOCKET" ]; then
+      echo "容器运行时套接字不存在或路径不正确：$CONTAINER_SOCKET" >&2
+      exit 2
+    fi
+    if [ "$(stat -L -c %g "$CONTAINER_SOCKET")" = 0 ]; then
+      echo "套接字 $CONTAINER_SOCKET 只对 root 组开放，以 picus-edge 运行的 Edge 连不上；先把它交给一个专用的组（如 docker）。" >&2
+      exit 2
+    fi
+    CONTAINER_GROUP=$(stat -L -c %G "$CONTAINER_SOCKET")
+    if [ "$CONTAINER_GROUP" = UNKNOWN ]; then
+      echo "套接字 $CONTAINER_SOCKET 的属组（gid $(stat -L -c %g "$CONTAINER_SOCKET")）在 /etc/group 里没有名字，无法写进 systemd 单元；先给这个组起名或把套接字交给一个有名字的组。" >&2
+      exit 2
+    fi
+  fi
+}
+
+register() {
+  for required_command in rm install timeout; do
+    command -v "$required_command" >/dev/null 2>&1 || { echo "找不到 $required_command，无法安装 picus-edge。" >&2; exit 1; }
+  done
+
+  # Validate the request here; resolve unit names after stopping the old service.
+  if [ -n "$F_HOOK_EXIT" ]; then
+    RESTART_HOOKS=$(printf '%s\n' "$RESTART_HOOKS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    if [ "$RESTART_HOOKS" != all ]; then
+      RESTART_HOOKS=$(normalize_list "$RESTART_HOOKS" unit)
+      case ",$RESTART_HOOKS," in
+        *,all,*) echo "all 必须单独使用，不能与服务单元清单混用。" >&2; exit 2 ;;
+      esac
+    fi
+  fi
+
+  PRIVATE_DEVICES=yes
+  if [ -n "$ALLOW_TERMINAL" ]; then
+    if ! id -u "$USER_NAME" >/dev/null 2>&1; then
+      useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
+    fi
+    # Check whether the service user can open the private devpts master on this machine.
+    install -d -m 0755 /run/systemd/system
+    cat > /run/systemd/system/picus-edge-ptyprobe.service <<EOF
 [Service]
 Type=oneshot
 TimeoutStartSec=10
@@ -362,272 +380,43 @@ User=$USER_NAME
 PrivateDevices=yes
 ExecStart=/bin/sh -c 'exec 3<>/dev/ptmx'
 EOF
-  systemctl daemon-reload
-  if ! timeout 15 systemctl start picus-edge-ptyprobe.service >/dev/null 2>&1; then
-    PRIVATE_DEVICES=no
-  fi
-  cleanup_pty_probe
-fi
-
-# The token is spent here and never written to disk; the service starts from the stored credential.
-if [ -f "$STATE/credential.json" ]; then
-  echo "这台机器已经注册过（$STATE/credential.json），跳过注册。要重新接入，先删除这个文件。"
-else
-  echo "向平台注册"
-  set -- enroll --server "$SERVER" --state-dir "$STATE"
-  [ -z "$INSECURE" ] || set -- "$@" --insecure
-  # Enroll as the service user so the credential file belongs to it. The token goes through the
-  # environment (a shell builtin export), so it never shows up in any process argument list.
-  export PICUS_EDGE_TOKEN="$TOKEN"
-  if command -v runuser >/dev/null 2>&1; then
-    runuser -u "$USER_NAME" -- "$BIN" "$@"
-  elif command -v su >/dev/null 2>&1; then
-    su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@"
-  else
-    "$BIN" "$@"
-    chown -R "$USER_NAME:$USER_NAME" "$STATE"
-  fi
-  unset PICUS_EDGE_TOKEN
-fi
-
-EXEC_ARGS=""
-RW_PATHS="$STATE"
-PRIVATE_TMP=yes
-# Telling which process holds a listening socket means reading other users' /proc/<pid>/fd:
-# CAP_DAC_READ_SEARCH lists those directories, CAP_SYS_PTRACE resolves their entries and a
-# process's network namespace (for the sockets inside containers). Without both, no database or
-# middleware on this machine is recognized. They also let whoever takes over the Edge process read any
-# file and inspect any process, as with the Kubernetes DaemonSet; nothing the Edge starts holds them.
-CAPS="CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
-CAPS_COMMENT="# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE map listening sockets to the processes (also inside containers) that hold them.
-"
-[ -z "$ALLOW_ACTIONS" ] || EXEC_ARGS="$EXEC_ARGS --allow-actions"
-[ -z "$UNITS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-units \"$ACTION_UNITS\""
-[ -z "$DIRS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-clean-dirs \"$ACTION_CLEAN_DIRS\""
-[ -z "$CERTS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --inspect-cert-targets \"$INSPECT_CERT_TARGETS\""
-
-ACTION_HELPER=""
-# Stop the socket and all connection instances before replacing or removing the old allowlist.
-systemctl stop picus-edge-restart.socket >/dev/null 2>&1 || true
-systemctl stop 'picus-edge-restart@*.service' >/dev/null 2>&1 || true
-if [ -n "$ACTION_UNITS" ] && [ "$SYSTEMD_VERSION" -lt 226 ]; then
-  cat > "$TMP" <<EOF
-[Unit]
-Description=Picus Edge restart helper socket
-
-[Socket]
-ListenStream=/run/picus-edge-restart.sock
-SocketUser=$USER_NAME
-SocketGroup=$USER_NAME
-SocketMode=0600
-Accept=yes
-
-[Install]
-WantedBy=sockets.target
-EOF
-  install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-restart.socket
-  cat > "$TMP" <<EOF
-[Unit]
-Description=Picus Edge restart helper
-
-[Service]
-ExecStart=$BIN restart-helper --action-units "$ACTION_UNITS"
-StandardInput=socket
-StandardOutput=socket
-StandardError=journal
-NoNewPrivileges=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectHome=read-only
-ProtectSystem=full
-EOF
-  install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-restart@.service
-  ACTION_HELPER=/run/picus-edge-restart.sock
-  EXEC_ARGS="$EXEC_ARGS --action-helper $ACTION_HELPER"
-else
-  systemctl disable picus-edge-restart.socket >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/picus-edge-restart.socket /etc/systemd/system/picus-edge-restart@.service
-fi
-
-if [ -n "$ACTION_UNITS" ] && [ "$SYSTEMD_VERSION" -ge 226 ]; then
-  install -d -m 0755 /etc/polkit-1/rules.d
-  {
-    cat <<'EOF'
-// Written by the picus-edge installer: lets the picus-edge user restart only the units below.
-polkit.addRule(function(action, subject) {
-  if (action.id !== "org.freedesktop.systemd1.manage-units" ||
-      subject.user !== "picus-edge" || action.lookup("verb") !== "restart") {
-    return;
-  }
-  var unit = action.lookup("unit");
-  if (typeof unit !== "string") {
-    return;
-  }
-  // Never these, whatever a wildcard below matches (the Edge refuses them too).
-  var low = unit.toLowerCase();
-  if (/^(systemd-|dbus|getty@|picus-edge)/.test(low) || low === "emergency.service" || low === "rescue.service") {
-    return;
-  }
-EOF
-    printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
-      case "$unit" in
-        *\*) printf '  if (unit.indexOf("%s") === 0) return polkit.Result.YES;\n' "${unit%\*}" ;;
-        *)
-          case "$unit" in *.service) ;; *) unit=$unit.service ;; esac
-          printf '  if (unit === "%s") return polkit.Result.YES;\n' "$unit"
-          ;;
-      esac
-    done
-    printf '});\n'
-  } > "$TMP"
-  install -m 0644 "$TMP" /etc/polkit-1/rules.d/50-picus-edge.rules
-else
-  rm -f /etc/polkit-1/rules.d/50-picus-edge.rules
-fi
-
-if [ -n "$ACTION_CLEAN_DIRS" ]; then
-  PRIVATE_TMP=no
-  remaining=$ACTION_CLEAN_DIRS
-  while [ -n "$remaining" ]; do
-    dir=${remaining%%,*}
-    case "$remaining" in
-      *,*) remaining=${remaining#*,} ;;
-      *) remaining="" ;;
-    esac
-    setfacl -R -m "u:$USER_NAME:rwX" "$dir"
-    find "$dir" -type d -exec setfacl -d -m "u:$USER_NAME:rwX" {} +
-    RW_PATHS="$RW_PATHS $dir"
-    if [ -k "$dir" ]; then
-      case " $CAPS " in *" CAP_FOWNER "*) ;; *) CAPS="$CAPS CAP_FOWNER" ;; esac
-      case "$CAPS_COMMENT" in *CAP_FOWNER*) ;; *) CAPS_COMMENT="$CAPS_COMMENT# Removing other users' files from sticky directories requires CAP_FOWNER.
-" ;; esac
+    systemctl daemon-reload
+    if ! timeout 15 systemctl start picus-edge-ptyprobe.service >/dev/null 2>&1; then
+      PRIVATE_DEVICES=no
     fi
-  done
-fi
-
-GROUPS_LINE=""
-CONTAINERS_NOTE=""
-if [ -n "$COLLECT_CONTAINERS" ]; then
-  EXEC_ARGS="$EXEC_ARGS --collect-containers --container-socket \"$CONTAINER_SOCKET\""
-  GROUPS_LINE="# Container collection: the runtime socket's group, which can usually do anything the runtime can.
-SupplementaryGroups=$CONTAINER_GROUP
-"
-  CONTAINERS_NOTE="容器采集已开启：picus-edge 加入了套接字 $CONTAINER_SOCKET 的属组 $CONTAINER_GROUP，能使用这个套接字的进程通常拥有容器运行时的全部权限（Docker 即等同 root）。要关闭，不带 --collect-containers 重新运行安装脚本。"
-fi
-
-LIMITS=""
-TERMINAL_NOTE=""
-if [ -n "$ALLOW_TERMINAL" ]; then
-  EXEC_ARGS="$EXEC_ARGS --allow-terminal --terminal-user \"$TERMINAL_USER\""
-  [ -z "$TERMINAL_SHELL" ] || EXEC_ARGS="$EXEC_ARGS --terminal-shell \"$TERMINAL_SHELL\""
-  [ -z "$TERMINAL_ROOT" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-root"
-  [ -z "$TERMINAL_UPLOAD" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-upload"
-  [ -z "$TERMINAL_DOWNLOAD" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-download"
-  [ -z "$TERMINAL_MAX_FILE_MB" ] || EXEC_ARGS="$EXEC_ARGS --terminal-max-file-mb $TERMINAL_MAX_FILE_MB"
-  [ -z "$TERMINAL_MAX_WINDOW_MB" ] || EXEC_ARGS="$EXEC_ARGS --terminal-max-window-mb $TERMINAL_MAX_WINDOW_MB"
-  # Least privilege: the shell runs inside this unit's sandbox. Only the terminal user's home joins
-  # the writable paths ("-": skipped if it does not exist); never "/".
-  case "$TERMINAL_HOME" in
-    "" | /) ;;
-    *) RW_PATHS="$RW_PATHS -$TERMINAL_HOME" ;;
-  esac
-  # Starting the shell as another user takes CAP_SETUID and CAP_SETGID; killing what it leaves
-  # behind takes CAP_KILL. The Edge clears its ambient and inheritable capabilities at startup, so
-  # no program it starts (a shell, systemctl, lldpcli) holds any of them.
-  CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
-  CAPS_COMMENT="${CAPS_COMMENT}# The terminal: CAP_SETUID and CAP_SETGID start the shell as $TERMINAL_USER, CAP_KILL ends what it leaves behind.
-"
-  # The shells live in this unit's cgroup: these caps hold for the whole service (the Edge itself
-  # needs a few dozen tasks and tens of MB), so a fork bomb or a runaway program in a terminal hits
-  # them instead of taking the host down.
-  LIMITS=1
-  TASKS_LIMIT="512 个进程、"
-  # TasksMax= came with systemd 227.
-  [ "$SYSTEMD_VERSION" -ge 227 ] || TASKS_LIMIT=""
-  UPLOAD_STATE=未开启
-  DOWNLOAD_STATE=未开启
-  [ -z "$TERMINAL_UPLOAD" ] || UPLOAD_STATE=已开启
-  [ -z "$TERMINAL_DOWNLOAD" ] || DOWNLOAD_STATE=已开启
-  TERMINAL_NOTE="终端已开启：平台上经人审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
-- 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
-- picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
-- shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，
-  但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 ${TASKS_LIMIT}1G 内存。
-- 文件传输：上传$UPLOAD_STATE，下载$DOWNLOAD_STATE；开启的方向以 $TERMINAL_USER 的身份读写文件，只在审批的时间窗内。
-要放宽或关闭，由这台机器的主人修改 /etc/systemd/system/picus-edge.service 或重新运行安装脚本。"
-fi
-
-# ---- Restart records (journal access and the optional restart hook) ----
-# The Edge reads the system journal as picus-edge, through the systemd-journal group (programs it
-# starts hold none of its capabilities). SupplementaryGroups= adds up across lines, so this joins
-# whatever group container collection added. Before systemd 229 the Edge starts as root and keeps
-# the unit's supplementary groups when it switches to picus-edge (--run-as).
-RESTART_NOTE=""
-if LC_ALL=C grep -q '^systemd-journal:' /etc/group; then
-  GROUPS_LINE="${GROUPS_LINE}# Restart records: reading the system journal.
-SupplementaryGroups=systemd-journal
-"
-else
-  RESTART_NOTE="系统没有 systemd-journal 组，Edge 无法读取系统日志，控制台会将这台机器的服务显示为「无法观察重启」。"
-fi
-
-if [ -n "$RESTART_HOOKS" ] && [ "$SYSTEMD_VERSION" -lt 232 ]; then
-  RESTART_HOOKS=""
-  RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
-}systemd 低于 232 时钩子拿不到退出结果，已跳过；重启照常被动观察"
-fi
-
-RESTART_HOOKS=$(printf '%s\n' "$RESTART_HOOKS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-if [ "$RESTART_HOOKS" != all ]; then
-  RESTART_HOOKS=$(normalize_list "$RESTART_HOOKS" unit)
-  case ",$RESTART_HOOKS," in
-    *,all,*) echo "all 必须单独使用，不能与服务单元清单混用。" >&2; exit 2 ;;
-  esac
-fi
-
-# Resolve every name before removing or writing any hook drop-in.
-RESTART_UNITS=""
-RESTART_COUNT=0
-if [ -n "$RESTART_HOOKS" ]; then
-  if ! RESTART_FILES=$(timeout 15 systemctl list-unit-files --type=service --no-legend); then
-    echo "无法列出服务单元，未更改重启钩子。" >&2
-    exit 1
+    cleanup_pty_probe
   fi
-  RESTART_FILES=$(printf '%s\n' "$RESTART_FILES" | awk 'NF { print $1 }')
-  if [ "$RESTART_HOOKS" = all ] && [ "$SYSTEMD_VERSION" -ge 244 ]; then
-    RESTART_COUNT=$(printf '%s\n' "$RESTART_FILES" | awk 'NF { n++ } END { print n+0 }')
+
+  # Stop a running copy first so the binary can be replaced; a fresh install has nothing to stop.
+  systemctl stop picus-edge.service >/dev/null 2>&1 || true
+  install -m 0755 "$TMP" "$BIN"
+
+  if ! id -u "$USER_NAME" >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
+  fi
+  install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
+
+  # The token is spent here and never written to disk; the service starts from the stored credential.
+  if [ -f "$STATE/credential.json" ]; then
+    echo "这台机器已经注册过（$STATE/credential.json），跳过注册。要重新接入，先删除这个文件。"
   else
-    restart_remaining=$RESTART_HOOKS
-    while [ -n "$restart_remaining" ]; do
-      restart_pattern=${restart_remaining%%,*}
-      case "$restart_remaining" in
-        *,*) restart_remaining=${restart_remaining#*,} ;;
-        *) restart_remaining="" ;;
-      esac
-      case "$restart_pattern" in
-        all) restart_pattern='*' ;;
-        *\*) ;;
-        *)
-          case "$restart_pattern" in *.service) ;; *) restart_pattern=$restart_pattern.service ;; esac
-          if ! printf '%s\n' "$RESTART_FILES" | LC_ALL=C grep -Fxq -- "$restart_pattern"; then
-            echo "服务单元没有对应的单元文件：$restart_pattern" >&2
-            exit 2
-          fi
-          ;;
-      esac
-      for restart_unit in $RESTART_FILES; do
-        case "$restart_unit" in $restart_pattern) ;; *) continue ;; esac
-        restart_lower=$(printf '%s' "$restart_unit" | LC_ALL=C tr '[:upper:]' '[:lower:]')
-        case "$restart_lower" in
-          systemd-* | dbus* | getty@* | picus-edge* | emergency.service | rescue.service) continue ;;
-        esac
-        case ",$RESTART_UNITS," in *,"$restart_unit",*) continue ;; esac
-        RESTART_UNITS=${RESTART_UNITS:+$RESTART_UNITS,}$restart_unit
-        RESTART_COUNT=$((RESTART_COUNT + 1))
-      done
-    done
+    echo "向平台注册"
+    set -- enroll --server "$SERVER" --state-dir "$STATE"
+    [ -z "$INSECURE" ] || set -- "$@" --insecure
+    # Enroll as the service user so the credential file belongs to it. The token goes through the
+    # environment (a shell builtin export), so it never shows up in any process argument list.
+    export PICUS_EDGE_TOKEN="$TOKEN"
+    if command -v runuser >/dev/null 2>&1; then
+      runuser -u "$USER_NAME" -- "$BIN" "$@"
+    elif command -v su >/dev/null 2>&1; then
+      su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@"
+    else
+      "$BIN" "$@"
+      chown -R "$USER_NAME:$USER_NAME" "$STATE"
+    fi
+    unset PICUS_EDGE_TOKEN
   fi
-fi
+}
 
 remove_restart_hooks() {
   for restart_hook in /etc/systemd/system/service.d/picus-restart-hook.conf /etc/systemd/system/*.service.d/picus-restart-hook.conf; do
@@ -671,7 +460,7 @@ apply_restart_hooks() {
 ExecStartPost=-$BIN restart-hook start %n
 ExecStopPost=-$BIN restart-hook stop %n
 EOF
-    if [ "$RESTART_HOOKS" = all ] && [ "$SYSTEMD_VERSION" -ge 244 ]; then
+    if [ "$RESTART_HOOKS" = all ] && [ -n "$F_GLOBAL_DROPIN" ]; then
       install_restart_hook /etc/systemd/system/service.d/picus-restart-hook.conf || return 1
     else
       restart_remaining=$RESTART_UNITS
@@ -707,31 +496,25 @@ restore_restart_hooks() {
   [ -z "$restart_restore_failed" ]
 }
 
-if ! backup_restart_hooks; then
-  echo "无法备份原来的重启钩子，未更改重启钩子。" >&2
-  exit 1
-fi
-if ! apply_restart_hooks; then
-  if restore_restart_hooks; then
-    echo "重启钩子安装失败，已恢复原来的钩子" >&2
-  else
-    echo "重启钩子安装失败，恢复原来的钩子时也发生错误。" >&2
-  fi
-  exit 1
-fi
-if [ -n "$RESTART_HOOKS" ]; then
-  RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
-}重启钩子已覆盖 $RESTART_COUNT 个服务单元，将在各单元下一次启动、停止时生效；daemon-reload 不会重启服务，服务原有的单元文件没有改动。不带 --restart-hooks 重新运行安装脚本即可移除。
-服务若同时禁止本地套接字（RestrictAddressFamilies 不含 AF_UNIX）并丢弃标准输出，钩子记不下来，这些服务仍按被动观察记录。"
-fi
-# SELinux: the hook runs the picus-edge binary (bin_t) in the unit's own domain and sends to the
-# native journal socket, falling back to standard output if that is denied. A domain not allowed
-# to execute the binary fails the "-" line only.
-
-
 # BEGIN render_unit (the server's tests run this function on its own)
-# render_unit <systemd version> prints the unit from USER_NAME, BIN, STATE, EXEC_ARGS, RW_PATHS,
-# PRIVATE_TMP, PRIVATE_DEVICES, CAPS, CAPS_COMMENT, GROUPS_LINE and LIMITS, using only directives that version knows.
+# Use version thresholds only for directives we cannot safely probe. Probe features such as PTY
+# access directly, and use distribution names only in diagnostics.
+plan_unit_features() {
+  F_AMBIENT=""; [ "$1" -lt 229 ] || F_AMBIENT=1
+  F_STRICT=""; [ "$1" -lt 232 ] || F_STRICT=1
+  F_KERNEL_PROTECT=""; [ "$1" -lt 232 ] || F_KERNEL_PROTECT=1
+  F_RESTRICT_NS=""; [ "$1" -lt 233 ] || F_RESTRICT_NS=1
+  F_LOCK_PERSONALITY=""; [ "$1" -lt 235 ] || F_LOCK_PERSONALITY=1
+  F_RESTRICT_SUIDSGID=""; [ "$1" -lt 242 ] || F_RESTRICT_SUIDSGID=1
+  F_TASKSMAX=""; [ "$1" -lt 227 ] || F_TASKSMAX=1
+  F_MEMORYMAX=""; [ "$1" -lt 231 ] || F_MEMORYMAX=1
+  F_POLKIT_RESTART=""; [ "$1" -lt 226 ] || F_POLKIT_RESTART=1
+  F_HOOK_EXIT=""; [ "$1" -lt 232 ] || F_HOOK_EXIT=1
+  F_GLOBAL_DROPIN=""; [ "$1" -lt 244 ] || F_GLOBAL_DROPIN=1
+}
+
+# render_unit prints the unit from USER_NAME, BIN, STATE, EXEC_ARGS, RW_PATHS, PRIVATE_TMP,
+# PRIVATE_DEVICES, CAPS, CAPS_COMMENT, GROUPS_LINE, LIMITS and the planned feature flags.
 # PRIVATE_DEVICES is selected by the pty probe; when the private master cannot be opened, a closed
 # device policy allows only the standard pseudo devices and ptys in the host's /dev.
 #   229+: AmbientCapabilities= hands CAPS to the picus-edge user. Before 229 there is no way to give a
@@ -750,9 +533,8 @@ unique_words() {
   printf "%s" "$_uw"
 }
 render_unit() {
-  v=$1
   printf '%s\n' "[Unit]" "Description=Picus Edge" "After=network-online.target" "Wants=network-online.target" "" "[Service]"
-  if [ "$v" -ge 229 ]; then
+  if [ -n "$F_AMBIENT" ]; then
     printf '%s\n' "User=$USER_NAME" "Group=$USER_NAME" "ExecStart=$BIN run --state-dir $STATE$EXEC_ARGS"
   else
     printf '%s\n' "# This systemd cannot hand capabilities to a non-root service: the Edge starts as root within" \
@@ -762,7 +544,7 @@ render_unit() {
   printf '%s\n' "Restart=always" "RestartSec=5" \
     "# Exit status 3 means the platform no longer knows this machine; restarting would not help." \
     "RestartPreventExitStatus=3" "NoNewPrivileges=yes"
-  if [ "$v" -ge 232 ]; then
+  if [ -n "$F_STRICT" ]; then
     printf '%s\n' "ProtectSystem=strict" "ReadWritePaths=$RW_PATHS"
   else
     printf '%s\n' "ProtectSystem=full" "ReadWriteDirectories=$RW_PATHS"
@@ -775,19 +557,19 @@ render_unit() {
     printf '%s\n' "# The pty master cannot be opened in the service's private /dev." \
       "PrivateDevices=no" "DevicePolicy=closed" "DeviceAllow=/dev/ptmx rw" "DeviceAllow=char-pts rw"
   fi
-  [ "$v" -lt 232 ] || printf '%s\n' "ProtectKernelTunables=yes" "ProtectKernelModules=yes" "ProtectControlGroups=yes"
-  [ "$v" -lt 233 ] || printf '%s\n' "RestrictNamespaces=yes"
-  [ "$v" -lt 235 ] || printf '%s\n' "LockPersonality=yes"
-  [ "$v" -lt 242 ] || printf '%s\n' "RestrictSUIDSGID=yes"
+  [ -z "$F_KERNEL_PROTECT" ] || printf '%s\n' "ProtectKernelTunables=yes" "ProtectKernelModules=yes" "ProtectControlGroups=yes"
+  [ -z "$F_RESTRICT_NS" ] || printf '%s\n' "RestrictNamespaces=yes"
+  [ -z "$F_LOCK_PERSONALITY" ] || printf '%s\n' "LockPersonality=yes"
+  [ -z "$F_RESTRICT_SUIDSGID" ] || printf '%s\n' "RestrictSUIDSGID=yes"
   printf '%s' "$GROUPS_LINE"
   if [ -n "$LIMITS" ]; then
     printf '%s\n' "# Bounds for everything the terminal starts, which runs inside this service."
-    [ "$v" -lt 227 ] || printf '%s\n' "TasksMax=512"
-    if [ "$v" -ge 231 ]; then printf '%s\n' "MemoryMax=1G"; else printf '%s\n' "MemoryLimit=1G"; fi
+    [ -z "$F_TASKSMAX" ] || printf '%s\n' "TasksMax=512"
+    if [ -n "$F_MEMORYMAX" ]; then printf '%s\n' "MemoryMax=1G"; else printf '%s\n' "MemoryLimit=1G"; fi
   fi
   printf '%s' "$CAPS_COMMENT"
   # shellcheck disable=SC2086 # one word per capability
-  if [ "$v" -ge 229 ]; then
+  if [ -n "$F_AMBIENT" ]; then
     caps=$(unique_words $CAPS)
     printf '%s\n' "CapabilityBoundingSet=$caps" "AmbientCapabilities=$caps"
   else
@@ -798,145 +580,410 @@ render_unit() {
 }
 # END render_unit
 
-render_unit "$SYSTEMD_VERSION" > /etc/systemd/system/picus-edge.service
+render_config() {
+  EXEC_ARGS=""
+  RW_PATHS="$STATE"
+  PRIVATE_TMP=yes
+  # Telling which process holds a listening socket means reading other users' /proc/<pid>/fd:
+  # CAP_DAC_READ_SEARCH lists those directories, CAP_SYS_PTRACE resolves their entries and a
+  # process's network namespace (for the sockets inside containers). Without both, no database or
+  # middleware on this machine is recognized. They also let whoever takes over the Edge process read any
+  # file and inspect any process, as with the Kubernetes DaemonSet; nothing the Edge starts holds them.
+  CAPS="CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
+  CAPS_COMMENT="# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE map listening sockets to the processes (also inside containers) that hold them.
+"
+  [ -z "$ALLOW_ACTIONS" ] || EXEC_ARGS="$EXEC_ARGS --allow-actions"
+  [ -z "$UNITS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-units \"$ACTION_UNITS\""
+  [ -z "$DIRS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-clean-dirs \"$ACTION_CLEAN_DIRS\""
+  [ -z "$CERTS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --inspect-cert-targets \"$INSPECT_CERT_TARGETS\""
 
-systemctl daemon-reload
-if [ -n "$ACTION_HELPER" ]; then
-  systemctl enable picus-edge-restart.socket
-  systemctl start picus-edge-restart.socket
-fi
-systemctl enable picus-edge.service
-# Discard previous checks so only this startup can supply the results.
-rm -f "$STATE/terminal.json" "$STATE/journal.json"
-systemctl restart picus-edge.service
-if [ -n "$ACTION_UNITS" ]; then
-  echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
-  # Expand wildcard scopes against installed and loaded units, excluding uninstantiated templates.
-  # Skip matches denied by actioncatalog.DeniedUnit so they cannot reject the whole authorization check.
-  # Keep each matching pattern beside its unit so both authorization paths report where it came from.
-  # Case patterns inside $(...) take the leading parenthesis: bash 4.2 (CentOS 7) misparses them otherwise.
-  CHECK_ENTRIES=$(printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r pattern; do
-    case "$pattern" in
-      (*\*)
-        if unit_files=$(systemctl list-unit-files --type=service --no-legend 2>/dev/null) &&
-           loaded_units=$(systemctl list-units --all --type=service --no-legend --plain 2>/dev/null); then
-          matches=$(printf '%s\n%s\n' "$unit_files" "$loaded_units" | awk '{print $1}' | sort -u | while IFS= read -r unit; do
-            case "$unit" in (*@.service) continue ;; esac
-            case "$unit" in
-              ($pattern)
-                case "$(printf '%s' "$unit" | tr '[:upper:]' '[:lower:]')" in
-                  (systemd-*|dbus*|getty@*|picus-edge*|emergency.service|rescue.service)
-                    printf 'skip %s: Edge 不会重启这类系统单元 （匹配 %s）\n' "$unit" "$pattern"
-                    ;;
-                  (*) printf 'check %s %s\n' "$unit" "$pattern" ;;
-                esac
-                ;;
-            esac
-          done)
-          if [ -n "$matches" ]; then
-            printf '%s\n' "$matches"
-          else
-            printf 'none %s: 当前没有匹配的单元\n' "$pattern"
-          fi
-        else
-          printf 'unknown %s: 无法列出服务单元\n' "$pattern"
-        fi
-        ;;
-      (*.service) printf 'check %s\n' "$pattern" ;;
-      (*) printf 'check %s.service\n' "$pattern" ;;
+  ACTION_HELPER=""
+  if [ -n "$ACTION_UNITS" ] && [ -z "$F_POLKIT_RESTART" ]; then
+    ACTION_HELPER=/run/picus-edge-restart.sock
+    EXEC_ARGS="$EXEC_ARGS --action-helper $ACTION_HELPER"
+  fi
+
+  # Stop the socket and all connection instances before replacing or removing the old allowlist.
+  systemctl stop picus-edge-restart.socket >/dev/null 2>&1 || true
+  systemctl stop 'picus-edge-restart@*.service' >/dev/null 2>&1 || true
+  if [ -n "$ACTION_HELPER" ]; then
+    cat > "$TMP" <<EOF
+[Unit]
+Description=Picus Edge restart helper socket
+
+[Socket]
+ListenStream=/run/picus-edge-restart.sock
+SocketUser=$USER_NAME
+SocketGroup=$USER_NAME
+SocketMode=0600
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+    install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-restart.socket
+    cat > "$TMP" <<EOF
+[Unit]
+Description=Picus Edge restart helper
+
+[Service]
+ExecStart=$BIN restart-helper --action-units "$ACTION_UNITS"
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=read-only
+ProtectSystem=full
+EOF
+    install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-restart@.service
+  else
+    systemctl disable picus-edge-restart.socket >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/picus-edge-restart.socket /etc/systemd/system/picus-edge-restart@.service
+  fi
+
+  if [ -n "$ACTION_UNITS" ] && [ -n "$F_POLKIT_RESTART" ]; then
+    install -d -m 0755 /etc/polkit-1/rules.d
+    {
+      cat <<'EOF'
+// Written by the picus-edge installer: lets the picus-edge user restart only the units below.
+polkit.addRule(function(action, subject) {
+  if (action.id !== "org.freedesktop.systemd1.manage-units" ||
+      subject.user !== "picus-edge" || action.lookup("verb") !== "restart") {
+    return;
+  }
+  var unit = action.lookup("unit");
+  if (typeof unit !== "string") {
+    return;
+  }
+  // Never these, whatever a wildcard below matches (the Edge refuses them too).
+  var low = unit.toLowerCase();
+  if (/^(systemd-|dbus|getty@|picus-edge)/.test(low) || low === "emergency.service" || low === "rescue.service") {
+    return;
+  }
+EOF
+      printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
+        case "$unit" in
+          *\*) printf '  if (unit.indexOf("%s") === 0) return polkit.Result.YES;\n' "${unit%\*}" ;;
+          *)
+            case "$unit" in *.service) ;; *) unit=$unit.service ;; esac
+            printf '  if (unit === "%s") return polkit.Result.YES;\n' "$unit"
+            ;;
+        esac
+      done
+      printf '});\n'
+    } > "$TMP"
+    install -m 0644 "$TMP" /etc/polkit-1/rules.d/50-picus-edge.rules
+  else
+    rm -f /etc/polkit-1/rules.d/50-picus-edge.rules
+  fi
+
+  if [ -n "$ACTION_CLEAN_DIRS" ]; then
+    PRIVATE_TMP=no
+    remaining=$ACTION_CLEAN_DIRS
+    while [ -n "$remaining" ]; do
+      dir=${remaining%%,*}
+      case "$remaining" in
+        *,*) remaining=${remaining#*,} ;;
+        *) remaining="" ;;
+      esac
+      setfacl -R -m "u:$USER_NAME:rwX" "$dir"
+      find "$dir" -type d -exec setfacl -d -m "u:$USER_NAME:rwX" {} +
+      RW_PATHS="$RW_PATHS $dir"
+      if [ -k "$dir" ]; then
+        case " $CAPS " in *" CAP_FOWNER "*) ;; *) CAPS="$CAPS CAP_FOWNER" ;; esac
+        case "$CAPS_COMMENT" in *CAP_FOWNER*) ;; *) CAPS_COMMENT="$CAPS_COMMENT# Removing other users' files from sticky directories requires CAP_FOWNER.
+" ;; esac
+      fi
+    done
+  fi
+
+  GROUPS_LINE=""
+  CONTAINERS_NOTE=""
+  if [ -n "$COLLECT_CONTAINERS" ]; then
+    EXEC_ARGS="$EXEC_ARGS --collect-containers --container-socket \"$CONTAINER_SOCKET\""
+    GROUPS_LINE="# Container collection: the runtime socket's group, which can usually do anything the runtime can.
+SupplementaryGroups=$CONTAINER_GROUP
+"
+    CONTAINERS_NOTE="容器采集已开启：picus-edge 加入了套接字 $CONTAINER_SOCKET 的属组 $CONTAINER_GROUP，能使用这个套接字的进程通常拥有容器运行时的全部权限（Docker 即等同 root）。要关闭，不带 --collect-containers 重新运行安装脚本。"
+  fi
+
+  LIMITS=""
+  TERMINAL_NOTE=""
+  if [ -n "$ALLOW_TERMINAL" ]; then
+    EXEC_ARGS="$EXEC_ARGS --allow-terminal --terminal-user \"$TERMINAL_USER\""
+    [ -z "$TERMINAL_SHELL" ] || EXEC_ARGS="$EXEC_ARGS --terminal-shell \"$TERMINAL_SHELL\""
+    [ -z "$TERMINAL_ROOT" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-root"
+    [ -z "$TERMINAL_UPLOAD" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-upload"
+    [ -z "$TERMINAL_DOWNLOAD" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-download"
+    [ -z "$TERMINAL_MAX_FILE_MB" ] || EXEC_ARGS="$EXEC_ARGS --terminal-max-file-mb $TERMINAL_MAX_FILE_MB"
+    [ -z "$TERMINAL_MAX_WINDOW_MB" ] || EXEC_ARGS="$EXEC_ARGS --terminal-max-window-mb $TERMINAL_MAX_WINDOW_MB"
+    # Least privilege: the shell runs inside this unit's sandbox. Only the terminal user's home joins
+    # the writable paths ("-": skipped if it does not exist); never "/".
+    case "$TERMINAL_HOME" in
+      "" | /) ;;
+      *) RW_PATHS="$RW_PATHS -$TERMINAL_HOME" ;;
     esac
-  done)
-  CHECK_UNITS=$(printf '%s\n' "$CHECK_ENTRIES" | awk '$1 == "check" && !seen[$2]++ {if (n++) printf ","; printf "%s", $2} END {print ""}')
-  : > "$TMP"
-  if [ -n "$CHECK_UNITS" ]; then
-    if [ "$SYSTEMD_VERSION" -lt 226 ]; then
-      set -- check-actions --action-units "$CHECK_UNITS"
-      [ -z "$ACTION_HELPER" ] || set -- "$@" --action-helper "$ACTION_HELPER"
-      if command -v runuser >/dev/null 2>&1; then
-        runuser -u "$USER_NAME" -- "$BIN" "$@" > "$TMP" 2>&1 || true
-      elif command -v su >/dev/null 2>&1; then
-        su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@" > "$TMP" 2>&1 || true
-      else
-        printf '%s\n' "unknown: 找不到 runuser 或 su，无法以 $USER_NAME 检查授权" > "$TMP"
-      fi
+    # Starting the shell as another user takes CAP_SETUID and CAP_SETGID; killing what it leaves
+    # behind takes CAP_KILL. The Edge clears its ambient and inheritable capabilities at startup, so
+    # no program it starts (a shell, systemctl, lldpcli) holds any of them.
+    CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
+    CAPS_COMMENT="${CAPS_COMMENT}# The terminal: CAP_SETUID and CAP_SETGID start the shell as $TERMINAL_USER, CAP_KILL ends what it leaves behind.
+"
+    # The shells live in this unit's cgroup: these caps hold for the whole service (the Edge itself
+    # needs a few dozen tasks and tens of MB), so a fork bomb or a runaway program in a terminal hits
+    # them instead of taking the host down.
+    LIMITS=1
+    TASKS_LIMIT="512 个进程、"
+    # TasksMax= came with systemd 227.
+    [ -n "$F_TASKSMAX" ] || TASKS_LIMIT=""
+    UPLOAD_STATE=未开启
+    DOWNLOAD_STATE=未开启
+    [ -z "$TERMINAL_UPLOAD" ] || UPLOAD_STATE=已开启
+    [ -z "$TERMINAL_DOWNLOAD" ] || DOWNLOAD_STATE=已开启
+    TERMINAL_NOTE="终端已开启：平台上经人审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
+- 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
+- picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
+- shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，
+  但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 ${TASKS_LIMIT}1G 内存。
+- 文件传输：上传$UPLOAD_STATE，下载$DOWNLOAD_STATE；开启的方向以 $TERMINAL_USER 的身份读写文件，只在审批的时间窗内。
+要放宽或关闭，由这台机器的主人修改 /etc/systemd/system/picus-edge.service 或重新运行安装脚本。"
+  fi
+
+  # ---- Restart records (journal access and the optional restart hook) ----
+  # The Edge reads the system journal as picus-edge, through the systemd-journal group (programs it
+  # starts hold none of its capabilities). SupplementaryGroups= adds up across lines, so this joins
+  # whatever group container collection added. Before systemd 229 the Edge starts as root and keeps
+  # the unit's supplementary groups when it switches to picus-edge (--run-as).
+  RESTART_NOTE=""
+  if LC_ALL=C grep -q '^systemd-journal:' /etc/group; then
+    GROUPS_LINE="${GROUPS_LINE}# Restart records: reading the system journal.
+SupplementaryGroups=systemd-journal
+"
+  else
+    RESTART_NOTE="系统没有 systemd-journal 组，Edge 无法读取系统日志，控制台会将这台机器的服务显示为「无法观察重启」。"
+  fi
+
+  if [ -n "$RESTART_HOOKS" ] && [ -z "$F_HOOK_EXIT" ]; then
+    RESTART_HOOKS=""
+    RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
+}systemd 低于 232 时钩子拿不到退出结果，已跳过；重启照常被动观察"
+  fi
+
+  # Resolve every name before removing or writing any hook drop-in.
+  RESTART_UNITS=""
+  RESTART_COUNT=0
+  if [ -n "$RESTART_HOOKS" ]; then
+    if ! RESTART_FILES=$(timeout 15 systemctl list-unit-files --type=service --no-legend); then
+      echo "无法列出服务单元，未更改重启钩子。" >&2
+      exit 1
+    fi
+    RESTART_FILES=$(printf '%s\n' "$RESTART_FILES" | awk 'NF { print $1 }')
+    if [ "$RESTART_HOOKS" = all ] && [ -n "$F_GLOBAL_DROPIN" ]; then
+      RESTART_COUNT=$(printf '%s\n' "$RESTART_FILES" | awk 'NF { n++ } END { print n+0 }')
     else
-      # Only root may supply polkit details; check the Edge process rather than the installer.
-      pid=$(systemctl show -p MainPID picus-edge.service)
-      pid=${pid#MainPID=}
-      if [ -z "$pid" ] || [ "$pid" = 0 ]; then
-        printf '%s\n' "unknown: picus-edge.service 主进程未运行，无法检查授权" > "$TMP"
-      else
-        printf '%s\n' "$CHECK_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
-          code=0
-          pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
-            --detail unit "$unit" --detail verb restart >/dev/null 2>&1 || code=$?
-          case "$code" in
-            0) printf 'ok %s\n' "$unit" ;;
-            1 | 2 | 3) printf 'denied %s\n' "$unit" ;;
-            *) printf 'unknown %s: 授权检查退出码为 %s\n' "$unit" "$code" ;;
+      restart_remaining=$RESTART_HOOKS
+      while [ -n "$restart_remaining" ]; do
+        restart_pattern=${restart_remaining%%,*}
+        case "$restart_remaining" in
+          *,*) restart_remaining=${restart_remaining#*,} ;;
+          *) restart_remaining="" ;;
+        esac
+        case "$restart_pattern" in
+          all) restart_pattern='*' ;;
+          *\*) ;;
+          *)
+            case "$restart_pattern" in *.service) ;; *) restart_pattern=$restart_pattern.service ;; esac
+            if ! printf '%s\n' "$RESTART_FILES" | LC_ALL=C grep -Fxq -- "$restart_pattern"; then
+              echo "服务单元没有对应的单元文件：$restart_pattern" >&2
+              exit 2
+            fi
+            ;;
+        esac
+        for restart_unit in $RESTART_FILES; do
+          case "$restart_unit" in $restart_pattern) ;; *) continue ;; esac
+          restart_lower=$(printf '%s' "$restart_unit" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+          case "$restart_lower" in
+            systemd-* | dbus* | getty@* | picus-edge* | emergency.service | rescue.service) continue ;;
           esac
-        done > "$TMP"
-      fi
+          case ",$RESTART_UNITS," in *,"$restart_unit",*) continue ;; esac
+          RESTART_UNITS=${RESTART_UNITS:+$RESTART_UNITS,}$restart_unit
+          RESTART_COUNT=$((RESTART_COUNT + 1))
+        done
+      done
     fi
   fi
-  { printf '%s\n' "$CHECK_ENTRIES" | sed '/^check /d'; cat "$TMP"; } | while IFS= read -r line; do
-    unit=${line#* }
-    unit=${unit%% *}
-    unit=${unit%:}
-    matches=$(printf '%s\n' "$CHECK_ENTRIES" | awk -v unit="$unit" '$1 == "check" && $2 == unit && $3 != "" {printf "（匹配 %s）", $3}')
-    printf '  %s%s\n' "$line" "${matches:+ $matches}"
-    case "$line" in
-      denied\ *) echo "    授权被拒绝，对该单元执行重启动作会失败，请检查本机的服务重启授权。" ;;
-    esac
-  done
-fi
-# Read the journal check made inside the Edge's service, including its supplementary groups.
-JOURNAL_CHECKED=""
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  if [ -f "$STATE/journal.json" ]; then
-    JOURNAL_MODE=$(sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/journal.json")
-    JOURNAL_ERROR=$(sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/journal.json")
-    case "$JOURNAL_MODE" in
-      journal) echo "systemd 服务的重启记录：可用（读系统日志）" ;;
-      properties)
-        printf 'systemd 服务的重启记录：日志不可读（%s），改按单元属性观察，挂掉原因只能从退出状态推断\n' "$JOURNAL_ERROR"
-        echo "要读日志：让 systemd-journal 组可读 /var/log/journal（例如 systemd-tmpfiles --create --prefix /var/log/journal，或 chgrp -R systemd-journal /var/log/journal 并给组读权限），然后重启 picus-edge；安装脚本不会改动日志权限。"
-        ;;
-    esac
-    JOURNAL_CHECKED=1
-    break
+
+  if ! backup_restart_hooks; then
+    echo "无法备份原来的重启钩子，未更改重启钩子。" >&2
+    exit 1
   fi
-  sleep 1
-done
-[ -n "$JOURNAL_CHECKED" ] || echo "systemd 服务的重启记录：未能确认（Edge 尚未完成检查）"
-if [ -n "$ALLOW_TERMINAL" ]; then
-  TERMINAL_CHECKED=""
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if [ -f "$STATE/terminal.json" ]; then
-      unavailable=$(sed -n 's/.*"unavailable"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/terminal.json")
-      if [ -z "$unavailable" ]; then
-        echo "终端：可用"
+  if ! apply_restart_hooks; then
+    if restore_restart_hooks; then
+      echo "重启钩子安装失败，已恢复原来的钩子" >&2
+    else
+      echo "重启钩子安装失败，恢复原来的钩子时也发生错误。" >&2
+    fi
+    exit 1
+  fi
+  if [ -n "$RESTART_HOOKS" ]; then
+    RESTART_NOTE="${RESTART_NOTE}${RESTART_NOTE:+
+}重启钩子已覆盖 $RESTART_COUNT 个服务单元，将在各单元下一次启动、停止时生效；daemon-reload 不会重启服务，服务原有的单元文件没有改动。不带 --restart-hooks 重新运行安装脚本即可移除。
+服务若同时禁止本地套接字（RestrictAddressFamilies 不含 AF_UNIX）并丢弃标准输出，钩子记不下来，这些服务仍按被动观察记录。"
+  fi
+  # SELinux: the hook runs the picus-edge binary (bin_t) in the unit's own domain and sends to the
+  # native journal socket, falling back to standard output if that is denied. A domain not allowed
+  # to execute the binary fails the "-" line only.
+
+  render_unit > /etc/systemd/system/picus-edge.service
+
+  systemctl daemon-reload
+}
+
+start_selftest() {
+  if [ -n "$ACTION_HELPER" ]; then
+    systemctl enable picus-edge-restart.socket
+    systemctl start picus-edge-restart.socket
+  fi
+  systemctl enable picus-edge.service
+  # Discard previous checks so only this startup can supply the results.
+  rm -f "$STATE/terminal.json" "$STATE/journal.json"
+  systemctl restart picus-edge.service
+  if [ -n "$ACTION_UNITS" ]; then
+    echo "Edge 可重启的服务单元（仅检查授权，不会重启服务）："
+    # Expand wildcard scopes against installed and loaded units, excluding uninstantiated templates.
+    # Skip matches denied by actioncatalog.DeniedUnit so they cannot reject the whole authorization check.
+    # Keep each matching pattern beside its unit so both authorization paths report where it came from.
+    # Case patterns inside $(...) take the leading parenthesis: bash 4.2 (CentOS 7) misparses them otherwise.
+    CHECK_ENTRIES=$(printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r pattern; do
+      case "$pattern" in
+        (*\*)
+          if unit_files=$(systemctl list-unit-files --type=service --no-legend 2>/dev/null) &&
+             loaded_units=$(systemctl list-units --all --type=service --no-legend --plain 2>/dev/null); then
+            matches=$(printf '%s\n%s\n' "$unit_files" "$loaded_units" | awk '{print $1}' | sort -u | while IFS= read -r unit; do
+              case "$unit" in (*@.service) continue ;; esac
+              case "$unit" in
+                ($pattern)
+                  case "$(printf '%s' "$unit" | tr '[:upper:]' '[:lower:]')" in
+                    (systemd-*|dbus*|getty@*|picus-edge*|emergency.service|rescue.service)
+                      printf 'skip %s: Edge 不会重启这类系统单元 （匹配 %s）\n' "$unit" "$pattern"
+                      ;;
+                    (*) printf 'check %s %s\n' "$unit" "$pattern" ;;
+                  esac
+                  ;;
+              esac
+            done)
+            if [ -n "$matches" ]; then
+              printf '%s\n' "$matches"
+            else
+              printf 'none %s: 当前没有匹配的单元\n' "$pattern"
+            fi
+          else
+            printf 'unknown %s: 无法列出服务单元\n' "$pattern"
+          fi
+          ;;
+        (*.service) printf 'check %s\n' "$pattern" ;;
+        (*) printf 'check %s.service\n' "$pattern" ;;
+      esac
+    done)
+    CHECK_UNITS=$(printf '%s\n' "$CHECK_ENTRIES" | awk '$1 == "check" && !seen[$2]++ {if (n++) printf ","; printf "%s", $2} END {print ""}')
+    : > "$TMP"
+    if [ -n "$CHECK_UNITS" ]; then
+      if [ -z "$F_POLKIT_RESTART" ]; then
+        set -- check-actions --action-units "$CHECK_UNITS"
+        [ -z "$ACTION_HELPER" ] || set -- "$@" --action-helper "$ACTION_HELPER"
+        if command -v runuser >/dev/null 2>&1; then
+          runuser -u "$USER_NAME" -- "$BIN" "$@" > "$TMP" 2>&1 || true
+        elif command -v su >/dev/null 2>&1; then
+          su -s /bin/sh "$USER_NAME" -c 'exec "$0" "$@"' -- "$BIN" "$@" > "$TMP" 2>&1 || true
+        else
+          printf '%s\n' "unknown: 找不到 runuser 或 su，无法以 $USER_NAME 检查授权" > "$TMP"
+        fi
       else
-        printf '终端：不可用（%s）\n' "$unavailable"
+        # Only root may supply polkit details; check the Edge process rather than the installer.
+        pid=$(systemctl show -p MainPID picus-edge.service)
+        pid=${pid#MainPID=}
+        if [ -z "$pid" ] || [ "$pid" = 0 ]; then
+          printf '%s\n' "unknown: picus-edge.service 主进程未运行，无法检查授权" > "$TMP"
+        else
+          printf '%s\n' "$CHECK_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
+            code=0
+            pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
+              --detail unit "$unit" --detail verb restart >/dev/null 2>&1 || code=$?
+            case "$code" in
+              0) printf 'ok %s\n' "$unit" ;;
+              1 | 2 | 3) printf 'denied %s\n' "$unit" ;;
+              *) printf 'unknown %s: 授权检查退出码为 %s\n' "$unit" "$code" ;;
+            esac
+          done > "$TMP"
+        fi
       fi
-      TERMINAL_CHECKED=1
+    fi
+    { printf '%s\n' "$CHECK_ENTRIES" | sed '/^check /d'; cat "$TMP"; } | while IFS= read -r line; do
+      unit=${line#* }
+      unit=${unit%% *}
+      unit=${unit%:}
+      matches=$(printf '%s\n' "$CHECK_ENTRIES" | awk -v unit="$unit" '$1 == "check" && $2 == unit && $3 != "" {printf "（匹配 %s）", $3}')
+      printf '  %s%s\n' "$line" "${matches:+ $matches}"
+      case "$line" in
+        denied\ *) echo "    授权被拒绝，对该单元执行重启动作会失败，请检查本机的服务重启授权。" ;;
+      esac
+    done
+  fi
+  # Read the journal check made inside the Edge's service, including its supplementary groups.
+  JOURNAL_CHECKED=""
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -f "$STATE/journal.json" ]; then
+      JOURNAL_MODE=$(sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/journal.json")
+      JOURNAL_ERROR=$(sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/journal.json")
+      case "$JOURNAL_MODE" in
+        journal) echo "systemd 服务的重启记录：可用（读系统日志）" ;;
+        properties)
+          printf 'systemd 服务的重启记录：日志不可读（%s），改按单元属性观察，挂掉原因只能从退出状态推断\n' "$JOURNAL_ERROR"
+          echo "要读日志：让 systemd-journal 组可读 /var/log/journal（例如 systemd-tmpfiles --create --prefix /var/log/journal，或 chgrp -R systemd-journal /var/log/journal 并给组读权限），然后重启 picus-edge；安装脚本不会改动日志权限。"
+          ;;
+      esac
+      JOURNAL_CHECKED=1
       break
     fi
     sleep 1
   done
-  [ -n "$TERMINAL_CHECKED" ] || echo "终端：未能确认（Edge 尚未完成自检）"
-fi
-MISSING_HARDENING=""
-if [ "$SYSTEMD_VERSION" -lt 232 ]; then
-  MISSING_HARDENING="ProtectSystem=strict ProtectKernelTunables ProtectKernelModules ProtectControlGroups"
-fi
-[ "$SYSTEMD_VERSION" -ge 233 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }RestrictNamespaces"
-[ "$SYSTEMD_VERSION" -ge 235 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }LockPersonality"
-[ "$SYSTEMD_VERSION" -ge 242 ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }RestrictSUIDSGID"
-[ -z "$MISSING_HARDENING" ] || echo "systemd $SYSTEMD_VERSION 不支持以下加固项，未写入单元：$MISSING_HARDENING"
-[ "$PRIVATE_DEVICES" = yes ] || echo "这台机器的服务私有 /dev 里打不开伪终端，未启用 PrivateDevices；改用 DevicePolicy=closed，只放行标准伪设备与伪终端。"
-echo "完成。这台机器很快会出现在控制台的「全部设备」里。"
-echo "picus-edge 持有 CAP_SYS_PTRACE 和 CAP_DAC_READ_SEARCH，用来识别监听端口属于哪个进程（含容器里的进程），从而识别数据库与中间件；能控制这个进程的人可以读任意文件、查看任意进程，它启动的程序都不持有这两项能力。"
-[ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
-[ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"
-[ -z "$RESTART_NOTE" ] || printf '%s\n' "$RESTART_NOTE"
+  [ -n "$JOURNAL_CHECKED" ] || echo "systemd 服务的重启记录：未能确认（Edge 尚未完成检查）"
+  if [ -n "$ALLOW_TERMINAL" ]; then
+    TERMINAL_CHECKED=""
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+      if [ -f "$STATE/terminal.json" ]; then
+        unavailable=$(sed -n 's/.*"unavailable"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE/terminal.json")
+        if [ -z "$unavailable" ]; then
+          echo "终端：可用"
+        else
+          printf '终端：不可用（%s）\n' "$unavailable"
+        fi
+        TERMINAL_CHECKED=1
+        break
+      fi
+      sleep 1
+    done
+    [ -n "$TERMINAL_CHECKED" ] || echo "终端：未能确认（Edge 尚未完成自检）"
+  fi
+  MISSING_HARDENING=""
+  [ -n "$F_STRICT" ] || MISSING_HARDENING="ProtectSystem=strict"
+  [ -n "$F_KERNEL_PROTECT" ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }ProtectKernelTunables ProtectKernelModules ProtectControlGroups"
+  [ -n "$F_RESTRICT_NS" ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }RestrictNamespaces"
+  [ -n "$F_LOCK_PERSONALITY" ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }LockPersonality"
+  [ -n "$F_RESTRICT_SUIDSGID" ] || MISSING_HARDENING="${MISSING_HARDENING:+$MISSING_HARDENING }RestrictSUIDSGID"
+  [ -z "$MISSING_HARDENING" ] || echo "systemd $SYSTEMD_VERSION 不支持以下加固项，未写入单元：$MISSING_HARDENING"
+  [ "$PRIVATE_DEVICES" = yes ] || echo "这台机器的服务私有 /dev 里打不开伪终端，未启用 PrivateDevices；改用 DevicePolicy=closed，只放行标准伪设备与伪终端。"
+  echo "完成。这台机器很快会出现在控制台的「全部设备」里。"
+  echo "picus-edge 持有 CAP_SYS_PTRACE 和 CAP_DAC_READ_SEARCH，用来识别监听端口属于哪个进程（含容器里的进程），从而识别数据库与中间件；能控制这个进程的人可以读任意文件、查看任意进程，它启动的程序都不持有这两项能力。"
+  [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
+  [ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"
+  [ -z "$RESTART_NOTE" ] || printf '%s\n' "$RESTART_NOTE"
+}
+
+preflight_plan
+fetch_verify
+register
+render_config
+start_selftest

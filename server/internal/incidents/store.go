@@ -52,10 +52,9 @@ func lockIncident(ctx context.Context, tx pgx.Tx, id int64) (Incident, error) {
 }
 
 // lockOpenIncident finds the incident of a group key that is not closed; found is false when there is none.
-func lockOpenIncident(ctx context.Context, tx pgx.Tx, groupKey, legacyKey string) (inc Incident, found bool, err error) {
+func lockOpenIncident(ctx context.Context, tx pgx.Tx, groupKey string) (inc Incident, found bool, err error) {
 	inc, err = scanIncident(tx.QueryRow(ctx,
-		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key IN ($1, $2) AND i.status <> 'closed'
-		 ORDER BY (i.group_key = $1) DESC LIMIT 1 FOR NO KEY UPDATE`, groupKey, legacyKey))
+		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key = $1 AND i.status <> 'closed' FOR NO KEY UPDATE`, groupKey))
 	if errors.Is(err, errNotFound) {
 		return Incident{}, false, nil
 	}
@@ -207,11 +206,11 @@ func classifyFiring(ctx context.Context, tx pgx.Tx, incidentID int64, alert webh
 
 func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, annotations, starts_at, last_received_at)
-		 VALUES ($1, $2, 'firing', $3, $4, $5, now())
+		`INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, annotations, starts_at)
+		 VALUES ($1, $2, 'firing', $3, $4, $5)
 		 ON CONFLICT (incident_id, fingerprint) DO UPDATE
 		    SET status = 'firing', labels = EXCLUDED.labels, annotations = EXCLUDED.annotations,
-		        starts_at = EXCLUDED.starts_at, ends_at = NULL, last_received_at = now()`,
+		        starts_at = EXCLUDED.starts_at`,
 		incidentID, alert.Fingerprint, alert.Labels, alert.Annotations, alert.StartsAt)
 	if err != nil {
 		return fmt.Errorf("save alert: %w", err)
@@ -222,14 +221,10 @@ func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert w
 // resolveAlert marks a firing alert resolved and reports whether it was firing. A recovery of an
 // earlier firing, delivered after the alert fired again, says nothing about the newer firing and is ignored.
 func resolveAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (bool, error) {
-	var endsAt *time.Time
-	if !alert.EndsAt.IsZero() {
-		endsAt = &alert.EndsAt
-	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE incident_alerts SET status = 'resolved', ends_at = $3, last_received_at = now()
-		  WHERE incident_id = $1 AND fingerprint = $2 AND status = 'firing' AND starts_at <= $4`,
-		incidentID, alert.Fingerprint, endsAt, alert.StartsAt)
+		`UPDATE incident_alerts SET status = 'resolved'
+		  WHERE incident_id = $1 AND fingerprint = $2 AND status = 'firing' AND starts_at <= $3`,
+		incidentID, alert.Fingerprint, alert.StartsAt)
 	if err != nil {
 		return false, fmt.Errorf("resolve alert: %w", err)
 	}

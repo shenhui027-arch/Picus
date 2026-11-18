@@ -1,0 +1,38 @@
+[Unit]
+Description=Picus Edge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=picus-edge
+Group=picus-edge
+ExecStart=/usr/local/bin/picus-edge run --state-dir /var/lib/picus-edge --allow-terminal --terminal-user "ops" --collect-containers
+Restart=always
+RestartSec=5
+# Exit status 3 means the platform no longer knows this machine; restarting would not help.
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/picus-edge -/home/ops
+# read-only, not yes: yes replaces /home with an empty directory, so a separate /home partition's usage could not be read.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+SupplementaryGroups=docker systemd-journal
+# Bounds for everything the terminal starts, which runs inside this service.
+TasksMax=512
+MemoryMax=1G
+# The terminal.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL CAP_FOWNER
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL CAP_FOWNER
+# AF_NETLINK is how the network interfaces are listed.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

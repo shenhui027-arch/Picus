@@ -578,14 +578,12 @@
     "filter": "Filter symbols",
     "noMatch": "No matching symbols",
     "back": "Back to symbols",
-    "byName": "Matched by name, without type resolution: different symbols with the same name are listed together, and a local variable of the same name may count as a reference. Only files cut by syntax tree are covered.",
+    "byName": "Listed by name, not resolved: different symbols with the same name appear together.",
     "definitions": "Definitions",
     "references": "References",
     "sameNameNote": "Matched by name; may include other symbols with the same name",
     "noDefinitions": "No definition found",
     "noReferences": "No references found",
-    "moreReferences_one": "{{count, number}} more not shown",
-    "moreReferences_other": "{{count, number}} more not shown",
     "kind": {
       "function": "Function",
       "method": "Method",
@@ -596,6 +594,25 @@
       "enum": "Enum",
       "const": "Constant",
       "var": "Variable"
-    }
+    },
+    "moreReferences": "More not listed"
+  },
+  "code": {
+    "title": "Source",
+    "pickFile": "Pick a file on the left",
+    "tooLarge": "Too large to show here",
+    "binary": "Binary file, not shown here",
+    "treeTruncated": "This folder has too many entries; only the first are listed",
+    "backToRepos": "Repositories",
+    "browse": "Browse code",
+    "notFound": "No such repository source"
+  },
+  "graph": {
+    "title": "Code graph",
+    "files": "Files",
+    "symbols": "Symbols",
+    "calls": "Call sites",
+    "none": "Not built yet",
+    "noCalls": "no call edges"
   }
 }

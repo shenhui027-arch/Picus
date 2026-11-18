@@ -239,6 +239,11 @@
     "trace_source_moved": "The traced source moved to another address; start the trace again",
     "trace_stopped": "The user chose to stop tracing",
     "trace_version_changed": "The version in use changed after the trace started; start it again",
-    "trace_version_required": "Tracing needs a semantic version in use on the source"
+    "trace_version_required": "Tracing needs a semantic version in use on the source",
+    "graph_not_built": "No code graph for this version",
+    "graph_stale": "The source changed during the sync; the graph is rebuilt at the next one",
+    "repo_path_excluded": "This path is outside what the source covers",
+    "repo_path_not_found": "No such file or folder at this version",
+    "repo_path_invalid": "Invalid path"
   }
 }

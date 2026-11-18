@@ -1,6 +1,6 @@
 # 在 Kubernetes 里部署 Edge
 
-Edge 以 DaemonSet 运行，每个节点一个，采集节点自己的资源，只主动连出到 Picus，不开任何入站端口。控制台「Edge 代理」设置页的「Kubernetes」页签会生成令牌和清单。
+Edge 以 DaemonSet 运行，每个节点一个，上报节点的资产信息。Edge 只主动连出到 Picus，不开入站端口。控制台「Edge 代理」设置页的「Kubernetes」页签会生成令牌和清单。
 
 **先读权限一节：这个 Pod 等同于节点 root。**
 

@@ -7,7 +7,7 @@ import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, EmptyState, Field, Input, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Switch, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
-import { updateOfflineRepo, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
+import { codeLink, updateOfflineRepo, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
 import { useEmbedding } from '../llm/api';
@@ -160,6 +160,38 @@ function ChunkedTip({ repo }: { repo: Repo }) {
   );
 }
 
+/** The code graph in one line: files and symbols, and, on hover, what each language has. */
+function GraphLine({ repo }: { repo: Repo }) {
+  const { t } = useTranslation('knowledge');
+  const graph = repo.graph;
+  if (!graph) {
+    return <span className="mt-0.5 block text-xs font-normal leading-[18px] text-dim">{t('graph.title')} · {repo.stats.graph_error ? <RepoReason code={repo.stats.graph_error} /> : t('graph.none')}</span>;
+  }
+  const s = graph.stats;
+  const languages = Object.entries(s.languages).filter(([lang]) => lang !== '').sort((a, b) => b[1].files - a[1].files);
+  return (
+    <Tooltip
+      content={
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">
+          {languages.map(([lang, l]) => (
+            <li key={lang} className="flex gap-3 tabular-nums">
+              <span className="w-20 font-mono">{lang}</span>
+              <span>{t('graph.files')} {formatNumber(l.files)}</span>
+              <span>{t('graph.symbols')} {formatNumber(l.symbols)}</span>
+              <span>{l.calls > 0 ? `${t('graph.calls')} ${formatNumber(l.calls)}` : t('graph.noCalls')}</span>
+            </li>
+          ))}
+        </ul>
+      }
+    >
+      <span tabIndex={0} className="mt-0.5 block w-fit text-xs font-normal leading-[18px] text-muted tabular-nums">
+        {t('graph.title')} · {t('graph.files')} {formatNumber(s.files)} · {t('graph.symbols')} {formatNumber(s.symbols)} · <span className="font-mono" title={graph.commit}>{shortCommit(graph.commit)}</span>
+        {repo.stats.graph_error && <> · <RepoReason code={repo.stats.graph_error} className="text-warn" /></>}
+      </span>
+    </Tooltip>
+  );
+}
+
 function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo: Repo; limits: RepoLimits; timezone: string | undefined; canManage: boolean; onEdit: () => void; onDelete: () => void }) {
   const { t } = useTranslation('knowledge');
   const sync = useSyncRepo();
@@ -170,9 +202,10 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
     <Tr>
       <Td className={`${td} font-semibold`}>
         <span className="flex items-center gap-2">
-          {repo.name}
+          {repo.offline ? repo.name : <Link to={codeLink(repo.id, '', '')} title={t('code.browse')} className="motion-fast text-fg no-underline transition-colors hover:text-accent-fg">{repo.name}</Link>}
           {repo.vector_enabled && <StatusPill tone="accent">{t('repos.vector')}</StatusPill>}
         </span>
+        {!repo.offline && <GraphLine repo={repo} />}
       </Td>
       <Td className={td}>
         <span className="block break-all font-mono text-xs leading-5 text-fg">{repo.url}</span>
@@ -237,7 +270,7 @@ function SummaryRow({ repo }: { repo: RepoSummary }) {
   const { t } = useTranslation('knowledge');
   return (
     <Tr>
-      <Td className="py-2.5 font-semibold">{repo.name}</Td>
+      <Td className="py-2.5 font-semibold">{repo.offline ? repo.name : <Link to={codeLink(repo.id, '', '')} className="motion-fast text-fg no-underline transition-colors hover:text-accent-fg">{repo.name}</Link>}</Td>
       <Td className="py-2.5">
         <Swap token={repo.status}>
           <StatusPill tone={statusTone[repo.status]}>

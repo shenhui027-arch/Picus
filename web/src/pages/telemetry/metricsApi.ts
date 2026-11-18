@@ -1,5 +1,6 @@
 import { queryString, type TimeRange } from './common';
 import { api } from '../../lib/api';
+import { exactly } from './links';
 
 export type PanelUnit = 'percent' | 'bytes' | 'bytes_per_second' | 'seconds' | 'number';
 
@@ -25,10 +26,78 @@ export interface RangeResult {
   warnings: string[];
 }
 
-export const fetchPanels = () => api<{ items: MetricPanel[]; total: number }>('/telemetry/metrics/panels');
+export type MetricObject = 'host' | 'container' | 'pod' | 'process';
 
-/** The fixed panels, shared by every page that draws them. */
-export const panelsQuery = { queryKey: ['telemetry', 'metrics', 'panels'], queryFn: fetchPanels, staleTime: 30_000, retry: false } as const;
+/**
+ * The panels for one kind of object, written for the metric names the source actually has (schema).
+ * Their queries hold `$sel`, the matchers that pick the object; no items means the source has no such metrics.
+ */
+export interface PanelSet {
+  object: MetricObject;
+  schema: string;
+  /** Hosts only: the label that names a host, and the series to list the hosts from. */
+  host_label: string;
+  host_metric: string;
+  items: MetricPanel[];
+}
+
+/** The panels of one kind of object, shared by every page that draws them. */
+export const panelsQuery = (object: MetricObject) => ({
+  queryKey: ['telemetry', 'metrics', 'panels', object],
+  queryFn: () => api<PanelSet>(`/telemetry/metrics/panels?object=${object}`),
+  staleTime: 30_000,
+  retry: false,
+});
+
+export interface Selector {
+  label: string;
+  value: string;
+}
+
+/** How one device is found in the metrics; see the coverage panel in the data source settings. */
+export interface HostBinding {
+  device_id: number;
+  device: string;
+  state: 'bound' | 'unmatched' | 'ambiguous' | 'unknown';
+  label?: string;
+  value?: string;
+  container?: Selector;
+  process?: Selector;
+}
+
+export interface ObjectStatus {
+  object: MetricObject;
+  status: 'available' | 'absent' | 'failed';
+}
+
+export interface Coverage {
+  error?: string;
+  devices_error?: string;
+  objects: ObjectStatus[];
+  hosts: HostBinding[];
+}
+
+/** Why a device's object cannot be shown: the source lacks the kind, the probe failed, or the device is not found in it as the binding state says. */
+export type Unshown = 'absent' | 'failed' | 'unmatched' | 'ambiguous' | 'unknown' | 'notOnHost';
+
+/** The `$sel` that picks one device's host, containers or processes in the metrics, or why there is none. */
+export function deviceSelector(coverage: Coverage, deviceId: number, object: 'host' | 'container' | 'process'): { sel: string } | { unshown: Unshown } {
+  // A probe that did not finish lists no objects: that is a failure, not a source without the kind.
+  const status = coverage.objects.find(item => item.object === object)?.status ?? (coverage.error ? 'failed' : 'absent');
+  if (status !== 'available') return { unshown: status };
+  if (coverage.devices_error) return { unshown: 'failed' };
+  const binding = coverage.hosts.find(host => host.device_id === deviceId);
+  if (object === 'host') {
+    if (binding?.state === 'bound' && binding.label && binding.value !== undefined) return { sel: exactly(binding.label, binding.value) };
+    // A bound device without a label never comes from the server; it would read as not found.
+    return { unshown: !binding || binding.state === 'bound' ? 'unmatched' : binding.state };
+  }
+  const selector = object === 'container' ? binding?.container : binding?.process;
+  return selector ? { sel: exactly(selector.label, selector.value) } : { unshown: 'notOnHost' };
+}
+
+/** What the metrics source holds and how each device is found in it, as last probed. */
+export const coverageQuery = { queryKey: ['telemetry', 'capabilities'], queryFn: () => api<Coverage>('/telemetry/capabilities'), staleTime: 60_000, retry: false } as const;
 
 /** One query over one range; the key is shared, so the same chart on two pages is one request. */
 export const rangeQuery = (query: string, range: TimeRange) => ({
@@ -46,8 +115,8 @@ export function seriesName(legend: string, labels: Record<string, string>): stri
   return `{${pairs.join(', ')}}`;
 }
 
-export const fetchHosts = (range: TimeRange) =>
-  api<{ items: string[]; total: number }>(`/telemetry/metrics/label-values?${queryString(range, { label: 'host_name', match: 'system_cpu_time_seconds_total' })}`);
+export const fetchHosts = (range: TimeRange, set: PanelSet) =>
+  api<{ items: string[]; total: number }>(`/telemetry/metrics/label-values?${queryString(range, { label: set.host_label, match: set.host_metric })}`);
 
 export const fetchRange = (query: string, range: TimeRange) => api<RangeResult>(`/telemetry/metrics/query_range?${queryString(range, { query })}`);
 

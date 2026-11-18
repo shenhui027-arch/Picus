@@ -16,10 +16,11 @@ import (
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
+	"picus/internal/redact"
 )
 
 // Questions to a source's graph: definitions, by-name references, callers and callees, imports
-// and importers, coverage. They read PostgreSQL only and answer for the published snapshot; a rev
+// and importers, coverage. They read facts from PostgreSQL for the published snapshot; a rev
 // naming another commit is answered knowledge.graph_not_built (with the commit that has a graph),
 // never with another commit's graph. Lines of code (signatures, call lines) are not in the graph:
 // with lines=1 they are read from the Git server (gitfetch, one ReadBlob per file asked); when it
@@ -385,9 +386,8 @@ func (m *Module) graphRoutes(r *httpapi.Router) {
 	r.Handle("GET /api/v1/knowledge/repos/{id}/graph/symbols", "viewer", m.graphFileSymbols)
 }
 
-// graphFor loads the published snapshot for a question with rev (see the top of the file): empty
-// rev, the snapshot's commit, its ref or the ref's short name match directly. Other revs are
-// compared by commit. Reading source lines also requires a successful upstream check.
+// graphFor loads the published snapshot and checks it against the requested commit. Refs and the
+// version in use are resolved upstream. Reading source lines also requires an upstream check.
 func (m *Module) graphFor(r *http.Request, id int64, rev string) (graphSnapshot, error) {
 	ctx := r.Context()
 	snap, ok, err := m.store.publishedSnapshot(ctx, id)
@@ -400,28 +400,38 @@ func (m *Module) graphFor(r *http.Request, id int64, rev string) (graphSnapshot,
 		}
 		return graphSnapshot{}, userErrorCode("knowledge.graph_not_built", "这个来源还没有建好代码图谱")
 	}
-	short := strings.TrimPrefix(strings.TrimPrefix(snap.Ref, "refs/tags/"), "refs/heads/")
-	if rev != "" && rev != snap.Commit && rev != snap.Ref && rev != short {
-		commit := strings.ToLower(rev)
-		if decoded, err := hex.DecodeString(rev); err != nil || len(decoded) != 20 {
-			_, src, err := m.historySource(ctx, id)
-			if err != nil {
-				return graphSnapshot{}, err
-			}
-			commit, err = m.history.Resolve(ctx, src, rev)
-			if err != nil {
-				return graphSnapshot{}, err
+	commit := strings.ToLower(rev)
+	var row repoRow
+	var src gitfetch.Source
+	decoded, hashErr := hex.DecodeString(rev)
+	resolveRef := hashErr != nil || len(decoded) != 20
+	if resolveRef {
+		row, src, err = m.historySource(ctx, id)
+		if err != nil {
+			return graphSnapshot{}, err
+		}
+		if rev == "" {
+			if row.Version != "" {
+				rev = "refs/tags/" + row.Version
+			} else {
+				rev = "refs/heads/" + row.Branch
 			}
 		}
-		if commit != snap.Commit {
-			return graphSnapshot{}, &userError{code: "knowledge.graph_not_built", message: "该版本没有代码图谱，图谱建在 " + snap.Ref,
-				params: map[string]any{"graph_commit": snap.Commit, "ref": snap.Ref}}
+		commit, err = m.history.Resolve(ctx, src, rev)
+		if err != nil {
+			return graphSnapshot{}, err
 		}
 	}
+	if commit != snap.Commit {
+		return graphSnapshot{}, &userError{code: "knowledge.graph_not_built", message: "该版本没有代码图谱，图谱建在 " + snap.Ref,
+			params: map[string]any{"graph_commit": snap.Commit, "ref": snap.Ref}}
+	}
 	if r.URL.Query().Get("lines") == "1" {
-		row, src, err := m.historySource(ctx, id)
-		if err == nil {
-			_, err = m.history.Resolve(ctx, src, snap.Commit)
+		if !resolveRef {
+			row, src, err = m.historySource(ctx, id)
+			if err == nil {
+				_, err = m.history.Resolve(ctx, src, snap.Commit)
+			}
 		}
 		if err != nil {
 			var ue *userError
@@ -452,7 +462,7 @@ func (m *Module) graphFor(r *http.Request, id int64, rev string) (graphSnapshot,
 						file.code, _ = historyFailure(gitfetch.ErrTooLarge)
 					default:
 						if text, ok := repoText(blob.Data); ok {
-							file.lines = strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n")
+							file.lines = strings.Split(redact.Source(ctx, text), "\n")
 						} else {
 							file.code, _ = historyFailure(errors.New("graph file is not text"))
 						}

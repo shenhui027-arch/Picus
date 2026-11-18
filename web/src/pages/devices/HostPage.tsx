@@ -13,7 +13,7 @@ import { useDevices, useHostChanges, type Device } from './api';
 import { Crumbs } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { HostLogs } from './HostLogs';
-import { HostMetrics } from './HostMetrics';
+import { DeviceMetrics } from './HostMetrics';
 import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { HostWorkloads } from './HostWorkloads';
 import { RestartsPanel } from '../restarts/RestartsPanel';
@@ -90,7 +90,7 @@ function Host({ device, now }: { device: Device; now: string }) {
 
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
-          <HostMetrics host={host} range={range} />
+          <DeviceMetrics deviceId={device.id} range={range} />
           <HostLogs host={host} range={range} seconds={seconds} />
           <HostWorkloads deviceId={device.id} />
           <div className={`${card} px-4 py-3.5`}>

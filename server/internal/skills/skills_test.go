@@ -413,7 +413,7 @@ func TestBuiltinFilesAreValid(t *testing.T) {
 		"query_promql": true, "query_logql": true, "query_traces": true, "get_trace": true, "get_service_overview": true,
 		"query_devices": true, "query_incidents": true, "search_knowledge": true, "get_topology": true,
 		"query_kube": true, "log_stats": true, "log_overview": true, "log_samples": true,
-		"service_anomalies": true, "trace_error_summary": true, "get_rca_candidates": true, "get_restarts": true,
+		"service_anomalies": true, "trace_error_summary": true, "get_rca_candidates": true, "get_restarts": true, "get_metric_capabilities": true,
 	}
 	for _, in := range items {
 		for _, tool := range in.Tools {

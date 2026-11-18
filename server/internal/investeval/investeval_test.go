@@ -324,9 +324,8 @@ func TestHistoryPrefetch(t *testing.T) {
 	}
 }
 
-// A recording made before a prefetch existed replays as it ran: the new prefetch is left out, not
-// counted as an unrecorded call.
-func TestReplayOlderRecording(t *testing.T) {
+// The recording may omit a prefetch when the tool is unavailable during the investigation.
+func TestReplayWithoutOptionalPrefetch(t *testing.T) {
 	s := recorded()
 	var calls []Call
 	for _, c := range s.Calls {
