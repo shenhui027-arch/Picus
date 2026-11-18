@@ -176,9 +176,6 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 				advanced = true
 				return nil
 			}
-			if err := m.resolveLegacySelf(ctx, tx, d.ID, answer.SelfObjects); err != nil {
-				return err
-			}
 			for _, r := range records {
 				stored, fresh, err := insertRecord(ctx, tx, r)
 				if err != nil {
@@ -229,30 +226,6 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		}
 		if advanced || mismatch || !answer.More {
 			break
-		}
-	}
-	return nil
-}
-
-func (m *Module) resolveLegacySelf(ctx context.Context, tx pgx.Tx, deviceID int64, selfObjects []string) error {
-	if len(selfObjects) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(selfObjects))
-	for _, object := range selfObjects {
-		keys = append(keys, systemdKey(deviceID, object))
-	}
-	list, err := objectIncidents(ctx, tx, keys)
-	if err != nil {
-		return err
-	}
-	for _, r := range list {
-		cfg := m.opts.Config.Single
-		if r.IncidentKind == "loop" {
-			cfg = m.opts.Config.Loop
-		}
-		if err := m.incidents.ResolveSystem(ctx, tx, *r.IncidentID, "Edge 自身的重启不再单独开事件，事件自动恢复", !cfg.Notify); err != nil {
-			return err
 		}
 	}
 	return nil

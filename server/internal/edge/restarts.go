@@ -391,9 +391,6 @@ func (l *restartLog) method(ctx context.Context, raw json.RawMessage) (any, erro
 		return checked[edgeproto.RestartPending{Form: item.Form, Object: item.Object}]
 	})
 	out.Removed = append(out.Removed, removed...)
-	if unit := selfUnit(); unit != "" {
-		out.SelfObjects = []string{unit}
-	}
 	return out, nil
 }
 
