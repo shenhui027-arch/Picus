@@ -50,7 +50,7 @@ datasources:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Server.PublicURL != "https://picus.example.com" || cfg.Server.SiteName != "默认站点" {
+	if cfg.Server.PublicURL != "https://picus.example.com" || cfg.Server.SiteName != "" {
 		t.Fatalf("server = %+v", cfg.Server)
 	}
 	if cfg.Topology.Interval != 0 || cfg.Topology.SNMPInterval != 5*time.Minute {

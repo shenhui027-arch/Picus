@@ -147,7 +147,8 @@
     "transfer_path_parent": "The path must not contain ..",
     "server_stopped": "Picus stopped; try again shortly",
     "not_requester": "Only the requester can use this window",
-    "recording_damaged": "The recording is incomplete and cannot be played"
+    "recording_damaged": "The recording is incomplete and cannot be played",
+    "recording_incomplete": "The replay was cut short; try again"
   },
   "actions": {
     "terminal_not_requester": "Only the requester can open this terminal",
@@ -251,5 +252,8 @@
   "assets": {
     "not_found": "Resource not found; it may have been removed from the topology",
     "page_invalid": "Page number must be a positive integer"
+  },
+  "audit": {
+    "invalid_offset": "The page offset must be a whole number of zero or more"
   }
 }

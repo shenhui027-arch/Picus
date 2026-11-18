@@ -49,7 +49,7 @@ function SidebarContent({ user }: { user: User }) {
   const logout = useLogout();
   const scrollRef = useRef<HTMLDivElement>(null);
   const site = info.data?.site.name;
-  const subtitle = site && site !== '默认站点' ? site : t(`roles.${user.role}`);
+  const subtitle = site || t(`roles.${user.role}`);
 
   useEffect(() => {
     scrollRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
