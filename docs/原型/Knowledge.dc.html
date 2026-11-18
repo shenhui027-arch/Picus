@@ -19,21 +19,20 @@ a{color:#A78BFA}a:hover{color:#C4B5FD}
 <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 16px">
 
 <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px">
-<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">知识库</h1><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">Runbook、SOP、历史案例和代码仓库。AI 调查时会引用这里的内容；要自己按关键词查，去文档检索。</p></div>
+<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">知识库</h1><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">Runbook、SOP、产品手册和历史案例。AI 调查时会引用这里的内容；要自己按关键词查，去文档检索。</p></div>
 <a href="Docs.dc.html" style="display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; font-size: 13px; font-weight: 500; text-decoration: none">去文档检索</a>
-<button type="button" style="{{s.btn}}">同步代码仓库</button>
+<a href="/knowledge/repos/1/code" style="{{s.btn}} display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none">浏览源码</a>
 <button type="button" style="{{s.primary}}">导入文档</button>
 <details style="position:relative"><summary style="{{s.btn}}">更多</summary><div style="position:absolute;right:0;z-index:2;min-width:160px;padding:8px;border:1px solid #34343F;border-radius:8px;background:#121218"><a href="KnowledgePack.html#export">导出知识库</a><br><a href="KnowledgePack.html#import">导入知识库</a></div></details>
 </header>
 
-<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-<sc-for list="{{stats}}" as="st" hint-placeholder-count="4"><div style="padding: 12px 14px; border: 1px solid #26262F; border-radius: 10px; background: #121218"><span style="color: #A1A1AE; font-size: 12px">{{st.label}}</span><p style="margin: 2px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums">{{st.value}}<span style="margin-left: 8px; color: #A1A1AE; font-size: 12px; font-weight: 400">{{st.note}}</span></p></div></sc-for>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{stats}}" as="st" hint-placeholder-count="3"><div style="padding: 12px 14px; border: 1px solid #26262F; border-radius: 10px; background: #121218"><span style="color: #A1A1AE; font-size: 12px">{{st.label}}</span><p style="margin: 2px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums">{{st.value}}<span style="margin-left: 8px; color: #A1A1AE; font-size: 12px; font-weight: 400">{{st.note}}</span></p></div></sc-for>
 </div>
 
 <nav aria-label="知识类型" style="display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #1C1C24">
 <a href="#" aria-current="page" style="{{s.tabOn}}">文档 <span style="color: #7C7C8A; font-weight: 400">1,284</span></a>
 <a href="#" style="{{s.tab}}">历史案例 <span style="color: #7C7C8A">63</span></a>
-<a href="#" style="{{s.tab}}">代码仓库 <span style="color: #7C7C8A">7</span></a>
 <a href="#" style="{{s.tab}}">待审核 <span style="color: #FBBF24">3</span></a>
 </nav>
 
@@ -62,7 +61,7 @@ btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radiu
 primary: 'min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #6D4AFF; color: #FFFFFF; ' + font,
 tab: tab + 'transparent; color: #A1A1AE;', tabOn: tab + '#A78BFA; color: #ECECF1; font-weight: 600;',
 };
-const stats = [['文档', '1,284', '本周新增 12'], ['历史案例', '63', '3 条待审核'], ['代码仓库', '7', '昨晚 02:00 同步'], ['过去 30 天被引用', '418 次', '来自 96 次调查']].map(([label, value, note]) => ({ label, value, note }));
+const stats = [['文档', '1,284', '本周新增 12'], ['历史案例', '63', '3 条待审核'], ['过去 30 天被引用', '418 次', '来自 96 次调查']].map(([label, value, note]) => ({ label, value, note }));
 const st = { ok: ['已索引', '#4ADE80'], run: ['索引中 62%', '#60A5FA'], old: ['待复核', '#FBBF24'] };
 const docs = [
 ['MySQL 连接数打满的排查与处置', 'runbooks/mysql/connections-exhausted.md', 'Runbook', '导入', '数据库组', '10 月 20 日', 41, 'ok'],
