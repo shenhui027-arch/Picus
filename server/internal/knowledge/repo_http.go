@@ -208,6 +208,17 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 	items := make([]Repo, len(rows))
 	for i, row := range rows {
 		items[i] = m.presentRepo(row.Repo)
+		if row.GraphCommit != "" {
+			snap, ok, err := m.store.publishedSnapshot(r.Context(), row.ID)
+			if err != nil {
+				m.writeRepoError(w, r, err)
+				return
+			}
+			if ok {
+				items[i].GraphCommit = snap.Commit
+				items[i].Graph = &RepoGraph{Commit: snap.Commit, Ref: snap.Ref, PublishedAt: snap.Published, Stats: snap.Stats}
+			}
+		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items),
@@ -470,6 +481,8 @@ func (m *Module) deleteRepo(w http.ResponseWriter, r *http.Request, user auth.Us
 		m.writeRepoError(w, r, err)
 		return
 	}
+	m.collectWanted.Store(true)
+	m.wakeRepoSync()
 	if m.historyCache != nil {
 		if err := m.historyCache.Remove(id); err != nil {
 			m.writeRepoError(w, r, err)
@@ -515,7 +528,11 @@ func (m *Module) writeRepoError(w http.ResponseWriter, r *http.Request, err erro
 		if ue.code == "knowledge.secrets_unavailable" {
 			status = http.StatusServiceUnavailable
 		}
-		httpapi.WriteErrorCode(w, status, ue.code, ue.message)
+		if ue.params != nil {
+			httpapi.WriteErrorParams(w, status, ue.code, ue.message, ue.params)
+		} else {
+			httpapi.WriteErrorCode(w, status, ue.code, ue.message)
+		}
 	case errors.Is(err, errRepoNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.repo_source_not_found", "仓库来源不存在")
 	case errors.Is(err, errRepoNameTaken):

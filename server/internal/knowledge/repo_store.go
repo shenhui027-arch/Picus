@@ -27,7 +27,7 @@ const repoColumns = `r.id, r.name, r.url, r.branch, r.token_sealed, r.include_pa
 	r.last_commit, r.last_synced_at, r.last_attempt_at, r.error_code, r.error_detail, r.stats,
 	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled,
 	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare,
-	r.history_status, r.history_detail, r.history_checked_at, r.offline`
+	r.history_status, r.history_detail, r.history_checked_at, r.offline, r.graph_commit`
 
 func scanRepo(row pgx.Row) (repoRow, error) {
 	var r repoRow
@@ -36,7 +36,7 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 		&r.IntervalMinutes, &r.Status, &r.LastCommit, &r.LastSyncedAt, &r.LastAttemptAt, &r.ErrorCode, &r.ErrorDetail,
 		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion,
 		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare,
-		&r.History.Status, &r.History.Detail, &r.History.CheckedAt, &r.Offline); err != nil {
+		&r.History.Status, &r.History.Detail, &r.History.CheckedAt, &r.Offline, &r.GraphCommit); err != nil {
 		return repoRow{}, err
 	}
 	if err := json.Unmarshal(stats, &r.Stats); err != nil {
@@ -182,6 +182,7 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	case !gitfetch.SameOrigin(old.URL, in.url):
 		sealed = nil
 	}
+	changesIndex := in.changesIndex(old)
 	r, err := scanRepo(tx.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET name = $2, url = $3, branch = $4, token_sealed = $5,
 			include_paths = $6, exclude_paths = $7, extensions = $8, interval_minutes = $9,
@@ -190,9 +191,10 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 			history_detail = CASE WHEN r.url <> $3 THEN '' ELSE r.history_detail END,
 			history_checked_at = CASE WHEN r.url <> $3 THEN NULL ELSE r.history_checked_at END,
 			vector_disabled_at = CASE WHEN $11 THEN NULL WHEN r.vector_enabled THEN now() ELSE r.vector_disabled_at END,
+			graph_commit = CASE WHEN $10 THEN '' ELSE r.graph_commit END,
 			sync_requested = r.sync_requested OR $12, updated_at = now()
 		WHERE r.id = $1 RETURNING `+repoColumns,
-		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, in.changesIndex(old),
+		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, changesIndex,
 		in.vectorEnabled, !in.onlyVectorChanged(old), in.version, in.notesPaths))
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -200,6 +202,11 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 			return repoRow{}, errRepoNameTaken
 		}
 		return repoRow{}, fmt.Errorf("update repository source: %w", err)
+	}
+	if changesIndex {
+		if _, err := tx.Exec(ctx, `DELETE FROM code_snapshots WHERE repo_id = $1`, id); err != nil {
+			return repoRow{}, fmt.Errorf("invalidate repository code graph: %w", err)
+		}
 	}
 	if in.name != old.Name {
 		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {

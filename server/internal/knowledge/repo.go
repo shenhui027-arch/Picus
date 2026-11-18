@@ -108,6 +108,8 @@ type Repo struct {
 	// one: "pending" (never synced), "ok", "partial" or "failed".
 	Status        string     `json:"status"`
 	LastCommit    string     `json:"last_commit"`
+	GraphCommit   string     `json:"graph_commit"`
+	Graph         *RepoGraph `json:"graph,omitempty"`
 	LastSyncedAt  *time.Time `json:"last_synced_at"`
 	LastAttemptAt *time.Time `json:"last_attempt_at"`
 	ErrorCode     string     `json:"error_code"`
@@ -117,6 +119,13 @@ type Repo struct {
 	CreatedBy     string     `json:"created_by"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+type RepoGraph struct {
+	Commit      string     `json:"commit"`
+	Ref         string     `json:"ref"`
+	PublishedAt string     `json:"published_at"`
+	Stats       graphStats `json:"stats"`
 }
 
 // RepoStats is what the last finished sync indexed and what it left out.
@@ -144,6 +153,7 @@ type RepoStats struct {
 	// taken), counted apart from the code's.
 	NotesSkipped int    `json:"notes_skipped"`
 	NotesError   string `json:"notes_error"`
+	GraphError   string `json:"graph_error,omitempty"`
 	// LimitsHit names the limits that cut the index short: "files", "chunks", "notes_files",
 	// "notes_chunks". When the code's cut it, Unindexed names the top-level folders ("/" for files
 	// at the top) whose matching files were left out, the most first.

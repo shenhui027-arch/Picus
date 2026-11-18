@@ -289,10 +289,11 @@ type searchAnswer struct {
 }
 
 type searchMatch struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Text string `json:"text"`
-	Cut  bool   `json:"cut,omitempty"` // the preview was cut at searchLineBytes
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	Text   string `json:"text"`
+	Cut    bool   `json:"cut,omitempty"` // the preview was cut at searchLineBytes
+	Symbol string `json:"symbol,omitempty"`
 }
 
 func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -354,6 +355,7 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 	}
 	lang := strings.ToLower(q.Get("lang"))
 	answer := searchAnswer{Repo: id, Commit: commit, Matches: make([]searchMatch, 0, limit)}
+	graphCommit := commit == row.GraphCommit
 	byteCount := 0
 	budget := gitfetch.ScanBudget{FetchBytes: searchFetchBytes, FileBytes: searchFileBytes}
 	scan, err := m.history.Scan(ctx, src, commit, from, func(p string) bool {
@@ -435,6 +437,21 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 			}
 		}
 		answer.NextFrom = &scan.Next
+	}
+	if graphCommit && len(answer.Matches) > 0 {
+		at := make([]pathLine, 0, len(answer.Matches))
+		for _, hit := range answer.Matches {
+			at = append(at, pathLine{hit.Path, hit.Line})
+		}
+		symbols, err := m.store.symbolsAt(r.Context(), id, answer.Commit, at)
+		if err != nil {
+			m.log.Warn("annotate code search matches", "id", id, "error", err)
+		} else {
+			for i := range answer.Matches {
+				hit := &answer.Matches[i]
+				hit.Symbol = symbols[pathLine{hit.Path, hit.Line}]
+			}
+		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, answer)
 }

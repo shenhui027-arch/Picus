@@ -46,6 +46,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/knowledge/index", "viewer", m.getIndex)
 	r.Handle("POST /api/v1/knowledge/index/{action}", "admin", m.indexAction)
 	m.registerRepos(r)
+	m.graphRoutes(r)
 	m.registerSymbols(r)
 	m.registerPacks(r)
 }

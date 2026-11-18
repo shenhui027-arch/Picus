@@ -61,9 +61,10 @@ type Module struct {
 	rechunkMu             sync.Mutex
 	rechunkRetryAt        map[int64]time.Time
 
-	repoWake   chan struct{}
-	repoCancel context.CancelFunc
-	repoDone   chan struct{}
+	repoWake      chan struct{}
+	repoCancel    context.CancelFunc
+	repoDone      chan struct{}
+	collectWanted atomic.Bool
 
 	dataDir        string
 	history        *gitfetch.Fetcher

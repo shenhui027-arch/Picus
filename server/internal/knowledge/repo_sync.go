@@ -41,6 +41,9 @@ func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 	if err := m.store.resetSyncing(ctx); err != nil {
 		m.log.Error("reset repository syncs", "error", err)
 	}
+	if err := m.store.collectParses(ctx); err != nil {
+		m.log.Warn("collect unused code parses", "error", err)
+	}
 	// Version history (its cache in the data directory) is ready before the first sync, which reads
 	// release notes through it.
 	m.startHistory(ctx)
@@ -83,6 +86,11 @@ func (m *Module) repoLoop(ctx context.Context) {
 		case <-m.repoWake:
 		}
 		for ctx.Err() == nil {
+			if m.collectWanted.Swap(false) {
+				if err := m.store.collectParses(ctx); err != nil {
+					m.log.Warn("collect unused code parses", "error", err)
+				}
+			}
 			row, ok, err := m.store.claimRepo(ctx)
 			if err != nil {
 				m.log.Error("claim repository sync", "error", err)
@@ -154,24 +162,72 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	codeCurrent := current && refs.code() == row.LastCommit && row.IndexedVersion == row.Version
 	// Notes that failed last time are tried again; the code is not fetched for that.
 	notesCurrent := !withNotes || current && refs.branch == row.NotesCommit && row.Stats.NotesError == ""
-	if codeCurrent && notesCurrent {
+	ref := plumbing.NewBranchReferenceName(row.Branch).String()
+	if row.Version != "" {
+		ref = plumbing.NewTagReferenceName(row.Version).String()
+	}
+	graphCurrent := false
+	if row.GraphCommit != "" && row.GraphCommit == refs.code() && !row.forceCompare && row.Stats.GraphError == "" {
+		snap, ok, err := m.store.publishedSnapshot(ctx, row.ID)
+		if err != nil {
+			m.log.Warn("check published code graph", "id", row.ID, "error", err)
+		}
+		graphCurrent = ok && snap.Commit == refs.code() && snap.Ref == ref && snap.ParserVersion == graphParserVersion
+		if graphCurrent && snap.Stats.Failed > 0 {
+			// Files without a parse ID failed temporarily and should be retried at the same commit.
+			if err := m.store.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM code_files
+				WHERE repo_id = $1 AND commit = $2 AND status = 'failed' AND parse_id IS NULL)`, row.ID, snap.Commit).Scan(&graphCurrent); err != nil {
+				m.log.Warn("check failed graph parses", "id", row.ID, "error", err)
+				graphCurrent = false
+			}
+		}
+	}
+	if codeCurrent && notesCurrent && graphCurrent {
+		result.stats.GraphError = ""
 		return result, nil
+	}
+	graphFailure := func(err error) {
+		var re *repoError
+		switch {
+		case errors.Is(err, errGraphStale):
+			result.stats.GraphError = "knowledge.graph_stale"
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
+			result.stats.GraphError = "knowledge.repo_timeout"
+		case errors.As(err, &re):
+			result.stats.GraphError = re.code
+		default:
+			result.stats.GraphError = "knowledge.graph_failed"
+		}
+		m.log.Warn("build repository code graph", "id", row.ID, "error", err)
 	}
 	dir, err := os.MkdirTemp("", "picus-repo-*")
 	if err != nil {
+		if codeCurrent && notesCurrent {
+			graphFailure(err)
+			return result, nil
+		}
 		return result, err
 	}
 	defer os.RemoveAll(dir)
 	repo, err := initFetchDir(dir, target)
 	if err != nil {
+		if codeCurrent && notesCurrent {
+			graphFailure(err)
+			return result, nil
+		}
 		return result, err
 	}
-	existing, err := m.store.repoFiles(ctx, row.ID)
-	if err != nil {
-		return result, err
+	var existing map[string]repoFile
+	if !codeCurrent || !notesCurrent {
+		existing, err = m.store.repoFiles(ctx, row.ID)
+		if err != nil {
+			return result, err
+		}
 	}
+	var code *repoSnapshot
 	if !codeCurrent {
-		if err := m.syncCode(ctx, row, target, repo, rules, existing, &result); err != nil {
+		code, err = m.syncCode(ctx, row, target, repo, rules, existing, &result)
+		if err != nil {
 			return result, err
 		}
 	}
@@ -183,6 +239,21 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	case !notesCurrent:
 		m.syncNotes(ctx, row, target, repo, rules, existing, &result)
 	}
+	result.stats.GraphError = ""
+	if !graphCurrent || row.GraphCommit != result.commit {
+		if code == nil {
+			code, err = fetchCode(ctx, target, repo)
+			if err == nil && code.commit != result.commit {
+				err = errors.New("code ref moved before graph fetch")
+			}
+		}
+		if err == nil {
+			_, err = m.buildGraph(ctx, row, ref, code, rules)
+		}
+		if err != nil {
+			graphFailure(err)
+		}
+	}
 	return result, nil
 }
 
@@ -191,13 +262,13 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 // limit cuts it short, the walk goes on without indexing to count what was left out, by top-level
 // folder.
 func (m *Module) syncCode(ctx context.Context, row repoRow, target repoTarget, repo *git.Repository, rules repoRules,
-	existing map[string]repoFile, result *repoSyncResult) error {
+	existing map[string]repoFile, result *repoSyncResult) (*repoSnapshot, error) {
 	code, err := fetchCode(ctx, target, repo)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s := &result.stats
-	notes := RepoStats{NotesFiles: s.NotesFiles, NotesChunks: s.NotesChunks, NotesSkipped: s.NotesSkipped, NotesError: s.NotesError}
+	notes := RepoStats{NotesFiles: s.NotesFiles, NotesChunks: s.NotesChunks, NotesSkipped: s.NotesSkipped, NotesError: s.NotesError, GraphError: s.GraphError}
 	notes.LimitsHit = slices.DeleteFunc(slices.Clone(s.LimitsHit), func(limit string) bool { return !isNotesLimit(limit) })
 	*s = notes
 	budget := &indexBudget{files: &s.Files, chunks: &s.Chunks, maxFiles: repoFilesMax, maxChunks: repoChunksMax,
@@ -226,7 +297,7 @@ func (m *Module) syncCode(ctx context.Context, row repoRow, target repoTarget, r
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for dir, files := range unindexed {
 		s.Unindexed = append(s.Unindexed, UnindexedDir{Dir: dir, Files: files})
@@ -246,7 +317,7 @@ func (m *Module) syncCode(ctx context.Context, row repoRow, target repoTarget, r
 	// code is indexed whatever happens then.
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), repoFilesFinishTimeout)
 	defer cancel()
-	return m.store.finishFiles(dbCtx, row.ID, removed, code.commit, slices.Collect(maps.Keys(kept)))
+	return code, m.store.finishFiles(dbCtx, row.ID, removed, code.commit, slices.Collect(maps.Keys(kept)))
 }
 
 // syncNotes indexes the release notes from the branch within the notes' own limits and time. It
