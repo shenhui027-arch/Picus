@@ -343,11 +343,7 @@ export type Relation = 'symptom' | 'cause' | 'unrelated' | 'unknown';
 /** What an investigation judged of one concurrent incident, and what came of it. */
 export interface Judgment {
   report_id: number;
-  /** 0 for a signal (a restart, ...) judged instead of an incident. */
   incident_id: number;
-  signal_id: string;
-  /** What the signal was. */
-  subject: string;
   group_id: number;
   in_group: boolean;
   relation: Relation;

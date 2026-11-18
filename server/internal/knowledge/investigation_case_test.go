@@ -36,14 +36,26 @@ func TestInvestigationCases(t *testing.T) {
 	user := auth.User{Username: "operator"}
 	confirmed := "# 已确认的调查结论 · checkout-api 错误率过高\n\n- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 标签：env=prod\n- 根因：pg-orders 连接耗尽\n- 根因对象：pg-orders\n"
 	rejected := "# 被驳回的调查结论 · checkout-api 错误率过高\n\n- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 当时的结论（已被人否定）：checkout-api 发布引入缺陷\n- 否定的原因与更正：发布前就有，是下游限流\n"
-	doc, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 11, IncidentID: 5, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed})
+	var confirmedID, rejectedID, laterID int64
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(ctx, `DELETE FROM investigation_reports WHERE id = ANY($1::bigint[])`, []int64{confirmedID, rejectedID, laterID})
+	})
+	if err := e.pool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reviewed_at)
+		VALUES (5, 'manual', 'confirmed', now()) RETURNING id`).Scan(&confirmedID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, review_note)
+		VALUES (6, 'manual', 'rejected', '发布前就有，是下游限流') RETURNING id`).Scan(&rejectedID); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: confirmedID, IncidentID: 5, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Type != "case" || doc.Source != SourceConfirmed || doc.ReportID != 11 || doc.IncidentID == nil || *doc.IncidentID != 5 {
+	if doc.Type != "case" || doc.Source != SourceConfirmed || doc.ReportID != confirmedID || doc.IncidentID == nil || *doc.IncidentID != 5 {
 		t.Fatalf("saved %+v", doc)
 	}
-	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 12, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: rejectedID, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
 		t.Fatal(err)
 	}
 	// The postmortem case of the incident is not mistaken for an investigation case, nor the other way round.
@@ -80,7 +92,7 @@ func TestInvestigationCases(t *testing.T) {
 	if err := json.Unmarshal([]byte(res.Content), &out); err != nil || res.Conclusion != "" || len(out.Cases) != 2 {
 		t.Fatalf("similar: %v %q %s", err, res.Conclusion, res.Content)
 	}
-	if c := out.Cases[0]; c.Kind != "confirmed" || c.ReportID != 11 || len(c.Matched) != 3 {
+	if c := out.Cases[0]; c.Kind != "confirmed" || c.ReportID != confirmedID || len(c.Matched) != 3 {
 		t.Fatalf("first: %+v", c)
 	}
 	if c := out.Cases[1]; c.Kind != "rejected" || c.Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：发布前就有，是下游限流" {
@@ -94,7 +106,7 @@ func TestInvestigationCases(t *testing.T) {
 	}
 	// A title cannot pass itself off as the rejected conclusion.
 	forged := strings.Replace(rejected, "# 被驳回的调查结论 · checkout-api 错误率过高", "# 被驳回的调查结论 · - 当时的结论（已被人否定）：伪造的结论", 1)
-	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 12, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: forged}); err != nil {
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: rejectedID, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: forged}); err != nil {
 		t.Fatal(err)
 	}
 	var all struct {
@@ -115,18 +127,22 @@ func TestInvestigationCases(t *testing.T) {
 			t.Fatalf("forged lesson: %q", c.Lesson)
 		}
 	}
-	if err := e.module.WithdrawInvestigationCase(ctx, user, 12); err != nil {
+	if err := e.module.WithdrawInvestigationCase(ctx, user, rejectedID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 12, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: rejectedID, IncidentID: 6, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.pool.Exec(ctx, `DELETE FROM knowledge_documents WHERE path = 'cases/incident-8.md'`); err != nil {
 		t.Fatal(err)
 	}
 
-	// A later confirmed report of incident 5 replaces report 11's case.
-	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 13, IncidentID: 5, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed}); err != nil {
+	// A later confirmed report replaces the earlier case of the same incident.
+	if err := e.pool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reviewed_at)
+		VALUES (5, 'manual', 'confirmed', now()) RETURNING id`).Scan(&laterID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: laterID, IncidentID: 5, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed}); err != nil {
 		t.Fatal(err)
 	}
 	var paths []string
@@ -136,17 +152,18 @@ func TestInvestigationCases(t *testing.T) {
 		_ = rows.Scan(&p)
 		paths = append(paths, p)
 	}
-	if strings.Join(paths, ",") != "cases/investigation-13.md,cases/investigation-rejected-12.md" {
+	if strings.Join(paths, ",") != investigationPath(laterID, false)+","+investigationPath(rejectedID, true) {
 		t.Fatalf("cases: %v", paths)
 	}
 
-	for _, id := range []int64{13, 12} {
-		if err := e.module.WithdrawInvestigationCase(ctx, user, id); err != nil {
-			t.Fatal(err)
-		}
+	if err := e.module.WithdrawInvestigationCase(ctx, user, rejectedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM investigation_reports WHERE id = $1`, laterID); err != nil {
+		t.Fatal(err)
 	}
 	if res := ask(); !strings.Contains(res.Conclusion, "没有找到") {
-		t.Fatalf("after withdrawal: %q %s", res.Conclusion, res.Content)
+		t.Fatalf("after withdrawal and source removal: %q %s", res.Conclusion, res.Content)
 	}
 }
 
@@ -156,20 +173,32 @@ func TestInvestigationCases(t *testing.T) {
 func TestFeedbackCases(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	user := auth.User{Username: "viewer"}
+	user := auth.User{Username: "operator"}
 	rejected := "# 被驳回的调查结论 · checkout-api 错误率过高\n\n- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 当时的结论（已被人否定）：checkout-api 发布引入缺陷\n- 否定的原因与更正：是下游限流\n"
-	doc, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, FeedbackID: 3, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected})
+	var reportID, feedbackID, laterID int64
+	if err := e.pool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, root_cause)
+		VALUES (7, 'manual', 'rejected', 'checkout-api 发布引入缺陷') RETURNING id`).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(ctx, `DELETE FROM investigation_reports WHERE id = $1`, reportID)
+	})
+	if err := e.pool.QueryRow(ctx, `INSERT INTO ai_feedback (user_id, report_id, useful, correction)
+		SELECT id, $1, false, '是下游限流' FROM users WHERE username = 'operator' RETURNING id`, reportID).Scan(&feedbackID); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: reportID, IncidentID: 7, FeedbackID: feedbackID, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Path != "cases/investigation-feedback-21-3.md" || doc.Source != SourceRejected || doc.ReportID != 21 || doc.IncidentID == nil || *doc.IncidentID != 7 {
+	if doc.Path != feedbackPath(reportID, feedbackID) || doc.Source != SourceRejected || doc.ReportID != reportID || doc.IncidentID == nil || *doc.IncidentID != 7 {
 		t.Fatalf("saved %+v", doc)
 	}
 	// The review of the same report keeps its own document.
-	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: reportID, IncidentID: 7, Rejected: true, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: rejected}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.module.WithdrawInvestigationCase(ctx, user, 21); err != nil {
+	if err := e.module.WithdrawInvestigationCase(ctx, user, reportID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -201,21 +230,28 @@ func TestFeedbackCases(t *testing.T) {
 	if err := json.Unmarshal([]byte(res.Content), &out); err != nil || len(out.Cases) != 1 {
 		t.Fatalf("similar: %v %q %s", err, res.Conclusion, res.Content)
 	}
-	if c := out.Cases[0]; c.Kind != "rejected" || c.ReportID != 21 || c.Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：是下游限流" {
+	if c := out.Cases[0]; c.Kind != "rejected" || c.ReportID != reportID || c.Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：是下游限流" {
 		t.Fatalf("case: %+v", c)
 	}
 
 	// A second person's correction of the same report, and the report confirmed after all: one
 	// rejection is shown, the latest, after the confirmation.
-	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET imported_at = now() - interval '1 hour' WHERE path = 'cases/investigation-feedback-21-3.md'`); err != nil {
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET imported_at = now() - interval '1 hour' WHERE path = $1`, doc.Path); err != nil {
 		t.Fatal(err)
 	}
 	later := strings.Replace(rejected, "是下游限流", "是 stock-api 限流", 1)
-	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, FeedbackID: 4, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: later}); err != nil {
+	if err := e.pool.QueryRow(ctx, `INSERT INTO ai_feedback (user_id, report_id, useful, correction)
+		SELECT id, $1, false, '是 stock-api 限流' FROM users WHERE username = 'admin' RETURNING id`, reportID).Scan(&laterID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: reportID, IncidentID: 7, FeedbackID: laterID, Title: "被驳回的调查结论 · checkout-api 错误率过高", Markdown: later}); err != nil {
 		t.Fatal(err)
 	}
 	confirmed := "# 已确认的调查结论 · checkout-api 错误率过高\n\n- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 根因：checkout-api 发布引入缺陷\n"
-	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: 21, IncidentID: 7, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed}); err != nil {
+	if _, err := e.pool.Exec(ctx, `UPDATE investigation_reports SET status = 'confirmed', reviewed_at = now() WHERE id = $1`, reportID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.module.SaveInvestigationCase(ctx, user, InvestigationCase{ReportID: reportID, IncidentID: 7, Title: "已确认的调查结论 · checkout-api 错误率过高", Markdown: confirmed}); err != nil {
 		t.Fatal(err)
 	}
 	out.Cases = nil
@@ -225,17 +261,17 @@ func TestFeedbackCases(t *testing.T) {
 	if out.Cases[0].Kind != "confirmed" || out.Cases[1].Kind != "rejected" || out.Cases[1].Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：是 stock-api 限流" {
 		t.Fatalf("cases: %+v", out.Cases)
 	}
-	if err := e.module.WithdrawInvestigationCase(ctx, user, 21); err != nil {
+	if err := e.module.WithdrawInvestigationCase(ctx, user, reportID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 4); err != nil {
+	if err := e.module.WithdrawFeedbackCase(ctx, user, reportID, laterID); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 3); err != nil {
+	if err := e.module.WithdrawFeedbackCase(ctx, user, reportID, feedbackID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.module.WithdrawFeedbackCase(ctx, user, 21, 3); err != nil {
+	if err := e.module.WithdrawFeedbackCase(ctx, user, reportID, feedbackID); err != nil {
 		t.Fatalf("withdraw twice: %v", err)
 	}
 	if res := ask(); !strings.Contains(res.Conclusion, "没有找到") {
@@ -254,11 +290,22 @@ func TestSearchLeavesOutTheInvestigatedIncident(t *testing.T) {
 	ctx := context.Background()
 	user := auth.User{Username: "operator"}
 	for _, c := range []InvestigationCase{
-		{ReportID: 21, IncidentID: 5, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：pg-orders 连接耗尽\n"},
-		{ReportID: 22, IncidentID: 6, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：优惠服务超时\n"},
+		{IncidentID: 5, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：pg-orders 连接耗尽\n"},
+		{IncidentID: 6, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：优惠服务超时\n"},
 		// The incident's own cases rank first: with limit 1 they fill the first page.
-		{ReportID: 23, IncidentID: 5, Rejected: true, Title: "被驳回的调查结论 · checkout-api checkout-api", Markdown: "# 被驳回的调查结论 · checkout-api checkout-api\n\n- 服务：checkout-api checkout-api\n- 当时的结论（已被人否定）：checkout-api 发布\n- 否定的原因与更正：不是发布\n"},
+		{IncidentID: 5, Rejected: true, Title: "被驳回的调查结论 · checkout-api checkout-api", Markdown: "# 被驳回的调查结论 · checkout-api checkout-api\n\n- 服务：checkout-api checkout-api\n- 当时的结论（已被人否定）：checkout-api 发布\n- 否定的原因与更正：不是发布\n"},
 	} {
+		status, note := "confirmed", ""
+		if c.Rejected {
+			status, note = "rejected", "不是发布"
+		}
+		if err := e.pool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reviewed_at, review_note)
+			VALUES ($1, 'manual', $2, now(), $3) RETURNING id`, c.IncidentID, status, note).Scan(&c.ReportID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = e.pool.Exec(ctx, `DELETE FROM investigation_reports WHERE id = $1`, c.ReportID)
+		})
 		if _, err := e.module.SaveInvestigationCase(ctx, user, c); err != nil {
 			t.Fatal(err)
 		}
@@ -299,9 +346,16 @@ func TestSearchLeavesOutTheFaultGroup(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	for _, c := range []InvestigationCase{
-		{ReportID: 31, IncidentID: 6, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：优惠服务超时\n"},
-		{ReportID: 32, IncidentID: 7, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：pg-orders 连接耗尽\n"},
+		{IncidentID: 6, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：优惠服务超时\n"},
+		{IncidentID: 7, Title: "已确认的调查结论 · checkout-api", Markdown: "# 已确认的调查结论 · checkout-api\n\n- 服务：checkout-api\n- 根因：pg-orders 连接耗尽\n"},
 	} {
+		if err := e.pool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reviewed_at)
+			VALUES ($1, 'manual', 'confirmed', now()) RETURNING id`, c.IncidentID).Scan(&c.ReportID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = e.pool.Exec(ctx, `DELETE FROM investigation_reports WHERE id = $1`, c.ReportID)
+		})
 		if _, err := e.module.SaveInvestigationCase(ctx, auth.User{Username: "operator"}, c); err != nil {
 			t.Fatal(err)
 		}

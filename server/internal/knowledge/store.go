@@ -124,7 +124,6 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
 			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version,
 			imported_from = EXCLUDED.imported_from,
-			rechunk_failures = 0,
 			doc_type = CASE WHEN `+keepEdited("type")+` THEN knowledge_documents.doc_type ELSE EXCLUDED.doc_type END,
 			owner = CASE WHEN `+keepEdited("owner")+` THEN knowledge_documents.owner ELSE EXCLUDED.owner END,
 			service = CASE WHEN `+keepEdited("service")+` THEN knowledge_documents.service ELSE EXCLUDED.service END,

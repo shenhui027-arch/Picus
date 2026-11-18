@@ -323,18 +323,6 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		return status, fmt.Errorf("list embedding errors: %w", err)
 	}
 	rows.Close()
-	var rechunkError indexError
-	rechunkError.Error = "连续 3 次重切解析失败，已保留原片段，请重新导入文件"
-	if err := m.store.pool.QueryRow(ctx, `SELECT count(*), COALESCE((
-		SELECT jsonb_agg(d ORDER BY d.id) FROM (
-		 SELECT id, title FROM knowledge_documents WHERE rechunk_failures >= 3 ORDER BY id LIMIT 5
-		) d), '[]'::jsonb) FROM knowledge_documents WHERE rechunk_failures >= 3`).
-		Scan(&rechunkError.Count, &rechunkError.Documents); err != nil {
-		return status, fmt.Errorf("list rechunk errors: %w", err)
-	}
-	if rechunkError.Count > 0 {
-		status.Errors = append(status.Errors, rechunkError)
-	}
 	initialFailure := m.indexFailure.Load()
 	if len(spaces) == 0 && initialFailure != nil {
 		item := *initialFailure

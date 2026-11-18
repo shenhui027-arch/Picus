@@ -221,9 +221,7 @@ func (e *vectorEnv) space(state string) embeddingSpace {
 	return embeddingSpace{}
 }
 
-// Every way content changes is found from the content itself: new, changed, retitled, deleted,
-// a case saved again, and chunks cut again by newer rules. Only what changed is sent, and what was
-// deleted leaves no vector behind.
+// Only changed content is sent for embedding, and deleted content leaves no vector behind.
 func TestVectorsFollowTheContent(t *testing.T) {
 	e := newVectorEnv(t)
 	ctx := t.Context()
@@ -291,29 +289,6 @@ func TestVectorsFollowTheContent(t *testing.T) {
 	e.indexAll()
 	if inputs := e.fake.Inputs(); len(inputs) != 1 || !strings.Contains(inputs[0], "熔断") {
 		t.Fatalf("saving the case again sent %q", inputs)
-	}
-
-	// Newer chunking rules: documents cut by older rules are cut again in the background; text
-	// that comes out the same keeps its vector.
-	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = 0`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_chunks SET embed_key = NULL, heading_path = ''`); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		more, err := e.module.rechunkDocument(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !more {
-			break
-		}
-	}
-	e.fake.Reset()
-	e.indexAll()
-	if e.count(`SELECT count(*) FROM knowledge_documents WHERE chunker_version <> $1`, chunkerVersion) != 0 || e.fake.Requests() != 0 {
-		t.Fatalf("re-cutting: %d requests", e.fake.Requests())
 	}
 }
 
