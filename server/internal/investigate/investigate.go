@@ -44,6 +44,7 @@ type Runner interface {
 	Steps(ctx context.Context, runID int64) ([]agent.Step, error)
 	FindSteps(ctx context.Context, runID int64, q agent.StepQuery) (agent.StepPage, error)
 	PruneSteps(ctx context.Context, runID int64, keep []int64) (int64, error)
+	RunThinking(ctx context.Context, runID, stepID int64) (agent.Thinking, error)
 }
 
 // investigator is who an investigation acts for: a viewer; each tool enforces its own permissions.

@@ -87,7 +87,7 @@ export function storedThoughts(steps: Step[]): Thought[] {
   let tools = 0;
   for (const step of top(steps)) {
     if (isCall(step) && step.name !== 'ask_user') tools++;
-    else if (step.kind === 'model' && (step.usage?.thinking_tokens ?? 0) > 0) thoughts.push({ tools, texts: 0, text: '', started: 0, ended: 0, stepId: step.id });
+    else if (step.kind === 'model' && (step.thought || (step.usage?.thinking_tokens ?? 0) > 0)) thoughts.push({ tools, texts: 0, text: '', started: 0, ended: 0, stepId: step.id });
   }
   return thoughts;
 }
