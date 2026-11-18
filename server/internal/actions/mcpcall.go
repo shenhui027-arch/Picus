@@ -106,8 +106,9 @@ func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (R
 			AND external->>'server_id' = $2 AND external->>'tool' = $3
 			AND external_arguments = $4::jsonb AND requested_by = $5 AND external->>'connection' = $6
 			AND ($7::text = 'workflow' OR origin_kind = $7 AND origin_id IS NOT DISTINCT FROM $8::bigint)
+			AND external->>'definition_hash' = $9
 			ORDER BY id LIMIT 1 FOR UPDATE`, ActionMCPCall, strconv.FormatInt(p.Call.ServerID, 10), p.Call.Tool,
-			p.RawArguments, n.requestedBy, p.Call.Connection, o.Kind, n.originID))
+			p.RawArguments, n.requestedBy, p.Call.Connection, o.Kind, n.originID, p.Call.DefinitionHash))
 		if err == nil {
 			existing = true
 			return nil

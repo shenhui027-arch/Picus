@@ -65,13 +65,12 @@ func (m *Module) WriteTools(ctx context.Context, origin actions.Origin, ask stri
 // propose rereads the tool's state and stores the exact arguments separately from their display.
 func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage, origin actions.Origin, ask string) (agent.ToolResult, error) {
 	var serverID int64
-	var server, transport, name, description, kind string
+	var server, transport, name, kind string
 	var serverOn, toolOn bool
-	var schema json.RawMessage
 	err := m.pool.QueryRow(ctx, `SELECT s.id, s.name, s.transport, s.enabled,
-		t.name, t.description, t.input_schema, t.enabled, t.kind
+		t.name, t.enabled, t.kind
 		FROM mcp_tools t JOIN mcp_servers s ON s.id = t.server_id WHERE t.id = $1`, toolID).
-		Scan(&serverID, &server, &transport, &serverOn, &name, &description, &schema, &toolOn, &kind)
+		Scan(&serverID, &server, &transport, &serverOn, &name, &toolOn, &kind)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (!serverOn || !toolOn || kind != "write" || transport == "stdio" && !m.opts.AllowStdio) {
 		return agent.ToolResult{}, &agent.UserError{Message: "这个工具已被停用"}
 	}
@@ -96,9 +95,23 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
+	cs, secrets, connection, err := m.sessionFor(ctx, serverID)
+	if err != nil {
+		return agent.ToolResult{}, &agent.UserError{Message: "外部服务连不上，未提交审批：" + describe(err, 0, "", secrets)}
+	}
+	if connection != cfg.fingerprint() {
+		return agent.ToolResult{}, &agent.UserError{Message: "服务配置刚被修改，请重试"}
+	}
+	description, definition, err := definitionHash(ctx, cs, remoteTool{Name: name})
+	if err != nil {
+		return agent.ToolResult{}, &agent.UserError{Message: "无法读取外部工具定义，未提交审批：" + describe(err, 0, "", secrets)}
+	}
+	if definition == "" {
+		return agent.ToolResult{}, &agent.UserError{Message: "外部服务已不再提供这个工具"}
+	}
 	req, existing, err := m.approvals.ProposeMCPCall(ctx, actions.MCPProposal{
 		Call: actions.MCPCall{ServerID: serverID, Server: server, Tool: name, Description: description,
-			Arguments: scrubStrings(value, cfg.Creds.authValues()), DefinitionHash: definitionHash(description, schema), Connection: cfg.fingerprint()},
+			Arguments: scrubStrings(value, cfg.Creds.authValues()), DefinitionHash: definition, Connection: connection},
 		RawArguments: canonical, Context: ask,
 	}, origin)
 	var refusal *actions.Error
@@ -160,13 +173,63 @@ func scrubStrings(value any, secrets []string) json.RawMessage {
 	return raw
 }
 
-// definitionHash compares descriptions and schemas independent of object key order and JSON formatting.
-func definitionHash(description string, schema json.RawMessage) string {
+// definitionHash reads the live definition when it is missing or may have been truncated.
+// It returns the display description and a hash of the complete definition.
+func definitionHash(ctx context.Context, cs *sdk.ClientSession, t remoteTool) (string, string, error) {
+	if t.Schema == nil || utf8.RuneCountInString(t.Description) == maxDescription {
+		var full *sdk.Tool
+		cursor := ""
+		for page := 0; ; page++ {
+			res, err := cs.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
+			if err != nil {
+				return "", "", err
+			}
+			for _, tool := range res.Tools {
+				if tool != nil && tool.Name == t.Name {
+					full = tool
+					break
+				}
+			}
+			if full != nil {
+				break
+			}
+			if res.NextCursor == "" {
+				return "", "", nil
+			}
+			if res.NextCursor == cursor {
+				return "", "", errors.New("工具目录分页游标重复")
+			}
+			if page+1 == maxListPages {
+				return "", "", fmt.Errorf("工具目录超过 %d 页", maxListPages)
+			}
+			cursor = res.NextCursor
+		}
+		t.Description = full.Description
+		if t.Description == "" {
+			t.Description = full.Title
+		}
+		t.Schema = json.RawMessage(`{"type":"object"}`)
+		if full.InputSchema != nil {
+			raw, err := json.Marshal(full.InputSchema)
+			if err != nil {
+				return "", "", err
+			}
+			if len(raw) > maxSchemaBytes {
+				return "", "", nil
+			}
+			t.Schema = raw
+		}
+	}
 	var value any
-	_ = json.Unmarshal(schema, &value)
-	canonical, _ := json.Marshal(map[string]any{"description": description, "schema": value})
+	decoder := json.NewDecoder(bytes.NewReader(t.Schema))
+	decoder.UseNumber()
+	_ = decoder.Decode(&value)
+	canonical, _ := json.Marshal(map[string]any{"description": t.Description, "schema": value})
 	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:])
+	if r := []rune(t.Description); len(r) > maxDescription {
+		t.Description = string(r[:maxDescription])
+	}
+	return t.Description, hex.EncodeToString(sum[:]), nil
 }
 
 // ExecuteApproved checks the live definition before sending the stored write call once.
@@ -200,8 +263,12 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 	if !enabled || kind != "write" {
 		return failed("tool_disabled", "工具已被停用或不再标为写工具，没有执行")
 	}
+	const serverChanged = "提出后这个外部服务的连接配置或凭据改了，没有执行，请重新提出"
+	if cfg.fingerprint() != call.Connection {
+		return failed("server_changed", serverChanged)
+	}
 	var cs *sdk.ClientSession
-	var live []remoteTool
+	var definition string
 	for attempt := 0; attempt < 2; attempt++ {
 		var sessionSecrets []string
 		var connection string
@@ -211,9 +278,18 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 			break
 		}
 		if connection != call.Connection {
-			return failed("server_changed", "提出后这个外部服务的地址、命令或连接方式改了，没有执行")
+			return failed("server_changed", serverChanged)
 		}
+		var live []remoteTool
 		live, err = m.fetchTools(ctx, cs)
+		if err == nil {
+			for _, t := range live {
+				if t.Name == call.Tool {
+					_, definition, err = definitionHash(ctx, cs, t)
+					break
+				}
+			}
+		}
 		if err == nil || ctx.Err() != nil || serverAnswer(err) != nil {
 			break
 		}
@@ -223,19 +299,11 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 	if err != nil {
 		return failed("unreachable", "外部服务连不上，没有执行："+describe(err, 0, "", secrets))
 	}
-	found := false
-	for _, t := range live {
-		if t.Name != call.Tool {
-			continue
-		}
-		found = true
-		if definitionHash(t.Description, t.Schema) != call.DefinitionHash {
-			return failed("tool_changed", "提出时的工具定义（名称、描述、参数结构）与外部服务现在提供的不同，没有执行")
-		}
-		break
-	}
-	if !found {
+	if definition == "" {
 		return failed("tool_gone", "外部服务已不再提供这个工具，没有执行")
+	}
+	if definition != call.DefinitionHash {
+		return failed("tool_changed", "提出时的工具定义（名称、描述、参数结构）与外部服务现在提供的不同，没有执行")
 	}
 	var currentEnabled, currentServerEnabled bool
 	var currentKind string
