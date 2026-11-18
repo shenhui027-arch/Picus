@@ -38,7 +38,7 @@ export function DialogContent({ title, description, size = 'md', align = 'center
             <Primitive.Title className="text-sm font-semibold">{title}</Primitive.Title>
             {description && <Primitive.Description className="mt-1 text-[13px] leading-5 text-muted">{description}</Primitive.Description>}
           </div>
-          <Primitive.Close aria-label={t('dialog.close')} className="-mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg">
+          <Primitive.Close aria-label={t('dialog.close')} className="motion-fast -mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
             <X size={16} aria-hidden />
           </Primitive.Close>
         </div>

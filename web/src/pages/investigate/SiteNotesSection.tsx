@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
-import { formatClock } from '../../lib/format';
+import { formatClock, formatNumber } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, Panel, Textarea } from '../../ui';
 import { useTimezone } from '../incidents/time';
@@ -19,20 +19,29 @@ const bytes = (text: string) => new TextEncoder().encode(text.trim()).length;
 function NotesForm({ saved, admin, onDirty }: { saved: SiteNotes; admin: boolean; onDirty: (dirty: boolean) => void }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'notes' });
   const client = useQueryClient();
+  const timezone = useTimezone();
+  const [base, setBase] = useState(saved);
   const [content, setContent] = useState(saved.content);
   const [done, setDone] = useState(false);
   const id = useId();
+  const changed = content.trim() !== base.content;
+  if (saved.updated_at !== base.updated_at && !changed) {
+    setBase(saved);
+    setContent(saved.content);
+    setDone(false);
+  }
   const save = useMutation({
     // The notes the edit started from: the server refuses the save when someone changed them since.
-    mutationFn: (text: string) => api<SiteNotes>('/site-notes', { method: 'PUT', body: { content: text, updated_at: saved.updated_at } }),
+    mutationFn: (text: string) => api<SiteNotes>('/site-notes', { method: 'PUT', body: { content: text, updated_at: base.updated_at } }),
     onSuccess: next => {
+      setBase(next);
+      setContent(next.content);
       client.setQueryData(['site-notes'], next);
       setDone(true);
     },
   });
   const size = bytes(content);
-  const over = size > saved.max_bytes;
-  const changed = content.trim() !== saved.content;
+  const over = size > base.max_bytes;
   useEffect(() => onDirty(changed), [changed, onDirty]);
 
   return (
@@ -56,8 +65,8 @@ function NotesForm({ saved, admin, onDirty }: { saved: SiteNotes; admin: boolean
         onChange={event => { setDone(false); setContent(event.target.value); }}
       />
       <div className="flex flex-wrap items-center gap-3 text-[13px]">
-        <span className={`tabular-nums ${over ? 'text-bad' : 'text-muted'}`}>{t('size', { size, max: saved.max_bytes })}</span>
-        {saved.updated_at && <span className="text-dim">{t('updated', { who: saved.updated_by, at: new Date(saved.updated_at).toLocaleString() })}</span>}
+        <span className={`tabular-nums ${over ? 'text-bad' : 'text-muted'}`}>{t('size', { size: formatNumber(size), max: formatNumber(base.max_bytes) })}</span>
+        {base.updated_at && <span className="text-dim">{t('updated', { who: base.updated_by, at: formatClock(base.updated_at, timezone, true) })}</span>}
       </div>
       {admin && (
         <div className="flex flex-wrap items-center gap-3">
@@ -95,6 +104,13 @@ function Candidates({ dirty }: { dirty: boolean }) {
       void client.invalidateQueries({ queryKey: ['site-notes', 'candidates'] });
     },
   });
+  if (list.isError) {
+    return (
+      <p role="alert" className="m-0 border-t border-line px-4 py-3 text-[13px] text-bad">
+        {t('candidatesFailed', { message: list.error.message })} <button type="button" className="font-semibold underline" onClick={() => void list.refetch()}>{t('retry')}</button>
+      </p>
+    );
+  }
   const items = list.data?.items ?? [];
   if (items.length === 0) return null;
   return (
@@ -106,7 +122,7 @@ function Candidates({ dirty }: { dirty: boolean }) {
             <p className="m-0 min-w-0 flex-1 whitespace-pre-wrap break-words">{item.content}</p>
             <span className="text-xs text-dim">{t('candidateFrom', { who: item.created_by_name || item.created_by, at: formatClock(item.created_at, timezone, true) })}</span>
             <span className="flex gap-1.5">
-              <Button size="sm" variant="primary" disabled={act.isPending || dirty} title={dirty ? t('dirty') : undefined} onClick={() => act.mutate({ id: item.id, action: 'merge' })}>{t('merge')}</Button>
+              <Button size="sm" variant="secondary" disabled={act.isPending || dirty} onClick={() => act.mutate({ id: item.id, action: 'merge' })}>{t('merge')}</Button>
               <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate({ id: item.id, action: 'dismiss' })}>{t('dismiss')}</Button>
             </span>
           </li>
@@ -137,7 +153,7 @@ export function SiteNotesSection() {
             {notes.error.message}
           </EmptyState>
         )}
-        {notes.data && <NotesForm key={notes.data.updated_at ?? ''} saved={notes.data} admin={admin} onDirty={setDirty} />}
+        {notes.data && <NotesForm saved={notes.data} admin={admin} onDirty={setDirty} />}
         {notes.data && admin && <Candidates dirty={dirty} />}
       </Panel>
     </div>

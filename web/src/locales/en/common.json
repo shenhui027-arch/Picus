@@ -1,5 +1,7 @@
 {
   "loading": "Loading",
+  "retry": "Retry",
+  "pageLoadFailed": "Couldn't load this page",
   "logout": "Sign out",
   "roles": {
     "admin": "Admin",
@@ -102,6 +104,7 @@
   },
   "assistantDock": {
     "entry": "Ask Picus",
-    "label": "Picus assistant"
+    "label": "Picus assistant",
+    "close": "Close"
   }
 }

@@ -7,8 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	"picus/internal/edgeproto"
 )
 
 // checksums hashes the Edge binaries for the install script. The hash is cached per file and
@@ -58,8 +61,10 @@ func (c *checksums) of(arch string) string {
 	return sum
 }
 
-// fill puts the binaries' hashes into the install script's placeholders.
+// fill puts the binaries' hashes and the Edge's container socket list into the install script's
+// placeholders, so the installer looks where the Edge looks.
 func (c *checksums) fill(script []byte) []byte {
+	script = bytes.ReplaceAll(script, []byte("__CONTAINER_SOCKETS__"), []byte(strings.Join(edgeproto.ContainerSockets, " ")))
 	return fillChecksums(script, c.of("amd64"), c.of("arm64"))
 }
 

@@ -63,7 +63,8 @@
     "acceptAttach": "Add to group",
     "dismiss": "Keep as is",
     "revert": "Undo",
-    "stale": "Someone has since moved this incident between groups"
+    "stale": "Someone has since moved this incident between groups",
+    "loadFailed": "Couldn't load concurrent alerts: {{message}}"
   },
   "group": {
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
@@ -101,7 +102,7 @@
     "back": "Find introduction",
     "forward": "Find fix",
     "copy": "Copy instruction to continue tracing",
-    "sentence": "继续追溯代码仓库 {{repo}}，cursor: {{cursor}}"
+    "sentence": "Continue tracing repository {{repo}}, cursor: {{cursor}}"
   },
   "actions": {
     "title": "Suggested actions",
@@ -131,9 +132,14 @@
         "edge_refused": "Refused by the Edge",
         "timeout": "Timed out",
         "exit_nonzero": "Non-zero exit",
+        "unit_not_authorized": "Edge is not authorized on the host to restart this service",
         "no_answer": "No answer from the Edge; it may have run",
         "interrupted": "Interrupted; it may have run",
-        "execute_deadline": "Not started in time after approval"
+        "execute_deadline": "Not started in time after approval",
+        "edge_outdated": "Edge version too old, not run",
+        "server_outdated": "Platform version too old for this Edge, not run",
+        "request_not_sent": "Request not sent, not run",
+        "requester_disabled": "Requester account disabled"
       },
       "exitCode": "Exit code {{code}}",
       "output": "Output",
@@ -189,10 +195,13 @@
   "reason": {
     "skipped": {
       "disabled": "Automatic investigation is turned off, so none was started. You can still choose Investigate.",
+      "severity_off": "Automatic investigation is not turned on for this severity, so none was started. You can still choose Investigate.",
       "no_model": "No default model is set for investigations, so none was started. Set one, then choose Investigate.",
       "storm": "The hourly limit for automatic investigations was reached, so none was started. You can still choose Investigate.",
       "flapping": "This alert keeps firing and clearing on its own, so it is not investigated automatically when it is alone. You can still choose Investigate.",
-      "incident_over": "The incident was already resolved or closed, so nothing was investigated. You can still choose Analyze again."
+      "incident_over": "The incident was already resolved or closed, so nothing was investigated. You can still choose Analyze again.",
+      "merged": "Two fault groups were merged; covered by an earlier investigation in the group.",
+      "covered": "Added to a fault group and covered by that group's investigation."
     },
     "failed": {
       "no_model": "No default model is set for investigations (or it is disabled). Set one, then analyze again.",
@@ -200,8 +209,10 @@
       "internal": "Internal server error",
       "evidence_unreadable": "The investigation finished, but its step records couldn't be read, so the evidence can't be checked. You can analyze again.",
       "cancelled": "The service stopped and interrupted the investigation. You can analyze again.",
+      "interrupted": "The service restarted and interrupted the investigation. You can analyze again.",
       "no_answer": "The model gave no answer",
-      "store_failed": "The investigation could not be written to the database and stopped. You can analyze again."
+      "store_failed": "The investigation could not be written to the database and stopped. You can analyze again.",
+      "run_failed": "The investigation did not complete. You can analyze again."
     },
     "inconclusive": {
       "no_final_answer": "The model answered in text instead of submitting a structured conclusion, so no root cause is given. The evidence gathered is below; you can analyze again.",
@@ -243,9 +254,12 @@
     "allowProposeHint": "An investigation may propose actions such as restarting a service or cleaning files, but it only files a request for approval and runs nothing; an operator has to approve it."
   },
   "errors": {
+    "not_found": "Report not found",
     "report_not_found": "Report not found",
+    "step_not_found": "Step not found",
     "judgment_not_found": "No such judgment",
     "judgment_decided": "This judgment was already handled, or can't be handled this way",
+    "judgment_stale": "This judgment is out of date; the incident or fault group has changed. Refresh.",
     "since_invalid": "since must be an RFC3339 time",
     "incident_not_found": "Incident not found",
     "no_model": "No default model is set for incident investigations. Choose one in Settings → Models.",
@@ -260,7 +274,12 @@
     "notes_conflict": "Someone changed the site notes while you were editing; refresh and edit again",
     "not_running": "This investigation is not running, so no clue can be added",
     "steer_invalid": "A clue can't be empty or longer than {{max}} characters",
-    "steer_full": "An investigation keeps at most {{max}} clues and {{chars}} characters in all; this one doesn't fit"
+    "steer_full": "An investigation keeps at most {{max}} clues and {{chars}} characters in all; this one doesn't fit",
+    "invalid": "Invalid request parameters",
+    "language_invalid": "Unsupported report language",
+    "before_invalid": "before must be a step sequence number",
+    "limit_invalid": "limit must be between 1 and {{max}}",
+    "ids_invalid": "ids must be comma-separated step IDs (at most {{max}})"
   },
   "logEvidence": {
     "open": "Open in Logs",
@@ -283,11 +302,12 @@
       "exact": "Other levels exact",
       "sampled_estimate": "Other levels sampled"
     },
-    "lines_one": "{{mark}}{{count}} line / baseline {{baseline}}",
-    "lines_other": "{{mark}}{{count}} lines / baseline {{baseline}}"
+    "lines_one": "{{mark}}{{lines}} line / baseline {{baseline}}",
+    "lines_other": "{{mark}}{{lines}} lines / baseline {{baseline}}"
   },
   "rca": {
     "title": "Root-cause candidates",
+    "loadFailed": "Couldn't load root-cause candidates: {{message}}",
     "unknown": "Unknown",
     "missing": "Missing",
     "leadsTitle": "Leads",
@@ -375,6 +395,7 @@
     "loadFailed": "Could not load the site notes",
     "retry": "Retry",
     "candidates": "Corrections from conversation feedback ({{count}})",
+    "candidatesFailed": "Couldn't load corrections: {{message}}",
     "candidateFrom": "{{who}} · {{at}}",
     "merge": "Merge",
     "dismiss": "Dismiss",
@@ -382,6 +403,7 @@
   },
   "pastCases": {
     "title": "Past cases consulted",
+    "loadFailed": "Couldn't load past cases: {{message}}",
     "kind": {
       "confirmed": "Confirmed",
       "rejected": "Rejected before",

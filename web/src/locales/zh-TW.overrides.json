@@ -36,7 +36,10 @@
     "auth.forbidden": "沒有權限執行這個操作",
     "auth.wrong_current_password": "目前密碼不正確，請重新輸入",
     "auth.password_unchanged": "新密碼與目前密碼相同，請換一個",
+    "kube.object_not_found": "叢集裡沒有這個物件",
     "kube.reason.forbidden": "帳號沒有列出 {{resource}} 的權限",
+    "alertrules.not_loaded": "Prometheus 已重新載入，但沒有載入平台寫入的規則檔案（應有 {{expected}} 條，實際 {{loaded}} 條）；請檢查它的 rule_files 是否包含規則目錄",
+    "alertrules.restore_reload_failed": "規則沒有儲存（{{detail}}）。規則檔案已回到上一份，但 Prometheus 沒有重新載入；在下次重新載入之前，它載入的規則可能與已儲存的不一致",
     "assistant.context_invalid": "頁面對象無效，請去掉對象後重試"
   },
   "home": {

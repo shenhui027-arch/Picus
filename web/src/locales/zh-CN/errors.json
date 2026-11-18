@@ -25,7 +25,8 @@
     "internal": "服务器内部错误"
   },
   "network": {
-    "unreachable": "连不上服务器，请检查网络后重试"
+    "unreachable": "连不上服务器，请检查网络后重试",
+    "timeout": "请求超时，请稍后重试"
   },
   "assistant": {
     "busy": "上一条回复还在生成中",

@@ -1,11 +1,12 @@
-import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import type { ComponentType } from 'react';
+import { lazyRetry as lazy } from './ErrorBoundary';
 
 /**
  * The pages that exist, by route path. A module adds one line here when it builds its page;
  * every navigation entry without a line shows the "not built yet" placeholder.
  * A path may end in "/*" when the page has routes of its own below it.
  */
-export const pages: Record<string, LazyExoticComponent<ComponentType>> = {
+export const pages: Record<string, ComponentType> = {
   '/': lazy(() => import('../pages/home/HomePage').then(module => ({ default: module.HomePage }))),
   '/services/*': lazy(() => import('../pages/telemetry/ServicesPage').then(module => ({ default: module.ServicesRoutes }))),
   '/metrics': lazy(() => import('../pages/telemetry/MetricsPage').then(module => ({ default: module.MetricsPage }))),

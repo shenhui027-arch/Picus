@@ -5,21 +5,48 @@ import { useTranslation } from 'react-i18next';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
 import { AppShell } from './app/AppShell';
+import { ErrorBoundary } from './app/ErrorBoundary';
 import { allNavItems } from './app/nav';
-import { isPasswordChangeRequired } from './lib/api';
-import { followPasswordChangeRequired, usePasswordPromptSkipped, useMe } from './lib/session';
+import { ApiError, isPasswordChangeRequired } from './lib/api';
+import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
 import { isBuilt, pages } from './app/pages';
 import { ComingPage } from './pages/ComingPage';
 import { PasswordPrompt } from './pages/account/PasswordPrompt';
 import { LoginPage } from './pages/login/LoginPage';
-import { Toaster, TooltipProvider } from './ui';
+import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
 import './styles.css';
 
-// Retrying a call refused until the password is changed only delays the change page; anything else keeps React Query's three retries.
+// When a new build is deployed while a tab is open, old lazy-chunk hashes are gone; reload once to pick up the new index.
+const preloadReloadKey = 'picus.preloadReload';
+window.addEventListener('vite:preloadError', event => {
+  try {
+    const last = Number(sessionStorage.getItem(preloadReloadKey) || 0);
+    if (Date.now() - last < 15_000) return;
+    sessionStorage.setItem(preloadReloadKey, String(Date.now()));
+  } catch {
+    return;
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
+// Auth refusals (401/403, including forced password change) will not succeed on retry; everything else keeps React Query's three retries.
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: (failures, error) => !isPasswordChangeRequired(error) && failures < 3 } },
+  defaultOptions: {
+    queries: {
+      retry: (failures, error) =>
+        !isPasswordChangeRequired(error) && !(error instanceof ApiError && (error.status === 401 || error.status === 403)) && failures < 3,
+    },
+  },
 });
 followPasswordChangeRequired(queryClient);
+followSessionExpired(queryClient);
+
+const operatorPrefixes = allNavItems.filter(item => item.operatorOnly).map(item => item.path);
+function canVisit(path: string, role: string): boolean {
+  if (role !== 'viewer') return true;
+  return !operatorPrefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`) || path === `${prefix}/*`);
+}
 
 // The component gallery is a development aid; the condition is a compile-time constant, so production builds drop the import.
 const Gallery = import.meta.env.DEV ? lazy(() => import('./ui/Gallery').then(module => ({ default: module.Gallery }))) : null;
@@ -29,17 +56,26 @@ function App() {
   const me = useMe();
   const [promptSkipped, skipPrompt] = usePasswordPromptSkipped();
   if (me.isPending) return <p role="status" className="grid h-full place-items-center text-[13px] text-muted">{t('loading')}</p>;
-  if (me.isError) return <p role="alert" className="grid h-full place-items-center text-[13px] text-bad">{me.error.message}</p>;
-  if (!me.data) return <LoginPage />;
-  if (me.data.must_change_password) return <PasswordPrompt required />;
-  if (me.data.initial_password && !promptSkipped) return <PasswordPrompt onSkip={skipPrompt} />;
+  if (me.isError && me.data === undefined) {
+    return (
+      <div className="grid h-full place-items-center">
+        <EmptyState tone="bad" title={me.error.message} action={<Button size="sm" disabled={me.isFetching} onClick={() => void me.refetch()}>{t('retry')}</Button>} />
+      </div>
+    );
+  }
+  const user = me.data;
+  if (!user) return <LoginPage />;
+  if (user.must_change_password) return <PasswordPrompt required />;
+  if (user.initial_password && !promptSkipped) return <PasswordPrompt onSkip={skipPrompt} />;
   return (
     <Routes>
-      <Route element={<AppShell user={me.data} />}>
-        {Object.entries(pages).map(([path, Page]) => (
-          <Route key={path} path={path} element={<Suspense fallback={<p role="status" className="px-7 py-5 text-[13px] text-muted">{t('loading')}</p>}><Page /></Suspense>} />
-        ))}
-        {allNavItems.filter(item => !isBuilt(item.path)).map(item => (
+      <Route element={<AppShell user={user} />}>
+        {Object.entries(pages)
+          .filter(([path]) => canVisit(path, user.role))
+          .map(([path, Page]) => (
+            <Route key={path} path={path} element={<Suspense fallback={<p role="status" className="px-4 py-5 text-[13px] text-muted md:px-7">{t('loading')}</p>}><Page /></Suspense>} />
+          ))}
+        {allNavItems.filter(item => !isBuilt(item.path) && canVisit(item.path, user.role)).map(item => (
           <Route key={item.path} path={item.path} element={<ComingPage item={item} />} />
         ))}
         {Gallery && <Route path="__ui" element={<Suspense fallback={null}><Gallery /></Suspense>} />}
@@ -56,7 +92,9 @@ const router = createBrowserRouter([{
     // Until the first translations arrive there is no text to show, so the fallback is blank.
     <Suspense fallback={<div role="status" className="h-full" />}>
       <TooltipProvider>
-        <App />
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
       </TooltipProvider>
       <Toaster />
     </Suspense>
