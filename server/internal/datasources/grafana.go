@@ -103,9 +103,11 @@ func (s *Service) catalog(ctx context.Context) ([]CatalogEntry, error) {
 	return items, nil
 }
 
+// viaGrafana points c at the Grafana data source uid through Grafana's proxy. Without a Grafana
+// token the source is not configured: it is never queried anonymously.
 func viaGrafana(c, grafana config.Component, uid string) config.Component {
 	c.URL = ""
-	if grafana.URL != "" {
+	if grafana.URL != "" && grafana.AuthHeader != "" {
 		c.URL = grafana.URL + "/api/datasources/proxy/uid/" + url.PathEscape(uid)
 	}
 	c.AuthHeader = grafana.AuthHeader

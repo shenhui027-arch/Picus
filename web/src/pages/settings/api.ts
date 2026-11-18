@@ -127,7 +127,6 @@ export interface Source {
   /** Set when Prometheus, Loki or Tempo is reached through Grafana's proxy instead of its own address. */
   grafana_uid: string;
   grafana_name: string;
-  grafana_type: string;
 }
 
 export interface Draft {
@@ -150,7 +149,6 @@ export interface CatalogEntry {
   name: string;
   type: string;
   kind: SourceKind;
-  org_id: number;
 }
 
 export function useGrafanaCatalog(enabled: boolean) {

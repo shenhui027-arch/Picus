@@ -200,7 +200,9 @@ func TestTestWithoutAuthTypeProbesWithoutSignIn(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusTeapot)
+			return
 		}
+		_, _ = w.Write([]byte(`{"status":"success"}`))
 	}))
 	defer upstream.Close()
 	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -267,5 +269,12 @@ func TestSourceThroughGrafanaUsesTheProxyAndItsToken(t *testing.T) {
 	if got.URL != grafana.URL+"/api/datasources/proxy/uid/prod-prom" || got.AuthHeader != "Bearer glsa_test" || got.Label != "Grafana · 生产 Prometheus" ||
 		got.Explore == nil || *got.Explore != (config.ExploreRef{UID: "prod-prom", Type: "prometheus", OrgID: 3}) {
 		t.Fatalf("source through grafana: %+v explore %+v", got, got.Explore)
+	}
+	// Another Grafana may hold another source under the same uid: pointing Grafana elsewhere drops the choice.
+	if rec := send(s.put, http.MethodPut, "grafana", `{"url":"http://other-grafana:3000","auth_type":"bearer","secret":"glsa_other"}`); rec.Code != http.StatusOK {
+		t.Fatalf("move grafana: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := s.Source("Prometheus"); got.URL != "" || got.AuthHeader != "" || got.Explore != nil {
+		t.Fatalf("source still bound after grafana moved: %+v", got)
 	}
 }

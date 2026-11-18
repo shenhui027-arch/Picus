@@ -71,7 +71,8 @@
     "grafana_not_configured": "请先配置 Grafana 地址和服务账号令牌",
     "grafana_auth": "Grafana 拒绝了令牌，或令牌没有读取数据源的权限",
     "grafana_kind": "只有 Prometheus、Loki、Tempo 能经 Grafana 访问",
-    "grafana_unknown_source": "Grafana 里没有这个数据源，或它的类型不对"
+    "grafana_unknown_source": "Grafana 里没有这个数据源，或它的类型不对",
+    "invalid_grafana_uid": "Grafana 数据源 UID 太长"
   },
   "secretUnreadable": "凭据失效",
   "secretUnreadableTip": "已保存的密码或令牌无法解密（主密钥变了），请在编辑里重新填写",
@@ -82,7 +83,6 @@
     "source": "Grafana 数据源",
     "pick": "选择数据源",
     "none": "Grafana 里没有这类数据源",
-    "loading": "正在读取 Grafana 数据源",
-    "byGrafana": "经 Grafana"
+    "loading": "正在读取 Grafana 数据源"
   }
 }

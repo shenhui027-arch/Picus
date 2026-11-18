@@ -113,7 +113,7 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
             ? <span className="block truncate font-mono text-xs text-code-fg" title={source.url}>{source.url}</span>
             : <span className="text-dim">{t('notConfigured')}</span>}
       </Td>
-      <Td className="text-muted">{source.grafana_uid ? t('via.byGrafana') : t(`auth.${source.auth_type}`)}</Td>
+      <Td className="text-muted">{source.grafana_uid ? '—' : t(`auth.${source.auth_type}`)}</Td>
       <Td><LiveStatus status={status} loading={statusLoading} /></Td>
       <Td>
         <div className="flex items-center justify-end gap-0.5">

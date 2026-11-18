@@ -227,7 +227,8 @@
       "no_response": "沒有回應",
       "bad_status": "回傳 {{value}}，可能還在啟動",
       "ready": "回應 {{value}} 毫秒",
-      "auth_failed": "認證失敗或權限不足（返回 {{value}}）"
+      "auth_failed": "認證失敗或權限不足（返回 {{value}}）",
+      "bad_response": "返回的不是預期的 JSON，地址可能填錯了"
     }
   }
 }

@@ -16,7 +16,7 @@
       "open": "在 Grafana 開啟",
       "openPanel": "在 Grafana 開啟這個面板",
       "notConfigured": "沒有配置 Grafana 的對外地址（datasources.grafana.public_url）",
-      "notInGrafana": "這個資料來源不經 Grafana 存取，無法在 Grafana 中開啟"
+      "notInGrafana": "這個資料來源不經 Grafana 存取"
     }
   },
   "services": {

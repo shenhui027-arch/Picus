@@ -208,16 +208,16 @@ var (
 )
 
 // keptSecret returns the saved sealed secret when the draft may go on using it: same kind of
-// sign-in and same host. A secret belongs to the host it was entered for, so a draft that
-// points somewhere else must bring its own.
+// sign-in and same origin. A secret belongs to the scheme and host it was entered for, so a draft
+// that points somewhere else, or drops from https to http, must bring its own.
 func keptSecret(row saved, exists bool, d Draft) (sealed []byte, ok bool) {
-	if exists && row.Secret != nil && row.AuthType == d.AuthType && sameHost(row.URL, d.URL) {
+	if exists && row.Secret != nil && row.AuthType == d.AuthType && sameOrigin(row.URL, d.URL) {
 		return row.Secret, true
 	}
 	return nil, false
 }
 
-func sameHost(first, second string) bool {
+func sameOrigin(first, second string) bool {
 	a, err := url.Parse(first)
 	if err != nil {
 		return false
@@ -226,7 +226,17 @@ func sameHost(first, second string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(a.Host, b.Host)
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
+// unbindGrafanaSources drops the sources chosen from Grafana's catalog when the Grafana they were
+// chosen in is replaced: a data source uid is only meaningful in the Grafana that listed it, and
+// another Grafana may hold a different source under the same uid.
+func unbindGrafanaSources(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM datasources WHERE grafana_uid <> ''`); err != nil {
+		return fmt.Errorf("unbind grafana sources: %w", err)
+	}
+	return nil
 }
 
 // save stores the draft and makes it current. The caller has normalized the draft.
@@ -261,6 +271,11 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 	exists := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("load saved source: %w", err)
+	}
+	if kind == "grafana" && d.URL != s.Source(name).URL {
+		if err := unbindGrafanaSources(ctx, tx); err != nil {
+			return err
+		}
 	}
 	var sealed []byte
 	switch {
@@ -323,6 +338,11 @@ func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error
 		return fmt.Errorf("delete source: %w", err)
 	}
 	def := s.cfg.Component(name)
+	if kind == "grafana" && def.URL != s.Source(name).URL {
+		if err := unbindGrafanaSources(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.reset", name, map[string]any{"url": redactURL(def.URL), "auth_type": "none"}); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}

@@ -66,6 +66,10 @@ const fieldOf: Record<string, keyof Draft> = {
   'datasources.secret_required': 'secret',
   'datasources.secret_unreadable': 'secret',
   'datasources.grafana_unknown_source': 'grafana_uid',
+  'datasources.invalid_grafana_uid': 'grafana_uid',
+  'datasources.grafana_not_configured': 'grafana_uid',
+  'datasources.grafana_auth': 'grafana_uid',
+  'datasources.grafana_unreachable': 'grafana_uid',
 };
 
 function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) {
@@ -76,15 +80,15 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
   const canUseGrafana = viaGrafanaKinds.includes(source.kind);
   const [via, setVia] = useState<'direct' | 'grafana'>(source.grafana_uid ? 'grafana' : 'direct');
   const viaGrafana = canUseGrafana && via === 'grafana';
-  // The saved secret is kept only while the kind of sign-in and the host stay the same: it was entered for that host.
-  const keepsSecret = source.has_secret && !source.secret_unreadable && draft.auth_type === source.auth_type && hostOf(draft.url) === hostOf(source.url);
+  // The saved secret is kept only while the kind of sign-in and the origin stay the same: it was entered for that scheme and host.
+  const keepsSecret = source.has_secret && !source.secret_unreadable && draft.auth_type === source.auth_type && originOf(draft.url) === originOf(source.url);
 
   const change = (patch: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...patch }));
     test.reset();
     save.reset();
   };
-  const sent = (): Draft => (viaGrafana ? { ...savedDraft(source), grafana_uid: draft.grafana_uid } : { ...trimmed(draft), grafana_uid: '' });
+  const sent = (): Draft => (viaGrafana ? { url: '', public_url: '', auth_type: 'none', username: '', secret: '', grafana_uid: draft.grafana_uid } : { ...trimmed(draft), grafana_uid: '' });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     save.mutate({ kind: source.kind, ...sent() }, {
@@ -140,24 +144,28 @@ function GrafanaPicker({ kind, value, onChange, error }: { kind: SourceKind; val
   const { t } = useTranslation('datasources');
   const catalog = useGrafanaCatalog(true);
   const entries = catalog.data?.items.filter(entry => entry.kind === kind) ?? [];
+  // A saved choice that Grafana no longer lists shows the placeholder, so it is picked again.
+  const known = entries.some(entry => entry.uid === value);
   return (
-    <div className="ui-reveal flex flex-col gap-2">
-      <Field label={t('via.source')} error={error ?? (catalog.isError ? catalog.error.message : undefined)}>
-        {control => (
-          <Select value={value || undefined} onValueChange={onChange} disabled={!catalog.data || entries.length === 0}>
-            <SelectTrigger {...control}>
-              {catalog.isPending ? <span className="inline-flex items-center gap-2 text-dim"><Spinner />{t('via.loading')}</span> : <SelectValue placeholder={entries.length ? t('via.pick') : t('via.none')} />}
-            </SelectTrigger>
-            <SelectContent>
-              {entries.map(entry => (
-                <SelectItem key={entry.uid} value={entry.uid}>
-                  <span className="flex items-center gap-2">{entry.name}<span className="font-mono text-xs text-dim">{entry.type}</span></span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </Field>
+    <div className="ui-reveal">
+    <Field label={t('via.source')} error={error ?? (catalog.isError ? catalog.error.message : undefined)}>
+      {control => (
+        <Select value={known ? value : ''} onValueChange={onChange} disabled={entries.length === 0}>
+          <SelectTrigger {...control} data-autofocus>
+            {catalog.isPending
+              ? <span className="inline-flex items-center gap-2 text-dim"><Spinner />{t('via.loading')}</span>
+              : <SelectValue placeholder={catalog.data && !entries.length ? t('via.none') : t('via.pick')} />}
+          </SelectTrigger>
+          <SelectContent>
+            {entries.map(entry => (
+              <SelectItem key={entry.uid} value={entry.uid}>
+                <span className="flex items-center gap-2">{entry.name}<span className="font-mono text-xs text-dim">{entry.type}</span></span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
     </div>
   );
 }
@@ -207,10 +215,10 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
   );
 }
 
-/** The host of an address, or '' when it cannot be read as one. */
-function hostOf(address: string): string {
+/** The scheme and host of an address, or '' when it cannot be read as one. */
+function originOf(address: string): string {
   try {
-    return new URL(address.trim()).host.toLowerCase();
+    return new URL(address.trim()).origin.toLowerCase();
   } catch {
     return '';
   }

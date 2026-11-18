@@ -227,7 +227,8 @@
       "no_response": "No response",
       "bad_status": "Returned {{value}}; it may still be starting",
       "ready": "Responded in {{value}} ms",
-      "auth_failed": "Sign-in refused or not permitted (returned {{value}})"
+      "auth_failed": "Sign-in refused or not permitted (returned {{value}})",
+      "bad_response": "Didn't answer JSON; the address may be wrong"
     }
   }
 }

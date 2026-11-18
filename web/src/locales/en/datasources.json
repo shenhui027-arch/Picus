@@ -71,7 +71,8 @@
     "grafana_not_configured": "Set up Grafana with an address and a service account token first",
     "grafana_auth": "Grafana refused the token, or it may not read data sources",
     "grafana_kind": "Only Prometheus, Loki and Tempo can go through Grafana",
-    "grafana_unknown_source": "Grafana has no such data source, or it's of another kind"
+    "grafana_unknown_source": "Grafana has no such data source, or it's of another kind",
+    "invalid_grafana_uid": "That Grafana data source id is too long"
   },
   "secretUnreadable": "Credentials unreadable",
   "secretUnreadableTip": "The saved password or token can't be decrypted (the master key changed); edit the source and enter it again",
@@ -82,7 +83,6 @@
     "source": "Grafana data source",
     "pick": "Choose a data source",
     "none": "Grafana has no data source of this kind",
-    "loading": "Reading Grafana data sources",
-    "byGrafana": "Through Grafana"
+    "loading": "Reading Grafana data sources"
   }
 }
