@@ -1341,3 +1341,38 @@ func TestSelfApprovalWhenAllowedIsMarked(t *testing.T) {
 		t.Fatalf("audit %v", detail)
 	}
 }
+
+// A workflow's request belongs to its run and step: two steps (or two runs) proposing the same
+// action get a request each, a step's deadline bounds its request, and withdrawing one at its
+// step's timeout leaves the other pending.
+func TestWorkflowRequestsBelongToTheirStep(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	p := Proposal{Action: "files.cleanup", Params: map[string]string{"dir": "/var/log/app", "older_than_days": "7"}, DeviceID: 3, Reason: "磁盘快满了"}
+	deadline := time.Now().Add(5 * time.Minute)
+	first, _, err := e.module.ProposeFromWorkflow(ctx, p, Origin{Kind: OriginWorkflow, ID: 9, StepID: "a", Deadline: &deadline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, reused, err := e.module.ProposeFromWorkflow(ctx, p, Origin{Kind: OriginWorkflow, ID: 9, StepID: "b"})
+	if err != nil || reused || second.ID == first.ID {
+		t.Fatalf("two steps share request %d (reused %v, %v)", second.ID, reused, err)
+	}
+	if first.ExpiresAt.After(deadline.Add(time.Second)) {
+		t.Fatalf("request expires %v, after its step's deadline %v", first.ExpiresAt, deadline)
+	}
+	var withdrawn bool
+	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
+		var err error
+		withdrawn, err = WithdrawOne(ctx, tx, "system", OriginWorkflow, 9, first.ID, "workflow_step_timeout")
+		return err
+	}); err != nil || !withdrawn {
+		t.Fatalf("withdraw: %v %v", withdrawn, err)
+	}
+	if got := e.request(first.ID).Status; got != StatusCancelled {
+		t.Fatalf("timed-out step's request is %s", got)
+	}
+	if got := e.request(second.ID).Status; got != StatusPending {
+		t.Fatalf("the other step's request is %s", got)
+	}
+}
