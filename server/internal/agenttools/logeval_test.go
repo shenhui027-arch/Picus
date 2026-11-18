@@ -191,7 +191,7 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	for i, item := range listed {
 		tpl := asMap(t, item)
 		if strings.Contains(fmt.Sprint(tpl["sample"]), sc.RootPattern) || strings.Contains(fmt.Sprint(tpl["template"]), sc.RootPattern) {
-			row.rootRank, row.rootChange, rootID = i+1, fmt.Sprint(tpl["change"]), fmt.Sprint(tpl["id"])
+			row.rootRank, row.rootChange, rootID = i+1, fmt.Sprint(tpl["change"]), fmt.Sprint(tpl["sample_ref"])
 			break
 		}
 	}
@@ -264,11 +264,11 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 
 	// The log part of an investigation before and after, in bytes given to the model.
 	if rootID == "" && len(listed) > 0 {
-		rootID = fmt.Sprint(asMap(t, listed[0])["id"])
+		rootID = fmt.Sprint(asMap(t, listed[0])["sample_ref"])
 	}
 	row.afterBytes = len(content) + 120
 	if rootID != "" {
-		samples, out := call("log_samples", map[string]any{"id": rootID})
+		samples, out := call("log_samples", map[string]any{"ref": rootID})
 		row.afterBytes += len(samples) + 120
 		if row.rootRank > 0 {
 			// Evidence must lead back to the raw lines: the samples of the root cause template are
@@ -291,7 +291,7 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 		// A stack trace delivered line by line: the sample of the entry shows the whole of it.
 		for _, item := range listed {
 			if tpl := asMap(t, item); tpl["service"] == "order-svc" && tpl["level"] == "error" {
-				if stack, _ := call("log_samples", map[string]any{"id": tpl["id"], "limit": 1}); !strings.Contains(stack, "Caused by:") {
+				if stack, _ := call("log_samples", map[string]any{"ref": tpl["sample_ref"], "limit": 1}); !strings.Contains(stack, "Caused by:") {
 					row.problems = append(row.problems, "the sample of a stack trace does not show its Caused by line")
 				}
 				break

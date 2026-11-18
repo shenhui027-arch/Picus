@@ -114,6 +114,11 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const abortRef = useRef<AbortController | null>(null);
   // The conversation the running send belongs to ('pending' while it is still being created).
   const sendingRef = useRef<string | null>(null);
+  // What the user added while the reply was written, and the reply as last seen: what the run did
+  // not take up when it ends (or is stopped) goes back into the box instead of being lost.
+  const steersRef = useRef<string[]>([]);
+  const liveRef = useRef<LiveState | null>(null);
+  liveRef.current = liveState;
   // The conversation on screen as of the latest render, for a send that was waiting meanwhile.
   const idRef = useRef(id);
   idRef.current = id;
@@ -341,6 +346,11 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       }
       // A send that lost the view leaves the state of whatever runs there now alone.
       if (mine()) {
+        const taken = (liveRef.current?.live.assistant.steps ?? []).filter(step => step.kind === 'steer').map(step => step.text);
+        const unused = steersRef.current.filter(note => !taken.some(text => text.includes(note)));
+        steersRef.current = [];
+        // Back in front of whatever is being typed now, so neither is lost.
+        if (unused.length > 0) setDraft(current => [...unused, current.trim()].filter(Boolean).join('\n'));
         setLiveState(null);
         setPending(null);
         setReplacing(null);
@@ -367,7 +377,10 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     const content = draft.trim();
     if (!target || target === 'pending' || content === '') return;
     void steerReply(target, content).then(
-      () => setDraft(current => (current.trim() === content ? '' : current)),
+      () => {
+        steersRef.current.push(content);
+        setDraft(current => (current.trim() === content ? '' : current));
+      },
       (error: unknown) => toast({ title: t('composer.steerFailed'), description: error instanceof Error ? error.message : undefined, tone: 'bad' }),
     );
   }

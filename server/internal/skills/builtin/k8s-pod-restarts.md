@@ -17,7 +17,7 @@ i18n:
 4. 先看 Pod 详情里的事件，必要时用 `query_kube(action=list, resource=events, namespace, type=Warning, q=<Pod 名>)` 看探针、镜像拉取、调度和节点压力相关记录。
 5. 现场已有容器用量和资源限额时，用 `query_promql` 对比 `container_memory_working_set_bytes`、`rate(container_cpu_usage_seconds_total[5m])` 与 `kube_pod_container_resource_limits`（`resource` 分别为 `memory`、`cpu`）。用相同的 `namespace`、`pod`、`container` 精确筛选并配对，多集群时再核对集群来源。缺少序列时，用量与限额需要人确认。
 6. 同一节点的多个 Pod 一起重启时，用 `query_kube(action=get, resource=node, name=<节点名>)` 看节点压力和事件。
-7. 已知具体服务时，用 `get_topology(node=<服务>)` 查依赖。用 `log_overview` 比较异常前后等长且有界的 `start`、`end`、`baseline_start`、`baseline_end`，用 `log_samples(id=<模板 ID>)` 或 `query_logql` 查原文。按关键字查也传明确的 `start`、`end`。用 `query_incidents` 核对同期告警。
+7. 已知具体服务时，用 `get_topology(node=<服务>)` 查依赖。用 `log_overview` 比较异常前后等长且有界的 `start`、`end`、`baseline_start`、`baseline_end`，用 `log_samples(ref=<sample_ref>)` 或 `query_logql` 查原文。按关键字查也传明确的 `start`、`end`。用 `query_incidents` 核对同期告警。
 
 ## 判断依据
 - `last_termination.reason=OOMKilled` 或明确的 `oom-kill` 记录可以支持 OOM。只有退出码 137 时，可能是 OOM，原因待核实，结合事件和内存用量判断。

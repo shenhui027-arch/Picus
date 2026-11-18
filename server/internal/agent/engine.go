@@ -222,10 +222,6 @@ type loop struct {
 
 func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) }
 
-// countToolCall counts a call for Result.ToolCalls, the coordinator's and every specialist's. It is
-// a statistic, not a limit.
-func (r *run) countToolCall(*loop) { r.toolCalls++ }
-
 // available lists what a loop may call, for a model that called something else.
 func (r *run) available(l *loop) []string {
 	var names []string
@@ -515,12 +511,12 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	r.turns++
 	started := time.Now()
 	var (
-		resp       llm.Response
-		partial    strings.Builder
-		retries    int
-		unanswered int // retries sent because the model came back with nothing
-		compacted  bool
-		tooLong    time.Duration // the wait the service asked for, when it was more than we wait
+		resp            llm.Response
+		partial         strings.Builder
+		retries         int
+		unanswered      int // retries sent because the model came back with nothing
+		overflowRetried bool
+		tooLong         time.Duration // the wait the service asked for, when it was more than we wait
 	)
 	for {
 		partial.Reset()
@@ -541,9 +537,11 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			err = cmp.Or(err, r.ctx.Err())
 			break
 		}
-		if llm.Classify(err).Kind == llm.FailureOverflow && !compacted {
-			compacted = true
-			if r.compress(l, &parts, func() bool { return false }) {
+		if llm.Classify(err).Kind == llm.FailureOverflow {
+			if !overflowRetried && r.compress(l, &parts, func() bool { return false }) {
+				overflowRetried = true
+				r.emit(Event{Type: EventRetry, ParentStepID: l.parent, Message: "请求超过模型的上下文窗口，已压缩较早的工具结果并重试",
+					Retry: &Retry{Attempt: 1, Max: 1, Discard: true}})
 				continue
 			}
 			break
@@ -699,8 +697,8 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 		return reply, nil, stop
 	}
 	started := time.Now()
-	res, runErr, timedOut := r.execute(p.tool, p.args)
-	return r.finish(l, p, res, runErr, timedOut, time.Since(started))
+	res, runErr, timedOut, approvalUnknown := r.execute(p.tool, p.args)
+	return r.finish(l, p, res, runErr, timedOut, approvalUnknown, time.Since(started))
 }
 
 // pending is a call of a run tool that passed every check and has its step and ref, about to run.
@@ -718,7 +716,7 @@ type pending struct {
 // carried out: reply then answers it, and stop is set when the run has to end.
 func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message, stop *outcome) {
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
-	r.countToolCall(l)
+	r.toolCalls++
 	tool, inRun := r.tools[call.Name]
 	if !inRun || !l.allows(call.Name) || call.Name == readResultToolName {
 		hint := ""
@@ -802,11 +800,12 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 	}
 
 	type ran struct {
-		p        *pending
-		res      ToolResult
-		err      error
-		timedOut bool
-		took     time.Duration
+		p               *pending
+		res             ToolResult
+		err             error
+		timedOut        bool
+		approvalUnknown bool
+		took            time.Duration
 	}
 	finished := make(chan ran, len(ready))
 	slots := make(chan struct{}, r.e.concurrency)
@@ -815,8 +814,8 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			started := time.Now()
-			res, err, timedOut := r.execute(p.tool, p.args)
-			finished <- ran{p, res, err, timedOut, time.Since(started)}
+			res, err, timedOut, approvalUnknown := r.execute(p.tool, p.args)
+			finished <- ran{p, res, err, timedOut, approvalUnknown, time.Since(started)}
 		}()
 	}
 	stops := make([]*outcome, len(calls))
@@ -824,7 +823,7 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 	// record and sends events.
 	for range ready {
 		f := <-finished
-		replies[f.p.order], dones[f.p.order], stops[f.p.order] = r.finish(l, f.p, f.res, f.err, f.timedOut, f.took)
+		replies[f.p.order], dones[f.p.order], stops[f.p.order] = r.finish(l, f.p, f.res, f.err, f.timedOut, f.approvalUnknown, f.took)
 	}
 	for _, s := range stops {
 		if s != nil {
@@ -837,7 +836,7 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 // finish closes the step of a call that was carried out, from what it returned, and makes the reply
 // the model is given. done carries the step's ref and summary for compression; stop is set when the
 // run has to end.
-func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut bool, took time.Duration) (reply llm.Message, done *result, stop *outcome) {
+func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut, approvalUnknown bool, took time.Duration) (reply llm.Message, done *result, stop *outcome) {
 	call := p.call
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	step := &r.steps[p.idx]
@@ -857,12 +856,20 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 	}
 	switch {
 	case r.callerCtx.Err() != nil:
-		step.Status, step.Error = StepError, msgCancelled
 		stop = &outcome{status: StatusCancelled}
 	case r.ctx.Err() != nil:
-		step.Status, step.Error = StepError, msgDurationHit
 		r.notice(l, StopMaxDuration)
 		stop = &outcome{status: StatusLimit, stop: StopMaxDuration}
+	}
+	switch {
+	case approvalUnknown:
+		step.Status, step.Error = StepError, "审批单可能已提交，请在审批中心核对"
+		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, step.Error), true
+	case stop != nil && !(p.tool.FilesApproval && runErr == nil):
+		step.Status, step.Error = StepError, msgCancelled
+		if stop.status == StatusLimit {
+			step.Error = msgDurationHit
+		}
 	case timedOut:
 		step.Status = StepError
 		step.Error = fmt.Sprintf("工具在 %s 内没有返回", seconds(r.limits.ToolTimeout))
@@ -883,16 +890,20 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		// The tool judged the result: the model gets the sentence, the detail stays readable.
 		step.Status, step.Summary, step.Concluded = StepOK, res.Summary, true
 		if detail := clean(res.Content); detail != "" {
-			full, _ := truncate(detail, maxFullResult)
+			full, cut := truncate(detail, maxFullResult)
 			if r.full == nil {
 				r.full = map[string]string{}
 			}
 			r.full[step.Ref], step.FullResult = full, full
+			step.Truncated = cut
 		}
 		conclusion, _ := truncate(clean(strings.TrimSpace(res.Conclusion)), r.limits.MaxResultBytes)
 		reply.Text = fmt.Sprintf(msgToolConclusion, step.Ref, call.Name, step.Ref, conclusion)
 		if step.FullResult != "" {
 			reply.Text += fmt.Sprintf(msgConclusionDetail, step.Ref)
+		}
+		if step.Truncated {
+			reply.Text += "（原始结果超过 2 MB，只保存了前 2 MB。）"
 		}
 	default:
 		content := clean(res.Content)
@@ -927,10 +938,11 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, content)
 	}
 	step.Result = reply.Text
-	if p.tool.FilesApproval {
-		step.Approval = ApprovalNotFiled
+	if p.tool.FilesApproval && !approvalUnknown {
 		if step.Status == StepOK {
 			step.Approval = ApprovalAwaiting
+		} else {
+			step.Approval = ApprovalNotFiled
 		}
 	}
 	done = &result{ref: step.Ref, summary: step.Summary}
@@ -964,9 +976,9 @@ func (p panicError) Error() string { return fmt.Sprintf("tool panicked: %v", p.v
 
 // execute runs a tool under its timeout. It does not wait past the timeout for a tool that ignores
 // its context; the call is abandoned and its result dropped when it finally returns.
-func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool) {
+func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool, bool) {
 	if err := r.ctx.Err(); err != nil {
-		return ToolResult{}, err, false // the run ended while the call waited for its turn
+		return ToolResult{}, err, false, false // the call never started
 	}
 	tctx, cancel := context.WithTimeout(r.ctx, r.limits.ToolTimeout)
 	defer cancel()
@@ -984,12 +996,24 @@ func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool)
 		res, err := tool.Run(WithRunID(tctx, r.id), r.req.User, args)
 		done <- answer{res, err}
 	}()
+	var a answer
 	select {
-	case a := <-done:
-		return a.res, a.err, errors.Is(tctx.Err(), context.DeadlineExceeded) && a.err != nil
+	case a = <-done:
 	case <-tctx.Done():
-		return ToolResult{}, tctx.Err(), errors.Is(tctx.Err(), context.DeadlineExceeded)
+		if !tool.FilesApproval {
+			return ToolResult{}, tctx.Err(), errors.Is(tctx.Err(), context.DeadlineExceeded), false
+		}
+		// A ready receipt takes precedence over cancellation.
+		select {
+		case a = <-done:
+		default:
+			return ToolResult{}, tctx.Err(), errors.Is(tctx.Err(), context.DeadlineExceeded), true
+		}
 	}
+	var refusal *UserError
+	unknown := tool.FilesApproval && a.err != nil && !errors.As(a.err, &refusal) &&
+		(tctx.Err() != nil || errors.Is(a.err, context.Canceled) || errors.Is(a.err, context.DeadlineExceeded))
+	return a.res, a.err, errors.Is(tctx.Err(), context.DeadlineExceeded) && a.err != nil, unknown
 }
 
 // arguments checks the arguments of a call against schema (see CheckArguments) and returns them as
@@ -1090,7 +1114,7 @@ func (r *run) check(f *FinalTool, args json.RawMessage) (err error) {
 // specialist works within the time of the run and has no allowance of its own; it is done when it
 // answers in text without calling a tool, and that text is its conclusion.
 func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
-	r.countToolCall(l)
+	r.toolCalls++
 	_, schema := delegateSpec(l.specialists)
 	args, refused, stop := r.arguments(l, call, StepDelegate, schema)
 	if refused != nil {

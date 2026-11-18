@@ -14,7 +14,7 @@ i18n:
 1. 用 `get_service_overview(service=<服务>)` 查当前 `rps`、`error_rate`、`p99_seconds`、`instances`，同名服务用 `namespace`、`environment` 确认部署。
 2. 用 `query_promql` 传 RFC3339 的 `start`、`end` 比对发布前后等长的窗口（如各 30 分钟，结束时间不超过现在）。总请求每秒 T 用 `sum(rate(traces_spanmetrics_calls_total{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`。错误每秒 E 加 `status_code="STATUS_CODE_ERROR"`，其余筛选和窗口相同。未设置的命名空间或环境用空值。用 `((E or (0 * T)) / T) and (T > 0)` 算错误率（将 E、T 换成实际表达式），保证基线有请求而无错误序列时记为零错误。T 为 0 是无流量，T 无有效样本是无数据。这两种情况的错误率都不可比较。发布后的前 5 分钟可能混入发布前样本，单独标注。
 3. 同口径比对 P99 秒数：`histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m])))`。无请求或直方图缺失时，P99 需要人确认。
-4. 用 `log_overview` 的 `start`、`end` 指定发布后窗口，`baseline_start`、`baseline_end` 指定等长的发布前窗口。只看目标部署时用已核实的 `selector`；`service` 会扩展依赖。查基线未见的 `new` 和突增的 `surge` 模板，用 `log_samples(id=<模板 ID>)` 核实。没有基线覆盖时，不能认定模板是发布后新增。
+4. 用 `log_overview` 的 `start`、`end` 指定发布后窗口，`baseline_start`、`baseline_end` 指定等长的发布前窗口。只看目标部署时用已核实的 `selector`；`service` 会扩展依赖。查基线未见的 `new` 和突增的 `surge` 模板，用 `log_samples(ref=<sample_ref>)` 核实。没有基线覆盖时，不能认定模板是发布后新增。
 5. 有日志 `trace_id` 时用 `get_trace(trace_id=<ID>)`；否则用 `query_traces` 在发布后 `start`、`end` 按 `service` 抽样。查错误可加 `status=error`，入口成功、下游失败时可改查下游或不加 `status`。查慢链用 `min_duration_ms` 设阈值，再取详情核实耗时或报错位置。
 6. 用 `query_incidents` 的近期列表核对该服务及依赖的同期告警。用 `search_knowledge` 查发布说明或回滚手册，实际变更时间仍以变更记录或人工确认为准。
 

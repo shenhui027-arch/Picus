@@ -270,7 +270,7 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 }
 
 // fit assembles the history of a request: the note of summary c, the turns and last, a user message,
-// keeping within room bytes (room < 0: no bound). The oldest messages are left out first and the
+// keeping within room bytes (room < 0: no bound). The oldest turns are left out first and the
 // note last, as it stands for everything older; of the note, the list of consulted sources goes
 // before the summary. truncated says whether anything was left out.
 func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Message, truncated bool) {
@@ -286,23 +286,18 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 		}
 		budget -= len(note)
 	}
-	var entries []llm.Message
-	for _, t := range turns {
-		entries = append(entries, t.messages...)
-	}
 	start := 0
 	if bounded {
-		start = len(entries)
-		for start > 0 && budget-messageBytes(entries[start-1]) >= 0 {
+		start = len(turns)
+		for start > 0 {
+			size := turns[start-1].bytes()
+			if size > budget {
+				break
+			}
 			start--
-			budget -= messageBytes(entries[start])
+			budget -= size
 		}
 		truncated = truncated || start > 0
-	}
-	kept := entries[start:]
-	// The history has to start with a user message; the note is one.
-	for note == "" && len(kept) > 0 && kept[0].Role != llm.RoleUser {
-		kept = kept[1:]
 	}
 	add := func(msg llm.Message) {
 		// A skipped reply leaves two user messages in a row; some providers refuse that. Of two
@@ -320,8 +315,13 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 	if note != "" {
 		add(llm.Message{Role: llm.RoleUser, Text: note})
 	}
-	for _, msg := range kept {
-		add(msg)
+	for _, turn := range turns[start:] {
+		for _, msg := range turn.messages {
+			// The history has to start with a user message; the note is one.
+			if len(out) != 0 || msg.Role == llm.RoleUser {
+				add(msg)
+			}
+		}
 	}
 	add(llm.Message{Role: llm.RoleUser, Text: last})
 	return out, truncated
@@ -332,6 +332,7 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 // compacted first; when that fails, or the request is still too large, the oldest turns are left out.
 // Only reading the database can fail it. onCompact, when not nil, is told before a summary is asked for.
 func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, content string, in *runInput, onCompact func()) error {
+	sent := agent.EstimateTokens("", nil, in.history)
 	previous, err := latestCompaction(ctx, m.pool, t.conversation.ID)
 	if err != nil {
 		return err
@@ -358,10 +359,19 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 	}
 	prefix := agent.EstimateTokens(system, specs, nil)
 	failed := false
+	compacted := false
 	// When not even a summary fits after the prefix, compacting would cost a request and a stored
 	// summary on every reply and send none of it: the oldest turns are left out right away.
 	if lim.summaryFits(prefix, len(content)) {
-		if cut := compactionCut(turns, lim.keepBytes(prefix)); cut > 0 {
+		keep := lim.keepBytes(prefix)
+		if t.overflowed {
+			keep = 0
+		}
+		cut := compactionCut(turns, keep)
+		if t.overflowed && len(turns) == 1 && !turns[0].pending {
+			cut = 1 // The current user message is separate from the earlier turn.
+		}
+		if cut > 0 {
 			if onCompact != nil {
 				onCompact()
 			}
@@ -372,11 +382,22 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 				failed = true
 			} else {
 				previous, turns = c, turns[cut:]
+				compacted = true
 			}
 		}
 	}
-	room := (lim.line - prefix - 1) * agent.BytesPerToken
-	in.history, in.truncated = fit(previous, turns, content, max(room, 0))
+	room := max((lim.line-prefix-1)*agent.BytesPerToken, 0)
+	in.history, in.truncated = fit(previous, turns, content, room)
+	if t.overflowed {
+		budget := before - prefix
+		if sent > 0 {
+			budget = min(budget, sent)
+		}
+		if !compacted || agent.EstimateTokens("", nil, in.history) >= budget {
+			room = min(room, len(content)+max(budget*agent.BytesPerToken-len(content), 0)/2)
+			in.history, in.truncated = fit(previous, turns, content, room)
+		}
+	}
 	in.truncated = in.truncated || failed
 	return nil
 }

@@ -259,6 +259,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	steering := m.replies.openSteering(active)
 	stream.send("start", map[string]any{"conversation": turn.conversation, "user_message": turn.user, "assistant_message": turn.assistant})
 	stopPing := stream.keepAlive(m.pingEvery)
 	for _, problem := range problems {
@@ -269,20 +270,21 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	in := runInput{client: client, model: model, tools: tools, language: opts.Language,
 		instructions: m.instructionsFor(ctx, instructions, opts.Language), reasoning: opts.Reasoning,
-		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: active.steering}
-	var reply Message
-	if err := m.prepareHistory(ctx, asker, turn, content, &in, func() {
+		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: steering}
+	onCompact := func() {
 		stream.send("notice", map[string]string{"message": "正在压缩较早的对话", "code": "assistant.compacting"})
-	}); err != nil {
+	}
+	var reply Message
+	if err := m.prepareHistory(ctx, asker, turn, content, &in, onCompact); err != nil {
 		m.log.Error("prepare assistant history", "conversation", id, "error", err)
 		// The stream is open already: the failure is stored and ends it like any other.
 		reply = m.abandon(turn, ctx.Err() != nil)
-	} else if reply, err = m.run(ctx, asker, turn, in); err != nil {
+	} else if reply, err = m.run(ctx, asker, turn, content, &in, onCompact); err != nil {
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)
 		reply.Status, reply.Error = statusFailed, "回复已生成，但保存失败"
 		reply.ErrorCode, reply.ErrorParams = errorCodeSaveFailed, nil
 	}
-	if late := active.steering.Close(); len(late) > 0 {
+	if late := steering.Close(); len(late) > 0 {
 		// Added after the run last asked the model: the user sends it as a message of its own.
 		notes := strings.Join(late, "；")
 		stream.send("notice", map[string]any{"message": "补充的内容没来得及用上，可以作为新消息发送：" + notes, "code": "assistant.steer_unused", "params": map[string]string{"notes": notes}})
@@ -350,10 +352,10 @@ func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
 	}
 }
 
-// run answers a started turn: one agent run, whose outcome becomes the stored reply. The reply is
-// stored even when ctx is cancelled meanwhile; err says that storing it failed.
-func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (Message, error) {
-	req := m.agentRequest(user, in)
+// run answers a started turn and retries once with less history after a first-turn overflow.
+// The reply is stored even when ctx is cancelled; err says that storing it failed.
+func (m *Module) run(ctx context.Context, user auth.User, t turn, content string, in *runInput, onCompact func()) (Message, error) {
+	req := m.agentRequest(user, *in)
 	req.OnStart = func(runID int64) {
 		linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 		defer cancel()
@@ -362,13 +364,37 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (
 		}
 	}
 	result, runErr := m.runner.Run(ctx, req)
+	var retired agent.Result
+	if runErr == nil && result.Steps == 1 && result.ErrorReason.Code == agent.ErrorContextTooLong && ctx.Err() == nil {
+		retry := *in
+		t.overflowed = true
+		if err := m.prepareHistory(ctx, user, t, content, &retry, onCompact); err != nil {
+			m.log.Error("prepare assistant history after overflow", "conversation", t.conversation.ID, "error", err)
+		} else if ctx.Err() == nil && agent.EstimateTokens("", nil, retry.history) < agent.EstimateTokens("", nil, in.history) {
+			if in.onEvent != nil {
+				in.onEvent(agent.Event{Type: agent.EventRetry, Message: "请求超过模型的上下文窗口，已缩短对话历史并重试",
+					Retry: &agent.Retry{Attempt: 1, Max: 1, Discard: true}})
+			}
+			req.History, req.Loaded = retry.history, retry.loaded
+			retried, err := m.runner.Run(ctx, req)
+			if err != nil {
+				m.log.Error("retry assistant run after overflow", "conversation", t.conversation.ID, "error", err)
+			} else {
+				retired, result = result, retried
+				*in = retry
+			}
+		}
+		if ctx.Err() != nil && retired.RunID == 0 {
+			result.Status = agent.StatusCancelled
+		}
+	}
 	reply := m.settle(t.assistant, result, runErr, ctx.Err() != nil)
 	if in.asking != nil && reply.Status == statusComplete {
 		reply.Question = in.asking.question()
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	return reply, m.save(saveCtx, t.conversation.ID, reply, in.truncated)
+	return reply, m.save(saveCtx, t.conversation.ID, reply, in.truncated, retired)
 }
 
 func (m *Module) pickModel(ctx context.Context, id *int64) (llm.Client, llm.Model, error) {
@@ -539,14 +565,14 @@ func (m *Module) abandon(t turn, stopped bool) Message {
 		reply.Status, reply.Error = statusFailed, "服务器内部错误"
 		reply.ErrorCode, reply.ErrorParams = errorCodeInternal, nil
 	}
-	if err := m.save(ctx, t.conversation.ID, reply, false); err != nil {
+	if err := m.save(ctx, t.conversation.ID, reply, false, agent.Result{}); err != nil {
 		m.log.Error("mark reply ended", "message", reply.ID, "error", err)
 	}
 	return reply
 }
 
 // save stores the outcome of a reply; truncated says whether older turns were left out of its history.
-func (m *Module) save(ctx context.Context, conversationID int64, reply Message, truncated bool) error {
+func (m *Module) save(ctx context.Context, conversationID int64, reply Message, truncated bool, retired agent.Result) error {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -554,6 +580,20 @@ func (m *Module) save(ctx context.Context, conversationID int64, reply Message, 
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
 	if err := finishReply(ctx, tx, conversationID, reply, truncated); err != nil {
 		return err
+	}
+	if retired.RunID != 0 {
+		if _, err := tx.Exec(ctx, `UPDATE assistant_messages SET run_id = $2
+			WHERE id = $1 AND run_id IS DISTINCT FROM $2`, reply.ID, reply.RunID); err != nil {
+			return fmt.Errorf("link retried run to reply: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE assistant_conversations
+			SET retired_input_tokens = retired_input_tokens + $2, retired_output_tokens = retired_output_tokens + $3
+			WHERE id = $1`, conversationID, retired.Usage.InputTokens, retired.Usage.OutputTokens); err != nil {
+			return fmt.Errorf("retire run usage: %w", err)
+		}
+		if err := m.runner.DeleteRuns(ctx, tx, []int64{retired.RunID}); err != nil {
+			return fmt.Errorf("delete run: %w", err)
+		}
 	}
 	return tx.Commit(ctx)
 }

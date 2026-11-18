@@ -297,15 +297,15 @@ func decideInvestigate(t *turn) reply {
 	if t.has(toolLogOverview) {
 		logs := []call{}
 		if r, ok := successfulLogOverview(t.results[:t.prefetched]); ok {
-			if picked := pickLogTemplate(r.Content); picked.ID != "" {
-				logs = append(logs, logSamplesCall(picked.ID))
+			if picked := pickLogTemplate(r.Content); picked.SampleRef != "" {
+				logs = append(logs, logSamplesCall(picked.SampleRef))
 			}
 		} else {
 			logs = append(logs, call{toolLogOverview, overviewArgs(svc)})
 			// Only a newly queried overview adds a round; later results must not rewrite round two.
 			if r, ok := successfulLogOverview(t.results[t.prefetched:]); ok {
-				if picked := pickLogTemplate(r.Content); picked.ID != "" {
-					plan = append(plan, round{"再看变化模板最早的日志原文。", []call{logSamplesCall(picked.ID)}})
+				if picked := pickLogTemplate(r.Content); picked.SampleRef != "" {
+					plan = append(plan, round{"再看变化模板最早的日志原文。", []call{logSamplesCall(picked.SampleRef)}})
 				}
 			}
 		}
@@ -314,20 +314,20 @@ func decideInvestigate(t *turn) reply {
 	if brief, ok := successfulRCACandidates(t.results[:t.prefetched]); ok && brief.Verdict == "candidates" && len(brief.Candidates) > 0 {
 		args := map[string]any{"service": svc, "start": brief.Window.Start, "end": brief.Window.End}
 		plan = []round{{"先查调用链错误分布，尝试推翻排第一的候选。", []call{{toolTraceSummary, args}}}}
-		var traceID, templateID string
+		var traceID, sampleRef string
 		for _, support := range brief.Candidates[0].Supports {
 			if traceID == "" && len(support.TraceIDs) > 0 {
 				traceID = support.TraceIDs[0]
 			}
-			if templateID == "" && len(support.TemplateIDs) > 0 {
-				templateID = support.TemplateIDs[0]
+			if sampleRef == "" && len(support.SampleRefs) > 0 {
+				sampleRef = support.SampleRefs[0]
 			}
 		}
 		if traceID != "" {
 			plan = append(plan, round{"再看证据中的第一条调用链。", []call{{"get_trace", map[string]any{"trace_id": traceID}}}})
 		}
-		if templateID != "" {
-			plan = append(plan, round{"再核对证据中第一个模板的日志原文。", []call{logSamplesCall(templateID)}})
+		if sampleRef != "" {
+			plan = append(plan, round{"再核对证据中第一个模板的日志原文。", []call{logSamplesCall(sampleRef)}})
 		}
 	}
 	// Read a section only after the search has returned a document reference.
@@ -1004,8 +1004,8 @@ func serviceLogsCall(t *turn, svc string) call {
 	return call{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}}
 }
 
-func logSamplesCall(id string) call {
-	return call{toolLogSamples, map[string]any{"id": id, "order": "first", "limit": 5}}
+func logSamplesCall(ref string) call {
+	return call{toolLogSamples, map[string]any{"ref": ref, "order": "first", "limit": 5}}
 }
 
 // successfulLogOverview accepts only evidence from the requested part of the history.
@@ -1138,14 +1138,15 @@ func summarize(t *turn, intro, svc string) string {
 // ---- extracting real content from tool results ----
 
 type logTemplate struct {
-	ID       string
-	Change   string
-	Level    string
-	Service  string
-	Count    float64
-	Template string
-	Sample   string
-	LogQL    string
+	ID        string
+	SampleRef string
+	Change    string
+	Level     string
+	Service   string
+	Count     float64
+	Template  string
+	Sample    string
+	LogQL     string
 }
 
 // logTemplates reads only the overview's templates, so headers and scan metadata cannot become log evidence.
@@ -1164,6 +1165,7 @@ func logTemplates(content string) ([]logTemplate, bool) {
 		m, _ := item.(map[string]any)
 		var tmpl logTemplate
 		tmpl.ID, _ = m["id"].(string)
+		tmpl.SampleRef, _ = m["sample_ref"].(string)
 		tmpl.Change, _ = m["change"].(string)
 		tmpl.Level, _ = m["level"].(string)
 		tmpl.Service, _ = m["service"].(string)
