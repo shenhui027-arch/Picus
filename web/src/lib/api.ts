@@ -44,6 +44,7 @@ function translate(code: string | undefined, details: Record<string, unknown>): 
 /** Calls the JSON API under /api/v1 with the session cookie and returns the decoded body. */
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   let response: Response;
+  let text: string;
   try {
     response = await fetch(`/api/v1${path}`, {
       method: init?.method ?? 'GET',
@@ -51,13 +52,22 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       headers: init?.body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     });
+    if (response.status === 204) return undefined as T;
+    text = await response.text();
   } catch {
     throw new ApiError(0, '', 'network.unreachable');
   }
-  if (response.status === 204) return undefined as T;
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw apiError(response.status, payload);
-  return payload as T;
+  if (!response.ok) {
+    let payload: unknown = null;
+    try { payload = text ? JSON.parse(text) : null; } catch { payload = null; }
+    throw apiError(response.status, payload);
+  }
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new ApiError(response.status, '', 'request.failed');
+  }
 }
 
 /** The error for a failed response body; for callers that make their own request (uploads, streams). */
@@ -68,14 +78,21 @@ export function apiError(status: number, payload: unknown): ApiError {
   const params = body.params && typeof body.params === 'object' ? (body.params as Record<string, unknown>) : undefined;
   const error = new ApiError(status, body.error, typeof body.code === 'string' ? body.code : undefined, params);
   if (isPasswordChangeRequired(error)) passwordChangeListeners.forEach(listener => listener());
+  if (isSessionExpired(error)) sessionExpiredListeners.forEach(listener => listener());
   return error;
 }
 
 const passwordChangeListeners = new Set<() => void>();
+const sessionExpiredListeners = new Set<() => void>();
 
 /** Whether the server refused the call because the account must change its password first. */
 export function isPasswordChangeRequired(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'auth.password_change_required';
+}
+
+/** Whether the server refused the call because there is no active session anymore. */
+export function isSessionExpired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401 && (error.code === 'auth.session_expired' || error.code === 'auth.required');
 }
 
 /**
@@ -87,19 +104,27 @@ export function onPasswordChangeRequired(listener: () => void): () => void {
   return () => passwordChangeListeners.delete(listener);
 }
 
+/** Calls `listener` whenever a response says the session is missing or expired. Returns the unsubscribe. */
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => sessionExpiredListeners.delete(listener);
+}
+
 /** Downloads a file the API serves with the session cookie (a plain link would not carry the login of an API route that wants one) and hands it to the browser as `filename`. */
 export async function download(path: string, filename: string): Promise<void> {
-  let response: Response;
+  let blob: Blob;
   try {
-    response = await fetch(`/api/v1${path}`, { credentials: 'same-origin' });
-  } catch {
+    const response = await fetch(`/api/v1${path}`, { credentials: 'same-origin' });
+    if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
+    blob = await response.blob();
+  } catch (cause) {
+    if (cause instanceof ApiError) throw cause;
     throw new ApiError(0, '', 'network.unreachable');
   }
-  if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
-  const url = URL.createObjectURL(await response.blob());
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

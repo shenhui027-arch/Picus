@@ -17,17 +17,30 @@ function publish(next: Item[]) {
   listeners.forEach(listener => listener());
 }
 
+const maxOpen = 4;
+
+function scheduleDrop(id: number) {
+  // Long enough for the exit animation, whose length is the motion token (zero when motion is reduced).
+  const exit = typeof document === 'undefined' ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-base')) || 0;
+  setTimeout(() => publish(items.filter(item => item.id !== id)), exit + 50);
+}
+
 /** Shows a notification. Success and failure of an action the user just took; not for errors that belong next to a field. */
 export function toast({ title, description, tone = 'neutral' }: { title: string; description?: string; tone?: ToastTone }) {
-  publish([...items, { id: nextId++, title, description, tone, open: true }]);
+  const openIds = items.filter(item => item.open).map(item => item.id);
+  const dropping = new Set(openIds.slice(0, Math.max(0, openIds.length - (maxOpen - 1))));
+  dropping.forEach(scheduleDrop);
+  publish([
+    ...items.map(item => (dropping.has(item.id) ? { ...item, open: false } : item)),
+    { id: nextId++, title, description, tone, open: true },
+  ]);
 }
 
 // The item stays mounted for the exit animation, then is dropped.
 function dismiss(id: number) {
+  if (!items.some(item => item.id === id && item.open)) return;
   publish(items.map(item => (item.id === id ? { ...item, open: false } : item)));
-  // Long enough for the exit animation, whose length is the motion token (zero when motion is reduced).
-  const exit = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-base')) || 0;
-  setTimeout(() => publish(items.filter(item => item.id !== id)), exit + 50);
+  scheduleDrop(id);
 }
 
 const subscribe = (listener: () => void) => {
@@ -63,7 +76,7 @@ export function Toaster() {
               <Primitive.Title className="text-[13px] font-semibold leading-5">{item.title}</Primitive.Title>
               {item.description && <Primitive.Description className="mt-0.5 break-words text-xs leading-4 text-muted">{item.description}</Primitive.Description>}
             </div>
-            <Primitive.Close aria-label={t('toast.close')} className="-mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg">
+            <Primitive.Close aria-label={t('toast.close')} className="motion-fast -mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
               <X size={14} aria-hidden />
             </Primitive.Close>
           </Primitive.Root>
