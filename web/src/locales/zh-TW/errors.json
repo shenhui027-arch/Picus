@@ -221,6 +221,8 @@
     "repo_too_large": "儲存庫超過傳輸上限",
     "repo_unreachable": "無法連線儲存庫",
     "repo_sync_failed": "同步失敗，伺服器內部錯誤",
+    "importing": "匯入包尚未處理完，或上次匯入中斷，請重新匯入",
+    "repo_importing": "這個離線倉庫匯入未完成，不能匯出",
     "history_busy": "正在為這個來源取數，請稍後再試",
     "history_range_reversed": "from 須比 to 早",
     "history_from_required": "需要顯式給出起始版本（from）",

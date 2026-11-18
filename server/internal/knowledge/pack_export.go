@@ -103,6 +103,15 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	var importingRepo string
+	switch err := tx.QueryRow(ctx, `SELECT name FROM knowledge_repos
+		WHERE name = ANY($1::text[]) AND offline AND error_code = 'importing' ORDER BY name LIMIT 1`, req.Repos).Scan(&importingRepo); err {
+	case nil:
+		return nil, userErrorCode("knowledge.repo_importing", "离线仓库「%s」导入未完成，不能导出", importingRepo)
+	case pgx.ErrNoRows:
+	default:
+		return nil, err
+	}
 	stage := func(name string, write func(io.Writer) (int64, error)) error {
 		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {

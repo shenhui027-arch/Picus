@@ -139,6 +139,10 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	if in.vectorEnabledOmitted {
 		in.vectorEnabled = old.VectorEnabled
 	}
+	vector := "off"
+	if in.vectorEnabled {
+		vector = "on"
+	}
 	if old.Offline {
 		if in.token != "" || in.clearToken || in.version != old.Version || in.changesIndex(old) || in.intervalMinutes != 0 {
 			return repoRow{}, repoOfflineError()
@@ -152,10 +156,12 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 			}
 			return repoRow{}, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {
-			return repoRow{}, err
+		if in.name != old.Name {
+			if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {
+				return repoRow{}, err
+			}
 		}
-		if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", in.name); err != nil {
+		if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s vector=%s", in.name, vector)); err != nil {
 			return repoRow{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -199,10 +205,6 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {
 			return repoRow{}, fmt.Errorf("rename repository documents: %w", err)
 		}
-	}
-	vector := "off"
-	if in.vectorEnabled {
-		vector = "on"
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s %s@%s version=%s vector=%s", in.name, in.url, in.branch, in.version, vector)); err != nil {
 		return repoRow{}, fmt.Errorf("audit repository update: %w", err)

@@ -374,12 +374,12 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 			m.writeRepoError(w, r, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符"))
 			return repoInput{}, nil, false
 		}
-		vector := row.VectorEnabled
+		in := repoInput{name: name, url: row.URL, branch: row.Branch, version: row.Version, notesPaths: row.NotesPaths,
+			includePaths: row.IncludePaths, excludePaths: row.ExcludePaths, extensions: row.Extensions, vectorEnabledOmitted: req.VectorEnabled == nil}
 		if req.VectorEnabled != nil {
-			vector = *req.VectorEnabled
+			in.vectorEnabled = *req.VectorEnabled
 		}
-		return repoInput{name: name, url: row.URL, branch: row.Branch, version: row.Version, notesPaths: row.NotesPaths,
-			includePaths: row.IncludePaths, excludePaths: row.ExcludePaths, extensions: row.Extensions, vectorEnabled: vector}, nil, true
+		return in, nil, true
 	}
 	in, err := req.input()
 	if err != nil {

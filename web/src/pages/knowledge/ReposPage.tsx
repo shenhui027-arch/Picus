@@ -347,7 +347,7 @@ function OfflineRenameDialog({ repo, onClose }: { repo: Repo; onClose: () => voi
   const vectorHost = embedding.data?.model_id != null ? embedding.data.host : '';
   const client = useQueryClient();
   const save = useMutation({
-    mutationFn: () => updateOfflineRepo(repo.id, name, vector),
+    mutationFn: () => updateOfflineRepo(repo.id, name, vector === repo.vector_enabled ? undefined : vector),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['knowledge'] });
       onClose();
