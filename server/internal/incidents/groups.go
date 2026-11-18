@@ -61,9 +61,12 @@ type GroupLog struct {
 	Detail     map[string]any `json:"detail"`
 }
 
-// itemColumns read an incident as fusion weighs it, with both times from its latest episode.
-const itemColumns = `i.id, COALESCE(m.group_id, 0), COALESCE(m.source, ''), i.group_key, i.object_kind, i.object, i.service,
-	i.labels, i.severity, i.status, COALESCE(e.started_at, i.started_at) AS began,
+// itemColumns read an incident as fusion weighs it: its service and labels from its latest alert
+// (an incident recorded before a rule named its service still matches it this round), both times
+// from its latest episode.
+const itemColumns = `i.id, COALESCE(m.group_id, 0), COALESCE(m.source, ''), i.group_key, i.object_kind, i.object,
+	COALESCE(NULLIF(a.labels->>'service', ''), NULLIF(a.labels->>'job', ''), i.service),
+	COALESCE(a.labels, i.labels), i.severity, i.status, COALESCE(e.started_at, i.started_at) AS began,
 	CASE WHEN e.started_at IS NULL THEN COALESCE(i.resolved_at, i.closed_at) ELSE e.ended_at END`
 
 func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
@@ -88,7 +91,11 @@ func queryItems(ctx context.Context, q db, rest string, args ...any) ([]*fusionI
 		LEFT JOIN LATERAL (
 			SELECT started_at, ended_at FROM incident_episodes
 			WHERE incident_id = i.id ORDER BY started_at DESC, id DESC LIMIT 1
-		) e ON true `+rest, args...)
+		) e ON true
+		LEFT JOIN LATERAL (
+			SELECT labels FROM incident_alerts
+			WHERE incident_id = i.id ORDER BY starts_at DESC LIMIT 1
+		) a ON true `+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("load fusion items: %w", err)
 	}
@@ -171,8 +178,8 @@ const excludedBy = `x.incident_a = LEAST($1, gm.incident_id) AND x.incident_b = 
 // fuse places an incident just opened or reopened into a fault group: the group of the incident it
 // is most related to in a group with another firing or acknowledged member, or a group of its own.
 // Recently recovered members still provide evidence for an active group. A reopened incident stays
-// where it is while its group is still going on, and always when a person or an investigation put
-// it there. f was made before the transaction took any lock (Service.fuser).
+// where it is while its group is still going on, and always when a person put it there.
+// f was made before the transaction took any lock (Service.fuser).
 func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopened bool) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
 		return fmt.Errorf("lock fault groups: %w", err)
@@ -183,7 +190,7 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopen
 	}
 	self := selfs[0]
 	if self.GroupID != 0 && reopened {
-		if self.Source != SourceAuto {
+		if self.Source == SourceManual {
 			return s.refreshPrimary(ctx, tx, f, self.GroupID)
 		}
 		var active bool
