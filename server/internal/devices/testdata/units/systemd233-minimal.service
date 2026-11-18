@@ -1,0 +1,31 @@
+[Unit]
+Description=Picus Edge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=picus-edge
+Group=picus-edge
+ExecStart=/usr/local/bin/picus-edge run --state-dir /var/lib/picus-edge
+Restart=always
+RestartSec=5
+# Exit status 3 means the platform no longer knows this machine; restarting would not help.
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/picus-edge
+# read-only, not yes: yes replaces /home with an empty directory, so a separate /home partition's usage could not be read.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+# AF_NETLINK is how the network interfaces are listed.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -206,8 +206,10 @@
       "overview": "概况",
       "containers": "容器",
       "events": "事件",
-      "logs": "日志"
-    }
+      "logs": "日志",
+      "metrics": "资源"
+    },
+    "metrics": "最近一小时"
   },
   "container": {
     "init": "init",

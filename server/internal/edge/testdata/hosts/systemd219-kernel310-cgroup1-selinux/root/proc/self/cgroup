@@ -1,0 +1,11 @@
+11:pids:/system.slice/picus-edge.service
+10:memory:/system.slice/picus-edge.service
+9:cpuset:/
+8:cpuacct,cpu:/system.slice/picus-edge.service
+7:devices:/system.slice/picus-edge.service
+6:blkio:/system.slice/picus-edge.service
+5:freezer:/
+4:net_prio,net_cls:/
+3:hugetlb:/
+2:perf_event:/
+1:name=systemd:/system.slice/picus-edge.service

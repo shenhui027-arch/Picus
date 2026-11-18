@@ -253,11 +253,25 @@
     "refresh": "重新整理"
   },
   "metrics": {
-    "title": "指標趨勢",
-    "hint": "來自主機指標採集（hostmetrics），按這台主機的主機名查詢；時間範圍跟隨頁頭。",
+    "title": "主機指標",
+    "containers": "容器指標",
+    "processes": "程序指標",
     "open": "在指標頁開啟",
-    "noPanel": "指標頁沒有提供這張面板",
-    "none": "這段時間沒有 host_name=\"{{host}}\" 的{{metric}}資料"
+    "none": "這段時間沒有{{metric}}資料",
+    "object": {
+      "host": "主機",
+      "container": "容器",
+      "process": "程序",
+      "pod": "Pod"
+    },
+    "unshown": {
+      "absent": "指標資料來源裡沒有{{object}}類指標",
+      "failed": "這次沒能探測指標資料來源，稍後再看",
+      "unmatched": "指標資料來源裡有主機指標，但對不上這台裝置",
+      "ambiguous": "指標資料來源裡有多台主機與這台裝置相近，無法確定是哪一台",
+      "unknown": "主機對應關係這次沒有查全",
+      "notOnHost": "沒有找到這台主機的{{object}}指標"
+    }
   },
   "logs": {
     "title": "日誌",

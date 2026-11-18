@@ -13,7 +13,7 @@ const (
 	// filled with, and a space of an older version is replaced by a new one (see reconcileSpaces).
 	inputVersion = 1
 	// chunkerVersion is the version of the chunking rules. Changing how files are cut into chunks
-	// (chunk.go) means raising it: documents cut by older rules are cut again in the background.
+	// (chunk.go) means raising it. Imported documents pick up the new rules on re-import.
 	chunkerVersion = 3
 	// PDF extraction can change independently of the other formats.
 	pdfChunkerVersion = chunkerVersion + 1

@@ -253,11 +253,25 @@
     "refresh": "Refresh"
   },
   "metrics": {
-    "title": "Metrics",
-    "hint": "From host metrics collection (hostmetrics), queried by this machine's hostname; the range follows the header.",
-    "open": "Open in Metrics",
-    "noPanel": "The metrics page does not offer this panel",
-    "none": "No {{metric}} data with host_name=\"{{host}}\" in this range"
+    "title": "Host metrics",
+    "containers": "Container metrics",
+    "processes": "Process metrics",
+    "open": "Open on the metrics page",
+    "none": "No {{metric}} data in this range",
+    "object": {
+      "host": "host",
+      "container": "container",
+      "process": "process",
+      "pod": "pod"
+    },
+    "unshown": {
+      "absent": "The metrics source has no {{object}} metrics",
+      "failed": "Couldn't probe the metrics source this time",
+      "unmatched": "The metrics source has host metrics, but none match this device",
+      "ambiguous": "Several hosts in the metrics source resemble this device",
+      "unknown": "Matching hosts was incomplete this time",
+      "notOnHost": "No {{object}} metrics found for this host"
+    }
   },
   "logs": {
     "title": "Logs",

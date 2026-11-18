@@ -176,8 +176,7 @@
     },
     "device": "设备",
     "allDevices": "全部设备",
-    "hostmetricsHint": "主机指标采集默认关闭：用 deploy/compose.hostmetrics.yaml 启用后这里会有数据；被管主机的指标将由 Edge 上报。",
-    "noPanels": "还没有指标面板",
+    "noPanels": "指标数据源里没有主机指标",
     "noData": "这段时间没有数据",
     "queryTitle": "查询",
     "queryClose": "关闭查询",
@@ -189,7 +188,32 @@
       "load": "系统负载（1 分钟）",
       "disk_usage": "磁盘使用率",
       "disk_io": "磁盘读写",
-      "network": "网络吞吐"
+      "network": "网络吞吐",
+      "units_failed": "失败的服务单元"
+    },
+    "schemaHint": "按 {{schema}} 的指标出图；主机按指标里的主机标签列出",
+    "objectPanels": {
+      "container": {
+        "cpu": "CPU（核）",
+        "memory": "内存工作集",
+        "memory_limit": "内存占上限",
+        "throttling": "CPU 被限流占比",
+        "oom": "OOM 次数",
+        "fs_usage": "可写层用量"
+      },
+      "pod": {
+        "cpu": "CPU（核）",
+        "memory": "内存工作集",
+        "memory_limit": "内存占上限",
+        "throttling": "CPU 被限流占比",
+        "restarts": "重启次数"
+      },
+      "process": {
+        "cpu": "CPU（核）",
+        "memory": "常驻内存",
+        "fd_ratio": "文件描述符占上限",
+        "threads": "线程数"
+      }
     }
   },
   "logs": {

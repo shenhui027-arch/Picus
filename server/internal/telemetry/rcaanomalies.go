@@ -191,7 +191,7 @@ type rcaMetricQuery struct {
 	queried                 bool
 }
 
-func rcaQueries(scrapes map[string]int) []rcaMetricQuery {
+func rcaQueries(scrapes map[string]int, hostSchema string) []rcaMetricQuery {
 	spanWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["span"]))
 	graphWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["service_graph"]))
 	hostWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["host"]))
@@ -211,16 +211,37 @@ func rcaQueries(scrapes map[string]int) []rcaMetricQuery {
 		{id: "incoming_p99", family: "service_graph", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (server, le) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin)},
 		{id: "instances", family: "span", query: fmt.Sprintf(`group by (service, service_instance_id) (traces_spanmetrics_calls_total{%s,service_instance_id!=""})`, serverKinds)},
 		{id: "hosts", family: "span", query: fmt.Sprintf(`group by (service, host_name) (traces_spanmetrics_calls_total{%s,host_name!=""})`, serverKinds)},
-		{id: "cpu_used", family: "host", query: fmt.Sprintf(`sum by (host_name) (rate(system_cpu_time_seconds_total{state!="idle"}[%s]))`, hostWin)},
-		{id: "cpu_total", family: "host", query: fmt.Sprintf(`sum by (host_name) (rate(system_cpu_time_seconds_total[%s]))`, hostWin)},
-		{id: "memory_used", family: "host", query: `sum by (host_name) (system_memory_usage_bytes{state="used"})`},
-		{id: "memory_total", family: "host", query: `sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})`},
-		{id: "filesystem_used", family: "host", query: `sum by (host_name) (system_filesystem_usage_bytes{state="used"})`},
-		{id: "filesystem_total", family: "host", query: `sum by (host_name) (system_filesystem_usage_bytes)`},
-		{id: "connections_used", family: "application", query: `sum by (service_name) (db_client_connections_usage{state="used"})`},
-		{id: "connections_max", family: "application", query: `sum by (service_name) (db_client_connections_max)`},
-		{id: "process_memory", family: "application", query: `sum by (service_name) (process_memory_usage_bytes)`},
 	}
+	switch hostSchema {
+	case "otel_hostmetrics":
+		queries = append(queries,
+			rcaMetricQuery{id: "cpu_used", family: "host", query: fmt.Sprintf(`sum by (host_name) (rate(system_cpu_time_seconds_total{state!="idle"}[%s]))`, hostWin)},
+			rcaMetricQuery{id: "cpu_total", family: "host", query: fmt.Sprintf(`sum by (host_name) (rate(system_cpu_time_seconds_total[%s]))`, hostWin)},
+			rcaMetricQuery{id: "memory_used", family: "host", query: `sum by (host_name) (system_memory_usage_bytes{state="used"})`},
+			rcaMetricQuery{id: "memory_total", family: "host", query: `sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})`},
+			rcaMetricQuery{id: "filesystem_used", family: "host", query: `sum by (host_name) (system_filesystem_usage_bytes{state="used"})`},
+			rcaMetricQuery{id: "filesystem_total", family: "host", query: `sum by (host_name) (system_filesystem_usage_bytes{state=~"used|free"})`},
+		)
+	case "node_exporter":
+		byHost := func(expr string) string {
+			return `sum by (host_name) (label_replace((` + expr + `) * on (instance) group_left (nodename) ` +
+				`topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))`
+		}
+		fs := `{` + nodeFilesystemFilter + `}`
+		queries = append(queries,
+			rcaMetricQuery{id: "cpu_used", family: "host", query: byHost(fmt.Sprintf(`rate(node_cpu_seconds_total{mode!="idle"}[%s])`, hostWin))},
+			rcaMetricQuery{id: "cpu_total", family: "host", query: byHost(fmt.Sprintf(`rate(node_cpu_seconds_total[%s])`, hostWin))},
+			rcaMetricQuery{id: "memory_used", family: "host", query: byHost(`node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes`)},
+			rcaMetricQuery{id: "memory_total", family: "host", query: byHost(`node_memory_MemTotal_bytes`)},
+			rcaMetricQuery{id: "filesystem_used", family: "host", query: byHost(`node_filesystem_size_bytes` + fs + ` - node_filesystem_avail_bytes` + fs)},
+			rcaMetricQuery{id: "filesystem_total", family: "host", query: byHost(`node_filesystem_size_bytes` + fs)},
+		)
+	}
+	queries = append(queries,
+		rcaMetricQuery{id: "connections_used", family: "application", query: `sum by (service_name) (db_client_connections_usage{state="used"})`},
+		rcaMetricQuery{id: "connections_max", family: "application", query: `sum by (service_name) (db_client_connections_max)`},
+		rcaMetricQuery{id: "process_memory", family: "application", query: `sum by (service_name) (process_memory_usage_bytes)`},
+	)
 	for i := range queries {
 		queries[i].rateWindowSeconds = max(rcaRateWindowSeconds, rcaRateScrapes*scrapes[queries[i].family])
 	}
@@ -244,6 +265,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), rcaMetricsTimeout)
 	defer cancel()
+	var hostSchema string
 	families := []struct {
 		id, name, selector, labels string
 		scrape                     int
@@ -252,7 +274,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}{
 		{id: "span", name: "Span 指标", selector: fmt.Sprintf(`traces_spanmetrics_calls_total{%s}`, serverKinds), labels: "service"},
 		{id: "service_graph", name: "服务图", selector: "traces_service_graph_request_total", labels: "client, server"},
-		{id: "host", name: "主机资源", selector: "system_cpu_time_seconds_total", labels: "host_name"},
+		{id: "host", name: "主机资源"},
 		{id: "application", name: "应用资源", selector: `{__name__=~"db_client_connections_usage|process_memory_usage_bytes"}`, labels: "service_name"},
 	}
 	group := new(errgroup.Group)
@@ -260,12 +282,47 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	for i := range families {
 		group.Go(func() error {
 			family := &families[i]
-			// Aggregate by source before the subquery to avoid per-series probe cardinality.
-			query := fmt.Sprintf(`max by (%s) (timestamp(%s))[%s:%s]`, family.labels, family.selector,
-				promDuration(rcaScrapeProbeSeconds), promDuration(rcaScrapeProbeStepSeconds))
-			probe, warnings, probeErr := prom.Query(ctx, query, fault.start)
+			probeAt := fault.start
+			var query string
+			if family.id == "host" {
+				// Probe both schemas in one request, with distinct source labels and a bounded grid.
+				seconds := fault.seconds()
+				step := max(rcaScrapeProbeStepSeconds, (seconds+rcaMaxSeriesPoints-2)/(rcaMaxSeriesPoints-1))
+				// Align the final subquery evaluation to the last millisecond inside the fault window.
+				end := fault.end.Add(-time.Nanosecond).UnixMilli()
+				offset := end % (int64(step) * 1000)
+				probeAt = time.UnixMilli(end - offset)
+				var shift string
+				if offset != 0 {
+					shift = fmt.Sprintf(" offset -%dms", offset)
+				}
+				query = fmt.Sprintf(`((max by (instance) (timestamp(node_cpu_seconds_total{instance!=""}%s)) or `+
+					`max by (host_name) (timestamp(system_cpu_time_seconds_total{host_name!=""}%s))) >= %.6f)[%s:%s]`,
+					shift, shift, float64(fault.start.UnixMicro())/1e6, promDuration(seconds), promDuration(step))
+			} else {
+				// Aggregate by source before the subquery to avoid per-series probe cardinality.
+				query = fmt.Sprintf(`max by (%s) (timestamp(%s))[%s:%s]`, family.labels, family.selector,
+					promDuration(rcaScrapeProbeSeconds), promDuration(rcaScrapeProbeStepSeconds))
+			}
+			probe, warnings, probeErr := prom.Query(ctx, query, probeAt)
 			family.err, family.warnings = probeErr, []string(warnings)
 			if matrix, ok := probe.(model.Matrix); ok {
+				if family.id == "host" {
+					var node, otel model.Matrix
+					for _, stream := range matrix {
+						if stream.Metric["instance"] != "" {
+							node = append(node, stream)
+						} else if stream.Metric["host_name"] != "" {
+							otel = append(otel, stream)
+						}
+					}
+					switch {
+					case len(node) > 0:
+						hostSchema, matrix = "node_exporter", node
+					case len(otel) > 0:
+						hostSchema, matrix = "otel_hostmetrics", otel
+					}
+				}
 				family.scrape = rcaScrapeInterval(matrix)
 			}
 			return nil
@@ -276,6 +333,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	scrape := 0
 	var probeNotes, probeMissing []string
 	var firstProbeErr error
+	var hostMissing string
 	probeFailures := 0
 	for _, family := range families {
 		for _, warning := range family.warnings {
@@ -287,6 +345,12 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			// Other 4xx responses are ErrClient even though the shared classifier exposes them as 502.
 			if status >= http.StatusBadRequest && status < http.StatusInternalServerError ||
 				errors.As(family.err, &promErr) && promErr.Type == v1.ErrClient {
+				if family.id == "host" {
+					hostMissing = "主机指标探测被后端拒绝：" + message
+					probeNotes = append(probeNotes, hostMissing)
+					probeMissing = append(probeMissing, hostMissing)
+					continue
+				}
 				family.scrape = rcaDefaultScrapeSeconds
 				probeNotes = append(probeNotes, fmt.Sprintf("%s采样间隔探测被后端拒绝，已回退默认 %d 秒", family.name, rcaDefaultScrapeSeconds))
 			} else {
@@ -295,10 +359,17 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 				}
 				probeFailures++
 				note := family.name + "采样间隔探测失败，已跳过该指标族：" + message
+				if family.id == "host" {
+					hostMissing = note
+				}
 				probeNotes = append(probeNotes, note)
 				probeMissing = append(probeMissing, note)
 				continue
 			}
+		} else if family.id == "host" && hostSchema == "" {
+			hostMissing = "故障时段的指标里没有主机指标"
+			probeMissing = append(probeMissing, hostMissing)
+			continue
 		} else if family.scrape == 0 {
 			family.scrape = rcaDefaultScrapeSeconds
 			probeNotes = append(probeNotes, fmt.Sprintf("%s采样间隔探测没有结果或不同采样时刻不足 %d 个，已回退到默认 %d 秒并继续查询", family.name, rcaMinScrapeSamples, rcaDefaultScrapeSeconds))
@@ -328,7 +399,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if baseline < rcaBaselineDuration {
 		body.Budget.Incomplete = append(body.Budget.Incomplete, fmt.Sprintf("保留完整故障窗，基线从 60 分钟缩短至 %.1f 分钟", fault.start.Sub(span.start).Minutes()))
 	}
-	queries := rcaQueries(scrapes)
+	queries := rcaQueries(scrapes, hostSchema)
 	group = new(errgroup.Group)
 	group.SetLimit(rcaMetricConcurrency)
 	for i := range queries {
@@ -435,7 +506,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if ctx.Err() != nil {
 		body.Budget.Incomplete = append(body.Budget.Incomplete, "指标查询达到总超时，未取得的信号保持缺失")
 	}
-	m.assembleRCAAnomalies(&body, queries, graph, span, fault, alert)
+	m.assembleRCAAnomalies(&body, queries, graph, span, fault, alert, hostMissing)
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
@@ -618,7 +689,7 @@ func rcaNames(set map[string]bool) []string {
 }
 
 // Rate-based observations retain their smoothing lag so propagation comparisons allow for delayed detection.
-func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaMetricQuery, graph []RCAEdge, span, fault timeRange, alert string) {
+func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaMetricQuery, graph []RCAEdge, span, fault timeRange, alert, hostMissing string) {
 	byID := map[string]*rcaMetricQuery{}
 	series := map[string]rcaObjectSeries{}
 	names, own := map[string]bool{}, map[string]bool{}
@@ -869,6 +940,9 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			return metric(name, numeratorID, title, rca.MetricSaturation)
 		}
 		a, b := byID[numeratorID], byID[denominatorID]
+		if a == nil {
+			return rcaMissingMetric(title, rca.MetricSaturation, "", hostMissing)
+		}
 		query := "(" + a.query + ") / (" + b.query + ")"
 		s := rcaRatio(series[numeratorID][name], series[denominatorID][name])
 		for _, q := range []*rcaMetricQuery{a, b} {

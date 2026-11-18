@@ -66,9 +66,6 @@ const (
 	journalRetryMax = time.Minute
 )
 
-// journalDirs are the only places journalctl and systemctl are looked for (not PATH).
-var journalDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
-
 // journalEntry is the part of one `journalctl -o json` line the watcher reads. journalctl writes
 // every field as a string; a field holding non-UTF-8 bytes comes as an array of numbers, which
 // Message tolerates (MESSAGE is the only field where that happens in practice).
@@ -443,12 +440,12 @@ type unitDetails struct {
 	ports    []uint16 // TCP ports MainPID listens on
 }
 
-// showUnit runs `systemctl show <unit> -p NRestarts -p MainPID` (fixed program from journalDirs,
+// showUnit runs `systemctl show <unit> -p NRestarts -p MainPID` (fixed program resolved by Host,
 // LANG=C, a short deadline) and looks up the TCP ports MainPID listens on (gopsutil, as the topology
 // collector does). Errors leave the fields empty.
 func showUnit(ctx context.Context, unit string) unitDetails {
 	details := unitDetails{}
-	path := journalProgram("systemctl")
+	path := theHost().Program("systemctl")
 	if path == "" {
 		return details
 	}
@@ -492,29 +489,29 @@ func showUnit(ctx context.Context, unit string) unitDetails {
 
 // systemdObserver says whether the journal can be followed here: unsupported_os off Linux,
 // not_applicable without systemd (/run/systemd/system is not a directory), journal_missing without
-// journalctl in journalDirs, journal_denied when system.journal exists under /var/log/journal/* or
+// journalctl, journal_denied when system.journal exists under /var/log/journal/* or
 // /run/log/journal/* but none of them can be opened for reading, or when a journalctl probe cannot
 // read any service-manager entries. Detail names the first unreadable file or the probe's first
 // stderr line (its exit status when stderr is empty). Hooks reports whether
 // /etc/systemd/system/service.d/picus-restart-hook.conf or any
 // /etc/systemd/system/*.service.d/picus-restart-hook.conf exists.
-func systemdObserver() edgeproto.RestartObserver {
-	o := edgeproto.RestartObserver{Form: edgeproto.FormSystemd}
-	if runtime.GOOS != "linux" {
+func (h *Host) systemdObserver() JournalInfo {
+	o := JournalInfo{}
+	if runtime.GOOS != "linux" && h.env.root == "" {
 		o.Reason = edgeproto.ObserverUnsupportedOS
 		return o
 	}
-	if st, err := os.Stat("/run/systemd/system"); err != nil || !st.IsDir() {
+	if st, err := os.Stat(h.env.root + "/run/systemd/system"); err != nil || !st.IsDir() {
 		o.Reason = edgeproto.ObserverNotApplicable
 		return o
 	}
 	for _, pattern := range []string{"/etc/systemd/system/service.d/picus-restart-hook.conf", "/etc/systemd/system/*.service.d/picus-restart-hook.conf"} {
-		files, _ := filepath.Glob(pattern)
+		files, _ := filepath.Glob(h.env.root + pattern)
 		if len(files) > 0 {
 			o.Hooks = true
 		}
 	}
-	path := journalProgram("journalctl")
+	path := h.Program("journalctl")
 	if path == "" {
 		o.Reason, o.Detail = edgeproto.ObserverJournalMissing, "找不到 journalctl"
 		return o
@@ -522,7 +519,7 @@ func systemdObserver() edgeproto.RestartObserver {
 	found, readable := false, false
 	unreadable := ""
 	for _, pattern := range []string{"/var/log/journal/*/system.journal", "/run/log/journal/*/system.journal"} {
-		files, _ := filepath.Glob(pattern)
+		files, _ := filepath.Glob(h.env.root + pattern)
 		for _, file := range files {
 			found = true
 			if f, err := os.Open(file); err == nil {
@@ -537,11 +534,13 @@ func systemdObserver() edgeproto.RestartObserver {
 		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, unreadable
 		return o
 	}
+	if h.env.run == nil {
+		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, "看不到系统服务的日志"
+		return o
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "-q", "-n", "1", "-o", "json", "--no-pager", "_PID=1")
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
-	data, err := cmd.Output()
+	data, err := h.env.run(ctx, []string{h.env.root + path, "-q", "-n", "1", "-o", "json", "--no-pager", "_PID=1"})
 	if err != nil {
 		o.Reason, o.Detail = edgeproto.ObserverJournalDenied, err.Error()
 		var exit *exec.ExitError
@@ -607,7 +606,7 @@ func selfUnit() string {
 	return ""
 }
 
-// watchJournal follows the journal until ctx ends. It reports systemdObserver(); without journal
+// watchJournal follows the journal until ctx ends. It reports the Host's journal state; without journal
 // access it reports the Edge's downtime as a systemd gap and runs watchUnits instead. It returns
 // without watching when systemd is absent or unsupported. It atomically writes the chosen mode and
 // unreadable-journal reason to journal.json (0600) in the store's state directory when one is set,
@@ -633,7 +632,13 @@ func selfUnit() string {
 // to this recorded set are saved immediately so removal checks survive an Edge restart.
 // Records for the Edge's own systemd unit are marked Self before buffering.
 func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev restartState, log *slog.Logger) {
-	o := systemdObserver()
+	h := theHost()
+	j := h.RefreshJournal(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	o := edgeproto.RestartObserver{Form: edgeproto.FormSystemd, Observable: j.Observable,
+		Mode: j.Mode, Reason: j.Reason, Detail: j.Detail, Hooks: j.Hooks}
 	mode := o.Mode
 	if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {
 		mode = "properties"
@@ -659,11 +664,17 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 			if err := tmp.Close(); err != nil {
 				return err
 			}
+			if ctx.Err() != nil {
+				return nil
+			}
 			return os.Rename(tmp.Name(), filepath.Join(dir, "journal.json"))
 		}()
 		if err != nil {
 			log.Warn("保存系统日志检查结果失败", "error", err)
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	l.observe(o)
 	if !o.Observable {
@@ -679,7 +690,7 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 		return
 	}
 	from := prev.resumeFrom()
-	path := journalProgram("journalctl")
+	path := h.Program("journalctl")
 	started := time.Now().UTC()
 	self := ""
 	if executable, err := os.Executable(); err == nil {
@@ -947,16 +958,6 @@ func restartResult(result string) string {
 	default:
 		return edgeproto.ReasonUnknown
 	}
-}
-
-func journalProgram(name string) string {
-	for _, dir := range journalDirs {
-		path := filepath.Join(dir, name)
-		if st, err := os.Stat(path); err == nil && !st.IsDir() && st.Mode()&0111 != 0 {
-			return path
-		}
-	}
-	return ""
 }
 
 // restartStreamLine drains oversized lines so the next event remains readable.

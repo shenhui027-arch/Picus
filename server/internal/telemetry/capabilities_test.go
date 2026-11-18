@@ -97,7 +97,7 @@ func TestHostsSharingAShortNameAreAmbiguous(t *testing.T) {
 		{Metric: model.Metric{"nodename": "web.prod.example", "instance": "10.0.1.1:9100"}},
 		{Metric: model.Metric{"nodename": "web.test.example", "instance": "10.0.2.1:9100"}},
 	}
-	got := bindHosts([]devices.Device{{ID: 1, Name: "web", Facts: edgeproto.HostFacts{Hostname: "web"}}}, hosts, nil, "instance", false)
+	got := bindHosts([]devices.Device{{ID: 1, Name: "web", Facts: edgeproto.HostFacts{Hostname: "web"}}}, hosts, nil, "instance", false, nil, nil)
 	if len(got) != 1 || got[0].State != "ambiguous" || got[0].Label != "" {
 		t.Fatalf("binding: %+v", got)
 	}

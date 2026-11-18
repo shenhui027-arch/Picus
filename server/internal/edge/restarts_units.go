@@ -148,7 +148,7 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 // unitsGone confirms missing units and optionally reads which requested units are running.
 // A failed batch discards the whole result.
 func unitsGone(ctx context.Context, units []string, running ...*map[string]edgeproto.RestartRunning) []string {
-	path := journalProgram("systemctl")
+	path := theHost().Program("systemctl")
 	if path == "" {
 		return nil
 	}
@@ -358,7 +358,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		m.units[id] = unit
 		l.add(record)
 	}
-	path := journalProgram("systemctl")
+	path := theHost().Program("systemctl")
 	read := func(args ...string) ([]byte, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()

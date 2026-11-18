@@ -5,7 +5,6 @@ package knowledge
 // documents whose original fails to parse again, and the passage shown for a title-only match.
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -233,99 +232,6 @@ func TestSpacesKeptForTheirWindow(t *testing.T) {
 	}
 }
 
-// An original that fails to parse when the chunker changes keeps its chunks and is tried again
-// later (not on every pass); after three failures it is shown to the admin instead.
-func TestRechunkFailureIsRetriedThenShown(t *testing.T) {
-	e := newVectorEnv(t)
-	ctx := t.Context()
-	e.upload("operator", sampleDocs[1:2], nil)
-	chunks := e.count(`SELECT count(*) FROM knowledge_chunks`)
-	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = 0, format = 'pdf', original = 'not a pdf'::bytea`); err != nil {
-		t.Fatal(err)
-	}
-	for attempt := 1; attempt <= 3; attempt++ {
-		if more, err := e.module.rechunkDocument(ctx); err != nil || !more {
-			t.Fatalf("attempt %d: more %v, %v", attempt, more, err)
-		}
-		if more, err := e.module.rechunkDocument(ctx); err != nil || more {
-			t.Fatalf("attempt %d: retried at once (more %v, %v)", attempt, more, err)
-		}
-		e.module.rechunkMu.Lock()
-		clear(e.module.rechunkRetryAt) // a day later, or a restart
-		e.module.rechunkMu.Unlock()
-		if e.count(`SELECT count(*) FROM knowledge_chunks`) != chunks {
-			t.Fatal("a failed parse lost the document's chunks")
-		}
-		marked := e.count(`SELECT count(*) FROM knowledge_documents WHERE chunker_version = $1`, pdfChunkerVersion)
-		if (attempt < 3) != (marked == 0) {
-			t.Fatalf("attempt %d: marked current %d", attempt, marked)
-		}
-	}
-	var status struct {
-		Errors []struct {
-			Error string `json:"error"`
-		} `json:"errors"`
-	}
-	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
-	if len(status.Errors) == 0 || !strings.Contains(status.Errors[len(status.Errors)-1].Error, "重切") {
-		t.Fatalf("the failure is not shown: %+v", status.Errors)
-	}
-}
-
-// A document whose re-cut the database refuses is counted and skipped like one that fails to
-// parse: the documents after it are still re-cut, and it keeps the chunks it had.
-func TestRechunkWriteFailureDoesNotHoldUpTheQueue(t *testing.T) {
-	e := newVectorEnv(t)
-	ctx := t.Context()
-	e.upload("operator", []testFile{
-		{"a/first.md", "# 第一篇\n\n参见[第二篇](second.md)。\n"},
-		{"a/second.md", "# 第二篇\n\n正文。\n"},
-	}, nil)
-	chunks := e.count(`SELECT count(*) FROM knowledge_chunks`)
-	rechunkAll := func() {
-		t.Helper()
-		for {
-			more, err := e.module.rechunkDocument(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !more {
-				break
-			}
-		}
-	}
-	// A document imported before links were kept gets them from the re-cut.
-	if _, err := e.pool.Exec(ctx, `DELETE FROM knowledge_links`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = $1`, chunkerVersion-1); err != nil {
-		t.Fatal(err)
-	}
-	rechunkAll()
-	if e.count(`SELECT count(*) FROM knowledge_links WHERE target_id IS NOT NULL`) != 1 {
-		t.Fatal("the re-cut did not store the older document's link")
-	}
-
-	if _, err := e.pool.Exec(ctx, `
-		CREATE FUNCTION refuse_links() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
-		CREATE TRIGGER refuse_links BEFORE INSERT ON knowledge_links FOR EACH ROW EXECUTE FUNCTION refuse_links();
-		UPDATE knowledge_documents SET chunker_version = 0`); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = e.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS refuse_links ON knowledge_links; DROP FUNCTION IF EXISTS refuse_links()`)
-	})
-	rechunkAll()
-	// The first document (it has a link) failed once and waits; the second went through.
-	if e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'a/second.md' AND chunker_version = $1`, chunkerVersion) != 1 ||
-		e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'a/first.md' AND chunker_version = 0 AND rechunk_failures = 1`) != 1 {
-		t.Fatal("the refused document held up the one after it, or was not counted")
-	}
-	if e.count(`SELECT count(*) FROM knowledge_chunks`) != chunks || e.count(`SELECT count(*) FROM knowledge_links`) != 1 {
-		t.Fatal("a refused re-cut lost the document's chunks or links")
-	}
-}
-
 // A match on the title alone shows (and reranks) a passage with text, not the empty heading chunk
 // at the top of the document.
 func TestTitleMatchShowsAPassage(t *testing.T) {
@@ -428,14 +334,12 @@ func TestRefusedSwitchSaysWhy(t *testing.T) {
 	}
 }
 
-// The background re-cut after an upgrade: an imported document keeps its line numbers, a format
-// without lines stores none, and a repository's files are left as their sync wrote them.
-func TestRecutKeepsLinesAndLeavesRepositoryFiles(t *testing.T) {
+// The background job advances repository document versions without changing their chunks.
+func TestRepositoryVersionUpdateKeepsChunks(t *testing.T) {
 	e := newVectorEnv(t)
 	ctx := t.Context()
 	e.upload("operator", []testFile{
 		{"sop/lines.md", "# 巡检\n\n## 磁盘\n\n先看使用率。\n\n## 内存\n\n再看内存。\n"},
-		{"notes/plain.txt", "一段没有行号的纯文本。\n"},
 	}, nil)
 	in, err := repoRequest{Name: "docs", URL: "https://git.example.com/docs.git", Branch: "main"}.input()
 	if err != nil {
@@ -481,19 +385,12 @@ func TestRecutKeepsLinesAndLeavesRepositoryFiles(t *testing.T) {
 			break
 		}
 	}
-	if n := e.count(`SELECT count(*) FROM knowledge_documents WHERE chunker_version <> $1`, chunkerVersion); n != 0 {
-		t.Fatalf("%d documents left at an old version", n)
-	}
-	if n := e.count(`SELECT count(*) FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		WHERE d.path = 'sop/lines.md' AND (c.start_line IS NULL OR c.start_line < 1 OR c.end_line < c.start_line)`); n != 0 {
-		t.Fatalf("%d re-cut Markdown chunks without their lines", n)
-	}
-	if n := e.count(`SELECT count(*) FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		WHERE d.path = 'notes/plain.txt' AND (c.start_line IS NOT NULL OR c.end_line IS NOT NULL)`); n != 0 {
-		t.Fatalf("%d plain-text chunks with a line 0", n)
+	if e.count(`SELECT count(*) FROM knowledge_documents WHERE repo_id IS NOT NULL AND chunker_version = $1`, chunkerVersion) != 1 ||
+		e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'sop/lines.md' AND chunker_version = 0`) != 1 {
+		t.Fatal("the job did not exclusively advance the repository version")
 	}
 	if after := repoChunks(); strings.Join(after, "\n") != strings.Join(before, "\n") {
-		t.Fatalf("the re-cut changed a repository's chunks:\n%v\n%v", before, after)
+		t.Fatalf("the version update changed a repository's chunks:\n%v\n%v", before, after)
 	}
 }
 

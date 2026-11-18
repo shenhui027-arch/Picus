@@ -100,13 +100,15 @@ type serverConfig struct {
 // fingerprint binds calls to connection settings. Rotating a token invalidates pending approvals,
 // so those calls must be proposed again.
 func (c serverConfig) fingerprint() string {
+	headers := c.Creds.Headers
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	encodedHeaders, _ := json.Marshal(headers) // JSON sorts map keys.
+	headerSum := sha256.Sum256(encodedHeaders)
 	settings := map[string]any{
 		"transport": c.Transport, "url": c.URL, "command": c.Command, "args": c.Args, "env": c.Creds.Env,
-	}
-	if len(c.Creds.Headers) > 0 {
-		headers, _ := json.Marshal(c.Creds.Headers) // JSON sorts map keys.
-		headerSum := sha256.Sum256(headers)
-		settings["headers"] = hex.EncodeToString(headerSum[:])
+		"headers": hex.EncodeToString(headerSum[:]),
 	}
 	canonical, _ := json.Marshal(settings)
 	sum := sha256.Sum256(canonical)

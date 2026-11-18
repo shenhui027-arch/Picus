@@ -14,6 +14,10 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 
 func probePty(cfg TerminalConfig) error { return nil }
 
+func shellLang(string) string { return "" }
+
+func hostThreadCaps() (CapInfo, error) { return CapInfo{}, nil }
+
 // ClearInheritableCaps has nothing to do where there are no Linux capabilities.
 func ClearInheritableCaps() error { return nil }
 
