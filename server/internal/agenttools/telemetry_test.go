@@ -357,3 +357,35 @@ func TestServiceOverviewSingleServiceAndMiss(t *testing.T) {
 	_, err := run(t, newFake(map[string]reply{servicesAPI: ok(servicesBody)}), nil, "get_service_overview", `{"service":"nope"}`)
 	wantUserError(t, err, "没有找到服务「nope」，当前发现的服务和组件有：checkout、payments、search、db-exporter、batch、timerd、node")
 }
+
+// A state series gets the exact points around each change, which even sampling may miss; a value
+// that keeps varying gets none.
+func TestPromQLRangeGivesTheChangesOfAState(t *testing.T) {
+	start := testNow.Add(-30 * time.Minute).Unix()
+	points := make([]string, 120)
+	for i := range points {
+		v := 1
+		if i >= 37 && i < 58 {
+			v = 0
+		}
+		points[i] = fmt.Sprintf("[%d,%d]", (start+int64(i)*15)*1000, v)
+	}
+	state := fmt.Sprintf(`{"labels":{"channel":"a"},"points":[%s]}`, strings.Join(points, ","))
+	f := newFake(map[string]reply{promRange: ok(`{"items":[` + state + `,` + rampSeries(`{"service":"checkout"}`, start, 120) + `],"total":2,"step":15,"warnings":[]}`)})
+	_, out := mustRun(t, f, "query_promql", `{"query":"replica_io_running","lookback_minutes":30}`)
+	series := asList(t, out["series"])
+	changes := asList(t, asMap(t, series[0])["changes"])
+	at := func(i int) string { return time.Unix(start+int64(i)*15, 0).In(testNow.Location()).Format(time.RFC3339) }
+	want := [][2]any{{at(36), float64(1)}, {at(37), float64(0)}, {at(57), float64(0)}, {at(58), float64(1)}}
+	if len(changes) != len(want) {
+		t.Fatalf("changes = %v", changes)
+	}
+	for i, w := range want {
+		if c := asList(t, changes[i]); c[0] != w[0] || c[1] != w[1] {
+			t.Fatalf("change %d = %v, want %v", i, c, w)
+		}
+	}
+	if _, ok := asMap(t, series[1])["changes"]; ok {
+		t.Fatal("a varying series got changes")
+	}
+}

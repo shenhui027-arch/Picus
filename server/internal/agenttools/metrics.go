@@ -40,6 +40,8 @@ func (t *toolset) queryPromQL() agent.Tool {
 		brief("要看指标随时间怎么变或某一时刻的值时用：执行 PromQL，返回各序列的统计值和抽样点。", agent.RoleAssistant, agent.RoleInvestigation),
 		"查询 Prometheus 指标。返回匹配的时间序列：范围查询时每条序列给出标签、点数、首值、末值、最小、最大、平均值和按时间均匀抽取的若干点（最多 30 个，带时间）；"+
 			"序列很多时只详细列出前 10 条并写明总数。结果会回显实际查询的时间窗口，写结论时请引用它。"+
+			"范围查询中只取少数几个值的状态类序列（如运行 1、停止 0）另有 changes，按时间给出每次取值变化前后的相邻有效点，断开处在两点之间用 null 标记。超过 20 处保留最早和最近各 10 处，中间用「…」标出省略数量，缩小时间窗重查可看全。判断状态的起止时间要用这些样本界定，别用告警开始时间或单个点。"+
+			"count by 等聚合结果可用于发现指标，判断指标值要查原始序列。"+
 			"何时用：看某个服务或主机的 CPU、内存、请求量、错误率、延迟随时间怎么变，或确认某个时刻的当前值。"+
 			"参数：query 必填；默认查最近 60 分钟的范围（lookback_minutes 改长度，或用 start/end 指定 RFC3339 时间）；instant=true 只取一个时刻的值。"+
 			"没有数据不等于出错：可能是指标名或标签不对、这段时间没有采集到。查询语法错误或 Prometheus 连不上时会返回原因，请按原因调整。"+
@@ -101,7 +103,7 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	}
 	var latestMax *float64
 	for i, item := range resp.Items {
-		view := t.describeSeries(item.Labels, item.Points)
+		view := t.describeSeries(item.Labels, item.Points, resp.Step)
 		if view.lastValue != nil && (latestMax == nil || *view.lastValue > *latestMax) {
 			latestMax = view.lastValue
 		}
@@ -216,6 +218,7 @@ type seriesView struct {
 	Max        any               `json:"max,omitempty"`
 	Avg        any               `json:"avg,omitempty"`
 	Samples    [][2]any          `json:"samples,omitempty"`
+	Changes    [][2]any          `json:"changes,omitempty"`
 }
 
 type describedSeries struct {
@@ -223,22 +226,23 @@ type describedSeries struct {
 	lastValue *float64
 }
 
-func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64) describedSeries {
+func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64, step int) describedSeries {
 	if labels == nil {
 		labels = map[string]string{}
 	}
 	view := seriesView{Labels: labels, Points: len(points)}
 	type sample struct {
+		index int
 		ms    float64
 		value float64
 	}
 	valid := make([]sample, 0, len(points))
-	for _, p := range points {
+	for i, p := range points {
 		if p[0] == nil || p[1] == nil || math.IsNaN(*p[1]) || math.IsInf(*p[1], 0) {
 			view.NullPoints++
 			continue
 		}
-		valid = append(valid, sample{*p[0], *p[1]})
+		valid = append(valid, sample{index: i, ms: *p[0], value: *p[1]})
 	}
 	described := describedSeries{seriesView: view}
 	if len(valid) == 0 {
@@ -247,6 +251,43 @@ func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64)
 	lo, hi, sum := valid[0].value, valid[0].value, 0.0
 	for _, s := range valid {
 		lo, hi, sum = math.Min(lo, s.value), math.Max(hi, s.value), sum+s.value
+	}
+	// A state (up/down, running/stopped: a few distinct values) gets the exact points around each
+	// change and each gap, which even sampling may miss; a value that keeps varying does not.
+	const maxChangesShown, maxStates = 20, 4
+	stepMS := float64(step) * 1000
+	gap := func(prev, next sample) bool {
+		return next.index > prev.index+1 || (step > 0 && next.ms-prev.ms > 1.5*stepMS)
+	}
+	states := map[float64]bool{}
+	for _, s := range valid {
+		states[s.value] = true
+	}
+	var changeIndexes []int
+	for i := 1; i < len(valid) && len(states) <= maxStates; i++ {
+		if prev, next := valid[i-1], valid[i]; prev.value != next.value || gap(prev, next) {
+			changeIndexes = append(changeIndexes, i)
+		}
+	}
+	half := maxChangesShown / 2
+	omitted := len(changeIndexes) - maxChangesShown
+	if omitted > 0 {
+		changeIndexes = append(changeIndexes[:half], changeIndexes[len(changeIndexes)-half:]...)
+	}
+	for j, i := range changeIndexes {
+		if omitted > 0 && j == half {
+			described.Changes = append(described.Changes, [2]any{"…", fmt.Sprintf("省略 %d 处变化或断开，缩小时间窗重查可看全", omitted)})
+		}
+		prev, next := valid[i-1], valid[i]
+		described.Changes = append(described.Changes, [2]any{t.formatMillis(prev.ms), prev.value})
+		if gap(prev, next) {
+			gapMS := prev.ms + stepMS
+			if missingMS := points[prev.index+1][0]; next.index > prev.index+1 && missingMS != nil {
+				gapMS = *missingMS
+			}
+			described.Changes = append(described.Changes, [2]any{t.formatMillis(gapMS), nil})
+		}
+		described.Changes = append(described.Changes, [2]any{t.formatMillis(next.ms), next.value})
 	}
 	first, last := valid[0].value, valid[len(valid)-1].value
 	described.First, described.Last = number(first), number(last)
