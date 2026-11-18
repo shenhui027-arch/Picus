@@ -91,6 +91,8 @@ export interface KnowledgeDocument {
   updated_at: string;
   imported_at: string;
   imported_by: string;
+  /** Changes with every new content; a citation carries the one it quoted. */
+  version: string;
   needs_review: boolean;
   /** The incident a case was written from (its postmortem); null for every other document. */
   incident_id: number | null;

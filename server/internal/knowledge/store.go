@@ -573,8 +573,8 @@ type docHit struct {
 	score      float32 // the best rank among the document's matching chunks
 }
 
-// rankedPage preserves SQL order and counts every type within the source scope, regardless of
-// the type filter. A nil ranking limit returns all candidates for fusion.
+// rankedPage preserves SQL order and counts matches in the search scope.
+// A nil ranking limit returns all candidates for fusion.
 type rankedPage struct {
 	hits     []docHit // this page, in order
 	total    int      // documents passing the type filter
@@ -612,7 +612,7 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 			  FROM knowledge_chunks c
 			  JOIN knowledge_documents d ON d.id = c.document_id
 			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q, $15::tsquery AS all_q) q
-			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+`
+			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+` AND ($12::text = '' OR d.doc_type = $12)
 			 GROUP BY c.document_id, d.doc_type, d.updated_at
 		), held AS (
 			SELECT *, bit_count(mask::bit(32)) AS keywords FROM matched WHERE mask <> 0
@@ -623,17 +623,15 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 		), kept AS (
 			SELECT * FROM held, coverage
 			 WHERE keywords = $11 OR NOT complete AND keywords * 2 >= found
-		), filtered AS (
-			SELECT * FROM kept WHERE $12::text = '' OR doc_type = $12
 		), page AS (
-			SELECT * FROM filtered
+			SELECT * FROM kept
 			 ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC
 			 LIMIT $13 OFFSET $14
 		)
 		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
 		       coalesce(array_agg(score ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
 		       coalesce(array_agg(doc_type ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::text[]),
-		       (SELECT count(*) FROM filtered),
+		       (SELECT count(*) FROM kept),
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
 		  FROM page`, append(append([]any{km.atoms, km.atomKeyword, km.need, km.any}, scope.args()...),
@@ -650,12 +648,13 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 }
 
 // unmatched reports, for each tsquery, whether no chunk matches it.
-func (s *store) unmatched(ctx context.Context, queries []string, scope sourceScope) ([]bool, error) {
+func (s *store) unmatched(ctx context.Context, queries []string, docType string, scope sourceScope) ([]bool, error) {
 	out := make([]bool, len(queries))
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.n FROM unnest($1::text[]::tsquery[]) WITH ORDINALITY AS p(q, n)
 		 WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		                    WHERE c.tsv @@ p.q AND `+scope.condition(2)+`)`, append([]any{queries}, scope.args()...)...)
+		                    WHERE c.tsv @@ p.q AND `+scope.condition(2)+` AND ($8::text = '' OR d.doc_type = $8))`,
+		append(append([]any{queries}, scope.args()...), docType)...)
 	if err != nil {
 		return nil, fmt.Errorf("probe keywords: %w", err)
 	}

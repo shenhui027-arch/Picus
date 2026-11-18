@@ -190,6 +190,7 @@
     "backToList": "返回知识库",
     "downloadOriginal": "下载原文件",
     "openFull": "打开全文",
+    "staleCitation": "引用的是这篇文档的旧版本，内容可能已经变了，定位仅供参考",
     "delete": "删除",
     "owner": "维护人 {{owner}}",
     "importedBy": "由 {{user}} 于 {{time}} 导入",

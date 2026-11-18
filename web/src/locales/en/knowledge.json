@@ -190,6 +190,7 @@
     "backToList": "Back to knowledge base",
     "downloadOriginal": "Download original",
     "openFull": "Open full text",
+    "staleCitation": "The citation quoted an older version of this document; the content may have changed and the position is approximate",
     "delete": "Delete",
     "owner": "Owner {{owner}}",
     "importedBy": "Imported by {{user}} on {{time}}",

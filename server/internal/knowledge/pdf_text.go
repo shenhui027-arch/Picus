@@ -105,8 +105,8 @@ func libraryIgnoresToUnicode(font pdf.Value) bool {
 	return true
 }
 
-// ownPageText walks the content stream like the library's GetPlainText and GetTextByRow do
-// (same operators, same row grouping by the Tm position), decoding with the given decoders.
+// ownPageText walks the content stream and groups text by its line position,
+// decoding with the given decoders.
 // The content must have passed prescanContent (its size, not its operands, is checked).
 func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding, budget *pdfBudget) (plain string, rows pdf.Rows) {
 	if page.V.IsNull() || page.V.Key("Contents").Kind() == pdf.Null {
@@ -114,9 +114,27 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding, budget *pd
 	}
 	var sb strings.Builder
 	var enc pdf.TextEncoding
-	var x, y float64
+	var x, y, leading float64
+	a, b, c, d := 1.0, 0.0, 0.0, 1.0
 	byY := map[int64]*pdf.Row{}
 	shows := 0
+	shown := false
+	newline := func() {
+		if sb.Len() >= maxPDFPageText {
+			pdfLimit(errPDFTooComplex)
+		}
+		sb.WriteByte('\n')
+	}
+	moveLine := func(tx, ty float64, nextLine bool) {
+		x, y = x+tx*a+ty*c, y+tx*b+ty*d
+		if shown && (ty != 0 || nextLine) {
+			newline()
+			if byY[int64(y)] != nil {
+				// Row reconstruction would merge this line with text already shown there.
+				byY, rows = nil, nil
+			}
+		}
+	}
 	show := func(raw string) {
 		var s string
 		if enc != nil {
@@ -132,6 +150,7 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding, budget *pd
 		}
 		budget.spendText(len(s))
 		sb.WriteString(s)
+		shown = true
 		if shows++; shows > maxPDFShows {
 			byY, rows = nil, nil
 		}
@@ -152,11 +171,24 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding, budget *pd
 			args[i] = stk.Pop()
 		}
 		switch op {
-		case "BT", "T*":
-			if sb.Len() >= maxPDFPageText {
-				pdfLimit(errPDFTooComplex)
+		case "BT":
+			x, y, a, b, c, d = 0, 0, 1, 0, 0, 1
+			shown = false
+			newline()
+		case "TL":
+			if len(args) == 1 {
+				leading = args[0].Float64()
 			}
-			sb.WriteString("\n")
+		case "Td", "TD":
+			if len(args) == 2 {
+				tx, ty := args[0].Float64(), args[1].Float64()
+				if op == "TD" {
+					leading = -ty
+				}
+				moveLine(tx, ty, false)
+			}
+		case "T*":
+			moveLine(0, -leading, true)
 		case "Tf":
 			enc = nil
 			if len(args) == 2 {
@@ -164,9 +196,13 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding, budget *pd
 			}
 		case "Tm":
 			if len(args) == 6 {
+				a, b, c, d = args[0].Float64(), args[1].Float64(), args[2].Float64(), args[3].Float64()
 				x, y = args[4].Float64(), args[5].Float64()
 			}
-		case "Tj", "'", "\"":
+		case "'", "\"":
+			moveLine(0, -leading, true)
+			fallthrough
+		case "Tj":
 			if len(args) > 0 {
 				show(args[len(args)-1].RawString())
 			}

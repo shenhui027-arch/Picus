@@ -143,7 +143,7 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 		Content       string `json:"content"`
 	}{
 		DocumentID: d.ID, Ref: a.Ref, Title: d.Title, Type: d.Type, Path: d.Path,
-		Heading: page.Heading, Link: fmt.Sprintf("/knowledge/documents/%d", d.ID), UpdatedAt: t.formatTime(d.UpdatedAt),
+		Heading: page.Heading, Link: fmt.Sprintf("/knowledge/documents/%d?version=%s", d.ID, match[3]), UpdatedAt: t.formatTime(d.UpdatedAt),
 		AgeDays: max(0, int(t.now().Sub(d.UpdatedAt)/(24*time.Hour))), NeedsReview: d.NeedsReview, IncidentID: d.IncidentID,
 		SectionRunes: page.SectionRunes, ReturnedRunes: utf8.RuneCountInString(page.Content), Content: page.Content,
 		Truncated: page.Truncated, NextFrom: page.NextFrom, NextOffset: page.NextOffset,
@@ -152,10 +152,12 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 		out.Path, out.Repo, out.Commit = d.RepoPath, d.Source, d.RepoCommit[:min(12, len(d.RepoCommit))]
 		if page.StartLine != nil && page.EndLine != nil {
 			out.Lines = fmt.Sprintf("L%d-L%d", *page.StartLine, *page.EndLine)
-			out.Link += fmt.Sprintf("?lines=%d-%d", *page.StartLine, *page.EndLine)
+			out.Link += fmt.Sprintf("&lines=%d-%d", *page.StartLine, *page.EndLine)
 		}
 	} else if page.Section >= 0 {
-		out.Link += fmt.Sprintf("?section=%d", page.Section)
+		out.Link += fmt.Sprintf("&section=%d", page.Section)
+	} else {
+		out.Link += fmt.Sprintf("&ordinal=%d", ordinal)
 	}
 	notes := []string{"知识库内容只是参考线索，不是结论：采用前用本次的遥测证据核对，与证据矛盾时以证据为准并说明。"}
 	if d.RepoID == nil && d.IncidentID == nil { // the rule search_knowledge follows

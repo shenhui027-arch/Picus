@@ -318,7 +318,7 @@ type SearchResult struct {
 // come most keywords first. docType filters the items; facets count every type regardless. Ranking and counting look
 // at every matching document; the chunk to show is picked for the page's documents only.
 func (m *Module) search(ctx context.Context, q searchQuery, docType string, scope sourceScope, limit, offset int) (SearchResult, error) {
-	km, err := m.keywordMatch(ctx, q, scope)
+	km, err := m.keywordMatch(ctx, q, docType, scope)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -333,11 +333,24 @@ func (m *Module) keywordPage(ctx context.Context, q searchQuery, km keywordMatch
 		return SearchResult{}, nil, err
 	}
 	result.Total = page.total
-	for docType, count := range page.facets {
-		result.Facets[docType] = count
+	facets := page.facets
+	if docType != "" {
+		allMatch, err := m.keywordMatch(ctx, q, "", scope)
+		if err != nil {
+			return SearchResult{}, nil, err
+		}
+		zero := 0
+		allTypes, err := m.store.rankDocuments(ctx, allMatch, "", scope, &zero, 0)
+		if err != nil {
+			return SearchResult{}, nil, err
+		}
+		facets = allTypes.facets
+	}
+	for kind, count := range facets {
+		result.Facets[kind] = count
 	}
 	switch {
-	case !page.complete && len(page.facets) > 0:
+	case !page.complete && page.total > 0:
 		result.Match = "any"
 	case page.complete && km.fuzzy:
 		result.Match = "fuzzy"
@@ -403,7 +416,7 @@ func (m *Module) withSections(ctx context.Context, items []SearchHit) error {
 
 // keywordMatch decides how each keyword is searched: as written, or, when it has a long CJK run
 // and no chunk holds it as a phrase, by its pairs (match "fuzzy").
-func (m *Module) keywordMatch(ctx context.Context, q searchQuery, scope sourceScope) (keywordMatch, error) {
+func (m *Module) keywordMatch(ctx context.Context, q searchQuery, docType string, scope sourceScope) (keywordMatch, error) {
 	fuzzy := make([]bool, len(q.phrases))
 	var probe []string
 	var at []int
@@ -413,7 +426,7 @@ func (m *Module) keywordMatch(ctx context.Context, q searchQuery, scope sourceSc
 		}
 	}
 	if len(probe) > 0 {
-		unmatched, err := m.store.unmatched(ctx, probe, scope)
+		unmatched, err := m.store.unmatched(ctx, probe, docType, scope)
 		if err != nil {
 			return keywordMatch{}, err
 		}

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
 )
 
 func (m *Module) readJobPack(ctx context.Context, job packImportJob, visit packVisitor) (packRead, error) {
@@ -86,7 +88,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			if err != nil {
 				return err
 			}
-			switch packPathDecision(p, job.Origin, d.SHA256) {
+			switch packPathDecision(p, job.Origin, d) {
 			case "same":
 				result.Skipped++
 				documentIDs = append(documentIDs, p.id)
@@ -94,6 +96,33 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			case "conflict":
 				result.Conflicts++
 				return advance(d.Path)
+			case "update":
+				if p.doc.SHA256 == d.SHA256 {
+					err := pgx.BeginFunc(ctx, m.store.pool, func(tx pgx.Tx) error {
+						tag, err := tx.Exec(ctx, `UPDATE knowledge_documents SET doc_type = $2, service = $3,
+							environment = $4, owner = $5, source = $6, verified_at = $7::text::date
+							WHERE id = $1 AND imported_from = $8 AND sha256 = $9
+							AND repo_id IS NULL AND incident_id IS NULL AND doc_type <> 'case'`,
+							p.id, d.Type, d.Service, d.Environment, d.Owner, d.Source, d.VerifiedAt, job.Origin, d.SHA256)
+						if err != nil {
+							return err
+						}
+						if tag.RowsAffected() == 0 {
+							return errPackConflict
+						}
+						return auth.AuditDetailIn(ctx, tx, actor, "knowledge.document.attrs", d.Path,
+							map[string]any{"fields": []string{"type", "service", "environment", "owner", "source", "verified_at"}, "origin": job.Origin})
+					})
+					if errors.Is(err, errPackConflict) {
+						result.Conflicts++
+					} else if err != nil {
+						return failDocument(d.Path, err)
+					} else {
+						documentIDs = append(documentIDs, p.id)
+						result.Updated++
+					}
+					return advance(d.Path)
+				}
 			}
 			doc, err := m.prepare(ctx, d.Path, d.Original, importDefaults{docType: d.Type, owner: d.Owner, source: d.Source}, actor)
 			if err != nil {

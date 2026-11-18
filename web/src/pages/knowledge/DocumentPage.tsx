@@ -34,11 +34,15 @@ export function DocumentPage() {
   const sectionParam = params.get('section');
   const section = sectionParam !== null && /^\d+$/.test(sectionParam) ? Number(sectionParam) : null;
   const linesParam = params.get('lines');
+  const ordinalParam = params.get('ordinal');
+  const ordinal = ordinalParam !== null && /^\d+$/.test(ordinalParam) ? Number(ordinalParam) : null;
+  const citedVersion = params.get('version');
   const target = useMemo(() => {
     const lines = parseLines(linesParam);
     if (lines) return { section: -1, ordinal: -1, lines };
+    if (ordinal !== null) return { section: -1, ordinal };
     return section === null ? undefined : { section, ordinal: section };
-  }, [linesParam, section]);
+  }, [linesParam, section, ordinal]);
 
   const symbol = params.get('symbol');
   const openSymbol = (name: string | null) =>
@@ -95,6 +99,9 @@ export function DocumentPage() {
         }
       />
       <Panel className="px-5 py-[18px]">
+        {citedVersion && citedVersion !== data.version && (
+          <p role="status" className="ui-reveal mb-3 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-warn">{t('document.staleCitation')}</p>
+        )}
         {data.repo_id == null && <Attributes doc={data} onEdit={editable ? () => setDialog({ kind: 'edit', id: data.id }) : undefined} />}
         {/* Document metadata: facts about this file, not explanation. */}
         {code ? (

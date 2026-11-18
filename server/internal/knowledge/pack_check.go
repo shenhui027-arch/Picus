@@ -59,28 +59,33 @@ type checkedPackPlan struct {
 
 type packPathState struct {
 	id       int64
-	sha      string
 	origin   string
 	imported bool
+	doc      packDocument
 }
 
 func (s *store) packPath(ctx context.Context, filePath string) (packPathState, error) {
 	var p packPathState
-	err := s.pool.QueryRow(ctx, `SELECT id, sha256, imported_from, repo_id IS NULL AND incident_id IS NULL AND doc_type <> 'case'
-		FROM knowledge_documents WHERE path = $1`, filePath).Scan(&p.id, &p.sha, &p.origin, &p.imported)
+	err := s.pool.QueryRow(ctx, `SELECT id, sha256, imported_from, repo_id IS NULL AND incident_id IS NULL AND doc_type <> 'case',
+		doc_type, service, environment, owner, source, to_char(verified_at, 'YYYY-MM-DD')
+		FROM knowledge_documents WHERE path = $1`, filePath).Scan(&p.id, &p.doc.SHA256, &p.origin, &p.imported,
+		&p.doc.Type, &p.doc.Service, &p.doc.Environment, &p.doc.Owner, &p.doc.Source, &p.doc.VerifiedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, nil
 	}
 	return p, err
 }
 
-func packPathDecision(p packPathState, origin, sha string) string {
+func packPathDecision(p packPathState, origin string, d packDocument) string {
+	old := p.doc
 	switch {
 	case p.id == 0:
 		return "new"
 	case !p.imported || p.origin != origin:
 		return "conflict"
-	case p.sha == sha:
+	case old.SHA256 == d.SHA256 && old.Type == d.Type && old.Service == d.Service &&
+		old.Environment == d.Environment && old.Owner == d.Owner && old.Source == d.Source &&
+		(old.VerifiedAt == d.VerifiedAt || old.VerifiedAt != nil && d.VerifiedAt != nil && *old.VerifiedAt == *d.VerifiedAt):
 		return "same"
 	default:
 		return "update"
@@ -144,14 +149,15 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 	paths := map[string]bool{}
 	repoAt := map[string]int{}
 	// The manifest is read before visitors run; the origin is supplied by the reader below.
-	var docs []struct{ path, sha string }
+	var docs []packDocument
 	read, err := readPack(&packContextReader{ctx: ctx, r: input}, trust, packVisitor{
 		document: func(d packDocument) error {
 			if err := m.validatePackDocument(d); err != nil {
 				return err
 			}
 			paths[d.Path] = true
-			docs = append(docs, struct{ path, sha string }{d.Path, d.SHA256})
+			d.Original, d.EmbedKeys = nil, nil
+			docs = append(docs, d)
 			return ctx.Err()
 		},
 		repo: func(r packRepo) error {
@@ -191,11 +197,11 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 		return plan, read, err
 	}
 	for _, d := range docs {
-		p, err := m.store.packPath(ctx, d.path)
+		p, err := m.store.packPath(ctx, d.Path)
 		if err != nil {
 			return plan, read, err
 		}
-		switch packPathDecision(p, read.manifest.Origin, d.sha) {
+		switch packPathDecision(p, read.manifest.Origin, d) {
 		case "new":
 			plan.Documents.New++
 		case "update":
@@ -205,7 +211,7 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 		case "conflict":
 			plan.Documents.Conflict++
 			if len(plan.Documents.ConflictPaths) < 20 {
-				plan.Documents.ConflictPaths = append(plan.Documents.ConflictPaths, d.path)
+				plan.Documents.ConflictPaths = append(plan.Documents.ConflictPaths, d.Path)
 			}
 		}
 	}
