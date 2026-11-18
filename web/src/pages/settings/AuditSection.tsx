@@ -99,7 +99,7 @@ function useActionName(): (action: string) => string | undefined {
 /** The action by name, its code on hover (what the filter and support go by); the code alone when it has no name. */
 function ActionName({ action }: { action: string }) {
   const name = useActionName()(action);
-  if (!name) return <span className="font-mono text-xs">{action}</span>;
+  if (!name) return <span className="font-mono text-xs" title={action}>{action}</span>;
   return (
     <Tooltip content={<span className="font-mono">{action}</span>}>
       <span>{name}</span>

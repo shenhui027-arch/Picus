@@ -372,9 +372,10 @@ export function Showcase() {
           <Woodpecker key={active} />
         </div>
       </div>
-      <div className="relative mt-7 h-9">
+      {/* The sayings share one cell, so the tallest (a line that wraps) sets the height and nothing below moves. */}
+      <div className="mt-7 grid">
         {scenes.map(({ key }, i) => (
-          <div key={key} aria-hidden={i !== active} className={`sc-saying ${i === active ? 'sc-on' : ''}`}>
+          <div key={key} aria-hidden={i !== active} className={`sc-saying col-start-1 row-start-1 ${i === active ? 'sc-on' : ''}`}>
             <p className="text-[26px] font-semibold leading-9 tracking-[-0.014em] text-white">{t(`scenes.${key}`)}</p>
           </div>
         ))}

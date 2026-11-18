@@ -8,7 +8,7 @@ export function AboutSection() {
   const { t } = useTranslation('settings', { keyPrefix: 'about' });
   const info = useSystemInfo();
   return (
-    <Panel title={t('title')}>
+    <Panel title={t('title')} className="max-w-[560px]">
       {info.isPending && <EmptyState title={t('loading')} />}
       {info.isError && (
         <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" disabled={info.isFetching} onClick={() => void info.refetch()}>{t('retry')}</Button>}>{info.error.message}</EmptyState>

@@ -320,40 +320,35 @@ export function ChannelsSection() {
   const broken = channels.data?.items.filter(channel => !channel.credentials_ok).length ?? 0;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="min-w-0 flex-[1_1_320px] text-base font-semibold leading-6">{t('title')}</h2>
-        {channels.data && !form && <Button variant="primary" onClick={() => setEditing('new')}>{t('channels.add')}</Button>}
-      </div>
-      {channels.isPending && <Panel>{skeleton(t('channels.loading'))}</Panel>}
-      {forbidden && <Panel><EmptyState title={t('channels.forbidden')} /></Panel>}
-      {channels.isError && !forbidden && (
-        <Panel><EmptyState tone="bad" title={t('channels.failed')} action={<Button onClick={() => void channels.refetch()}>{t('channels.retry')}</Button>}>{channels.error.message}</EmptyState></Panel>
-      )}
-      {channels.data && (
-        <>
-          {broken > 0 && <WarningBanner title={t('channels.brokenBanner', { count: broken })} />}
-          {form && <ChannelForm key={form === 'new' ? 'new' : form.id} channel={form === 'new' ? undefined : form} onDone={() => setEditing(null)} />}
-          <Panel className="overflow-x-auto">
-            {channels.data.total === 0 ? (
-              <EmptyState title={t('channels.empty')} action={form ? undefined : <Button onClick={() => setEditing('new')}>{t('channels.add')}</Button>} />
-            ) : (
-              <Table className="min-w-[820px]">
-                <THead>
-                  <Tr>
-                    <Th>{t('channels.columns.name')}</Th><Th>{t('channels.columns.kind')}</Th><Th>{t('channels.columns.target')}</Th>
-                    <Th>{t('channels.columns.status')}</Th><Th>{t('channels.columns.lastDelivery')}</Th><Th>{t('channels.columns.actions')}</Th>
-                  </Tr>
-                </THead>
-                <TBody>
-                  {channels.data.items.map(channel => <ChannelRow key={channel.id} channel={channel} onEdit={() => setEditing(channel.id)} />)}
-                </TBody>
-              </Table>
-            )}
-          </Panel>
-          <DeliveriesPanel />
-        </>
-      )}
+    <div className="flex max-w-[1120px] flex-col gap-4">
+      {broken > 0 && <WarningBanner title={t('channels.brokenBanner', { count: broken })} />}
+      {form && <ChannelForm key={form === 'new' ? 'new' : form.id} channel={form === 'new' ? undefined : form} onDone={() => setEditing(null)} />}
+      <Panel
+        className="overflow-x-auto"
+        title={t('title')}
+        actions={channels.data && !form && <Button variant="primary" size="sm" onClick={() => setEditing('new')}>{t('channels.add')}</Button>}
+      >
+        {channels.isPending && skeleton(t('channels.loading'))}
+        {forbidden && <EmptyState title={t('channels.forbidden')} />}
+        {channels.isError && !forbidden && (
+          <EmptyState tone="bad" title={t('channels.failed')} action={<Button onClick={() => void channels.refetch()}>{t('channels.retry')}</Button>}>{channels.error.message}</EmptyState>
+        )}
+        {channels.data?.total === 0 && <EmptyState title={t('channels.empty')} />}
+        {channels.data && channels.data.total > 0 && (
+          <Table className="min-w-[820px]">
+            <THead>
+              <Tr>
+                <Th>{t('channels.columns.name')}</Th><Th>{t('channels.columns.kind')}</Th><Th>{t('channels.columns.target')}</Th>
+                <Th>{t('channels.columns.status')}</Th><Th>{t('channels.columns.lastDelivery')}</Th><Th>{t('channels.columns.actions')}</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {channels.data.items.map(channel => <ChannelRow key={channel.id} channel={channel} onEdit={() => setEditing(channel.id)} />)}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+      {channels.data && <DeliveriesPanel />}
     </div>
   );
 }

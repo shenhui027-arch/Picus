@@ -37,8 +37,8 @@ export function SettingsPage() {
               key={section.path}
               to={`/settings/${section.path}`}
               className={({ isActive }) => cx(
-                'flex min-h-[34px] items-center rounded-lg px-2.5 text-sm',
-                'max-md:motion-fast max-md:-mb-px max-md:shrink-0 max-md:whitespace-nowrap max-md:rounded-none max-md:border-b-2 max-md:px-3 max-md:transition-colors',
+                'motion-fast flex min-h-[34px] items-center rounded-lg px-2.5 text-sm transition-colors',
+                'max-md:-mb-px max-md:shrink-0 max-md:whitespace-nowrap max-md:rounded-none max-md:border-b-2 max-md:px-3',
                 isActive
                   ? 'bg-bubble font-medium text-white max-md:border-accent-fg max-md:bg-transparent max-md:font-semibold max-md:text-fg'
                   : 'text-muted hover:bg-panel hover:text-fg max-md:border-transparent max-md:hover:bg-transparent',
