@@ -24,13 +24,6 @@
     "planDocuments": "新增 {{new}} · 更新 {{update}} · 相同 {{same}} · 衝突 {{conflict}}",
     "conflictPaths": "衝突 {{count}}",
     "failurePaths": "失敗 {{count}}",
-    "repoFiles": "{{count}} 個檔案",
-    "repoVector": "參與向量索引，程式碼會發給本機配置的嵌入服務",
-    "repoDecision": {
-      "new": "新增",
-      "update": "更新",
-      "skip": "跳過"
-    },
     "vectorsAdopt": "向量可直接採用約 {{percent}}%，其餘匯入後在本地重算",
     "vectorsNone": "包內沒有向量，匯入後在本地重算",
     "vectorsDiscard": "向量不會採用：{{reason}}，匯入後在本地重算",
@@ -58,12 +51,7 @@
       "failed": "匯入失敗",
       "cancelled": "已取消",
       "interrupted": "匯入已中斷，請重新上傳"
-    },
-    "offline": "離線",
-    "historyUnavailable": "版本追溯不可用",
-    "offlineReason": "離線來源，沒有可連線的 Git 服務",
-    "rename": "重新命名",
-    "save": "儲存"
+    }
   },
   "docs": {
     "title": "文件檢索",
@@ -116,7 +104,6 @@
     "openOriginal": "開啟原文",
     "moreHits_one": "本篇另有 {{count}} 處命中",
     "moreHits_other": "本篇另有 {{count}} 處命中",
-    "lineRange": "L{{start}}–L{{end}}",
     "neighbors": {
       "label": "帶出相鄰文件",
       "title": "相鄰文件",
@@ -157,9 +144,7 @@
       "type": "類型",
       "all": "全部",
       "text": "按標題、路徑或維護人篩選",
-      "textPlaceholder": "標題、路徑或維護人",
-      "source": "來源",
-      "allSources": "全部來源"
+      "textPlaceholder": "標題、路徑或維護人"
     },
     "listLabel": "文件列表",
     "columns": {
@@ -195,7 +180,6 @@
     "owner": "維護人 {{owner}}",
     "importedBy": "由 {{user}} 於 {{time}} 匯入",
     "fromIncident": "事件 #{{id}} 的復盤",
-    "indexedAt": "{{time}} 索引",
     "fromReport": "來自調查報告 #{{id}}"
   },
   "attrs": {
@@ -218,8 +202,7 @@
     "sop": "SOP",
     "runbook": "Runbook",
     "case": "歷史案例",
-    "manual": "產品手冊",
-    "code": "程式碼儲存庫"
+    "manual": "產品手冊"
   },
   "image": "圖片：{{name}}",
   "import": {
@@ -317,7 +300,6 @@
       "address": "地址與分支",
       "status": "狀態",
       "lastSynced": "上次成功",
-      "indexed": "已索引",
       "commit": "索引於"
     },
     "status": {
@@ -327,35 +309,8 @@
       "partial": "只索引了一部分",
       "failed": "失敗"
     },
-    "files_one": "{{count, number}} 個檔案",
-    "files_other": "{{count, number}} 個檔案",
-    "chunks_one": "{{count, number}} 個片段",
-    "chunks_other": "{{count, number}} 個片段",
-    "chunkedBy": {
-      "syntax_one": "按語法樹切：{{count, number}} 個檔案",
-      "syntax_other": "按語法樹切：{{count, number}} 個檔案",
-      "markdown_one": "按標題切：{{count, number}} 個檔案",
-      "markdown_other": "按標題切：{{count, number}} 個檔案",
-      "lines_one": "按行切：{{count, number}} 個檔案",
-      "lines_other": "按行切：{{count, number}} 個檔案",
-      "failed_one": "解析失敗、改按行切：{{count, number}} 個檔案",
-      "failed_other": "解析失敗、改按行切：{{count, number}} 個檔案",
-      "notes_one": "釋出說明（取自分支）：{{count, number}} 個檔案",
-      "notes_other": "釋出說明（取自分支）：{{count, number}} 個檔案"
-    },
     "skipped": {
-      "limit_files": "檔案數達到上限 {{count, number}}，其餘檔案沒有索引",
-      "limit_chunks": "片段數達到上限 {{count, number}}，其餘內容沒有索引",
-      "large_one": "{{count, number}} 個檔案超過 {{size}}，已跳過",
-      "large_other": "{{count, number}} 個檔案超過 {{size}}，已跳過",
-      "longLines_one": "{{count, number}} 個檔案含過長的行，已跳過",
-      "longLines_other": "{{count, number}} 個檔案含過長的行，已跳過",
-      "conflict_one": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
-      "conflict_other": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
-      "binary_one": "{{count, number}} 個二進位制檔案不索引",
-      "binary_other": "{{count, number}} 個二進位制檔案不索引",
       "notes": "釋出說明這次沒讀到：{{reason}}（程式碼索引不受影響）",
-      "unindexed": "未索引：{{dirs}}",
       "limit_notes_files": "釋出說明達到 {{count, number}} 個檔案的上限，其餘沒有索引",
       "limit_notes_chunks": "釋出說明達到 {{count, number}} 個片段的上限，其餘沒有索引",
       "notesSkipped_one": "釋出說明跳過了 {{count, number}} 個檔案（過大、非文本、行過長或路徑衝突）",
@@ -366,9 +321,8 @@
     "delete": {
       "action": "刪除",
       "title": "刪除來源「{{name}}」？",
-      "consequence_one": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；儲存庫本身不受影響。不能恢復。",
-      "consequence_other": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；儲存庫本身不受影響。不能恢復。",
-      "confirm": "刪除來源和索引"
+      "confirm": "刪除來源和索引",
+      "consequence": "刪除後來源的程式碼圖譜和釋出說明一併刪除，不能恢復。"
     },
     "interval": {
       "manual": "僅手動",
@@ -407,16 +361,10 @@
       "test": "測試連線",
       "testing": "正在連線",
       "testOk": "連線成功",
-      "estimateOver": "約 {{files, number}} 個檔案符合條件，超過 {{limit, number}} 個的上限，只會索引一部分",
-      "estimateNarrow": "填寫包含路徑",
       "cancel": "取消",
       "save": "儲存",
-      "saving": "正在檢查並儲存",
-      "vector": "參與向量索引",
-      "vectorWarn": "這個儲存庫的程式碼片段會發送到向量模型的服務",
-      "vectorWarnHost": "這個儲存庫的程式碼片段會發送到 {{host}}"
+      "saving": "正在檢查並儲存"
     },
-    "vector": "向量",
     "version": "在用版本",
     "movingTo": "待切換到 {{version}}",
     "switchIncomplete": "切換未完成：{{version}}",
@@ -477,7 +425,6 @@
     "columns": {
       "source": "來源"
     },
-    "repoOff": "未參與",
     "errors": "最近的錯誤",
     "times": "{{n}} 次",
     "dimensions": "{{n}} 維",

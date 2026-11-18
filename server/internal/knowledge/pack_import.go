@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -38,17 +37,9 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 		return result, err
 	}
 	result.VectorsDecision = decision.Decision
-	documentSlot := false
-	releaseDocuments := func() {
-		if documentSlot {
-			<-m.importSlots
-			documentSlot = false
-		}
-	}
 	select {
 	case m.importSlots <- struct{}{}:
-		documentSlot = true
-		defer releaseDocuments()
+		defer func() { <-m.importSlots }()
 	case <-ctx.Done():
 		return result, ctx.Err()
 	}
@@ -70,16 +61,8 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 		}
 		return err
 	}
-	documentIDs, repoIDs := []int64{}, []int64{}
-	repos := map[string]*offlinePackIndex{}
+	documentIDs := []int64{}
 	fileAttrs := []string{"type", "owner", "service", "environment", "verified_at"}
-	defer func() {
-		for _, repo := range repos {
-			if repo.cancel != nil {
-				repo.cancel()
-			}
-		}
-	}()
 	_, err = m.readJobPack(ctx, job, packVisitor{
 		document: func(d packDocument) error {
 			if err := ctx.Err(); err != nil {
@@ -149,65 +132,15 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			}
 			return advance(d.Path)
 		},
-		repo: func(r packRepo) error {
-			// Repository parsers acquire their own slot in splitRepoFile.
-			releaseDocuments()
-			row, skip, err := m.store.importOfflineRepo(ctx, r, actor)
-			if err != nil || skip {
-				return err
-			}
-			existing, err := m.store.repoFiles(ctx, row.ID)
-			if err != nil {
-				return err
-			}
-			// Use the incoming commit for files before publishing it on the repository.
-			row.LastCommit = r.IndexedCommit
-			repos[r.Name] = &offlinePackIndex{row: row, pack: r, existing: existing, kept: map[string]bool{}, notes: []string{}}
-			return ctx.Err()
-		},
-		repoFile: func(f packRepoFile) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if repo := repos[f.Repo]; repo != nil {
-				if err := m.indexOfflineFile(ctx, repo, f); err != nil {
-					return err
-				}
-			}
-			return advance(f.Repo + "/" + f.Path)
-		},
 	})
 	if err != nil {
 		return result, err
-	}
-	for _, repo := range repos {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		removed, kept := []int64{}, []string{}
-		for p, old := range repo.existing {
-			if !repo.kept[p] {
-				removed = append(removed, old.id)
-			}
-		}
-		for p := range repo.kept {
-			kept = append(kept, p)
-		}
-		if err := m.store.finishFiles(ctx, repo.row.ID, removed, repo.row.LastCommit, kept); err != nil {
-			return result, err
-		}
-		if err := m.store.finishOfflineRepo(ctx, repo); err != nil {
-			return result, err
-		}
-		repoIDs = append(repoIDs, repo.row.ID)
-		result.Repos++
 	}
 	if target != nil {
 		// Pack declarations do not prove ownership; use chunks saved by this job.
 		rows, err := m.store.pool.Query(ctx, `SELECT DISTINCT c.embed_key FROM knowledge_chunks c
 			JOIN knowledge_documents d ON d.id = c.document_id WHERE c.embed_key IS NOT NULL
-			AND ((d.id = ANY($1::bigint[]) AND d.imported_from = $2) OR d.repo_id = ANY($3::bigint[]))`,
-			documentIDs, job.Origin, repoIDs)
+			AND d.id = ANY($1::bigint[]) AND d.imported_from = $2`, documentIDs, job.Origin)
 		if err != nil {
 			return result, err
 		}
@@ -282,67 +215,4 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 	}
 	progress.CurrentPath = ""
 	return result, m.savePackProgress(ctx, job.ID, progress)
-}
-
-type offlinePackIndex struct {
-	row       repoRow
-	pack      packRepo
-	existing  map[string]repoFile
-	kept      map[string]bool
-	notes     []string
-	notesTime time.Duration
-	stats     RepoStats
-	ctx       context.Context
-	cancel    context.CancelFunc
-}
-
-func (m *Module) indexOfflineFile(ctx context.Context, repo *offlinePackIndex, file packRepoFile) error {
-	if repo.ctx == nil {
-		repo.ctx, repo.cancel = context.WithTimeout(ctx, repoSyncTimeout)
-	}
-	if err := repo.ctx.Err(); err != nil {
-		return err
-	}
-	s := &repo.stats
-	fileCtx := repo.ctx
-	budget := &indexBudget{files: &s.Files, chunks: &s.Chunks, maxFiles: repoFilesMax, maxChunks: repoChunksMax,
-		filesLimit: "files", chunksLimit: "chunks", stats: s, countChunker: true}
-	if file.Notes {
-		// Notes and code may interleave in a pack, so only notes consume the notes time budget.
-		remaining := repoNotesTimeout - repo.notesTime
-		if remaining <= 0 {
-			return context.DeadlineExceeded
-		}
-		var cancel context.CancelFunc
-		fileCtx, cancel = context.WithTimeout(repo.ctx, remaining)
-		started := time.Now()
-		defer func() {
-			cancel()
-			repo.notesTime += time.Since(started)
-		}()
-		budget = &indexBudget{files: &s.NotesFiles, chunks: &s.NotesChunks, maxFiles: repoNotesFilesMax, maxChunks: repoNotesChunksMax,
-			filesLimit: "notes_files", chunksLimit: "notes_chunks", stats: s, skipped: &s.NotesSkipped}
-	}
-	// The sync path owns parsing, chunks, symbols and budgets. Only the content reader changes;
-	// it returns the pack's text instead of asking a Git snapshot for a blob.
-	indexed, err := m.indexRepoFile(fileCtx, repo.row, repo.existing, budget, repo.row.LastCommit,
-		file.Path, file.Blob, func() ([]byte, error) {
-			if len(file.Content) > repoFileMax {
-				return nil, nil
-			}
-			return []byte(file.Content), nil
-		})
-	if errors.Is(err, errRepoLimit) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if indexed {
-		repo.kept[file.Path] = true
-		if file.Notes {
-			repo.notes = append(repo.notes, file.Path)
-		}
-	}
-	return nil
 }

@@ -312,7 +312,7 @@ func TestRefsSkipOnlyTheMistypedField(t *testing.T) {
 	} {
 		refs.add(s)
 	}
-	want := compactionRefs{Objects: []string{"cart-api", "order-api", "pod api-1"}, Incidents: []int64{43}, Repos: []string{"payments", "payments@v1.1.0"}}
+	want := compactionRefs{Objects: []string{"cart-api", "order-api", "pod api-1"}, Incidents: []int64{43}, Repos: []string{"payments@v1.1.0"}}
 	if !reflect.DeepEqual(refs, want) {
 		t.Fatalf("refs %+v", refs)
 	}

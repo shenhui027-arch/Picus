@@ -90,12 +90,9 @@ type indexSpace struct {
 }
 
 type indexSource struct {
-	Source        string      `json:"source"`
-	RepoID        *int64      `json:"repo_id,omitempty"`
-	Name          string      `json:"name,omitempty"`
-	VectorEnabled *bool       `json:"vector_enabled,omitempty"`
-	Counts        indexCounts `json:"counts"`
-	Coverage      float64     `json:"coverage"`
+	Source   string      `json:"source"`
+	Counts   indexCounts `json:"counts"`
+	Coverage float64     `json:"coverage"`
 }
 
 type indexError struct {
@@ -132,19 +129,19 @@ type indexPending struct {
 }
 
 func (m *Module) spaceCounts(ctx context.Context, id int64) (indexCounts, error) {
-	return m.sourceCounts(ctx, id, "", 0)
+	return m.sourceCounts(ctx, id, "")
 }
 
-// Source filters stay here so the totals and each source use the same participation and retry rules.
-func (m *Module) sourceCounts(ctx context.Context, id int64, source string, repoID int64) (indexCounts, error) {
+// The totals and each source use the same retry rules.
+func (m *Module) sourceCounts(ctx context.Context, id int64, source string) (indexCounts, error) {
 	var counts indexCounts
 	err := m.store.pool.QueryRow(ctx, `
 		WITH scoped AS (
-		 SELECT c.embed_key, `+participates()+` AS participates
+		 SELECT c.embed_key
 		   FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		  WHERE $2 = '' OR ($2 = 'imported' AND d.repo_id IS NULL AND d.incident_id IS NULL)
-		     OR ($2 = 'case' AND d.incident_id IS NOT NULL) OR ($2 = 'repo' AND d.repo_id = $3)
-		), keys AS (SELECT DISTINCT embed_key FROM scoped WHERE embed_key IS NOT NULL AND participates)
+		  WHERE $2 = '' OR ($2 = 'imported' AND d.incident_id IS NULL)
+		     OR ($2 = 'case' AND d.incident_id IS NOT NULL)
+		), keys AS (SELECT DISTINCT embed_key FROM scoped WHERE embed_key IS NOT NULL)
 		SELECT count(*) FILTER (WHERE e.embed_key IS NOT NULL),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND
 		         (f.embed_key IS NULL OR (NOT f.gave_up AND NOT f.slow AND f.next_attempt_at <= now()))),
@@ -152,11 +149,11 @@ func (m *Module) sourceCounts(ctx context.Context, id int64, source string, repo
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.slow),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.gave_up AND NOT f.slow),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.slow AND f.next_attempt_at <= now()),
-		       (SELECT count(*) FROM scoped WHERE embed_key IS NULL OR NOT participates)
+		       (SELECT count(*) FROM scoped WHERE embed_key IS NULL)
 		  FROM keys k
 		  LEFT JOIN knowledge_embeddings e ON e.space_id = $1 AND e.embed_key = k.embed_key
 		  LEFT JOIN knowledge_embedding_failures f ON f.space_id = $1 AND f.embed_key = k.embed_key`,
-		id, source, repoID).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.Slow, &counts.GaveUp, &counts.slowDue, &counts.Excluded)
+		id, source).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.Slow, &counts.GaveUp, &counts.slowDue, &counts.Excluded)
 	if err != nil {
 		return indexCounts{}, fmt.Errorf("count embedding coverage: %w", err)
 	}
@@ -165,41 +162,18 @@ func (m *Module) sourceCounts(ctx context.Context, id int64, source string, repo
 
 func (m *Module) indexSources(ctx context.Context, activeID int64, countPending bool) ([]indexSource, error) {
 	sources := []indexSource{{Source: "imported"}, {Source: "case"}}
-	rows, err := m.store.pool.Query(ctx, `SELECT id, name, vector_enabled FROM knowledge_repos ORDER BY id`)
-	if err != nil {
-		return nil, fmt.Errorf("list index sources: %w", err)
-	}
-	for rows.Next() {
-		var id int64
-		var enabled bool
-		source := indexSource{Source: "repo"}
-		if err := rows.Scan(&id, &source.Name, &enabled); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan index source: %w", err)
-		}
-		source.RepoID, source.VectorEnabled = &id, &enabled
-		sources = append(sources, source)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("list index sources: %w", err)
-	}
-	rows.Close()
 	for i := range sources {
-		var id int64
-		if sources[i].RepoID != nil {
-			id = *sources[i].RepoID
-		}
 		var counts indexCounts
+		var err error
 		if countPending {
-			counts, err = m.sourceCounts(ctx, activeID, sources[i].Source, id)
+			counts, err = m.sourceCounts(ctx, activeID, sources[i].Source)
 		} else if activeID != 0 {
 			err = m.store.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_embeddings e WHERE e.space_id = $1
 				AND EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
 				            WHERE c.embed_key = e.embed_key AND
-				              (($2 = 'imported' AND d.repo_id IS NULL AND d.incident_id IS NULL)
-				               OR ($2 = 'case' AND d.incident_id IS NOT NULL) OR ($2 = 'repo' AND d.repo_id = $3)))`,
-				activeID, sources[i].Source, id).Scan(&counts.Indexed)
+				              (($2 = 'imported' AND d.incident_id IS NULL)
+				               OR ($2 = 'case' AND d.incident_id IS NOT NULL)))`,
+				activeID, sources[i].Source).Scan(&counts.Indexed)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("count index source: %w", err)

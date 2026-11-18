@@ -436,7 +436,7 @@ func TestSearchFindsChineseAndIdentifiers(t *testing.T) {
 	if response.Total != 1 || len(response.Items) != 1 || response.Items[0].Document.Type != "case" {
 		t.Errorf("type filter: %+v", response)
 	}
-	if want := map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1, "code": 0}; !equalCounts(response.Facets, want) {
+	if want := map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1}; !equalCounts(response.Facets, want) {
 		t.Errorf("facets %v", response.Facets)
 	}
 	seen := map[string]bool{}
@@ -711,7 +711,7 @@ func TestPermissionsAuditAndDocumentRoutes(t *testing.T) {
 	for _, item := range imported.Items {
 		totalChunks += item.Document.Chunks
 	}
-	if stats.Documents != 4 || !equalCounts(stats.ByType, map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1, "code": 0}) ||
+	if stats.Documents != 4 || !equalCounts(stats.ByType, map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1}) ||
 		stats.AddedThisWeek != 4 || stats.Chunks != totalChunks || stats.NeedsReview != 1 || stats.LastImportedAt == nil {
 		t.Errorf("stats: %+v", stats)
 	}

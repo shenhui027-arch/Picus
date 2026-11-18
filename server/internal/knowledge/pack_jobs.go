@@ -27,7 +27,6 @@ type packImportResult struct {
 	Conflicts       int                 `json:"conflicts"`
 	Failed          int                 `json:"failed"`
 	Deleted         int                 `json:"deleted"`
-	Repos           int                 `json:"repos"`
 	VectorsInserted int64               `json:"vectors_inserted"`
 	VectorsDecision string              `json:"vectors_decision"`
 	Failures        []packImportFailure `json:"failures"`
@@ -167,9 +166,6 @@ func (m *Module) startPackJob(ctx context.Context, id int64, mirror bool, actor 
 		return job, packJobStateError()
 	}
 	progress := packProgress{Total: job.Plan.Documents.New + job.Plan.Documents.Update + job.Plan.Documents.Same + job.Plan.Documents.Conflict}
-	for _, repo := range job.Plan.Repos {
-		progress.Total += repo.Files
-	}
 	raw, err := json.Marshal(progress)
 	if err != nil {
 		return job, err
@@ -222,7 +218,7 @@ func (m *Module) savePackProgress(ctx context.Context, id int64, progress packPr
 
 func packResultDetail(result packImportResult) map[string]any {
 	return map[string]any{"new": result.New, "updated": result.Updated, "skipped": result.Skipped,
-		"conflicts": result.Conflicts, "failed": result.Failed, "deleted": result.Deleted, "repos": result.Repos,
+		"conflicts": result.Conflicts, "failed": result.Failed, "deleted": result.Deleted,
 		"vectors_inserted": result.VectorsInserted, "vectors_decision": result.VectorsDecision}
 }
 

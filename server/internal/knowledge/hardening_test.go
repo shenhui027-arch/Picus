@@ -334,66 +334,6 @@ func TestRefusedSwitchSaysWhy(t *testing.T) {
 	}
 }
 
-// The background job advances repository document versions without changing their chunks.
-func TestRepositoryVersionUpdateKeepsChunks(t *testing.T) {
-	e := newVectorEnv(t)
-	ctx := t.Context()
-	e.upload("operator", []testFile{
-		{"sop/lines.md", "# 巡检\n\n## 磁盘\n\n先看使用率。\n\n## 内存\n\n再看内存。\n"},
-	}, nil)
-	in, err := repoRequest{Name: "docs", URL: "https://git.example.com/docs.git", Branch: "main"}.input()
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo, err := e.module.store.createRepo(ctx, in, nil, "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	guide := "# 手册\n\n## 部署\n\n### 数据库\n\n先建库。\n"
-	if err := e.module.store.saveRepoFile(ctx, repo, "c1", "docs/guide.md", "b1", guide, splitText("docs/guide.md", guide)); err != nil {
-		t.Fatal(err)
-	}
-	repoChunks := func() (rows []string) {
-		t.Helper()
-		got, err := e.pool.Query(ctx, `SELECT c.heading_path || ' ' || encode(c.embed_key, 'hex') FROM knowledge_chunks c
-			JOIN knowledge_documents d ON d.id = c.document_id WHERE d.repo_id IS NOT NULL ORDER BY c.ordinal`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer got.Close()
-		for got.Next() {
-			var row string
-			_ = got.Scan(&row)
-			rows = append(rows, row)
-		}
-		return rows
-	}
-	before := repoChunks()
-	if len(before) == 0 || !strings.Contains(before[len(before)-1], "部署 › 数据库") {
-		t.Fatalf("repository chunks: %v", before)
-	}
-
-	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = 0`); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		more, err := e.module.rechunkDocument(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !more {
-			break
-		}
-	}
-	if e.count(`SELECT count(*) FROM knowledge_documents WHERE repo_id IS NOT NULL AND chunker_version = $1`, chunkerVersion) != 1 ||
-		e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'sop/lines.md' AND chunker_version = 0`) != 1 {
-		t.Fatal("the job did not exclusively advance the repository version")
-	}
-	if after := repoChunks(); strings.Join(after, "\n") != strings.Join(before, "\n") {
-		t.Fatalf("the version update changed a repository's chunks:\n%v\n%v", before, after)
-	}
-}
-
 // Rebuilding twice with the same configuration continues the one build: a second space would be
 // filled as well and never cleared.
 func TestRebuildTwiceKeepsOneBuild(t *testing.T) {
