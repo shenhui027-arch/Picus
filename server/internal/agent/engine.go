@@ -598,6 +598,11 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 				reason.Code = "llm." + reason.Code // ErrorContextTooLong among them
 			}
 			text = r.e.redact(text, &step.Redacted)
+			for k, v := range reason.Params {
+				if s, ok := v.(string); ok {
+					reason.Params[k] = r.e.redact(s, &step.Redacted)
+				}
+			}
 			// The screen words a failure from its code and params: what the retries came to goes in both.
 			switch {
 			case tooLong > 0:
@@ -999,6 +1004,9 @@ func (r *run) arguments(l *loop, call llm.ToolCall, kind string, schema json.Raw
 	received := strings.TrimSpace(string(call.Arguments))
 	if received == "" {
 		received = "（空）"
+	}
+	for i := range problems {
+		problems[i] = r.e.redact(problems[i], new(int))
 	}
 	received = r.e.redact(received, new(int))
 	received, _ = truncate(clean(received), r.limits.MaxResultBytes)

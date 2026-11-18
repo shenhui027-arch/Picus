@@ -187,6 +187,8 @@ type Redactor struct {
 	words  []string
 	first  [256][]int
 	byWord map[string][]int
+	// containers: the key_value rule is on, so a credential key masks a list or an object under it whole.
+	containers bool
 }
 
 // New builds the redactor cfg describes. An unknown rule name or a pattern that does not compile
@@ -208,6 +210,7 @@ func New(cfg Config) (*Redactor, error) {
 			ru := groups(rule{name: b.rule, re: re, triggers: b.triggers, check: b.check}, false)
 			if b.keyed {
 				ru.keyRe = keyRe
+				r.containers = true
 			}
 			r.rules = append(r.rules, ru)
 			for _, t := range b.triggers {
@@ -300,9 +303,7 @@ func maskCredentialContainers(s string) (string, int) {
 		return s, 0
 	}
 	rebuilt.WriteString(s[last:])
-	var compact bytes.Buffer
-	_ = json.Compact(&compact, rebuilt.Bytes())
-	return compact.String(), n
+	return rebuilt.String(), n
 }
 
 // Redact returns s with every secret replaced by Placeholder, and how many it replaced.
@@ -310,7 +311,10 @@ func (r *Redactor) Redact(s string) (string, int) {
 	if r == nil || len(r.rules) == 0 || s == "" {
 		return s, 0
 	}
-	s, n0 := maskCredentialContainers(s)
+	n0 := 0
+	if r.containers {
+		s, n0 = maskCredentialContainers(s)
+	}
 	var spans []span
 	if len(r.words) > 0 {
 		spans = r.triggered(s, spans)
