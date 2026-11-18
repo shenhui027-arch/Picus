@@ -263,22 +263,24 @@ func (m *Module) repoTree(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, answer)
 }
 
-// searchAnswer is GET .../search?rev=&q=&regex=&case=&path=&lang=&limit=&per_file=&seconds=&after=
+// searchAnswer is GET .../search?rev=&q=&regex=&case=&path=&lang=&limit=&per_file=&seconds=&from=&from_line=
 //
 // q is a literal (regex=1: an RE2 expression); case=1 is case-sensitive (default not). path is a
 // prefix or a glob (matchesAny's syntax), lang a language name (languageOf below), both optional.
-// Results come in tree order, a file's matches in line order. scan_complete is true only when
-// every matching file was searched; otherwise truncated_by says why: "results" (limit reached),
-// "time", "fetch" (searchFetchBytes), "answer" (searchAnswerBytes), and next_after is the path to
-// pass as after (with rev set to commit) to go on. per_file_cut counts files that had more matches
-// than per_file. large counts files over searchFileBytes, binary the ones that are not text.
+// Results come in tree order, a file's matches in line order. scan_complete is true at the end
+// of the scan. Otherwise truncated_by says why: "results" (limit reached), "time", "fetch"
+// (searchFetchBytes), or "answer" (searchAnswerBytes). Pass next_from as from (inclusive) and
+// next_from_line as from_line (skip through this line in from only), with rev set to commit.
+// per_file_cut counts files that had more matches than per_file. large counts files over
+// searchFileBytes, binary the ones that are not text.
 type searchAnswer struct {
 	Repo         int64         `json:"repo"`
 	Commit       string        `json:"commit"`
 	Matches      []searchMatch `json:"matches"`
 	ScanComplete bool          `json:"scan_complete"`
 	TruncatedBy  string        `json:"truncated_by,omitempty"`
-	NextAfter    *string       `json:"next_after,omitempty"`
+	NextFrom     *string       `json:"next_from,omitempty"`
+	NextFromLine int           `json:"next_from_line,omitempty"`
 	Files        int           `json:"files"`    // matching the filters
 	Searched     int           `json:"searched"` // read and searched
 	Large        int           `json:"large"`
@@ -330,6 +332,14 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 			*param.dst = min(v, param.max)
 		}
 	}
+	from, fromLine := q.Get("from"), 0
+	if raw := q.Get("from_line"); raw != "" {
+		fromLine, err = strconv.Atoi(raw)
+		if err != nil || fromLine < 0 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.repo_search_invalid", "from_line 必须是非负整数")
+			return
+		}
+	}
 	row, src, commit, err := m.codeSource(r, q.Get("rev"))
 	if err != nil {
 		m.writeHistoryError(w, r, err)
@@ -342,22 +352,22 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 	if p := q.Get("path"); p != "" {
 		filter = []string{p}
 	}
-	lang, after := strings.ToLower(q.Get("lang")), q.Get("after")
+	lang := strings.ToLower(q.Get("lang"))
 	answer := searchAnswer{Repo: id, Commit: commit, Matches: make([]searchMatch, 0, limit)}
 	byteCount := 0
-	cutInFile := false
-	lastSearched, retryFile := after, false
 	budget := gitfetch.ScanBudget{FetchBytes: searchFetchBytes, FileBytes: searchFileBytes}
-	scan, err := m.history.Scan(ctx, src, commit, after, func(p string) bool {
-		return readable(rules, p) && (len(filter) == 0 || matchesAny(filter, p)) && (lang == "" || languageOf(p) == lang)
+	scan, err := m.history.Scan(ctx, src, commit, from, func(p string) bool {
+		return utf8.ValidString(p) && readable(rules, p) && (len(filter) == 0 || matchesAny(filter, p)) && (lang == "" || languageOf(p) == lang)
 	}, budget, func(p, _ string, data []byte) error {
 		text, ok := repoText(data)
 		if !ok {
 			answer.Binary++
-			lastSearched = p
 			return nil
 		}
-		start, addedBytes := len(answer.Matches), 0
+		start, lastLine := len(answer.Matches), 0
+		if p == from {
+			lastLine = fromLine
+		}
 		for n := 1; text != ""; n++ {
 			if err := ctx.Err(); err != nil {
 				answer.Matches = answer.Matches[:start]
@@ -365,6 +375,9 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 			}
 			var line string
 			line, text, _ = strings.Cut(text, "\n")
+			if n <= lastLine {
+				continue
+			}
 			line = strings.TrimSuffix(line, "\r")
 			if !expr.MatchString(line) {
 				continue
@@ -384,53 +397,44 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 			switch {
 			case len(answer.Matches) == limit:
 				answer.TruncatedBy = "results"
-			case byteCount+addedBytes+len(line) > searchAnswerBytes:
+			case byteCount+len(line) > searchAnswerBytes:
 				answer.TruncatedBy = "answer"
 			default:
 				answer.Matches = append(answer.Matches, searchMatch{Path: p, Line: n, Text: line, Cut: cut})
-				addedBytes += len(line)
+				byteCount += len(line)
+				lastLine = n
 				continue
 			}
-			cutInFile = true
-			break
-		}
-		if cutInFile && start != 0 {
-			answer.Matches = answer.Matches[:start]
-			retryFile = true
-			return gitfetch.ErrStopScan
+			answer.NextFromLine = lastLine
+			return gitfetch.ErrStopHere
 		}
 		answer.Searched++
-		lastSearched = p
-		byteCount += addedBytes
-		if answer.TruncatedBy == "" {
-			if len(answer.Matches) == limit {
-				answer.TruncatedBy = "results"
-			} else if byteCount == searchAnswerBytes {
-				answer.TruncatedBy = "answer"
-			}
+		switch {
+		case len(answer.Matches) == limit:
+			answer.TruncatedBy = "results"
+		case byteCount == searchAnswerBytes:
+			answer.TruncatedBy = "answer"
+		default:
+			return nil
 		}
-		if answer.TruncatedBy != "" {
-			return gitfetch.ErrStopScan
-		}
-		return nil
+		return gitfetch.ErrStopScan
 	})
 	if err != nil {
 		m.writeHistoryError(w, r, err)
 		return
 	}
 	answer.Files, answer.Large = scan.Files, scan.Large
-	answer.ScanComplete = scan.Stopped == "" || scan.Stopped == "visit" && scan.Visited+scan.Large == scan.Files && !cutInFile
+	answer.ScanComplete = scan.Next == ""
 	if answer.ScanComplete {
 		answer.TruncatedBy = ""
 	} else {
-		next := scan.Next
-		if retryFile {
-			next = lastSearched
-		}
 		if scan.Stopped != "visit" {
 			answer.TruncatedBy = scan.Stopped
+			if scan.Next == from {
+				answer.NextFromLine = fromLine
+			}
 		}
-		answer.NextAfter = &next
+		answer.NextFrom = &scan.Next
 	}
 	httpapi.WriteJSON(w, http.StatusOK, answer)
 }

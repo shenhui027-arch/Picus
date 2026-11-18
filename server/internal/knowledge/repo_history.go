@@ -33,7 +33,7 @@ const (
 )
 
 // historySecrets are files whose diff is never fetched, whatever the source's rules say.
-var historySecrets = append(slices.Clone(repoSecretFiles), "*.p12", "*.pfx", "*.jks", "*.keystore")
+var historySecrets = append(slices.Clone(repoSecretFiles), "*.p12", "*.pfx", "*.jks", "*.keystore", "*.env")
 
 // historyLimits are the fetch limits history starts with; a test lowers them before the start.
 var historyLimits = gitfetch.DefaultLimits
@@ -397,6 +397,9 @@ func (m *Module) checkHistory(w http.ResponseWriter, r *http.Request, user auth.
 // knowledge.repo_* codes; a bad reference → 404 knowledge.history_ref_not_found.
 func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err error) {
 	code, detail := historyFailure(err)
+	if code != "server.internal" && err != nil {
+		m.log.Warn("read repository history", "error", err)
+	}
 	status, message := http.StatusUnprocessableEntity, ""
 	switch code {
 	case "knowledge.history_unsupported":
@@ -421,31 +424,31 @@ func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err e
 }
 
 func historyFailure(err error) (code, detail string) {
-	detail = err.Error()
 	switch {
 	case errors.Is(err, gitfetch.ErrUnsupported):
-		_, missing, _ := strings.Cut(detail, gitfetch.ErrUnsupported.Error())
+		_, missing, _ := strings.Cut(err.Error(), gitfetch.ErrUnsupported.Error())
+		missing, _, _ = strings.Cut(missing, "\n")
 		return "knowledge.history_unsupported", strings.TrimSpace(strings.TrimPrefix(missing, ":"))
 	case errors.Is(err, gitfetch.ErrAuth):
-		return "knowledge.repo_auth_failed", detail
+		return "knowledge.repo_auth_failed", ""
 	case errors.Is(err, gitfetch.ErrNotFound):
-		return "knowledge.repo_not_found", detail
+		return "knowledge.repo_not_found", ""
 	case errors.Is(err, gitfetch.ErrRedirected):
-		return "knowledge.repo_redirected", detail
+		return "knowledge.repo_redirected", ""
 	case errors.Is(err, gitfetch.ErrTooLarge):
-		return "knowledge.history_too_large", detail
+		return "knowledge.history_too_large", ""
 	case errors.Is(err, gitfetch.ErrBusy):
-		return "knowledge.history_busy", detail
+		return "knowledge.history_busy", ""
 	case errors.Is(err, gitfetch.ErrUnreachable):
-		return "knowledge.repo_unreachable", detail
+		return "knowledge.repo_unreachable", ""
 	case errors.Is(err, context.DeadlineExceeded):
-		return "knowledge.repo_timeout", detail
+		return "knowledge.repo_timeout", ""
 	case errors.Is(err, gitfetch.ErrRefNotFound):
-		return "knowledge.history_ref_not_found", detail
+		return "knowledge.history_ref_not_found", ""
 	case errors.Is(err, gitfetch.ErrPathNotFound):
-		return "knowledge.repo_path_not_found", detail
+		return "knowledge.repo_path_not_found", ""
 	default:
-		return "server.internal", detail
+		return "server.internal", ""
 	}
 }
 

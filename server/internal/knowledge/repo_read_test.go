@@ -23,7 +23,8 @@ func TestReadCodeAtVersion(t *testing.T) {
 	s.Tag("1.0.0", "")
 	second := s.Commit("exhausted", map[string]*string{"pool/pool.go": str("package pool\n\nfunc Get() error {\n\treturn errExhausted\n}\n")})
 	s.Tag("1.1.0", "")
-	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.0"})
+	// env is allowed by the rules: the secret file is kept out by the secret patterns alone.
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.0", "extensions": []string{"go", "env"}})
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
@@ -47,6 +48,17 @@ func TestReadCodeAtVersion(t *testing.T) {
 	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/search?rev=1.1.0&q=ERREXHAUSTED", nil, ""), &found)
 	if found.Commit != second || !found.ScanComplete || len(found.Matches) != 1 || found.Matches[0].Path != "pool/pool.go" || found.Matches[0].Line != 4 {
 		t.Fatalf("search: %+v", found)
+	}
+	// A page that ends inside a file goes on from the line after the last match it returned.
+	var page searchAnswer
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/search?q=func+Get|return&regex=1&limit=1", nil, ""), &page)
+	if len(page.Matches) != 1 || page.Matches[0].Line != 3 || page.ScanComplete || page.NextFrom == nil || *page.NextFrom != "pool/pool.go" || page.NextFromLine != 3 {
+		t.Fatalf("first page: %+v", page)
+	}
+	var rest searchAnswer
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/search?q=func+Get|return&regex=1&limit=1&rev="+page.Commit+"&from=pool/pool.go&from_line=3", nil, ""), &rest)
+	if len(rest.Matches) != 1 || rest.Matches[0].Line != 4 {
+		t.Fatalf("second page: %+v", rest)
 	}
 	var none searchAnswer
 	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/search?q=hunter2", nil, ""), &none)

@@ -31,15 +31,9 @@ var ErrUnreachable = errors.New("the repository server cannot be reached")
 var ErrPathNotFound = errors.New("path not found at this commit")
 
 // Resolve turns rev into a full commit hash: a full ref name (refs/heads/x, refs/tags/x), a branch
-// or tag short name (tags first), or a 40-character hash (returned lower-cased as is, not checked:
-// reading it is what checks it). An annotated tag is peeled.
+// or tag short name (tags first), or a 40-character hash (returned lower-cased after checking
+// access to the remote; reading it checks whether the commit exists). An annotated tag is peeled.
 func (f *Fetcher) Resolve(ctx context.Context, src Source, rev string) (string, error) {
-	if len(rev) == 40 {
-		var hash [20]byte
-		if _, err := hex.Decode(hash[:], []byte(rev)); err == nil {
-			return strings.ToLower(rev), nil
-		}
-	}
 	var commit string
 	err := f.cache.use(ctx, src, func(_ *filesystem.Storage, _ string) error {
 		session, adv, err := f.session(ctx, src)
@@ -50,6 +44,13 @@ func (f *Fetcher) Resolve(ctx context.Context, src Source, rev string) (string, 
 			return err
 		}
 		defer session.Close()
+		if len(rev) == 40 {
+			var hash [20]byte
+			if _, err := hex.Decode(hash[:], []byte(rev)); err == nil {
+				commit = strings.ToLower(rev)
+				return nil
+			}
+		}
 		refs := advertisedRefs(adv)
 		for _, name := range []string{rev, "refs/tags/" + rev, "refs/heads/" + rev} {
 			if hash, err := resolveRef(refs, name); err == nil {
@@ -174,25 +175,28 @@ type ScanResult struct {
 	Visited int   // handed to visit
 	Large   int   // skipped: over FileBytes
 	Bytes   int64 // received from the server
-	// Stopped is why not every matching file was visited: "" all were, "fetch" (FetchBytes spent),
-	// "time" (ctx's deadline), "visit" (visit returned ErrStopScan).
+	// Stopped is why the scan stopped: "" (finished), "fetch" (FetchBytes spent),
+	// "time" (deadline with a known resume path), "visit" (visit requested a stop).
 	Stopped string
-	// Next is the exclusive cursor after the paths processed so far ("" when Stopped is "").
+	// Next is the first matching file still to process, or "" when the scan is complete.
 	Next string
 }
 
-// ErrStopScan, returned by visit, ends a Scan without an error (Stopped "visit").
+// ErrStopScan ends a Scan after the current file (Stopped "visit").
 var ErrStopScan = errors.New("stop scan")
 
+// ErrStopHere ends a Scan with the current file as the resume path (Stopped "visit").
+var ErrStopHere = errors.New("stop scan at current file")
+
 // Scan hands visit the regular and executable files of commit that match, in tree order (byte
-// order of the full path), starting after the path After (exclusive; "" from the start). The
+// order of the full path), starting at the first path >= from ("" from the start). The
 // contents the cache lacks are fetched in batches: each batch is one request within the step
 // limit; a batch answered ErrTooLarge is split in two and asked again, and a single file that is
-// still too large is counted Large and skipped. Visiting stops when the budget's FetchBytes is
-// spent or ctx ends (Stopped "fetch" / "time"; what was visited stays valid, no error).
-func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, match func(path string) bool, budget ScanBudget,
+// still too large is counted Large and skipped. The scan stops before an upload once FetchBytes
+// is spent, or at ctx's deadline if a resume path is known (Stopped "fetch" / "time").
+func (f *Fetcher) Scan(ctx context.Context, src Source, commit, from string, match func(path string) bool, budget ScanBudget,
 	visit func(path, hash string, data []byte) error) (ScanResult, error) {
-	out := ScanResult{Commit: strings.ToLower(commit), Next: after}
+	out := ScanResult{Commit: strings.ToLower(commit)}
 	err := f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) error {
 		tree, err := f.commitTree(ctx, src, store, commit)
 		if err != nil {
@@ -207,6 +211,10 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 		defer walker.Close()
 		for {
 			if err := ctx.Err(); err != nil {
+				out.Files = len(entries)
+				if len(entries) != 0 {
+					out.Next = entries[0].path
+				}
 				return err
 			}
 			name, e, err := walker.Next()
@@ -216,7 +224,7 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 			if err != nil {
 				return err
 			}
-			if (e.Mode == filemode.Regular || e.Mode == filemode.Executable) && name > after && match(name) {
+			if (e.Mode == filemode.Regular || e.Mode == filemode.Executable) && name >= from && match(name) {
 				entries = append(entries, entry{path: name, hash: e.Hash})
 			}
 		}
@@ -225,13 +233,9 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 		var session transport.UploadPackSession
 		var adv *packp.AdvRefs
 		for len(entries) != 0 {
+			out.Next = entries[0].path
 			if err := ctx.Err(); err != nil {
 				return err
-			}
-			// Checked between batches: a scan may go over by at most one step.
-			if out.Bytes >= budget.FetchBytes {
-				out.Stopped = "fetch"
-				return nil
 			}
 			batch := min(256, len(entries))
 			for {
@@ -251,6 +255,11 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 				}
 				if len(wants) == 0 {
 					break
+				}
+				// Check before each upload, including retries of smaller batches.
+				if out.Bytes >= budget.FetchBytes {
+					out.Stopped = "fetch"
+					return nil
 				}
 				if session == nil {
 					var err error
@@ -274,13 +283,13 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 				}
 				batch /= 2
 			}
-			for _, e := range entries[:batch] {
+			for i, e := range entries[:batch] {
+				out.Next = e.path
 				if err := ctx.Err(); err != nil {
 					return err
 				}
 				if oversized[e.hash] {
 					out.Large++
-					out.Next = e.path
 					continue
 				}
 				size, err := store.EncodedObjectSize(e.hash)
@@ -289,7 +298,6 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 				}
 				if size > budget.FileBytes {
 					out.Large++
-					out.Next = e.path
 					continue
 				}
 				blob, err := object.GetBlob(store, e.hash)
@@ -309,13 +317,18 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 				}
 				out.Visited++
 				err = visit(e.path, e.hash.String(), data)
-				if err != nil && !errors.Is(err, ErrStopScan) {
-					return err
-				}
-				out.Next = e.path
-				if err != nil {
+				switch {
+				case errors.Is(err, ErrStopHere):
 					out.Stopped = "visit"
 					return nil
+				case errors.Is(err, ErrStopScan):
+					out.Stopped, out.Next = "visit", ""
+					if i+1 < len(entries) {
+						out.Next = entries[i+1].path
+					}
+					return nil
+				case err != nil:
+					return err
 				}
 			}
 			entries = entries[batch:]
@@ -323,7 +336,10 @@ func (f *Fetcher) Scan(ctx context.Context, src Source, commit, after string, ma
 		out.Next = ""
 		return nil
 	})
-	if errors.Is(err, context.DeadlineExceeded) || err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(err, ErrBusy) {
+		return out, err
+	}
+	if out.Stopped == "" && out.Next != "" && (errors.Is(err, context.DeadlineExceeded) || err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 		out.Stopped, err = "time", nil
 	}
 	return out, fetchError(src, nil, err)
