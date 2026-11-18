@@ -62,7 +62,7 @@ type GroupLog struct {
 
 // itemColumns read an incident as fusion weighs it, with both times from its latest episode.
 const itemColumns = `i.id, COALESCE(m.group_id, 0), COALESCE(m.source, ''), i.group_key, i.object_kind, i.object, i.service,
-	i.labels, i.severity, COALESCE(e.started_at, i.started_at) AS began,
+	i.labels, i.severity, i.status, COALESCE(e.started_at, i.started_at) AS began,
 	CASE WHEN e.started_at IS NULL THEN COALESCE(i.resolved_at, i.closed_at) ELSE e.ended_at END`
 
 func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
@@ -71,7 +71,7 @@ func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
 	for rows.Next() {
 		var it fusionItem
 		if err := rows.Scan(&it.ID, &it.GroupID, &it.Source, &it.GroupKey, &it.Object.Kind, &it.Object.Name, &it.Service,
-			&it.Labels, &it.Severity, &it.StartedAt, &it.EndedAt); err != nil {
+			&it.Labels, &it.Severity, &it.Status, &it.StartedAt, &it.EndedAt); err != nil {
 			return nil, fmt.Errorf("scan fusion item: %w", err)
 		}
 		it.derive()

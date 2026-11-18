@@ -75,6 +75,7 @@ type fusionItem struct {
 	Service   string
 	Labels    map[string]string
 	Severity  string
+	Status    string     // current incident status
 	StartedAt time.Time  // the start of the episode being scored
 	EndedAt   *time.Time // nil while the episode is ongoing
 	Flap      Flapping
@@ -180,7 +181,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		}
 		return score
 	}
-	// A host match across services counts if the candidate had not ended when a started.
+	// A host match across services needs an active candidate or overlapping episodes.
 	overlap := overlapped(a, b)
 	same := a.sameObject(b)
 	countedSameObject := false
@@ -256,7 +257,16 @@ func hostOnly(a, b *fusionItem, link Link) bool {
 }
 
 func overlapped(a, b *fusionItem) bool {
-	return b.EndedAt == nil || !b.EndedAt.Before(a.StartedAt)
+	if b.Status == StatusFiring || b.Status == StatusAcknowledged {
+		return true
+	}
+	if b.EndedAt != nil && b.EndedAt.Before(a.StartedAt) {
+		return false
+	}
+	if a.EndedAt != nil {
+		return !a.EndedAt.Before(b.StartedAt)
+	}
+	return !time.Now().Before(b.StartedAt)
 }
 
 func (f fuser) linkScore(link Link) int {
