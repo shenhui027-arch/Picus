@@ -355,19 +355,20 @@ func (m *Module) follow(reportID int64, e agent.Event, end bool) {
 	}
 }
 
-// steerSession is the steering of a running investigation with the clues passed to it, in order.
+// steerSession tracks the opening clues and the live clues in delivery order.
 type steerSession struct {
 	steering *agent.Steering
-	notes    []SteerNote
+	snapshot []SteerNote // nil until the opening read completes
+	notes    []SteerNote // buffered while snapshot is nil, delivered thereafter
 }
 
 // openSteering starts taking clues for the report while its run goes.
-func (m *Module) openSteering(reportID int64) *agent.Steering {
+func (m *Module) openSteering(reportID int64) *steerSession {
 	s := &steerSession{steering: &agent.Steering{}}
 	m.mu.Lock()
 	m.steering[reportID] = s
 	m.mu.Unlock()
-	return s.steering
+	return s
 }
 
 // closeSteering stops taking clues for the report and returns those its run never took, as they
@@ -384,12 +385,19 @@ func (m *Module) closeSteering(reportID int64) []SteerNote {
 	return slices.Clone(s.notes[len(s.notes)-min(len(untaken), len(s.notes)):])
 }
 
-// addSteer passes a clue to the run of the report; false when none is going on here.
+// addSteer hands a stored clue to the opening snapshot or the live queue.
 func (m *Module) addSteer(reportID int64, note SteerNote) bool {
+	note.At = note.At.UTC()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.steering[reportID]
-	if s == nil || !s.steering.Add(note.String()) {
+	if s == nil {
+		return false
+	}
+	if slices.Contains(s.snapshot, note) {
+		return true
+	}
+	if s.snapshot != nil && !s.steering.Add(note.String()) {
 		return false
 	}
 	s.notes = append(s.notes, note)
@@ -454,6 +462,7 @@ func (m *Module) queueNext(ctx context.Context) {
 func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	started := time.Now()
 	var f finished
+	var session *steerSession
 	var late []SteerNote
 	defer func() {
 		if f.runID == nil {
@@ -475,19 +484,30 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 				f.reasonParams = withParam(f.reasonParams, "requeued", used)
 			}
 		}
-		if len(late) > 0 {
-			said := make([]string, len(late))
-			for i, n := range late {
-				said[i] = n.String()
-			}
-			f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
-		}
 		if err := pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
 			// The groups' lock before the report's row, as every change of the groups takes them.
 			if m.incidents != nil {
 				if err := m.incidents.LockGroupsIn(saveCtx, tx); err != nil {
 					return err
 				}
+			}
+			// Hold the report row through saveFinished so every accepted clue is visible here.
+			var stored []SteerNote
+			if err := tx.QueryRow(saveCtx, `SELECT steer_notes FROM investigation_reports WHERE id = $1 FOR UPDATE`, reportID).Scan(&stored); err != nil {
+				return fmt.Errorf("read final clues of investigation %d: %w", reportID, err)
+			}
+			for _, note := range stored {
+				note.At = note.At.UTC()
+				if session == nil || (!slices.Contains(session.snapshot, note) && !slices.Contains(session.notes, note)) {
+					late = append(late, note)
+				}
+			}
+			if len(late) > 0 {
+				said := make([]string, len(late))
+				for i, n := range late {
+					said[i] = n.String()
+				}
+				f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
 			}
 			if err := saveFinished(saveCtx, tx, reportID, f); err != nil {
 				return err
@@ -570,23 +590,36 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	if !m.noConcurrentPrefetch {
 		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run))
 	}
+	defer m.follow(reportID, agent.Event{}, true)
+	session = m.openSteering(reportID)
+	defer func() {
+		late = m.closeSteering(reportID)
+	}()
 	language := m.language
-	var clues string // of earlier attempts, which the first message carries
+	var openingNotes []SteerNote
 	if report, err := getReport(ctx, m.pool, reportID); err == nil {
 		if agent.KnownLanguage(report.Language) {
 			language = report.Language
 		}
-		clues = earlierClues(report.SteerNotes, m.loc)
+		openingNotes = report.SteerNotes
 	}
+	for i := range openingNotes {
+		openingNotes[i].At = openingNotes[i].At.UTC()
+	}
+	// Clues arriving during the read have been buffered. Send only those outside the snapshot.
+	m.mu.Lock()
+	session.snapshot = orEmpty(openingNotes)
+	session.notes = slices.DeleteFunc(session.notes, func(note SteerNote) bool {
+		return slices.Contains(session.snapshot, note)
+	})
+	for _, note := range session.notes {
+		session.steering.Add(note.String())
+	}
+	m.mu.Unlock()
 	var recorded bool
-	defer m.follow(reportID, agent.Event{}, true)
-	steering := m.openSteering(reportID)
-	defer func() {
-		late = m.closeSteering(reportID)
-	}()
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
 		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
-	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, steering
+	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)
 		// The run is linked to its report at its first tool call, so its steps can be followed
@@ -601,7 +634,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			m.log.Warn("link investigation run", "report", reportID, "error", err)
 		}
 	}
-	req.History[0].Text += clues
+	req.History[0].Text += earlierClues(openingNotes, m.loc)
 	res, err := m.runner.Run(agenttools.WithIncident(ctx, incidentID), req)
 	if err != nil {
 		m.log.Error("start investigation run", "report", reportID, "error", err)

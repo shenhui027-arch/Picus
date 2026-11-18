@@ -87,9 +87,20 @@ const carryAttempt = `earlier_runs = CASE WHEN COALESCE(run_id, $run) IS NULL TH
 		        steer_notes = (SELECT COALESCE(jsonb_agg(kept.note ORDER BY kept.i), '[]'::jsonb) FROM (
 		            SELECT e.note, e.i, row_number() OVER (ORDER BY e.i DESC) AS k,
 		                   sum(char_length(e.note->>'text')) OVER (ORDER BY e.i DESC) AS total
-		              FROM jsonb_array_elements(investigation_reports.steer_notes) WITH ORDINALITY AS e(note, i)) kept
+		              FROM jsonb_array_elements(investigation_reports.steer_notes$extraClues) WITH ORDINALITY AS e(note, i)) kept
 		          WHERE kept.k <= $maxNotes AND kept.total <= $maxRunes),
 		        run_id = NULL`
+
+// stepClues recovers user steer steps from runs interrupted during an upgrade. Each step is one
+// batch, signed by its first author. Skip a step whose recovered text is already stored.
+const stepClues = `COALESCE((SELECT jsonb_agg(jsonb_build_object(
+		                 'at', s.started_at,
+		                 'who', CASE WHEN strpos(s.text, '：') > 0 THEN left(s.text, strpos(s.text, '：') - 1) ELSE '' END,
+		                 'text', clue.text) ORDER BY s.seq)
+		              FROM agent_steps s
+		              CROSS JOIN LATERAL (SELECT left(CASE WHEN strpos(s.text, '：') > 0 THEN substr(s.text, strpos(s.text, '：') + 1) ELSE s.text END, $maxRunes) AS text) clue
+		              WHERE s.run_id = investigation_reports.run_id AND s.kind = 'steer' AND s.name <> 'system'
+		                AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(investigation_reports.steer_notes) n WHERE n->>'text' = clue.text)), '[]'::jsonb)`
 
 // requeue queues the running report id again for cause, when it has retries left, and returns the
 // retries it had used before; ok is false when they are used up (or the report is no longer
@@ -115,7 +126,7 @@ func (m *Module) requeue(ctx context.Context, id int64, cause, why string, runID
 	tag, err := m.pool.Exec(ctx,
 		`UPDATE investigation_reports
 		    SET status = 'queued', reason_code = $2, reason = $3, reason_params = reason_params || $4::jsonb, model_retries = $5, retry_at = $6,
-		        started_at = NULL, finished_at = NULL, `+carry("$8::bigint")+`
+		        started_at = NULL, finished_at = NULL, `+carry("$8::bigint", "")+`
 		  WHERE id = $1 AND status = 'investigating' AND model_retries = $7`,
 		id, reasonRetryScheduled, reason, string(params), attempt, at, used, runID)
 	if err != nil {
@@ -140,7 +151,7 @@ func (m *Module) requeueInterrupted(ctx context.Context) error {
 		        reason = format('服务重启时调查中断，已重新排队（第 %s 次自动重试，最多 %s 次）', model_retries + 1, $2::int),
 		        reason_params = reason_params || jsonb_build_object('attempt', model_retries + 1, 'max', $2::int, 'cause', $4::text),
 		        model_retries = model_retries + 1, retry_at = now(), started_at = NULL,
-		        `+carry("NULL::bigint")+`
+		        `+carry("NULL::bigint", " || "+stepClues)+`
 		  WHERE status = 'investigating' AND started_at < $1 AND model_retries < $2`,
 		m.booted, m.maxRetries, reasonRetryScheduled, causeInterrupted)
 	if err != nil {
@@ -187,10 +198,10 @@ func withParam(params map[string]any, key string, value any) map[string]any {
 	return out
 }
 
-// carry fills in the run that ended and the clue limits in carryAttempt.
-func carry(run string) string {
+// carry fills in the run that ended, any recovered clues, and the clue limits in carryAttempt.
+func carry(run, extraClues string) string {
 	return strings.NewReplacer("$run", run,
-		"$maxNotes", strconv.Itoa(maxSteerNotes), "$maxRunes", strconv.Itoa(maxSteerNoteRunes)).Replace(carryAttempt)
+		"$maxNotes", strconv.Itoa(maxSteerNotes), "$maxRunes", strconv.Itoa(maxSteerNoteRunes)).Replace(strings.Replace(carryAttempt, "$extraClues", extraClues, 1))
 }
 
 // earlierClues frames for the next attempt the clues people added to earlier ones or while it waited
@@ -234,23 +245,22 @@ func (m *Module) keepSteer(ctx context.Context, id int64, note SteerNote) (kept,
 	if err != nil {
 		return false, false, err
 	}
-	tag, err := m.pool.Exec(ctx,
-		`UPDATE investigation_reports SET steer_notes = steer_notes || jsonb_build_array($2::jsonb)
-		  WHERE id = $1 AND (status = 'investigating' OR (status = 'queued' AND reason_code = $3))
-		    AND jsonb_array_length(steer_notes) < $4
-		    AND (SELECT COALESCE(sum(char_length(e->>'text')), 0) FROM jsonb_array_elements(steer_notes) e) + char_length($5::text) <= $6`,
-		id, string(value), reasonRetryScheduled, maxSteerNotes, note.Text, maxSteerNoteRunes)
+	err = m.pool.QueryRow(ctx,
+		`WITH target AS (
+		    SELECT id, steer_notes, jsonb_array_length(steer_notes) >= $4
+		        OR (SELECT COALESCE(sum(char_length(e->>'text')), 0) FROM jsonb_array_elements(steer_notes) e) + char_length($5::text) > $6 AS over_limit
+		    FROM investigation_reports
+		    WHERE id = $1 AND (status = 'investigating' OR (status = 'queued' AND reason_code = $3))
+		    FOR UPDATE
+		), added AS (
+		    UPDATE investigation_reports r SET steer_notes = t.steer_notes || jsonb_build_array($2::jsonb)
+		    FROM target t WHERE r.id = t.id AND NOT t.over_limit
+		    RETURNING r.id
+		)
+		SELECT EXISTS (SELECT 1 FROM added), COALESCE((SELECT over_limit FROM target), false)`,
+		id, string(value), reasonRetryScheduled, maxSteerNotes, note.Text, maxSteerNoteRunes).Scan(&kept, &full)
 	if err != nil {
 		return false, false, fmt.Errorf("keep clue of investigation %d: %w", id, err)
 	}
-	if tag.RowsAffected() > 0 {
-		return true, false, nil
-	}
-	err = m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM investigation_reports
-		WHERE id = $1 AND (status = 'investigating' OR (status = 'queued' AND reason_code = $2)))`,
-		id, reasonRetryScheduled).Scan(&full)
-	if err != nil {
-		return false, false, fmt.Errorf("read investigation %d: %w", id, err)
-	}
-	return false, full, nil
+	return kept, full, nil
 }
