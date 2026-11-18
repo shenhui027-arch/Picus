@@ -12,8 +12,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-git/go-git/v5/plumbing"
-
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
@@ -42,17 +40,12 @@ type repoRequest struct {
 	ExcludePaths    []string `json:"exclude_paths"`
 	Extensions      []string `json:"extensions"`
 	IntervalMinutes *int     `json:"interval_minutes"`
-	VectorEnabled   *bool    `json:"vector_enabled"`
 }
 
 func (req repoRequest) input() (repoInput, error) {
 	in := repoInput{
 		name: strings.TrimSpace(req.Name), url: req.URL, branch: req.Branch, version: strings.TrimSpace(req.Version),
 		token: strings.TrimSpace(req.Token), clearToken: req.ClearToken, intervalMinutes: 60,
-		vectorEnabledOmitted: req.VectorEnabled == nil,
-	}
-	if req.VectorEnabled != nil {
-		in.vectorEnabled = *req.VectorEnabled
 	}
 	if n := utf8.RuneCountInString(in.name); n == 0 || n > 100 || hasControl(in.name) {
 		return repoInput{}, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符")
@@ -154,9 +147,6 @@ func normalizeRepoRules(values []string, extensions bool) ([]string, error) {
 }
 
 func (m *Module) presentRepo(repo Repo) Repo {
-	if repo.Offline {
-		repo.History = History{Status: "unavailable", Detail: "offline", Reason: "offline"}
-	}
 	repo.CreatedAt = repo.CreatedAt.In(m.loc).Truncate(time.Second)
 	repo.UpdatedAt = repo.UpdatedAt.In(m.loc).Truncate(time.Second)
 	if repo.LastSyncedAt != nil {
@@ -175,17 +165,12 @@ func (m *Module) presentRepo(repo Repo) Repo {
 }
 
 type RepoSummary struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	Status  string `json:"status"`
-	Offline bool   `json:"offline"`
-	// The release the index holds and its commit, so that a document's revision can be shown by
-	// the tag's name. Every signed-in user already sees the commit on each document.
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	// The release and commit of the last published graph.
 	IndexedVersion string `json:"indexed_version"`
 	LastCommit     string `json:"last_commit"`
-	// Unindexed are the top-level folders an index limit left out: a search that finds nothing
-	// there has not looked (the agent's tools say so).
-	Unindexed []string `json:"unindexed,omitempty"`
 }
 
 func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -197,10 +182,7 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 	if !user.Can("admin") {
 		items := make([]RepoSummary, len(rows))
 		for i, row := range rows {
-			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status, Offline: row.Offline, IndexedVersion: row.IndexedVersion, LastCommit: row.LastCommit}
-			for _, dir := range row.Stats.Unindexed {
-				items[i].Unindexed = append(items[i].Unindexed, dir.Dir)
-			}
+			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status, IndexedVersion: row.IndexedVersion, LastCommit: row.LastCommit}
 		}
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 		return
@@ -224,7 +206,7 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 		"items": items, "total": len(items),
 		"defaults": map[string]any{"extensions": defaultRepoExtensions, "exclude_paths": defaultRepoExcludes, "notes_paths": defaultRepoNotesPaths, "interval_minutes": 60},
 		"limits": map[string]any{
-			"file_bytes": repoFileMax, "files": repoFilesMax, "chunks": repoChunksMax, "notes_files": repoNotesFilesMax, "notes_chunks": repoNotesChunksMax,
+			"file_bytes": repoFileMax, "notes_files": repoNotesFilesMax, "notes_chunks": repoNotesChunksMax,
 			"transfer_bytes": repoTransferMax, "timeout_seconds": int(repoSyncTimeout / time.Second),
 		},
 	})
@@ -237,11 +219,6 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		Branch  string `json:"branch"`
 		Version string `json:"version"`
 		Token   string `json:"token"`
-		// The rules, optional: with them the check estimates how many files would be indexed.
-		IncludePaths []string `json:"include_paths"`
-		ExcludePaths []string `json:"exclude_paths"`
-		Extensions   []string `json:"extensions"`
-		NotesPaths   []string `json:"notes_paths"`
 	}
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
@@ -253,10 +230,6 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		var err error
 		if row, err = m.store.repo(r.Context(), req.ID); err != nil {
 			m.writeRepoError(w, r, err)
-			return
-		}
-		if row.Offline {
-			m.writeRepoError(w, r, repoOfflineError())
 			return
 		}
 	}
@@ -284,53 +257,7 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "code": failure.code, "detail": failure.detail, "tags": tags})
 		return
 	}
-	// commit is what the code would be indexed at; tags, newest version first, are the choices of
-	// version.
-	out := map[string]any{"ok": true, "commit": refs.code(), "branch_commit": refs.branch, "tags": refs.tags}
-	if req.Extensions != nil {
-		if estimate := m.estimateFiles(r.Context(), req.ID, repoTarget{url: req.URL, branch: req.Branch, version: req.Version, token: token},
-			req.IncludePaths, req.ExcludePaths, req.Extensions, req.NotesPaths); estimate != nil {
-			out["estimate"] = estimate
-		}
-	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
-}
-
-// repoEstimateTimeout bounds the estimate of a check, on top of the check itself.
-const repoEstimateTimeout = 20 * time.Second
-
-// estimateFiles counts the files the rules would index at the commit the code is indexed at, from
-// the trees alone (gitfetch.Count), so the dialog can say before saving that they will not all fit
-// and suggest include paths. A source not saved yet counts in cache store 0, which a restart clears.
-// It is a hint: without version history at hand, or when the server cannot serve trees alone or
-// takes too long, there is none.
-func (m *Module) estimateFiles(ctx context.Context, id int64, target repoTarget, include, exclude, extensions, notes []string) map[string]int {
-	if m.history == nil {
-		return nil
-	}
-	var rules repoRules
-	{
-		in, err := repoRequest{Name: "x", URL: target.url, Branch: target.branch, Version: target.version,
-			IncludePaths: include, ExcludePaths: exclude, Extensions: extensions, NotesPaths: notes}.input()
-		if err != nil {
-			return nil
-		}
-		rules = newRepoRules(Repo{IncludePaths: in.includePaths, ExcludePaths: in.excludePaths, Extensions: in.extensions,
-			Version: in.version, NotesPaths: in.notesPaths})
-	}
-	ref := plumbing.NewBranchReferenceName(target.branch).String()
-	if target.version != "" {
-		ref = plumbing.NewTagReferenceName(target.version).String()
-	}
-	ctx, cancel := context.WithTimeout(ctx, repoEstimateTimeout)
-	defer cancel()
-	files, err := m.history.Count(ctx, gitfetch.Source{ID: id, URL: target.url, Token: target.token}, ref, func(filePath string) bool {
-		return validRepoPath(filePath) && !rules.notes(filePath) && rules.match(filePath)
-	})
-	if err != nil {
-		return nil
-	}
-	return map[string]int{"files": files, "limit": repoFilesMax}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "commit": refs.code(), "branch_commit": refs.branch, "tags": refs.tags})
 }
 
 func checkRepoTarget(ctx context.Context, target repoTarget) (repoRefs, error) {
@@ -375,34 +302,10 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 	if !httpapi.ReadJSON(w, r, &req) {
 		return repoInput{}, nil, false
 	}
-	if row.Offline {
-		if req.URL != "" || req.Branch != "" || req.Version != "" || req.NotesPaths != nil || req.Token != "" || req.ClearToken ||
-			req.IncludePaths != nil || req.ExcludePaths != nil || req.Extensions != nil || req.IntervalMinutes != nil {
-			m.writeRepoError(w, r, repoOfflineError())
-			return repoInput{}, nil, false
-		}
-		name := strings.TrimSpace(req.Name)
-		if utf8.RuneCountInString(name) == 0 || utf8.RuneCountInString(name) > 100 || hasControl(name) {
-			m.writeRepoError(w, r, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符"))
-			return repoInput{}, nil, false
-		}
-		in := repoInput{name: name, url: row.URL, branch: row.Branch, version: row.Version, notesPaths: row.NotesPaths,
-			includePaths: row.IncludePaths, excludePaths: row.ExcludePaths, extensions: row.Extensions, vectorEnabledOmitted: req.VectorEnabled == nil}
-		if req.VectorEnabled != nil {
-			in.vectorEnabled = *req.VectorEnabled
-		}
-		return in, nil, true
-	}
 	in, err := req.input()
 	if err != nil {
 		m.writeRepoError(w, r, err)
 		return repoInput{}, nil, false
-	}
-	if in.vectorEnabledOmitted {
-		in.vectorEnabled = row.VectorEnabled
-	}
-	if in.onlyVectorChanged(row) {
-		return in, nil, true
 	}
 	token, clearStored, err := m.repoToken(row, in.url, in.token, in.clearToken)
 	if err != nil {

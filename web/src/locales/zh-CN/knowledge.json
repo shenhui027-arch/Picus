@@ -24,13 +24,6 @@
     "planDocuments": "新增 {{new}} · 更新 {{update}} · 相同 {{same}} · 冲突 {{conflict}}",
     "conflictPaths": "冲突 {{count}}",
     "failurePaths": "失败 {{count}}",
-    "repoFiles": "{{count}} 个文件",
-    "repoVector": "参与向量索引，代码会发给本机配置的嵌入服务",
-    "repoDecision": {
-      "new": "新增",
-      "update": "更新",
-      "skip": "跳过"
-    },
     "vectorsAdopt": "向量可直接采用约 {{percent}}%，其余导入后在本地重算",
     "vectorsNone": "包内没有向量，导入后在本地重算",
     "vectorsDiscard": "向量不会采用：{{reason}}，导入后在本地重算",
@@ -58,12 +51,7 @@
       "failed": "导入失败",
       "cancelled": "已取消",
       "interrupted": "导入已中断，请重新上传"
-    },
-    "offline": "离线",
-    "historyUnavailable": "版本追溯不可用",
-    "offlineReason": "离线来源，没有可连接的 Git 服务",
-    "rename": "重命名",
-    "save": "保存"
+    }
   },
   "docs": {
     "title": "文档检索",
@@ -116,7 +104,6 @@
     "openOriginal": "打开原文",
     "moreHits_one": "本篇另有 {{count}} 处命中",
     "moreHits_other": "本篇另有 {{count}} 处命中",
-    "lineRange": "L{{start}}–L{{end}}",
     "neighbors": {
       "label": "带出相邻文档",
       "title": "相邻文档",
@@ -157,9 +144,7 @@
       "type": "类型",
       "all": "全部",
       "text": "按标题、路径或维护人筛选",
-      "textPlaceholder": "标题、路径或维护人",
-      "source": "来源",
-      "allSources": "全部来源"
+      "textPlaceholder": "标题、路径或维护人"
     },
     "listLabel": "文档列表",
     "columns": {
@@ -195,7 +180,6 @@
     "owner": "维护人 {{owner}}",
     "importedBy": "由 {{user}} 于 {{time}} 导入",
     "fromIncident": "事件 #{{id}} 的复盘",
-    "indexedAt": "{{time}} 索引",
     "fromReport": "来自调查报告 #{{id}}"
   },
   "attrs": {
@@ -218,8 +202,7 @@
     "sop": "SOP",
     "runbook": "Runbook",
     "case": "历史案例",
-    "manual": "产品手册",
-    "code": "代码仓库"
+    "manual": "产品手册"
   },
   "image": "图片：{{name}}",
   "import": {
@@ -317,7 +300,6 @@
       "address": "地址与分支",
       "status": "状态",
       "lastSynced": "上次成功",
-      "indexed": "已索引",
       "commit": "索引于"
     },
     "status": {
@@ -327,35 +309,8 @@
       "partial": "只索引了一部分",
       "failed": "失败"
     },
-    "files_one": "{{count, number}} 个文件",
-    "files_other": "{{count, number}} 个文件",
-    "chunks_one": "{{count, number}} 个片段",
-    "chunks_other": "{{count, number}} 个片段",
-    "chunkedBy": {
-      "syntax_one": "按语法树切：{{count, number}} 个文件",
-      "syntax_other": "按语法树切：{{count, number}} 个文件",
-      "markdown_one": "按标题切：{{count, number}} 个文件",
-      "markdown_other": "按标题切：{{count, number}} 个文件",
-      "lines_one": "按行切：{{count, number}} 个文件",
-      "lines_other": "按行切：{{count, number}} 个文件",
-      "failed_one": "解析失败、改按行切：{{count, number}} 个文件",
-      "failed_other": "解析失败、改按行切：{{count, number}} 个文件",
-      "notes_one": "发布说明（取自分支）：{{count, number}} 个文件",
-      "notes_other": "发布说明（取自分支）：{{count, number}} 个文件"
-    },
     "skipped": {
-      "limit_files": "文件数达到上限 {{count, number}}，其余文件没有索引",
-      "limit_chunks": "片段数达到上限 {{count, number}}，其余内容没有索引",
-      "large_one": "{{count, number}} 个文件超过 {{size}}，已跳过",
-      "large_other": "{{count, number}} 个文件超过 {{size}}，已跳过",
-      "longLines_one": "{{count, number}} 个文件含过长的行，已跳过",
-      "longLines_other": "{{count, number}} 个文件含过长的行，已跳过",
-      "conflict_one": "{{count, number}} 个文件的路径与已有文档冲突，已跳过",
-      "conflict_other": "{{count, number}} 个文件的路径与已有文档冲突，已跳过",
-      "binary_one": "{{count, number}} 个二进制文件不索引",
-      "binary_other": "{{count, number}} 个二进制文件不索引",
       "notes": "发布说明这次没读到：{{reason}}（代码索引不受影响）",
-      "unindexed": "未索引：{{dirs}}",
       "limit_notes_files": "发布说明达到 {{count, number}} 个文件的上限，其余没有索引",
       "limit_notes_chunks": "发布说明达到 {{count, number}} 个片段的上限，其余没有索引",
       "notesSkipped_one": "发布说明跳过了 {{count, number}} 个文件（过大、非文本、行过长或路径冲突）",
@@ -366,9 +321,8 @@
     "delete": {
       "action": "删除",
       "title": "删除来源「{{name}}」？",
-      "consequence_one": "它的 {{count, number}} 个已索引文件会一并从知识库删除，检索和 AI 对话不再引用；仓库本身不受影响。不能恢复。",
-      "consequence_other": "它的 {{count, number}} 个已索引文件会一并从知识库删除，检索和 AI 对话不再引用；仓库本身不受影响。不能恢复。",
-      "confirm": "删除来源和索引"
+      "confirm": "删除来源和索引",
+      "consequence": "删除后来源的代码图谱和发布说明一并删除，不能恢复。"
     },
     "interval": {
       "manual": "仅手动",
@@ -407,16 +361,10 @@
       "test": "测试连接",
       "testing": "正在连接",
       "testOk": "连接成功",
-      "estimateOver": "约 {{files, number}} 个文件符合条件，超过 {{limit, number}} 个的上限，只会索引一部分",
-      "estimateNarrow": "填写包含路径",
       "cancel": "取消",
       "save": "保存",
-      "saving": "正在检查并保存",
-      "vector": "参与向量索引",
-      "vectorWarn": "这个仓库的代码片段会发送到向量模型的服务",
-      "vectorWarnHost": "这个仓库的代码片段会发送到 {{host}}"
+      "saving": "正在检查并保存"
     },
-    "vector": "向量",
     "version": "在用版本",
     "movingTo": "待切换到 {{version}}",
     "switchIncomplete": "切换未完成：{{version}}",
@@ -477,7 +425,6 @@
     "columns": {
       "source": "来源"
     },
-    "repoOff": "未参与",
     "errors": "最近的错误",
     "times": "{{n}} 次",
     "dimensions": "{{n}} 维",

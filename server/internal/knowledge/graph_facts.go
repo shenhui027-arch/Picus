@@ -99,8 +99,8 @@ func readFacts(filePath, text string) (codeFacts, error) {
 var errLongLines = errors.New("a line is too long")
 
 // parseFacts runs readFacts in a parse worker (one of the module's import slots, the repository
-// timeout and memory limits), the way splitRepoFile runs splitText. A worker failure is returned
-// as an error (the file is listed as failed); ctx ending returns ctx's error.
+// timeout and memory limits): a crafted file cannot hold the sync or take its memory. A worker
+// failure is returned as an error (the file is listed as failed); ctx ending returns ctx's error.
 func (m *Module) parseFacts(ctx context.Context, filePath, text string) (codeFacts, error) {
 	select {
 	case m.importSlots <- struct{}{}:

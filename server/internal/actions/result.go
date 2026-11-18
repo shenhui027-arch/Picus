@@ -38,6 +38,9 @@ type Outcome struct {
 // reasonText words the reason code a request ended with.
 var reasonText = map[string]string{
 	reasonOffline:         "设备离线，没有执行",
+	reasonEdgeOutdated:    "Edge 版本过旧，不支持这个动作",
+	reasonServerOutdated:  "平台版本过旧",
+	reasonNotSent:         "请求未发送，没有执行",
 	reasonEdgeRefused:     "设备上的 Edge 拒绝执行",
 	reasonTimeout:         "执行超时，被 Edge 终止",
 	reasonExitNonzero:     "命令以非零退出码结束",
@@ -151,8 +154,12 @@ func ResultNote(r Request) string {
 	switch {
 	case r.Status == StatusUnknown:
 		note += UnknownAdvice
-	case r.Status == StatusSucceeded || r.Status == StatusFailed && r.ErrorCode != reasonOffline && r.ErrorCode != reasonEdgeRefused:
-		note += "执行结束不等于问题解决：先查相关指标或日志核实效果，再下结论。"
+	case r.Status == StatusSucceeded || r.Status == StatusFailed:
+		switch r.ErrorCode {
+		case reasonOffline, reasonEdgeRefused, reasonEdgeOutdated, reasonServerOutdated, reasonNotSent:
+		default:
+			note += "执行结束不等于问题解决：先查相关指标或日志核实效果，再下结论。"
+		}
 	}
 	data := strings.TrimSpace(o.ErrorText + "\n" + o.Output)
 	if data == "" {

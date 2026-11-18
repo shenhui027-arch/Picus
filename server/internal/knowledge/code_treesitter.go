@@ -77,12 +77,6 @@ var syntaxLangs = map[string]*syntaxLang{
 	"java": javaLang,
 }
 
-func init() {
-	for ext, lang := range syntaxLangs {
-		codeParsers[ext] = lang.units
-	}
-}
-
 func set(names ...string) map[string]bool {
 	m := make(map[string]bool, len(names))
 	for _, n := range names {
@@ -258,7 +252,9 @@ func (l *syntaxLang) units(text string) (units []codeUnit, refs []symbolRef, err
 					u.syms[j].startLine = lines.line(commentStart)
 				}
 			}
-			level = append(level, u)
+			if len(u.syms) > 0 || len(u.inner) > 0 {
+				level = append(level, u)
+			}
 			commentStart = -1
 		}
 		return level

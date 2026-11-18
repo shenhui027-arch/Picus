@@ -3,17 +3,14 @@ import { useEffect, useRef } from 'react';
 import { api, ApiError, apiError } from '../../lib/api';
 import type { InputLimitSource } from '../llm/api';
 
-export type DocType = 'sop' | 'runbook' | 'case' | 'manual' | 'code';
+export type DocType = 'sop' | 'runbook' | 'case' | 'manual';
 export type DocFormat = 'markdown' | 'text' | 'docx' | 'pdf';
 
-export const docTypes: DocType[] = ['sop', 'runbook', 'case', 'manual', 'code'];
-/** The types a file can be imported as; `code` only comes from repository sources. */
-export const importTypes = docTypes.filter(type => type !== 'code');
+export const docTypes: DocType[] = ['sop', 'runbook', 'case', 'manual'];
 
 export interface KnowledgeExportInput {
   types: DocType[];
   path_prefix: string;
-  repos: string[];
   vectors: boolean;
   passphrase: string;
 }
@@ -21,7 +18,6 @@ export interface KnowledgeExportInput {
 export interface KnowledgeImportPlan {
   documents: { new: number; update: number; same: number; conflict: number; conflict_paths: string[] };
   mirror: { count: number; paths: string[] };
-  repos: { name: string; decision: 'new' | 'update' | 'skip'; files: number; vector_enabled: boolean }[];
   vectors: { decision: 'adopt' | 'discard' | 'none'; reason: string; min_cosine: number; adoptable_ratio: number };
 }
 
@@ -32,7 +28,7 @@ export interface KnowledgeImportJob {
   origin: string;
   plan: KnowledgeImportPlan;
   progress: { done: number; total: number; current_path: string };
-  result?: { new: number; updated: number; skipped: number; conflicts: number; failed: number; failures: { path: string; error: string }[]; deleted: number; repos: number; vectors_inserted: number; vectors_decision: 'adopt' | 'discard' | 'none' };
+  result?: { new: number; updated: number; skipped: number; conflicts: number; failed: number; failures: { path: string; error: string }[]; deleted: number; vectors_inserted: number; vectors_decision: 'adopt' | 'discard' | 'none' };
   error: string;
   mirror: boolean;
   created_by: string;
@@ -75,8 +71,6 @@ export const getKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/know
 export const getLatestKnowledgeImport = () => api<KnowledgeImportJob | null>('/knowledge/import');
 export const startKnowledgeImport = (id: number, mirror: boolean) => api<KnowledgeImportJob>(`/knowledge/import/${id}/start`, { method: 'POST', body: { mirror } });
 export const cancelKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/knowledge/import/${id}/cancel`, { method: 'POST' });
-export const updateOfflineRepo = (id: number, name: string, vectorEnabled?: boolean) =>
-  api<Repo>(`/knowledge/repos/${id}`, { method: 'PUT', body: { name, vector_enabled: vectorEnabled } });
 
 export interface KnowledgeDocument {
   id: number;
@@ -98,12 +92,8 @@ export interface KnowledgeDocument {
   incident_id: number | null;
   /** The investigation report an investigation case was saved from; absent for other documents. */
   report_id?: number;
-  /** The code repository a `code` document was indexed from; null for every other document. */
+  /** The repository source a release note comes from (it follows the source); null for every other document. */
   repo_id: number | null;
-  /** The file's path inside the repository. */
-  repo_path: string;
-  /** The full commit SHA the file was indexed at. */
-  repo_commit: string;
   /** '' when not set. */
   service: string;
   environment: string;
@@ -275,7 +265,7 @@ export interface AttrFilter {
   environment: string;
 }
 
-export function useDocumentList(params: AttrFilter & { type: DocType | ''; repo: number | ''; q: string; page: number }) {
+export function useDocumentList(params: AttrFilter & { type: DocType | ''; q: string; page: number }) {
   return useQuery({
     queryKey: ['knowledge', 'documents', params],
     queryFn: () => api<{ items: KnowledgeDocument[]; total: number }>(`/knowledge/documents${query({ ...params, page_size: listPageSize })}`),
@@ -292,7 +282,7 @@ export function useDocument(id: number | null) {
 }
 
 /** Keyword search, one page of documents at a time. Stays idle while `q` is empty. */
-export function useSearch(params: AttrFilter & { q: string; type: DocType | ''; repo: number | ''; semantic: boolean; neighbors: boolean }) {
+export function useSearch(params: AttrFilter & { q: string; type: DocType | ''; semantic: boolean; neighbors: boolean }) {
   // The server's default is semantic on; only turning it off is sent. Neighbors are off unless sent.
   const { semantic, neighbors, ...rest } = params;
   return useInfiniteQuery({
@@ -398,17 +388,16 @@ export function shortCommit(sha: string): string {
   return sha.slice(0, 7);
 }
 
-/** The link to a document's full text; for a repository file, to the given lines. */
-export function documentLink(id: number, lines?: { start: number | null; end: number | null } | null): string {
-  return lines?.start != null ? `/knowledge/documents/${id}?lines=${lines.start}-${lines.end ?? lines.start}` : `/knowledge/documents/${id}`;
+/** The link to a document's full text. */
+export function documentLink(id: number): string {
+  return `/knowledge/documents/${id}`;
 }
 
 /** The link to where a search hit is, in the version it was found in: the page says when that changed. */
 export function hitLink(hit: Pick<SearchHit, 'document' | 'chunk'>): string {
   const query = new URLSearchParams({ version: hit.document.version });
-  const { section, ordinal, start_line: start, end_line: end } = hit.chunk;
-  if (start != null) query.set('lines', `${start}-${end ?? start}`);
-  else if (section >= 0) query.set('section', String(section));
+  const { section, ordinal } = hit.chunk;
+  if (section >= 0) query.set('section', String(section));
   else query.set('ordinal', String(ordinal));
   return `/knowledge/documents/${hit.document.id}?${query}`;
 }
@@ -417,11 +406,10 @@ export type RepoStatus = 'pending' | 'syncing' | 'ok' | 'partial' | 'failed';
 
 export interface Repo {
   id: number;
-  offline: boolean;
   name: string;
   url: string;
   branch: string;
-  /** The tag of the release in use: code is indexed at it, release notes (notes_paths) at the branch. '' follows the branch. */
+  /** The tag of the release in use: the code graph is built at it and code is read at it by default; release notes (notes_paths) come from the branch. '' follows the branch. */
   version: string;
   notes_paths: string[];
   /** The version the index holds (last_commit is its commit); differs from version until a change of it has synced. */
@@ -435,8 +423,6 @@ export interface Repo {
   extensions: string[];
   /** 0 = synced by hand only. */
   interval_minutes: number;
-  /** Whether this repository's code passages are sent to the vector model. */
-  vector_enabled: boolean;
   status: RepoStatus;
   last_commit: string;
   /** The commit the code graph is published at; '' before the first graph. */
@@ -448,32 +434,15 @@ export interface Repo {
   error_code: string;
   error_detail: string;
   stats: {
-    files: number;
-    chunks: number;
-    skipped_large: number;
-    skipped_long_lines: number;
-    skipped_conflict: number;
-    skipped_binary: number;
-    limits_hit: ('files' | 'chunks' | 'notes_files' | 'notes_chunks')[];
-    /** The top-level folders ("/" for files at the top) a code limit left out, with how many files. */
-    unindexed: { dir: string; files: number }[];
-    /** How the indexed files were cut: at declarations, at headings, by lines; syntax_failed have a parser but did not parse and were cut by lines. */
-    syntax_files: number;
-    markdown_files: number;
-    line_files: number;
-    syntax_failed: number;
-    /** The first of the syntax_failed files. */
-    syntax_failed_paths: string[];
-    /** Release notes read from the branch, with a version in use; notes_error is why they could not be read this time (the code index is unaffected). */
+    limits_hit: ('notes_files' | 'notes_chunks')[];
+    /** Release notes read from the branch into the knowledge base; notes_error is why they could not be read this time (the code graph is unaffected). */
     notes_files: number;
-    notes_chunks: number;
     /** Release notes files left out (too large, binary, a too long line, a path taken). */
     notes_skipped: number;
     notes_error: string;
     /** Why the graph could not be built this time (the published one, if any, stays). */
     graph_error?: string;
   };
-  documents: number;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -481,8 +450,6 @@ export interface Repo {
 
 export interface RepoLimits {
   file_bytes: number;
-  files: number;
-  chunks: number;
   notes_files: number;
   notes_chunks: number;
   transfer_bytes: number;
@@ -490,7 +457,7 @@ export interface RepoLimits {
 }
 
 /** What a non-admin gets of a source: enough to name it, show its status and name the release its documents are at. */
-export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status' | 'offline' | 'indexed_version' | 'last_commit'>;
+export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status' | 'indexed_version' | 'last_commit'>;
 
 export interface RepoDefaults {
   extensions: string[];
@@ -523,11 +490,10 @@ export interface RepoInput {
   exclude_paths: string[];
   extensions: string[];
   interval_minutes: number;
-  vector_enabled: boolean;
 }
 
 /** commit is what the code would be indexed at; tags are the versions to choose from, newest first. */
-export type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[]; estimate?: { files: number; limit: number } } | { ok: false; code: string; detail: string; tags?: string[] };
+export type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[] } | { ok: false; code: string; detail: string; tags?: string[] };
 
 /** Everything a repository sync can change: documents, search results, totals (not the source list itself). */
 function invalidateIndexed(client: QueryClient) {
@@ -668,10 +634,7 @@ export interface IndexCheck {
 }
 
 export interface IndexSource {
-  source: 'imported' | 'case' | 'repo';
-  repo_id?: number;
-  name?: string;
-  vector_enabled?: boolean;
+  source: 'imported' | 'case';
   counts: IndexCounts;
   coverage: number;
 }

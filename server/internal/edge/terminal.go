@@ -47,8 +47,8 @@ func (c TerminalConfig) scope() *edgeproto.TerminalScope {
 	}
 	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
-	if err := probeTerminal(c); err != nil {
-		scope.Unavailable = "打不开伪终端：" + err.Error()
+	if pty := theHost().RefreshPTY(c); pty.Probed && !pty.OK {
+		scope.Unavailable = "打不开伪终端：" + pty.Err
 	}
 	return scope
 }
@@ -60,7 +60,7 @@ var probeTerminal = probePty
 // the installer can show it: the check runs here, inside the Edge's own unit and sandbox.
 const terminalCheckFile = "terminal.json"
 
-// RecordTerminalCheck tries to open a pty as a session would (probePty) and writes the outcome to
+// RecordTerminalCheck writes the startup PTY probe's outcome to
 // <stateDir>/terminal.json as {"unavailable": "<why, or empty>", "checked_at": "<RFC 3339>"}, mode
 // 0600, replaced atomically. With the terminal off it removes the file. It returns why terminals
 // cannot be opened here, "" when they can.
@@ -73,8 +73,8 @@ func RecordTerminalCheck(stateDir string, c TerminalConfig) (string, error) {
 		return "", nil
 	}
 	why := ""
-	if err := probeTerminal(c); err != nil {
-		why = "打不开伪终端：" + err.Error()
+	if pty := theHost().RefreshPTY(c); pty.Probed && !pty.OK {
+		why = "打不开伪终端：" + pty.Err
 	}
 	raw, err := json.Marshal(map[string]string{"unavailable": why, "checked_at": time.Now().UTC().Format(time.RFC3339)})
 	if err != nil {

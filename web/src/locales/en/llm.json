@@ -248,7 +248,7 @@
       "hostBatch": "Batch",
       "sent": "What is sent",
       "embedding": {
-        "text": "The document title, section path and text of every knowledge passage: imported documents, incident write-ups, and passages of repositories with “Vector indexing” on (code passages also carry the file path and function / type name)",
+        "text": "The document title, section path and text of every knowledge passage: imported documents, incident write-ups and repositories’ release notes; code itself is never sent",
         "future": "New content from every later import and sync",
         "query": "The queries typed when searching"
       },

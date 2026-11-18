@@ -142,7 +142,10 @@
     "window_expired": "Window expired",
     "window_ended": "Window ended",
     "ended_by_user": "Ended by requester",
-    "device_removed": "Device removed"
+    "device_removed": "Device removed",
+    "request_not_sent": "Request not sent",
+    "edge_outdated": "Edge too old for terminals",
+    "server_outdated": "Platform too old"
   },
   "endText": {
     "window_expired": "The window expired and the session ended.",
@@ -181,7 +184,9 @@
     "unsupported_platform": "This machine's system does not support terminals",
     "spawn_failed": "The shell could not be started",
     "invalid_request": "The Edge found the request incomplete",
-    "no_answer": "The device did not answer"
+    "no_answer": "The device did not answer",
+    "timeout": "timed out",
+    "cancelled": "cancelled"
   },
   "request": {
     "open": "Request terminal",

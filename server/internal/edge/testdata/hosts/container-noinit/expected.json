@@ -1,0 +1,38 @@
+{
+  "host": {
+    "init": {
+      "systemd": false
+    },
+    "programs": {
+      "journalctl": "",
+      "lldpcli": "",
+      "systemctl": ""
+    },
+    "euid": 0,
+    "caps": {
+      "Effective": 2818844155,
+      "Permitted": 2818844155,
+      "Bounding": 2818844155,
+      "Ambient": 0
+    },
+    "proc_hidden": false,
+    "pty": {
+      "probed": false,
+      "ok": false
+    },
+    "cgroup": {
+      "version": 2,
+      "controllers": [
+        "cpu",
+        "memory",
+        "pids"
+      ]
+    },
+    "lsm": {},
+    "locale": ""
+  },
+  "journal": {
+    "observable": false,
+    "reason": "not_applicable"
+  }
+}

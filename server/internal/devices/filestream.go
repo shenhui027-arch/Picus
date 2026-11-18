@@ -18,6 +18,11 @@ func (h *hub) openFile(ctx context.Context, deviceID int64, open edgeproto.FileO
 	if sess == nil {
 		return nil, edgeproto.FileOpened{}, ErrNotConnected
 	}
+	ctx, cancel := context.WithTimeout(ctx, edgeproto.FileOpenTimeout)
+	defer cancel()
+	if err := sess.require(ctx, edgeproto.TypeFileOpen); err != nil {
+		return nil, edgeproto.FileOpened{}, err
+	}
 	id := "f" + strconv.FormatUint(h.nextID.Add(1), 10)
 	open.Chunk = edgeproto.FileMaxChunk
 	frame, err := edgeproto.Encode(edgeproto.TypeFileOpen, id, open)
@@ -40,8 +45,6 @@ func (h *hub) openFile(ctx context.Context, deviceID int64, open edgeproto.FileO
 	sess.files[id] = st
 	sess.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(ctx, edgeproto.FileOpenTimeout)
-	defer cancel()
 	if err := sess.write(ctx, frame); err != nil {
 		st.Close()
 		return nil, edgeproto.FileOpened{}, err

@@ -140,7 +140,10 @@
     "window_expired": "时间窗到期",
     "window_ended": "时间窗结束",
     "ended_by_user": "申请人结束",
-    "device_removed": "设备已移除"
+    "device_removed": "设备已移除",
+    "request_not_sent": "请求没有发出",
+    "edge_outdated": "Edge 版本过旧，不支持终端",
+    "server_outdated": "平台版本过旧"
   },
   "endText": {
     "window_expired": "时间窗到期，会话已结束。",
@@ -179,7 +182,9 @@
     "unsupported_platform": "这台机器的系统不支持终端",
     "spawn_failed": "shell 没能启动",
     "invalid_request": "Edge 认为请求不完整",
-    "no_answer": "设备没有应答"
+    "no_answer": "设备没有应答",
+    "timeout": "等待超时",
+    "cancelled": "已取消"
   },
   "request": {
     "open": "申请终端",

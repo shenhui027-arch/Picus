@@ -47,7 +47,6 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/knowledge/index/{action}", "admin", m.indexAction)
 	m.registerRepos(r)
 	m.graphRoutes(r)
-	m.registerSymbols(r)
 	m.registerPacks(r)
 }
 
@@ -182,7 +181,7 @@ func documentPath(name string) (p, problem, code string) {
 	}
 	p = strings.TrimLeft(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(name), `\`, "/")), "/")
 	if lower := strings.ToLower(p); strings.HasPrefix(lower, casePathPrefix) || strings.HasPrefix(lower, confirmedPathPrefix) || strings.HasPrefix(lower, repoPathPrefix) {
-		return "", "cases/incident-、cases/investigation- 和 repos/ 开头的路径留给事件复盘、调查结论和代码仓库同步，请换一个路径后再导入", "knowledge.reserved_path"
+		return "", "cases/incident-、cases/investigation- 和 repos/ 开头的路径留给事件复盘、调查结论和发布说明，请换一个路径后再导入", "knowledge.reserved_path"
 	}
 	if p == "" {
 		return "", "文件名是空的，请给文件起个名字后再导入", "knowledge.name_empty"
@@ -199,10 +198,6 @@ func (m *Module) listDocuments(w http.ResponseWriter, r *http.Request, _ auth.Us
 	if !ok {
 		return
 	}
-	repoID, ok := documentRepoFilter(w, query)
-	if !ok {
-		return
-	}
 	attrs, ok := attrFilters(w, query)
 	if !ok {
 		return
@@ -211,7 +206,7 @@ func (m *Module) listDocuments(w http.ResponseWriter, r *http.Request, _ auth.Us
 	if !ok {
 		return
 	}
-	docs, total, err := m.store.list(r.Context(), docType, strings.TrimSpace(query.Get("q")), repoID, attrs, pageSize, (page-1)*pageSize)
+	docs, total, err := m.store.list(r.Context(), docType, strings.TrimSpace(query.Get("q")), attrs, pageSize, (page-1)*pageSize)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -368,7 +363,7 @@ func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user aut
 	}
 	err := m.store.remove(r.Context(), id, user.Username)
 	if errors.Is(err, errRepoDocument) {
-		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.repo_document", "这是代码仓库同步来的文件，请在仓库来源里管理")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.repo_document", "这是同步来的发布说明，请在仓库来源里管理")
 		return
 	}
 	if errors.Is(err, errNotFound) {
@@ -421,7 +416,7 @@ func (m *Module) updateDocumentAttrs(w http.ResponseWriter, r *http.Request, use
 	}
 	var p attrsPatch
 	if body.Type.set {
-		if v := body.Type.value; v == nil || *v == "code" || !isDocType(*v) {
+		if v := body.Type.value; v == nil || !isDocType(*v) {
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_type", "文档类型只能是 sop、runbook、case、manual 之一")
 			return
 		}
@@ -464,7 +459,7 @@ func (m *Module) updateDocumentAttrs(w http.ResponseWriter, r *http.Request, use
 	}
 	err := m.store.updateAttrs(r.Context(), id, p, user.Username)
 	if errors.Is(err, errAttrsNotEditable) {
-		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.attrs_not_editable", "代码仓库同步的文件和事件复盘生成的案例不能在这里修改属性")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.attrs_not_editable", "发布说明和事件复盘生成的案例不能在这里修改属性")
 		return
 	}
 	if errors.Is(err, errNotFound) {
@@ -518,11 +513,7 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	if !ok {
 		return
 	}
-	repoID, ok := documentRepoFilter(w, query)
-	if !ok {
-		return
-	}
-	scope, ok := searchSource(w, query, repoID)
+	scope, ok := searchSource(w, query)
 	if !ok {
 		return
 	}
@@ -719,37 +710,16 @@ func typeFilter(w http.ResponseWriter, value string) (string, bool) {
 	if value == "" || isDocType(value) {
 		return value, true
 	}
-	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_type_filter", "类型筛选只能是 sop、runbook、case、manual、code 之一")
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_type_filter", "类型筛选只能是 sop、runbook、case、manual 之一")
 	return "", false
 }
 
-func documentRepoFilter(w http.ResponseWriter, query url.Values) (int64, bool) {
-	if !query.Has("repo") {
-		return 0, true
-	}
-	id, err := strconv.ParseInt(query.Get("repo"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_repo_filter", "仓库来源筛选必须是正整数")
-		return 0, false
-	}
-	return id, true
-}
-
-func searchSource(w http.ResponseWriter, query url.Values, repoID int64) (sourceScope, bool) {
-	if query.Has("repo") {
-		return sourceScope{kind: "repo", repoID: repoID}, true
-	}
+func searchSource(w http.ResponseWriter, query url.Values) (sourceScope, bool) {
 	value := query.Get("source")
 	if value == "" || value == "imported" || value == "case" {
 		return sourceScope{kind: value}, true
 	}
-	if strings.HasPrefix(value, "repo:") {
-		id, err := strconv.ParseInt(strings.TrimPrefix(value, "repo:"), 10, 64)
-		if err == nil && id > 0 {
-			return sourceScope{kind: "repo", repoID: id}, true
-		}
-	}
-	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_source", "来源必须是 imported、case 或 repo:仓库编号")
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_source", "来源必须是 imported 或 case")
 	return sourceScope{}, false
 }
 

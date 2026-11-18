@@ -28,14 +28,16 @@
 // Every frame is one JSON text message, an Envelope. The Edge speaks first:
 //
 //	Edge -> server   hello       Hello            first frame of every connection
+//	server -> Edge   hello_ack   HelloAck         the negotiated protocol version (protocol.go)
 //	Edge -> server   facts       HostFacts        after hello, then every FactsInterval
 //	Edge -> server   heartbeat   Heartbeat        after hello, then every HeartbeatInterval
 //	server -> Edge   request     Request          the server asks the Edge to do something; ID is set
 //	Edge -> server   response    Response         the answer to the request with the same ID
 //
 // Request / response is how later milestones run read-only checks and approved commands on a host.
-// An Edge answers a method it does not know with an error response, so the server can tell an old
-// Edge from a failed call. The methods are "ping", the topology ones in topology.go, and
+// An Edge answers a method it does not know with an error response carrying CodeUnimplemented,
+// so the server can tell an old Edge from a failed call; the server checks the negotiated
+// features before it sends anything (protocol.go). The methods are "ping", the topology ones in topology.go, and
 // kube.get (kube.go), a read-only Kubernetes request. Terminal sessions are streams of their own
 // frame types, not requests: see terminal.go.
 //
@@ -94,6 +96,11 @@ type EnrollResponse struct {
 
 type Hello struct {
 	EdgeVersion string `json:"edge_version"`
+	// Protocol is the range of protocol versions the Edge speaks (protocol.go); nil from an Edge
+	// that predates negotiation, which speaks version 1.
+	Protocol *ProtocolRange `json:"protocol,omitempty"`
+	// Features are the features this Edge build implements (protocol.go).
+	Features []string `json:"features,omitempty"`
 }
 
 // HostFacts are what the machine is. They change rarely, so they are sent on connect and every FactsInterval.
@@ -177,6 +184,9 @@ type Request struct {
 type Response struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  string          `json:"error,omitempty"`
+	// Code says what kind of failure Error is (Code* in protocol.go); empty for a failure of the
+	// operation itself.
+	Code string `json:"code,omitempty"`
 }
 
 // Encode builds an envelope around a payload.

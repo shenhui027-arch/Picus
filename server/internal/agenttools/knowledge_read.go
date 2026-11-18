@@ -24,7 +24,7 @@ const (
 	knowledgeStaleDays = 180
 )
 
-var knowledgeRefPattern = regexp.MustCompile(`^K(\d+):(\d+)@([0-9a-f]{12}\.\d+(?:\.\d+)?)$`)
+var knowledgeRefPattern = regexp.MustCompile(`^K(\d+):(\d+)@([0-9a-f]{12}\.\d+)$`)
 
 const knowledgeReadSchema = `{
   "type": "object",

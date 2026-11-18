@@ -28,8 +28,9 @@ import (
 // to *Reason:
 //
 //	devices.ErrNotConnected, devices.ErrDisconnected    -> edge_offline
-//	*devices.EdgeError "unsupported method: ..."        -> edge_outdated
-//	*devices.EdgeError "busy" (twice)                   -> edge_busy
+//	devices.ErrEdgeOutdated                             -> edge_outdated
+//	devices.ErrServerOutdated                           -> failed{detail: 平台版本过旧}
+//	*devices.EdgeError with CodeBusy (twice)            -> edge_busy
 //	*devices.EdgeError edgeproto.KubeErrNotConfigured   -> edge_not_configured
 //	*devices.EdgeError edgeproto.KubeErrTooLarge        -> too_large
 //	*devices.EdgeError edgeproto.KubeErrUnreachable...  -> unreachable{detail: text after ": "}
@@ -105,7 +106,7 @@ func (t edgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // isBusy reports whether err is the Edge saying it is serving its maximum of requests.
 func isBusy(err error) bool {
 	var edgeErr *devices.EdgeError
-	return errors.As(err, &edgeErr) && edgeErr.Message == "busy"
+	return errors.As(err, &edgeErr) && edgeErr.Code == edgeproto.CodeBusy
 }
 
 // reason maps a failed devices.Call to a *Reason; a context error is returned as is.
@@ -130,12 +131,14 @@ func (t edgeTransport) reason(ctx context.Context, err error) error {
 		return newReason("edge_offline", nil)
 	case errors.Is(err, devices.ErrDisconnected):
 		return newReason("edge_offline", nil)
+	case errors.Is(err, devices.ErrEdgeOutdated):
+		return newReason("edge_outdated", nil)
+	case errors.Is(err, devices.ErrServerOutdated):
+		return newReason("failed", map[string]any{"detail": err.Error()})
 	case errors.As(err, &edgeErr):
 		msg := edgeErr.Message
 		switch {
-		case strings.HasPrefix(msg, "unsupported method: "):
-			return newReason("edge_outdated", nil)
-		case msg == "busy":
+		case edgeErr.Code == edgeproto.CodeBusy:
 			return newReason("edge_busy", nil)
 		case msg == edgeproto.KubeErrNotConfigured:
 			return newReason("edge_not_configured", nil)

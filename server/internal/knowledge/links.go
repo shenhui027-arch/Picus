@@ -368,9 +368,9 @@ func (s *store) neighbors(ctx context.Context, seeds, exclude []int64, docType s
 		  FROM picked f
 		  JOIN knowledge_documents d ON d.id = f.neighbor
 		  JOIN knowledge_documents v ON v.id = f.via
-		 WHERE `+scope.condition(3)+` AND ($9::text = '' OR d.doc_type = $9)
+		 WHERE `+scope.condition(3)+` AND ($8::text = '' OR d.doc_type = $8)
 		 ORDER BY f.rank, f.ordinal, f.direction DESC, f.neighbor
-		 LIMIT $10`, append(append([]any{seeds, exclude}, scope.args()...), docType, maxNeighbours)...)
+		 LIMIT $9`, append(append([]any{seeds, exclude}, scope.args()...), docType, maxNeighbours)...)
 	if err != nil {
 		return nil, fmt.Errorf("load neighbours: %w", err)
 	}

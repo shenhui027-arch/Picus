@@ -1,0 +1,47 @@
+{
+  "host": {
+    "init": {
+      "systemd": true,
+      "version": 252
+    },
+    "programs": {
+      "journalctl": "/usr/bin/journalctl",
+      "lldpcli": "/usr/sbin/lldpcli",
+      "systemctl": "/usr/bin/systemctl"
+    },
+    "euid": 998,
+    "caps": {
+      "Effective": 524484,
+      "Permitted": 524484,
+      "Bounding": 524484,
+      "Ambient": 524484
+    },
+    "proc_hidden": true,
+    "pty": {
+      "probed": false,
+      "ok": false
+    },
+    "cgroup": {
+      "version": 2,
+      "controllers": [
+        "cpuset",
+        "cpu",
+        "io",
+        "memory",
+        "hugetlb",
+        "pids",
+        "rdma",
+        "misc"
+      ]
+    },
+    "lsm": {
+      "apparmor": true
+    },
+    "locale": "C.UTF-8"
+  },
+  "journal": {
+    "observable": false,
+    "reason": "journal_denied",
+    "detail": "exit status 1"
+  }
+}

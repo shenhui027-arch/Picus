@@ -229,7 +229,12 @@
     "edge_error": "Transfer error on the device side",
     "length_required": "The file size is missing",
     "failed": "Transfer failed",
-    "uncertain": "No result from the machine; the file may have been written"
+    "uncertain": "No result from the machine; the file may have been written",
+    "edge_outdated": "The Edge is too old for file transfer",
+    "server_outdated": "The platform is too old",
+    "request_not_sent": "The request was not sent",
+    "request_not_sent_timeout": "Timed out; the request was not sent",
+    "request_not_sent_cancelled": "Cancelled; the request was not sent"
   },
   "end": {
     "exit": "The shell exited",
@@ -257,7 +262,12 @@
     "recording_limit": "The recording reached its size limit",
     "recording_failed": "The recording could not be written",
     "server_stopped": "The server stopped",
-    "internal": "Internal error"
+    "internal": "Internal error",
+    "request_not_sent": "The request was not sent",
+    "timeout": "Timed out",
+    "cancelled": "Cancelled",
+    "edge_outdated": "The Edge on this machine is too old for terminals",
+    "server_outdated": "The platform is too old"
   },
   "endDetail": {
     "exit": "Exit code {{code}}"
