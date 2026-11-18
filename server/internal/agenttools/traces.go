@@ -78,7 +78,8 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 		q.Set("min_duration_ms", strconv.Itoa(*a.MinDurationMS))
 	}
 	var resp struct {
-		Items []struct {
+		Source string `json:"source"`
+		Items  []struct {
 			TraceID     string   `json:"trace_id"`
 			RootService string   `json:"root_service"`
 			RootName    string   `json:"root_name"`
@@ -106,6 +107,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 		Services    []string `json:"services,omitempty"`
 	}
 	out := struct {
+		Source    string    `json:"source"`
 		Window    windowOut `json:"window"`
 		TraceQL   string    `json:"traceql,omitempty"`
 		Limit     int       `json:"limit"`
@@ -113,7 +115,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 		Traces    []trace   `json:"traces"`
 		Note      string    `json:"note,omitempty"`
 		ErrorOnes int       `json:"traces_with_error"`
-	}{Window: win.out(), TraceQL: resp.Query, Limit: limit, Returned: len(resp.Items), Traces: []trace{}}
+	}{Source: resp.Source, Window: win.out(), TraceQL: resp.Query, Limit: limit, Returned: len(resp.Items), Traces: []trace{}}
 	for _, item := range resp.Items {
 		if item.ErrorCount > 0 {
 			out.ErrorOnes++
@@ -143,7 +145,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 		if t.verdicts.Off {
 			return result(out, summaryNoTraces)
 		}
-		return concluded(out, summaryNoTraces, noDataConclusion("query_traces", subject, t.span(win), "Tempo",
+		return concluded(out, summaryNoTraces, noDataConclusion("query_traces", subject, t.span(win), firstNonEmpty(singleLine(resp.Source), "Tempo"),
 			"没有符合条件的调用链", "可能是这段时间没有这样的请求，或服务没有上报调用链。"))
 	}
 	summary := fmt.Sprintf("%d 条调用链", len(resp.Items))
@@ -163,7 +165,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if out.ErrorOnes > 0 {
 		found = fmt.Sprintf("这段时间符合条件的全部 %d 条调用链里含错误的只有 %d 条，未超过阈值 %d 条，耗时 %s ms（没有和平时的耗时对比）", len(resp.Items), out.ErrorOnes, t.verdicts.TraceErrors, rangeText(lo, hi))
 	}
-	return concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), "Tempo", found))
+	return concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), firstNonEmpty(singleLine(resp.Source), "Tempo"), found))
 }
 
 const traceSchema = `{
@@ -194,6 +196,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 	}
 	id := strings.TrimSpace(a.TraceID)
 	var resp struct {
+		Source       string  `json:"source"`
 		TraceID      string  `json:"trace_id"`
 		Start        float64 `json:"start"`
 		DurationMs   float64 `json:"duration_ms"`
@@ -258,6 +261,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		Attributes    map[string]string `json:"attributes,omitempty"`
 	}
 	out := struct {
+		Source       string `json:"source"`
 		TraceID      string `json:"trace_id"`
 		Start        string `json:"start"`
 		DurationMs   any    `json:"duration_ms"`
@@ -271,7 +275,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		Spans        []span `json:"spans"`
 		Note         string `json:"note,omitempty"`
 	}{
-		TraceID: resp.TraceID, Start: t.formatMillis(resp.Start), DurationMs: number(resp.DurationMs), Environment: resp.Environment,
+		Source: resp.Source, TraceID: resp.TraceID, Start: t.formatMillis(resp.Start), DurationMs: number(resp.DurationMs), Environment: resp.Environment,
 		SpanCount: resp.SpanCount, ServiceCount: resp.ServiceCount, ErrorSpans: resp.ErrorCount, Partial: resp.Partial, Spans: []span{},
 	}
 	for i, s := range resp.Spans {

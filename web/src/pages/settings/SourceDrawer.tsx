@@ -5,9 +5,11 @@ import { ApiError } from '../../lib/api';
 import { formatRecent } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, useKept,
+  Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, ToggleChips, useKept,
 } from '../../ui';
-import { authTypes, useResetSource, useSaveSource, useTestSource, type AuthType, type Draft, type Source } from './api';
+import {
+  authTypes, savedDraft, useGrafanaCatalog, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind,
+} from './api';
 import { FormError, probeText, useOpenCount } from './parts';
 
 /** Editing one data source in a side drawer; `source` null closes it. */
@@ -63,24 +65,33 @@ const fieldOf: Record<string, keyof Draft> = {
   'datasources.username_required': 'username',
   'datasources.secret_required': 'secret',
   'datasources.secret_unreadable': 'secret',
+  'datasources.grafana_unknown_source': 'grafana_uid',
+  'datasources.invalid_grafana_uid': 'grafana_uid',
+  'datasources.grafana_not_configured': 'grafana_uid',
+  'datasources.grafana_auth': 'grafana_uid',
+  'datasources.grafana_unreachable': 'grafana_uid',
 };
 
 function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) {
   const { t } = useTranslation(['datasources', 'home']);
   const save = useSaveSource();
   const test = useTestSource();
-  const [draft, setDraft] = useState<Draft>({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '' });
-  // The saved secret is kept only while the kind of sign-in and the host stay the same: it was entered for that host.
-  const keepsSecret = source.has_secret && !source.secret_unreadable && draft.auth_type === source.auth_type && hostOf(draft.url) === hostOf(source.url);
+  const [draft, setDraft] = useState<Draft>(savedDraft(source));
+  const canUseGrafana = viaGrafanaKinds.includes(source.kind);
+  const [via, setVia] = useState<'direct' | 'grafana'>(source.grafana_uid ? 'grafana' : 'direct');
+  const viaGrafana = canUseGrafana && via === 'grafana';
+  // The saved secret is kept only while the kind of sign-in and the origin stay the same: it was entered for that scheme and host.
+  const keepsSecret = source.has_secret && !source.secret_unreadable && draft.auth_type === source.auth_type && originOf(draft.url) === originOf(source.url);
 
   const change = (patch: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...patch }));
     test.reset();
     save.reset();
   };
+  const sent = (): Draft => (viaGrafana ? { url: '', public_url: '', auth_type: 'none', username: '', secret: '', grafana_uid: draft.grafana_uid } : { ...trimmed(draft), grafana_uid: '' });
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    save.mutate({ kind: source.kind, ...trimmed(draft) }, {
+    save.mutate({ kind: source.kind, ...sent() }, {
       onSuccess: saved => { toast({ title: t('saved', { name: saved.name }), tone: 'ok' }); onDone(); },
     });
   };
@@ -92,6 +103,79 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
   return (
     <form onSubmit={submit} autoComplete="off" className="flex h-full flex-col">
       <div className="flex flex-1 flex-col gap-4 px-5 py-4">
+        {canUseGrafana && (
+          <ToggleChips
+            single aria-label={t('via.label')} value={[via]}
+            onChange={([value]) => { setVia(value); test.reset(); save.reset(); }}
+            options={[{ value: 'direct', label: t('via.direct') }, { value: 'grafana', label: t('via.grafana') }]}
+          />
+        )}
+        {viaGrafana
+          ? <GrafanaPicker key="grafana" kind={source.kind} value={draft.grafana_uid} onChange={uid => change({ grafana_uid: uid })} error={fieldError('grafana_uid')} />
+          : <DirectFields key="direct" source={source} draft={draft} change={change} keepsSecret={keepsSecret} fieldError={fieldError} />}
+        <div className="min-h-5" role="status">
+          {test.data && (
+            <p key={test.submittedAt} className={`ui-reveal flex items-start gap-1.5 text-[13px] leading-5 ${test.data.status === 'ok' ? 'text-ok' : 'text-bad-text'}`}>
+              {test.data.status === 'ok' ? <CheckCircle2 size={15} aria-hidden className="mt-0.5 shrink-0" /> : <XCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />}
+              <span className="break-words">{probeText(t, test.data)}</span>
+            </p>
+          )}
+        </div>
+        <FormError message={errorField ? undefined : error?.message} />
+      </div>
+      <footer className="sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
+        <Button disabled={test.isPending || (viaGrafana ? !draft.grafana_uid : !draft.url.trim())} onClick={() => test.mutate({ kind: source.kind, ...sent() })}>
+          {test.isPending && <Spinner />}
+          {test.isPending ? t('test.running') : t('test.draft')}
+        </Button>
+        <span className="flex-1" />
+        <Button onClick={onDone}>{t('form.cancel')}</Button>
+        <Button type="submit" variant="primary" disabled={save.isPending || (viaGrafana && !draft.grafana_uid)}>
+          {save.isPending && <Spinner />}
+          {t('form.save')}
+        </Button>
+      </footer>
+    </form>
+  );
+}
+
+/** The Grafana data sources of this kind, to pick the one Picus goes through. */
+function GrafanaPicker({ kind, value, onChange, error }: { kind: SourceKind; value: string; onChange: (uid: string) => void; error?: string }) {
+  const { t } = useTranslation('datasources');
+  const catalog = useGrafanaCatalog(true);
+  const entries = catalog.data?.items.filter(entry => entry.kind === kind) ?? [];
+  // A saved choice that Grafana no longer lists shows the placeholder, so it is picked again.
+  const known = entries.some(entry => entry.uid === value);
+  return (
+    <div className="ui-reveal">
+    <Field label={t('via.source')} error={error ?? (catalog.isError ? catalog.error.message : undefined)}>
+      {control => (
+        <Select value={known ? value : ''} onValueChange={onChange} disabled={entries.length === 0}>
+          <SelectTrigger {...control} data-autofocus>
+            {catalog.isPending
+              ? <span className="inline-flex items-center gap-2 text-dim"><Spinner />{t('via.loading')}</span>
+              : <SelectValue placeholder={catalog.data && !entries.length ? t('via.none') : t('via.pick')} />}
+          </SelectTrigger>
+          <SelectContent>
+            {entries.map(entry => (
+              <SelectItem key={entry.uid} value={entry.uid}>
+                <span className="flex items-center gap-2">{entry.name}<span className="font-mono text-xs text-dim">{entry.type}</span></span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+    </div>
+  );
+}
+
+function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
+  source: Source; draft: Draft; change: (patch: Partial<Draft>) => void; keepsSecret: boolean; fieldError: (field: keyof Draft) => string | undefined;
+}) {
+  const { t } = useTranslation('datasources');
+  return (
+    <div className="ui-reveal flex flex-col gap-4">
         <Field label={t('form.url')} error={fieldError('url')}>
           {control => (
             <Input {...control} data-autofocus value={draft.url} onChange={e => change({ url: e.target.value })} placeholder="http://host:port" spellCheck={false} className="font-mono" />
@@ -127,36 +211,14 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
             </Field>
           </div>
         )}
-        <div className="min-h-5" role="status">
-          {test.data && (
-            <p key={test.submittedAt} className={`ui-reveal flex items-start gap-1.5 text-[13px] leading-5 ${test.data.status === 'ok' ? 'text-ok' : 'text-bad-text'}`}>
-              {test.data.status === 'ok' ? <CheckCircle2 size={15} aria-hidden className="mt-0.5 shrink-0" /> : <XCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />}
-              <span className="break-words">{probeText(t, test.data)}</span>
-            </p>
-          )}
-        </div>
-        <FormError message={errorField ? undefined : error?.message} />
-      </div>
-      <footer className="sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
-        <Button disabled={test.isPending || !draft.url.trim()} onClick={() => test.mutate({ kind: source.kind, ...trimmed(draft) })}>
-          {test.isPending && <Spinner />}
-          {test.isPending ? t('test.running') : t('test.draft')}
-        </Button>
-        <span className="flex-1" />
-        <Button onClick={onDone}>{t('form.cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
-          {save.isPending && <Spinner />}
-          {t('form.save')}
-        </Button>
-      </footer>
-    </form>
+    </div>
   );
 }
 
-/** The host of an address, or '' when it cannot be read as one. */
-function hostOf(address: string): string {
+/** The scheme and host of an address, or '' when it cannot be read as one. */
+function originOf(address: string): string {
   try {
-    return new URL(address.trim()).host.toLowerCase();
+    return new URL(address.trim()).origin.toLowerCase();
   } catch {
     return '';
   }

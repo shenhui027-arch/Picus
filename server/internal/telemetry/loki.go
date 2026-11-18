@@ -29,8 +29,8 @@ const (
 	maxErrorBodySize = 64 << 10
 )
 
-// getJSON sends a GET to a store's HTTP API and decodes the JSON answer into out. Loki and Tempo
-// answer errors with a plain-text body, which becomes the statusError text.
+// getJSON sends a GET to a store's HTTP API and decodes the JSON answer into out.
+// The body of an unsuccessful response becomes the statusError text.
 func (m *Module) getJSON(ctx context.Context, store config.Component, path string, params url.Values, out any) error {
 	target := store.URL + path
 	if len(params) > 0 {
@@ -81,17 +81,17 @@ type lokiResponse struct {
 	} `json:"data"`
 }
 
-// lokiGet runs a query endpoint and returns the result type with the raw result.
-func (m *Module) lokiGet(ctx context.Context, path string, params url.Values) (string, json.RawMessage, error) {
+// lokiGet runs a query endpoint and returns its result type, raw result and source label.
+func (m *Module) lokiGet(ctx context.Context, path string, params url.Values) (string, json.RawMessage, string, error) {
 	base, err := m.baseURL(lokiSource)
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 	var resp lokiResponse
 	if err := m.getJSON(ctx, base, path, params, &resp); err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
-	return resp.Data.ResultType, resp.Data.Result, nil
+	return resp.Data.ResultType, resp.Data.Result, base.Label, nil
 }
 
 func nanos(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) }
@@ -146,7 +146,7 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	resultType, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
+	resultType, raw, label, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query":     {query},
 		"start":     {nanos(tr.start)},
 		"end":       {nanos(tr.end)},
@@ -188,6 +188,7 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		items = items[:limit]
 	}
 	body := list(items)
+	body["source"] = label
 	body["limit"] = limit
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
@@ -262,7 +263,7 @@ func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	defer cancel()
 	// A point at t counts (t-step, t], so the first evaluation is one step in: starting at the range
 	// start would add a bucket of logs from before the range.
-	resultType, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
+	resultType, raw, _, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query": {fmt.Sprintf("sum by (%s, %s) (count_over_time((%s)[%ds]))", levelLabel, textLevelLabel, query, step)},
 		"start": {nanos(tr.start.Add(time.Duration(step) * time.Second))},
 		"end":   {nanos(tr.end)},
@@ -368,7 +369,7 @@ func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	group, groupCtx := errgroup.WithContext(ctx)
 	for i, field := range facetFields {
 		group.Go(func() error {
-			resultType, raw, err := m.lokiGet(groupCtx, "/loki/api/v1/query", url.Values{
+			resultType, raw, _, err := m.lokiGet(groupCtx, "/loki/api/v1/query", url.Values{
 				"query": {fmt.Sprintf("sum by (%s) (count_over_time((%s)[%ds]))", field.label, query, tr.seconds())},
 				"time":  {nanos(tr.end)},
 			})

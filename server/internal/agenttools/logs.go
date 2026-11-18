@@ -74,7 +74,8 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	q := url.Values{"query": {query}, "limit": {strconv.Itoa(limit + 1)}}
 	win.values(q)
 	var resp struct {
-		Items []struct {
+		Source string `json:"source"`
+		Items  []struct {
 			Time    float64           `json:"time"`
 			Line    string            `json:"line"`
 			Level   string            `json:"level"`
@@ -95,6 +96,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		Line    string            `json:"line"`
 	}
 	out := struct {
+		Source        string            `json:"source"`
 		Query         string            `json:"query"`
 		Window        windowOut         `json:"window"`
 		Limit         int               `json:"limit"`
@@ -106,7 +108,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		LinesClipped  int               `json:"lines_clipped,omitempty"`
 		Note          string            `json:"note,omitempty"`
 		Lines         []line            `json:"lines"`
-	}{Query: query, Window: win.out(), Limit: limit, HasMore: len(resp.Items) > limit, LevelCountsOf: "返回的这些行", Lines: []line{}}
+	}{Source: resp.Source, Query: query, Window: win.out(), Limit: limit, HasMore: len(resp.Items) > limit, LevelCountsOf: "返回的这些行", Lines: []line{}}
 	if len(resp.Items) > limit {
 		resp.Items = resp.Items[:limit]
 	}
@@ -116,7 +118,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		if t.verdicts.Off {
 			return result(out, summaryNoLogs)
 		}
-		return concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), "Loki",
+		return concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Loki"),
 			"没有匹配的日志", noLogsCaveat))
 	}
 	out.CommonLabels = map[string]string{}
@@ -185,7 +187,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			if suspect > 0 {
 				found = fmt.Sprintf("匹配的全部 %d 行里 warn 及以上或像报错的只有 %d 行，未超过阈值 %d 行", len(resp.Items), suspect, t.verdicts.LogWarnLines)
 			}
-			return concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), "Loki", found))
+			return concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Loki"), found))
 		}
 	}
 	return result(out, summary)

@@ -79,7 +79,7 @@ func TestSavedSettingsApplyAtOnceAndNeverLeakTheSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: "http://env-prom:9090/", ReadyPath: "/-/ready"}}}
+	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: "http://env-prom:9090/", ProbePath: "/-/ready"}}}
 	s := New(testPool, box, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := s.Load(ctx); err != nil {
 		t.Fatal(err)
@@ -200,12 +200,81 @@ func TestTestWithoutAuthTypeProbesWithoutSignIn(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusTeapot)
+			return
 		}
+		_, _ = w.Write([]byte(`{"status":"success"}`))
 	}))
 	defer upstream.Close()
 	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	rec := send(s.test, http.MethodPost, "prometheus", `{"url":"`+upstream.URL+`"}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok"`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A source chosen from Grafana's catalog is queried through Grafana's proxy with Grafana's token,
+// and is named after the Grafana data source.
+func TestSourceThroughGrafanaUsesTheProxyAndItsToken(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	if _, err := testPool.Exec(ctx, `TRUNCATE datasources, audit_log`); err != nil {
+		t.Fatal(err)
+	}
+	grafana := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer glsa_test" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/datasources":
+			_, _ = io.WriteString(w, `[{"uid":"prod-prom","name":"生产 Prometheus","type":"prometheus","orgId":3},{"uid":"logs","name":"Logs","type":"loki","orgId":3},{"uid":"x","name":"Postgres","type":"grafana-postgresql-datasource","orgId":3}]`)
+		case "/api/datasources/proxy/uid/prod-prom/api/v1/query":
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer grafana.Close()
+	box, err := secrets.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Components: []config.Component{
+		{Name: "Prometheus", ProbePath: "/api/v1/query?query=vector(1)"},
+		{Name: "Grafana", ProbePath: "/api/health"},
+	}}
+	s := New(testPool, box, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := s.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec := send(s.put, http.MethodPut, "grafana", `{"url":"`+grafana.URL+`","auth_type":"bearer","secret":"glsa_test"}`); rec.Code != http.StatusOK {
+		t.Fatalf("save grafana: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s.grafanaCatalog, http.MethodGet, "", ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "Postgres") || !strings.Contains(rec.Body.String(), `"kind":"loki"`) {
+		t.Fatalf("catalog: %d %s", rec.Code, rec.Body.String())
+	}
+	// A Loki data source is not a Prometheus one.
+	if rec := send(s.put, http.MethodPut, "prometheus", `{"grafana_uid":"logs"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "datasources.grafana_unknown_source") {
+		t.Fatalf("wrong kind accepted: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s.test, http.MethodPost, "prometheus", `{"grafana_uid":"prod-prom"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
+		t.Fatalf("test through grafana: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s.put, http.MethodPut, "prometheus", `{"grafana_uid":"prod-prom","url":"http://ignored:9090"}`); rec.Code != http.StatusOK {
+		t.Fatalf("save through grafana: %d %s", rec.Code, rec.Body.String())
+	}
+	got := s.Source("Prometheus")
+	if got.URL != grafana.URL+"/api/datasources/proxy/uid/prod-prom" || got.AuthHeader != "Bearer glsa_test" || got.Label != "Grafana · 生产 Prometheus" ||
+		got.Explore == nil || *got.Explore != (config.ExploreRef{UID: "prod-prom", Type: "prometheus", OrgID: 3}) {
+		t.Fatalf("source through grafana: %+v explore %+v", got, got.Explore)
+	}
+	// Another Grafana may hold another source under the same uid: pointing Grafana elsewhere drops the choice.
+	if rec := send(s.put, http.MethodPut, "grafana", `{"url":"http://other-grafana:3000","auth_type":"bearer","secret":"glsa_other"}`); rec.Code != http.StatusOK {
+		t.Fatalf("move grafana: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := s.Source("Prometheus"); got.URL != "" || got.AuthHeader != "" || got.Explore != nil {
+		t.Fatalf("source still bound after grafana moved: %+v", got)
 	}
 }

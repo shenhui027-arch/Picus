@@ -67,8 +67,22 @@
     "invalid_auth": "認證方式不正確，或使用者名稱、金鑰太長",
     "username_required": "請填寫使用者名稱",
     "secret_required": "請填寫密碼或權杖",
-    "secret_unreadable": "已儲存的密碼或權杖無法解密，請重新填寫"
+    "secret_unreadable": "已儲存的密碼或權杖無法解密，請重新填寫",
+    "grafana_not_configured": "請先配置 Grafana 地址和服務帳號權杖",
+    "grafana_auth": "Grafana 拒絕了權杖，或權杖沒有讀取資料來源的權限",
+    "grafana_kind": "只有 Prometheus、Loki、Tempo 能經 Grafana 存取",
+    "grafana_unknown_source": "Grafana 裡沒有這個資料來源，或它的類型不對",
+    "invalid_grafana_uid": "Grafana 資料來源 UID 太長"
   },
   "secretUnreadable": "憑據失效",
-  "secretUnreadableTip": "已儲存的密碼或權杖無法解密（主金鑰變了），請在編輯裡重新填寫"
+  "secretUnreadableTip": "已儲存的密碼或權杖無法解密（主金鑰變了），請在編輯裡重新填寫",
+  "via": {
+    "label": "存取方式",
+    "direct": "直連地址",
+    "grafana": "經 Grafana",
+    "source": "Grafana 資料來源",
+    "pick": "選擇資料來源",
+    "none": "Grafana 裡沒有這類資料來源",
+    "loading": "正在讀取 Grafana 資料來源"
+  }
 }

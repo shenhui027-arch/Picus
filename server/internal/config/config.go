@@ -342,17 +342,31 @@ type Observability struct {
 	GrafanaAdminPassword string `yaml:"grafana_admin_password"`
 }
 
-// Component is one observability source and the path that reports its readiness.
+// Component is one observability source and the read that checks it.
 type Component struct {
-	Name      string
-	Role      string
-	URL       string // empty when not configured
-	ReadyPath string
+	Name string
+	Role string
+	URL  string // empty when not configured
+	// ProbePath is a real, cheap read the status checks send rather than a readiness endpoint: a
+	// compatible backend or a Grafana proxy answers queries without having one.
+	ProbePath string
 	// PublicURL is the address the browser can reach; only Grafana has one.
 	PublicURL string
 	// AuthHeader is the Authorization header value sent to the component; empty sends none.
 	// The configuration file never carries one, administrators add it in the console.
 	AuthHeader string
+	// Label names the source in query results and evidence: "Grafana · <data source name>" for a
+	// source reached through Grafana, else the address's host. Set by the data source settings.
+	Label string
+	// Explore is how Grafana Explore opens this source; nil when the configured Grafana cannot show it.
+	Explore *ExploreRef
+}
+
+// ExploreRef identifies a data source inside Grafana, for Explore links.
+type ExploreRef struct {
+	UID   string `json:"uid"`
+	Type  string `json:"type"`
+	OrgID int64  `json:"org_id"`
 }
 
 // Component returns the named component with its address cleaned of a trailing slash.
@@ -699,11 +713,11 @@ func (c *Config) finish() error {
 		c.RulesDir, c.PrometheusReloadURL = "/rules", "http://prometheus:9090/-/reload"
 	}
 	c.Components = []Component{
-		{Name: "Prometheus", Role: "指标与告警规则", URL: c.Datasources.Prometheus.URL, ReadyPath: "/-/ready"},
-		{Name: "Loki", Role: "日志", URL: c.Datasources.Loki.URL, ReadyPath: "/ready"},
-		{Name: "Tempo", Role: "调用链", URL: c.Datasources.Tempo.URL, ReadyPath: "/ready"},
-		{Name: "Alertmanager", Role: "告警路由", URL: c.Datasources.Alertmanager.URL, ReadyPath: "/-/ready"},
-		{Name: "Grafana", Role: "看板与深入分析", URL: c.Datasources.Grafana.URL, ReadyPath: "/api/health", PublicURL: c.Datasources.Grafana.PublicURL},
+		{Name: "Prometheus", Role: "指标与告警规则", URL: c.Datasources.Prometheus.URL, ProbePath: "/api/v1/query?query=vector(1)"},
+		{Name: "Loki", Role: "日志", URL: c.Datasources.Loki.URL, ProbePath: "/loki/api/v1/labels"},
+		{Name: "Tempo", Role: "调用链", URL: c.Datasources.Tempo.URL, ProbePath: "/api/v2/search/tags"},
+		{Name: "Alertmanager", Role: "告警路由", URL: c.Datasources.Alertmanager.URL, ProbePath: "/api/v2/status"},
+		{Name: "Grafana", Role: "看板与深入分析", URL: c.Datasources.Grafana.URL, ProbePath: "/api/health", PublicURL: c.Datasources.Grafana.PublicURL},
 	}
 	return nil
 }

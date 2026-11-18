@@ -194,26 +194,35 @@ export function formatUnit(value: number, unit: string): string {
   }
 }
 
-interface TelemetryConfig {
-  grafana_url: string;
+export type GrafanaSource = 'prometheus' | 'loki' | 'tempo';
+
+/** How Grafana Explore names one of Picus's data sources. */
+interface ExploreRef {
+  uid: string;
+  type: string;
+  org_id: number;
 }
 
-/** Where Grafana is reachable from the browser; an empty address means it is not configured. */
+interface TelemetryConfig {
+  grafana_url: string;
+  /** null for a source the configured Grafana cannot show. */
+  explore: Record<GrafanaSource, ExploreRef | null>;
+}
+
+/** Where Grafana is reachable from the browser and how it names Picus's data sources. */
 export function useTelemetryConfig() {
   return useQuery({ queryKey: ['telemetry', 'config'], queryFn: () => api<TelemetryConfig>('/telemetry/config'), staleTime: 5 * 60_000 });
 }
 
-export type GrafanaSource = 'prometheus' | 'loki' | 'tempo';
-
 /**
  * The address of Grafana Explore showing this query over this range. `query` is PromQL, LogQL,
- * or for Tempo a TraceQL query or a trace ID. The data source uids are fixed by the bundled stack.
+ * or for Tempo a TraceQL query or a trace ID.
  */
-export function grafanaExploreUrl(grafanaUrl: string, source: GrafanaSource, query: string, range: TimeRange): string {
-  const datasource = { type: source, uid: source };
+export function grafanaExploreUrl(grafanaUrl: string, ref: ExploreRef, source: GrafanaSource, query: string, range: TimeRange): string {
+  const datasource = { type: ref.type, uid: ref.uid };
   const target = source === 'tempo' ? { refId: 'A', datasource, queryType: 'traceql', query } : { refId: 'A', datasource, expr: query, queryType: 'range', range: true };
-  const panes = { picus: { datasource: source, queries: [target], range: { from: String(range.start * 1000), to: String(range.end * 1000) } } };
-  return `${grafanaUrl}/explore?schemaVersion=1&orgId=1&panes=${encodeURIComponent(JSON.stringify(panes))}`;
+  const panes = { picus: { datasource: ref.uid, queries: [target], range: { from: String(range.start * 1000), to: String(range.end * 1000) } } };
+  return `${grafanaUrl}/explore?schemaVersion=1&orgId=${ref.org_id}&panes=${encodeURIComponent(JSON.stringify(panes))}`;
 }
 
 /**
@@ -223,15 +232,17 @@ export function grafanaExploreUrl(grafanaUrl: string, source: GrafanaSource, que
  */
 export function GrafanaLink({ source, query, range, compact = false, size = 'md', label }: { source: GrafanaSource; query: string; range: TimeRange; compact?: boolean; size?: 'sm' | 'md'; label?: string }) {
   const { t } = useTranslation('telemetry');
-  const grafanaUrl = useTelemetryConfig().data?.grafana_url ?? '';
+  const config = useTelemetryConfig().data;
+  const grafanaUrl = config?.grafana_url ?? '';
+  const ref = config?.explore[source] ?? null;
   const text = label ?? t('common.grafana.open');
   const shape = compact
     ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim motion-fast transition-colors'
     : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel text-[13px] font-medium text-fg motion-fast transition-colors ${size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3'}`;
   const content = compact ? <ExternalLink size={14} aria-hidden /> : text;
-  if (!grafanaUrl) {
+  if (!grafanaUrl || !ref) {
     return (
-      <Tooltip content={t('common.grafana.notConfigured')}>
+      <Tooltip content={t(grafanaUrl ? 'common.grafana.notInGrafana' : 'common.grafana.notConfigured')}>
         <span role="link" tabIndex={0} aria-disabled="true" aria-label={compact ? text : undefined} className={`${shape} cursor-not-allowed opacity-60`}>
           {content}
         </span>
@@ -239,7 +250,7 @@ export function GrafanaLink({ source, query, range, compact = false, size = 'md'
     );
   }
   const link = (
-    <a href={grafanaExploreUrl(grafanaUrl, source, query, range)} target="_blank" rel="noreferrer" aria-label={compact ? text : undefined} className={`${shape} ${compact ? 'hover:text-fg' : 'hover:bg-panel-2'}`}>
+    <a href={grafanaExploreUrl(grafanaUrl, ref, source, query, range)} target="_blank" rel="noreferrer" aria-label={compact ? text : undefined} className={`${shape} ${compact ? 'hover:text-fg' : 'hover:bg-panel-2'}`}>
       {content}
     </a>
   );

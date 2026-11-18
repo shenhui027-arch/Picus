@@ -52,10 +52,12 @@ func nameOf(kind string) (string, bool) {
 
 // saved is a row of the datasources table.
 type saved struct {
-	URL, PublicURL, AuthType, Username string
-	Secret                             []byte // sealed
-	UpdatedAt                          time.Time
-	UpdatedBy                          string
+	URL, PublicURL, AuthType, Username   string
+	Secret                               []byte // sealed
+	GrafanaUID, GrafanaName, GrafanaType string
+	GrafanaOrgID                         int64
+	UpdatedAt                            time.Time
+	UpdatedBy                            string
 }
 
 type Service struct {
@@ -95,7 +97,8 @@ func (s *Service) Components() []config.Component { return slices.Clone(*s.curre
 func (s *Service) rows(ctx context.Context, q interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }) (map[string]saved, error) {
-	rows, err := q.Query(ctx, `SELECT kind, url, public_url, auth_type, username, secret, updated_at, updated_by FROM datasources`)
+	rows, err := q.Query(ctx, `SELECT kind, url, public_url, auth_type, username, secret,
+		grafana_uid, grafana_name, grafana_type, grafana_org_id, updated_at, updated_by FROM datasources`)
 	if err != nil {
 		return nil, fmt.Errorf("list datasources: %w", err)
 	}
@@ -104,7 +107,8 @@ func (s *Service) rows(ctx context.Context, q interface {
 	for rows.Next() {
 		var kind string
 		var r saved
-		if err := rows.Scan(&kind, &r.URL, &r.PublicURL, &r.AuthType, &r.Username, &r.Secret, &r.UpdatedAt, &r.UpdatedBy); err != nil {
+		if err := rows.Scan(&kind, &r.URL, &r.PublicURL, &r.AuthType, &r.Username, &r.Secret,
+			&r.GrafanaUID, &r.GrafanaName, &r.GrafanaType, &r.GrafanaOrgID, &r.UpdatedAt, &r.UpdatedBy); err != nil {
 			return nil, err
 		}
 		out[kind] = r
@@ -129,6 +133,7 @@ func (s *Service) reload(ctx context.Context) error {
 // build lays saved rows over the configuration-file defaults.
 func (s *Service) build(rows map[string]saved) []config.Component {
 	list := make([]config.Component, 0, len(kinds))
+	var grafana config.Component
 	for _, k := range kinds {
 		c := s.cfg.Component(k.name)
 		c.Name = k.name
@@ -144,7 +149,33 @@ func (s *Service) build(rows map[string]saved) []config.Component {
 			}
 			c.AuthHeader = authHeader(r.AuthType, r.Username, secret)
 		}
+		if u, err := url.Parse(c.URL); err == nil {
+			c.Label = u.Host
+		}
+		if k.kind == "grafana" {
+			if c.AuthHeader != "" {
+				c.ProbePath = "/api/datasources"
+			}
+			grafana = c
+		}
 		list = append(list, c)
+	}
+	_, grafanaSaved := rows["grafana"]
+	for i, k := range kinds {
+		switch k.kind {
+		case "prometheus", "loki", "tempo":
+		default:
+			continue
+		}
+		r, exists := rows[k.kind]
+		list[i].Explore = nil
+		if r.GrafanaUID != "" {
+			list[i] = viaGrafana(list[i], grafana, r.GrafanaUID)
+			list[i].Label = "Grafana · " + r.GrafanaName
+			list[i].Explore = &config.ExploreRef{UID: r.GrafanaUID, Type: r.GrafanaType, OrgID: r.GrafanaOrgID}
+		} else if s.cfg.Deploy.Observability.Bundled && !exists && !grafanaSaved {
+			list[i].Explore = &config.ExploreRef{UID: k.kind, Type: k.kind, OrgID: 1}
+		}
 	}
 	return list
 }
@@ -163,11 +194,12 @@ func authHeader(authType, username string, secret []byte) string {
 
 // Draft is what the settings form sends. An empty Secret may keep the saved one.
 type Draft struct {
-	URL       string `json:"url"`
-	PublicURL string `json:"public_url"`
-	AuthType  string `json:"auth_type"`
-	Username  string `json:"username"`
-	Secret    string `json:"secret"`
+	URL        string `json:"url"`
+	PublicURL  string `json:"public_url"`
+	AuthType   string `json:"auth_type"`
+	Username   string `json:"username"`
+	Secret     string `json:"secret"`
+	GrafanaUID string `json:"grafana_uid"`
 }
 
 var (
@@ -176,16 +208,16 @@ var (
 )
 
 // keptSecret returns the saved sealed secret when the draft may go on using it: same kind of
-// sign-in and same host. A secret belongs to the host it was entered for, so a draft that
-// points somewhere else must bring its own.
+// sign-in and same origin. A secret belongs to the scheme and host it was entered for, so a draft
+// that points somewhere else, or drops from https to http, must bring its own.
 func keptSecret(row saved, exists bool, d Draft) (sealed []byte, ok bool) {
-	if exists && row.Secret != nil && row.AuthType == d.AuthType && sameHost(row.URL, d.URL) {
+	if exists && row.Secret != nil && row.AuthType == d.AuthType && sameOrigin(row.URL, d.URL) {
 		return row.Secret, true
 	}
 	return nil, false
 }
 
-func sameHost(first, second string) bool {
+func sameOrigin(first, second string) bool {
 	a, err := url.Parse(first)
 	if err != nil {
 		return false
@@ -194,7 +226,17 @@ func sameHost(first, second string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(a.Host, b.Host)
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
+// unbindGrafanaSources drops the sources chosen from Grafana's catalog when the Grafana they were
+// chosen in is replaced: a data source uid is only meaningful in the Grafana that listed it, and
+// another Grafana may hold a different source under the same uid.
+func unbindGrafanaSources(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM datasources WHERE grafana_uid <> ''`); err != nil {
+		return fmt.Errorf("unbind grafana sources: %w", err)
+	}
+	return nil
 }
 
 // save stores the draft and makes it current. The caller has normalized the draft.
@@ -202,6 +244,22 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 
+	var selected CatalogEntry
+	if d.GrafanaUID != "" {
+		entries, err := s.catalog(ctx)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if entry.UID == d.GrafanaUID && entry.Kind == kind {
+				selected = entry
+				break
+			}
+		}
+		if selected.UID == "" {
+			return errGrafanaUnknownSource
+		}
+	}
 	name, _ := nameOf(kind)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -213,6 +271,11 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 	exists := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("load saved source: %w", err)
+	}
+	if kind == "grafana" && d.URL != s.Source(name).URL {
+		if err := unbindGrafanaSources(ctx, tx); err != nil {
+			return err
+		}
 	}
 	var sealed []byte
 	switch {
@@ -233,14 +296,19 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 		}
 	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO datasources (kind, url, public_url, auth_type, username, secret, updated_at, updated_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, now(), $7)
-		 ON CONFLICT (kind) DO UPDATE SET url = $2, public_url = $3, auth_type = $4, username = $5, secret = $6, updated_at = now(), updated_by = $7`,
-		kind, d.URL, d.PublicURL, d.AuthType, d.Username, sealed, actor.Username)
+		`INSERT INTO datasources (kind, url, public_url, auth_type, username, secret, updated_at, updated_by,
+			grafana_uid, grafana_name, grafana_type, grafana_org_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8, $9, $10, $11)
+		 ON CONFLICT (kind) DO UPDATE SET url = $2, public_url = $3, auth_type = $4, username = $5, secret = $6,
+			updated_at = now(), updated_by = $7, grafana_uid = $8, grafana_name = $9, grafana_type = $10, grafana_org_id = $11`,
+		kind, d.URL, d.PublicURL, d.AuthType, d.Username, sealed, actor.Username,
+		selected.UID, selected.Name, selected.Type, selected.OrgID)
 	if err != nil {
 		return fmt.Errorf("save source: %w", err)
 	}
-	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.update", name, map[string]any{"url": d.URL, "auth_type": d.AuthType}); err != nil {
+	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.update", name, map[string]any{
+		"url": d.URL, "auth_type": d.AuthType, "grafana_uid": selected.UID,
+	}); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
 	rows, err := s.rows(ctx, tx)
@@ -270,6 +338,11 @@ func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error
 		return fmt.Errorf("delete source: %w", err)
 	}
 	def := s.cfg.Component(name)
+	if kind == "grafana" && def.URL != s.Source(name).URL {
+		if err := unbindGrafanaSources(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.reset", name, map[string]any{"url": redactURL(def.URL), "auth_type": "none"}); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}

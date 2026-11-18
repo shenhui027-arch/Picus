@@ -3,10 +3,13 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,17 +71,17 @@ func (m *Module) metricPanels(w http.ResponseWriter, _ *http.Request, _ auth.Use
 	httpapi.WriteJSON(w, http.StatusOK, list(panels))
 }
 
-// promAPI builds a client for the configured Prometheus.
-func (m *Module) promAPI() (v1.API, error) {
+// promAPI builds a client for the configured Prometheus and returns the label of that source.
+func (m *Module) promAPI() (v1.API, string, error) {
 	base, err := m.baseURL(prometheusSource)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	client, err := api.NewClient(api.Config{Address: base.URL, Client: m.httpClient(base, &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody})})
 	if err != nil {
-		return nil, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
+		return nil, "", &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
 	}
-	return v1.NewAPI(client), nil
+	return v1.NewAPI(client), base.Label, nil
 }
 
 // limitTransport caps response bodies. client_golang reads the whole answer into memory, so the
@@ -157,7 +160,7 @@ func (m *Module) metricQuery(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	prom, err := m.promAPI()
+	prom, label, err := m.promAPI()
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -178,6 +181,7 @@ func (m *Module) metricQuery(w http.ResponseWriter, r *http.Request, _ auth.User
 		items = append(items, instantItem{labelMap(sample.Metric), int64(sample.Timestamp), nullable(float64(sample.Value))})
 	}
 	body := list(items)
+	body["source"] = label
 	body["warnings"] = nonNil(warnings)
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
@@ -223,7 +227,7 @@ func (m *Module) metricQueryRange(w http.ResponseWriter, r *http.Request, _ auth
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	prom, err := m.promAPI()
+	prom, label, err := m.promAPI()
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -248,6 +252,7 @@ func (m *Module) metricQueryRange(w http.ResponseWriter, r *http.Request, _ auth
 		items = append(items, item)
 	}
 	body := list(items)
+	body["source"] = label
 	body["step"] = step
 	body["warnings"] = nonNil(warnings)
 	httpapi.WriteJSON(w, http.StatusOK, body)
@@ -269,27 +274,49 @@ func (m *Module) metricLabelValues(w http.ResponseWriter, r *http.Request, _ aut
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	var matches []string
-	if match := strings.TrimSpace(r.URL.Query().Get("match")); match != "" {
-		matches = []string{match}
-	}
-	prom, err := m.promAPI()
+	base, err := m.baseURL(prometheusSource)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
+	}
+	params := url.Values{
+		"start": {strconv.FormatFloat(float64(tr.start.Unix())+float64(tr.start.Nanosecond())/1e9, 'f', -1, 64)},
+		"end":   {strconv.FormatFloat(float64(tr.end.Unix())+float64(tr.end.Nanosecond())/1e9, 'f', -1, 64)},
+		"limit": {strconv.Itoa(maxLabelValues)},
+	}
+	if match := strings.TrimSpace(r.URL.Query().Get("match")); match != "" {
+		params.Set("match[]", match)
+	}
+	var response struct {
+		Status    string       `json:"status"`
+		Data      []string     `json:"data"`
+		Warnings  []string     `json:"warnings"`
+		ErrorType v1.ErrorType `json:"errorType"`
+		Error     string       `json:"error"`
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	values, _, err := prom.LabelValues(ctx, label, matches, tr.start, tr.end, v1.WithLimit(maxLabelValues))
+	// Grafana's Prometheus proxy rejects POST on this path, so use the shared GET client.
+	err = m.getJSON(ctx, base, "/api/v1/label/"+url.PathEscape(label)+"/values", params, &response)
+	var status *statusError
+	if errors.As(err, &status) && (status.status == http.StatusBadRequest || status.status == http.StatusUnprocessableEntity) &&
+		json.Unmarshal([]byte(status.body), &response) == nil && response.Status == "error" {
+		err = &v1.Error{Type: response.ErrorType, Msg: redactAuth(response.Error, base.AuthHeader)}
+	}
+	if err == nil {
+		switch response.Status {
+		case "success":
+		case "error":
+			err = &v1.Error{Type: response.ErrorType, Msg: redactAuth(response.Error, base.AuthHeader)}
+		default:
+			err = &badResponseError{errors.New("unexpected Prometheus response status")}
+		}
+	}
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	items := make([]string, 0, len(values))
-	for _, value := range values {
-		items = append(items, string(value))
-	}
-	httpapi.WriteJSON(w, http.StatusOK, list(items))
+	httpapi.WriteJSON(w, http.StatusOK, list(response.Data))
 }
 
 func nonNil(warnings v1.Warnings) []string {

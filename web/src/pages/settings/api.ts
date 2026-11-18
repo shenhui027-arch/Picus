@@ -124,6 +124,9 @@ export interface Source {
   origin: 'default' | 'saved';
   updated_at: string | null;
   updated_by: string;
+  /** Set when Prometheus, Loki or Tempo is reached through Grafana's proxy instead of its own address. */
+  grafana_uid: string;
+  grafana_name: string;
 }
 
 export interface Draft {
@@ -133,6 +136,23 @@ export interface Draft {
   username: string;
   /** Empty keeps the saved secret (when the auth type is unchanged). */
   secret: string;
+  /** A Grafana data source to go through; address and sign-in are then Grafana's. */
+  grafana_uid: string;
+}
+
+/** Only these can be reached through Grafana. */
+export const viaGrafanaKinds: SourceKind[] = ['prometheus', 'loki', 'tempo'];
+
+/** A data source in the configured Grafana that Picus can query. */
+export interface CatalogEntry {
+  uid: string;
+  name: string;
+  type: string;
+  kind: SourceKind;
+}
+
+export function useGrafanaCatalog(enabled: boolean) {
+  return useQuery({ queryKey: ['datasources', 'grafana-catalog'], queryFn: () => api<List<CatalogEntry>>('/datasources/grafana/catalog'), enabled, retry: false, staleTime: 30_000 });
 }
 
 const sourcesKey = ['datasources'];
@@ -164,4 +184,4 @@ export const useTestSource = () =>
   useMutation({ mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) => api<ComponentStatus>(`/datasources/${kind}/test`, { method: 'POST', body: draft }) });
 
 /** The draft that tests a saved source exactly as it is. */
-export const savedDraft = (source: Source): Draft => ({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '' });
+export const savedDraft = (source: Source): Draft => ({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '', grafana_uid: source.grafana_uid });

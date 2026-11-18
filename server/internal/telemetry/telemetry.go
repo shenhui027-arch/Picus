@@ -134,7 +134,14 @@ func (m *Module) Register(r *httpapi.Router) {
 }
 
 func (m *Module) config(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"grafana_url": m.source("Grafana").PublicURL})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"grafana_url": m.source("Grafana").PublicURL,
+		"explore": map[string]*config.ExploreRef{
+			"prometheus": m.source(prometheusSource.name).Explore,
+			"loki":       m.source(lokiSource.name).Explore,
+			"tempo":      m.source(tempoSource.name).Explore,
+		},
+	})
 }
 
 // list is the {"items": [...], "total": n} envelope.

@@ -107,15 +107,17 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
         <span className="text-xs text-dim">{t(`home:components.role.${source.name}`, { defaultValue: '' })}</span>
       </Td>
       <Td className="max-w-0">
-        {source.url
-          ? <span className="block truncate font-mono text-xs text-code-fg" title={source.url}>{source.url}</span>
-          : <span className="text-dim">{t('notConfigured')}</span>}
+        {source.grafana_uid
+          ? <span className="flex min-w-0 items-center gap-1.5"><Badge tone="accent">Grafana</Badge><span className="truncate" title={source.grafana_name}>{source.grafana_name}</span></span>
+          : source.url
+            ? <span className="block truncate font-mono text-xs text-code-fg" title={source.url}>{source.url}</span>
+            : <span className="text-dim">{t('notConfigured')}</span>}
       </Td>
-      <Td className="text-muted">{t(`auth.${source.auth_type}`)}</Td>
+      <Td className="text-muted">{source.grafana_uid ? '—' : t(`auth.${source.auth_type}`)}</Td>
       <Td><LiveStatus status={status} loading={statusLoading} /></Td>
       <Td>
         <div className="flex items-center justify-end gap-0.5">
-          <IconButton label={source.url ? t('test.run') : t('test.needsUrl')} disabled={test.isPending || !source.url} onClick={run}>
+          <IconButton label={source.url || source.grafana_uid ? t('test.run') : t('test.needsUrl')} disabled={test.isPending || !(source.url || source.grafana_uid)} onClick={run}>
             <span key={test.isPending ? 'busy' : outcome ?? 'idle'} className="ui-swap grid place-items-center">
               {test.isPending ? <Spinner /> : outcome === 'ok' ? <Check size={15} aria-hidden className="text-ok" /> : outcome === 'bad' ? <X size={15} aria-hidden className="text-bad" /> : <PlugZap size={15} aria-hidden />}
             </span>

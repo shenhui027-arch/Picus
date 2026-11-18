@@ -95,7 +95,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	var matrix []lokiMatrixSeries
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error {
-		kind, raw, err := m.lokiGet(groupCtx, "/loki/api/v1/query", url.Values{
+		kind, raw, _, err := m.lokiGet(groupCtx, "/loki/api/v1/query", url.Values{
 			"query": {fmt.Sprintf("sum by (%s, %s, %s) (count_over_time((%s)[%ds]))", serviceLabel, levelLabel, textLevelLabel, query, tr.seconds())},
 			"time":  {nanos(tr.end)},
 		})
@@ -115,7 +115,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		if first.After(tr.end) {
 			first = tr.end
 		}
-		kind, raw, err := m.lokiGet(groupCtx, "/loki/api/v1/query_range", url.Values{
+		kind, raw, _, err := m.lokiGet(groupCtx, "/loki/api/v1/query_range", url.Values{
 			"query": {fmt.Sprintf("sum by (%s, %s) (count_over_time((%s)[%ds]))", levelLabel, textLevelLabel, query, step)},
 			"start": {nanos(first)},
 			"end":   {nanos(tr.end)},
