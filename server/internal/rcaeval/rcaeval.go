@@ -82,6 +82,8 @@ type Scenario struct {
 
 	Lines []logeval.Line // ordered by time
 
+	OOMRestartSlots map[string]string // new instance ID to service slot for observed OOM restarts
+
 	metrics *store
 	traces  *traceStore
 }

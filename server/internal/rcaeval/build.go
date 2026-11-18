@@ -578,11 +578,24 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	ts.index()
 	sc.traces = ts
 
+	sc.OOMRestartSlots = map[string]string{}
 	for _, n := range t.nodes {
 		if n.store {
 			sc.Datastores = append(sc.Datastores, n.name)
 		} else {
 			sc.Services = append(sc.Services, n.name)
+		}
+		for i, sl := range n.slots {
+			if s.memory[sl] == nil {
+				continue
+			}
+			key := fmt.Sprintf("%s-%d", n.name, i+1)
+			for _, inc := range sl.incs[1:] {
+				if inc.from > now {
+					break
+				}
+				sc.OOMRestartSlots[inc.id] = key
+			}
 		}
 		for _, e := range n.calls {
 			sc.Edges = append(sc.Edges, Edge{From: e.from.name, To: e.to.name, Prob: e.prob, Timeout: time.Duration(e.timeout * float64(time.Second)), Retries: e.retries, Fallback: e.fallback})
