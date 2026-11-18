@@ -8,6 +8,7 @@ import {
   Badge, Button, EmptyState, IconButton, Panel, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
 } from '../../ui';
 import { savedDraft, useSources, useTestSource, type Source } from './api';
+import { CapabilitiesPanel } from './CapabilitiesPanel';
 import { SourceDrawer } from './SourceDrawer';
 import { probeText, TableSkeleton } from './parts';
 
@@ -54,6 +55,7 @@ export function DataSourcesSection() {
           </Table>
         )}
       </Panel>
+      <CapabilitiesPanel />
       <SourceDrawer source={editing && (sources.data?.items.find(item => item.kind === editing.kind) ?? editing)} onClose={() => setEditing(null)} />
     </div>
   );

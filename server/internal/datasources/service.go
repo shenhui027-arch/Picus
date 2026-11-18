@@ -69,6 +69,7 @@ type Service struct {
 
 	reloadMu sync.Mutex
 	current  atomic.Pointer[[]config.Component] // configuration-file defaults overridden by saved rows
+	onChange []func()
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, cfg config.Config, log *slog.Logger) *Service {
@@ -80,6 +81,9 @@ func New(pool *pgxpool.Pool, box *secrets.Box, cfg config.Config, log *slog.Logg
 
 // Load reads the saved settings; call it once at startup.
 func (s *Service) Load(ctx context.Context) error { return s.reload(ctx) }
+
+// OnChange registers a callback for Prometheus or Grafana changes. Call it at startup.
+func (s *Service) OnChange(f func()) { s.onChange = append(s.onChange, f) }
 
 // Source returns the current setting of the named source; it reads memory only.
 func (s *Service) Source(name string) config.Component {
@@ -320,6 +324,11 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 		return err
 	}
 	s.current.Store(&list)
+	if kind == "prometheus" || kind == "grafana" {
+		for _, f := range s.onChange {
+			f()
+		}
+	}
 	return nil
 }
 
@@ -355,6 +364,11 @@ func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error
 		return err
 	}
 	s.current.Store(&list)
+	if kind == "prometheus" || kind == "grafana" {
+		for _, f := range s.onChange {
+			f()
+		}
+	}
 	return nil
 }
 

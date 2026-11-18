@@ -183,5 +183,62 @@ export const useResetSource = () => useSourceMutation((kind: SourceKind) => api<
 export const useTestSource = () =>
   useMutation({ mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) => api<ComponentStatus>(`/datasources/${kind}/test`, { method: 'POST', body: draft }) });
 
+// ---- Metric capabilities -------------------------------------------------------------------
+
+export type MetricObject = 'host' | 'container' | 'pod' | 'process';
+
+export interface SeriesCaps {
+  name: string;
+  schema: string;
+  meaning: string;
+  present: boolean;
+  labels?: string[];
+}
+
+export interface ObjectCaps {
+  object: MetricObject;
+  status: 'available' | 'absent' | 'failed';
+  schema?: string;
+  series: SeriesCaps[];
+  labels?: Record<string, string>;
+  reason?: string;
+}
+
+export interface HostBinding {
+  device_id: number;
+  device: string;
+  label?: string;
+  value?: string;
+}
+
+/** What the metrics source holds for each kind of object, as last probed. */
+export interface Capabilities {
+  probed_at: string;
+  source: string;
+  error?: string;
+  objects: ObjectCaps[];
+  hosts: HostBinding[];
+}
+
+const capabilitiesKey = ['telemetry', 'capabilities'];
+
+/** `changedAt` is the last data source save: the server probes again after it, so until a newer probe arrives the panel asks every two seconds. */
+export function useCapabilities(changedAt?: string) {
+  return useQuery({
+    queryKey: capabilitiesKey,
+    queryFn: () => api<Capabilities>('/telemetry/capabilities'),
+    retry: false,
+    refetchInterval: query => (changedAt && query.state.data && Date.parse(query.state.data.probed_at) < Date.parse(changedAt) ? 2000 : false),
+  });
+}
+
+export function useRefreshCapabilities() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<Capabilities>('/telemetry/capabilities/refresh', { method: 'POST' }),
+    onSuccess: caps => client.setQueryData(capabilitiesKey, caps),
+  });
+}
+
 /** The draft that tests a saved source exactly as it is. */
 export const savedDraft = (source: Source): Draft => ({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '', grafana_uid: source.grafana_uid });

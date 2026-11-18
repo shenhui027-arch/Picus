@@ -216,29 +216,30 @@ func TestSearchKnowledgeKeepsRepositoryHitsWithoutContent(t *testing.T) {
 func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 	// Each tool gets enough samples to use every parameter in its schema at least once.
 	samples := map[string][]string{
-		"query_promql":         {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"query_logql":          {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"log_stats":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
-		"similar_incidents":    {`{"incident_id":12}`},
-		"log_overview":         {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
-		"log_samples":          {`{"ref":"S0123456789abcdef:T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
-		"service_anomalies":    {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
-		"trace_error_summary":  {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
-		"get_rca_candidates":   {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
-		"query_traces":         {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"get_trace":            {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
-		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
-		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
-		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
-		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`, `{"query":"a","repo":"core"}`},
-		"read_knowledge":       {`{"ref":"K7:1@1a2b3c4d5e6f.3","from":1,"offset":0}`},
-		"find_definition":      {`{"name":"Start","repo":"","limit":5}`},
-		"find_references":      {`{"name":"Start","repo":"","limit":5}`},
-		"repo_versions":        {`{"repo":"core"}`},
-		"version_commits":      {`{"repo":"core","to":"1.0.1","from":"1.0.0","offset":0,"limit":5}`},
-		"commit_detail":        {`{"repo":"core","commit":"0123456789abcdef0123456789abcdef01234567"}`},
-		"trace_versions":       {`{"repo":"core","direction":"back","path":"pool","keyword":"leak","symbol":"reuseConn"}`, `{"repo":"core","cursor":"abc"}`},
-		"get_topology":         {`{"node":"a","depth":2,"impact":false}`},
+		"query_promql":            {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"query_logql":             {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"log_stats":               {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"similar_incidents":       {`{"incident_id":12}`},
+		"log_overview":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"log_samples":             {`{"ref":"S0123456789abcdef:T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
+		"service_anomalies":       {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
+		"trace_error_summary":     {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
+		"get_rca_candidates":      {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`},
+		"query_traces":            {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"get_trace":               {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
+		"get_service_overview":    {`{"lookback_minutes":5,"service":"a"}`},
+		"query_devices":           {`{"name":"a"}`, `{"id":1}`},
+		"query_incidents":         {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
+		"search_knowledge":        {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`, `{"query":"a","repo":"core"}`},
+		"read_knowledge":          {`{"ref":"K7:1@1a2b3c4d5e6f.3","from":1,"offset":0}`},
+		"find_definition":         {`{"name":"Start","repo":"","limit":5}`},
+		"find_references":         {`{"name":"Start","repo":"","limit":5}`},
+		"repo_versions":           {`{"repo":"core"}`},
+		"version_commits":         {`{"repo":"core","to":"1.0.1","from":"1.0.0","offset":0,"limit":5}`},
+		"commit_detail":           {`{"repo":"core","commit":"0123456789abcdef0123456789abcdef01234567"}`},
+		"trace_versions":          {`{"repo":"core","direction":"back","path":"pool","keyword":"leak","symbol":"reuseConn"}`, `{"repo":"core","cursor":"abc"}`},
+		"get_topology":            {`{"node":"a","depth":2,"impact":false}`},
+		"get_metric_capabilities": {`{}`, `{"device":"web-1"}`},
 		"query_kube": {
 			`{"action":"list","cluster":"prod","resource":"pods","namespace":"a","q":"x","health":"unhealthy","node":"n","limit":5}`,
 			`{"action":"list","resource":"workloads","kind":"Deployment","status":"unhealthy"}`,
@@ -285,7 +286,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		devicesList: ok(`{"items":[]}`), deviceByID: ok(`{"device":` + deviceJSON + `}`), incidentsList: ok(`{"items":[],"total":0}`),
 		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
 		symbolDefs: ok(`{"items":[],"total":0}`), symbolRefs: ok(`{"items":[],"total":0,"files":0}`),
-		"GET /api/v1/restarts": ok(`{"items":[],"total":0,"coverage":{"state":"unknown","missing":[]}}`),
+		"GET /api/v1/restarts":               ok(`{"items":[],"total":0,"coverage":{"state":"unknown","missing":[]}}`),
+		"GET /api/v1/telemetry/capabilities": ok(`{"source":"prom","objects":[],"hosts":[]}`),
 	}
 	all[knowledgeReadRoute] = ok(`{"document":{"id":7,"title":"处置步骤","updated_at":"2026-11-13T02:00:00Z"},"section":1,"content":"核对指标","section_runes":4}`)
 	f := newFake(all)
@@ -295,7 +297,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`, "similar_incidents": `{"incident_id":12}`,
 		"read_knowledge":  `{"ref":"K7:1@1a2b3c4d5e6f.3"}`,
-		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`, "get_restarts": `{}`,
+		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`, "get_restarts": `{}`, "get_metric_capabilities": `{}`,
 	}
 	for _, tool := range tools {
 		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") ||
@@ -308,8 +310,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
-	if len(seen) != 14 { // similar_incidents reads the incident, then searches
-		t.Fatalf("%d calls reached the modules, want 14", len(seen))
+	if len(seen) != 15 { // similar_incidents reads the incident, then searches
+		t.Fatalf("%d calls reached the modules, want 15", len(seen))
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {

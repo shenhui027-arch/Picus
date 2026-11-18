@@ -1,0 +1,88 @@
+package telemetry
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+)
+
+type fakeDevices []devices.Device
+
+func (f fakeDevices) Devices(context.Context) ([]devices.Device, error) { return f, nil }
+
+// The probe reports what the source holds per kind of object, which kinds it lacks, and finds each
+// device by host name or address, saying so when a device is not in the metrics.
+func TestCapabilitiesReportWhatIsThereAndBindDevices(t *testing.T) {
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/query":
+			_ = r.ParseForm()
+			if strings.HasPrefix(r.Form.Get("query"), "count by (__name__)") {
+				_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[
+					{"metric":{"__name__":"node_cpu_seconds_total"},"value":[1,"8"]},
+					{"metric":{"__name__":"node_uname_info"},"value":[1,"2"]},
+					{"metric":{"__name__":"container_cpu_usage_seconds_total"},"value":[1,"30"]}]}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[
+				{"metric":{"__name__":"node_uname_info","nodename":"web-1","instance":"10.0.0.5:9100"},"value":[1,"1"]},
+				{"metric":{"__name__":"node_uname_info","nodename":"ip-10-0-0-9","instance":"10.0.0.9:9100"},"value":[1,"1"]}]}}`)
+		case "/api/v1/labels":
+			labels := `["__name__","instance","job","nodename"]`
+			if r.URL.Query().Get("match[]") == "container_cpu_usage_seconds_total" {
+				labels = `["__name__","id","image","instance","name","namespace","pod"]`
+			}
+			_, _ = io.WriteString(w, `{"status":"success","data":`+labels+`}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	m.UseDevices(fakeDevices{
+		{ID: 1, Name: "web-1", Facts: edgeproto.HostFacts{Hostname: "web-1.example.com"}},
+		{ID: 2, Name: "db", Facts: edgeproto.HostFacts{Hostname: "db", Interfaces: []edgeproto.Interface{{Addrs: []string{"10.0.0.9/24"}}}}},
+		{ID: 3, Name: "cache", Facts: edgeproto.HostFacts{Hostname: "cache"}},
+	})
+
+	caps := m.RefreshCapabilities(context.Background())
+	if caps.Error != "" {
+		t.Fatalf("probe failed: %s", caps.Error)
+	}
+	status := map[string]ObjectCaps{}
+	for _, object := range caps.Objects {
+		status[object.Object] = object
+	}
+	if host := status[ObjectHost]; host.Status != "available" || host.Schema != "node_exporter" || host.Labels["host"] != "instance" {
+		t.Errorf("host: %+v", host)
+	}
+	// cAdvisor's series carry a pod label, so pods can be looked at too.
+	if pod := status[ObjectPod]; pod.Status != "available" || pod.Labels["pod"] != "pod" {
+		t.Errorf("pod: %+v", pod)
+	}
+	if container := status[ObjectContainer]; container.Labels["container_id"] != "id" || container.Labels["container"] != "name" {
+		t.Errorf("container labels: %+v", container.Labels)
+	}
+	if process := status[ObjectProcess]; process.Status != "absent" {
+		t.Errorf("process: %+v", process)
+	}
+	want := map[int64]string{1: "instance=10.0.0.5:9100/hostname", 2: "instance=10.0.0.9:9100/ip", 3: ""}
+	for _, host := range caps.Hosts {
+		got := ""
+		if host.Label != "" {
+			got = host.Label + "=" + host.Value + "/" + host.MatchedBy
+		}
+		if got != want[host.DeviceID] {
+			t.Errorf("device %d bound as %q, want %q", host.DeviceID, got, want[host.DeviceID])
+		}
+	}
+	if len(caps.Hosts) != 3 {
+		t.Errorf("%d bindings, want one per device", len(caps.Hosts))
+	}
+}

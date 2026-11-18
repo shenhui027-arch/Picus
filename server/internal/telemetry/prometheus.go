@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/httpapi"
 )
 
@@ -71,17 +72,17 @@ func (m *Module) metricPanels(w http.ResponseWriter, _ *http.Request, _ auth.Use
 	httpapi.WriteJSON(w, http.StatusOK, list(panels))
 }
 
-// promAPI builds a client for the configured Prometheus and returns the label of that source.
-func (m *Module) promAPI() (v1.API, string, error) {
+// promAPI builds a client and returns the source setting it used.
+func (m *Module) promAPI() (v1.API, config.Component, error) {
 	base, err := m.baseURL(prometheusSource)
 	if err != nil {
-		return nil, "", err
+		return nil, base, err
 	}
 	client, err := api.NewClient(api.Config{Address: base.URL, Client: m.httpClient(base, &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody})})
 	if err != nil {
-		return nil, "", &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
+		return nil, base, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
 	}
-	return v1.NewAPI(client), base.Label, nil
+	return v1.NewAPI(client), base, nil
 }
 
 // limitTransport caps response bodies. client_golang reads the whole answer into memory, so the
@@ -160,7 +161,7 @@ func (m *Module) metricQuery(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	prom, label, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -181,7 +182,7 @@ func (m *Module) metricQuery(w http.ResponseWriter, r *http.Request, _ auth.User
 		items = append(items, instantItem{labelMap(sample.Metric), int64(sample.Timestamp), nullable(float64(sample.Value))})
 	}
 	body := list(items)
-	body["source"] = label
+	body["source"] = base.Label
 	body["warnings"] = nonNil(warnings)
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
@@ -227,7 +228,7 @@ func (m *Module) metricQueryRange(w http.ResponseWriter, r *http.Request, _ auth
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	prom, label, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -252,7 +253,7 @@ func (m *Module) metricQueryRange(w http.ResponseWriter, r *http.Request, _ auth
 		items = append(items, item)
 	}
 	body := list(items)
-	body["source"] = label
+	body["source"] = base.Label
 	body["step"] = step
 	body["warnings"] = nonNil(warnings)
 	httpapi.WriteJSON(w, http.StatusOK, body)
