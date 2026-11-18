@@ -19,6 +19,11 @@ import (
 	"picus/internal/secrets"
 )
 
+const (
+	repoFilesFinishTimeout = 30 * time.Second
+	repoSyncFinishTimeout  = 10 * time.Second
+)
+
 // StartRepoSync starts the repository sync loop with the credential box.
 func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 	m.box = box
@@ -95,6 +100,7 @@ func (m *Module) syncRepo(ctx context.Context, row repoRow) {
 	syncCtx, cancel := context.WithTimeout(ctx, repoSyncTimeout)
 	defer cancel()
 	result, err := m.runSync(syncCtx, row)
+	result.startedAt = row.LastAttemptAt // The claim sets both timestamps in the same statement.
 	m.wakeIndexer()
 	if ctx.Err() != nil {
 		return
@@ -107,7 +113,7 @@ func (m *Module) syncRepo(ctx context.Context, row repoRow) {
 	if err != nil && errors.Is(syncCtx.Err(), context.DeadlineExceeded) && !isRepoError {
 		err = &repoError{code: "knowledge.repo_timeout"}
 	}
-	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), repoSyncFinishTimeout)
 	defer finishCancel()
 	if err := m.store.finishSync(finishCtx, row.ID, result, err); err != nil {
 		m.log.Error("finish repository sync", "id", row.ID, "error", err)
@@ -119,6 +125,7 @@ func (m *Module) syncRepo(ctx context.Context, row repoRow) {
 type repoSyncResult struct {
 	commit, notesCommit, version string
 	stats                        RepoStats
+	startedAt                    *time.Time
 }
 
 // runSync brings a source's index up to date in two phases that do not depend on each other: the
@@ -237,7 +244,7 @@ func (m *Module) syncCode(ctx context.Context, row repoRow, target repoTarget, r
 	}
 	// Stored on a context of its own: the sync's time may run out while the notes are read, and the
 	// code is indexed whatever happens then.
-	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), repoFilesFinishTimeout)
 	defer cancel()
 	return m.store.finishFiles(dbCtx, row.ID, removed, code.commit, slices.Collect(maps.Keys(kept)))
 }
@@ -261,7 +268,7 @@ func (m *Module) syncNotes(ctx context.Context, row repoRow, target repoTarget, 
 		}
 		return err
 	})
-	dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), repoFilesFinishTimeout)
 	defer dbCancel()
 	if err != nil && !errors.Is(err, errRepoLimit) {
 		var re *repoError

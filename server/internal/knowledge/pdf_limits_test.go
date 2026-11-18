@@ -77,7 +77,9 @@ func TestPDFPageTreeLimits(t *testing.T) {
 		"too many pages": {objects: []string{catalog,
 			"<< /Type /Pages /Kids [" + kids("3 0 R", 2001) + "] /Count 2001 >>", page}, err: "PDF 超过 2000 页"},
 		"count below kids": {objects: []string{catalog,
-			"<< /Type /Pages /Kids [" + kids("3 0 R", 5000) + "] /Count 3 >>", page}, pages: 3},
+			"<< /Type /Pages /Kids [" + kids("3 0 R", 5000) + "] /Count 3 >>", page}, err: "PDF 超过 2000 页"},
+		// A /Count that understates the pages does not drop the ones it leaves out.
+		"count below a few kids": {objects: []string{catalog, "<< /Type /Pages /Kids [3 0 R 3 0 R 3 0 R] /Count 1 >>", page}, pages: 3},
 		"repeated subtrees": {objects: []string{catalog,
 			"<< /Type /Pages /Kids [" + kids("3 0 R", 1000) + "] /Count 1 >>",
 			"<< /Type /Pages /Kids [" + kids("4 0 R", 1000) + "] /Count 1 >>",

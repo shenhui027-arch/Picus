@@ -301,12 +301,15 @@ func (s *store) requestSync(ctx context.Context, id int64, actor string) error {
 }
 
 func (s *store) claimRepo(ctx context.Context) (repoRow, bool, error) {
+	staleAfter := repoSyncTimeout + repoFilesFinishTimeout + repoSyncFinishTimeout
 	r, err := scanRepo(s.pool.QueryRow(ctx, `
-		UPDATE knowledge_repos AS r SET sync_started_at = now(), sync_requested = false, last_attempt_at = now()
+		UPDATE knowledge_repos AS r SET sync_started_at = now(), sync_requested = false, last_attempt_at = now(),
+			force_compare = r.force_compare OR r.sync_started_at IS NOT NULL OR r.status = 'failed'
 		WHERE r.id = (SELECT id FROM knowledge_repos
-			WHERE NOT offline AND sync_started_at IS NULL AND (sync_requested OR next_sync_at <= now())
+			WHERE NOT offline AND ((sync_started_at IS NULL AND (sync_requested OR next_sync_at <= now()))
+				OR sync_started_at <= now() - make_interval(secs => $1))
 			ORDER BY sync_requested DESC, next_sync_at NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+repoColumns))
+		RETURNING `+repoColumns, staleAfter.Seconds()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repoRow{}, false, nil
 	}
@@ -317,7 +320,8 @@ func (s *store) claimRepo(ctx context.Context) (repoRow, bool, error) {
 }
 
 func (s *store) resetSyncing(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `UPDATE knowledge_repos SET sync_started_at = NULL, sync_requested = true WHERE sync_started_at IS NOT NULL`)
+	_, err := s.pool.Exec(ctx, `UPDATE knowledge_repos SET sync_started_at = NULL, sync_requested = true, force_compare = true
+		WHERE sync_started_at IS NOT NULL`)
 	if err != nil {
 		return fmt.Errorf("reset repository syncs: %w", err)
 	}
@@ -333,10 +337,11 @@ func (s *store) finishSync(ctx context.Context, id int64, result repoSyncResult,
 		}
 		_, err := s.pool.Exec(ctx, `
 			UPDATE knowledge_repos SET sync_started_at = NULL, status = $2, error_code = '', error_detail = '',
-				stats = $3, last_synced_at = now(), last_commit = $4, force_compare = sync_requested AND force_compare,
+				stats = $3, last_synced_at = now(), last_commit = $4, force_compare = force_compare AND (sync_requested OR $9::boolean),
 				failures = 0, next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + make_interval(mins => interval_minutes) END,
 				chunker_version = $5, indexed_version = $6, notes_commit = $7
-			WHERE id = $1`, id, status, stats.json(), result.commit, repoChunkerVersion, result.version, result.notesCommit)
+			WHERE id = $1 AND ($8::timestamptz IS NULL OR sync_started_at = $8)`,
+			id, status, stats.json(), result.commit, repoChunkerVersion, result.version, result.notesCommit, result.startedAt, stats.NotesError != "")
 		if err != nil {
 			return fmt.Errorf("finish repository sync: %w", err)
 		}
@@ -349,11 +354,11 @@ func (s *store) finishSync(ctx context.Context, id int64, result repoSyncResult,
 	}
 	_, err := s.pool.Exec(ctx, `
 		UPDATE knowledge_repos SET sync_started_at = NULL, status = 'failed', error_code = $2, error_detail = $3,
-			failures = failures + 1,
+			failures = failures + 1, force_compare = true,
 			next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + greatest(make_interval(mins => interval_minutes),
 				least(make_interval(mins => interval_minutes) * power(2, least(failures, 10)), interval '24 hours')) END
-		WHERE id = $1`,
-		id, code, detail)
+		WHERE id = $1 AND ($4::timestamptz IS NULL OR sync_started_at = $4)`,
+		id, code, detail, result.startedAt)
 	if err != nil {
 		return fmt.Errorf("finish failed repository sync: %w", err)
 	}

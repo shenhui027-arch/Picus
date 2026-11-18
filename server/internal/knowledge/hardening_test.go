@@ -256,7 +256,7 @@ func TestRechunkFailureIsRetriedThenShown(t *testing.T) {
 		if e.count(`SELECT count(*) FROM knowledge_chunks`) != chunks {
 			t.Fatal("a failed parse lost the document's chunks")
 		}
-		marked := e.count(`SELECT count(*) FROM knowledge_documents WHERE chunker_version = $1`, chunkerVersion)
+		marked := e.count(`SELECT count(*) FROM knowledge_documents WHERE chunker_version = $1`, pdfChunkerVersion)
 		if (attempt < 3) != (marked == 0) {
 			t.Fatalf("attempt %d: marked current %d", attempt, marked)
 		}

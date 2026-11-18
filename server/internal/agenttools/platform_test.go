@@ -142,7 +142,7 @@ func TestSearchKnowledgeReturnsSectionContent(t *testing.T) {
 				t.Fatalf("hits = %v", hits)
 			}
 			hit := asMap(t, hits[0])
-			if hit["content"] != text || hit["snippet"] != "再核对日志。" || hit["ref"] != "K7:2@1a2b3c4d5e6f.3" || hit["link"] != "/knowledge/documents/7?section=1" {
+			if hit["content"] != text || hit["snippet"] != "再核对日志。" || hit["ref"] != "K7:2@1a2b3c4d5e6f.3" || hit["link"] != "/knowledge/documents/7?version=1a2b3c4d5e6f.3&section=1" {
 				t.Fatalf("hit = %v", hit)
 			}
 			if truncated {
@@ -206,7 +206,7 @@ func TestSearchKnowledgeKeepsRepositoryHitsWithoutContent(t *testing.T) {
 	}
 	hit := asMap(t, hits[0])
 	if hit["content"] != nil || hit["content_truncated"] != nil || hit["read_more"] != nil || hit["snippet"] != "func Start() {}" ||
-		hit["ref"] != "K9:3@1a2b3c4d5e6f.3" || hit["link"] != "/knowledge/documents/9?lines=10-20" || hit["lines"] != "L10-L20" {
+		hit["ref"] != "K9:3@1a2b3c4d5e6f.3" || hit["link"] != "/knowledge/documents/9?version=1a2b3c4d5e6f.3&lines=10-20" || hit["lines"] != "L10-L20" {
 		t.Fatalf("repository hit = %v", hit)
 	}
 }

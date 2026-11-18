@@ -91,6 +91,8 @@ export interface KnowledgeDocument {
   updated_at: string;
   imported_at: string;
   imported_by: string;
+  /** Changes with every new content; a citation carries the one it quoted. */
+  version: string;
   needs_review: boolean;
   /** The incident a case was written from (its postmortem); null for every other document. */
   incident_id: number | null;
@@ -399,6 +401,16 @@ export function shortCommit(sha: string): string {
 /** The link to a document's full text; for a repository file, to the given lines. */
 export function documentLink(id: number, lines?: { start: number | null; end: number | null } | null): string {
   return lines?.start != null ? `/knowledge/documents/${id}?lines=${lines.start}-${lines.end ?? lines.start}` : `/knowledge/documents/${id}`;
+}
+
+/** The link to where a search hit is, in the version it was found in: the page says when that changed. */
+export function hitLink(hit: Pick<SearchHit, 'document' | 'chunk'>): string {
+  const query = new URLSearchParams({ version: hit.document.version });
+  const { section, ordinal, start_line: start, end_line: end } = hit.chunk;
+  if (start != null) query.set('lines', `${start}-${end ?? start}`);
+  else if (section >= 0) query.set('section', String(section));
+  else query.set('ordinal', String(ordinal));
+  return `/knowledge/documents/${hit.document.id}?${query}`;
 }
 
 export type RepoStatus = 'pending' | 'syncing' | 'ok' | 'partial' | 'failed';

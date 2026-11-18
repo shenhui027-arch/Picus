@@ -15,6 +15,8 @@ const (
 	// chunkerVersion is the version of the chunking rules. Changing how files are cut into chunks
 	// (chunk.go) means raising it: documents cut by older rules are cut again in the background.
 	chunkerVersion = 3
+	// PDF extraction can change independently of the other formats.
+	pdfChunkerVersion = chunkerVersion + 1
 
 	headingSeparator = " › "
 )

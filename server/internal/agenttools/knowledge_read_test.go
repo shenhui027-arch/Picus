@@ -22,7 +22,7 @@ func TestReadKnowledgeReadsTheSectionRoute(t *testing.T) {
 	text := "先核对指标。\n\n再核对日志。"
 	f := newFake(map[string]reply{knowledgeReadRoute: ok(readPage(`,"verified_at":"2026-11-12"`, fmt.Sprintf(`"content":%q,"section_runes":14,"truncated":false`, text)))})
 	res, out := mustRun(t, f, "read_knowledge", `{"ref":"`+knowledgeReadRef+`"}`)
-	if out["content"] != text || out["heading"] != "排查步骤" || out["link"] != "/knowledge/documents/7?section=1" ||
+	if out["content"] != text || out["heading"] != "排查步骤" || out["link"] != "/knowledge/documents/7?version=1a2b3c4d5e6f.3&section=1" ||
 		out["document_id"] != float64(7) || out["ref"] != knowledgeReadRef || out["truncated"] != false || out["next_from"] != nil || out["next_offset"] != nil {
 		t.Fatalf("out = %v", out)
 	}
@@ -86,7 +86,7 @@ func TestReadKnowledgeVerification(t *testing.T) {
 			if c.note != "" && !strings.Contains(note, c.note) || c.note == "" && strings.Contains(note, "核实") {
 				t.Fatalf("note = %q", note)
 			}
-			if c.name == "repository" && (out["link"] != "/knowledge/documents/7?lines=10-20" || out["commit"] != "0123456789ab" || out["repo"] != "core" || out["path"] != "pool.go") {
+			if c.name == "repository" && (out["link"] != "/knowledge/documents/7?version=1a2b3c4d5e6f.3&lines=10-20" || out["commit"] != "0123456789ab" || out["repo"] != "core" || out["path"] != "pool.go") {
 				t.Fatalf("repository = %v", out)
 			}
 		})

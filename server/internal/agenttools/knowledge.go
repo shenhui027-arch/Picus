@@ -167,10 +167,11 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		} `json:"semantic"`
 		Neighbors []struct {
 			Document struct {
-				ID    int64  `json:"id"`
-				Title string `json:"title"`
-				Type  string `json:"type"`
-				Path  string `json:"path"`
+				ID      int64  `json:"id"`
+				Version string `json:"version"`
+				Title   string `json:"title"`
+				Type    string `json:"type"`
+				Path    string `json:"path"`
 			} `json:"document"`
 			ViaDocument struct {
 				Title string `json:"title"`
@@ -295,7 +296,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			Service: d.Service, Environment: d.Environment, UpdatedAt: t.formatTime(d.UpdatedAt),
 			AgeDays: max(0, int(now.Sub(d.UpdatedAt)/(24*time.Hour))), NeedsReview: d.NeedsReview, IncidentID: d.IncidentID,
 			Heading: item.Chunk.Heading, HeadingPath: item.Chunk.HeadingPath, Via: item.Via, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
-			Link: fmt.Sprintf("/knowledge/documents/%d", d.ID),
+			Link: fmt.Sprintf("/knowledge/documents/%d?version=%s", d.ID, d.Version),
 		}
 		switch {
 		case d.RepoID != nil || d.IncidentID != nil:
@@ -311,10 +312,12 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			h.Path, h.Repo, h.Commit = d.RepoPath, d.Source, d.RepoCommit[:min(12, len(d.RepoCommit))]
 			if c := item.Chunk; c.StartLine != nil && c.EndLine != nil {
 				h.Lines = fmt.Sprintf("L%d-L%d", *c.StartLine, *c.EndLine)
-				h.Link += fmt.Sprintf("?lines=%d-%d", *c.StartLine, *c.EndLine)
+				h.Link += fmt.Sprintf("&lines=%d-%d", *c.StartLine, *c.EndLine)
 			}
 		} else if item.Chunk.Section >= 0 {
-			h.Link += fmt.Sprintf("?section=%d", item.Chunk.Section)
+			h.Link += fmt.Sprintf("&section=%d", item.Chunk.Section)
+		} else {
+			h.Link += fmt.Sprintf("&ordinal=%d", item.Chunk.Ordinal)
 		}
 		if section := item.Section; d.RepoID == nil && section != nil {
 			h.Content, h.ContentTruncated = section.Content, section.Truncated

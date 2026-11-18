@@ -402,7 +402,10 @@ func splitLong(s string, limit int) []piece {
 		}
 		glue += left[len(strings.TrimRightFunc(left, unicode.IsSpace)):]
 		rs = rs[cut:]
-		lead := len(rs) - len([]rune(strings.TrimLeftFunc(string(rs), unicode.IsSpace)))
+		lead := 0
+		for lead < len(rs) && unicode.IsSpace(rs[lead]) {
+			lead++
+		}
 		glue += string(rs[:lead])
 		rs = rs[lead:]
 	}

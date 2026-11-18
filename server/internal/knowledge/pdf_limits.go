@@ -73,10 +73,6 @@ func pdfPageList(reader *pdf.Reader) []pdf.Page {
 	if root.Kind() != pdf.Dict {
 		pdfLimit(errPDFBroken)
 	}
-	declared := int64(-1)
-	if c := root.Key("Count"); c.Kind() == pdf.Integer && c.Int64() >= 0 {
-		declared = c.Int64()
-	}
 	var pages []pdf.Page
 	nodes := 0
 	var walk func(node pdf.Value, depth int)
@@ -111,17 +107,11 @@ func pdfPageList(reader *pdf.Reader) []pdf.Page {
 			}
 			pages = append(pages, pdf.Page{V: kid})
 			if len(pages) > maxPDFPages {
-				if declared < 0 || declared > maxPDFPages {
-					pdfLimit(errPDFTooManyPages)
-				}
-				return
+				pdfLimit(errPDFTooManyPages)
 			}
 		}
 	}
 	walk(root, 0)
-	if declared >= 0 && int64(len(pages)) > declared {
-		pages = pages[:declared]
-	}
 	return pages
 }
 
@@ -192,5 +182,7 @@ func prescanContent(strm pdf.Value, budget *pdfBudget) {
 		pdfLimit(errPDFTooComplex)
 	}
 	budget.spendDecoded(n)
-	_ = err // a damaged stream is left to the library's own reading of it
+	if err != nil {
+		panic(err)
+	}
 }

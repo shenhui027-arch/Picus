@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
 import { Expand, IconButton } from '../mcp/parts';
-import { docTypes, documentLink, fileUrl, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
+import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { actionLink, AttrTags, Highlighted, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { RepoFilter } from './RepoFilter';
@@ -237,7 +237,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
   const expandable = section && (section.chunks > 1 || section.content.length > hit.snippet.length);
   const chars = Array.from(section?.content ?? '');
   const sectionId = `knowledge-section-${document.id}-${hit.chunk.ordinal}`;
-  const fullText = hit.chunk.section >= 0 ? `/knowledge/documents/${document.id}?section=${hit.chunk.section}` : documentLink(document.id);
+  const fullText = hitLink(hit);
   // heading_path is "A › B › heading"; the parents lead in, the heading keeps its highlights.
   const { heading, heading_path: headingPath = '' } = hit.chunk;
   const parents = heading && headingPath.endsWith(heading) ? headingPath.slice(0, -heading.length) : '';
@@ -344,7 +344,7 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
     content = <RowsSkeleton />;
   } else {
     const code = data.type === 'code';
-    const fullText = code ? documentLink(data.id, hit && { start: startLine, end: endLine }) : hit && hit.chunk.section >= 0 ? `/knowledge/documents/${data.id}?section=${hit.chunk.section}` : `/knowledge/documents/${data.id}`;
+    const fullText = hit && hit.document.id === data.id ? hitLink(hit) : documentLink(data.id);
     content = (
       <>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-[18px]">

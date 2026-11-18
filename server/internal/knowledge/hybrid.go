@@ -420,15 +420,25 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 		return result, info, err
 	}
 
-	km, err := m.keywordMatch(ctx, q, scope)
+	km, err := m.keywordMatch(ctx, q, docType, scope)
 	if err != nil {
 		return SearchResult{}, info, err
 	}
-	// Unfiltered keyword IDs are also the facet set. Filtering this ordered list preserves the
-	// exact keyword ranks for the selected type without loading a second full ranking.
-	page, err := m.store.rankDocuments(ctx, km, "", scope, nil, 0)
+	page, err := m.store.rankDocuments(ctx, km, docType, scope, nil, 0)
 	if err != nil {
 		return SearchResult{}, info, err
+	}
+	facetHits := page.hits
+	if docType != "" {
+		allMatch, err := m.keywordMatch(ctx, q, "", scope)
+		if err != nil {
+			return SearchResult{}, info, err
+		}
+		allTypes, err := m.store.rankDocuments(ctx, allMatch, "", scope, nil, 0)
+		if err != nil {
+			return SearchResult{}, info, err
+		}
+		facetHits = allTypes.hits
 	}
 	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
 	if !page.complete && len(page.hits) > 0 {
@@ -436,24 +446,17 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	} else if page.complete && km.fuzzy {
 		result.Match = "fuzzy"
 	}
-	byType := make(map[int64]string, len(page.hits)+len(vectorFacets)+len(vectors))
-	keyword := make([]docHit, 0, len(page.hits))
-	for _, h := range page.hits {
+	byType := make(map[int64]string, len(facetHits)+len(vectorFacets))
+	for _, h := range facetHits {
 		byType[h.documentID] = h.docType
-		if docType == "" || h.docType == docType {
-			keyword = append(keyword, h)
-		}
 	}
 	for _, h := range vectorFacets {
-		byType[h.documentID] = h.docType
-	}
-	for _, h := range vectors {
 		byType[h.documentID] = h.docType
 	}
 	for _, t := range byType {
 		result.Facets[t]++
 	}
-	fused := fuse(keyword, vectors)
+	fused := fuse(page.hits, vectors)
 	result.Total = len(fused)
 	from, to := min(offset, len(fused)), min(offset+limit, len(fused))
 	needed := make(map[int64]bool, limit+rerankCandidates)
@@ -518,7 +521,7 @@ func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q se
 	if info.RerankReason != "" {
 		return m.search(ctx, q, docType, scope, limit, offset)
 	}
-	km, err := m.keywordMatch(ctx, q, scope)
+	km, err := m.keywordMatch(ctx, q, docType, scope)
 	if err != nil {
 		return SearchResult{}, err
 	}

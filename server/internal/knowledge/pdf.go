@@ -42,8 +42,12 @@ func pdfPages(data []byte) (pages []string, err error) {
 	list := pdfPageList(reader)
 	budget := &pdfBudget{}
 	pages = make([]string, 0, len(list))
-	for _, page := range list {
-		pages = append(pages, cleanPDFText(pdfPageText(page, budget)))
+	for i, page := range list {
+		pageText, err := pdfPageText(page, budget, i+1)
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, cleanPDFText(pageText))
 	}
 	if pdfTextGarbled(strings.Join(pages, "\n")) {
 		return nil, userErrorf(errPDFGarbled)
@@ -81,21 +85,20 @@ func cleanPDFText(s string) string {
 // reconstruction (group by Y, order by X) yields exactly the same characters as the stream, in
 // the same order, it is used because it gives one line per visual line. Otherwise (Chromium
 // PDFs report bogus coordinates and come out reversed) the page falls back to the stream text.
-//
-// A page the parser chokes on becomes an empty page; exceeded limits fail the whole file.
-func pdfPageText(page pdf.Page, budget *pdfBudget) (text string) {
+func pdfPageText(page pdf.Page, budget *pdfBudget, number int) (text string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			if _, ok := r.(*pdfLimitError); ok {
-				panic(r)
+			msg := errPDFBroken
+			if le, ok := r.(*pdfLimitError); ok {
+				msg = le.message
 			}
-			text = ""
+			text, err = "", userErrorf("PDF 第 %d 页：%s", number, msg)
 		}
 	}()
 	prescanContent(page.V.Key("Contents"), budget)
 	plain, rows := ownPageText(page, pageFontDecoders(page, budget), budget)
 	if len(rows) == 0 {
-		return plain
+		return plain, nil
 	}
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -109,9 +112,9 @@ func pdfPageText(page pdf.Page, budget *pdfBudget) (text string) {
 	}
 	rebuilt := strings.Join(lines, "\n")
 	if stripSpaces(rebuilt) != stripSpaces(plain) {
-		return plain
+		return plain, nil
 	}
-	return rebuilt
+	return rebuilt, nil
 }
 
 // stripSpaces removes whitespace and NULs so two renderings of the same text can be compared.

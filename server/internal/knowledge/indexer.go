@@ -17,9 +17,10 @@ func participates() string {
 }
 
 type embeddingInput struct {
-	key    []byte
-	text   string
-	tokens int
+	key     []byte
+	text    string
+	tokens  int
+	timeout time.Duration
 }
 
 type embeddingTokenUsage struct {
@@ -193,10 +194,14 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		}
 	}
 	var batches [][]embeddingInput
+	batchTokens := 16000
+	if quota := m.indexConfig.TokensPerMinute; quota > 0 {
+		batchTokens = min(batchTokens, quota)
+	}
 	for len(inputs) > 0 {
-		n, tokens := 0, 0
-		for n < len(inputs) && n < batchSize {
-			if n > 0 && tokens+inputs[n].tokens > 16000 {
+		n, tokens := 1, inputs[0].tokens
+		for inputs[0].timeout == 0 && n < len(inputs) && n < batchSize {
+			if inputs[n].timeout > 0 || tokens+inputs[n].tokens > batchTokens {
 				break
 			}
 			tokens += inputs[n].tokens
@@ -306,7 +311,7 @@ func (m *Module) embedderFor(ctx context.Context, sp embeddingSpace, cfg llm.Emb
 
 func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int) ([]embeddingInput, error) {
 	rows, err := m.store.pool.Query(ctx, `
-		SELECT k.embed_key, input.title, input.heading_path, input.content FROM (
+		SELECT k.embed_key, input.title, input.heading_path, input.content, slow.last_error FROM (
 		  SELECT c.embed_key, max(d.imported_at) AS imported_at
 		    FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
 		   WHERE c.embed_key IS NOT NULL AND `+participates()+`
@@ -319,17 +324,20 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 		    FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
 		   WHERE c.embed_key = k.embed_key AND `+participates()+`
 		   LIMIT 1) input
+		LEFT JOIN knowledge_embedding_failures slow ON slow.space_id = $1 AND slow.embed_key = k.embed_key AND slow.slow
 		ORDER BY k.imported_at DESC, k.embed_key`, sp.ID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("load pending embeddings: %w", err)
 	}
 	defer rows.Close()
 	var inputs []embeddingInput
-	var tooLong []embeddingInput
+	var tooLong, overQuota []embeddingInput
+	quota := m.indexConfig.TokensPerMinute
 	for rows.Next() {
 		var input embeddingInput
 		var title, heading, content string
-		if err := rows.Scan(&input.key, &title, &heading, &content); err != nil {
+		var slowError *string
+		if err := rows.Scan(&input.key, &title, &heading, &content, &slowError); err != nil {
 			return nil, err
 		}
 		input.text = sp.DocumentPrefix + embedInput(title, heading, content)
@@ -338,17 +346,38 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 			tooLong = append(tooLong, input)
 			continue
 		}
+		if quota > 0 && input.tokens > quota {
+			overQuota = append(overQuota, input)
+			continue
+		}
+		if slowError != nil {
+			// The slow record already contains the previous timeout and is cleared on success.
+			var seconds float64
+			if _, err := fmt.Sscanf(*slowError, "嵌入服务处理这一段超过 %g 秒", &seconds); err == nil {
+				input.timeout = min(2*time.Duration(seconds*float64(time.Second)),
+					2*m.indexConfig.RequestTimeout, m.indexConfig.RoundTimeout-5*time.Second)
+			}
+		}
 		inputs = append(inputs, input)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	rows.Close()
+	if len(tooLong) == 0 && len(overQuota) == 0 {
+		return inputs, nil
+	}
+	// Release the read connection before persisting failures, even with a one-connection pool.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	if len(tooLong) > 0 {
-		// Release the read connection before persisting failures, even with a one-connection pool.
-		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
 		if err := m.recordTooLongInputs(recordCtx, sp, tooLong); err != nil {
+			return nil, err
+		}
+	}
+	if len(overQuota) > 0 {
+		failure := &llm.EmbedError{Kind: llm.EmbedRejected, Detail: fmt.Sprintf("单段估算 token 数超过每分钟额度 %d token，请调高额度后重试", quota)}
+		if err := m.recordInputFailures(recordCtx, sp.ID, overQuota, failure, false, true); err != nil {
 			return nil, err
 		}
 	}
@@ -359,7 +388,12 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 	if ctx.Err() != nil {
 		return true, nil
 	}
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < m.indexConfig.RequestTimeout+5*time.Second {
+	timeout := m.indexConfig.RequestTimeout
+	slowRetried := len(inputs) == 1 && inputs[0].timeout > timeout
+	if slowRetried {
+		timeout = inputs[0].timeout
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < max(m.indexConfig.RequestTimeout+5*time.Second, timeout) {
 		// Late batches must keep their own timeout, rather than blaming the content for round overhead.
 		return true, nil
 	}
@@ -373,14 +407,18 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		estimated += input.tokens
 	}
 	var embedErr *llm.EmbedError
+	var triedTimeout time.Duration
 	dimensionMismatch := false
-	slow, slowRetried := false, false
-	timeout := m.indexConfig.RequestTimeout
+	slow := false
 	for retries := 0; ; retries++ {
-		slow = false
 		if !reserve(estimated) {
-			return false, nil
+			if embedErr == nil {
+				return false, nil
+			}
+			break
 		}
+		slow = false
+		triedTimeout = timeout
 		started := time.Now()
 		requestCtx, requestCancel := context.WithTimeout(ctx, timeout)
 		vectors, tokens, err := embedder.Embed(requestCtx, texts)
@@ -424,7 +462,11 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 			probeCtx, cancel := context.WithTimeout(ctx, m.indexConfig.RequestTimeout)
 			probeVectors, _, probeErr := embedder.Embed(probeCtx, llm.ProbeTexts[:1])
 			cancel()
-			if ctx.Err() != nil {
+			if roundErr := ctx.Err(); roundErr != nil {
+				if roundErr == context.DeadlineExceeded && triedTimeout > m.indexConfig.RequestTimeout && embedErr.Kind == llm.EmbedTimeout {
+					slow = true
+					break
+				}
 				return true, nil
 			}
 			var probeFailure *llm.EmbedError
@@ -466,11 +508,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 			}
 		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < nextTimeout+5*time.Second {
-			if slow {
-				break
-			}
-			// An incomplete retry sequence must not spend one of the content's five attempts.
-			return true, nil
+			break
 		}
 		if slow {
 			slowRetried = true
@@ -478,7 +516,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		timeout = nextTimeout
 	}
 	if slow {
-		embedErr = &llm.EmbedError{Kind: llm.EmbedTimeout, Detail: fmt.Sprintf("嵌入服务处理这一段超过 %g 秒，服务过慢（不是内容问题），稍后自动重试", timeout.Seconds())}
+		embedErr = &llm.EmbedError{Kind: llm.EmbedTimeout, Detail: fmt.Sprintf("嵌入服务处理这一段超过 %g 秒，服务过慢（不是内容问题），稍后自动重试", triedTimeout.Seconds())}
 	}
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer recordCancel()
@@ -512,7 +550,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		}
 		return m.embedBatch(ctx, sp, embedder, fallback, batchHost, inputs[mid:], reserve)
 	}
-	return false, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr, slow)
+	return ctx.Err() != nil, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr, slow, false)
 }
 
 func validateEmbeddingResult(vectors [][]float32, dimensions int) (*llm.EmbedError, bool) {
@@ -591,7 +629,7 @@ func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []emb
 	return tx.Commit(ctx)
 }
 
-func (m *Module) recordInputFailures(ctx context.Context, spaceID int64, inputs []embeddingInput, failure *llm.EmbedError, slow bool) error {
+func (m *Module) recordInputFailures(ctx context.Context, spaceID int64, inputs []embeddingInput, failure *llm.EmbedError, slow, gaveUp bool) error {
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -604,14 +642,15 @@ func (m *Module) recordInputFailures(ctx context.Context, spaceID int64, inputs 
 	batch := &pgx.Batch{}
 	for _, input := range inputs {
 		batch.Queue(`INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, content_attempts, last_error, next_attempt_at, gave_up, slow)
-			VALUES ($1, $2, 1, CASE WHEN $4 THEN 0 ELSE 1 END, $3, now() + interval '30 seconds', false, $4)
+			VALUES ($1, $2, 1, CASE WHEN $4 OR $5 THEN 0 ELSE 1 END, $3, now() + interval '30 seconds', $5, $4)
 			ON CONFLICT (space_id, embed_key) DO UPDATE SET
 			  attempts = knowledge_embedding_failures.attempts + 1,
 			  content_attempts = knowledge_embedding_failures.content_attempts + EXCLUDED.content_attempts,
 			  last_error = EXCLUDED.last_error,
 			  slow = EXCLUDED.slow,
 			  next_attempt_at = now() + LEAST(interval '30 minutes', interval '30 seconds' * power(2, LEAST(knowledge_embedding_failures.attempts, 6))),
-			  gave_up = NOT EXCLUDED.slow AND knowledge_embedding_failures.content_attempts + EXCLUDED.content_attempts >= 5`, spaceID, input.key, message, slow)
+			  gave_up = EXCLUDED.gave_up OR NOT EXCLUDED.slow AND knowledge_embedding_failures.content_attempts + EXCLUDED.content_attempts >= 5`,
+			spaceID, input.key, message, slow, gaveUp)
 	}
 	results := tx.SendBatch(ctx, batch)
 	if err := results.Close(); err != nil {

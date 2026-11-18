@@ -190,6 +190,7 @@
     "backToList": "返回知識庫",
     "downloadOriginal": "下載原檔案",
     "openFull": "開啟全文",
+    "staleCitation": "引用的是這篇文件的舊版本，內容可能已經變了，定位僅供參考",
     "delete": "刪除",
     "owner": "維護人 {{owner}}",
     "importedBy": "由 {{user}} 於 {{time}} 匯入",
