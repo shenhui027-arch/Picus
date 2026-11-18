@@ -216,6 +216,8 @@ func machineEnv() hostEnv {
 		run: func(ctx context.Context, argv []string) ([]byte, error) {
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+			// A descendant that keeps the output open must not hold the Edge's start past ctx.
+			cmd.WaitDelay = time.Second
 			return cmd.Output()
 		},
 		caps: hostThreadCaps,

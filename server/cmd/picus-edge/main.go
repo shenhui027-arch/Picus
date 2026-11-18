@@ -124,6 +124,9 @@ func run(args []string) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		h := edge.ProbeHost(ctx)
+		if ctx.Err() != nil {
+			return exitFailure
+		}
 		journal := h.RefreshJournal(ctx)
 		h.RefreshContainer(ctx, edge.ContainerConfig{Enabled: true, Socket: *socket}, 3*time.Second)
 		if ctx.Err() != nil {
