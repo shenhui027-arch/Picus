@@ -103,6 +103,15 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	var importingRepo string
+	switch err := tx.QueryRow(ctx, `SELECT name FROM knowledge_repos
+		WHERE name = ANY($1::text[]) AND offline AND error_code = 'importing' ORDER BY name LIMIT 1`, req.Repos).Scan(&importingRepo); err {
+	case nil:
+		return nil, userErrorCode("knowledge.repo_importing", "离线仓库「%s」导入未完成，不能导出", importingRepo)
+	case pgx.ErrNoRows:
+	default:
+		return nil, err
+	}
 	stage := func(name string, write func(io.Writer) (int64, error)) error {
 		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -175,13 +184,16 @@ func (m *Module) stageExport(ctx context.Context, req packExportRequest) (_ *pac
 	}
 	rules := map[string]repoRules{}
 	// Export the version held by the index, even if a different tag is waiting to be synced.
-	if err := jsonRows("repos.jsonl", `SELECT name, url, branch, indexed_version, last_commit, include_paths, exclude_paths, extensions, notes_paths
+	if err := jsonRows("repos.jsonl", `SELECT name, url, branch, indexed_version, last_commit, include_paths, exclude_paths, extensions, notes_paths, vector_enabled
 		FROM knowledge_repos WHERE name = ANY($1::text[]) ORDER BY name`, []any{req.Repos}, func(rows pgx.Rows) (any, error) {
 		var r packRepo
 		var notes []string
-		if err := rows.Scan(&r.Name, &r.URL, &r.Branch, &r.Version, &r.IndexedCommit, &r.IncludePaths, &r.ExcludePaths, &r.Extensions, &notes); err != nil {
+		var vectorEnabled bool
+		if err := rows.Scan(&r.Name, &r.URL, &r.Branch, &r.Version, &r.IndexedCommit,
+			&r.IncludePaths, &r.ExcludePaths, &r.Extensions, &notes, &vectorEnabled); err != nil {
 			return nil, err
 		}
+		r.VectorEnabled = &vectorEnabled
 		u, err := url.Parse(r.URL)
 		if err != nil {
 			return nil, err

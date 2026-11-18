@@ -52,6 +52,16 @@ type concurrentRun struct {
 	prefetch *concurrentView  // the prefetch's, when it succeeded
 	rejected int              // submissions sent back for their related judgments
 	injected []int64          // incidents passed to the run by system notes
+	fallback json.RawMessage  // the latest submission, if it passed the base check and only omitted related judgments
+}
+
+func (r *concurrentRun) fallbackSubmission() json.RawMessage {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fallback
 }
 
 // begin counts a call and says whether it is the first (the prefetch).
@@ -231,15 +241,20 @@ func withRelated(final *agent.FinalTool, language string, run *concurrentRun) *a
 				problems = append(problems, err.Error())
 			}
 		}
-		related := checkRelated(args, steps, run)
-		if len(problems) == 0 && len(related) > 0 && run != nil {
+		related, omissionsOnly := checkRelated(args, steps, run)
+		if run != nil {
 			run.mu.Lock()
-			if run.rejected >= 3 {
-				run.mu.Unlock()
-				return nil
+			defer run.mu.Unlock()
+			run.fallback = nil
+			if len(problems) == 0 && len(related) > 0 {
+				if omissionsOnly {
+					run.fallback = slices.Clone(args)
+				}
+				if run.rejected >= 3 {
+					return nil
+				}
+				run.rejected++
 			}
-			run.rejected++
-			run.mu.Unlock()
 		}
 		problems = append(problems, related...)
 		if len(problems) > 0 {
@@ -346,11 +361,10 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 // checkRelated lists what is wrong with the related judgments: a member or shown outside incident
 // not accounted for, an invalid batch, an incident the concurrent alerts did not show, a relation
 // that is not one of the four, an empty reason, a ref that is no successful call of the run.
-func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) []string {
+func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) (problems []string, omissionsOnly bool) {
 	entries := decodeRelated(args)
 	view, ok := run.latest()
 	known, knownSignals := run.shown()
-	var problems []string
 	bad := func(format string, a ...any) {
 		problem := fmt.Sprintf(format, a...)
 		if !slices.Contains(problems, problem) {
@@ -361,7 +375,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 		if len(entries) > 0 {
 			bad("related 里的事件必须来自本次 concurrent_alerts 的结果或系统补充说明，本次没有成功取得同期告警，也没有系统补充的成员，related 请留空")
 		}
-		return problems
+		return problems, false
 	}
 	byRef, _ := citable(steps)
 	required := map[int64]bool{}
@@ -420,6 +434,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 			}
 		}
 	}
+	hasInvalidJudgment := len(problems) > 0
 	var missing []string
 	for id := range required {
 		if id != view.Investigated && !seen[id] {
@@ -448,7 +463,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 		}
 		bad("组外同期告警 %s 没有在 related 里交代：可以逐条写，也可以用 incident_ids 把同一类（规则、对象相近）的归成一条，关系写 unrelated 或 unknown 并说明依据或还缺什么", listed)
 	}
-	return problems
+	return problems, !hasInvalidJudgment && len(problems) > 0
 }
 
 // concurrentAlertsTool lists the concurrent alerts of the incident under investigation.
@@ -672,13 +687,16 @@ type Judgment struct {
 	Incident *incidents.Incident `json:"incident,omitempty"`
 }
 
-// saveRelated stores the judgments of a run's accepted submission and carries out what they entail.
-func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun) (unaccounted int) {
+const relatedNotAssessed = "本次调查未完成此项关系评估"
+
+// saveRelated stores the submitted judgments, limiting group changes to suggestions when suggestOnly is set.
+// In that case written lists the incidents whose submitted judgments were inserted.
+func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted int, written []int64) {
 	entries := decodeRelated(final)
 	view, ok := run.latest()
 	known, knownSignals := run.shown()
 	if !ok && len(known) == 0 {
-		return 0
+		return 0, nil
 	}
 	inGroup := map[int64]bool{}
 	for _, a := range view.InGroup {
@@ -730,15 +748,19 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		}
 		valid = append(valid, e)
 	}
+	missingMemberReason := "调查没有交代这个成员"
+	if suggestOnly {
+		missingMemberReason = relatedNotAssessed
+	}
 	for id := range inGroup {
 		if id != view.Investigated && !seen[id] {
-			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: "调查没有交代这个成员"})
+			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: missingMemberReason})
 			unaccounted++
 		}
 	}
 	for id := range run.shownOutside() {
 		if id != view.Investigated && !seen[id] {
-			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: "本次调查未完成此项关系评估"})
+			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: relatedNotAssessed})
 		}
 	}
 	for _, e := range valid {
@@ -759,7 +781,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			if m.incidents != nil {
 				inc, incErr := m.incidents.Incident(ctx, e.IncidentID)
 				sourceGroup = inc.GroupID
-				if run.prefetched(e.IncidentID) {
+				if !suggestOnly && run.prefetched(e.IncidentID) {
 					group, groupErr := m.incidents.GroupOf(ctx, view.Investigated)
 					reports, reportsErr := groupReports(ctx, m.pool, 0, []int64{e.IncidentID})
 					if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
@@ -792,14 +814,17 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 				}
 			}
 		}
-		if _, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
+		tag, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
 			reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
-			e.Relation, clip(e.Reason, maxText), string(refs), effect, sourceGroup); err != nil {
+			e.Relation, clip(e.Reason, maxText), string(refs), effect, sourceGroup)
+		if err != nil {
 			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "signal", e.SignalID, "error", err)
+		} else if suggestOnly && tag.RowsAffected() > 0 && seen[incidentID] {
+			written = append(written, incidentID)
 		}
 	}
-	return unaccounted
+	return unaccounted, written
 }
 
 const judgmentColumns = `report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, decision, decided_by_name, decided_at, created_at`

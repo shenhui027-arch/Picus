@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { FailedCount, Fold, seconds, Spin, useFoldOpen, useOpenPref } from '../assistant/ActivityBlock';
-import { callsDuration, failedStep, groupTurns, type Turn } from '../assistant/activity';
+import { FailedCount, Fold, seconds, Spin, ThoughtBlock, useFoldOpen, useOpenPref, type LoadThinking } from '../assistant/ActivityBlock';
+import { callsDuration, failedStep, groupTurns, type Thought, type Turn } from '../assistant/activity';
 import { Steps, type LoadStep } from '../assistant/StepRow';
 import type { Step } from '../assistant/types';
 
@@ -32,21 +32,28 @@ function TurnCalls({ turn, nested, running, loadStep }: { turn: Turn; nested: St
   );
 }
 
+const thought = (model: Step | null): Thought | null =>
+  model && (model.thought || (model.usage?.thinking_tokens ?? 0) > 0) ? { tools: 0, texts: 0, text: '', started: 0, ended: 0, stepId: model.id } : null;
+
 /**
- * An investigation's steps by model turn: what the model wrote stays in view, the calls of each
- * finished turn fold into one line, and what a person added comes after them. While the run is going,
- * its latest turn is open.
+ * An investigation's steps by model turn: each turn's thinking folds above what the model wrote, the
+ * calls of each finished turn fold into one line, and what a person added comes after them. While the
+ * run is going, its latest turn is open, and a turning line stands for the model thinking between calls.
  */
-export function ProcessTurns({ steps, active, loadStep }: { steps: Step[]; active: boolean; loadStep?: LoadStep }) {
+export function ProcessTurns({ steps, active, loadStep, loadThinking }: { steps: Step[]; active: boolean; loadStep?: LoadStep; loadThinking?: LoadThinking }) {
+  const { t } = useTranslation('assistant');
   const turns = groupTurns(steps);
   const nested = steps.filter(step => (step.parent_step_id ?? null) !== null);
   const latest = turns[turns.length - 1];
   // A turn that only called tools has no text of its own; one with nothing at all is left out.
   const silent = (model: Step | null) => !model || (model.text.trim() === '' && model.status !== 'error' && !(model.retries ?? 0));
+  // The model is thinking while no call runs: its own step shows as running from before it answers.
+  const thinking = active && !steps.some(step => step.status === 'running' && step.kind !== 'model');
   return (
     <div className="flex flex-col gap-3">
-      {turns.filter(turn => !silent(turn.model) || turn.calls.length > 0 || turn.steers.length > 0).map(turn => (
+      {turns.filter(turn => !silent(turn.model) || thought(turn.model) || turn.calls.length > 0 || turn.steers.length > 0).map(turn => (
         <div key={turn.key} className="flex flex-col gap-1.5">
+          {loadThinking && thought(turn.model) && <ThoughtBlock thought={thought(turn.model)!} load={loadThinking} />}
           {!silent(turn.model) && <Steps steps={[turn.model!]} parent={null} turnErrors />}
           {turn.calls.length > 0 && (
             <TurnCalls turn={turn} nested={nested} loadStep={loadStep} running={active && (turn === latest || turn.calls.some(step => step.status === 'running'))} />
@@ -54,6 +61,12 @@ export function ProcessTurns({ steps, active, loadStep }: { steps: Step[]; activ
           {turn.steers.length > 0 && <Steps steps={turn.steers} parent={null} />}
         </div>
       ))}
+      {thinking && (
+        <div role="status" className="ui-reveal flex min-h-7 items-center gap-2 text-[13px] leading-5">
+          <Spin />
+          <span className="text-muted">{t('activity.thinking')}</span>
+        </div>
+      )}
     </div>
   );
 }

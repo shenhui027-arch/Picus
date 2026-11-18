@@ -29,6 +29,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	// "incident/{incidentID}" and "{id}/steps" overlap (incident/steps), which ServeMux refuses to
 	// register, so one route serves both.
 	r.Handle("GET "+base+"/{a}/{b}", "viewer", m.getTwo)
+	r.Handle("GET "+base+"/{id}/steps/{step}/thinking", "viewer", m.stepThinking)
 	r.Handle("POST "+base+"/incident/{incidentID}/run", "operator", m.run)
 	r.Handle("POST "+base+"/{id}/confirm", "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
 		m.review(w, req, user, StatusConfirmed, "investigation.confirm")
@@ -241,6 +242,43 @@ func (m *Module) steps(w http.ResponseWriter, r *http.Request, raw string) {
 		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, page)
+}
+
+// stepThinking gives the stored thinking of one model turn of an investigation, on request: the
+// step pages never carry it. 404 when the step is not a model step of the report's run.
+func (m *Module) stepThinking(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := idParam(w, r.PathValue("id"), "investigate.report_not_found", "报告不存在")
+	if !ok {
+		return
+	}
+	stepID, ok := idParam(w, r.PathValue("step"), "investigate.step_not_found", "步骤不存在")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	report, err := getReport(ctx, m.pool, id)
+	if errors.Is(err, errNotFound) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.report_not_found", "报告不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	if report.RunID == nil {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.step_not_found", "步骤不存在")
+		return
+	}
+	thinking, err := m.runner.RunThinking(ctx, *report.RunID, stepID)
+	if errors.Is(err, agent.ErrNoStep) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.step_not_found", "步骤不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, thinking)
 }
 
 // run starts an investigation by hand, or a new one after an earlier one ended.

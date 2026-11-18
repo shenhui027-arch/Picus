@@ -78,8 +78,7 @@ func (m *Module) fetchTools(ctx context.Context, cs *sdk.ClientSession) ([]remot
 				continue
 			}
 			if len(out) >= maxToolsPerServer {
-				m.log.Warn("mcp server offers too many tools, the rest are ignored", "limit", maxToolsPerServer)
-				return out, nil
+				return nil, fmt.Errorf("工具数量超过 %d 个上限", maxToolsPerServer)
 			}
 			seen[t.Name] = true
 			description := t.Description
@@ -92,28 +91,47 @@ func (m *Module) fetchTools(ctx context.Context, cs *sdk.ClientSession) ([]remot
 			kind, source := classify(t.Annotations)
 			out = append(out, remoteTool{Name: t.Name, Description: description, Schema: schema, Kind: kind, KindSource: source})
 		}
-		if cursor = res.NextCursor; cursor == "" {
-			break
+		if res.NextCursor == "" {
+			return out, nil
 		}
+		if res.NextCursor == cursor {
+			return nil, errors.New("工具目录分页游标重复")
+		}
+		cursor = res.NextCursor
 	}
-	return out, nil
+	return nil, fmt.Errorf("工具目录超过 %d 页", maxListPages)
 }
 
-// connect reconnects a server from scratch and refreshes its tool list; the outcome, whichever it
-// is, is stored together with its audit row.
+// refreshTools publishes the catalog only while the dialed settings still match.
+func (m *Module) refreshTools(ctx context.Context, id int64, cs *sdk.ClientSession, secrets []string, fingerprint string) error {
+	listCtx, cancel := context.WithTimeout(ctx, 2*connectTimeout)
+	tools, err := m.fetchTools(listCtx, cs)
+	cancel()
+	if err != nil {
+		return &connError{describe(err, 0, "", secrets)}
+	}
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	cfg, err := m.scanConfig(tx.QueryRow(ctx, configSelect+` FOR UPDATE`, id))
+	if err != nil {
+		return err
+	}
+	if cfg.fingerprint() != fingerprint {
+		return &connError{"服务配置刚被修改，请重试"}
+	}
+	if err := syncTools(ctx, tx, id, tools); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// connect reconnects a server from scratch and records the outcome with its audit row.
 func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 	m.closeServer(id)
-	cs, secrets, err := m.session(ctx, id)
-	var tools []remoteTool
-	if err == nil {
-		listCtx, cancel := context.WithTimeout(ctx, 2*connectTimeout)
-		tools, err = m.fetchTools(listCtx, cs)
-		cancel()
-		if err != nil {
-			err = &connError{describe(err, 0, "", secrets)}
-			m.drop(id, cs)
-		}
-	}
+	_, _, err := m.session(ctx, id)
 	if errors.Is(err, errServerGone) {
 		return err
 	}
@@ -130,11 +148,6 @@ func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 		return txErr
 	}
 	defer tx.Rollback(ctx)
-	if status == "connected" {
-		if err := syncTools(ctx, tx, id, tools); err != nil {
-			return err
-		}
-	}
 	var transport, command string
 	txErr = tx.QueryRow(ctx,
 		`UPDATE mcp_servers SET status = $2, last_error = $3, last_checked_at = now() WHERE id = $1 RETURNING transport, command`,
@@ -151,9 +164,8 @@ func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 	return tx.Commit(ctx)
 }
 
-// syncTools makes the stored tools match the server's list. The kind and enabled flag an
-// administrator set are kept; a kind from annotations follows the server, disabling a tool
-// whose kind changes in either direction until an administrator explicitly enables it.
+// syncTools keeps manual kinds and disables enabled tools when the inferred kind changes,
+// or a read tool's definition changes (an administrator's own kind is kept).
 func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteTool) error {
 	rows, err := tx.Query(ctx, `SELECT id, name, kind_source FROM mcp_tools WHERE server_id = $1 FOR UPDATE`, serverID)
 	if err != nil {
@@ -181,11 +193,18 @@ func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteToo
 		if s, ok := existing[t.Name]; ok {
 			keep[s.id] = true
 			if s.source == "manual" {
-				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3 WHERE id = $1`, s.id, t.Description, t.Schema)
+				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3::jsonb,
+					enabled = CASE WHEN enabled AND kind = 'read' AND (description <> $2 OR input_schema <> $3::jsonb)
+						THEN FALSE ELSE enabled END,
+					reconfirm = CASE WHEN enabled AND kind = 'read' AND (description <> $2 OR input_schema <> $3::jsonb)
+						THEN 'kind' ELSE reconfirm END
+					WHERE id = $1`, s.id, t.Description, t.Schema)
 			} else {
-				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3,
-					enabled = CASE WHEN kind <> $4 AND enabled THEN FALSE ELSE enabled END,
-					reconfirm = CASE WHEN kind <> $4 AND enabled THEN 'kind' ELSE reconfirm END,
+				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3::jsonb,
+					enabled = CASE WHEN enabled AND (kind <> $4 OR (kind = 'read' AND (description <> $2 OR input_schema <> $3::jsonb)))
+						THEN FALSE ELSE enabled END,
+					reconfirm = CASE WHEN enabled AND (kind <> $4 OR (kind = 'read' AND (description <> $2 OR input_schema <> $3::jsonb)))
+						THEN 'kind' ELSE reconfirm END,
 					kind = $4, kind_source = $5 WHERE id = $1`,
 					s.id, t.Description, t.Schema, t.Kind, t.KindSource)
 			}

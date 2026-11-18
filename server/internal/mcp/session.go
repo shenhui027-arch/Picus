@@ -161,12 +161,17 @@ func (m *Module) sessionFor(ctx context.Context, id int64) (*sdk.ClientSession, 
 	if cfg.Transport == "stdio" && !m.opts.AllowStdio {
 		return nil, secrets, "", &connError{stdioOffMessage}
 	}
-	cs, err := m.dial(ctx, cfg)
+	fingerprint := cfg.fingerprint()
+	cs, err := m.dial(ctx, cfg, secrets, fingerprint)
 	if err != nil {
 		return nil, secrets, "", err
 	}
-	e.cs, e.secrets, e.fingerprint = cs, secrets, cfg.fingerprint()
-	return cs, secrets, e.fingerprint, nil
+	if err := m.refreshTools(ctx, id, cs, secrets, fingerprint); err != nil {
+		go cs.Close()
+		return nil, secrets, "", err
+	}
+	e.cs, e.secrets, e.fingerprint = cs, secrets, fingerprint
+	return cs, secrets, fingerprint, nil
 }
 
 // drop forgets cs after it failed, unless a newer session already replaced it.
@@ -182,25 +187,31 @@ func (m *Module) drop(id int64, cs *sdk.ClientSession) {
 		e.cs = nil
 	}
 	e.mu.Unlock()
-	_ = cs.Close()
+	go cs.Close()
 }
 
-// closeServer ends the session of a server (it was changed, disabled or deleted).
-func (m *Module) closeServer(id int64) {
+// closeServer detaches a session and returns a channel to wait for its close, if any.
+func (m *Module) closeServer(id int64) <-chan struct{} {
 	m.mu.Lock()
 	e := m.sessions[id]
 	delete(m.sessions, id)
 	m.mu.Unlock()
 	if e == nil {
-		return
+		return nil
 	}
 	e.mu.Lock()
 	cs := e.cs
 	e.cs = nil
 	e.mu.Unlock()
-	if cs != nil {
-		_ = cs.Close()
+	if cs == nil {
+		return nil
 	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = cs.Close()
+	}()
+	return done
 }
 
 // Stop closes every session and child process.
@@ -217,7 +228,9 @@ func (m *Module) Stop(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			m.closeServer(id)
+			if closed := m.closeServer(id); closed != nil {
+				<-closed
+			}
 		}()
 	}
 	done := make(chan struct{})
@@ -228,12 +241,16 @@ func (m *Module) Stop(ctx context.Context) {
 	}
 }
 
+const configSelect = `SELECT id, name, transport, url, command, args, enabled, credentials FROM mcp_servers WHERE id = $1`
+
 func (m *Module) loadConfig(ctx context.Context, id int64) (serverConfig, error) {
+	return m.scanConfig(m.pool.QueryRow(ctx, configSelect, id))
+}
+
+func (m *Module) scanConfig(row pgx.Row) (serverConfig, error) {
 	var cfg serverConfig
 	var sealed []byte
-	err := m.pool.QueryRow(ctx,
-		`SELECT id, name, transport, url, command, args, enabled, credentials FROM mcp_servers WHERE id = $1`, id).
-		Scan(&cfg.ID, &cfg.Name, &cfg.Transport, &cfg.URL, &cfg.Command, &cfg.Args, &cfg.Enabled, &sealed)
+	err := row.Scan(&cfg.ID, &cfg.Name, &cfg.Transport, &cfg.URL, &cfg.Command, &cfg.Args, &cfg.Enabled, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cfg, errServerGone
 	}
@@ -344,11 +361,12 @@ func (t *tail) String() string {
 	return t.buf.String()
 }
 
-func (m *Module) dial(ctx context.Context, cfg serverConfig) (*sdk.ClientSession, error) {
+func (m *Module) dial(ctx context.Context, cfg serverConfig, secrets []string, fingerprint string) (*sdk.ClientSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 	var transport sdk.Transport
 	var ht *headerTransport
+	var cmd *exec.Cmd
 	stderr := &tail{}
 	switch cfg.Transport {
 	case "http":
@@ -356,7 +374,7 @@ func (m *Module) dial(ctx context.Context, cfg serverConfig) (*sdk.ClientSession
 		client, ht = newHTTPClient(cfg.Creds.Headers)
 		transport = &sdk.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: 2}
 	default:
-		cmd := exec.Command(cfg.Command, cfg.Args...)
+		cmd = exec.Command(cfg.Command, cfg.Args...)
 		// The platform's own environment holds the database password and the master key, so the
 		// child gets only a minimal base plus what the administrator configured.
 		cmd.Env = []string{"PATH=" + envOr("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME=" + envOr("HOME", "/tmp")}
@@ -366,14 +384,44 @@ func (m *Module) dial(ctx context.Context, cfg serverConfig) (*sdk.ClientSession
 		cmd.Stderr = stderr
 		transport = &sdk.CommandTransport{Command: cmd, TerminateDuration: 3 * time.Second}
 	}
-	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, nil)
+	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, &sdk.ClientOptions{
+		ToolListChangedHandler: func(_ context.Context, req *sdk.ToolListChangedRequest) {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*connectTimeout)
+				defer cancel()
+				if err := m.refreshTools(ctx, cfg.ID, req.Session, secrets, fingerprint); err != nil {
+					m.log.Warn("refresh mcp tools after list change", "server_id", cfg.ID, "error", scrub(err.Error(), secrets))
+				}
+			}()
+		},
+	})
+	var initializing *sdk.ClientSession
+	if cmd != nil {
+		// Keep the session available on handshake failure so the transport owns Wait.
+		client.AddSendingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+			return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+				if init, ok := req.(*sdk.InitializeRequest); ok {
+					initializing = init.Session
+				}
+				return next(ctx, method, req)
+			}
+		})
+	}
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			if initializing != nil {
+				go initializing.Close()
+			} else {
+				go cmd.Wait()
+			}
+		}
 		status := 0
 		if ht != nil {
 			status = int(ht.status.Load())
 		}
-		return nil, &connError{describe(err, status, stderr.String(), cfg.Creds.values())}
+		return nil, &connError{describe(err, status, stderr.String(), secrets)}
 	}
 	return cs, nil
 }

@@ -338,6 +338,11 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	if u := steps.Items[max(firstModel, 0)].Usage; firstModel < 0 || u == nil || *u.StopReason != llm.StopToolUse || *u.InputTokens != 900 || u.ThinkingTokens != nil {
 		t.Fatalf("first model step usage: %+v", u)
 	}
+	// Its thinking is read on request, the signed state still kept back.
+	status, body = api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps/%d/thinking", report.ID, steps.Items[firstModel].ID), nil)
+	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"state":"saved","text":"先看内存"}` {
+		t.Fatalf("thinking: %d %s", status, body)
+	}
 	if len(report.Evidence) != 3 {
 		t.Fatalf("evidence = %+v", report.Evidence)
 	}

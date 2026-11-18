@@ -6,10 +6,11 @@ import { Link } from 'react-router';
 import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, EmptyState, Field, Input, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
-import { renameOfflineRepo, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
+import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, EmptyState, Field, Input, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Switch, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { updateOfflineRepo, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
+import { useEmbedding } from '../llm/api';
 
 const statusTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
 
@@ -341,9 +342,12 @@ export function ReposPage() {
 function OfflineRenameDialog({ repo, onClose }: { repo: Repo; onClose: () => void }) {
   const { t } = useTranslation('knowledge');
   const [name, setName] = useState(repo.name);
+  const [vector, setVector] = useState(repo.vector_enabled);
+  const embedding = useEmbedding();
+  const vectorHost = embedding.data?.model_id != null ? embedding.data.host : '';
   const client = useQueryClient();
   const save = useMutation({
-    mutationFn: () => renameOfflineRepo(repo.id, name),
+    mutationFn: () => updateOfflineRepo(repo.id, name, vector === repo.vector_enabled ? undefined : vector),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['knowledge'] });
       onClose();
@@ -353,6 +357,17 @@ function OfflineRenameDialog({ repo, onClose }: { repo: Repo; onClose: () => voi
     <Dialog open onOpenChange={open => !open && !save.isPending && onClose()}>
       <DialogContent title={t('pack.rename')} size="sm">
         <Field label={t('repos.columns.name')}>{control => <Input {...control} data-autofocus value={name} maxLength={100} disabled={save.isPending} onChange={event => setName(event.target.value)} />}</Field>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            <label htmlFor="offline-repo-vector" className="text-[13px] font-medium">{t('repos.form.vector')}</label>
+            <Switch id="offline-repo-vector" className="ml-auto" checked={vector} disabled={save.isPending} onCheckedChange={setVector} />
+          </div>
+          {vector && (
+            <p role="status" className="ui-reveal text-[13px] leading-5 text-warn">
+              {vectorHost ? t('repos.form.vectorWarnHost', { host: vectorHost }) : t('repos.form.vectorWarn')}
+            </p>
+          )}
+        </div>
         {save.error && <p role="alert" className="text-[13px] text-bad-text">{save.error.message}</p>}
         <DialogFooter>
           <Button disabled={save.isPending} onClick={onClose}>{t('pack.cancel')}</Button>

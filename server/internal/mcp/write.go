@@ -108,7 +108,11 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	note := "已创建待审批单，尚未执行；需要另一位 operator 以上的人在控制台批准。"
+	approver := "另一位"
+	if settings, ok := m.approvals.(interface{ SelfApprovalAllowed() bool }); ok && settings.SelfApprovalAllowed() {
+		approver = "一位"
+	}
+	note := "已创建待审批单，尚未执行；需要" + approver + " operator 以上的人在控制台批准。"
 	summary := fmt.Sprintf("已提交外部工具调用 #%d，等待审批", req.ID)
 	if existing {
 		note = "同样的调用已经在等待审批，没有再建新的；它尚未执行。"
@@ -181,11 +185,12 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 	if !cfg.Enabled || cfg.Transport == "stdio" && !m.opts.AllowStdio {
 		return failed("server_disabled", "外部服务或其连接方式已被停用，没有执行")
 	}
+	const toolStateSelect = `SELECT t.id, t.enabled, t.kind, s.enabled
+		FROM mcp_tools t JOIN mcp_servers s ON s.id = t.server_id WHERE t.server_id = $1 AND t.name = $2`
 	var toolID int64
-	var enabled bool
+	var enabled, serverEnabled bool
 	var kind string
-	err = m.pool.QueryRow(ctx, `SELECT id, enabled, kind FROM mcp_tools WHERE server_id = $1 AND name = $2`,
-		call.ServerID, call.Tool).Scan(&toolID, &enabled, &kind)
+	err = m.pool.QueryRow(ctx, toolStateSelect, call.ServerID, call.Tool).Scan(&toolID, &enabled, &kind, &serverEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failed("tool_gone", "外部服务已不再提供这个工具，没有执行")
 	}
@@ -231,6 +236,16 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 	}
 	if !found {
 		return failed("tool_gone", "外部服务已不再提供这个工具，没有执行")
+	}
+	var currentEnabled, currentServerEnabled bool
+	var currentKind string
+	err = m.pool.QueryRow(ctx, toolStateSelect, call.ServerID, call.Tool).Scan(nil, &currentEnabled, &currentKind, &currentServerEnabled)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil &&
+		(currentEnabled != enabled || currentKind != kind || !serverEnabled || !currentServerEnabled) {
+		return failed("tool_changed", "外部工具或服务状态已变化，没有执行")
+	}
+	if err != nil {
+		return failed("unreachable", "无法读取外部工具配置，没有执行："+scrub(err.Error(), secrets))
 	}
 	// Never retry this call: a missing answer does not mean the write did not happen.
 	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: call.Tool, Arguments: rawArguments})

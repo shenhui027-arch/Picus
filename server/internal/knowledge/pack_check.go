@@ -30,9 +30,10 @@ type packMirrorPlan struct {
 }
 
 type packRepoPlan struct {
-	Name     string `json:"name"`
-	Decision string `json:"decision"`
-	Files    int    `json:"files"`
+	Name          string `json:"name"`
+	Decision      string `json:"decision"`
+	Files         int    `json:"files"`
+	VectorEnabled bool   `json:"vector_enabled"`
 }
 
 type packVectorPlan struct {
@@ -158,19 +159,24 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 				return err
 			}
 			decision := "new"
-			var offline bool
-			err := m.store.pool.QueryRow(ctx, `SELECT offline FROM knowledge_repos WHERE name = $1`, r.Name).Scan(&offline)
+			vectorEnabled := r.VectorEnabled != nil && *r.VectorEnabled
+			var offline, currentVectorEnabled bool
+			var url string
+			err := m.store.pool.QueryRow(ctx, `SELECT offline, url, vector_enabled FROM knowledge_repos WHERE name = $1`, r.Name).
+				Scan(&offline, &url, &currentVectorEnabled)
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
 			case err != nil:
 				return err
-			case offline:
+			case offline && url == r.URL:
 				decision = "update"
+				vectorEnabled = currentVectorEnabled && vectorEnabled
 			default:
 				decision = "skip"
+				vectorEnabled = false
 			}
 			repoAt[r.Name] = len(plan.Repos)
-			plan.Repos = append(plan.Repos, packRepoPlan{Name: r.Name, Decision: decision})
+			plan.Repos = append(plan.Repos, packRepoPlan{Name: r.Name, Decision: decision, VectorEnabled: vectorEnabled})
 			return nil
 		},
 		repoFile: func(f packRepoFile) error {

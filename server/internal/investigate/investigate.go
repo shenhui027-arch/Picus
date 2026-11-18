@@ -7,6 +7,7 @@
 package investigate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +46,7 @@ type Runner interface {
 	Steps(ctx context.Context, runID int64) ([]agent.Step, error)
 	FindSteps(ctx context.Context, runID int64, q agent.StepQuery) (agent.StepPage, error)
 	PruneSteps(ctx context.Context, runID int64, keep []int64) (int64, error)
+	RunThinking(ctx context.Context, runID, stepID int64) (agent.Thinking, error)
 }
 
 // investigator is who an investigation acts for: a viewer; each tool enforces its own permissions.
@@ -617,15 +620,48 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Error("read investigation steps", "run", res.RunID, "error", err)
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
+		suggestOnly := false
+		if res.Final == nil && res.StopReason == agent.StopFinalRejected {
+			if fallback := run.fallbackSubmission(); len(fallback) > 0 {
+				for i, step := range slices.Backward(steps) {
+					if step.Kind != agent.StepTool || step.Name != submitName {
+						continue
+					}
+					var saved, rejected map[string]any
+					savedArgs := json.NewDecoder(bytes.NewReader(fallback))
+					rejectedArgs := json.NewDecoder(bytes.NewReader(step.Arguments))
+					savedArgs.UseNumber()
+					rejectedArgs.UseNumber()
+					if step.Status == agent.StepError && savedArgs.Decode(&saved) == nil &&
+						rejectedArgs.Decode(&rejected) == nil && reflect.DeepEqual(saved, rejected) {
+						res.Final, suggestOnly = fallback, true
+						steps = steps[:i] // The steps the submission was checked against.
+					}
+					break
+				}
+			}
+		}
 		f.outcome = settle(res, steps)
-		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps, run, res.Final))
+		finalForSeen := res.Final
+		if suggestOnly {
+			f.gaps = append(f.gaps, "关联告警评估未完成：模型多次没有交代全部同期告警，已保存它的结论，没交代的告警记为判断不了")
+			finalForSeen = nil
+		}
+		seen := seenMembers(detail, steps, run, finalForSeen)
 		if res.Final != nil {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			if unaccounted := m.saveRelated(saveCtx, reportID, res.Final, steps, run); unaccounted > 0 {
+			unaccounted, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
+			cancel()
+			if unaccounted > 0 && !suggestOnly {
 				f.gaps = append(f.gaps, fmt.Sprintf("融合分析不完整：有 %d 个故障组成员调查没有交代，已记为判断不了", unaccounted))
 			}
-			cancel()
+			if len(written) > 0 {
+				seen = append(seen, written...)
+				slices.Sort(seen)
+				seen = slices.Compact(seen)
+			}
 		}
+		f.reasonParams = withParam(f.reasonParams, paramSeen, seen)
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)

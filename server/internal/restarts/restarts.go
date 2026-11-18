@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ import (
 
 	"picus/internal/config"
 	"picus/internal/devices"
+	"picus/internal/edgeproto"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/kube"
@@ -95,9 +97,10 @@ type Module struct {
 	opts      Options
 	log       *slog.Logger
 
-	mu      sync.Mutex
-	kube    Kube                       // nil: no clusters; guarded by mu
-	pending map[string]map[string]bool // object keys waiting to come back, by host; guarded by mu
+	mu           sync.Mutex
+	kube         Kube                       // nil: no clusters; guarded by mu
+	pending      map[string]map[string]bool // object keys waiting to come back, by host; guarded by mu
+	checkOffsets map[int64]int              // next deletion check by device; guarded by mu
 
 	lastPrune time.Time // touched by the loop only
 
@@ -113,7 +116,7 @@ func New(pool *pgxpool.Pool, devicesModule Devices, topologyModule Topology, inc
 		opts.Location = time.UTC
 	}
 	m := &Module{pool: pool, devices: devicesModule, topology: topologyModule, incidents: incidentService, opts: opts, log: log,
-		pending: map[string]map[string]bool{}, ctx: ctx, cancel: cancel}
+		pending: map[string]map[string]bool{}, checkOffsets: map[int64]int{}, ctx: ctx, cancel: cancel}
 	if opts.Interval > 0 {
 		m.wg.Add(1)
 		go m.loop()
@@ -189,10 +192,11 @@ func (m *Module) round(ctx context.Context) {
 }
 
 // settleStable resolves an object's open loop incidents together once its latest run has lasted
-// at least LoopWindow, its host reports no pending restart for it, and the whole stretch is observed.
+// at least LoopWindow, its host reports no pending restart for it, and the stable stretch is observed.
+// An observation gap can start a new stretch only with positive evidence the object is running.
 // Coverage also requires a successful host pull within two pull intervals; stale data never proves stability.
 func (m *Module) settleStable(ctx context.Context) {
-	list, err := stableLoopIncidents(ctx, m.pool, m.opts.Config.LoopWindow)
+	list, err := stableLoopIncidents(ctx, m.pool)
 	if err != nil {
 		if ctx.Err() == nil {
 			m.log.Warn("恢复已稳定对象的事件失败", "error", err)
@@ -204,13 +208,19 @@ func (m *Module) settleStable(ctx context.Context) {
 		byObject[item.ObjectKey] = append(byObject[item.ObjectKey], item)
 	}
 	now := time.Now().UTC()
+	window := m.opts.Config.LoopWindow
 	for objectKey, loops := range byObject {
 		if ctx.Err() != nil {
 			return
 		}
 		parts := strings.SplitN(objectKey, "/", 3)
+		if len(parts) != 3 {
+			m.log.Debug("重启事件未恢复：对象键无效", "object", objectKey)
+			continue
+		}
+		form := parts[0]
 		host := "device:" + parts[1]
-		if parts[0] == FormPod {
+		if form == FormPod {
 			host = "kube:" + parts[1]
 		}
 		// An Edge not pulled since this server started has said nothing about what it is waiting on.
@@ -218,22 +228,94 @@ func (m *Module) settleStable(ctx context.Context) {
 		waiting, known := m.pending[host]
 		pending := waiting[objectKey]
 		m.mu.Unlock()
-		if pending || !known && parts[0] != FormPod {
+		if !known && form != FormPod {
+			m.log.Debug("重启事件未恢复：尚未完成设备拉取", "object", objectKey)
 			continue
 		}
-		upAt := loops[0].UpAt
-		coverage, err := m.Coverage(ctx, upAt, now, []ObjectRef{{Key: objectKey}})
+		if pending {
+			m.log.Debug("重启事件未恢复：对象仍待拉起", "object", objectKey)
+			continue
+		}
+		if loops[0].UpAt == nil {
+			m.log.Debug("重启事件未恢复：最新记录没有拉起时间", "object", objectKey)
+			continue
+		}
+		start := *loops[0].UpAt
+		if now.Sub(start) < window {
+			m.log.Debug("重启事件未恢复：拉起后未满稳定窗口", "object", objectKey, "start", start)
+			continue
+		}
+		refs := []ObjectRef{{Key: objectKey}}
+		coverage, err := m.Coverage(ctx, start, now, refs)
 		if err != nil {
 			if ctx.Err() == nil {
 				m.log.Warn("恢复已稳定对象的事件失败", "object", objectKey, "error", err)
 			}
 			continue
 		}
-		// Coverage must be current and caught up past a full window; Pending excludes unfinished restarts.
-		if coverage.State != CoverageObserved || coverage.Through == nil || coverage.Through.Before(upAt.Add(m.opts.Config.LoopWindow)) {
+		var cursor edgeCursor
+		if form != FormPod {
+			if _, _, err := loadCursor(ctx, m.pool, host, &cursor); err != nil {
+				if ctx.Err() == nil {
+					m.log.Warn("读取稳定恢复游标失败", "object", objectKey, "error", err)
+				}
+				continue
+			}
+		}
+		gapEnd := start
+		for _, gap := range coverage.Missing {
+			if strings.HasPrefix(gap.Reason, "gap:") && gap.To != nil && gap.To.After(gapEnd) {
+				gapEnd = *gap.To
+			}
+		}
+		if gapEnd.After(start) {
+			start = gapEnd
+			i := slices.IndexFunc(cursor.Running, func(item edgeproto.RestartRunning) bool {
+				return item.Form == form && item.Object == parts[2] && item.At.After(gapEnd) && !item.Since.IsZero()
+			})
+			running := i >= 0
+			if running && cursor.Running[i].Since.After(start) {
+				start = cursor.Running[i].Since
+			}
+			if form == FormPod {
+				var cluster kubeCursor
+				if _, _, err := loadCursor(ctx, m.pool, host, &cluster); err != nil {
+					if ctx.Err() == nil {
+						m.log.Warn("读取稳定恢复游标失败", "object", objectKey, "error", err)
+					}
+					continue
+				}
+				running = cluster.Containers[parts[2]].Running
+			}
+			if !running {
+				m.log.Debug("重启事件未恢复：缺口后未确认对象在运行", "object", objectKey, "gap_end", gapEnd)
+				continue
+			}
+			if now.Sub(start) < window {
+				m.log.Debug("重启事件未恢复：本次运行未满稳定窗口", "object", objectKey, "start", start)
+				continue
+			}
+			coverage, err = m.Coverage(ctx, start, now, refs)
+			if err != nil {
+				if ctx.Err() == nil {
+					m.log.Warn("恢复已稳定对象的事件失败", "object", objectKey, "error", err)
+				}
+				continue
+			}
+		}
+		if coverage.State != CoverageObserved {
+			m.log.Debug("重启事件未恢复：观察覆盖不完整", "object", objectKey, "coverage", coverage.State, "missing", coverage.Missing)
 			continue
 		}
-		minutes := int(now.Sub(upAt) / time.Minute)
+		through := coverage.Through
+		if at, ok := cursor.FormThrough[form]; ok {
+			through = &at
+		}
+		if through == nil || through.Before(start.Add(window)) {
+			m.log.Debug("重启事件未恢复：观察记录未追平窗口", "object", objectKey, "through", through, "window_end", start.Add(window))
+			continue
+		}
+		minutes := int(now.Sub(start) / time.Minute)
 		duration := fmt.Sprintf("%d 分", minutes)
 		if minutes >= 60 {
 			duration = fmt.Sprintf("%d 小时 %d 分", minutes/60, minutes%60)

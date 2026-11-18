@@ -21,7 +21,7 @@ export interface KnowledgeExportInput {
 export interface KnowledgeImportPlan {
   documents: { new: number; update: number; same: number; conflict: number; conflict_paths: string[] };
   mirror: { count: number; paths: string[] };
-  repos: { name: string; decision: 'new' | 'update' | 'skip'; files: number }[];
+  repos: { name: string; decision: 'new' | 'update' | 'skip'; files: number; vector_enabled: boolean }[];
   vectors: { decision: 'adopt' | 'discard' | 'none'; reason: string; min_cosine: number; adoptable_ratio: number };
 }
 
@@ -75,7 +75,8 @@ export const getKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/know
 export const getLatestKnowledgeImport = () => api<KnowledgeImportJob | null>('/knowledge/import');
 export const startKnowledgeImport = (id: number, mirror: boolean) => api<KnowledgeImportJob>(`/knowledge/import/${id}/start`, { method: 'POST', body: { mirror } });
 export const cancelKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/knowledge/import/${id}/cancel`, { method: 'POST' });
-export const renameOfflineRepo = (id: number, name: string) => api<Repo>(`/knowledge/repos/${id}`, { method: 'PUT', body: { name } });
+export const updateOfflineRepo = (id: number, name: string, vectorEnabled?: boolean) =>
+  api<Repo>(`/knowledge/repos/${id}`, { method: 'PUT', body: { name, vector_enabled: vectorEnabled } });
 
 export interface KnowledgeDocument {
   id: number;

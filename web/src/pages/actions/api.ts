@@ -70,6 +70,8 @@ export interface ActionRequest {
   status: RequestStatus;
   decided_by: string;
   decided_by_name: string;
+  /** Decided by its own requester (or the author of the workflow that filed it), which the site allows. */
+  self_approval: boolean;
   decided_at: string | null;
   decision_note: string;
   created_at: string;

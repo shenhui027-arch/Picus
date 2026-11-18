@@ -2,6 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useEffect, useMemo, useState } from 'react';
 import i18n from '../../i18n';
 import { api } from '../../lib/api';
+import type { StepThinking } from '../assistant/api';
 import type { Retry, Step } from '../assistant/types';
 
 export type ReportStatus = 'queued' | 'investigating' | 'pending' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
@@ -386,4 +387,9 @@ export async function fetchReportStep(reportId: number, stepId: number): Promise
   const step = (await api<StepPage>(`/investigations/${reportId}/steps?ids=${stepId}`)).items[0];
   if (!step) throw new Error(i18n.t('errors.step_not_found', { ns: 'assistant' }));
   return step;
+}
+
+/** The stored thinking of one model turn of an investigation, fetched when the reader opens it. */
+export function fetchReportThinking(reportId: number, stepId: number): Promise<StepThinking> {
+  return api<StepThinking>(`/investigations/${reportId}/steps/${stepId}/thinking`);
 }

@@ -38,6 +38,22 @@ const recordColumns = `id, object_key, form, device_id, cluster_id, name, node_i
 // on the matching partial unique index DO UPDATE, RETURNING the row and whether it was inserted (xmax = 0).
 func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error) {
 	var out Record
+	giveUpReplay := r.UpAt == nil && r.GaveUp
+	giveUpRecovery := r.UpAt != nil && r.Reason == edgeproto.ReasonStartLimit && r.Trigger == edgeproto.TriggerManual
+	if r.Form == FormSystemd && r.DownAt != nil && (giveUpReplay || giveUpRecovery) {
+		// A change of observer can replay the same recovery with different up-time precision.
+		err := tx.QueryRow(ctx, `SELECT to_jsonb(r) FROM restart_records r
+			WHERE object_key = $1 AND down_at = $2 AND gave_up AND up_at IS NOT NULL
+			ORDER BY up_at DESC LIMIT 1`, r.ObjectKey, r.DownAt).Scan(&out)
+		if err == nil {
+			ms := out.UpAt.Sub(*out.DownAt).Milliseconds()
+			out.DowntimeMS = &ms
+			return out, false, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Record{}, false, err
+		}
+	}
 	if r.Form == FormContainer && r.UpAt != nil {
 		set := `down_at = COALESCE($3, down_at), up_at = $2, exit_code = COALESCE($4, exit_code), signal = $5, reason = $6,
 			trigger = $7, source = $8, precision = $9, restarts = COALESCE($10, restarts), abnormal = $11`
@@ -124,11 +140,14 @@ func linkIncident(ctx context.Context, tx pgx.Tx, recordID, incidentID int64, ki
 	return err
 }
 
-// objectIncidents returns the distinct firing or acknowledged incident links of an object's records.
-func objectIncidents(ctx context.Context, q db, objectKey string) ([]Record, error) {
-	rows, err := q.Query(ctx, `SELECT DISTINCT r.incident_id, r.incident_kind FROM restart_records r
-		JOIN incidents i ON i.id = r.incident_id
-		WHERE r.object_key = $1 AND i.status IN ('firing', 'acknowledged') ORDER BY r.incident_id`, objectKey)
+// objectIncidents finds open restart incidents by their own labels, even after records are pruned.
+func objectIncidents(ctx context.Context, q db, objectKeys []string) ([]Record, error) {
+	rows, err := q.Query(ctx, `SELECT id, CASE WHEN starts_with(group_key, 'restarts:loop:') THEN 'loop' ELSE 'single' END
+		FROM incidents WHERE status IN ('firing', 'acknowledged') AND labels->>'source' = 'restarts'
+		AND labels->>'restart_object' = ANY($1::text[])
+		AND (group_key ~ '^restarts:[0-9]+$'
+			OR starts_with(group_key, 'restarts:loop:' || (labels->>'restart_object') || ':'))
+		ORDER BY id`, objectKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -139,17 +158,15 @@ func objectIncidents(ctx context.Context, q db, objectKey string) ([]Record, err
 	})
 }
 
-// stableLoop pairs an open loop incident with its object's latest up time.
+// stableLoop pairs an open loop incident with its object's latest up time, when known.
 type stableLoop struct {
 	ObjectKey  string
-	UpAt       time.Time
+	UpAt       *time.Time
 	IncidentID int64
 }
 
-// stableLoopIncidents returns each distinct open loop incident whose object's latest record is
-// up and at least window old, including a given-up record whose up time was later filled in.
-// Coverage must still confirm the whole run was watched, and pending objects must be excluded.
-func stableLoopIncidents(ctx context.Context, q db, window time.Duration) ([]stableLoop, error) {
+// stableLoopIncidents returns each distinct open loop incident with its object's latest record.
+func stableLoopIncidents(ctx context.Context, q db) ([]stableLoop, error) {
 	rows, err := q.Query(ctx, `WITH open_loops AS (
 		SELECT DISTINCT r.object_key, r.incident_id FROM restart_records r
 		JOIN incidents i ON i.id = r.incident_id
@@ -161,9 +178,7 @@ func stableLoopIncidents(ctx context.Context, q db, window time.Duration) ([]sta
 	)
 	SELECT l.object_key, l.up_at, o.incident_id FROM latest l
 	JOIN open_loops o ON o.object_key = l.object_key
-	WHERE l.up_at IS NOT NULL
-		AND l.up_at <= now() - $1::double precision * interval '1 second'
-	ORDER BY l.object_key, o.incident_id`, window.Seconds())
+	ORDER BY l.object_key, o.incident_id`)
 	if err != nil {
 		return nil, err
 	}

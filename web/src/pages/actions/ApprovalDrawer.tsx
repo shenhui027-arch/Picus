@@ -33,7 +33,8 @@ function useSteps(request: ActionRequest): Step[] {
   const missedDeadline = status === 'expired' && request.error_code === 'execute_deadline';
   const requester = useRequester();
   const span = request.started_at && request.finished_at ? t('took', { span: formatSpan(Date.parse(request.finished_at) - Date.parse(request.started_at)) }) : '';
-  const decider = request.decided_by_name || request.decided_by;
+  const name = request.decided_by_name || request.decided_by;
+  const decider = request.self_approval ? t('selfDecided', { name }) : name;
   const terminal = isTerminal(request);
   // A call to an external service words the run steps for it; the rest is shared.
   const mcp = isMcp(request);
