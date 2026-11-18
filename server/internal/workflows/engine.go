@@ -964,7 +964,7 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 // rechecks it is still "waiting", every step with a wait is checked (settle); when at least one
 // ended, the run moves to "queued" in the same transaction as its advance job.
 func (m *Module) settleWaiting(ctx context.Context) error {
-	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'waiting' ORDER BY id`)
+	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status IN ('waiting', 'queued') ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("list waiting workflow runs: %w", err)
 	}
@@ -983,7 +983,7 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("lock waiting workflow run: %w", err)
 			}
-			if status != RunWaiting {
+			if status != RunWaiting && status != RunQueued {
 				return nil
 			}
 			steps, err := runSteps(ctx, tx, id)
@@ -1154,12 +1154,17 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 }
 
 // MarkInterrupted is called once at startup, after the queue started. It interrupts runs without a
-// driver and queues an advance job for each queued run.
+// driver and queues an advance job for each queued run. Waiting runs are queued too: a branch that
+// became ready while no driver slot was free may have lost its wake-up, and a driver that finds
+// nothing ready parks the run again.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
 	if err := m.interruptOrphans(ctx); err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE status = 'waiting'`); err != nil {
+			return fmt.Errorf("queue waiting workflow runs: %w", err)
+		}
 		rows, err := tx.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'queued' ORDER BY id FOR UPDATE`)
 		if err != nil {
 			return fmt.Errorf("list queued workflow runs: %w", err)
