@@ -1,7 +1,7 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
@@ -13,7 +13,7 @@ import { ObjectMetrics } from '../devices/HostMetrics';
 import { exactly } from '../telemetry/links';
 import { coverageQuery } from '../telemetry/metricsApi';
 import { useLogs, usePod, type Container, type PodDetail } from './api';
-import { Age, Conditions, CopyButton, DetailSkeleton, Dot, EventList, Facts, PodStatus, Ratio, Restarts, Section, ViewError, useErrorText } from './parts';
+import { Age, Conditions, CopyButton, DetailSkeleton, Dot, EventList, Facts, PodStatus, Ratio, Restarts, Section, StaleNote, ViewError } from './parts';
 import { Owner } from './PodsTab';
 import { subjectOf, useDrawer } from './url';
 
@@ -35,6 +35,7 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
   const crashed = containers.some(container => container.last_termination);
   return (
     <Tabs value={tab} onValueChange={value => setTab(value as PodTab)} className={`flex flex-1 flex-col ${tab === 'logs' ? 'min-h-0' : ''}`}>
+      {pod.isError && <StaleNote error={pod.error} />}
       <TabsList aria-label={t('pod.tabs.label')} className="sticky top-0 z-10 bg-panel px-3">
         {podTabs.map(value => (
           <TabsTrigger key={value} value={value} className="motion-fast transition-colors">
@@ -45,7 +46,10 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
         ))}
       </TabsList>
       <TabsPrimitive.Content value="overview" className="page-enter"><PodOverview pod={data} /></TabsPrimitive.Content>
-      <TabsPrimitive.Content value="metrics" className="page-enter px-5 py-4"><PodMetrics pod={data} /></TabsPrimitive.Content>
+      <TabsPrimitive.Content value="metrics" className="page-enter px-5 py-4">
+        {/* The charts load their wording on first use; wait here, not in place of the whole page. */}
+        <Suspense fallback={<DetailSkeleton />}><PodMetrics pod={data} /></Suspense>
+      </TabsPrimitive.Content>
       <TabsPrimitive.Content value="containers" className="page-enter flex flex-col gap-3 px-5 py-4">
         {containers.length === 0 ? <p className="text-[13px] text-dim">{t('detail.none')}</p> : containers.map(container => <ContainerCard key={`${container.init ? 'init-' : ''}${container.name}`} container={container} />)}
       </TabsPrimitive.Content>
@@ -162,7 +166,6 @@ const lineOptions = [100, 200, 500, 1000, 2000];
 
 function LogsView({ cluster, pod, onDenied }: { cluster: number; pod: PodDetail; onDenied: () => void }) {
   const { t } = useTranslation('kube');
-  const errorText = useErrorText();
   const containers = pod.containers ?? [];
   const ordered = [...containers.filter(item => !item.init), ...containers.filter(item => item.init)];
   const [container, setContainer] = useState(ordered[0]?.name ?? '');
@@ -170,7 +173,9 @@ function LogsView({ cluster, pod, onDenied }: { cluster: number; pod: PodDetail;
   const [previous, setPrevious] = useState(false);
   const logs = useLogs(cluster, { namespace: pod.namespace, name: pod.name }, { container, tail, previous }, true);
   const box = useRef<HTMLDivElement>(null);
-  const text = logs.data?.text ?? '';
+  // A failed read keeps the last answer in data; none of it belongs to what was asked now.
+  const shown = logs.isError ? undefined : logs.data;
+  const text = shown?.text ?? '';
   const forbidden = logs.error instanceof ApiError && logs.error.status === 403;
   useEffect(() => { if (forbidden) onDenied(); }, [forbidden, onDenied]);
 
@@ -214,15 +219,13 @@ function LogsView({ cluster, pod, onDenied }: { cluster: number; pod: PodDetail;
           <IconButton label={t('logs.refresh')} onClick={() => void logs.refetch()} disabled={!container}>
             <RefreshCw size={14} aria-hidden className={cx(logs.isFetching && 'animate-spin text-accent-fg')} />
           </IconButton>
-          <CopyButton text={text} label={t('logs.copy')} />
+          <CopyButton text={text} label={t('logs.copy')} disabled={text === ''} />
         </div>
       </div>
       <div className="relative flex min-h-[320px] flex-1 flex-col overflow-hidden rounded-lg border border-line bg-code-bg">
-        {logs.data?.truncated && <p className="ui-reveal border-b border-line bg-warn-soft px-3 py-1 text-xs text-warn">{t('logs.truncated')}</p>}
+        {shown?.truncated && <p className="ui-reveal border-b border-line bg-warn-soft px-3 py-1 text-xs text-warn">{t('logs.truncated')}</p>}
         {logs.isError ? (
-          <div role="alert" className="ui-reveal flex flex-1 flex-col items-start gap-1 p-4 text-[13px]">
-            <p className="flex items-center gap-2 text-warn"><Dot tone="warn" />{errorText(logs.error)}</p>
-          </div>
+          <ViewError error={logs.error} onRetry={() => void logs.refetch()} />
         ) : logs.isPending ? (
           <div role="status" aria-label={t('loading')} className="flex flex-col gap-2 p-4">
             {[0, 1, 2, 3, 4, 5].map(row => <span key={row} className="ui-skeleton h-3 rounded opacity-50" style={{ width: `${35 + ((row * 17) % 55)}%` }} />)}
@@ -235,7 +238,7 @@ function LogsView({ cluster, pod, onDenied }: { cluster: number; pod: PodDetail;
           </div>
         )}
       </div>
-      {logs.data && <p className="text-right text-xs tabular-nums text-dim">{t('logs.shown', { count: logs.data.lines })}</p>}
+      {shown && <p className="text-right text-xs tabular-nums text-dim">{t('logs.shown', { count: shown.lines })}</p>}
     </div>
   );
 }

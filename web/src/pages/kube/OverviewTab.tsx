@@ -7,7 +7,7 @@ import { Swap } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatBytes } from '../devices/format';
 import { useOverview, workloadKinds, type Cluster, type Overview, type Reason, type WorkloadKind } from './api';
-import { Age, Dot, PodStatus, Ratio, Restarts, ViewError, WorkloadStatus, useReasonText } from './parts';
+import { Age, Dot, PodStatus, Ratio, Restarts, StaleNote, ViewError, WorkloadStatus, useReasonText } from './parts';
 import { subjectOf, useDrawer } from './url';
 
 /** The resource behind each part of the overview, as `missing` names it. */
@@ -24,6 +24,7 @@ export function OverviewTab({ cluster }: { cluster: Cluster }) {
   }
   return (
     <div className="flex flex-col gap-4" aria-label={t('tabs.overview')}>
+      {overview.isError && <StaleNote error={overview.error} className="rounded-lg border border-bad-line px-3 py-2" />}
       <Stats data={overview.data} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <WorkloadHealth cluster={cluster.id} data={overview.data} />
@@ -107,7 +108,7 @@ function Stats({ data }: { data: Overview }) {
         sub={data.memory_bytes !== null && t('overview.memory', { value: `${formatBytes(data.memory_bytes)}${nodesCut ? '+' : ''}` })}
       >
         {data.cpu_cores !== null
-          ? <Figure value={`${formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })}${nodesCut ? '+' : ''}`} unit={t('overview.cores')} />
+          ? <Figure value={`${formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })}${nodesCut ? '+' : ''}`} unit={t('overview.cores', { count: data.cpu_cores })} />
           : <Missing text={missing('nodes')} />}
       </Card>
     </div>

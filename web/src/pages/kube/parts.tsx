@@ -1,10 +1,10 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { Check, ChevronRight, Copy, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { formatAgo, formatDateTime, formatNumber } from '../../lib/format';
-import { Badge, Button, IconButton, Pagination, Tooltip, type Tone } from '../../ui';
+import { formatNumber } from '../../lib/format';
+import { Ago, Badge, Button, IconButton, Pagination, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { Expand, SearchBox } from '../mcp/parts';
@@ -12,20 +12,20 @@ import { pageSize, type Condition, type KubeEvent, type Page, type Pod, type Pod
 
 /* Status colours */
 
-const dotFills: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
+const dotFills: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-dim' };
 
 export function Dot({ tone, className = '' }: { tone: Tone; className?: string }) {
   return <span aria-hidden className={cx('inline-block size-2 shrink-0 rounded-full motion-base transition-colors', dotFills[tone], className)} />;
 }
 
-export const podTone: Record<PodHealth, Tone> = { ok: 'ok', done: 'neutral', warn: 'warn', error: 'bad' };
+const podTone: Record<PodHealth, Tone> = { ok: 'ok', done: 'neutral', warn: 'warn', error: 'bad' };
 
 const workloadTones: Record<string, Tone> = {
   healthy: 'ok', complete: 'ok', scheduled: 'ok', running: 'info', idle: 'neutral', suspended: 'neutral', pending: 'warn', degraded: 'warn', down: 'bad', failed: 'bad',
 };
-export const workloadTone = (status: string): Tone => workloadTones[status] ?? 'neutral';
+const workloadTone = (status: string): Tone => workloadTones[status] ?? 'neutral';
 
-export const nodeTone = (status: string): Tone => (status === 'ready' ? 'ok' : status === 'not_ready' ? 'bad' : 'warn');
+const nodeTone = (status: string): Tone => (status === 'ready' ? 'ok' : status === 'not_ready' ? 'bad' : 'warn');
 
 /** A pod's status as kubectl prints it (never translated), coloured by its health. */
 export function PodStatus({ pod }: { pod: Pick<Pod, 'status' | 'health'> }) {
@@ -51,7 +51,7 @@ export function NodeStatus({ status, unschedulable }: { status: string; unschedu
 /* Reasons */
 
 /** The reason inside a failed view request (kube.unavailable carries one in its params), or null for any other error. */
-export function reasonOf(error: Error | null | undefined): Reason | null {
+function reasonOf(error: Error | null | undefined): Reason | null {
   if (!(error instanceof ApiError) || error.code !== 'kube.unavailable') return null;
   const { reason, ...params } = error.details ?? {};
   return typeof reason === 'string' ? { code: reason, params } : null;
@@ -67,7 +67,7 @@ export function useReasonText() {
 }
 
 /** An error in words: a view's reason when it has one, otherwise the error's own (translated) message. */
-export function useErrorText() {
+function useErrorText() {
   const { t } = useTranslation('errors');
   const reasonText = useReasonText();
   return (error: Error | null | undefined) => {
@@ -135,7 +135,7 @@ export function SkeletonTable({ rows = 6, label }: { rows?: number; label: strin
 }
 
 /** The thin line above a list that is cut at the platform's read limit. */
-export function TruncatedNote() {
+function TruncatedNote() {
   const { t } = useTranslation('kube');
   return <p className="ui-reveal border-b border-panel-2 bg-warn-soft px-4 py-1.5 text-xs text-warn">{t('list.truncated')}</p>;
 }
@@ -144,8 +144,18 @@ export function TruncatedNote() {
 function MissingNote({ missing }: { missing: Record<string, Reason> }) {
   const { t } = useTranslation('kube');
   const reasonText = useReasonText();
-  const items = Object.entries(missing).map(([kind, reason]) => `${kind}（${reasonText(reason)}）`).join('；');
+  const items = Object.entries(missing).map(([kind, reason]) => t('list.missingItem', { kind, reason: reasonText(reason) })).join(t('list.missingSeparator'));
   return <p className="ui-reveal border-b border-panel-2 bg-warn-soft px-4 py-1.5 text-xs text-warn">{t('list.missing', { items })}</p>;
+}
+
+/**
+ * A refresh that failed while the last answer stays on screen: the object is gone (404), or the
+ * view could not be read this time. Laid out as a strip atop a drawer unless told otherwise.
+ */
+export function StaleNote({ error, className = 'px-5 py-1.5' }: { error: Error; className?: string }) {
+  const { t } = useTranslation(['kube', 'errors']);
+  const gone = error instanceof ApiError && error.code === 'kube.object_not_found';
+  return <p role="alert" className={cx('ui-reveal bg-bad-soft text-xs text-bad-text', className)}>{gone ? t('errors:kube.object_not_found') : t('list.stale')}</p>;
 }
 
 /** Warning marks for a connection that is not safe: certificate not verified, or plain http. */
@@ -183,6 +193,10 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children }: {
 }) {
   const { t } = useTranslation('kube');
   const { data } = query;
+  // A page past the end (the list shrank, or an old link): go to the last page there is.
+  const lastPage = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1;
+  const pastEnd = !!data && !query.isPlaceholderData && page > lastPage;
+  useEffect(() => { if (pastEnd) onPage(lastPage); }, [pastEnd, lastPage, onPage]);
   return (
     <section aria-label={label} aria-busy={query.isFetching} className="overflow-hidden rounded-[10px] border border-line bg-panel">
       {query.isPending && <SkeletonTable label={t('loading')} />}
@@ -191,7 +205,7 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children }: {
         <div className={cx('motion-base transition-opacity', query.isPlaceholderData && 'opacity-60')}>
           {data.truncated && <TruncatedNote />}
           {data.missing && Object.keys(data.missing).length > 0 && <MissingNote missing={data.missing} />}
-          {query.isError && <p role="alert" className="ui-reveal border-b border-panel-2 bg-bad-soft px-4 py-1.5 text-xs text-bad-text">{t('list.stale')}</p>}
+          {query.isError && <StaleNote error={query.error} className="border-b border-panel-2 px-4 py-1.5" />}
           {(data.items ?? []).length === 0 ? (
             <p role="status" className="page-enter px-4 py-8 text-center text-[13px] text-muted">{empty}</p>
           ) : (
@@ -207,7 +221,7 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children }: {
 /** One choice of a few, as a row of joined buttons. */
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex h-8 w-fit items-center gap-0.5 rounded-lg border border-line bg-panel p-0.5">
+    <div role="radiogroup" aria-label={label} className="inline-flex h-8 w-fit max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-line bg-panel p-0.5 [scrollbar-width:none]">
       {options.map(option => (
         <button
           key={option.value}
@@ -216,7 +230,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
           aria-checked={value === option.value}
           onClick={() => onChange(option.value)}
           className={cx(
-            'motion-fast h-full whitespace-nowrap rounded-md px-2.5 text-[13px] transition-[background-color,color]',
+            'motion-fast h-full shrink-0 whitespace-nowrap rounded-md px-2.5 text-[13px] transition-[background-color,color]',
             value === option.value ? 'bg-panel-2 font-medium text-fg shadow-[inset_0_0_0_1px_var(--color-line-strong)]' : 'text-muted hover:text-fg',
           )}
         >
@@ -264,17 +278,7 @@ export function FilterChip({ label, onClear, clearLabel }: { label: ReactNode; o
 export function Age({ at }: { at: string | null | undefined }) {
   const timezone = useTimezone();
   if (!at) return <span className="text-dim">—</span>;
-  return (
-    <Tooltip content={formatDateTime(at, timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)}>
-      <time dateTime={at} tabIndex={0} className="whitespace-nowrap rounded-sm tabular-nums text-muted outline-offset-2">{formatAgo(at)}</time>
-    </Tooltip>
-  );
-}
-
-/** A count that may be unknown: null is a dash, never 0. */
-export function Count({ value, className = '' }: { value: number | null | undefined; className?: string }) {
-  if (value === null || value === undefined) return <span className="text-dim">—</span>;
-  return <span className={cx('tabular-nums', className)}>{formatNumber(value)}</span>;
+  return <Ago at={at} timezone={timezone ?? undefined} />;
 }
 
 export function Restarts({ value }: { value: number | null | undefined }) {
@@ -309,7 +313,7 @@ export function Images({ images }: { images: string[] | null | undefined }) {
 }
 
 /** Copies text, and says so for a moment. */
-export function CopyButton({ text, label, withText }: { text: string; label: string; withText?: boolean }) {
+export function CopyButton({ text, label, withText, disabled }: { text: string; label: string; withText?: boolean; disabled?: boolean }) {
   const { t } = useTranslation('kube');
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
   const timer = useRef<number>(undefined);
@@ -330,8 +334,8 @@ export function CopyButton({ text, label, withText }: { text: string; label: str
     </span>
   );
   const name = state === 'done' ? t('copy.done') : state === 'failed' ? t('copy.failed') : label;
-  if (!withText) return <IconButton label={name} onClick={() => void copy()}>{icon}</IconButton>;
-  return <Button size="sm" onClick={() => void copy()}>{icon}{name}</Button>;
+  if (!withText) return <IconButton label={name} onClick={() => void copy()} disabled={disabled}>{icon}</IconButton>;
+  return <Button size="sm" onClick={() => void copy()} disabled={disabled}>{icon}{name}</Button>;
 }
 
 /* Detail blocks */
@@ -420,14 +424,19 @@ export function EventList({ events, onObject }: { events: KubeEvent[] | null | u
   );
 }
 
+/** How many pods a drawer lists before "show all"; the server sorts the troubled ones first. */
+const podRowsShown = 50;
+
 /** Pods in a drawer: status, name, readiness, restarts; a row opens the pod. */
 export function PodRows({ pods, onOpen, showNode }: { pods: Pod[] | null | undefined; onOpen: (pod: Pod) => void; showNode?: boolean }) {
   const { t } = useTranslation('kube');
+  const [all, setAll] = useState(false);
   const list = pods ?? [];
   if (list.length === 0) return <p className="text-[13px] text-dim">{t('pods.empty')}</p>;
+  const shown = all ? list : list.slice(0, podRowsShown);
   return (
     <ul className="flex flex-col divide-y divide-panel-2 rounded-lg border border-panel-2">
-      {list.map(pod => (
+      {shown.map(pod => (
         <li key={`${pod.namespace}/${pod.name}`}>
           <button type="button" onClick={() => onOpen(pod)} className="motion-fast group flex w-full items-center gap-3 px-3 py-2 text-left text-[13px] transition-colors hover:bg-panel-2">
             <PodStatus pod={pod} />
@@ -439,14 +448,26 @@ export function PodRows({ pods, onOpen, showNode }: { pods: Pod[] | null | undef
           </button>
         </li>
       ))}
+      {shown.length < list.length && (
+        <li>
+          <button type="button" onClick={() => setAll(true)} className="motion-fast w-full px-3 py-2 text-left text-xs text-accent-fg transition-colors hover:bg-panel-2 hover:text-accent-text">
+            {t('detail.allPods', { count: list.length })}
+          </button>
+        </li>
+      )}
     </ul>
   );
 }
 
-/** Content that eases in when its key changes after the first render: a drawer moving to another object. */
+/** Content that eases in when its key changes after the first render: a drawer moving to another object, which starts at its top. */
 export function SwapIn({ token, children, className = '' }: { token: string; children: ReactNode; className?: string }) {
   const first = useRef(token);
-  return <div key={token} className={cx(token !== first.current && 'ui-swap', className)}>{children}</div>;
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const body = box.current?.closest<HTMLElement>('[data-drawer-body]');
+    if (body) body.scrollTop = 0;
+  }, [token]);
+  return <div key={token} ref={box} className={cx(token !== first.current && 'ui-swap', className)}>{children}</div>;
 }
 
 /** Placeholder blocks while a drawer's object loads. */

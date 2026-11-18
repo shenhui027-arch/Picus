@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMe } from '../../lib/session';
 import {
-  Button, EmptyState, IconButton, Page, PageHeader, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
+  Button, EmptyState, IconButton, Page, PageHeader, Panel, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { kubeKey, useClusters, useNamespaces, type Cluster } from './api';
@@ -18,10 +18,10 @@ import { Dot, useReasonText } from './parts';
 import { PodsTab } from './PodsTab';
 import { WorkloadsTab } from './WorkloadsTab';
 
-export const tabs = ['overview', 'nodes', 'workloads', 'pods', 'network', 'events'] as const;
-export type Tab = (typeof tabs)[number];
+const tabs = ['overview', 'nodes', 'workloads', 'pods', 'network', 'events'] as const;
+type Tab = (typeof tabs)[number];
 
-/** Overview and nodes are the whole cluster's; the namespace filter does not apply there. */
+/** Overview and nodes are the whole cluster's: the namespace filter reads "all" there, and comes back on the other tabs. */
 const clusterWide: Tab[] = ['overview', 'nodes'];
 
 const lastClusterKey = 'picus.kube.cluster';
@@ -32,7 +32,7 @@ function remember(id: number) {
   try { window.localStorage.setItem(lastClusterKey, String(id)); } catch { /* storage blocked: the first cluster is the default */ }
 }
 
-export const clusterTone = (cluster: Pick<Cluster, 'status'>): Tone => (cluster.status === 'ok' ? 'ok' : cluster.status === '' ? 'neutral' : 'bad');
+const clusterTone = (cluster: Pick<Cluster, 'status'>): Tone => (cluster.status === 'ok' ? 'ok' : cluster.status === '' ? 'neutral' : 'bad');
 
 /** /kube, /kube/:cluster and /kube/:cluster/:tab. */
 export function KubePage() {
@@ -65,7 +65,7 @@ function ClusterView() {
     return (
       <Page>
         <PageHeader title={t('title')} />
-        <EmptyState tone="bad" title={clusters.error.message} action={<Button onClick={() => void clusters.refetch()}>{t('retry')}</Button>} />
+        <Panel><EmptyState tone="bad" title={clusters.error.message} action={<Button onClick={() => void clusters.refetch()}>{t('retry')}</Button>} /></Panel>
       </Page>
     );
   }
@@ -73,10 +73,12 @@ function ClusterView() {
     return (
       <Page>
         <PageHeader title={t('title')} />
-        <EmptyState
-          title={admin ? t('empty.admin') : t('empty.viewer')}
-          action={admin ? <Button variant="primary" onClick={() => navigate('/settings/kubernetes')}>{t('empty.add')}</Button> : undefined}
-        />
+        <Panel>
+          <EmptyState
+            title={admin ? t('empty.admin') : t('empty.viewer')}
+            action={admin ? <Button variant="primary" onClick={() => navigate('/settings/kubernetes')}>{t('empty.add')}</Button> : undefined}
+          />
+        </Panel>
       </Page>
     );
   }
@@ -116,9 +118,9 @@ function ClusterPage({ cluster, clusters, tab }: { cluster: Cluster; clusters: C
       <PageHeader
         title={t('title')}
         actions={(
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ClusterSwitch cluster={cluster} clusters={clusters} onChange={id => go({ cluster: id, tab: 'overview' })} />
-            <NamespaceSelect cluster={cluster.id} value={namespace} disabled={clusterWide.includes(tab)} onChange={setNamespace} />
+            <NamespaceSelect cluster={cluster.id} value={clusterWide.includes(tab) ? '' : namespace} disabled={clusterWide.includes(tab)} onChange={setNamespace} />
             <RefreshButton cluster={cluster.id} />
           </div>
         )}
@@ -153,7 +155,7 @@ function ClusterSwitch({ cluster, clusters, onChange }: { cluster: Cluster; clus
     );
   }
   return (
-    <div className="w-[200px]"><Select value={String(cluster.id)} onValueChange={value => onChange(Number(value))}>
+    <div className="w-[min(200px,calc(50vw-2rem))]"><Select value={String(cluster.id)} onValueChange={value => onChange(Number(value))}>
       <SelectTrigger aria-label={t('cluster.label')} className="font-medium"><SelectValue /></SelectTrigger>
       <SelectContent>
         {clusters.map(item => (
@@ -175,7 +177,7 @@ function NamespaceSelect({ cluster, value, disabled, onChange }: { cluster: numb
   const names = (namespaces.data?.items ?? []).map(item => item.name);
   if (value && !names.includes(value)) names.unshift(value);
   return (
-    <div className="w-[200px]"><Select value={value || allNamespaces} onValueChange={next => onChange(next === allNamespaces ? '' : next)} disabled={disabled}>
+    <div className="w-[min(200px,calc(50vw-2rem))]"><Select value={value || allNamespaces} onValueChange={next => onChange(next === allNamespaces ? '' : next)} disabled={disabled}>
       <SelectTrigger aria-label={t('namespace.label')}>
         <SelectValue />
       </SelectTrigger>

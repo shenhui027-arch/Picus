@@ -30,6 +30,8 @@
     "truncated": "The cluster holds more objects than are read at once, so this list is incomplete",
     "stale": "Refresh failed; showing what was read last",
     "missing": "Some kinds could not be read: {{items}}",
+    "missingItem": "{{kind}} ({{reason}})",
+    "missingSeparator": "; ",
     "noMatch": "Nothing matches these filters"
   },
   "search": {
@@ -138,7 +140,8 @@
     "podsUnhealthy_other": "{{count}} unhealthy",
     "podsFine": "None unhealthy",
     "capacity": "Capacity",
-    "cores": "cores",
+    "cores_one": "core",
+    "cores_other": "cores",
     "memory": "Memory {{value}}",
     "unreadable": "Not readable",
     "partial": "Partial",
@@ -164,6 +167,7 @@
     "selector": "Selector",
     "pods": "Pods",
     "podsOnNode": "Open in Pods",
+    "allPods": "Show all {{count}}",
     "events": "Events",
     "none": "None",
     "noPressure": "None"
@@ -176,7 +180,8 @@
     "kernel": "Kernel",
     "runtime": "Container runtime",
     "arch": "Architecture",
-    "cores": "{{value}} cores",
+    "cores_one": "{{value}} core",
+    "cores_other": "{{value}} cores",
     "phase": "Phase",
     "podIP": "Pod IP",
     "hostIP": "Host IP",
