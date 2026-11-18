@@ -115,6 +115,8 @@ export function useWindows(filter: WindowFilter, page: number) {
     queryKey: ['terminal', 'windows', filter, page],
     queryFn: () => api<WindowList>(`/terminal/windows?page=${page}&page_size=${pageSize}${filter === 'all' ? '' : `&status=${filter}`}`),
     placeholderData: keepPreviousData,
+    // A refusal (no right to see terminals) stays one; asking again changes nothing.
+    retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 3,
     refetchInterval: query => (query.state.data?.items.some(item => item.status === 'active') ? 5000 : 15_000),
   });
 }
@@ -161,12 +163,6 @@ export function useRequestTerminal() {
   });
 }
 
-/** The address of a window's connect socket: same origin as the console, so the session cookie authenticates it. */
-export function connectUrl(windowId: number, cols: number, rows: number): string {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${location.host}/api/v1/terminal/windows/${windowId}/connect?cols=${cols}&rows=${rows}`;
-}
-
 export interface RecordingHeader {
   version: number;
   cols: number;
@@ -193,7 +189,14 @@ function fromBase64(text: string): Uint8Array {
 /** Reads a recording: the first line is the header, every other line is one event. A line that does not parse is skipped. */
 export function parseRecording(text: string): Recording {
   const lines = text.split('\n');
-  const header = JSON.parse(lines[0]) as RecordingHeader;
+  let header: RecordingHeader | null = null;
+  try {
+    header = JSON.parse(lines[0]) as RecordingHeader;
+  } catch {
+    // Checked below.
+  }
+  // Without its header (cut off, or damaged) a recording cannot be laid out at all.
+  if (!(header && header.cols > 0 && header.rows > 0)) throw new ApiError(0, '', 'terminal.recording_damaged');
   const events: RecordingEvent[] = [];
   for (let index = 1; index < lines.length; index++) {
     if (!lines[index]) continue;
