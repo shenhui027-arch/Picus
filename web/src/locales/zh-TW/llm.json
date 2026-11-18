@@ -106,7 +106,7 @@
     "maxOutputTip": "一次回答最多生成的 token 數，思考也算在內。寫得太小，長的回答（如調查報告）會被截斷；留空時用服務自己的預設值。",
     "maxOutputCapped": "超過視窗的一半，傳送時按 {{value}}",
     "presets": "{{label}}常用值",
-    "advanced": "高階",
+    "advanced": "進階",
     "prefixCheck": "思考字首檢查",
     "prefixCheckTip": "部分 Anthropic 模型會校驗回傳的思考之前的內容有沒有改動。開啟後，同一次執行裡工具列表保持不變，已發出的工具結果不再壓縮。",
     "prefixCatalog": "預設（{{state}}）",
@@ -260,7 +260,7 @@
       "previous": "新模型建完並切換之前，檢索和新匯入的內容仍會發送到原來的 {{host}}；要立即停止，停用原模型"
     },
     "advanced": {
-      "title": "高階",
+      "title": "進階",
       "dimensions": "維度",
       "dimensionsTip": "向量的長度，留空由模型決定；只有支援指定維度的模型才能填",
       "auto": "自動",

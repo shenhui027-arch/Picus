@@ -12,7 +12,7 @@ import { useUpdateUser, useUsers, type Role, type UserRow } from './api';
 import { nameOf, TableSkeleton } from './parts';
 import { PasswordDialog, UserDialog } from './UserDialogs';
 
-export const roleTone: Record<Role, Tone> = { admin: 'accent', operator: 'info', viewer: 'neutral' };
+const roleTone: Record<Role, Tone> = { admin: 'accent', operator: 'info', viewer: 'neutral' };
 
 type Pending = { kind: 'edit' | 'password' | 'disable'; user: UserRow } | { kind: 'create' };
 
@@ -52,6 +52,12 @@ export function UsersSection() {
         {users.isError && (
           <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void users.refetch()}>{t('retry')}</Button>}>{users.error.message}</EmptyState>
         )}
+        {users.data && bindings.isError && (
+          <p role="alert" className="ui-reveal flex items-center gap-2 border-b border-panel-2 px-4 py-2 text-[13px] text-bad">
+            {t('bindingsFailed')}
+            <Button size="sm" variant="ghost" disabled={bindings.isFetching} onClick={() => void bindings.refetch()}>{t('retry')}</Button>
+          </p>
+        )}
         {users.data && (
           <Table className="page-enter min-w-[760px]">
             <THead>
@@ -71,7 +77,7 @@ export function UsersSection() {
                   user={user}
                   self={user.id === me.data?.id}
                   arriving={isNew(user.id)}
-                  bindings={bindings.data?.items.filter(binding => binding.user_id === user.id) ?? []}
+                  bindings={bindings.data?.items.filter(binding => binding.user_id === user.id)}
                   onUnbind={binding => { setUnbound(binding); setUnbinding(binding); }}
                   onAction={kind => (kind === 'enable' ? setDisabled(user, false) : open({ kind, user }))}
                 />
@@ -119,7 +125,8 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
   user: UserRow;
   self: boolean;
   arriving: boolean;
-  bindings: Binding[];
+  /** Undefined while they are loading or could not be read: the cell stays empty rather than claim there are none. */
+  bindings: Binding[] | undefined;
   onUnbind: (binding: Binding) => void;
   onAction: (kind: 'edit' | 'password' | 'disable' | 'enable') => void;
 }) {
@@ -145,12 +152,12 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
       <Td className={faded}><Badge tone={roleTone[user.role]}>{t(`roles.${user.role}.name`)}</Badge></Td>
       <Td className={faded}>
         <span className="flex flex-wrap items-center gap-1">
-          {bindings.map(binding => (
+          {bindings?.map(binding => (
             <Tooltip key={binding.id} content={binding.im_name}>
               <span tabIndex={0} className="inline-flex"><Badge>{t(`imbot:platform.${binding.platform}`)}</Badge></span>
             </Tooltip>
           ))}
-          {bindings.length === 0 && <span className="text-dim">—</span>}
+          {bindings?.length === 0 && <span className="text-dim">—</span>}
         </span>
       </Td>
       <Td className={faded}>
@@ -194,7 +201,7 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
             <SelfLocked self={self}>
               <DropdownMenuItem disabled={self} onSelect={() => onAction(user.disabled ? 'enable' : 'disable')}>{user.disabled ? t('menu.enable') : t('menu.disable')}</DropdownMenuItem>
             </SelfLocked>
-            {bindings.map(binding => (
+            {bindings?.map(binding => (
               <DropdownMenuItem key={binding.id} onSelect={() => onUnbind(binding)}>{t('menu.unbindIm', { platform: t(`imbot:platform.${binding.platform}`) })}</DropdownMenuItem>
             ))}
           </DropdownMenuContent>

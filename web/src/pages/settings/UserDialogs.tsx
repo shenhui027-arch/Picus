@@ -14,8 +14,10 @@ const fieldOf: Record<string, 'username' | 'display_name' | 'role' | 'password'>
   'users.reserved_username': 'username',
   'users.invalid_username': 'username',
   'users.display_name_too_long': 'display_name',
+  'users.invalid_display_name': 'display_name',
   'users.invalid_role': 'role',
   'users.last_admin': 'role',
+  'users.password_factory': 'password',
   'auth.password_too_short': 'password',
   'auth.password_too_long': 'password',
 };
@@ -61,13 +63,13 @@ function CreateForm({ onDone }: { onDone: () => void }) {
     <form onSubmit={submit} autoComplete="off" className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('form.username')} error={errors.of('username')}>
-          {control => <Input {...control} autoFocus required maxLength={64} value={username} onChange={e => { setUsername(e.target.value); create.reset(); }} spellCheck={false} className="font-mono" />}
+          {control => <Input {...control} data-autofocus required maxLength={64} value={username} onChange={e => { setUsername(e.target.value); create.reset(); }} spellCheck={false} className="font-mono" />}
         </Field>
         <Field label={t('form.displayName')} error={errors.of('display_name')}>
-          {control => <Input {...control} maxLength={64} value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder={username} />}
+          {control => <Input {...control} maxLength={64} value={displayName} onChange={e => { setDisplayName(e.target.value); create.reset(); }} placeholder={username} />}
         </Field>
       </div>
-      <RoleField value={role} onChange={setRole} error={errors.of('role')} />
+      <RoleField value={role} onChange={value => { setRole(value); create.reset(); }} error={errors.of('role')} />
       <PasswordField label={t('form.temporaryPassword')} value={password} onChange={value => { setPassword(value); create.reset(); }} error={errors.of('password')} />
       <FormError message={errors.rest} />
       <DialogFooter>
@@ -102,7 +104,7 @@ function EditForm({ user, self, onDone }: { user: UserRow; self: boolean; onDone
   return (
     <form onSubmit={submit} autoComplete="off" className="flex flex-col gap-3">
       <Field label={t('form.displayName')} error={errors.of('display_name')}>
-        {control => <Input {...control} autoFocus maxLength={64} value={displayName} onChange={e => { setDisplayName(e.target.value); update.reset(); }} placeholder={user.username} />}
+        {control => <Input {...control} data-autofocus maxLength={64} value={displayName} onChange={e => { setDisplayName(e.target.value); update.reset(); }} placeholder={user.username} />}
       </Field>
       <RoleField value={role} onChange={value => { setRole(value); update.reset(); }} error={errors.of('role')} locked={self} />
       <FormError message={errors.rest} />

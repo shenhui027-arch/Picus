@@ -11,7 +11,8 @@
     "created": "建立",
     "reopened": "再次觸發",
     "resolved": "恢復",
-    "test": "測試"
+    "test": "測試",
+    "workflow": "工作流"
   },
   "status": {
     "pending": "等待",
@@ -74,10 +75,11 @@
     "cancel": "取消",
     "imbotPlatform": "平台",
     "imbotChat": "會話",
-    "imbotBound": "所有已繫結的人（私聊）",
+    "imbotBound": "所有已綁定的人（私聊）",
     "imbotKeep": "留空表示不改（當前：{{target}}）",
     "imbotNoPlatform": "還沒有啟用的 IM 平台，請先在「IM 機器人」裡啟用",
-    "imbotNoChats": "把機器人拉進群並 @ 它一次後，群會出現在這裡"
+    "imbotNoChats": "把機器人拉進群並 @ 它一次後，群會出現在這裡",
+    "imbotFailed": "IM 平台或會話讀取失敗"
   },
   "deliveries": {
     "title": "最近傳送",
@@ -111,6 +113,6 @@
   },
   "target": {
     "group": "群",
-    "bound": "所有已繫結的人"
+    "bound": "所有已綁定的人"
   }
 }

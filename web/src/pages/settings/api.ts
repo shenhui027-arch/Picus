@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { ComponentStatus, User } from '../../lib/session';
 
@@ -31,15 +31,20 @@ export function useUsers() {
   return useQuery({ queryKey: usersKey, queryFn: () => api<List<UserRow>>('/users'), retry: false });
 }
 
-/** Puts the row the server answered with into the cached list at once, so the table changes in place rather than reloading. */
-function useUsersMutation<Input, Output>(request: (input: Input) => Promise<Output>, apply?: (items: UserRow[], output: Output, input: Input) => UserRow[]) {
+/**
+ * Puts the row the server answered with into the cached list at once, so the table changes in place rather than reloading.
+ * `related` are other queries the change shows in, refetched with the list.
+ */
+function useUsersMutation<Input, Output>(
+  request: (input: Input) => Promise<Output>, apply?: (items: UserRow[], output: Output, input: Input) => UserRow[], related: QueryKey[] = [],
+) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: request,
     onSuccess: (output, input) => {
       if (apply) client.setQueryData<List<UserRow>>(usersKey, data => (data ? { items: apply(data.items, output, input), total: data.total } : data));
     },
-    onSettled: () => client.invalidateQueries({ queryKey: usersKey }),
+    onSettled: () => Promise.all([usersKey, ...related].map(queryKey => client.invalidateQueries({ queryKey }))),
   });
 }
 
@@ -48,8 +53,9 @@ const replace = (items: UserRow[], row: UserRow) => items.map(item => (item.id =
 export const useCreateUser = () =>
   useUsersMutation((input: { username: string; display_name: string; role: Role; password: string }) => api<UserRow>('/users', { method: 'POST', body: input }), (items, row) => [...items, row]);
 
+/** Disabling an account removes its IM bindings; a new display name of one's own shows in the shell. */
 export const useUpdateUser = () =>
-  useUsersMutation(({ id, ...patch }: UserPatch & { id: number }) => api<UserRow>(`/users/${id}`, { method: 'PATCH', body: patch }), replace);
+  useUsersMutation(({ id, ...patch }: UserPatch & { id: number }) => api<UserRow>(`/users/${id}`, { method: 'PATCH', body: patch }), replace, [['imbot', 'bindings'], ['me']]);
 
 /** Every session of the user ends; the next sign-in asks for a new password. */
 export const useResetPassword = () =>

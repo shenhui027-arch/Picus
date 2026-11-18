@@ -1,5 +1,4 @@
 {
-  "title": "IM 機器人",
   "listLabel": "IM 平台",
   "platform": {
     "feishu": "飛書",
@@ -20,8 +19,8 @@
     "protocol": "平台的應答格式不對",
     "credentials_lost": "已儲存的憑據解不開",
     "incomplete": "配置沒有填完整",
-    "no_stream": "這個平台沒有長連線，請改用 HTTP 回撥",
-    "stream_official_only": "長連線只能連線飛書官方地址；自定義介面地址請改用 HTTP 回撥"
+    "no_stream": "這個平台沒有長連線，請改用 HTTP 回呼",
+    "stream_official_only": "長連線只能連線飛書官方地址；自定義介面地址請改用 HTTP 回呼"
   },
   "loading": "正在讀取 IM 機器人",
   "failed": "IM 機器人讀取失敗",
@@ -31,14 +30,14 @@
   "credentialsLost": "已儲存的憑據用當前主金鑰解不開，請重新填寫金鑰後儲存",
   "secretKept": "已儲存，留空則保留",
   "secretRetype": "需要重新填寫",
-  "scopeTip": "群聊裡的提問按只讀角色查詢，回答對群內所有人可見；私聊按提問者自己的角色",
-  "streamOfficialTip": "長連線只連線飛書官方地址；私有化部署或自定義介面地址請用 HTTP 回撥",
+  "scopeTip": "群聊裡的提問按唯讀角色查詢，回答對群內所有人可見；私聊按提問者自己的角色",
+  "streamOfficialTip": "長連線只連線飛書官方地址；私有化部署或自定義介面地址請用 HTTP 回呼",
   "baseUrlTip": "必須是 https。改了介面地址或應用 ID，需要重新填寫金鑰",
   "appChangeTitle": "更換 {{platform}} 的應用 ID？",
-  "appChangeBody": "儲存後會清空這個平台上的全部 IM 繫結和已記錄的群，所有人需要重新繫結。",
+  "appChangeBody": "儲存後會清空這個平台上的全部 IM 綁定和已記錄的群，所有人需要重新綁定。",
   "field": {
     "mode": "接入方式",
-    "callbackUrl": "回撥地址",
+    "callbackUrl": "回呼地址",
     "base_url": "介面地址",
     "language": "機器人語言",
     "feishu": {
@@ -63,14 +62,14 @@
   },
   "mode": {
     "stream": "長連線",
-    "callback": "HTTP 回撥"
+    "callback": "HTTP 回呼"
   },
-  "robotCodePlaceholder": "默認同 AppKey",
+  "robotCodePlaceholder": "預設同 AppKey",
   "cardTemplateTip": "沒有模板時，卡片以文本發出，不能在 IM 裡點按鈕",
-  "wecomTip": "企業微信自建應用沒有長連線，只能用 HTTP 回撥，平台需要能存取到這個地址",
-  "needsPublicUrl": "要先在 application.yaml 裡設定 server.public_url，才能生成回撥地址",
+  "wecomTip": "企業微信自建應用沒有長連線，只能用 HTTP 回呼，平台需要能存取到這個地址",
+  "needsPublicUrl": "要先在 application.yaml 裡設定 server.public_url，才能生成回呼地址",
   "languageTip": "機器人在 IM 裡回覆所用的語言",
-  "advanced": "高階",
+  "advanced": "進階",
   "copy": "複製",
   "copyFailed": "複製失敗，請手動選中複製",
   "test": "測試連線",
@@ -78,20 +77,20 @@
   "save": "儲存",
   "saved": "已儲存",
   "bind": {
-    "title": "繫結 IM",
-    "loading": "正在讀取繫結",
-    "failed": "繫結讀取失敗",
-    "empty": "在 IM 裡私聊機器人傳送「繫結」，獲取繫結碼。",
-    "code": "繫結碼",
-    "codePlaceholder": "8 位繫結碼",
+    "title": "綁定 IM",
+    "loading": "正在讀取綁定",
+    "failed": "綁定讀取失敗",
+    "empty": "在 IM 裡私聊機器人傳送「綁定」，獲取綁定碼。",
+    "code": "綁定碼",
+    "codePlaceholder": "8 位綁定碼",
     "lookup": "查詢",
-    "effect": "繫結後，這個 IM 帳號在 IM 裡的操作等同於你本人",
-    "confirm": "確認繫結",
+    "effect": "綁定後，這個 IM 帳號在 IM 裡的操作等同於你本人",
+    "confirm": "確認綁定",
     "cancel": "取消",
-    "done": "已繫結",
+    "done": "已綁定",
     "remove": "解除",
-    "removed": "已解除繫結",
-    "removeTitle": "解除 {{platform}} · {{name}} 的繫結？",
+    "removed": "已解除綁定",
+    "removeTitle": "解除 {{platform}} · {{name}} 的綁定？",
     "removeBody": "解除後，這個 IM 帳號不能再用機器人執行你的操作。"
   }
 }

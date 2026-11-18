@@ -99,7 +99,7 @@
     "emptyIsAll": "不選即全部",
     "interval": "間隔",
     "minutes": "分鐘",
-    "advanced": "高階",
+    "advanced": "進階",
     "maxConcurrent": "併發上限",
     "maxConcurrentTip": "同時未結束的執行最多幾個，1–5，預設 1；超出的執行直接跳過",
     "dedupe": "去重（分鐘）",

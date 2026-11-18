@@ -80,15 +80,22 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
   const canUseGrafana = viaGrafanaKinds.includes(source.kind);
   const [via, setVia] = useState<'direct' | 'grafana'>(source.grafana_uid ? 'grafana' : 'direct');
   const viaGrafana = canUseGrafana && via === 'grafana';
+  const catalog = useGrafanaCatalog(viaGrafana);
+  // A saved choice that Grafana no longer lists cannot be tested or saved: it is picked again.
+  const picked = !!catalog.data?.items.some(entry => entry.kind === source.kind && entry.uid === draft.grafana_uid);
   // The saved secret is kept only while the kind of sign-in and the origin stay the same: it was entered for that scheme and host.
-  const keepsSecret = source.has_secret && !source.secret_unreadable && draft.auth_type === source.auth_type && originOf(draft.url) === originOf(source.url);
+  const origin = originOf(draft.url);
+  const keepsSecret = source.has_secret && !source.secret_unreadable && draft.auth_type === source.auth_type && origin !== null && origin === originOf(source.url);
 
   const change = (patch: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...patch }));
     test.reset();
     save.reset();
   };
-  const sent = (): Draft => (viaGrafana ? { url: '', public_url: '', auth_type: 'none', username: '', secret: '', grafana_uid: draft.grafana_uid } : { ...trimmed(draft), grafana_uid: '' });
+  // No address means not configured, so there is nothing to sign in to either.
+  const sent = (): Draft => (viaGrafana
+    ? { ...unset, grafana_uid: draft.grafana_uid }
+    : draft.url.trim() ? { ...trimmed(draft), grafana_uid: '' } : unset);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     save.mutate({ kind: source.kind, ...sent() }, {
@@ -97,7 +104,10 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
   };
 
   const error = save.error ?? test.error;
-  const errorField = error instanceof ApiError && error.code ? fieldOf[error.code] : undefined;
+  // The server checks the address before the browser address, so with a well-formed address the browser address is the bad one.
+  const errorField = error instanceof ApiError && error.code
+    ? (error.code === 'datasources.invalid_url' && source.kind === 'grafana' && wellFormed(draft.url) ? 'public_url' : fieldOf[error.code])
+    : undefined;
   const fieldError = (field: keyof Draft) => (errorField === field ? error?.message : undefined);
 
   return (
@@ -111,7 +121,7 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
           />
         )}
         {viaGrafana
-          ? <GrafanaPicker key="grafana" kind={source.kind} value={draft.grafana_uid} onChange={uid => change({ grafana_uid: uid })} error={fieldError('grafana_uid')} />
+          ? <GrafanaPicker key="grafana" kind={source.kind} catalog={catalog} value={draft.grafana_uid} onChange={uid => change({ grafana_uid: uid })} error={fieldError('grafana_uid')} />
           : <DirectFields key="direct" source={source} draft={draft} change={change} keepsSecret={keepsSecret} fieldError={fieldError} />}
         <div className="min-h-5" role="status">
           {test.data && (
@@ -124,13 +134,13 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
         <FormError message={errorField ? undefined : error?.message} />
       </div>
       <footer className="sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
-        <Button disabled={test.isPending || (viaGrafana ? !draft.grafana_uid : !draft.url.trim())} onClick={() => test.mutate({ kind: source.kind, ...sent() })}>
+        <Button disabled={test.isPending || (viaGrafana ? !picked : !draft.url.trim())} onClick={() => test.mutate({ kind: source.kind, ...sent() })}>
           {test.isPending && <Spinner />}
           {test.isPending ? t('test.running') : t('test.draft')}
         </Button>
         <span className="flex-1" />
         <Button onClick={onDone}>{t('form.cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={save.isPending || (viaGrafana && !draft.grafana_uid)}>
+        <Button type="submit" variant="primary" disabled={save.isPending || (viaGrafana && !picked)}>
           {save.isPending && <Spinner />}
           {t('form.save')}
         </Button>
@@ -140,15 +150,21 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
 }
 
 /** The Grafana data sources of this kind, to pick the one Picus goes through. */
-function GrafanaPicker({ kind, value, onChange, error }: { kind: SourceKind; value: string; onChange: (uid: string) => void; error?: string }) {
+function GrafanaPicker({ kind, catalog, value, onChange, error }: {
+  kind: SourceKind; catalog: ReturnType<typeof useGrafanaCatalog>; value: string; onChange: (uid: string) => void; error?: string;
+}) {
   const { t } = useTranslation('datasources');
-  const catalog = useGrafanaCatalog(true);
   const entries = catalog.data?.items.filter(entry => entry.kind === kind) ?? [];
   // A saved choice that Grafana no longer lists shows the placeholder, so it is picked again.
   const known = entries.some(entry => entry.uid === value);
   return (
     <div className="ui-reveal">
-    <Field label={t('via.source')} error={error ?? (catalog.isError ? catalog.error.message : undefined)}>
+    <Field label={t('via.source')} error={error ?? (catalog.isError && (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        {catalog.error.message}
+        <Button size="sm" variant="ghost" disabled={catalog.isFetching} onClick={() => void catalog.refetch()}>{t('retry')}</Button>
+      </span>
+    ))}>
       {control => (
         <Select value={known ? value : ''} onValueChange={onChange} disabled={entries.length === 0}>
           <SelectTrigger {...control} data-autofocus>
@@ -182,7 +198,7 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
           )}
         </Field>
         {source.kind === 'grafana' && (
-          <Field label={<span className="inline-flex items-center gap-1">{t('form.publicUrl')}<InfoTip side="right">{t('form.publicUrlTip')}</InfoTip></span>}>
+          <Field label={<span className="inline-flex items-center gap-1">{t('form.publicUrl')}<InfoTip side="right">{t('form.publicUrlTip')}</InfoTip></span>} error={fieldError('public_url')}>
             {control => <Input {...control} value={draft.public_url} onChange={e => change({ public_url: e.target.value })} placeholder="https://grafana.example.com" spellCheck={false} className="font-mono" />}
           </Field>
         )}
@@ -215,13 +231,19 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
   );
 }
 
-/** The scheme and host of an address, or '' when it cannot be read as one. */
-function originOf(address: string): string {
-  try {
-    return new URL(address.trim()).origin.toLowerCase();
-  } catch {
-    return '';
-  }
+/** The scheme and host as written, default port included, the way the server compares them; null when there is none. */
+function originOf(address: string): string | null {
+  const match = /^([a-z][a-z\d+.-]*):\/\/(?:[^@/?#]*@)?([^/?#]*)/i.exec(address.trim());
+  return match ? `${match[1]}://${match[2]}`.toLowerCase() : null;
 }
 
+/** Whether the server takes the address: http or https with a host, and no user, query or fragment. */
+function wellFormed(address: string): boolean {
+  const raw = address.trim();
+  if (!URL.canParse(raw) || /[?#]/.test(raw)) return false;
+  const url = new URL(raw);
+  return (url.protocol === 'http:' || url.protocol === 'https:') && !!url.host && !url.username;
+}
+
+const unset: Draft = { url: '', public_url: '', auth_type: 'none', username: '', secret: '', grafana_uid: '' };
 const trimmed = (draft: Draft): Draft => ({ ...draft, url: draft.url.trim(), public_url: draft.public_url.trim(), username: draft.username.trim() });

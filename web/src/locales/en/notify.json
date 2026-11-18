@@ -11,7 +11,8 @@
     "created": "Created",
     "reopened": "Reopened",
     "resolved": "Resolved",
-    "test": "Test"
+    "test": "Test",
+    "workflow": "Workflow"
   },
   "status": {
     "pending": "Pending",
@@ -77,7 +78,8 @@
     "imbotBound": "Everyone bound (direct message)",
     "imbotKeep": "Leave empty to keep (now: {{target}})",
     "imbotNoPlatform": "No IM platform is enabled yet. Enable one under IM bots first.",
-    "imbotNoChats": "Add the bot to a group and @ it once; the group will show up here"
+    "imbotNoChats": "Add the bot to a group and @ it once; the group will show up here",
+    "imbotFailed": "Could not load IM platforms or chats"
   },
   "deliveries": {
     "title": "Recent deliveries",

@@ -27,6 +27,8 @@ export function BindPanel() {
   const field = useRef<HTMLDivElement>(null);
   const autoLooked = useRef(false);
   const items = mine.data?.items ?? [];
+  // The code stays put while it is being looked up or bound, so the account shown is the one the code binds.
+  const busy = lookup.isPending || bind.isPending;
   const isNew = useArrivals(items.map(item => item.id));
 
   const fail = (message: string) => {
@@ -63,7 +65,7 @@ export function BindPanel() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (code.length === codeLength && !lookup.isPending) find(code);
+    if (code.length === codeLength && !busy) find(code);
   };
 
   const confirm = () =>
@@ -88,9 +90,7 @@ export function BindPanel() {
         <EmptyState tone="bad" title={t('bind.failed')} action={<Button size="sm" onClick={() => void mine.refetch()}>{t('retry')}</Button>}>{mine.error.message}</EmptyState>
       ) : mine.isPending ? (
         <div role="status" aria-label={t('bind.loading')} className="flex flex-col gap-2 px-4 py-3.5"><span className="ui-skeleton h-5 rounded-md" /></div>
-      ) : items.length === 0 ? (
-        <p className="px-4 pt-3.5 text-[13px] leading-5 text-muted">{t('bind.empty')}</p>
-      ) : (
+      ) : items.length === 0 ? null : (
         <ul className="flex flex-col">
           {items.map(item => (
             <li key={item.id} className={`flex h-11 items-center gap-3 border-b border-panel-2 px-4 ${isNew(item.id) ? 'ui-reveal' : ''}`}>
@@ -107,22 +107,24 @@ export function BindPanel() {
       )}
 
       <form onSubmit={submit} className="flex flex-col gap-3 px-4 py-3.5">
+        {mine.data && items.length === 0 && <p className="text-[13px] leading-5 text-muted">{t('bind.empty')}</p>}
         <div className="flex items-center gap-2">
           <div ref={field} className="min-w-0">
             <Input
               aria-label={t('bind.code')}
               aria-invalid={error ? true : undefined}
               value={code}
+              readOnly={busy}
               onChange={event => edit(event.target.value)}
               maxLength={codeLength}
               placeholder={t('bind.codePlaceholder')}
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}
-              className="!w-[168px] font-mono tracking-[0.18em]"
+              className="!w-48 font-mono tracking-[0.18em] placeholder:font-sans placeholder:tracking-normal"
             />
           </div>
-          <Button type="submit" disabled={code.length !== codeLength || lookup.isPending}>
+          <Button type="submit" disabled={code.length !== codeLength || busy}>
             {lookup.isPending && <Spinner />}
             {t('bind.lookup')}
           </Button>
@@ -140,7 +142,7 @@ export function BindPanel() {
                   {bind.isPending && <Spinner />}
                   {t('bind.confirm')}
                 </Button>
-                <Button type="button" size="sm" onClick={() => setCandidate(null)}>{t('bind.cancel')}</Button>
+                <Button type="button" size="sm" disabled={bind.isPending} onClick={() => setCandidate(null)}>{t('bind.cancel')}</Button>
               </div>
             </div>
           )}

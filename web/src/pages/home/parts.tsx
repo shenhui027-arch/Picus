@@ -5,8 +5,8 @@ import { Button, Count, InfoTip, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 
 /**
- * The words for an audit action ("llm.provider.create" → "添加了模型提供方"), shared by the change feed and the
- * audit log; undefined when there are none, so the caller shows the code itself rather than a made-up name.
+ * The words for an audit action in a change-feed sentence ("llm.provider.create" → "添加了模型提供方");
+ * undefined when there are none, so the caller shows the code itself rather than a made-up name.
  */
 export function useAuditActionName(): (action: string) => string | undefined {
   const { t } = useTranslation('home');
