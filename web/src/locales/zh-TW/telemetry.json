@@ -176,8 +176,7 @@
     },
     "device": "裝置",
     "allDevices": "全部裝置",
-    "hostmetricsHint": "主機指標採集預設關閉：用 deploy/compose.hostmetrics.yaml 啟用後這裡會有資料；被管主機的指標將由 Edge 上報。",
-    "noPanels": "還沒有指標面板",
+    "noPanels": "指標資料來源裡沒有主機指標",
     "noData": "這段時間沒有資料",
     "queryTitle": "查詢",
     "queryClose": "關閉查詢",
@@ -189,7 +188,32 @@
       "load": "系統負載（1 分鐘）",
       "disk_usage": "磁碟使用率",
       "disk_io": "磁碟讀寫",
-      "network": "網路吞吐"
+      "network": "網路吞吐",
+      "units_failed": "失敗的服務單元"
+    },
+    "schemaHint": "按 {{schema}} 的指標出圖；主機按指標裡的主機標籤列出",
+    "objectPanels": {
+      "container": {
+        "cpu": "CPU（核）",
+        "memory": "記憶體工作集",
+        "memory_limit": "記憶體占上限",
+        "throttling": "CPU 被限流佔比",
+        "oom": "OOM 次數",
+        "fs_usage": "可寫層用量"
+      },
+      "pod": {
+        "cpu": "CPU（核）",
+        "memory": "記憶體工作集",
+        "memory_limit": "記憶體占上限",
+        "throttling": "CPU 被限流佔比",
+        "restarts": "重啟次數"
+      },
+      "process": {
+        "cpu": "CPU（核）",
+        "memory": "常駐記憶體",
+        "fd_ratio": "檔案描述符占上限",
+        "threads": "執行緒數"
+      }
     }
   },
   "logs": {

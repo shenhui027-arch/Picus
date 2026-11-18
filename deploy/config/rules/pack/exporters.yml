@@ -1,0 +1,178 @@
+# Generic alert rules for metrics your own monitoring already collects: node_exporter (hosts),
+# cAdvisor or the kubelet (containers), kube-state-metrics (pods and workloads) and process-exporter
+# plus node_exporter's systemd collector (processes and units). Picus does not load this file; add it
+# to the Prometheus, Mimir ruler, vmalert or Thanos ruler that evaluates those metrics, and point that
+# Alertmanager at Picus (docs/部署.md). The rules are written per kind of object, not per service, and
+# the thresholds are conservative. A group whose metrics you do not collect never fires.
+groups:
+  - name: picus-pack-host
+    rules:
+      - alert: HostHighCpuUsage
+        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} CPU 使用率过高'
+          description: '{{ $labels.instance }} 的 CPU 使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
+
+      - alert: HostHighMemoryUsage
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 内存使用率过高'
+          description: '{{ $labels.instance }} 的内存使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%。'
+
+      - alert: HostOomKill
+        expr: increase(node_vmstat_oom_kill[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 发生内核 OOM 杀进程'
+          description: '{{ $labels.instance }} 在最近 10 分钟内有 {{ $value | printf "%.0f" }} 次 OOM 杀进程。'
+
+      - alert: HostDiskSpaceLow
+        expr: 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 85
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 空间不足'
+          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 85%。'
+
+      - alert: HostDiskWillFillIn24h
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}[6h], 24 * 3600) < 0
+          and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.4
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 预计 24 小时内写满'
+          description: '按过去 6 小时的趋势，{{ $labels.instance }} 的 {{ $labels.mountpoint }} 将在 24 小时内耗尽。'
+
+      - alert: HostInodesLow
+        expr: 100 * (1 - node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 90
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 的 {{ $labels.mountpoint }} inode 不足'
+          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} inode 已使用 {{ $value | printf "%.1f" }}%。'
+
+      - alert: HostFilesystemReadOnly
+        # Only a mount that went read-only within the hour: one that has always been read-only is not news.
+        expr: node_filesystem_readonly{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs|iso9660"} == 1 and changes(node_filesystem_readonly[1h]) > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 的 {{ $labels.mountpoint }} 变成只读'
+          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }}（{{ $labels.device }}）已只读 5 分钟，写入会失败。'
+
+      - alert: HostNetworkErrors
+        expr: rate(node_network_receive_errs_total[5m]) + rate(node_network_transmit_errs_total[5m]) > 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 网卡 {{ $labels.device }} 持续出错'
+          description: '{{ $labels.instance }} 的 {{ $labels.device }} 每秒 {{ $value | printf "%.1f" }} 个收发错误，已持续 15 分钟。'
+
+      - alert: HostClockSkew
+        expr: abs(node_timex_offset_seconds) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 时钟偏差过大'
+          description: '{{ $labels.instance }} 与时间源相差 {{ $value | printf "%.3f" }} 秒，已持续 10 分钟。'
+
+      - alert: HostFileDescriptorsHigh
+        expr: 100 * node_filefd_allocated / (node_filefd_maximum > 0) > 80
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 文件描述符接近上限'
+          description: '{{ $labels.instance }} 已分配的文件描述符占上限的 {{ $value | printf "%.1f" }}%。'
+
+      - alert: HostConntrackHigh
+        expr: 100 * node_nf_conntrack_entries / (node_nf_conntrack_entries_limit > 0) > 80
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '主机 {{ $labels.instance }} 连接跟踪表接近上限'
+          description: '{{ $labels.instance }} 的 conntrack 表已用 {{ $value | printf "%.1f" }}%，满了会丢新连接。'
+
+  - name: picus-pack-container
+    rules:
+      - alert: ContainerCpuThrottled
+        expr: |
+          100 * sum by (cluster, instance, namespace, pod, container) ((label_replace(rate(container_cpu_cfs_throttled_periods_total{container="",name!=""}[5m]), "container", "$1", "name", "(.+)") or rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])))
+              / (sum by (cluster, instance, namespace, pod, container) ((label_replace(rate(container_cpu_cfs_periods_total{container="",name!=""}[5m]), "container", "$1", "name", "(.+)") or rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m]))) > 0) > 25
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: '容器 {{ $labels.container }} CPU 被限流'
+          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.container }} 有 {{ $value | printf "%.0f" }}% 的调度周期被限流，已持续 15 分钟。'
+
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          100 * sum by (cluster, instance, namespace, pod, container) ((label_replace(container_memory_working_set_bytes{container="",name!=""}, "container", "$1", "name", "(.+)") or container_memory_working_set_bytes{container!="",container!="POD"}))
+              / (max by (cluster, instance, namespace, pod, container) ((label_replace(container_spec_memory_limit_bytes{container="",name!=""}, "container", "$1", "name", "(.+)") or container_spec_memory_limit_bytes{container!="",container!="POD"})) > 0) > 90
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '容器 {{ $labels.container }} 内存接近上限'
+          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.container }} 的工作集已到上限的 {{ $value | printf "%.0f" }}%，再涨会被 OOM 杀掉。'
+
+      - alert: ContainerOomKilled
+        expr: sum by (cluster, instance, namespace, pod, container) ((label_replace(increase(container_oom_events_total{container="",name!=""}[10m]), "container", "$1", "name", "(.+)") or increase(container_oom_events_total{container!="",container!="POD"}[10m]))) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: '容器 {{ $labels.container }} 发生 OOM'
+          description: '{{ $labels.instance }} 上{{ with $labels.pod }} Pod {{ $labels.namespace }}/{{ . }} 的{{ end }}容器 {{ $labels.container }} 最近 10 分钟有 {{ $value | printf "%.0f" }} 次 OOM。'
+
+  - name: picus-pack-pod
+    rules:
+      - alert: PodRestartingRepeatedly
+        expr: increase(kube_pod_container_status_restarts_total[30m]) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: 'Pod {{ $labels.namespace }}/{{ $labels.pod }} 反复重启'
+          description: '容器 {{ $labels.container }} 最近 30 分钟重启了 {{ $value | printf "%.0f" }} 次。'
+
+      - alert: PodLastTerminatedOomKilled
+        # ignoring (reason) pairs on every other label, cluster and uid included, so a pod of the same name elsewhere or before a rebuild does not match.
+        expr: kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1 and ignoring (reason) increase(kube_pod_container_status_restarts_total[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Pod {{ $labels.namespace }}/{{ $labels.pod }} 因内存超限被杀'
+          description: '容器 {{ $labels.container }} 上次终止的原因是 OOMKilled，最近 10 分钟内重启过。'
+
+      - alert: PodNotRunning
+        expr: sum by (cluster, namespace, pod) (kube_pod_status_phase{phase=~"Pending|Unknown"}) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Pod {{ $labels.namespace }}/{{ $labels.pod }} 长时间未运行'
+          description: '{{ $labels.namespace }}/{{ $labels.pod }} 已持续 15 分钟处于 Pending 或 Unknown。'
+
+      - alert: DeploymentReplicasUnavailable
+        expr: kube_deployment_spec_replicas - kube_deployment_status_replicas_available > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: '工作负载 {{ $labels.namespace }}/{{ $labels.deployment }} 副本不足'
+          description: '{{ $labels.namespace }}/{{ $labels.deployment }} 有 {{ $value | printf "%.0f" }} 个副本已持续 15 分钟不可用。'
+
+  - name: picus-pack-process
+    rules:
+      - alert: ProcessFileDescriptorsNearLimit
+        expr: namedprocess_namegroup_worst_fd_ratio > 0.8
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '进程组 {{ $labels.groupname }} 文件描述符接近上限'
+          description: '{{ $labels.instance }} 上 {{ $labels.groupname }} 用掉了上限的 {{ $value | humanizePercentage }}。'
+
+      - alert: SystemdUnitFailed
+        expr: label_replace(node_systemd_unit_state{state="failed"} == 1, "unit", "$1", "name", "(.*)")
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'systemd 单元 {{ $labels.unit }} 失败'
+          description: '{{ $labels.instance }} 上 {{ $labels.unit }} 已处于 failed 状态 5 分钟。'

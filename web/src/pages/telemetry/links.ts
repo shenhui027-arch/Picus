@@ -8,14 +8,14 @@ import { rangePresets } from './common';
 /** A label value as a PromQL / LogQL double-quoted string: JSON's escapes are ones both languages read. */
 export const quoted = (value: string) => JSON.stringify(value);
 
-/**
- * A metrics panel query with `$host` filled in. The panels match with `=~"$host"`, so the value is
- * escaped as a regular expression first (an exact match on that one host), then as a string literal.
- */
-export function withHost(query: string, host: string): string {
-  const pattern = host ? host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\/g, '\\\\').replace(/"/g, '\\"') : '.*';
-  return query.split('$host').join(pattern);
-}
+/** A panel query with `$sel`, the matchers that pick its object, filled in. */
+export const withSelector = (query: string, sel: string) => query.split('$sel').join(sel);
+
+/** `label="value"`, one matcher for `$sel`. */
+export const exactly = (label: string, value: string) => `${label}=${quoted(value)}`;
+
+/** The matcher for one host on the metrics page, or for every host when none is picked. */
+export const hostMatcher = (label: string, host: string) => (host ? exactly(label, host) : `${label}=~".+"`);
 
 /** The metrics page with this PromQL as its ad-hoc query card. `$__rate_interval` is fine: the server fills it in for every range query. */
 export const metricsHref = (query: string) => `/metrics?${new URLSearchParams({ query })}`;
@@ -55,7 +55,3 @@ export function instanceCallsQuery(targets: ServerTarget[]): string {
   });
   return `sum by (client) (${series.join(' or ')})`;
 }
-
-/** CPU use of one machine, the way the metrics page's CPU panel measures it. */
-export const hostCpuQuery = (host: string) =>
-  `100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle",host_name=${quoted(host)}}[5m])) / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name=${quoted(host)}}[5m])))`;

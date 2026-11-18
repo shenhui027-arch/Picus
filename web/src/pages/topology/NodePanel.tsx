@@ -1,4 +1,4 @@
-import type { UseQueryResult } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -6,7 +6,8 @@ import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { Ago, AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { hostCpuQuery, logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
+import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
+import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type PresenceChange, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
@@ -138,11 +139,22 @@ function ContainerFacts({ attrs }: { attrs: Record<string, unknown> }) {
   );
 }
 
+/** A machine's CPU on the metrics page, the way its host panel draws it; '' when the metrics source cannot show this machine. */
+function useHostCpuQuery(deviceId: number | undefined): string {
+  const enabled = deviceId !== undefined;
+  const panels = useQuery({ ...panelsQuery('host'), enabled });
+  const coverage = useQuery({ ...coverageQuery, enabled });
+  const cpu = panels.data?.items.find(panel => panel.id === 'cpu');
+  const target = coverage.data && deviceId !== undefined ? deviceSelector(coverage.data, deviceId, 'host') : undefined;
+  return cpu && target && 'sel' in target ? withSelector(cpu.query, target.sel) : '';
+}
+
 function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
   usePageSubject(subject);
+  const hostCpu = useHostCpuQuery(detail.links.device_id);
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   // An instance a container publishes on the host says which container it runs in.
   const containerId = typeof node.attrs?.container_id === 'string' ? node.attrs.container_id : '';
@@ -158,7 +170,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
   const metrics = detail.links.service
     ? serviceCallsQuery(detail.links.service)
     : detail.links.device_id !== undefined
-      ? hostCpuQuery(node.name)
+      ? hostCpu
       : (node.kind === 'middleware' || node.kind === 'external') && (node.sources ?? []).includes('traces')
         ? serverCallsQuery(node.name)
         : '';

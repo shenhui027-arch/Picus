@@ -1,5 +1,6 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
@@ -8,12 +9,15 @@ import { useMe } from '../../lib/session';
 import { Badge, IconButton, Labels, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tabs, TabsList, TabsTrigger, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
+import { ObjectMetrics } from '../devices/HostMetrics';
+import { exactly } from '../telemetry/links';
+import { coverageQuery } from '../telemetry/metricsApi';
 import { useLogs, usePod, type Container, type PodDetail } from './api';
 import { Age, Conditions, CopyButton, DetailSkeleton, Dot, EventList, Facts, PodStatus, Ratio, Restarts, Section, ViewError, useErrorText } from './parts';
 import { Owner } from './PodsTab';
 import { subjectOf, useDrawer } from './url';
 
-type PodTab = 'overview' | 'containers' | 'events' | 'logs';
+type PodTab = 'overview' | 'metrics' | 'containers' | 'events' | 'logs';
 
 export function PodView({ cluster, namespace, name }: { cluster: number; namespace: string; name: string }) {
   const { t } = useTranslation('kube');
@@ -23,7 +27,7 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
   const role = useMe().data?.role;
   const [denied, setDenied] = useState(false);
   const canLogs = (role === 'admin' || role === 'operator') && !denied;
-  const podTabs: PodTab[] = canLogs ? ['overview', 'containers', 'events', 'logs'] : ['overview', 'containers', 'events'];
+  const podTabs: PodTab[] = canLogs ? ['overview', 'metrics', 'containers', 'events', 'logs'] : ['overview', 'metrics', 'containers', 'events'];
   if (pod.isPending) return <DetailSkeleton />;
   if (pod.isError && !pod.data) return <ViewError error={pod.error} onRetry={() => void pod.refetch()} />;
   const data = pod.data;
@@ -41,6 +45,7 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
         ))}
       </TabsList>
       <TabsPrimitive.Content value="overview" className="page-enter"><PodOverview pod={data} /></TabsPrimitive.Content>
+      <TabsPrimitive.Content value="metrics" className="page-enter px-5 py-4"><PodMetrics pod={data} /></TabsPrimitive.Content>
       <TabsPrimitive.Content value="containers" className="page-enter flex flex-col gap-3 px-5 py-4">
         {containers.length === 0 ? <p className="text-[13px] text-dim">{t('detail.none')}</p> : containers.map(container => <ContainerCard key={`${container.init ? 'init-' : ''}${container.name}`} container={container} />)}
       </TabsPrimitive.Content>
@@ -48,6 +53,20 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
       <TabsPrimitive.Content value="logs" className="page-enter flex min-h-0 flex-1 flex-col"><LogsView cluster={cluster} pod={data} onDenied={() => { setDenied(true); setTab('overview'); }} /></TabsPrimitive.Content>
     </Tabs>
   );
+}
+
+/** The pod's resource charts over the last hour, from what the metrics source holds for pods. */
+function PodMetrics({ pod }: { pod: PodDetail }) {
+  const { t } = useTranslation('kube');
+  const coverage = useQuery(coverageQuery);
+  // Fixed when the tab opens; reopening the tab moves the hour along.
+  const [range] = useState(() => { const end = Math.floor(Date.now() / 1000); return { start: end - 3600, end }; });
+  const status = coverage.data && (coverage.data.objects.find(item => item.object === 'pod')?.status ?? (coverage.data.error ? 'failed' : 'absent'));
+  const target = coverage.isError ? { unshown: 'failed' as const }
+    : !status ? undefined
+    : status === 'available' ? { sel: `${exactly('namespace', pod.namespace)},${exactly('pod', pod.name)}` }
+    : { unshown: status };
+  return <ObjectMetrics object="pod" title={t('pod.metrics')} target={target} range={range} onRetry={() => void coverage.refetch()} />;
 }
 
 function PodOverview({ pod }: { pod: PodDetail }) {
