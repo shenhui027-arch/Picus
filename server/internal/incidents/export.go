@@ -87,6 +87,10 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text s
 	if inc.Status != StatusFiring && inc.Status != StatusAcknowledged {
 		return nil
 	}
+	// Not the alerts ending it: the episode does not tell how long the condition lasts.
+	if err := endEpisode(ctx, tx, id, time.Time{}, endedByManual); err != nil {
+		return err
+	}
 	if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
 		return err
 	}
