@@ -370,19 +370,18 @@ func (m *Module) openSteering(reportID int64) *agent.Steering {
 	return s.steering
 }
 
-// closeSteering stops taking clues for the report and returns every clue passed to its run, each as
-// it came (who, when, what), and those of them the run never took. The run takes clues in the order
-// they came, so those it never took are the last ones passed.
-func (m *Module) closeSteering(reportID int64) (passed, late []SteerNote) {
+// closeSteering stops taking clues for the report and returns those its run never took, as they
+// came (who, when, what). The run takes clues in order, so these are the last ones passed.
+func (m *Module) closeSteering(reportID int64) []SteerNote {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.steering[reportID]
 	delete(m.steering, reportID)
 	if s == nil {
-		return nil, nil
+		return nil
 	}
 	untaken := s.steering.Close()
-	return s.notes, slices.Clone(s.notes[len(s.notes)-min(len(untaken), len(s.notes)):])
+	return slices.Clone(s.notes[len(s.notes)-min(len(untaken), len(s.notes)):])
 }
 
 // addSteer passes a clue to the run of the report; false when none is going on here.
@@ -455,8 +454,7 @@ func (m *Module) queueNext(ctx context.Context) {
 func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	started := time.Now()
 	var f finished
-	// The clues passed to the run, and those of them that came after it last asked the model.
-	var passed, late []SteerNote
+	var late []SteerNote
 	defer func() {
 		if f.runID == nil {
 			f.durationMS = time.Since(started).Milliseconds()
@@ -464,7 +462,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
 		if cause := retryCause(f.outcome, ctx.Err() != nil); cause != "" {
-			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, f.runID, passed)
+			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, f.runID)
 			if err != nil {
 				m.log.Error("queue investigation again", "report", reportID, "error", err)
 			}
@@ -584,7 +582,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	defer m.follow(reportID, agent.Event{}, true)
 	steering := m.openSteering(reportID)
 	defer func() {
-		passed, late = m.closeSteering(reportID)
+		late = m.closeSteering(reportID)
 	}()
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
 		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})

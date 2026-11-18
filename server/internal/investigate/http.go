@@ -47,8 +47,8 @@ func (m *Module) Register(r *httpapi.Router) {
 	}
 }
 
-// steer adds a clue to a running investigation: its run takes it after the current tool calls,
-// before it asks the model again. 409 when the investigation is not running here.
+// steer stores a clue for a running or retrying investigation and passes it to the current run,
+// if there is one here. That run takes it before it asks the model again.
 func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := idParam(w, r.PathValue("id"), "investigate.not_found", "报告不存在")
 	if !ok {
@@ -71,24 +71,20 @@ func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 		who = user.Username
 	}
 	note := SteerNote{At: time.Now(), Who: who, Text: content}
-	if !m.addSteer(id, note) {
-		// Waiting to be tried again: the next attempt starts with it, within bounds.
-		kept, full, err := m.keepSteer(r.Context(), id, note)
-		switch {
-		case err != nil:
-			httpapi.Fail(m.log, w, r, err)
-		case kept:
-			w.WriteHeader(http.StatusAccepted)
-		case full:
-			httpapi.WriteErrorParams(w, http.StatusConflict, "investigate.steer_full",
-				fmt.Sprintf("等待重试的调查最多保留 %d 条、共 %d 字的补充线索，已经放不下这条了", maxSteerNotes, maxSteerNoteRunes),
-				map[string]any{"max": maxSteerNotes, "chars": maxSteerNoteRunes})
-		default:
-			httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.not_running", "这份调查现在没有在进行，不能补充线索")
-		}
-		return
+	kept, full, err := m.keepSteer(r.Context(), id, note)
+	switch {
+	case err != nil:
+		httpapi.Fail(m.log, w, r, err)
+	case kept:
+		m.addSteer(id, note)
+		w.WriteHeader(http.StatusAccepted)
+	case full:
+		httpapi.WriteErrorParams(w, http.StatusConflict, "investigate.steer_full",
+			fmt.Sprintf("这份调查最多保留 %d 条、共 %d 字的补充线索，已经放不下这条了", maxSteerNotes, maxSteerNoteRunes),
+			map[string]any{"max": maxSteerNotes, "chars": maxSteerNoteRunes})
+	default:
+		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.not_running", "这份调查现在没有在进行，不能补充线索")
 	}
-	w.WriteHeader(http.StatusAccepted)
 }
 
 func idParam(w http.ResponseWriter, raw, code, message string) (int64, bool) {
