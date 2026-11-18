@@ -16,6 +16,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
+	"picus/internal/redact"
 )
 
 // Reading a source's code at a version while analysis runs: one file's lines, one directory, a
@@ -102,6 +103,7 @@ type fileAnswer struct {
 	Size       int64  `json:"size"`
 	StartLine  int    `json:"start_line"`
 	EndLine    int    `json:"end_line"`
+	Offset     int    `json:"offset,omitempty"` // actual byte offset after aligning to a UTF-8 boundary
 	Text       string `json:"text"`
 	NextLine   int    `json:"next_line,omitempty"`   // 0 at eof
 	NextOffset int    `json:"next_offset,omitempty"` // >0: next_line continues the line cut here
@@ -113,7 +115,7 @@ type fileAnswer struct {
 
 // sliceLines cuts the answer out of a file's text. It is the whole of the line logic: the handler
 // only fetches and fills in the rest.
-func sliceLines(data []byte, line, offset, maxLines, maxBytes int) (text string, start, end, nextLine, nextOffset int, eof bool) {
+func sliceLines(data []byte, line, offset, maxLines, maxBytes int, actualOffset ...*int) (text string, start, end, nextLine, nextOffset int, eof bool) {
 	for n := 1; n < line; n++ {
 		i := bytes.IndexByte(data, '\n')
 		if i < 0 {
@@ -129,9 +131,16 @@ func sliceLines(data []byte, line, offset, maxLines, maxBytes int) (text string,
 			stop = pos + i + 1
 		}
 		if n == line {
-			begin = min(offset, stop)
+			lineEnd := stop
+			if data[stop-1] == '\n' {
+				lineEnd--
+			}
+			begin = min(offset, lineEnd)
 			for begin < stop && !utf8.RuneStart(data[begin]) {
 				begin++
+			}
+			if len(actualOffset) > 0 {
+				*actualOffset[0] = begin
 			}
 		}
 		if stop-begin > maxBytes {
@@ -200,15 +209,18 @@ func (m *Module) repoFile(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		answer.TooLarge = true
 	} else if text, ok := repoText(blob.Data); !ok {
 		answer.TooLarge, answer.Binary = true, true
-	} else if full {
-		answer.Text, answer.EOF = text, true
-		answer.EndLine = strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
 	} else {
-		answer.Text, answer.StartLine, answer.EndLine, answer.NextLine, answer.NextOffset, answer.EOF =
-			sliceLines([]byte(text), line, offset, min(lines, readLinesMax), min(size, readBytesMax))
-		if answer.Text == "" && answer.NextLine == line {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.repo_read_invalid", "bytes 不足以容纳当前位置的一个 UTF-8 字符")
-			return
+		text = redact.Source(r.Context(), text)
+		if full {
+			answer.Text, answer.EOF = text, true
+			answer.EndLine = strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
+		} else {
+			answer.Text, answer.StartLine, answer.EndLine, answer.NextLine, answer.NextOffset, answer.EOF =
+				sliceLines([]byte(text), line, offset, min(lines, readLinesMax), min(size, readBytesMax), &answer.Offset)
+			if answer.Text == "" && answer.NextLine == line {
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.repo_read_invalid", "bytes 不足以容纳当前位置的一个 UTF-8 字符")
+				return
+			}
 		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, answer)
@@ -372,6 +384,7 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 			answer.Binary++
 			return nil
 		}
+		source, masked := text, ""
 		start, lastLine := len(answer.Matches), 0
 		if p == from {
 			lastLine = fromLine
@@ -381,6 +394,7 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 				answer.Matches = answer.Matches[:start]
 				return err
 			}
+			offset := len(source) - len(text)
 			var line string
 			line, text, _ = strings.Cut(text, "\n")
 			if n <= lastLine {
@@ -394,6 +408,10 @@ func (m *Module) repoSearch(w http.ResponseWriter, r *http.Request, _ auth.User)
 				answer.PerFileCut++
 				break
 			}
+			if masked == "" {
+				masked = redact.Source(ctx, source)
+			}
+			line = masked[offset : offset+len(line)]
 			cut := len(line) > searchLineBytes
 			if cut {
 				end := searchLineBytes

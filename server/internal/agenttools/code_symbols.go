@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/redact"
 )
 
 const (
@@ -26,7 +28,7 @@ const symbolSchema = `{
     "name": {"type": "string", "description": "只填符号名，区分大小写，不带包名、类名或括号。"},
     "repo": {"type": "string", "description": "仓库来源名，省略时查所有已有图谱的来源。"},
     "path": {"type": "string", "description": "只查此路径前缀下的文件。"},
-    "rev": {"type": "string", "description": "标签、分支或完整提交号，省略时查来源当前图谱。"},
+    "rev": {"type": "string", "description": "标签、分支或完整提交号，省略时查在用版本的图谱。"},
     "limit": {"type": "integer", "minimum": 1, "maximum": %d, "description": "合计最多返回多少条，默认 %d，上限 %d。"}
   },
   "required": ["name"]
@@ -37,7 +39,7 @@ func (t *toolset) findDefinition() agent.Tool {
 		brief("已知函数或类型名时，查代码图谱中的定义位置和声明。"),
 		"按名字查代码图谱中的声明，返回仓库、完整提交号、路径、行号、符号和声明行。"+
 			"日志或堆栈给出名字时，用 name 定位定义，有同名声明时按 repo 和 path 缩小范围，再用 read_code 看上下文。"+
-			"省略 repo 时查已有图谱的来源；显式指定 rev 时只查这个版本的图谱。limit 默认 10、上限 50。图谱里没找到时，可以用 search_code 按代码原文找。",
+			"省略 repo 时只查各来源的图谱位置，指定 repo 可读签名。显式指定 rev 时只查这个版本的图谱。limit 默认 10、上限 50。图谱里没找到时，可以用 search_code 按代码原文找。",
 		fmt.Sprintf(symbolSchema, 50, defaultDefinitionLimit, 50), t.runDefinition)
 }
 
@@ -50,7 +52,7 @@ func (t *toolset) findReferences() agent.Tool {
 		brief("按名字查图谱，定位符号名出现在哪些代码行。"),
 		"按名字查代码图谱，返回每次出现的仓库、完整提交号、路径、行号、所在符号和行文本。"+
 			"查配置项或符号名的使用位置时，填 name，有目标范围时可按 repo 和 path 筛选。"+
-			symbolNote+"省略 repo 时查已有图谱的来源；显式指定 rev 时只查这个版本的图谱。limit 默认 30、上限 200。",
+			symbolNote+"省略 repo 时只查各来源的图谱位置，指定 repo 可读行文本。显式指定 rev 时只查这个版本的图谱。limit 默认 30、上限 200。",
 		fmt.Sprintf(symbolSchema, 200, defaultReferenceLimit, 200), t.runReferences)
 }
 
@@ -121,7 +123,11 @@ func (t *toolset) symbolQuery(ctx context.Context, user auth.User, raw json.RawM
 			limit = min(limit, 50)
 		}
 	}
-	q := url.Values{"name": {a.Name}, "path": {a.Path}, "rev": {a.Rev}, "limit": {strconv.Itoa(limit)}, "lines": {"1"}}
+	q := url.Values{"name": {a.Name}, "path": {a.Path}, "rev": {a.Rev}, "limit": {strconv.Itoa(limit)}}
+	if a.Repo != "" {
+		q.Set("lines", "1")
+		ctx = redact.WithSource(ctx)
+	}
 	type hit = struct {
 		Repo      string `json:"repo"`
 		Commit    string `json:"commit"`
@@ -136,34 +142,53 @@ func (t *toolset) symbolQuery(ctx context.Context, user auth.User, raw json.RawM
 		Link      string `json:"link"`
 		Ref       string `json:"ref"`
 	}
+	type failure = struct {
+		Repo   string `json:"repo"`
+		Reason string `json:"reason"`
+	}
 	out := struct {
-		Name        string `json:"name"`
-		Hits        []hit  `json:"hits"`
-		Returned    int    `json:"returned"`
-		Truncated   bool   `json:"truncated"`
-		SourceError string `json:"source_error,omitempty"`
-		Note        string `json:"note,omitempty"`
+		Name        string    `json:"name"`
+		Hits        []hit     `json:"hits"`
+		Returned    int       `json:"returned"`
+		Truncated   bool      `json:"truncated"`
+		SourceError string    `json:"source_error,omitempty"`
+		Failures    []failure `json:"failures,omitempty"`
+		Note        string    `json:"note,omitempty"`
 	}{Name: a.Name, Hits: []hit{}}
 	kind := "定义"
 	if endpoint == "references" {
 		kind, out.Note = "引用", symbolNote
 	}
-	queried, failed := 0, 0
-	var firstErr error
-	var firstFailedRepo string
-	for _, src := range repos.Items {
+	if a.Repo == "" {
+		out.Note += "指定 repo 再查可得到签名和行文本。"
+	}
+	queried := 0
+	for i, src := range repos.Items {
+		if a.Repo == "" && src.GraphCommit == "" && user.Can("admin") {
+			continue
+		}
 		base := fmt.Sprintf("/api/v1/knowledge/repos/%d/graph", src.ID)
+		queryCtx, cancel := ctx, func() {}
+		if deadline, ok := ctx.Deadline(); a.Repo == "" && ok {
+			// Leave a share of the remaining time for replying, even if a source is slow.
+			queryCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(repos.Items)-i+1))
+		}
+		q.Set("rev", a.Rev)
 		var err error
 		if a.Repo == "" && src.GraphCommit == "" {
-			if user.Can("admin") {
+			// The viewer's repository list does not contain graph_commit. Pin the version
+			// resolved by coverage so the position query uses the same commit.
+			var coverage struct {
+				Commit string `json:"commit"`
+			}
+			err = t.get(queryCtx, user, base, url.Values{"rev": {a.Rev}}, &coverage)
+			var route *routeError
+			if errors.As(err, &route) && route.code == "knowledge.graph_not_built" && route.params["graph_commit"] == nil {
+				cancel()
 				continue
 			}
-			// The viewer's repository list does not contain graph_commit.
-			var coverage json.RawMessage
-			err = t.get(ctx, user, base, nil, &coverage)
-			var route *routeError
-			if errors.As(err, &route) && route.code == "knowledge.graph_not_built" {
-				continue
+			if coverage.Commit != "" {
+				q.Set("rev", coverage.Commit)
 			}
 		}
 		var resp struct {
@@ -189,16 +214,14 @@ func (t *toolset) symbolQuery(ctx context.Context, user auth.User, raw json.RawM
 			} `json:"references"`
 		}
 		if err == nil {
-			err = t.get(ctx, user, base+"/"+endpoint, q, &resp)
+			err = t.get(queryCtx, user, base+"/"+endpoint, q, &resp)
 		}
+		cancel()
 		if err != nil {
 			if a.Repo != "" || ctx.Err() != nil {
 				return agent.ToolResult{}, err
 			}
-			failed++
-			if firstErr == nil {
-				firstErr, firstFailedRepo = err, src.Name
-			}
+			out.Failures = append(out.Failures, failure{Repo: src.Name, Reason: clip(err.Error(), maxSnippetRunes)})
 			continue
 		}
 		queried++
@@ -212,14 +235,14 @@ func (t *toolset) symbolQuery(ctx context.Context, user auth.User, raw json.RawM
 				symbol = d.Container + " › " + d.Name
 			}
 			out.Hits = append(out.Hits, hit{Repo: src.Name, Commit: resp.Commit, Path: d.Path, Kind: d.Kind, Symbol: symbol,
-				StartLine: d.StartLine, EndLine: d.EndLine, Signature: clip(d.Signature, maxSnippetRunes),
+				StartLine: d.StartLine, EndLine: d.EndLine, Signature: clip(redact.Source(ctx, d.Signature), maxSnippetRunes),
 				Link: codeLink(src.ID, resp.Commit, d.Path, d.StartLine, d.EndLine),
 				Ref:  codeRef(src.Name, resp.Commit, d.Path, d.StartLine, d.EndLine)})
 		}
 		for _, f := range resp.References {
 			for _, line := range f.Lines {
 				out.Hits = append(out.Hits, hit{Repo: src.Name, Commit: resp.Commit, Path: f.Path, Symbol: line.Symbol,
-					Line: line.Line, Text: clip(line.Text, maxSnippetRunes),
+					Line: line.Line, Text: clip(redact.Source(ctx, line.Text), maxSnippetRunes),
 					Link: codeLink(src.ID, resp.Commit, f.Path, line.Line, line.Line),
 					Ref:  codeRef(src.Name, resp.Commit, f.Path, line.Line, line.Line)})
 			}
@@ -229,15 +252,16 @@ func (t *toolset) symbolQuery(ctx context.Context, user auth.User, raw json.RawM
 			out.Truncated = true
 		}
 	}
-	if queried == 0 {
-		if firstErr != nil {
-			return agent.ToolResult{}, firstErr
-		}
+	failed := len(out.Failures)
+	if queried == 0 && failed == 0 {
 		out.Note += "没有可查询的代码图谱。"
 		return result(out, "没有可查询的代码图谱")
 	}
 	if failed > 0 {
-		out.Note += fmt.Sprintf("%d 个来源查询图谱失败，例如 %s：%s。", failed, clip(firstFailedRepo, maxSnippetRunes), clip(firstErr.Error(), maxSnippetRunes))
+		out.Note += fmt.Sprintf("%d 个来源查询图谱失败。", failed)
+		if queried == 0 {
+			return result(out, fmt.Sprintf("%d 个来源查询图谱失败", failed))
+		}
 	}
 	if out.SourceError != "" {
 		out.Note += "部分源码行未能从 Git 服务读取，仍可查看图谱记录的位置。"

@@ -184,9 +184,9 @@ function GraphLine({ repo }: { repo: Repo }) {
         </ul>
       }
     >
-      <span className="mt-0.5 block w-fit text-xs font-normal leading-[18px] text-muted tabular-nums">
+      <span tabIndex={0} className="mt-0.5 block w-fit text-xs font-normal leading-[18px] text-muted tabular-nums">
         {t('graph.title')} · {t('graph.files')} {formatNumber(s.files)} · {t('graph.symbols')} {formatNumber(s.symbols)} · <span className="font-mono" title={graph.commit}>{shortCommit(graph.commit)}</span>
-        {repo.stats.graph_error && <span aria-hidden className="ml-1 inline-block size-1.5 rounded-full bg-warn align-middle" />}
+        {repo.stats.graph_error && <> · <RepoReason code={repo.stats.graph_error} className="text-warn" /></>}
       </span>
     </Tooltip>
   );

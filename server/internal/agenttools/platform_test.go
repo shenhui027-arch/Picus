@@ -230,7 +230,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"read_knowledge":       {`{"ref":"K7:1@1a2b3c4d5e6f.3","from":1,"offset":0}`},
 		"find_definition":      {`{"name":"Start","repo":"","limit":5}`, `{"name":"Start","repo":"core","path":"pool","rev":"1.0.1"}`},
 		"find_references":      {`{"name":"Start","repo":"","limit":5}`, `{"name":"Start","repo":"core","path":"pool","rev":"1.0.1"}`},
-		"read_code":            {`{"repo":"core","path":"pool/pool.go","rev":"1.0.1","line":10,"lines":50}`},
+		"read_code":            {`{"repo":"core","path":"pool/pool.go","rev":"1.0.1","line":10,"lines":50,"offset":0}`},
 		"search_code":          {`{"repo":"core","query":"exhausted","regex":true,"case_sensitive":true,"path":"pool","lang":"go","rev":"1.0.1","limit":5,"from":"pool/a.go","from_line":3}`},
 		"code_calls":           {`{"repo":"core","name":"Get","path":"pool/pool.go","line":3,"direction":"callers","depth":2,"rev":"1.0.1"}`},
 		"code_imports":         {`{"repo":"core","path":"pool/pool.go","direction":"imported_by","rev":"1.0.1"}`},

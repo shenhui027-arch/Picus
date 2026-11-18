@@ -605,7 +605,7 @@
     "treeTruncated": "This folder has too many entries; only the first are listed",
     "backToRepos": "Repositories",
     "browse": "Browse code",
-    "needsGit": "Code is read live from the Git server when viewed; the Git server must be reachable"
+    "notFound": "No such repository source"
   },
   "graph": {
     "title": "Code graph",
@@ -613,7 +613,6 @@
     "symbols": "Symbols",
     "calls": "Call sites",
     "none": "Not built yet",
-    "languages": "Languages",
     "noCalls": "no call edges"
   }
 }

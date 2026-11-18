@@ -605,7 +605,7 @@
     "treeTruncated": "這個目錄的條目太多，只列出了前一部分",
     "backToRepos": "程式碼儲存庫",
     "browse": "瀏覽程式碼",
-    "needsGit": "程式碼在檢視時從 Git 服務即時讀取，需要能連上 Git 服務"
+    "notFound": "沒有這個程式碼儲存庫來源"
   },
   "graph": {
     "title": "程式碼圖譜",
@@ -613,7 +613,6 @@
     "symbols": "符號",
     "calls": "呼叫點",
     "none": "尚未建圖",
-    "languages": "語言",
     "noCalls": "無呼叫邊"
   }
 }

@@ -20,9 +20,10 @@ func TestCodeToolsReadTheRepository(t *testing.T) {
 	env.startRepoSync()
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	s.Commit("first", map[string]*string{
-		"go.mod":       str("module example.com/shop\n\ngo 1.24\n"),
-		"pool/pool.go": str("package pool\n\nimport \"errors\"\n\nfunc Get() error {\n\treturn errors.New(\"pool exhausted\")\n}\n"),
-		"api/api.go":   str("package api\n\nimport \"example.com/shop/pool\"\n\nfunc Handle() error {\n\treturn pool.Get()\n}\n"),
+		"go.mod":         str("module example.com/shop\n\ngo 1.24\n"),
+		"pool/pool.go":   str("package pool\n\nimport \"errors\"\n\nfunc Get() error {\n\treturn errors.New(\"pool exhausted\")\n}\n"),
+		"api/api.go":     str("package api\n\nimport \"example.com/shop/pool\"\n\nfunc Handle() error {\n\treturn pool.Get()\n}\n"),
+		"deploy/db.yaml": str("db:\n  host: pg\n  password=hunter2-prod\n"),
 	})
 	body, _ := json.Marshal(map[string]any{"name": "shop", "url": s.URL + "/repo.git", "branch": "master"})
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
@@ -62,6 +63,13 @@ func TestCodeToolsReadTheRepository(t *testing.T) {
 	defs := run("find_definition", `{"name":"Handle"}`)
 	if !strings.Contains(defs, `"shop"`) || !strings.Contains(defs, `"api/api.go"`) || !strings.Contains(defs, link) {
 		t.Fatalf("find_definition: %s", defs)
+	}
+	// A credential in the code is masked before the lines are numbered: it never reaches the model.
+	if config := run("read_code", `{"repo":"shop","path":"deploy/db.yaml"}`); strings.Contains(config, "hunter2-prod") || !strings.Contains(config, "host: pg") {
+		t.Fatalf("read_code passed a credential on: %s", config)
+	}
+	if found := run("search_code", `{"repo":"shop","query":"password"}`); strings.Contains(found, "hunter2-prod") {
+		t.Fatalf("search_code passed a credential on: %s", found)
 	}
 	// The report's evidence names the code the finding cites.
 	title, heading, href, ok := agenttools.CodeSource("read_code", read, "pool/pool.go 第 6 行返回 pool exhausted")

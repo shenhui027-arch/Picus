@@ -52,7 +52,14 @@ function TreeDir({ repo, rev, dir, current, depth }: { repo: number; rev: string
 }
 
 function TreeFolder({ repo, rev, path, name, current, depth }: { repo: number; rev: string; path: string; name: string; current: string; depth: number }) {
-  const [open, setOpen] = useState(() => current.startsWith(`${path}/`));
+  const onPath = current.startsWith(`${path}/`);
+  const [open, setOpen] = useState(onPath);
+  // A file opened from elsewhere (a definition in the symbols pane) opens the folders on its way.
+  const [shown, setShown] = useState(current);
+  if (shown !== current) {
+    setShown(current);
+    if (onPath && !open) setOpen(true);
+  }
   return (
     <li>
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`${treeRow} w-full text-left`} style={{ paddingLeft: 8 + depth * 14 }}>
@@ -86,7 +93,8 @@ function FileView({ repo, rev, path, onWord }: { repo: number; rev: string; path
  */
 export function CodePage() {
   const { t } = useTranslation('knowledge');
-  const repo = Number(useParams().id);
+  const id = Number(useParams().id);
+  const repo = Number.isInteger(id) && id > 0 ? id : null;
   const [params, setParams] = useSearchParams();
   const rev = params.get('rev') ?? '';
   const path = params.get('path') ?? '';
@@ -107,7 +115,14 @@ export function CodePage() {
       { replace: true },
     );
 
-  const version = rev && !/^[0-9a-f]{40}$/.test(rev) ? rev : source?.indexed_version || '';
+  const version = rev && !/^[0-9a-f]{7,40}$/.test(rev) ? rev : rev ? '' : source?.indexed_version || '';
+  if (repo === null) {
+    return (
+      <Page>
+        <Panel><EmptyState title={t('code.notFound')} action={<Link to="/knowledge/repos" className={actionLink}>{t('code.backToRepos')}</Link>} /></Panel>
+      </Page>
+    );
+  }
   return (
     <Page>
       <PageHeader
@@ -121,14 +136,14 @@ export function CodePage() {
         }
         actions={<Link to="/knowledge/repos" className={actionLink}>{t('code.backToRepos')}</Link>}
       />
-      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] xl:has-[>aside]:grid-cols-[240px_minmax(0,1fr)_300px] lg:items-start">
+      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] lg:has-[>aside]:grid-cols-[220px_minmax(0,1fr)_260px] xl:has-[>aside]:grid-cols-[240px_minmax(0,1fr)_300px] lg:items-start">
         <Panel className="max-h-[40vh] overflow-y-auto p-1.5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
           <TreeDir repo={repo} rev={rev} dir="" current={path} depth={0} />
         </Panel>
         <Panel className="min-w-0 p-3">
           <FileView repo={repo} rev={rev} path={path} onWord={openSymbol} />
         </Panel>
-        {commit && path && <SymbolsPane at={{ repo, commit, path }} symbol={symbol} onSymbol={openSymbol} />}
+        {file.isSuccess && <SymbolsPane at={{ repo, commit, rev, path }} symbol={symbol} onSymbol={openSymbol} />}
       </div>
     </Page>
   );

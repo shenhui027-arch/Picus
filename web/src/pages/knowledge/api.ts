@@ -805,12 +805,12 @@ export function useCodeFile(repo: number | null, rev: string, path: string) {
   });
 }
 
-/** One directory at a version, fetched when `enabled` (an open folder). */
-export function useCodeTree(repo: number | null, rev: string, dir: string, enabled = true) {
+/** One directory at a version. */
+export function useCodeTree(repo: number | null, rev: string, dir: string) {
   return useQuery({
     queryKey: ['code', repo, 'tree', rev, dir],
     queryFn: () => api<CodeTree>(`/knowledge/repos/${repo}/tree${query({ rev, path: dir })}`),
-    enabled: repo !== null && enabled,
+    enabled: repo !== null,
     staleTime: Infinity,
     retry: false,
   });

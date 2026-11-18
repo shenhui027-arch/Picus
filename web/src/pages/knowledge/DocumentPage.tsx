@@ -85,7 +85,7 @@ export function DocumentPage() {
               ? <Link to={`/incidents/${data.incident_id}`} className={actionLink}>{t('document.fromReport', { id: data.report_id })}</Link>
               : <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>)}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
-            {canDelete && <Button onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
+            {canDelete && data.type !== 'code' && <Button onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
           </div>
         }
       />

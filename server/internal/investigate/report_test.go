@@ -304,7 +304,7 @@ func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
 		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2"},
 		{ID: 3, Kind: agent.StepTool, Name: "search_knowledge", Status: agent.StepOK, Ref: "E3"},
 	}
-	want := "根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
+	want := "根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
 	for _, ref := range []string{"E1", "E3"} {
 		raw := args(map[string]any{"evidence": evidence(1, ref, "文档中的步骤，仅供参考")})
 		if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), want) {
@@ -353,7 +353,7 @@ func TestPagedKnowledgeEvidenceUsesItsOrigin(t *testing.T) {
 		agent.Step{ID: 16, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E5", Arguments: json.RawMessage(`{"ref":"E4"}`), Result: "下一页"},
 	)
 	raw := args(map[string]any{"evidence": evidence(1, "E5", "文档的建议，仅供参考")})
-	if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库内容") {
+	if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库或代码") {
 		t.Fatalf("knowledge page: %v", err)
 	}
 	raw = args(map[string]any{"evidence": []map[string]string{

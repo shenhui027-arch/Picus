@@ -605,7 +605,7 @@
     "treeTruncated": "这个目录的条目太多，只列出了前一部分",
     "backToRepos": "代码仓库",
     "browse": "浏览代码",
-    "needsGit": "代码在查看时从 Git 服务实时读取，需要能连上 Git 服务"
+    "notFound": "没有这个代码仓库来源"
   },
   "graph": {
     "title": "代码图谱",
@@ -613,7 +613,6 @@
     "symbols": "符号",
     "calls": "调用点",
     "none": "尚未建图",
-    "languages": "语言",
     "noCalls": "无调用边"
   }
 }

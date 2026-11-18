@@ -8,10 +8,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/redact"
 )
 
 // The code tools read a repository source at a version through the knowledge module's GET routes.
@@ -29,8 +31,7 @@ import (
 // answers for the commit it was built at: another rev comes back as the route's
 // knowledge.graph_not_built, passed on as is (it names the commit that has a graph).
 //
-// Results follow the conventions of the other tools (result(), NoData summaries for nothing found,
-// redaction applied by the engine): see knowledge.go and code_symbols.go for the shapes to reuse.
+// Source excerpts are masked before numbering and encoding. The engine also masks tool results.
 
 // codeLink is the code page's link: /knowledge/repos/<id>/code?rev=<commit>&path=<path>&lines=<a>-<b>
 // (lines left out when start is 0, "<a>" alone when end <= start).
@@ -59,8 +60,8 @@ func codeRef(repo, commit, path string, start, end int) string {
 }
 
 // readCode: GET /repos/{id}/file. Args: repo (required), path (required), rev, line (default 1),
-// lines (default 200, max 500). Result: repo, commit, path, start_line, end_line, text with each
-// line prefixed by its number ("  12| …"), next_line (absent at eof), link, ref. Too large or
+// lines (default 200, max 500), offset (default 0). Result: repo, commit, path, start_line, end_line,
+// numbered text, next_line and next_offset when continuing a line, link, ref. Too large or
 // binary: says so with the size, no text. Summary: "<path> L<a>-L<b>（<commit 12>）".
 //
 // Description: when — a stack frame, search_code hit or definition names a file and line: read
@@ -70,23 +71,25 @@ func (t *toolset) readCode() agent.Tool {
 		brief("已知仓库、文件和位置时，读取指定版本的带行号源码。"),
 		"从 Git 服务实时读取指定版本的文件。日志堆栈、search_code 或 find_definition 已给出文件和行号时，先读命中处前后的代码，例如从堆栈行向上约 30 行开始读。"+
 			"repo 填仓库来源名，path 填仓库相对文件路径；rev 可填标签、分支或完整提交号，省略时使用在用版本。line 默认 1，lines 默认 200、上限 500。"+
-			"结果带完整提交号、行号和原文链接。需要继续时，用同一提交号和 next_line 接着读。二进制或过大的文件只返回大小和原因。",
+			"结果带完整提交号、行号和原文链接。需要继续时，用同一提交号，将 next_line 填为 line，有 next_offset 时填为 offset。二进制或过大的文件只返回大小和原因。",
 		`{"type":"object","additionalProperties":false,"properties":{
 			"repo":{"type":"string","description":"仓库来源名。"},
 			"path":{"type":"string","description":"仓库相对文件路径。"},
 			"rev":{"type":"string","description":"标签、分支或完整提交号，默认在用版本。"},
 			"line":{"type":"integer","minimum":1,"description":"起始行，默认 1。"},
+			"offset":{"type":"integer","minimum":0,"description":"起始行内的字节偏移，默认 0。"},
 			"lines":{"type":"integer","minimum":1,"maximum":500,"description":"最多读取的行数，默认 200。"}
 		},"required":["repo","path"]}`, t.runReadCode)
 }
 
 func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
-		Repo  string `json:"repo"`
-		Path  string `json:"path"`
-		Rev   string `json:"rev"`
-		Line  *int   `json:"line"`
-		Lines *int   `json:"lines"`
+		Repo   string `json:"repo"`
+		Path   string `json:"path"`
+		Rev    string `json:"rev"`
+		Line   *int   `json:"line"`
+		Lines  *int   `json:"lines"`
+		Offset int    `json:"offset"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
@@ -95,7 +98,7 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	q := url.Values{"path": {a.Path}, "rev": {a.Rev}, "bytes": {strconv.Itoa(maxReadBytes)}}
+	q := url.Values{"path": {a.Path}, "rev": {a.Rev}, "bytes": {strconv.Itoa(maxReadBytes)}, "offset": {strconv.Itoa(a.Offset)}}
 	if a.Line != nil {
 		q.Set("line", strconv.Itoa(*a.Line))
 	}
@@ -107,6 +110,7 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 		Path       string `json:"path"`
 		StartLine  int    `json:"start_line"`
 		EndLine    int    `json:"end_line"`
+		Offset     *int   `json:"offset"`
 		NextLine   int    `json:"next_line"`
 		NextOffset int    `json:"next_offset"`
 		Size       int64  `json:"size"`
@@ -114,24 +118,27 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 		Binary     bool   `json:"binary"`
 		Text       string `json:"text"`
 	}
+	ctx = redact.WithSource(ctx)
 	if err := t.get(ctx, user, fmt.Sprintf("/api/v1/knowledge/repos/%d/file", id), q, &page); err != nil {
 		return agent.ToolResult{}, err
 	}
 	out := struct {
-		Repo      string `json:"repo"`
-		Commit    string `json:"commit"`
-		Path      string `json:"path"`
-		Link      string `json:"link"`
-		Ref       string `json:"ref"`
-		StartLine int    `json:"start_line"`
-		EndLine   int    `json:"end_line"`
-		NextLine  int    `json:"next_line,omitempty"`
-		Size      int64  `json:"size"`
-		TooLarge  bool   `json:"too_large,omitempty"`
-		Binary    bool   `json:"binary,omitempty"`
-		Note      string `json:"note,omitempty"`
-		Text      string `json:"text,omitempty"`
-	}{Repo: a.Repo, Commit: page.Commit, Path: page.Path, Size: page.Size, TooLarge: page.TooLarge, Binary: page.Binary, NextLine: page.NextLine}
+		Repo       string `json:"repo"`
+		Commit     string `json:"commit"`
+		Path       string `json:"path"`
+		Link       string `json:"link"`
+		Ref        string `json:"ref"`
+		StartLine  int    `json:"start_line"`
+		EndLine    int    `json:"end_line"`
+		NextLine   int    `json:"next_line,omitempty"`
+		NextOffset int    `json:"next_offset,omitempty"`
+		Size       int64  `json:"size"`
+		TooLarge   bool   `json:"too_large,omitempty"`
+		Binary     bool   `json:"binary,omitempty"`
+		Note       string `json:"note,omitempty"`
+		Text       string `json:"text,omitempty"`
+	}{Repo: a.Repo, Commit: page.Commit, Path: page.Path, Size: page.Size, TooLarge: page.TooLarge,
+		Binary: page.Binary, NextLine: page.NextLine, NextOffset: page.NextOffset}
 	summary := ""
 	switch {
 	case page.Binary:
@@ -143,8 +150,7 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 	default:
 		out.StartLine, out.EndLine = page.StartLine, page.EndLine
 		if page.NextOffset != 0 {
-			out.NextLine++
-			out.Note = "这一行超过读取预算，只返回行首。next_line 从下一行开始。"
+			out.Note = "当前行已截断，带 next_line 和 next_offset 续读。"
 		}
 		out.Link = codeLink(id, out.Commit, out.Path, out.StartLine, out.EndLine)
 		out.Ref = codeRef(out.Repo, out.Commit, out.Path, out.StartLine, out.EndLine)
@@ -155,20 +161,46 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 		remaining := knowledgeResultBytes - len(head) - 256
 		var numbered strings.Builder
 		line := page.StartLine
-		for text := page.Text; text != ""; line++ {
+		for text := redact.Source(ctx, page.Text); text != ""; line++ {
 			part, rest, _ := strings.Cut(text, "\n")
-			entry := fmt.Sprintf("%4d| %s\n", line, strings.TrimSuffix(part, "\r"))
+			part = strings.TrimSuffix(part, "\r")
+			prefix := fmt.Sprintf("%4d| ", line)
+			entry := prefix + part + "\n"
 			encoded, _ := marshal(entry)
 			if len(encoded) > remaining {
 				if numbered.Len() == 0 {
-					numbered.WriteString(fmt.Sprintf("%4d| %s\n", line, clip(part, maxSnippetRunes)))
-					out.EndLine = line
-					if line < page.EndLine {
-						out.NextLine = line + 1
+					end, runes := len(part), 0
+					for i := range part {
+						if runes == maxSnippetRunes {
+							end = i
+							break
+						}
+						runes++
 					}
-					out.Note = "这一行超过结果预算，只返回行首。"
+					for {
+						entry = prefix + part[:end] + "\n"
+						encoded, _ = marshal(entry)
+						if end == 0 || len(encoded) <= remaining {
+							break
+						}
+						_, size := utf8.DecodeLastRuneInString(part[:end])
+						end -= size
+					}
+					if end == 0 {
+						return agent.ToolResult{}, userError("结果预算不足以返回当前行，请缩短仓库来源名或文件路径。")
+					}
+					offset := a.Offset
+					if page.Offset != nil {
+						offset = *page.Offset
+					} else if page.NextOffset != 0 {
+						offset = page.NextOffset - len(page.Text)
+					}
+					numbered.WriteString(entry)
+					out.EndLine = line
+					out.NextLine, out.NextOffset = line, offset+end
+					out.Note = "当前行已截断，带 next_line 和 next_offset 续读。"
 				} else {
-					out.EndLine, out.NextLine = line-1, line
+					out.EndLine, out.NextLine, out.NextOffset = line-1, line, 0
 					out.Note = "已达到结果预算，带 next_line 续读。"
 				}
 				break
@@ -189,8 +221,7 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 // case_sensitive (bool), path (prefix or glob), lang, rev, limit (default 30, max 100), from and
 // from_line (to go on from a previous result). Result: commit, matches (path, line, symbol, text,
 // link, ref), and how far the scan went: complete, or truncated_by with next_from/next_from_line.
-// An incomplete scan that found nothing says "未扫完，不能说明代码里没有"; a complete one with
-// nothing is a NoData summary (verdict.go) "该版本没有匹配".
+// Only a complete scan without skipped files can return the NoData summary "该版本没有匹配".
 //
 // Description: the way to find code by text — an error message as logged (its constant part, not
 // ids, numbers or timestamps), a function or file name from a stack trace, a span's code.function
@@ -207,7 +238,7 @@ func (t *toolset) searchCode() agent.Tool {
 			"query":{"type":"string","description":"代码里的文字或 RE2 正则。"},
 			"regex":{"type":"boolean","description":"把 query 当作正则，默认关闭。"},
 			"case_sensitive":{"type":"boolean","description":"区分大小写，默认关闭。"},
-			"path":{"type":"string","description":"路径前缀或 glob。"},
+			"path":{"type":"string","description":"目录前缀（如 pool/），或不含 / 的通配（如 *.go）。"},
 			"lang":{"type":"string","description":"语言，如 go、python、typescript。"},
 			"rev":{"type":"string","description":"标签、分支或完整提交号，默认在用版本。"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"最多返回多少条，默认 30。"},
@@ -231,6 +262,9 @@ func (t *toolset) runSearchCode(ctx context.Context, user auth.User, raw json.Ra
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
+	}
+	if strings.Contains(a.Path, "/") && strings.ContainsAny(a.Path, "*?[") {
+		return agent.ToolResult{}, userError("path 参数有误：目录前缀不能含通配符。")
 	}
 	id, err := t.repoID(ctx, user, a.Repo)
 	if err != nil {
@@ -275,6 +309,7 @@ func (t *toolset) runSearchCode(ctx context.Context, user auth.User, raw json.Ra
 		ScanComplete bool  `json:"scan_complete"`
 		*searchResult
 	}{searchResult: &out}
+	ctx = redact.WithSource(ctx)
 	if err := t.get(ctx, user, fmt.Sprintf("/api/v1/knowledge/repos/%d/search", id), q, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -283,14 +318,21 @@ func (t *toolset) runSearchCode(ctx context.Context, user auth.User, raw json.Ra
 		hit := &out.Matches[i]
 		hit.Link = codeLink(id, out.Commit, hit.Path, hit.Line, hit.Line)
 		hit.Ref = codeRef(out.Repo, out.Commit, hit.Path, hit.Line, hit.Line)
-		text := clip(hit.Text, maxSnippetRunes)
-		hit.Text, hit.Cut = text, hit.Cut || text != hit.Text
+		masked := redact.Source(ctx, hit.Text)
+		text := clip(masked, maxSnippetRunes)
+		hit.Text, hit.Cut = text, hit.Cut || text != masked
 	}
 	if len(out.Matches) == 0 && !out.Complete {
 		out.Note = "未扫完，不能说明代码里没有。"
 	}
-	if out.Large > 0 || out.PerFileCut > 0 {
-		out.Note += "过大的文件未搜索，达到单文件命中上限后跳到下一个文件。"
+	if out.Large > 0 {
+		out.Note += fmt.Sprintf("%d 个过大文件未检查。", out.Large)
+	}
+	if out.Binary > 0 {
+		out.Note += fmt.Sprintf("%d 个二进制文件未检查。", out.Binary)
+	}
+	if out.PerFileCut > 0 {
+		out.Note += "达到单文件命中上限后跳到下一个文件。"
 	}
 	for len(out.Matches) > 1 {
 		body, err := marshal(out)
@@ -308,6 +350,9 @@ func (t *toolset) runSearchCode(ctx context.Context, user auth.User, raw json.Ra
 	if len(out.Matches) == 0 {
 		if !out.Complete {
 			return result(out, "未扫完，不能说明代码里没有")
+		}
+		if out.Large > 0 || out.Binary > 0 || out.PerFileCut > 0 {
+			return result(out, "已搜索范围内无匹配，"+strings.TrimSuffix(out.Note, "。"))
 		}
 		return result(out, "该版本没有匹配")
 	}
@@ -328,7 +373,7 @@ func (t *toolset) compareVersions() agent.Tool {
 			"repo":{"type":"string","description":"仓库来源名。"},
 			"from":{"type":"string","description":"起始标签、分支或完整提交号。"},
 			"to":{"type":"string","description":"目标标签、分支或完整提交号，默认在用版本。"},
-			"path":{"type":"string","description":"限于这个路径或 glob。"}
+			"path":{"type":"string","description":"目录前缀（如 pool/），或不含 / 的通配（如 *.go）。"}
 		},"required":["repo","from"]}`, t.runCompareVersions)
 }
 
@@ -341,6 +386,9 @@ func (t *toolset) runCompareVersions(ctx context.Context, user auth.User, raw js
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
+	}
+	if strings.Contains(a.Path, "/") && strings.ContainsAny(a.Path, "*?[") {
+		return agent.ToolResult{}, userError("path 参数有误：目录前缀不能含通配符。")
 	}
 	id, err := t.repoID(ctx, user, a.Repo)
 	if err != nil {
@@ -442,7 +490,7 @@ func (t *toolset) codeCalls() agent.Tool {
 	return knowledgeTool("code_calls",
 		brief("沿调用关系排查时，查看指定符号的调用方或被调方。"),
 		"查指定版本的代码图谱。callers 看谁调用这个符号，callees 看这个符号调用了谁；先查一层，需要时再用 depth=2。"+
-			"repo、name、direction 必填。name 只填符号名，同名时用 path 和 line 选定声明；rev 省略时查当前图谱。"+
+			"repo、name、direction 必填。name 只填符号名，同名时用 path 和 line 选定声明；rev 省略时查在用版本的图谱。"+
 			"图谱只做部分静态解析。接口调用、动态分派和通过函数值的调用可能只有候选，不能据此断定实际调用关系。要确认运行时经过了哪些节点，用调用链证据核对。",
 		`{"type":"object","additionalProperties":false,"properties":{
 			"repo":{"type":"string","description":"仓库来源名。"},
@@ -522,6 +570,7 @@ func (t *toolset) runCodeCalls(ctx context.Context, user auth.User, raw json.Raw
 		Repo int64 `json:"repo"`
 		*callResult
 	}{callResult: &out}
+	ctx = redact.WithSource(ctx)
 	if err := t.get(ctx, user, fmt.Sprintf("/api/v1/knowledge/repos/%d/graph/calls", id), q, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -530,7 +579,7 @@ func (t *toolset) runCodeCalls(ctx context.Context, user auth.User, raw json.Raw
 		if d != nil {
 			d.Link = codeLink(id, out.Commit, d.Path, d.StartLine, d.EndLine)
 			d.Ref = codeRef(out.Repo, out.Commit, d.Path, d.StartLine, d.EndLine)
-			d.Signature = clip(d.Signature, maxSnippetRunes)
+			d.Signature = clip(redact.Source(ctx, d.Signature), maxSnippetRunes)
 		}
 	}
 	annotate(&out.Symbol)
@@ -539,7 +588,7 @@ func (t *toolset) runCodeCalls(ctx context.Context, user auth.User, raw json.Raw
 			e := &edges[i]
 			e.Link = codeLink(id, out.Commit, e.Path, e.Line, e.Line)
 			e.Ref = codeRef(out.Repo, out.Commit, e.Path, e.Line, e.Line)
-			e.Text = clip(e.Text, maxSnippetRunes)
+			e.Text = clip(redact.Source(ctx, e.Text), maxSnippetRunes)
 			e.Resolution = e.Reason
 			if e.Target != nil {
 				e.Resolution = "resolved"
@@ -574,12 +623,12 @@ func (t *toolset) runCodeCalls(ctx context.Context, user auth.User, raw json.Raw
 
 // codeImports: GET /repos/{id}/graph/imports. Args: repo (required), path (required), direction
 // (imports|imported_by, default imports), rev. Result: the imports with what each resolves to
-// (paths or "外部模块"), or the files importing path; truncated.
+// (paths or "未解析到仓库内路径"), or the files importing path; truncated.
 func (t *toolset) codeImports() agent.Tool {
 	return knowledgeTool("code_imports",
 		brief("排查文件依赖或影响范围时，查看它导入什么，或哪些文件导入它。"),
 		"查指定版本的代码图谱。imports 看一个文件的导入声明及解析出的路径，imported_by 看哪些文件导入给定路径。"+
-			"repo 和 path 必填，direction 默认 imports，rev 省略时查当前图谱。没有解析到仓库内路径的导入显示为外部模块。要查函数之间的调用关系，用 code_calls。",
+			"repo 和 path 必填，direction 默认 imports，rev 省略时查在用版本的图谱。导入解析不到目标时显示“未解析到仓库内路径”。要查函数之间的调用关系，用 code_calls。",
 		`{"type":"object","additionalProperties":false,"properties":{
 			"repo":{"type":"string","description":"仓库来源名。"},
 			"path":{"type":"string","description":"仓库相对路径。"},
@@ -639,7 +688,7 @@ func (t *toolset) runCodeImports(ctx context.Context, user auth.User, raw json.R
 	remaining := knowledgeResultBytes - len(head)
 	for _, imp := range items {
 		if imp.Reason == "external" {
-			imp.Reason = "外部模块"
+			imp.Reason = "未解析到仓库内路径"
 		}
 		imp.Link = codeLink(id, out.Commit, imp.Path, imp.Line, imp.Line)
 		imp.Ref = codeRef(out.Repo, out.Commit, imp.Path, imp.Line, imp.Line)
@@ -659,14 +708,15 @@ func (t *toolset) runCodeImports(ctx context.Context, user auth.User, raw json.R
 
 // CodeSource is what a code tool's result says about the code a finding cites, for the report's
 // evidence (investigate/report.go): title "<source> · <path>", heading "L<a>-L<b>" plus " · <symbol>"
-// when known, link codeLink. The hit is the one whose path (and line, when given) the finding
-// names, else the only hit; ok false when neither tells one. tool is the step's tool name
+// when known, link codeLink. A unique explicit ref takes priority, then a unique full path with
+// a compatible line when given. tool is the step's tool name
 // (read_code, search_code, code_calls, find_definition, find_references).
 func CodeSource(tool, result, finding string) (title, heading, link string, ok bool) {
 	type location = struct {
 		Repo      string `json:"repo"`
 		Path      string `json:"path"`
 		Link      string `json:"link"`
+		Ref       string `json:"ref"`
 		Symbol    string `json:"symbol"`
 		Name      string `json:"name"`
 		Container string `json:"container"`
@@ -677,7 +727,7 @@ func CodeSource(tool, result, finding string) (title, heading, link string, ok b
 	var hits []location
 	if tool == "read_code" {
 		var h location
-		if readResultHead(result, map[string]any{"repo": &h.Repo, "path": &h.Path, "link": &h.Link,
+		if readResultHead(result, map[string]any{"repo": &h.Repo, "path": &h.Path, "link": &h.Link, "ref": &h.Ref,
 			"start_line": &h.StartLine, "end_line": &h.EndLine}, "text") && h.StartLine > 0 {
 			hits = append(hits, h)
 		}
@@ -748,33 +798,64 @@ func CodeSource(tool, result, finding string) (title, heading, link string, ok b
 		}
 		unique = append(unique, h)
 	}
-	pathLen, width, at := 0, 0, -1
-	ambiguous := false
-	for i, h := range unique {
-		_, after, found := strings.Cut(finding, h.Path)
-		if !found {
-			continue
+	tokenRune := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || strings.ContainsRune("/\\._-%", r)
+	}
+	mentions := func(h location, exact bool) bool {
+		term := h.Path
+		if exact {
+			term = h.Ref
 		}
-		// A code citation can use path:42, path#L42, path L42 or path 第 42 行.
-		span := 0
-		if match := codeFindingLine.FindStringSubmatch(strings.TrimLeft(after, "`")); len(match) > 0 {
-			line, err := strconv.Atoi(match[1])
-			if err != nil || line < h.StartLine || line > max(h.StartLine, h.EndLine) {
+		if term == "" {
+			return false
+		}
+		pathOnly, withLine := false, false
+		for from := 0; from < len(finding); {
+			i := strings.Index(finding[from:], term)
+			if i < 0 {
+				break
+			}
+			start := from + i
+			from = start + len(term)
+			before, _ := utf8.DecodeLastRuneInString(finding[:start])
+			after := finding[from:]
+			next, _ := utf8.DecodeRuneInString(strings.TrimLeft(after, "."))
+			if tokenRune(before) || tokenRune(next) && !(next == '第' && !exact) {
 				continue
 			}
-			span = max(0, h.EndLine-h.StartLine)
+			if exact {
+				return true
+			}
+			// A code citation can use path:42, path#L42, path L42 or path 第 42 行.
+			match := codeFindingLine.FindStringSubmatch(strings.TrimLeft(after, "`"))
+			if len(match) == 0 {
+				pathOnly = true
+				continue
+			}
+			withLine = true
+			line, err := strconv.Atoi(match[1])
+			if err == nil && line >= h.StartLine && line <= max(h.StartLine, h.EndLine) {
+				return true
+			}
 		}
-		switch {
-		case len(h.Path) > pathLen || len(h.Path) == pathLen && span < width:
-			pathLen, width, at, ambiguous = len(h.Path), span, i, false
-		case len(h.Path) == pathLen && span == width:
-			ambiguous = true
+		return pathOnly && !withLine
+	}
+	at := -1
+	for _, exact := range []bool{true, false} {
+		for i, h := range unique {
+			if !mentions(h, exact) {
+				continue
+			}
+			if at >= 0 {
+				return "", "", "", false
+			}
+			at = i
+		}
+		if at >= 0 {
+			break
 		}
 	}
-	if at < 0 && len(unique) == 1 {
-		at = 0
-	}
-	if at < 0 || ambiguous {
+	if at < 0 {
 		return "", "", "", false
 	}
 	h := unique[at]

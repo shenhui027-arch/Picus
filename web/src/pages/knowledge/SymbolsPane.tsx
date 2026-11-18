@@ -2,10 +2,11 @@ import { ChevronLeft } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { Button, InfoTip, Input } from '../../ui';
 import { codeLink, useFileSymbols, useGraphLookup, type GraphSymbol, type SymbolKind } from './api';
-import { Mark } from './common';
+import { Mark, RepoReason } from './common';
 
 /** A character that can continue an identifier: letters and digits of any script, combining marks, `_` and `$`. */
 const identChar = '[\\p{L}\\p{N}\\p{M}\\p{Pc}$]';
@@ -31,13 +32,17 @@ const kindMark: Record<SymbolKind, string> = { function: 'f', method: 'm', class
 
 /** Where a symbol's lines are, keeping the symbol open in the pane. */
 function symbolLink(at: CodeAt, path: string, start: number, end: number, name: string) {
-  return `${codeLink(at.repo, at.commit, path, start, end)}&symbol=${encodeURIComponent(name)}`;
+  return `${codeLink(at.repo, at.rev || at.commit, path, start, end)}&symbol=${encodeURIComponent(name)}`;
 }
 
-/** The file a pane is about: a source, the commit it was read at, a path. */
+/**
+ * The file a pane is about: a source, the commit it was read at (what the graph is asked about), a
+ * path, and the page's rev as written (a tag stays a tag in the links; '' takes the commit).
+ */
 export interface CodeAt {
   repo: number;
   commit: string;
+  rev: string;
   path: string;
 }
 
@@ -133,6 +138,10 @@ function SectionTitle({ title, count }: { title: string; count?: number }) {
 function LookupState({ query, empty }: { query: { isPending: boolean; isError: boolean; error: Error | null; refetch: () => void }; empty: string | null }) {
   const { t } = useTranslation('knowledge');
   if (query.isPending) return <PaneSkeleton />;
+  // A version without a code graph is ordinary (any commit but the source's code version): a fact, not a failure.
+  if (query.error instanceof ApiError && (query.error.code === 'knowledge.graph_not_built' || query.error.code === 'knowledge.graph_stale')) {
+    return <p className="m-0 px-2 text-[13px] text-dim">{query.error.message}</p>;
+  }
   if (query.isError) {
     return (
       <div className="flex items-center gap-2 px-2 text-[13px] text-bad-text">
@@ -151,6 +160,8 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
   const defs = definitions.data?.definitions ?? [];
   const files = references.data?.references ?? [];
   const refCount = files.reduce((sum, file) => sum + file.lines.length, 0);
+  // The lines come from the Git server; when it could not be read, the places are still listed.
+  const sourceError = definitions.data?.source_error || references.data?.source_error;
   return (
     <div key={name} className="ui-reveal flex flex-col gap-1">
       <div className="flex items-center gap-1">
@@ -160,6 +171,7 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
         <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold" title={name}>{name}</span>
         <InfoTip side="left">{t('symbols.byName')}</InfoTip>
       </div>
+      {sourceError && <p className="m-0 px-2 text-xs text-warn"><RepoReason code={sourceError} /></p>}
 
       <SectionTitle title={t('symbols.definitions')} count={definitions.data ? defs.length : undefined} />
       {defs.length > 1 && <p className="m-0 px-2 text-xs text-dim">{t('symbols.sameNameNote')}</p>}
@@ -184,6 +196,7 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
           </li>
         ))}
       </ul>
+      {definitions.data?.truncated && <p className="m-0 px-2 text-xs text-dim">{t('symbols.moreReferences')}</p>}
 
       <SectionTitle title={t('symbols.references')} count={references.data ? refCount : undefined} />
       {refCount > 0 && <p className="m-0 px-2 text-xs text-dim">{t('symbols.sameNameNote')}</p>}
@@ -213,8 +226,8 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
 /**
  * The code navigation pane of a file at a commit, after GitHub's symbols pane: the file's
  * declarations in the code graph, and for a chosen name (from the list or a click in the code) its
- * definitions and occurrences in the same source. `symbol` lives in the URL so it stays open
- * across files. A commit without a graph says so instead of an outline.
+ * definitions and occurrences in the same source. `symbol` lives in the URL, so following one of
+ * its definitions or occurrences keeps it open. A commit without a graph says so instead of an outline.
  */
 export function SymbolsPane({ at, symbol, onSymbol }: { at: CodeAt; symbol: string | null; onSymbol: (name: string | null) => void }) {
   const symbols = useFileSymbols(at.repo, at.commit, at.path);
