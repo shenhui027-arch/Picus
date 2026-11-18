@@ -564,7 +564,7 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	// A case can outlive the review or feedback that created it.
+	// Check that each investigation case still has a valid source.
 	var documentIDs, reportIDs, feedbackIDs []int64
 	var rejected []bool
 	invalidCases := map[int64]bool{}
@@ -589,8 +589,6 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		rejected = append(rejected, doc.Source == SourceRejected)
 	}
 	if len(documentIDs) > 0 {
-		// Only a source that is still there and no longer backs the case rules it out: a report that is
-		// gone takes its cases with it when it is purged.
 		rows, err := m.store.pool.Query(r.Context(), `
 			SELECT hit.document_id, CASE
 				WHEN hit.feedback_id <> 0 THEN rep.root_cause || rep.no_fault
@@ -604,7 +602,7 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 			END, false) AS backed
 			FROM unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::boolean[])
 				AS hit(document_id, report_id, feedback_id, rejected)
-			JOIN investigation_reports rep ON rep.id = hit.report_id
+			LEFT JOIN investigation_reports rep ON rep.id = hit.report_id
 			LEFT JOIN ai_feedback f ON f.id = hit.feedback_id AND f.report_id = rep.id
 			LEFT JOIN users u ON u.id = f.user_id`, documentIDs, reportIDs, feedbackIDs, rejected)
 		if err != nil {

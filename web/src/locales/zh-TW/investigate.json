@@ -41,7 +41,6 @@
   "related": {
     "title": "同期告警",
     "outside": "組外",
-    "signal": "同期訊號（如重啟記錄）",
     "relation": {
       "cause": "起因",
       "symptom": "同一根因的表現",

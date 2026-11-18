@@ -78,9 +78,7 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 	defs := agenttools.BuiltinWith(http.NotFoundHandler(), nil, now, verdicts)
 	var tools []agent.Tool
 	for _, t := range defs {
-		// A tool the investigation calls itself first that the recording never called was not there
-		// when it was recorded (a prefetch added since): leaving it out keeps the replay as it ran,
-		// instead of opening with a call that can only fail.
+		// An opening call can be absent if the tool was unavailable or the run stopped early.
 		if slices.Contains(prefetchTools, t.Name) && !recorded[t.Name] {
 			continue
 		}

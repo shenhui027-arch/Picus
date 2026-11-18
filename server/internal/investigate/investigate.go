@@ -86,7 +86,6 @@ type Module struct {
 	// noConcurrentPrefetch leaves the concurrent alerts tool (and so its prefetch) out of the run;
 	// only tests written before that prefetch set it.
 	noConcurrentPrefetch bool
-	signals              SignalSource // concurrent signals other than alerts; nil: none (related.go)
 
 	mu      sync.Mutex
 	running int            // investigations running in this process; the deployment is a single process
