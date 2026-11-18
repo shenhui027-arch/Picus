@@ -618,11 +618,21 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Error("read investigation steps", "run", res.RunID, "error", err)
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
+		suggestOnly := false
+		if res.Final == nil && res.StopReason == agent.StopFinalRejected {
+			if fallback := run.fallbackSubmission(); len(fallback) > 0 {
+				res.Final = fallback
+				suggestOnly = true
+			}
+		}
 		f.outcome = settle(res, steps)
+		if suggestOnly {
+			f.gaps = append(f.gaps, "关联告警评估未完成：模型多次没有交代全部同期告警，已保存它的结论，没交代的告警记为判断不了")
+		}
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps, run, res.Final))
 		if res.Final != nil {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			if unaccounted := m.saveRelated(saveCtx, reportID, res.Final, steps, run); unaccounted > 0 {
+			if unaccounted := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly); unaccounted > 0 && !suggestOnly {
 				f.gaps = append(f.gaps, fmt.Sprintf("融合分析不完整：有 %d 个故障组成员调查没有交代，已记为判断不了", unaccounted))
 			}
 			cancel()

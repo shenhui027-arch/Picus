@@ -52,6 +52,16 @@ type concurrentRun struct {
 	prefetch *concurrentView  // the prefetch's, when it succeeded
 	rejected int              // submissions sent back for their related judgments
 	injected []int64          // incidents passed to the run by system notes
+	fallback json.RawMessage  // the latest submission that passed the base check and failed only on related judgments; nil once a later one fails the base check
+}
+
+func (r *concurrentRun) fallbackSubmission() json.RawMessage {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fallback
 }
 
 // begin counts a call and says whether it is the first (the prefetch).
@@ -232,14 +242,19 @@ func withRelated(final *agent.FinalTool, language string, run *concurrentRun) *a
 			}
 		}
 		related := checkRelated(args, steps, run)
-		if len(problems) == 0 && len(related) > 0 && run != nil {
+		if run != nil {
 			run.mu.Lock()
-			if run.rejected >= 3 {
-				run.mu.Unlock()
-				return nil
+			defer run.mu.Unlock()
+			switch {
+			case len(problems) > 0:
+				run.fallback = nil
+			case len(related) > 0:
+				run.fallback = slices.Clone(args)
+				if run.rejected >= 3 {
+					return nil
+				}
+				run.rejected++
 			}
-			run.rejected++
-			run.mu.Unlock()
 		}
 		problems = append(problems, related...)
 		if len(problems) > 0 {
@@ -672,8 +687,10 @@ type Judgment struct {
 	Incident *incidents.Incident `json:"incident,omitempty"`
 }
 
-// saveRelated stores the judgments of a run's accepted submission and carries out what they entail.
-func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun) (unaccounted int) {
+const relatedNotAssessed = "本次调查未完成此项关系评估"
+
+// saveRelated stores the submitted judgments, limiting group changes to suggestions when suggestOnly is set.
+func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted int) {
 	entries := decodeRelated(final)
 	view, ok := run.latest()
 	known, knownSignals := run.shown()
@@ -730,15 +747,19 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		}
 		valid = append(valid, e)
 	}
+	missingMemberReason := "调查没有交代这个成员"
+	if suggestOnly {
+		missingMemberReason = relatedNotAssessed
+	}
 	for id := range inGroup {
 		if id != view.Investigated && !seen[id] {
-			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: "调查没有交代这个成员"})
+			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: missingMemberReason})
 			unaccounted++
 		}
 	}
 	for id := range run.shownOutside() {
 		if id != view.Investigated && !seen[id] {
-			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: "本次调查未完成此项关系评估"})
+			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: relatedNotAssessed})
 		}
 	}
 	for _, e := range valid {
@@ -759,7 +780,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			if m.incidents != nil {
 				inc, incErr := m.incidents.Incident(ctx, e.IncidentID)
 				sourceGroup = inc.GroupID
-				if run.prefetched(e.IncidentID) {
+				if !suggestOnly && run.prefetched(e.IncidentID) {
 					group, groupErr := m.incidents.GroupOf(ctx, view.Investigated)
 					reports, reportsErr := groupReports(ctx, m.pool, 0, []int64{e.IncidentID})
 					if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
