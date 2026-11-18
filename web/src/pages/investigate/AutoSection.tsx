@@ -9,11 +9,17 @@ import { useInvestigationSettings, useSaveInvestigationSettings, type Investigat
 const levels = ['P1', 'P2', 'P3', 'P4'];
 
 /** Whether an investigation model is set: without one, automatic investigations are skipped and say so on the incident. */
-function ModelStatus() {
+function ModelStatus({ admin }: { admin: boolean }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'auto' });
   const models = useChatModels(); // only usable models: a default that is disabled is not found
   if (models.isPending) return null;
-  if (models.isError) return <p className="m-0 text-[13px] text-muted">{t('modelUnknown')}</p>;
+  if (models.isError) {
+    return (
+      <p role="alert" className="m-0 text-[13px] text-bad-text">
+        {t('modelUnknown')} <button type="button" className="font-semibold underline" onClick={() => void models.refetch()}>{t('retry')}</button>
+      </p>
+    );
+  }
   const id = models.data.defaults.investigation;
   const model = id === null ? undefined : models.data.items.find(item => item.id === id);
   if (model) return <p className="m-0 text-[13px] text-muted">{t('modelOk', { name: model.name })}</p>;
@@ -21,7 +27,7 @@ function ModelStatus() {
     <div className="flex flex-col gap-1 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5">
       <p className="m-0 font-semibold text-warn">{t('modelMissing')}</p>
       <p className="m-0 text-fg">{t('modelMissingHint')}</p>
-      <Link to="/settings/models" className="font-semibold text-accent-fg hover:underline">{t('modelGo')}</Link>
+      {admin && <Link to="/settings/models" className="self-start font-semibold text-accent-fg hover:underline">{t('modelGo')}</Link>}
     </div>
   );
 }
@@ -167,7 +173,7 @@ export function AutoSection() {
         <h2 className="text-base font-semibold leading-6">{t('title')}</h2>
       </div>
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{t('adminOnly')}</p>}
-      <ModelStatus />
+      <ModelStatus admin={admin} />
       <Panel>
         {settings.isPending && <EmptyState title={t('loading')} />}
         {settings.isError && (

@@ -61,7 +61,8 @@
     "acceptAttach": "确认并入",
     "dismiss": "保持不变",
     "revert": "撤销并入",
-    "stale": "已有人调整过这个事件所在的故障组"
+    "stale": "已有人调整过这个事件所在的故障组",
+    "loadFailed": "同期告警读取失败：{{message}}"
   },
   "group": {
     "coveredBy": "由故障组 #{{group}} 的调查覆盖，见<link>主事件 #{{incident}}</link>",
@@ -129,9 +130,14 @@
         "edge_refused": "Edge 拒绝执行",
         "timeout": "执行超时",
         "exit_nonzero": "退出码非零",
+        "unit_not_authorized": "主机系统未授权 Edge 重启该服务",
         "no_answer": "没有收到 Edge 的回答，可能已执行",
         "interrupted": "执行中断，可能已执行",
-        "execute_deadline": "批准后没能按时开始执行"
+        "execute_deadline": "批准后没能按时开始执行",
+        "edge_outdated": "Edge 版本过旧，没有执行",
+        "server_outdated": "平台版本过旧，与 Edge 协议不兼容，没有执行",
+        "request_not_sent": "请求没有发出，没有执行",
+        "requester_disabled": "申请人账号已停用"
       },
       "exitCode": "退出码 {{code}}",
       "output": "输出",
@@ -186,10 +192,13 @@
   "reason": {
     "skipped": {
       "disabled": "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」",
+      "severity_off": "当前级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」",
       "no_model": "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」",
       "storm": "最近一小时自动调查已达上限，所以没有自动调查。需要时可以点「发起调查」",
       "flapping": "这是反复触发又很快自愈的告警，单独出现时不自动调查。需要时可以点「发起调查」",
-      "incident_over": "事件已恢复或已关闭，没有调查。需要时可以点「重新分析」"
+      "incident_over": "事件已恢复或已关闭，没有调查。需要时可以点「重新分析」",
+      "merged": "两个故障组合并了，由同组更早排队的调查覆盖",
+      "covered": "已并入故障组，由该组的调查覆盖"
     },
     "failed": {
       "no_model": "还没有配置事件调查用的默认模型（或它已停用）。配置后可以重新分析",
@@ -197,8 +206,10 @@
       "internal": "服务器内部错误",
       "evidence_unreadable": "调查已结束，但读取步骤记录失败，无法核对依据。可以重新分析",
       "cancelled": "服务停止，调查中断，可以重新分析",
+      "interrupted": "服务重启，调查中断，可以重新分析",
       "no_answer": "模型没有给出回答",
-      "store_failed": "调查记录写入数据库失败，调查已停止。可以重新分析"
+      "store_failed": "调查记录写入数据库失败，调查已停止。可以重新分析",
+      "run_failed": "调查没有完成，可以重新分析"
     },
     "inconclusive": {
       "no_final_answer": "模型没有按要求提交结构化结论，只给出了文字回答，所以没有给出根因。下面是调查中取得的依据，可以重新分析。",
@@ -239,9 +250,12 @@
     "allowProposeHint": "调查可以提出重启服务、清理文件等动作，但只会创建待审批单，不会执行；需要运维批准后才执行。"
   },
   "errors": {
+    "not_found": "报告不存在",
     "report_not_found": "报告不存在",
+    "step_not_found": "步骤不存在",
     "judgment_not_found": "没有这条判断",
     "judgment_decided": "这条判断已经处理过，或不能这样处理",
+    "judgment_stale": "这条判断已过时，关联的事件或故障组已变动，请刷新",
     "since_invalid": "since 应为 RFC3339 时间",
     "incident_not_found": "事件不存在",
     "no_model": "还没有配置事件调查用的默认模型，请先在「设置 → 模型」里指定",
@@ -256,7 +270,12 @@
     "notes_conflict": "环境说明在你编辑期间被别人改过了，请刷新后再改",
     "not_running": "这份调查现在没有在进行，不能补充线索",
     "steer_invalid": "补充的线索不能为空，且不超过 {{max}} 个字",
-    "steer_full": "这份调查最多保留 {{max}} 条、共 {{chars}} 字的补充线索，已经放不下这条了"
+    "steer_full": "这份调查最多保留 {{max}} 条、共 {{chars}} 字的补充线索，已经放不下这条了",
+    "invalid": "提交的内容格式或范围不正确",
+    "language_invalid": "不支持的报告语言",
+    "before_invalid": "before 必须是步骤序号",
+    "limit_invalid": "limit 必须在 1 到 {{max}} 之间",
+    "ids_invalid": "ids 须为逗号分隔的步骤编号，最多 {{max}} 个"
   },
   "logEvidence": {
     "open": "在日志页打开",
@@ -278,10 +297,11 @@
       "exact": "其他级别精确",
       "sampled_estimate": "其他级别抽样估算"
     },
-    "lines_other": "{{mark}}{{count}} 行 / 基线 {{baseline}}"
+    "lines_other": "{{mark}}{{lines}} 行 / 基线 {{baseline}}"
   },
   "rca": {
     "title": "根因候选",
+    "loadFailed": "根因候选读取失败：{{message}}",
     "unknown": "未知",
     "missing": "缺失",
     "leadsTitle": "线索",
@@ -368,6 +388,7 @@
     "loadFailed": "读取环境说明失败",
     "retry": "重试",
     "candidates": "来自对话反馈的更正（{{count}}）",
+    "candidatesFailed": "更正候选读取失败：{{message}}",
     "candidateFrom": "{{who}} · {{at}}",
     "merge": "并入",
     "dismiss": "忽略",
@@ -375,6 +396,7 @@
   },
   "pastCases": {
     "title": "参考的历史案例",
+    "loadFailed": "历史案例读取失败：{{message}}",
     "kind": {
       "confirmed": "已确认",
       "rejected": "曾被否定",
