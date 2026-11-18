@@ -148,6 +148,9 @@ export interface WorkflowInput {
   definition: Definition;
   /** Saving a changed definition of an enabled workflow: keep it enabled (on the saver's name) or turn the trigger off. */
   keep_enabled?: boolean;
+  /** The saved state the draft was taken from; a save over a newer one is refused (workflows.version_conflict). */
+  version?: number;
+  updated_at?: string;
 }
 
 /** A built-in example to start a new workflow from, in the interface language. */

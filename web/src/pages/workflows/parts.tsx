@@ -76,6 +76,11 @@ export function useReason(): (code: string, params: Record<string, unknown> | nu
       const why = String(params?.reason ?? '');
       return why ? t('reason.agent_stopped', { reason: t(`reason.stop.${why}`, { defaultValue: why }) }) : t('reason.agent_cancelled');
     }
+    // The model failed: its reason by code (older runs kept the provider's text), or a plain sentence.
+    if (code === 'model_error') {
+      const why = params?.code ? errorText(String(params.code), (params.params ?? {}) as Record<string, unknown>, '') : String(params?.message ?? '');
+      return why ? t('reason.model_error', { message: why }) : t('reason.model_error_generic');
+    }
     return t(`reason.${code}`, { ...params, defaultValue: code });
   };
 }

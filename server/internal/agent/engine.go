@@ -541,7 +541,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			if !overflowRetried && r.compress(l, &parts, func() bool { return false }) {
 				overflowRetried = true
 				r.emit(Event{Type: EventRetry, ParentStepID: l.parent, Message: "请求超过模型的上下文窗口，已压缩较早的工具结果并重试",
-					Retry: &Retry{Attempt: 1, Max: 1, Discard: true}})
+					Retry: &Retry{Attempt: 1, Max: 1, Discard: true, Kind: "context_tools"}})
 				continue
 			}
 			break

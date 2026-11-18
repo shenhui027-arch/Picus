@@ -350,4 +350,7 @@ type Retry struct {
 	WaitMS  int64 `json:"wait_ms"` // before the call is sent again
 	Discard bool  `json:"discard"` // the failed call had streamed text, now void
 	Empty   bool  `json:"empty"`   // the call came back with neither text nor a tool call, rather than failing
+
+	// Kind identifies which part of the context was shortened before retrying.
+	Kind string `json:"kind,omitempty"`
 }

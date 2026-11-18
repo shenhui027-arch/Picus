@@ -31,7 +31,8 @@
   "assistant": {
     "busy": "The previous reply is still being written",
     "context_invalid": "The page object is invalid. Remove it and try again.",
-    "question_expired": "This question has expired; send a message to continue"
+    "question_expired": "This question has expired; send a message to continue",
+    "model_invalid": "Pick a model that is available"
   },
   "workflows": {
     "not_found": "This workflow does not exist or was deleted",
@@ -48,7 +49,8 @@
     "version_conflict": "A newer version of this workflow was just saved; review the latest definition before enabling",
     "confirm_enabled_required": "This workflow is enabled; confirm whether it stays enabled before saving a new definition",
     "run_not_cancellable": "This run has already ended and cannot be canceled",
-    "input_too_long": "Input {{name}} is too long; at most 4096 bytes"
+    "input_too_long": "Input {{name}} is too long; at most 4096 bytes",
+    "edit_revision_required": "The workflow version is missing; reload the page and save again"
   },
   "kube": {
     "not_found": "No such cluster",

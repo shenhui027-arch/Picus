@@ -66,6 +66,7 @@ const (
 
 var (
 	errNothingToCompact = errors.New("no earlier turns to compact")
+	errModelInvalid     = errors.New("invalid model selection for compaction")
 	// errSummaryFailed wraps every way the model did not deliver a usable summary.
 	errSummaryFailed = errors.New("summary not written")
 	errSummaryEmpty  = errors.New("the model wrote an empty summary")
@@ -732,6 +733,8 @@ func (m *Module) storeCompaction(ctx context.Context, user auth.User, id int64, 
 
 type compactRequest struct {
 	Language string `json:"language"`
+	// ModelID is omitted for the conversation's model and null for the platform default.
+	ModelID json.RawMessage `json:"model_id"`
 	// UseKnowledge is the switch the next reply will have, so the summary request has its tools; on
 	// when not given.
 	UseKnowledge *bool `json:"use_knowledge"`
@@ -758,6 +761,8 @@ func (m *Module) compactByHand(w http.ResponseWriter, r *http.Request, user auth
 	}
 	c, err := m.compactConversation(r.Context(), user, id, body)
 	switch {
+	case errors.Is(err, errModelInvalid):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.model_invalid", "请选择可用的对话模型")
 	case errors.Is(err, llm.ErrNoModel):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.no_model", "还没有配置可用的模型，请先在「设置 → 模型」里添加并指定对话的默认模型")
 	case errors.Is(err, errCompacting):
@@ -783,7 +788,17 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 	if err != nil {
 		return compaction{}, err
 	}
-	client, model, err := m.pickModel(ctx, conv.ModelID)
+	modelID := conv.ModelID
+	if len(body.ModelID) > 0 {
+		modelID = nil
+		if err := json.Unmarshal(body.ModelID, &modelID); err != nil || (modelID != nil && *modelID <= 0) {
+			return compaction{}, errModelInvalid
+		}
+	}
+	client, model, err := m.pickModel(ctx, modelID)
+	if errors.Is(err, llm.ErrNoModel) && len(body.ModelID) > 0 && modelID != nil {
+		return compaction{}, errModelInvalid
+	}
 	if err != nil {
 		return compaction{}, err
 	}
