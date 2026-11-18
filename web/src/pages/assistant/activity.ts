@@ -141,12 +141,11 @@ export function hasContent(items: TimelineItem[]): boolean {
   return items.some(item => item.kind === 'thought' || item.steps.some(step => isCall(step) || step.text.trim() !== ''));
 }
 
-export type FoldState = 'active' | 'done' | 'stopped' | 'failed' | 'limit' | 'interrupted';
+export type FoldState = 'active' | 'done' | 'stopped' | 'failed' | 'limit';
 
 /** What the fold's line says about the reply: still working, or how it ended. */
-export function foldState(message: Message, live: boolean, parts: ReplyParts, thoughts: Thought[]): FoldState {
+export function foldState(message: Message, parts: ReplyParts, thoughts: Thought[]): FoldState {
   if (message.status === 'streaming') {
-    if (!live) return 'interrupted';
     const thinking = thoughts.some(thought => thought.ended === null);
     return !parts.answering || parts.running !== null || thinking ? 'active' : 'done';
   }
@@ -249,6 +248,21 @@ export function groupTurns(steps: Step[]): Turn[] {
   return turns;
 }
 
+/**
+ * What the reader added during a reply (`notes`, in the order sent) that its run never took. The run takes
+ * a person's notes in that order, each batch as one steer step of them joined by a blank line, so the
+ * ones not taken are the ones after those its steps hold.
+ */
+export function unusedSteers(notes: string[], steps: Step[]): string[] {
+  const taken = steps.filter(step => step.kind === 'steer' && step.name !== 'system').map(step => step.text).join('\n\n');
+  let at = 0;
+  for (let index = 0; index < notes.length; index++) {
+    if (!taken.startsWith(notes[index], at)) return notes.slice(index);
+    at += notes[index].length + 2;
+  }
+  return [];
+}
+
 /** From the first call's start to the last one's end; null while one runs or a time is missing. */
 export function callsDuration(calls: Step[]): number | null {
   if (calls.length === 0 || calls.some(step => step.status === 'running' || !step.started_at)) return null;
@@ -262,7 +276,6 @@ const leads: Record<Exclude<FoldState, 'active'>, string> = {
   stopped: 'activity.stopped',
   failed: 'activity.ended',
   limit: 'activity.limit',
-  interrupted: 'activity.interrupted',
 };
 
 /** The words a finished fold's line opens with: how it ended, with the time when it is known. */

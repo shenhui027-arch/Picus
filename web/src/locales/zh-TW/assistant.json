@@ -42,7 +42,6 @@
     "no_stream": "伺服器沒有返回資料流",
     "no_model": "還沒有可用的模型",
     "too_many": "同時進行的回覆太多，請等其中一個結束",
-    "busy": "上一條回覆還在生成中",
     "not_retryable": "只有失敗、已停止或撞上限的最後一條回覆可以重試",
     "not_found": "找不到這個會話",
     "step_not_found": "找不到這個步驟",
@@ -85,7 +84,6 @@
     "default": "預設模型",
     "loading": "讀取模型…",
     "empty": "無可用模型",
-    "reasoning": "支援思考強度",
     "window": "上下文 {{size}}"
   },
   "reasoning": {
@@ -139,7 +137,6 @@
     "unknown": "未知原因",
     "limit": "已達呼叫上限，回答可能不完整",
     "stopped": "已停止",
-    "interrupted": "回覆已中斷",
     "retry": "重試",
     "retried": "（已重試 {{count}} 次）",
     "retryTooLong": "（服務端要求等待 {{asked}}後再試，超過了最多等待的 {{max}}，沒有再試）",
@@ -211,8 +208,6 @@
     "endedPlain": "失敗",
     "limit": "已達上限 · 用時 {{duration}}",
     "limitPlain": "已達上限",
-    "interrupted": "已中斷 · 用時 {{duration}}",
-    "interruptedPlain": "已中斷",
     "thought": "思考過程（用時 {{duration}}）",
     "thinkingNow": "思考中…",
     "openByDefault": "預設展開過程",
@@ -258,6 +253,7 @@
   "drawer": {
     "recent": "最近會話",
     "noRecent": "還沒有會話",
+    "recentFailed": "讀不到最近會話：{{error}}",
     "expand": "在獨立頁面開啟",
     "close": "關閉"
   },

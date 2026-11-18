@@ -1,7 +1,7 @@
 import { ChevronRight, CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime } from '../../lib/format';
+import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
 import { Button } from '../../ui';
 import { Expand } from '../mcp/parts';
@@ -26,27 +26,6 @@ export interface ShownMessage {
 const noNotices: Notice[] = [];
 const noSteps: Step[] = [];
 
-const dayFormats = new Map<string, Intl.DateTimeFormat>();
-function day(value: Date, timezone: string | undefined): string {
-  let format = dayFormats.get(timezone ?? '');
-  if (!format) {
-    format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    dayFormats.set(timezone ?? '', format);
-  }
-  return format.format(value);
-}
-
-/** The time only for today, the date as well before that; in the site's time zone and the chosen language. */
-function when(iso: string, timezone: string | undefined): string {
-  if (!iso) return '';
-  const at = new Date(iso);
-  const now = new Date();
-  const zone = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  if (day(at, timezone) === day(now, timezone)) return formatDateTime(at, zone, { hour: '2-digit', minute: '2-digit' });
-  const sameYear = day(at, timezone).slice(0, 4) === day(now, timezone).slice(0, 4);
-  return formatDateTime(at, zone, { ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
 /** Where older turns were summarized for the model: a quiet line that opens onto the summary. */
 function CompactionDivider({ compaction, timezone }: { compaction: Compaction; timezone: string | undefined }) {
   const { t } = useTranslation('assistant');
@@ -65,7 +44,7 @@ function CompactionDivider({ compaction, timezone }: { compaction: Compaction; t
         <span className="flex items-center gap-1">
           <ChevronRight size={12} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
           {t('compaction.divider')}
-          <span className="tabular-nums">· {when(compaction.created_at, timezone)}</span>
+          <span className="tabular-nums">· {formatRecent(compaction.created_at, timezone)}</span>
         </span>
         <span aria-hidden className="h-px flex-1 bg-line" />
       </button>
@@ -80,9 +59,11 @@ function CompactionDivider({ compaction, timezone }: { compaction: Compaction; t
 }
 
 const UserMessage = memo(function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
+  // Re-rendered on a language change: the time is worded in the chosen language.
+  useTranslation();
   return (
     <div className="group flex items-end justify-end gap-2.5">
-      <span className="shrink-0 pb-1 text-xs text-dim opacity-0 motion-base transition-opacity group-hover:opacity-100">{when(message.created_at, timezone)}</span>
+      <span className="shrink-0 pb-1 text-xs text-dim opacity-0 motion-base transition-opacity group-hover:opacity-100">{formatRecent(message.created_at, timezone)}</span>
       <p className="m-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-[22px]">{message.content}</p>
     </div>
   );
@@ -151,7 +132,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
       )}
       {notices.map((notice, index) => (
         <p key={index} className="ui-reveal m-0 text-xs text-dim">
-          {notice.code ? t(`notices.${notice.code.replace(/^assistant./, '')}`, { ...notice.params, defaultValue: notice.message }) : notice.message}
+          {notice.code ? t(`notices.${notice.code.replace(/^assistant\./, '')}`, { ...notice.params, defaultValue: notice.message }) : notice.message}
         </p>
       ))}
       {message.question && (
@@ -163,12 +144,11 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         />
       )}
       {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
-      {message.status === 'streaming' && !live && <p className="m-0 text-xs text-dim">{t('message.interrupted')}</p>}
       {message.status !== 'streaming' && (
         <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-dim">
           <span>
             {message.model_name && `${message.model_name} · `}
-            {when(message.created_at, timezone)}
+            {formatRecent(message.created_at, timezone)}
           </span>
           <ModelCalls steps={message.steps ?? noSteps} separated />
           {/* A notice the platform wrote (no model, no run) is no answer to judge. */}

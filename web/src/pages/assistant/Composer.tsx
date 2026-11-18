@@ -20,6 +20,16 @@ function firstSentence(text: string): string {
   return (match ? match[0] : text).trim();
 }
 
+/** The next step after a failed read, inline after its message. */
+function RetryLink({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <button type="button" onClick={onClick} className="font-medium text-accent-fg hover:underline">
+      {t('page.retry')}
+    </button>
+  );
+}
+
 /** The tools the agent may call: all of them read-only. */
 function ToolsButton({ useKnowledge }: { useKnowledge: boolean }) {
   const { t } = useTranslation('assistant');
@@ -45,7 +55,11 @@ function ToolsButton({ useKnowledge }: { useKnowledge: boolean }) {
         </div>
         <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
           {tools.isPending && <p className="m-0 px-2 py-2 text-dim">{t('tools.loading')}</p>}
-          {tools.isError && <p role="alert" className="m-0 px-2 py-2 text-bad">{t('tools.failed', { error: tools.error.message })}</p>}
+          {tools.isError && (
+            <p role="alert" className="m-0 px-2 py-2 text-bad">
+              {t('tools.failed', { error: tools.error.message })} · <RetryLink onClick={() => void tools.refetch()} />
+            </p>
+          )}
           {tools.data && tools.data.items.length === 0 && <p className="m-0 px-2 py-2 text-dim">{t('tools.empty')}</p>}
           {tools.data?.items.map(tool => (
             <div key={tool.name} className="flex flex-col gap-0.5 rounded-md px-2 py-1.5">
@@ -205,6 +219,7 @@ export function Composer({
   defaultId,
   modelsLoading,
   modelsError,
+  onRetryModels,
   missing,
   isAdmin,
   busy,
@@ -226,6 +241,7 @@ export function Composer({
   defaultId: number | null;
   modelsLoading: boolean;
   modelsError: string | undefined;
+  onRetryModels: () => void;
   /** No model can answer: the input is off. */
   missing: boolean;
   isAdmin: boolean;
@@ -296,7 +312,7 @@ export function Composer({
           )}
           {modelsError && !missing && (
             <p role="alert" className="m-0 px-4 pt-3 text-[13px] leading-5 text-bad">
-              {t('composer.modelsFailed', { error: modelsError })}
+              {t('composer.modelsFailed', { error: modelsError })} · <RetryLink onClick={onRetryModels} />
             </p>
           )}
           <label className="block px-4 pb-1 pt-3">
@@ -326,6 +342,7 @@ export function Composer({
               value={settings.modelId}
               defaultId={defaultId}
               loading={modelsLoading}
+              failed={modelsError !== undefined}
               disabled={missing || models.length === 0}
               reasoning={model?.reasoning ? settings.reasoning : ''}
               onChange={id => {
@@ -341,7 +358,7 @@ export function Composer({
             <KnowledgeToggle value={settings.useKnowledge} onChange={useKnowledge => onSettings({ useKnowledge })} />
             <ToolsButton useKnowledge={settings.useKnowledge} />
             <span className="ml-auto flex items-center gap-1.5">
-              <ContextRing usage={usage} capacity={model?.context_window || usage?.context_window || 0} replied={replied} />
+              <ContextRing usage={usage} capacity={model ? model.context_window : (usage?.context_window ?? 0)} replied={replied} />
               {canSteer && <SteerButton onSteer={() => onSteer?.()} />}
               <SendButton busy={busy} canSend={canSend} onSend={onSend} onStop={onStop} />
             </span>

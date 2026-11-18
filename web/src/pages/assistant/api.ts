@@ -1,6 +1,7 @@
 import i18n from '../../i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
+import { assistantDock } from '../../lib/assistantDock';
 import { sortSteps } from './live';
 import type { Conversation, Message, Reasoning, Step, Usage } from './types';
 
@@ -69,10 +70,15 @@ export function fetchStep(id: number): Promise<Step> {
   return api<{ step: Step }>(`/assistant/steps/${id}`).then(response => response.step);
 }
 
+/** The newest page of a conversation as the server has it now, unshaped: what the query cache holds. */
+export function fetchConversation(id: string): Promise<ConversationDetail> {
+  return api<ConversationDetail>(`/assistant/conversations/${id}`);
+}
+
 export function useConversation(id: string | undefined) {
   return useQuery({
     queryKey: conversationKey(id ?? ''),
-    queryFn: () => api<ConversationDetail>(`/assistant/conversations/${id}`),
+    queryFn: () => fetchConversation(id ?? ''),
     select: shownPage,
     enabled: id !== undefined,
     // A reply the server is still writing (one stopped a moment ago and not yet closed, or one
@@ -124,6 +130,8 @@ export function useDeleteConversation(id: string) {
   return useMutation({
     mutationFn: () => api<void>(`/assistant/conversations/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
+      // The drawer lets go of it too, or it would open on a conversation that is gone.
+      assistantDock.forgetConversation(id);
       client.removeQueries({ queryKey: conversationKey(id) });
       return client.invalidateQueries({ queryKey: conversationsKey });
     },

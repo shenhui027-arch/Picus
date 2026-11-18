@@ -92,7 +92,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     case 'step_end':
       return { ...live, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
     case 'notice':
-      return { ...live, notices: [...live.notices, { message: event.message, code: event.code }] };
+      return { ...live, notices: [...live.notices, { message: event.message, code: event.code, params: event.params }] };
     case 'retry': {
       const parent = event.parent_step_id ?? null;
       // One line for the retries of a turn: the latest replaces the one before.

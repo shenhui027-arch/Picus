@@ -8,7 +8,8 @@ import { useMe } from '../../lib/session';
 import { Button, EmptyState, Tooltip, toast } from '../../ui';
 import { Composer, type ComposerSettings } from './Composer';
 import { MessageList, type ShownMessage } from './MessageList';
-import { conversationKey, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useConversation } from './api';
+import { unusedSteers } from './activity';
+import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
@@ -142,7 +143,11 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const [earlier, setEarlier] = useState<{ convId: string; messages: Message[]; hasMore: boolean } | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState<string | null>(null);
-  const follow = useFollow(scrollRef, contentRef, busy);
+  // A reply the server is writing that this view does not stream (begun in another tab, in the drawer,
+  // or before the reader came back here): shown as in progress, followed, and it can be stopped from here.
+  const elsewhere = busy ? undefined : detail.data?.messages.find(message => message.status === 'streaming');
+  const working = busy || elsewhere !== undefined;
+  const follow = useFollow(scrollRef, contentRef, working);
   const pacer = useFramePacer((events: StreamEvent[]) =>
     setLiveState(previous => {
       const target = targetRef.current;
@@ -168,15 +173,30 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       setAnswering(null);
       setBusy(false);
     }
+    // Another stored conversation answers with its own model, and the last one's error is not about it;
+    // a conversation that a send has just created keeps what it was sent with.
+    if (id !== undefined && sendingRef.current !== id) {
+      setPicked(null);
+      setSendError(null);
+    }
     if (id === undefined && strandedRef.current) {
       const text = strandedRef.current;
       strandedRef.current = '';
       setDraft(current => (current === '' ? text : current));
     }
     follow.toBottom(false);
+    anchorRef.current = null;
+    setLoadingEarlier(false);
     setEarlierError(null);
   }, [id]);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  // Leaving altogether: the running send has lost the view, and stops.
+  useEffect(
+    () => () => {
+      opRef.current++;
+      abortRef.current?.abort();
+    },
+    [],
+  );
   // The conversation's messages arriving, and the server's copy replacing the streamed reply, keep the end in view.
   const loaded = detail.data !== undefined;
   useEffect(() => {
@@ -200,16 +220,19 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const defaultId = models.data?.defaults.chat ?? null;
   const conversationModel = detail.data?.conversation.model_id ?? null;
   const model = enabled.find(item => item.id === picked) ?? enabled.find(item => item.id === conversationModel) ?? enabled.find(item => item.id === defaultId) ?? enabled[0];
-  // A level is only sent to a model that takes one.
-  const reasoning = model?.reasoning ? reasoningPick : '';
+  // A level is only sent to a model that offers it.
+  const reasoning = model?.reasoning && reasoningPick !== '' && model.reasoning_levels.includes(reasoningPick) ? reasoningPick : '';
   const missing = noModel || (models.data !== undefined && enabled.length === 0);
 
   const live = liveState && liveState.convId === id ? liveState.live : null;
-  // Older pages the reader asked for sit before the newest page; a refetch of the newest page may overlap them.
+  // Older pages the reader asked for sit before the newest page. They also hold what was the newest page
+  // when they were loaded, so the newest page moving on as the conversation grows leaves no gap; from the
+  // newest page's first message on, the newest page is the truth (a retried reply is gone from it).
   const older = earlier && earlier.convId === id ? earlier : null;
   const newest = detail.data?.messages ?? [];
-  const newestIds = new Set(newest.map(message => message.id));
-  const stored = [...(older?.messages.filter(message => !newestIds.has(message.id)) ?? []), ...newest].filter(
+  const cut = newest[0]?.id ?? Number.MAX_SAFE_INTEGER;
+  const history = [...(older?.messages.filter(message => message.id < cut) ?? []), ...newest];
+  const stored = history.filter(
     message => message.id !== replacing && (!live || (message.id !== live.user.id && message.id !== live.assistant.id)),
   );
   const ours = busy && (sendingRef.current === 'pending' || sendingRef.current === id);
@@ -223,7 +246,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const hasMore = older ? older.hasMore : !!detail.data?.has_more;
   // A note the platform added afterwards (no run, no model: an external call's outcome) does not hide the reply before it.
   const lastMessage = [...messages].reverse().find(({ message: m }) => !(m.role === 'assistant' && m.run_id === null && !m.model_name && m.id > 0))?.message;
-  const retryId = !busy && lastMessage?.role === 'assistant' && retryable.has(lastMessage.status) && lastMessage.id > 0 ? lastMessage.id : null;
+  const retryId = !working && lastMessage?.role === 'assistant' && retryable.has(lastMessage.status) && lastMessage.id > 0 ? lastMessage.id : null;
 
   if (enterRef.current?.id !== id) {
     if (id === undefined || sendingRef.current === id) enterRef.current = { id, after: 0 };
@@ -244,18 +267,40 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   async function loadEarlier() {
     const element = scrollRef.current;
     const first = messages[0]?.message;
-    if (id === undefined || !element || !first || loadingEarlier) return;
+    const target = id;
+    if (target === undefined || !element || !first || loadingEarlier) return;
     setLoadingEarlier(true);
     setEarlierError(null);
+    // An answer for a conversation the reader has left is dropped; the one on screen keeps its own state.
     try {
-      const page = await fetchEarlier(id, first.id);
+      const page = await fetchEarlier(target, first.id);
+      if (idRef.current !== target) return;
       follow.release();
       anchorRef.current = { top: element.scrollTop, height: element.scrollHeight };
-      setEarlier({ convId: id, messages: [...page.messages, ...(older?.messages ?? [])], hasMore: page.has_more });
+      setEarlier({ convId: target, messages: [...page.messages, ...history], hasMore: page.has_more });
     } catch (error) {
-      setEarlierError(error instanceof ApiError ? error.message : t('page.retry'));
+      if (idRef.current === target) setEarlierError(error instanceof ApiError ? error.message : t('page.retry'));
     } finally {
-      setLoadingEarlier(false);
+      if (idRef.current === target) setLoadingEarlier(false);
+    }
+  }
+
+  /**
+   * Waits until the server has stored how reply `messageId` ended, and puts its copy in the cache for the
+   * streamed one to give way to: right after a stream ends (stopped, cut off) the server may still be
+   * closing the reply, or be out of reach. Ends early when the view moves on or the conversation is gone.
+   */
+  async function settle(convId: string, messageId: number, mine: () => boolean) {
+    while (mine()) {
+      try {
+        const page = await fetchConversation(convId);
+        if (!mine()) return;
+        client.setQueryData(conversationKey(convId), page);
+        if (!page.messages.some(message => message.id === messageId && message.status === 'streaming')) return;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
   }
 
@@ -280,6 +325,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     const mine = () => opRef.current === op;
     abortRef.current = controller;
     sendingRef.current = id ?? 'pending';
+    steersRef.current = [];
     const key = `out-${++sentCount.current}`;
     setPending({ key, text: text ?? '' });
     if (answer) setAnswering(answer);
@@ -287,7 +333,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     else setDraft('');
     follow.toBottom();
     let convId = id;
-    let started = false;
+    // The reply's message, once the server has started it.
+    let replyId: number | null = null;
     const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: i18n.resolvedLanguage ?? 'zh-CN' };
     const context: ReplyContext | undefined = answer ? undefined : text === null ? (retryId === null ? undefined : contextsRef.current.get(retryId))
       : subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
@@ -315,7 +362,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       targetRef.current = target;
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
-          started = true;
+          replyId = event.assistant_message.id;
           if (text !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
           contextsRef.current.set(event.assistant_message.id, context);
@@ -330,24 +377,26 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       await pacer.flush();
       if (!finished && mine()) setSendError(t('page.interrupted'));
     } catch (error) {
-      if (mine()) pacer.reset();
+      // Stopped by the reader: what had already arrived still goes on screen.
+      if (mine()) await pacer.flush();
       if (mine() && !controller.signal.aborted) {
         if (error instanceof ApiError && error.code === replyCodes.noModel) setNoModel(true);
         else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
         // Nothing was accepted: give the text back so it is not lost.
-        if (!started && text !== null) setDraft(current => (current === '' ? text : current));
+        if (replyId === null && text !== null) setDraft(current => (current === '' ? text : current));
         // Answered elsewhere, skipped or expired meanwhile: show the card as it is now.
-        if (!started && answer && convId !== undefined) void client.invalidateQueries({ queryKey: conversationKey(convId) });
+        if (replyId === null && answer && convId !== undefined) void client.invalidateQueries({ queryKey: conversationKey(convId) });
       }
     } finally {
-      if (convId !== undefined && started) {
-        // The server's copy is the truth; keep the local one on screen until it has loaded.
-        await Promise.all([client.refetchQueries({ queryKey: conversationKey(convId) }), client.invalidateQueries({ queryKey: conversationsKey })]).catch(() => undefined);
+      if (convId !== undefined && replyId !== null) {
+        // The server's copy is the truth; the streamed one stays on screen (and the reply counts as
+        // running) until the server has stored how it ended.
+        await settle(convId, replyId, mine);
+        void client.invalidateQueries({ queryKey: conversationsKey });
       }
       // A send that lost the view leaves the state of whatever runs there now alone.
       if (mine()) {
-        const taken = (liveRef.current?.live.assistant.steps ?? []).filter(step => step.kind === 'steer').map(step => step.text);
-        const unused = steersRef.current.filter(note => !taken.some(text => text.includes(note)));
+        const unused = unusedSteers(steersRef.current, liveRef.current?.live.assistant.steps ?? []);
         steersRef.current = [];
         // Back in front of whatever is being typed now, so neither is lost.
         if (unused.length > 0) setDraft(current => [...unused, current.trim()].filter(Boolean).join('\n'));
@@ -363,25 +412,30 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   }
 
   function stop() {
-    const target = sendingRef.current;
+    // This view's reply, or one written elsewhere: the server stops whatever runs in the conversation.
+    const target = sendingRef.current ?? id;
     if (target && target !== 'pending') void stopReply(target).catch(() => undefined);
     abortRef.current?.abort();
     // Stopped as far as the reader can see, until the server's copy says how it ended.
     setLiveState(previous => previous && { ...previous, live: stopLocally(previous.live) });
   }
 
-  // Adds the text in the box to the reply being written; it stays in the box, and the user is told, if
-  // the reply has ended meanwhile or the note was refused.
+  // Adds the text in the box to the reply being written. It leaves the box at once, so it cannot go twice;
+  // it comes back, and the user is told, if the reply has ended meanwhile or the note was refused.
   function steer() {
     const target = sendingRef.current;
     const content = draft.trim();
     if (!target || target === 'pending' || content === '') return;
+    setDraft('');
     void steerReply(target, content).then(
       () => {
-        steersRef.current.push(content);
-        setDraft(current => (current.trim() === content ? '' : current));
+        // Only a note of the reply still running here is weighed when it ends.
+        if (sendingRef.current === target) steersRef.current.push(content);
       },
-      (error: unknown) => toast({ title: t('composer.steerFailed'), description: error instanceof Error ? error.message : undefined, tone: 'bad' }),
+      (error: unknown) => {
+        setDraft(current => [content, current.trim()].filter(Boolean).join('\n'));
+        toast({ title: t('composer.steerFailed'), description: error instanceof Error ? error.message : undefined, tone: 'bad' });
+      },
     );
   }
 
@@ -406,7 +460,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       <MessageList
         conversationId={id === undefined || !/^\d+$/.test(id) ? undefined : Number(id)}
         messages={messages}
-        liveId={live?.assistant.id ?? (tail.length > 0 ? -2 : null)}
+        liveId={live?.assistant.id ?? (tail.length > 0 ? -2 : (elsewhere?.id ?? null))}
         notices={live?.notices ?? []}
         loadStep={fetchStep}
         earlier={hasMore ? { loading: loadingEarlier, error: earlierError, onLoad: () => void loadEarlier() } : undefined}
@@ -414,7 +468,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         retryId={retryId}
         onRetry={retryLast}
         answering={answering}
-        onAnswer={busy ? undefined : answerOne}
+        onAnswer={working ? undefined : answerOne}
         compactions={detail.data?.compactions}
       />
     );
@@ -424,7 +478,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   return (
     // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
     <div className="@container flex h-full flex-col">
-      {header({ id, title, busy, onBeforeDelete: () => abortRef.current?.abort() })}
+      {header({ id, title, busy: working, onBeforeDelete: () => working && stop() })}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}
@@ -469,8 +523,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         modelsLoading={models.isPending}
         modelsError={models.error?.message}
         missing={missing}
+        onRetryModels={() => void models.refetch()}
         isAdmin={me.data?.role === 'admin'}
-        busy={busy}
+        busy={working}
         draft={draft}
         onDraft={setDraft}
         inputRef={inputRef}
@@ -486,7 +541,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
         onSend={() => void reply(draft.trim())}
         onStop={stop}
-        onSteer={steer}
+        onSteer={busy ? steer : undefined}
       />
     </div>
   );

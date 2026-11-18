@@ -28,10 +28,20 @@ export interface DockState {
   subject: PageSubject | null;
   /** A question to put in the input (never sent on its own); `seq` changes with every request. */
   prompt: { seq: number; text: string } | null;
+  /** The conversation open in the drawer; undefined is a blank new one. */
+  conversation: string | undefined;
 }
 
-/** The drawer's conversation id is kept for the tab under this key (see DockPanel). */
-export const dockStorageKey = 'picus.assistant.dock';
+/** The drawer's conversation id is kept for the tab under this key. */
+const dockStorageKey = 'picus.assistant.dock';
+
+function storedConversation(): string | undefined {
+  try {
+    return sessionStorage.getItem(dockStorageKey) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** The server's limits on a subject. */
 const maxId = 2000;
@@ -64,19 +74,31 @@ let open = false;
 let prompt: DockState['prompt'] = null;
 let seq = 0;
 let shownKey = '';
-let snapshot: DockState = { open, subject: null, prompt };
+let conversation = storedConversation();
+let snapshot: DockState = { open, subject: null, prompt, conversation };
 const listeners = new Set<() => void>();
 
 function publish() {
   const candidate = asked ?? registered[registered.length - 1] ?? null;
   const entry = candidate && candidate.key !== dismissed ? candidate : null;
   const subject = entry?.subject ?? null;
-  const same = snapshot.open === open && snapshot.prompt === prompt && shownKey === (entry?.key ?? '') && snapshot.subject?.name === subject?.name
-    && snapshot.subject?.range?.from === subject?.range?.from && snapshot.subject?.range?.to === subject?.range?.to;
+  const same = snapshot.open === open && snapshot.prompt === prompt && snapshot.conversation === conversation && shownKey === (entry?.key ?? '')
+    && snapshot.subject?.name === subject?.name && snapshot.subject?.range?.from === subject?.range?.from && snapshot.subject?.range?.to === subject?.range?.to;
   if (same) return;
   shownKey = entry?.key ?? '';
-  snapshot = { open, subject, prompt };
+  snapshot = { open, subject, prompt, conversation };
   listeners.forEach(listener => listener());
+}
+
+function setConversation(id: string | undefined) {
+  conversation = id;
+  try {
+    if (id === undefined) sessionStorage.removeItem(dockStorageKey);
+    else sessionStorage.setItem(dockStorageKey, id);
+  } catch {
+    // Storage off (private mode, blocked): the drawer just starts blank next time.
+  }
+  publish();
 }
 
 function subscribe(listener: () => void) {
@@ -114,18 +136,19 @@ export const assistantDock = {
     asked = null;
     publish();
   },
+  /** Opens a conversation in the drawer (undefined: a blank new one); kept for the tab. */
+  setConversation,
+  /** A conversation was deleted: the drawer lets go of it if it holds it. */
+  forgetConversation(id: string) {
+    if (conversation === id) setConversation(undefined);
+  },
   /** Signing out: the next person starts with a closed drawer and no conversation in it. What pages declare stays theirs to undo. */
   reset() {
     open = false;
     asked = null;
     dismissed = '';
     prompt = null;
-    try {
-      sessionStorage.removeItem(dockStorageKey);
-    } catch {
-      // Storage off: nothing was kept.
-    }
-    publish();
+    setConversation(undefined);
   },
 };
 
