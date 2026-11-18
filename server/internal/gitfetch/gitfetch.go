@@ -23,11 +23,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -147,8 +150,7 @@ type Diff struct {
 	Bytes     int64 // received from the server for this answer
 }
 
-// Errors, for the caller to name the reason. A failure of the server or the network is returned
-// as is, with the token never in its text.
+// Errors, for the caller to name the reason. The token is never in their text.
 var (
 	ErrUnsupported  = errors.New("the server does not support reading history on demand")
 	ErrTooLarge     = errors.New("the answer is larger than the step limit")
@@ -361,104 +363,108 @@ func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include f
 			return err
 		}
 		out.Commit = describeCommit(obj)
-		out.Files = make([]FileDiff, len(changes))
-		missing := make(map[plumbing.Hash]bool)
-		for i, change := range changes {
-			file := &out.Files[i]
-			file.Change = describeChange(change)
-			file.Omitted = !include(file.Path) || file.From != "" && !include(file.From)
-			if file.Omitted {
-				continue
-			}
-			for _, entry := range []object.ChangeEntry{change.From, change.To} {
-				if entry.Name == "" || entry.TreeEntry.Mode == filemode.Submodule {
-					continue
-				}
-				err := store.HasEncodedObject(entry.TreeEntry.Hash)
-				if errors.Is(err, plumbing.ErrObjectNotFound) {
-					missing[entry.TreeEntry.Hash] = true
-				} else if err != nil {
-					return err
-				}
-			}
-		}
-		if len(missing) != 0 {
-			var wants []plumbing.Hash
-			for hash := range missing {
-				wants = append(wants, hash)
-			}
-			received, err := f.fetchObjects(ctx, src, store, wants, nil, "")
-			out.Bytes += received
-			// The changed files together are larger than one step: they are listed, without content.
-			if errors.Is(err, ErrTooLarge) {
-				out.Truncated = true
-				for i := range out.Files {
-					if !out.Files[i].Omitted {
-						out.Files[i].Uncounted = "transfer_limit"
-					}
-				}
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-		}
-		remaining := f.limits.DiffBytes
-		for i, change := range changes {
-			file := &out.Files[i]
-			if file.Omitted {
-				continue
-			}
-			// A side larger than a file the index takes is not diffed: both sides are read whole.
-			for _, entry := range []object.ChangeEntry{change.From, change.To} {
-				if entry.Name == "" || entry.TreeEntry.Mode == filemode.Submodule {
-					continue
-				}
-				if obj, err := store.EncodedObject(plumbing.BlobObject, entry.TreeEntry.Hash); err == nil && obj.Size() > f.limits.DiffFileBytes {
-					file.Large = true
-				}
-			}
-			if file.Large {
-				file.Uncounted = "size_limit"
-				continue
-			}
-			// Once the text budget is spent, the later files get no patch: none is computed.
-			if remaining == 0 {
-				out.Truncated = true
-				file.Uncounted = "text_budget"
-				continue
-			}
-			patch, err := change.PatchContext(ctx)
-			if err != nil {
-				return err
-			}
-			for _, part := range patch.FilePatches() {
-				file.Binary = file.Binary || part.IsBinary()
-			}
-			if file.Binary {
-				continue
-			}
-			for _, stat := range patch.Stats() {
-				file.Added += stat.Addition
-				file.Deleted += stat.Deletion
-			}
-			text := patch.String()
-			if len(text) > remaining {
-				out.Truncated = true
-				end := remaining
-				for end > 0 && !utf8.RuneStart(text[end]) {
-					end--
-				}
-				file.Patch = text[:end]
-				remaining = 0
-			} else {
-				file.Patch = text
-				remaining -= len(text)
-			}
-		}
-		return nil
+		return f.diffChanges(ctx, src, store, changes, include, &out)
 	})
 	return out, fetchError(src, nil, err)
+}
+
+func (f *Fetcher) diffChanges(ctx context.Context, src Source, store *filesystem.Storage, changes object.Changes, include func(path string) bool, out *Diff) error {
+	out.Files = make([]FileDiff, len(changes))
+	missing := make(map[plumbing.Hash]bool)
+	for i, change := range changes {
+		file := &out.Files[i]
+		file.Change = describeChange(change)
+		file.Omitted = !include(file.Path) || file.From != "" && !include(file.From)
+		if file.Omitted {
+			continue
+		}
+		for _, entry := range []object.ChangeEntry{change.From, change.To} {
+			if entry.Name == "" || entry.TreeEntry.Mode == filemode.Submodule {
+				continue
+			}
+			err := store.HasEncodedObject(entry.TreeEntry.Hash)
+			if errors.Is(err, plumbing.ErrObjectNotFound) {
+				missing[entry.TreeEntry.Hash] = true
+			} else if err != nil {
+				return err
+			}
+		}
+	}
+	if len(missing) != 0 {
+		var wants []plumbing.Hash
+		for hash := range missing {
+			wants = append(wants, hash)
+		}
+		received, err := f.fetchObjects(ctx, src, store, wants, nil, "")
+		out.Bytes += received
+		// The changed files together are larger than one step: they are listed, without content.
+		if errors.Is(err, ErrTooLarge) {
+			out.Truncated = true
+			for i := range out.Files {
+				if !out.Files[i].Omitted {
+					out.Files[i].Uncounted = "transfer_limit"
+				}
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	remaining := f.limits.DiffBytes
+	for i, change := range changes {
+		file := &out.Files[i]
+		if file.Omitted {
+			continue
+		}
+		// A side larger than a file the index takes is not diffed: both sides are read whole.
+		for _, entry := range []object.ChangeEntry{change.From, change.To} {
+			if entry.Name == "" || entry.TreeEntry.Mode == filemode.Submodule {
+				continue
+			}
+			if obj, err := store.EncodedObject(plumbing.BlobObject, entry.TreeEntry.Hash); err == nil && obj.Size() > f.limits.DiffFileBytes {
+				file.Large = true
+			}
+		}
+		if file.Large {
+			file.Uncounted = "size_limit"
+			continue
+		}
+		// Once the text budget is spent, the later files get no patch: none is computed.
+		if remaining == 0 {
+			out.Truncated = true
+			file.Uncounted = "text_budget"
+			continue
+		}
+		patch, err := change.PatchContext(ctx)
+		if err != nil {
+			return err
+		}
+		for _, part := range patch.FilePatches() {
+			file.Binary = file.Binary || part.IsBinary()
+		}
+		if file.Binary {
+			continue
+		}
+		for _, stat := range patch.Stats() {
+			file.Added += stat.Addition
+			file.Deleted += stat.Deletion
+		}
+		text := patch.String()
+		if len(text) > remaining {
+			out.Truncated = true
+			end := remaining
+			for end > 0 && !utf8.RuneStart(text[end]) {
+				end--
+			}
+			file.Patch = text[:end]
+			remaining = 0
+		} else {
+			file.Patch = text
+			remaining -= len(text)
+		}
+	}
+	return nil
 }
 
 func advertisedCapabilities(adv *packp.AdvRefs) Capabilities {
@@ -620,6 +626,9 @@ func fetchError(src Source, e *Egress, err error) error {
 		return nil
 	}
 	var reason error
+	var dns *net.DNSError
+	var op *net.OpError
+	var request *url.Error
 	switch {
 	case e != nil && e.Redirected():
 		reason = ErrRedirected
@@ -629,6 +638,10 @@ func fetchError(src Source, e *Egress, err error) error {
 		reason = ErrAuth
 	case errors.Is(err, transport.ErrRepositoryNotFound):
 		reason = ErrNotFound
+	case e != nil && !e.responded.Load() &&
+		(errors.As(err, &dns) || errors.As(err, &op) || errors.Is(err, syscall.ECONNREFUSED) ||
+			errors.As(err, &request) && request.Timeout() || errors.Is(err, context.DeadlineExceeded)):
+		reason = ErrUnreachable
 	}
 	if reason != nil && !errors.Is(err, reason) {
 		err = fmt.Errorf("%w: %w", reason, err)
@@ -1057,19 +1070,19 @@ func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(
 // headTree is the whole tree of commit head, fetched (depth 1, filter=blob:none) when the cache lacks
 // it.
 func (f *Fetcher) headTree(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, head plumbing.Hash) (*object.Tree, error) {
-	tree, err := treeOf(store, head)
+	tree, err := treeOf(ctx, store, head)
 	if !errors.Is(err, plumbing.ErrObjectNotFound) {
 		return tree, err
 	}
 	if _, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none"); err != nil {
 		return nil, err
 	}
-	return treeOf(store, head)
+	return treeOf(ctx, store, head)
 }
 
 // treeOf is the tree of a cached commit, with every subtree present (a commit fetched with tree:0
 // has none; one fetched with blob:none has them all).
-func treeOf(store *filesystem.Storage, hash plumbing.Hash) (*object.Tree, error) {
+func treeOf(ctx context.Context, store *filesystem.Storage, hash plumbing.Hash) (*object.Tree, error) {
 	commit, err := object.GetCommit(store, hash)
 	if err != nil {
 		return nil, err
@@ -1081,7 +1094,17 @@ func treeOf(store *filesystem.Storage, hash plumbing.Hash) (*object.Tree, error)
 	walker := object.NewTreeWalker(tree, true, nil)
 	defer walker.Close()
 	for {
-		if _, _, err := walker.Next(); errors.Is(err, io.EOF) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, entry, err := walker.Next(); errors.Is(err, io.EOF) {
+			// The walker also returns EOF when it cannot open a subtree.
+			if entry.Mode == filemode.Dir {
+				if _, err := object.GetTree(store, entry.Hash); err != nil {
+					return nil, err
+				}
+				return nil, io.ErrUnexpectedEOF
+			}
 			return tree, nil
 		} else if err != nil {
 			return nil, err

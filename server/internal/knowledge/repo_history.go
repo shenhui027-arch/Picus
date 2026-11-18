@@ -33,7 +33,7 @@ const (
 )
 
 // historySecrets are files whose diff is never fetched, whatever the source's rules say.
-var historySecrets = append(slices.Clone(repoSecretFiles), "*.p12", "*.pfx", "*.jks", "*.keystore")
+var historySecrets = append(slices.Clone(repoSecretFiles), "*.p12", "*.pfx", "*.jks", "*.keystore", "*.env")
 
 // historyLimits are the fetch limits history starts with; a test lowers them before the start.
 var historyLimits = gitfetch.DefaultLimits
@@ -64,7 +64,7 @@ func (m *Module) startHistory(ctx context.Context) {
 	if m.dataDir == "" {
 		return
 	}
-	cache, err := gitfetch.OpenCache(filepath.Join(m.dataDir, historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	cache, err := gitfetch.OpenCache(filepath.Join(m.dataDir, historyCacheDir), int64(m.repoCache.PerSourceMB)<<20, int64(m.repoCache.TotalMB)<<20)
 	if err != nil {
 		m.log.Error("open repository history cache", "error", err)
 		return
@@ -324,43 +324,48 @@ func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	rules := newRepoRules(row.Repo)
 	diff, err := m.history.Diff(r.Context(), src, hash, func(p string) bool {
-		return (rules.match(p) || rules.notes(p)) && !matchesAny(historySecrets, p)
+		return readable(rules, p)
 	})
 	if err != nil {
 		m.writeHistoryError(w, r, err)
 		return
 	}
-	type file struct {
-		Path    string `json:"path"`
-		From    string `json:"from,omitempty"`
-		Action  string `json:"action"`
-		Added   *int   `json:"added"` // null when not computed: see uncounted
-		Deleted *int   `json:"deleted"`
-		// Uncounted: why added and deleted are null (size_limit, transfer_limit, text_budget).
-		Uncounted string `json:"uncounted,omitempty"`
-		Omitted   bool   `json:"omitted"`
-		Binary    bool   `json:"binary"`
-		Large     bool   `json:"large"`
-		Diff      string `json:"diff,omitempty"`
-	}
-	files := make([]file, len(diff.Files))
-	for i, f := range diff.Files {
-		files[i] = file{Path: f.Path, From: f.From, Action: f.Action, Omitted: f.Omitted, Binary: f.Binary, Large: f.Large, Diff: f.Patch, Uncounted: f.Uncounted}
+	parents := append([]string{}, diff.Commit.Parents...)
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		Hash      string     `json:"hash"`
+		Message   string     `json:"message"`
+		Author    string     `json:"author"`
+		Time      time.Time  `json:"time"`
+		Parents   []string   `json:"parents"`
+		Files     []diffFile `json:"files"`
+		Truncated bool       `json:"truncated"`
+		Bytes     int64      `json:"bytes"`
+	}{diff.Commit.Hash, diff.Commit.Message, diff.Commit.Author, diff.Commit.When, parents, diffFiles(diff.Files), diff.Truncated, diff.Bytes})
+}
+
+type diffFile struct {
+	Path    string `json:"path"`
+	From    string `json:"from,omitempty"`
+	Action  string `json:"action"`
+	Added   *int   `json:"added"` // null when not computed: see uncounted
+	Deleted *int   `json:"deleted"`
+	// Uncounted: why added and deleted are null (size_limit, transfer_limit, text_budget).
+	Uncounted string `json:"uncounted,omitempty"`
+	Omitted   bool   `json:"omitted"`
+	Binary    bool   `json:"binary"`
+	Large     bool   `json:"large"`
+	Diff      string `json:"diff,omitempty"`
+}
+
+func diffFiles(changes []gitfetch.FileDiff) []diffFile {
+	files := make([]diffFile, len(changes))
+	for i, f := range changes {
+		files[i] = diffFile{Path: f.Path, From: f.From, Action: f.Action, Omitted: f.Omitted, Binary: f.Binary, Large: f.Large, Diff: f.Patch, Uncounted: f.Uncounted}
 		if f.Uncounted == "" && !f.Omitted && !f.Binary {
 			files[i].Added, files[i].Deleted = &f.Added, &f.Deleted
 		}
 	}
-	parents := append([]string{}, diff.Commit.Parents...)
-	httpapi.WriteJSON(w, http.StatusOK, struct {
-		Hash      string    `json:"hash"`
-		Message   string    `json:"message"`
-		Author    string    `json:"author"`
-		Time      time.Time `json:"time"`
-		Parents   []string  `json:"parents"`
-		Files     []file    `json:"files"`
-		Truncated bool      `json:"truncated"`
-		Bytes     int64     `json:"bytes"`
-	}{diff.Commit.Hash, diff.Commit.Message, diff.Commit.Author, diff.Commit.When, parents, files, diff.Truncated, diff.Bytes})
+	return files
 }
 
 // checkHistory: POST .../history/check. Checks the server again and returns the new History.
@@ -392,6 +397,9 @@ func (m *Module) checkHistory(w http.ResponseWriter, r *http.Request, user auth.
 // knowledge.repo_* codes; a bad reference → 404 knowledge.history_ref_not_found.
 func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err error) {
 	code, detail := historyFailure(err)
+	if code != "server.internal" && err != nil {
+		m.log.Warn("read repository history", "error", err)
+	}
 	status, message := http.StatusUnprocessableEntity, ""
 	switch code {
 	case "knowledge.history_unsupported":
@@ -402,6 +410,10 @@ func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err e
 		status, message = http.StatusConflict, "正在为这个来源取数，请稍后再试"
 	case "knowledge.history_ref_not_found":
 		status, message = http.StatusNotFound, "版本或提交不存在"
+	case "knowledge.repo_path_not_found":
+		status, message = http.StatusNotFound, "该版本没有这个文件或目录"
+	case "knowledge.repo_unreachable":
+		status, message = http.StatusBadGateway, "仓库当前不可达：连不上 Git 服务"
 	case "knowledge.repo_auth_failed", "knowledge.repo_not_found", "knowledge.repo_redirected", "knowledge.repo_timeout":
 		message = repoCheckMessage(code)
 	default:
@@ -412,27 +424,31 @@ func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err e
 }
 
 func historyFailure(err error) (code, detail string) {
-	detail = err.Error()
 	switch {
 	case errors.Is(err, gitfetch.ErrUnsupported):
-		_, missing, _ := strings.Cut(detail, gitfetch.ErrUnsupported.Error())
+		_, missing, _ := strings.Cut(err.Error(), gitfetch.ErrUnsupported.Error())
+		missing, _, _ = strings.Cut(missing, "\n")
 		return "knowledge.history_unsupported", strings.TrimSpace(strings.TrimPrefix(missing, ":"))
 	case errors.Is(err, gitfetch.ErrAuth):
-		return "knowledge.repo_auth_failed", detail
+		return "knowledge.repo_auth_failed", ""
 	case errors.Is(err, gitfetch.ErrNotFound):
-		return "knowledge.repo_not_found", detail
+		return "knowledge.repo_not_found", ""
 	case errors.Is(err, gitfetch.ErrRedirected):
-		return "knowledge.repo_redirected", detail
+		return "knowledge.repo_redirected", ""
 	case errors.Is(err, gitfetch.ErrTooLarge):
-		return "knowledge.history_too_large", detail
+		return "knowledge.history_too_large", ""
 	case errors.Is(err, gitfetch.ErrBusy):
-		return "knowledge.history_busy", detail
+		return "knowledge.history_busy", ""
+	case errors.Is(err, gitfetch.ErrUnreachable):
+		return "knowledge.repo_unreachable", ""
 	case errors.Is(err, context.DeadlineExceeded):
-		return "knowledge.repo_timeout", detail
+		return "knowledge.repo_timeout", ""
 	case errors.Is(err, gitfetch.ErrRefNotFound):
-		return "knowledge.history_ref_not_found", detail
+		return "knowledge.history_ref_not_found", ""
+	case errors.Is(err, gitfetch.ErrPathNotFound):
+		return "knowledge.repo_path_not_found", ""
 	default:
-		return "server.internal", detail
+		return "server.internal", ""
 	}
 }
 
