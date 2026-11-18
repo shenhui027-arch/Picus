@@ -2,7 +2,7 @@
 name: Kubernetes Pod 反复重启
 description: "Pod 反复重启或处于 CrashLoopBackOff 时，查清重启次数、容器上次终止的原因和退出码、崩溃前的日志与相关事件。"
 category: Kubernetes
-tools: [get_restarts, query_kube, query_promql, log_overview, log_samples, query_logql, query_incidents, get_topology]
+tools: [get_restarts, query_kube, get_metric_capabilities, query_promql, log_overview, log_samples, query_logql, query_incidents, get_topology]
 i18n:
   zh-TW: {name: Kubernetes Pod 反覆重新啟動, description: "Pod 反覆重新啟動或出現 CrashLoopBackOff 時，查明重啟次數、上次終止的原因、結束代碼、日誌與事件。"}
   en: {name: Kubernetes Pod restarts, description: "Investigate repeated Pod restarts or CrashLoopBackOff using restart counts, termination reasons, exit codes, logs, and events."}
@@ -15,7 +15,7 @@ i18n:
 2. 用 `query_kube(action=get, resource=pod, namespace, name)` 查状态。需要时加 `cluster`。核对每个容器的 `state`、`reason`、`exit_code`、`restarts` 和 `last_termination` 的原因、退出码及时间，同看节点与所属工作负载。
 3. 有权限时用 `query_kube(action=logs, namespace, name, container, previous=true, tail=100)` 读上次运行的日志尾部。viewer 改用上一步的容器状态、上次终止原因和事件。日志缺失时注明需要人确认，也可核对已经送入 Loki 的日志。
 4. 先看 Pod 详情里的事件，必要时用 `query_kube(action=list, resource=events, namespace, type=Warning, q=<Pod 名>)` 看探针、镜像拉取、调度和节点压力相关记录。
-5. 现场已有容器用量和资源限额时，用 `query_promql` 对比 `container_memory_working_set_bytes`、`rate(container_cpu_usage_seconds_total[5m])` 与 `kube_pod_container_resource_limits`（`resource` 分别为 `memory`、`cpu`）。用相同的 `namespace`、`pod`、`container` 精确筛选并配对，多集群时再核对集群来源。缺少序列时，用量与限额需要人确认。
+5. 用 `get_metric_capabilities` 看 Pod 与容器类指标在不在。在的话按「容器资源与 OOM」技能取证：`increase(container_oom_events_total{namespace,pod}[1h])` 与 `kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}` 确认 OOM，`container_memory_working_set_bytes` 对 `kube_pod_container_resource_limits{resource="memory"}` 看离上限多远，CPU 限流看 `container_cpu_cfs_throttled_periods_total` 对 `container_cpu_cfs_periods_total`；都按相同的 `namespace`、`pod`、`container` 配对，多集群时加上 `cluster`。工具说明没有这类指标时如实写明，只用上面的状态和事件判断。
 6. 同一节点的多个 Pod 一起重启时，用 `query_kube(action=get, resource=node, name=<节点名>)` 看节点压力和事件。
 7. 已知具体服务时，用 `get_topology(node=<服务>)` 查依赖。用 `log_overview` 比较异常前后等长且有界的 `start`、`end`、`baseline_start`、`baseline_end`，用 `log_samples(ref=<sample_ref>)` 或 `query_logql` 查原文。按关键字查也传明确的 `start`、`end`。用 `query_incidents` 核对同期告警。
 

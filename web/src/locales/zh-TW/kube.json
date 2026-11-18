@@ -206,8 +206,10 @@
       "overview": "概況",
       "containers": "容器",
       "events": "事件",
-      "logs": "日誌"
-    }
+      "logs": "日誌",
+      "metrics": "資源"
+    },
+    "metrics": "最近一小時的資源用量"
   },
   "container": {
     "init": "init",

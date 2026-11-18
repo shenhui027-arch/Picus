@@ -253,11 +253,25 @@
     "refresh": "刷新"
   },
   "metrics": {
-    "title": "指标趋势",
-    "hint": "来自主机指标采集（hostmetrics），按这台主机的主机名查询；时间范围跟随页头。",
+    "title": "主机指标",
+    "containers": "容器",
+    "processes": "进程与服务单元",
     "open": "在指标页打开",
-    "noPanel": "指标页没有提供这张面板",
-    "none": "这段时间没有 host_name=\"{{host}}\" 的{{metric}}数据"
+    "none": "这段时间没有{{metric}}数据",
+    "object": {
+      "host": "主机",
+      "container": "容器",
+      "process": "进程",
+      "pod": "Pod"
+    },
+    "unshown": {
+      "absent": "指标数据源里没有{{object}}类指标",
+      "failed": "这次没能探测指标数据源，稍后再看",
+      "unmatched": "指标数据源里有主机指标，但对不上这台设备",
+      "ambiguous": "指标数据源里有多台主机与这台设备相近，无法确定是哪一台",
+      "unknown": "主机对应关系这次没有查全",
+      "notOnHost": "指标数据源里有{{object}}类指标，但没有这台主机的"
+    }
   },
   "logs": {
     "title": "日志",

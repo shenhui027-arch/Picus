@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -170,8 +171,31 @@ func TestPanelsAndConfig(t *testing.T) {
 	if got := decode(t, call(m.config, "/"))["grafana_url"]; got != "http://127.0.0.1:5321" {
 		t.Errorf("grafana_url = %v", got)
 	}
-	if got := decode(t, call(m.metricPanels, "/"))["total"]; got != float64(6) {
-		t.Errorf("panels = %v", got)
+}
+
+// The host charts follow the naming the source has: node_exporter's series picked by the host label
+// node_cpu_seconds_total carries, OTel's when that is all there is, none when the source has no host metrics.
+var otelSeries = regexp.MustCompile(`(^|[^a-z_])system_`)
+
+func TestHostPanelsFollowTheSourcesNaming(t *testing.T) {
+	host := func(schema string, present ...string) Capabilities {
+		obj := ObjectCaps{Object: ObjectHost, Status: "available", Schema: schema, Labels: map[string]string{"host": "instance"}}
+		for _, name := range present {
+			obj.Series = append(obj.Series, SeriesCaps{Name: name, Present: true})
+		}
+		return Capabilities{Objects: []ObjectCaps{obj}}
+	}
+	node := panelsFor(ObjectHost, host("node_exporter", "node_cpu_seconds_total", "node_memory_MemAvailable_bytes", "node_memory_MemTotal_bytes", "node_uname_info"))
+	if node.Schema != "node_exporter" || node.HostLabel != "instance" || node.HostMetric != "node_uname_info" || len(node.Items) == 0 {
+		t.Fatalf("node panels: %+v", node)
+	}
+	for _, p := range node.Items {
+		if otelSeries.MatchString(p.Query) || !strings.Contains(p.Query, "$sel") {
+			t.Errorf("node panel %s: %s", p.ID, p.Query)
+		}
+	}
+	if none := panelsFor(ObjectHost, Capabilities{}); none.Schema != "" || len(none.Items) != 0 {
+		t.Errorf("no host metrics still gave panels: %+v", none)
 	}
 }
 

@@ -61,15 +61,22 @@ type SeriesCaps struct {
 	Labels  []string `json:"labels,omitempty"`
 }
 
-// HostBinding is the label and value identifying a Picus device in the metrics, if matched.
+type Selector struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// HostBinding identifies a Picus device in the metrics, if matched.
 type HostBinding struct {
-	DeviceID  int64  `json:"device_id"`
-	Device    string `json:"device"`
-	State     string `json:"state"`
-	Schema    string `json:"schema,omitempty"`
-	Label     string `json:"label,omitempty"`
-	Value     string `json:"value,omitempty"`
-	MatchedBy string `json:"matched_by,omitempty"` // hostname or ip
+	DeviceID  int64     `json:"device_id"`
+	Device    string    `json:"device"`
+	State     string    `json:"state"`
+	Schema    string    `json:"schema,omitempty"`
+	Label     string    `json:"label,omitempty"`
+	Value     string    `json:"value,omitempty"`
+	MatchedBy string    `json:"matched_by,omitempty"` // hostname or ip
+	Container *Selector `json:"container,omitempty"`
+	Process   *Selector `json:"process,omitempty"`
 }
 
 // DeviceLister is the devices module, as far as the probe needs it.
@@ -282,11 +289,26 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	var nodeHosts model.Vector
 	var otelHosts []string
 	var nodeErr, otelErr error
+	var containerSelectors, processSelectors []Selector
 	if err == nil {
 		var probes errgroup.Group
 		probes.SetLimit(4)
 
 		start, end := now.Add(-15*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)
+		labelValues := func(label string, metrics []string) ([]string, error) {
+			params := url.Values{"match[]": metrics, "start": {start}, "end": {end}}
+			var response struct {
+				Status string   `json:"status"`
+				Data   []string `json:"data"`
+			}
+			if err := m.getJSON(ctx, base, "/api/v1/label/"+label+"/values", params, &response); err != nil {
+				return nil, err
+			}
+			if response.Status != "success" {
+				return nil, &badResponseError{errors.New("标签值查询未成功")}
+			}
+			return response.Data, nil
+		}
 		nodeAvailable := false
 		var otelSeries []string
 		for _, entry := range probeSeries {
@@ -318,20 +340,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		// A device may report only through OTel while others run node_exporter: both are looked at.
 		if len(devs) > 0 && len(otelSeries) > 0 {
 			probes.Go(func() error {
-				params := url.Values{"match[]": otelSeries, "start": {start}, "end": {end}}
-				var response struct {
-					Status string   `json:"status"`
-					Data   []string `json:"data"`
-				}
-				otelErr = m.getJSON(ctx, base, "/api/v1/label/host_name/values", params, &response)
-				if otelErr != nil {
-					return nil
-				}
-				if response.Status != "success" {
-					otelErr = &badResponseError{errors.New("主机标签值查询未成功")}
-				} else {
-					otelHosts = response.Data
-				}
+				otelHosts, otelErr = labelValues("host_name", otelSeries)
 				return nil
 			})
 		}
@@ -348,16 +357,47 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 					Data   []string `json:"data"`
 				}
 				labelErrors[i] = m.getJSON(ctx, base, "/api/v1/labels", params, &response)
-				if labelErrors[i] != nil {
+				if labelErrors[i] == nil {
+					if response.Status == "success" {
+						labels := slices.DeleteFunc(response.Data, func(label string) bool { return label == "__name__" })
+						slices.Sort(labels)
+						series[i].Labels = labels
+					} else {
+						labelErrors[i] = &badResponseError{errors.New("标签查询未成功")}
+					}
+				}
+				if len(devs) == 0 {
 					return nil
 				}
-				if response.Status != "success" {
-					labelErrors[i] = &badResponseError{errors.New("标签查询未成功")}
+				labels := []string{"instance"}
+				var target *[]Selector
+				complete := true
+				switch entry.name {
+				case "container_cpu_usage_seconds_total":
+					target = &containerSelectors
+					complete = labelErrors[i] == nil
+					if slices.Contains(series[i].Labels, "node") {
+						labels = append(labels, "node")
+					}
+				case "namedprocess_namegroup_cpu_seconds_total":
+					target = &processSelectors
+				default:
 					return nil
 				}
-				labels := slices.DeleteFunc(response.Data, func(label string) bool { return label == "__name__" })
-				slices.Sort(labels)
-				series[i].Labels = labels
+				var selectors []Selector
+				for _, label := range labels {
+					values, lookupErr := labelValues(label, []string{entry.name})
+					if lookupErr != nil {
+						complete = false
+						continue
+					}
+					for _, value := range values {
+						selectors = append(selectors, Selector{Label: label, Value: value})
+					}
+				}
+				if complete {
+					*target = selectors
+				}
 				return nil
 			})
 		}
@@ -370,12 +410,19 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 			continue
 		}
 		if labelErrors[i] != nil {
+			nodeLabel = ""
 			nodeHosts = nil
 			if nodeErr == nil {
 				nodeErr = labelErrors[i]
 			}
-		} else if slices.Contains(s.Labels, "host_name") {
-			nodeLabel = "host_name"
+		} else if s.Present {
+			nodeLabel = ""
+			for _, label := range []string{"host_name", "instance", "nodename"} {
+				if slices.Contains(s.Labels, label) {
+					nodeLabel = label
+					break
+				}
+			}
 		}
 		break
 	}
@@ -392,7 +439,8 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		for i, entry := range probeSeries {
 			s := series[i]
 			podUsage := kind == ObjectPod && s.Present && (s.Name == "container_cpu_usage_seconds_total" ||
-				s.Name == "container_memory_working_set_bytes")
+				s.Name == "container_memory_working_set_bytes" || s.Name == "container_cpu_cfs_throttled_periods_total" ||
+				s.Name == "container_cpu_cfs_periods_total")
 			if podUsage {
 				podLabelsFailed = podLabelsFailed || labelErrors[i] != nil
 				podUsage = slices.Contains(s.Labels, "pod")
@@ -428,10 +476,12 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		}
 		switch kind {
 		case ObjectHost:
-			if seenLabels["host_name"] {
-				setLabel("host", "host_name")
-			} else {
-				setLabel("host", "instance")
+			if len(schemas) > 0 {
+				if schemas[0] == "otel_hostmetrics" {
+					obj.Labels["host"] = "host_name"
+				} else if nodeLabel != "" {
+					obj.Labels["host"] = nodeLabel
+				}
 			}
 			if obj.Reason == "" {
 				if nodeErr != nil {
@@ -467,7 +517,8 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		}
 		out.Objects = append(out.Objects, obj)
 	}
-	out.Hosts = bindHosts(devs, nodeHosts, otelHosts, nodeLabel, err != nil || nodeErr != nil || otelErr != nil)
+	out.Hosts = bindHosts(devs, nodeHosts, otelHosts, nodeLabel, err != nil || nodeErr != nil || otelErr != nil,
+		map[string][]Selector{ObjectContainer: containerSelectors, ObjectProcess: processSelectors})
 	current := m.source(prometheusSource.name)
 	currentKey := sourceKey(current)
 	complete := ctx.Err() == nil
@@ -493,7 +544,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	return out, complete
 }
 
-func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string, nodeLabel string, lookupFailed bool) []HostBinding {
+func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string, nodeLabel string, lookupFailed bool, objectSelectors ...map[string][]Selector) []HostBinding {
 	const (
 		shortMatch = 1
 		exactMatch = 2
@@ -515,6 +566,9 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 				shortNames[short] = true
 			}
 		}
+		if ip, err := netip.ParseAddr(d.PrimaryIP); err == nil {
+			ips[ip.Unmap()] = true
+		}
 		for _, iface := range d.Facts.Interfaces {
 			for _, addr := range iface.Addrs {
 				host, _, _ := strings.Cut(addr, "/")
@@ -524,10 +578,7 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 			}
 		}
 
-		best := binding
-		bestLevel, missingLevel := 0, 0
-		ambiguous := false
-		consider := func(schema, label, value string, aliases ...string) {
+		match := func(aliases ...string) (int, string) {
 			level, matchedBy := 0, ""
 			for _, alias := range aliases {
 				if alias == "" {
@@ -548,6 +599,13 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 					level, matchedBy = shortMatch, "hostname"
 				}
 			}
+			return level, matchedBy
+		}
+		best := binding
+		bestLevel, missingLevel := 0, 0
+		ambiguous := false
+		consider := func(schema, label, value string, aliases ...string) {
+			level, matchedBy := match(aliases...)
 			if level == 0 {
 				return
 			}
@@ -585,6 +643,36 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 			binding.State = "ambiguous"
 		default:
 			binding.State = "unmatched"
+		}
+		if len(objectSelectors) > 0 {
+			selectFor := func(candidates []Selector) *Selector {
+				var best *Selector
+				bestLevel := 0
+				for i := range candidates {
+					candidate := &candidates[i]
+					alias := candidate.Value
+					if candidate.Label == "instance" {
+						if host, _, err := net.SplitHostPort(alias); err == nil {
+							alias = host
+						}
+					}
+					level, matchedBy := match(alias)
+					if candidate.Label == "node" && matchedBy == "ip" {
+						continue
+					}
+					if level == exactMatch && candidate.Label == "instance" {
+						level++
+					}
+					if level > bestLevel {
+						best, bestLevel = candidate, level
+					} else if best != nil && level == bestLevel && *best != *candidate {
+						best = nil
+					}
+				}
+				return best
+			}
+			binding.Container = selectFor(objectSelectors[0][ObjectContainer])
+			binding.Process = selectFor(objectSelectors[0][ObjectProcess])
 		}
 		bindings = append(bindings, binding)
 	}
