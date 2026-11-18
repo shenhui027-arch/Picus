@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// Query selects records: the objects (none: every object), a window [From, To) on the record's
-// time (COALESCE(up_at, down_at)), a case-insensitive substring of the name, only abnormal ones,
-// and at most Limit (0: no limit), newest first.
+// Query selects records for the given objects (none: every object) that overlap [From, To].
+// It can filter by a case-insensitive name substring or require abnormal records, and returns
+// at most Limit (0: no limit), newest first.
 type Query struct {
 	Objects      []ObjectRef
 	From, To     time.Time
@@ -58,10 +58,10 @@ func (m *Module) List(ctx context.Context, q Query) ([]Record, int, error) {
 		where = append(where, "("+strings.Join(objects, " OR ")+")")
 	}
 	if !q.From.IsZero() {
-		where = append(where, "COALESCE(up_at, down_at) >= "+bind(q.From))
+		where = append(where, "COALESCE(up_at, 'infinity') >= "+bind(q.From))
 	}
 	if !q.To.IsZero() {
-		where = append(where, "COALESCE(up_at, down_at) < "+bind(q.To))
+		where = append(where, "COALESCE(down_at, up_at) <= "+bind(q.To))
 	}
 	if q.Name != "" {
 		where = append(where, "strpos(lower(name), lower("+bind(q.Name)+"::text)) > 0")
@@ -347,8 +347,8 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 	return out, nil
 }
 
-// Summarize counts the restarts of every object in [from, to): per object the count, the abnormal
-// count and its newest record; the objects with the newest restart first.
+// Summarize counts records overlapping [from, to]: per object the count, the abnormal count
+// and its newest record; the objects with the newest record first.
 func (m *Module) Summarize(ctx context.Context, from, to time.Time) (Summary, error) {
 	list, _, err := m.List(ctx, Query{From: from, To: to})
 	if err != nil {

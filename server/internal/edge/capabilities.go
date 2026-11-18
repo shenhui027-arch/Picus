@@ -34,7 +34,7 @@ func (o *outcomes) fail(name, state, reason, detail string) {
 	}
 	prev, observed := o.m[name]
 	o.m[name] = outcome{state, reason, firstLine(detail)}
-	if name == edgeproto.CapRestartsContainers && (observed && prev.state == "") != (state == "") {
+	if (name == edgeproto.CapRestartsContainers || name == edgeproto.CapRestartsSystemd) && (observed && prev.state == "") != (state == "") {
 		select {
 		case o.factsChanged <- struct{}{}:
 		default:

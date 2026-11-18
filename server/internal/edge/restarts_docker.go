@@ -117,10 +117,15 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 	}
 	t := m.tracks[id]
 	if t != nil && t.reported {
-		if ev.Action == "stop" || !at.After(*t.record.DownAt) {
+		switch {
+		case ev.Action == "stop":
+			// A late stop can correct an exhausted-policy report.
+			if t.record.Trigger == edgeproto.TriggerManual || at.Before(*t.record.DownAt) {
+				return edgeproto.RestartRecord{}, false
+			}
+		case !at.After(*t.record.DownAt):
 			return edgeproto.RestartRecord{}, false
-		}
-		if ev.Action != "start" {
+		case ev.Action != "start":
 			// A new exit can arrive after a missed start.
 			t = nil
 		}
@@ -648,6 +653,9 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			l.hold(edgeproto.FormContainer, replayFrom, m.oldest())
 		case <-timer.C:
 			now := time.Now().UTC()
+			maps.DeleteFunc(m.tracks, func(_ string, t *containerTrack) bool {
+				return !t.died && !t.reported && now.Sub(*t.record.DownAt) > containerPendingFor
+			})
 			counts, err := dockerCounts(ctx, socket)
 			running := make(map[string]edgeproto.RestartRunning)
 			if err != nil {
@@ -701,7 +709,11 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					log.Warn("保存容器重启计数失败", "error", err)
 				}
 			}
-			for _, id := range m.waiting(now.Add(-30 * time.Second)) {
+			var waiting []string
+			if !replaying {
+				waiting = m.waiting(now.Add(-30 * time.Second))
+			}
+			for _, id := range waiting {
 				inspectCtx, stop := context.WithTimeout(ctx, containersDeadline)
 				var detail struct {
 					Name         string `json:"Name"`

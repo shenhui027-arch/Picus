@@ -42,9 +42,11 @@ func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error
 	giveUpRecovery := r.UpAt != nil && r.Reason == edgeproto.ReasonStartLimit && r.Trigger == edgeproto.TriggerManual
 	containerStopReplay := r.Form == FormContainer && r.UpAt == nil
 	if r.DownAt != nil && (containerStopReplay || r.Form == FormSystemd && (giveUpReplay || giveUpRecovery)) {
-		// A stop can replay after recovery, and a systemd recovery can replay with different precision.
+		// A replayed container stop may lack its die event and use a slightly later down time.
 		err := tx.QueryRow(ctx, `SELECT to_jsonb(r) FROM restart_records r
-			WHERE object_key = $1 AND down_at = $2 AND ($3 OR gave_up) AND up_at IS NOT NULL
+			WHERE object_key = $1 AND up_at IS NOT NULL
+			AND (($3 AND down_at BETWEEN $2::timestamptz - interval '5 seconds' AND $2::timestamptz + interval '5 seconds')
+				OR (gave_up AND down_at = $2))
 			ORDER BY up_at DESC LIMIT 1`, r.ObjectKey, r.DownAt, containerStopReplay).Scan(&out)
 		if err == nil {
 			ms := out.UpAt.Sub(*out.DownAt).Milliseconds()
@@ -103,6 +105,7 @@ func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error
 			precision = CASE WHEN (CASE $9::text WHEN 'exact' THEN 3 WHEN 'down_upper_bound' THEN 2 ELSE 1 END) >
 				(CASE precision WHEN 'exact' THEN 3 WHEN 'down_upper_bound' THEN 2 ELSE 1 END) THEN $9 ELSE precision END
 			WHERE object_key = $1 AND down_at = $2 AND up_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM restart_records WHERE object_key = $1 AND up_at = $3)
 			RETURNING ` + recordColumns + `) SELECT to_jsonb(changed) FROM changed`
 		err := tx.QueryRow(ctx, query, r.ObjectKey, r.DownAt, r.UpAt, r.ExitCode, r.Signal, r.Restarts, r.NodeID, r.Source, r.Precision).Scan(&out)
 		if err == nil {
