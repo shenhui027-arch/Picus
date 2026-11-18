@@ -12,7 +12,7 @@ import (
 // accepts may be refused there: for every tool, the smallest call (its required fields) and the
 // fullest one (every field it describes) pass, with values of the declared type and enum.
 func TestSchemasLetValidCallsThrough(t *testing.T) {
-	tools := append(Builtin(nil, nil, nil), ProposeAction(&fakeProposer{}, actions.Origin{Kind: actions.OriginConversation, ID: 1}, 3))
+	tools := append(Builtin(nil, nil, nil), ProposeAction(&fakeProposer{}, actions.Origin{Kind: actions.OriginConversation, ID: 1}, 3, 0))
 	for _, tool := range tools {
 		var schema map[string]any
 		if err := json.Unmarshal(tool.Schema, &schema); err != nil || schema["type"] != "object" {

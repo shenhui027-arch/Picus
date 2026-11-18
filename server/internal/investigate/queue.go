@@ -79,3 +79,7 @@ func enqueue(ctx context.Context, queue *jobs.Queue, reportID int64) error {
 func enqueueAt(ctx context.Context, queue *jobs.Queue, reportID int64, at time.Time) error {
 	return queue.Insert(ctx, runArgs{ReportID: reportID}, &jobs.InsertOpts{MaxAttempts: insertOpts.MaxAttempts, ScheduledAt: at})
 }
+
+func enqueueAtTx(ctx context.Context, queue *jobs.Queue, tx pgx.Tx, reportID int64, at time.Time) error {
+	return queue.InsertTx(ctx, tx, runArgs{ReportID: reportID}, &jobs.InsertOpts{MaxAttempts: insertOpts.MaxAttempts, ScheduledAt: at})
+}

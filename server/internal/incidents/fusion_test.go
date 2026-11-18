@@ -798,7 +798,7 @@ func TestLateRedeliveryToAnOlderIncidentOpensNothing(t *testing.T) {
 	}
 }
 
-func noThen(pgx.Tx, bool) error { return nil }
+func noThen(pgx.Tx, bool, int64) error { return nil }
 
 // A person's move of an incident between groups goes to the regroup hooks, never to the change hooks
 // (it is no news to notify); setting the primary goes to neither.

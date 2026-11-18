@@ -771,6 +771,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			incidentID = 0
 		}
 		refs, _ := json.Marshal(orEmpty(e.Refs))
+		reason := clip(e.Reason, maxText)
 		switch {
 		case view.GroupID == 0 || e.SignalID != "":
 			// A signal is only judged; it has no membership to change.
@@ -786,14 +787,19 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 					reports, reportsErr := groupReports(ctx, m.pool, 0, []int64{e.IncidentID})
 					if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
 						reportsErr == nil && !slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status == StatusInvestigating }) {
-						_, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation, func(tx pgx.Tx, attached bool) error {
+						_, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation, func(tx pgx.Tx, attached bool, fromGroup int64) error {
 							if attached {
 								effect = "attached"
+								if err := auth.AuditDetailIn(ctx, tx, investigator.Username, "incident.group_attach_ai",
+									fmt.Sprintf("incident:%d group:%d->%d", incidentID, fromGroup, view.GroupID),
+									map[string]any{"report": reportID, "relation": e.Relation, "reason": reason}); err != nil {
+									return err
+								}
 							}
 							if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
 								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
 								reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
-								e.Relation, clip(e.Reason, maxText), string(refs), effect, sourceGroup); err != nil {
+								e.Relation, reason, string(refs), effect, sourceGroup); err != nil {
 								return fmt.Errorf("save related judgment: %w", err)
 							}
 							if attached {
@@ -817,7 +823,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		tag, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, signal_id, subject, group_id, in_group, relation, reason, refs, effect, source_group)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id, incident_id, signal_id) DO NOTHING`,
 			reportID, incidentID, e.SignalID, clip(subjects[e.SignalID], maxTimelineText), view.GroupID, incidentID != 0 && inGroup[incidentID],
-			e.Relation, clip(e.Reason, maxText), string(refs), effect, sourceGroup)
+			e.Relation, reason, string(refs), effect, sourceGroup)
 		if err != nil {
 			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "signal", e.SignalID, "error", err)
 		} else if suggestOnly && tag.RowsAffected() > 0 && seen[incidentID] {

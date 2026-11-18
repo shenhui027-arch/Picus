@@ -15,16 +15,18 @@ import (
 )
 
 type fakeProposer struct {
-	got     []actions.Origin
-	refusal error
+	got      []actions.Origin
+	proposed []actions.Proposal
+	refusal  error
 }
 
 func (f *fakeProposer) Catalog() []actioncatalog.Action { return actioncatalog.List() }
 
-func (f *fakeProposer) ProposeFromAI(_ context.Context, _ actions.Proposal, o actions.Origin) (actions.Request, bool, error) {
+func (f *fakeProposer) ProposeFromAI(_ context.Context, p actions.Proposal, o actions.Origin) (actions.Request, bool, error) {
 	if f.refusal != nil {
 		return actions.Request{}, false, f.refusal
 	}
+	f.proposed = append(f.proposed, p)
 	f.got = append(f.got, o)
 	return actions.Request{ID: 7, Status: "pending"}, len(f.got) > 1, nil
 }
@@ -37,14 +39,14 @@ func TestProposeActionOnlyFilesARequest(t *testing.T) {
 
 	// A viewer cannot start actions through the AI.
 	p := &fakeProposer{}
-	viewerTool := ProposeAction(p, actions.Origin{Kind: actions.OriginConversation, ID: 1, OnBehalfOf: "guest", OnBehalfOfID: 5}, 3)
+	viewerTool := ProposeAction(p, actions.Origin{Kind: actions.OriginConversation, ID: 1, OnBehalfOf: "guest", OnBehalfOfID: 5}, 3, 0)
 	if _, err := viewerTool.Run(context.Background(), auth.User{ID: 5, Username: "guest", Role: "viewer"}, args); !errors.As(err, &userErr) || len(p.got) != 0 {
 		t.Fatalf("viewer: %v %+v", err, p.got)
 	}
 
 	// A refusal reaches the model as something it can read, and does not count.
 	p.refusal = &actions.Error{Status: http.StatusBadRequest, Code: "not_allowed_on_device", Message: "这台设备不允许执行这个动作", Reason: "unit_not_allowed"}
-	tool := ProposeAction(p, origin, 2)
+	tool := ProposeAction(p, origin, 2, 0)
 	if !tool.FilesApproval {
 		t.Fatal("propose_action is not marked as filing approval requests")
 	}
@@ -72,12 +74,16 @@ func TestProposeActionOnlyFilesARequest(t *testing.T) {
 		t.Fatalf("MinRole %q would hide the tool from investigations", tool.MinRole)
 	}
 	invOrigin := actions.Origin{Kind: actions.OriginInvestigation, ID: 8, OnBehalfOf: "lina"}
-	investigation := ProposeAction(p, invOrigin, 3)
+	// An investigation files for the incident it is about, whatever the model wrote.
+	investigation := ProposeAction(p, invOrigin, 3, 42)
 	if _, err := investigation.Run(context.Background(), auth.User{Username: "picus-investigator", Role: "viewer"}, args); err != nil {
 		t.Fatalf("investigation: %v", err)
 	}
 	if last := p.got[len(p.got)-1]; last != invOrigin {
 		t.Fatalf("investigation origin %+v", last)
+	}
+	if last := p.proposed[len(p.proposed)-1]; last.IncidentID != 42 {
+		t.Fatalf("investigation filed for incident %d", last.IncidentID)
 	}
 }
 
@@ -96,7 +102,7 @@ func TestProposeActionTellsWhatTheRequestNeeds(t *testing.T) {
 	op := auth.User{ID: 2, Username: "lina", Role: "operator"}
 	origin := actions.Origin{Kind: actions.OriginConversation, ID: 41, OnBehalfOf: "lina", OnBehalfOfID: 2}
 
-	tool := ProposeAction(fixedProposer{actions.Request{ID: 5, Status: "pending"}}, origin, 3)
+	tool := ProposeAction(fixedProposer{actions.Request{ID: 5, Status: "pending"}}, origin, 3, 0)
 	for _, want := range []string{"不要说自己没有这个能力", "优先用它提出", "不要先用 ask_user", "当前没有可用的审批人"} {
 		if !strings.Contains(tool.Description, want) {
 			t.Errorf("the description lacks %q", want)
@@ -110,7 +116,7 @@ func TestProposeActionTellsWhatTheRequestNeeds(t *testing.T) {
 		t.Fatalf("an ordinary proposal: %s %v", res.Content, err)
 	}
 
-	alone := ProposeAction(fixedProposer{actions.Request{ID: 6, Status: "pending", NoApprover: true, ReasonFull: "很长的原因"}}, origin, 3)
+	alone := ProposeAction(fixedProposer{actions.Request{ID: 6, Status: "pending", NoApprover: true, ReasonFull: "很长的原因"}}, origin, 3, 0)
 	res, err = alone.Run(context.Background(), op, args)
 	if err != nil || !strings.Contains(res.Content, `"approver_available":false`) || !strings.Contains(res.Content, "当前没有可用的审批人") ||
 		!strings.Contains(res.Summary, "当前没有可用的审批人") || !strings.Contains(res.Content, `"reason_shortened":true`) {

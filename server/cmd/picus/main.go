@@ -230,7 +230,7 @@ func run(log *slog.Logger, path string) error {
 	wireActionResults(actionsModule, assistantModule, log)
 	investigateModule.SetActionProposals(func(reportID, incidentID int64, requestedBy string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginInvestigation, ID: reportID, OnBehalfOf: requestedBy}
-		return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals), agenttools.ActionStatus(actionsModule, origin, incidentID)}
+		return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals, incidentID), agenttools.ActionStatus(actionsModule, origin, incidentID)}
 	})
 	investigateModule.SetActionReader(actionsModule)
 	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL}, log)
@@ -372,7 +372,7 @@ func wireTrace(knowledgeModule *knowledge.Module, assistantModule *assistant.Mod
 // conversationActionTools are the approval tools of one console reply: propose_action, and
 // get_action_status for what became of what this conversation proposed.
 func conversationActionTools(actionsModule *actions.Module, origin actions.Origin) []agent.Tool {
-	return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals), agenttools.ActionStatus(actionsModule, origin, 0)}
+	return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals, 0), agenttools.ActionStatus(actionsModule, origin, 0)}
 }
 
 // wireActionResults sends what became of an action back to the conversation that proposed it, as a

@@ -336,6 +336,9 @@ func (m *Module) run(w http.ResponseWriter, r *http.Request, user auth.User) {
 }
 
 func (m *Module) startManual(ctx context.Context, user auth.User, incidentID int64, language string) (Report, error) {
+	if err := m.recoverOrphans(ctx); err != nil {
+		return Report{}, err
+	}
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return Report{}, err
