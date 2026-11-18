@@ -365,7 +365,7 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 	}
 	if row.Offline {
 		if req.URL != "" || req.Branch != "" || req.Version != "" || req.NotesPaths != nil || req.Token != "" || req.ClearToken ||
-			req.IncludePaths != nil || req.ExcludePaths != nil || req.Extensions != nil || req.IntervalMinutes != nil || req.VectorEnabled != nil {
+			req.IncludePaths != nil || req.ExcludePaths != nil || req.Extensions != nil || req.IntervalMinutes != nil {
 			m.writeRepoError(w, r, repoOfflineError())
 			return repoInput{}, nil, false
 		}
@@ -374,8 +374,12 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 			m.writeRepoError(w, r, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符"))
 			return repoInput{}, nil, false
 		}
+		vector := row.VectorEnabled
+		if req.VectorEnabled != nil {
+			vector = *req.VectorEnabled
+		}
 		return repoInput{name: name, url: row.URL, branch: row.Branch, version: row.Version, notesPaths: row.NotesPaths,
-			includePaths: row.IncludePaths, excludePaths: row.ExcludePaths, extensions: row.Extensions, vectorEnabled: row.VectorEnabled}, nil, true
+			includePaths: row.IncludePaths, excludePaths: row.ExcludePaths, extensions: row.Extensions, vectorEnabled: vector}, nil, true
 	}
 	in, err := req.input()
 	if err != nil {
