@@ -126,7 +126,8 @@
   },
   "delete": {
     "providerTitle": "Delete “{{name}}”?",
-    "providerBody": "Its {{count}} model(s) are deleted with it, and any of them used as a default is unset. This can't be undone.",
+    "providerBody_one": "Its {{count}} model is deleted with it, and if it is used as a default, that default is unset. This can't be undone.",
+    "providerBody_other": "Its {{count}} models are deleted with it, and any of them used as a default is unset. This can't be undone.",
     "modelTitle": "Delete model “{{name}}”?",
     "modelBody": "It is a default model now; that default will be unset.",
     "retrievalModelBody": "It is used by knowledge search now; that setting will be cleared.",

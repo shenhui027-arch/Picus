@@ -385,7 +385,7 @@
   "notes": {
     "title": "Site notes",
     "label": "Known facts about this environment",
-    "placeholder": "Known noisy alerts, common misjudgements, conventions…",
+    "placeholder": "Known noisy alerts, common misjudgments, conventions…",
     "adminOnly": "Only admins can change the site notes.",
     "size": "{{size}} / {{max}} bytes",
     "updated": "Updated by {{who}} at {{at}}",

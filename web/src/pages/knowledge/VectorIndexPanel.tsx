@@ -59,7 +59,7 @@ function sourceName(t: TFunction<'knowledge'>, source: IndexSource): string {
 /** What an inspection did, in one line: what it collected and removed, and whether the index was rebuilt or hash spot checks disagreed. */
 function checkSummary(t: TFunction<'knowledge'>, check: IndexCheck | null | undefined): string {
   if (!check) return t('index.done.check');
-  const parts = [t('index.check.collected', { n: check.collected }), t('index.check.badDimensions', { n: check.bad_dimensions }), t(check.index_rebuilt ? 'index.check.rebuilt' : check.index_queued ? 'index.check.queued' : 'index.check.notRebuilt'), t('index.check.keyMismatches', { n: check.key_mismatches })];
+  const parts = [t('index.check.collected', { n: check.collected }), t('index.check.badDimensions', { n: check.bad_dimensions }), t(check.index_rebuilt ? 'index.check.rebuilt' : check.index_queued ? 'index.check.queued' : 'index.check.notRebuilt'), t('index.check.keyMismatches', { count: check.key_mismatches, n: check.key_mismatches })];
   if (check.incomplete) parts.push(t('index.check.incomplete'));
   return parts.join(t('index.check.separator'));
 }
@@ -297,8 +297,9 @@ function MismatchNotice({ space, admin, busy, onAccept, onRebuild }: { space: In
 
 /** What the platform noted on a space (the batch address fell back, the service is rate limiting, ...), in the user's language when it has a code, and until when the space is paused. */
 function noticeText(t: TFunction<'knowledge'>, text: string, code: string | undefined, params: Record<string, string | number> = {}): string {
-  if (!code || !i18n.exists(`index.notice.${code}`, { ns: 'knowledge' })) return text;
-  let worded: string = t(`index.notice.${code === 'batch_mismatch' && params.min_cosine != null ? 'batch_mismatch_cosine' : code}`, params);
+  const opts: Record<string, string | number> = params.removed != null ? { ...params, count: Number(params.removed) } : params;
+  if (!code || !i18n.exists(`index.notice.${code}`, { ...opts, ns: 'knowledge' })) return text;
+  let worded: string = t(`index.notice.${code === 'batch_mismatch' && params.min_cosine != null ? 'batch_mismatch_cosine' : code}`, opts);
   if (params.status != null) worded = t('index.notice.status', { text: worded, status: params.status });
   if (params.detail) worded = t('index.notice.detail', { text: worded, detail: params.detail });
   return worded;
@@ -343,7 +344,7 @@ function SpaceCard({ space, label, timezone, action, ownLine }: { space: IndexSp
       {space.switch_block && (
         <p className="text-xs text-warn">
           {space.switch_block === 'left_out'
-            ? t('index.switchBlock.left_out', { n: space.switch_left_out ?? counts.gave_up + counts.slow, allowed: space.switch_allowed ?? 1 })
+            ? t('index.switchBlock.left_out', { count: space.switch_left_out ?? counts.gave_up + counts.slow, n: space.switch_left_out ?? counts.gave_up + counts.slow, allowed: space.switch_allowed ?? 1 })
             : t('index.switchBlock.pending')}
         </p>
       )}
@@ -362,7 +363,7 @@ function AbandonedCard({ space, timezone }: { space: IndexSpace; timezone: strin
         <span className="text-xs font-semibold text-dim">{t('index.space.abandoned')}</span>
         <span className="min-w-0 flex-1 truncate text-right font-mono text-[13px]" title={space.model}>{space.model}</span>
       </div>
-      <p className="text-xs tabular-nums text-muted">{t('index.abandoned.indexed', { n: formatNumber(space.counts.indexed) })}</p>
+      <p className="text-xs tabular-nums text-muted">{t('index.abandoned.indexed', { count: space.counts.indexed, n: formatNumber(space.counts.indexed) })}</p>
       <p className="text-xs leading-5 text-muted">
         {!space.purge_at
           ? t('index.abandoned.keptWithActive')

@@ -81,7 +81,7 @@
     "result": {
       "done": "Done",
       "limit_reached": "Transfer limit reached",
-      "cancelled": "Cancelled",
+      "cancelled": "Canceled",
       "corrupt": "Checksum mismatch",
       "transfer_disabled": "Transfer not enabled",
       "scope_changed": "Device settings changed",
@@ -114,7 +114,7 @@
       "server_outdated": "Platform too old",
       "request_not_sent": "Request not sent",
       "request_not_sent_timeout": "Timed out; request not sent",
-      "request_not_sent_cancelled": "Cancelled; request not sent"
+      "request_not_sent_cancelled": "Canceled; request not sent"
     }
   },
   "terminate": {
@@ -169,7 +169,7 @@
     "invalid_request": "The Edge found the request incomplete",
     "no_answer": "The device did not answer",
     "timeout": "timed out",
-    "cancelled": "cancelled",
+    "cancelled": "canceled",
     "window_full": "This window already has as many shells as it may",
     "window_expired": "The window expired",
     "scope_changed": "This machine's terminal settings changed",

@@ -26,8 +26,8 @@ export const QuestionCard = memo(function QuestionCard({ question, answering, di
 }) {
   const { t } = useTranslation('assistant');
   const fixed = question.template === 'trace';
-  const text = fixed ? t(question.params?.direction === 'forward' ? 'question.trace.forward' : 'question.trace.back', { ...question.params }) : question.text;
-  const labelOf = (id: string, label: string) => (fixed && (id === 'more' || id === 'until_found' || id === 'stop') ? t(`question.trace.${id}`, { ...question.params }) : label);
+  const text = fixed ? t(question.params?.direction === 'forward' ? 'question.trace.forward' : 'question.trace.back', { ...question.params, count: Number(question.params?.done) }) : question.text;
+  const labelOf = (id: string, label: string) => (fixed && (id === 'more' || id === 'until_found' || id === 'stop') ? t(`question.trace.${id}`, { ...question.params, ...(id === 'more' ? { count: Number(question.params?.n) } : {}) }) : label);
   const chosen = answering?.label ?? (question.answer && labelOf(question.answer.option_id, question.answer.label));
   const state = answering ? 'answered' : question.status;
   const open = state === 'pending';

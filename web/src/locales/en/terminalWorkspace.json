@@ -86,7 +86,7 @@
   },
   "endWindow": {
     "title": "End this window now?",
-    "text": "Every shell disconnects at once and running transfers are cancelled. The window cannot be reopened; a new request is needed.",
+    "text": "Every shell disconnects at once and running transfers are canceled. The window cannot be reopened; a new request is needed.",
     "confirm": "End window",
     "failed": "Could not end the window"
   },
@@ -194,7 +194,7 @@
       "running": "Transferring",
       "done": "Done",
       "failed": "Failed",
-      "cancelled": "Cancelled"
+      "cancelled": "Canceled"
     },
     "used": "Used {{used}} / {{max}}",
     "limitHint": "The approver allows at most {{max}} transfers in this window",
@@ -234,8 +234,8 @@
     "server_outdated": "The platform is too old",
     "request_not_sent": "The request was not sent",
     "request_not_sent_timeout": "Timed out; the request was not sent",
-    "request_not_sent_cancelled": "Cancelled; the request was not sent",
-    "cancelled": "Cancelled",
+    "request_not_sent_cancelled": "Canceled; the request was not sent",
+    "cancelled": "Canceled",
     "not_requester": "Only the requester can use this window",
     "server_stopped": "The server stopped",
     "protocol": "The device answered unexpectedly",
@@ -272,7 +272,7 @@
     "internal": "Internal error",
     "request_not_sent": "The request was not sent",
     "timeout": "Timed out",
-    "cancelled": "Cancelled",
+    "cancelled": "Canceled",
     "edge_outdated": "The Edge on this machine is too old for terminals",
     "server_outdated": "The platform is too old",
     "no_answer": "The device did not answer",

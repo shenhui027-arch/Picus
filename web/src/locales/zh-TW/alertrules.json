@@ -38,7 +38,7 @@
     "external": "外部"
   },
   "readonly": {
-    "label": "只讀",
+    "label": "唯讀",
     "not_configured": "沒有設定規則目錄和重新載入位址，規則只能檢視",
     "external_source": "Prometheus 資料來源指向外部例項，規則由它自己管理",
     "default": "規則只能檢視"

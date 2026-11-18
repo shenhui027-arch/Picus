@@ -47,7 +47,7 @@
     "incident_not_found": "No incident has this number",
     "version_conflict": "A newer version of this workflow was just saved; review the latest definition before enabling",
     "confirm_enabled_required": "This workflow is enabled; confirm whether it stays enabled before saving a new definition",
-    "run_not_cancellable": "This run has already ended and cannot be cancelled",
+    "run_not_cancellable": "This run has already ended and cannot be canceled",
     "input_too_long": "Input {{name}} is too long; at most 4096 bytes"
   },
   "kube": {

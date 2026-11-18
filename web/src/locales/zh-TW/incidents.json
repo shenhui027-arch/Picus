@@ -114,7 +114,7 @@
     "primaryTip": "最可能是起因的事件",
     "pinned": "人工指定的主事件",
     "primaryBecause": "主事件依據：{{reason}}",
-    "flapping": "反覆自愈",
+    "flapping": "反覆自癒",
     "flappingTip": "近期觸發 {{count}} 次，通常 {{typical}} 內恢復",
     "makePrimary": "設為主事件",
     "move": "併入故障組",

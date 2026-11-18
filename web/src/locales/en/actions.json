@@ -182,7 +182,7 @@
     "deadlinePassed": "Missed its start deadline",
     "sent": "Sent to the device",
     "unknownResult": "Result unknown",
-    "cancelledRun": "Withdrawn: the workflow run was cancelled",
+    "cancelledRun": "Withdrawn: the workflow run was canceled",
     "cancelledDeleted": "Withdrawn: the workflow was deleted",
     "terminal": {
       "active": "Window open",

@@ -49,7 +49,8 @@
   },
   "counts": {
     "fail": "{{count}} failed",
-    "warn": "{{count}} warning",
+    "warn_one": "{{count}} warning",
+    "warn_other": "{{count}} warnings",
     "nodata": "{{count}} no data",
     "pass": "{{count}} passed"
   },
@@ -128,7 +129,8 @@
     "detail": "Detail",
     "expiresAt": "Expires {{time}}",
     "edgeClock": "Edge clock {{time}}",
-    "load": "1-min load {{load}} on {{cores}} cores"
+    "load_one": "1-min load {{load}} on {{cores}} core",
+    "load_other": "1-min load {{load}} on {{cores}} cores"
   },
   "summary": {
     "running": "Inspecting…",

@@ -198,7 +198,7 @@
       "container": {
         "cpu": "CPU（核）",
         "memory": "記憶體工作集",
-        "memory_limit": "記憶體占上限",
+        "memory_limit": "記憶體佔上限",
         "throttling": "CPU 被限流佔比",
         "oom": "OOM 次數",
         "fs_usage": "可寫層用量"
@@ -206,14 +206,14 @@
       "pod": {
         "cpu": "CPU（核）",
         "memory": "記憶體工作集",
-        "memory_limit": "記憶體占上限",
+        "memory_limit": "記憶體佔上限",
         "throttling": "CPU 被限流佔比",
         "restarts": "重啟次數"
       },
       "process": {
         "cpu": "CPU（核）",
         "memory": "常駐記憶體",
-        "fd_ratio": "檔案描述符占上限",
+        "fd_ratio": "檔案描述符佔上限",
         "threads": "執行緒數"
       }
     }
