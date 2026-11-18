@@ -1,6 +1,6 @@
 import { applyNodeChanges, ReactFlowProvider, type NodeChange } from '@xyflow/react';
 import { ArrowLeft, ArrowUpRight, CircleStop, History, Pencil, Sparkles, X } from 'lucide-react';
-import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
@@ -17,7 +17,7 @@ import { RunStatusBadge, StepStatusBadge, TypeMark, typeText, useElapsed, useRea
 import { RunsDrawer, TriggerTag } from './runs';
 
 /** A JSON value, indented and quietly colored: keys, strings, numbers, and true / false / null. */
-function JsonText({ value }: { value: unknown }) {
+const JsonText = memo(function JsonText({ value }: { value: unknown }) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? 'null';
   if (typeof value === 'string') return <>{text}</>;
   const parts: ReactNode[] = [];
@@ -34,7 +34,7 @@ function JsonText({ value }: { value: unknown }) {
   }
   parts.push(text.slice(last));
   return <>{parts}</>;
-}
+});
 
 function JsonBlock({ title, value, aside }: { title: string; value: unknown; aside?: ReactNode }) {
   const { t } = useTranslation('workflows');
@@ -76,7 +76,7 @@ function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep 
   const isTrigger = node.type === 'trigger';
   const type = isTrigger ? 'trigger' : node.data.step.type;
   const name = isTrigger ? t(`trigger.type.${node.data.trigger.type}`) : step?.name || node.data.step.name;
-  const status = isTrigger ? null : step?.status ?? 'pending';
+  const status = isTrigger ? null : step?.status ?? (run.status === 'skipped' ? 'skipped' : 'pending');
   const output = step?.output as Record<string, unknown> | null | undefined;
   const requestID = type === 'propose' && output && typeof output.request_id === 'number' ? output.request_id : null;
   const clock = (at: string | null | undefined) => (at ? formatClock(at, timezone, true) : '—');
@@ -185,7 +185,7 @@ function RunCanvas({ run, definition, notice }: { run: Run; definition: Definiti
   };
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
-      <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
+      <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} runSkipped={run.status === 'skipped'} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
         {notice}
       </Canvas>
       <aside
@@ -227,7 +227,7 @@ export function RunPage() {
       <div className="px-7 py-5">
         <EmptyState
           tone={missing ? 'neutral' : 'bad'} title={missing ? t('run.notFound') : t('run.loadFailed')}
-          action={missing ? <Button size="sm" onClick={() => navigate(`/workflows/${workflowID}`)}>{t('editor.back')}</Button> : <Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>}
+          action={missing ? <Button size="sm" onClick={() => navigate(`/workflows/${workflowID}`)}>{t('run.back')}</Button> : <Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>}
         >
           {missing ? undefined : run.error.message}
         </EmptyState>
@@ -235,6 +235,9 @@ export function RunPage() {
     );
   }
   const r = data!;
+  // The reason names a step by its id; the person knows it by the name on its card.
+  const stepName = (id: unknown) => r.steps?.find(step => step.step_id === id)?.name || definition?.steps.find(step => step.id === id)?.name || id;
+  const reasonParams = r.reason_params?.step ? { ...r.reason_params, step: stepName(r.reason_params.step) } : r.reason_params;
   const tone = r.status === 'failed' ? 'border-bad-line bg-bad-soft text-bad-text' : r.status === 'interrupted' || r.status === 'skipped' ? 'border-warn/40 bg-warn-soft text-warn' : 'border-line bg-panel-2 text-muted';
   return (
     <div className="flex h-full min-h-[560px] flex-col">
@@ -271,7 +274,7 @@ export function RunPage() {
               notice={r.reason_code && r.reason_code !== 'cancelled' ? (
                 // Floats over the canvas, so the graph does not jump when a run ends with a reason.
                 <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] rounded-lg border px-3 py-1.5 text-[13px] shadow-lg shadow-black/30', tone)}>
-                  {reason(r.reason_code, r.reason_params)}
+                  {reason(r.reason_code, reasonParams)}
                 </p>
               ) : undefined}
             />

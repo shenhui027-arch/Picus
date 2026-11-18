@@ -1,7 +1,6 @@
 {
   "title": "Workflows",
   "create": "New workflow",
-  "readOnly": "Read-only accounts cannot create or change workflows",
   "retry": "Retry",
   "loading": "Loading",
   "cancel": "Cancel",
@@ -181,7 +180,6 @@
   "form": {
     "optional": "(optional)",
     "unset": "Not set",
-    "badJson": "Not valid JSON",
     "name": "Name",
     "more": "More",
     "timeout": "Timeout (seconds)",
@@ -206,8 +204,6 @@
     "nextIssue": "Next problem",
     "newName": "New workflow",
     "namePlaceholder": "Workflow name",
-    "invalid_one": "{{count}} thing needs fixing before saving",
-    "invalid_other": "{{count}} things need fixing before saving",
     "savedVersion": "Saved as v{{version}}",
     "saved": "Saved",
     "saveFailed": "Could not save",
@@ -226,7 +222,12 @@
     "notFound": "This workflow does not exist or was deleted",
     "loadFailed": "The workflow did not load",
     "savedDisabled": "Saved as v{{version}}; the trigger is off",
-    "saveBeforeEnable": "Save your changes before enabling"
+    "saveBeforeEnable": "Save your changes before enabling",
+    "addStep": "Add step",
+    "discardRun": "Discard and run",
+    "staleTitle": "Overwrite v{{version}}?",
+    "staleText": "Someone saved v{{version}} while you were editing. Saving replaces it with your draft.",
+    "staleConfirm": "Save anyway"
   },
   "canvas": {
     "label": "Workflow canvas",
@@ -251,7 +252,7 @@
     "title": "Run workflow",
     "incident": "Incident number",
     "incidentTip": "Steps can read this incident as {{example}}",
-    "unsaved": "Unsaved changes do not take part in this run",
+    "unsaved": "The saved version runs; unsaved changes are discarded",
     "notFound": "This run does not exist",
     "loadFailed": "The run did not load",
     "versionFailed": "The version this run used did not load",
@@ -265,7 +266,8 @@
     "cancelConfirm": "Cancel run",
     "cancelled": "Cancelled run #{{id}}",
     "cancelFailed": "Could not cancel the run",
-    "openVersion": "Open the version this run used"
+    "openVersion": "Open the version this run used",
+    "badIncident": "An incident number is a positive whole number, such as #12"
   },
   "detail": {
     "copy": "Copy {{what}}",
@@ -312,7 +314,17 @@
     "action_unknown": "The outcome of the action is unknown",
     "internal": "Internal platform error",
     "truncated_ref": "The value of {{ref}} was truncated and not used",
-    "unknownRefusal": "the approval gate refused it"
+    "unknownRefusal": "the approval gate refused it",
+    "on_behalf_restricted": "The account {{on_behalf_of}} that files requests for this workflow is disabled or must change its password; the action was not filed",
+    "agent_cancelled": "The AI analysis stopped",
+    "stop": {
+      "max_duration": "it reached the time limit",
+      "max_tokens": "its output reached the length limit",
+      "model_error": "the model call failed",
+      "no_final_answer": "it gave no final answer",
+      "interrupted": "the platform was interrupted",
+      "final_rejected": "its conclusion failed the checks repeatedly"
+    }
   },
   "issue": {
     "bad_trigger": "The trigger is incomplete",
@@ -331,7 +343,7 @@
     "unknown_channel": "This channel does not exist",
     "disabled_channel": "This notification channel is disabled; enable it or pick another channel",
     "bad_op": "Unknown comparison",
-    "bad_timeout": "The timeout must be 1 to 86400 seconds",
+    "bad_timeout": "The timeout is a whole number of seconds from 1 to 86400",
     "bad_seconds": "Seconds must be 1 to 86400",
     "bad_edge": "Invalid connection",
     "branch_required": "A condition's way out must be yes or no",
@@ -342,7 +354,11 @@
     "unknown_ref": "The referenced step does not come before this one",
     "too_large": "The definition is too large",
     "too_deep": "Nested too deeply",
-    "bad_timeout_ai": "An AI analysis times out after 1 to 900 seconds"
+    "bad_timeout_ai": "An AI analysis times out after 1 to 900 seconds",
+    "bad_json": "Not valid JSON",
+    "bad_args": "Enter a JSON object",
+    "bad_concurrent": "The concurrency limit is a whole number from 1 to 5",
+    "bad_dedupe": "Deduplication is a whole number from 1 to 1440"
   },
   "versions": {
     "label": "Version history",
@@ -369,6 +385,7 @@
     "saveTitle": "Save as v{{version}}?",
     "saveText": "This workflow is enabled. After saving, it either keeps running the new definition on your name, or its trigger is turned off.",
     "saveDisable": "Save and turn the trigger off",
-    "saveKeep": "Save as v{{version}} and keep enabled"
+    "saveKeep": "Save as v{{version}} and keep enabled",
+    "stepIssue": "{{step}}: {{issue}}"
   }
 }

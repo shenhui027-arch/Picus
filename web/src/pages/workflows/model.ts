@@ -62,6 +62,14 @@ export function nextStepId(type: StepType, taken: Iterable<string>): string {
   for (let n = 1; ; n += 1) if (!used.has(`${type}_${n}`)) return `${type}_${n}`;
 }
 
+/**
+ * What a JSON field of a query step holds while its text does not read as JSON (or, for the whole
+ * argument list, as an object): the draft keeps the text, and saving is refused until it does.
+ */
+export class BadJson {
+  constructor(readonly text: string) {}
+}
+
 export function emptyDefinition(): Definition {
   return { trigger: { type: 'manual', inputs: [], position: { x: 0, y: 0 } }, steps: [], edges: [] };
 }
@@ -75,7 +83,7 @@ export type StepNode = FlowNode<StepData, 'step'>;
 export type WfNode = TriggerNode | StepNode;
 export type WfEdge = FlowEdge<{ branch?: 'true' | 'false' }, 'wf'>;
 
-export const edgeId = (edge: Edge) => `${edge.from}>${edge.branch ?? ''}>${edge.to}`;
+const edgeId = (edge: Edge) => `${edge.from}>${edge.branch ?? ''}>${edge.to}`;
 
 export function toEdge(edge: Edge): WfEdge {
   return { id: edgeId(edge), type: 'wf', source: edge.from, target: edge.to, sourceHandle: edge.branch ?? 'out', targetHandle: 'in', data: { branch: edge.branch } };
@@ -123,6 +131,7 @@ function cleanStep(step: Step): Step {
     return { ...out, type: 'propose', config: { ...step.config, params } } as Step;
   }
   if (step.type === 'query') {
+    if (step.config.args instanceof BadJson) return out;
     const args = Object.fromEntries(Object.entries(step.config.args).filter(([, value]) => value !== '' && value !== undefined));
     return { ...out, type: 'query', config: { ...step.config, args } } as Step;
   }
@@ -199,18 +208,25 @@ export function localIssues(def: Definition, catalog: Catalog | undefined): Issu
     if (!Number.isInteger(minutes) || minutes < limits.intervalMin || minutes > limits.intervalMax) add('', 'bad_interval', 'interval_minutes');
   }
   if (trigger.type === 'manual' && (trigger.inputs ?? []).some(name => !inputName.test(name))) add('', 'bad_input_name', 'inputs');
+  // 0 or empty is the default; anything else is a whole number in range.
+  const within = (value: number | undefined, max: number) => value === undefined || (Number.isInteger(value) && value >= 0 && value <= max);
+  if (!within(def.max_concurrent, limits.concurrentMax)) add('', 'bad_concurrent', 'max_concurrent');
+  if (!within(def.dedupe_minutes, limits.dedupeMax)) add('', 'bad_dedupe', 'dedupe_minutes');
   if (def.steps.length === 0) add('', 'no_steps');
   if (def.steps.length > limits.steps) add('', 'too_many_steps');
 
   for (const step of def.steps) {
     const required = (value: unknown, field: string) => { if (blank(value)) add(step.id, 'required', field); };
     if (blank(step.name)) add(step.id, 'required', 'name');
-    if (step.timeout_seconds !== undefined && (step.timeout_seconds < 0 || step.timeout_seconds > timeoutMax(step.type))) add(step.id, 'bad_timeout', 'timeout_seconds');
+    if (!within(step.timeout_seconds, timeoutMax(step.type))) add(step.id, 'bad_timeout', 'timeout_seconds');
     switch (step.type) {
       case 'query': {
         required(step.config.tool, 'tool');
+        const { args } = step.config;
+        if (args instanceof BadJson) { add(step.id, 'bad_args', 'args'); break; }
+        for (const [name, value] of Object.entries(args)) if (value instanceof BadJson) add(step.id, 'bad_json', `args.${name}`);
         const tool = catalog?.tools.find(item => item.name === step.config.tool);
-        for (const name of tool?.schema.required ?? []) required(step.config.args[name], `args.${name}`);
+        for (const name of tool?.schema.required ?? []) required(args[name], `args.${name}`);
         break;
       }
       case 'condition':

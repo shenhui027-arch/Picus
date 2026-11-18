@@ -1,10 +1,10 @@
 import { BookOpen, Sparkles } from 'lucide-react';
 import { useRef, useState, type ReactElement } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
-import { useHoldLinks } from '../../lib/leave';
+import { useLeaveGuard } from '../../lib/leave';
 import { useMe } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, EmptyState, Panel, Spinner, TagInput, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
@@ -64,7 +64,6 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const role = useMe().data?.role;
   const canEdit = role === 'admin' || role === 'operator';
   const timezone = useTimezone();
-  const navigate = useNavigate();
   const postmortem = view.postmortem as Postmortem;
   const confirmed = postmortem.status === 'confirmed';
 
@@ -93,8 +92,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const [reloading, setReloading] = useState(false);
 
   const [asking, setAsking] = useState<'draft' | 'confirm' | 'import' | null>(null);
-  const [leaving, setLeaving] = useState<string | null>(null);
-  useHoldLinks(dirty && canEdit, setLeaving);
+  const leave = useLeaveGuard(dirty && canEdit);
 
   const adopt = (next: PostmortemView) => {
     if (!next.postmortem) return;
@@ -307,8 +305,8 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         {t('confirm.aiText')}
       </ConfirmDialog>
       <ConfirmDialog
-        open={leaving !== null} onOpenChange={open => { if (!open) setLeaving(null); }} title={t('discard.title')} confirm={t('discard.confirm')}
-        onConfirm={() => { const to = leaving; setLeaving(null); setForm(toForm(postmortem)); if (to) navigate(to); }}
+        open={leave.held} onOpenChange={open => { if (!open) leave.stay(); }} title={t('discard.title')} confirm={t('discard.confirm')}
+        onConfirm={leave.leave}
       >
         {t('discard.text')}
       </ConfirmDialog>

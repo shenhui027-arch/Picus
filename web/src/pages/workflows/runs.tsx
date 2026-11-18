@@ -3,10 +3,10 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Ago, Badge, Button, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Spinner, Swap, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Ago, Badge, Button, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Pagination, Spinner, Swap, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
-import { runActive, useRuns, type Run, type Trigger } from './api';
+import { runActive, runsPageSize, useRuns, type Run, type Trigger } from './api';
 import { Row } from './fields';
 import { limits } from './model';
 
@@ -30,15 +30,16 @@ export function TriggerTag({ run }: { run: Pick<Run, 'trigger_kind' | 'triggered
 }
 
 /** The runs of one workflow, newest first; a row opens that run on the canvas. */
-export function RunsDrawer({ workflowID, open, currentRun, onClose, onNavigate }: { workflowID: number | null; open: boolean; currentRun?: number; onClose: () => void; onNavigate?: (to: string) => void }) {
+export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflowID: number | null; open: boolean; currentRun?: number; onClose: () => void }) {
   const { t } = useTranslation('workflows');
   const navigate = useNavigate();
   const timezone = useTimezone();
   const elapsed = useElapsed();
   const reason = useReason();
-  const runs = useRuns(workflowID, open);
+  const [page, setPage] = useState(1);
+  const runs = useRuns(workflowID, open, page);
   const items = runs.data?.items ?? [];
-  const go = (run: Run) => { onClose(); (onNavigate ?? navigate)(`/workflows/${run.workflow_id}/runs/${run.id}`); };
+  const go = (run: Run) => { onClose(); void navigate(`/workflows/${run.workflow_id}/runs/${run.id}`); };
   return (
     <Drawer open={open} onClose={onClose} title={t('runs.title')} width="w-[min(680px,100vw)]" meta={runs.data && runs.data.total > 0 ? <span className="text-xs text-dim">{t('runs.total', { count: runs.data.total })}</span> : undefined}>
       {runs.isPending && <SkeletonRows rows={5} />}
@@ -74,6 +75,7 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose, onNavigate }
           </TBody>
         </Table>
       )}
+      {runs.data && runs.data.total > runsPageSize && <Pagination page={page} pageSize={runsPageSize} total={runs.data.total} onPage={setPage} />}
     </Drawer>
   );
 }
@@ -101,12 +103,16 @@ export function RunDialog({ open, inputs, incident, dirty, pending, error, onClo
   const tooLong = (name: string) => bytes(values[name] ?? '') > limits.inputBytes;
   const badIncident = apiError?.code === 'workflows.incident_not_found';
   const other = error && !missingByServer && !longByServer && !badIncident ? (error as Error).message : '';
+  // "#12" or "12"; a bare "#" is left empty.
+  const incidentText = incidentID.replace(/^#/, '');
+  const incidentNumber = /^\d+$/.test(incidentText) ? Number(incidentText) : 0;
+  const incidentWrong = tried && incidentText !== '' && incidentNumber < 1;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (inputs.some(name => !values[name]?.trim() || tooLong(name))) return;
-    const id = Number(incidentID.replace(/^#/, ''));
-    onRun({ inputs: Object.fromEntries(inputs.map(name => [name, values[name].trim()])), ...(id > 0 ? { incident_id: id } : {}) });
+    if (incidentText !== '' && incidentNumber < 1) return;
+    onRun({ inputs: Object.fromEntries(inputs.map(name => [name, values[name].trim()])), ...(incidentNumber > 0 ? { incident_id: incidentNumber } : {}) });
   };
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
@@ -118,7 +124,7 @@ export function RunDialog({ open, inputs, incident, dirty, pending, error, onClo
             </Row>
           ))}
           {incident && (
-            <Row label={t('run.incident')} optional={inputs.length > 0 || undefined} tip={t('run.incidentTip', { example: '{{ trigger.incident.… }}' })} error={badIncident ? apiError?.message : undefined}>
+            <Row label={t('run.incident')} optional={inputs.length > 0 || undefined} tip={t('run.incidentTip', { example: '{{ trigger.incident.… }}' })} error={incidentWrong ? t('run.badIncident') : badIncident ? apiError?.message : undefined}>
               {control => (
                 <Input
                   {...control} data-autofocus={inputs.length === 0 || undefined} inputMode="numeric" placeholder="#" className="w-32 tabular-nums"

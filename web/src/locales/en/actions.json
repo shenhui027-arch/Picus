@@ -354,6 +354,7 @@
     "device_not_found": "The device does not exist or was removed",
     "incident_not_found": "There is no incident with that number",
     "reason_required": "Give a reason",
+    "reason_too_long": "The reason is at most 500 characters",
     "not_found": "This request does not exist",
     "not_pending": "This request has already been handled",
     "expired": "This request has expired; request it again",

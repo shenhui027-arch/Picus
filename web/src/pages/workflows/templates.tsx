@@ -5,6 +5,12 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { useTemplates, type Template } from './api';
 import { TypeMark, triggerIcons } from './parts';
 
+/** What an example is for: the first sentence of its description. What it needs set up first, the editor points out where it matters. */
+function purpose(text: string): string {
+  const match = /^.*?(?:[。！？]|[.!?](?=\s|$))/.exec(text);
+  return (match ? match[0] : text).trim();
+}
+
 /** The examples in the language the console is showing. */
 function useLocalTemplates() {
   const { i18n } = useTranslation();
@@ -40,7 +46,7 @@ export function NewWorkflowMenu() {
               <Icon size={14} aria-hidden className="mt-0.5 shrink-0 self-start text-muted" />
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="truncate">{template.name}</span>
-                <span className="whitespace-normal text-xs leading-[18px] text-muted">{template.description}</span>
+                <span className="whitespace-normal text-xs leading-[18px] text-muted">{purpose(template.description)}</span>
               </span>
             </DropdownMenuItem>
           );
@@ -64,7 +70,7 @@ export function TemplateCards() {
             {[...new Set(template.definition.steps.map(step => step.type))].map(type => <TypeMark key={type} type={type} size="sm" />)}
           </span>
           <span className="text-[13px] font-semibold">{template.name}</span>
-          <span className="text-xs leading-[18px] text-muted">{template.description}</span>
+          <span className="text-xs leading-[18px] text-muted">{purpose(template.description)}</span>
         </button>
       ))}
       <button type="button" onClick={() => start()} className={`${card} items-center justify-center border-dashed text-muted hover:text-fg`}>

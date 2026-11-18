@@ -25,6 +25,10 @@
   border-radius: 8px;
   overflow: hidden;
 }
+/* A phone-width canvas has no room for it beside the zoom buttons. */
+@media (width < 40rem) {
+  .picus-wf .react-flow__minimap { display: none; }
+}
 .picus-wf .react-flow__minimap-node.wf-mm-trigger { fill: var(--color-wf-trigger); }
 .picus-wf .react-flow__minimap-node.wf-mm-query { fill: var(--color-wf-query); }
 .picus-wf .react-flow__minimap-node.wf-mm-condition { fill: var(--color-wf-condition); }

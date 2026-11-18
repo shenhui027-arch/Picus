@@ -14,7 +14,7 @@ import { stepStatusIcons, TypeMark, useStepSummary, useTriggerSummary } from './
 import { fitGraph, PANEL_COVER, revealNode } from './viewport';
 import './workflows.css';
 
-export type CanvasMode = 'edit' | 'view' | 'run';
+type CanvasMode = 'edit' | 'view' | 'run';
 
 /** What every node and edge reads; nodes re-render when it changes, which is rare. */
 interface CanvasState {
@@ -24,6 +24,8 @@ interface CanvasState {
   issues: Map<string, number>;
   /** In a run: each step's state; an absent step has not started. */
   runSteps?: Map<string, RunStep>;
+  /** In a run: it never started (skipped at the concurrency limit), so nothing in it ran. */
+  runSkipped?: boolean;
   /** In a run: the edges the run went along. */
   walked?: Set<string>;
   onDeleteEdge?: (id: string) => void;
@@ -47,7 +49,7 @@ function StatusMark({ status }: { status: StepStatus }) {
   const Icon = stepStatusIcons[status];
   return (
     <Tooltip content={t(`stepStatus.${status}`)}>
-      <span key={status} tabIndex={-1} className={`wf-status-mark chat-pop grid size-5 shrink-0 place-items-center rounded-full wf-tone-${status}`}>
+      <span key={status} tabIndex={-1} className={`chat-pop grid size-5 shrink-0 place-items-center rounded-full wf-tone-${status}`}>
         <Icon size={12} strokeWidth={2.5} aria-label={t(`stepStatus.${status}`)} className={status === 'running' ? 'animate-spin' : ''} />
       </span>
     </Tooltip>
@@ -68,10 +70,10 @@ function Card({ selected, status, invalid, children }: { selected: boolean; stat
 
 const TriggerView = memo(function TriggerView({ data, selected }: NodeProps<TriggerNode>) {
   const { t } = useTranslation('workflows');
-  const { mode, issues } = useContext(CanvasContext);
+  const { mode, issues, runSkipped } = useContext(CanvasContext);
   const summary = useTriggerSummary()(data.trigger);
   return (
-    <Card selected={selected} invalid={!!issues.get('trigger')} status={mode === 'run' ? 'succeeded' : undefined}>
+    <Card selected={selected} invalid={!!issues.get('trigger')} status={mode === 'run' ? (runSkipped ? 'skipped' : 'succeeded') : undefined}>
       <div className="flex items-center gap-2.5">
         <TypeMark type="trigger" trigger={data.trigger.type} />
         <div className="min-w-0 flex-1">
@@ -87,10 +89,10 @@ const TriggerView = memo(function TriggerView({ data, selected }: NodeProps<Trig
 
 const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNode>) {
   const { t } = useTranslation('workflows');
-  const { mode, issues, catalog, runSteps } = useContext(CanvasContext);
+  const { mode, issues, catalog, runSteps, runSkipped } = useContext(CanvasContext);
   const { step } = data;
   const summary = useStepSummary(catalog)(step);
-  const status = mode === 'run' ? runSteps?.get(id)?.status ?? 'pending' : undefined;
+  const status = mode === 'run' ? runSteps?.get(id)?.status ?? (runSkipped ? 'skipped' : 'pending') : undefined;
   const count = issues.get(id) ?? 0;
   const edit = mode === 'edit';
   return (
@@ -108,7 +110,7 @@ const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNo
       {step.type === 'condition' ? (
         <>
           <Handle type="source" id="true" position={Position.Right} isConnectable={edit} className="wf-handle wf-handle-true" style={{ top: '30%' }} />
-          <Handle type="source" id="false" position={Position.Right} isConnectable={edit} className="wf-handle wf-handle-false" style={{ top: '70%' }} />
+          <Handle type="source" id="false" position={Position.Right} isConnectable={edit} className="wf-handle" style={{ top: '70%' }} />
           <span aria-hidden className="pointer-events-none absolute right-3.5 top-[30%] -translate-y-1/2 text-[10px] font-semibold leading-none text-ok">{t('branch.true')}</span>
           <span aria-hidden className="pointer-events-none absolute right-3.5 top-[70%] -translate-y-1/2 text-[10px] font-semibold leading-none text-dim">{t('branch.false')}</span>
         </>
@@ -179,13 +181,14 @@ function ZoomButtons({ onFit }: { onFit: () => void }) {
   );
 }
 
-export interface CanvasProps {
+interface CanvasProps {
   mode: CanvasMode;
   nodes: WfNode[];
   edges: WfEdge[];
   catalog: Catalog | undefined;
   issues?: Map<string, number>;
   runSteps?: Map<string, RunStep>;
+  runSkipped?: boolean;
   walked?: Set<string>;
   /** The card to keep in sight of the side panel; a new `focusKey` brings it back again. */
   focusId?: string | null;
@@ -200,7 +203,6 @@ export interface CanvasProps {
   /** Asked before the keyboard (or deleteElements) removes cards or connections. */
   onBeforeDelete?: () => Promise<boolean>;
   onDrop?: (event: DragEvent<HTMLDivElement>) => void;
-  onPaneClick?: () => void;
   children?: ReactNode;
 }
 
@@ -210,13 +212,13 @@ export interface CanvasProps {
  * step's state and lights up the path it took). Fitting and following the selection leave out the
  * part of the canvas the side panel covers.
  */
-export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, focusId, focusKey, panelOpen = false, onNodesChange, onEdgesChange, onConnect, isValidConnection, onDeleteEdge, onBeforeDelete, onDrop, onPaneClick, children }: CanvasProps) {
+export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, runSkipped, walked, focusId, focusKey, panelOpen = false, onNodesChange, onEdgesChange, onConnect, isValidConnection, onDeleteEdge, onBeforeDelete, onDrop, children }: CanvasProps) {
   const { t } = useTranslation('workflows');
   const flow = useReactFlow<WfNode, WfEdge>();
   const box = useRef<HTMLDivElement>(null);
   const edit = mode === 'edit';
   // One value for as long as its parts hold still, so dragging a card re-renders that card and not every other one.
-  const state = useMemo<CanvasState>(() => ({ mode, catalog, issues: issues ?? noIssues, runSteps, walked, onDeleteEdge }), [mode, catalog, issues, runSteps, walked, onDeleteEdge]);
+  const state = useMemo<CanvasState>(() => ({ mode, catalog, issues: issues ?? noIssues, runSteps, runSkipped, walked, onDeleteEdge }), [mode, catalog, issues, runSteps, runSkipped, walked, onDeleteEdge]);
   const fit = (duration: number) => fitGraph(flow, box.current, panelOpen ? PANEL_COVER : 0, duration);
 
   // The first fit waits until every card has been measured and the canvas has its size.
@@ -271,7 +273,6 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, 
           snapGrid={[10, 10]}
           minZoom={0.2}
           maxZoom={1.75}
-          onPaneClick={onPaneClick}
           proOptions={{ hideAttribution: true }}
           aria-label={t('canvas.label')}
         >
@@ -279,7 +280,7 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, 
           <MiniMap
             pannable zoomable ariaLabel={t('canvas.minimap')} position="bottom-left"
             nodeClassName={node => (node.type === 'trigger' ? 'wf-mm-trigger' : `wf-mm-${(node as StepNode).data.step.type}`)}
-            className="wf-minimap" style={{ width: 168, height: 112 }}
+            style={{ width: 168, height: 112 }}
           />
         </ReactFlow>
         <ZoomButtons onFit={() => fit(motionMs('slow'))} />

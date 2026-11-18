@@ -23,7 +23,7 @@ function Row({ workflow, isAdmin, onOpen, onDelete, onEnable, rowProps }: { work
   const manual = workflow.trigger.type === 'manual';
   const enable = (
     <Switch
-      checked={workflow.enabled} disabled={!isAdmin} aria-label={t('list.enable', { name: workflow.name })} onClick={stop}
+      checked={workflow.enabled} disabled={!isAdmin || toggle.isPending} aria-label={t('list.enable', { name: workflow.name })} onClick={stop}
       // Turning on runs it unattended: that goes through the confirmation that shows what will run. Turning off is immediate.
       onCheckedChange={enabled => (enabled ? onEnable() : toggle.mutate({ id: workflow.id, enabled, version: workflow.version }, {
         onSuccess: () => toast({ title: t('list.disabledToast', { name: workflow.name }), tone: 'ok' }),

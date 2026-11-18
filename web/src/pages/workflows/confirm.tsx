@@ -5,9 +5,9 @@ import { Badge, Button, Dialog, DialogContent, Spinner, toast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
 import { useDevices } from '../devices/api';
-import { useCatalog, useSetEnabled, useWorkflow, type Catalog, type Definition, type Step } from './api';
+import { useCatalog, useSetEnabled, useWorkflow, type Catalog, type Definition, type Issue, type Step } from './api';
 import { diffDefinitions, plainRefs, type DefinitionDiff } from './model';
-import { triggerIcons, TypeMark, useStepSummary, useTriggerSummary } from './parts';
+import { triggerIcons, TypeMark, useIssueText, useStepSummary, useTriggerSummary } from './parts';
 
 /** A proposal step spelled out: which action, on which device, with what — the part that changes a machine. */
 function ProposeLine({ step, catalog }: { step: Extract<Step, { type: 'propose' }>; catalog: Catalog | undefined }) {
@@ -36,7 +36,7 @@ function ProposeLine({ step, catalog }: { step: Extract<Step, { type: 'propose' 
  * What a definition does, as someone signing off on it needs to see: the trigger, then every step
  * with a line of what it is set to; proposals in full. With `diff`, what changed is marked.
  */
-export function DefinitionSummary({ definition, catalog, diff }: { definition: Definition; catalog: Catalog | undefined; diff?: DefinitionDiff }) {
+function DefinitionSummary({ definition, catalog, diff }: { definition: Definition; catalog: Catalog | undefined; diff?: DefinitionDiff }) {
   const { t } = useTranslation('workflows');
   const triggerSummary = useTriggerSummary();
   const summary = useStepSummary(catalog);
@@ -81,32 +81,42 @@ export function DefinitionSummary({ definition, catalog, diff }: { definition: D
  * Turning a trigger on: the workflow will run unattended on the enabler's name, so the definition
  * that will run is shown first, and the version shown is the one enabled.
  */
-export function EnableDialog({ workflowID, open, onClose, onEnabled }: { workflowID: number | null; open: boolean; onClose: () => void; onEnabled?: () => void }) {
+export function EnableDialog({ workflowID, open, onClose }: { workflowID: number | null; open: boolean; onClose: () => void }) {
   const { t } = useTranslation('workflows');
+  const issueText = useIssueText();
   const workflow = useWorkflow(open ? workflowID : null);
   const catalog = useCatalog();
   const setEnabled = useSetEnabled();
   const data = workflow.data;
-  const conflict = setEnabled.error instanceof ApiError && setEnabled.error.code === 'workflows.version_conflict';
+  const error = setEnabled.error instanceof ApiError ? setEnabled.error : null;
+  const conflict = error?.code === 'workflows.version_conflict';
+  // The saved version cannot run unattended as it is (a channel switched off since): which step, and why.
+  const issues = error?.code === 'workflows.invalid' && Array.isArray(error.details?.issues) ? error.details.issues as Issue[] : [];
+  const stepName = (id: string) => data?.definition?.steps.find(step => step.id === id)?.name || id;
+  const close = () => { setEnabled.reset(); onClose(); };
   const enable = () => {
     if (!data) return;
     setEnabled.mutate({ id: data.id, enabled: true, version: data.version }, {
-      onSuccess: () => { toast({ title: t('list.enabledToast', { name: data.name }), tone: 'ok' }); onEnabled?.(); onClose(); },
+      onSuccess: () => { toast({ title: t('list.enabledToast', { name: data.name }), tone: 'ok' }); close(); },
       // Someone saved a newer version meanwhile: show that one instead, and let the person look again.
-      onError: error => { if (error instanceof ApiError && error.code === 'workflows.version_conflict') void workflow.refetch(); },
+      onError: failure => { if (failure instanceof ApiError && failure.code === 'workflows.version_conflict') void workflow.refetch(); },
     });
   };
   return (
-    <Dialog open={open} onOpenChange={next => { if (!next) { setEnabled.reset(); onClose(); } }}>
+    <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
       <DialogContent size="lg" align="top" title={data ? t('confirm.enableTitle', { name: data.name }) : t('loading')} description={t('confirm.enableText')}>
         {workflow.isPending && <div className="grid h-24 place-items-center"><Spinner size={16} /></div>}
         {workflow.isError && <p role="alert" className="m-0 text-[13px] text-bad">{workflow.error.message}</p>}
         {data?.definition && <DefinitionSummary definition={data.definition} catalog={catalog.data} />}
-        {setEnabled.isError && (
+        {setEnabled.isError && (issues.length > 0 ? (
+          <ul role="alert" className="ui-reveal m-0 flex list-none flex-col gap-1 p-0 text-[13px] text-bad">
+            {issues.map((issue, index) => <li key={index}>{issue.step ? t('confirm.stepIssue', { step: stepName(issue.step), issue: issueText(issue) }) : issueText(issue)}</li>)}
+          </ul>
+        ) : (
           <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{conflict ? t('confirm.conflict') : setEnabled.error.message}</p>
-        )}
+        ))}
         <div className="mt-1 flex justify-end gap-2">
-          <Button onClick={onClose}>{t('cancel')}</Button>
+          <Button onClick={close}>{t('cancel')}</Button>
           <Button variant="primary" disabled={!data?.definition || setEnabled.isPending || workflow.isFetching} onClick={enable}>
             {setEnabled.isPending && <Spinner />}{data ? t('confirm.enable', { version: data.version }) : t('confirm.enable', { version: '' })}
           </Button>

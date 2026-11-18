@@ -94,7 +94,7 @@ export type Control = { id: string; 'aria-describedby'?: string; 'aria-invalid'?
  * A text field that may hold references: a brace button opens the list of what the step can read,
  * and a pick goes in where the caret was.
  */
-export function RefInput({ value, onChange, control, multiline, rows = 3, mono, placeholder, disabled, autoFocus }: {
+export function RefInput({ value, onChange, control, multiline, rows = 3, mono, placeholder, disabled }: {
   value: string;
   onChange: (value: string) => void;
   control?: Control;
@@ -103,7 +103,6 @@ export function RefInput({ value, onChange, control, multiline, rows = 3, mono, 
   mono?: boolean;
   placeholder?: string;
   disabled?: boolean;
-  autoFocus?: boolean;
 }) {
   const { t } = useTranslation('workflows');
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
@@ -129,7 +128,6 @@ export function RefInput({ value, onChange, control, multiline, rows = 3, mono, 
     ref: field,
     value,
     disabled,
-    autoFocus,
     placeholder,
     spellCheck: false,
     onChange: (event: { target: { value: string } }) => onChange(event.target.value),
@@ -195,13 +193,10 @@ export function Row({ label, tip, optional, error, children }: { label: ReactNod
 }
 
 /** A small heading inside the side panel. */
-export function Section({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
+export function Section({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <h3 className="m-0 flex-1 text-xs font-semibold text-muted">{title}</h3>
-        {aside}
-      </div>
+      <h3 className="m-0 text-xs font-semibold text-muted">{title}</h3>
       {children}
     </section>
   );

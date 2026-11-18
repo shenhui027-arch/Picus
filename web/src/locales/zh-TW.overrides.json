@@ -104,7 +104,12 @@
     "incidents.hint.service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的對象。"
   },
   "workflows": {
-    "condition.right": "比較對象"
+    "condition.right": "比較對象",
+    "trigger.inputs": "輸入參數",
+    "trigger.advanced": "進階",
+    "query.args": "參數（JSON）",
+    "issue.bad_input_name": "輸入參數名只能用字母、數字和底線，最多 10 個",
+    "issue.bad_param": "參數不合法"
   },
   "actions": {
     "failure.unit_not_authorized": "這個服務在可重啟清單裡，但主機系統沒有授權 Edge 重啟它（polkit 規則或重啟輔助程式拒絕）。重新執行安裝指令碼可以修復授權，安裝輸出會逐個列出檢查結果。"
