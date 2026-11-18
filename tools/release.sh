@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the platform release and its recommended Edge release under dist/.
+# Builds the platform release and its recommended Edge release under ${PICUS_EDGE_DIST:-dist}/.
 # --bundle saves platform images and the Edge OCI index as separate offline files.
 # Usage: tools/release.sh <version> [--bundle] [--quick]
 set -euo pipefail
@@ -24,18 +24,26 @@ case $host_arch in
   *) echo "不支持的构建机架构：$host_arch" >&2; exit 1 ;;
 esac
 
-command -v jq > /dev/null || { echo "发布需要 jq 读取和写入 deploy/edge/release.json。" >&2; exit 1; }
-mkdir -p dist
-LOCK=dist/.edge-release.lock
+RECORD=${PICUS_EDGE_RECORD:-deploy/edge/release.json}
+DIST=${PICUS_EDGE_DIST:-dist}
+command -v jq > /dev/null || { echo "发布需要 jq 读取和写入 $RECORD。" >&2; exit 1; }
+mkdir -p "$DIST"
+LOCK=$DIST/.edge-release.lock
 mkdir "$LOCK" || { echo "无法取得发布锁 $LOCK。" >&2; exit 1; }
 WORK=""
 trap '[ -z "$WORK" ] || rm -rf "$WORK"; rmdir "$LOCK"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-WORK=$(mktemp -d dist/.picus-release.XXXXXX)
+WORK=$(mktemp -d "$DIST/.picus-release.XXXXXX")
+# Docker's bind mount in edge_inputs needs a native absolute path on Git Bash.
+if [[ $OSTYPE == msys ]]; then
+  WORK=$(cd "$WORK" && pwd -W)
+else
+  WORK=$(cd "$WORK" && pwd -P)
+fi
 
 # Scan and compile the same copy of the working tree, including uncommitted source edits.
-EDGE_CONTEXT=$ROOT/$WORK/edge-context
+EDGE_CONTEXT=$WORK/edge-context
 EDGE_DOCKERFILE=$EDGE_CONTEXT/Dockerfile
 mkdir -p "$EDGE_CONTEXT"
 cp -R server "$EDGE_CONTEXT/"
@@ -45,7 +53,6 @@ cp deploy/Dockerfile "$EDGE_DOCKERFILE"
 . tools/edge-inputs.sh
 edge_base_images
 INPUTS=$(edge_inputs)
-RECORD=deploy/edge/release.json
 EV=$(jq -er '.version' "$RECORD")
 [[ $EV =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Edge 版本号不正确：$EV" >&2; exit 1; }
 PREVIOUS_INPUTS=$(jq -er '.inputs' "$RECORD")
@@ -57,17 +64,20 @@ if [ "$INPUTS" != "$PREVIOUS_INPUTS" ]; then
 fi
 
 EDGE_NAME=picus-edge-$EV
-EDGE_OUT=dist/$EDGE_NAME
+EDGE_OUT=$DIST/$EDGE_NAME
+EDGE_SOURCE=$WORK/$EDGE_NAME
 EDGE_FILES=$WORK/edge-binaries
 EDGE_BINARIES=$EDGE_FILES/binaries
 mkdir -p "$EDGE_BINARIES"
 
+PUBLISH_EDGE=""
 if [ -z "$NEW_EDGE" ] && [ -d "$EDGE_OUT" ]; then
-  (cd "$EDGE_OUT" && sha256sum -c SHA256SUMS > /dev/null)
-  cp "$EDGE_OUT"/picus-edge-linux-{amd64,arm64} "$EDGE_BINARIES/"
-  EDGE_SOURCE=$EDGE_OUT
+  # Verify and package the same private copy of the cached release.
+  cp -RL "$EDGE_OUT" "$EDGE_SOURCE"
+  (cd "$EDGE_SOURCE" && sha256sum -c SHA256SUMS > /dev/null)
+  cp "$EDGE_SOURCE"/picus-edge-linux-{amd64,arm64} "$EDGE_BINARIES/"
 else
-  EDGE_SOURCE=$WORK/$EDGE_NAME
+  PUBLISH_EDGE=1
   mkdir -p "$EDGE_SOURCE"
   BUILDER=picus-edge-release
   if ! docker buildx inspect "$BUILDER" > /dev/null 2>&1; then
@@ -101,7 +111,7 @@ checksums() (
   find . -type f ! -path './SHA256SUMS' | sed 's#^\./##' | LC_ALL=C sort | xargs sha256sum | sed 's/ \*/  /' > SHA256SUMS
 )
 
-if [ "$EDGE_SOURCE" != "$EDGE_OUT" ]; then
+if [ -n "$PUBLISH_EDGE" ]; then
   cp "$EDGE_BINARIES"/picus-edge-linux-{amd64,arm64} "$EDGE_SOURCE/"
   edge_export=("${edge_build[@]}" --target edge --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE"
     --build-context "edge-binaries=$EDGE_FILES" -t "$edge_image_name:$EV")
@@ -131,7 +141,7 @@ else
     '{version: $version, inputs: $inputs, binaries: $binaries, archives: $archives}' > "$WORK/release.json"
 fi
 
-if [ "$EDGE_SOURCE" != "$EDGE_OUT" ]; then
+if [ -n "$PUBLISH_EDGE" ]; then
   checksums "$EDGE_SOURCE"
   if [ -d "$EDGE_OUT" ]; then
     if ! cmp -s "$EDGE_SOURCE/SHA256SUMS" "$EDGE_OUT/SHA256SUMS" ||
@@ -139,7 +149,7 @@ if [ "$EDGE_SOURCE" != "$EDGE_OUT" ]; then
       echo "$EDGE_OUT 已有不同的 Edge 产物，不能覆盖同版本。" >&2
       exit 1
     fi
-    EDGE_SOURCE=$EDGE_OUT
+    PUBLISH_EDGE=""
   fi
 fi
 
@@ -166,22 +176,22 @@ cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
 docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
 checksums "$OUT"
-tar -C "$WORK" -czf "$WORK/$NAME.tar.gz" "$NAME"
+tar -C "$WORK" -czf - "$NAME" > "$WORK/$NAME.tar.gz"
 
 if [ -n "$BUNDLE" ]; then
   bundle=picus-$V-images-$ARCH.tar.gz
   sh "$OUT/install.sh" bundle --output "$WORK/$bundle"
 fi
 
-if [ "$EDGE_SOURCE" != "$EDGE_OUT" ]; then mv "$EDGE_SOURCE" "$EDGE_OUT"; fi
-rm -rf "dist/$NAME"
-mv "$OUT" "dist/$NAME"
-mv -f "$WORK/$NAME.tar.gz" "dist/$NAME.tar.gz"
-echo "发布包：dist/$NAME.tar.gz"
+if [ -n "$PUBLISH_EDGE" ]; then mv "$EDGE_SOURCE" "$EDGE_OUT"; fi
+rm -rf "$DIST/$NAME"
+mv "$OUT" "$DIST/$NAME"
+mv -f "$WORK/$NAME.tar.gz" "$DIST/$NAME.tar.gz"
+echo "发布包：$DIST/$NAME.tar.gz"
 echo "Edge 发布目录：$EDGE_OUT"
 if [ -n "$BUNDLE" ]; then
-  mv -f "$WORK/$bundle" "$WORK/$bundle.sha256" "$WORK/$EDGE_NAME-oci.tar" "$WORK/$EDGE_NAME-oci.tar.sha256" dist/
-  echo "离线镜像包：dist/$bundle、dist/$EDGE_NAME-oci.tar"
+  mv -f "$WORK/$bundle" "$WORK/$bundle.sha256" "$WORK/$EDGE_NAME-oci.tar" "$WORK/$EDGE_NAME-oci.tar.sha256" "$DIST/"
+  echo "离线镜像包：$DIST/$bundle、$DIST/$EDGE_NAME-oci.tar"
 fi
 if [ -n "$NEW_EDGE" ]; then
   mv -f "$WORK/release.json" "$RECORD"

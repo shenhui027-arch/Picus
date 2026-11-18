@@ -125,7 +125,7 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 
 ## 升级
 
-平台升级后，现有 DaemonSet 继续使用已部署的 Edge。需要升级 Edge 时，先导入目标版本的镜像，再更新 DaemonSet 中 `edge` 容器的 `image` 为 `picus/picus-edge:<Edge 版本>`。使用仓库时建议固定多架构索引摘要。
+平台升级后，现有 DaemonSet 继续使用已部署的 Edge。需要升级 Edge 时，先推送或导入目标版本的镜像，再将 DaemonSet 中 `edge` 容器的 `image` 设为实际的镜像引用。推到内网仓库时，使用 `registry.example.com/picus/picus-edge:<Edge 版本>`，也可以固定多架构索引摘要。直接导入节点时，使用 `docker.io/picus/picus-edge:<Edge 版本>`。
 
 可以先更新平台的 `edge.image` 并执行 `sh /opt/picus/install.sh apply`，再下载新清单，核对其中的镜像后执行 `kubectl apply -f picus-edge.yaml`、`kubectl -n picus-edge rollout status daemonset/picus-edge`。DaemonSet 会滚动更新。主机版见后续 Edge 升级一节。
 
