@@ -3,6 +3,7 @@ package edge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"runtime"
 	"sort"
@@ -43,16 +44,21 @@ var containerSockets = []string{
 }
 
 // ContainerSocket returns the configured socket or the first available default socket.
-func (h *Host) ContainerSocket(cfg ContainerConfig) string {
+func (h *Host) ContainerSocket(cfg ContainerConfig) (string, error) {
 	if cfg.Socket != "" {
-		return cfg.Socket
+		return cfg.Socket, nil
 	}
+	var denied error
 	for _, path := range containerSockets {
-		if st, err := os.Stat(h.env.root + path); err == nil && st.Mode()&os.ModeSocket != 0 {
-			return path
+		st, err := os.Stat(h.env.root + path)
+		if err == nil && st.Mode()&os.ModeSocket != 0 {
+			return path, nil
+		}
+		if denied == nil && errors.Is(err, os.ErrPermission) {
+			denied = err
 		}
 	}
-	return ""
+	return "", denied
 }
 
 func (c ContainerConfig) scope(ctx context.Context) *edgeproto.ContainerScope {
@@ -79,9 +85,15 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 		return
 	}
 	// Loading the list negotiates the API itself, under the collection deadline.
-	socket := theHost().ContainerSocket(cfg)
+	socket, err := theHost().ContainerSocket(cfg)
+	if err != nil {
+		c.missing("containers", edgeproto.MissingReadFailed+": "+err.Error())
+		c.outcomes.fail(edgeproto.CapContainers, edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, err.Error())
+		return
+	}
 	if socket == "" {
 		c.missing("containers", edgeproto.MissingRuntimeNotFound)
+		c.outcomes.fail(edgeproto.CapContainers, edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到容器运行时 socket")
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, containersDeadline)
@@ -89,8 +101,16 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 	list, err := listContainers(ctx, socket)
 	if err != nil {
 		c.missing("containers", edgeproto.MissingReadFailed+": "+err.Error())
+		reason := edgeproto.ReasonTemporaryFailure
+		if errors.Is(err, os.ErrPermission) {
+			reason = edgeproto.ReasonPermissionDenied
+		}
+		if ctx.Err() != context.Canceled {
+			c.outcomes.fail(edgeproto.CapContainers, edgeproto.StateUnavailable, reason, err.Error())
+		}
 		return
 	}
+	c.outcomes.ok(edgeproto.CapContainers)
 	data, _ := json.Marshal(c.obs)
 	used := len(data)
 	budget := min(edgeproto.MaxContainersBytes, edgeproto.MaxObservationBytes-used)
@@ -113,6 +133,9 @@ func listContainers(ctx context.Context, socket string) ([]edgeproto.Container, 
 	}
 	if list, dockerErr := dockerContainers(ctx, socket); dockerErr == nil {
 		return list, nil
+	} else if errors.Is(dockerErr, os.ErrPermission) {
+		// gRPC converts dial errors to a status; the Docker dial keeps the socket error.
+		return nil, dockerErr
 	}
 	return nil, err
 }
@@ -133,6 +156,8 @@ func runtimeName(ctx context.Context, root, socket string) (api, name string, er
 	}
 	if name, dockerErr := dockerRuntimeName(ctx, address); dockerErr == nil {
 		return "docker", name, nil
+	} else if errors.Is(dockerErr, os.ErrPermission) {
+		return "", "", dockerErr
 	}
 	return "", "", err
 }

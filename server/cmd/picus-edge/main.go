@@ -260,12 +260,16 @@ func run(args []string) int {
 	if cmd == edge.CheckActionsCommand {
 		return edge.CheckActionUnits(ctx, scope, *actionHelper, os.Stdout)
 	}
+	var restartHelperCheckFailure string
 	if cmd == "run" && *actionHelper != "" {
 		var checks bytes.Buffer
 		edge.CheckActionUnits(ctx, scope, *actionHelper, &checks)
 		for _, line := range strings.Split(checks.String(), "\n") {
 			if line != "" && !strings.HasPrefix(line, "ok ") {
 				log.Warn("服务重启授权检查", "result", line)
+				if restartHelperCheckFailure == "" && !strings.HasSuffix(line, "*: wildcard") {
+					restartHelperCheckFailure = line
+				}
 			}
 		}
 	}
@@ -334,7 +338,7 @@ func run(args []string) int {
 	}
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
-		Containers: containers, RestartHelper: *actionHelper, StateDir: *stateDir}
+		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure, StateDir: *stateDir}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,

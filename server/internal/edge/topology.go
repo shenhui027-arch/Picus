@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -36,14 +37,14 @@ const (
 	procARPPath     = "/proc/net/arp"
 )
 
-// CollectTopology reads this machine's listeners, connections, ARP table, LLDP neighbors and, when
+// collectTopology reads this machine's listeners, connections, ARP table, LLDP neighbors and, when
 // the owner allows it, containers under one overall deadline. The encoded result does not exceed
 // edgeproto.MaxObservationBytes.
-func CollectTopology(ctx context.Context, containers ContainerConfig) edgeproto.HostObservation {
+func collectTopology(ctx context.Context, containers ContainerConfig, results *outcomes) edgeproto.HostObservation {
 	ctx, cancel := context.WithTimeout(ctx, observeDeadline)
 	defer cancel()
 	obs := edgeproto.HostObservation{At: time.Now().UTC()}
-	c := &collector{obs: &obs}
+	c := &collector{obs: &obs, outcomes: results}
 
 	c.sockets(ctx)
 	c.arp()
@@ -52,7 +53,11 @@ func CollectTopology(ctx context.Context, containers ContainerConfig) edgeproto.
 	return obs
 }
 
-type collector struct{ obs *edgeproto.HostObservation }
+type collector struct {
+	obs      *edgeproto.HostObservation
+	outcomes *outcomes
+	fdDenied error
+}
 
 func (c *collector) missing(section, why string) {
 	if c.obs.Missing == nil {
@@ -99,6 +104,11 @@ func (c *collector) sockets(ctx context.Context) {
 	listeners, hostDropped := buildListeners(socks, names.name, edgeproto.MaxListeners)
 	// The host's own listeners first, then those inside its containers; one cap over both.
 	listeners = append(listeners, c.containerListeners(ctx, names)...)
+	if c.fdDenied != nil {
+		c.outcomes.fail(edgeproto.CapTopologyProcesses, edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, c.fdDenied.Error())
+	} else if ctx.Err() == nil {
+		c.outcomes.ok(edgeproto.CapTopologyProcesses)
+	}
 	listeners, dropped := capList(listeners, edgeproto.MaxListeners)
 	c.obs.Listeners = listeners
 	c.truncated("listeners", hostDropped+dropped)
@@ -376,6 +386,7 @@ func (c *collector) lldp(ctx context.Context) {
 		// systemd-networkd keeps neighbor frames under /run/systemd/netif/lldp, but reading them is
 		// not implemented: the file format was not verified against the systemd source.
 		c.missing("lldp", edgeproto.MissingLLDPNotFound)
+		c.outcomes.fail(edgeproto.CapTopologyLLDP, edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到 lldpcli")
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, lldpcliDeadline)
@@ -386,22 +397,31 @@ func (c *collector) lldp(ctx context.Context) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		why := edgeproto.MissingCommandFailed + ": "
-		if ctx.Err() != nil {
-			why += ctx.Err().Error()
-		} else if msg := firstLine(stderr.String()); msg != "" {
-			why += msg
-		} else {
-			why += err.Error()
+		detail := firstLine(stderr.String())
+		if detail == "" {
+			detail = err.Error()
 		}
-		c.missing("lldp", why)
+		reason := edgeproto.ReasonTemporaryFailure
+		if errors.Is(err, os.ErrNotExist) {
+			reason = edgeproto.ReasonMissingDependency
+		}
+		if ctx.Err() != context.Canceled {
+			c.outcomes.fail(edgeproto.CapTopologyLLDP, edgeproto.StateUnavailable, reason, detail)
+		}
+		why := detail
+		if ctx.Err() != nil {
+			why = ctx.Err().Error()
+		}
+		c.missing("lldp", edgeproto.MissingCommandFailed+": "+why)
 		return
 	}
 	neighbors, err := parseLLDPCLI(stdout.Bytes())
 	if err != nil {
 		c.missing("lldp", edgeproto.MissingParseFailed+": "+err.Error())
+		c.outcomes.fail(edgeproto.CapTopologyLLDP, edgeproto.StateUnavailable, edgeproto.ReasonTemporaryFailure, err.Error())
 		return
 	}
+	c.outcomes.ok(edgeproto.CapTopologyLLDP)
 	c.obs.LLDP = neighbors
 }
 

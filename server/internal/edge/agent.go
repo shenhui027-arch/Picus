@@ -87,6 +87,8 @@ type Agent struct {
 	Scope actioncatalog.Scope
 	// RestartHelper is the restart helper's socket (--action-helper), "" for none.
 	RestartHelper string
+	// RestartHelperCheckFailure is the first failed helper check at startup, if any.
+	RestartHelperCheckFailure string
 	// Kube forwards read-only requests to the Kubernetes API the owner configured (--kube-api); nil
 	// answers kube.get with edgeproto.KubeErrNotConfigured.
 	Kube *KubeProxy
@@ -102,6 +104,7 @@ type Agent struct {
 	// restarts holds the restart records until the server pulls them; set by defaults together
 	// with the default methods, and nil (no watchers) when a test supplies its own methods.
 	restarts *restartLog
+	outcomes outcomes
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
 	// scoped Executor; an absent method is answered with CodeUnimplemented.
@@ -127,6 +130,9 @@ type Agent struct {
 }
 
 func (a *Agent) defaults() {
+	if a.RestartHelperCheckFailure != "" {
+		a.outcomes.fail(edgeproto.CapAction, edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, a.RestartHelperCheckFailure)
+	}
 	if a.Log == nil {
 		a.Log = slog.Default()
 	}
@@ -154,12 +160,22 @@ func (a *Agent) defaults() {
 		if kube == nil {
 			kube = &KubeProxy{}
 		}
-		a.methods[edgeproto.MethodKubeGet] = kube.Get
+		a.methods[edgeproto.MethodKubeGet] = func(ctx context.Context, params json.RawMessage) (any, error) {
+			result, err := kube.Get(ctx, params)
+			switch {
+			case err == nil:
+				a.outcomes.ok(edgeproto.CapKube)
+			case ctx.Err() == nil && strings.HasPrefix(err.Error(), edgeproto.KubeErrUnreachable+": "):
+				a.outcomes.fail(edgeproto.CapKube, edgeproto.StateUnavailable, edgeproto.ReasonTemporaryFailure, err.Error())
+			}
+			return result, err
+		}
 		containers := a.Containers
 		a.methods[edgeproto.MethodTopologyObserve] = func(ctx context.Context, _ json.RawMessage) (any, error) {
-			return CollectTopology(ctx, containers), nil
+			return collectTopology(ctx, containers, &a.outcomes), nil
 		}
 		a.restarts = newRestartLog()
+		a.restarts.outcomes = &a.outcomes
 		a.methods[edgeproto.MethodRestartsList] = a.restarts.method
 	}
 	if a.spawn == nil {
@@ -336,7 +352,7 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	rq := &requests{agent: a, t: t, ctx: reqCtx, slots: make(chan struct{}, a.maxInFlight)}
 	// Terminals die with the tunnel: once reqCtx ends every shell is killed, and the session does
 	// not return (and reconnect) before they are.
-	rq.terms = newTerminals(reqCtx, a.Terminal, a.spawn, a.wins, t, a.Log)
+	rq.terms = newTerminals(reqCtx, a.Terminal, a.spawn, a.wins, t, a.Log, &a.outcomes)
 	rq.files = newFileStreams(reqCtx, a.Terminal, a.fileSpawn, a.wins, a.uploads, t, a.Log)
 	defer func() { stopReq(); rq.terms.wait(); rq.files.wait() }()
 	go func() {

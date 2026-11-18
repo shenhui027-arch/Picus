@@ -290,12 +290,13 @@ const outputDrain = 250 * time.Millisecond
 // terminals runs the terminal sessions of one tunnel. Everything it is handed comes from the read
 // loop, which it never blocks: shells start on their own goroutines, refusals are written by one.
 type terminals struct {
-	cfg   TerminalConfig
-	spawn spawnFunc
-	wins  *windowTable
-	t     *tunnel
-	log   *slog.Logger
-	ctx   context.Context // the tunnel's; when it ends every session is killed
+	cfg      TerminalConfig
+	spawn    spawnFunc
+	wins     *windowTable
+	t        *tunnel
+	log      *slog.Logger
+	ctx      context.Context // the tunnel's; when it ends every session is killed
+	outcomes *outcomes
 
 	refusals *refuser
 
@@ -343,8 +344,8 @@ func (r *refuser) refuse(typ, id string, payload any) {
 	}
 }
 
-func newTerminals(ctx context.Context, cfg TerminalConfig, spawn spawnFunc, wins *windowTable, t *tunnel, log *slog.Logger) *terminals {
-	m := &terminals{cfg: cfg, spawn: spawn, wins: wins, t: t, log: log, ctx: ctx, sessions: map[string]*termSession{}}
+func newTerminals(ctx context.Context, cfg TerminalConfig, spawn spawnFunc, wins *windowTable, t *tunnel, log *slog.Logger, results *outcomes) *terminals {
+	m := &terminals{cfg: cfg, spawn: spawn, wins: wins, t: t, log: log, ctx: ctx, outcomes: results, sessions: map[string]*termSession{}}
 	m.refusals = newRefuser(ctx, t, &m.wg)
 	return m
 }
@@ -538,11 +539,12 @@ func (s *termSession) run() {
 	s.mu.Unlock()
 	proc, err := m.spawn(m.cfg, cols, rows)
 	if err != nil {
-		// The detail stays here: it may name paths of this machine.
+		m.outcomes.fail(edgeproto.CapTerminal, edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, err.Error())
 		m.log.Warn("starting the terminal shell failed", "stream", s.id, "user", m.cfg.User, "error", err)
 		s.send(edgeproto.TypeTermClose, edgeproto.TermClose{Reason: edgeproto.TermReasonSpawnFailed})
 		return
 	}
+	m.outcomes.ok(edgeproto.CapTerminal)
 	s.mu.Lock()
 	s.proc = proc
 	if s.cols != cols || s.rows != rows {

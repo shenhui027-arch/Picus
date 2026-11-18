@@ -1,21 +1,40 @@
 package edge
 
 import (
-	"runtime"
+	"errors"
+	"os"
 	"strings"
+	"sync"
 
 	"picus/internal/edgeproto"
 )
 
-// capabilities describes the last host probe and the owner's grants without probing again.
-// Container restart observers map as follows:
-//
-//	not_applicable (collection off) -> unavailable / not_granted
-//	unsupported_os                 -> unavailable / not_applicable
-//	runtime_not_found               -> unavailable / missing_dependency
-//	stream_failed (runtime probe)   -> degraded / temporary_failure
-//	events_unsupported              -> degraded / missing_dependency
-//	observable                      -> ok
+// outcomes holds the latest actual result of each capability, noted where the work is done.
+type outcomes struct {
+	mu sync.Mutex
+	m  map[string]outcome
+}
+
+type outcome struct{ state, reason, detail string }
+
+func (o *outcomes) ok(name string) {
+	// Keep an entry for a completed first observation, with no failure to overlay.
+	o.fail(name, "", "", "")
+}
+
+func (o *outcomes) fail(name, state, reason, detail string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.m == nil {
+		o.m = make(map[string]outcome)
+	}
+	o.m[name] = outcome{state, reason, firstLine(detail)}
+}
+
+// capabilities overlays actual failures on the owner's grants and existing host checks.
 func (a *Agent) capabilities() []edgeproto.Capability {
 	h := theHost()
 	capability := func(name string, granted bool) edgeproto.Capability {
@@ -37,8 +56,8 @@ func (a *Agent) capabilities() []edgeproto.Capability {
 	download := capability(edgeproto.CapFileDownload, a.Terminal.Enabled && a.Terminal.AllowDownload)
 
 	action := capability(edgeproto.CapAction, a.Scope.Actions)
-	if action.Granted && a.RestartHelper == "" && h.Program("systemctl") == "" {
-		action.State, action.Reason, action.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到 systemctl，且未配置重启助手"
+	if action.Granted && h.Program("systemctl") == "" {
+		action.State, action.Reason, action.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, "找不到 systemctl，服务重启和等待就绪不可用，其他已授权动作可用"
 	}
 
 	inspect := capability(edgeproto.CapInspect, true)
@@ -55,32 +74,16 @@ func (a *Agent) capabilities() []edgeproto.Capability {
 	info := h.Container()
 	if container.Granted {
 		switch {
+		case errors.Is(info.Err, os.ErrPermission):
+			container.State, container.Reason, container.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, info.Err.Error()
 		case info.Socket == "":
 			container.State, container.Reason, container.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到容器运行时 socket"
 		case info.Err != nil:
 			container.State, container.Reason, container.Detail = edgeproto.StateDegraded, edgeproto.ReasonTemporaryFailure, info.Err.Error()
 		}
 	}
-	restartContainer := container
-	restartContainer.Name = edgeproto.CapRestartsContainers
-	switch {
-	case restartContainer.Granted && runtime.GOOS != "linux":
-		restartContainer.State, restartContainer.Reason, restartContainer.Detail = edgeproto.StateUnavailable, edgeproto.ReasonNotApplicable, "仅在 Linux 上观察容器重启"
-	case restartContainer.State == edgeproto.StateOK && info.Runtime != "docker" && info.Runtime != "podman":
-		restartContainer.State, restartContainer.Reason, restartContainer.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, "运行时不提供容器事件流"
-	}
-
-	journal := h.Journal()
 	restartSystemd := capability(edgeproto.CapRestartsSystemd, true)
-	switch {
-	case journal.Observable:
-	case journal.Reason == edgeproto.ObserverJournalDenied:
-		restartSystemd.State, restartSystemd.Reason, restartSystemd.Detail = edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, journal.Detail
-	case journal.Reason == edgeproto.ObserverJournalMissing:
-		restartSystemd.State, restartSystemd.Reason, restartSystemd.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, journal.Detail
-	default:
-		restartSystemd.State, restartSystemd.Reason = edgeproto.StateUnavailable, edgeproto.ReasonNotApplicable
-	}
+	restartContainer := capability(edgeproto.CapRestartsContainers, a.Containers.Enabled)
 
 	// Linux capability bit positions, also used when interpreting a host snapshot off Linux.
 	const (
@@ -88,10 +91,10 @@ func (a *Agent) capabilities() []edgeproto.Capability {
 		capDACReadSearch = 1 << 2
 	)
 	var missing []string
-	if (h.EUID != 0 || h.ProcHidden) && h.Caps.Effective&capSysPtrace == 0 {
+	if h.Caps.Effective&capSysPtrace == 0 {
 		missing = append(missing, "CAP_SYS_PTRACE")
 	}
-	if h.EUID != 0 && h.Caps.Effective&capDACReadSearch == 0 {
+	if h.Caps.Effective&capDACReadSearch == 0 {
 		missing = append(missing, "CAP_DAC_READ_SEARCH")
 	}
 	restartProcess := capability(edgeproto.CapRestartsProcesses, true)
@@ -106,10 +109,24 @@ func (a *Agent) capabilities() []edgeproto.Capability {
 		lldp.State, lldp.Reason, lldp.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到 lldpcli"
 	}
 
-	return []edgeproto.Capability{
+	all := []edgeproto.Capability{
 		terminal, upload, download, action, inspect, kube, container,
 		restartSystemd, restartContainer, restartProcess, lldp, topologyProcess,
 	}
+	a.outcomes.mu.Lock()
+	defer a.outcomes.mu.Unlock()
+	report := all[:0]
+	for _, c := range all {
+		result, observed := a.outcomes.m[c.Name]
+		if !observed && (c.Name == edgeproto.CapRestartsSystemd || c.Name == edgeproto.CapRestartsContainers) {
+			continue
+		}
+		if c.Granted && result.state != "" {
+			c.State, c.Reason, c.Detail = result.state, result.reason, result.detail
+		}
+		report = append(report, c)
+	}
+	return report
 }
 
 func hostSummary(h *Host) *edgeproto.HostSummary {

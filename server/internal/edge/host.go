@@ -281,7 +281,7 @@ func (h *Host) RefreshJournal(ctx context.Context) JournalInfo {
 func (h *Host) RefreshContainer(ctx context.Context, cfg ContainerConfig, timeout time.Duration) ContainerInfo {
 	var info ContainerInfo
 	if runtime.GOOS == "linux" {
-		info.Socket = h.ContainerSocket(cfg)
+		info.Socket, info.Err = h.ContainerSocket(cfg)
 		if info.Socket != "" {
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
