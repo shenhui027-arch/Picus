@@ -257,7 +257,12 @@
     "recording_limit": "錄製達到大小上限",
     "recording_failed": "錄製寫入失敗",
     "server_stopped": "平台停止服務",
-    "internal": "內部錯誤"
+    "internal": "內部錯誤",
+    "request_not_sent": "請求沒有發出",
+    "timeout": "等待超時",
+    "cancelled": "已取消",
+    "edge_outdated": "這台機器的 Edge 版本過舊，不支援終端",
+    "server_outdated": "平台版本過舊"
   },
   "endDetail": {
     "exit": "退出碼 {{code}}"

@@ -257,7 +257,12 @@
     "recording_limit": "The recording reached its size limit",
     "recording_failed": "The recording could not be written",
     "server_stopped": "The server stopped",
-    "internal": "Internal error"
+    "internal": "Internal error",
+    "request_not_sent": "The request was not sent",
+    "timeout": "Timed out",
+    "cancelled": "Cancelled",
+    "edge_outdated": "The Edge on this machine is too old for terminals",
+    "server_outdated": "The platform is too old"
   },
   "endDetail": {
     "exit": "Exit code {{code}}"

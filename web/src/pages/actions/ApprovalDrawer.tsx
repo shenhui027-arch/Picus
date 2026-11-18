@@ -61,7 +61,7 @@ function useSteps(request: ActionRequest): Step[] {
       state: missedDeadline ? 'bad' : early ? 'done' : stopped(status) ? 'stop' : inFlight(status) ? 'now' : status === 'unknown' ? 'warn' : ran ? (neverStarted ? 'bad' : 'done') : 'todo',
       what: terminal ? (missedDeadline ? t('deadlinePassed') : inFlight(status) ? t('terminal.active') : early ? t('terminal.endedEarly') : ran ? (neverStarted ? t('terminal.notOpened') : t('terminal.ran')) : stopped(status) ? t('terminal.skipped') : t('terminal.afterApproval'))
         : missedDeadline ? t('deadlinePassed') : status === 'approved' ? tm('queued') : status === 'running' ? t('running') : status === 'unknown' ? tm('sent')
-        : ran ? (neverStarted ? tm('notSent') : tm('ran')) : stopped(status) ? t('skipped') : tm('afterApproval'),
+        : ran ? (neverStarted ? tm(refusedByVersion.has(request.error_code) ? 'notRun' : 'notSent') : tm('ran')) : stopped(status) ? t('skipped') : tm('afterApproval'),
       when: missedDeadline ? at(request.execute_by) : terminal && !early && status === 'approved' ? '' : at(request.started_at),
     },
     {
@@ -79,6 +79,8 @@ function useSteps(request: ActionRequest): Step[] {
 
 // An Edge action that failed before its request was written: started_at only says the platform took it up.
 const notSent = new Set(['device_offline', 'edge_outdated', 'server_outdated', 'request_not_sent']);
+// Refused for the protocol: either before sending or by the Edge itself, so it did not run, sent or not.
+const refusedByVersion = new Set(['edge_outdated', 'server_outdated']);
 const notCalled = new Set(['server_disabled', 'server_changed', 'tool_disabled', 'tool_gone', 'tool_changed', 'unreachable', 'no_executor']);
 
 const stepStyles: Record<StepState, string> = {

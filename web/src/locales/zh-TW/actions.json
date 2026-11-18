@@ -206,8 +206,10 @@
       "queued": "排隊等待呼叫",
       "sent": "已發給外部服務",
       "ran": "已呼叫",
-      "notSent": "沒有發出"
-    }
+      "notSent": "沒有發出",
+      "notRun": "沒有執行"
+    },
+    "notRun": "沒有執行"
   },
   "failure": {
     "device_offline": "裝置離線，請求沒有發出，什麼都沒有執行。",
@@ -234,8 +236,8 @@
       "no_executor": "平台當前沒有可用的執行器，沒有呼叫。",
       "server_changed": "提出後這個外部服務的地址、命令或連線方式改了，沒有呼叫；請重新發起。"
     },
-    "edge_outdated": "這台機器的 Edge 版本過舊，不支援這個動作；請求沒有發出，什麼都沒有執行。升級 Edge 後再試。",
-    "server_outdated": "平台版本過舊，與這台機器的 Edge 沒有共同的協議版本；請求沒有發出，什麼都沒有執行。",
+    "edge_outdated": "這台機器的 Edge 版本過舊，不支援這個動作，沒有執行。升級 Edge 後再試。",
+    "server_outdated": "平台版本過舊，與這台機器的 Edge 沒有共同的協議版本，沒有執行。",
     "request_not_sent": "請求沒有發出，什麼都沒有執行。"
   },
   "output": {
