@@ -56,7 +56,7 @@ func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, err
 		return nil, errors.New("invalid_request")
 	}
 	if !e.Scope.Actions {
-		return nil, errors.New("actions_disabled")
+		return nil, reasonError{edgeproto.ReasonNotGranted, actioncatalog.ReasonActionsDisabled}
 	}
 	action, ok := actioncatalog.Lookup(p.Action)
 	if !ok {
@@ -74,7 +74,7 @@ func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, err
 		return nil, errors.New("invalid_request")
 	}
 	if reason := e.Scope.Check(p.Action, p.Params); reason != "" {
-		return nil, errors.New(reason)
+		return nil, reasonError{edgeproto.ReasonNotGranted, reason}
 	}
 	if !reflect.DeepEqual(steps, p.Steps) {
 		// Never run something other than what was approved.
@@ -83,10 +83,10 @@ func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, err
 	for _, step := range steps {
 		if step.Builtin == actioncatalog.BuiltinCleanup {
 			if !cleanupSupported {
-				return nil, errors.New("unsupported_platform")
+				return nil, reasonError{edgeproto.ReasonNotApplicable, "unsupported_platform"}
 			}
 			if inPrivateTmp(step.Args["dir"]) {
-				return nil, errors.New("private_tmp")
+				return nil, reasonError{edgeproto.ReasonPermissionDenied, "private_tmp"}
 			}
 		}
 	}

@@ -47,31 +47,7 @@ func TestHostSamples(t *testing.T) {
 	}
 	for _, dir := range dirs {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
-			var s hostSample
-			raw, err := os.ReadFile(filepath.Join(dir, "sample.json"))
-			if err != nil || json.Unmarshal(raw, &s) != nil {
-				t.Fatalf("sample.json: %v", err)
-			}
-			root := copySampleRoot(t, filepath.Join(dir, "root"))
-			env := hostEnv{
-				root: root,
-				run: func(_ context.Context, argv []string) ([]byte, error) {
-					key := strings.Join(append([]string{strings.TrimPrefix(argv[0], root)}, argv[1:]...), " ")
-					if out, ok := s.Commands[key]; ok {
-						return []byte(out), nil
-					}
-					return nil, errors.New("exit status 1")
-				},
-				caps: func() (CapInfo, error) { return sampleCaps(root) },
-				euid: func() int { return s.EUID },
-				pty: func(TerminalConfig) error {
-					if s.PTYError != "" {
-						return errors.New(s.PTYError)
-					}
-					return nil
-				},
-			}
-			h := probeHost(context.Background(), HostConfig{Terminal: TerminalConfig{Enabled: s.Terminal}}, env)
+			h := sampleHost(t, dir)
 			got, _ := json.MarshalIndent(hostSampleResult{Host: h, Journal: h.Journal()}, "", "  ")
 			got = append(got, '\n')
 			want := filepath.Join(dir, "expected.json")
@@ -86,6 +62,36 @@ func TestHostSamples(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sampleHost probes the sample in dir as if it were the machine.
+func sampleHost(t *testing.T, dir string) *Host {
+	t.Helper()
+	var s hostSample
+	raw, err := os.ReadFile(filepath.Join(dir, "sample.json"))
+	if err != nil || json.Unmarshal(raw, &s) != nil {
+		t.Fatalf("sample.json: %v", err)
+	}
+	root := copySampleRoot(t, filepath.Join(dir, "root"))
+	env := hostEnv{
+		root: root,
+		run: func(_ context.Context, argv []string) ([]byte, error) {
+			key := strings.Join(append([]string{strings.TrimPrefix(argv[0], root)}, argv[1:]...), " ")
+			if out, ok := s.Commands[key]; ok {
+				return []byte(out), nil
+			}
+			return nil, errors.New("exit status 1")
+		},
+		caps: func() (CapInfo, error) { return sampleCaps(root) },
+		euid: func() int { return s.EUID },
+		pty: func(TerminalConfig) error {
+			if s.PTYError != "" {
+				return errors.New(s.PTYError)
+			}
+			return nil
+		},
+	}
+	return probeHost(context.Background(), HostConfig{Terminal: TerminalConfig{Enabled: s.Terminal}}, env)
 }
 
 // sampleCaps reads the capability sets from the sample's /proc/self/status, as an old kernel's

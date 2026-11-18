@@ -68,6 +68,8 @@ type restartLog struct {
 	Running         map[string]map[string]edgeproto.RestartRunning // latest positive runtime snapshot, by form and object
 	containerSocket string                                         // selected container socket while its event stream is connected
 	containerOwners map[string]string                              // runtime socket by observed container ID
+	outcomes        *outcomes                                      // the restarts.* capabilities follow the observers
+	journalWhy      string                                         // the systemd observer's last reason, kept for its properties mode
 	// acked is called with Through when restarts.list confirms the server has every record
 	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
 	// under mu (watchRestarts sets it while the tunnel may already ask).
@@ -164,6 +166,47 @@ func (l *restartLog) observe(o edgeproto.RestartObserver) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.observers[o.Form] = o
+
+	var name string
+	switch o.Form {
+	case edgeproto.FormSystemd:
+		name = edgeproto.CapRestartsSystemd
+	case edgeproto.FormContainer:
+		name = edgeproto.CapRestartsContainers
+	default:
+		return
+	}
+	state := edgeproto.StateUnavailable
+	if o.Observable {
+		if o.Mode != "properties" && o.Mode != "counts" {
+			l.outcomes.ok(name)
+			return
+		}
+		state = edgeproto.StateDegraded
+	}
+	reason := edgeproto.ReasonTemporaryFailure
+	why := o.Reason
+	if o.Observable && why == "" {
+		// Watching unit properties: the journal check that sent it there said why.
+		why = l.journalWhy
+	} else if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {
+		// Only the journal check says why unit properties are watched; a failed poll does not.
+		l.journalWhy = o.Reason
+	}
+	switch why {
+	case edgeproto.ObserverNotApplicable:
+		reason = edgeproto.ReasonNotApplicable
+		if o.Form == edgeproto.FormContainer {
+			reason = edgeproto.ReasonNotGranted
+		}
+	case edgeproto.ObserverUnsupportedOS:
+		reason = edgeproto.ReasonNotApplicable
+	case edgeproto.ObserverJournalDenied:
+		reason = edgeproto.ReasonPermissionDenied
+	case edgeproto.ObserverJournalMissing, edgeproto.ObserverRuntimeNotFound, edgeproto.ObserverEventsMissing:
+		reason = edgeproto.ReasonMissingDependency
+	}
+	l.outcomes.fail(name, state, reason, o.Detail)
 }
 
 // gap remembers g, keeping the newest edgeproto.MaxRestartGaps.

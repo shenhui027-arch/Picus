@@ -125,13 +125,13 @@ func (k *KubeProxy) token() string {
 // KubeErrUnreachable + ": " + the error text without the URL. Error texts never contain the token.
 func (k *KubeProxy) Get(ctx context.Context, raw json.RawMessage) (any, error) {
 	if k == nil || k.APIURL == "" {
-		return nil, errors.New(edgeproto.KubeErrNotConfigured)
+		return nil, reasonError{edgeproto.ReasonNotApplicable, edgeproto.KubeErrNotConfigured}
 	}
 	var p edgeproto.KubeGetParams
 	if err := decodeParams(raw, &p); err != nil {
 		return nil, err
 	}
-	notAllowed := errors.New(edgeproto.KubeErrNotAllowed)
+	notAllowed := reasonError{edgeproto.ReasonNotGranted, edgeproto.KubeErrNotAllowed}
 	if !strings.HasPrefix(p.Path, "/") || path.Clean(p.Path) != p.Path {
 		return nil, notAllowed
 	}
@@ -141,7 +141,7 @@ func (k *KubeProxy) Get(ctx context.Context, raw json.RawMessage) (any, error) {
 	}
 	target, err := url.Parse(k.APIURL)
 	if err != nil {
-		return nil, errors.New(edgeproto.KubeErrNotConfigured)
+		return nil, reasonError{edgeproto.ReasonNotApplicable, edgeproto.KubeErrNotConfigured}
 	}
 	// Setting Path (not concatenating strings) escapes whatever a name holds, so nothing in it can
 	// become a query or another path.

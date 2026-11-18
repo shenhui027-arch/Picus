@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
-import { useRemoveDevice, type Device } from './api';
+import { useDevices, useRemoveDevice, type Device, type DeviceCapability } from './api';
 import { RestartObservers } from '../restarts/Observers';
 import { ScopeBadges } from '../terminal/parts';
 import { formatAt, formatBytes } from './format';
@@ -192,15 +191,61 @@ export function RemoveDevice({ device, onRemoved }: { device: Device; onRemoved:
 
 type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean; /** Granted, but the machine cannot do it now. */ unavailable?: string; extra?: ReactNode };
 
+/** Whether release a is newer than b, comparing x.y.z (a pre-release suffix is ignored); anything else never is. */
+function newerRelease(a: string, b: string) {
+  const parse = (v: string) => /^(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number) ?? null;
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
+/** Shown by the grant rows above, with their own state: not repeated here. */
+const grantRowCaps = new Set(['terminal', 'file.upload', 'file.download', 'action', 'containers']);
+
 /**
- * The Edge itself: its version against the platform's, and what the machine's owner lets the platform do there,
+ * What the machine lets the Edge do beyond the grant rows: what works in one quiet line, what does not with why.
+ * Not granted and not applicable are left out: the grant rows and the host line already say so.
+ */
+function Capabilities({ items }: { items: DeviceCapability[] }) {
+  const { t } = useTranslation('devices', { keyPrefix: 'grants' });
+  const name = (c: DeviceCapability) => t(`cap.${c.name}`, { defaultValue: c.name });
+  const shown = items.filter((c) => !grantRowCaps.has(c.name) && c.reason !== 'not_granted' && c.reason !== 'not_applicable');
+  const working = shown.filter((c) => c.state === 'ok');
+  return (
+    <>
+      {shown.filter((c) => c.state !== 'ok').map((c) => {
+        const badge = (
+          <Badge tone="warn">{name(c)}{c.reason && ` · ${t(`reason.${c.reason}`, { defaultValue: c.reason })}`}</Badge>
+        );
+        return c.detail ? (
+          <Tooltip key={c.name} content={c.detail}>
+            <span tabIndex={0} className="rounded-sm outline-offset-2">{badge}</span>
+          </Tooltip>
+        ) : <span key={c.name}>{badge}</span>;
+      })}
+      {working.length > 0 && <span className="text-xs text-muted">{working.map(name).join(t('listSep'))}</span>}
+    </>
+  );
+}
+
+/**
+ * The Edge itself: its version and protocol against what the platform speaks and ships, and what the machine's owner lets the platform do there,
  * as the Edge last reported. An Edge that never reported a grant shows it as unknown, never as off.
  */
 export function EdgeGrantsSection({ device }: { device: Device }) {
   const { t } = useTranslation('devices', { keyPrefix: 'grants' });
   const { t: term } = useTranslation('terminal', { keyPrefix: 'scope' });
-  const platform = useSystemInfo().data?.version;
-  const { scope, terminal, containers } = device.facts;
+  const recommended = useDevices().data?.recommended_edge ?? '';
+  const { scope, terminal, containers, capabilities, host } = device.facts;
+  const link = device.edge_link;
+  const upgrade = !!device.edge_version && link?.status !== 'edge_outdated' && newerRelease(recommended, device.edge_version);
+  const hostLine = host && [
+    host.systemd_version ? `systemd ${host.systemd_version}` : '',
+    host.cgroup ? `cgroup v${host.cgroup}` : '',
+    host.selinux ? `SELinux ${host.selinux}` : '',
+    host.apparmor ? 'AppArmor' : '',
+  ].filter(Boolean).join(' · ');
   const list = (items: string[] | null | undefined) => (items ?? []).join(', ');
   const rows: [key: string, grant: Grant][] = [
     ['actions', !scope ? { state: 'unknown' } : {
@@ -227,19 +272,31 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
     }],
   ];
   const tone = (key: string, state: Grant['state']) => (state === 'on' ? (key === 'actions' ? 'accent' : 'warn') : 'neutral');
-  const differs = !!platform && !!device.edge_version && device.edge_version !== platform;
   return (
     <Section title={t('title')}>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-[13px] leading-5">
         <dt className="text-muted">{t('version')}</dt>
         <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {device.edge_version ? <span className="font-mono text-xs">{device.edge_version}</span> : <span className="text-dim">{t('unknown')}</span>}
-          {differs && (
-            <Tooltip content={t('versionDiffersHint', { platform })}>
-              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="warn">{t('versionDiffers')}</Badge></span>
+          {link && <span className="text-xs tabular-nums text-muted">{t('protocol', { n: link.protocol || '—' })}</span>}
+          {link?.status === 'edge_outdated' && (recommended ? (
+            <Tooltip content={t('upgradeHint', { version: recommended })}>
+              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="bad">{t('edgeOutdated')}</Badge></span>
+            </Tooltip>
+          ) : <Badge tone="bad">{t('edgeOutdated')}</Badge>)}
+          {link?.status === 'server_outdated' && <Badge tone="warn">{t('serverOutdated')}</Badge>}
+          {upgrade && (
+            <Tooltip content={t('upgradeHint', { version: recommended })}>
+              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="info">{t('upgrade', { version: recommended })}</Badge></span>
             </Tooltip>
           )}
         </dd>
+        {hostLine && (
+          <>
+            <dt className="text-muted">{t('host')}</dt>
+            <dd className="font-mono text-xs text-muted">{hostLine}</dd>
+          </>
+        )}
         {rows.map(([key, grant]) => (
           <div key={key} className="contents">
             <dt className="text-muted">{t(key)}</dt>
@@ -256,6 +313,12 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
             </dd>
           </div>
         ))}
+        {capabilities && capabilities.length > 0 && (
+          <>
+            <dt className="text-muted">{t('capabilities')}</dt>
+            <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><Capabilities items={capabilities} /></dd>
+          </>
+        )}
         <dt className="text-muted">{t('restarts')}</dt>
         <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><RestartObservers deviceId={device.id} /></dd>
       </dl>

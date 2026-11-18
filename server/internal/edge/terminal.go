@@ -41,13 +41,18 @@ type TerminalConfig struct {
 func (c TerminalConfig) Privileged() bool { return c.privileged }
 
 // scope probes current pty availability on every facts report so repairs are picked up.
-func (c TerminalConfig) scope() *edgeproto.TerminalScope {
+// When supplied, snapshot receives that same result for the capability report.
+func (c TerminalConfig) scope(snapshot ...*PTYInfo) *edgeproto.TerminalScope {
 	if !c.Enabled {
 		return &edgeproto.TerminalScope{}
 	}
+	pty := theHost().RefreshPTY(c)
+	if len(snapshot) > 0 {
+		*snapshot[0] = pty
+	}
 	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
-	if pty := theHost().RefreshPTY(c); pty.Probed && !pty.OK {
+	if pty.Probed && !pty.OK {
 		scope.Unavailable = "打不开伪终端：" + pty.Err
 	}
 	return scope
@@ -285,12 +290,13 @@ const outputDrain = 250 * time.Millisecond
 // terminals runs the terminal sessions of one tunnel. Everything it is handed comes from the read
 // loop, which it never blocks: shells start on their own goroutines, refusals are written by one.
 type terminals struct {
-	cfg   TerminalConfig
-	spawn spawnFunc
-	wins  *windowTable
-	t     *tunnel
-	log   *slog.Logger
-	ctx   context.Context // the tunnel's; when it ends every session is killed
+	cfg      TerminalConfig
+	spawn    spawnFunc
+	wins     *windowTable
+	t        *tunnel
+	log      *slog.Logger
+	ctx      context.Context // the tunnel's; when it ends every session is killed
+	outcomes *outcomes
 
 	refusals *refuser
 
@@ -338,8 +344,8 @@ func (r *refuser) refuse(typ, id string, payload any) {
 	}
 }
 
-func newTerminals(ctx context.Context, cfg TerminalConfig, spawn spawnFunc, wins *windowTable, t *tunnel, log *slog.Logger) *terminals {
-	m := &terminals{cfg: cfg, spawn: spawn, wins: wins, t: t, log: log, ctx: ctx, sessions: map[string]*termSession{}}
+func newTerminals(ctx context.Context, cfg TerminalConfig, spawn spawnFunc, wins *windowTable, t *tunnel, log *slog.Logger, results *outcomes) *terminals {
+	m := &terminals{cfg: cfg, spawn: spawn, wins: wins, t: t, log: log, ctx: ctx, outcomes: results, sessions: map[string]*termSession{}}
 	m.refusals = newRefuser(ctx, t, &m.wg)
 	return m
 }
@@ -533,11 +539,12 @@ func (s *termSession) run() {
 	s.mu.Unlock()
 	proc, err := m.spawn(m.cfg, cols, rows)
 	if err != nil {
-		// The detail stays here: it may name paths of this machine.
+		m.outcomes.fail(edgeproto.CapTerminal, edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, err.Error())
 		m.log.Warn("starting the terminal shell failed", "stream", s.id, "user", m.cfg.User, "error", err)
 		s.send(edgeproto.TypeTermClose, edgeproto.TermClose{Reason: edgeproto.TermReasonSpawnFailed})
 		return
 	}
+	m.outcomes.ok(edgeproto.CapTerminal)
 	s.mu.Lock()
 	s.proc = proc
 	if s.cols != cols || s.rows != rows {
