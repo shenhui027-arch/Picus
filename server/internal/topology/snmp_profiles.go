@@ -162,7 +162,7 @@ func (m *Module) sealSecret(sec profileSecret) ([]byte, error) {
 func (m *Module) credential(p profile) (edgeproto.SNMPCredential, error) {
 	sec, err := m.openSecret(p.secret)
 	if err != nil {
-		return edgeproto.SNMPCredential{}, fail("failed", "the stored credentials cannot be opened with the current master key")
+		return edgeproto.SNMPCredential{}, fail("snmp_credentials_lost", "")
 	}
 	return edgeproto.SNMPCredential{
 		Version: p.Version, Community: sec.Community, Username: p.Username,
@@ -391,6 +391,12 @@ func validateProfile(p profile, sec profileSecret, body profileRequest) *apiProb
 		return &apiProblem{"topology.snmp_community_required", "SNMP v2c 需要填写 community"}
 	case p.Version == "3" && p.Username == "":
 		return &apiProblem{"topology.snmp_username_required", "SNMP v3 需要填写用户名"}
+	case p.Version == "3" && p.AuthProtocol != "" && sec.AuthPassword == "":
+		return &apiProblem{"topology.snmp_auth_password_required", "SNMP v3 设置了认证协议但没有认证密码"}
+	case p.Version == "3" && p.PrivProtocol != "" && p.AuthProtocol == "":
+		return &apiProblem{"topology.snmp_priv_requires_auth", "SNMP v3 启用加密时需要设置认证协议"}
+	case p.Version == "3" && p.PrivProtocol != "" && sec.PrivPassword == "":
+		return &apiProblem{"topology.snmp_priv_password_required", "SNMP v3 设置了加密协议但没有加密密码"}
 	}
 	return nil
 }

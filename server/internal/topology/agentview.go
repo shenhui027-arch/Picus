@@ -144,8 +144,8 @@ func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.
 		items = append(items, item{n.row.ID, n.row.Name, n.kind(), n.status, x.hops, x.via, names, x.stale, x.redundant, n.presence.State})
 		if bucket := impactBucket(n.kind()); bucket != "" {
 			counts[bucket]++
+			counts["total"]++
 		}
-		counts["total"]++
 	}
 	return json.Marshal(map[string]any{"node": agentNodeOf(g.nodes[id]), "counts": counts, "items": items})
 }

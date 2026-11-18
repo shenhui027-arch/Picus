@@ -36,29 +36,36 @@ const capabilityInterval = time.Hour
 
 // Capabilities is what the metrics source holds for each kind of object, as last probed.
 type Capabilities struct {
-	ProbedAt     time.Time     `json:"probed_at"`
-	Source       string        `json:"source"`
-	Error        string        `json:"error,omitempty"`
-	DevicesError string        `json:"devices_error,omitempty"`
-	Objects      []ObjectCaps  `json:"objects"`
-	Hosts        []HostBinding `json:"hosts"`
+	ProbedAt           time.Time      `json:"probed_at"`
+	Source             string         `json:"source"`
+	Error              string         `json:"error,omitempty"`
+	ErrorCode          string         `json:"error_code,omitempty"`
+	ErrorParams        map[string]any `json:"error_params,omitempty"`
+	DevicesError       string         `json:"devices_error,omitempty"`
+	DevicesErrorCode   string         `json:"devices_error_code,omitempty"`
+	DevicesErrorParams map[string]any `json:"devices_error_params,omitempty"`
+	Objects            []ObjectCaps   `json:"objects"`
+	Hosts              []HostBinding  `json:"hosts"`
 }
 
 type ObjectCaps struct {
-	Object string            `json:"object"`
-	Status string            `json:"status"` // available, absent or failed
-	Schema string            `json:"schema,omitempty"`
-	Series []SeriesCaps      `json:"series"`
-	Labels map[string]string `json:"labels,omitempty"` // observed label name by role
-	Reason string            `json:"reason,omitempty"`
+	Object       string            `json:"object"`
+	Status       string            `json:"status"` // available, absent or failed
+	Schema       string            `json:"schema,omitempty"`
+	Series       []SeriesCaps      `json:"series"`
+	Labels       map[string]string `json:"labels,omitempty"` // observed label name by role
+	Reason       string            `json:"reason,omitempty"`
+	ReasonCode   string            `json:"reason_code,omitempty"`
+	ReasonParams map[string]any    `json:"reason_params,omitempty"`
 }
 
 type SeriesCaps struct {
-	Name    string   `json:"name"`
-	Schema  string   `json:"schema"`
-	Meaning string   `json:"meaning"`
-	Present bool     `json:"present"`
-	Labels  []string `json:"labels,omitempty"`
+	Name       string   `json:"name"`
+	Schema     string   `json:"schema"`
+	Meaning    string   `json:"meaning"`
+	MeaningKey string   `json:"meaning_key"`
+	Present    bool     `json:"present"`
+	Labels     []string `json:"labels,omitempty"`
 }
 
 type Selector struct {
@@ -206,6 +213,38 @@ func (m *Module) StartCapabilityProbe(ctx context.Context) {
 	}
 }
 
+// capabilityProblem keeps upstream response text in diagnostics and returns the probe's public error.
+func (m *Module) capabilityProblem(err error) (code, message string, params map[string]any) {
+	_, code, message, params = m.classify(prometheusSource, err)
+	var user *userError
+	if !errors.As(err, &user) {
+		m.log.Warn("telemetry capability probe failed", "source", prometheusSource.name, "error", err)
+	}
+	switch code {
+	case "telemetry.prometheus_not_configured":
+		return code, "没有配置 Prometheus 的地址", nil
+	case "telemetry.query_timeout":
+		return code, "Prometheus 查询超时", params
+	case "telemetry.source_unreachable":
+		return code, "连不上 Prometheus", params
+	case "telemetry.query_invalid":
+		return code, "探测查询被拒绝", nil
+	case "telemetry.query_rejected":
+		return code, "探测查询被拒绝", map[string]any{"source": params["source"]}
+	case "telemetry.upstream_error":
+		params = map[string]any{"source": params["source"], "upstream_status": params["upstream_status"]}
+		switch params["upstream_status"] {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "telemetry.capabilities_auth_rejected", "Prometheus 或 Grafana 拒绝了认证", params
+		}
+		return code, "Prometheus 返回了无法识别的结果", params
+	case "telemetry.bad_response":
+		return code, "Prometheus 返回了无法识别的结果", map[string]any{"source": params["source"]}
+	default:
+		return code, message, params
+	}
+}
+
 func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	state := m.capabilities
 	sourceKey := func(base config.Component) string {
@@ -237,6 +276,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 			devs = listed
 		} else {
 			out.DevicesError = "读取设备列表失败"
+			out.DevicesErrorCode = "telemetry.capabilities_devices_unavailable"
 		}
 	}
 
@@ -244,30 +284,11 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	probeModule := *m
 	probeModule.source = func(string) config.Component { return base }
 	prom, _, err := probeModule.promAPI()
-	errorText := func(err error) string {
-		_, code, _, params := m.classify(prometheusSource, err)
-		switch code {
-		case "telemetry.prometheus_not_configured":
-			return "没有配置 Prometheus 的地址"
-		case "telemetry.query_timeout":
-			return "Prometheus 查询超时"
-		case "telemetry.source_unreachable":
-			return "连不上 Prometheus"
-		case "telemetry.query_rejected", "telemetry.query_invalid":
-			return "探测查询被拒绝"
-		case "telemetry.upstream_error":
-			switch params["upstream_status"] {
-			case http.StatusUnauthorized, http.StatusForbidden:
-				return "Prometheus 或 Grafana 拒绝了认证"
-			}
-		}
-		return "Prometheus 返回了无法识别的结果"
-	}
 	series := make([]SeriesCaps, len(probeSeries))
 	names := make([]string, len(probeSeries))
 	for i, entry := range probeSeries {
 		names[i] = entry.name
-		series[i] = SeriesCaps{Name: entry.name, Schema: entry.schema, Meaning: entry.meaning}
+		series[i] = SeriesCaps{Name: entry.name, Schema: entry.schema, Meaning: entry.meaning, MeaningKey: entry.name}
 	}
 
 	present := make(map[string]bool)
@@ -287,7 +308,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		}
 	}
 	if err != nil {
-		out.Error = errorText(err)
+		out.ErrorCode, out.Error, out.ErrorParams = m.capabilityProblem(err)
 	}
 
 	labelErrors := make([]error, len(series))
@@ -427,7 +448,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		obj := ObjectCaps{Object: kind, Status: "absent", Labels: map[string]string{}}
 		if out.Error != "" {
 			obj.Status = "failed"
-			obj.Reason = out.Error
+			obj.ReasonCode, obj.Reason, obj.ReasonParams = out.ErrorCode, out.Error, out.ErrorParams
 		}
 		var schemas []string
 		seenLabels := map[string]bool{}
@@ -455,7 +476,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 				schemas = append(schemas, s.Schema)
 			}
 			if labelErrors[i] != nil && obj.Reason == "" {
-				obj.Reason = errorText(labelErrors[i])
+				obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(labelErrors[i])
 			}
 			for _, label := range s.Labels {
 				seenLabels[label] = true
@@ -481,9 +502,9 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 			}
 			if obj.Reason == "" {
 				if nodeErr != nil {
-					obj.Reason = errorText(nodeErr)
+					obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(nodeErr)
 				} else if otelErr != nil {
-					obj.Reason = errorText(otelErr)
+					obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(otelErr)
 				}
 			}
 		case ObjectContainer:
@@ -503,6 +524,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 			if obj.Status == "absent" && podLabelsFailed {
 				obj.Status = "failed"
 				obj.Reason = "标签查询失败，无法判断是否有 Pod 维度"
+				obj.ReasonCode, obj.ReasonParams = "telemetry.capabilities_pod_labels_unavailable", nil
 			}
 			for _, label := range []string{"namespace", "pod", "node", "container", "cluster"} {
 				setLabel(label, label)
@@ -524,17 +546,21 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		}
 		return Capabilities{
 			Source: current.Label, Error: "探测期间指标数据源已切换，请重试",
-			Objects: []ObjectCaps{}, Hosts: []HostBinding{},
+			ErrorCode: "telemetry.capabilities_source_changed",
+			Objects:   []ObjectCaps{}, Hosts: []HostBinding{},
 		}, complete
 	}
 	if !complete {
-		const timeoutMessage = "本次探测超时，显示的是上一次的结果"
 		if sameSource {
-			previous := last.caps
-			previous.Error = timeoutMessage
-			return previous, false
+			out = last.caps
 		}
-		out.Error = timeoutMessage
+		out.Error = "本次探测超时"
+		out.ErrorCode = "telemetry.capabilities_probe_timeout"
+		out.ErrorParams = map[string]any{"cached": sameSource}
+		if sameSource {
+			out.Error += "，显示的是上一次的结果"
+			return out, false
+		}
 	}
 	state.last.Store(&keyedCapabilities{key: key, caps: out})
 	return out, complete
