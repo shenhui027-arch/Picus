@@ -17,3 +17,5 @@ chunkeval-out*
 eval-results/
 eval-cases/
 .evaltmp/
+# Sample machines for the Edge host probes carry their own bin/ and sbin/ trees.
+!server/internal/edge/testdata/hosts/**/bin/

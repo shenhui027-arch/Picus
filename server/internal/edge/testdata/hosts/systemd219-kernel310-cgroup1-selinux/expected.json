@@ -1,0 +1,51 @@
+{
+  "host": {
+    "init": {
+      "systemd": true,
+      "version": 219
+    },
+    "programs": {
+      "journalctl": "/usr/bin/journalctl",
+      "lldpcli": "",
+      "systemctl": "/usr/bin/systemctl"
+    },
+    "euid": 996,
+    "caps": {
+      "Effective": 524484,
+      "Permitted": 524484,
+      "Bounding": 524484,
+      "Ambient": 0
+    },
+    "proc_hidden": false,
+    "pty": {
+      "probed": true,
+      "ok": false,
+      "err": "open /dev/pts/3: permission denied"
+    },
+    "cgroup": {
+      "version": 1,
+      "controllers": [
+        "pids",
+        "memory",
+        "cpuset",
+        "cpuacct",
+        "cpu",
+        "devices",
+        "blkio",
+        "freezer",
+        "net_prio",
+        "net_cls",
+        "hugetlb",
+        "perf_event"
+      ]
+    },
+    "lsm": {
+      "selinux": "enforcing"
+    },
+    "locale": "en_US.UTF-8"
+  },
+  "journal": {
+    "observable": true,
+    "mode": "journal"
+  }
+}

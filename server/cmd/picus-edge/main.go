@@ -8,9 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -100,8 +102,60 @@ func run(args []string) int {
 		fmt.Println(version)
 		return 0
 	}
+	if cmd == "probe" {
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		socket := fs.String("container-socket", os.Getenv("PICUS_EDGE_CONTAINER_SOCKET"), "容器运行时套接字的绝对路径（环境变量 PICUS_EDGE_CONTAINER_SOCKET）")
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "用法：picus-edge probe [--container-socket <绝对路径>]")
+			fmt.Fprintln(fs.Output(), "探测结果反映调用者身份及其权限。")
+			fs.PrintDefaults()
+		}
+		if err := fs.Parse(args); err != nil {
+			return exitUsage
+		}
+		if fs.NArg() != 0 || (*socket != "" && !filepath.IsAbs(*socket)) {
+			fs.Usage()
+			return exitUsage
+		}
+		if err := edge.ClearInheritableCaps(); err != nil {
+			fmt.Fprintln(os.Stderr, "清除可继承的能力失败：", err)
+			return exitFailure
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		h := edge.ProbeHost(ctx)
+		if ctx.Err() != nil {
+			return exitFailure
+		}
+		journal := h.RefreshJournal(ctx)
+		h.RefreshContainer(ctx, edge.ContainerConfig{Enabled: true, Socket: *socket}, 3*time.Second)
+		if ctx.Err() != nil {
+			return exitFailure
+		}
+		container := h.Container()
+		containerError := ""
+		if container.Err != nil {
+			containerError = container.Err.Error()
+		}
+		systemd, apparmor := 0, 0
+		if h.Init.Systemd {
+			systemd = 1
+		}
+		if h.LSM.AppArmor {
+			apparmor = 1
+		}
+		fmt.Printf("systemd=%d\nsystemd_version=%d\ncgroup=%d\nselinux=%s\napparmor=%d\ncontainer_socket=%s\n",
+			systemd, h.Init.Version, h.Cgroup.Version, h.LSM.SELinux, apparmor, container.Socket)
+		fmt.Printf("journal=%s\njournal_reason=%s\ncontainer_api=%s\ncontainer_runtime=%s\ncontainer_error=%s\n",
+			journal.Mode, journal.Reason, container.API, container.Runtime, containerError)
+		fmt.Printf("locale=%s\n", h.Locale)
+		for _, name := range slices.Sorted(maps.Keys(h.Programs)) {
+			fmt.Printf("program.%s=%s\n", name, h.Programs[name])
+		}
+		return 0
+	}
 	if cmd != "run" && cmd != "enroll" && cmd != edge.CheckActionsCommand {
-		fmt.Fprintf(os.Stderr, "未知命令：%s（可用：run、enroll、version）\n", cmd)
+		fmt.Fprintf(os.Stderr, "未知命令：%s（可用：run、enroll、version、probe）\n", cmd)
 		return exitUsage
 	}
 
@@ -171,6 +225,11 @@ func run(args []string) int {
 			return exitUsage
 		}
 	}
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(log)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	containers := edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}
 	if cmd == "run" {
 		var err error
 		if kube, err = edge.NewKubeProxy(*kubeAPI, *kubeToken, *kubeCA); err != nil {
@@ -187,12 +246,17 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "清除可继承的能力失败：", err)
 			return exitFailure
 		}
+		h := edge.ProbeHost(ctx)
+		missing := []string{}
+		for _, name := range slices.Sorted(maps.Keys(h.Programs)) {
+			if h.Programs[name] == "" {
+				missing = append(missing, name)
+			}
+		}
+		edge.UseHost(h)
+		log.Info("host probed", "systemd_version", h.Init.Version, "cgroup_version", h.Cgroup.Version,
+			"selinux", h.LSM.SELinux, "missing_programs", missing, "locale", h.Locale)
 	}
-
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	slog.SetDefault(log)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if cmd == edge.CheckActionsCommand {
 		return edge.CheckActionUnits(ctx, scope, *actionHelper, os.Stdout)
 	}
@@ -207,7 +271,7 @@ func run(args []string) int {
 	}
 
 	if cmd == "run" {
-		// The same check every facts report makes, once at startup for the installer's output.
+		// Persist the startup PTY check for the installer's output.
 		if why, err := edge.RecordTerminalCheck(*stateDir, terminal); err != nil {
 			log.Warn("保存终端自检结果失败", "error", err)
 		} else if why != "" {
@@ -270,7 +334,7 @@ func run(args []string) int {
 	}
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
-		Containers: edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}, RestartHelper: *actionHelper, StateDir: *stateDir}
+		Containers: containers, RestartHelper: *actionHelper, StateDir: *stateDir}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,

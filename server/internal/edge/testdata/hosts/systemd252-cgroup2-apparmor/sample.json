@@ -1,0 +1,7 @@
+{
+  "euid": 998,
+  "terminal": false,
+  "commands": {
+    "/usr/bin/systemctl --version": "systemd 252 (252.30-1~deb12u2)\n+PAM +AUDIT +SELINUX +APPARMOR +IMA +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL\n"
+  }
+}

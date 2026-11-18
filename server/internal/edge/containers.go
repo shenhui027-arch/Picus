@@ -42,12 +42,13 @@ var containerSockets = []string{
 	"/run/crio/crio.sock",
 }
 
-func resolveSocket(cfg ContainerConfig) string {
+// ContainerSocket returns the configured socket or the first available default socket.
+func (h *Host) ContainerSocket(cfg ContainerConfig) string {
 	if cfg.Socket != "" {
 		return cfg.Socket
 	}
 	for _, path := range containerSockets {
-		if st, err := os.Stat(path); err == nil && st.Mode()&os.ModeSocket != 0 {
+		if st, err := os.Stat(h.env.root + path); err == nil && st.Mode()&os.ModeSocket != 0 {
 			return path
 		}
 	}
@@ -61,14 +62,8 @@ func (c ContainerConfig) scope(ctx context.Context) *edgeproto.ContainerScope {
 	if runtime.GOOS != "linux" {
 		return &edgeproto.ContainerScope{Enabled: true, Configured: c.Socket}
 	}
-	socket := resolveSocket(c)
-	if socket == "" {
-		return &edgeproto.ContainerScope{Enabled: true, Configured: c.Socket}
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	name, _ := runtimeName(ctx, socket) // topology.observe reports read failures.
-	return &edgeproto.ContainerScope{Enabled: true, Socket: socket, Configured: c.Socket, Runtime: name}
+	info := theHost().RefreshContainer(ctx, c, 3*time.Second) // topology.observe reports read failures.
+	return &edgeproto.ContainerScope{Enabled: true, Socket: info.Socket, Configured: c.Socket, Runtime: info.Runtime}
 }
 
 // containers fills obs.Containers, or says in obs.Missing["containers"] why it could not:
@@ -83,7 +78,8 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 		c.missing("containers", edgeproto.MissingUnsupportedOS)
 		return
 	}
-	socket := resolveSocket(cfg)
+	// Loading the list negotiates the API itself, under the collection deadline.
+	socket := theHost().ContainerSocket(cfg)
 	if socket == "" {
 		c.missing("containers", edgeproto.MissingRuntimeNotFound)
 		return
@@ -121,19 +117,24 @@ func listContainers(ctx context.Context, socket string) ([]edgeproto.Container, 
 	return nil, err
 }
 
-func runtimeName(ctx context.Context, socket string) (string, error) {
+func runtimeName(ctx context.Context, root, socket string) (api, name string, err error) {
 	path := strings.ToLower(socket)
+	address := root + socket
 	if strings.Contains(path, "docker") || strings.Contains(path, "podman") {
-		return dockerRuntimeName(ctx, socket)
+		name, err := dockerRuntimeName(ctx, address)
+		if err != nil {
+			return "", "", err
+		}
+		return "docker", name, nil
 	}
-	name, err := criRuntimeName(ctx, socket)
+	name, err = criRuntimeName(ctx, address)
 	if err == nil {
-		return name, nil
+		return "cri", name, nil
 	}
-	if name, dockerErr := dockerRuntimeName(ctx, socket); dockerErr == nil {
-		return name, nil
+	if name, dockerErr := dockerRuntimeName(ctx, address); dockerErr == nil {
+		return "docker", name, nil
 	}
-	return "", err
+	return "", "", err
 }
 
 // capContainers orders running containers first, then by name, and applies the caps of
