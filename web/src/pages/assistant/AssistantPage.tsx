@@ -28,10 +28,12 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
           ? toast({ title: error.message, tone: 'info' })
           : toast({ title: t('compaction.failed', { error: error.message }), tone: 'bad' }),
     });
-  // Another conversation is another title bar's state.
+  // Another conversation is another title bar's state; an earlier failure is not about it.
   useEffect(() => {
     setEditing(false);
     setConfirming(false);
+    rename.reset();
+    remove.reset();
   }, [id]);
 
   function save() {
@@ -82,6 +84,7 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
                   aria-label={t('title.rename')}
                   onClick={() => {
                     setText(title === t('newConversation') ? '' : title);
+                    rename.reset();
                     setEditing(true);
                   }}
                   className={`${iconButton} text-dim hover:bg-panel hover:text-fg`}
@@ -90,7 +93,15 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
                 </button>
               </Tooltip>
               <Tooltip content={t('title.delete')}>
-                <button type="button" aria-label={t('title.delete')} onClick={() => setConfirming(true)} className={`${iconButton} text-dim hover:bg-panel hover:text-bad`}>
+                <button
+                  type="button"
+                  aria-label={t('title.delete')}
+                  onClick={() => {
+                    remove.reset();
+                    setConfirming(true);
+                  }}
+                  className={`${iconButton} text-dim hover:bg-panel hover:text-bad`}
+                >
                   <Trash2 size={14} aria-hidden />
                 </button>
               </Tooltip>
@@ -112,7 +123,12 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
             </span>
           )}
           {confirming && (
-            <span role="alertdialog" aria-label={t('title.confirmLabel')} className="ui-reveal flex flex-wrap items-center gap-2 text-[13px] text-muted">
+            <span
+              role="group"
+              aria-label={t('title.confirmLabel')}
+              onKeyDown={event => event.key === 'Escape' && setConfirming(false)}
+              className="ui-reveal flex flex-wrap items-center gap-2 text-[13px] text-muted"
+            >
               {t('title.confirm')}
               <Button
                 size="sm"
@@ -125,7 +141,8 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
               >
                 {t('title.deleteAction')}
               </Button>
-              <Button size="sm" onClick={() => setConfirming(false)}>
+              {/* The delete button that had focus is gone: focus goes to the safe choice. */}
+              <Button size="sm" autoFocus onClick={() => setConfirming(false)}>
                 {t('title.cancelAction')}
               </Button>
               {remove.isError && <span role="alert" className="text-xs text-bad">{t('title.deleteFailed', { error: remove.error.message })}</span>}

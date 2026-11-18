@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   endThoughts, foldState, groupTurns, hasContent, processDuration, readOpenPref, recall, remember, splitReply, storedThoughts, summaryLead, thoughtPosition, timeline,
-  writeOpenPref, type Thought,
+  unusedSteers, writeOpenPref, type Thought,
 } from './activity';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Message, Step } from './types';
@@ -85,18 +85,17 @@ describe('splitReply', () => {
 describe('foldState', () => {
   it('is active while nothing of the answer is written or a call runs, then done', () => {
     const working = [call()];
-    expect(foldState(message(working, 'streaming'), true, splitReply(working, true), [])).toBe('active');
+    expect(foldState(message(working, 'streaming'), splitReply(working, true), [])).toBe('active');
     const answering = [call(), text('Partial')];
-    expect(foldState(message(answering, 'streaming'), true, splitReply(answering, true), [])).toBe('done');
-    expect(foldState(message(answering, 'streaming'), true, splitReply(answering, true), [thought(1, 'again', 1, null)])).toBe('active');
+    expect(foldState(message(answering, 'streaming'), splitReply(answering, true), [])).toBe('done');
+    expect(foldState(message(answering, 'streaming'), splitReply(answering, true), [thought(1, 'again', 1, null)])).toBe('active');
   });
 
   it('says how the reply ended instead of claiming it thought', () => {
     const steps = [call()];
-    expect(foldState(message(steps, 'stopped'), true, splitReply(steps), [])).toBe('stopped');
-    expect(foldState(message(steps, 'failed'), false, splitReply(steps), [])).toBe('failed');
-    expect(foldState(message(steps, 'limit'), false, splitReply(steps), [])).toBe('limit');
-    expect(foldState(message(steps, 'streaming'), false, splitReply(steps), [])).toBe('interrupted');
+    expect(foldState(message(steps, 'stopped'), splitReply(steps), [])).toBe('stopped');
+    expect(foldState(message(steps, 'failed'), splitReply(steps), [])).toBe('failed');
+    expect(foldState(message(steps, 'limit'), splitReply(steps), [])).toBe('limit');
   });
 
   it('words each ending, with the time only when it is known', () => {
@@ -198,6 +197,14 @@ describe('groupTurns', () => {
   });
 });
 
+describe('unusedSteers', () => {
+  it('gives back the notes after those the run took, a repeat or a part of a taken one included', () => {
+    const steps = [step('steer', { name: 'system', text: 'payment' }), call(), step('steer', { name: '补充', text: 'look at payment\n\npayment' })];
+    expect(unusedSteers(['look at payment', 'payment', 'payment', 'pay'], steps)).toEqual(['payment', 'pay']);
+    expect(unusedSteers(['look at payment', 'payment'], steps)).toEqual([]);
+  });
+});
+
 describe('thinking kept while streaming', () => {
   const start: Live = applyEvent(null, {
     type: 'start',
@@ -214,6 +221,11 @@ describe('thinking kept while streaming', () => {
     live = applyEvent(live, { type: 'thinking', delta: 'a specialist', parent_step_id: 5 })!;
     const thoughts = live.assistant.thoughts!;
     expect(thoughts.map(t => [t.tools, t.text, t.ended === null])).toEqual([[0, 'first idea', false], [1, 'second', true]]);
+  });
+
+  it('keeps the values of a notice for its wording', () => {
+    const live = applyEvent(start, { type: 'notice', message: '', code: 'assistant.steer_unused', params: { notes: 'look again' } })!;
+    expect(live.notices).toEqual([{ message: '', code: 'assistant.steer_unused', params: { notes: 'look again' } }]);
   });
 
   it('voids all the thinking of a call sent again, that before its text too', () => {
