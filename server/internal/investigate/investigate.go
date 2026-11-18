@@ -66,7 +66,6 @@ type Module struct {
 	limits       agent.Limits
 	loc          *time.Location
 	language     string // of automatic investigations, and of manual ones that named none
-	booted       time.Time
 	proposals    func(reportID, incidentID int64, requestedBy string) []agent.Tool
 	actionReader ActionReader
 	cases        CaseStore  // where reviewed reports are kept; nil keeps none
@@ -90,7 +89,8 @@ type Module struct {
 	signals              SignalSource // concurrent signals other than alerts; nil: none (related.go)
 
 	mu      sync.Mutex
-	running int // investigations running in this process; the deployment is a single process
+	running int            // investigations running in this process; the deployment is a single process
+	active  map[int64]bool // reports claimed by this process
 	// retrying holds, by report, the retry the model call of a running investigation waits for.
 	// Only this process runs the investigation, and a restart ends it, so it is not stored.
 	retrying map[int64]agent.Retry
@@ -109,9 +109,9 @@ type Module struct {
 func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, api http.Handler, queue *jobs.Queue, log *slog.Logger) *Module {
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
-		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
-		retrying: map[int64]agent.Retry{}, steering: map[int64]*steerSession{}, retention: defaultRetention,
-		runs:       map[int64]*concurrentRun{},
+		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, language: agent.DefaultLanguage,
+		active: map[int64]bool{}, retrying: map[int64]agent.Retry{}, steering: map[int64]*steerSession{},
+		runs: map[int64]*concurrentRun{}, retention: defaultRetention,
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
 	}
@@ -120,6 +120,8 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	jobs.AddWorker(queue, groupNoteWorker{m: m})
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{m: m})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
+	jobs.AddWorker[sweepArgs](queue, sweepWorker{m: m})
+	queue.AddPeriodic(sweepInterval, sweepArgs{})
 	return m
 }
 
@@ -186,23 +188,68 @@ func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chang
 // report queued is queued again, at the time its retry is due, since its job may have been dropped
 // while it waited for a free slot. A duplicate job does nothing: only one job can claim a report.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
-	if err := m.requeueInterrupted(ctx); err != nil {
+	queued, err := queuedReports(ctx, m.pool)
+	if err != nil {
 		return err
 	}
-	rows, err := m.pool.Query(ctx,
-		`UPDATE investigation_reports
-		    SET status = 'failed', reason_code = 'interrupted', reason = '服务重启中断，可重新分析', finished_at = now()
-		  WHERE status = 'investigating' AND started_at < $1 RETURNING id, run_id`, m.booted)
-	if err != nil {
-		return fmt.Errorf("fail interrupted investigations: %w", err)
+	if err := m.recoverOrphans(ctx); err != nil {
+		return err
 	}
+	for _, q := range queued {
+		if q.RetryAt != nil && q.RetryAt.After(time.Now()) {
+			err = enqueueAt(ctx, m.queue, q.ID, *q.RetryAt)
+		} else {
+			err = enqueue(ctx, m.queue, q.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("queue investigation %d: %w", q.ID, err)
+		}
+	}
+	return nil
+}
+
+// recoverOrphans handles reports whose investigation no longer has an owner in this process.
+func (m *Module) recoverOrphans(ctx context.Context) error {
 	type interrupted struct {
 		ID    int64
 		RunID *int64
 	}
-	failed, err := pgx.CollectRows(rows, pgx.RowToStructByPos[interrupted])
+	var failed []interrupted
+	err := func() error {
+		// A claim cannot change the ownership of a report while it is being recovered.
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		rows, err := m.pool.Query(ctx, `SELECT id FROM investigation_reports WHERE status = 'investigating'`)
+		if err != nil {
+			return fmt.Errorf("list investigating reports: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return fmt.Errorf("list investigating reports: %w", err)
+		}
+		ids = slices.DeleteFunc(ids, func(id int64) bool { return m.active[id] })
+		if len(ids) == 0 {
+			return nil
+		}
+		return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			if err := m.requeueInterrupted(ctx, tx, ids); err != nil {
+				return err
+			}
+			rows, err := tx.Query(ctx,
+				`UPDATE investigation_reports
+				    SET status = 'failed', reason_code = 'interrupted', reason = '服务重启中断，可重新分析', finished_at = now()
+				  WHERE status = 'investigating' AND id = ANY($1) RETURNING id, run_id`, ids)
+			if err == nil {
+				failed, err = pgx.CollectRows(rows, pgx.RowToStructByPos[interrupted])
+			}
+			if err != nil {
+				return fmt.Errorf("fail interrupted investigations: %w", err)
+			}
+			return nil
+		})
+	}()
 	if err != nil {
-		return fmt.Errorf("fail interrupted investigations: %w", err)
+		return err
 	}
 	for _, r := range failed {
 		if r.RunID == nil {
@@ -222,20 +269,6 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 		if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET evidence = $2, gaps = $3, truncated_fields = $4 WHERE id = $1`,
 			r.ID, string(evidence), string(gaps), string(truncatedFields)); err != nil {
 			return fmt.Errorf("keep evidence of interrupted investigation %d: %w", r.ID, err)
-		}
-	}
-
-	queued, err := queuedReports(ctx, m.pool)
-	if err != nil {
-		return err
-	}
-	for _, q := range queued {
-		err := enqueue(ctx, m.queue, q.ID)
-		if q.RetryAt != nil && q.RetryAt.After(time.Now()) {
-			err = enqueueAt(ctx, m.queue, q.ID, *q.RetryAt)
-		}
-		if err != nil {
-			return fmt.Errorf("queue investigation %d: %w", q.ID, err)
 		}
 	}
 	return nil
@@ -304,7 +337,17 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 			return nil
 		}
 	}
+	m.mu.Lock()
+	if m.active[reportID] {
+		m.mu.Unlock()
+		m.release()
+		return nil
+	}
 	incidentID, ok, err := claim(ctx, m.pool, reportID)
+	if ok {
+		m.active[reportID] = true
+	}
+	m.mu.Unlock()
 	if err != nil || !ok {
 		m.release()
 		return err
@@ -314,6 +357,9 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 	go func() {
 		defer m.wg.Done()
 		m.investigate(m.ctx, reportID, incidentID)
+		m.mu.Lock()
+		delete(m.active, reportID)
+		m.mu.Unlock()
 		m.release()
 		if m.ctx.Err() == nil { // not while stopping: what is still queued is queued again at startup
 			m.queueNext(m.ctx)
@@ -446,6 +492,9 @@ func (m *Module) withRetry(r *Report) {
 func (m *Module) queueNext(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
+	if err := m.recoverOrphans(ctx); err != nil {
+		m.log.Error("recover orphaned investigations", "error", err)
+	}
 	var id int64
 	err := m.pool.QueryRow(ctx, `SELECT id FROM investigation_reports
 		WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= now()) ORDER BY id LIMIT 1`).Scan(&id)
@@ -470,10 +519,11 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		if f.runID == nil {
 			f.durationMS = time.Since(started).Milliseconds()
 		}
-		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-		defer cancel()
+		saveBase := context.WithoutCancel(ctx)
 		if cause := retryCause(f.outcome, ctx.Err() != nil); cause != "" {
+			saveCtx, cancel := context.WithTimeout(saveBase, saveTimeout)
 			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, f.runID)
+			cancel()
 			if err != nil {
 				m.log.Error("queue investigation again", "report", reportID, "error", err)
 			}
@@ -481,50 +531,70 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 				return
 			}
 			if used > 0 {
-				// Retries used up: the failure stands, saying how often it was tried again.
+				// The failure stands, saying how often it was tried again.
 				f.reason += fmt.Sprintf("（已自动重试 %d 次）", used)
 				f.reasonParams = withParam(f.reasonParams, "requeued", used)
 			}
 		}
-		if err := pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
-			// The groups' lock before the report's row, as every change of the groups takes them.
-			if m.incidents != nil {
-				if err := m.incidents.LockGroupsIn(saveCtx, tx); err != nil {
+		save := func(saveCtx context.Context) error {
+			return pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
+				// The groups' lock before the report's row, as every change of the groups takes them.
+				if m.incidents != nil {
+					if err := m.incidents.LockGroupsIn(saveCtx, tx); err != nil {
+						return err
+					}
+				}
+				// Hold the report through saveFinished. A prior commit may have succeeded despite an error.
+				var stored []SteerNote
+				err := tx.QueryRow(saveCtx, `SELECT steer_notes FROM investigation_reports WHERE id = $1 AND status = 'investigating' FOR UPDATE`, reportID).Scan(&stored)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return fmt.Errorf("read final clues of investigation %d: %w", reportID, err)
+				}
+				clues := slices.Clone(late)
+				for _, note := range stored {
+					note.At = note.At.UTC()
+					if session == nil || (!slices.Contains(session.snapshot, note) && !slices.Contains(session.notes, note)) {
+						clues = append(clues, note)
+					}
+				}
+				out := f
+				if len(clues) > 0 {
+					said := make([]string, len(clues))
+					for i, n := range clues {
+						said[i] = n.String()
+					}
+					out.gaps = append(slices.Clone(f.gaps), "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
+				}
+				if err := saveFinished(saveCtx, tx, reportID, out); err != nil {
 					return err
 				}
-			}
-			// Hold the report row through saveFinished so every accepted clue is visible here.
-			var stored []SteerNote
-			if err := tx.QueryRow(saveCtx, `SELECT steer_notes FROM investigation_reports WHERE id = $1 FOR UPDATE`, reportID).Scan(&stored); err != nil {
-				return fmt.Errorf("read final clues of investigation %d: %w", reportID, err)
-			}
-			for _, note := range stored {
-				note.At = note.At.UTC()
-				if session == nil || (!slices.Contains(session.snapshot, note) && !slices.Contains(session.notes, note)) {
-					late = append(late, note)
+				if err := pgx.BeginFunc(saveCtx, tx, func(tx pgx.Tx) error {
+					return m.anchorToPrimary(saveCtx, tx, reportID)
+				}); err != nil {
+					m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
 				}
-			}
-			if len(late) > 0 {
-				said := make([]string, len(late))
-				for i, n := range late {
-					said[i] = n.String()
-				}
-				f.gaps = append(f.gaps, "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
-			}
-			if err := saveFinished(saveCtx, tx, reportID, f); err != nil {
-				return err
-			}
-			if err := pgx.BeginFunc(saveCtx, tx, func(tx pgx.Tx) error {
-				return m.anchorToPrimary(saveCtx, tx, reportID)
-			}); err != nil {
-				m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
-			}
-			return nil
-		}); err != nil {
-			m.log.Error("record investigation outcome", "report", reportID, "error", err)
-		} else if f.runID != nil {
-			m.lateJoiners(saveCtx, reportID) // members that joined while it ran but were never passed to it (group.go)
+				return nil
+			})
 		}
+		var err error
+		for attempt := range 3 {
+			if attempt > 0 {
+				time.Sleep(2 * time.Second)
+			}
+			saveCtx, cancel := context.WithTimeout(saveBase, saveTimeout)
+			err = save(saveCtx)
+			if err == nil && f.runID != nil {
+				m.lateJoiners(saveCtx, reportID) // members that joined while it ran but were never passed to it (group.go)
+			}
+			cancel()
+			if err == nil {
+				return
+			}
+		}
+		m.log.Error("record investigation outcome", "report", reportID, "error", err)
 	}()
 	fail := func(code, reason string) {
 		f.outcome = outcome{status: StatusFailed, reasonCode: code, reason: reason}

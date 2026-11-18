@@ -79,3 +79,23 @@ func enqueue(ctx context.Context, queue *jobs.Queue, reportID int64) error {
 func enqueueAt(ctx context.Context, queue *jobs.Queue, reportID int64, at time.Time) error {
 	return queue.Insert(ctx, runArgs{ReportID: reportID}, &jobs.InsertOpts{MaxAttempts: insertOpts.MaxAttempts, ScheduledAt: at})
 }
+
+func enqueueAtTx(ctx context.Context, queue *jobs.Queue, tx pgx.Tx, reportID int64, at time.Time) error {
+	return queue.InsertTx(ctx, tx, runArgs{ReportID: reportID}, &jobs.InsertOpts{MaxAttempts: insertOpts.MaxAttempts, ScheduledAt: at})
+}
+
+// sweepArgs is the periodic look for reports that nothing is carrying any more: one left
+// investigating by a run whose end could not be stored, or one queued without a job (queueNext).
+type sweepArgs struct{}
+
+func (sweepArgs) Kind() string { return "investigation_sweep" }
+
+// sweepInterval is how soon such a report moves again once the database is back.
+const sweepInterval = time.Minute
+
+type sweepWorker struct{ m *Module }
+
+func (w sweepWorker) Work(ctx context.Context, _ *jobs.Job[sweepArgs]) error {
+	w.m.queueNext(ctx)
+	return nil
+}

@@ -206,10 +206,10 @@ func ids2(incs []Incident) []int64 {
 // of another fault would break that one) and a person has not taken it out of this group; attached
 // says whether it was.
 // A person undoes it like any membership: by taking the incident out again.
-// then runs in the same transaction, whether the incident was attached or not, so what the caller
+// then runs in the same transaction and receives the old group if attached, so what the caller
 // records of it commits or rolls back together with the move.
 func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string,
-	then func(tx pgx.Tx, attached bool) error) (attached bool, err error) {
+	then func(tx pgx.Tx, attached bool, fromGroup int64) error) (attached bool, err error) {
 	f := s.fuser(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
@@ -220,11 +220,11 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			return err
 		}
 		if len(selfs) == 0 {
-			return then(tx, false)
+			return then(tx, false, 0)
 		}
 		self := selfs[0]
 		if self.GroupID == groupID || self.GroupID != 0 && self.Source != SourceAuto {
-			return then(tx, false)
+			return then(tx, false, 0)
 		}
 		var others, excluded int
 		var exists bool
@@ -237,7 +237,7 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			return fmt.Errorf("check fault groups: %w", err)
 		}
 		if others > 0 || excluded > 0 || !exists {
-			return then(tx, false)
+			return then(tx, false, 0)
 		}
 		reasons := []Reason{{Code: "investigation", Params: map[string]any{"report": reportID, "relation": relation}}}
 		if err := s.join(ctx, tx, incidentID, groupID, SourceInvestigation, nil, 0, reasons, "", self.StartedAt); err != nil {
@@ -253,7 +253,7 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			return err
 		}
 		attached = true
-		return then(tx, true)
+		return then(tx, true, self.GroupID)
 	})
 	return attached, err
 }

@@ -31,7 +31,7 @@ type ActionProposer interface {
 // Build one per run: origin says which conversation or investigation the requests come from and
 // for whom, and the tool stops filing after max requests, so a model in a loop cannot fill the
 // approvers' queue.
-func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agent.Tool {
+func ProposeAction(proposer ActionProposer, origin actions.Origin, max int, incidentID int64) agent.Tool {
 	approver := "另一位"
 	eligibility := "operator 以上、已启用、不是请求人本人"
 	if settings, ok := proposer.(interface{ SelfApprovalAllowed() bool }); ok && settings.SelfApprovalAllowed() {
@@ -59,6 +59,11 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 		lines = append(lines, line)
 	}
 	enum, _ := json.Marshal(ids)
+	incidentProperty := ""
+	if incidentID == 0 {
+		incidentProperty = `,
+    "incident_id": {"type": "integer", "description": "与之相关的事件 ID，没有就不填。"}`
+	}
 	schema := `{
   "type": "object",
   "additionalProperties": false,
@@ -68,8 +73,7 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
     "params": {"type": "object", "additionalProperties": {"type": "string"}, "description": "动作的参数，值一律写成字符串。"},
     "device_id": {"type": "integer", "description": "在哪台设备上执行：query_devices 返回的 id。"},
     "reason": {"type": "string", "maxLength": ` + fmt.Sprint(actions.MaxReason) + `, "description": "为什么建议这样做，引用你查到的依据或用户的原话；审批人会读到它。` +
-		fmt.Sprintf("写在 %d 字以内：超出的部分审批单上只显示前 %d 字，全文附在审批单详情里；详细的依据写在给用户的回答里。", actions.MaxReason, actions.MaxReason) + `"},
-    "incident_id": {"type": "integer", "description": "与之相关的事件 ID，没有就不填。"}
+		fmt.Sprintf("写在 %d 字以内：超出的部分审批单上只显示前 %d 字，全文附在审批单详情里；详细的依据写在给用户的回答里。", actions.MaxReason, actions.MaxReason) + `"}` + incidentProperty + `
   }
 }`
 	var mu sync.Mutex
@@ -111,6 +115,9 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 			defer mu.Unlock()
 			if filed >= max {
 				return agent.ToolResult{}, userError("这次最多提出 %d 个动作候选，已经用完；请把已提出的候选告诉用户", max)
+			}
+			if incidentID != 0 {
+				a.IncidentID = incidentID
 			}
 			p := actions.Proposal{Action: a.Action, Params: a.Params, DeviceID: a.DeviceID, Reason: a.Reason, IncidentID: a.IncidentID}
 			req, existing, err := proposer.ProposeFromAI(ctx, p, origin)

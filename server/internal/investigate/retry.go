@@ -111,7 +111,12 @@ const stepClues = `COALESCE((SELECT (
 // after the backoff. The run that ended (runID, when the report does not point at it yet) is kept
 // as an earlier attempt, and the report keeps its stored clues.
 func (m *Module) requeue(ctx context.Context, id int64, cause, why string, runID *int64) (used int, ok bool, err error) {
-	if err := m.pool.QueryRow(ctx, `SELECT model_retries FROM investigation_reports WHERE id = $1`, id).Scan(&used); err != nil {
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	if err := tx.QueryRow(ctx, `SELECT model_retries FROM investigation_reports WHERE id = $1`, id).Scan(&used); err != nil {
 		return 0, false, fmt.Errorf("read retries of investigation %d: %w", id, err)
 	}
 	if used >= m.maxRetries {
@@ -126,7 +131,7 @@ func (m *Module) requeue(ctx context.Context, id int64, cause, why string, runID
 		reason = fmt.Sprintf("模型暂时不可用（%s），%s后第 %d 次自动重试（最多 %d 次）", why, humanMinutes(delay), attempt, m.maxRetries)
 	}
 	params, _ := json.Marshal(map[string]any{"attempt": attempt, "max": m.maxRetries, "cause": cause})
-	tag, err := m.pool.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`UPDATE investigation_reports
 		    SET status = 'queued', reason_code = $2, reason = $3, reason_params = reason_params || $4::jsonb, model_retries = $5, retry_at = $6,
 		        started_at = NULL, finished_at = NULL, `+carry("$8::bigint", "")+`
@@ -138,27 +143,38 @@ func (m *Module) requeue(ctx context.Context, id int64, cause, why string, runID
 	if tag.RowsAffected() == 0 {
 		return used, false, nil
 	}
-	if err := enqueueAt(ctx, m.queue, id, at); err != nil {
-		// The report is queued: the next startup, or the next investigation to end, queues it again.
-		m.log.Warn("queue job of investigation retry", "report", id, "error", err)
+	if err := enqueueAtTx(ctx, m.queue, tx, id, at); err != nil {
+		return used, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return used, false, err
 	}
 	return used, true, nil
 }
 
-// requeueInterrupted queues again, at once, the reports that were being investigated when the server
-// last stopped and have retries left; the rest are failed by the caller.
-func (m *Module) requeueInterrupted(ctx context.Context) error {
-	_, err := m.pool.Exec(ctx,
+// requeueInterrupted queues orphaned reports with retries left; the caller fails the rest.
+func (m *Module) requeueInterrupted(ctx context.Context, tx pgx.Tx, ids []int64) error {
+	rows, err := tx.Query(ctx,
 		`UPDATE investigation_reports
 		    SET status = 'queued', reason_code = $3,
 		        reason = format('服务重启时调查中断，已重新排队（第 %s 次自动重试，最多 %s 次）', model_retries + 1, $2::int),
 		        reason_params = reason_params || jsonb_build_object('attempt', model_retries + 1, 'max', $2::int, 'cause', $4::text),
 		        model_retries = model_retries + 1, retry_at = now(), started_at = NULL,
 		        `+carry("NULL::bigint", " || "+stepClues)+`
-		  WHERE status = 'investigating' AND started_at < $1 AND model_retries < $2`,
-		m.booted, m.maxRetries, reasonRetryScheduled, causeInterrupted)
+		  WHERE status = 'investigating' AND id = ANY($1) AND model_retries < $2
+		  RETURNING id`,
+		ids, m.maxRetries, reasonRetryScheduled, causeInterrupted)
 	if err != nil {
 		return fmt.Errorf("queue interrupted investigations again: %w", err)
+	}
+	queued, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("queue interrupted investigations again: %w", err)
+	}
+	for _, id := range queued {
+		if err := enqueueTx(ctx, m.queue, tx, id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
