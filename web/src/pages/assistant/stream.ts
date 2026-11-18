@@ -27,9 +27,7 @@ const eventTypes = new Set(['start', 'text', 'thinking', 'step_start', 'step_end
  * The server's reasons for refusing a reply that the page tells apart. "assistant.no_model" is worded
  * under `errors.no_model` in assistant.json; refusals without a translation keep the server's text.
  */
-export const replyCodes = {
-  noModel: 'assistant.no_model', tooMany: 'assistant.too_many', busy: 'assistant.busy', notRetryable: 'assistant.not_retryable',
-} as const;
+export const replyCodes = { noModel: 'assistant.no_model' } as const;
 
 /**
  * Posts to a reply endpoint and feeds the answering stream to `onEvent`. Resolves with whether the
