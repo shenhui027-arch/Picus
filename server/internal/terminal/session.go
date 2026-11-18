@@ -41,6 +41,8 @@ const (
 	reasonWindowNotActive = "window_not_active"
 	reasonDeviceOffline   = "device_offline"
 	reasonRequestNotSent  = "request_not_sent"
+	reasonEdgeOutdated    = "edge_outdated"   // the Edge cannot open terminals; nothing was sent
+	reasonServerOutdated  = "server_outdated" // no protocol version in common; nothing was sent
 	reasonNotEnabled      = "not_enabled_on_device"
 	reasonScopeChanged    = "scope_changed"
 	reasonWindowFull      = "window_full"
@@ -283,10 +285,10 @@ func (s *session) open(ctx context.Context) bool {
 	switch {
 	case err == nil:
 	case errors.Is(err, devices.ErrEdgeOutdated):
-		s.refused(ctx, ended{reason: reasonEdgeRefused, detail: "Edge 版本过旧，不支持终端"})
+		s.refused(ctx, ended{reason: reasonEdgeOutdated})
 		return false
 	case errors.Is(err, devices.ErrServerOutdated):
-		s.refused(ctx, ended{reason: reasonEdgeRefused, detail: "平台版本过旧"})
+		s.refused(ctx, ended{reason: reasonServerOutdated})
 		return false
 	case errors.Is(err, devices.ErrRequestNotSent):
 		e := ended{reason: reasonRequestNotSent}

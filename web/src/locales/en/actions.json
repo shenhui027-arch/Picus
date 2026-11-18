@@ -208,8 +208,7 @@
       "queued": "Waiting to be called",
       "sent": "Sent to the service",
       "ran": "Called",
-      "notSent": "Not sent",
-      "notRun": "Not run"
+      "notSent": "Not sent"
     },
     "notRun": "Not run"
   },
