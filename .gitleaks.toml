@@ -1,0 +1,10 @@
+# Test fixtures and the fake IM server need text that looks like credentials; none is a real secret.
+[extend]
+useDefault = true
+
+[allowlist]
+paths = [
+  '''server/internal/redact/redact_test\.go''',
+  '''server/internal/imbot/callback_test\.go''',
+  '''tools/fakeim/main\.go''',
+]
