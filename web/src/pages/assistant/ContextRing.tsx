@@ -119,7 +119,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
             <div className="flex h-1 overflow-hidden rounded-full bg-panel-2" aria-hidden>
               {parts.map(part => {
                 const value = usage!.parts![part.key];
-                return value > 0 ? <span key={part.key} className={`${part.color} motion-slow transition-[width] [&+&]:ml-px`} style={{ width: `${(value / scale) * 100}%` }} /> : null;
+                return value > 0 ? <span key={part.key} className={`${part.color} [&+&]:ml-px`} style={{ width: `${(value / scale) * 100}%` }} /> : null;
               })}
             </div>
             <ul className="m-0 grid list-none grid-cols-1 gap-1 p-0">

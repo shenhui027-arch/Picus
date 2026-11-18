@@ -2,10 +2,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUpRight, Info } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import type { PageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, Tooltip, toast } from '../../ui';
+import { Button, buttonClass, EmptyState, Tooltip, toast } from '../../ui';
 import { Composer, type ComposerSettings } from './Composer';
 import { MessageList, type ShownMessage } from './MessageList';
 import { unusedSteers } from './activity';
@@ -20,30 +21,40 @@ export type ChatVariant = 'page' | 'panel';
 
 const exampleKeys = ['errors', 'incidents', 'offline', 'runbook'] as const;
 
-function Welcome({ onPick, idle, variant }: { onPick: (question: string) => void; idle: boolean; variant: ChatVariant }) {
+function Welcome({ onPick, missing, isAdmin, variant }: { onPick: (question: string) => void; missing: boolean; isAdmin: boolean; variant: ChatVariant }) {
   const { t } = useTranslation('assistant');
+  if (missing) {
+    return (
+      <div role="status" className={`flex flex-1 flex-col items-center justify-center gap-3 text-center ${variant === 'panel' ? 'pb-6' : 'pb-10'}`}>
+        <h2 className="m-0 text-base font-semibold leading-6 text-fg">{t(isAdmin ? 'composer.noModel' : 'composer.askAdmin')}</h2>
+        {isAdmin && (
+          <Link to="/settings/models" className={buttonClass({ variant: 'primary' })}>
+            {t('composer.setup')}
+          </Link>
+        )}
+      </div>
+    );
+  }
   return (
     <div className={`flex flex-1 flex-col justify-center ${variant === 'panel' ? 'gap-4 pb-6' : 'gap-5 pb-10'}`}>
       <h2 className={`m-0 font-semibold ${variant === 'panel' ? 'text-lg leading-6' : 'text-xl leading-7'}`}>{t('welcome.title')}</h2>
-      {!idle && (
-        // Two columns only where a question still fits on two lines; the drawer stacks them.
-        <div className="grid gap-2 @min-[560px]:grid-cols-2">
-          {exampleKeys.map(key => {
-            const question = t(`welcome.examples.${key}`);
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => onPick(question)}
-                className="group flex items-center gap-2 rounded-xl border border-line bg-panel px-3.5 py-2.5 text-left text-[13px] leading-5 text-muted motion-fast transition-colors hover:border-line-strong hover:bg-panel-2 hover:text-fg"
-              >
-                <span className="min-w-0 flex-1">{question}</span>
-                <ArrowUpRight size={14} aria-hidden className="shrink-0 text-dim opacity-0 motion-fast transition-[opacity,transform] group-hover:translate-x-0.5 group-hover:opacity-100" />
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {/* Two columns only where a question still fits on two lines; the drawer stacks them. */}
+      <div className="grid gap-2 @min-[560px]:grid-cols-2">
+        {exampleKeys.map(key => {
+          const question = t(`welcome.examples.${key}`);
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onPick(question)}
+              className="group flex items-center gap-2 rounded-xl border border-line bg-panel px-3.5 py-2.5 text-left text-[13px] leading-5 text-muted motion-fast transition-colors hover:border-line-strong hover:bg-panel-2 hover:text-fg"
+            >
+              <span className="min-w-0 flex-1">{question}</span>
+              <ArrowUpRight size={14} aria-hidden className="shrink-0 text-dim opacity-0 motion-fast transition-[opacity,transform] group-hover:translate-x-0.5 group-hover:opacity-100" />
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -71,6 +82,8 @@ export interface ChatHeader {
   title: string;
   onBeforeDelete: () => void;
   busy: boolean;
+  canNew: boolean;
+  onNew: () => void;
 }
 
 export interface ChatProps {
@@ -445,16 +458,23 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   }
 
   const panel = variant === 'panel';
+  const isAdmin = me.data?.role === 'admin';
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
   const title = detail.data?.conversation.title || t('newConversation');
+  const canNew = id !== undefined || draft !== '';
+  const startNew = () => {
+    setDraft('');
+    setSendError(null);
+    onOpen(undefined);
+  };
   let body;
   if (id !== undefined && messages.length === 0) {
     if (detail.isPending) body = <p role="status" className="m-0 pt-10 text-[13px] text-dim">{t('page.loading')}</p>;
-    else if (notFound) body = <EmptyState title={t('page.notFound')} action={<Button onClick={() => onOpen(undefined)}>{t('newConversation')}</Button>} />;
+    else if (notFound) body = <EmptyState title={t('page.notFound')} action={<Button onClick={startNew}>{t('newConversation')}</Button>} />;
     else if (detail.isError) body = <EmptyState tone="bad" title={t('page.loadFailed', { error: detail.error.message })} action={<Button onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} />;
-    else body = <Welcome onPick={pick} idle={missing} variant={variant} />;
+    else body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} />;
   } else if (id === undefined && messages.length === 0) {
-    body = <Welcome onPick={pick} idle={missing} variant={variant} />;
+    body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} />;
   } else {
     body = (
       <MessageList
@@ -478,7 +498,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   return (
     // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
     <div className="@container flex h-full flex-col">
-      {header({ id, title, busy: working, onBeforeDelete: () => working && stop() })}
+      {header({ id, title, busy: working, canNew, onNew: startNew, onBeforeDelete: () => working && stop() })}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}
@@ -523,8 +543,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         modelsLoading={models.isPending}
         modelsError={models.error?.message}
         missing={missing}
+        empty={messages.length === 0}
         onRetryModels={() => void models.refetch()}
-        isAdmin={me.data?.role === 'admin'}
+        isAdmin={isAdmin}
         busy={working}
         draft={draft}
         onDraft={setDraft}

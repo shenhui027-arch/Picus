@@ -27,6 +27,10 @@
   overflow: hidden;
 }
 
+@media (width < 40rem) {
+  .picus-topo .react-flow__minimap { display: none; }
+}
+
 .picus-topo .react-flow__node {
   cursor: default;
 }

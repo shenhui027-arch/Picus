@@ -11,8 +11,8 @@
     "active": "進行中"
   },
   "list": {
-    "failed": "時間窗列表沒有加載出來",
-    "detailFailed": "詳情沒有加載出來",
+    "failed": "時間窗列表沒有載入出來",
+    "detailFailed": "詳情沒有載入出來",
     "device": "裝置",
     "requester": "申請人",
     "approver": "審批人",
