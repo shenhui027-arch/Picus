@@ -1,7 +1,7 @@
 // Package actions is the approval gate for changes to managed hosts. Someone (a person or the AI)
-// proposes one action of package actioncatalog for one device; nothing runs until a person other
-// than the requester and the originating workflow version's author approves it. The approved
-// request is run at most once through the device's Edge, and every step
+// proposes one action of package actioncatalog for one device; nothing runs until a person
+// approves it. By default, the requester and the originating workflow version's author cannot
+// approve it. The approved request is run at most once through the device's Edge, and every step
 // is written to the audit log in the transaction that makes it.
 package actions
 
@@ -77,6 +77,17 @@ type Module struct {
 	onTerminal TerminalApprovedHook // set by OnTerminalApproved
 	mcp        MCPExecutor
 	onResult   func(ctx context.Context, req Request)
+	// selfApproval lets a person decide their own requests (AllowSelfApproval); off by default.
+	selfApproval bool
+}
+
+// AllowSelfApproval lets the requester, or the author of the workflow that proposed a request,
+// decide it as well; each such decision is marked self_approval in the request and its audit.
+func (m *Module) AllowSelfApproval(on bool) { m.selfApproval = on }
+
+// barred reports whether user may not decide r because it is their own and self-approval is off.
+func (m *Module) barred(r Request, user auth.User) bool {
+	return !m.selfApproval && isOwn(r, user)
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
@@ -173,7 +184,7 @@ func (m *Module) ProposeFromAI(ctx context.Context, p Proposal, o Origin) (req R
 
 // ProposeFromWorkflow files a candidate for approval on behalf of the run's requester.
 // An identical pending request is reused only for the same requester and version author. Neither
-// person may decide it; authors do not gain permission to cancel it.
+// person may decide it unless self-approval is enabled.
 func (m *Module) ProposeFromWorkflow(ctx context.Context, p Proposal, o Origin) (Request, bool, error) {
 	if o.Kind != OriginWorkflow {
 		return Request{}, false, fmt.Errorf("unknown workflow proposal origin %q", o.Kind)
@@ -207,10 +218,9 @@ func (m *Module) Pending(ctx context.Context) ([]Request, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) { return scanRequest(row) })
 }
 
-// MayDecide reports whether user could approve or reject r: at least an operator, and neither its
-// requester nor the author of the workflow version that proposed it.
-func MayDecide(r Request, user auth.User) bool {
-	return user.Can("operator") && !isOwn(r, user)
+// MayDecide reports whether the user's role and the self-approval setting allow them to decide r.
+func (m *Module) MayDecide(r Request, user auth.User) bool {
+	return user.Can("operator") && !m.barred(r, user)
 }
 
 // Decide approves or rejects a request for a person who is not at the console (the IM bot). It is
@@ -355,10 +365,8 @@ func shorten(s string, limit int) string {
 	return strings.TrimSpace(string([]rune(s)[:limit-1])) + "…"
 }
 
-// markNoApprover sets NoApprover on each request of reqs that is pending and that no enabled
-// operator or administrator could decide: everyone who could is its requester (or the author of the
-// workflow version that filed it). The accounts are read once, and only when a request is pending.
-// Self-approval stays refused; this only says so before anyone waits for a decision that cannot come.
+// markNoApprover flags pending requests that no enabled operator or administrator can decide under
+// the current self-approval setting. The accounts are read once, and only when a request is pending.
 // A failure to read them is logged and leaves the flag unset.
 func (m *Module) markNoApprover(ctx context.Context, reqs []Request, now time.Time) {
 	var approvers []auth.User
@@ -376,7 +384,7 @@ func (m *Module) markNoApprover(ctx context.Context, reqs []Request, now time.Ti
 			}
 			loaded = true
 		}
-		r.NoApprover = !slices.ContainsFunc(approvers, func(u auth.User) bool { return !isOwn(*r, u) })
+		r.NoApprover = !slices.ContainsFunc(approvers, func(u auth.User) bool { return !m.barred(*r, u) })
 	}
 }
 
@@ -426,7 +434,7 @@ func auditDetail(r Request, extra map[string]any) map[string]any {
 }
 
 // isOwn reports whether user is the requester or the workflow version's author. Either an id
-// match or a username match bars a decision, including after an account is renamed.
+// match or a username match counts, including after an account is renamed.
 func isOwn(r Request, user auth.User) bool {
 	return (r.RequestedByID != nil && *r.RequestedByID == user.ID) || r.RequestedBy == user.Username ||
 		(user.ID != 0 && r.OriginAuthorID != nil && *r.OriginAuthorID == user.ID) ||
@@ -476,7 +484,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 			return auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(id),
 				auditDetail(req, map[string]any{"reason": "request_ttl"}))
 		}
-		if isOwn(req, user) {
+		if m.barred(req, user) {
 			refusal = errSelfApproval
 			return nil
 		}
@@ -498,6 +506,9 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 			return err
 		}
 		extra := map[string]any{"requested_by": req.RequestedBy}
+		if req.SelfApproval {
+			extra["self_approval"] = true
+		}
 		if terms != nil {
 			extra["record"], extra["max_transfers"] = terms.Record, terms.MaxTransfers
 		}
@@ -590,7 +601,7 @@ func collectEnded(rows pgx.Rows) ([]Request, error) {
 
 // WithdrawRequestsOf cancels the pending requests of an account that is being disabled: what that
 // person asked for no longer has anyone standing behind it. Requests already approved are left to
-// run (a second person decided them) and requests already decided keep their record; an open
+// run and requests already decided keep their record; an open
 // terminal window of the account is ended by package terminal, which watches its owners. It runs
 // inside the transaction that disables the account; register it with auth.Service.OnUserDisabled.
 // No conversation notice is sent because the disabled requester can no longer read it.
@@ -615,7 +626,7 @@ func WithdrawRequestsOf(ctx context.Context, tx pgx.Tx, actor, username string) 
 }
 
 // WithdrawByOrigin cancels pending requests filed by this origin inside the transaction that
-// ends its work. Approved requests retain the decision made by a second person.
+// ends its work. Approved requests retain their decision.
 func WithdrawByOrigin(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error {
 	rows, err := tx.Query(ctx, `UPDATE action_requests SET status = 'cancelled', decided_by = $3,
 		decided_at = now(), error_code = $4 WHERE status = 'pending' AND origin_kind = $1 AND origin_id = $2
@@ -670,9 +681,9 @@ func (m *Module) expireDue(ctx context.Context) error {
 
 // forUser fills in what user may do with the request, and hides the output from viewers: what a
 // command printed on a host can say more than the console otherwise shows them.
-func forUser(r Request, user auth.User, now time.Time) Request {
+func (m *Module) forUser(r Request, user auth.User, now time.Time) Request {
 	pending := r.Status == StatusPending && r.ExpiresAt.After(now)
-	r.CanDecide = pending && user.Can("operator") && !isOwn(r, user)
+	r.CanDecide = pending && m.MayDecide(r, user)
 	notStarted := r.Status == StatusPending || (r.Status == StatusApproved && r.Action != ActionTerminal)
 	r.CanCancel = notStarted && user.Can("operator") && mayCancel(r, user)
 	r.CanOpen = r.Action == ActionTerminal && r.Status == StatusApproved && r.ExecuteBy != nil && r.ExecuteBy.After(now) &&

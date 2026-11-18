@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/actioncatalog"
+	"picus/internal/auth"
 )
 
 // Request is an action request as the console shows it.
@@ -40,6 +41,7 @@ type Request struct {
 	DecidedByName string     `json:"decided_by_name"`
 	DecidedAt     *time.Time `json:"decided_at"`
 	DecisionNote  string     `json:"decision_note"`
+	SelfApproval  bool       `json:"self_approval"`
 	CreatedAt     time.Time  `json:"created_at"`
 	ExpiresAt     time.Time  `json:"expires_at"`
 	// ExecuteBy is set on approval: the run must start before it.
@@ -65,9 +67,8 @@ type Request struct {
 	MaxTransfers *int `json:"max_transfers,omitempty"`
 	// MCP is the external call as shown to its approver, with masked arguments.
 	MCP *MCPCall `json:"mcp,omitempty"`
-	// NoApprover is true on a pending request that nobody can decide: no enabled account at operator
-	// or above other than its requester (and the author of the workflow version that filed it). It
-	// waits until one is added or it expires. Only set where it is looked up (markNoApprover).
+	// NoApprover is true on a pending request that no enabled operator or administrator can decide
+	// under the current self-approval setting. Only set where it is looked up (markNoApprover).
 	NoApprover bool `json:"no_approver"`
 	// ReasonFull is the whole reason of an AI proposal when Reason had to be shortened to maxReason
 	// (Reason then ends in "…"); empty when it fit.
@@ -124,6 +125,14 @@ func scanRequest(row pgx.Row) (Request, error) {
 	}
 	if r.Steps == nil {
 		r.Steps = []actioncatalog.Step{}
+	}
+	// A cancel records who withdrew it in the same columns; only a decision marks a self-approval.
+	if (r.DecidedByID != nil || r.DecidedBy != "") && r.Status != StatusPending && r.Status != StatusCancelled {
+		decider := auth.User{Username: r.DecidedBy}
+		if r.DecidedByID != nil {
+			decider.ID = *r.DecidedByID
+		}
+		r.SelfApproval = isOwn(r, decider)
 	}
 	return r, err
 }
@@ -260,6 +269,7 @@ type listFilter struct {
 	username      string
 	userID        int64
 	canDecide     bool // the user may decide at all; todo is empty otherwise
+	selfApproval  bool // the user may decide their own requests too (AllowSelfApproval)
 	limit, offset int
 }
 
@@ -276,6 +286,9 @@ func (f listFilter) where(scope string) string {
 	case "todo":
 		if !f.canDecide {
 			return `FALSE AND $1::text IS NOT NULL AND $2::bigint IS NOT NULL`
+		}
+		if f.selfApproval {
+			return `status = 'pending' AND expires_at > now() AND $1::text IS NOT NULL AND $2::bigint IS NOT NULL`
 		}
 		return `status = 'pending' AND expires_at > now() AND NOT ` + own
 	case "waiting":

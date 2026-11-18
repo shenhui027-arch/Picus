@@ -352,7 +352,7 @@ func (m *Module) pushApprovals(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if !actions.MayDecide(req, b.user) || !req.ExpiresAt.After(time.Now()) {
+			if !m.deps.Approvals.MayDecide(req, b.user) || !req.ExpiresAt.After(time.Now()) {
 				continue
 			}
 			if err := m.pushApproval(ctx, req, b); err != nil {
