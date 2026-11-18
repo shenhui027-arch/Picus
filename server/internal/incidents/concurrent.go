@@ -86,7 +86,6 @@ func categoryOf(it ConcurrentItem) Category {
 	}
 	scope := scopeOf(it.Labels)
 	switch c.ObjectKind {
-	case "":
 	case ObjectPod:
 		c.Scope = strings.TrimRight(scope.Cluster+"/"+scope.Namespace, "/")
 	case ObjectProcess, ObjectContainer:
