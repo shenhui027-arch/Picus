@@ -37,10 +37,16 @@ function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null
   const { t } = useTranslation('terminalWorkspace');
   const id = useId();
   const [never, setNever] = useState(false);
+  // Each question starts unticked: a tick left from a cancelled one must not turn the question off.
+  const done = (ok: boolean) => {
+    if (ok && never) onNeverAsk();
+    setNever(false);
+    onDone(ok);
+  };
   const lines = ask ? ask.text.replace(/\r?\n$/, '').split(/\r?\n/) : [];
   const preview = lines.slice(0, 8).map(line => (line.length > 160 ? `${line.slice(0, 160)}…` : line)).join('\n');
   return (
-    <Dialog open={!!ask} onOpenChange={open => { if (!open) onDone(false); }}>
+    <Dialog open={!!ask} onOpenChange={open => { if (!open) done(false); }}>
       <DialogContent size="lg" title={t('paste.title', { count: lines.length })}>
         <pre className="m-0 max-h-48 overflow-auto rounded-lg border border-line bg-code-bg px-3 py-2 font-mono text-xs leading-5 text-code-fg">{preview}{lines.length > 8 && <span className="text-dim">{`\n${t('paste.more', { count: lines.length - 8 })}`}</span>}</pre>
         <div className="flex items-center gap-2">
@@ -48,8 +54,8 @@ function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null
           <label htmlFor={id} className="text-[13px] text-muted">{t('paste.never')}</label>
         </div>
         <DialogFooter>
-          <Button onClick={() => onDone(false)}>{t('paste.cancel')}</Button>
-          <Button variant="primary" data-autofocus onClick={() => { if (never) onNeverAsk(); onDone(true); }}>{t('paste.confirm')}</Button>
+          <Button onClick={() => done(false)}>{t('paste.cancel')}</Button>
+          <Button variant="primary" data-autofocus onClick={() => done(true)}>{t('paste.confirm')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -71,6 +77,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   // A shell was ended because the window is over (voided, expired on the Edge): the reason, before the window detail says so.
   const [gone, setGone] = useState<{ reason: string; detail: string } | null>(null);
   const [finding, setFinding] = useState(false);
+  // Counts the find commands: each one (not a change of pane) puts the keyboard in the find field.
+  const [findAsked, askFind] = useReducer((count: number) => count + 1, 0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
   const [endAsk, setEndAsk] = useState(false);
@@ -103,7 +111,9 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     separator: () => t('pane.separator'),
     onEnded: (reason, detail) => live.current.onEnded(reason, detail),
     mayReconnect: reason => live.current.mayReconnect(reason),
-  }), [win.id, t]);
+    // The server's count of shells drops once it sees the close; until then it still counts the closed pane.
+    onClosed: () => void client.invalidateQueries({ queryKey: windowKey(win.id) }),
+  }), [win.id, t, client]);
 
   const pane = (id: string) => {
     let found = registry.current.get(id);
@@ -370,7 +380,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         break;
       }
       case 'maximize': if (activeTab) toggleMaximize(activeTab.id, activeTab.focused); break;
-      case 'search': if (activeTab) setFinding(true); break;
+      case 'search': if (activeTab) { setFinding(true); askFind(); } break;
       case 'files': toggleFiles(); break;
       case 'fontUp': update(current => ({ fontSize: Math.min(fontSizes.max, current.fontSize + 1) })); break;
       case 'fontDown': update(current => ({ fontSize: Math.max(fontSizes.min, current.fontSize - 1) })); break;
@@ -458,7 +468,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       />
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div className="term-surface absolute inset-y-0 left-0 bg-(--term-bg)" style={{ right: docked ? filesWidth : 0 }}>
+        <div className="absolute inset-y-0 left-0 bg-(--term-bg)" style={{ right: docked ? filesWidth : 0 }}>
           {state.tabs.map(tab => (
             <TabView
               key={tab.id}
@@ -479,7 +489,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               <Button variant="primary" disabled={!canOpen} onClick={openTab}><Plus size={14} aria-hidden />{t('cmd.newTab')}</Button>
             </div>
           )}
-          {finding && focusedPane && <FindBar pane={focusedPane} onClose={() => { setFinding(false); focusActive(); }} />}
+          {finding && focusedPane && <FindBar pane={focusedPane} focusKey={findAsked} onClose={() => { setFinding(false); focusActive(); }} />}
         </div>
 
         {filesAllowed && filesPhase !== 'closed' && (
