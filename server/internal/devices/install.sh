@@ -391,7 +391,7 @@ EOF
   systemctl stop picus-edge.service >/dev/null 2>&1 || true
   install -m 0755 "$TMP" "$BIN"
 
-  if [ -z "$ALLOW_TERMINAL" ] && ! id -u "$USER_NAME" >/dev/null 2>&1; then
+  if ! id -u "$USER_NAME" >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
   fi
   install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
