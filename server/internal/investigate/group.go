@@ -22,9 +22,9 @@ import (
 )
 
 // One investigation per fault group. Automatic investigations are started for a fault group, not for
-// each of its incidents: one report, on the group's primary incident, after a short wait for the
-// related alerts to arrive. The budget and the concurrency therefore count groups. What happens when
-// an incident joins a group depends on where the group's investigation is:
+// each of its incidents: one report after a short wait for related alerts to arrive. The budget
+// and the concurrency therefore count groups. What happens when an incident joins depends on
+// where the group's investigation is:
 //   - none yet: the group is admitted (enabled, severity by the group's most severe member, not only
 //     flapping members, a model, the hourly budget) and queued to start after the convergence wait;
 //   - waiting or running: nothing is queued; a running one is told about the new member, as data;
@@ -139,6 +139,28 @@ func member(g *incidents.Group, id int64) *incidents.GroupMember {
 	return nil
 }
 
+// investigationTarget is the member a group investigation runs on: the primary while it is going on,
+// else the member that triggered it, else another member going on. A primary still in an earlier
+// round would anchor the investigation to that round's times.
+func investigationTarget(g *incidents.Group, trigger int64) int64 {
+	going := func(id int64) bool {
+		gm := member(g, id)
+		return gm != nil && (gm.Status == incidents.StatusFiring || gm.Status == incidents.StatusAcknowledged)
+	}
+	if going(g.PrimaryID) {
+		return g.PrimaryID
+	}
+	if going(trigger) {
+		return trigger
+	}
+	for _, gm := range g.Members {
+		if going(gm.ID) {
+			return gm.ID
+		}
+	}
+	return g.PrimaryID
+}
+
 // onGroupChange is onChange for an incident opened, reopened or regrouped: it runs inside the
 // transaction that made the change, so it only writes rows and queues jobs.
 func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
@@ -191,7 +213,7 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	}
 	// Nothing ran for the group yet (or only skips): admit the group. A group already decided is not
 	// skipped again row by row: its members say they are covered by the group.
-	return m.admit(ctx, tx, group, len(reports) == 0)
+	return m.admit(ctx, tx, group, inc.ID, len(reports) == 0)
 }
 
 // othersGoingOn says whether a member of the group other than id is still firing or acknowledged.
@@ -219,9 +241,9 @@ func activeSeverity(g *incidents.Group) string {
 	return severity
 }
 
-// admit decides whether the group is investigated automatically now: queued on its primary after the
-// convergence wait, or skipped with why (written only when recordSkip).
-func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, recordSkip bool) error {
+// admit decides whether the group is investigated automatically now: queued after the convergence
+// wait, or skipped with why (written only when recordSkip).
+func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, recordSkip bool) error {
 	settings, err := loadSettings(ctx, tx)
 	if err != nil {
 		return err
@@ -254,7 +276,7 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, r
 			skip.reasonCode, skip.reason = "storm", fmt.Sprintf("最近一小时自动调查已达 %d 次上限，所以没有自动调查。需要时可以点「发起调查」", settings.MaxPerHour)
 			break
 		}
-		_, err = m.queueGroup(ctx, tx, group, "auto", nil)
+		_, err = m.queueGroup(ctx, tx, group, trigger, "auto", nil)
 		return err
 	}
 	if !recordSkip {
@@ -275,10 +297,10 @@ func (m *Module) wait(group *incidents.Group) time.Duration {
 	return m.convergence
 }
 
-// queueGroup queues an investigation of the group's primary to start after the convergence wait;
-// queued is false when the primary already has one waiting or running (a person's, which then covers
-// the group). The insert must not fail on that: it runs in the incident's transaction.
-func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger string, params map[string]any) (queued bool, err error) {
+// queueGroup queues a group investigation to start after the convergence wait. It returns false
+// when the target already has one waiting or running (a person's, which then covers the group).
+// The insert must not fail on that: it runs in the incident's transaction.
+func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, kind string, params map[string]any) (queued bool, err error) {
 	at := time.Now().Add(m.wait(group))
 	if params == nil {
 		params = map[string]any{}
@@ -289,7 +311,7 @@ func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Gro
 	err = tx.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, language, retry_at, reason_params, group_id)
 		VALUES ($1, $2, 'queued', $3, $4, $5, $6, $7)
 		ON CONFLICT (incident_id) WHERE status IN ('queued', 'investigating') DO NOTHING RETURNING id`,
-		group.PrimaryID, trigger, reasonConverging, m.language, at, string(encoded), group.ID).Scan(&id)
+		investigationTarget(group, trigger), kind, reasonConverging, m.language, at, string(encoded), group.ID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -355,7 +377,7 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if settings, err = loadSettings(ctx, tx); err != nil || settings.UsedThisHour >= settings.MaxPerHour {
 		return false, err
 	}
-	return m.queueGroup(ctx, tx, group, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": inc.ID})
+	return m.queueGroup(ctx, tx, group, inc.ID, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": inc.ID})
 }
 
 // over says whether what an automatic investigation would look at has ended: the incident, or, for
@@ -424,7 +446,15 @@ func memberLine(g *incidents.Group, gm incidents.GroupMember, loc *time.Location
 	} else if gm.Service != "" {
 		fmt.Fprintf(&b, "，服务 %s", gm.Service)
 	}
-	fmt.Fprintf(&b, "，开始 %s）", gm.StartedAt.In(loc).Format(time.RFC3339))
+	started := gm.StartedAt
+	if gm.EpisodeStartedAt != nil {
+		started = *gm.EpisodeStartedAt
+	}
+	fmt.Fprintf(&b, "，开始 %s", started.In(loc).Format(time.RFC3339))
+	if gm.ResolvedAt != nil {
+		fmt.Fprintf(&b, "，恢复 %s", gm.ResolvedAt.In(loc).Format(time.RFC3339))
+	}
+	b.WriteString("）")
 	if gm.ID == g.PrimaryID {
 		b.WriteString("［主事件］")
 	}
