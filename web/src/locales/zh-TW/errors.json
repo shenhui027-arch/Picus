@@ -246,5 +246,9 @@
     "repo_path_excluded": "這個路徑不在來源的收錄範圍內",
     "repo_path_not_found": "該版本沒有這個檔案或目錄",
     "repo_path_invalid": "路徑寫法有誤"
+  },
+  "assets": {
+    "not_found": "資源不存在，可能已從拓撲裡移除",
+    "page_invalid": "頁碼必須是正整數"
   }
 }

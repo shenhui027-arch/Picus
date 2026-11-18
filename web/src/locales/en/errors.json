@@ -246,5 +246,9 @@
     "repo_path_excluded": "This path is outside what the source covers",
     "repo_path_not_found": "No such file or folder at this version",
     "repo_path_invalid": "Invalid path"
+  },
+  "assets": {
+    "not_found": "Resource not found; it may have been removed from the topology",
+    "page_invalid": "Page number must be a positive integer"
   }
 }

@@ -41,6 +41,18 @@ export function BlockError({ message, onRetry }: { message: string; onRetry: () 
   );
 }
 
+/** Shown above a list or detail page whose background refresh failed while the last answer stays on screen. */
+export function StaleStrip({ onRetry }: { onRetry?: () => void }) {
+  const { t } = useTranslation('devices');
+  return (
+    <div role="status" className="ui-reveal flex flex-wrap items-center gap-2.5 rounded-[10px] border border-warn/40 bg-warn-soft px-4 py-2 text-[13px] text-warn">
+      <TriangleAlert size={14} aria-hidden className="shrink-0" />
+      <span className="min-w-0 flex-1">{t('stale')}</span>
+      {onRetry && <Button size="sm" onClick={onRetry}>{t('list.retry')}</Button>}
+    </div>
+  );
+}
+
 /** Data that is not there, said plainly: not an error, and not good news either. */
 export function Missing({ children, className }: { children: ReactNode; className?: string }) {
   return (

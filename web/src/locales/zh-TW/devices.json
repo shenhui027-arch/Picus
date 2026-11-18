@@ -19,7 +19,7 @@
     "more": "+{{count}}",
     "columns": {
       "name": "名稱",
-      "image": "映象",
+      "image": "映像",
       "state": "狀態",
       "started": "啟動時間",
       "ports": "埠"
@@ -96,7 +96,7 @@
     "usage": "資源使用",
     "collected": "採集於 {{ago}}",
     "offlineLast": "Edge 離線，沒有當前資料。最後一次採集在 {{time}}。",
-    "offlineNever": "Edge 離線，沒有當前資料。還沒有采集過資料。",
+    "offlineNever": "Edge 離線，沒有當前資料。還沒有採集過資料。",
     "host": "主機資訊",
     "interfaces": "網絡卡與 IP",
     "disks": "磁碟",
@@ -104,7 +104,8 @@
     "diskAt": "磁碟 {{mountpoint}}",
     "up": "up",
     "down": "down",
-    "open": "開啟詳情頁"
+    "open": "開啟詳情頁",
+    "close": "關閉詳情"
   },
   "summary": {
     "cores_one": "{{count}} 核",
@@ -144,7 +145,7 @@
     "tokenPlaceholder": "{一次性權杖}",
     "commandLabel": "安裝命令",
     "insecureTitle": "這個平台現在通過 HTTP 提供",
-    "insecureBody": "Edge 的憑據和上報的資料會明文傳輸，同一網路裡的人可以冒充這台機器。只應在可信內網裡使用，正式使用請先配置 HTTPS。",
+    "insecureBody": "Edge 的憑據和上報的資料會明文傳輸，同一網路裡的人可以冒充這台機器。只應在可信內網裡使用，正式使用請先設定 HTTPS。",
     "tokenNote": "權杖僅可使用一次，{{time}} 前有效，離開頁面後不再顯示。",
     "copyFailed": "瀏覽器不允許自動複製，請手動選中上面的命令複製。",
     "adminOnly": "只有管理員可以接入新機器",
@@ -160,7 +161,7 @@
     "grants": {
       "toggle": "授權範圍（可選）",
       "actions": "允許執行經審批的動作",
-      "actionsHint": "預設不開，Edge 只讀。開了也只執行在平台上經另一位維運批准的動作，且只限下面列出的服務和目錄。",
+      "actionsHint": "預設不開，Edge 唯讀。開了也只執行在平台上經另一位維運批准的動作，且只限下面列出的服務和目錄。",
       "units": "可重啟的服務",
       "unitsHint": "逗號分隔，末尾 * 為通配（如 app-*）。安裝指令碼會用 polkit 只放行這些服務的重啟。",
       "cleanDirs": "可清理的目錄",
@@ -171,12 +172,16 @@
       "unitsForbidden": "不允許重啟「{{item}}」",
       "cleanDirsFormat": "「{{item}}」不是規範的絕對路徑",
       "certTargetsFormat": "「{{item}}」應為 host:port",
+      "certTargetsShort": "證書巡檢",
       "actionsShort": "動作",
       "terminal": "允許遠端終端",
       "terminalShort": "終端",
       "terminalConsequence": "經平台審批的人可以在這台機器上以該使用者執行任意命令。",
       "terminalUser": "終端使用者",
       "terminalUserHint": "shell 以這個系統使用者執行。root 或等同 root 的組需要另外開啟右側的開關。",
+      "terminalUserFormat": "不是合法的系統使用者名稱",
+      "terminalUserReserved": "不能使用 picus-edge",
+      "terminalUserRoot": "使用 root 需要開啟「允許 root」",
       "userPlaceholder": "{使用者}",
       "upload": "允許上傳",
       "download": "允許下載",
@@ -187,7 +192,8 @@
       "containersConsequence": "Edge 能存取容器執行時：對 Docker 來說等同 root。",
       "socket": "容器執行時套接字",
       "socketHint": "留空時依次查詢 Docker、Podman、containerd、k3s、CRI-O 的常見位置。",
-      "socketPlaceholder": "自動查詢"
+      "socketPlaceholder": "自動查詢",
+      "socketFormat": "需填寫規範的絕對路徑"
     },
     "kube": {
       "nodes": "節點數上限",
@@ -196,7 +202,8 @@
       "socketHint": "填了才採集容器，也就等於讓 Edge 能存取該執行時。",
       "commandLabel": "Kubernetes 安裝命令",
       "generate": "生成權杖",
-      "tokenNote": "權杖可用 {{count}} 次，{{time}} 前有效，離開頁面後不再顯示。",
+      "tokenNote_one": "權杖可用 {{count}} 次，{{time}} 前有效，離開頁面後不再顯示。",
+      "tokenNote_other": "權杖可用 {{count}} 次，{{time}} 前有效，離開頁面後不再顯示。",
       "privilegeTitle": "這個 DaemonSet 等同於節點的 root 權限",
       "privilegeBody": "Pod 以 root 執行在節點的網路和程序名稱空間裡。",
       "download": "下載清單",
@@ -204,6 +211,7 @@
       "token": "權杖",
       "copyToken": "複製權杖",
       "tokenCopied": "權杖已複製",
+      "copyTokenFailed": "瀏覽器不允許自動複製，請手動選中上面的權杖複製。",
       "tokenHint": "執行第二條命令後貼上權杖，再按 Ctrl+D。",
       "socketConsequence": "等於讓 Edge 能存取該節點的容器執行時：對 Docker 來說等同 root。"
     },
@@ -246,7 +254,9 @@
     "token_uses_invalid": "可用次數必須在 1 到 1000 之間",
     "token_ttl_invalid": "有效期必須在 1 到 720 小時之間，一次性權杖不能超過 1 小時",
     "token_not_found": "權杖不存在，可能已用完、過期或已被撤銷",
-    "daemonset_not_configured": "平台還沒有配置 Edge 映象和公開地址，請先在 application.yaml 裡設定 server.public_url 和 edge.image",
+    "daemonset_not_configured": "平台還沒有設定 Edge 映像和公開位址，請先在 application.yaml 裡設定 server.public_url 和 edge.image",
+    "daemonset_server_invalid": "平台公開地址（server.public_url）必須是 http:// 或 https:// 地址",
+    "daemonset_image_invalid": "Edge 映像名（edge.image）不合法",
     "daemonset_namespace_invalid": "名稱空間名不合法",
     "daemonset_socket_invalid": "套接字路徑不合法"
   },
@@ -258,6 +268,8 @@
     "refresh": "重新整理"
   },
   "metrics": {
+    "groupTitle": "指標",
+    "datasources": "資料來源設定",
     "title": "主機指標",
     "containers": "容器指標",
     "processes": "程序指標",
@@ -384,7 +396,7 @@
     "livenessReason": {
       "host_unmanaged": "所在主機沒有裝 Edge，看不到它的監聽埠",
       "edge_stale": "所在主機的 Edge 已經一段時間沒有上報",
-      "listeners_missing": "Edge 上報的監聽端口裡沒有它",
+      "listeners_missing": "Edge 上報的監聽埠裡沒有它",
       "listeners_truncated": "監聽埠太多，Edge 只上報了一部分",
       "loopback_only": "只監聽本機迴環地址",
       "edge_unavailable": "讀不到所在主機的 Edge 資料",
@@ -472,7 +484,7 @@
     "runsOn": "執行位置",
     "noHost": "沒有來源說明它執行在哪台主機上",
     "noManagedHost": "它執行的主機都沒有裝 Edge，沒有可對應的變更",
-    "changesHint": "它執行的主機上的變更（動作、配置、終端時間窗）。",
+    "changesHint": "它執行的主機上的變更（動作、設定、終端時間窗）。",
     "jump": {
       "logs": "日誌",
       "traces": "呼叫鏈",

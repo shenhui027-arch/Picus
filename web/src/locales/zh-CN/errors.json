@@ -246,5 +246,9 @@
     "repo_path_excluded": "这个路径不在来源的收录范围内",
     "repo_path_not_found": "该版本没有这个文件或目录",
     "repo_path_invalid": "路径写法有误"
+  },
+  "assets": {
+    "not_found": "资源不存在，可能已从拓扑里移除",
+    "page_invalid": "页码必须是正整数"
   }
 }

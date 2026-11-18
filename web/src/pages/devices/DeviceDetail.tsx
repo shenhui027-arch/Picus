@@ -1,7 +1,9 @@
+import { X } from 'lucide-react';
+import type { Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { usePageSubject } from '../../lib/assistantDock';
-import { AskAssistant } from '../../ui';
+import { AskAssistant, IconButton } from '../../ui';
 import { useCanOperate } from '../actions/parts';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import type { Device } from './api';
@@ -10,23 +12,42 @@ import { DisksSection, EdgeGrantsSection, HostFactsSection, hostSummary, Interfa
 import { DeviceStatus } from './status';
 
 /** The panel beside the table: resources, host facts, network interfaces and disks of one device, and the way to its own page. */
-export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { device: Device; now: string; timezone: string | undefined; isAdmin: boolean; onRemoved: () => void }) {
+export function DeviceDetail({
+  ref,
+  device,
+  now,
+  timezone,
+  isAdmin,
+  onClose,
+  onRemoved,
+}: {
+  ref?: Ref<HTMLElement>;
+  device: Device;
+  now: string;
+  timezone: string | undefined;
+  isAdmin: boolean;
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
   const { t } = useTranslation('devices');
   const canOperate = useCanOperate();
   const subject = { kind: 'device' as const, id: String(device.id), name: device.name };
   usePageSubject(subject);
   return (
-    <aside aria-label={t('detail.label', { name: device.name })} className="ui-reveal flex flex-1 basis-[340px] flex-col gap-3.5 rounded-lg border border-line bg-panel p-4">
+    <aside ref={ref} aria-label={t('detail.label', { name: device.name })} className="ui-swap flex min-w-0 flex-1 basis-[340px] scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4">
       <div className="flex flex-col gap-2">
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
+        <div className="flex items-start gap-1.5">
+          <div className="min-w-0 flex-1 pr-1">
             <h2 className="break-all font-mono text-base font-semibold leading-6">{device.name}</h2>
             <span className="text-[13px] leading-5 text-muted">{hostSummary(device, t)}</span>
           </div>
           <AskAssistant subject={subject} />
-          <Link to={`/devices/hosts/${device.id}`} className="motion-fast inline-flex min-h-7 shrink-0 items-center rounded-md px-1 text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">
+          <Link to={`/devices/hosts/${device.id}`} className="motion-fast inline-flex min-h-7 shrink-0 items-center rounded-md px-1.5 text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">
             {t('detail.open')}
           </Link>
+          <IconButton label={t('detail.close')} onClick={onClose}>
+            <X size={15} aria-hidden />
+          </IconButton>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <DeviceStatus device={device} />
@@ -40,7 +61,7 @@ export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { de
       <InterfacesSection device={device} />
       <ContainersPanel deviceId={device.id} timezone={timezone} />
       <DisksSection device={device} />
-      {isAdmin && <RemoveDevice key={device.id} device={device} onRemoved={onRemoved} />}
+      {isAdmin && <RemoveDevice device={device} onRemoved={onRemoved} />}
     </aside>
   );
 }

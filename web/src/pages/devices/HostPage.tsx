@@ -1,16 +1,20 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
+import { api } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { AskAssistant, Button, EmptyState, IconButton, Page } from '../../ui';
+import { AskAssistant, Button, buttonClass, EmptyState, IconButton, Page, Panel } from '../../ui';
+import { cx } from '../../ui/cx';
 import { useCanOperate } from '../actions/parts';
 import { ChangesPanel } from '../home/ChangesPanel';
 import { rangeToIso, TimeRangePicker, useTimeRange } from '../telemetry/common';
+import { coverageQuery, type Coverage } from '../telemetry/metricsApi';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import { useDevices, useHostChanges, type Device } from './api';
-import { Crumbs } from './blocks';
+import { Crumbs, StaleStrip } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { HostLogs } from './HostLogs';
 import { DeviceMetrics } from './HostMetrics';
@@ -29,7 +33,7 @@ export function HostPage() {
   const devices = useDevices();
   const device = devices.data?.items.find(item => item.id === id);
 
-  if (device && devices.data) return <Host key={device.id} device={device} now={devices.data.now} />;
+  if (device && devices.data) return <Host key={device.id} device={device} now={devices.data.now} stale={devices.isError} onRetryDevices={() => void devices.refetch()} />;
   return (
     <Page>
       <Crumbs items={[{ label: t('title'), to: '/devices' }, { label: t('tabs.hosts'), to: '/devices' }]} />
@@ -42,21 +46,30 @@ export function HostPage() {
           </div>
         </div>
       ) : devices.isError && !devices.data ? (
-        <EmptyState tone="bad" title={t('list.loadFailed', { reason: devices.error.message })} action={<Button onClick={() => void devices.refetch()}>{t('list.retry')}</Button>} />
+        <Panel>
+          <EmptyState tone="bad" title={t('list.loadFailed', { reason: devices.error.message })} action={<Button size="sm" onClick={() => void devices.refetch()}>{t('list.retry')}</Button>} />
+        </Panel>
       ) : (
-        <EmptyState title={t('host.notFound')} action={<Link to="/devices" className="text-[13px] font-semibold text-accent-fg hover:text-accent-text">{t('host.backToList')}</Link>} />
+        <Panel>
+          <EmptyState title={t('host.notFound')} action={<Link to="/devices" className={buttonClass()}>{t('host.backToList')}</Link>} />
+        </Panel>
       )}
     </Page>
   );
 }
 
-function Host({ device, now }: { device: Device; now: string }) {
+function Host({ device, now, stale, onRetryDevices }: { device: Device; now: string; stale: boolean; onRetryDevices: () => void }) {
   const { t } = useTranslation('devices');
   const navigate = useNavigate();
+  const client = useQueryClient();
   const isAdmin = useMe().data?.role === 'admin';
   const canOperate = useCanOperate();
   const timezone = useSystemInfo().data?.site.timezone;
   const { range, seconds, setSeconds, refresh } = useTimeRange();
+  const [refreshing, setRefreshing] = useState(false);
+  const spinTimer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(spinTimer.current), []);
+
   const changes = useHostChanges(device.id);
   const host = hostNameOf(device);
   const iso = useMemo(() => rangeToIso(range), [range]);
@@ -64,6 +77,35 @@ function Host({ device, now }: { device: Device; now: string }) {
   usePageSubject(subject);
   const here = `/devices/hosts/${device.id}`;
   const summary = hostSummary(device, t);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    window.clearTimeout(spinTimer.current);
+    refresh();
+    const cachedCaps = client.getQueryData<Coverage>(coverageQuery.queryKey);
+    const reprobe = isAdmin && (!cachedCaps || Boolean(cachedCaps.error));
+    const probeTask = reprobe
+      ? api<Coverage>('/telemetry/capabilities/refresh', { method: 'POST' })
+          .then(async caps => {
+            await client.cancelQueries({ queryKey: coverageQuery.queryKey });
+            client.setQueryData(coverageQuery.queryKey, caps);
+            await client.invalidateQueries({ queryKey: ['telemetry', 'metrics', 'panels'] });
+          })
+          .catch(() => undefined)
+      : Promise.resolve();
+    await Promise.all([
+      probeTask,
+      client.refetchQueries({
+        type: 'active',
+        predicate: ({ queryKey: k }) =>
+          k[0] === 'devices' ||
+          k[0] === 'assets' ||
+          k[0] === 'restarts' ||
+          (k[0] === 'telemetry' && !(reprobe && k[1] === 'capabilities')),
+      }),
+    ]);
+    spinTimer.current = window.setTimeout(() => setRefreshing(false), 500);
+  };
 
   return (
     <Page>
@@ -82,20 +124,22 @@ function Host({ device, now }: { device: Device; now: string }) {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <TimeRangePicker seconds={seconds} onChange={setSeconds} />
-            <IconButton label={t('host.refresh')} onClick={refresh}><RotateCw size={15} aria-hidden /></IconButton>
+            <IconButton label={t('host.refresh')} onClick={() => void handleRefresh()} className="size-8 border border-line bg-panel">
+              <RotateCw size={15} aria-hidden className={cx(refreshing && 'animate-spin text-accent-fg')} />
+            </IconButton>
             {canOperate && <RequestTerminal device={device} />}
           </div>
         </header>
       </div>
+
+      {stale && <StaleStrip onRetry={onRetryDevices} />}
 
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
           <DeviceMetrics deviceId={device.id} range={range} />
           <HostLogs host={host} range={range} seconds={seconds} />
           <HostWorkloads deviceId={device.id} />
-          <div className={`${card} px-4 py-3.5`}>
-            <ContainersPanel deviceId={device.id} timezone={timezone} />
-          </div>
+          <ContainersPanel deviceId={device.id} timezone={timezone} variant="panel" />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <RelatedIncidents path={`hosts/${device.id}`} scope="host" />

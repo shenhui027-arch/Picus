@@ -72,6 +72,8 @@ export function UsageSection({ device, now, timezone }: { device: Device; now: s
           <UsageRow label={metrics.disk_mountpoint ? t('detail.diskAt', { mountpoint: metrics.disk_mountpoint }) : t('columns.disk')} percent={metrics.disk_percent} />
           <span className="text-xs text-dim">{t('detail.collected', { ago: formatAgo(metrics.at, now) })}</span>
         </>
+      ) : device.status === 'online' ? (
+        <p className="text-[13px] leading-5 text-muted">{t('status.waiting')}</p>
       ) : (
         <p className="text-[13px] leading-5 text-muted">
           {device.metrics ? t('detail.offlineLast', { time: formatAt(device.metrics.at, timezone) }) : t('detail.offlineNever')}
@@ -87,13 +89,14 @@ export function HostFactsSection({ device, timezone }: { device: Device; timezon
   const at = (iso: string) => formatAt(iso, timezone);
   const missing = t('values.missing');
   const platform = [facts.platform, facts.platform_version].filter(Boolean).join(' ');
+  const hasBootTime = Boolean(facts.boot_time) && !facts.boot_time.startsWith('0001-') && Date.parse(facts.boot_time) > 0;
   const info: [string, string][] = [
     [t('info.os'), platform || facts.os || missing],
     [t('info.kernel'), facts.kernel_version || missing],
     [t('info.arch'), facts.arch || missing],
     [t('info.cpuModel'), facts.cpu_model || missing],
     [t('info.memory'), facts.memory_bytes > 0 ? formatBytes(facts.memory_bytes) : missing],
-    [t('info.bootTime'), facts.boot_time ? at(facts.boot_time) : missing],
+    [t('info.bootTime'), hasBootTime ? at(facts.boot_time) : missing],
     [t('info.enrolledAt'), at(device.enrolled_at)],
     [t('info.lastSeen'), device.last_seen_at ? at(device.last_seen_at) : t('values.never')],
   ];
@@ -140,21 +143,23 @@ export function DisksSection({ device }: { device: Device }) {
   return (
     <Section title={t('detail.disks')}>
       {disks.length === 0 ? <p className="text-[13px] text-dim">{t('values.missing')}</p> : (
-        <table aria-label={t('detail.disks')} className="w-full text-left text-[13px] leading-5">
-          <thead className="text-xs text-dim">
-            <tr><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.mountpoint')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.device')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.fstype')}</th><th scope="col" className="pb-1 text-right font-medium">{t('diskColumns.total')}</th></tr>
-          </thead>
-          <tbody>
-            {disks.map(disk => (
-              <tr key={`${disk.mountpoint}:${disk.device}`} className="border-t border-panel-2">
-                <td className="py-1 pr-2 font-mono text-xs">{disk.mountpoint}</td>
-                <td className="break-all py-1 pr-2 font-mono text-xs text-muted">{disk.device}</td>
-                <td className="py-1 pr-2 text-muted">{disk.fstype}</td>
-                <td className="py-1 text-right tabular-nums">{formatBytes(disk.total_bytes)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table aria-label={t('detail.disks')} className="w-full text-left text-[13px] leading-5">
+            <thead className="text-xs text-dim">
+              <tr><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.mountpoint')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.device')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.fstype')}</th><th scope="col" className="pb-1 text-right font-medium">{t('diskColumns.total')}</th></tr>
+            </thead>
+            <tbody>
+              {disks.map(disk => (
+                <tr key={`${disk.mountpoint}:${disk.device}`} className="border-t border-panel-2">
+                  <td className="py-1 pr-2 font-mono text-xs">{disk.mountpoint}</td>
+                  <td className="break-all py-1 pr-2 font-mono text-xs text-muted">{disk.device}</td>
+                  <td className="py-1 pr-2 text-muted">{disk.fstype}</td>
+                  <td className="py-1 text-right tabular-nums">{formatBytes(disk.total_bytes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </Section>
   );

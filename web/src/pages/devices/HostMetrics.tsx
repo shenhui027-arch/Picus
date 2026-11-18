@@ -1,11 +1,15 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChartLine } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { HomePanel } from '../home/parts';
+import { Link } from 'react-router';
+import { api } from '../../lib/api';
+import { errorText } from '../../lib/api';
+import { useMe } from '../../lib/session';
+import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
-import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type MetricObject, type MetricPanel, type Unshown } from '../telemetry/metricsApi';
+import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type Coverage, type MetricObject, type MetricPanel, type Unshown } from '../telemetry/metricsApi';
 import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
 import { BlockError, IconLink, Missing } from './blocks';
 
@@ -49,7 +53,7 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
  * `unshown` says why it cannot be (the source has no such metrics, or the object is not found there).
  */
 export function ObjectMetrics({ object, title, target, range, onRetry }: { object: MetricObject; title: string; target: { sel: string } | { unshown: Unshown } | undefined; range: TimeRange; onRetry: () => void }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'telemetry']);
   const panels = useQuery(panelsQuery(object));
   const items = (panels.data?.items ?? []).filter(panel => object !== 'host' || hostPanels.includes(panel.id))
     .sort((a, b) => (object === 'host' ? hostPanels.indexOf(a.id) - hostPanels.indexOf(b.id) : 0));
@@ -80,11 +84,46 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
 
 /** A machine's host, container and process charts, each from what the metrics source holds for it. */
 export function DeviceMetrics({ deviceId, range }: { deviceId: number; range: TimeRange }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'telemetry']);
+  const isAdmin = useMe().data?.role === 'admin';
+  const client = useQueryClient();
   const coverage = useQuery(coverageQuery);
-  const retry = () => void coverage.refetch();
+  const refreshCaps = useMutation({
+    mutationFn: () => api<Coverage>('/telemetry/capabilities/refresh', { method: 'POST' }),
+    onSuccess: async caps => {
+      await client.cancelQueries({ queryKey: coverageQuery.queryKey });
+      client.setQueryData(coverageQuery.queryKey, caps);
+      void client.invalidateQueries({ queryKey: ['telemetry', 'metrics', 'panels'] });
+    },
+  });
+  const retry = () => {
+    if (isAdmin) refreshCaps.mutate();
+    else void coverage.refetch();
+  };
+
+  if (coverage.isPending && !coverage.data) {
+    return (
+      <HomePanel title={t('metrics.groupTitle')}>
+        <div role="status" aria-label={t('common:loading')} className="grid grid-cols-1 gap-3 p-3.5 @[620px]:grid-cols-2">
+          {[0, 1].map(i => <span key={i} aria-hidden className="ui-skeleton h-[190px] rounded-lg" />)}
+        </div>
+      </HomePanel>
+    );
+  }
+  if ((coverage.isError && !coverage.data) || Boolean(coverage.data?.error)) {
+    const message = coverage.isError && !coverage.data ? errorMessage(coverage.error) : errorText(coverage.data?.error_code, coverage.data?.error_params, coverage.data?.error ?? t('metrics.unshown.failed'));
+    return (
+      <HomePanel
+        title={t('metrics.groupTitle')}
+        action={isAdmin ? <Link to="/settings/datasources" className={panelLink}>{t('metrics.datasources')}</Link> : undefined}
+      >
+        <BlockError message={message} onRetry={retry} />
+      </HomePanel>
+    );
+  }
+
   const target = (object: 'host' | 'container' | 'process') =>
-    coverage.data ? deviceSelector(coverage.data, deviceId, object) : coverage.isError ? { unshown: 'failed' as const } : undefined;
+    coverage.data ? deviceSelector(coverage.data, deviceId, object) : { unshown: 'failed' as const };
   return (
     <>
       <ObjectMetrics object="host" title={t('metrics.title')} target={target('host')} range={range} onRetry={retry} />

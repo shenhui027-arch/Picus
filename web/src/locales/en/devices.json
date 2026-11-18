@@ -104,7 +104,8 @@
     "diskAt": "Disk {{mountpoint}}",
     "up": "up",
     "down": "down",
-    "open": "Open page"
+    "open": "Open page",
+    "close": "Close details"
   },
   "summary": {
     "cores_one": "{{count}} core",
@@ -171,12 +172,16 @@
       "unitsForbidden": "“{{item}}” cannot be allowed to restart",
       "cleanDirsFormat": "“{{item}}” is not a canonical absolute path",
       "certTargetsFormat": "“{{item}}” should be host:port",
+      "certTargetsShort": "Cert check",
       "actionsShort": "Actions",
       "terminal": "Allow remote terminal",
       "terminalShort": "Terminal",
       "terminalConsequence": "Anyone approved on the platform can run any command on this machine as this user.",
       "terminalUser": "Terminal user",
       "terminalUserHint": "The shell runs as this system user. Root, or a group as good as root, also needs the switch on the right.",
+      "terminalUserFormat": "Not a valid system username",
+      "terminalUserReserved": "Cannot be picus-edge",
+      "terminalUserRoot": "Turn on “Allow root” to use root",
       "userPlaceholder": "{user}",
       "upload": "Allow upload",
       "download": "Allow download",
@@ -187,7 +192,8 @@
       "containersConsequence": "The Edge can use the container runtime: for Docker that is root.",
       "socket": "Container runtime socket",
       "socketHint": "Left empty, the usual places of Docker, Podman, containerd, k3s and CRI-O are tried in turn.",
-      "socketPlaceholder": "Find automatically"
+      "socketPlaceholder": "Find automatically",
+      "socketFormat": "Enter a canonical absolute path"
     },
     "kube": {
       "nodes": "Max nodes",
@@ -196,7 +202,8 @@
       "socketHint": "Containers are collected only when this is set, which also gives the Edge access to that runtime.",
       "commandLabel": "Kubernetes install command",
       "generate": "Generate token",
-      "tokenNote": "The token works {{count}} times and is valid until {{time}}. It won't be shown again after you leave this page.",
+      "tokenNote_one": "The token works once and is valid until {{time}}. It won't be shown again after you leave this page.",
+      "tokenNote_other": "The token works {{count}} times and is valid until {{time}}. It won't be shown again after you leave this page.",
       "privilegeTitle": "This DaemonSet is equivalent to root on the node",
       "privilegeBody": "The Pod runs as root in the node's network and process namespaces.",
       "download": "Download manifest",
@@ -204,6 +211,7 @@
       "token": "Token",
       "copyToken": "Copy token",
       "tokenCopied": "Token copied",
+      "copyTokenFailed": "Your browser blocked copying. Select the token above and copy it manually.",
       "tokenHint": "After running the second command, paste the token and press Ctrl+D.",
       "socketConsequence": "This lets the Edge use the node's container runtime: for Docker that is root."
     },
@@ -247,6 +255,8 @@
     "token_ttl_invalid": "Lifetime must be 1 to 720 hours, and a one-time token at most 1 hour",
     "token_not_found": "Token not found; it may be used up, expired or already revoked",
     "daemonset_not_configured": "The platform has no Edge image or public address yet. Set server.public_url and edge.image in application.yaml first",
+    "daemonset_server_invalid": "The public address (server.public_url) must start with http:// or https://",
+    "daemonset_image_invalid": "Invalid Edge image reference (edge.image)",
     "daemonset_namespace_invalid": "Invalid namespace name",
     "daemonset_socket_invalid": "Invalid socket path"
   },
@@ -258,6 +268,8 @@
     "refresh": "Refresh"
   },
   "metrics": {
+    "groupTitle": "Metrics",
+    "datasources": "Data sources",
     "title": "Host metrics",
     "containers": "Container metrics",
     "processes": "Process metrics",

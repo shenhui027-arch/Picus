@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSystemInfo } from '../../lib/session';
-import { Button, ConfirmDialog, Panel, Table, TBody, Td, Th, THead, toast, Tr } from '../../ui';
+import { Button, ConfirmDialog, EmptyState, Panel, Table, TBody, Td, Th, THead, toast, Tr } from '../../ui';
 import { usePendingTokens, useRevokeEnrollmentToken, type PendingToken } from './api';
 import { formatAt } from './format';
 
 /** The tokens that can still enroll a machine, each revocable. Shown to admins only, and only while there are any. */
-export function EnrollmentTokens() {
+export function EnrollmentTokens({ onRevoked }: { onRevoked?: (id: number) => void }) {
   const { t } = useTranslation('devices', { keyPrefix: 'edge.tokens' });
+  const { t: td } = useTranslation('devices');
   const info = useSystemInfo();
   const tokens = usePendingTokens(true);
   const revoke = useRevokeEnrollmentToken();
@@ -15,7 +16,13 @@ export function EnrollmentTokens() {
   const timezone = info.data?.site.timezone;
   const items = tokens.data?.items ?? [];
 
-  if (tokens.isError && !tokens.data) return <p role="alert" className="text-[13px] text-bad">{t('loadFailed', { reason: tokens.error.message })}</p>;
+  if (tokens.isError && !tokens.data) {
+    return (
+      <Panel title={t('title')}>
+        <EmptyState tone="bad" title={t('loadFailed', { reason: tokens.error.message })} action={<Button size="sm" onClick={() => void tokens.refetch()}>{td('list.retry')}</Button>} />
+      </Panel>
+    );
+  }
   if (items.length === 0) return null;
 
   return (
@@ -50,7 +57,11 @@ export function EnrollmentTokens() {
         title={t('revokeTitle')}
         confirm={revoke.isPending ? t('revokePending') : t('revokeConfirm')}
         pending={revoke.isPending}
-        onConfirm={() => target && revoke.mutate(target.id, { onSuccess: () => { setTarget(null); toast({ title: t('revoked'), tone: 'ok' }); } })}
+        onConfirm={() => {
+          if (!target) return;
+          const id = target.id;
+          revoke.mutate(id, { onSuccess: () => { setTarget(null); onRevoked?.(id); toast({ title: t('revoked'), tone: 'ok' }); } });
+        }}
       >
         {t('revokeConsequence')}
         {revoke.isError && <span role="alert" className="mt-2 block text-bad">{revoke.error.message}</span>}
