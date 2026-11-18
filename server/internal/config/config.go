@@ -43,6 +43,7 @@ type Config struct {
 	Features      Features      `yaml:"features"`
 	Deploy        Deploy        `yaml:"deploy"`
 	Restarts      Restarts      `yaml:"restarts"`
+	Approval      Approval      `yaml:"approval"`
 
 	// Fixed by the platform image, not read from the file.
 	Listen  string `yaml:"-"` // address the HTTP server binds to
@@ -164,6 +165,12 @@ type RestartIncident struct {
 
 // Remote terminal: a session ends after IdleTimeout without keystrokes, its recording keeps at most
 // RecordingMaxMB of output and is deleted RecordingRetentionDays days after the session ended.
+// Approval is who may decide a request. AllowSelfApproval lets the requester (or the author of the
+// workflow that proposed it) decide it too, for a site with one operator; off by default.
+type Approval struct {
+	AllowSelfApproval bool `yaml:"allow_self_approval"`
+}
+
 type Terminal struct {
 	IdleTimeout            time.Duration `yaml:"idle_timeout"`
 	RecordingMaxMB         int           `yaml:"recording_max_mb"`

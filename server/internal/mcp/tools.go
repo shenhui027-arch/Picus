@@ -107,6 +107,10 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 // past maxToolDefinitionBytes it and every later one of its kind are left out. omitted counts the tools left
 // out per server id (GET /servers shows it as omitted_tools).
 func (m *Module) external(ctx context.Context) (read []agent.Tool, write []writeTool, omitted map[int64]int, err error) {
+	approver := "另一位"
+	if settings, ok := m.approvals.(interface{ SelfApprovalAllowed() bool }); ok && settings.SelfApprovalAllowed() {
+		approver = "一位"
+	}
 	omitted = map[int64]int{}
 	rows, err := m.pool.Query(ctx,
 		`SELECT s.id, s.name, t.id, t.name, t.description, t.input_schema, t.kind
@@ -143,7 +147,7 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 		t.ReadOnly = kind != "write" && !m.opts.SerialReads
 		if kind == "write" {
 			t.MinRole = "operator"
-			t.Description = fmt.Sprintf("来自外部 MCP 服务「%s」的写工具。调用它不会执行任何东西，只会生成一张待审批单；另一位有权限的人在审批页批准后，平台才按这次的参数执行一次。提出之后要告诉用户：尚未执行，正在等待审批。%s", server, description)
+			t.Description = fmt.Sprintf("来自外部 MCP 服务「%s」的写工具。调用它不会执行任何东西，只会生成一张待审批单；%s有权限的人在审批页批准后，平台才按这次的参数执行一次。提出之后要告诉用户：尚未执行，正在等待审批。%s", server, approver, description)
 			t.Run = nil
 			t.Brief = agent.BriefOf("写工具（生成待审批单）：" + agent.BriefOf(description))
 		}
