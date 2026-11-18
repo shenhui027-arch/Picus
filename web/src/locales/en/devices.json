@@ -225,7 +225,12 @@
     "methods": {
       "label": "Install method",
       "host": "Host",
-      "kubernetes": "Kubernetes"
+      "kubernetes": "Kubernetes",
+      "upgrade": "Upgrade"
+    },
+    "upgrade": {
+      "commandLabel": "Edge upgrade command",
+      "recommended": "The platform recommends Edge {{version}}. Run it on an enrolled host; credential and grants stay, and a failed upgrade rolls back."
     }
   },
   "errors": {

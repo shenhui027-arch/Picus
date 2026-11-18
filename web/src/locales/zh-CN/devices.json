@@ -225,7 +225,12 @@
     "methods": {
       "label": "接入方式",
       "host": "主机",
-      "kubernetes": "Kubernetes"
+      "kubernetes": "Kubernetes",
+      "upgrade": "升级"
+    },
+    "upgrade": {
+      "commandLabel": "Edge 升级命令",
+      "recommended": "平台推荐 Edge {{version}}。在已接入的主机上运行，凭据与授权保持不变，失败会自动回滚。"
     }
   },
   "errors": {

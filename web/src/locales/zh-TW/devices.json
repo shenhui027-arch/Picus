@@ -225,7 +225,12 @@
     "methods": {
       "label": "接入方式",
       "host": "主機",
-      "kubernetes": "Kubernetes"
+      "kubernetes": "Kubernetes",
+      "upgrade": "升級"
+    },
+    "upgrade": {
+      "commandLabel": "Edge 升級命令",
+      "recommended": "平台推薦 Edge {{version}}。在已接入的主機上執行，憑據與授權保持不變，失敗會自動回滾。"
     }
   },
   "errors": {
