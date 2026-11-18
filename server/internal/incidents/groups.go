@@ -42,12 +42,13 @@ type Group struct {
 // GroupMember is one incident of a group, and why it is there.
 type GroupMember struct {
 	Incident
-	Source    string    `json:"source"`
-	RelatedTo *int64    `json:"related_to"` // the member it was found related to
-	Score     int       `json:"score"`
-	Reasons   []Reason  `json:"reasons"`
-	JoinedAt  time.Time `json:"joined_at"`
-	Flapping  Flapping  `json:"flapping"`
+	Source           string     `json:"source"`
+	RelatedTo        *int64     `json:"related_to"` // the member it was found related to
+	Score            int        `json:"score"`
+	Reasons          []Reason   `json:"reasons"`
+	JoinedAt         time.Time  `json:"joined_at"`
+	Flapping         Flapping   `json:"flapping"`
+	EpisodeStartedAt *time.Time `json:"episode_started_at,omitempty"`
 }
 
 // GroupLog is one change of a group.
@@ -644,7 +645,8 @@ func (s *Service) loadGroups(ctx context.Context, q db, groupIDs []int64, limit 
 	}); err != nil {
 		return nil, fmt.Errorf("load fault groups: %w", err)
 	}
-	rows, err = q.Query(ctx, `SELECT m.group_id, m.source, m.related_to, m.score, m.reasons, m.joined_at, `+incidentColumns+`
+	rows, err = q.Query(ctx, `SELECT m.group_id, m.source, m.related_to, m.score, m.reasons, m.joined_at,
+		(SELECT e.started_at FROM incident_episodes e WHERE e.incident_id = i.id ORDER BY e.id DESC LIMIT 1), `+incidentColumns+`
 		FROM fault_group_members m JOIN incidents i ON i.id = m.incident_id WHERE m.group_id = ANY($1)
 		ORDER BY m.group_id, i.started_at, i.id`, groupIDs)
 	if err != nil {
@@ -657,7 +659,7 @@ func (s *Service) loadGroups(ctx context.Context, q db, groupIDs []int64, limit 
 		var gid int64
 		var reasons []byte
 		inc, err := scanIncident(rowFunc(func(dest ...any) error {
-			return rows.Scan(append([]any{&gid, &gm.Source, &gm.RelatedTo, &gm.Score, &reasons, &gm.JoinedAt}, dest...)...)
+			return rows.Scan(append([]any{&gid, &gm.Source, &gm.RelatedTo, &gm.Score, &reasons, &gm.JoinedAt, &gm.EpisodeStartedAt}, dest...)...)
 		}))
 		if err != nil {
 			rows.Close()

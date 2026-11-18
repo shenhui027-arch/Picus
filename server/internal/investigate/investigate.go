@@ -312,7 +312,7 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 			return err
 		}
 		if status == http.StatusOK && report.Status == StatusQueued && detail.Group != nil {
-			if err := repoint(ctx, m.pool, report, detail.Group.PrimaryID); err != nil {
+			if err := repoint(ctx, m.pool, report, investigationTarget(detail.Group, report.IncidentID)); err != nil {
 				m.release()
 				return err
 			}
