@@ -1,0 +1,8 @@
+{
+  "version": "1.0.0",
+  "inputs": "sha256:feff5203dd76ddaceffa1439b925c526c25360fa276509838b1dc1b04a0a0534",
+  "binaries": {
+    "linux-amd64": "sha256:4e2fee4017136b2d82d4292af931be482c426f03f090f0cec30483f74731a764",
+    "linux-arm64": "sha256:fec0c7b3216b153d29f7cf28467ac3e6ef6100291bc28e512464b671a4a104e1"
+  }
+}

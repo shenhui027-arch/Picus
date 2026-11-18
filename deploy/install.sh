@@ -21,7 +21,7 @@
 #   start      start and wait until healthy
 #   stop       stop the containers
 #   uninstall  remove the containers (data is kept unless --purge)
-#   bundle     save every image into one file for installing without network access
+#   bundle     save the platform images and the separate Edge OCI index for offline use
 # After installing, <install dir>/install.sh <command> works for all of the above except bundle.
 set -eu
 umask 022
@@ -331,6 +331,7 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
   if [ "$PKG" != "$DIR" ]; then
     put_file "$PKG/install.sh" "$DIR/install.sh"
     put_file "$PKG/application.template.yaml" "$DIR/application.template.yaml"
+    if [ -f "$PKG/EDGE_VERSION" ]; then put_file "$PKG/EDGE_VERSION" "$DIR/EDGE_VERSION"; else rm -f "$DIR/EDGE_VERSION"; fi
     for f in "$PKG"/compose*.yaml; do put_file "$f" "$DIR/${f##*/}"; done
     if [ "$1" = keep ] && [ -d "$DIR/config" ]; then
       diff -r "$PKG/config" "$DIR/config" > /dev/null 2>&1 || say "沿用现有 config（与发布包不同）：$DIR/config"
@@ -674,6 +675,7 @@ cmd_upgrade() {
   [ "$PKG" != "$DIR" ] || die "upgrade 要从新版本的发布包目录运行，而不是安装目录。"
   [ "$PKG" != "$DIR/previous" ] || die "不要从 $DIR/previous 运行 upgrade。要回到升级前的版本，用：sh $DIR/install.sh rollback"
   from=$(installed_version)
+  from_edge=$(head -n 1 "$DIR/EDGE_VERSION" 2> /dev/null || true)
   if [ "$from" = "$VERSION" ]; then
     say "将重新安装 Picus $VERSION（与当前版本相同）。"
   elif ver_ge "$VERSION" "$from"; then
@@ -686,7 +688,11 @@ cmd_upgrade() {
   say "开始前会先把数据库备份到 $DIR/backups。"
   [ -n "$YES" ] || confirm "继续吗？" y
 
-  [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
+  if [ -n "$BUNDLE" ]; then
+    manifest=$(tar -xOzf "$BUNDLE" manifest.json) || die "离线镜像包 $BUNDLE 缺少 Docker 镜像清单。"
+    case $manifest in *picus/picus-edge:*) die "离线镜像包 $BUNDLE 混有 Edge 镜像，请使用单独的平台镜像包。" ;; esac
+    docker load -i "$BUNDLE"
+  fi
   platform_image "$(env_get IMAGE_REGISTRY)"
   # The new version checks application.yaml before anything changes.
   render "$VERSION" "$DIR/.compose.env.next"
@@ -698,7 +704,7 @@ cmd_upgrade() {
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
   mkdir "$DIR/previous.tmp"
-  for f in "$DIR/install.sh" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$ENVF"; do
+  for f in "$DIR/install.sh" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$DIR/EDGE_VERSION" "$ENVF"; do
     [ ! -e "$f" ] || cp -pR "$f" "$DIR/previous.tmp/"
   done
   printf '%s\n' "$from" > "$DIR/previous.tmp/VERSION"
@@ -716,6 +722,9 @@ cmd_upgrade() {
   say ""
   say "Picus 已是 $VERSION。升级前的备份在 $BACKUP_PATH。访问地址：$(access_url)"
   say "如需回到 $from：sh $DIR/install.sh rollback（用上面的备份恢复数据库，升级之后写入的数据会丢失）。"
+  if [ -n "$EDGE_VERSION" ] && ! ver_ge "$from_edge" "$EDGE_VERSION"; then
+    say "本包推荐 Edge $EDGE_VERSION，Edge 需单独升级（见 docs/部署.md）"
+  fi
   config_notice
 }
 
@@ -749,6 +758,7 @@ cmd_rollback() {
   # The application.yaml of before the upgrade: the old version may not know keys added since.
   (umask 077 && put_file "$prev/application.yaml" "$DIR/application.yaml")
   put_file "$prev/.compose.env" "$ENVF"
+  if [ -f "$prev/EDGE_VERSION" ]; then put_file "$prev/EDGE_VERSION" "$DIR/EDGE_VERSION"; else rm -f "$DIR/EDGE_VERSION"; fi
   printf '%s\n' "$to" > "$DIR/VERSION"
   up
   wait_healthy || exit 1
@@ -831,7 +841,7 @@ cmd_uninstall() {
       done
     fi
     rm -rf "$DIR/application.yaml" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
-      "$DIR"/config.bak-* "$DIR/VERSION" "$DIR/previous"
+      "$DIR"/config.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"
   else
     say "将停止并删除 Picus 的容器。数据卷、$DIR/application.yaml 和 $DIR/backups 都会保留。"
@@ -847,6 +857,12 @@ cmd_bundle() {
   need_version
   verify_pkg
   out=${OUTPUT:-picus-$VERSION-images-$(arch).tar.gz}
+  edge_archive=""
+  if [ -n "$EDGE_VERSION" ]; then
+    edge_archive=picus-edge-$EDGE_VERSION-oci.tar
+    [ -f "$PKG/edge/$edge_archive" ] || die "发布包里缺少 edge/$edge_archive，请从完整发布包运行 bundle。"
+    [ "$(basename "$out")" != "$edge_archive" ] || die "平台镜像包不能与 Edge 镜像包同名。"
+  fi
   set -- -f compose.yaml -f compose.release.yaml
   [ -z "$NO_OBS" ] || set -- "$@" -f compose.external-observability.yaml
   # The passwords are placeholders: only the image names are read.
@@ -855,12 +871,9 @@ cmd_bundle() {
   # The platform image is listed once per service that runs it.
   # shellcheck disable=SC2086
   images=$(printf '%s\n' $images | awk '!seen[$0]++')
-  # Nothing here runs the Edge image, but an offline Kubernetes cluster needs it (docs/Edge-Kubernetes.md).
-  images="$images picus/picus-edge:$VERSION"
   for img in $images; do
     case $img in
       "picus/picus:$VERSION") own=picus-$VERSION.tar.gz ;;
-      "picus/picus-edge:$VERSION") own=picus-edge-$VERSION.tar.gz ;;
       *) own="" ;;
     esac
     if [ -n "$own" ] && [ -f "$PKG/images/$own" ]; then
@@ -881,10 +894,18 @@ cmd_bundle() {
   # shellcheck disable=SC2086
   { docker save $images || : > "$CLEANUP/failed"; } | gzip > "$CLEANUP/part"
   [ ! -e "$CLEANUP/failed" ] || die "docker save 失败。"
+  if [ -n "$edge_archive" ]; then
+    cp "$PKG/edge/$edge_archive" "$CLEANUP/$edge_archive"
+    mv "$CLEANUP/$edge_archive" "$(dirname "$out")/$edge_archive"
+  fi
   mv "$CLEANUP/part" "$out"
   name=$(basename "$out")
   if command -v sha256sum > /dev/null 2>&1; then
-    (cd "$(dirname "$out")" && sha256sum "$name" | sed 's/ \*/  /' > "$name.sha256")
+    (
+      cd "$(dirname "$out")"
+      sha256sum "$name" | sed 's/ \*/  /' > "$name.sha256"
+      if [ -n "$edge_archive" ]; then sha256sum "$edge_archive" | sed 's/ \*/  /' > "$edge_archive.sha256"; fi
+    )
   else
     warn "找不到 sha256sum 命令，没有生成 $out.sha256。"
   fi
@@ -893,6 +914,7 @@ cmd_bundle() {
   for img in $images; do say "  $img"; done
   say "在内网机器上：把发布包目录、这个文件和同目录的 $name.sha256 一起拷过去，然后执行"
   say "  sh install.sh install --bundle <这个文件>"
+  if [ -n "$edge_archive" ]; then say "Edge 离线镜像包：$(dirname "$out")/$edge_archive（linux/amd64、linux/arm64）"; fi
 }
 
 CMD=${1:-help}
@@ -989,6 +1011,7 @@ fi
 if [ -z "$VERSION" ] && [ -f "$PKG/VERSION" ]; then
   VERSION=$(head -n 1 "$PKG/VERSION" | tr -d ' \r\n')
 fi
+EDGE_VERSION=$(head -n 1 "$PKG/EDGE_VERSION" 2> /dev/null || true)
 
 if [ -n "$OPT_DIR" ]; then
   DIR=$OPT_DIR
