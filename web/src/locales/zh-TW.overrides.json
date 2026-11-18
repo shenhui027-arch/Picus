@@ -126,7 +126,14 @@
     "subject.kinds.middleware": "中介軟體實例"
   },
   "inspections": {
-    "evidence.target": "對象"
+    "evidence.target": "對象",
+    "list.failed": "巡檢任務沒有載入出來",
+    "report.failed": "報告沒有載入出來",
+    "history.failed": "歷史執行沒有載入出來"
+  },
+  "alertrules": {
+    "readonly.not_configured": "沒有設定規則目錄和重新載入位址，規則只能檢視",
+    "list.failed": "告警規則沒有載入出來"
   },
   "devices": {
     "incidents.hint.service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的對象。"
@@ -140,6 +147,8 @@
     "issue.bad_param": "參數不合法"
   },
   "actions": {
+    "list.failed": "審批列表沒有載入出來",
+    "drawer.failed": "申請詳情沒有載入出來",
     "failure.unit_not_authorized": "這個服務在可重啟清單裡，但主機系統沒有授權 Edge 重啟它（polkit 規則或重啟輔助程式拒絕）。重新執行安裝指令碼可以修復授權，安裝輸出會逐個列出檢查結果。"
   },
   "restarts": {

@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { Badge, Button, IconButton, Input, Textarea, useLeaving } from '../../ui';
 import { cx } from '../../ui/cx';
-import { StatusBadge } from '../actions/parts';
+import { StatusBadge, useActionName } from '../actions/parts';
 import type { RequestStatus } from '../actions/api';
 import { formatTime } from '../incidents/time';
 import { RunStatusBadge } from '../workflows/parts';
@@ -183,6 +183,7 @@ export function ActionItemsEditor({ items, onChange, editable, fresh, newKey }: 
                 <>
                   <Input
                     data-item={item.key} value={item.text} maxLength={500} aria-label={t('items.text')} placeholder={t('items.text')}
+                    aria-invalid={!item.text.trim() && item.owner.trim() ? true : undefined}
                     onChange={event => set(item.key, { text: event.target.value })}
                     className={cx('flex-1 border-transparent bg-transparent hover:border-line-strong', done && 'text-muted line-through')}
                   />
@@ -236,6 +237,7 @@ const rowLink = 'motion-fast -mx-2 flex items-center gap-2.5 rounded-md px-2 py-
 /** What was done about the incident: approval requests and workflow runs, each opening its own page. */
 export function Disposal({ disposal, timezone }: { disposal: PostmortemView['disposal']; timezone: string | undefined }) {
   const { t } = useTranslation('postmortem');
+  const actionName = useActionName();
   const actions = disposal.actions ?? [];
   const runs = disposal.workflow_runs ?? [];
   if (actions.length === 0 && runs.length === 0) return <p className="m-0 text-[13px] text-dim">{t('disposal.empty')}</p>;
@@ -245,7 +247,7 @@ export function Disposal({ disposal, timezone }: { disposal: PostmortemView['dis
         <li key={`a${action.id}`}>
           <Link to={`/approvals?scope=all&id=${action.id}`} className={rowLink}>
             <StatusBadge status={action.status as RequestStatus} action={action.action} />
-            <span className="min-w-0 flex-1 truncate">{action.title}{action.device_name && <span className="text-muted"> · {action.device_name}</span>}</span>
+            <span className="min-w-0 flex-1 truncate">{actionName(action.action)}{action.device_name && <span className="text-muted"> · {action.device_name}</span>}</span>
             <time dateTime={action.created_at} className="shrink-0 text-xs tabular-nums text-dim">{formatTime(action.created_at, timezone)}</time>
           </Link>
         </li>

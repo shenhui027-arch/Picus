@@ -6,7 +6,7 @@ export const Tabs = Primitive.Root;
 
 /** Underlined tabs, the same look as the device-type strip on the list pages. */
 export function TabsList({ className, ...props }: ComponentProps<typeof Primitive.List>) {
-  return <Primitive.List {...props} className={cx('flex gap-1 border-b border-line', className)} />;
+  return <Primitive.List {...props} className={cx('flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)} />;
 }
 
 export function TabsTrigger({ className, ...props }: ComponentProps<typeof Primitive.Trigger>) {
@@ -14,7 +14,7 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof Primi
     <Primitive.Trigger
       {...props}
       className={cx(
-        'motion-fast inline-flex min-h-[34px] items-center gap-1.5 border-b-2 border-transparent px-3 text-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-60 data-[state=active]:border-accent-fg data-[state=active]:font-semibold data-[state=active]:text-fg',
+        'motion-fast inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 text-muted transition-colors hover:text-fg focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60 data-[state=active]:border-accent-fg data-[state=active]:font-semibold data-[state=active]:text-fg',
         className,
       )}
     />

@@ -49,9 +49,9 @@ const dotFill: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-b
 
 function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: boolean; timezone: string | undefined }) {
   const { t } = useTranslation('restarts');
-  const at = record.up_at ?? record.down_at!;
+  const at = record.up_at ?? record.down_at;
   // The heading dates the restart; a time on another day than that carries its own date.
-  const clock = (value: string) => formatClock(value, timezone, dayKey(value, timezone) !== dayKey(at, timezone));
+  const clock = (value: string) => formatClock(value, timezone, !!at && dayKey(value, timezone) !== dayKey(at, timezone));
   const down = record.down_at
     ? (record.precision === 'down_upper_bound' ? t('row.downBefore', { time: clock(record.down_at) }) : t('row.down', { time: clock(record.down_at) }))
     : t('row.downUnknown');
@@ -79,7 +79,7 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
             <span tabIndex={0} className="min-w-0 truncate font-mono font-medium outline-offset-2">{record.name}</span>
           </Tooltip>
           <span className={cx('shrink-0 text-xs', tone === 'neutral' ? 'text-muted' : tone === 'bad' ? 'text-bad-text' : 'text-warn')}>{reasonText(record, t)}</span>
-          <time dateTime={at} className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-dim">{formatRecent(at, timezone)}</time>
+          {at && <time dateTime={at} className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-dim">{formatRecent(at, timezone)}</time>}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-5 text-muted">
           <span className="tabular-nums">{down}</span>

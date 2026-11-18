@@ -121,6 +121,9 @@
     "on": "watched",
     "reduced": "unit properties only",
     "off": "not watched",
-    "none": "Not reported yet"
+    "none": "Not reported yet",
+    "notApplicable": "None applicable",
+    "whyDetail": "{{reason}}: {{detail}}",
+    "retry": "Retry"
   }
 }

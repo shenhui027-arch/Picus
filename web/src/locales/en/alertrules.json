@@ -2,8 +2,10 @@
   "title": "Alert rules",
   "create": "New rule",
   "retry": "Retry",
+  "datasources": "Data sources",
   "loading": "Loading",
   "loadError": "The live state of the rules could not be read; only the rules themselves are listed below",
+  "loadErrorEmpty": "Could not read alert rules from Prometheus",
   "forNow": "Immediately",
   "evalError": "This rule failed to evaluate",
   "toggleFailed": "Could not change \"{{name}}\"",
@@ -68,6 +70,7 @@
   "list": {
     "failed": "Alert rules could not be loaded",
     "empty": "No alert rules yet",
+    "emptyLoadError": "Built-in rules could not be read, and no custom rules are saved",
     "emptyFiltered": "No rules match"
   },
   "actions": {
@@ -123,6 +126,7 @@
     "labelValue": "Value",
     "addLabel": "Add label",
     "removeLabel": "Remove this label",
+    "duplicateLabel": "Duplicate label \"{{name}}\"",
     "summary": "Summary",
     "description": "Description",
     "enabled": "Enabled",

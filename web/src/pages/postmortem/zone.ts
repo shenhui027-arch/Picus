@@ -23,6 +23,7 @@ export function fromFieldValue(value: string, timeZone: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
   if (!match) return null;
   const [year, month, day, hour, minute] = match.slice(1).map(Number);
+  if (year < 1970) return null;
   const asUtc = Date.UTC(year, month - 1, day, hour, minute);
   // The zone's offset at that moment: how far its wall clock is from UTC. Checked twice for a DST edge.
   const offsetAt = (at: number) => {

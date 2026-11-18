@@ -21,6 +21,7 @@
   "list": {
     "loading": "Loading incidents",
     "failed": "Couldn't load incidents",
+    "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
     "retry": "Retry",
     "emptyFiltered": "No incidents match this filter",
     "showAll": "Show all incidents",
@@ -44,13 +45,10 @@
     "service": "Service",
     "started": "Started",
     "lastSeen": "Last seen",
-    "alerts": "{{total}} alerts ({{firing}} firing)",
+    "alerts_one": "{{count}} alert ({{firing}} firing)",
+    "alerts_other": "{{count}} alerts ({{firing}} firing)",
     "topology": "Related topology",
     "assignee": "Assignee",
-    "rootCause": {
-      "title": "Root cause report",
-      "pending": "AI investigation isn't available yet"
-    },
     "timeline": {
       "title": "Timeline",
       "count_one": "{{count}} entry",

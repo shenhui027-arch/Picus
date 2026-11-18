@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 export type Risk = 'low' | 'medium' | 'high';
 export type ParamKind = 'unit' | 'path' | 'int';
@@ -125,6 +125,10 @@ export const pageSize = 20;
 /** A request is moving on its own (the executor has it): poll quickly until it lands. */
 export const inFlight = (status: RequestStatus) => status === 'approved' || status === 'running';
 
+/** Terminal sessions stay `approved` for the whole window without streaming output here; only active runs need 2 s polling. */
+const fastPoll = (item: Pick<ActionRequest, 'action' | 'status'>) =>
+  item.status === 'running' || (item.status === 'approved' && item.action !== 'terminal.open');
+
 export function useCatalog() {
   return useQuery({ queryKey: ['actions', 'catalog'], queryFn: () => api<{ items: CatalogAction[] }>('/actions/catalog'), staleTime: Infinity });
 }
@@ -135,20 +139,23 @@ export function useApprovals(scope: Scope, page: number) {
     queryKey: ['actions', 'approvals', scope, page],
     queryFn: () => api<ApprovalList>(`/approvals?scope=${scope}&page=${page}&page_size=${pageSize}`),
     placeholderData: keepPreviousData,
-    refetchInterval: query => (query.state.data?.items.some(item => inFlight(item.status)) ? 2000 : 15_000),
+    refetchInterval: query => (query.state.data?.items.some(fastPoll) ? 2000 : 15_000),
   });
 }
 
 /** One request with its output; polled every 2 s while it is approved or running, every 15 s while it waits for someone. */
-export function useApproval(id: number | null) {
+export function useApproval(id: number | null, fallback?: Pick<ActionRequest, 'action' | 'status'> | null) {
   return useQuery({
     queryKey: ['actions', 'approval', id],
     queryFn: () => api<ActionRequest>(`/approvals/${id}`),
     enabled: id !== null,
     retry: false,
     refetchInterval: query => {
-      const status = query.state.data?.status;
-      return status && inFlight(status) ? 2000 : status === 'pending' ? 15_000 : false;
+      if (query.state.error instanceof ApiError && query.state.error.status === 404) return false;
+      const item = query.state.data ?? fallback;
+      if (!item) return false;
+      if (fastPoll(item)) return query.state.data ? 2000 : 5000;
+      return item.status === 'pending' || (item.action === 'terminal.open' && item.status === 'approved') ? 15_000 : false;
     },
   });
 }

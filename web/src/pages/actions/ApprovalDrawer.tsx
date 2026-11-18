@@ -2,10 +2,12 @@ import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, PlugZap, Siren, Te
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { formatAgo, formatClock, formatDateTime, formatDuration } from '../../lib/format';
-import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, InfoTip, Spinner, Swap, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
+import { ApiError } from '../../lib/api';
+import { formatClock, formatDateTime, formatDuration } from '../../lib/format';
+import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, Spinner, Swap, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
+import { SkeletonRows } from '../mcp/parts';
 import { clockText, useNow } from '../terminal/clock';
 import { TerminalAsk, TerminalWho } from '../terminal/parts';
 import { useWorkflowRun } from '../workflows/api';
@@ -232,10 +234,12 @@ function Output({ request }: { request: ActionRequest }) {
 
 function ApproveDialog({ request, open, onClose }: { request: ActionRequest; open: boolean; onClose: () => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'approve' });
+  const { t: te } = useTranslation('actions', { keyPrefix: 'errors' });
   const name = useActionName()(request.action);
   const approve = useApprove(request.id);
   const terminal = isTerminal(request);
   const call = request.mcp;
+  const stale = request.status !== 'pending';
   const [note, setNote] = useState('');
   // Recording is the approver's call, on by default; the requester never sees a choice.
   const [record, setRecord] = useState(true);
@@ -246,7 +250,7 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
   const limitValue = Number(limit);
   const limitBad = limited && !(Number.isInteger(limitValue) && limitValue >= 1 && limitValue <= 10000);
   return (
-    <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
+    <Dialog open={open} onOpenChange={next => { if (!next && !approve.isPending) onClose(); }}>
       <DialogContent size="lg" title={terminal ? t('terminalTitle') : call ? t('mcpTitle', { tool: call.tool }) : t('title', { name })} description={call ? t('mcpConsequence', { server: call.server, tool: call.tool }) : terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by, duration: formatDuration((Number(request.params.minutes) || 60) * 60_000) }) : t('consequence', { device: request.device_name })}>
         {!terminal && !call && <StepsBlock steps={request.steps} />}
         {call && <McpArguments call={call} className="max-h-[240px]" />}
@@ -263,19 +267,20 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
             />
             {limited && (
               <input
-                type="number" min={1} max={10000} step={1} inputMode="numeric" value={limit} onChange={event => setLimit(event.target.value)} aria-label={t('transferLimit')} aria-invalid={limitBad}
-                className={`ui-reveal h-7 w-24 rounded-md border bg-bg px-2 text-[13px] tabular-nums ${limitBad && limit ? 'border-bad' : 'border-line-strong'}`}
+                type="number" min={1} max={10000} step={1} inputMode="numeric" autoFocus placeholder="1–10000" value={limit} onChange={event => setLimit(event.target.value)} aria-label={t('transferLimit')} aria-invalid={limitBad}
+                className={`ui-reveal h-7 w-24 rounded-md border bg-bg px-2 text-[13px] tabular-nums placeholder:text-dim ${limitBad && limit ? 'border-bad' : 'border-line-strong'}`}
               />
             )}
             {limitBad && limit !== '' && <span role="alert" className="text-xs text-bad">{t('limitInvalid')}</span>}
           </div>
         )}
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
+        {stale && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
         {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
         <DialogFooter>
-          <Button onClick={onClose}>{t('cancel')}</Button>
+          <Button disabled={approve.isPending} onClick={onClose}>{t('cancel')}</Button>
           <Button
-            variant="primary" disabled={approve.isPending || limitBad}
+            variant="primary" disabled={approve.isPending || limitBad || stale}
             onClick={() => approve.mutate({ note: note.trim(), record: terminal ? record : undefined, max_transfers: terminal && transfers && limited ? limitValue : undefined }, { onSuccess: () => { toast({ title: terminal ? t('terminalDone') : t('done', { name }), tone: 'ok' }); onClose(); } })}
           >
             {approve.isPending && <Spinner />}
@@ -289,8 +294,10 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
 
 function RejectDialog({ request, open, onClose }: { request: ActionRequest; open: boolean; onClose: () => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'reject' });
+  const { t: te } = useTranslation('actions', { keyPrefix: 'errors' });
   const name = useActionName()(request.action);
   const reject = useReject(request.id);
+  const stale = request.status !== 'pending';
   const [note, setNote] = useState('');
   const [missing, setMissing] = useState(false);
   function submit() {
@@ -298,15 +305,16 @@ function RejectDialog({ request, open, onClose }: { request: ActionRequest; open
     reject.mutate(note.trim(), { onSuccess: () => { toast({ title: t('done', { name }) }); onClose(); } });
   }
   return (
-    <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
+    <Dialog open={open} onOpenChange={next => { if (!next && !reject.isPending) onClose(); }}>
       <DialogContent title={t('title', { name })}>
         <Field label={t('reason')} error={missing && !note.trim() ? t('reasonRequired') : undefined}>
           {control => <Textarea {...control} data-autofocus autoFocus rows={3} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}
         </Field>
+        {stale && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
         {reject.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{reject.error.message}</p>}
         <DialogFooter>
-          <Button onClick={onClose}>{t('cancel')}</Button>
-          <Button variant="danger" disabled={reject.isPending} onClick={submit}>{t('confirm')}</Button>
+          <Button disabled={reject.isPending} onClick={onClose}>{t('cancel')}</Button>
+          <Button variant="danger" disabled={reject.isPending || stale} onClick={submit}>{reject.isPending && <Spinner />}{t('confirm')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -450,14 +458,19 @@ function Reason({ request, className = '' }: { request: ActionRequest; className
   );
 }
 
-function Body({ request }: { request: ActionRequest }) {
+function WindowCountdown({ deadline }: { deadline: number }) {
+  const { t } = useTranslation('actions');
+  const now = useNow(1000);
+  return <span className={`tabular-nums ${deadline - now < 300_000 ? 'text-warn' : 'text-dim'}`}> · {t('drawer.openLeft', { time: clockText(deadline - now) })}</span>;
+}
+
+function Body({ request, detailError, onRetry }: { request: ActionRequest; detailError?: Error | null; onRetry?: () => void }) {
   const { t } = useTranslation('actions');
   const timezone = useTimezone();
   const ai = request.source === 'ai';
   const behalf = onBehalfOf(request);
   const terminal = isTerminal(request);
   const call = request.mcp;
-  const now = useNow(1000);
   const deadline = request.execute_by ? Date.parse(request.execute_by) : null;
   return (
     <div key={request.id} className="ui-swap flex flex-col gap-5 px-5 py-4">
@@ -548,6 +561,12 @@ function Body({ request }: { request: ActionRequest }) {
       </section>
 
       <Output request={request} />
+      {detailError && (
+        <div role="alert" className="ui-reveal flex flex-wrap items-center justify-between gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] text-bad-text">
+          <span>{t('drawer.detailFailed', { message: detailError.message })}</span>
+          {onRetry && <Button size="sm" onClick={onRetry}>{t('retry')}</Button>}
+        </div>
+      )}
 
       {request.status === 'approved' && request.execute_by && (
         <p className="m-0 text-xs text-dim">
@@ -555,9 +574,7 @@ function Body({ request }: { request: ActionRequest }) {
           <Tooltip content={formatDateTime(request.execute_by, timezone)}>
             <time tabIndex={0} dateTime={request.execute_by} className="tabular-nums text-muted">{formatClock(request.execute_by, timezone, true)}</time>
           </Tooltip>
-          {terminal && deadline !== null && (
-            <span className={`tabular-nums ${deadline - now < 300_000 ? 'text-warn' : 'text-dim'}`}> · {t('drawer.openLeft', { time: clockText(deadline - now) })}</span>
-          )}
+          {terminal && deadline !== null && <WindowCountdown deadline={deadline} />}
         </p>
       )}
       {request.status === 'pending' && (
@@ -573,7 +590,9 @@ function Body({ request }: { request: ActionRequest }) {
 }
 
 /** One request in full: what will run, where, why, how far it got and what it printed. */
-export function ApprovalDrawer({ open, request, onClose }: { open: boolean; request: ActionRequest | null; onClose: () => void }) {
+export function ApprovalDrawer({ open, id, request, loading, error, onRetry, onClose }: {
+  open: boolean; id?: number | null; request: ActionRequest | null; loading?: boolean; error?: Error | null; onRetry?: () => void; onClose: () => void;
+}) {
   const { t } = useTranslation('actions');
   const name = useActionName();
   const timezone = useTimezone();
@@ -588,7 +607,7 @@ export function ApprovalDrawer({ open, request, onClose }: { open: boolean; requ
   return (
     <Drawer
       open={open} onClose={onClose} width="w-[min(680px,100vw)]"
-      title={request ? name(request.action) : ''}
+      title={request ? name(request.action) : id ? `#${id}` : ''}
       meta={request && (
         <div className="flex flex-col gap-1.5">
           <span className="flex flex-wrap items-center gap-1.5">
@@ -599,7 +618,7 @@ export function ApprovalDrawer({ open, request, onClose }: { open: boolean; requ
           <span className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
             <span>{t('drawer.requestedBy', { name: requester(request) })}</span>
             <span aria-hidden className="text-dim">·</span>
-            <Tooltip content={formatDateTime(request.created_at, timezone)}><time tabIndex={0} dateTime={request.created_at}>{formatAgo(request.created_at)}</time></Tooltip>
+            <Ago at={request.created_at} timezone={timezone} className="whitespace-nowrap tabular-nums text-muted" />
             {request.incident_id !== null && (
               <>
                 <span aria-hidden className="text-dim">·</span>
@@ -613,8 +632,18 @@ export function ApprovalDrawer({ open, request, onClose }: { open: boolean; requ
       )}
       footer={request && withFooter ? <Footer request={request} onOpen={which => setDialog({ which, key: Date.now(), open: true, id: request.id })} /> : undefined}
     >
-      {request && <Body request={request} />}
-      {request && <Decisions request={request} dialog={shown} onClose={() => setDialog(dialog && { ...dialog, open: false })} />}
+      {request ? (
+        <>
+          <Body request={request} detailError={error} onRetry={onRetry} />
+          <Decisions request={request} dialog={shown} onClose={() => setDialog(dialog && { ...dialog, open: false })} />
+        </>
+      ) : loading ? (
+        <div role="status" aria-label={t('propose.loading')}><SkeletonRows rows={4} /></div>
+      ) : error ? (
+        error instanceof ApiError && error.status === 404
+          ? <EmptyState title={t('errors.not_found')} />
+          : <EmptyState tone="bad" title={t('drawer.failed')} action={onRetry && <Button size="sm" onClick={onRetry}>{t('retry')}</Button>}>{error.message}</EmptyState>
+      ) : null}
     </Drawer>
   );
 }
