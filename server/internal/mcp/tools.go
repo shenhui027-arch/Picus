@@ -18,6 +18,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/redact"
 )
 
 const maxAgentToolName = 64
@@ -282,8 +283,9 @@ func resultText(res *sdk.CallToolResult) string {
 	if err != nil {
 		return text
 	}
+	structuredText, redactions := redact.String(string(raw))
 	if !hasText {
-		return string(raw)
+		return structuredText
 	}
 	trimmed := strings.TrimSpace(text)
 	plainDecoder := json.NewDecoder(strings.NewReader(trimmed))
@@ -293,9 +295,12 @@ func resultText(res *sdk.CallToolResult) string {
 	var plain, structured any
 	if plainDecoder.Decode(&plain) == nil && plainDecoder.InputOffset() == int64(len(trimmed)) &&
 		structuredDecoder.Decode(&structured) == nil && reflect.DeepEqual(plain, structured) {
+		if redactions > 0 {
+			return structuredText
+		}
 		return text
 	}
-	return text + "\n" + string(raw)
+	return text + "\n" + structuredText
 }
 
 // codeRejected is the SDK's code for a request its transport could not deliver (connection

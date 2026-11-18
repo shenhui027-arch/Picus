@@ -161,13 +161,13 @@ func (m *Module) sessionFor(ctx context.Context, id int64) (*sdk.ClientSession, 
 	if cfg.Transport == "stdio" && !m.opts.AllowStdio {
 		return nil, secrets, "", &connError{stdioOffMessage}
 	}
-	cs, err := m.dial(ctx, cfg)
+	fingerprint := cfg.fingerprint()
+	cs, err := m.dial(ctx, cfg, secrets, fingerprint)
 	if err != nil {
 		return nil, secrets, "", err
 	}
-	fingerprint := cfg.fingerprint()
 	if err := m.refreshTools(ctx, id, cs, secrets, fingerprint); err != nil {
-		_ = cs.Close()
+		go cs.Close()
 		return nil, secrets, "", err
 	}
 	e.cs, e.secrets, e.fingerprint = cs, secrets, fingerprint
@@ -361,7 +361,7 @@ func (t *tail) String() string {
 	return t.buf.String()
 }
 
-func (m *Module) dial(ctx context.Context, cfg serverConfig) (*sdk.ClientSession, error) {
+func (m *Module) dial(ctx context.Context, cfg serverConfig, secrets []string, fingerprint string) (*sdk.ClientSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 	var transport sdk.Transport
@@ -384,7 +384,17 @@ func (m *Module) dial(ctx context.Context, cfg serverConfig) (*sdk.ClientSession
 		cmd.Stderr = stderr
 		transport = &sdk.CommandTransport{Command: cmd, TerminateDuration: 3 * time.Second}
 	}
-	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, nil)
+	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, &sdk.ClientOptions{
+		ToolListChangedHandler: func(_ context.Context, req *sdk.ToolListChangedRequest) {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*connectTimeout)
+				defer cancel()
+				if err := m.refreshTools(ctx, cfg.ID, req.Session, secrets, fingerprint); err != nil {
+					m.log.Warn("refresh mcp tools after list change", "server_id", cfg.ID, "error", scrub(err.Error(), secrets))
+				}
+			}()
+		},
+	})
 	var initializing *sdk.ClientSession
 	if cmd != nil {
 		// Keep the session available on handshake failure so the transport owns Wait.
@@ -411,7 +421,7 @@ func (m *Module) dial(ctx context.Context, cfg serverConfig) (*sdk.ClientSession
 		if ht != nil {
 			status = int(ht.status.Load())
 		}
-		return nil, &connError{describe(err, status, stderr.String(), cfg.Creds.values())}
+		return nil, &connError{describe(err, status, stderr.String(), secrets)}
 	}
 	return cs, nil
 }
