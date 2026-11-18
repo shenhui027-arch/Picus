@@ -321,7 +321,8 @@
     "copyManifest": "复制清单",
     "token": "取出令牌",
     "copyCommand": "复制命令",
-    "tokenTip": "需要集群级 list 权限，只有命名空间权限的账号不可用"
+    "tokenTip": "需要集群级 list 权限，只有命名空间权限的账号不可用",
+    "manifestTip": "只读接入所需的最小权限：只有 get / list，不含 secrets、configmaps，也没有任何写权限（create / update / patch / delete / exec）。需要集群级的 list（ClusterRole + ClusterRoleBinding），只有命名空间权限的账号无法使用。pods/log 只用于查看 Pod 日志，不需要时可以删掉。"
   },
   "insecure": {
     "tls": "未校验证书",

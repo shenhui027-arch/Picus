@@ -321,7 +321,8 @@
     "copyManifest": "複製清單",
     "token": "取出權杖",
     "copyCommand": "複製命令",
-    "tokenTip": "需要叢集級 list 權限，只有名稱空間權限的帳號不可用"
+    "tokenTip": "需要叢集級 list 權限，只有名稱空間權限的帳號不可用",
+    "manifestTip": "只讀接入所需的最小權限：只有 get / list，不含 secrets、configmaps，也沒有任何寫權限（create / update / patch / delete / exec）。需要叢集級的 list（ClusterRole + ClusterRoleBinding），只有名稱空間權限的帳號無法使用。pods/log 只用於檢視 Pod 日誌，不需要時可以刪掉。"
   },
   "insecure": {
     "tls": "未校驗證書",
