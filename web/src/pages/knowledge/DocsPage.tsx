@@ -2,8 +2,9 @@ import { ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
-import { Expand, IconButton } from '../mcp/parts';
+import { formatNumber } from '../../lib/format';
+import { Button, EmptyState, IconButton, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
+import { Expand } from '../mcp/parts';
 import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { actionLink, AttrTags, Highlighted, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
@@ -56,16 +57,18 @@ export function DocsPage() {
   const index = useVectorIndex();
   // The switch is dead while there is nothing to search with; the search then says why.
   const indexState = index.data?.state;
-  const semanticAvailable = indexState !== undefined && indexState !== 'off' && indexState !== 'unavailable';
+  const indexOff = indexState === 'off' || indexState === 'unavailable';
+  const semanticAvailable = indexState !== undefined && !indexOff;
   const semantic = semanticAvailable && semanticWanted;
   const neighbors = params.get('neighbors') === '1';
-  const search = useSearch({ q, type, ...attrs, semantic: semanticAvailable ? semanticWanted : true, neighbors });
+  const search = useSearch({ q, type, ...attrs, semantic: indexOff || semanticWanted, neighbors });
   const first = search.data?.pages[0];
   const reasonText = useReasonText();
   const unavailableReason = reasonText(index.data?.reason || (indexState === 'off' ? 'not_configured' : ''));
   const chooseSemantic = (value: boolean) => {
     setSemanticWanted(value);
     rememberSemanticWanted(value);
+    setParams(current => withParams(current, { doc: '' }), { replace: true });
   };
 
   useEffect(() => inputRef.current?.focus(), []);
@@ -108,7 +111,8 @@ export function DocsPage() {
   const hasQuery = q !== '';
   const total = first ? docTypes.reduce((sum, value) => sum + (first.facets[value] ?? 0), 0) : null;
   const empty = stats.data?.documents === 0;
-  const loadMoreError = search.isFetchNextPageError ? search.error : null;
+  // A failed later page (or refresh) keeps what is already shown; only a first page that failed takes the whole panel.
+  const loadMoreError = search.data && search.isError ? search.error : null;
 
   return (
     <Page>
@@ -117,7 +121,7 @@ export function DocsPage() {
         actions={canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
       />
 
-      <div className="flex min-h-12 items-center gap-2.5 rounded-[10px] border border-accent bg-panel px-3.5">
+      <div className="motion-fast flex min-h-12 items-center gap-2.5 rounded-[10px] border border-line-strong bg-panel px-3.5 transition-[border-color,box-shadow] focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]">
         <Search size={18} className="shrink-0 text-accent-fg" aria-hidden />
         <input
           ref={inputRef}
@@ -135,10 +139,10 @@ export function DocsPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <TypePill pressed={type === ''} onClick={() => chooseType('')}>{t('docs.all')}{total !== null && ` ${total}`}</TypePill>
+        <TypePill pressed={type === ''} onClick={() => chooseType('')}>{t('docs.all')}{total !== null && ` ${formatNumber(total)}`}</TypePill>
         {docTypes.map(value => (
           <TypePill key={value} pressed={type === value} onClick={() => chooseType(value)}>
-            {t(`type.${value}`)}{first && ` ${first.facets[value] ?? 0}`}
+            {t(`type.${value}`)}{first && ` ${formatNumber(first.facets[value] ?? 0)}`}
           </TypePill>
         ))}
         <AttrFilters value={attrs} onChange={chooseAttrs} />
@@ -164,10 +168,14 @@ export function DocsPage() {
           {empty ? (
             <EmptyState title={canImport ? t('docs.empty.none') : t('docs.empty.noneNoAccess')} action={canImport ? <Button variant="secondary" onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined} />
           ) : (
-            <EmptyState title={t('docs.empty.start')} />
+            // The filters narrow a search; before one, they lead to the same documents in the list.
+            <EmptyState
+              title={t('docs.empty.start')}
+              action={type !== '' || attrs.service !== '' || attrs.environment !== '' ? <Link to={`/knowledge?${withParams(new URLSearchParams(), { type, service: attrs.service, environment: attrs.environment })}`} className={actionLink}>{t('docs.empty.browse')}</Link> : undefined}
+            />
           )}
         </div>
-      ) : search.isError ? (
+      ) : search.isError && !search.data ? (
         <div className="rounded-[10px] border border-line bg-panel">
           <EmptyState tone="bad" title={search.error.message} action={<Button onClick={() => search.refetch()}>{t('retry')}</Button>} />
         </div>
@@ -266,8 +274,8 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
           </div>
         </Expand>
       )}
-        <span className="break-all font-mono text-xs leading-[18px] text-dim">
-          {document.path}
+        <span className="break-words font-mono text-xs leading-[18px] text-dim">
+          <span className="break-all">{document.path}</span>
           <AttrTags doc={document} />
           {heading && <> · {parents}<Highlighted text={heading} ranges={hit.heading_highlights} /></>}
         </span>
@@ -327,8 +335,8 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
           <Link to={fullText} className={actionLink}>{t('document.openFull')}</Link>
           <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
         </div>
-          <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">
-            {[data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs text-dim">{data.path}</span>
+          <p className="shrink-0 break-words px-5 pt-3 text-[13px] leading-5 text-muted">
+            {[data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="break-all font-mono text-xs text-dim">{data.path}</span>
           </p>
         <div ref={scroller} key={data.id} className="min-h-0 flex-1 overflow-y-auto px-5 pb-[18px] pt-3">
           <DocumentBody doc={data} terms={terms} target={target} scroller={scroller} />
@@ -356,7 +364,7 @@ function SemanticStatus({ semantic, wanted }: { semantic: SearchSemantic; wanted
   } else if (!used) {
     lines.push(reasonText(semantic.reason || (wanted ? '' : 'disabled_by_request')));
   } else if (semantic.state === 'partial' || semantic.state === 'building') {
-    lines.push(t('docs.semantic.partialTip', { n: semantic.pending }));
+    lines.push(t('docs.semantic.partialTip', { count: semantic.pending }));
   } else if (semantic.coverage !== null) {
     lines.push(t('docs.semantic.coverageTip', { percent: percent(semantic.coverage) }));
   }

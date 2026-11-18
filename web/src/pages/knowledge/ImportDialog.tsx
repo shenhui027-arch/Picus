@@ -1,6 +1,7 @@
 import { Upload, X } from 'lucide-react';
 import { useId, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { errorText } from '../../lib/api';
 import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
 import { docTypes, useImportDocuments, type DocType } from './api';
 
@@ -16,7 +17,7 @@ function formatSize(bytes: number): string {
 
 /** The dialog for importing documents; shared by the search page and the knowledge page. */
 export function ImportDialog({ onClose }: { onClose: () => void }) {
-  const { t, i18n } = useTranslation('knowledge');
+  const { t } = useTranslation('knowledge');
   const [files, setFiles] = useState<File[]>([]);
   const [type, setType] = useState<DocType | ''>('');
   const [owner, setOwner] = useState('');
@@ -29,9 +30,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
 
   /** A file's failure reason: translated by its code, the server's own text when there is no translation. */
   function reason(item: { error?: string; code?: string }): string {
-    const key = item.code?.startsWith('knowledge.') ? `errors.${item.code.slice('knowledge.'.length)}` : '';
-    if (key && i18n.exists(key, { ns: 'knowledge' })) return t(key);
-    return item.error || t('import.failed');
+    return errorText(item.code, null, item.error || t('import.failed'));
   }
 
   function addFiles(list: FileList | null) {
@@ -55,7 +54,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             <>
               <div
                 onDragOver={event => { event.preventDefault(); setDragging(true); }}
-                onDragLeave={() => setDragging(false)}
+                // Moving onto the hint or the button inside is not leaving.
+                onDragLeave={event => !event.currentTarget.contains(event.relatedTarget as Node | null) && setDragging(false)}
                 onDrop={onDrop}
                 className={`motion-fast flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors ${dragging ? 'border-accent-fg bg-accent-soft' : 'border-line-strong'}`}
               >

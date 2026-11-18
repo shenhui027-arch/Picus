@@ -3,7 +3,7 @@ import { CheckCircle2, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea } from '../../ui';
+import { Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea } from '../../ui';
 import { shortCommit, useCheckRepo, useSaveRepo, type Repo, type RepoDefaults } from './api';
 import { RepoReason } from './common';
 
@@ -44,7 +44,7 @@ function sameServer(a: string, b: string): boolean {
   return first !== null && first === originOf(b);
 }
 
-type FieldName = 'name' | 'url' | 'branch' | 'version' | 'token' | 'scope' | 'interval';
+type FieldName = 'name' | 'url' | 'branch' | 'version' | 'token' | 'scope' | 'extensions' | 'interval';
 
 
 /** The field a save error belongs to; anything else (a failed connection) is shown under the form. */
@@ -58,7 +58,7 @@ const errorField: Record<string, FieldName> = {
   'knowledge.repo_token_invalid': 'token',
   'knowledge.repo_token_needs_https': 'token',
   'knowledge.repo_rules_invalid': 'scope',
-  'knowledge.repo_extensions_required': 'scope',
+  'knowledge.repo_extensions_required': 'extensions',
   'knowledge.repo_interval_invalid': 'interval',
 };
 
@@ -90,7 +90,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
   const fieldError = (which: FieldName) => (field === which ? saveError?.message : undefined);
   const formError = save.error && !field ? save.error : null;
   const formDetail = typeof saveError?.details?.detail === 'string' ? saveError.details.detail : '';
-  const showScope = scopeOpen || field === 'scope';
+  const showScope = scopeOpen || field === 'scope' || field === 'extensions';
   const derivedName = nameFromUrl(url);
   const insecure = url.trim().toLowerCase().startsWith('http://');
   const keepsToken = !!repo?.has_token && sameServer(url, repo.url);
@@ -108,10 +108,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
   function test() {
     const usesStored = !!repo && keepsToken && !insecure && token === '' && !clearToken;
     check.mutate(
-      {
-        url: url.trim(), branch: branch.trim(), ...(version ? { version } : {}), ...(token && !insecure ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}),
-        include_paths: parseList(include), exclude_paths: parseList(exclude), extensions: parseList(extensions), notes_paths: parseList(notes),
-      },
+      { url: url.trim(), branch: branch.trim(), ...(version ? { version } : {}), ...(token && !insecure ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}) },
       { onSuccess: result => result.tags && setTags(result.tags) },
     );
   }
@@ -132,7 +129,8 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
         url: url.trim(),
         branch: branch.trim(),
         version,
-        notes_paths: parseList(notes),
+        // The release notes field shows only with a version; without one the saved paths stay as they were.
+        notes_paths: version ? parseList(notes) : (repo?.notes_paths ?? defaults.notes_paths),
         ...(token && !clearToken && !insecure ? { token } : {}),
         ...(repo && clearToken && !insecure ? { clear_token: true } : {}),
         include_paths: parseList(include),
@@ -157,12 +155,14 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
         onInteractOutside={event => busy && event.preventDefault()}
       >
         <form onSubmit={submit} className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+          {/* Nothing can change while the server checks what is being saved. */}
+          <fieldset disabled={busy} className="contents">
           <div className="sm:col-span-2">
             <Field label={t('repos.form.url')} error={fieldError('url')}>
               {control => (
                 <Input
                   {...control} data-autofocus required type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://"
-                  value={url} onChange={event => connection(setUrl)(event.target.value)} className="font-mono text-xs"
+                  value={url} onChange={event => { connection(setUrl)(event.target.value); setTags([]); }} className="font-mono text-xs"
                 />
               )}
             </Field>
@@ -193,7 +193,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
             </Field>
             {keepsToken && (
               <label className={`inline-flex items-center gap-2 text-[13px] ${insecure ? 'text-dim' : ''}`}>
-                <input type="checkbox" checked={clearToken && !insecure} disabled={insecure} onChange={event => connection(setClearToken)(event.target.checked)} className="accent-accent" />
+                <Switch checked={clearToken && !insecure} disabled={insecure} onCheckedChange={connection(setClearToken)} />
                 {t('repos.form.clearToken')}
               </label>
             )}
@@ -233,7 +233,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
                 {control => <Textarea {...control} rows={3} spellCheck={false} value={exclude} onChange={event => setExclude(event.target.value)} className="font-mono text-xs" />}
               </Field>
               <div className="sm:col-span-2">
-                <Field label={t('repos.form.extensions')} error={fieldError('scope')}>
+                <Field label={t('repos.form.extensions')} error={fieldError('extensions')}>
                   {control => <Textarea {...control} rows={2} spellCheck={false} value={extensions} onChange={event => setExtensions(event.target.value)} className="font-mono text-xs" />}
                 </Field>
               </div>
@@ -244,6 +244,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
                   </Field>
                 </div>
               )}
+              {fieldError('scope') && <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad-text sm:col-span-2">{fieldError('scope')}</p>}
             </div>
           )}
 
@@ -274,6 +275,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
               {busy ? t('repos.form.saving') : t('repos.form.save')}
             </Button>
           </div>
+          </fieldset>
         </form>
       </DialogContent>
     </Dialog>

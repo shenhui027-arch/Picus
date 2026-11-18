@@ -31,8 +31,11 @@ export function DocumentBody({ doc, terms = [], target, scroller }: { doc: Docum
   }, [doc.id, doc.body, markdown, target?.section, target?.ordinal, scroller]);
 
   if (markdown) {
+    // A body that opens with the title as its top heading repeats what the header above shows: it stays for screen readers and section links only.
+    const first = doc.body.trimStart().split('\n', 1)[0].trim();
+    const repeatsTitle = /^#\s/.test(first) && first.replace(/^#\s+/, '').trim() === doc.title.trim();
     return (
-      <div ref={root}>
+      <div ref={root} className={repeatsTitle ? '[&>div>h2:first-child]:sr-only' : undefined}>
         <MarkdownView body={doc.body} terms={terms} />
       </div>
     );

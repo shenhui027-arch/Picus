@@ -6,13 +6,14 @@
     "exportTitle": "匯出知識庫",
     "importTitle": "匯入知識庫",
     "types": "文件類型",
-    "pathPrefix": "路徑字首",
+    "pathPrefix": "路徑前綴",
     "includeVectors": "包含向量",
     "passphrase": "口令（可選）",
     "file": "知識庫包",
     "export": "匯出",
     "exporting": "正在匯出",
     "upload": "上傳",
+    "uploadAgain": "重新上傳",
     "checking": "正在預檢",
     "start": "開始匯入",
     "importing": "正在匯入",
@@ -25,6 +26,7 @@
     "conflictPaths": "衝突 {{count}}",
     "failurePaths": "失敗 {{count}}",
     "vectorsAdopt": "向量可直接採用約 {{percent}}%，其餘匯入後在本地重算",
+    "vectorsAdoptSome": "內容未變的片段直接採用包內向量，其餘匯入後在本地重算",
     "vectorsNone": "包內沒有向量，匯入後在本地重算",
     "vectorsDiscard": "向量不會採用：{{reason}}，匯入後在本地重算",
     "vectorReasons": {
@@ -33,11 +35,12 @@
       "fingerprint": "模型指紋不一致（最低相似度 {{cosine}}）",
       "chunker_changed": "切片規則已變化"
     },
-    "mirror": "映象",
-    "mirrorCount": "將刪除 {{count}} 篇文件",
+    "mirror": "鏡像",
+    "mirrorCount_one": "將刪除 {{count, number}} 篇文件",
+    "mirrorCount_other": "將刪除 {{count, number}} 篇文件",
     "permanentDelete": "這些文件會被永久刪除，不能恢復。",
     "resultDocuments": "新增 {{new}} · 更新 {{updated}} · 跳過 {{skipped}} · 衝突 {{conflicts}} · 失敗 {{failed}}",
-    "resultOther": "刪除 {{deleted}} · 程式碼儲存庫 {{repos}} · 採用向量 {{vectors_inserted}}",
+    "resultOther": "刪除 {{deleted, number}} · 採用向量 {{vectors_inserted, number}}",
     "resultVectors": "向量：{{decision}}",
     "vectorDecision": {
       "adopt": "採用",
@@ -71,7 +74,8 @@
       "onPlain": "語義",
       "keywordOnly": "僅關鍵詞",
       "related": "語義相近",
-      "partialTip": "還有 {{n}} 個片段沒有向量，這些只按關鍵詞查",
+      "partialTip_one": "還有 {{count, number}} 個片段沒有向量，這些只按關鍵詞查",
+      "partialTip_other": "還有 {{count, number}} 個片段沒有向量，這些只按關鍵詞查",
       "coverageTip": "{{percent}} 的片段已有向量",
       "reranked": "已重排",
       "rerank": {
@@ -88,6 +92,7 @@
       "none": "還沒有匯入文件",
       "noneNoAccess": "還沒有匯入文件，請聯絡有操作權限的同事匯入",
       "start": "輸入關鍵詞開始查詢",
+      "browse": "瀏覽這些文件",
       "noResults": "沒有找到包含「{{q}}」的文件",
       "semantic": {
         "timeout": "語義檢索沒有及時響應，這次只按關鍵詞查詢",
@@ -139,7 +144,6 @@
       "needsReviewTip": "超過 180 天沒有更新的文件會標為待複核。",
       "lastImported": "最近匯入"
     },
-    "tabsLabel": "知識類型",
     "filter": {
       "type": "類型",
       "all": "全部",
@@ -210,7 +214,7 @@
     "dropHint": "把檔案拖到這裡，或者",
     "choose": "選擇檔案",
     "chooseLabel": "選擇要匯入的檔案",
-    "formats": "支援 Markdown、純文本、Word（.docx）和 PDF",
+    "formats": "支援 Markdown、純文字、Word（.docx）和 PDF",
     "selectedFiles": "已選檔案",
     "removeFile": "移除 {{name}}",
     "type": "類型",
@@ -249,7 +253,6 @@
     "pack_job_state": "匯入任務狀態已變化，請重新檢視或上傳",
     "pack_stopping": "平台正在停止，請稍後重新上傳",
     "pack_job_not_found": "匯入任務不存在或已過期",
-    "repo_offline": "這是匯入包帶來的離線來源，不能同步",
     "cross_site_refused": "請求來源與站點地址不一致，已拒絕；請在控制台頁面裡上傳",
     "upload_too_large": "一次上傳的內容超過 200 MiB，請分批匯入",
     "not_multipart": "請用 multipart/form-data 上傳檔案",
@@ -279,7 +282,7 @@
     "no_text": "檔案裡沒有可檢索的文字",
     "parse_failed": "檔案解析失敗，請確認檔案沒有損壞",
     "save_failed": "儲存失敗，伺服器內部錯誤，請稍後重試",
-    "reserved_path": "cases/incident- 開頭的路徑留給事件復盤生成的案例，請換一個路徑後再匯入",
+    "reserved_path": "cases/incident-、cases/investigation- 和 repos/ 開頭的路徑留給事件復盤、調查結論和釋出說明，請換一個路徑後再匯入",
     "index_not_ready": "向量索引還沒有準備好",
     "index_switch_pending": "還有片段在等待計算或重試，算完才能切換",
     "index_switch_left_out": "有 {{left_out}} 個片段已放棄或服務過慢（最多允許 {{allowed}} 個），請先點「重試失敗項」，或檢查嵌入服務",
@@ -288,7 +291,17 @@
     "attr_too_long": "{{field}}不能超過 100 個字",
     "attr_invalid_text": "{{field}}不能含控制字元",
     "invalid_verified": "核實日期無效：請寫成 YYYY-MM-DD，且不能晚於今天",
-    "attrs_not_editable": "程式碼儲存庫檔案和事件復盤生成的案例不能修改屬性"
+    "attrs_not_editable": "程式碼儲存庫檔案和事件復盤生成的案例不能修改屬性",
+    "query_too_long": "查詢太長，最多 1000 字",
+    "graph_failed": "建圖失敗",
+    "graph_invalid": "請指定有效的符號名和篩選條件",
+    "index_busy": "索引器正在工作，請稍後重試",
+    "index_model_changed": "索引的向量模型已變化或無法確認，請重建索引",
+    "index_not_configured": "請先配置並啟用向量模型",
+    "index_not_confirmed": "向量服務地址已變化，請重新確認傳送目標",
+    "index_key_lost": "向量服務金鑰無法讀取，請重新儲存金鑰",
+    "index_probe_failed": "向量服務試算失敗，請檢查服務後重試",
+    "index_space_invalid": "請選擇有效的索引空間"
   },
   "repos": {
     "title": "程式碼儲存庫",
@@ -349,8 +362,10 @@
       "interval": "同步間隔",
       "scope": "納入範圍",
       "scopeAll": "整個儲存庫",
-      "scopePaths": "{{count}} 個路徑",
-      "scopeTypes": "{{count}} 種檔案類型",
+      "scopePaths_one": "{{count, number}} 個路徑",
+      "scopePaths_other": "{{count, number}} 個路徑",
+      "scopeTypes_one": "{{count, number}} 種檔案類型",
+      "scopeTypes_other": "{{count, number}} 種檔案類型",
       "include": "納入的路徑",
       "includePlaceholder": "留空 = 整個儲存庫",
       "listTip": "每行一項，也可以用逗號分隔",
@@ -372,6 +387,7 @@
       "ok": "版本追溯可用",
       "unsupported": "版本追溯不可用：服務端未開啟 {{missing}}",
       "failed": "版本追溯：檢測時連不上服務端",
+      "failedReason": "版本追溯檢測失敗：{{reason}}",
       "unchecked": "版本追溯：未檢測",
       "check": "重新檢測"
     }
@@ -403,8 +419,9 @@
       "partial": "部分覆蓋 {{percent}}",
       "ready": "就緒"
     },
-    "off": "關鍵詞檢索（基礎模式）。有 GPU 的環境可以配置向量模型，加上按意思檢索",
-    "toSettings": "配置向量模型",
+    "off": "關鍵詞檢索（基礎模式）",
+    "offTip": "有 GPU 的環境可以設定向量模型，加上按語意檢索",
+    "toSettings": "設定向量模型",
     "copy": "複製",
     "copied": "已複製",
     "copyFailed": "複製失敗",
@@ -426,7 +443,8 @@
       "source": "來源"
     },
     "errors": "最近的錯誤",
-    "times": "{{n}} 次",
+    "times_one": "{{count, number}} 次",
+    "times_other": "{{count, number}} 次",
     "dimensions": "{{n}} 維",
     "space": {
       "active": "當前",
@@ -459,6 +477,7 @@
       "rebuild": {
         "title": "重建向量索引？",
         "body": "會把全部片段重新發送一遍到 {{host}}。",
+        "bodyPlain": "會把全部片段重新發送一遍到向量模型。",
         "confirm": "重建"
       },
       "switch": {

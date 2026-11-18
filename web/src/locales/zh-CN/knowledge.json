@@ -13,6 +13,7 @@
     "export": "导出",
     "exporting": "正在导出",
     "upload": "上传",
+    "uploadAgain": "重新上传",
     "checking": "正在预检",
     "start": "开始导入",
     "importing": "正在导入",
@@ -25,6 +26,7 @@
     "conflictPaths": "冲突 {{count}}",
     "failurePaths": "失败 {{count}}",
     "vectorsAdopt": "向量可直接采用约 {{percent}}%，其余导入后在本地重算",
+    "vectorsAdoptSome": "内容未变的片段直接采用包内向量，其余导入后在本地重算",
     "vectorsNone": "包内没有向量，导入后在本地重算",
     "vectorsDiscard": "向量不会采用：{{reason}}，导入后在本地重算",
     "vectorReasons": {
@@ -34,10 +36,11 @@
       "chunker_changed": "切片规则已变化"
     },
     "mirror": "镜像",
-    "mirrorCount": "将删除 {{count}} 篇文档",
+    "mirrorCount_one": "将删除 {{count, number}} 篇文档",
+    "mirrorCount_other": "将删除 {{count, number}} 篇文档",
     "permanentDelete": "这些文档会被永久删除，不能恢复。",
     "resultDocuments": "新增 {{new}} · 更新 {{updated}} · 跳过 {{skipped}} · 冲突 {{conflicts}} · 失败 {{failed}}",
-    "resultOther": "删除 {{deleted}} · 代码仓库 {{repos}} · 采用向量 {{vectors_inserted}}",
+    "resultOther": "删除 {{deleted, number}} · 采用向量 {{vectors_inserted, number}}",
     "resultVectors": "向量：{{decision}}",
     "vectorDecision": {
       "adopt": "采用",
@@ -71,7 +74,8 @@
       "onPlain": "语义",
       "keywordOnly": "仅关键词",
       "related": "语义相近",
-      "partialTip": "还有 {{n}} 个片段没有向量，这些只按关键词查",
+      "partialTip_one": "还有 {{count, number}} 个片段没有向量，这些只按关键词查",
+      "partialTip_other": "还有 {{count, number}} 个片段没有向量，这些只按关键词查",
       "coverageTip": "{{percent}} 的片段已有向量",
       "reranked": "已重排",
       "rerank": {
@@ -88,6 +92,7 @@
       "none": "还没有导入文档",
       "noneNoAccess": "还没有导入文档，请联系有操作权限的同事导入",
       "start": "输入关键词开始查找",
+      "browse": "浏览这些文档",
       "noResults": "没有找到包含「{{q}}」的文档",
       "semantic": {
         "timeout": "语义检索没有及时响应，这次只按关键词查找",
@@ -139,7 +144,6 @@
       "needsReviewTip": "超过 180 天没有更新的文档会标为待复核。",
       "lastImported": "最近导入"
     },
-    "tabsLabel": "知识类型",
     "filter": {
       "type": "类型",
       "all": "全部",
@@ -249,7 +253,6 @@
     "pack_job_state": "导入任务状态已变化，请重新查看或上传",
     "pack_stopping": "平台正在停止，请稍后重新上传",
     "pack_job_not_found": "导入任务不存在或已过期",
-    "repo_offline": "这是导入包带来的离线来源，不能同步",
     "cross_site_refused": "请求来源与站点地址不一致，已拒绝；请在控制台页面里上传",
     "upload_too_large": "一次上传的内容超过 200 MiB，请分批导入",
     "not_multipart": "请用 multipart/form-data 上传文件",
@@ -279,7 +282,7 @@
     "no_text": "文件里没有可检索的文字",
     "parse_failed": "文件解析失败，请确认文件没有损坏",
     "save_failed": "保存失败，服务器内部错误，请稍后重试",
-    "reserved_path": "cases/incident- 开头的路径留给事件复盘生成的案例，请换一个路径后再导入",
+    "reserved_path": "cases/incident-、cases/investigation- 和 repos/ 开头的路径留给事件复盘、调查结论和发布说明，请换一个路径后再导入",
     "index_not_ready": "向量索引还没有准备好",
     "index_switch_pending": "还有片段在等待计算或重试，算完才能切换",
     "index_switch_left_out": "有 {{left_out}} 个片段已放弃或服务过慢（最多允许 {{allowed}} 个），请先点「重试失败项」，或检查嵌入服务",
@@ -288,7 +291,17 @@
     "attr_too_long": "{{field}}不能超过 100 个字",
     "attr_invalid_text": "{{field}}不能含控制字符",
     "invalid_verified": "核实日期无效：请写成 YYYY-MM-DD，且不能晚于今天",
-    "attrs_not_editable": "代码仓库文件和事件复盘生成的案例不能修改属性"
+    "attrs_not_editable": "代码仓库文件和事件复盘生成的案例不能修改属性",
+    "query_too_long": "查询太长，最多 1000 字",
+    "graph_failed": "建图失败",
+    "graph_invalid": "请指定有效的符号名和筛选条件",
+    "index_busy": "索引器正在工作，请稍后重试",
+    "index_model_changed": "索引的向量模型已变化或无法确认，请重建索引",
+    "index_not_configured": "请先配置并启用向量模型",
+    "index_not_confirmed": "向量服务地址已变化，请重新确认发送目标",
+    "index_key_lost": "向量服务密钥无法读取，请重新保存密钥",
+    "index_probe_failed": "向量服务试算失败，请检查服务后重试",
+    "index_space_invalid": "请选择有效的索引空间"
   },
   "repos": {
     "title": "代码仓库",
@@ -349,8 +362,10 @@
       "interval": "同步间隔",
       "scope": "纳入范围",
       "scopeAll": "整个仓库",
-      "scopePaths": "{{count}} 个路径",
-      "scopeTypes": "{{count}} 种文件类型",
+      "scopePaths_one": "{{count, number}} 个路径",
+      "scopePaths_other": "{{count, number}} 个路径",
+      "scopeTypes_one": "{{count, number}} 种文件类型",
+      "scopeTypes_other": "{{count, number}} 种文件类型",
       "include": "纳入的路径",
       "includePlaceholder": "留空 = 整个仓库",
       "listTip": "每行一项，也可以用逗号分隔",
@@ -372,6 +387,7 @@
       "ok": "版本追溯可用",
       "unsupported": "版本追溯不可用：服务端未开启 {{missing}}",
       "failed": "版本追溯：检测时连不上服务端",
+      "failedReason": "版本追溯检测失败：{{reason}}",
       "unchecked": "版本追溯：未检测",
       "check": "重新检测"
     }
@@ -403,7 +419,8 @@
       "partial": "部分覆盖 {{percent}}",
       "ready": "就绪"
     },
-    "off": "关键词检索（基础模式）。有 GPU 的环境可以配置向量模型，加上按意思检索",
+    "off": "关键词检索（基础模式）",
+    "offTip": "有 GPU 的环境可以配置向量模型，加上按意思检索",
     "toSettings": "配置向量模型",
     "copy": "复制",
     "copied": "已复制",
@@ -426,7 +443,8 @@
       "source": "来源"
     },
     "errors": "最近的错误",
-    "times": "{{n}} 次",
+    "times_one": "{{count, number}} 次",
+    "times_other": "{{count, number}} 次",
     "dimensions": "{{n}} 维",
     "space": {
       "active": "当前",
@@ -459,6 +477,7 @@
       "rebuild": {
         "title": "重建向量索引？",
         "body": "会把全部片段重新发送一遍到 {{host}}。",
+        "bodyPlain": "会把全部片段重新发送一遍到向量模型。",
         "confirm": "重建"
       },
       "switch": {
