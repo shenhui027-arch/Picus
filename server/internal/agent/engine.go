@@ -265,8 +265,9 @@ func (r *run) refuseCutOff(l *loop, resp llm.Response, calls []llm.ToolCall) *ou
 	l.messages = append(l.messages, assistantMessage(resp, echoed))
 	for _, call := range calls {
 		reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Text: msgCutOff, IsError: true}
-		if stop := r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
-			Status: StepError, Error: "输出被截断，未执行", Result: reply.Text}); stop != nil {
+		step := Step{Kind: StepTool, Name: call.Name, Status: StepError, Error: "输出被截断，未执行", Result: reply.Text}
+		step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
+		if stop := r.record(l, step); stop != nil {
 			return stop
 		}
 		l.messages = append(l.messages, reply)
@@ -588,7 +589,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			r.notice(l, StopMaxDuration)
 			out = outcome{status: StatusLimit, stop: StopMaxDuration, text: step.Text}
 		default:
-			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "retries", retries, "err", err)
+			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "retries", retries, "err", r.e.redact(err.Error(), new(int)))
 			var reason llm.Reason
 			var text string
 			if errors.Is(err, ErrEmptyAnswer) {
@@ -596,6 +597,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			} else if reason, text = r.e.describe(err); reason.Code != "" {
 				reason.Code = "llm." + reason.Code // ErrorContextTooLong among them
 			}
+			text = r.e.redact(text, &step.Redacted)
 			// The screen words a failure from its code and params: what the retries came to goes in both.
 			switch {
 			case tooLong > 0:
@@ -719,20 +721,24 @@ func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message
 			hint = msgLoadableHint
 		}
 		reply.Text, reply.IsError = fmt.Sprintf(msgNoSuchTool, call.Name, strings.Join(r.available(l), "、"), hint), true
-		return nil, reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
-			Status: StepDenied, Error: "本次运行没有这个工具", Result: reply.Text})
+		step := Step{Kind: StepTool, Name: call.Name, Status: StepDenied, Error: "本次运行没有这个工具", Result: reply.Text}
+		step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
+		return nil, reply, r.record(l, step)
 	}
 	if l.waiting(call.Name) {
 		reply.Text, reply.IsError = fmt.Sprintf(msgNotLoaded, call.Name, call.Name), true
-		return nil, reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
-			Status: StepError, Error: "工具还没有加载", Result: reply.Text})
+		step := Step{Kind: StepTool, Name: call.Name, Status: StepError, Error: "工具还没有加载", Result: reply.Text}
+		step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
+		return nil, reply, r.record(l, step)
 	}
 	args, refused, stop := r.arguments(l, call, StepTool, tool.Schema)
 	if refused != nil {
 		return nil, *refused, stop
 	}
 	r.refs++
-	idx, err := r.begin(Step{Kind: StepTool, Name: call.Name, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
+	step := Step{Kind: StepTool, Name: call.Name, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}
+	step.Arguments = r.storableArgs(args, &step.Redacted)
+	idx, err := r.begin(step, true)
 	if err != nil {
 		out := r.storeFailed(err)
 		return nil, reply, &out
@@ -983,7 +989,7 @@ func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool)
 
 // arguments checks the arguments of a call against schema (see CheckArguments) and returns them as
 // the call is to be carried out with. When they do not pass, nothing is carried out: the call is
-// recorded as a refused step of the given kind, with the arguments as received, and refused is the
+// recorded as a refused step of the given kind with masked arguments, and refused is the
 // reply that tells the model, field by field, what to correct. stop is set when the run has to end.
 func (r *run) arguments(l *loop, call llm.ToolCall, kind string, schema json.RawMessage) (args json.RawMessage, refused *llm.Message, stop *outcome) {
 	args, problems := CheckArguments(schema, call.Arguments)
@@ -994,6 +1000,7 @@ func (r *run) arguments(l *loop, call llm.ToolCall, kind string, schema json.Raw
 	if received == "" {
 		received = "（空）"
 	}
+	received = r.e.redact(received, new(int))
 	received, _ = truncate(clean(received), r.limits.MaxResultBytes)
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, IsError: true,
 		Text: fmt.Sprintf(msgBadArguments, call.Name, strings.Join(problems, "\n"), received)}
@@ -1001,20 +1008,21 @@ func (r *run) arguments(l *loop, call llm.ToolCall, kind string, schema json.Raw
 	if utf8.RuneCountInString(why) > 500 {
 		why = string([]rune(why)[:500])
 	}
-	return nil, &reply, r.record(l, Step{Kind: kind, Name: call.Name, Arguments: storableArgs(call.Arguments),
-		Status: StepError, Error: why, Result: reply.Text})
+	step := Step{Kind: kind, Name: call.Name, Status: StepError, Error: why, Result: reply.Text}
+	step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
+	return nil, &reply, r.record(l, step)
 }
 
-// storableArgs keeps arguments as the model wrote them; text that is not JSON is kept as a JSON
-// string, so the step stays serialisable.
-func storableArgs(raw json.RawMessage) json.RawMessage {
+// storableArgs masks arguments for the step and quotes text that cannot be kept as JSON.
+func (r *run) storableArgs(raw json.RawMessage, n *int) json.RawMessage {
 	if len(raw) == 0 {
 		return nil
 	}
-	if json.Valid(raw) {
-		return raw
+	masked := r.e.redact(string(raw), n)
+	if json.Valid(raw) && json.Valid([]byte(masked)) {
+		return json.RawMessage(masked)
 	}
-	quoted, _ := json.Marshal(clean(string(raw)))
+	quoted, _ := json.Marshal(clean(masked))
 	return quoted
 }
 
@@ -1041,12 +1049,17 @@ func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final js
 		return *refused, nil, reject(call.Arguments, stop)
 	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
-	if err := r.check(l.final, args); err != nil {
+	err := r.check(l.final, args)
+	step := Step{Kind: StepTool, Name: call.Name}
+	step.Arguments = r.storableArgs(args, &step.Redacted)
+	if err != nil {
 		reply.Text, reply.IsError = fmt.Sprintf("结论未通过校验：%s。请改正后重新调用 %s。", err.Error(), call.Name), true
-		return reply, nil, reject(args, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepError, Error: err.Error(), Result: reply.Text}))
+		step.Status, step.Error, step.Result = StepError, err.Error(), reply.Text
+		return reply, nil, reject(args, r.record(l, step))
 	}
 	reply.Text = "结论已提交。"
-	if stop := r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: args, Status: StepOK, Summary: "提交结论", Result: reply.Text}); stop != nil {
+	step.Status, step.Summary, step.Result = StepOK, "提交结论", reply.Text
+	if stop := r.record(l, step); stop != nil {
 		return reply, nil, stop
 	}
 	return reply, args, nil
@@ -1078,8 +1091,9 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	refuse := func(name, why, toModel string) (llm.Message, *outcome) {
 		reply.Text, reply.IsError = toModel, true
-		return reply, r.record(l, Step{Kind: StepDelegate, Name: name, Arguments: storableArgs(call.Arguments),
-			Status: StepError, Error: why, Result: reply.Text})
+		step := Step{Kind: StepDelegate, Name: name, Status: StepError, Error: why, Result: reply.Text}
+		step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
+		return reply, r.record(l, step)
 	}
 	var in struct {
 		Specialist string `json:"specialist"`
@@ -1106,7 +1120,9 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		return refuse(sp.Name, "子任务为空", "子任务不能为空：请写明要查的对象、时间范围和要回答的问题。")
 	}
 
-	idx, err := r.begin(Step{Kind: StepDelegate, Name: sp.Name, Arguments: args}, true)
+	delegation := Step{Kind: StepDelegate, Name: sp.Name}
+	delegation.Arguments = r.storableArgs(args, &delegation.Redacted)
+	idx, err := r.begin(delegation, true)
 	if err != nil {
 		out := r.storeFailed(err)
 		return reply, &out
