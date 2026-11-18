@@ -104,8 +104,11 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
               className={cx('group flex items-start gap-3 border-t border-panel-2 py-1.5 first:border-t-0', fresh.has(item.key) && 'ui-reveal', row.className)}
             >
               <time dateTime={item.at} title={formatDateTime(item.at, timezone)} className={`${timeWidth} shrink-0 pt-1.5 tabular-nums text-dim`}>{times[index]}</time>
-              {editable ? (
+              {item.omitted ? (
+                <span className="min-w-0 flex-1 pt-1.5 text-dim">{t('timeline.omitted', { count: item.omitted })}</span>
+              ) : editable ? (
                 <>
+                  {item.actor && <span className="shrink-0 pt-1.5 text-muted">{item.actor}</span>}
                   <Input
                     value={item.text} maxLength={500} aria-label={t('timeline.textOf', { time: times[index] })} aria-invalid={item.text.trim() ? undefined : true}
                     onChange={event => set(item.key, event.target.value)}
@@ -120,7 +123,11 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
                   </IconButton>
                 </>
               ) : (
-                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words pt-1.5">{item.text}</span>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words pt-1.5">
+                  {item.actor && <span className="mr-1.5 text-muted">{item.actor}</span>}
+                  {item.text}
+                  {item.truncated && <span className="ml-1 text-dim">{t('timeline.truncated')}</span>}
+                </span>
               )}
             </li>
           );

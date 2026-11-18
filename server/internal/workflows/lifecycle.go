@@ -17,7 +17,8 @@ import (
 // trigger cannot remain enabled on the strength of a confirmation by that account.
 func DisableEnabledBy(ctx context.Context, tx pgx.Tx, actor, username string) error {
 	rows, err := tx.Query(ctx, `UPDATE workflows SET enabled = false, next_run_at = NULL,
-		updated_by = $2, updated_at = now() WHERE enabled AND enabled_by = $1 RETURNING id, name, version`, username, actor)
+		updated_by = $2, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond')
+		WHERE enabled AND enabled_by = $1 RETURNING id, name, version`, username, actor)
 	if err != nil {
 		return fmt.Errorf("disable workflows of revoked enabler: %w", err)
 	}

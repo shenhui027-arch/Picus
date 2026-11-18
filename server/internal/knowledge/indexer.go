@@ -84,8 +84,14 @@ func (m *Module) noteIndexFailure(err error) {
 	if status != 0 {
 		message += fmt.Sprintf(" (%d)", status)
 	}
+	code, params := parseSpaceError(message)
+	if code == "" || code == "embedding_failed" {
+		code, params = "input_failed", nil
+	}
 	now := m.now()
-	m.indexFailure.Store(&indexError{Error: message, Count: 1, LastAt: &now})
+	m.indexFailure.Store(&indexError{
+		Error: message, ErrorCode: "knowledge.index_" + code, ErrorParams: params, Count: 1, LastAt: &now,
+	})
 	m.log.Error("knowledge embedding space creation or probe failed", "kind", kind, "status", status)
 }
 
@@ -631,9 +637,11 @@ func (m *Module) recordInputFailures(ctx context.Context, spaceID int64, inputs 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	message := failure.Error()
-	if slow {
-		message = failure.Detail
+	// pendingInputs reads the actual timeout back from the slow diagnostic. Other
+	// failures keep the embedding kind, status and detail in the EmbedError format.
+	message := failure.Detail
+	if !slow {
+		message = failure.Error()
 	}
 	batch := &pgx.Batch{}
 	for _, input := range inputs {
@@ -668,11 +676,10 @@ func (m *Module) recordTooLongInputs(ctx context.Context, sp embeddingSpace, inp
 	batch := &pgx.Batch{}
 	message := spaceError(spaceErrInputTooLong, map[string]any{"limit": sp.MaxInputTokens})
 	for _, input := range inputs {
-		inputError := fmt.Sprintf("这一段约 %d token，超过服务的输入上限 %d token，没有截断，等服务的上限调大后会自动重试", tokenUpperBound(input.text), sp.MaxInputTokens)
 		batch.Queue(`INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, last_error, next_attempt_at, gave_up, too_long)
 			VALUES ($1, $2, 1, $3, now(), true, true)
 			ON CONFLICT (space_id, embed_key) DO UPDATE SET last_error = EXCLUDED.last_error,
-			  next_attempt_at = now(), gave_up = true, too_long = true, slow = false`, sp.ID, input.key, inputError)
+			  next_attempt_at = now(), gave_up = true, too_long = true, slow = false`, sp.ID, input.key, message)
 	}
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return err

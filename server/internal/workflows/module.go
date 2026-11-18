@@ -65,10 +65,11 @@ type Deps struct {
 	Actions   Actions
 	Withdraw  func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error
 	// WithdrawOne cancels one pending request of the run (a step that timed out); actions.WithdrawOne.
-	WithdrawOne func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID, requestID int64, reason string) (bool, error)
-	Notifier    Notifier
-	Incidents   Incidents
-	PublicURL   string // for the link in notifications; may be empty
+	WithdrawOne    func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID, requestID int64, reason string) (bool, error)
+	Notifier       Notifier
+	Incidents      Incidents
+	PublicURL      string // for the link in notifications; may be empty
+	ReportLanguage string // site default for AI steps
 }
 
 // Run statuses.
@@ -100,13 +101,13 @@ const (
 //	steps: upstream (skipped: nothing that leads here ran), branch (skipped: the condition went the
 //	       other way), run_ended (skipped: the run ended first), interrupted, timeout,
 //	       unresolved_ref {ref}, truncated_ref {ref}, bad_input {field}, tool_error {message}, output_unreadable,
-//	       no_model, model_error {message}, agent_stopped {reason}, skill_unavailable {skill},
+//	       no_model, model_error {code, params} (when known), agent_stopped {reason}, agent_cancelled, skill_unavailable {skill},
 //	       no_channel, delivery_failed, delivery_unknown,
 //	       proposal_refused {code, param?, reason?}, rejected, expired, cancelled, approval_timeout,
 //	       action_failed, action_unknown, internal
 //
-// tool_error.message and model_error.message are data supplied by the tool or model provider,
-// not server prose. Other reason parameters carry codes or identify fields, references and steps.
+// tool_error.message is data supplied by the tool. Model errors carry a localizable model failure
+// reason when available. Other reason parameters carry codes or identify fields, references and steps.
 
 // Workflow is a workflow as the console lists it.
 type Workflow struct {

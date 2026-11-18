@@ -150,8 +150,14 @@ func device(id int64, name, status string) devices.Device {
 func newEnv(t *testing.T, devs ...devices.Device) *testEnv {
 	t.Helper()
 	pool := openTestPool(t)
-	if _, err := pool.Exec(context.Background(), `TRUNCATE inspection_tasks, jobs, audit_log, sessions, users RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(context.Background(), `TRUNCATE inspection_tasks, jobs, audit_log, sessions, users, devices RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
+	}
+	// A task's devices are checked against the table: the fake's devices exist there too.
+	for _, d := range devs {
+		if _, err := pool.Exec(context.Background(), `INSERT INTO devices (id, name) OVERRIDING SYSTEM VALUE VALUES ($1, $2)`, d.ID, d.Name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	queue := jobs.New(pool, log)

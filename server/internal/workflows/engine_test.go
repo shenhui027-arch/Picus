@@ -233,7 +233,7 @@ func newEnvWith(t *testing.T, mutate func(e *env, d *Deps)) *env {
 
 func (e *env) create(def Definition) Workflow {
 	e.t.Helper()
-	w, err := e.m.save(context.Background(), adminUser, 0, "wf", "", def, nil)
+	w, err := e.save(context.Background(), adminUser, 0, "wf", "", def, nil)
 	if err != nil {
 		e.t.Fatalf("save: %v", err)
 	}
@@ -552,7 +552,7 @@ func TestOperatorCannotSaveEnabledWorkflow(t *testing.T) {
 	w := e.create(def)
 
 	// An operator may save it while it is off, but may not turn it on.
-	if _, err := e.m.save(ctx, operatorUser, w.ID, "wf", "", def, nil); err != nil {
+	if _, err := e.save(ctx, operatorUser, w.ID, "wf", "", def, nil); err != nil {
 		t.Fatalf("operator saving a disabled workflow: %v", err)
 	}
 	var refusal *requestError
@@ -564,10 +564,10 @@ func TestOperatorCannotSaveEnabledWorkflow(t *testing.T) {
 	}
 
 	// Once enabled, only an admin may save it.
-	if _, err := e.m.save(ctx, operatorUser, w.ID, "wf", "", def, nil); !errors.As(err, &refusal) || refusal.code != "enabled_needs_admin" {
+	if _, err := e.save(ctx, operatorUser, w.ID, "wf", "", def, nil); !errors.As(err, &refusal) || refusal.code != "enabled_needs_admin" {
 		t.Fatalf("operator saving an enabled workflow: %v", err)
 	}
-	if _, err := e.m.save(ctx, adminUser, w.ID, "wf", "", def, nil); err != nil {
+	if _, err := e.save(ctx, adminUser, w.ID, "wf", "", def, nil); err != nil {
 		t.Fatalf("admin saving an enabled workflow: %v", err)
 	}
 }
@@ -590,4 +590,17 @@ func TestQueryOutputIsRedacted(t *testing.T) {
 	if text := fmt.Sprintf("%+v", failed); strings.Contains(text, "s3cret") || !strings.Contains(text, "登录失败") {
 		t.Fatalf("failure %s", text)
 	}
+}
+
+// save saves as the console does: against the workflow as it is now (the edit's base).
+func (e *env) save(ctx context.Context, user auth.User, id int64, name, description string, def Definition, keepEnabled *bool) (Workflow, error) {
+	version, updatedAt := 0, (*time.Time)(nil)
+	if id != 0 {
+		var at time.Time
+		if err := e.m.pool.QueryRow(ctx, `SELECT version, updated_at FROM workflows WHERE id = $1`, id).Scan(&version, &at); err != nil {
+			e.t.Fatal(err)
+		}
+		updatedAt = &at
+	}
+	return e.m.save(ctx, user, id, name, description, def, keepEnabled, version, updatedAt)
 }

@@ -318,7 +318,8 @@
       "no_final_answer": "沒有給出最終回答",
       "interrupted": "平台中斷",
       "final_rejected": "結論多次未通過校驗"
-    }
+    },
+    "model_error_generic": "模型調用出錯"
   },
   "issue": {
     "bad_trigger": "觸發器設定不完整",

@@ -327,7 +327,8 @@
     "copyManifest": "Copy manifest",
     "token": "Read the token",
     "copyCommand": "Copy command",
-    "tokenTip": "Needs cluster-wide list permission; an account with namespace-only permissions will not work"
+    "tokenTip": "Needs cluster-wide list permission; an account with namespace-only permissions will not work",
+    "manifestTip": "The least access read-only monitoring needs: only get / list, no secrets or configmaps, and no write access (create / update / patch / delete / exec). It needs cluster-wide list (ClusterRole + ClusterRoleBinding); an account limited to namespaces cannot be used. pods/log is only for Pod logs and can be removed if not needed."
   },
   "insecure": {
     "tls": "Certificate not verified",

@@ -389,6 +389,7 @@ type toolInfo struct {
 	Description string `json:"description"`
 	Source      string `json:"source"`
 	MinRole     string `json:"min_role"`
+	Mode        string `json:"mode"`
 }
 
 // minRole is the role a tool needs; a tool that names none is open to everyone.
@@ -400,16 +401,40 @@ func minRole(t agent.Tool) string {
 }
 
 func (m *Module) tools(w http.ResponseWriter, r *http.Request, user auth.User) {
-	tools, _, problems := m.toolbox.Collect(r.Context())
-	tools = filterKnowledgeTools(tools, r.URL.Query().Get("use_knowledge") != "false")
+	ctx, query := r.Context(), r.URL.Query()
+	var id int64
+	if query.Has("conversation_id") {
+		var err error
+		id, err = strconv.ParseInt(query.Get("conversation_id"), 10, 64)
+		if err != nil || id <= 0 {
+			m.failed(w, r, errNotFound)
+			return
+		}
+		conv, err := conversation(ctx, m.pool, user.ID, id)
+		if m.failed(w, r, err) {
+			return
+		}
+		user = capped(user, conv)
+	}
+	tools, _, problems := m.toolbox.Collect(ctx)
+	tools = m.replyTools(ctx, tools, user, id, "", query.Get("use_knowledge") != "false", &asking{})
 	for _, problem := range problems {
 		m.log.Warn("tool source unavailable", "error", problem)
 	}
 	items := []toolInfo{}
 	for _, t := range tools {
-		if user.Can(minRole(t)) {
-			items = append(items, toolInfo{Name: t.Name, Description: t.Description, Source: t.Source, MinRole: minRole(t)})
+		role := minRole(t)
+		if !user.Can(role) {
+			continue
 		}
+		mode := "read"
+		switch {
+		case t.FilesApproval:
+			mode = "approval"
+		case t.Name == askUserTool:
+			mode = "interaction"
+		}
+		items = append(items, toolInfo{Name: t.Name, Description: t.Description, Source: t.Source, MinRole: role, Mode: mode})
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }

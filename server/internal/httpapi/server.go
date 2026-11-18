@@ -25,7 +25,7 @@ type Server struct {
 	auth    *auth.Service
 	cfg     config.Config
 	version string
-	console fs.FS // built console files; index.html is served for any unknown path
+	console fs.FS // built console files
 	log     *slog.Logger
 
 	pingDatabase  func(context.Context) error
@@ -159,6 +159,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	// A form any site can post does not get here: the console sends JSON.
+	var body struct{}
+	if !ReadJSON(w, r, &body) {
+		return
+	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		if user, err := s.auth.UserByToken(r.Context(), cookie.Value); err == nil {
 			s.audit(r, user.Username, "logout")
@@ -216,14 +221,14 @@ func (s *Server) systemPublic(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) systemInfo(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 	WriteJSON(w, http.StatusOK, map[string]any{
-		"name":    "Picus",
-		"version": s.version,
-		"site":    map[string]string{"name": s.cfg.Server.SiteName, "timezone": s.cfg.Server.Timezone},
+		"name":       "Picus",
+		"version":    s.version,
+		"site":       map[string]string{"name": s.cfg.Server.SiteName, "timezone": s.cfg.Server.Timezone},
+		"public_url": s.cfg.Server.PublicURL,
 	})
 }
 
-// serveConsole serves a built file when the path names one and index.html otherwise,
-// so the console's own routes survive a page reload.
+// serveConsole serves built files and falls back to index.html for console routes.
 func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		WriteErrorCode(w, http.StatusMethodNotAllowed, "request.method_not_allowed", "不支持的请求方法")
@@ -234,6 +239,11 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 		name = "index.html"
 	}
 	if info, err := fs.Stat(s.console, name); err != nil || info.IsDir() {
+		if name == "assets" || strings.HasPrefix(name, "assets/") {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
 		name = "index.html"
 	}
 	if _, err := fs.Stat(s.console, name); err != nil {

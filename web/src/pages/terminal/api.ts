@@ -197,6 +197,9 @@ export function parseRecording(text: string): Recording {
   }
   // Without its header (cut off, or damaged) a recording cannot be laid out at all.
   if (!(header && header.cols > 0 && header.rows > 0)) throw new ApiError(0, '', 'terminal.recording_damaged');
+  // The server ends a whole replay with a completion line; one without it was cut short and must not be kept.
+  const last = lines.filter(Boolean).at(-1);
+  if (last !== '{"type":"complete"}') throw new ApiError(0, '', 'terminal.recording_incomplete');
   const events: RecordingEvent[] = [];
   for (let index = 1; index < lines.length; index++) {
     if (!lines[index]) continue;

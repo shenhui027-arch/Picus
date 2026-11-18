@@ -16,6 +16,8 @@ import (
 	"picus/internal/httpapi"
 )
 
+const keyLostMessage = "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥"
+
 type embeddingView struct {
 	ModelID            *int64 `json:"model_id"`
 	Model              string `json:"model"`
@@ -48,7 +50,7 @@ func (s *Service) embeddingSettings(ctx context.Context) (embeddingView, error) 
 		  JOIN llm_providers p ON p.id = m.provider_id
 		  LEFT JOIN llm_models bm ON bm.id = d.batch_model_id
 		  LEFT JOIN llm_providers bp ON bp.id = bm.provider_id WHERE d.purpose = 'embedding'`).
-		Scan(&view.ModelID, &view.Model, &view.ModelName, &view.ProviderID, &view.Provider, &baseURL,
+		Scan(&view.ModelID, &view.ModelName, &view.Model, &view.ProviderID, &view.Provider, &baseURL,
 			&view.ConfirmedHost, &view.Enabled, &view.Dimensions, &view.MaxInputTokens, &view.InputLimitSource, &view.QueryPrefix,
 			&view.DocumentPrefix, &view.BatchModelID, &batchURL, &view.BatchConfirmedHost)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -177,7 +179,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		}
 		batchKey, err = s.openKey(batchSealed)
 		if err != nil {
-			httpapi.Fail(s.log, w, r, err)
+			httpapi.WriteErrorCode(w, http.StatusConflict, "llm.key_lost", keyLostMessage)
 			return
 		}
 	} else {
@@ -191,7 +193,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	key, err := s.openKey(sealed)
 	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
+		httpapi.WriteErrorCode(w, http.StatusConflict, "llm.key_lost", keyLostMessage)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
@@ -373,9 +375,12 @@ func embeddingProbeFailed(w http.ResponseWriter, err error) {
 	case EmbedRejected:
 		message = "向量模型服务拒绝了试算请求，请检查模型名和参数"
 	}
+	params := map[string]any{"reason": failure.Kind.String(), "status": failure.Status}
 	if failure.Detail != "" {
 		message += "：" + failure.Detail
+		if failure.Status != 0 {
+			params["detail"] = failure.Detail
+		}
 	}
-	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.embedding_probe_failed", message,
-		map[string]any{"reason": failure.Kind.String(), "status": failure.Status})
+	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.embedding_probe_failed", message, params)
 }

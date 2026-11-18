@@ -2,6 +2,7 @@ package imbot
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -113,6 +114,20 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 		&body.CardTemplateID, &body.Language, &body.AppSecret, &body.VerifyToken, &body.EncryptKey}
 	for _, value := range fields {
 		*value = strings.TrimSpace(*value)
+	}
+	if platform == WeCom && body.EncryptKey != "" {
+		var key []byte
+		var err error
+		if len(body.EncryptKey) == 43 {
+			key, err = base64.StdEncoding.DecodeString(body.EncryptKey + "=")
+		}
+		if err != nil || len(key) != 32 {
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, "imbot.encrypt_key_invalid", "企微 EncodingAESKey 必须是有效的 43 字符密钥",
+				map[string]any{"length": 43})
+			return
+		}
+	}
+	for _, value := range fields {
 		if utf8.RuneCountInString(*value) > 512 {
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.field_too_long", "字段不能超过 512 个字符")
 			return
@@ -151,8 +166,11 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 		return
 	}
 	previous := configs[platform]
+	hadIdentity := previous.AppID != ""
 	identityChanged := body.BaseURL != previous.BaseURL || body.AppID != previous.AppID
-	if !identityChanged && !credentialsOK[platform] && body.AppSecret == "" && body.VerifyToken == "" && body.EncryptKey == "" {
+	hasNewCredentials := body.AppSecret != "" || body.VerifyToken != "" || body.EncryptKey != ""
+	keepCredentials := !body.Enabled && !identityChanged && !hasNewCredentials
+	if body.Enabled && hadIdentity && !identityChanged && !credentialsOK[platform] && !hasNewCredentials {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.credentials_lost", "原凭据无法解密，请重新填写凭据")
 		return
 	}
@@ -170,12 +188,12 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 	if body.EncryptKey != "" {
 		cfg.EncryptKey = body.EncryptKey
 	}
-	if identityChanged && !completeCredentials(cfg) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.secret_required", "接口地址或应用 ID 改了，请重新填写密钥")
-		return
-	}
 	if cfg.Enabled && !completeConfig(cfg) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.incomplete", "请填写启用该平台所需的完整配置")
+		if hadIdentity && identityChanged && !completeCredentials(cfg) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.secret_required", "接口地址或应用 ID 改了，请重新填写密钥")
+		} else {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.incomplete", "请填写启用该平台所需的完整配置")
+		}
 		return
 	}
 	tx, err := m.pool.Begin(ctx)
@@ -184,8 +202,8 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 		return
 	}
 	defer tx.Rollback(ctx)
-	err = m.saveConfig(ctx, tx, cfg)
-	if err == nil && previous.AppID != "" && cfg.AppID != previous.AppID {
+	err = m.saveConfig(ctx, tx, cfg, keepCredentials)
+	if err == nil && hadIdentity && cfg.AppID != previous.AppID {
 		err = clearPlatformBindings(ctx, tx, platform, user.Username)
 	}
 	if err == nil {
@@ -200,7 +218,7 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 		return
 	}
 	m.apply(cfg)
-	httpapi.WriteJSON(w, http.StatusOK, m.view(cfg, true))
+	httpapi.WriteJSON(w, http.StatusOK, m.view(cfg, !keepCredentials || credentialsOK[platform]))
 }
 
 func (m *Module) testPlatform(w http.ResponseWriter, r *http.Request, user auth.User) {

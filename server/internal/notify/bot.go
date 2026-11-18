@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"strings"
 )
@@ -26,8 +25,11 @@ func targetFits(kind, address string) bool {
 // viaBot sends msg to the chat an "imbot://<platform>/<chat id>" address names.
 func (s *Service) viaBot(ctx context.Context, deliveryID int64, address string, msg Message) error {
 	u, err := url.Parse(address)
-	if err != nil || u.Scheme != kindIMBot || u.Host == "" || s.bot == nil {
-		return errors.New("IM 机器人渠道的目标无效")
+	if err != nil || u.Scheme != kindIMBot || u.Host == "" {
+		return &DeliveryFailure{Code: "notify.delivery_message_invalid"}
+	}
+	if s.bot == nil {
+		return &DeliveryFailure{Code: "notify.delivery_im_disabled"}
 	}
 	var incidentID int64
 	if msg.Incident != nil {

@@ -16,6 +16,7 @@ export function RbacDialog({ open, onOpenChange }: { open: boolean; onOpenChange
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-medium">{t('rbac.manifest')}</span>
+            <InfoTip>{t('rbac.manifestTip')}</InfoTip>
             <span className="ml-auto">{text && <CopyButton text={text} label={t('rbac.copyManifest')} withText />}</span>
           </div>
           <div className="relative max-h-[46vh] min-h-[160px] overflow-auto rounded-lg border border-line bg-code-bg">

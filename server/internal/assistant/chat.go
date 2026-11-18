@@ -373,7 +373,7 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, content string
 		} else if ctx.Err() == nil && agent.EstimateTokens("", nil, retry.history) < agent.EstimateTokens("", nil, in.history) {
 			if in.onEvent != nil {
 				in.onEvent(agent.Event{Type: agent.EventRetry, Message: "请求超过模型的上下文窗口，已缩短对话历史并重试",
-					Retry: &agent.Retry{Attempt: 1, Max: 1, Discard: true}})
+					Retry: &agent.Retry{Attempt: 1, Max: 1, Discard: true, Kind: "context_history"}})
 			}
 			req.History, req.Loaded = retry.history, retry.loaded
 			retried, err := m.runner.Run(ctx, req)

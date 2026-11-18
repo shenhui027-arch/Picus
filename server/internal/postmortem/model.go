@@ -18,8 +18,11 @@ const (
 )
 
 type TimelineItem struct {
-	At   time.Time `json:"at"`
-	Text string    `json:"text"`
+	At        time.Time `json:"at"`
+	Text      string    `json:"text"`
+	Actor     string    `json:"actor,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"`
+	Omitted   int       `json:"omitted,omitempty"`
 }
 
 type ActionItem struct {

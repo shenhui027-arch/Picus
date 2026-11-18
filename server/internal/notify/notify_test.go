@@ -278,6 +278,18 @@ func TestChannelCRUDAndValidation(t *testing.T) {
 		t.Fatalf("stored credentials = %+v", c)
 	}
 
+	// A secret belongs to its address: a new address alone does not take the stored secret along.
+	status, raw = api(t, "admin", "PUT", path, map[string]any{"name": "值班群", "secret": "plain secret three"})
+	mustStatus(t, 200, status, raw)
+	status, raw = api(t, "admin", "PUT", path, map[string]any{"name": "值班群", "url": "https://other.example.com/hook"})
+	mustStatus(t, 200, status, raw)
+	if updated := decode[Channel](t, raw); updated.HasSecret {
+		t.Fatalf("secret carried to the new address: %+v", updated)
+	}
+	if c := stored(); c.URL != "https://other.example.com/hook" || c.Secret != "" {
+		t.Fatalf("stored credentials = %+v", c)
+	}
+
 	other := newChannel(t, "wecom", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k", "")
 	if status, raw := api(t, "admin", "PUT", path, map[string]any{"name": other.Name}); status != 409 {
 		t.Fatalf("rename onto an existing name: status %d: %s", status, raw)

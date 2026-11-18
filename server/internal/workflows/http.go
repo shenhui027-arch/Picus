@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -25,7 +26,7 @@ import (
 //	GET    /api/v1/workflows/catalog                  {"tools": [{name, description, schema}], "actions": [actioncatalog.Action], "channels": [notify.ChannelRef]}
 //	GET    /api/v1/workflows/templates                ?lang=zh-CN|zh-TW|en -> {"items": [Template], "total"}
 //	GET    /api/v1/workflows/{id}                     Workflow with definition
-//	PUT    /api/v1/workflows/{id}                     {name, description, definition, keep_enabled?} -> Workflow; behavior changes make a new version
+//	PUT    /api/v1/workflows/{id}                     {name, description, definition, keep_enabled?, version, updated_at} -> Workflow; behavior changes make a new version
 //	DELETE /api/v1/workflows/{id}                     204
 //	POST   /api/v1/workflows/{id}/enabled             {enabled, version} -> Workflow
 //	GET    /api/v1/workflows/{id}/versions            {"items": [Version], "total"} newest first
@@ -43,7 +44,8 @@ import (
 //	workflows.invalid (400, params {"issues": [Issue]}),
 //	workflows.enabled_needs_admin (403: an operator saving a workflow whose trigger is on),
 //	workflows.manual_trigger (400: enabling a workflow whose trigger is manual),
-//	workflows.version_conflict (409), workflows.confirm_enabled_required (409),
+//	workflows.edit_revision_required (400), workflows.version_conflict (409, params {version, updated_at} on save),
+//	workflows.confirm_enabled_required (409),
 //	workflows.run_not_cancellable (409), workflows.concurrency_limit (409),
 //	workflows.input_required (400, params {"name"}), workflows.input_too_long (400, params {"name"}),
 //	workflows.incident_not_found (400)
@@ -71,7 +73,7 @@ func (m *Module) Register(r *httpapi.Router) {
 // current definition in place. Saving an enabled workflow requires admin. Changing its behavior
 // also requires keepEnabled: true confirms the new version as the saver, false disables it and
 // records workflow.disable. A changed schedule is reset to now + interval when kept enabled.
-func (m *Module) save(ctx context.Context, user auth.User, id int64, name, description string, def Definition, keepEnabled *bool) (Workflow, error) {
+func (m *Module) save(ctx context.Context, user auth.User, id int64, name, description string, def Definition, keepEnabled *bool, baseVersion int, baseUpdatedAt *time.Time) (Workflow, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Workflow{}, apiError(http.StatusBadRequest, "name_required", "请填写工作流名称")
@@ -88,8 +90,24 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 		version, action, changed := 1, "workflow.create", true
 		var cur Workflow
 		if id != 0 {
-			var err error
-			cur, err = getWorkflow(ctx, tx, id, true)
+			// Read the definition in a fresh snapshot after the row lock, since a writer may
+			// have committed a new version while we waited.
+			err := tx.QueryRow(ctx, `SELECT w.version, w.updated_at FROM workflows w WHERE w.id = $1 FOR UPDATE OF w`, id).
+				Scan(&cur.Version, &cur.UpdatedAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("lock workflow for save: %w", err)
+			}
+			if baseVersion <= 0 || baseUpdatedAt == nil {
+				return apiError(http.StatusBadRequest, "edit_revision_required", "请提供读取时的工作流版本和更新时间")
+			}
+			if baseVersion != cur.Version || !cur.UpdatedAt.Equal(*baseUpdatedAt) {
+				return &requestError{status: http.StatusConflict, code: "version_conflict", text: "工作流已更新，请重新读取后再保存",
+					params: map[string]any{"version": cur.Version, "updated_at": cur.UpdatedAt}}
+			}
+			cur, err = getWorkflow(ctx, tx, id, false)
 			if err != nil {
 				return err
 			}
@@ -137,7 +155,7 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 			resetSchedule := enabled && (cur.Trigger.Type != def.Trigger.Type || cur.Trigger.IntervalMinutes != def.Trigger.IntervalMinutes)
 			confirmed := cur.Enabled && changed && enabled
 			_, err = tx.Exec(ctx, `UPDATE workflows SET name = $2, description = $3, version = $4,
-				trigger_type = $5, updated_by = $6, updated_at = now(),
+				trigger_type = $5, updated_by = $6, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond'),
 				enabled = $9, enabled_by = CASE WHEN $10 THEN $6 ELSE enabled_by END,
 				enabled_by_id = CASE WHEN $10 THEN $11::bigint ELSE enabled_by_id END,
 				next_run_at = CASE WHEN NOT $9 THEN NULL WHEN $7 THEN CASE WHEN $5 = 'schedule' THEN now() + make_interval(mins => $8) END ELSE next_run_at END
@@ -206,7 +224,8 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabl
 			return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
 		}
 		_, err = tx.Exec(ctx, `UPDATE workflows SET enabled = $2, enabled_by = $3, enabled_by_id = $4,
-			updated_by = $3, updated_at = now(), next_run_at = CASE WHEN $2 AND trigger_type = 'schedule' THEN now() + make_interval(mins => $5) END
+			updated_by = $3, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond'),
+			next_run_at = CASE WHEN $2 AND trigger_type = 'schedule' THEN now() + make_interval(mins => $5) END
 			WHERE id = $1`, id, enabled, user.Username, userID(user.ID), cur.Trigger.IntervalMinutes)
 		if err != nil {
 			return fmt.Errorf("set workflow enabled: %w", err)
