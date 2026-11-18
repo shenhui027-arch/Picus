@@ -38,7 +38,7 @@ func renderUnit(t *testing.T, version string, vars map[string]string) string {
 	for _, name := range []string{"USER_NAME", "BIN", "STATE", "EXEC_ARGS", "RW_PATHS", "PRIVATE_TMP", "PRIVATE_DEVICES", "CAPS", "CAPS_COMMENT", "GROUPS_LINE", "LIMITS"} {
 		b.WriteString(name + "='" + vars[name] + "'\n")
 	}
-	b.WriteString(script[begin:end] + "\nrender_unit " + version + "\n")
+	b.WriteString(script[begin:end] + "\nplan_unit_features " + version + "\nrender_unit\n")
 	var out, stderr bytes.Buffer
 	cmd := exec.Command(sh, "-c", b.String())
 	cmd.Stdout, cmd.Stderr = &out, &stderr
