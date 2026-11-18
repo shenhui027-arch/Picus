@@ -233,10 +233,11 @@ function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOp
   );
 }
 
-function History({ task, selected, onPick }: { task: Task; selected: number | null; onPick: (id: number) => void }) {
+function History({ task, page, onPage, selected, onPick }: {
+  task: Task; page: number; onPage: (page: number) => void; selected: number | null; onPick: (id: number) => void;
+}) {
   const { t } = useTranslation('inspections');
   const timezone = useTimezone();
-  const [page, setPage] = useState(1);
   const runs = useRuns(task.id, page, active(task.last_run));
   if (runs.isPending) return <SkeletonRows rows={5} />;
   if (runs.isError) return <EmptyState tone="bad" title={t('history.failed')} action={<Button size="sm" onClick={() => void runs.refetch()}>{t('retry')}</Button>}>{runs.error.message}</EmptyState>;
@@ -266,7 +267,7 @@ function History({ task, selected, onPick }: { task: Task; selected: number | nu
           );
         })}
       </ul>
-      {runs.data.total > runsPageSize && <Pagination page={page} pageSize={runsPageSize} total={runs.data.total} onPage={setPage} />}
+      {runs.data.total > runsPageSize && <Pagination page={page} pageSize={runsPageSize} total={runs.data.total} onPage={onPage} />}
     </div>
   );
 }
@@ -289,6 +290,7 @@ function Body({ task, canOperate, onRun, runPending }: { task: Task; canOperate:
   const { t } = useTranslation('inspections');
   // Unless a past run was picked, the report follows the latest run (a new one appears when the task runs again).
   const [picked, setPicked] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
   const [tab, setTab] = useState('report');
   const runID = picked ?? task.last_run?.id ?? null;
   const latest = task.last_run?.id ?? null;
@@ -310,7 +312,7 @@ function Body({ task, canOperate, onRun, runPending }: { task: Task; canOperate:
         ) : <Report runID={runID} canOperate={canOperate} onRun={onRun} runPending={runPending} />}
       </TabsContent>
       <TabsContent value="history" className="pt-0">
-        <History task={task} selected={runID} onPick={id => { setPicked(id === latest ? null : id); setTab('report'); }} />
+        <History task={task} page={page} onPage={setPage} selected={runID} onPick={id => { setPicked(id === latest ? null : id); setTab('report'); }} />
       </TabsContent>
     </Tabs>
   );

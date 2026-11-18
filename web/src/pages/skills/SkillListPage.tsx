@@ -2,13 +2,13 @@ import { ArrowDownWideNarrow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { Button, EmptyState, PageHeader, Tooltip, useKept } from '../../ui';
+import { Button, EmptyState, PageHeader, toast, Tooltip, useKept } from '../../ui';
 import { SearchBox } from '../mcp/parts';
 import { downloadExport, useSkills, type Skill } from './api';
 import { ImportDialog } from './ImportDialog';
 import { SkillDrawer } from './SkillDrawer';
 import { SkillEditor } from './SkillEditor';
-import { SourceTag, StateText, ToolTags, useIsAdmin } from './parts';
+import { SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
 
 type Source = 'all' | 'builtin' | 'custom';
 
@@ -73,7 +73,8 @@ function SkeletonCards() {
 const routePattern = /^\/skills(?:\/(?:(new)|(\d+)(\/edit)?))?\/?$/;
 
 export function SkillListPage() {
-  const { t } = useTranslation('skills');
+  const { t, i18n } = useTranslation('skills');
+  const categoryLabel = useCategoryLabel();
   const skills = useSkills();
   const isAdmin = useIsAdmin();
   const navigate = useNavigate();
@@ -83,7 +84,7 @@ export function SkillListPage() {
   const [category, setCategory] = useState('');
   const [byUses, setByUses] = useState(false);
   const [importing, setImporting] = useState<{ key: number; open: boolean } | null>(null);
-  const [exportError, setExportError] = useState('');
+  const [exporting, setExporting] = useState(false);
 
   const route = routePattern.exec(location.pathname);
   const openID = route?.[2] ?? null;
@@ -100,7 +101,9 @@ export function SkillListPage() {
 
   const items = useMemo(() => skills.data?.items ?? [], [skills.data]);
   const categories = useMemo(() => [...new Set(items.map(item => item.category).filter(Boolean))].sort(), [items]);
+  if (skills.data && category && !categories.includes(category)) setCategory('');
   const builtinCount = items.filter(item => item.builtin).length;
+  const customCount = items.length - builtinCount;
   const needle = query.trim().toLowerCase();
   const shown = useMemo(() => {
     const matched = items.filter(item => {
@@ -108,11 +111,16 @@ export function SkillListPage() {
       if (source === 'custom' && item.builtin) return false;
       if (category && item.category !== category) return false;
       if (!needle) return true;
-      return [item.name, item.description, item.display_name ?? '', item.display_description ?? '', ...item.tools].some(text => text.toLowerCase().includes(needle));
+      return [item.name, item.description, item.display_name ?? '', item.display_description ?? '', categoryLabel(item.category), ...item.tools]
+        .some(text => text.toLowerCase().includes(needle));
     });
-    // The server already returns them by uses; the toggle re-sorts so ties and a refetch stay stable.
-    return byUses ? [...matched].sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)) : matched;
-  }, [items, source, category, needle, byUses]);
+    const labelOf = (skill: Skill) => skill.display_name || skill.name;
+    return [...matched].sort((a, b) =>
+      byUses
+        ? b.uses - a.uses || labelOf(a).localeCompare(labelOf(b), i18n.language)
+        : labelOf(a).localeCompare(labelOf(b), i18n.language),
+    );
+  }, [items, source, category, needle, byUses, categoryLabel, i18n.language]);
 
   if (!route) return <Navigate to="/skills" replace />;
 
@@ -122,11 +130,14 @@ export function SkillListPage() {
   }
 
   async function exportCustom() {
-    setExportError('');
+    if (exporting) return;
+    setExporting(true);
     try {
       await downloadExport([]);
     } catch (error) {
-      setExportError(error instanceof Error ? error.message : t('list.exportFailed'));
+      toast({ title: t('list.exportFailed'), description: error instanceof Error ? error.message : undefined, tone: 'bad' });
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -134,10 +145,19 @@ export function SkillListPage() {
     <div className="flex flex-col gap-4 px-7 py-5">
       <PageHeader
         title={t('title')}
-        actions={isAdmin && (
+        actions={(customCount > 0 || isAdmin) && (
           <>
-            <Button onClick={() => setImporting({ key: Date.now(), open: true })}>{t('importButton')}</Button>
-            <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
+            {customCount > 0 && (
+              <Button disabled={exporting} aria-label={t('list.exportCustomLabel')} onClick={() => void exportCustom()}>
+                {t('list.exportCustom')}
+              </Button>
+            )}
+            {isAdmin && (
+              <>
+                <Button onClick={() => setImporting({ key: Date.now(), open: true })}>{t('importButton')}</Button>
+                <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
+              </>
+            )}
           </>
         )}
       />
@@ -159,9 +179,9 @@ export function SkillListPage() {
             <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-[260px] max-w-full" />
             <Chip active={source === 'all' && !category} onClick={() => pick('all')}>{t('list.chipAll', { count: items.length })}</Chip>
             <Chip active={source === 'builtin' && !category} onClick={() => pick('builtin')}>{t('list.chipBuiltin', { count: builtinCount })}</Chip>
-            <Chip active={source === 'custom' && !category} onClick={() => pick('custom')}>{t('list.chipCustom', { count: items.length - builtinCount })}</Chip>
+            <Chip active={source === 'custom' && !category} onClick={() => pick('custom')}>{t('list.chipCustom', { count: customCount })}</Chip>
             <span aria-hidden className="mx-1 h-4 w-px bg-line-strong" />
-            {categories.map(name => <Chip key={name} active={category === name} onClick={() => pick('all', category === name ? '' : name)}>{name}</Chip>)}
+            {categories.map(name => <Chip key={name} active={category === name} onClick={() => pick('all', category === name ? '' : name)}>{categoryLabel(name)}</Chip>)}
             <Tooltip content={t('list.sortByUses')}>
               <button
                 type="button" aria-pressed={byUses} onClick={() => setByUses(!byUses)} aria-label={t('list.sortByUses')}
@@ -180,10 +200,6 @@ export function SkillListPage() {
               {shown.map(skill => <SkillCard key={skill.id} skill={skill} selected={String(skill.id) === openID} onOpen={() => void navigate(`/skills/${skill.id}`)} />)}
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <button type="button" aria-label={t('list.exportCustomLabel')} onClick={() => void exportCustom()} className="text-accent-fg hover:underline">{t('list.exportCustom')}</button>
-            {exportError && <span role="alert" className="ui-reveal text-bad">{exportError}</span>}
-          </div>
         </>
       )}
 

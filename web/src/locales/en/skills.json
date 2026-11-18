@@ -26,6 +26,15 @@
     "builtin": "Built-in",
     "custom": "Custom"
   },
+  "categories": {
+    "Kubernetes": "Kubernetes",
+    "主机": "Host",
+    "发布": "Release",
+    "容器": "Container",
+    "数据库": "Database",
+    "日志": "Logs",
+    "服务": "Service"
+  },
   "state": {
     "enabled": "Enabled",
     "disabled": "Disabled"
@@ -64,6 +73,7 @@
     "name": "Name",
     "category": "Category (optional)",
     "description": "One-line description",
+    "required": "Required",
     "counter": "{{length}} / {{max}}, over the limit",
     "tools": "Suggested tools",
     "toolsLoading": "Loading the platform's tools",
@@ -72,6 +82,8 @@
     "typeToolLabel": "Tool name",
     "typeToolPlaceholder": "Type a tool name, e.g. query_promql",
     "addToolLabel": "Add tool name",
+    "badToolName": "Invalid tool name \"{{name}}\": use letters, digits, underscores and hyphens (1–64 characters)",
+    "tooManyTools": "At most {{max}} suggested tools",
     "instructions": "Instructions",
     "markdown": "Markdown",
     "tabEdit": "Edit",
@@ -92,13 +104,17 @@
     "fileLabel": "Choose a skill bundle file",
     "importing": "Importing",
     "invalidFile": "This isn't a Picus skill bundle: the file must be JSON with a skills list. Use a file from Export.",
+    "emptyFile": "This skill bundle contains no skills.",
     "summary": "{{total}} in total: {{created}} created, {{skipped}} skipped.",
     "created": "Created",
     "skipped": "Skipped",
+    "reasonNameTaken": "A skill with this name already exists; kept existing",
+    "reasonInvalid": "Invalid skill content",
     "done": "Done"
   },
   "errors": {
     "not_found": "Skill not found",
+    "invalid": "Some fields are not valid. Check your input and try again.",
     "name_taken": "A skill with this name already exists. Choose another.",
     "builtin_edit": "Built-in skills can't be edited. Copy it as a custom skill first.",
     "builtin_delete": "Built-in skills can't be deleted. You can disable them."

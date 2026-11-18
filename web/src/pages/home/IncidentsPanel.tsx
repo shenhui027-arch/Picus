@@ -39,11 +39,11 @@ function Row({ incident, arrived, gone, onGone }: { incident: ActiveIncident; ar
   const title = incidentTitle(incident, ti);
   const owner = <span className={assignee ? '' : 'text-dim'}>{assignee || t('incidents.unassigned')}</span>;
   return (
-    <li className={cx('relative border-t border-panel-2 first:border-t-0', arrived && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? onGone : undefined}>
+    <li className={cx('group relative border-t border-panel-2 first:border-t-0 last:rounded-b-[9px]', arrived && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? onGone : undefined}>
       <Link
         to={`/incidents/${incident.id}`}
         className={cx(
-          'motion-fast grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2',
+          'motion-fast grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px] transition-colors group-last:rounded-b-[9px] hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]',
           '@[640px]:grid-cols-[30px_minmax(0,1.15fr)_minmax(0,1fr)_76px_84px]',
         )}
         data-quiet-focus

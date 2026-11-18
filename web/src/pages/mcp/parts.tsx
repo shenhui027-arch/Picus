@@ -1,23 +1,10 @@
 import { Check, Copy, Search } from 'lucide-react';
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, Input, Tooltip } from '../../ui';
+import { formatNumber } from '../../lib/format';
+import { Badge, Button, IconButton, Input, Tooltip } from '../../ui';
 import type { McpServer } from './api';
 import { statusOf } from './server';
-
-/** A square button that is only an icon; its name is both the accessible name and the hover hint. */
-export function IconButton({ label, children, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  return (
-    <Tooltip content={label}>
-      <button
-        type="button" aria-label={label} {...props}
-        className={`motion-fast relative inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-[background-color,color,scale] hover:bg-panel-2 hover:text-fg active:scale-95 disabled:pointer-events-none disabled:opacity-50 ${className}`}
-      >
-        {children}
-      </button>
-    </Tooltip>
-  );
-}
 
 /**
  * A region that opens and closes by animating its height (the grid-rows technique), fading its
@@ -62,24 +49,6 @@ export function CopyButton({ text, label, variant = 'secondary', showText = true
   );
 }
 
-/** Asks before something that cannot be undone, saying what will happen. */
-export function Confirm({ open, title, text, confirmLabel, cancelLabel, danger, pending, error, onConfirm, onClose }: {
-  open: boolean; title: string; text: string; confirmLabel: string; cancelLabel: string; danger?: boolean; pending?: boolean; error?: string;
-  onConfirm: () => void; onClose: () => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
-      <DialogContent title={title} description={text}>
-        {error && <p role="alert" className="text-[13px] text-bad">{error}</p>}
-        <DialogFooter>
-          <Button onClick={onClose}>{cancelLabel}</Button>
-          <Button variant={danger ? 'danger' : 'primary'} disabled={pending} onClick={onConfirm}>{confirmLabel}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 /** Placeholder rows while a list loads. */
 export function SkeletonRows({ rows = 3, className = '' }: { rows?: number; className?: string }) {
   return (
@@ -111,7 +80,7 @@ export function WriteCount({ count }: { count: number }) {
   const { t } = useTranslation('mcp');
   return (
     <Tooltip content={t('writeCountLabel', { count })}>
-      <span className="inline-flex"><Badge tone="warn">{t('writeCount', { count })}</Badge></span>
+      <span tabIndex={0} className="inline-flex rounded-md"><Badge tone="warn">{t('writeCount', { count: formatNumber(count) })}</Badge></span>
     </Tooltip>
   );
 }
@@ -122,5 +91,5 @@ export function ServerStatus({ server }: { server: McpServer }) {
   const status = statusOf(server);
   const badge = <Badge tone={status.tone}>{t(status.key)}</Badge>;
   if (server.status !== 'failed' || !server.last_error) return badge;
-  return <Tooltip content={server.last_error}><span className="inline-flex">{badge}</span></Tooltip>;
+  return <Tooltip content={server.last_error}><span tabIndex={0} className="inline-flex rounded-md">{badge}</span></Tooltip>;
 }
