@@ -47,7 +47,7 @@ func (m *Module) exportPack(w http.ResponseWriter, r *http.Request, user auth.Us
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="picus-knowledge-%s.tar.gz"`, m.now().In(m.loc).Format(time.DateOnly)))
 	w.Header().Set("Cache-Control", "no-store")
 	vectors := "none"
-	if len(p.manifest.Files) == 6 {
+	if len(p.manifest.Files) == len(packNames) {
 		vectors = "included"
 	}
 	w.Header().Set("X-Picus-Vectors", vectors)

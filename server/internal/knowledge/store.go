@@ -16,8 +16,8 @@ import (
 
 var (
 	errNotFound     = errors.New("document not found")
-	errRepoDocument = errors.New("document belongs to a repository source")
-	// errAttrsNotEditable: repository files and incident cases take their attributes from their source.
+	errRepoDocument = errors.New("release notes belong to a repository source")
+	// errAttrsNotEditable: release notes and incident cases take their attributes from their source.
 	errAttrsNotEditable = errors.New("document attributes are not editable")
 	errDocumentChanged  = errors.New("document changed")
 	errPackConflict     = errors.New("document belongs to another origin")
@@ -52,8 +52,6 @@ type Document struct {
 	// ReportID is the investigation report a case was saved from (SourceConfirmed, SourceRejected); 0 otherwise.
 	ReportID    int64  `json:"report_id,omitempty"`
 	RepoID      *int64 `json:"repo_id"`
-	RepoPath    string `json:"repo_path"`
-	RepoCommit  string `json:"repo_commit"`
 	Service     string `json:"service"`
 	Environment string `json:"environment"`
 	// VerifiedAt is the day the content was last checked, as YYYY-MM-DD.
@@ -63,12 +61,12 @@ type Document struct {
 
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
 	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version,
-	d.repo_id, d.repo_path, d.repo_commit, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD'),
-	left(d.sha256, 12) || '.' || d.chunker_version::text || CASE WHEN d.repo_id IS NOT NULL THEN '.' || d.repo_chunker_version::text ELSE '' END, d.imported_from`
+	d.repo_id, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD'),
+	left(d.sha256, 12) || '.' || d.chunker_version::text, d.imported_from`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
-		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID, &d.RepoPath, &d.RepoCommit,
+		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID,
 		&d.Service, &d.Environment, &d.VerifiedAt, &d.Version, &d.ImportedFrom}
 }
 
@@ -222,17 +220,17 @@ func (f attrFilter) args() []any {
 
 // list returns one page of documents, newest update first. q matches title, path and owner
 // as a case-insensitive substring.
-func (s *store) list(ctx context.Context, docType, q string, repoID int64, attrs attrFilter, limit, offset int) ([]Document, int, error) {
+func (s *store) list(ctx context.Context, docType, q string, attrs attrFilter, limit, offset int) ([]Document, int, error) {
 	filter := `($1 = '' OR d.doc_type = $1)
 		AND ($2 = '' OR strpos(lower(d.title), lower($2)) > 0 OR strpos(lower(d.path), lower($2)) > 0 OR strpos(lower(d.owner), lower($2)) > 0)
-		AND ($3::bigint = 0 OR d.repo_id = $3) AND ` + attrs.condition(4)
-	args := append([]any{docType, q, repoID}, attrs.args()...)
+		AND ` + attrs.condition(3)
+	args := append([]any{docType, q}, attrs.args()...)
 	var total int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents d WHERE `+filter, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count documents: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE `+filter+`
-		ORDER BY d.updated_at DESC, d.id DESC LIMIT $8 OFFSET $9`, append(args, limit, offset)...)
+		ORDER BY d.updated_at DESC, d.id DESC LIMIT $7 OFFSET $8`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list documents: %w", err)
 	}
@@ -307,8 +305,6 @@ const sectionSeparator = "\n\n"
 type documentSection struct {
 	Document      Document `json:"document"`
 	Heading       string   `json:"heading"`
-	StartLine     *int     `json:"start_line,omitempty"`
-	EndLine       *int     `json:"end_line,omitempty"`
 	Section       int      `json:"section"`
 	Content       string   `json:"content"`
 	SectionRunes  int      `json:"section_runes"`
@@ -343,7 +339,7 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 	// Count in SQL (with the blank line between chunks, sectionSeparator), then fetch only the
 	// chunks this page actually reads.
 	filter := `document_id = $1 AND (($2::boolean AND ordinal = $3) OR (NOT $2::boolean AND section = $4))`
-	args := []any{id, out.Document.RepoID != nil || out.Section < 0, ordinal, out.Section}
+	args := []any{id, out.Section < 0, ordinal, out.Section}
 	var first int
 	if err := tx.QueryRow(ctx, `SELECT min(ordinal), coalesce(sum(char_length(content)) + 2 * (count(*) - 1), 0) FROM knowledge_chunks WHERE `+filter, args...).
 		Scan(&first, &out.SectionRunes); err != nil {
@@ -359,8 +355,8 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 	var content strings.Builder
 	for at, start := first, true; ; start = false {
 		var c Section
-		if err := tx.QueryRow(ctx, `SELECT ordinal, heading, content, start_line, end_line FROM knowledge_chunks WHERE `+filter+` AND ordinal = $5`, append(args, at)...).
-			Scan(&c.Ordinal, &c.Heading, &c.Content, &c.StartLine, &c.EndLine); errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `SELECT ordinal, heading, content FROM knowledge_chunks WHERE `+filter+` AND ordinal = $5`, append(args, at)...).
+			Scan(&c.Ordinal, &c.Heading, &c.Content); errors.Is(err, pgx.ErrNoRows) {
 			return out, errInvalidFrom
 		} else if err != nil {
 			return out, fmt.Errorf("read section chunk: %w", err)
@@ -370,9 +366,6 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 				return out, errInvalidFrom
 			}
 			out.Heading = c.Heading
-			if out.Document.RepoID != nil {
-				out.StartLine, out.EndLine = c.StartLine, c.EndLine
-			}
 		}
 		if offset == 0 && c.Ordinal != sectionFirst {
 			_, size := utf8.DecodeRuneInString(c.Content)
@@ -487,7 +480,7 @@ type attrsPatch struct {
 }
 
 // updateAttrs applies an edit made in the console and records the edited attributes, so a later
-// re-import of a file that does not set them keeps them. Repository files and incident cases take
+// re-import of a file that does not set them keeps them. Release notes and incident cases take
 // their attributes from where they come from and refuse edits.
 func (s *store) updateAttrs(ctx context.Context, id int64, p attrsPatch, actor string) error {
 	tx, err := s.pool.Begin(ctx)
@@ -614,22 +607,22 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 			       `+mask+` AS mask
 			  FROM knowledge_chunks c
 			  JOIN knowledge_documents d ON d.id = c.document_id
-			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q, $15::tsquery AS all_q) q
-			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+` AND ($12::text = '' OR d.doc_type = $12)
+			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q, $14::tsquery AS all_q) q
+			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+` AND ($11::text = '' OR d.doc_type = $11)
 			 GROUP BY c.document_id, d.doc_type, d.updated_at
 		), held AS (
 			SELECT *, bit_count(mask::bit(32)) AS keywords FROM matched WHERE mask <> 0
 		), coverage AS (
-			SELECT EXISTS (SELECT 1 FROM held WHERE keywords = $11::int) AS complete,
+			SELECT EXISTS (SELECT 1 FROM held WHERE keywords = $10::int) AS complete,
 			       coalesce(bit_count(bit_or(mask)::bit(32)), 0) AS found
 			  FROM held
 		), kept AS (
 			SELECT * FROM held, coverage
-			 WHERE keywords = $11 OR NOT complete AND keywords * 2 >= found
+			 WHERE keywords = $10 OR NOT complete AND keywords * 2 >= found
 		), page AS (
 			SELECT * FROM kept
 			 ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC
-			 LIMIT $13 OFFSET $14
+			 LIMIT $12 OFFSET $13
 		)
 		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
 		       coalesce(array_agg(score ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
@@ -656,7 +649,7 @@ func (s *store) unmatched(ctx context.Context, queries []string, docType string,
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.n FROM unnest($1::text[]::tsquery[]) WITH ORDINALITY AS p(q, n)
 		 WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		                    WHERE c.tsv @@ p.q AND `+scope.condition(2)+` AND ($8::text = '' OR d.doc_type = $8))`,
+		                    WHERE c.tsv @@ p.q AND `+scope.condition(2)+` AND ($7::text = '' OR d.doc_type = $7))`,
 		append(append([]any{queries}, scope.args()...), docType)...)
 	if err != nil {
 		return nil, fmt.Errorf("probe keywords: %w", err)
@@ -709,9 +702,6 @@ func (s *store) sectionChunks(ctx context.Context, hits []SearchHit) (map[int64]
 	var ids, documentIDs []int64
 	var sections, ordinals []int
 	for _, h := range hits {
-		if h.Document.RepoID != nil {
-			continue
-		}
 		ids = append(ids, h.Chunk.ID)
 		documentIDs = append(documentIDs, h.Document.ID)
 		sections = append(sections, h.Chunk.Section)
@@ -851,7 +841,7 @@ type stats struct {
 func (s *store) stats(ctx context.Context, weekStart, staleBefore time.Time) (stats, error) {
 	st := stats{byType: map[string]int{}}
 	err := s.pool.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE imported_at >= $1), count(*) FILTER (WHERE updated_at < $2 AND repo_id IS NULL), max(imported_at),
+		SELECT count(*), count(*) FILTER (WHERE imported_at >= $1), count(*) FILTER (WHERE updated_at < $2), max(imported_at),
 		       (SELECT count(*) FROM knowledge_chunks),
 		       (SELECT count(*) FROM knowledge_links WHERE target_id IS NULL AND NOT external)
 		  FROM knowledge_documents`, weekStart, staleBefore,

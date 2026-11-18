@@ -377,9 +377,4 @@ func (st knowledgeStub) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/kube/clusters", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}})
 	})
-	for _, path := range []string{"/api/v1/knowledge/symbols/definitions", "/api/v1/knowledge/symbols/references"} {
-		r.Handle("GET "+path, "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-			httpapi.WriteError(w, http.StatusNotFound, "知识库没有接入代码仓库")
-		})
-	}
 }

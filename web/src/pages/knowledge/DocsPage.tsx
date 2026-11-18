@@ -4,10 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
 import { Expand, IconButton } from '../mcp/parts';
-import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
+import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
-import { actionLink, AttrTags, Highlighted, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
-import { RepoFilter } from './RepoFilter';
+import { actionLink, AttrTags, Highlighted, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { DocumentBody } from './DocumentBody';
 import { ImportDialog } from './ImportDialog';
 import { percent, useReasonText } from './VectorIndexPanel';
@@ -43,8 +42,6 @@ export function DocsPage() {
   const typeParam = params.get('type');
   const type: DocType | '' = isDocType(typeParam) ? typeParam : '';
   const docParam = Number(params.get('doc'));
-  const repoParam = Number(params.get('repo'));
-  const repo: number | '' = Number.isInteger(repoParam) && repoParam > 0 ? repoParam : '';
   const attrs = readAttrFilter(params);
 
   const [input, setInput] = useState(q);
@@ -57,13 +54,12 @@ export function DocsPage() {
   const stats = useKnowledgeStats();
   const { canImport } = useKnowledgeAccess();
   const index = useVectorIndex();
-  const repos = useRepos();
   // The switch is dead while there is nothing to search with; the search then says why.
   const indexState = index.data?.state;
   const semanticAvailable = indexState !== undefined && indexState !== 'off' && indexState !== 'unavailable';
   const semantic = semanticAvailable && semanticWanted;
   const neighbors = params.get('neighbors') === '1';
-  const search = useSearch({ q, type, repo, ...attrs, semantic: semanticAvailable ? semanticWanted : true, neighbors });
+  const search = useSearch({ q, type, ...attrs, semantic: semanticAvailable ? semanticWanted : true, neighbors });
   const first = search.data?.pages[0];
   const reasonText = useReasonText();
   const unavailableReason = reasonText(index.data?.reason || (indexState === 'off' ? 'not_configured' : ''));
@@ -91,10 +87,6 @@ export function DocsPage() {
 
   function chooseType(next: DocType | '') {
     setParams(current => withParams(current, { type: next, doc: '' }), { replace: true });
-  }
-
-  function chooseRepo(next: number | '') {
-    setParams(current => withParams(current, { repo: String(next), doc: '' }), { replace: true });
   }
 
   function chooseAttrs(change: Partial<AttrFilter>) {
@@ -149,7 +141,6 @@ export function DocsPage() {
             {t(`type.${value}`)}{first && ` ${first.facets[value] ?? 0}`}
           </TypePill>
         ))}
-        {repos.data && repos.data.items.length > 0 && <RepoFilter repos={repos.data.items} value={repo} onChange={chooseRepo} />}
         <AttrFilters value={attrs} onChange={chooseAttrs} />
         <div className="ml-auto flex min-h-8 items-center gap-2 text-[13px] text-muted">
           {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
@@ -186,7 +177,7 @@ export function DocsPage() {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || repo !== '' || attrs.service !== '' || attrs.environment !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', repo: '', service: '', environment: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined}>
+          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || attrs.service !== '' || attrs.environment !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', service: '', environment: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined}>
             {first && !first.semantic.used && (first.semantic.reason === 'timeout' || first.semantic.reason === 'query_failed') && t(`docs.empty.semantic.${first.semantic.reason}`)}
           </EmptyState>
         </div>
@@ -231,7 +222,6 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
   const date = useDateFormat();
   const [expanded, setExpanded] = useState(false);
   const { document } = hit;
-  const code = document.type === 'code';
   const onlyVector = (hit.via?.length ?? 0) > 0 && !hit.via.includes('keyword');
   const section = hit.section_body;
   const expandable = section && (section.chunks > 1 || section.content.length > hit.snippet.length);
@@ -249,12 +239,12 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
         <Link to={to} aria-current={selected ? 'true' : undefined} className="flex min-w-0 flex-1 flex-col gap-1 text-fg no-underline">
           <span className="flex items-center gap-2 text-xs leading-[18px]">
             <TypeBadge type={document.type} strong={selected} />
-            {document.needs_review && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs font-semibold text-warn">{t('list.status.needsReview')}</span>}
+            {needsReview(document) && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs font-semibold text-warn">{t('list.status.needsReview')}</span>}
             {onlyVector && <span className="shrink-0 rounded bg-info-soft px-1.5 text-xs font-semibold text-info">{t('docs.semantic.related')}</span>}
-            <span className="text-muted">{code ? document.source : [document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
+            <span className="text-muted">{[document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
           </span>
-          <span className={code ? 'break-all font-mono text-sm font-semibold leading-6' : 'text-base font-semibold leading-6'}><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
-          <span className={code ? 'line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs leading-[18px] text-muted' : 'text-[13px] leading-5 text-muted'}><Highlighted text={hit.snippet} ranges={hit.highlights} /></span>
+          <span className="text-base font-semibold leading-6"><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
+          <span className="text-[13px] leading-5 text-muted"><Highlighted text={hit.snippet} ranges={hit.highlights} /></span>
         </Link>
         {expandable && (
           <IconButton label={t(expanded ? 'docs.collapseSection' : 'docs.expandSection')} aria-expanded={expanded} aria-controls={sectionId} onClick={() => setExpanded(open => !open)}>
@@ -276,23 +266,11 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
           </div>
         </Expand>
       )}
-      {code ? (
-        <span className="break-all font-mono text-xs leading-[18px] text-dim">
-          {hit.chunk.heading && (
-            <span className="text-muted">
-              <Highlighted text={hit.chunk.heading} ranges={hit.heading_highlights} /> ·{' '}
-            </span>
-          )}
-          {hit.chunk.start_line != null && <>{t('docs.lineRange', { start: hit.chunk.start_line, end: hit.chunk.end_line ?? hit.chunk.start_line })} · </>}
-          <Revision repoId={document.repo_id} commit={document.repo_commit} />
-        </span>
-      ) : (
         <span className="break-all font-mono text-xs leading-[18px] text-dim">
           {document.path}
           <AttrTags doc={document} />
           {heading && <> · {parents}<Highlighted text={heading} ranges={hit.heading_highlights} /></>}
         </span>
-      )}
       {hit.more_hits > 0 && <span className="text-xs text-dim">{t('docs.moreHits', { count: hit.more_hits })}</span>}
     </div>
   );
@@ -310,7 +288,7 @@ function Neighbors({ items }: { items: SearchNeighbor[] }) {
             <Link to={`/knowledge/documents/${item.document.id}`} className="motion-fast flex flex-col gap-0.5 px-4 py-2 text-fg no-underline transition-colors hover:bg-panel-2/50">
               <span className="flex min-w-0 items-center gap-2">
                 <TypeBadge type={item.document.type} />
-                <span className={`min-w-0 truncate font-semibold ${item.document.type === 'code' ? 'font-mono text-[13px]' : 'text-sm'}`}>{item.document.title}</span>
+                <span className="min-w-0 truncate text-sm font-semibold">{item.document.title}</span>
               </span>
               <span className="truncate text-xs text-dim">{t(item.direction === 'out' ? 'docs.neighbors.linkedFrom' : 'docs.neighbors.linksTo', { title: item.via_document.title })}</span>
             </Link>
@@ -327,11 +305,9 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
   const doc = useDocument(id);
   const date = useDateFormat();
   const scroller = useRef<HTMLDivElement>(null);
-  const startLine = hit?.chunk.start_line ?? null;
-  const endLine = hit?.chunk.end_line ?? null;
   const target = useMemo(
-    () => (hit ? { section: hit.chunk.section, ordinal: hit.chunk.ordinal, lines: startLine === null ? null : { start: startLine, end: endLine ?? startLine } } : undefined),
-    [hit?.chunk.section, hit?.chunk.ordinal, startLine, endLine],
+    () => (hit ? { section: hit.chunk.section, ordinal: hit.chunk.ordinal } : undefined),
+    [hit?.chunk.section, hit?.chunk.ordinal],
   );
   const data = doc.data;
 
@@ -343,24 +319,17 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
   } else if (!data) {
     content = <RowsSkeleton />;
   } else {
-    const code = data.type === 'code';
     const fullText = hit && hit.document.id === data.id ? hitLink(hit) : documentLink(data.id);
     content = (
       <>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-[18px]">
-          <h2 className={`min-w-[240px] flex-1 font-semibold ${code ? 'break-all font-mono text-sm leading-6' : 'text-base leading-6'}`}>{data.title}</h2>
+          <h2 className="min-w-[240px] flex-1 text-base font-semibold leading-6">{data.title}</h2>
           <Link to={fullText} className={actionLink}>{t('document.openFull')}</Link>
           <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
         </div>
-        {code ? (
-          <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">
-            {data.source} · <Revision repoId={data.repo_id} commit={data.repo_commit} className="font-mono text-xs text-dim" /> · {t('document.indexedAt', { time: date.dateTime(data.imported_at) })}
-          </p>
-        ) : (
           <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">
             {[data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs text-dim">{data.path}</span>
           </p>
-        )}
         <div ref={scroller} key={data.id} className="min-h-0 flex-1 overflow-y-auto px-5 pb-[18px] pt-3">
           <DocumentBody doc={data} terms={terms} target={target} scroller={scroller} />
         </div>
