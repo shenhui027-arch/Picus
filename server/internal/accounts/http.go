@@ -22,7 +22,6 @@ const (
 	maxDisplayNameChars = 64
 	defaultAuditLimit   = 50
 	maxAuditLimit       = 200
-	maxAuditOffset      = 10000
 )
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -155,8 +154,13 @@ func (m *Module) listAudit(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 {
 		filter.Limit = min(n, maxAuditLimit)
 	}
-	if n, err := strconv.Atoi(q.Get("offset")); err == nil && n > 0 {
-		filter.Offset = min(n, maxAuditOffset)
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "audit.invalid_offset", "偏移量必须是非负整数")
+			return
+		}
+		filter.Offset = n
 	}
 	items, total, err := m.auth.AuditLog(r.Context(), filter)
 	if err != nil {

@@ -1443,11 +1443,15 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 		var header map[string]any
-		if err := json.Unmarshal([]byte(lines[0]), &header); err != nil || header["version"] != float64(1) || header["cols"] != float64(100) ||
+		if err := json.Unmarshal([]byte(lines[0]), &header); err != nil || header["version"] != float64(2) || header["cols"] != float64(100) ||
 			header["rows"] != float64(30) || header["duration_ms"] == nil || header["started_at"] == nil {
 			t.Fatalf("header %q", lines[0])
 		}
-		if shown := shownOutput(t, lines[1:]); shown != "token=abc123\r\n" {
+		// The last line says every stored chunk was read; a replay cut short has none.
+		if lines[len(lines)-1] != `{"type":"complete"}` {
+			t.Fatalf("no completion line: %q", lines[len(lines)-1])
+		}
+		if shown := shownOutput(t, lines[1:len(lines)-1]); shown != "token=abc123\r\n" {
 			t.Fatalf("shown %q", shown)
 		}
 	}

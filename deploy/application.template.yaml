@@ -7,7 +7,7 @@ server:
   # 用户访问控制台的地址（如 https://picus.example.com），通知里的链接、IM 机器人回调、
   # Kubernetes 上的 Edge 都用它。留空则这些功能不可用。
   public_url: ""
-  site_name: 默认站点
+  site_name: ""
   # 控制台里所有时间都按这个时区显示。
   timezone: Asia/Shanghai
   # 自动调查的报告、以及没说明语言的请求，模型用这种语言写：zh-CN、zh-TW 或 en。

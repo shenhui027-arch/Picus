@@ -31,7 +31,7 @@ export function LoginPage() {
     <AuthLayout>
       <h1 className="text-2xl font-semibold leading-8 tracking-[-0.01em] text-white">{t('title')}</h1>
       {/* Which installation this is: people who run several sites check it before typing a password. */}
-      {info.data && <p className="mt-1 text-[13px] leading-5 text-muted">{info.data.site.name}</p>}
+      {info.data?.site.name && <p className="mt-1 text-[13px] leading-5 text-muted">{info.data.site.name}</p>}
       <form ref={form} onSubmit={submit} className="mt-7 flex flex-col gap-4">
         <Field label={t('username')}>
           {control => <Input {...control} size="lg" autoComplete="username" autoFocus required value={username} onChange={event => setUsername(event.target.value)} />}
