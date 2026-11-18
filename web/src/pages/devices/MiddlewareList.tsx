@@ -4,10 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formatAgo } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Badge, Button, EmptyState, Input, Page, Pagination, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, buttonClass, EmptyState, Input, Page, Pagination, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
-import { LivenessBadge, Rows, sourceText } from './blocks';
+import { LivenessBadge, Rows, sourceText, StaleStrip } from './blocks';
 import { ResourcesHeader } from './ResourcesHeader';
 
 const debounceMs = 300;
@@ -42,7 +42,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
     <Tr onClick={() => navigate(to)} className="motion-fast transition-colors">
       <Td className="max-w-[240px]">
         <Link to={to} onClick={event => event.stopPropagation()} className="block truncate font-mono text-xs font-medium text-fg">{item.name}</Link>
-        <span className={`block truncate font-mono text-xs ${item.address || peers ? 'text-muted' : 'text-dim'}`}>{item.address || peers || t('middleware.noAddress')}</span>
+        <span className={`block truncate text-xs ${item.address || peers ? 'font-mono text-muted' : 'text-dim'}`}>{item.address || peers || t('middleware.noAddress')}</span>
       </Td>
       <Td className="whitespace-nowrap text-muted">{typeName(item.kind, item.subtype)}</Td>
       <Td className="max-w-[180px]">
@@ -72,7 +72,8 @@ export function MiddlewareList() {
   const [params, setParams] = useSearchParams();
   const timezone = useSystemInfo().data?.site.timezone;
   const q = params.get('q') ?? '';
-  const page = Math.max(1, Number(params.get('page')) || 1);
+  const rawPage = Number(params.get('page'));
+  const page = Number.isSafeInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
   const [draft, setDraft] = useState(q);
   const list = useMiddlewareList(q, page);
 
@@ -99,33 +100,52 @@ export function MiddlewareList() {
     else next.delete('page');
     return next;
   });
+  const clearSearch = () => {
+    setDraft('');
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('q');
+      next.delete('page');
+      return next;
+    }, { replace: true });
+  };
 
   const data = list.data;
   const items = data?.items ?? [];
+  const isEmpty = Boolean(data && data.total === 0 && !q && !draft.trim());
+  const showSearch = !isEmpty && !(list.isError && !data);
 
   return (
     <Page>
       <ResourcesHeader />
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="relative flex-[0_1_300px]">
-          <Search size={16} strokeWidth={1.8} aria-hidden className="pointer-events-none absolute left-2.5 top-2 text-muted" />
-          <Input type="search" value={draft} onChange={event => setDraft(event.target.value)} aria-label={t('middleware.searchLabel')} placeholder={t('middleware.searchPlaceholder')} className="h-[34px] pl-8" />
+      {showSearch && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="relative flex-[1_1_220px] sm:flex-[0_1_300px]">
+            <Search size={16} strokeWidth={1.8} aria-hidden className="pointer-events-none absolute left-2.5 top-2 text-muted" />
+            <Input type="search" value={draft} onChange={event => setDraft(event.target.value)} aria-label={t('middleware.searchLabel')} placeholder={t('middleware.searchPlaceholder')} className="h-[34px] pl-8 [&::-webkit-search-cancel-button]:appearance-none" />
+          </div>
         </div>
-      </div>
+      )}
+
+      {data && list.isError && <StaleStrip onRetry={() => void list.refetch()} />}
 
       {list.isPending ? (
         <div className="rounded-[10px] border border-line bg-panel"><Rows count={4} height="h-9" /></div>
       ) : list.isError && !data ? (
-        <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: list.error.message })} action={<Button onClick={() => void list.refetch()}>{t('list.retry')}</Button>} />
+        <Panel>
+          <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: list.error.message })} action={<Button size="sm" onClick={() => void list.refetch()}>{t('list.retry')}</Button>} />
+        </Panel>
       ) : data && data.total === 0 && !q ? (
-        <EmptyState title={t('middleware.empty')} action={<Link to="/topology?type=mw" className="text-[13px] font-semibold text-accent-fg hover:text-accent-text">{t('middleware.openTopology')}</Link>} />
+        <Panel>
+          <EmptyState title={t('middleware.empty')} action={<Link to="/topology?type=mw" className={buttonClass()}>{t('middleware.openTopology')}</Link>} />
+        </Panel>
       ) : data && (
         <section aria-label={t('middleware.regionLabel')} className={`overflow-hidden rounded-[10px] border border-line bg-panel transition-opacity motion-fast ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
           {items.length === 0 && data.total > 0 ? (
             <EmptyState title={t('middleware.pastEnd')} action={<Button onClick={() => goTo(1)}>{t('middleware.firstPage')}</Button>} />
           ) : items.length === 0 ? (
-            <EmptyState title={t('middleware.noMatch')} action={<Button onClick={() => setDraft('')}>{t('filters.clear')}</Button>} />
+            <EmptyState title={t('middleware.noMatch')} action={<Button onClick={clearSearch}>{t('filters.clear')}</Button>} />
           ) : (
             <>
               <div className="overflow-x-auto">
@@ -147,7 +167,9 @@ export function MiddlewareList() {
                   </TBody>
                 </Table>
               </div>
-              <Pagination page={page} pageSize={middlewarePageSize} total={data.total} onPage={goTo} />
+              {(data.total > middlewarePageSize || page > 1) && (
+                <Pagination page={page} pageSize={middlewarePageSize} total={data.total} onPage={goTo} />
+              )}
             </>
           )}
         </section>

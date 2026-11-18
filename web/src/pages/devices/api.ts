@@ -318,20 +318,31 @@ export function useHostChanges(deviceId: number) {
 }
 
 export const middlewarePageSize = 50;
+const middlewareCountKey = ['assets', 'middleware', 'count'] as const;
 
 export function useMiddlewareList(q: string, page: number) {
+  const client = useQueryClient();
   const params = new URLSearchParams({ page: String(page), page_size: String(middlewarePageSize) });
   if (q) params.set('q', q);
-  return useQuery({ queryKey: ['assets', 'middleware', 'list', q, page], queryFn: () => api<MiddlewareList>(`/assets/middleware?${params}`), ...assetPoll, placeholderData: keepPreviousData });
+  return useQuery({
+    queryKey: ['assets', 'middleware', 'list', q, page],
+    queryFn: async () => {
+      const list = await api<MiddlewareList>(`/assets/middleware?${params}`);
+      if (!q) client.setQueryData(middlewareCountKey, list.total);
+      return list;
+    },
+    ...assetPoll,
+    placeholderData: keepPreviousData,
+  });
 }
 
 /** How many instances there are in all, for the tab's count. */
 export function useMiddlewareCount() {
   return useQuery({
-    queryKey: ['assets', 'middleware', 'count'],
+    queryKey: middlewareCountKey,
     queryFn: () => api<MiddlewareList>('/assets/middleware?page=1&page_size=1').then(list => list.total),
     staleTime: 30_000,
-    retry: 1,
+    ...assetPoll,
   });
 }
 

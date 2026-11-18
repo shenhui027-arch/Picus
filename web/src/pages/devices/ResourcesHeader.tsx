@@ -22,7 +22,7 @@ function Tab({ to, label, count }: { to: string; label: string; count: number | 
 }
 
 /** The top of the resource lists: the title, enrolling a machine, and one tab per kind of resource with its count. */
-export function ResourcesHeader() {
+export function ResourcesHeader({ hideEnroll = false }: { hideEnroll?: boolean } = {}) {
   const { t } = useTranslation('devices');
   const navigate = useNavigate();
   const isAdmin = useMe().data?.role === 'admin';
@@ -30,7 +30,7 @@ export function ResourcesHeader() {
   const middleware = useMiddlewareCount();
   return (
     <>
-      <PageHeader title={t('title')} actions={isAdmin && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>} />
+      <PageHeader title={t('title')} actions={isAdmin && !hideEnroll && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>} />
       <nav aria-label={t('tabs.label')} className="flex gap-1 overflow-x-auto border-b border-line">
         <Tab to="/devices" label={t('tabs.hosts')} count={devices.data?.total} />
         <Tab to="/devices/middleware" label={t('tabs.middleware')} count={middleware.data} />

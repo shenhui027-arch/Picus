@@ -5,13 +5,13 @@ import { Link, Navigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
-import { AskAssistant, Badge, Button, EmptyState, Page, Tooltip } from '../../ui';
+import { AskAssistant, Badge, Button, buttonClass, EmptyState, Page, Panel, Tooltip } from '../../ui';
 import { HomePanel } from '../home/parts';
 import { hostLogQuery, instanceCallsQuery, logsHref, metricsHref, serviceLogQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useTimezone } from '../incidents/time';
 import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
-import { Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, sourceText, TypeChip } from './blocks';
+import { Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, sourceText, StaleStrip, TypeChip } from './blocks';
 import { hostNameOf } from './HostSections';
 import { nodeHref } from './HostWorkloads';
 import { RestartsPanel } from '../restarts/RestartsPanel';
@@ -26,7 +26,7 @@ export function MiddlewareDetail() {
 
   // A traced instance joined to the one an Edge found answers as that one: show it under its own id.
   if (query.data && query.data.instance.id !== id) return <Navigate to={`/devices/middleware/${query.data.instance.id}`} replace />;
-  if (query.data) return <Instance key={id} instance={query.data.instance} now={query.data.now} crumbs={crumbs} />;
+  if (query.data) return <Instance key={id} instance={query.data.instance} now={query.data.now} crumbs={crumbs} stale={query.isError} onRetry={() => void query.refetch()} />;
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
     <Page>
@@ -40,9 +40,13 @@ export function MiddlewareDetail() {
           </div>
         </div>
       ) : missing || !Number.isInteger(id) || id <= 0 ? (
-        <EmptyState title={t('middleware.notFound')} action={<Link to="/devices/middleware" className="text-[13px] font-semibold text-accent-fg hover:text-accent-text">{t('middleware.backToList')}</Link>} />
+        <Panel>
+          <EmptyState title={t('middleware.notFound')} action={<Link to="/devices/middleware" className={buttonClass()}>{t('middleware.backToList')}</Link>} />
+        </Panel>
       ) : (
-        <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: query.error?.message ?? '' })} action={<Button onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />
+        <Panel>
+          <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: query.error?.message ?? '' })} action={<Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />
+        </Panel>
       )}
     </Page>
   );
@@ -201,7 +205,7 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   );
 }
 
-function Instance({ instance, now, crumbs }: { instance: MiddlewareInstance; now: string; crumbs: { label: string; to?: string }[] }) {
+function Instance({ instance, now, crumbs, stale, onRetry }: { instance: MiddlewareInstance; now: string; crumbs: { label: string; to?: string }[]; stale: boolean; onRetry: () => void }) {
   // The topology namespace words the type chip and statuses below.
   useTranslation(['devices', 'topology']);
   const subject = { kind: 'middleware' as const, id: String(instance.id), name: instance.name };
@@ -220,6 +224,8 @@ function Instance({ instance, now, crumbs }: { instance: MiddlewareInstance; now
           <Jumps instance={instance} />
         </header>
       </div>
+
+      {stale && <StaleStrip onRetry={onRetry} />}
 
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">

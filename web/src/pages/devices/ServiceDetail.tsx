@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo, formatNumber } from '../../lib/format';
-import { AskAssistant, Badge, Button, EmptyState, Page, Tooltip } from '../../ui';
+import { AskAssistant, Badge, Button, buttonClass, EmptyState, Page, Panel, Tooltip } from '../../ui';
 import { ChangesPanel } from '../home/ChangesPanel';
 import { HomePanel } from '../home/parts';
 import { useTimezone } from '../incidents/time';
@@ -13,7 +13,7 @@ import { formatDuration, formatPercent } from '../telemetry/common';
 import { logsHref, metricsHref, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
-import { Crumbs, JumpLink, Missing, NodeStatus, sourceText, TypeChip } from './blocks';
+import { Crumbs, JumpLink, Missing, NodeStatus, sourceText, StaleStrip, TypeChip } from './blocks';
 import { nodeHref } from './HostWorkloads';
 import { RestartsPanel } from '../restarts/RestartsPanel';
 import { RelatedIncidents } from './RelatedIncidents';
@@ -25,7 +25,7 @@ export function ServiceDetail() {
   const query = useService(id);
   const crumbs = [{ label: t('service.list'), to: '/services' }];
 
-  if (query.data) return <ServiceView key={id} service={query.data.service} now={query.data.now} crumbs={crumbs} />;
+  if (query.data) return <ServiceView key={id} service={query.data.service} now={query.data.now} crumbs={crumbs} stale={query.isError} onRetry={() => void query.refetch()} />;
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
     <Page>
@@ -39,9 +39,13 @@ export function ServiceDetail() {
           </div>
         </div>
       ) : missing || !Number.isInteger(id) || id <= 0 ? (
-        <EmptyState title={t('service.notFound')} action={<Link to="/services" className="text-[13px] font-semibold text-accent-fg hover:text-accent-text">{t('service.backToList')}</Link>} />
+        <Panel>
+          <EmptyState title={t('service.notFound')} action={<Link to="/services" className={buttonClass()}>{t('service.backToList')}</Link>} />
+        </Panel>
       ) : (
-        <EmptyState tone="bad" title={t('service.loadFailed', { reason: query.error?.message ?? '' })} action={<Button onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />
+        <Panel>
+          <EmptyState tone="bad" title={t('service.loadFailed', { reason: query.error?.message ?? '' })} action={<Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />
+        </Panel>
       )}
     </Page>
   );
@@ -201,7 +205,7 @@ function Jumps({ service }: { service: Service }) {
   );
 }
 
-function ServiceView({ service, now, crumbs }: { service: Service; now: string; crumbs: { label: string; to?: string }[] }) {
+function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Service; now: string; crumbs: { label: string; to?: string }[]; stale: boolean; onRetry: () => void }) {
   // The topology namespace words the type chip and statuses below.
   useTranslation(['devices', 'topology']);
   const subject = { kind: 'service' as const, id: service.name, name: service.name };
@@ -220,6 +224,8 @@ function ServiceView({ service, now, crumbs }: { service: Service; now: string; 
           <Jumps service={service} />
         </header>
       </div>
+
+      {stale && <StaleStrip onRetry={onRetry} />}
 
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">

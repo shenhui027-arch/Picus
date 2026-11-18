@@ -104,7 +104,8 @@
     "diskAt": "磁盘 {{mountpoint}}",
     "up": "up",
     "down": "down",
-    "open": "打开详情页"
+    "open": "打开详情页",
+    "close": "关闭详情"
   },
   "summary": {
     "cores_one": "{{count}} 核",
@@ -171,12 +172,16 @@
       "unitsForbidden": "不允许重启「{{item}}」",
       "cleanDirsFormat": "「{{item}}」不是规范的绝对路径",
       "certTargetsFormat": "「{{item}}」应为 host:port",
+      "certTargetsShort": "证书巡检",
       "actionsShort": "动作",
       "terminal": "允许远程终端",
       "terminalShort": "终端",
       "terminalConsequence": "经平台审批的人可以在这台机器上以该用户执行任意命令。",
       "terminalUser": "终端用户",
       "terminalUserHint": "shell 以这个系统用户运行。root 或等同 root 的组需要另外打开右侧的开关。",
+      "terminalUserFormat": "不是合法的系统用户名",
+      "terminalUserReserved": "不能使用 picus-edge",
+      "terminalUserRoot": "使用 root 需要开启「允许 root」",
       "userPlaceholder": "{用户}",
       "upload": "允许上传",
       "download": "允许下载",
@@ -187,7 +192,8 @@
       "containersConsequence": "Edge 能访问容器运行时：对 Docker 来说等同 root。",
       "socket": "容器运行时套接字",
       "socketHint": "留空时依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置。",
-      "socketPlaceholder": "自动查找"
+      "socketPlaceholder": "自动查找",
+      "socketFormat": "需填写规范的绝对路径"
     },
     "kube": {
       "nodes": "节点数上限",
@@ -196,7 +202,8 @@
       "socketHint": "填了才采集容器，也就等于让 Edge 能访问该运行时。",
       "commandLabel": "Kubernetes 安装命令",
       "generate": "生成令牌",
-      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
+      "tokenNote_one": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
+      "tokenNote_other": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
       "privilegeTitle": "这个 DaemonSet 等同于节点的 root 权限",
       "privilegeBody": "Pod 以 root 运行在节点的网络和进程命名空间里。",
       "download": "下载清单",
@@ -204,6 +211,7 @@
       "token": "令牌",
       "copyToken": "复制令牌",
       "tokenCopied": "令牌已复制",
+      "copyTokenFailed": "浏览器不允许自动复制，请手动选中上面的令牌复制。",
       "tokenHint": "执行第二条命令后粘贴令牌，再按 Ctrl+D。",
       "socketConsequence": "等于让 Edge 能访问该节点的容器运行时：对 Docker 来说等同 root。"
     },
@@ -247,6 +255,8 @@
     "token_ttl_invalid": "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时",
     "token_not_found": "令牌不存在，可能已用完、过期或已被撤销",
     "daemonset_not_configured": "平台还没有配置 Edge 镜像和公开地址，请先在 application.yaml 里设置 server.public_url 和 edge.image",
+    "daemonset_server_invalid": "平台公开地址（server.public_url）必须是 http:// 或 https:// 地址",
+    "daemonset_image_invalid": "Edge 镜像名（edge.image）不合法",
     "daemonset_namespace_invalid": "命名空间名不合法",
     "daemonset_socket_invalid": "套接字路径不合法"
   },
@@ -258,6 +268,8 @@
     "refresh": "刷新"
   },
   "metrics": {
+    "groupTitle": "指标",
+    "datasources": "数据源设置",
     "title": "主机指标",
     "containers": "容器指标",
     "processes": "进程指标",

@@ -15,7 +15,7 @@ const levelTone = (level: string): Tone => (level === 'error' ? 'bad' : level ==
 
 /** The latest lines this machine logged in the page's range, with how many there were in all. */
 export function HostLogs({ host, range, seconds }: { host: string; range: TimeRange; seconds: number }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'telemetry']);
   const timeZone = useSiteTimezone();
   const query = hostLogQuery(host);
   // The same keys as the logs page, so following the link there finds these answers already in hand.
@@ -28,6 +28,7 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
     <HomePanel
       title={t('logs.title')}
       count={total}
+      warning={logs.data && logs.isError ? errorMessage(logs.error) : undefined}
       action={<Link to={logsHref(query, seconds)} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
     >
       {logs.isError && !logs.data ? (
