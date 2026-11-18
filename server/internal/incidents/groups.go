@@ -60,11 +60,12 @@ type GroupLog struct {
 	Detail     map[string]any `json:"detail"`
 }
 
-// itemColumns read an incident as fusion weighs it, with service from its latest alert and both
-// times from its latest episode.
+// itemColumns read an incident as fusion weighs it: its service and labels from its latest alert
+// (an incident recorded before a rule named its service still matches it this round), both times
+// from its latest episode.
 const itemColumns = `i.id, COALESCE(m.group_id, 0), COALESCE(m.source, ''), i.group_key, i.object_kind, i.object,
 	COALESCE(NULLIF(a.labels->>'service', ''), NULLIF(a.labels->>'job', ''), i.service),
-	i.labels, i.severity, i.status, COALESCE(e.started_at, i.started_at) AS began,
+	COALESCE(a.labels, i.labels), i.severity, i.status, COALESCE(e.started_at, i.started_at) AS began,
 	CASE WHEN e.started_at IS NULL THEN COALESCE(i.resolved_at, i.closed_at) ELSE e.ended_at END`
 
 func scanItems(rows pgx.Rows) ([]*fusionItem, error) {
