@@ -38,7 +38,8 @@ function useSteps(request: ActionRequest): Step[] {
   const terminal = isTerminal(request);
   // A call to an external service words the run steps for it; the rest is shared.
   const mcp = isMcp(request);
-  // An external call stopped by the checks made just before it (tool gone or changed, service off or unreachable) was never sent.
+  // Never sent: an external call stopped by the checks made just before it (tool gone or changed, service off or
+  // unreachable), or an Edge action that failed before its request was written (offline, refused for the protocol).
   const neverStarted = status === 'failed' && (!request.started_at || (mcp ? notCalled : notSent).has(request.error_code));
   const tm = (key: string) => (mcp ? t(`mcp.${key}`, { defaultValue: t(key) }) : t(key));
   // A window cut short keeps its approval; it is cancelled only to close the request, and says why.
