@@ -32,8 +32,9 @@ const (
 
 // Link is how two objects relate in the topology. Kind is empty when they do not within the hops asked.
 type Link struct {
-	Kind string
-	Hops int
+	Kind     string
+	Hops     int
+	NodeKind string `json:"-"` // LinkSameNode: the kind of the shared node
 	// Toward is 1 when the first object depends on the second (the second is nearer the cause), -1 the
 	// other way round, 0 when neither depends on the other.
 	Toward int
@@ -179,12 +180,15 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		}
 		return score
 	}
+	// A host match across services is strong evidence only while the candidate is active.
+	candidateActive := active(b.Status)
 	same := a.sameObject(b)
-	if same {
+	if same && (candidateActive || !hostOnly(a, b, Link{})) {
 		consider(w.SameObject, Reason{Code: "same_object"})
 	}
 	if f.view != nil && len(a.nodes) > 0 && len(b.nodes) > 0 {
-		if link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops); link.Kind != "" && (link.Kind != LinkSameNode || !a.conflict(b)) {
+		if link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops); link.Kind != "" &&
+			(link.Kind != LinkSameNode || !a.conflict(b)) && (candidateActive || !hostOnly(a, b, link)) {
 			if consider(weigh(f.linkScore(link)), Reason{Code: link.Kind, Params: map[string]any{"hops": link.Hops, "path": link.Path}}) {
 				r.toward = link.Toward
 			}
@@ -239,6 +243,19 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		r.reasons = append(r.reasons, Reason{Code: "topology_unknown"})
 	}
 	return r
+}
+
+// hostOnly is whether a and b of different services meet only on one host: both name just the host,
+// or the topology node they share is a host.
+func hostOnly(a, b *fusionItem, link Link) bool {
+	// Topology reports discover.KindHost as "host", the value of ObjectHost.
+	hostMatch := link.Kind == "" && a.Object.Kind == ObjectHost && b.Object.Kind == ObjectHost ||
+		link.Kind == LinkSameNode && link.NodeKind == ObjectHost
+	return hostMatch && !strings.EqualFold(strings.TrimSpace(a.Service), strings.TrimSpace(b.Service))
+}
+
+func active(status string) bool {
+	return status == StatusFiring || status == StatusAcknowledged
 }
 
 func (f fuser) linkScore(link Link) int {

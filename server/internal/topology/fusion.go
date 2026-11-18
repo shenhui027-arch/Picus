@@ -339,11 +339,12 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 	var frontier []path
 	visited := map[visit]bool{}
 	for _, id := range a {
-		if v.g.nodes[id] == nil || visited[visit{id, false}] {
+		node := v.g.nodes[id]
+		if node == nil || visited[visit{id, false}] {
 			continue
 		}
 		if target[id] {
-			return incidents.Link{Kind: incidents.LinkSameNode, Path: []string{v.g.nodes[id].row.Name}}
+			return incidents.Link{Kind: incidents.LinkSameNode, NodeKind: node.kind(), Path: []string{node.row.Name}}
 		}
 		visited[visit{id, false}] = true
 		frontier = append(frontier, path{nodes: []int64{id}})
