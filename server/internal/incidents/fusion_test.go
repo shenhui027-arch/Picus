@@ -835,3 +835,46 @@ func TestHostAloneDoesNotTieAnEndedFaultOfAnotherService(t *testing.T) {
 		t.Fatalf("olap %d, replication %d", olap.GroupID, repl.GroupID)
 	}
 }
+
+// An objectless aggregate incident from an earlier round, put into that round's group by an
+// investigation and recorded without a service, joins the fault of its service when it reopens with
+// an alert that now names the service.
+func TestReopenedAggregateJoinsTheCurrentFault(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	byAlert := func(name string) Incident {
+		t.Helper()
+		var id int64
+		if err := e.pool.QueryRow(ctx, `SELECT incident_id FROM incident_alerts WHERE labels->>'alertname' = $1`, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		for _, inc := range e.all() {
+			if inc.ID == id {
+				return inc
+			}
+		}
+		t.Fatalf("no incident %d", id)
+		return Incident{}
+	}
+	leader := firing("LeaderLost", "fp1", t0, "job", "quorum")
+	degraded := firing("QuorumDegraded", "fp2", t0.Add(time.Minute))
+	e.mustSend(leader)
+	e.mustSend(degraded)
+	old, agg := byAlert("LeaderLost"), byAlert("QuorumDegraded")
+	if attached, err := e.service.AttachByInvestigation(ctx, agg.ID, old.GroupID, 1, "symptom", noThen); err != nil || !attached {
+		t.Fatalf("attach: %v %v", attached, err)
+	}
+	e.mustSend(resolved(leader))
+	e.mustSend(resolved(degraded))
+	if _, err := e.pool.Exec(ctx, `UPDATE incidents SET resolved_at = now() - interval '1 day' WHERE id = ANY($1)`, []int64{old.ID, agg.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	later := t0.Add(24 * time.Hour)
+	e.mustSend(firing("NodeDown", "fp3", later, "host", "node-1", "job", "quorum"))
+	e.mustSend(firing("QuorumDegraded", "fp2", later.Add(time.Minute), "job", "quorum"))
+	down, again := e.incidentOf("NodeDown", "node-1"), byAlert("QuorumDegraded")
+	if again.ID != agg.ID || again.GroupID != down.GroupID {
+		t.Fatalf("reopened %d in group %d, fault group %d", again.ID, again.GroupID, down.GroupID)
+	}
+}
