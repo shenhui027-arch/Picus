@@ -78,7 +78,18 @@ Claude 和 Codex 都读这份文件；下面写明各自做什么。
 
 在 Claude 桌面端的会话里，Codex 放在内置终端面板里运行，每个任务一个有名字的标签页，让用户能看到运行内容；不要用后台命令静默运行。终端是 PowerShell，命令行不能带管道，所以把调用写进一个 `.ps1` 包装脚本再运行，脚本里用 `Get-Content <说明文件> -Raw | codex exec ... -o <结果文件> -`。结果仍以 `-o` 文件为准。
 
-**Antigravity（agy）同样在内置终端面板里运行。** 前端的审查与修复可以交给 agy（模型 `gemini-4-carbon-high`）：`agy --model gemini-4-carbon-high --mode <模式> -p "<提示>"`，`-p` 后面必须紧跟提示文字；只读审查用 `--mode plan`，修复用只改文件、不执行终端命令的模式，不用 `--dangerously-skip-permissions`。和 Codex 一样每个任务一个有名字的标签页、用 `.ps1` 包装脚本运行、结果写到文件，Claude 复核改动、跑门禁、截改动涉及的页面后再合并，PR 里写明哪些部分是 agy 写的。
+**Antigravity（agy）同样在内置终端面板里运行。** 前端的审查与修复可以交给 agy（模型 `gemini-4-carbon-high`）。和 Codex 一样每个任务一个有名字的标签页、用 `.ps1` 包装脚本运行、结果写到文件；Claude 复核改动、跑门禁、截改动涉及的页面后再合并，PR 里写明哪些部分是 agy 写的。
+
+```bash
+# 只读审查；修复把 plan 换成 accept-edits（只自动接受文件编辑，终端命令在非交互下被拒绝）
+agy --model gemini-4-carbon-high --mode plan --output-format stream-json --print-timeout 20m [--add-dir <额外目录>] [--conversation <对话 id>] -p <提示>
+```
+
+- `-p` 必须放在最后，它后面的内容整体当作提示；长提示直接作为参数传（PowerShell 里 `-p $prompt`，引号和 `$` 原样到达，命令行上限约 32K 字符），`-p -` 不读标准输入。工作区是当前目录，审查结果、截图等额外目录用 `--add-dir`；它能直接读 PNG 截图。不用 `--dangerously-skip-permissions`。
+- 提示里写明：不运行任何终端命令（修复模式下一试命令回合就结束、改动白做）；不开子代理（开了以后回合会在子代理返回前结束）；结论直接写在最终回复里（plan 模式否则只回一个方案文件链接）；文案只改 zh-CN 与 en；不拿服务端返回的中文原文做字符串匹配。
+- `stream-json` 每行一个事件，包装脚本逐行显示读写了哪个文件，最后的 `{"event":"result"}` 里有完整回复和 `conversation_id`，回复写到结果文件。
+- **模型流会挂住**：偶尔一次流式请求不返回，进程就一直挂着（与权限无关）。所以 `--print-timeout` 设 20 分钟分段：到点它会结束本段退出，包装脚本发现没写出结论，就用同一个 `--conversation` 加一句「接着做、已做完的不要重复」续跑，最多 5 段。状态为 ERROR 但回复正文完整（流在结论写完之后才断）时按完成处理。
+- 耗时：一句话的提示 20–70 秒；2–4 千行模块的只读审查 20–30 分钟；一个模块的修复 30–60 分钟。19 份同时跑稳定；终端面板一个会话最多 6 个标签页，超出时可在一个标签页里用 `Start-Job` 并发多份审查。
 
 **任务结束就关掉它的终端标签页。** Codex 和 agy 的任务一完成（结果文件已写出并读过），立即关闭对应的标签页（`mcp__terminal__stop_terminal_tab`，`close: true`），不要等整批结束；需要续跑时用会话 ID 续上，不必保留旧标签页。
 
