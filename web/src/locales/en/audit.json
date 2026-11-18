@@ -154,7 +154,16 @@
     "workflow_requeue": "Requeued workflow",
     "workflow_schedule": "Scheduled workflow run",
     "workflow_run_cancel": "Cancelled workflow run",
-    "workflow_run_delete": "Deleted workflow run"
+    "workflow_run_delete": "Deleted workflow run",
+    "action_approve": "Approved action",
+    "assistant_notice": "Conversation notice",
+    "device_enroll_failed": "Host enrollment failed",
+    "investigation_unreview": "Withdrew investigation review",
+    "password_change_failed": "Password change failed",
+    "terminal_end": "Terminal session ended",
+    "terminal_terminate": "Terminated terminal session",
+    "terminal_window_end": "Ended terminal window",
+    "topology_discovery_run": "Ran topology discovery"
   },
   "errors": {
     "invalid_time": "Invalid time range"

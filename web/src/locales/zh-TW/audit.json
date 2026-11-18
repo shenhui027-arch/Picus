@@ -154,7 +154,16 @@
     "workflow_requeue": "工作流重新排隊",
     "workflow_schedule": "定時觸發工作流",
     "workflow_run_cancel": "取消工作流執行",
-    "workflow_run_delete": "刪除工作流執行記錄"
+    "workflow_run_delete": "刪除工作流執行記錄",
+    "action_approve": "批准動作",
+    "assistant_notice": "對話提示",
+    "device_enroll_failed": "主機接入失敗",
+    "investigation_unreview": "撤銷調查複核",
+    "password_change_failed": "修改密碼失敗",
+    "terminal_end": "遠端終端會話結束",
+    "terminal_terminate": "強制結束終端會話",
+    "terminal_window_end": "結束終端時間窗",
+    "topology_discovery_run": "手動執行拓撲發現"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"

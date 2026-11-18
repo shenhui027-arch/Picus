@@ -154,7 +154,16 @@
     "workflow_requeue": "工作流重新排队",
     "workflow_schedule": "定时触发工作流",
     "workflow_run_cancel": "取消工作流运行",
-    "workflow_run_delete": "删除工作流运行记录"
+    "workflow_run_delete": "删除工作流运行记录",
+    "action_approve": "批准动作",
+    "assistant_notice": "对话提示",
+    "device_enroll_failed": "主机接入失败",
+    "investigation_unreview": "撤销调查复核",
+    "password_change_failed": "修改密码失败",
+    "terminal_end": "远程终端会话结束",
+    "terminal_terminate": "强制结束终端会话",
+    "terminal_window_end": "结束终端时间窗",
+    "topology_discovery_run": "手动运行拓扑发现"
   },
   "errors": {
     "invalid_time": "时间范围不合法"
