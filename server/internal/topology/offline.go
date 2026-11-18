@@ -411,10 +411,10 @@ func keptWith(g *graph, o presenceObject) []presenceObject {
 }
 
 func queueKeep(batch *pgx.Batch, o presenceObject, actor string) {
-	batch.Queue(`INSERT INTO topology_offline_acks (object, node_id, from_id, to_id, relation, last_seen_at, acked_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		ON CONFLICT (object) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at, acked_by = EXCLUDED.acked_by, acked_at = now()`,
-		o.object, nullID(o.nodeID), nullID(o.from), nullID(o.to), nullText(o.relation), o.lastSeen, actor)
+	batch.Queue(`INSERT INTO topology_offline_acks (object, node_id, from_id, to_id, relation, last_seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (object) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at`,
+		o.object, nullID(o.nodeID), nullID(o.from), nullID(o.to), nullText(o.relation), o.lastSeen)
 	prev := o.state
 	o.state, o.reason = presenceKnownOffline, ""
 	queuePresence(batch, o, prev, actor)
