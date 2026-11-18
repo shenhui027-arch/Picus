@@ -78,6 +78,10 @@ Claude 和 Codex 都读这份文件；下面写明各自做什么。
 
 在 Claude 桌面端的会话里，Codex 放在内置终端面板里运行，每个任务一个有名字的标签页，让用户能看到运行内容；不要用后台命令静默运行。终端是 PowerShell，命令行不能带管道，所以把调用写进一个 `.ps1` 包装脚本再运行，脚本里用 `Get-Content <说明文件> -Raw | codex exec ... -o <结果文件> -`。结果仍以 `-o` 文件为准。
 
+**Antigravity（agy）同样在内置终端面板里运行。** 前端的审查与修复可以交给 agy（模型 `gemini-4-carbon-high`）：`agy --model gemini-4-carbon-high --mode <模式> -p "<提示>"`，`-p` 后面必须紧跟提示文字；只读审查用 `--mode plan`，修复用只改文件、不执行终端命令的模式，不用 `--dangerously-skip-permissions`。和 Codex 一样每个任务一个有名字的标签页、用 `.ps1` 包装脚本运行、结果写到文件，Claude 复核改动、跑门禁、截改动涉及的页面后再合并，PR 里写明哪些部分是 agy 写的。
+
+**任务结束就关掉它的终端标签页。** Codex 和 agy 的任务一完成（结果文件已写出并读过），立即关闭对应的标签页（`mcp__terminal__stop_terminal_tab`，`close: true`），不要等整批结束；需要续跑时用会话 ID 续上，不必保留旧标签页。
+
 ```bash
 # 审查：只读
 codex exec --skip-git-repo-check -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -s read-only -C <工作树> -o <结果文件> - < <说明文件>
