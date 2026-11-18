@@ -311,7 +311,7 @@ func TestReopenedMemberIsInvestigatedWhenThePrimaryHasNotReopened(t *testing.T) 
 	settled(t, primary)
 	alert(t, "HostDown", start, true, "host", host, "severity", "critical")
 	alert(t, "HighLoad", start.Add(time.Second), true, "host", host, "severity", "error")
-	alert(t, "HighLoad", time.Now().Add(-time.Minute), false, "host", host, "severity", "error")
+	alert(t, "HighLoad", time.Now(), false, "host", host, "severity", "error")
 	waitUntil(t, "a second report settled", func() bool {
 		reports := groupReportsOf(t, primary, member)
 		return len(reports) == 2 && !slices.ContainsFunc(reports, groupReport.active)
