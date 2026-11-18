@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '../../../lib/api';
-import { Button } from '../../../ui';
+import { Button, buttonClass } from '../../../ui';
 import { useWindow, type WindowDetail } from './api';
 import { Workspace } from './Workspace';
 
@@ -27,12 +27,7 @@ function Card({ icon, title, note, children }: { icon: React.ReactNode; title: s
 function BackLink({ primary }: { primary?: boolean }) {
   const { t } = useTranslation('terminalWorkspace');
   return (
-    <Link
-      to="/terminal"
-      className={primary
-        ? 'inline-flex h-[34px] items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-semibold text-white hover:brightness-110'
-        : 'inline-flex h-[34px] items-center justify-center gap-1.5 rounded-lg border border-line-strong px-3 text-[13px] font-medium hover:bg-panel-2'}
-    >
+    <Link to="/terminal" className={buttonClass({ variant: primary ? 'primary' : 'secondary' })}>
       <ArrowLeft size={14} aria-hidden />{t('state.back')}
     </Link>
   );

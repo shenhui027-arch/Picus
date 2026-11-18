@@ -14,8 +14,8 @@ export interface ConversationList {
 }
 
 /** The signed-in user's conversations, most recently updated first. */
-export function useConversations(limit: number) {
-  return useQuery({ queryKey: [...conversationsKey, limit], queryFn: () => api<ConversationList>(`/assistant/conversations?limit=${limit}`), retry: 1 });
+export function useConversations(limit: number, enabled = true) {
+  return useQuery({ queryKey: [...conversationsKey, limit], queryFn: () => api<ConversationList>(`/assistant/conversations?limit=${limit}`), enabled, retry: 1 });
 }
 
 /** Older turns the model wrote a summary of; the messages themselves are all still there. */

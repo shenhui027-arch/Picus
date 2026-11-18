@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type AnimationEvent } from 'react';
 
 /**
  * Ids that showed up after the list first rendered: those rows animate in, the ones that were
@@ -8,6 +8,10 @@ import { useRef, useState } from 'react';
 export function useArrivals<K extends number | string>(ids: K[] | undefined) {
   const seen = useRef<Set<K> | null>(null);
   if (seen.current === null && ids) seen.current = new Set(ids);
+  useEffect(() => {
+    if (!ids || !seen.current) return;
+    for (const id of ids) seen.current.add(id);
+  }, [ids]);
   return (id: K) => !!seen.current && !seen.current.has(id);
 }
 
@@ -16,21 +20,28 @@ export function useArrivals<K extends number | string>(ids: K[] | undefined) {
  * hidden and `then` runs (the request that removes it). `restore` shows it again if that failed.
  */
 export function useLeaving() {
-  const [leaving, setLeaving] = useState<Map<number, () => void>>(new Map());
+  const callbacks = useRef(new Map<number, () => void>());
+  const [leaving, setLeaving] = useState<Set<number>>(new Set());
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   return {
-    leave: (id: number, then: () => void) => setLeaving(current => new Map(current).set(id, then)),
+    leave: (id: number, then: () => void) => {
+      callbacks.current.set(id, then);
+      setLeaving(current => new Set(current).add(id));
+    },
     restore: (id: number) => setHidden(current => { const next = new Set(current); next.delete(id); return next; }),
     isHidden: (id: number) => hidden.has(id),
     rowProps: (id: number) =>
       leaving.has(id)
         ? {
             className: 'ui-leave',
-            onAnimationEnd: () => {
-              const then = leaving.get(id);
-              setLeaving(current => { const next = new Map(current); next.delete(id); return next; });
+            onAnimationEnd: (event?: AnimationEvent<HTMLElement>) => {
+              if (event && (event.target !== event.currentTarget || event.animationName !== 'ui-leave')) return;
+              const then = callbacks.current.get(id);
+              if (!then) return;
+              callbacks.current.delete(id);
+              setLeaving(current => { const next = new Set(current); next.delete(id); return next; });
               setHidden(current => new Set(current).add(id));
-              then?.();
+              then();
             },
           }
         : {},

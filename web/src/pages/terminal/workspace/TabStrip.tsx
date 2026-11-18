@@ -141,7 +141,7 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
               className={cx(
                 'term-tab-in group relative flex h-8 w-[180px] min-w-[96px] shrink cursor-default select-none items-center gap-1.5 rounded-t-md pl-2.5 pr-1 text-xs',
                 dragged ? 'z-10 shadow-lg shadow-black/40' : 'motion-base transition-[transform,background-color,color]',
-                selected ? 'bg-(--term-bg) text-(--term-fg)' : 'text-muted hover:bg-panel hover:text-fg',
+                selected ? 'bg-panel font-medium text-fg shadow-[inset_0_2px_0_var(--color-accent-fg)]' : 'text-muted hover:bg-panel/60 hover:text-fg',
               )}
               onPointerDown={event => {
                 if (event.button !== 0 || editing === tab.id) return;

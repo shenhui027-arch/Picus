@@ -12,7 +12,7 @@ export function SelectTrigger({ className, children, ...props }: ComponentProps<
     <Primitive.Trigger
       {...props}
       className={cx(
-        'inline-flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg px-2.5 text-left text-[13px] text-fg hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad data-[placeholder]:text-dim',
+        'motion-fast inline-flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg px-2.5 text-left text-[13px] text-fg transition-colors hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad data-[placeholder]:text-dim [&>span]:min-w-0 [&>span]:truncate',
         className,
       )}
     >

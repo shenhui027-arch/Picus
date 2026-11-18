@@ -83,7 +83,7 @@ type LSMInfo struct {
 
 // ContainerInfo is the runtime socket in use and how it answers.
 type ContainerInfo struct {
-	Socket string `json:"socket,omitempty"` // the owner's, else the first of containerSockets that is a socket
+	Socket string `json:"socket,omitempty"` // the owner's, else the first of edgeproto.ContainerSockets that is a socket
 	// API is "docker" for a path naming docker or podman, else "cri" (tried first) or "docker"
 	// by what answered; empty when nothing answered.
 	API     string `json:"api,omitempty"`

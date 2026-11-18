@@ -1,4 +1,5 @@
 import { useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { formatAgo, formatDateTime } from '../lib/format';
 import { Tooltip } from './Tooltip';
 
@@ -16,6 +17,7 @@ function subscribeTick(onTick: () => void) {
 
 /** "3 分钟前", with the full moment in the site's time zone on hover. */
 export function Ago({ at, timezone, className = 'whitespace-nowrap tabular-nums text-muted' }: { at: string; timezone: string | undefined; className?: string }) {
+  useTranslation();
   useSyncExternalStore(subscribeTick, () => tick);
   return (
     <Tooltip content={formatDateTime(at, timezone)}>

@@ -19,28 +19,54 @@ export function TagInput({ value, onChange, accept, max, placeholder, id, invali
   mono?: boolean;
   'aria-describedby'?: string;
   'aria-label'?: string;
+  'aria-invalid'?: boolean;
 }) {
   const { t } = useTranslation('ui');
   const [draft, setDraft] = useState('');
-  const [refused, setRefused] = useState(0);
+  const [refused, setRefused] = useState(false);
+  const [shaking, setShaking] = useState(false);
   const full = max !== undefined && value.length >= max;
+  const isInvalid = Boolean(invalid || aria['aria-invalid']);
+  const refuse = () => {
+    setRefused(true);
+    setShaking(true);
+  };
   const add = () => {
     const word = draft.trim().replace(/,$/, '');
     if (!word) return;
-    if ((accept && !accept(word)) || full) { setRefused(count => count + 1); return; }
+    if ((accept && !accept(word)) || full) { refuse(); return; }
     if (!value.includes(word)) onChange([...value, word]);
     setDraft('');
+    setRefused(false);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); add(); }
-    if (event.key === 'Backspace' && draft === '' && value.length > 0) onChange(value.slice(0, -1));
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); add(); return; }
+    if (event.key === 'Backspace' && draft === '' && value.length > 0) {
+      onChange(value.slice(0, -1));
+      setRefused(false);
+      return;
+    }
+    if (full && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
+      event.preventDefault();
+      setShaking(true);
+    }
   };
   return (
     <div
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+          event.currentTarget.querySelector('input')?.focus();
+        }
+      }}
+      onAnimationEnd={event => {
+        if (event.target === event.currentTarget && event.animationName === 'ui-shake') setShaking(false);
+      }}
       className={cx(
-        'motion-fast flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border bg-bg px-1 py-[3px] transition-colors focus-within:border-accent-fg',
-        invalid || refused ? 'border-bad' : 'border-line-strong hover:border-dim',
-        refused > 0 && 'ui-shake',
+        'motion-fast flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border bg-bg px-1 py-[3px] transition-colors focus-within:border-accent-fg has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-accent-fg',
+        isInvalid || refused ? 'border-bad' : 'border-line-strong hover:border-dim',
+        shaking && 'ui-shake',
         disabled && 'pointer-events-none opacity-60',
       )}
     >
@@ -55,14 +81,21 @@ export function TagInput({ value, onChange, accept, max, placeholder, id, invali
           </button>
         </span>
       ))}
-      {!full && (
-        <input
-          id={id} {...aria} value={draft} disabled={disabled} placeholder={value.length ? '' : placeholder} data-quiet-focus
-          onChange={event => { setDraft(event.target.value); if (refused) setRefused(0); }}
-          onKeyDown={onKeyDown} onBlur={add} spellCheck={false}
-          className={cx('h-6 min-w-[96px] flex-1 border-0 bg-transparent px-1.5 text-[13px] text-fg outline-none placeholder:text-dim', mono && 'font-mono text-xs')}
-        />
-      )}
+      <input
+        id={id} {...aria} aria-invalid={isInvalid || undefined} value={draft} readOnly={full} disabled={disabled}
+        placeholder={value.length || full ? '' : placeholder} data-quiet-focus
+        onChange={event => {
+          if (full) return;
+          setDraft(event.target.value);
+          if (refused) setRefused(false);
+        }}
+        onKeyDown={onKeyDown} onBlur={add} spellCheck={false}
+        className={cx(
+          'h-6 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim',
+          full && value.length > 0 ? 'w-0 min-w-0 px-0' : 'min-w-[96px] flex-1 px-1.5',
+          mono && 'font-mono text-xs',
+        )}
+      />
     </div>
   );
 }

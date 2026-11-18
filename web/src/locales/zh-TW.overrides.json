@@ -36,10 +36,11 @@
     "auth.forbidden": "沒有權限執行這個操作",
     "auth.wrong_current_password": "目前密碼不正確，請重新輸入",
     "auth.password_unchanged": "新密碼與目前密碼相同，請換一個",
+    "kube.object_not_found": "叢集裡沒有這個物件",
     "kube.reason.forbidden": "帳號沒有列出 {{resource}} 的權限",
-    "assistant.context_invalid": "頁面對象無效，請去掉對象後重試",
     "alertrules.not_loaded": "Prometheus 已重新載入，但沒有載入平台寫入的規則檔案（應有 {{expected}} 條，實際 {{loaded}} 條）；請檢查它的 rule_files 是否包含規則目錄",
-    "alertrules.restore_reload_failed": "規則沒有儲存（{{detail}}）。規則檔案已回到上一份，但 Prometheus 沒有重新載入；在下次重新載入之前，它載入的規則可能與已儲存的不一致"
+    "alertrules.restore_reload_failed": "規則沒有儲存（{{detail}}）。規則檔案已回到上一份，但 Prometheus 沒有重新載入；在下次重新載入之前，它載入的規則可能與已儲存的不一致",
+    "assistant.context_invalid": "頁面對象無效，請去掉對象後重試"
   },
   "home": {
     "components.title": "平台元件",
@@ -83,8 +84,23 @@
     "note.probe_summary": "探測了 {{probed}} 個位址，{{responders}} 個應答",
     "note.probe_truncated": "目標展開後超過 {{limit}} 個位址，只探測了前 {{limit}} 個",
     "table.addresses": "位址表",
+    "container.image": "映像",
+    "panel.middlewareDetail": "實例詳情",
     "impactCount.middleware_one": "{{count}} 個中介軟體",
-    "impactCount.middleware_other": "{{count}} 個中介軟體"
+    "impactCount.middleware_other": "{{count}} 個中介軟體",
+    "impactCount.network_device_one": "{{count}} 台網路裝置",
+    "impactCount.network_device_other": "{{count}} 台網路裝置",
+    "kubeReason.edge_not_configured": "Edge 啟動時沒有設定 --kube-api",
+    "errors.snmp_profile_not_found": "SNMP 設定不存在",
+    "errors.snmp_name_taken": "已有同名的 SNMP 設定"
+  },
+  "terminal": {
+    "list.failed": "時間窗列表沒有載入出來",
+    "list.detailFailed": "詳情沒有載入出來"
+  },
+  "terminalWorkspace": {
+    "state.failed": "終端視窗沒有載入出來",
+    "recording.onHint": "審批人要求錄製：這個視窗裡每個 shell 的輸出都會被記錄，可供回放與審計。"
   },
   "kube": {
     "rbac.open": "唯讀 RBAC 清單",
@@ -101,7 +117,13 @@
     "rca.supports": "支持"
   },
   "assistant": {
-    "subject.remove": "不帶上這個對象"
+    "subject.remove": "不帶上這個對象",
+    "page.viewerCap": "這是群聊會話，按唯讀權限回答；需要更高權限請新開會話",
+    "composer.placeholderOff": "設定模型後才能提問",
+    "composer.askAdmin": "還沒有可用的模型，請聯絡管理員設定",
+    "tools.readOnly": "全部唯讀",
+    "steps.arguments": "參數",
+    "subject.kinds.middleware": "中介軟體實例"
   },
   "inspections": {
     "evidence.target": "對象",

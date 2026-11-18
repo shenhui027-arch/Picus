@@ -18,14 +18,29 @@ export function TBody({ className, ...props }: ComponentProps<'tbody'>) {
 }
 
 /** In a body, rows are divided by a line; `selected` marks the row whose detail is open. A row in THead gets no line. */
-export function Tr({ selected, className, ...props }: ComponentProps<'tr'> & { selected?: boolean }) {
+export function Tr({ selected, className, onClick, onKeyDown, tabIndex, ...props }: ComponentProps<'tr'> & { selected?: boolean }) {
+  const interactive = Boolean(onClick);
   return (
     <tr
+      tabIndex={tabIndex ?? (interactive ? 0 : undefined)}
+      data-quiet-focus={interactive || undefined}
+      onClick={onClick}
+      onKeyDown={
+        interactive || onKeyDown
+          ? event => {
+              onKeyDown?.(event);
+              if (!event.defaultPrevented && onClick && event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+                event.currentTarget.click();
+              }
+            }
+          : undefined
+      }
       {...props}
       className={cx(
         'border-panel-2 [tbody>&]:border-t',
-        selected ? 'bg-selected shadow-[inset_3px_0_0_var(--color-accent-fg)]' : props.onClick && 'hover:bg-panel-2',
-        props.onClick && 'cursor-pointer',
+        selected ? 'bg-selected shadow-[inset_3px_0_0_var(--color-accent-fg)]' : interactive && 'hover:bg-panel-2 focus-visible:bg-panel-2',
+        interactive && 'cursor-pointer focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]',
         className,
       )}
     />

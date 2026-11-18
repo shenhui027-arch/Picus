@@ -25,7 +25,8 @@
     "internal": "伺服器內部錯誤"
   },
   "network": {
-    "unreachable": "連不上伺服器，請檢查網路後重試"
+    "unreachable": "連不上伺服器，請檢查網路後重試",
+    "timeout": "請求超時，請稍後重試"
   },
   "assistant": {
     "busy": "上一條回覆還在生成中",
@@ -53,7 +54,7 @@
     "not_found": "沒有這個叢集",
     "invalid_id": "叢集編號不對",
     "invalid_query": "查詢引數不對",
-    "object_not_found": "集群裡沒有這個物件",
+    "object_not_found": "叢集裡沒有這個物件",
     "unavailable": "叢集暫時讀不到",
     "log_unavailable": "讀不到這段日誌：{{detail}}",
     "name_required": "請填寫名稱",

@@ -1,8 +1,41 @@
 import i18n from '../i18n';
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
+const numberFormats = new Map<string, Intl.NumberFormat>();
+
+function dateFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale}\n${JSON.stringify(options)}`;
+  let formatter = dateFormats.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    dateFormats.set(key, formatter);
+  }
+  return formatter;
+}
+
+function relativeFormat(locale: string): Intl.RelativeTimeFormat {
+  let formatter = relativeFormats.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' });
+    relativeFormats.set(locale, formatter);
+  }
+  return formatter;
+}
+
+function numberFormat(locale: string, options?: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = options ? `${locale}\n${JSON.stringify(options)}` : locale;
+  let formatter = numberFormats.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, options);
+    numberFormats.set(key, formatter);
+  }
+  return formatter;
+}
+
 /** Formats a moment in the site's time zone (not the browser's), in the language the user picked. */
 export function formatDateTime(value: string | number | Date, timeZone: string | undefined, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'medium' }): string {
-  return new Intl.DateTimeFormat(i18n.language, { ...options, timeZone }).format(new Date(value));
+  return dateFormat(i18n.language, { ...options, timeZone }).format(new Date(value));
 }
 
 /** "3 分钟", "2 小时 14 分", "1 天 3 小时": how long something has been going on, to the precision a person cares about. */
@@ -21,16 +54,16 @@ const agoUnits: [Intl.RelativeTimeFormatUnit, number][] = [['day', 86_400], ['ho
 export function formatAgo(value: string | number | Date, now: string | number | Date = Date.now()): string {
   const seconds = Math.max(0, Math.floor((new Date(now).getTime() - new Date(value).getTime()) / 1000));
   const [unit, size] = agoUnits.find(([, size]) => seconds >= size) ?? agoUnits[3];
-  return new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto', style: 'short' }).format(-Math.floor(seconds / size), unit);
+  return relativeFormat(i18n.language).format(-Math.floor(seconds / size), unit);
 }
 
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(i18n.language, options).format(value);
+  return numberFormat(i18n.language, options).format(value);
 }
 
 /** The calendar day of a moment in the site's time zone, as "2026-11-13"; for comparing days, not for showing. */
 export function dayKey(value: string | number | Date, timeZone: string | undefined): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
+  return dateFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
 }
 
 /** The time of day for today, the date and time for another day this year, with the year before that. */

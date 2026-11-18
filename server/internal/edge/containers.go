@@ -26,28 +26,19 @@ import (
 // ContainerConfig is the owner's switch for container collection; the zero value collects nothing.
 type ContainerConfig struct {
 	Enabled bool
-	// Socket is the runtime socket's absolute path; empty looks through containerSockets.
+	// Socket is the runtime socket's absolute path; empty looks through edgeproto.ContainerSockets.
 	Socket string
 }
 
 // containersDeadline leaves the other sections their share of observeDeadline.
 const containersDeadline = 8 * time.Second
 
-// containerSockets are the only places a runtime socket is looked for when the owner names none.
-var containerSockets = []string{
-	"/var/run/docker.sock",
-	"/run/podman/podman.sock",
-	"/run/containerd/containerd.sock",
-	"/run/k3s/containerd/containerd.sock",
-	"/run/crio/crio.sock",
-}
-
 // ContainerSocket returns the configured socket or the first available default socket.
 func (h *Host) ContainerSocket(cfg ContainerConfig) string {
 	if cfg.Socket != "" {
 		return cfg.Socket
 	}
-	for _, path := range containerSockets {
+	for _, path := range edgeproto.ContainerSockets {
 		if st, err := os.Stat(h.env.root + path); err == nil && st.Mode()&os.ModeSocket != 0 {
 			return path
 		}

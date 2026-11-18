@@ -143,7 +143,7 @@ function Row({ item, picked, canOperate, onPick, onSelect }: { item: OfflineItem
   // A relation is gone to by its first end.
   const target = item.type === 'node' ? (item.id && item.kind ? { id: item.id, kind: item.kind } : undefined) : item.from;
   return (
-    <li className={`flex items-start gap-3 border-b border-panel-2 px-5 py-3 transition-colors ${picked ? 'bg-selected' : 'hover:bg-panel-2/40'}`}>
+    <li className={`motion-fast flex items-start gap-3 border-b border-panel-2 px-5 py-3 transition-colors ${picked ? 'bg-selected' : 'hover:bg-panel-2/40'}`}>
       {canOperate && <input type="checkbox" aria-label={item.name} className="accent-accent mt-1" checked={picked} onChange={event => onPick(event.target.checked)} />}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2">

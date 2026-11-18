@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 import { cx } from './cx';
 
 const buttonStyles = {
-  primary: 'bg-accent font-semibold text-white hover:brightness-110',
+  primary: 'bg-accent font-semibold text-on-accent hover:brightness-110',
   secondary: 'border border-line-strong bg-panel font-medium text-fg hover:bg-panel-2 disabled:border-line disabled:text-dim',
   ghost: 'font-medium text-accent-fg hover:bg-panel',
   success: 'border border-ok-line bg-ok-soft font-medium text-ok hover:brightness-125',
