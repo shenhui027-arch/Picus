@@ -33,8 +33,10 @@ type packImportResult struct {
 }
 
 type packImportFailure struct {
-	Path  string `json:"path"`
-	Error string `json:"error"`
+	Path        string         `json:"path"`
+	Error       string         `json:"error"`
+	ErrorCode   string         `json:"error_code,omitempty"`
+	ErrorParams map[string]any `json:"error_params,omitempty"`
 }
 
 func (r *packImportResult) failDocument(filePath string, err error) bool {
@@ -44,26 +46,32 @@ func (r *packImportResult) failDocument(filePath string, err error) bool {
 	}
 	r.Failed++
 	if len(r.Failures) < 100 {
-		r.Failures = append(r.Failures, packImportFailure{Path: filePath, Error: ue.message})
+		failure := packImportFailure{Path: filePath, Error: ue.message, ErrorCode: "knowledge.pack_document_invalid"}
+		if ue.code != "" {
+			failure.ErrorCode, failure.ErrorParams = ue.code, ue.params
+		}
+		r.Failures = append(r.Failures, failure)
 	}
 	return true
 }
 
 type packImportJob struct {
-	ID         int64             `json:"id"`
-	State      string            `json:"state"`
-	PackID     string            `json:"pack_id"`
-	Origin     string            `json:"origin"`
-	Plan       packPlan          `json:"plan"`
-	Progress   packProgress      `json:"progress"`
-	Result     *packImportResult `json:"result,omitempty"`
-	Error      string            `json:"error"`
-	Mirror     bool              `json:"mirror"`
-	CreatedBy  string            `json:"created_by"`
-	CreatedAt  time.Time         `json:"created_at"`
-	StartedAt  *time.Time        `json:"started_at"`
-	FinishedAt *time.Time        `json:"finished_at"`
-	checked    checkedPackPlan
+	ID          int64             `json:"id"`
+	State       string            `json:"state"`
+	PackID      string            `json:"pack_id"`
+	Origin      string            `json:"origin"`
+	Plan        packPlan          `json:"plan"`
+	Progress    packProgress      `json:"progress"`
+	Result      *packImportResult `json:"result,omitempty"`
+	Error       string            `json:"error"`
+	ErrorCode   string            `json:"error_code,omitempty"`
+	ErrorParams map[string]any    `json:"error_params,omitempty"`
+	Mirror      bool              `json:"mirror"`
+	CreatedBy   string            `json:"created_by"`
+	CreatedAt   time.Time         `json:"created_at"`
+	StartedAt   *time.Time        `json:"started_at"`
+	FinishedAt  *time.Time        `json:"finished_at"`
+	checked     checkedPackPlan
 }
 
 const packJobColumns = `id, state, pack_id, origin, plan, progress, result, error, mirror, created_by, created_at, started_at, finished_at`
@@ -84,9 +92,28 @@ func scanPackJob(row pgx.Row) (packImportJob, error) {
 		return job, err
 	}
 	if string(result) != "{}" {
-		if err := json.Unmarshal(result, &job.Result); err != nil {
+		var stored *struct {
+			packImportResult
+			ErrorCode   string         `json:"error_code"`
+			ErrorParams map[string]any `json:"error_params"`
+		}
+		if err := json.Unmarshal(result, &stored); err != nil {
 			return job, err
 		}
+		if stored != nil {
+			job.Result = &stored.packImportResult
+			job.ErrorCode, job.ErrorParams = stored.ErrorCode, stored.ErrorParams
+			for i := range job.Result.Failures {
+				if job.Result.Failures[i].ErrorCode == "" {
+					job.Result.Failures[i].ErrorCode = "knowledge.pack_document_invalid"
+				}
+			}
+		}
+	}
+	if job.State == "interrupted" {
+		job.ErrorCode, job.ErrorParams = "knowledge.pack_interrupted", nil
+	} else if job.State == "failed" && job.ErrorCode == "" {
+		job.ErrorCode = "knowledge.pack_failed"
 	}
 	return job, nil
 }
@@ -226,14 +253,20 @@ func (m *Module) finishPackJob(workCtx context.Context, job packImportJob, resul
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(workCtx), 15*time.Second)
 	defer cancel()
 	state, message := "done", ""
+	var code string
+	var params map[string]any
 	if workErr != nil {
-		state, message = "failed", "导入失败："+workErr.Error()
+		state, message, code = "failed", "导入失败", "knowledge.pack_failed"
 		var ue *userError
 		if errors.As(workErr, &ue) {
 			message = ue.message
+			if ue.code != "" {
+				code, params = ue.code, ue.params
+			}
 		}
 		if m.packCtx.Err() != nil {
 			state, message = "interrupted", "平台停止，导入已中断，请重新上传"
+			code, params = "", nil
 		}
 		m.log.Warn("import knowledge pack", "job", job.ID, "error", workErr)
 	}
@@ -249,10 +282,15 @@ func (m *Module) finishPackJob(workCtx context.Context, job packImportJob, resul
 		}
 		if current == "cancelled" {
 			state, message = "cancelled", ""
+			code, params = "", nil
 		} else if current != "running" {
 			return packJobStateError()
 		}
-		raw, err := json.Marshal(result)
+		raw, err := json.Marshal(struct {
+			packImportResult
+			ErrorCode   string         `json:"error_code,omitempty"`
+			ErrorParams map[string]any `json:"error_params,omitempty"`
+		}{result, code, params})
 		if err != nil {
 			return err
 		}

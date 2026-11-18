@@ -738,24 +738,25 @@ func TestTooLongInputsAreRefused(t *testing.T) {
 	}
 	var status struct {
 		Errors []struct {
-			Error     string `json:"error"`
-			Documents []struct {
+			ErrorCode   string         `json:"error_code"`
+			ErrorParams map[string]any `json:"error_params"`
+			Documents   []struct {
 				ID    int64  `json:"id"`
 				Title string `json:"title"`
 			} `json:"documents"`
 		} `json:"errors"`
 	}
 	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
-	// Each refused chunk says how long it is against the limit; the panel groups them under the limit.
-	if e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE too_long AND last_error ~ '约 [0-9]+ token，超过服务的输入上限 [0-9]+ token'`) == 0 {
-		t.Fatal("a refused chunk does not say its length and the limit")
+	// Refused chunks are kept by reason and limit, and the panel groups them under one code with the limit.
+	if e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE too_long AND last_error LIKE 'input_too_long %'`) == 0 {
+		t.Fatal("a refused chunk is not kept under its reason")
 	}
 	tooLong := 0
 	for _, group := range status.Errors {
-		if strings.Contains(group.Error, "输入上限") {
+		if group.ErrorCode == "knowledge.index_input_too_long" {
 			tooLong++
-			if len(group.Documents) == 0 {
-				t.Fatalf("the too-long error names no document: %+v", group)
+			if len(group.Documents) == 0 || group.ErrorParams["limit"] == nil {
+				t.Fatalf("the too-long error names no document or limit: %+v", group)
 			}
 		}
 	}

@@ -26,7 +26,33 @@ type sourceScope struct {
 // placeholders from first, bound to args in order.
 func (s sourceScope) condition(first int) string {
 	return fmt.Sprintf(`($%[1]d::text = '' OR ($%[1]d = 'imported' AND d.incident_id IS NULL)
-		OR ($%[1]d = 'case' AND d.incident_id IS NOT NULL))`, first) + ` AND ` + s.attrs.condition(first+1)
+		OR ($%[1]d = 'case' AND d.incident_id IS NOT NULL))`, first) + ` AND ` + s.attrs.condition(first+1) + ` AND ` + validInvestigationCaseSQL()
+}
+
+func validInvestigationCaseSQL() string {
+	// The path identifies the report and, for feedback corrections, the feedback row. Guard the
+	// casts even after checking the path's shape: a digit sequence may not fit in a bigint.
+	return `(d.doc_type <> 'case' OR d.incident_id IS NULL
+		OR d.source NOT IN ('` + SourceConfirmed + `', '` + SourceRejected + `')
+		OR d.path NOT LIKE '` + confirmedPathPrefix + `%'
+		OR EXISTS (
+			SELECT 1
+			  FROM regexp_match(d.path, '^` + confirmedPathPrefix + `(rejected-|feedback-)?([0-9]+)(?:-([0-9]+))?\.md$') AS p(parts)
+			  JOIN investigation_reports rep ON rep.id =
+			       CASE WHEN pg_input_is_valid(p.parts[2], 'bigint') THEN p.parts[2]::bigint END
+			  LEFT JOIN ai_feedback f ON f.report_id = rep.id AND f.id =
+			       CASE WHEN pg_input_is_valid(p.parts[3], 'bigint') THEN p.parts[3]::bigint END
+			  LEFT JOIN users u ON u.id = f.user_id
+			 WHERE COALESCE(p.parts[1] = 'feedback-', false) = (p.parts[3] IS NOT NULL)
+			   AND CASE
+			       WHEN p.parts[3] IS NOT NULL THEN NOT f.useful AND f.correction <> ''
+			            AND u.role IN ('operator', 'admin') AND (rep.root_cause || rep.no_fault) ~ '[^[:space:]]'
+			       WHEN d.source = '` + SourceRejected + `' THEN rep.status = 'rejected' AND rep.review_note ~ '[^[:space:]]'
+			       ELSE rep.id = (SELECT latest.id FROM investigation_reports latest
+			             WHERE latest.incident_id = rep.incident_id AND latest.status = 'confirmed'
+			             ORDER BY latest.reviewed_at DESC, latest.id DESC LIMIT 1)
+			   END
+		))`
 }
 
 func (s sourceScope) args() []any {
