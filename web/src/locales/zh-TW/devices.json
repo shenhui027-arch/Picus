@@ -402,8 +402,6 @@
   "grants": {
     "title": "Edge",
     "version": "版本",
-    "versionDiffers": "與平台不同",
-    "versionDiffersHint": "平台是 {{platform}}。在這台機器上重新執行安裝指令碼即可升級。",
     "unknown": "未知",
     "on": "開啟",
     "off": "未開啟",
@@ -414,7 +412,37 @@
     "noRuntime": "執行時未應答",
     "noSocket": "未找到套接字",
     "unavailable": "不可用",
-    "restarts": "重啟記錄"
+    "restarts": "重啟記錄",
+    "protocol": "協議 {{n}}",
+    "edgeOutdated": "需要升級 Edge",
+    "serverOutdated": "平台版本過舊",
+    "upgrade": "可升級到 {{version}}",
+    "upgradeHint": "平台推薦 Edge {{version}}。升級 Edge 不影響平台，見部署文件的 Edge 升級一節。",
+    "host": "主機",
+    "noSystemd": "無 systemd",
+    "capabilities": "能力",
+    "listSep": "、",
+    "cap": {
+      "terminal": "終端",
+      "file.upload": "上傳",
+      "file.download": "下載",
+      "action": "動作",
+      "inspect": "巡檢",
+      "kube": "Kubernetes",
+      "containers": "容器採集",
+      "restarts.systemd": "服務重啟記錄",
+      "restarts.containers": "容器重啟記錄",
+      "restarts.processes": "程序重啟記錄",
+      "topology.lldp": "LLDP 鄰居",
+      "topology.processes": "埠歸屬程序"
+    },
+    "reason": {
+      "not_granted": "未授權",
+      "missing_dependency": "缺依賴",
+      "permission_denied": "權限不足",
+      "not_applicable": "不適用",
+      "temporary_failure": "暫時失敗"
+    }
   },
   "service": {
     "list": "服務",

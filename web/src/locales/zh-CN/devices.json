@@ -402,8 +402,6 @@
   "grants": {
     "title": "Edge",
     "version": "版本",
-    "versionDiffers": "与平台不同",
-    "versionDiffersHint": "平台是 {{platform}}。在这台机器上重新运行安装脚本即可升级。",
     "unknown": "未知",
     "on": "开启",
     "off": "未开启",
@@ -414,7 +412,37 @@
     "noRuntime": "运行时未应答",
     "noSocket": "未找到套接字",
     "unavailable": "不可用",
-    "restarts": "重启记录"
+    "restarts": "重启记录",
+    "protocol": "协议 {{n}}",
+    "edgeOutdated": "需要升级 Edge",
+    "serverOutdated": "平台版本过旧",
+    "upgrade": "可升级到 {{version}}",
+    "upgradeHint": "平台推荐 Edge {{version}}。升级 Edge 不影响平台，见部署文档的 Edge 升级一节。",
+    "host": "主机",
+    "noSystemd": "无 systemd",
+    "capabilities": "能力",
+    "listSep": "、",
+    "cap": {
+      "terminal": "终端",
+      "file.upload": "上传",
+      "file.download": "下载",
+      "action": "动作",
+      "inspect": "巡检",
+      "kube": "Kubernetes",
+      "containers": "容器采集",
+      "restarts.systemd": "服务重启记录",
+      "restarts.containers": "容器重启记录",
+      "restarts.processes": "进程重启记录",
+      "topology.lldp": "LLDP 邻居",
+      "topology.processes": "端口归属进程"
+    },
+    "reason": {
+      "not_granted": "未授权",
+      "missing_dependency": "缺依赖",
+      "permission_denied": "权限不足",
+      "not_applicable": "不适用",
+      "temporary_failure": "暂时失败"
+    }
   },
   "service": {
     "list": "服务",

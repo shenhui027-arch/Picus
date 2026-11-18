@@ -114,6 +114,8 @@ type Agent struct {
 	uploads *uploadLedger
 	// wins is the Edge's clock for terminal windows; it outlives every tunnel.
 	wins *windowTable
+	// factsPTY is refreshed and read by the facts send loop only.
+	factsPTY PTYInfo
 	// maxInFlight caps the requests handled at once; default 8.
 	maxInFlight int
 
@@ -375,8 +377,10 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		if a.Kube != nil {
 			facts.KubeAPI = a.Kube.APIURL
 		}
-		facts.Terminal = a.Terminal.scope()
+		facts.Terminal = a.Terminal.scope(&a.factsPTY)
 		facts.Containers = a.Containers.scope(ctx)
+		facts.Capabilities = a.capabilities()
+		facts.Host = hostSummary(theHost())
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}
 	sendHeartbeat := func() error {
@@ -545,11 +549,19 @@ func (r *requests) dispatch(readCtx context.Context, env edgeproto.Envelope) err
 	return nil
 }
 
+type reasonError struct{ code, msg string }
+
+func (e reasonError) Error() string { return e.msg }
+
 func (r *requests) run(fn Method, req edgeproto.Request) edgeproto.Response {
 	result, err := fn(r.ctx, req.Params)
 	if err != nil {
 		if r.ctx.Err() != nil {
 			return edgeproto.Response{Error: "request cancelled", Code: edgeproto.CodeCancelled}
+		}
+		var reason reasonError
+		if errors.As(err, &reason) {
+			return edgeproto.Response{Error: err.Error(), Code: reason.code}
 		}
 		return edgeproto.Response{Error: err.Error()}
 	}

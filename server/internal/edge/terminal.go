@@ -41,13 +41,18 @@ type TerminalConfig struct {
 func (c TerminalConfig) Privileged() bool { return c.privileged }
 
 // scope probes current pty availability on every facts report so repairs are picked up.
-func (c TerminalConfig) scope() *edgeproto.TerminalScope {
+// When supplied, snapshot receives that same result for the capability report.
+func (c TerminalConfig) scope(snapshot ...*PTYInfo) *edgeproto.TerminalScope {
 	if !c.Enabled {
 		return &edgeproto.TerminalScope{}
 	}
+	pty := theHost().RefreshPTY(c)
+	if len(snapshot) > 0 {
+		*snapshot[0] = pty
+	}
 	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
-	if pty := theHost().RefreshPTY(c); pty.Probed && !pty.OK {
+	if pty.Probed && !pty.OK {
 		scope.Unavailable = "打不开伪终端：" + pty.Err
 	}
 	return scope
