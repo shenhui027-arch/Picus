@@ -56,6 +56,8 @@ type hub struct {
 	store         *store
 	log           *slog.Logger
 	serverVersion string
+	// recommendedEdge is the Edge release shipped with this platform, "" when none.
+	recommendedEdge string
 
 	mu           sync.Mutex
 	sessions     map[int64]*session
@@ -344,7 +346,7 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 			return saveErr
 		}
 		frame, err := edgeproto.Encode(edgeproto.TypeHelloAck, "", edgeproto.HelloAck{
-			Protocol: version, Status: status, Server: server, ServerVersion: h.serverVersion,
+			Protocol: version, Status: status, Server: server, ServerVersion: h.serverVersion, RecommendedEdge: h.recommendedEdge,
 		})
 		if err != nil {
 			return err

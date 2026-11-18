@@ -127,7 +127,7 @@
     "transfer_transfer_disabled": "這台機器沒有開放檔案傳輸",
     "transfer_scope_changed": "這台機器的設定變了，傳輸已停止",
     "transfer_window_expired": "時間窗已到期",
-    "transfer_too_many_transfers": "這個時間窗裡同時進行的傳輸太多",
+    "transfer_too_many": "這個時間窗裡同時進行的傳輸太多",
     "transfer_invalid_path": "路徑不合法",
     "transfer_not_found": "檔案或目錄不存在",
     "transfer_permission_denied": "登入使用者沒有這個路徑的權限",
@@ -143,7 +143,10 @@
     "transfer_unsupported_platform": "這台機器的系統不支援",
     "transfer_invalid_request": "裝置認為請求不完整",
     "unavailable_on_device": "這台主機的終端不可用：{{reason}}",
-    "transfer_path_parent": "路徑裡不能有 .."
+    "transfer_path_parent": "路徑裡不能有 ..",
+    "server_stopped": "平台停止服務，請稍後再試",
+    "not_requester": "只有申請人本人能使用這個時間窗",
+    "recording_damaged": "錄製檔案不完整，無法回放"
   },
   "actions": {
     "terminal_not_requester": "只有申請人本人能開啟這個終端",

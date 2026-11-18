@@ -13,6 +13,11 @@ import { useXterm } from './xterm';
 
 const speeds = ['1', '2', '4'] as const;
 
+const finalCodes = new Set(['terminal.recording_purged', 'terminal.not_recorded', 'terminal.session_active', 'terminal.recording_forbidden', 'terminal.not_found', 'terminal.recording_damaged', 'auth.forbidden']);
+
+/** Output goes to the terminal in pieces this big, so a rewind in between stops what is still to be written. */
+const writeChunk = 128 << 10;
+
 function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
@@ -69,7 +74,7 @@ function Player({ recording }: { recording: Recording }) {
   const { t } = useTranslation('terminal', { keyPrefix: 'replay' });
   const { header, events } = recording;
   const total = Math.max(header.duration_ms, events.length ? events[events.length - 1].at : 0);
-  const handle = useXterm({ fit: false, interactive: false });
+  const handle = useXterm();
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<(typeof speeds)[number]>('1');
   const [time, setTime] = useState(0);
@@ -94,7 +99,9 @@ function Player({ recording }: { recording: Recording }) {
         if (batch.length === 0 || mine !== generation.current) return;
         const data = concat(batch);
         batch = [];
-        await new Promise<void>(done => term.write(data, done));
+        for (let at = 0; at < data.length && mine === generation.current; at += writeChunk) {
+          await new Promise<void>(done => term.write(data.subarray(at, at + writeChunk), done));
+        }
       };
       for (const event of list) {
         if (mine !== generation.current) return;
@@ -275,7 +282,8 @@ export function ReplayPage() {
   const session = useSession(id);
   const recording = useRecording(id);
   const [side, setSide] = useState(true);
-  const forbidden = recording.error instanceof ApiError ? recording.error.code : undefined;
+  // Answers that stay the same however often it is asked: back to the list; anything else can be tried again.
+  const final = recording.error instanceof ApiError && finalCodes.has(recording.error.code ?? '');
   const windowId = session.data?.window_id ?? 0;
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 px-7 py-5">
@@ -300,9 +308,9 @@ export function ReplayPage() {
       {recording.isError && (
         <div className="rounded-[10px] border border-line bg-panel">
           <EmptyState
-            tone={forbidden === 'terminal.recording_purged' || forbidden === 'terminal.not_recorded' ||forbidden === 'terminal.session_active' || forbidden === 'terminal.recording_forbidden' || forbidden === 'terminal.not_found' ? 'neutral' : 'bad'}
+            tone={final ? 'neutral' : 'bad'}
             title={recording.error.message}
-            action={<Button size="sm" onClick={() => (forbidden ? navigate('/terminal') : void recording.refetch())}>{forbidden ? t('replay.back') : t('retry')}</Button>}
+            action={<Button size="sm" onClick={() => (final ? navigate('/terminal') : void recording.refetch())}>{final ? t('replay.back') : t('retry')}</Button>}
           />
         </div>
       )}

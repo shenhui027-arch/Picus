@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
 import {
   Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, Field, InfoTip, Input, Panel,
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TBody, Td, Th, THead, Tr,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TBody, Td, Textarea, Th, THead, Tr,
 } from '../../ui';
 import { useDevices } from '../devices/api';
 import { useTimezone } from '../incidents/time';
@@ -17,7 +17,6 @@ const privProtocols = ['DES', 'AES', 'AES192', 'AES256'];
 /** Select items cannot have an empty value, so "no protocol" travels as this and is sent as "". */
 const none = 'none';
 const targetsPlaceholder = '10.0.0.1\n10.0.1.0/24\nsw-core-01:1161';
-const textareaClass = 'motion-fast w-full rounded-lg border border-line-strong bg-bg px-2.5 py-1.5 font-mono text-xs leading-5 text-fg transition-colors placeholder:text-dim hover:border-dim focus-visible:border-accent-fg';
 
 /** A field label with an explanation behind an info mark instead of a line of hint text. */
 function LabelWithTip({ label, tip }: { label: string; tip: string }): ReactNode {
@@ -45,9 +44,12 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
   const [privProtocol, setPrivProtocol] = useState(profile ? profile.priv_protocol || none : 'AES');
   const [privPassword, setPrivPassword] = useState('');
   const [enabled, setEnabled] = useState(profile?.enabled ?? true);
-  // A stored secret is kept when the field is left empty, so it is only required for a new profile
-  // (or one switched to a version whose secret was never entered).
-  const keeps = !!profile?.has_secret && profile.version === version;
+  // A stored secret is kept when its field is left empty, so it is only required where none was
+  // stored: a new profile, another version, or a protocol the profile did not use before.
+  const stored = !!profile?.has_secret && profile.version === version;
+  const keepsCommunity = stored && version === '2c';
+  const keepsAuth = stored && version === '3' && !!profile.auth_protocol;
+  const keepsPriv = stored && version === '3' && !!profile.priv_protocol;
   const deviceList = devices.data?.items ?? [];
   const edgeMissing = profile && !deviceList.some(device => device.id === profile.edge_device_id);
   // Opened from a row far down the list: bring the form into view.
@@ -78,12 +80,13 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
     save.mutate(input, { onSuccess: onDone });
   }
 
-  const secret = (label: string, value: string, onChange: (value: string) => void) => (
+  const secret = (label: string, value: string, onChange: (value: string) => void, keeps: boolean) => (
     <Field label={label}>
       {control => <Input {...control} type="password" autoComplete="new-password" required={!keeps} value={value} onChange={event => onChange(event.target.value)} placeholder={keeps ? t('settings.kept') : ''} />}
     </Field>
   );
   const hasAuth = version === '3' && authProtocol !== none;
+  const blank = name.trim() === '' || targets.trim() === '' || (version === '3' && username.trim() === '');
 
   return (
     <div ref={box} className="topo-fade-in">
@@ -106,8 +109,8 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
             )}
           </Field>
           <div className="sm:col-span-2">
-            <Field label={<LabelWithTip label={t('settings.targets')} tip={t('settings.targetsHelp')} />} error={save.isError ? save.error.message : undefined}>
-              {control => <textarea {...control} required rows={4} value={targets} onChange={event => setTargets(event.target.value)} placeholder={targetsPlaceholder} className={textareaClass} />}
+            <Field label={<LabelWithTip label={t('settings.targets')} tip={t('settings.targetsHelp')} />}>
+              {control => <Textarea {...control} required rows={4} value={targets} onChange={event => setTargets(event.target.value)} placeholder={targetsPlaceholder} className="font-mono text-xs!" />}
             </Field>
           </div>
           <Field label={t('settings.versionLabel')}>
@@ -122,7 +125,7 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
             )}
           </Field>
           {version === '2c' ? (
-            secret(t('settings.community'), community, setCommunity)
+            secret(t('settings.community'), community, setCommunity, keepsCommunity)
           ) : (
             <>
               <Field label={t('settings.username')}>{control => <Input {...control} required autoComplete="off" value={username} onChange={event => setUsername(event.target.value)} />}</Field>
@@ -137,7 +140,7 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
                   </Select>
                 )}
               </Field>
-              {hasAuth && secret(t('settings.authPassword'), authPassword, setAuthPassword)}
+              {hasAuth && secret(t('settings.authPassword'), authPassword, setAuthPassword, keepsAuth)}
               {hasAuth && (
                 <Field label={t('settings.privProtocol')}>
                   {control => (
@@ -151,15 +154,16 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
                   )}
                 </Field>
               )}
-              {hasAuth && privProtocol !== none && secret(t('settings.privPassword'), privPassword, setPrivPassword)}
+              {hasAuth && privProtocol !== none && secret(t('settings.privPassword'), privPassword, setPrivPassword, keepsPriv)}
             </>
           )}
           <span className="inline-flex items-center gap-2 text-[13px] sm:col-span-2">
             <Switch id={enabledId} checked={enabled} onCheckedChange={setEnabled} />
             <label htmlFor={enabledId}>{t('settings.enable')}</label>
           </span>
+          {save.isError && <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad sm:col-span-2">{save.error.message}</p>}
           <div className="flex gap-2 sm:col-span-2">
-            <Button type="submit" variant="primary" disabled={save.isPending || edge === ''}>{t(save.isPending ? 'settings.saving' : 'settings.save')}</Button>
+            <Button type="submit" variant="primary" disabled={save.isPending || edge === '' || blank}>{t(save.isPending ? 'settings.saving' : 'settings.save')}</Button>
             <Button onClick={onDone}>{t('settings.cancel')}</Button>
           </div>
         </form>
@@ -202,7 +206,8 @@ function ProfileRow({ profile, now, isAdmin, onEdit }: { profile: SnmpProfile; n
       <Td className="whitespace-nowrap align-top">{t('settings.version', { version: profile.version })}</Td>
       <Td className="align-top"><Badge tone={profile.enabled ? 'ok' : 'neutral'}>{t(profile.enabled ? 'settings.enabled' : 'settings.disabled')}</Badge></Td>
       <Td className="max-w-[300px] align-top">
-        {profile.last_run && now ? <RunResult run={profile.last_run} now={now} timezone={timezone} /> : <span className="text-muted">{t('discovery.neverRun')}</span>}
+        {/* Until the server clock arrives, ages are measured against the browser's. */}
+        {profile.last_run ? <RunResult run={profile.last_run} now={now ?? new Date().toISOString()} timezone={timezone} /> : <span className="text-muted">{t('discovery.neverRun')}</span>}
       </Td>
       {isAdmin && (
         <Td className="whitespace-nowrap align-top">

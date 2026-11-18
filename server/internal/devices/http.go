@@ -45,6 +45,10 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, authService *auth.Service, edgeD
 	s := &store{pool: pool}
 	h := newHub(s, log)
 	h.serverVersion = serverVersion
+	// The Edge release this package ships (tools/release.sh writes it); none in a development build.
+	if raw, err := os.ReadFile(filepath.Join(edgeDir, "EDGE_VERSION")); err == nil {
+		h.recommendedEdge = strings.TrimSpace(string(raw))
+	}
 	m := &Module{store: s, hub: h, auth: authService, log: log, edgeDir: edgeDir, publicURL: publicURL, edgeImage: edgeImage, sums: newChecksums(edgeDir)}
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{s: s})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
@@ -100,7 +104,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}
 		items = append(items, item)
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "now": now})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "now": now, "recommended_edge": m.hub.recommendedEdge})
 }
 
 func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -121,7 +125,7 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if link, ok := m.Link(id); ok {
 		item.EdgeLink = &link
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": item, "now": row.now})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": item, "now": row.now, "recommended_edge": m.hub.recommendedEdge})
 }
 
 func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) {

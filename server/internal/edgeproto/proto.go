@@ -128,6 +128,9 @@ type HostFacts struct {
 	// Containers says whether the owner turned container collection on (--collect-containers) and
 	// what answers on the socket; nil from an Edge too old to report it.
 	Containers *ContainerScope `json:"containers,omitempty"`
+	// Capabilities and Host are empty or nil from an older Edge that does not report them.
+	Capabilities []Capability `json:"capabilities,omitempty"`
+	Host         *HostSummary `json:"host,omitempty"`
 }
 
 // ContainerScope is the owner's container-collection switch as the Edge sees it when it sends facts.
@@ -184,8 +187,7 @@ type Request struct {
 type Response struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  string          `json:"error,omitempty"`
-	// Code says what kind of failure Error is (Code* in protocol.go); empty for a failure of the
-	// operation itself.
+	// Code classifies Error (Code* in protocol.go or Reason* in capability.go); it may be empty.
 	Code string `json:"code,omitempty"`
 }
 

@@ -43,6 +43,26 @@ export interface DeviceFacts {
   } | null;
   /** Whether the owner turned container collection on, the socket in use and the runtime answering there (empty when none); missing from an Edge too old to report it. */
   containers?: { enabled: boolean; socket?: string; runtime?: string } | null;
+  /** What the Edge can do here, with why not; missing from an Edge too old to report it. */
+  capabilities?: DeviceCapability[] | null;
+  /** The machine's mechanisms as the Edge found them. */
+  host?: { systemd_version?: number; cgroup?: number; selinux?: string; apparmor?: boolean } | null;
+}
+
+export interface DeviceCapability {
+  name: string;
+  /** The owner turned it on here (true as well for what needs no grant). */
+  granted: boolean;
+  state: 'ok' | 'degraded' | 'unavailable';
+  reason?: 'not_granted' | 'missing_dependency' | 'permission_denied' | 'not_applicable' | 'temporary_failure';
+  detail?: string;
+}
+
+/** The current tunnel's negotiation; absent while the device is not connected. */
+export interface EdgeLink {
+  protocol: number;
+  status: 'ok' | 'edge_outdated' | 'server_outdated';
+  features: string[];
 }
 
 export interface DeviceScope {
@@ -74,6 +94,7 @@ export interface Device {
   warning_codes: string[];
   primary_ip: string;
   edge_version: string;
+  edge_link?: EdgeLink;
   enrolled_at: string;
   last_seen_at: string | null;
   facts: DeviceFacts;
@@ -86,6 +107,8 @@ export interface DeviceList {
   total: number;
   /** The server's clock; relative times are measured against it, not the browser's. */
   now: string;
+  /** The Edge release this platform ships; empty in a development build. */
+  recommended_edge?: string;
 }
 
 const devicesKey = ['devices'];

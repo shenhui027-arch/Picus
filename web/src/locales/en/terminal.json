@@ -26,12 +26,9 @@
     "transfersCount_other": "{{count}} transfers",
     "left": "{{time}} left",
     "used": "Transfers {{used}} / {{max}} used",
-    "startedAt": "Started",
-    "length": "Duration",
     "status": "Status",
     "actions": "Actions",
     "expand": "Expand",
-    "collapse": "Collapse",
     "open": "Open",
     "end": "End",
     "replay": "Replay",
@@ -72,8 +69,7 @@
     "download": "Download",
     "noTransfer": "No file transfer",
     "maxFile": "File ≤ {{size}}",
-    "maxWindow": "Window ≤ {{size}}",
-    "minutes": "{{count}} min"
+    "maxWindow": "Window ≤ {{size}}"
   },
   "recording": {
     "off": "Not recorded"
@@ -106,7 +102,19 @@
       "unsupported_platform": "Unsupported system",
       "invalid_request": "Incomplete request",
       "running": "In progress",
-      "uncertain": "Outcome unknown"
+      "uncertain": "Outcome unknown",
+      "not_approved": "Direction not approved",
+      "device_offline": "Device offline",
+      "edge_disconnected": "Device disconnected",
+      "no_answer": "No answer from device",
+      "edge_error": "Device-side error",
+      "window_not_active": "Window over",
+      "server_stopped": "Picus stopped",
+      "edge_outdated": "Edge too old",
+      "server_outdated": "Platform too old",
+      "request_not_sent": "Request not sent",
+      "request_not_sent_timeout": "Timed out; request not sent",
+      "request_not_sent_cancelled": "Cancelled; request not sent"
     }
   },
   "terminate": {
@@ -145,34 +153,9 @@
     "device_removed": "Device removed",
     "request_not_sent": "Request not sent",
     "edge_outdated": "Edge too old for terminals",
-    "server_outdated": "Platform too old"
-  },
-  "endText": {
-    "window_expired": "The window expired and the session ended.",
-    "window_ended": "The window ended early and the session ended.",
-    "exit": "The shell exited and the session ended.",
-    "client_closed": "You disconnected and the session ended.",
-    "idle_timeout": "There was no input for a while, so the session ended.",
-    "max_duration": "The requested time limit was reached and the session ended.",
-    "user_revoked": "The requester's account was disabled or lost access, so the session ended.",
-    "terminated": "An administrator ended this session.",
-    "edge_disconnected": "The device's Edge disconnected and the session ended.",
-    "edge_refused": "The device refused to open a terminal.",
-    "edge_closed": "The device closed the session.",
-    "recording_limit": "The recording reached its size limit and the session ended.",
-    "recording_failed": "Saving the recording failed and the session ended.",
-    "server_stopped": "Picus stopped and the session ended.",
-    "device_offline": "The device is offline. This approval was not used up.",
-    "not_enabled_on_device": "This machine has not enabled terminals. This approval was not used up.",
-    "terminal_not_requester": "Only the requester can open this terminal.",
-    "terminal_not_approved": "This request was not approved, or has already been opened.",
-    "expired": "This request has expired. Request a new one.",
-    "not_found": "This request was not found.",
-    "connection_lost": "The connection to the server was lost and the session ended.",
-    "internal": "Something went wrong inside Picus and the session ended.",
-    "scope_changed": "The machine's terminal settings changed after the request, so nothing was opened and the approval was not used up.",
-    "too_many_sessions": "This machine has reached its limit of terminal sessions. The approval was not used up.",
-    "spawn_failed": "The shell could not be started. The approval was not used up."
+    "server_outdated": "Platform too old",
+    "window_not_active": "Window over",
+    "window_full": "Window full"
   },
   "detail": {
     "exit": "Exit code {{code}}",
@@ -186,7 +169,13 @@
     "invalid_request": "The Edge found the request incomplete",
     "no_answer": "The device did not answer",
     "timeout": "timed out",
-    "cancelled": "cancelled"
+    "cancelled": "cancelled",
+    "window_full": "This window already has as many shells as it may",
+    "window_expired": "The window expired",
+    "scope_changed": "This machine's terminal settings changed",
+    "input_overflow": "Input arrived faster than the device could take it",
+    "protocol": "The device answered unexpectedly",
+    "error": "Device-side error"
   },
   "request": {
     "open": "Request terminal",
@@ -195,8 +184,6 @@
     "reason": "Reason",
     "required": "Required",
     "duration": "Duration",
-    "minutes": "{{count}} min",
-    "hours": "{{count}} h",
     "upload": "Upload",
     "download": "Download",
     "cancel": "Cancel",
@@ -207,46 +194,6 @@
     "toApprovals": "Go to Approvals",
     "note": "Another operator must approve; the window starts then.",
     "unavailable": "Terminals do not work on this machine: {{reason}}"
-  },
-  "open": {
-    "title": "Remote terminal",
-    "loading": "Loading",
-    "toApprovals": "Back to Approvals",
-    "notTerminal": "This is not a terminal request",
-    "unavailable": {
-      "pending": "This request is still waiting for approval",
-      "running": "The terminal for this request is already open",
-      "succeeded": "The terminal for this request has been used. Request a new one.",
-      "failed": "The terminal for this request has been used. Request a new one.",
-      "rejected": "This request was rejected",
-      "expired": "This request has expired. Request a new one.",
-      "cancelled": "This request was withdrawn",
-      "other": "This request cannot open a terminal now"
-    },
-    "consequence": "Connecting uses up this approval, and a closed session cannot be rejoined. Everything is recorded.",
-    "device": "Device",
-    "duration": "Duration",
-    "minutes": "{{count}} min",
-    "deadline": "Open before",
-    "left": "{{time}} left",
-    "connect": "Connect"
-  },
-  "bar": {
-    "back": "Back to sessions",
-    "pending": "Not connected",
-    "loginAs": "logged in as {{user}}",
-    "remaining": "Time left in the session",
-    "left": "{{time}} left",
-    "disconnect": "Disconnect",
-    "confirmTitle": "Disconnect the terminal?",
-    "confirmText": "Disconnecting ends the session and stops running commands. It cannot be rejoined; request again to reconnect.",
-    "idle": "idle {{time}}",
-    "idleHint": "Only keyboard input counts as activity, not output; the session ends when the idle time runs out"
-  },
-  "ended": {
-    "label": "Session ended",
-    "back": "Back to list",
-    "replay": "View replay"
   },
   "replay": {
     "title": "Session replay",

@@ -405,9 +405,9 @@ body {
   .chat-pop { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
 }
 
-/* The caret at the end of the text being written: after the last block, or inside the last list item. */
-.chat-caret > div > :last-child:not(ul, ol, div)::after,
-.chat-caret > div > :is(ul, ol):last-child > li:last-child::after {
+/* The caret at the end of the text being written: after the last element of the last block, or inside the last list item. */
+.chat-caret > div > div:last-child > :last-child:not(ul, ol, div)::after,
+.chat-caret > div > div:last-child > :is(ul, ol):last-child > li:last-child::after {
   content: '';
   display: inline-block;
   width: 7px;

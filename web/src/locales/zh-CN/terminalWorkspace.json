@@ -210,7 +210,7 @@
     "permission_denied": "没有权限",
     "not_regular": "不是普通文件",
     "invalid_path": "路径无效",
-    "too_many_transfers": "同时进行的传输过多",
+    "too_many": "同时进行的传输过多",
     "transfer_disabled": "这个方向的传输未获批准",
     "no_space": "设备磁盘空间不足",
     "size_mismatch": "文件大小在传输中发生变化",
@@ -234,7 +234,14 @@
     "server_outdated": "平台版本过旧",
     "request_not_sent": "请求没有发出",
     "request_not_sent_timeout": "等待超时，请求没有发出",
-    "request_not_sent_cancelled": "已取消，请求没有发出"
+    "request_not_sent_cancelled": "已取消，请求没有发出",
+    "cancelled": "已取消",
+    "not_requester": "只有申请人能使用这个窗口",
+    "server_stopped": "平台停止服务",
+    "protocol": "设备应答异常",
+    "terminal_disabled": "设备未开放终端",
+    "unsupported_platform": "设备的系统不支持",
+    "invalid_request": "设备认为请求不完整"
   },
   "end": {
     "exit": "shell 已退出",
@@ -267,7 +274,12 @@
     "timeout": "等待超时",
     "cancelled": "已取消",
     "edge_outdated": "这台机器的 Edge 版本过旧，不支持终端",
-    "server_outdated": "平台版本过旧"
+    "server_outdated": "平台版本过旧",
+    "no_answer": "设备没有应答",
+    "unsupported_platform": "设备的系统不支持终端",
+    "invalid_request": "设备认为请求不完整",
+    "protocol": "设备应答异常",
+    "error": "设备出错"
   },
   "endDetail": {
     "exit": "退出码 {{code}}"

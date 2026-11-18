@@ -1,19 +1,11 @@
 import { Check, History, Maximize2, Sparkles, SquarePen, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { assistantDock, dockStorageKey, useAssistantDock } from '../../lib/assistantDock';
+import { assistantDock, useAssistantDock } from '../../lib/assistantDock';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, IconButton, Tooltip } from '../../ui';
 import { Chat } from './Chat';
 import { useConversations } from './api';
-
-function readStored(): string | undefined {
-  try {
-    return sessionStorage.getItem(dockStorageKey) ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** One compact row: the title, then recent, new, open as a page and close. Rename and delete live on the page. */
 function DockHeader({ id, title, busy, onOpen, onClose }: { id: string | undefined; title: string; busy: boolean; onOpen: (id: string | undefined) => void; onClose: () => void }) {
@@ -36,7 +28,20 @@ function DockHeader({ id, title, busy, onOpen, onClose }: { id: string | undefin
           </DropdownMenuTrigger>
         </Tooltip>
         <DropdownMenuContent className="w-72">
-          {items.length === 0 ? (
+          {recent.isError ? (
+            <>
+              <DropdownMenuLabel role="alert" className="text-bad">{t('drawer.recentFailed', { error: recent.error.message })}</DropdownMenuLabel>
+              <DropdownMenuItem
+                onSelect={event => {
+                  // The menu stays open for the list to arrive.
+                  event.preventDefault();
+                  void recent.refetch();
+                }}
+              >
+                {t('page.retry')}
+              </DropdownMenuItem>
+            </>
+          ) : items.length === 0 ? (
             <DropdownMenuLabel>{recent.isPending ? t('tools.loading') : t('drawer.noRecent')}</DropdownMenuLabel>
           ) : (
             items.map(item => {
@@ -73,18 +78,8 @@ function DockHeader({ id, title, busy, onOpen, onClose }: { id: string | undefin
 
 /** What the shell's drawer holds: the shared conversation view, about whatever the page in front declared. */
 export function DockPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { subject, prompt } = useAssistantDock();
-  const [id, setId] = useState<string | undefined>(readStored);
+  const { subject, prompt, conversation } = useAssistantDock();
   const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    try {
-      if (id === undefined) sessionStorage.removeItem(dockStorageKey);
-      else sessionStorage.setItem(dockStorageKey, id);
-    } catch {
-      // Storage off (private mode, blocked): the drawer just starts blank next time.
-    }
-  }, [id]);
 
   // Opening puts the reader in the input; with the input off (no model) the panel itself takes focus.
   useEffect(() => {
@@ -96,14 +91,14 @@ export function DockPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
   return (
     <Chat
-      id={id}
-      onOpen={setId}
+      id={conversation}
+      onOpen={assistantDock.setConversation}
       variant="panel"
       subject={subject}
       onDismissSubject={assistantDock.dismissSubject}
       prompt={prompt}
       inputRef={inputRef}
-      header={({ id, title, busy }) => <DockHeader id={id} title={title} busy={busy} onOpen={setId} onClose={onClose} />}
+      header={({ id, title, busy }) => <DockHeader id={id} title={title} busy={busy} onOpen={assistantDock.setConversation} onClose={onClose} />}
     />
   );
 }

@@ -7,7 +7,7 @@ import { BarButton } from './bits';
 import type { TerminalPane } from './pane';
 
 /** Find in the focused pane's scrollback. Enter / Shift+Enter step through hits, Esc closes. */
-export function FindBar({ pane, onClose }: { pane: TerminalPane | undefined; onClose: () => void }) {
+export function FindBar({ pane, focusKey, onClose }: { pane: TerminalPane | undefined; focusKey: number; onClose: () => void }) {
   const { t } = useTranslation('terminalWorkspace');
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
@@ -16,10 +16,11 @@ export function FindBar({ pane, onClose }: { pane: TerminalPane | undefined; onC
   const [result, setResult] = useState<{ index: number; count: number } | null>(null);
   const [miss, setMiss] = useState(false);
 
+  // Each find command takes the keyboard; moving to another pane leaves it there.
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
-  }, [pane]);
+  }, [focusKey]);
 
   useEffect(() => {
     if (!pane) return;
@@ -39,6 +40,8 @@ export function FindBar({ pane, onClose }: { pane: TerminalPane | undefined; onC
       setMiss(false);
       return;
     }
+    // A search that runs reports its count right away; one that cannot (an unfinished expression) leaves none.
+    setResult(null);
     setMiss(!pane.find(query, { caseSensitive, regex }));
   }, [pane, query, caseSensitive, regex]);
 

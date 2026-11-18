@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"net/netip"
 	"os"
 	"regexp"
@@ -87,7 +88,11 @@ func (c *collector) containerListeners(ctx context.Context, names *processNames)
 		members := namespaces[ns]
 		owners := map[string]nsMember{} // socket inode -> the process holding it, lowest pid first
 		for _, m := range members {
-			for _, inode := range socketInodes(m.pid) {
+			inodes, err := socketInodes(m.pid)
+			if c.fdDenied == nil && errors.Is(err, os.ErrPermission) {
+				c.fdDenied = err
+			}
+			for _, inode := range inodes {
 				if cur, ok := owners[inode]; !ok || m.pid < cur.pid {
 					owners[inode] = m
 				}
@@ -126,23 +131,27 @@ func (c *collector) containerListeners(ctx context.Context, names *processNames)
 }
 
 // socketInodes are the inodes of the sockets a process holds, from its fd directory.
-func socketInodes(pid int32) []string {
+func socketInodes(pid int32) ([]string, error) {
 	dir := "/proc/" + strconv.Itoa(int(pid)) + "/fd/"
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
+	var denied error
 	for _, e := range entries {
 		target, err := os.Readlink(dir + e.Name())
 		if err != nil {
+			if denied == nil && errors.Is(err, os.ErrPermission) {
+				denied = err
+			}
 			continue
 		}
 		if inode, ok := strings.CutPrefix(target, "socket:["); ok {
 			out = append(out, strings.TrimSuffix(inode, "]"))
 		}
 	}
-	return out
+	return out, denied
 }
 
 type tableSock struct {

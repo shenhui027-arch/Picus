@@ -402,8 +402,6 @@
   "grants": {
     "title": "Edge",
     "version": "Version",
-    "versionDiffers": "Differs from platform",
-    "versionDiffersHint": "The platform is {{platform}}. Run the install script on this machine again to upgrade.",
     "unknown": "Unknown",
     "on": "On",
     "off": "Off",
@@ -414,7 +412,36 @@
     "noRuntime": "Runtime did not answer",
     "noSocket": "No socket found",
     "unavailable": "Unavailable",
-    "restarts": "Restart records"
+    "restarts": "Restart records",
+    "protocol": "protocol {{n}}",
+    "edgeOutdated": "Edge needs upgrading",
+    "serverOutdated": "Platform too old",
+    "upgrade": "{{version}} available",
+    "upgradeHint": "The platform recommends Edge {{version}}. Upgrading the Edge leaves the platform alone; see the Edge upgrade section of the deployment guide.",
+    "host": "Host",
+    "capabilities": "Capabilities",
+    "listSep": ", ",
+    "cap": {
+      "terminal": "Terminal",
+      "file.upload": "Upload",
+      "file.download": "Download",
+      "action": "Actions",
+      "inspect": "Inspections",
+      "kube": "Kubernetes",
+      "containers": "Containers",
+      "restarts.systemd": "Service restarts",
+      "restarts.containers": "Container restarts",
+      "restarts.processes": "Process restarts",
+      "topology.lldp": "LLDP neighbors",
+      "topology.processes": "Port owners"
+    },
+    "reason": {
+      "not_granted": "not granted",
+      "missing_dependency": "missing dependency",
+      "permission_denied": "permission denied",
+      "not_applicable": "not applicable",
+      "temporary_failure": "temporary failure"
+    }
   },
   "service": {
     "list": "Services",

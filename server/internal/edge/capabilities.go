@@ -1,0 +1,139 @@
+package edge
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"sync"
+
+	"picus/internal/edgeproto"
+)
+
+// outcomes holds the latest actual result of each capability, noted where the work is done.
+type outcomes struct {
+	mu sync.Mutex
+	m  map[string]outcome
+}
+
+type outcome struct{ state, reason, detail string }
+
+func (o *outcomes) ok(name string) {
+	// Keep an entry for a completed first observation, with no failure to overlay.
+	o.fail(name, "", "", "")
+}
+
+func (o *outcomes) fail(name, state, reason, detail string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.m == nil {
+		o.m = make(map[string]outcome)
+	}
+	o.m[name] = outcome{state, reason, firstLine(detail)}
+}
+
+// capabilities overlays actual failures on the owner's grants and existing host checks.
+// info is the container runtime as this facts report found it, so both say the same.
+func (a *Agent) capabilities(info ContainerInfo) []edgeproto.Capability {
+	h := theHost()
+	capability := func(name string, granted bool) edgeproto.Capability {
+		if !granted {
+			return edgeproto.Capability{Name: name, State: edgeproto.StateUnavailable, Reason: edgeproto.ReasonNotGranted}
+		}
+		return edgeproto.Capability{Name: name, Granted: true, State: edgeproto.StateOK}
+	}
+
+	terminal := capability(edgeproto.CapTerminal, a.Terminal.Enabled)
+	pty := a.factsPTY
+	if !pty.Probed {
+		pty = h.PTY
+	}
+	if terminal.Granted && pty.Probed && !pty.OK {
+		terminal.State, terminal.Reason, terminal.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, pty.Err
+	}
+	upload := capability(edgeproto.CapFileUpload, a.Terminal.Enabled && a.Terminal.AllowUpload)
+	download := capability(edgeproto.CapFileDownload, a.Terminal.Enabled && a.Terminal.AllowDownload)
+
+	action := capability(edgeproto.CapAction, a.Scope.Actions)
+	if action.Granted && h.Program("systemctl") == "" {
+		action.State, action.Reason, action.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, "找不到 systemctl，服务重启和等待就绪不可用，其他已授权动作可用"
+	}
+
+	inspect := capability(edgeproto.CapInspect, true)
+	if !h.Init.Systemd {
+		inspect.State, inspect.Reason, inspect.Detail = edgeproto.StateDegraded, edgeproto.ReasonNotApplicable, "没有 systemd，无法巡检服务状态"
+	}
+
+	kube := capability(edgeproto.CapKube, a.Kube != nil && a.Kube.APIURL != "")
+	if !kube.Granted {
+		kube.Reason = edgeproto.ReasonNotApplicable
+	}
+
+	container := capability(edgeproto.CapContainers, a.Containers.Enabled)
+	if container.Granted {
+		switch {
+		case errors.Is(info.Err, os.ErrPermission):
+			container.State, container.Reason, container.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, info.Err.Error()
+		case info.Socket == "":
+			container.State, container.Reason, container.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到容器运行时 socket"
+		case info.Err != nil:
+			container.State, container.Reason, container.Detail = edgeproto.StateDegraded, edgeproto.ReasonTemporaryFailure, info.Err.Error()
+		}
+	}
+	restartSystemd := capability(edgeproto.CapRestartsSystemd, true)
+	restartContainer := capability(edgeproto.CapRestartsContainers, a.Containers.Enabled)
+
+	// Linux capability bit positions, also used when interpreting a host snapshot off Linux.
+	const (
+		capSysPtrace     = 1 << 19
+		capDACReadSearch = 1 << 2
+	)
+	var missing []string
+	if h.Caps.Effective&capSysPtrace == 0 {
+		missing = append(missing, "CAP_SYS_PTRACE")
+	}
+	if h.Caps.Effective&capDACReadSearch == 0 {
+		missing = append(missing, "CAP_DAC_READ_SEARCH")
+	}
+	restartProcess := capability(edgeproto.CapRestartsProcesses, true)
+	if len(missing) > 0 {
+		restartProcess.State, restartProcess.Reason, restartProcess.Detail = edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, "缺少 "+strings.Join(missing, "、")
+	}
+	topologyProcess := restartProcess
+	topologyProcess.Name = edgeproto.CapTopologyProcesses
+
+	lldp := capability(edgeproto.CapTopologyLLDP, true)
+	if h.Program("lldpcli") == "" {
+		lldp.State, lldp.Reason, lldp.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到 lldpcli"
+	}
+
+	all := []edgeproto.Capability{
+		terminal, upload, download, action, inspect, kube, container,
+		restartSystemd, restartContainer, restartProcess, lldp, topologyProcess,
+	}
+	a.outcomes.mu.Lock()
+	defer a.outcomes.mu.Unlock()
+	report := all[:0]
+	for _, c := range all {
+		result, observed := a.outcomes.m[c.Name]
+		if !observed && (c.Name == edgeproto.CapRestartsSystemd || c.Name == edgeproto.CapRestartsContainers) {
+			continue
+		}
+		if c.Granted && result.state != "" {
+			c.State, c.Reason, c.Detail = result.state, result.reason, result.detail
+		}
+		report = append(report, c)
+	}
+	return report
+}
+
+func hostSummary(h *Host) *edgeproto.HostSummary {
+	return &edgeproto.HostSummary{
+		SystemdVersion: h.Init.Version,
+		Cgroup:         h.Cgroup.Version,
+		SELinux:        h.LSM.SELinux,
+		AppArmor:       h.LSM.AppArmor,
+	}
+}

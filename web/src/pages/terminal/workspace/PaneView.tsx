@@ -7,10 +7,7 @@ import { cx } from '../../../ui/cx';
 import { clockText, useNow } from '../clock';
 import { BarButton, RecordingMark, useEndText, windowOverReasons } from './bits';
 import type { Box } from './layout';
-import type { TerminalPane } from './pane';
-
-/** Under this much idle time left, the pane says when it will be closed for idling. */
-const idleWarnMs = 120_000;
+import { idleWarnMs, type TerminalPane } from './pane';
 
 function IdleChip({ pane }: { pane: TerminalPane }) {
   const { t } = useTranslation('terminalWorkspace');

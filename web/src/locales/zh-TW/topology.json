@@ -290,8 +290,8 @@
     "service_other": "{{count}} 個服務",
     "application_one": "{{count}} 個應用",
     "application_other": "{{count}} 個應用",
-    "middleware_one": "{{count}} 箇中間件",
-    "middleware_other": "{{count}} 箇中間件",
+    "middleware_one": "{{count}} 個中介軟體",
+    "middleware_other": "{{count}} 個中介軟體",
     "external_one": "{{count}} 個外部系統",
     "external_other": "{{count}} 個外部系統",
     "host_one": "{{count}} 台主機",
@@ -530,7 +530,12 @@
     "snmp_target_invalid": "掃描目標無法識別，請檢查地址、網段或埠",
     "snmp_target_too_large": "網段太大，IPv4 最大 /22",
     "snmp_target_not_private": "掃描目標只允許私網地址",
-    "stopping": "服務正在停止，稍後再試"
+    "stopping": "服務正在停止，稍後再試",
+    "invalid_objects": "一次確認 1 到 500 個物件",
+    "invalid_action": "只能移除或保留為已知下線",
+    "invalid_state": "只能檢視待確認或已知下線",
+    "invalid_after": "變化位置不正確",
+    "invalid_limit": "一次讀取 1 到 500 條變化"
   },
   "presence": {
     "state": {
@@ -606,6 +611,9 @@
     "managed": "已納管",
     "lastSeen": "最後看到",
     "with_one": "連同 {{count}} 項",
-    "with_other": "連同 {{count}} 項"
+    "with_other": "連同 {{count}} 項",
+    "entryKnown_one": "{{count}} 個已知下線",
+    "entryKnown_other": "{{count}} 個已知下線",
+    "refreshFailed": "重新整理失敗，顯示的是上一次讀到的列表"
   }
 }

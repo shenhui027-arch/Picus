@@ -42,7 +42,6 @@
     "no_stream": "The server returned no stream",
     "no_model": "No model is available yet",
     "too_many": "Too many replies in progress; wait for one to finish",
-    "busy": "The previous reply is still being written",
     "not_retryable": "Only a last reply that failed, was stopped or hit a limit can be retried",
     "not_found": "Conversation not found",
     "step_not_found": "Step not found",
@@ -85,7 +84,6 @@
     "default": "Default model",
     "loading": "Loading models…",
     "empty": "No model",
-    "reasoning": "Supports thinking effort",
     "window": "{{size}} context"
   },
   "reasoning": {
@@ -139,7 +137,6 @@
     "unknown": "unknown reason",
     "limit": "Hit the call limit; the answer may be incomplete",
     "stopped": "Stopped",
-    "interrupted": "The reply was interrupted",
     "retry": "Retry",
     "retried_one": " (retried once)",
     "retried_other": " (retried {{count}} times)",
@@ -214,8 +211,6 @@
     "endedPlain": "Failed",
     "limit": "Hit a limit after {{duration}}",
     "limitPlain": "Hit a limit",
-    "interrupted": "Interrupted after {{duration}}",
-    "interruptedPlain": "Interrupted",
     "thought": "Thinking ({{duration}})",
     "thinkingNow": "Thinking…",
     "openByDefault": "Open the process by default",
@@ -261,6 +256,7 @@
   "drawer": {
     "recent": "Recent conversations",
     "noRecent": "No conversations yet",
+    "recentFailed": "Could not load recent conversations: {{error}}",
     "expand": "Open as a page",
     "close": "Close"
   },
