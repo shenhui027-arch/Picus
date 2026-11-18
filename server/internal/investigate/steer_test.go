@@ -144,7 +144,7 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 	}
 	done := settled(t, incidentID)
 	opening := first.Messages[0].Text
-	for _, want := range []string{"ledger 的连接池", "看一下 DNS", "payment 也看看", "此前的调查尝试中断，期间（运行中或排队等重试时）",
+	for _, want := range []string{"ledger 的连接池", "看一下 DNS", "payment 也看看", "用户为这份调查补充过下面的线索",
 		queued.SteerNotes[0].At.In(testModule.loc).Format(time.RFC3339) + " " + queued.SteerNotes[0].Who + "：先看"} {
 		if !strings.Contains(opening, want) {
 			t.Fatalf("the next attempt did not start with %q: %s", want, opening)
@@ -180,8 +180,8 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 }
 
 // A run the server stopped under is filed as an earlier attempt at startup, as one the model failed
-// is: the clues it took stay for the next attempt (the newest of them, within the bounds), which
-// starts with them.
+// is: a clue accepted while it ran, which it never took, is kept for the next attempt, which starts
+// with it and the earlier ones.
 func TestInterruptedAttemptIsCarried(t *testing.T) {
 	setup(t, nil)
 	testModule.SetModelRetries(1, time.Hour)
@@ -193,12 +193,13 @@ func TestInterruptedAttemptIsCarried(t *testing.T) {
 		t.Fatal(err)
 	}
 	stepAt := time.Now().Add(-50 * time.Minute).Truncate(time.Second)
+	// The interrupted run's last step was ten minutes in.
 	if _, err := testPool.Exec(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, text, status, started_at)
-		VALUES ($1, 1, 'steer', '补充', 'operator：先看 ledger 的连接池', 'ok', $2)`, runID, stepAt); err != nil {
+		VALUES ($1, 1, 'model', '', '', 'ok', $2)`, runID, stepAt); err != nil {
 		t.Fatal(err)
 	}
-	// As many clues as a report keeps came before: the oldest gives way to the one the run took.
-	old := make([]SteerNote, maxSteerNotes)
+	// One short of the clues a report keeps came before.
+	old := make([]SteerNote, maxSteerNotes-1)
 	for i := range old {
 		old[i] = SteerNote{At: stepAt.Add(-time.Hour), Who: "admin", Text: fmt.Sprintf("旧线索 %02d", i)}
 	}
@@ -207,6 +208,10 @@ func TestInterruptedAttemptIsCarried(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, started_at, run_id, steer_notes)
 		VALUES ($1, 'auto', 'investigating', now() - interval '1 hour', $2, $3) RETURNING id`, incidentID, runID, string(notes)).Scan(&id); err != nil {
 		t.Fatal(err)
+	}
+	// A clue added while it ran, accepted, and then the process went away before the run took it.
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/steer", id), map[string]string{"content": "先看 ledger 的连接池"}); status != http.StatusAccepted {
+		t.Fatalf("steer: %d %s", status, body)
 	}
 	var first llm.Request
 	testModels.set(llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
@@ -222,15 +227,14 @@ func TestInterruptedAttemptIsCarried(t *testing.T) {
 	if r.ID != id || r.Status != StatusInconclusive || len(r.EarlierRuns) != 1 || r.EarlierRuns[0] != runID || r.RunID == nil || *r.RunID == runID {
 		t.Fatalf("the interrupted run was not filed as an earlier attempt: %+v", r)
 	}
-	if len(r.SteerNotes) != maxSteerNotes || r.SteerNotes[0].Text != "旧线索 01" {
-		t.Fatalf("not the newest %d clues: %+v", maxSteerNotes, r.SteerNotes)
+	if len(r.SteerNotes) != maxSteerNotes || r.SteerNotes[0].Text != "旧线索 00" {
+		t.Fatalf("not the %d clues: %+v", maxSteerNotes, r.SteerNotes)
 	}
-	if taken := r.SteerNotes[maxSteerNotes-1]; taken.Who != "operator" || taken.Text != "先看 ledger 的连接池" || !taken.At.Equal(stepAt) {
-		t.Fatalf("clue the interrupted run took: %+v", taken)
+	if added := r.SteerNotes[maxSteerNotes-1]; added.Text != "先看 ledger 的连接池" || added.At.IsZero() {
+		t.Fatalf("clue added while it ran: %+v", added)
 	}
 	opening := first.Messages[0].Text
-	if !strings.Contains(opening, stepAt.In(testModule.loc).Format(time.RFC3339)+" operator：先看 ledger 的连接池") ||
-		!strings.Contains(opening, "旧线索 01") || strings.Contains(opening, "旧线索 00") {
+	if !strings.Contains(opening, "先看 ledger 的连接池") || !strings.Contains(opening, "旧线索 00") || strings.Count(opening, "先看 ledger 的连接池") != 1 {
 		t.Fatalf("the next attempt did not start with the clues kept: %s", opening)
 	}
 	// The earlier attempt's calls and tokens count in the report.

@@ -81,7 +81,7 @@
     "label": "Add a clue",
     "placeholder": "Add a clue or correct the course; it is handed over once the current queries finish",
     "send": "Add",
-    "sent": "Handed to the investigation; it is used once the current queries finish."
+    "sent": "Clue saved."
   },
   "rootCause": "Root cause",
   "rejectedRootCause": "Rejected root cause candidate",
@@ -261,7 +261,7 @@
     "notes_conflict": "Someone changed the site notes while you were editing; refresh and edit again",
     "not_running": "This investigation is not running, so no clue can be added",
     "steer_invalid": "A clue can't be empty or longer than {{max}} characters",
-    "steer_full": "An investigation waiting to be tried again keeps at most {{max}} clues and {{chars}} characters in all; this one doesn't fit"
+    "steer_full": "An investigation keeps at most {{max}} clues and {{chars}} characters in all; this one doesn't fit"
   },
   "logEvidence": {
     "open": "Open in Logs",

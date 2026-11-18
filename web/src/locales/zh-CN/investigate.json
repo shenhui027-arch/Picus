@@ -79,7 +79,7 @@
     "label": "补充线索",
     "placeholder": "补充线索或纠正方向，会在当前这批查询结束后交给调查",
     "send": "补充",
-    "sent": "已交给调查，当前这批查询结束后使用。"
+    "sent": "线索已保存。"
   },
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候选",
@@ -257,7 +257,7 @@
     "notes_conflict": "环境说明在你编辑期间被别人改过了，请刷新后再改",
     "not_running": "这份调查现在没有在进行，不能补充线索",
     "steer_invalid": "补充的线索不能为空，且不超过 {{max}} 个字",
-    "steer_full": "等待重试的调查最多保留 {{max}} 条、共 {{chars}} 字的补充线索，已经放不下这条了"
+    "steer_full": "这份调查最多保留 {{max}} 条、共 {{chars}} 字的补充线索，已经放不下这条了"
   },
   "logEvidence": {
     "open": "在日志页打开",

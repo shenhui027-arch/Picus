@@ -79,7 +79,7 @@
     "label": "補充線索",
     "placeholder": "補充線索或糾正方向，會在當前這批查詢結束後交給調查",
     "send": "補充",
-    "sent": "已交給調查，當前這批查詢結束後使用。"
+    "sent": "線索已儲存。"
   },
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候選",
@@ -257,7 +257,7 @@
     "notes_conflict": "環境說明在你編輯期間被別人改過了，請重新整理後再改",
     "not_running": "這份調查現在沒有在進行，不能補充線索",
     "steer_invalid": "補充的線索不能為空，且不超過 {{max}} 個字",
-    "steer_full": "等待重試的調查最多保留 {{max}} 條、共 {{chars}} 字的補充線索，已經放不下這條了"
+    "steer_full": "這份調查最多保留 {{max}} 條、共 {{chars}} 字的補充線索，已經放不下這條了"
   },
   "logEvidence": {
     "open": "在日誌頁開啟",
