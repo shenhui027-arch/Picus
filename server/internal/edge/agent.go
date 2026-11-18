@@ -487,6 +487,8 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 		case edgeproto.TypeFileOpen, edgeproto.TypeFileData, edgeproto.TypeFileAck, edgeproto.TypeFileClose:
 			rq.files.handle(env) // never blocks
 			continue
+		case edgeproto.TypeError:
+			continue
 		default:
 			if env.ID != "" {
 				if err := t.write(ctx, edgeproto.TypeError, env.ID, edgeproto.Error{Ref: env.Type, Code: edgeproto.CodeUnimplemented}); err != nil {

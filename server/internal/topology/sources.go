@@ -479,11 +479,13 @@ func (m *Module) callEdge(ctx context.Context, deviceID int64, method string, pa
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	raw, err := m.devices.Call(callCtx, deviceID, method, params)
+	var edgeErr *devices.EdgeError
 	switch {
 	case err == nil:
 	case errors.Is(err, devices.ErrNotConnected), errors.Is(err, devices.ErrDisconnected):
 		return fail("device_offline", "")
-	case err.Error() == "busy", errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case errors.As(err, &edgeErr) && edgeErr.Code == edgeproto.CodeBusy,
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return fail("edge_busy", err.Error())
 	case errors.Is(err, devices.ErrEdgeOutdated):
 		return fail("edge_outdated", err.Error())

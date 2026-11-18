@@ -29,6 +29,9 @@ const (
 
 	// Reasons (error_code) of an outcome.
 	reasonOffline           = "device_offline"
+	reasonEdgeOutdated      = "edge_outdated"
+	reasonServerOutdated    = "server_outdated"
+	reasonNotSent           = "request_not_sent"
 	reasonEdgeRefused       = "edge_refused"
 	reasonTimeout           = "timeout"
 	reasonExitNonzero       = "exit_nonzero"
@@ -238,6 +241,12 @@ func classify(raw json.RawMessage, callErr error) (o outcome, unexpected error) 
 	switch {
 	case errors.Is(callErr, devices.ErrNotConnected):
 		return outcome{status: StatusFailed, errorCode: reasonOffline}, nil
+	case errors.Is(callErr, devices.ErrEdgeOutdated):
+		return outcome{status: StatusFailed, errorCode: reasonEdgeOutdated, errorText: reasonText[reasonEdgeOutdated]}, nil
+	case errors.Is(callErr, devices.ErrServerOutdated):
+		return outcome{status: StatusFailed, errorCode: reasonServerOutdated, errorText: reasonText[reasonServerOutdated]}, nil
+	case errors.Is(callErr, devices.ErrRequestNotSent):
+		return outcome{status: StatusFailed, errorCode: reasonNotSent}, nil
 	case errors.As(callErr, &edgeErr):
 		return outcome{status: StatusFailed, errorCode: reasonEdgeRefused, errorText: clean(edgeErr.Message, maxErrorText)}, nil
 	case callErr != nil:

@@ -357,10 +357,14 @@ func (m *Module) ask(ctx context.Context, d devices.Device, checks []TaskCheck) 
 	sent := time.Now()
 	raw, err := m.devs.Call(callCtx, d.ID, edgeproto.MethodInspectRun, edgeproto.InspectParams{Checks: requests(checks)})
 	received := time.Now()
-	if errors.Is(err, devices.ErrNotConnected) {
+	switch {
+	case errors.Is(err, devices.ErrNotConnected):
 		return noData(checks, codeDeviceOffline, "")
-	}
-	if err != nil {
+	case errors.Is(err, devices.ErrEdgeOutdated):
+		return noData(checks, codeEdgeOutdated, "Edge 版本过旧，不支持巡检")
+	case errors.Is(err, devices.ErrServerOutdated):
+		return noData(checks, codeServerOutdated, "平台版本过旧")
+	case err != nil:
 		return noData(checks, codeEdgeError, short(err.Error()))
 	}
 	var res edgeproto.InspectResult

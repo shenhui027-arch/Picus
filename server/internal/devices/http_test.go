@@ -752,9 +752,6 @@ func TestTunnelClosesWhenDeviceVanishes(t *testing.T) {
 		"heartbeat": func(t *testing.T, c *websocket.Conn) {
 			send(t, c, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(1)}})
 		},
-		"hello": func(t *testing.T, c *websocket.Conn) {
-			send(t, c, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "9"})
-		},
 		"facts": func(t *testing.T, c *websocket.Conn) { send(t, c, edgeproto.TypeFacts, "", facts("web-01")) },
 		"unknown frame type": func(t *testing.T, c *websocket.Conn) {
 			send(t, c, "from-the-future", "", struct{}{})
@@ -1110,6 +1107,32 @@ func TestSecondTunnelReplacesFirst(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("call over the second tunnel hung")
 	}
+}
+
+// An Edge from before negotiation (v0.1.0 has no restarts.list) answers an unknown method with
+// text only; for such a tunnel that exact text still means "too old", and a second hello on one
+// tunnel is a protocol error.
+func TestLegacyEdge(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+	conn := e.bringOnline(d, "0.1.0")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	out := make(chan error, 1)
+	go func() {
+		_, err := e.mod.Call(ctx, d.ID, edgeproto.MethodRestartsList, map[string]int{})
+		out <- err
+	}()
+	request := readEnvelope(t, conn)
+	send(t, conn, edgeproto.TypeResponse, request.ID, edgeproto.Response{Error: "unsupported method: restarts.list"})
+	if err := <-out; !errors.Is(err, devices.ErrEdgeOutdated) {
+		t.Fatalf("legacy unsupported method: %v, want ErrEdgeOutdated", err)
+	}
+
+	done := watchClose(conn)
+	send(t, conn, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "0.1.0"})
+	waitClosed(t, done, "second hello")
 }
 
 // The server answers hello with the version both speak, and sends nothing an Edge cannot do: a

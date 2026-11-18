@@ -272,7 +272,7 @@ func TestSNMPRun(t *testing.T) {
 			walks.Add(1)
 			address := params.(edgeproto.SNMPWalkParams).Address
 			if address == busy {
-				return nil, errors.New("busy")
+				return nil, &devices.EdgeError{Message: "busy", Code: edgeproto.CodeBusy}
 			}
 			name := "sw-" + address[7:8]
 			return json.Marshal(edgeproto.SNMPDevice{Address: address, SysName: name, SysDescr: "Cisco IOS Software", SysServices: &services,

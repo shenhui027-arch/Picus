@@ -337,6 +337,7 @@ func TestRunOutcomes(t *testing.T) {
 	}{
 		{name: "offline", err: devices.ErrNotConnected, status: StatusFailed, code: "device_offline"},
 		{name: "edge refuses", err: &devices.EdgeError{Message: "unit_not_allowed"}, status: StatusFailed, code: "edge_refused", text: "unit_not_allowed"},
+		{name: "edge too old", err: fmt.Errorf("%w: unsupported method: action.run", devices.ErrEdgeOutdated), status: StatusFailed, code: "edge_outdated", text: "Edge 版本过旧，不支持这个动作"},
 		{name: "run times out", result: edgeproto.ActionResult{ExitCode: -1, TimedOut: true}, status: StatusFailed, code: "timeout"},
 		{name: "non-zero exit", result: edgeproto.ActionResult{ExitCode: 5, Output: "boom"}, status: StatusFailed, code: "exit_nonzero"},
 		{name: "not authorized", result: edgeproto.ActionResult{ExitCode: 1, Reason: edgeproto.ActionReasonUnitNotAuthorized}, status: StatusFailed, code: "unit_not_authorized"},

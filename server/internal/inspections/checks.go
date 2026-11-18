@@ -38,13 +38,15 @@ func rank(status string) int {
 
 // Why a result has no data. Anything else the Edge says goes to error_text.
 const (
-	codeDeviceOffline = "device_offline"
-	codeEdgeError     = "edge_error"
-	codeBadAnswer     = "bad_answer"
-	codeUnknownCheck  = "unknown_check"
-	codeNoAnswer      = "no_answer"
-	codeNoReadings    = "no_readings"
-	codeNoTime        = "no_time"
+	codeDeviceOffline  = "device_offline"
+	codeEdgeOutdated   = "edge_outdated"
+	codeServerOutdated = "server_outdated"
+	codeEdgeError      = "edge_error"
+	codeBadAnswer      = "bad_answer"
+	codeUnknownCheck   = "unknown_check"
+	codeNoAnswer       = "no_answer"
+	codeNoReadings     = "no_readings"
+	codeNoTime         = "no_time"
 )
 
 const maxChecks = 10

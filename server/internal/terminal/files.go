@@ -53,9 +53,11 @@ const (
 	resultEdgeDisconnected = "edge_disconnected" // the tunnel dropped during the transfer
 	resultNoAnswer         = "no_answer"         // the Edge did not answer the opening in time
 	resultEdgeError        = "edge_error"        // anything else that went wrong on the way
-	resultCorrupt          = "corrupt"           // the bytes or their SHA-256 differ from the Edge's
-	resultRunning          = "running"           // the row of a transfer under way
-	resultUncertain        = "uncertain"         // an upload's end never came back: the file may be in place
+	resultEdgeOutdated     = "edge_outdated"
+	resultServerOutdated   = "server_outdated"
+	resultCorrupt          = "corrupt"   // the bytes or their SHA-256 differ from the Edge's
+	resultRunning          = "running"   // the row of a transfer under way
+	resultUncertain        = "uncertain" // an upload's end never came back: the file may be in place
 
 	listTimeout  = 30 * time.Second
 	maxListBytes = edgeproto.FileListMax * (edgeproto.FileEntryMax + 1) // FileListMax JSON lines, each with its newline
@@ -100,6 +102,8 @@ func transferStatus(result string) (int, string) {
 }
 
 var transferMessages = map[string]string{
+	resultEdgeOutdated:                   "Edge 版本过旧，不支持文件操作",
+	resultServerOutdated:                 "平台版本过旧",
 	resultLimitReached:                   "这个时间窗的传输次数已用完",
 	edgeproto.FileReasonTransferDisabled: "这台机器没有开放文件传输",
 	edgeproto.FileReasonScopeChanged:     "这台机器的设置变了，传输已停止",
@@ -310,6 +314,10 @@ func (tr *transferRun) failure(err error) string {
 		return closed.Reason
 	case errors.Is(err, devices.ErrNotConnected):
 		return resultDeviceOffline
+	case errors.Is(err, devices.ErrEdgeOutdated):
+		return resultEdgeOutdated
+	case errors.Is(err, devices.ErrServerOutdated):
+		return resultServerOutdated
 	case errors.Is(err, devices.ErrDisconnected):
 		return resultEdgeDisconnected
 	case errors.Is(err, context.DeadlineExceeded):

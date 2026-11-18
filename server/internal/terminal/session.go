@@ -281,6 +281,12 @@ func (s *session) open(ctx context.Context) bool {
 	var closed *devices.TerminalClosed
 	switch {
 	case err == nil:
+	case errors.Is(err, devices.ErrEdgeOutdated):
+		s.refused(ctx, ended{reason: reasonEdgeRefused, detail: "Edge 版本过旧，不支持终端"})
+		return false
+	case errors.Is(err, devices.ErrServerOutdated):
+		s.refused(ctx, ended{reason: reasonEdgeRefused, detail: "平台版本过旧"})
+		return false
 	case errors.As(err, &closed) || errors.Is(err, devices.ErrNotConnected):
 		// The Edge said no, or the frame never left: no shell started, the place is free again.
 		s.refused(ctx, m.refusal(closed))

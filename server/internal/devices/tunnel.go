@@ -20,6 +20,9 @@ import (
 // ErrNotConnected means nothing was sent: the device has no open tunnel right now.
 var ErrNotConnected = errors.New("device is not connected")
 
+// ErrRequestNotSent means the call failed locally before trying to write the request.
+var ErrRequestNotSent = errors.New("request was not sent")
+
 // ErrDisconnected means the request was written and the tunnel ended before the answer: whether
 // the Edge acted on it is unknown.
 var ErrDisconnected = errors.New("tunnel closed before the answer")
@@ -38,7 +41,7 @@ type EdgeError struct {
 
 func (e *EdgeError) Error() string { return e.Message }
 
-// Link describes the protocol and features from an Edge's latest hello.
+// Link describes the protocol and features from an Edge's hello.
 type Link struct {
 	Protocol int      `json:"protocol"`
 	Status   string   `json:"status"`
@@ -69,15 +72,18 @@ type session struct {
 	deviceID int64
 	conn     *websocket.Conn
 	writeMu  sync.Mutex
-	ready    chan struct{} // closed once the first hello_ack is written
+	ready    chan struct{} // closed when hello_ack is written or the session is replaced
 	done     <-chan struct{}
+
+	helloSeen bool // only accessed by the read loop
 
 	mu      sync.Mutex
 	link    Link
+	legacy  bool
 	pending map[string]chan edgeproto.Response
 	streams map[string]*termStream // open terminals, by stream id
 	files   map[string]*fileStream // open file operations, by stream id
-	ended   bool                   // set by failPending; no request or stream may be registered afterwards
+	ended   bool                   // no new writes, RPCs or streams may start
 }
 
 func newHub(s *store, log *slog.Logger) *hub {
@@ -118,6 +124,16 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 	}
 	h.serving.Add(1)
 	previous := h.sessions[deviceID]
+	if previous != nil {
+		previous.mu.Lock()
+		if !previous.ended {
+			previous.ended = true
+			if previous.link.Status == "" {
+				close(previous.ready)
+			}
+		}
+		previous.mu.Unlock()
+	}
 	h.sessions[deviceID] = sess
 	h.mu.Unlock()
 	if previous != nil {
@@ -271,13 +287,42 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 	}
 	switch envelope.Type {
 	case edgeproto.TypeHello:
-		var hello edgeproto.Hello
-		if err := json.Unmarshal(envelope.Payload, &hello); err != nil {
+		if sess.helloSeen {
+			return fmt.Errorf("%w: repeated hello", errBadFrame)
+		}
+		sess.helloSeen = true
+		var incoming struct {
+			edgeproto.Hello
+			Protocol json.RawMessage `json:"protocol"`
+		}
+		if err := json.Unmarshal(envelope.Payload, &incoming); err != nil {
 			return fmt.Errorf("%w: decode hello: %w", errBadFrame, err)
 		}
-		if hello.Protocol == nil {
+		hello := incoming.Hello
+		legacy := incoming.Protocol == nil
+		if legacy {
 			hello.Protocol = &edgeproto.ProtocolRange{Min: 1, Max: 1}
 			hello.Features = edgeproto.BaselineFeatures
+		} else {
+			var protocol edgeproto.ProtocolRange
+			if err := json.Unmarshal(incoming.Protocol, &protocol); err != nil {
+				return fmt.Errorf("%w: decode protocol: %w", errBadFrame, err)
+			}
+			if protocol.Min < 1 || protocol.Min > protocol.Max {
+				return fmt.Errorf("%w: invalid protocol range", errBadFrame)
+			}
+			hello.Protocol = &protocol
+			features := make([]string, 0, min(len(hello.Features), 64))
+			for _, feature := range hello.Features {
+				if len(feature) == 0 || len(feature) > 64 || slices.Contains(features, feature) {
+					continue
+				}
+				features = append(features, feature)
+				if len(features) == 64 {
+					break
+				}
+			}
+			hello.Features = features
 		}
 		server := edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax}
 		version, status := edgeproto.Negotiate(*hello.Protocol, server)
@@ -296,9 +341,9 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 			return fmt.Errorf("send hello_ack: %w", err)
 		}
 		sess.mu.Lock()
-		firstHello := sess.link.Status == ""
-		sess.link = Link{Protocol: version, Status: status, Features: hello.Features}
-		if firstHello {
+		if !sess.ended {
+			sess.legacy = legacy
+			sess.link = Link{Protocol: version, Status: status, Features: hello.Features}
 			close(sess.ready)
 		}
 		sess.mu.Unlock()
@@ -331,23 +376,25 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 		if err := json.Unmarshal(envelope.Payload, &reply); err != nil {
 			return fmt.Errorf("%w: decode error: %w", errBadFrame, err)
 		}
-		if reply.Detail == "" {
-			reply.Detail = fmt.Sprintf("Edge could not handle frame %q", reply.Ref)
+		switch reply.Ref {
+		case edgeproto.TypeTermOpen:
+			sess.mu.Lock()
+			term := sess.streams[envelope.ID]
+			sess.mu.Unlock()
+			if term != nil {
+				term.end(ErrEdgeOutdated, false)
+				return nil
+			}
+		case edgeproto.TypeFileOpen:
+			sess.mu.Lock()
+			file := sess.files[envelope.ID]
+			sess.mu.Unlock()
+			if file != nil {
+				file.end(ErrEdgeOutdated, false)
+				return nil
+			}
 		}
-		if sess.deliver(envelope.ID, edgeproto.Response{Error: reply.Detail, Code: reply.Code}) {
-			return nil
-		}
-		sess.mu.Lock()
-		term, file := sess.streams[envelope.ID], sess.files[envelope.ID]
-		sess.mu.Unlock()
-		if term != nil {
-			term.end(ErrEdgeOutdated, false)
-			return nil
-		}
-		if file != nil {
-			file.end(ErrEdgeOutdated, false)
-			return nil
-		}
+		h.log.Info("edge reported a frame error", "device", sess.deviceID, "ref", reply.Ref, "code", reply.Code)
 		return h.store.touch(ctx, sess.deviceID)
 	case edgeproto.TypeTermOpened, edgeproto.TypeTermData, edgeproto.TypeTermClose:
 		// No database write: terminal output can be many frames a second, and the heartbeat
@@ -379,12 +426,12 @@ func (h *hub) call(ctx context.Context, deviceID int64, method string, params an
 	}
 	rawParams, err := json.Marshal(params)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrRequestNotSent, err)
 	}
 	id := strconv.FormatUint(h.nextID.Add(1), 10)
 	frame, err := edgeproto.Encode(edgeproto.TypeRequest, id, edgeproto.Request{Method: method, Params: rawParams})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrRequestNotSent, err)
 	}
 	answer := make(chan edgeproto.Response, 1)
 	sess.mu.Lock()
@@ -393,6 +440,7 @@ func (h *hub) call(ctx context.Context, deviceID int64, method string, params an
 		return nil, ErrNotConnected
 	}
 	sess.pending[id] = answer
+	legacy := sess.legacy
 	sess.mu.Unlock()
 	defer func() {
 		sess.mu.Lock()
@@ -407,6 +455,14 @@ func (h *hub) call(ctx context.Context, deviceID int64, method string, params an
 	case response, ok := <-answer:
 		if !ok {
 			return nil, ErrDisconnected
+		}
+		if legacy {
+			switch response.Error {
+			case "unsupported method: " + method:
+				response.Code = edgeproto.CodeUnimplemented
+			case "busy":
+				response.Code = edgeproto.CodeBusy
+			}
 		}
 		if response.Code == edgeproto.CodeUnimplemented {
 			if response.Error == "" {
@@ -462,18 +518,23 @@ func (s *session) require(ctx context.Context, method string) error {
 	case <-s.done:
 		return ErrNotConnected
 	case <-ctx.Done():
-		return ctx.Err()
+	}
+	s.mu.Lock()
+	ended, link := s.ended, s.link
+	s.mu.Unlock()
+	if ended {
+		return ErrNotConnected
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrRequestNotSent, err)
 	}
 	if method == edgeproto.MethodPing {
 		return nil
 	}
 	feature := edgeproto.FeatureOf[method]
 	if feature == "" {
-		return fmt.Errorf("no Edge feature registered for %q", method)
+		return fmt.Errorf("%w: no Edge feature registered for %q", ErrRequestNotSent, method)
 	}
-	s.mu.Lock()
-	link := s.link
-	s.mu.Unlock()
 	switch link.Status {
 	case edgeproto.LinkEdgeOutdated:
 		return ErrEdgeOutdated
@@ -491,19 +552,27 @@ func (s *session) write(ctx context.Context, frame []byte) error {
 	defer s.writeMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	// A writer queued before a replacement must check again when it gets the wire.
+	s.mu.Lock()
+	ended := s.ended
+	s.mu.Unlock()
+	if ended {
+		return ErrNotConnected
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrRequestNotSent, err)
+	}
 	return s.conn.Write(ctx, websocket.MessageText, frame)
 }
 
-func (s *session) deliver(id string, response edgeproto.Response) bool {
+func (s *session) deliver(id string, response edgeproto.Response) {
 	s.mu.Lock()
 	answer := s.pending[id]
 	delete(s.pending, id)
 	s.mu.Unlock()
-	if answer == nil {
-		return false
+	if answer != nil {
+		answer <- response
 	}
-	answer <- response
-	return true
 }
 
 // failPending wakes every caller still waiting on this tunnel and ends its terminal and file streams.

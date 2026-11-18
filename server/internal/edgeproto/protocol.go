@@ -9,18 +9,17 @@ package edgeproto
 // online (identity, version, heartbeat) and gets no business call.
 //
 // What an Edge can do inside a version is said by features: groups of methods and streams that
-// stand or fall together (FeatureOf). A new method or stream is a new feature, or joins an
-// existing one, and never needs a new version. The minimum version is raised only when security
-// or semantics cannot coexist with older peers, and only after an Edge that speaks the new
-// version has been released, so every device has an upgrade path.
+// stand or fall together (FeatureOf). A published group is frozen. A new method or stream uses
+// a new group or a versioned group name. The minimum protocol version is raised only when
+// security or semantics cannot coexist with older peers, and only after an Edge that speaks
+// the new version has been released, so every device has an upgrade path.
 //
-// Version 1 is the feature set of the first release that negotiates. An Edge that sends a hello
-// without Protocol predates negotiation and speaks exactly that set: it is taken as {1, 1} with
-// BaselineFeatures.
+// An Edge that sends a hello without Protocol predates negotiation. The server treats it as
+// {1, 1} with the fixed BaselineFeatures set, even as negotiating Edges gain new features.
 //
-// A request whose method the Edge does not implement is answered with Code CodeUnimplemented; a
-// stream frame with an ID whose type it does not know is answered with an Error frame, so the
-// server ends that stream at once instead of waiting for a timeout.
+// A request whose method the Edge does not implement is answered with Code CodeUnimplemented.
+// The Edge answers unknown frame types with an ID with an Error frame. An Error frame ends a
+// stream when Ref is its opening frame type and the ID matches. The Edge ignores Error frames.
 
 const (
 	// ProtocolMin and ProtocolMax are the versions this build speaks, at either end.
@@ -46,7 +45,8 @@ const (
 	FeatureFile     = "file"
 )
 
-// BaselineFeatures are protocol version 1's features: every Edge that speaks version 1 has them.
+// BaselineFeatures is the fixed assumed feature set for a legacy hello without Protocol.
+// Leave this list unchanged when introducing new features.
 var BaselineFeatures = []string{FeatureTopology, FeatureSNMP, FeatureKube, FeatureAction, FeatureInspect, FeatureRestarts, FeatureTerminal, FeatureFile}
 
 // FeatureOf maps each request method and each stream-opening frame type to its feature. "ping"
