@@ -105,6 +105,8 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
         aria-label={t('tabs.label')}
         className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto pt-1 [scrollbar-width:none]"
         onKeyDown={event => {
+          // Only a tab takes these keys (not the new-tab button beside them, the one thing left when every tab is closed).
+          if (!(event.target as Element).closest('[role="tab"]')) return;
           const index = tabs.findIndex(tab => tab.id === active);
           let next = -1;
           if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;

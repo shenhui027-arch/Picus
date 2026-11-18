@@ -38,7 +38,12 @@ export interface PaneHooks {
   onEnded(reason: string, detail: string): void;
   /** Whether Enter on an ended pane may start a new shell. */
   mayReconnect(reason: string): boolean;
+  /** The socket of a closed pane is down, so the window's count of shells is about to drop. */
+  onClosed(): void;
 }
+
+/** Under this much idle time left, the pane says when it will be closed for idling. */
+export const idleWarnMs = 120_000;
 
 const encoder = new TextEncoder();
 
@@ -60,7 +65,6 @@ export class TerminalPane {
   private readonly searchAddon = new SearchAddon({ highlightLimit: 2000 });
   private webgl: WebglAddon | null = null;
   private socket: WebSocket | null = null;
-  private closing = false;
   private opened = false;
   private disposed = false;
   private state: PaneState = { phase: 'connecting', ending: null, sessionId: null, idleTimeout: 0, lastKey: Date.now(), activity: false };
@@ -101,10 +105,13 @@ export class TerminalPane {
     this.term.attachCustomKeyEventHandler(event => this.keys(event));
     const subscriptions = [
       this.term.onData(data => {
-        this.state.lastKey = Date.now();
+        this.typed();
         this.send(encoder.encode(data));
       }),
-      this.term.onBinary(data => this.send(Uint8Array.from(data, char => char.charCodeAt(0)))),
+      this.term.onBinary(data => {
+        this.typed();
+        this.send(Uint8Array.from(data, char => char.charCodeAt(0)));
+      }),
       this.term.onResize(() => {
         window.clearTimeout(this.timers.resize);
         this.timers.resize = window.setTimeout(() => this.send(JSON.stringify({ type: 'resize', cols: this.term.cols, rows: this.term.rows })), 120);
@@ -120,7 +127,7 @@ export class TerminalPane {
     // Paste goes through here first, so a multi-line paste can be held for confirmation.
     const onPaste = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData('text/plain') ?? '';
-      if (!this.needsConfirm(text)) return;
+      if (this.state.phase !== 'live' || !this.needsConfirm(text)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       void this.paste(text);
@@ -212,13 +219,13 @@ export class TerminalPane {
   private connect() {
     if (this.disposed || this.socket) return;
     this.fitNow();
-    this.closing = false;
     this.set({ phase: 'connecting', ending: null, sessionId: null });
     const ws = new WebSocket(connectUrl(this.hooks.windowId, this.term.cols, this.term.rows));
     ws.binaryType = 'arraybuffer';
     this.socket = ws;
-    let ended = false;
+    // Events of a socket this pane has let go of (ended, closed, replaced) are no longer its own.
     ws.onmessage = event => {
+      if (this.socket !== ws) return;
       if (typeof event.data !== 'string') {
         this.term.write(new Uint8Array(event.data as ArrayBuffer));
         if (this.background && !this.state.activity) this.set({ activity: true });
@@ -235,13 +242,16 @@ export class TerminalPane {
         // The size may have changed while the shell was starting.
         this.send(JSON.stringify({ type: 'resize', cols: this.term.cols, rows: this.term.rows }));
       } else if (frame?.type === 'end') {
-        ended = true;
+        // Let go at once, so a new shell can start before the close of this one comes through.
+        this.socket = null;
+        ws.close(1000);
         this.finish(frame.reason || 'edge_closed', frame.detail ?? '');
       }
     };
     ws.onclose = () => {
-      if (this.socket === ws) this.socket = null;
-      if (!ended) this.finish(this.closing ? 'client_closed' : 'connection_lost', '');
+      if (this.socket !== ws) return;
+      this.socket = null;
+      this.finish('connection_lost', '');
     };
     ws.onerror = () => undefined;
   }
@@ -264,10 +274,17 @@ export class TerminalPane {
   endLocally(reason: string, detail = '') {
     if (this.state.phase === 'ended') return;
     window.clearTimeout(this.timers.connect);
-    this.closing = true;
     this.socket?.close(1000);
     this.socket = null;
     this.finish(reason, detail);
+  }
+
+  /** A key went to the shell, which resets the server's idle clock; an idle notice on screen goes at once. */
+  private typed() {
+    const now = Date.now();
+    const { idleTimeout, lastKey } = this.state;
+    if (idleTimeout && idleTimeout * 1000 - (now - lastKey) <= idleWarnMs) this.set({ lastKey: now });
+    else this.state.lastKey = now;
   }
 
   private send(data: Uint8Array<ArrayBuffer> | string) {
@@ -280,10 +297,13 @@ export class TerminalPane {
   }
 
   async paste(text: string) {
+    if (this.state.phase !== 'live') return;
     if (this.needsConfirm(text) && !(await this.hooks.confirmPaste(text))) {
       this.focus();
       return;
     }
+    // The shell may have ended while the question was open.
+    if (this.disposed || this.state.phase !== 'live') return;
     this.term.paste(text);
     this.focus();
   }
@@ -351,7 +371,8 @@ export class TerminalPane {
     try {
       return backwards ? this.searchAddon.findPrevious(term, search) : this.searchAddon.findNext(term, search);
     } catch {
-      // An unfinished regular expression.
+      // An unfinished regular expression: the last search's marks go.
+      this.clearSearch();
       return false;
     }
   }
@@ -378,9 +399,12 @@ export class TerminalPane {
     this.disposed = true;
     Object.values(this.timers).forEach(timer => window.clearTimeout(timer));
     this.detach();
-    this.closing = true;
-    this.socket?.close(1000);
+    const ws = this.socket;
     this.socket = null;
+    if (ws) {
+      ws.onclose = () => this.hooks.onClosed();
+      ws.close(1000);
+    }
     this.cleanups.forEach(cleanup => cleanup());
     this.webgl?.dispose();
     this.term.dispose();

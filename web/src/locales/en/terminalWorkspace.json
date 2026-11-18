@@ -210,7 +210,7 @@
     "permission_denied": "Permission denied",
     "not_regular": "Not a regular file",
     "invalid_path": "Invalid path",
-    "too_many_transfers": "Too many transfers at once",
+    "too_many": "Too many transfers at once",
     "transfer_disabled": "This direction was not approved",
     "no_space": "The device is out of disk space",
     "size_mismatch": "The file changed size during the transfer",
@@ -234,7 +234,14 @@
     "server_outdated": "The platform is too old",
     "request_not_sent": "The request was not sent",
     "request_not_sent_timeout": "Timed out; the request was not sent",
-    "request_not_sent_cancelled": "Cancelled; the request was not sent"
+    "request_not_sent_cancelled": "Cancelled; the request was not sent",
+    "cancelled": "Cancelled",
+    "not_requester": "Only the requester can use this window",
+    "server_stopped": "The server stopped",
+    "protocol": "The device answered unexpectedly",
+    "terminal_disabled": "The device does not allow terminals",
+    "unsupported_platform": "The device's system does not support this",
+    "invalid_request": "The device found the request incomplete"
   },
   "end": {
     "exit": "The shell exited",
@@ -267,7 +274,12 @@
     "timeout": "Timed out",
     "cancelled": "Cancelled",
     "edge_outdated": "The Edge on this machine is too old for terminals",
-    "server_outdated": "The platform is too old"
+    "server_outdated": "The platform is too old",
+    "no_answer": "The device did not answer",
+    "unsupported_platform": "The device's system does not support terminals",
+    "invalid_request": "The device found the request incomplete",
+    "protocol": "The device answered unexpectedly",
+    "error": "Device-side error"
   },
   "endDetail": {
     "exit": "Exit code {{code}}"

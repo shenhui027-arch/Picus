@@ -73,12 +73,14 @@ export function WorkspacePage() {
   }
   // A failed refresh keeps the window it had; only a first load that failed shows here.
   if (!query.data) {
-    const missing = query.error instanceof ApiError && query.error.status === 404;
+    const status = query.error instanceof ApiError ? query.error.status : 0;
+    // Not there, or not for this account (a read-only one): asking again changes nothing.
+    const final = status === 404 || status === 403;
     return (
-      <Card icon={<Unplug size={18} aria-hidden />} title={t(missing ? 'state.notFound' : 'state.failed')} note={missing ? undefined : query.error?.message}>
+      <Card icon={<Unplug size={18} aria-hidden />} title={status === 404 ? t('state.notFound') : status === 403 ? query.error.message : t('state.failed')} note={final ? undefined : query.error?.message}>
         <div className="flex justify-end gap-2">
-          <BackLink primary={missing} />
-          {!missing && <Button variant="primary" onClick={() => void query.refetch()}>{t('state.retry')}</Button>}
+          <BackLink primary={final} />
+          {!final && <Button variant="primary" onClick={() => void query.refetch()}>{t('state.retry')}</Button>}
         </div>
       </Card>
     );

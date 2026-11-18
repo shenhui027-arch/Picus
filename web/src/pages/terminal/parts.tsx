@@ -14,6 +14,7 @@ const endTones: Record<string, Tone> = {
   expired: 'neutral',
   window_expired: 'neutral',
   window_ended: 'neutral',
+  window_not_active: 'neutral',
   ended_by_user: 'neutral',
   device_removed: 'warn',
   terminated: 'warn',
@@ -25,6 +26,7 @@ const endTones: Record<string, Tone> = {
   not_found: 'warn',
   scope_changed: 'warn',
   too_many_sessions: 'warn',
+  window_full: 'warn',
 };
 
 /** Why a session ended, as a label; a reason nobody translated shows as its code, and anything unexpected reads as a fault. */
@@ -106,7 +108,7 @@ export function NotRecorded() {
   return <span className="whitespace-nowrap text-xs text-dim">{t('recording.off')}</span>;
 }
 
-const resultTones: Record<string, Tone> = { done: 'ok', cancelled: 'neutral' };
+const resultTones: Record<string, Tone> = { done: 'ok', cancelled: 'neutral', running: 'info', uncertain: 'warn' };
 
 /** One transfer as a line: direction, path, size, a short SHA-256 that copies whole, result. Never the file itself. */
 export function TransferLine({ transfer, time }: { transfer: TerminalTransfer; time?: string }) {

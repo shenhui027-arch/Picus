@@ -47,7 +47,7 @@ export interface TerminalWindow {
 export interface WindowSession {
   id: number;
   window_id: number;
-  status: 'active' | 'ended';
+  status: 'opening' | 'active' | 'ended';
   started_at: string;
   ended_at: string | null;
   end_reason: string;
@@ -166,7 +166,7 @@ export class TransferError extends Error {
 }
 
 /** The short reason of a transfer code: "terminal.transfer_exists" → "exists". */
-function reasonOf(error: ApiError): string {
+export function reasonOf(error: ApiError): string {
   const code = error.code ?? '';
   return code.startsWith('terminal.transfer_') ? code.slice('terminal.transfer_'.length) : code.startsWith('terminal.') ? code.slice('terminal.'.length) : code || 'failed';
 }
