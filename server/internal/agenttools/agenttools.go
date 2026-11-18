@@ -67,6 +67,11 @@ func BuiltinWith(api http.Handler, topology Topology, now func() time.Time, verd
 		t.readKnowledge(),
 		t.findDefinition(),
 		t.findReferences(),
+		t.readCode(),
+		t.searchCode(),
+		t.codeCalls(),
+		t.codeImports(),
+		t.compareVersions(),
 		t.repoVersions(),
 		t.versionCommits(),
 		t.commitDetail(),
@@ -175,11 +180,12 @@ func (t *toolset) get(ctx context.Context, user auth.User, path string, query ur
 	}
 	if rec.Code/100 != 2 {
 		var body struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
+			Error  string                     `json:"error"`
+			Code   string                     `json:"code"`
+			Params map[string]json.RawMessage `json:"params"`
 		}
 		if json.Unmarshal(rec.Body.Bytes(), &body) == nil && body.Error != "" {
-			return &routeError{UserError: &agent.UserError{Message: failureKind(rec.Code) + body.Error}, status: rec.Code, code: body.Code}
+			return &routeError{UserError: &agent.UserError{Message: failureKind(rec.Code) + body.Error}, status: rec.Code, code: body.Code, params: body.Params}
 		}
 		return fmt.Errorf("internal route %s answered %d without a reason", path, rec.Code)
 	}
@@ -208,6 +214,7 @@ type routeError struct {
 	*agent.UserError
 	status int
 	code   string
+	params map[string]json.RawMessage
 }
 
 func (e *routeError) Unwrap() error { return e.UserError }

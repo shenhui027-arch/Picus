@@ -221,9 +221,14 @@ func (m *Module) reopen(ctx context.Context, user auth.User, id int64) (Report, 
 }
 
 // reference tells the tools whose results are only references, never the ground of a root cause on
-// their own: the knowledge base and the similar incidents of the past.
+// their own: the knowledge base, the similar incidents of the past and code.
 func reference(tool string) bool {
-	return tool == "search_knowledge" || tool == "read_knowledge" || tool == agenttools.SimilarIncidentsName
+	switch tool {
+	case "search_knowledge", "read_knowledge", agenttools.SimilarIncidentsName,
+		"read_code", "search_code", "compare_versions", "code_calls", "code_imports", "find_definition", "find_references":
+		return true
+	}
+	return false
 }
 
 // SetSiteNotes sets where the site notes come from (sitenotes.Module.Section). Call it before the queue starts.

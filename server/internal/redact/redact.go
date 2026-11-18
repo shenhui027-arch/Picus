@@ -18,6 +18,7 @@ package redact
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -262,8 +263,32 @@ type span struct {
 	with     string
 }
 
+type sourceKey struct{}
+
+// WithSource enables source masking on an internal code read using the agent's process redactor.
+func WithSource(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sourceKey{}, Default())
+}
+
+// Source applies the same rules as Redact while preserving line endings and byte offsets.
+func Source(ctx context.Context, s string) string {
+	r, _ := ctx.Value(sourceKey{}).(*Redactor)
+	masked, _ := r.redact(s, true)
+	return masked
+}
+
+func sourceMask(s string) string {
+	mask := []byte(s)
+	for i, b := range mask {
+		if b != '\r' && b != '\n' {
+			mask[i] = '*'
+		}
+	}
+	return string(mask)
+}
+
 // maskCredentialContainers replaces non-empty objects and arrays under credential keys.
-func maskCredentialContainers(s string) (string, int) {
+func maskCredentialContainers(s string, source bool) (string, int) {
 	trimmed := strings.TrimSpace(s)
 	if !(strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) || !json.Valid([]byte(s)) {
 		return s, 0
@@ -293,8 +318,12 @@ func maskCredentialContainers(s string) (string, int) {
 		if replace {
 			// Copy the original spelling of untouched tokens for the text rules that follow.
 			rebuilt.WriteString(s[last:start])
-			rebuilt.WriteString(quotedPlaceholder)
 			last = int(dec.InputOffset())
+			if source {
+				rebuilt.WriteString(sourceMask(s[start:last]))
+			} else {
+				rebuilt.WriteString(quotedPlaceholder)
+			}
 			n++
 		}
 	}
@@ -308,12 +337,16 @@ func maskCredentialContainers(s string) (string, int) {
 
 // Redact returns s with every secret replaced by Placeholder, and how many it replaced.
 func (r *Redactor) Redact(s string) (string, int) {
+	return r.redact(s, false)
+}
+
+func (r *Redactor) redact(s string, source bool) (string, int) {
 	if r == nil || len(r.rules) == 0 || s == "" {
 		return s, 0
 	}
 	n0 := 0
 	if r.containers {
-		s, n0 = maskCredentialContainers(s)
+		s, n0 = maskCredentialContainers(s, source)
 	}
 	var spans []span
 	if len(r.words) > 0 {
@@ -347,7 +380,11 @@ func (r *Redactor) Redact(s string) (string, int) {
 	last := 0
 	for _, sp := range merged {
 		b.WriteString(s[last:sp.from])
-		b.WriteString(sp.with)
+		if source {
+			b.WriteString(sourceMask(s[sp.from:sp.to]))
+		} else {
+			b.WriteString(sp.with)
+		}
 		last = sp.to
 	}
 	b.WriteString(s[last:])
