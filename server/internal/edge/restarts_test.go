@@ -317,8 +317,8 @@ func TestJournalManualStartAfterGiveUpOn219(t *testing.T) {
 }
 
 // A container the platform still has a restart incident for is checked against the current runtime
-// when its owner was never recorded (seen before ownership was tracked); one another runtime owns
-// is left alone.
+// when its owner was never recorded (seen before ownership was tracked), but not once another runtime
+// was seen here: it may still run there.
 func TestUnownedContainerIsCheckedForRemoval(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("container collection is Linux only")
@@ -337,14 +337,21 @@ func TestUnownedContainerIsCheckedForRemoval(t *testing.T) {
 
 	l := newRestartLog()
 	l.containerSocket = socket
-	l.containerOwners = map[string]string{listed: socket, other: "/run/other.sock"}
-	raw, _ := json.Marshal(edgeproto.RestartsListParams{Check: []string{"container/7/" + listed, "container/7/" + unowned, "container/7/" + other}})
-	got, err := l.method(context.Background(), raw)
-	if err != nil {
-		t.Fatal(err)
+	l.containerOwners = map[string]string{listed: socket}
+	check := func() []edgeproto.RestartRemoved {
+		t.Helper()
+		raw, _ := json.Marshal(edgeproto.RestartsListParams{Check: []string{"container/7/" + listed, "container/7/" + unowned, "container/7/" + other}})
+		got, err := l.method(context.Background(), raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.(edgeproto.RestartsList).Removed
 	}
-	removed := got.(edgeproto.RestartsList).Removed
-	if len(removed) != 1 || removed[0].Object != unowned {
-		t.Fatalf("removed: %+v", removed)
+	if removed := check(); len(removed) != 2 || removed[0].Object != unowned || removed[1].Object != other {
+		t.Fatalf("one runtime: %+v", removed)
+	}
+	l.containerOwners[other] = "/run/other.sock"
+	if removed := check(); len(removed) != 0 {
+		t.Fatalf("two runtimes: %+v", removed)
 	}
 }
