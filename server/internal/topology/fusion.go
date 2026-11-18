@@ -312,7 +312,8 @@ type visit struct {
 
 // Link walks out from a, shortest walks first, until it reaches a node of b. A walk may go up (toward
 // what the objects depend on) and then down, meeting at a common dependency, but not down and up:
-// two things depended on by one caller are not related through it.
+// two things depended on by one caller are not related through it. A host meeting at the same
+// distance is included alongside the first other relation found.
 func (v *fusionView) Link(a, b []int64, maxHops int) incidents.Link {
 	key := fmt.Sprint(a, b, maxHops)
 	v.mu.Lock()
@@ -332,6 +333,13 @@ func (v *fusionView) Link(a, b []int64, maxHops int) incidents.Link {
 }
 
 func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
+	const (
+		plainVisit uint8 = 1 << iota
+		hostVisit
+		networkUpVisit
+		networkFlatVisit
+	)
+	const hostKind = string(discover.KindHost)
 	target := map[int64]bool{}
 	for _, id := range b {
 		target[id] = true
@@ -339,30 +347,60 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 	var frontier []path
 	visited := map[visit]bool{}
 	for _, id := range a {
-		if v.g.nodes[id] == nil || visited[visit{id, false}] {
+		node := v.g.nodes[id]
+		if node == nil || visited[visit{id, false}] {
 			continue
 		}
 		if target[id] {
-			return incidents.Link{Kind: incidents.LinkSameNode, Path: []string{v.g.nodes[id].row.Name}}
+			return incidents.Link{Kind: incidents.LinkSameNode, NodeKind: node.kind(), Path: []string{node.row.Name}}
 		}
 		visited[visit{id, false}] = true
 		frontier = append(frontier, path{nodes: []int64{id}})
 	}
 	for hop := 1; hop <= maxHops && len(frontier) > 0; hop++ {
+		var link, hostLink incidents.Link
 		var next []path
+		// Equal-length walks can reach the same node and still lead to different relations.
+		nextVisits := map[visit]uint8{}
 		for _, p := range frontier {
 			x := p.nodes[len(p.nodes)-1]
-			if len(p.nodes) > 1 && hub(v.g.nodes[x].kind()) {
+			kind := v.g.nodes[x].kind()
+			if len(p.nodes) > 1 && hub(kind) {
 				continue
+			}
+			viaHost, viaNetwork := false, false
+			for i, rel := range p.relations {
+				if rel == relationConnects {
+					viaNetwork = true
+					break
+				}
+				if i > 0 && p.dirs[i-1] == 1 && p.dirs[i] == -1 {
+					viaHost = v.g.nodes[p.nodes[i]].kind() == hostKind
+				}
 			}
 			// Going down after coming up meets at x: both depend on it.
 			meets := len(p.dirs) > 0 && p.dirs[len(p.dirs)-1] == 1 && !p.down
 			for _, s := range v.steps(x) {
 				down := p.down || s.dir == -1
-				if visited[visit{s.to, down}] || (p.down && s.dir == 1) {
+				walk := visit{s.to, down}
+				if visited[walk] || (p.down && s.dir == 1) {
 					continue
 				}
 				if meets && s.dir == -1 && v.dependents[x] > maxSharedDependents {
+					continue
+				}
+				usesNetwork := viaNetwork || s.relation == relationConnects
+				state := plainVisit
+				// Before descending, a network walk can have a different next turn.
+				switch {
+				case usesNetwork && !down && s.dir == 0:
+					state = networkFlatVisit
+				case usesNetwork && !down:
+					state = networkUpVisit
+				case !usesNetwork && (viaHost || meets && s.dir == -1 && kind == hostKind):
+					state = hostVisit
+				}
+				if nextVisits[walk]&state != 0 {
 					continue
 				}
 				q := path{
@@ -372,11 +410,30 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 					down:      down,
 				}
 				if target[s.to] {
-					return v.describe(q)
+					switch {
+					case state == hostVisit && hostLink.Kind == "":
+						hostLink = v.describe(q)
+					case state != hostVisit && link.Kind == "":
+						link = v.describe(q)
+					}
+					if link.Kind != "" && hostLink.Kind != "" {
+						link.Host = &hostLink
+						return link
+					}
+					continue
 				}
-				visited[visit{s.to, down}] = true
+				nextVisits[walk] |= state
 				next = append(next, q)
 			}
+		}
+		if link.Kind != "" {
+			return link
+		}
+		if hostLink.Kind != "" {
+			return hostLink
+		}
+		for walk := range nextVisits {
+			visited[walk] = true
 		}
 		frontier = next
 	}
@@ -419,9 +476,11 @@ func (v *fusionView) describe(p path) incidents.Link {
 		link.Kind = incidents.LinkSharedDependency
 		for i, dir := range p.dirs[:len(p.dirs)-1] {
 			if dir == 1 && p.dirs[i+1] == -1 {
-				switch v.g.nodes[p.nodes[i+1]].kind() {
+				kind := v.g.nodes[p.nodes[i+1]].kind()
+				switch kind {
 				case string(discover.KindHost), string(discover.KindContainer):
 					link.Kind = incidents.LinkCoLocated
+					link.NodeKind = kind
 				}
 			}
 		}

@@ -856,3 +856,39 @@ func TestEndedGroupTakesNoNewMember(t *testing.T) {
 		t.Fatalf("joined an ended group: %+v", e.group(b.ID))
 	}
 }
+
+// Alerts of different services that only name their host share a group while they fail together: a
+// cache primary going down on a host brings its proxy, sentinel and replica alerts there, and a proxy
+// going down moves the virtual address its keepalived holds on that host.
+func TestServicesFailingTogetherOnAHostShareAGroup(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("ProxyMasterChanged", "fp1", t0, "host", "node-2", "job", "cache-proxy", "env", "lab", "severity", "info"))
+	e.mustSend(firing("SentinelMasterChanged", "fp2", t0.Add(10*time.Second), "host", "node-2", "severity", "warning"))
+	e.mustSend(firing("CacheDown", "fp3", t0.Add(time.Minute), "host", "node-2", "job", "cache", "env", "lab", "severity", "critical"))
+	e.mustSend(firing("SentinelReplicasMissing", "fp4", t0.Add(190*time.Second), "host", "node-2", "job", "cache-sentinel", "env", "lab", "severity", "error"))
+	cache := e.group(e.incidentOf("CacheDown", "node-2").ID)
+	if cache.MemberCount != 4 || cache.PrimaryID != e.incidentOf("CacheDown", "node-2").ID {
+		t.Fatalf("cache group: %+v", cache)
+	}
+
+	e.mustSend(firing("ProxyDown", "fp5", t0.Add(time.Hour), "host", "node-1", "job", "web-proxy", "env", "lab", "severity", "critical"))
+	e.mustSend(firing("VIPOwnerChanged", "fp6", t0.Add(time.Hour+285*time.Second), "host", "node-1", "job", "keepalived", "env", "lab", "severity", "warning"))
+	if down, vip := e.incidentOf("ProxyDown", "node-1"), e.incidentOf("VIPOwnerChanged", "node-1"); down.GroupID != vip.GroupID || down.GroupID == cache.ID {
+		t.Fatalf("proxy %d, vip %d, cache %d", down.GroupID, vip.GroupID, cache.ID)
+	}
+}
+
+// A host alone does not tie a service's fault to another service's that ended there before it began,
+// even while the earlier fault's group is still going elsewhere.
+func TestHostAloneDoesNotTieAnEndedFaultOfAnotherService(t *testing.T) {
+	e := newEnv(t, testToken)
+	first := firing("OlapNodeDown", "fp1", t0, "host", "node-1", "job", "olap", "replicaset", "olap", "env", "lab", "severity", "critical")
+	e.mustSend(first)
+	e.mustSend(firing("OlapNodeDown", "fp2", t0.Add(30*time.Second), "host", "node-2", "job", "olap", "replicaset", "olap", "env", "lab", "severity", "critical"))
+	e.mustSend(resolved(first))
+	e.mustSend(firing("ReplicationStopped", "fp3", t0.Add(5*time.Minute), "host", "node-1", "job", "database", "env", "lab", "severity", "critical"))
+	olap, repl := e.incidentOf("OlapNodeDown", "node-2"), e.incidentOf("ReplicationStopped", "node-1")
+	if olap.GroupID != e.incidentOf("OlapNodeDown", "node-1").GroupID || repl.GroupID == olap.GroupID {
+		t.Fatalf("olap %d, replication %d", olap.GroupID, repl.GroupID)
+	}
+}
