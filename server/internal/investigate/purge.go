@@ -9,12 +9,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/jobs"
 )
 
 // The process of a long investigation runs to thousands of steps and megabytes of tool output, and
 // is read only while the incident is fresh. After the retention period it is deleted; the report
-// stays whole: its text, and the calls its evidence and candidates point at.
+// stays whole: its text and the calls behind its evidence, candidates and similar incidents.
 const (
 	defaultRetention = 90 * 24 * time.Hour
 	purgeInterval    = time.Hour
@@ -56,38 +57,37 @@ func (m *Module) purgeBatch(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("list investigations to purge: %w", err)
 	}
 	for _, r := range list {
+		var keep []int64
+		if r.RunID != nil {
+			var evidence []Evidence
+			if err := json.Unmarshal(r.Evidence, &evidence); err != nil {
+				return 0, fmt.Errorf("read evidence of investigation %d: %w", r.ID, err)
+			}
+			for _, e := range evidence {
+				if e.StepID > 0 {
+					keep = append(keep, e.StepID)
+				}
+			}
+			for _, tool := range []string{candidatesTool, agenttools.SimilarIncidentsName} {
+				steps, err := m.runner.FindSteps(ctx, *r.RunID, agent.StepQuery{Tool: tool, Limit: 1})
+				if err != nil {
+					return 0, err
+				}
+				for _, step := range steps.Items {
+					keep = append(keep, step.ID)
+				}
+			}
+		}
 		// Earlier attempts are gone whole: nothing of the report points into them.
 		for _, run := range r.EarlierRuns {
 			if _, err := m.runner.PruneSteps(ctx, run, nil); err != nil {
 				return 0, err
 			}
 		}
-		if r.RunID == nil {
-			if err := m.markPurged(ctx, r.ID); err != nil {
+		if r.RunID != nil {
+			if _, err := m.runner.PruneSteps(ctx, *r.RunID, keep); err != nil {
 				return 0, err
 			}
-			continue
-		}
-		var evidence []Evidence
-		if err := json.Unmarshal(r.Evidence, &evidence); err != nil {
-			return 0, fmt.Errorf("read evidence of investigation %d: %w", r.ID, err)
-		}
-		var keep []int64
-		for _, e := range evidence {
-			if e.StepID > 0 {
-				keep = append(keep, e.StepID)
-			}
-		}
-		// The candidates the report shows are read from the run's last successful candidates call.
-		candidates, err := m.runner.FindSteps(ctx, *r.RunID, agent.StepQuery{Tool: candidatesTool, Limit: 1})
-		if err != nil {
-			return 0, err
-		}
-		for _, s := range candidates.Items {
-			keep = append(keep, s.ID)
-		}
-		if _, err := m.runner.PruneSteps(ctx, *r.RunID, keep); err != nil {
-			return 0, err
 		}
 		if err := m.markPurged(ctx, r.ID); err != nil {
 			return 0, err

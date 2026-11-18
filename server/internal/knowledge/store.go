@@ -37,6 +37,7 @@ type Document struct {
 	Type         string    `json:"type"`
 	Format       string    `json:"format"`
 	Source       string    `json:"source"`
+	SourceCode   string    `json:"source_code,omitempty"`
 	Owner        string    `json:"owner"`
 	Path         string    `json:"path"`
 	SizeBytes    int       `json:"size_bytes"`

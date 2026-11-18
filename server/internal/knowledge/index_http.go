@@ -96,10 +96,12 @@ type indexSource struct {
 }
 
 type indexError struct {
-	Error     string               `json:"error"`
-	Count     int64                `json:"count"`
-	LastAt    *time.Time           `json:"last_at"`
-	Documents []indexErrorDocument `json:"documents"`
+	Error       string               `json:"error"`
+	ErrorCode   string               `json:"error_code"`
+	ErrorParams map[string]any       `json:"error_params,omitempty"`
+	Count       int64                `json:"count"`
+	LastAt      *time.Time           `json:"last_at"`
+	Documents   []indexErrorDocument `json:"documents"`
 }
 
 type indexErrorDocument struct {
@@ -258,38 +260,56 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	if err != nil {
 		return status, err
 	}
-	// Aggregate failures before joining chunks so repeated inputs do not inflate each error's count.
+	// Group by reason and limit, timeout or HTTP status before joining chunks. Provider detail
+	// varies within a group, so it only supplies an example message.
 	rows, err := m.store.pool.Query(ctx, `
 		WITH failures AS (
-		 SELECT f.embed_key, f.too_long, f.next_attempt_at, f.attempts,
-		        CASE WHEN f.too_long THEN format('片段超过服务的输入上限 %s token，没有截断', s.max_input_tokens)
-		          ELSE f.last_error END AS last_error
+		 SELECT f.embed_key, f.last_error,
+		        CASE WHEN f.too_long THEN f.next_attempt_at ELSE
+		          f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, LEAST(f.attempts - 1, 6))) END AS last_at,
+		        COALESCE(CASE
+		          WHEN f.too_long THEN format('input_too_long {"limit":%s}', s.max_input_tokens)
+		          WHEN f.slow THEN 'input_timeout {"seconds":' ||
+		            substring(f.last_error FROM '^嵌入服务处理这一段超过 ([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?) 秒') || '}'
+		          ELSE substring(f.last_error FROM '^embedding (?:unreachable|timeout|server|rate_limited|rejected|malformed)(?: \([0-9]+\))?(?=: |$)')
+		        END, 'input_failed') AS reason
 		   FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
 		  WHERE s.state IN ('active', 'building') AND s.abandoned_at IS NULL
 		), grouped AS (
-		 SELECT f.last_error, count(*) AS count,
-		        max(CASE WHEN f.too_long THEN f.next_attempt_at ELSE
-		          f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, LEAST(f.attempts - 1, 6))) END) AS last_at
-		   FROM failures f GROUP BY f.last_error
-		  ORDER BY last_at DESC NULLS LAST, count DESC, f.last_error LIMIT 20
+		 SELECT reason, max(last_error) AS example_error, count(*) AS count, max(last_at) AS last_at
+		   FROM failures GROUP BY reason
+		  ORDER BY last_at DESC NULLS LAST, count DESC, reason LIMIT 20
 		)
-		SELECT g.last_error, g.count, g.last_at,
+		SELECT g.reason, g.example_error, g.count, g.last_at,
 		       COALESCE((SELECT jsonb_agg(d ORDER BY d.id) FROM (
 		         SELECT DISTINCT d.id, d.title FROM failures f
 		           JOIN knowledge_chunks c ON c.embed_key = f.embed_key
 		           JOIN knowledge_documents d ON d.id = c.document_id
-		          WHERE f.last_error = g.last_error ORDER BY d.id LIMIT 5
+		          WHERE f.reason = g.reason ORDER BY d.id LIMIT 5
 		       ) d), '[]'::jsonb)
-		  FROM grouped g ORDER BY g.last_at DESC NULLS LAST, g.count DESC, g.last_error`)
+		  FROM grouped g ORDER BY g.last_at DESC NULLS LAST, g.count DESC, g.reason`)
 	if err != nil {
 		return status, fmt.Errorf("list embedding errors: %w", err)
 	}
 	for rows.Next() {
 		var item indexError
-		if err := rows.Scan(&item.Error, &item.Count, &item.LastAt, &item.Documents); err != nil {
+		var reason string
+		if err := rows.Scan(&reason, &item.Error, &item.Count, &item.LastAt, &item.Documents); err != nil {
 			rows.Close()
 			return status, fmt.Errorf("scan embedding error: %w", err)
 		}
+		code, params := parseSpaceError(reason)
+		switch code {
+		case spaceErrInputTooLong:
+			item.Error = fmt.Sprintf("片段超过服务的输入上限 %.0f token，没有截断", params["limit"])
+		case "", "input_failed":
+			code, params = "input_failed", nil
+		case "input_timeout":
+			// The per-input diagnostic already carries the fallback text.
+		default:
+			_, params = parseSpaceError(item.Error)
+		}
+		item.ErrorCode, item.ErrorParams = "knowledge.index_"+code, params
 		status.Errors = append(status.Errors, item)
 	}
 	if err := rows.Err(); err != nil {

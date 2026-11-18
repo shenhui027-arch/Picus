@@ -251,6 +251,9 @@ func (m *Module) present(d Document) Document {
 	d.ImportedAt = d.ImportedAt.In(m.loc).Truncate(time.Second)
 	if d.Type == "case" {
 		d.ReportID = ReportOfPath(d.Path)
+		if d.IncidentID != nil && d.Path == casePath(*d.IncidentID) {
+			d.SourceCode = "knowledge.source_postmortem"
+		}
 	}
 	d.NeedsReview = d.UpdatedAt.Before(m.now().Add(-reviewAfter))
 	if d.VerifiedAt != nil {
