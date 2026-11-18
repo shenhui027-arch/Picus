@@ -40,11 +40,12 @@ func insertRecord(ctx context.Context, tx pgx.Tx, r Record) (Record, bool, error
 	var out Record
 	giveUpReplay := r.UpAt == nil && r.GaveUp
 	giveUpRecovery := r.UpAt != nil && r.Reason == edgeproto.ReasonStartLimit && r.Trigger == edgeproto.TriggerManual
-	if r.Form == FormSystemd && r.DownAt != nil && (giveUpReplay || giveUpRecovery) {
-		// A change of observer can replay the same recovery with different up-time precision.
+	containerStopReplay := r.Form == FormContainer && r.UpAt == nil
+	if r.DownAt != nil && (containerStopReplay || r.Form == FormSystemd && (giveUpReplay || giveUpRecovery)) {
+		// A stop can replay after recovery, and a systemd recovery can replay with different precision.
 		err := tx.QueryRow(ctx, `SELECT to_jsonb(r) FROM restart_records r
-			WHERE object_key = $1 AND down_at = $2 AND gave_up AND up_at IS NOT NULL
-			ORDER BY up_at DESC LIMIT 1`, r.ObjectKey, r.DownAt).Scan(&out)
+			WHERE object_key = $1 AND down_at = $2 AND ($3 OR gave_up) AND up_at IS NOT NULL
+			ORDER BY up_at DESC LIMIT 1`, r.ObjectKey, r.DownAt, containerStopReplay).Scan(&out)
 		if err == nil {
 			ms := out.UpAt.Sub(*out.DownAt).Milliseconds()
 			out.DowntimeMS = &ms
