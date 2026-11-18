@@ -8,17 +8,20 @@ import { Ago, AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, 
 import { useTimezone } from '../incidents/time';
 import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
-import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type PresenceChange, type TopoNode } from './api';
+import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type PresenceChange, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
-import { impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
+import { goneState, impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
 
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
 const heading = 'flex items-center gap-1 text-[13px] font-semibold leading-5';
 const maxImpactItems = 50;
 
-function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; onSelect: (id: number) => void }) {
+/** Goes to a node elsewhere on the canvas: its view and layer opened, filters that hide it let go. */
+type Locate = (id: number, hint: { kind: NodeKind }) => void;
+
+function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; onSelect: Locate }) {
   const { t } = useTranslation('topology');
   if (impact.isPending) return <p className="text-[13px] text-muted">{t('panel.impactLoading')}</p>;
   if (!impact.data) return <p role="alert" className="text-[13px] text-bad">{t('panel.impactFailed', { message: impact.error?.message ?? '' })}</p>;
@@ -33,7 +36,7 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
             return (
               <li key={item.node.id} className="flex justify-between gap-2 py-[5px]">
                 <span className="min-w-0">
-                  <button type="button" onClick={() => onSelect(item.node.id)} className="break-all text-left font-mono text-xs text-fg hover:underline">{item.node.name}</button>
+                  <button type="button" onClick={() => onSelect(item.node.id, { kind: item.node.kind })} className="break-all text-left font-mono text-xs text-fg hover:underline">{item.node.name}</button>
                   {' '}<span className="whitespace-nowrap text-dim">{item.hops > 1 && previous ? t('panel.via', { name: previous }) : t(item.via === 'connects' ? 'panel.directLink' : item.via === 'runs_on' ? 'panel.directRunsOn' : 'panel.direct')}</span>
                   {item.redundant && <span className="ml-1.5 whitespace-nowrap text-xs text-muted">{t('panel.redundant')}</span>}
                   {item.stale && <span className="ml-1.5 whitespace-nowrap text-xs text-warn">{t('panel.viaStale')}</span>}
@@ -49,14 +52,16 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
   );
 }
 
-function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: (id: number) => void }) {
+function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: Locate }) {
   const { t } = useTranslation('topology');
   const relations = detail.relations ?? [];
   if (relations.length === 0) return <p className="text-[13px] text-muted">{t('panel.noRelations')}</p>;
   const groups = new Map<string, typeof relations>();
   for (const relation of relations) {
     const label = relationLabel(relation.relation, relation.direction);
-    groups.set(label, [...(groups.get(label) ?? []), relation]);
+    const list = groups.get(label);
+    if (list) list.push(relation);
+    else groups.set(label, [relation]);
   }
   return (
     <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5">
@@ -70,7 +75,7 @@ function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: (id: nu
               const origin = sources.length > 0 ? sources.map(source => describeSource(source, detail.now)).join(t('list.clauses')) : t(relation.manual ? 'source.manual' : 'source.unknown');
               return (
                 <span key={`${relation.peer.id}-${(relation.edge_ids ?? []).join(',')}`}>
-                  <button type="button" onClick={() => onSelect(relation.peer.id)} className="break-all text-left font-mono text-xs text-fg hover:underline">{relation.peer.name}</button>
+                  <button type="button" onClick={() => onSelect(relation.peer.id, { kind: relation.peer.kind })} className="break-all text-left font-mono text-xs text-fg hover:underline">{relation.peer.name}</button>
                   {ports && <span className="ml-1.5 font-mono text-xs text-dim">{ports}</span>}
                   <span className={`block text-xs ${relationTone(relation)}`}>
                     {relation.presence?.state === 'unknown' && relation.presence.reason ? `${t(`presence.reason.${relation.presence.reason}`)} · ` : ''}{origin}
@@ -149,7 +154,7 @@ function useHostCpuQuery(deviceId: number | undefined): string {
   return cpu && target && 'sel' in target ? withSelector(cpu.query, target.sel) : '';
 }
 
-function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void }) {
+function Detail({ detail, impact, canOperate, onSelect, onLocate }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void; onLocate: Locate }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
@@ -163,12 +168,15 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
   const summary = detail.summary ?? [];
   const deletable = canOperate && (node.manual || node.stale || node.discovered);
   const desired = typeof node.attrs?.desired === 'number' ? node.attrs.desired : null;
-  const kubeLink = node.kind === 'workload' && detail.links.kube_cluster_id !== undefined
-    ? `/kube/${detail.links.kube_cluster_id}/workloads?${new URLSearchParams({ namespace: node.namespace ?? '', q: node.name })}`
-    : '';
+  const attr = (key: string) => (typeof node.attrs?.[key] === 'string' ? (node.attrs[key] as string) : '');
+  const description = attr('description');
+  const cluster = detail.links.kube_cluster_id;
+  const kubeLink = cluster === undefined ? ''
+    : node.kind === 'workload' ? `/kube/${cluster}/workloads?${new URLSearchParams({ namespace: node.namespace ?? '', q: node.name })}`
+      : node.kind === 'cluster' ? `/kube/${cluster}/overview` : '';
   // The metrics behind the node, where there are any: a service's calls, a machine's CPU, the requests into a server.
   const metrics = detail.links.service
-    ? serviceCallsQuery(detail.links.service)
+    ? serviceCallsQuery(detail.links.service, attr('namespace'), attr('environment'))
     : detail.links.device_id !== undefined
       ? hostCpu
       : (node.kind === 'middleware' || node.kind === 'external') && (node.sources ?? []).includes('traces')
@@ -193,6 +201,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
           <AskAssistant subject={subject} />
         </div>
         <p className="text-[13px] leading-5 text-muted">{line}</p>
+        {description && <p className="whitespace-pre-line break-words text-[13px] leading-5 text-muted">{description}</p>}
         {node.presence && node.presence.state !== 'online' && <PresenceLine node={node} />}
       </div>
 
@@ -220,12 +229,12 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
 
       <div className={section}>
         <h3 className={heading}>{t('panel.impact')}<InfoTip side="left">{t('help.impact')}</InfoTip></h3>
-        <ImpactSection impact={impact} onSelect={onSelect} />
+        <ImpactSection impact={impact} onSelect={onLocate} />
       </div>
 
       <div className={section}>
         <h3 className={heading}>{t('panel.relations')}<InfoTip side="left">{t('help.relations')}</InfoTip></h3>
-        <Relations detail={detail} onSelect={onSelect} />
+        <Relations detail={detail} onSelect={onLocate} />
       </div>
 
       <Timeline id={node.id} />
@@ -265,7 +274,9 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
               {members.map(node => (
                 <li key={node.id} className="flex justify-between gap-2 py-1">
                   <button type="button" onClick={() => onSelect(node.id)} className="min-w-0 truncate text-left font-mono text-xs text-fg hover:underline">{node.name}</button>
-                  <span className={`shrink-0 text-xs ${impactStatusClass[node.status]}`}>{t(`status.${node.status}`)}</span>
+                  {goneState(node.presence?.state)
+                    ? <span className="shrink-0 text-xs text-dim">{t(`presence.state.${node.presence.state}`)}</span>
+                    : <span className={`shrink-0 text-xs ${impactStatusClass[node.status]}`}>{t(`status.${node.status}`)}</span>}
                 </li>
               ))}
             </ul>
@@ -277,7 +288,7 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
 }
 
 /** With nothing selected: how discovery is doing. */
-function Overview() {
+function Overview({ isAdmin }: { isAdmin: boolean }) {
   const { t } = useTranslation('topology');
   const discovery = useDiscovery();
   const timezone = useTimezone();
@@ -285,7 +296,7 @@ function Overview() {
     <div className="flex flex-col gap-2">
       <h3 className={heading}>
         <span className="flex-1">{t('panel.discovery')}</span>
-        <Link to="/settings/discovery" className="text-xs font-normal text-accent-fg hover:underline">{t('panel.configure')}</Link>
+        {isAdmin && <Link to="/settings/discovery" className="text-xs font-normal text-accent-fg hover:underline">{t('panel.configure')}</Link>}
       </h3>
       {discovery.isPending && <p className="text-[13px] text-muted">{t('panel.discoveryLoading')}</p>}
       {discovery.isError && <p role="alert" className="text-[13px] text-bad">{t('panel.discoveryFailed', { message: discovery.error.message })}</p>}
@@ -301,11 +312,13 @@ interface PanelProps {
   boxSelected: TopoNode[];
   onClearBox: () => void;
   canOperate: boolean;
+  isAdmin: boolean;
   onSelect: (id: number | null) => void;
+  onLocate: Locate;
 }
 
 /** The right-hand panel: the selected node, a box selection, or an overview. */
-export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, onSelect }: PanelProps) {
+export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, isAdmin, onSelect, onLocate }: PanelProps) {
   const { t } = useTranslation('topology');
   const detail = useNodeDetail(selectedId);
   // The content fades in whenever the panel switches between overview, a node and a box selection.
@@ -314,7 +327,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
     <aside aria-label={t('panel.label')} className="w-full shrink-0 overflow-y-auto border-t border-panel-2 bg-sidebar lg:w-[320px] lg:border-l lg:border-t-0">
       <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
         {selectedId === null && boxSelected.length > 0 && <Selection nodes={boxSelected} onSelect={onSelect} onClear={onClearBox} />}
-        {selectedId === null && boxSelected.length === 0 && <Overview />}
+        {selectedId === null && boxSelected.length === 0 && <Overview isAdmin={isAdmin} />}
         {selectedId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
         {selectedId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
           <EmptyState title={t('panel.gone')} action={<Button onClick={() => onSelect(null)}>{t('panel.deselect')}</Button>} />
@@ -327,7 +340,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
             {detail.error.message}
           </EmptyState>
         ))}
-        {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} />}
+        {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} onLocate={onLocate} />}
       </div>
     </aside>
   );

@@ -69,7 +69,9 @@
     "aliasType.hostname": "主機名稱",
     "note.probe_summary": "探測了 {{probed}} 個位址，{{responders}} 個應答",
     "note.probe_truncated": "目標展開後超過 {{limit}} 個位址，只探測了前 {{limit}} 個",
-    "table.addresses": "位址表"
+    "table.addresses": "位址表",
+    "impactCount.middleware_one": "{{count}} 個中介軟體",
+    "impactCount.middleware_other": "{{count}} 個中介軟體"
   },
   "kube": {
     "rbac.open": "唯讀 RBAC 清單",

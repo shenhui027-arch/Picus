@@ -2,9 +2,9 @@ import { CircleSlash, EyeOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Ago, Button, ConfirmDialog, Drawer, EmptyState, Spinner, Tabs, TabsList, TabsTrigger, toast } from '../../ui';
+import { Ago, Button, ConfirmDialog, Drawer, EmptyState, Spinner, Tabs, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { useConfirmOffline, useOffline, type OfflineItem } from './api';
+import { useConfirmOffline, useOffline, type NodeKind, type OfflineItem } from './api';
 import { listText, typeName } from './format';
 
 type Tab = 'disconnected' | 'known_offline';
@@ -13,9 +13,21 @@ type Tab = 'disconnected' | 'known_offline';
  * What the topology no longer sees, for a person to decide: remove it (found again, it comes back as
  * new) or keep it as known offline (shown, no longer asked about). Pick one, several or all.
  */
-export function OfflinePanel({ open, onClose, canOperate, onSelect }: { open: boolean; onClose: () => void; canOperate: boolean; onSelect: (id: number) => void }) {
+export function OfflinePanel({ open, onClose, canOperate, defaultTab, onSelect }: {
+  open: boolean;
+  onClose: () => void;
+  canOperate: boolean;
+  /** The tab it opens on. */
+  defaultTab: Tab;
+  onSelect: (id: number, hint: { kind: NodeKind; gone: boolean }) => void;
+}) {
   const { t } = useTranslation('topology');
-  const [tab, setTab] = useState<Tab>('disconnected');
+  const [tab, setTab] = useState<Tab>(defaultTab);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setTab(defaultTab);
+  }
   const list = useOffline(tab, open);
   const confirm = useConfirmOffline();
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
@@ -33,6 +45,8 @@ export function OfflinePanel({ open, onClose, canOperate, onSelect }: { open: bo
 
   const all = items.length > 0 && picked.size === items.length;
   const removable = items.filter(item => picked.has(item.object) && !item.managed);
+  // Everything asked about was decided elsewhere or seen again while the question was open: nothing is left to ask.
+  useEffect(() => { if (removable.length === 0) setAsking(false); }, [removable.length]);
   const decide = (action: 'remove' | 'keep', objects: string[]) => {
     confirm.mutate({ action, objects }, {
       onSuccess: result => {
@@ -80,7 +94,10 @@ export function OfflinePanel({ open, onClose, canOperate, onSelect }: { open: bo
       ) : undefined}
     >
       {list.isPending && <div className="flex justify-center py-10"><Spinner /></div>}
-      {list.isError && <EmptyState tone="bad" title={t('offline.failed')}>{list.error.message}</EmptyState>}
+      {list.isError && !list.data && (
+        <EmptyState tone="bad" title={t('offline.failed')} action={<Button onClick={() => void list.refetch()}>{t('state.retry')}</Button>}>{list.error.message}</EmptyState>
+      )}
+      {list.isError && list.data && <div className="px-5 pt-3"><WarningBanner title={t('offline.refreshFailed')}>{list.error.message}</WarningBanner></div>}
       {list.data && items.length === 0 && (
         <EmptyState title={t(tab === 'disconnected' ? 'offline.emptyTitle' : 'offline.emptyKept')}>{tab === 'disconnected' ? t('offline.emptyHelp') : undefined}</EmptyState>
       )}
@@ -98,7 +115,7 @@ export function OfflinePanel({ open, onClose, canOperate, onSelect }: { open: bo
                 else next.delete(item.object);
                 return next;
               })}
-              onSelect={id => { onSelect(id); onClose(); }}
+              onSelect={(id, kind) => { onSelect(id, { kind, gone: true }); onClose(); }}
             />
           ))}
         </ul>
@@ -118,12 +135,13 @@ export function OfflinePanel({ open, onClose, canOperate, onSelect }: { open: bo
   );
 }
 
-function Row({ item, picked, canOperate, onPick, onSelect }: { item: OfflineItem; picked: boolean; canOperate: boolean; onPick: (on: boolean) => void; onSelect: (id: number) => void }) {
+function Row({ item, picked, canOperate, onPick, onSelect }: { item: OfflineItem; picked: boolean; canOperate: boolean; onPick: (on: boolean) => void; onSelect: (id: number, kind: NodeKind) => void }) {
   const { t } = useTranslation('topology');
   const timezone = useTimezone();
   const p = item.presence;
   const kind = item.type === 'node' && item.kind ? typeName(item.kind, '') : t(`relation.${item.relation}_out`);
-  const target = item.type === 'node' ? item.id : item.from?.id;
+  // A relation is gone to by its first end.
+  const target = item.type === 'node' ? (item.id && item.kind ? { id: item.id, kind: item.kind } : undefined) : item.from;
   return (
     <li className={`flex items-start gap-3 border-b border-panel-2 px-5 py-3 transition-colors ${picked ? 'bg-selected' : 'hover:bg-panel-2/40'}`}>
       {canOperate && <input type="checkbox" aria-label={item.name} className="accent-accent mt-1" checked={picked} onChange={event => onPick(event.target.checked)} />}
@@ -131,7 +149,7 @@ function Row({ item, picked, canOperate, onPick, onSelect }: { item: OfflineItem
         <div className="flex min-w-0 items-center gap-2">
           <CircleSlash size={13} aria-hidden className={`shrink-0 ${p.state === 'known_offline' ? 'text-dim' : 'text-warn'}`} />
           {target ? (
-            <button type="button" onClick={() => onSelect(target)} className="min-w-0 truncate font-mono text-[13px] text-fg hover:text-accent-text hover:underline">{item.name}</button>
+            <button type="button" onClick={() => onSelect(target.id, target.kind)} className="min-w-0 truncate font-mono text-[13px] text-fg hover:text-accent-text hover:underline">{item.name}</button>
           ) : <span className="min-w-0 truncate font-mono text-[13px]">{item.name}</span>}
           <span className="shrink-0 text-xs text-dim">{kind}</span>
           {item.managed && <span className="shrink-0 rounded border border-line px-1 text-[10px] leading-[14px] text-dim">{t('offline.managed')}</span>}
