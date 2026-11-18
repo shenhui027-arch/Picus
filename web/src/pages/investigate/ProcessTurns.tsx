@@ -33,7 +33,7 @@ function TurnCalls({ turn, nested, running, loadStep }: { turn: Turn; nested: St
 }
 
 const thought = (model: Step | null): Thought | null =>
-  model && (model.usage?.thinking_tokens ?? 0) > 0 ? { tools: 0, texts: 0, text: '', started: 0, ended: 0, stepId: model.id } : null;
+  model && (model.thought || (model.usage?.thinking_tokens ?? 0) > 0) ? { tools: 0, texts: 0, text: '', started: 0, ended: 0, stepId: model.id } : null;
 
 /**
  * An investigation's steps by model turn: each turn's thinking folds above what the model wrote, the
@@ -47,7 +47,8 @@ export function ProcessTurns({ steps, active, loadStep, loadThinking }: { steps:
   const latest = turns[turns.length - 1];
   // A turn that only called tools has no text of its own; one with nothing at all is left out.
   const silent = (model: Step | null) => !model || (model.text.trim() === '' && model.status !== 'error' && !(model.retries ?? 0));
-  const thinking = active && !steps.some(step => step.status === 'running');
+  // The model is thinking while no call runs: its own step shows as running from before it answers.
+  const thinking = active && !steps.some(step => step.status === 'running' && step.kind !== 'model');
   return (
     <div className="flex flex-col gap-3">
       {turns.filter(turn => !silent(turn.model) || thought(turn.model) || turn.calls.length > 0 || turn.steers.length > 0).map(turn => (

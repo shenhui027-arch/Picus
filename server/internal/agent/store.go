@@ -102,6 +102,7 @@ func (e *Engine) insertStep(ctx context.Context, s *Step) error {
 
 func (e *Engine) updateStep(ctx context.Context, s Step) error {
 	if e.mem != nil {
+		s.Thought = s.Reasoning != nil
 		e.mem.updateStep(s)
 		return nil
 	}
@@ -169,7 +170,8 @@ func (e *Engine) listSteps(ctx context.Context, detail bool, where string, args 
 	}
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
-		        status, error, ref, started_at, duration_ms, `+full+`, `+stepUsageColumns+`, NULL::text, NULL::bytea
+		        status, error, ref, started_at, duration_ms, `+full+`, `+stepUsageColumns+`, NULL::text, NULL::bytea,
+		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list agent steps: %w", err)
@@ -262,7 +264,8 @@ func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) 
 	}
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated, concluded, approval,
-		        status, error, ref, started_at, duration_ms, '', `+stepUsageColumns+`, NULL::text, NULL::bytea
+		        status, error, ref, started_at, duration_ms, '', `+stepUsageColumns+`, NULL::text, NULL::bytea,
+		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list agent step summaries: %w", err)
@@ -286,7 +289,8 @@ func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 	}
 	s, err := scanStep(e.pool.QueryRow(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
-		        status, error, ref, started_at, duration_ms, COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state
+		        status, error, ref, started_at, duration_ms, COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state,
+		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Step{}, ErrNoStep
@@ -300,8 +304,8 @@ func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 // stepUsageColumns are the usage columns of a step and its retries, in the order scanStep reads them.
 const stepUsageColumns = `stop_reason, stop_reason_raw, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, retries, redacted`
 
-// scanStep reads one row of the step columns, in the order Steps selects them: the columns of the
-// step, its usage and retries, then its reasoning (NULL where it is not loaded).
+// scanStep reads the step columns in query order, including reasoning (NULL where it is not loaded)
+// and the flag that indicates whether any reasoning is stored.
 func scanStep(row pgx.Row) (Step, error) {
 	var s Step
 	var args, reasoningText *string
@@ -310,7 +314,7 @@ func scanStep(row pgx.Row) (Step, error) {
 	err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
 		&s.Result, &s.Truncated, &s.Concluded, &s.Approval, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS, &s.FullResult,
 		&u.StopReason, &u.StopReasonRaw, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ThinkingTokens, &s.Retries, &s.Redacted,
-		&reasoningText, &reasoningState)
+		&reasoningText, &reasoningState, &s.Thought)
 	if args != nil {
 		s.Arguments = json.RawMessage(*args)
 	}
