@@ -1323,3 +1323,21 @@ func TestALongAIReasonIsShortenedNotRefused(t *testing.T) {
 		t.Fatalf("huge %d %v", len([]rune(huge.ReasonFull)), err)
 	}
 }
+
+func TestSelfApprovalWhenAllowedIsMarked(t *testing.T) {
+	e := newEnv(t)
+	e.module.AllowSelfApproval(true)
+	alice := e.login("alice", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	if todo := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=todo", "", alice); todo["total"] != 1.0 ||
+		todo["items"].([]any)[0].(map[string]any)["can_decide"] != true || todo["items"].([]any)[0].(map[string]any)["no_approver"] != false {
+		t.Fatalf("alice's todo %v", todo)
+	}
+	approved := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, alice)
+	if approved["status"] != "approved" || approved["self_approval"] != true {
+		t.Fatalf("approved %v", approved)
+	}
+	if detail := e.auditDetailOf("action.approve"); detail["self_approval"] != true {
+		t.Fatalf("audit %v", detail)
+	}
+}

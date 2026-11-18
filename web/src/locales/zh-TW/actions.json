@@ -165,6 +165,7 @@
     "cancelledDisabled": "發起人帳號已停用，申請作廢",
     "approvedBy": "{{name}} 批准",
     "rejectedBy": "{{name}} 拒絕",
+    "selfDecided": "{{name}}（自批）",
     "queued": "排隊等待執行",
     "running": "執行中",
     "skipped": "未執行",

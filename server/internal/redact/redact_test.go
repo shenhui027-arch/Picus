@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -309,5 +310,16 @@ func TestRedactsReviewRoundThree(t *testing.T) {
 		if got, n := Default().Redact(in); got != in || n != 0 {
 			t.Errorf("%q became %q (%d)", in, got, n)
 		}
+	}
+}
+
+// A credential key holding a list or an object is masked whole, not only its first value.
+func TestMasksCredentialCollections(t *testing.T) {
+	got, n := Default().Redact(`{"service":"db","credentials":["first-1","second-2"],"auth":{"user":"u","note":"third-3"},"empty":[]}`)
+	if strings.Contains(got, "first-1") || strings.Contains(got, "second-2") || strings.Contains(got, "third-3") || n != 2 {
+		t.Fatalf("%q: %d", got, n)
+	}
+	if !strings.Contains(got, `"service":"db"`) || !json.Valid([]byte(got)) {
+		t.Fatalf("too much was changed: %q", got)
 	}
 }

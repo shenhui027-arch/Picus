@@ -73,7 +73,7 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		m.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusCreated, forUser(req, user, time.Now()))
+	httpapi.WriteJSON(w, http.StatusCreated, m.forUser(req, user, time.Now()))
 }
 
 func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -98,7 +98,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 	}
 	pageSize = min(pageSize, 100)
 	items, counts, err := listRequests(r.Context(), m.pool, listFilter{
-		scope: scope, username: user.Username, userID: user.ID, canDecide: user.Can("operator"), limit: pageSize, offset: (page - 1) * pageSize,
+		scope: scope, username: user.Username, userID: user.ID, canDecide: user.Can("operator"), selfApproval: m.selfApproval, limit: pageSize, offset: (page - 1) * pageSize,
 	})
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -107,7 +107,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 	now := time.Now()
 	m.markNoApprover(r.Context(), items, now)
 	for i := range items {
-		items[i] = forUser(items[i], user, now)
+		items[i] = m.forUser(items[i], user, now)
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": counts.total, "todo_count": counts.todo, "waiting_count": counts.waiting})
 }
@@ -129,7 +129,7 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	now := time.Now()
 	one := []Request{req}
 	m.markNoApprover(r.Context(), one, now)
-	httpapi.WriteJSON(w, http.StatusOK, forUser(one[0], user, now))
+	httpapi.WriteJSON(w, http.StatusOK, m.forUser(one[0], user, now))
 }
 
 func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.User, approve bool) {
@@ -160,7 +160,7 @@ func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 		m.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, forUser(req, user, time.Now()))
+	httpapi.WriteJSON(w, http.StatusOK, m.forUser(req, user, time.Now()))
 }
 
 func (m *Module) cancelHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -173,7 +173,7 @@ func (m *Module) cancelHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 		m.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, forUser(req, user, time.Now()))
+	httpapi.WriteJSON(w, http.StatusOK, m.forUser(req, user, time.Now()))
 }
 
 // writeError answers with a refusal's code, or 500 for anything else.

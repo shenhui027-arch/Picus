@@ -18,6 +18,7 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/llm"
 	"picus/internal/llm/catalog"
+	"picus/internal/redact"
 )
 
 // Compacting a long conversation. A reply is sent the whole conversation so far; when that request
@@ -366,7 +367,8 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 			}
 			c, err := m.compact(ctx, user, t.conversation.ID, in, system, specs, previous, turns[:cut], before)
 			if err != nil {
-				m.log.Warn("compact assistant conversation", "conversation", t.conversation.ID, "error", err)
+				text, _ := redact.String(err.Error())
+				m.log.Warn("compact assistant conversation", "conversation", t.conversation.ID, "error", text)
 				failed = true
 			} else {
 				previous, turns = c, turns[cut:]
@@ -747,7 +749,8 @@ func (m *Module) compactByHand(w http.ResponseWriter, r *http.Request, user auth
 	case errors.Is(err, errNothingToCompact):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.nothing_to_compact", "没有可压缩的较早对话")
 	case errors.Is(err, errSummaryFailed):
-		m.log.Warn("compact assistant conversation", "conversation", id, "error", err)
+		text, _ := redact.String(err.Error())
+		m.log.Warn("compact assistant conversation", "conversation", id, "error", text)
 		httpapi.WriteErrorCode(w, http.StatusBadGateway, "assistant.compact_failed", "模型没有写出可用的摘要，请稍后再试")
 	case m.failed(w, r, err):
 	default:

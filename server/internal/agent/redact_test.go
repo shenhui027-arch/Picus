@@ -23,7 +23,7 @@ func TestToolResultsAreRedacted(t *testing.T) {
 		Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
 			return ToolResult{}, &UserError{Message: "登录失败：password=s3cret 不对"}
 		}}
-	model := script(use("", call("read_config", `{}`)), use("", call("login", `{}`)), say("好了"))
+	model := script(use("", call("read_config", `{}`)), use("", call("login", `{"user":"ops","password":"argpw-1"}`)), say("好了"))
 	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{leaky, failing},
 		History: []llm.Message{{Role: llm.RoleUser, Text: "我的 password=mine 是什么"}}})
 	third := model.request(t, 2)
@@ -42,12 +42,12 @@ func TestToolResultsAreRedacted(t *testing.T) {
 	for _, s := range steps(t, e, res.RunID) {
 		if s.Kind == StepTool {
 			counts[s.Name] = s.Redacted
-			if strings.Contains(s.Result+s.Error, "hunter2") || strings.Contains(s.Result+s.Error, "s3cret") {
+			if strings.Contains(s.Result+s.Error+string(s.Arguments), "hunter2") || strings.Contains(s.Result+s.Error+string(s.Arguments), "s3cret") || strings.Contains(string(s.Arguments), "argpw-1") {
 				t.Fatalf("a secret was stored: %+v", s)
 			}
 		}
 	}
-	if counts["read_config"] != 2 || counts["login"] != 1 {
+	if counts["read_config"] != 2 || counts["login"] != 2 {
 		t.Fatalf("redacted counts %v", counts)
 	}
 	// A redactor of its own: nothing built in, so nothing masked.

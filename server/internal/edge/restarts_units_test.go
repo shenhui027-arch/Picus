@@ -61,3 +61,26 @@ func TestUnitPropertiesFirstStartAndUnloaded(t *testing.T) {
 		t.Fatalf("started again after being unloaded: %+v", r)
 	}
 }
+
+// Only a unit whose file is gone counts as deleted: a unit that fails to load is still there.
+func TestUnitLoadMissing(t *testing.T) {
+	for _, c := range []struct {
+		state, loadError string
+		want             bool
+	}{
+		{"not-found", `org.freedesktop.DBus.Error.FileNotFound "No such file or directory"`, true},
+		{"not-found", `""`, true},
+		{"not-found", `org.freedesktop.systemd1.LoadFailed "Too many levels of symbolic links"`, false},
+		{"error", `org.freedesktop.systemd1.LoadFailed "Invalid argument"`, false},
+		{"bad-setting", `org.freedesktop.systemd1.BadUnitSetting "Unit has a bad unit file setting."`, false},
+		{"masked", `org.freedesktop.systemd1.UnitMasked "Unit app.service is masked."`, false},
+		{"loaded", `""`, false},
+	} {
+		if got := unitLoadMissing(c.state, c.loadError, ""); got != c.want {
+			t.Errorf("%s %s: %v", c.state, c.loadError, got)
+		}
+	}
+	if unitLoadMissing("not-found", `""`, "/etc") {
+		t.Error("a unit file that still exists is not deleted")
+	}
+}
