@@ -107,23 +107,55 @@ func (in Input) normalized() Input {
 	return in
 }
 
-// validate checks a normalized input; the message is fit to show to people.
+type inputProblem struct {
+	Code    string
+	Message string
+	Params  map[string]any
+}
+
+func (p *inputProblem) Error() string { return p.Message }
+
+// validate checks a normalized input and returns an *inputProblem on failure.
 func (in Input) validate() error {
 	switch {
 	case in.Name == "" || utf8.RuneCountInString(in.Name) > maxName:
-		return fmt.Errorf("技能名称不能为空，且不超过 %d 个字", maxName)
+		return &inputProblem{
+			Code:    "skills.invalid_name",
+			Message: fmt.Sprintf("技能名称不能为空，且不超过 %d 个字", maxName),
+			Params:  map[string]any{"max": maxName},
+		}
 	case in.Description == "" || utf8.RuneCountInString(in.Description) > maxDescription:
-		return fmt.Errorf("一句话说明不能为空，且不超过 %d 个字", maxDescription)
+		return &inputProblem{
+			Code:    "skills.invalid_description",
+			Message: fmt.Sprintf("一句话说明不能为空，且不超过 %d 个字", maxDescription),
+			Params:  map[string]any{"max": maxDescription},
+		}
 	case utf8.RuneCountInString(in.Category) > maxCategory:
-		return fmt.Errorf("分类不超过 %d 个字", maxCategory)
+		return &inputProblem{
+			Code:    "skills.invalid_category",
+			Message: fmt.Sprintf("分类不超过 %d 个字", maxCategory),
+			Params:  map[string]any{"max": maxCategory},
+		}
 	case in.Instructions == "" || utf8.RuneCountInString(in.Instructions) > maxInstructions:
-		return fmt.Errorf("步骤正文不能为空，且不超过 %d 个字符", maxInstructions)
+		return &inputProblem{
+			Code:    "skills.invalid_instructions",
+			Message: fmt.Sprintf("步骤正文不能为空，且不超过 %d 个字符", maxInstructions),
+			Params:  map[string]any{"max": maxInstructions},
+		}
 	case len(in.Tools) > maxTools:
-		return fmt.Errorf("建议使用的工具最多 %d 个", maxTools)
+		return &inputProblem{
+			Code:    "skills.too_many_tools",
+			Message: fmt.Sprintf("建议使用的工具最多 %d 个", maxTools),
+			Params:  map[string]any{"max": maxTools},
+		}
 	}
 	for _, tool := range in.Tools {
 		if !toolNamePattern.MatchString(tool) {
-			return fmt.Errorf("工具名「%s」不合法：只能含字母、数字、下划线和连字符，1 到 64 个字符", tool)
+			return &inputProblem{
+				Code:    "skills.invalid_tool_name",
+				Message: fmt.Sprintf("工具名「%s」不合法：只能含字母、数字、下划线和连字符，1 到 64 个字符", tool),
+				Params:  map[string]any{"tool": tool, "max": 64},
+			}
 		}
 	}
 	return nil
@@ -332,9 +364,11 @@ func (m *Module) copySkill(ctx context.Context, user auth.User, id int64) (int64
 
 // importResult is the outcome for one imported skill.
 type importResult struct {
-	Name   string `json:"name"`
-	Status string `json:"status"` // "created" or "skipped"
-	Reason string `json:"reason"`
+	Name   string         `json:"name"`
+	Status string         `json:"status"` // "created" or "skipped"
+	Reason string         `json:"reason"`
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 // importSkills creates what can be created and says why the rest was skipped. It is one
@@ -347,13 +381,15 @@ func (m *Module) importSkills(ctx context.Context, user auth.User, items []Input
 			in := raw.normalized()
 			result := importResult{Name: in.Name, Status: "skipped"}
 			if err := in.validate(); err != nil {
-				result.Reason = err.Error()
+				problem := err.(*inputProblem)
+				result.Code, result.Reason, result.Params = problem.Code, problem.Message, problem.Params
 				results = append(results, result)
 				continue
 			}
 			id, err := insert(ctx, tx, in, ownerOf(user))
 			switch {
 			case errors.Is(err, errNameTaken):
+				result.Code = "skills.name_taken"
 				result.Reason = "已有同名技能，没有覆盖"
 			case err != nil:
 				return err

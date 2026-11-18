@@ -53,7 +53,9 @@
     "remove": "Remove this entry",
     "newTime": "Time of the new entry",
     "newText": "Add an entry",
-    "add": "Add"
+    "add": "Add",
+    "omitted": "({{count}} entries left out)",
+    "truncated": "(cut short)"
   },
   "items": {
     "empty": "No follow-ups",

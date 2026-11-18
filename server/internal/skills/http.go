@@ -57,7 +57,8 @@ func readInput(w http.ResponseWriter, r *http.Request) (Input, bool) {
 	}
 	in = in.normalized()
 	if err := in.validate(); err != nil {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", err.Error())
+		problem := err.(*inputProblem)
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, problem.Code, problem.Message, problem.Params)
 		return in, false
 	}
 	return in, true
@@ -140,7 +141,7 @@ func (m *Module) export(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		for _, part := range strings.Split(raw, ",") {
 			id, parseErr := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
 			if parseErr != nil || id <= 0 {
-				httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", "ids 必须是逗号分隔的技能编号")
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid_ids", "ids 必须是逗号分隔的技能编号")
 				return
 			}
 			ids = append(ids, id)
@@ -170,10 +171,11 @@ func (m *Module) importHandler(w http.ResponseWriter, r *http.Request, user auth
 	}
 	switch {
 	case file.Version != exportVersion:
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", "不认识这个文件的版本，请使用 Picus 导出的技能文件")
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "skills.import_version_unsupported", "不认识这个文件的版本，请使用 Picus 导出的技能文件",
+			map[string]any{"expected": exportVersion})
 		return
 	case len(file.Skills) == 0:
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", "文件里没有技能")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.import_empty", "文件里没有技能")
 		return
 	}
 	results, err := m.importSkills(r.Context(), user, file.Skills)

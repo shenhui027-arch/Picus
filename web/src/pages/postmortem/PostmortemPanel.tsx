@@ -45,7 +45,7 @@ function toEditable(form: Form | Editable): Editable {
   return {
     summary: form.summary,
     services: form.services,
-    timeline: [...form.timeline].sort(byTime).map(({ at, text }) => ({ at, text })),
+    timeline: [...form.timeline].sort(byTime).map(({ at, text, actor, truncated, omitted }) => ({ at, text, actor, truncated, omitted })),
     root_cause: form.root_cause,
     lessons: form.lessons,
     action_items: form.action_items.filter(item => item.text.trim() || item.owner.trim()).map(({ text, owner, status }) => ({ text: text.trim(), owner: owner.trim(), status })),
@@ -148,7 +148,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
 
   const aiOn = (field: AiField) => !confirmed && form.ai_fields.includes(field);
   const hasText = aiFieldNames.some(field => form[field].trim() !== '');
-  const blankLine = form.timeline.some(item => !item.text.trim());
+  const blankLine = form.timeline.some(item => !item.omitted && !item.text.trim());
   const blankItem = form.action_items.some(item => !item.text.trim() && item.owner.trim() !== '');
   const rootCauseMissing = !form.root_cause.trim();
   const saveReason = blankLine ? t('reason.blankLine') : blankItem ? t('reason.blankItem') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;

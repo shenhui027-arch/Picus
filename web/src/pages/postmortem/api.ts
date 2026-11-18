@@ -7,6 +7,12 @@ export type AiField = 'summary' | 'root_cause' | 'lessons';
 export interface TimelineItem {
   at: string;
   text: string;
+  /** Who wrote the line, kept apart from its text. */
+  actor?: string;
+  /** The text was cut to fit. */
+  truncated?: boolean;
+  /** A placeholder for this many lines left out of a long history; it has no text. */
+  omitted?: number;
 }
 
 export interface ActionItem {

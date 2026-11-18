@@ -54,7 +54,18 @@ func caseDocument(p Postmortem, inc incidents.Incident, impact Impact, d Disposa
 		b.WriteString(missing + "\n")
 	}
 	for _, t := range p.Timeline {
-		fmt.Fprintf(&b, "- %s %s\n", at(t.At), line(t.Text))
+		if t.Omitted > 0 {
+			fmt.Fprintf(&b, "- %s （省略 %d 条）\n", at(t.At), t.Omitted)
+			continue
+		}
+		text := line(t.Text)
+		if t.Actor != "" {
+			text = line(t.Actor) + "：" + text
+		}
+		if t.Truncated {
+			text += "…（已截断）"
+		}
+		fmt.Fprintf(&b, "- %s %s\n", at(t.At), text)
 	}
 	b.WriteString("\n## 后续改进\n\n")
 	if len(p.ActionItems) == 0 {

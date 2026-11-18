@@ -212,6 +212,10 @@ func (e *openAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 func embedHTTPFailure(resp *http.Response, raw []byte, tooLarge bool, key string, texts ...string) *EmbedError {
 	detail := "response exceeded the size limit"
 	if !tooLarge {
+		// A short configured credential still needs to be masked in diagnostics.
+		if key != "" && len(key) < minMaskedKey {
+			texts = append([]string{key}, texts...)
+		}
 		detail = providerMessage(string(raw), key, texts...)
 	}
 	failure := &EmbedError{Kind: EmbedRejected, Status: resp.StatusCode, Detail: detail}
