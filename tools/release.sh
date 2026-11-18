@@ -93,6 +93,11 @@ else
   [ -z "${GOPROXY:-}" ] || compile_args+=(--build-arg GOPROXY="$GOPROXY")
   "${edge_build[@]}" "${compile_args[@]}" --target edge-binaries --platform "linux/$ARCH" \
     -o "type=local,dest=$EDGE_FILES" "$EDGE_CONTEXT"
+  # The export pins every mtime to SOURCE_DATE_EPOCH, and BuildKit resends a build-context file only
+  # when its size or mtime changed. A new binary of the same size (1.0.1 -> 1.0.2) would then be
+  # replaced by the builder's stale copy, so give the files a fresh mtime; rewrite-timestamp keeps
+  # the image layers reproducible.
+  find "$EDGE_FILES" -type f -exec touch {} +
 fi
 
 file_digest() {
@@ -166,6 +171,14 @@ printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
 build_args=(--build-arg VERSION="$V" --build-context "edge-binaries=$EDGE_FILES")
 [ -z "${GOPROXY:-}" ] || build_args+=(--build-arg GOPROXY="$GOPROXY")
 docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "${build_args[@]}" -t "picus/picus:$V" .
+# The platform hands these binaries to hosts; refuse a package whose image carries other ones.
+image_box=$(docker create "picus/picus:$V")
+for edge_arch in amd64 arm64; do
+  shipped=$(docker cp "$image_box:/usr/local/share/picus/edge/picus-edge-linux-$edge_arch" - | tar -xO | sha256sum)
+  built=$(sha256sum < "$EDGE_BINARIES/picus-edge-linux-$edge_arch")
+  [ "${shipped%% *}" = "${built%% *}" ] || { docker rm "$image_box" > /dev/null; echo "平台镜像里的 Edge $edge_arch 二进制与本次构建不符。" >&2; exit 1; }
+done
+docker rm "$image_box" > /dev/null
 
 NAME=picus-$V-linux-$ARCH
 OUT=$WORK/$NAME
