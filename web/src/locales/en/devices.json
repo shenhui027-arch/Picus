@@ -419,7 +419,6 @@
     "upgrade": "{{version}} available",
     "upgradeHint": "The platform recommends Edge {{version}}. Upgrading the Edge leaves the platform alone; see the Edge upgrade section of the deployment guide.",
     "host": "Host",
-    "noSystemd": "no systemd",
     "capabilities": "Capabilities",
     "listSep": ", ",
     "cap": {

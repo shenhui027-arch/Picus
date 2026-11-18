@@ -419,7 +419,6 @@
     "upgrade": "可升級到 {{version}}",
     "upgradeHint": "平台推薦 Edge {{version}}。升級 Edge 不影響平台，見部署文件的 Edge 升級一節。",
     "host": "主機",
-    "noSystemd": "無 systemd",
     "capabilities": "能力",
     "listSep": "、",
     "cap": {

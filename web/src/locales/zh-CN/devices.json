@@ -419,7 +419,6 @@
     "upgrade": "可升级到 {{version}}",
     "upgradeHint": "平台推荐 Edge {{version}}。升级 Edge 不影响平台，见部署文档的 Edge 升级一节。",
     "host": "主机",
-    "noSystemd": "无 systemd",
     "capabilities": "能力",
     "listSep": "、",
     "cap": {

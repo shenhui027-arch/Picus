@@ -191,30 +191,40 @@ export function RemoveDevice({ device, onRemoved }: { device: Device; onRemoved:
 
 type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean; /** Granted, but the machine cannot do it now. */ unavailable?: string; extra?: ReactNode };
 
-/** Whether release a is newer than b, both x.y.z; anything else never is. */
+/** Whether release a is newer than b, comparing x.y.z (a pre-release suffix is ignored); anything else never is. */
 function newerRelease(a: string, b: string) {
-  const parse = (v: string) => (/^\d+\.\d+\.\d+$/.test(v) ? v.split('.').map(Number) : null);
+  const parse = (v: string) => /^(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number) ?? null;
   const x = parse(a), y = parse(b);
   if (!x || !y) return false;
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
   return false;
 }
 
-/** The capabilities that are not fully there, each with why; the ones that work in one quiet line. Ungranted ones are the grant rows' business. */
+/** Shown by the grant rows above, with their own state: not repeated here. */
+const grantRowCaps = new Set(['terminal', 'file.upload', 'file.download', 'action', 'containers']);
+
+/**
+ * What the machine lets the Edge do beyond the grant rows: what works in one quiet line, what does not with why.
+ * Not granted and not applicable are left out: the grant rows and the host line already say so.
+ */
 function Capabilities({ items }: { items: DeviceCapability[] }) {
   const { t } = useTranslation('devices', { keyPrefix: 'grants' });
-  const shown = items.filter((c) => c.reason !== 'not_granted');
+  const name = (c: DeviceCapability) => t(`cap.${c.name}`, { defaultValue: c.name });
+  const shown = items.filter((c) => !grantRowCaps.has(c.name) && c.reason !== 'not_granted' && c.reason !== 'not_applicable');
   const working = shown.filter((c) => c.state === 'ok');
   return (
     <>
-      {shown.filter((c) => c.state !== 'ok').map((c) => (
-        <Tooltip key={c.name} content={c.detail || t(`reason.${c.reason}`)}>
-          <span tabIndex={0} className="rounded-sm outline-offset-2">
-            <Badge tone={c.state === 'unavailable' && c.reason !== 'not_applicable' ? 'bad' : 'warn'}>{t(`cap.${c.name}`)} · {t(`reason.${c.reason}`)}</Badge>
-          </span>
-        </Tooltip>
-      ))}
-      {working.length > 0 && <span className="text-xs text-muted">{working.map((c) => t(`cap.${c.name}`)).join(t('listSep'))}</span>}
+      {shown.filter((c) => c.state !== 'ok').map((c) => {
+        const badge = (
+          <Badge tone="warn">{name(c)}{c.reason && ` · ${t(`reason.${c.reason}`, { defaultValue: c.reason })}`}</Badge>
+        );
+        return c.detail ? (
+          <Tooltip key={c.name} content={c.detail}>
+            <span tabIndex={0} className="rounded-sm outline-offset-2">{badge}</span>
+          </Tooltip>
+        ) : <span key={c.name}>{badge}</span>;
+      })}
+      {working.length > 0 && <span className="text-xs text-muted">{working.map(name).join(t('listSep'))}</span>}
     </>
   );
 }
@@ -229,9 +239,9 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
   const recommended = useDevices().data?.recommended_edge ?? '';
   const { scope, terminal, containers, capabilities, host } = device.facts;
   const link = device.edge_link;
-  const upgrade = !!device.edge_version && newerRelease(recommended, device.edge_version);
+  const upgrade = !!device.edge_version && link?.status !== 'edge_outdated' && newerRelease(recommended, device.edge_version);
   const hostLine = host && [
-    host.systemd_version ? `systemd ${host.systemd_version}` : t('noSystemd'),
+    host.systemd_version ? `systemd ${host.systemd_version}` : '',
     host.cgroup ? `cgroup v${host.cgroup}` : '',
     host.selinux ? `SELinux ${host.selinux}` : '',
     host.apparmor ? 'AppArmor' : '',
@@ -269,7 +279,11 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
         <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {device.edge_version ? <span className="font-mono text-xs">{device.edge_version}</span> : <span className="text-dim">{t('unknown')}</span>}
           {link && <span className="text-xs tabular-nums text-muted">{t('protocol', { n: link.protocol || '—' })}</span>}
-          {link?.status === 'edge_outdated' && <Badge tone="bad">{t('edgeOutdated')}</Badge>}
+          {link?.status === 'edge_outdated' && (recommended ? (
+            <Tooltip content={t('upgradeHint', { version: recommended })}>
+              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="bad">{t('edgeOutdated')}</Badge></span>
+            </Tooltip>
+          ) : <Badge tone="bad">{t('edgeOutdated')}</Badge>)}
           {link?.status === 'server_outdated' && <Badge tone="warn">{t('serverOutdated')}</Badge>}
           {upgrade && (
             <Tooltip content={t('upgradeHint', { version: recommended })}>
