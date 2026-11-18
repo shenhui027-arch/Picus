@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
-import { Ago, AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
+import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, toast } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
@@ -24,7 +24,14 @@ type Locate = (id: number, hint: { kind: NodeKind }) => void;
 function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; onSelect: Locate }) {
   const { t } = useTranslation('topology');
   if (impact.isPending) return <p className="text-[13px] text-muted">{t('panel.impactLoading')}</p>;
-  if (!impact.data) return <p role="alert" className="text-[13px] text-bad">{t('panel.impactFailed', { message: impact.error?.message ?? '' })}</p>;
+  if (!impact.data) {
+    return (
+      <div role="alert" className="flex flex-col items-start gap-2">
+        <p className="text-[13px] text-bad">{t('panel.impactFailed', { message: impact.error?.message ?? '' })}</p>
+        <Button size="sm" onClick={() => void impact.refetch()}>{t('state.retry')}</Button>
+      </div>
+    );
+  }
   const items = impact.data.items ?? [];
   return (
     <>
@@ -96,18 +103,22 @@ function DeleteNode({ id, name, onDeleted }: { id: number; name: string; onDelet
   const remove = useDeleteNode();
   const [open, setOpen] = useState(false);
   return (
-    <Dialog open={open} onOpenChange={next => { if (!remove.isPending) setOpen(next); }}>
-      <Button variant="ghost" onClick={() => setOpen(true)}>{t('panel.delete')}</Button>
-      <DialogContent size="sm" title={t('panel.deleteTitle', { name })} description={t('panel.deleteConfirm')}>
-        {remove.isError && <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad">{remove.error.message}</p>}
-        <DialogFooter>
-          <Button disabled={remove.isPending} onClick={() => setOpen(false)}>{t('panel.cancel')}</Button>
-          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(id, { onSuccess: () => { setOpen(false); onDeleted(); } })}>
-            {t(remove.isPending ? 'panel.deleting' : 'panel.confirmDelete')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <>
+      <Button variant="danger" onClick={() => setOpen(true)}>{t('panel.delete')}</Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={next => { if (!remove.isPending) setOpen(next); }}
+        title={t('panel.deleteTitle', { name })}
+        confirm={t('panel.confirmDelete')}
+        pending={remove.isPending}
+        onConfirm={() => remove.mutate(id, {
+          onSuccess: () => { setOpen(false); onDeleted(); },
+          onError: error => toast({ title: error.message, tone: 'bad' }),
+        })}
+      >
+        {t('panel.deleteConfirm')}
+      </ConfirmDialog>
+    </>
   );
 }
 
@@ -289,7 +300,7 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
 
 /** With nothing selected: how discovery is doing. */
 function Overview({ isAdmin }: { isAdmin: boolean }) {
-  const { t } = useTranslation('topology');
+  const { t } = useTranslation(['topology', 'telemetry']);
   const discovery = useDiscovery();
   const timezone = useTimezone();
   return (
@@ -299,7 +310,12 @@ function Overview({ isAdmin }: { isAdmin: boolean }) {
         {isAdmin && <Link to="/settings/discovery" className="text-xs font-normal text-accent-fg hover:underline">{t('panel.configure')}</Link>}
       </h3>
       {discovery.isPending && <p className="text-[13px] text-muted">{t('panel.discoveryLoading')}</p>}
-      {discovery.isError && <p role="alert" className="text-[13px] text-bad">{t('panel.discoveryFailed', { message: discovery.error.message })}</p>}
+      {discovery.isError && (
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p className="text-[13px] text-bad">{t('panel.discoveryFailed', { message: discovery.error.message })}</p>
+          <Button size="sm" onClick={() => void discovery.refetch()}>{t('state.retry')}</Button>
+        </div>
+      )}
       {discovery.data && <DiscoverySummary discovery={discovery.data} timezone={timezone} />}
     </div>
   );
@@ -324,7 +340,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
   // The content fades in whenever the panel switches between overview, a node and a box selection.
   const mode = selectedId !== null ? `node-${selectedId}-${detail.data ? 'ready' : 'waiting'}` : boxSelected.length > 0 ? 'box' : 'overview';
   return (
-    <aside aria-label={t('panel.label')} className="w-full shrink-0 overflow-y-auto border-t border-panel-2 bg-sidebar lg:w-[320px] lg:border-l lg:border-t-0">
+    <aside aria-label={t('panel.label')} className="w-full shrink-0 border-t border-panel-2 bg-sidebar lg:w-[320px] lg:overflow-y-auto lg:border-l lg:border-t-0">
       <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
         {selectedId === null && boxSelected.length > 0 && <Selection nodes={boxSelected} onSelect={onSelect} onClear={onClearBox} />}
         {selectedId === null && boxSelected.length === 0 && <Overview isAdmin={isAdmin} />}
@@ -362,7 +378,7 @@ function PresenceLine({ node }: { node: TopoNode }) {
 }
 
 const changeTone: Record<string, string> = {
-  online: 'bg-ok', disconnected: 'bg-warn', unknown: 'bg-dim', known_offline: 'bg-line-strong', removed: 'bg-bad',
+  online: 'bg-ok', disconnected: 'bg-warn', unknown: 'bg-dim', known_offline: 'bg-dim', removed: 'bg-bad',
 };
 
 /** The node's presence over time, and its relations': the latest few, newest first. */

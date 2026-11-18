@@ -54,14 +54,14 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
   const openHint = full ? t('bar.full', { max: maxShells }) : undefined;
 
   return (
-    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-panel-2 bg-panel pl-1.5 pr-2">
+    <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-panel-2 bg-panel pl-1.5 pr-2 [scrollbar-width:none]">
       <Tooltip content={t('bar.back')}>
         <Link to="/terminal" aria-label={t('bar.back')} className="motion-fast grid size-7 shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg">
           <ArrowLeft size={15} aria-hidden />
         </Link>
       </Tooltip>
-      <span className="flex min-w-0 items-center gap-2 pl-1">
-        <span aria-hidden className={cx('size-2 shrink-0 rounded-full motion-base transition-colors', over ? 'bg-line-strong' : 'bg-ok')} />
+      <span className="flex min-w-[6rem] max-w-[14rem] items-center gap-2 pl-1 sm:min-w-0 sm:max-w-none">
+        <span aria-hidden className={cx('size-2 shrink-0 rounded-full motion-base transition-colors', over ? 'bg-dim' : 'bg-ok')} />
         <span className="truncate font-mono text-xs font-medium" title={win.device_name}>{win.device_name}</span>
       </span>
       {win.privileged ? (
@@ -76,7 +76,7 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
       <Separator />
       <RecordingMark recorded={win.recorded} />
 
-      <span className="flex-1" />
+      <span className="min-w-2 flex-1" />
 
       <Countdown expiresAt={win.expires_at} over={over} />
       <Tooltip content={t('bar.shellsHint', { max: maxShells })}>

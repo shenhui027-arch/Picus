@@ -14,7 +14,7 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof Primi
     <Primitive.Trigger
       {...props}
       className={cx(
-        'inline-flex min-h-[34px] items-center gap-1.5 border-b-2 border-transparent px-3 text-muted hover:text-fg disabled:cursor-not-allowed disabled:opacity-60 data-[state=active]:border-accent-fg data-[state=active]:font-semibold data-[state=active]:text-fg',
+        'motion-fast inline-flex min-h-[34px] items-center gap-1.5 border-b-2 border-transparent px-3 text-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-60 data-[state=active]:border-accent-fg data-[state=active]:font-semibold data-[state=active]:text-fg',
         className,
       )}
     />

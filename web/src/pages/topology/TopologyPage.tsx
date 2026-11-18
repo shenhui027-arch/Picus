@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, ToggleChips, WarningBanner } from '../../ui';
+import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
 import { TopologyCanvas } from './Canvas';
-import { codeText, formatAge, siteTime } from './format';
+import { codeText, formatAge, siteTime, warningDetail } from './format';
 import { goneState, kindLayer, layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
 import { NodePanel } from './NodePanel';
@@ -15,11 +15,31 @@ import { OfflinePanel } from './OfflinePanel';
 import { RestartMarks } from '../restarts/RestartMark';
 import { viewGraph, viewShows, type ViewMode } from './view';
 
-const chipBase = 'motion-fast min-h-[30px] whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors';
+const chipBase = 'motion-fast inline-flex h-8 items-center whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors';
 const chipOn = `${chipBase} border-accent bg-accent-soft text-accent-text`;
 const chipOff = `${chipBase} border-line-strong text-muted hover:text-fg`;
-const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const allApps = 'all';
+
+function ViewSwitch({ value, onChange, label, options }: { value: ViewMode; onChange: (value: ViewMode) => void; label: string; options: { value: ViewMode; label: string }[] }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="mr-1 inline-flex h-8 items-center gap-0.5 rounded-lg border border-line bg-panel p-0.5">
+      {options.map(option => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={`motion-fast h-full whitespace-nowrap rounded-md px-2.5 text-[13px] transition-colors ${
+            value === option.value ? 'bg-panel-2 font-medium text-fg shadow-[inset_0_0_0_1px_var(--color-line-strong)]' : 'text-muted hover:text-fg'
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** The type chips that make sense in the call flow. */
 const flowChips = typeChips.filter(chip => chip.kinds.some(kind => viewShows('flow', kind)));
@@ -51,7 +71,7 @@ function FilterSwitch({ label, checked, onChange, title }: { label: string; chec
  * ?scope=all to look past it), ?collapsed=<layer,layer> and ?node=<selected node id>.
  */
 export function TopologyPage() {
-  const { t } = useTranslation('topology');
+  const { t } = useTranslation(['topology', 'telemetry']);
   const [params, setParams] = useSearchParams();
   const me = useMe();
   const timezone = useTimezone();
@@ -277,37 +297,40 @@ export function TopologyPage() {
       className="topo-pop motion-fast inline-flex h-[30px] items-center gap-2 rounded-full border border-line-strong px-3 text-[13px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
       data-shown="true"
     >
-      <span aria-hidden className="size-1.5 rounded-full bg-line-strong" />
+      <span aria-hidden className="size-1.5 rounded-full bg-dim" />
       {t('offline.entryKnown', { count: knownOffline })}
     </button>
   ));
   const incidentUnmatched = incidentScope && data?.incident && (data.incident.matched ?? []).length === 0 ? data.incident : null;
   const warnings = data?.warnings ?? [];
+  const hasCanvas = !!data && visible.nodes.length > 0;
 
   return (
-    <div className="flex h-full min-h-[640px] flex-col">
+    <div className="flex min-h-full flex-col lg:h-full lg:min-h-[640px]">
       <header className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
         <PageHeader
           title={t('page.title')}
           actions={
             <>
               {offlineEntry}
-              {discoveryLine}
-              {/* Changing the topology is for operators and admins; a viewer gets no buttons that would only be refused. */}
-              {canOperate && <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>}
+              {(discoveryLine || canOperate) && (
+                <span className="inline-flex flex-wrap items-center gap-2.5">
+                  {discoveryLine}
+                  {/* Changing the topology is for operators and admins; a viewer gets no buttons that would only be refused. */}
+                  {canOperate && <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>}
+                </span>
+              )}
               {canOperate && <Button variant="primary" onClick={() => setCreating(true)}>{t('page.newNode')}</Button>}
             </>
           }
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          <ToggleChips<ViewMode>
-            single
-            aria-label={t('view.label')}
+          <ViewSwitch
+            label={t('view.label')}
             options={[{ value: 'flow', label: t('view.flow') }, { value: 'infra', label: t('view.infra') }]}
-            value={[mode]}
-            onChange={([value]) => setMode(value)}
-            className="mr-1"
+            value={mode}
+            onChange={setMode}
           />
           <Select value={app ? String(app) : allApps} onValueChange={value => setFilter('app', value === allApps ? null : value)}>
             <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
@@ -349,13 +372,13 @@ export function TopologyPage() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <section aria-label={t('canvas.label')} className="flex min-h-[480px] min-w-0 flex-1 flex-col">
+      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+        <section aria-label={t('canvas.label')} className={`flex min-w-0 flex-1 flex-col ${hasCanvas ? 'min-h-[420px] lg:min-h-0' : ''}`}>
           {data && (graph.isError || warnings.length > 0 || incidentUnmatched) && (
             <div className="flex flex-col gap-2 px-7 pt-3">
               {graph.isError && <WarningBanner title={t('state.refreshFailed')}>{graph.error.message}</WarningBanner>}
               {warnings.map((warning, index) => (
-                <WarningBanner key={index} title={warningTitle(warning)}>{typeof warning.params?.detail === 'string' ? warning.params.detail : undefined}</WarningBanner>
+                <WarningBanner key={index} title={warningTitle(warning)}>{warningDetail(warning)}</WarningBanner>
               ))}
               {incidentUnmatched && (
                 <WarningBanner title={t(incidentUnmatched.reason === 'not_found' ? 'warning.incidentNotFound' : 'warning.incidentNoMatch', { id: incidentUnmatched.id })}>
@@ -364,28 +387,36 @@ export function TopologyPage() {
               )}
             </div>
           )}
-          <div className="relative min-h-0 flex-1">
+          <div className={`relative flex-1 ${hasCanvas ? 'min-h-[420px] lg:min-h-0' : 'px-3'}`}>
             {graph.isPending && <EmptyState title={t('state.loading')} />}
             {graph.isError && !data && (
               <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void graph.refetch()}>{t('state.retry')}</Button>}>{graph.error.message}</EmptyState>
             )}
-            {data && data.total_nodes === 0 && (
+            {data && data.total_nodes === 0 && (!data.discovery.last_finished_at ? (
+              <EmptyState
+                title={t('state.neverScannedTitle')}
+                action={canOperate ? <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'state.scanNow')}</Button> : undefined}
+              />
+            ) : (
               <EmptyState
                 title={t('state.emptyTitle')}
-                action={isAdmin && (
-                  <span className="flex gap-2">
-                    <Link to="/settings/edge" className={linkButton}>{t('state.emptyEdgeLink')}</Link>
-                    <Link to="/settings/discovery" className={linkButton}>{t('state.emptySnmpLink')}</Link>
+                action={(
+                  <span className="flex flex-wrap items-center gap-2">
+                    {isAdmin && (
+                      <>
+                        <Link to="/settings/edge" className={buttonClass()}>{t('state.emptyEdgeLink')}</Link>
+                        <Link to="/settings/discovery" className={buttonClass()}>{t('state.emptySnmpLink')}</Link>
+                      </>
+                    )}
+                    <InfoTip>{t('state.emptyHelp')}</InfoTip>
                   </span>
                 )}
-              >
-                {t('state.emptyHelp')}
-              </EmptyState>
-            )}
+              />
+            ))}
             {data && data.total_nodes > 0 && visible.nodes.length === 0 && (
               <EmptyState title={t('state.noMatchTitle')} action={<Button onClick={clearFilters}>{t('state.showAll')}</Button>} />
             )}
-            {data && visible.nodes.length > 0 && (
+            {hasCanvas && (
               <div className="topo-fade-in absolute inset-0">
                 <RestartMarks>
                   <TopologyCanvas

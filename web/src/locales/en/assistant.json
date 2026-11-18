@@ -255,7 +255,9 @@
   },
   "drawer": {
     "recent": "Recent conversations",
+    "search": "Search conversations",
     "noRecent": "No conversations yet",
+    "noMatch": "No matching conversations",
     "recentFailed": "Could not load recent conversations: {{error}}",
     "expand": "Open as a page",
     "close": "Close"

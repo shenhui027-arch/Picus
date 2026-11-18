@@ -46,6 +46,8 @@
     "retry": "Retry",
     "refreshFailed": "Refresh failed. Showing the last topology loaded.",
     "emptyTitle": "No nodes discovered yet",
+    "neverScannedTitle": "Topology discovery hasn't run yet",
+    "scanNow": "Scan now",
     "emptyHelp": "Nodes appear once services send traces, hosts run Edge, or switches are polled over SNMP.",
     "emptyEdgeLink": "Add a machine",
     "emptySnmpLink": "Set up SNMP",
