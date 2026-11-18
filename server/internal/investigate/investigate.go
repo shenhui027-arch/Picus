@@ -7,6 +7,7 @@
 package investigate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -621,22 +623,45 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		suggestOnly := false
 		if res.Final == nil && res.StopReason == agent.StopFinalRejected {
 			if fallback := run.fallbackSubmission(); len(fallback) > 0 {
-				res.Final = fallback
-				suggestOnly = true
+				for i, step := range slices.Backward(steps) {
+					if step.Kind != agent.StepTool || step.Name != submitName {
+						continue
+					}
+					var saved, rejected map[string]any
+					savedArgs := json.NewDecoder(bytes.NewReader(fallback))
+					rejectedArgs := json.NewDecoder(bytes.NewReader(step.Arguments))
+					savedArgs.UseNumber()
+					rejectedArgs.UseNumber()
+					if step.Status == agent.StepError && savedArgs.Decode(&saved) == nil &&
+						rejectedArgs.Decode(&rejected) == nil && reflect.DeepEqual(saved, rejected) {
+						res.Final, suggestOnly = fallback, true
+						steps = steps[:i] // The steps the submission was checked against.
+					}
+					break
+				}
 			}
 		}
 		f.outcome = settle(res, steps)
+		finalForSeen := res.Final
 		if suggestOnly {
 			f.gaps = append(f.gaps, "关联告警评估未完成：模型多次没有交代全部同期告警，已保存它的结论，没交代的告警记为判断不了")
+			finalForSeen = nil
 		}
-		f.reasonParams = withParam(f.reasonParams, paramSeen, seenMembers(detail, steps, run, res.Final))
+		seen := seenMembers(detail, steps, run, finalForSeen)
 		if res.Final != nil {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			if unaccounted := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly); unaccounted > 0 && !suggestOnly {
+			unaccounted, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
+			cancel()
+			if unaccounted > 0 && !suggestOnly {
 				f.gaps = append(f.gaps, fmt.Sprintf("融合分析不完整：有 %d 个故障组成员调查没有交代，已记为判断不了", unaccounted))
 			}
-			cancel()
+			if len(written) > 0 {
+				seen = append(seen, written...)
+				slices.Sort(seen)
+				seen = slices.Compact(seen)
+			}
 		}
+		f.reasonParams = withParam(f.reasonParams, paramSeen, seen)
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)

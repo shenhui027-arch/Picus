@@ -278,8 +278,9 @@ func TestRelatedRefusesDuplicatesAndItself(t *testing.T) {
 	args, _ := json.Marshal(map[string]any{"related": []map[string]any{
 		rel(2, RelationSymptom, "同因"), rel(2, RelationCause, "又写一次"), rel(1, RelationUnrelated, "自身"),
 	}})
-	problems := strings.Join(checkRelated(args, nil, run), "；")
-	if !strings.Contains(problems, "#2 重复出现") || !strings.Contains(problems, "不要判断本次调查的事件自身") {
+	list, omissionsOnly := checkRelated(args, nil, run)
+	problems := strings.Join(list, "；")
+	if omissionsOnly || !strings.Contains(problems, "#2 重复出现") || !strings.Contains(problems, "不要判断本次调查的事件自身") {
 		t.Fatalf("problems: %s", problems)
 	}
 }
