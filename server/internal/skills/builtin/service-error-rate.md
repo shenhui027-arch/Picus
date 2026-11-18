@@ -2,25 +2,27 @@
 name: 服务错误率升高排查
 description: "某个服务的错误率升高时，定位是哪个接口、哪个下游或哪类错误造成的。"
 category: 服务
-tools: [get_service_overview, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_incidents, get_topology, search_knowledge]
+tools: [get_service_overview, query_promql, log_overview, log_samples, query_traces, get_trace, query_incidents, get_topology, search_knowledge]
+i18n:
+  zh-TW: {name: 服務錯誤率升高排查, description: "服務錯誤率升高時，找出受影響的端點、下游服務或錯誤類型。"}
+  en: {name: Rising service error rate, description: "Identify the endpoints, downstream dependencies, and error types involved when a service error rate rises."}
 ---
 ## 适用场景
 服务的错误率告警，或用户反馈接口报错增多。先确认服务名和错误开始的大致时间。
 
 ## 步骤
-1. 用 `get_service_overview` 看服务现状：请求量、错误率、P99、实例数，确认错误率确实在升。
-2. 用 `query_promql` 看错误随时间的变化：`sum(rate(traces_spanmetrics_calls_total{service="<服务>",status_code="STATUS_CODE_ERROR"}[5m]))`，找到抬升的起点，再按 `by (span_name)` 拆开，看是哪个接口。
-3. 用 `log_overview`（`service` 填该服务，会连同它的上下游一起看）看错误内容：哪些模板新出现、哪些突增、分别在哪个服务上、谁最先出现；排在前面的常是症状，行数少但更早出现在下游的更可能是原因。用 `log_samples` 取原文和 trace_id。
-4. 用 `query_traces` 取这个时段的错误调用链，用 `get_trace` 看是本服务出错，还是调用下游时失败。
-5. 如果可用，用 `get_topology` 查它的上下游，再对可疑的下游重复第 1、2 步。
-6. 用 `query_incidents` 看起点前后是否有发布、告警或基础设施事件。
-7. 用 `search_knowledge` 搜出现的错误信息，看是否有已知处理办法。
+1. 用 `get_service_overview(service=<服务>)` 看最近 5 分钟的 `rps`、`error_rate`、`p99_seconds` 和 `instances`。同名服务按 `namespace`、`environment` 选定部署。
+2. 用 `query_promql` 查趋势。总请求每秒 T 用 `sum(rate(traces_spanmetrics_calls_total{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`。错误每秒 E 用同一查询加 `status_code="STATUS_CODE_ERROR"`。未设置的命名空间或环境用空值；不确定时先按这两个标签分组确认。按接口比较时，两边都用 `sum by (span_name)`。
+3. 错误率是 E/T，可用 `((E or (0 * T)) / T) and (T > 0)`（将 E、T 换成实际表达式）。同一时间点 T 有正值而 E 无序列时按零错误处理。T 有样本且为 0 是无流量，T 缺失或不可用是无数据，两者都不给错误率。先用错误率找起点，再结合错误每秒和请求量判断影响。
+4. 用 `log_overview` 对比起点前后等长的窗口，传 RFC3339 的 `start`、`end`、`baseline_start`、`baseline_end`，结束时间不超过现在。`service` 会扩展上下游；只看目标流时用已核实的 `selector`。查看先出现的模板和突增模板，用 `log_samples(id=<模板 ID>)` 取原文。
+5. 日志有 `trace_id` 时用 `get_trace(trace_id=<ID>)` 查链路。否则在故障窗口用 `query_traces` 按 `service` 抽样，可加 `status=error`；服务与错误条件同落一个 span，入口成功而下游失败的链路可能漏掉，必要时去掉 `status` 或改查已知下游。结合链路顺序与 `get_topology(node=<服务>)` 核实影响范围。
+6. 用 `query_incidents` 的近期列表核对同期告警。发布时间由变更记录或人确认；用 `search_knowledge` 查已知处理办法。
 
 ## 判断依据
 - 错误集中在一个接口：多半是那条路径的代码、数据或依赖问题。
-- 调用链里错误发生在下游 span：根因在下游，不在本服务。
-- 起点与发布或告警时间吻合：以该变更为首要嫌疑。
-- 错误信息、调用链都取不到：说明缺失，不要猜测原因。
+- 下游 span 的错误早于上游报错时，把下游列为优先核实的候选。
+- 起点与已确认的变更时间吻合时，核对变更涉及的实例和接口。
+- 错误信息或调用链取不到时，写明缺失和需要人确认的内容。
 
 ## 需要人来做的后续
 回滚、限流、重启实例、扩容都会改动环境，只作建议，需走审批或工单。

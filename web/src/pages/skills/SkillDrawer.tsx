@@ -47,7 +47,7 @@ function Actions({ skill, onError }: { skill: Skill; onError: (message: string) 
       <IconButton label={t('export')} onClick={() => void exportOne()}><Download size={15} aria-hidden /></IconButton>
       {!skill.builtin && <IconButton label={t('remove')} onClick={() => setConfirming(true)} className="hover:text-bad"><Trash2 size={15} aria-hidden /></IconButton>}
       <Confirm
-        open={confirming} danger title={t('removeTitle', { name: skill.name })} text={t('removeText')} confirmLabel={t('removeConfirm')} cancelLabel={tc('cancel')}
+        open={confirming} danger title={t('removeTitle', { name: skill.display_name || skill.name })} text={t('removeText')} confirmLabel={t('removeConfirm')} cancelLabel={tc('cancel')}
         pending={action.isPending} error={action.isError && action.variables === 'delete' ? action.error.message : undefined}
         onClose={() => setConfirming(false)}
         onConfirm={() => action.mutate('delete', { onSuccess: () => { setConfirming(false); void navigate('/skills', { replace: true }); } })}
@@ -72,13 +72,13 @@ export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; 
   return (
     <Drawer
       open={open} onClose={onClose} width="w-[min(720px,100vw)]"
-      title={data?.name ?? (skill.isPending ? ' ' : t('notFoundTitle'))}
+      title={(data && (data.display_name || data.name)) ?? (skill.isPending ? ' ' : t('notFoundTitle'))}
       meta={data && (
         <span className="flex items-center gap-3 text-xs">
           <SourceTag builtin={data.builtin} />
           {isAdmin ? (
             <label className="inline-flex items-center gap-2">
-              <Switch checked={enabled} aria-label={t('enableNamed', { name: data.name })} onCheckedChange={next => { if (!toggle.isPending) toggle.mutate(next ? 'enable' : 'disable'); }} />
+              <Switch checked={enabled} aria-label={t('enableNamed', { name: data.display_name || data.name })} onCheckedChange={next => { if (!toggle.isPending) toggle.mutate(next ? 'enable' : 'disable'); }} />
               <span className={`motion-fast transition-colors ${enabled ? 'text-ok' : 'text-dim'}`}>{enabled ? tc('state.enabled') : tc('state.disabled')}</span>
             </label>
           ) : <StateText skill={data} />}
@@ -100,7 +100,7 @@ export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; 
       )}
       {data && (
         <div className="flex flex-col gap-5 px-6 py-5">
-          <p className="text-sm leading-6 text-fg">{data.description}</p>
+          <p className="text-sm leading-6 text-fg">{data.display_description || data.description}</p>
           {(toggle.isError || actionError) && <p role="alert" className="ui-reveal text-[13px] text-bad">{actionError || toggle.error?.message}</p>}
           <dl className="m-0 grid grid-cols-4 gap-4 rounded-lg border border-line bg-bg/40 px-4 py-3">
             <Fact label={t('category')}>{data.category || <span className="text-dim">{t('uncategorized')}</span>}</Fact>

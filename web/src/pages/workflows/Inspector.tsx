@@ -198,7 +198,7 @@ function AIForm({ step, onChange, error, disabled }: { step: StepOf<'ai'>; onCha
             <SelectContent>
               <SelectItem value={none} className="text-dim">{t('ai.noSkill')}</SelectItem>
               {missing && <SelectItem value={step.config.skill!}>{step.config.skill}</SelectItem>}
-              {enabled.map(skill => <SelectItem key={skill.id} value={skill.name}>{skill.name}</SelectItem>)}
+              {enabled.map(skill => <SelectItem key={skill.id} value={skill.name}>{skill.display_name || skill.name}</SelectItem>)}
             </SelectContent>
           </Select>
         )}

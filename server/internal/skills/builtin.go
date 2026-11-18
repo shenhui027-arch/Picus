@@ -30,10 +30,14 @@ type frontMatter struct {
 	Description string   `yaml:"description"`
 	Category    string   `yaml:"category"`
 	Tools       []string `yaml:"tools"`
+	I18n        map[string]struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
+	} `yaml:"i18n"`
 }
 
 // parseSkillFile reads a Markdown file that starts with a YAML front matter block.
-func parseSkillFile(data []byte) (Input, error) {
+func parseSkillFile(data []byte, meta *frontMatter) (Input, error) {
 	text := strings.ReplaceAll(string(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))), "\r\n", "\n")
 	rest, ok := strings.CutPrefix(text, "---\n")
 	if !ok {
@@ -43,10 +47,9 @@ func parseSkillFile(data []byte) (Input, error) {
 	if !ok {
 		return Input{}, fmt.Errorf("front matter 没有以 --- 结束")
 	}
-	var meta frontMatter
 	decoder := yaml.NewDecoder(strings.NewReader(head))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&meta); err != nil {
+	if err := decoder.Decode(meta); err != nil {
 		return Input{}, fmt.Errorf("front matter 解析失败: %w", err)
 	}
 	in := Input{Name: meta.Name, Description: meta.Description, Category: meta.Category, Instructions: body, Tools: meta.Tools}.normalized()
@@ -58,7 +61,7 @@ func parseSkillFile(data []byte) (Input, error) {
 
 // loadBuiltins parses every file of the source, by file name order. One bad file fails the whole
 // load: a build that ships a broken skill should not start with half of them.
-func loadBuiltins(source fs.FS) ([]Input, error) {
+func loadBuiltins(source fs.FS, metadata ...map[string]frontMatter) ([]Input, error) {
 	names, err := fs.Glob(source, "*.md")
 	if err != nil {
 		return nil, err
@@ -71,7 +74,8 @@ func loadBuiltins(source fs.FS) ([]Input, error) {
 		if err != nil {
 			return nil, err
 		}
-		in, err := parseSkillFile(data)
+		var meta frontMatter
+		in, err := parseSkillFile(data, &meta)
 		if err != nil {
 			return nil, fmt.Errorf("内置技能 %s: %w", name, err)
 		}
@@ -80,6 +84,9 @@ func loadBuiltins(source fs.FS) ([]Input, error) {
 		}
 		seen[in.Name] = name
 		items = append(items, in)
+		if len(metadata) > 0 {
+			metadata[0][in.Name] = meta
+		}
 	}
 	return items, nil
 }
@@ -89,7 +96,8 @@ func loadBuiltins(source fs.FS) ([]Input, error) {
 // their enabled flag and use count kept, and ones whose file is gone are removed. A custom skill
 // that has the name of a built-in one is left alone.
 func (m *Module) Seed(ctx context.Context) error {
-	items, err := loadBuiltins(m.source)
+	metadata := make(map[string]frontMatter)
+	items, err := loadBuiltins(m.source, metadata)
 	if err != nil {
 		return err
 	}
@@ -97,7 +105,7 @@ func (m *Module) Seed(ctx context.Context) error {
 	for _, in := range items {
 		names = append(names, in.Name)
 	}
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		for _, in := range items {
 			var id int64
 			var builtin bool
@@ -126,4 +134,8 @@ func (m *Module) Seed(ctx context.Context) error {
 		_, err := tx.Exec(ctx, `DELETE FROM skills WHERE builtin AND NOT (name = ANY($1))`, names)
 		return err
 	})
+	if err == nil {
+		m.builtinMetadata = metadata
+	}
+	return err
 }

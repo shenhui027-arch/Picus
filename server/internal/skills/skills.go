@@ -44,19 +44,23 @@ var (
 
 // Skill is a skill as shown to people. Lists leave Instructions out.
 type Skill struct {
-	ID           int64      `json:"id"`
-	Name         string     `json:"name"`
-	Description  string     `json:"description"`
-	Category     string     `json:"category"`
-	Instructions string     `json:"instructions,omitempty"`
-	Tools        []string   `json:"tools"`
-	Builtin      bool       `json:"builtin"`
-	Enabled      bool       `json:"enabled"`
-	Uses         int64      `json:"uses"`
-	LastUsedAt   *time.Time `json:"last_used_at"`
-	Owner        string     `json:"owner"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// DisplayName and DisplayDescription are what the console shows, in its language for a built-in skill;
+	// Name stays the key that workflows, exports and load_skill use.
+	DisplayName        string     `json:"display_name"`
+	DisplayDescription string     `json:"display_description"`
+	Category           string     `json:"category"`
+	Instructions       string     `json:"instructions,omitempty"`
+	Tools              []string   `json:"tools"`
+	Builtin            bool       `json:"builtin"`
+	Enabled            bool       `json:"enabled"`
+	Uses               int64      `json:"uses"`
+	LastUsedAt         *time.Time `json:"last_used_at"`
+	Owner              string     `json:"owner"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // Input is the content of a skill: what people type in, what a file holds, what is exported.
@@ -73,11 +77,22 @@ type Module struct {
 	pool *pgxpool.Pool
 	log  *slog.Logger
 	// source holds the built-in skill files; tests replace it.
-	source fs.FS
+	source          fs.FS
+	builtinMetadata map[string]frontMatter
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Module {
 	return &Module{pool: pool, log: log, source: embeddedBuiltins()}
+}
+
+func (m *Module) localizeBuiltin(s Skill, lang string) Skill {
+	s.DisplayName, s.DisplayDescription = s.Name, s.Description
+	if s.Builtin && (lang == "zh-TW" || lang == "en") {
+		if translation, ok := m.builtinMetadata[s.Name].I18n[lang]; ok {
+			s.DisplayName, s.DisplayDescription = translation.Name, translation.Description
+		}
+	}
+	return s
 }
 
 // normalized trims the text fields and makes the tool list non-nil.

@@ -322,6 +322,7 @@
     "unknown_action": "沒有這個動作",
     "bad_param": "引數不合法",
     "unknown_channel": "這個通知管道不存在",
+    "disabled_channel": "這個通知管道已停用，請先啟用它或換一個管道",
     "bad_op": "不認識的比較方式",
     "bad_timeout": "超時須在 1 到 86400 秒之間",
     "bad_seconds": "秒數須在 1 到 86400 之間",

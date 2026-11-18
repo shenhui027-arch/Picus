@@ -322,6 +322,7 @@
     "unknown_action": "没有这个动作",
     "bad_param": "参数不合法",
     "unknown_channel": "这个通知渠道不存在",
+    "disabled_channel": "这个通知渠道已停用，请先启用它或换一个渠道",
     "bad_op": "不认识的比较方式",
     "bad_timeout": "超时须在 1 到 86400 秒之间",
     "bad_seconds": "秒数须在 1 到 86400 之间",

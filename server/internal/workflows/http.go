@@ -83,29 +83,34 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 	if err != nil {
 		return Workflow{}, err
 	}
-	if issues := Validate(def, cat); len(issues) > 0 {
-		return Workflow{}, definitionIssues(issues)
-	}
-	raw, err := normalizedDefinition(def)
-	if err != nil {
-		return Workflow{}, fmt.Errorf("encode workflow definition: %w", err)
-	}
 	var result Workflow
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		version, action, changed := 1, "workflow.create", true
-		if id == 0 {
-			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by)
-				VALUES ($1, $2, $3, $4, $4) RETURNING id`, name, description, def.Trigger.Type, user.Username).Scan(&id); err != nil {
-				return fmt.Errorf("create workflow: %w", err)
-			}
-		} else {
-			cur, err := getWorkflow(ctx, tx, id, true)
+		var cur Workflow
+		if id != 0 {
+			var err error
+			cur, err = getWorkflow(ctx, tx, id, true)
 			if err != nil {
 				return err
 			}
 			if cur.Enabled && !user.Can("admin") {
 				return apiError(http.StatusForbidden, "enabled_needs_admin", "已启用的工作流需要管理员保存")
 			}
+			cat.requireEnabledChannels = cur.Enabled && keepEnabled != nil && *keepEnabled
+		}
+		if issues := Validate(def, cat); len(issues) > 0 {
+			return definitionIssues(issues)
+		}
+		raw, err := normalizedDefinition(def)
+		if err != nil {
+			return fmt.Errorf("encode workflow definition: %w", err)
+		}
+		if id == 0 {
+			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by)
+				VALUES ($1, $2, $3, $4, $4) RETURNING id`, name, description, def.Trigger.Type, user.Username).Scan(&id); err != nil {
+				return fmt.Errorf("create workflow: %w", err)
+			}
+		} else {
 			previous, err := behaviorDefinition(*cur.Definition)
 			if err != nil {
 				return fmt.Errorf("encode current workflow definition: %w", err)
@@ -181,6 +186,7 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabl
 		if err != nil {
 			return Workflow{}, err
 		}
+		cat.requireEnabledChannels = true
 	}
 	var result Workflow
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {

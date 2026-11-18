@@ -2,25 +2,26 @@
 name: 发布后健康检查
 description: "服务发布或变更之后，对比前后的错误率、延迟和新增错误，判断这次发布是否健康。"
 category: 发布
-tools: [get_service_overview, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_incidents, search_knowledge]
+tools: [get_service_overview, query_promql, log_overview, log_samples, query_traces, get_trace, query_incidents, search_knowledge]
+i18n:
+  zh-TW: {name: 發布後健康檢查, description: "比較服務發布或變更前後的錯誤率、延遲和新出現的錯誤。"}
+  en: {name: Post-release health check, description: "Compare error rate, latency, and new errors before and after a service release or change."}
 ---
 ## 适用场景
-服务刚发布、升级或改过配置，需要确认没有引入错误率、延迟或新报错的回退。需要先知道发布的服务名和大致发布时间。
+服务刚发布、升级或改过配置，需要检查是否引入错误率、延迟或新报错的回退。服务、环境和发布时间由变更记录或人确认。时间不明确时只看现状，发布前后差异需要人确认。
 
 ## 步骤
-1. 用 `get_service_overview` 看该服务现在的请求量、错误率、P99 和实例数，记下数字。
-2. 用 `query_promql` 对比发布前后各 30 分钟的错误率：`sum(rate(traces_spanmetrics_calls_total{service="<服务>",status_code="STATUS_CODE_ERROR"}[5m])) / sum(rate(traces_spanmetrics_calls_total{service="<服务>"}[5m]))`。
-3. 同样对比延迟：`histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service="<服务>",span_kind="SPAN_KIND_SERVER"}[5m])))`。
-4. 用 `log_overview` 找发布后才出现的新错误：`service` 填该服务，`start` 填发布时间，`baseline_start`、`baseline_end` 填发布前同样长的一段；`change` 为 new 的模板就是发布后才有的，surge 的是变多的。可疑的用 `log_samples` 取原文。
-5. 用 `query_traces` 取发布后的错误调用链，用 `get_trace` 看失败发生在本服务还是下游。
-6. 用 `query_incidents` 看同期是否新增了涉及该服务及其上下游的告警。
-7. 用 `search_knowledge` 查本服务的发布说明或回滚手册。
+1. 用 `get_service_overview(service=<服务>)` 查当前 `rps`、`error_rate`、`p99_seconds`、`instances`，同名服务用 `namespace`、`environment` 确认部署。
+2. 用 `query_promql` 传 RFC3339 的 `start`、`end` 比对发布前后等长的窗口（如各 30 分钟，结束时间不超过现在）。总请求每秒 T 用 `sum(rate(traces_spanmetrics_calls_total{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`。错误每秒 E 加 `status_code="STATUS_CODE_ERROR"`，其余筛选和窗口相同。未设置的命名空间或环境用空值。用 `((E or (0 * T)) / T) and (T > 0)` 算错误率（将 E、T 换成实际表达式），保证基线有请求而无错误序列时记为零错误。T 为 0 是无流量，T 无有效样本是无数据。这两种情况的错误率都不可比较。发布后的前 5 分钟可能混入发布前样本，单独标注。
+3. 同口径比对 P99 秒数：`histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m])))`。无请求或直方图缺失时，P99 需要人确认。
+4. 用 `log_overview` 的 `start`、`end` 指定发布后窗口，`baseline_start`、`baseline_end` 指定等长的发布前窗口。只看目标部署时用已核实的 `selector`；`service` 会扩展依赖。查基线未见的 `new` 和突增的 `surge` 模板，用 `log_samples(id=<模板 ID>)` 核实。没有基线覆盖时，不能认定模板是发布后新增。
+5. 有日志 `trace_id` 时用 `get_trace(trace_id=<ID>)`；否则用 `query_traces` 在发布后 `start`、`end` 按 `service` 抽样。查错误可加 `status=error`，入口成功、下游失败时可改查下游或不加 `status`。查慢链用 `min_duration_ms` 设阈值，再取详情核实耗时或报错位置。
+6. 用 `query_incidents` 的近期列表核对该服务及依赖的同期告警。用 `search_knowledge` 查发布说明或回滚手册，实际变更时间仍以变更记录或人工确认为准。
 
 ## 判断依据
 - 错误率或 P99 在发布时刻前后明显抬升并持续：发布有回退风险。
-- 只有一个接口异常：问题限于某个改动点。
-- 实例数少于预期，或新实例反复出错：启动或配置问题。
-- 前后对比数据不足：说明缺失，结论写成「暂无异常迹象」而不是「健康」。
+- 异常集中于少数接口或新实例时，先核对发布范围、启动状态和配置。
+- 前后数据不足时，列出缺失的时间段和指标，并写明发布影响需要人确认。
 
 ## 需要人来做的后续
 回滚、扩容、调整配置都会改动环境，只作建议，需走审批或工单。

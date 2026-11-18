@@ -175,8 +175,9 @@ type Issue struct {
 
 // Catalog is what a definition may refer to, as known when it is checked.
 type Catalog struct {
-	Tools    map[string]bool // names of the read-only tools
-	Channels map[int64]bool  // ids of the notify channels that exist
+	Tools                  map[string]bool // names of the read-only tools
+	Channels               map[int64]bool  // existing notify channel ids and their enabled states
+	requireEnabledChannels bool
 }
 
 // Validate checks a definition and returns everything wrong with it; nil means it can be saved.
@@ -184,7 +185,7 @@ type Catalog struct {
 // Checked: JSON size and depth; the trigger (type, events, severities, interval range, input names); 1..maxSteps steps
 // with unique valid ids, known types, a config that decodes strictly into the struct of its type
 // with its required fields (query: tool known; condition: left and a known op, right unless the op
-// is unary; ai: prompt; notify: title, text, positive known channel; propose: action in
+// is unary; ai: prompt; notify: title, text, positive known channel, enabled when required; propose: action in
 // actioncatalog, every params value non-empty and named by the action (references are allowed, so
 // values are not range-checked here), device_id a positive number or a single reference, reason;
 // wait: seconds in range); timeout_seconds 0 or 1..maxWaitSeconds (ai at most 900); edges between existing nodes,
@@ -311,10 +312,13 @@ func Validate(def Definition, cat Catalog) []Issue {
 		case *NotifyConfig:
 			required("title", c.Title)
 			required("text", c.Text)
+			enabled, exists := cat.Channels[c.ChannelID]
 			if c.ChannelID == 0 {
 				add(s.ID, "channel_id", "required")
-			} else if c.ChannelID < 0 || !cat.Channels[c.ChannelID] {
+			} else if c.ChannelID < 0 || !exists {
 				add(s.ID, "channel_id", "unknown_channel")
+			} else if cat.requireEnabledChannels && !enabled {
+				add(s.ID, "channel_id", "disabled_channel")
 			}
 		case *ProposeConfig:
 			required("action", c.Action)
