@@ -71,9 +71,12 @@ export class TransferQueue {
     return this.add({ direction, name, path, size, state: 'failed', overwrite: false, error: { code } });
   }
 
-  /** Bytes still to move in queued and running transfers, for the quota check. */
+  /** Bytes the window's count does not hold yet, for the quota check: queued and running transfers, and those done since it was read. */
   pendingBytes() {
-    return this.items.filter(item => item.state === 'queued' || item.state === 'running').reduce((sum, item) => sum + item.size, 0);
+    const { at } = this.limit;
+    return this.items
+      .filter(item => item.state === 'queued' || item.state === 'running' || (item.state === 'done' && item.startedAt !== undefined && item.startedAt > at))
+      .reduce((sum, item) => sum + item.size, 0);
   }
 
   cancel(key: number) {

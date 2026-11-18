@@ -1,16 +1,19 @@
 import { ArrowUp, Download, Eye, EyeOff, File, FileQuestion, FileSymlink, Folder, FolderSymlink, House, Pencil, RefreshCw, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../../../lib/api';
 import { formatRecent } from '../../../lib/format';
 import { Button, ConfirmDialog } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { useTimezone } from '../../incidents/time';
-import { joinPath, parentPath, useFiles, type FileEntry, type WindowDetail } from './api';
+import { joinPath, parentPath, reasonOf, useFiles, type FileEntry, type WindowDetail } from './api';
 import { BarButton } from './bits';
 import { displayName, displayPath, editablePath, parseTyped } from './rawpath';
 import type { TransferItem, TransferQueue } from './transfers';
 import { TransferList } from './TransferList';
 import { formatBytes } from './util';
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 const kindOrder = (entry: FileEntry) => (entry.kind === 'dir' || (entry.kind === 'link' && entry.link_kind === 'dir') ? 0 : 1);
 
@@ -64,18 +67,18 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
   const files = useFiles(win.id, path, true);
   // None left under the approver's cap: nothing more can be sent either way.
   const exhausted = useSyncExternalStore(queue.subscribe, () => queue.left() <= 0);
-  const canUpload = win.upload && !exhausted;
+  // Until the first listing is in, the directory (the home one) is not known: nothing can go into it yet.
+  const canUpload = win.upload && !exhausted && !!files.data;
   const mayDownload = win.download && !exhausted;
   const fileInput = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const current = files.data?.path ?? path;
 
-  const entries = useMemo(() => {
-    const all = files.data?.entries ?? [];
-    return all
-      .filter(entry => hidden || !entry.name.startsWith('.'))
-      .sort((a, b) => kindOrder(a) - kindOrder(b) || displayName(a.name).localeCompare(displayName(b.name), undefined, { numeric: true, sensitivity: 'base' }));
-  }, [files.data, hidden]);
+  // Names and times are worked out once per listing, not on every move of the cursor.
+  const entries = useMemo(() => (files.data?.entries ?? [])
+    .filter(entry => hidden || !entry.name.startsWith('.'))
+    .map(entry => ({ entry, name: displayName(entry.name), modified: entry.mtime ? formatRecent(entry.mtime * 1000, timezone) : '' }))
+    .sort((a, b) => kindOrder(a.entry) - kindOrder(b.entry) || collator.compare(a.name, b.name)), [files.data, hidden, timezone]);
 
   useEffect(() => { setCursor(0); }, [current, hidden]);
   useEffect(() => {
@@ -134,6 +137,9 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
     upload(list);
   }
 
+  // A file operation's refusal reads like the same refusal of a transfer; anything else as the server put it.
+  const listError = (error: Error) => (error instanceof ApiError && error.code?.startsWith('terminal.transfer_') ? t(`reason.${reasonOf(error)}`, { defaultValue: error.message }) : error.message);
+
   const rowId = (index: number) => `file-row-${win.id}-${index}`;
 
   return (
@@ -149,14 +155,14 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
         <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold">{t('files.title')}</h2>
         <BarButton label={t(hidden ? 'files.hideHidden' : 'files.showHidden')} active={hidden} onClick={() => setHidden(value => !value)}>{hidden ? <Eye size={14} aria-hidden /> : <EyeOff size={14} aria-hidden />}</BarButton>
         <BarButton label={t('files.refresh')} onClick={() => void files.refetch()}><RefreshCw size={13} aria-hidden className={cx(files.isFetching && 'animate-spin')} /></BarButton>
-        {win.upload && <BarButton label={exhausted ? t('transfers.limitReached') : t('files.upload')} disabled={exhausted} onClick={() => fileInput.current?.click()}><Upload size={14} aria-hidden /></BarButton>}
+        {win.upload && <BarButton label={exhausted ? t('transfers.limitReached') : t('files.upload')} disabled={!canUpload} onClick={() => fileInput.current?.click()}><Upload size={14} aria-hidden /></BarButton>}
         <BarButton label={t('cmd.files')} shortcut="E" onClick={onClose}><X size={14} aria-hidden /></BarButton>
         <input ref={fileInput} type="file" multiple hidden onChange={event => { upload(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
       </div>
 
       <div className="flex h-8 shrink-0 items-center gap-0.5 border-b border-panel-2 px-1.5">
         <BarButton label={t('files.home')} className="size-6" onClick={() => setPath('')}><House size={13} aria-hidden /></BarButton>
-        <BarButton label={t('files.up')} className="size-6" disabled={current === '/'} onClick={() => setPath(parentPath(current))}><ArrowUp size={13} aria-hidden /></BarButton>
+        <BarButton label={t('files.up')} className="size-6" disabled={!current || current === '/'} onClick={() => setPath(parentPath(current))}><ArrowUp size={13} aria-hidden /></BarButton>
         {editing ? (
           <input
             autoFocus
@@ -165,7 +171,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
             spellCheck={false}
             onFocus={event => event.currentTarget.select()}
             onKeyDown={event => {
-              if (event.key === 'Enter') { setPath(parseTyped(event.currentTarget.value.trim()) || '/'); setEditing(false); }
+              if (event.key === 'Enter') { setPath(normalPath(parseTyped(event.currentTarget.value.trim()))); setEditing(false); }
               if (event.key === 'Escape') { event.stopPropagation(); setEditing(false); }
             }}
             onBlur={() => setEditing(false)}
@@ -191,7 +197,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
           </div>
         ) : files.isError ? (
           <div role="alert" className="flex flex-col items-start gap-2 px-3 py-4">
-            <p className="text-[13px] text-bad-text">{files.error.message}</p>
+            <p className="text-[13px] text-bad-text">{listError(files.error)}</p>
             <div className="flex gap-2">
               <Button size="sm" onClick={() => void files.refetch()}>{t('files.retry')}</Button>
               {path !== '' && <Button size="sm" variant="ghost" onClick={() => setPath('')}>{t('files.home')}</Button>}
@@ -218,7 +224,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
               else if (event.key === 'End') next = last;
               else if (event.key === 'PageDown') next = Math.min(last, cursor + 10);
               else if (event.key === 'PageUp') next = Math.max(0, cursor - 10);
-              else if (event.key === 'Enter') { event.preventDefault(); if (entries[cursor]) open(entries[cursor]); return; }
+              else if (event.key === 'Enter') { event.preventDefault(); if (entries[cursor]) open(entries[cursor].entry); return; }
               else if (event.key === 'Backspace') { event.preventDefault(); setPath(parentPath(current)); return; }
               else return;
               event.preventDefault();
@@ -226,7 +232,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
               document.getElementById(rowId(next))?.scrollIntoView({ block: 'nearest' });
             }}
           >
-            {entries.map((entry, index) => {
+            {entries.map(({ entry, name, modified }, index) => {
               const file = isFile(entry);
               const dir = isDir(entry);
               const canDownload = mayDownload && file;
@@ -247,12 +253,12 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
                 >
                   <span className="relative flex min-w-0 flex-1 items-center gap-2">
                     <EntryIcon entry={entry} />
-                    <span title={displayName(entry.name)} className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{displayName(entry.name)}</span>
+                    <span title={name} className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{name}</span>
                     {canDownload && (
                       <button
                         type="button"
                         tabIndex={-1}
-                        aria-label={t('files.download', { name: displayName(entry.name) })}
+                        aria-label={t('files.download', { name })}
                         onClick={event => { event.stopPropagation(); download(entry); }}
                         className="motion-fast absolute right-0 grid size-5 place-items-center rounded bg-panel-2 text-muted opacity-0 transition-opacity hover:text-fg group-hover:opacity-100 group-aria-selected:opacity-100"
                       >
@@ -261,7 +267,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
                     )}
                   </span>
                   <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-dim">{dir ? '' : formatBytes(entry.size)}</span>
-                  <span className="w-[76px] shrink-0 truncate text-right text-[11px] tabular-nums text-dim">{entry.mtime ? formatRecent(entry.mtime * 1000, timezone) : ''}</span>
+                  <span className="w-[76px] shrink-0 truncate text-right text-[11px] tabular-nums text-dim">{modified}</span>
                 </div>
               );
             })}
@@ -294,6 +300,11 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
       </ConfirmDialog>
     </aside>
   );
+}
+
+/** A typed path as the device takes it: no doubled or trailing slashes (the root stays). */
+function normalPath(path: string): string {
+  return path.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') || '/';
 }
 
 function isDir(entry: FileEntry) {
