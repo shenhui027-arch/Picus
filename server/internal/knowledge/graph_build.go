@@ -60,8 +60,8 @@ type graphLangStats struct {
 	Imports int `json:"imports"`
 }
 
-// graphFacts are the commit-wide facts resolution needs: the Go modules (directory → module path,
-// from every go.mod of the commit, read whatever the rules say: a go.mod is small).
+// snapshotFacts are the commit-wide facts resolution needs: the Go modules (directory → module path,
+// from each go.mod the exclude rules allow).
 type snapshotFacts struct {
 	GoModules map[string]string `json:"go_modules,omitempty"`
 }
@@ -93,7 +93,7 @@ func (m *Module) buildGraph(ctx context.Context, row repoRow, ref string, snap *
 		if !validRepoPath(filePath) || matchesAny(historySecrets, filePath) {
 			return nil
 		}
-		if path.Base(filePath) == "go.mod" {
+		if path.Base(filePath) == "go.mod" && !matchesAny(rules.exclude, filePath) {
 			data, _, err := snap.read(blob, repoFileMax)
 			if err != nil {
 				return err
@@ -218,6 +218,8 @@ func (m *Module) buildGraph(ctx context.Context, row repoRow, ref string, snap *
 					file.Status = "long_lines"
 				case errors.Is(err, errNoParser):
 					file.Status = "no_parser"
+				case err != nil && !errors.Is(err, errGraphSyntax):
+					file.Status = "failed"
 				default:
 					count := counts[id]
 					count.status = "ok"
@@ -265,7 +267,7 @@ func (m *Module) buildGraph(ctx context.Context, row repoRow, ref string, snap *
 		}
 		stats.Languages[file.Lang] = lang
 	}
-	if err := m.store.publishGraph(ctx, row.ID, snap.commit, ref, files, facts, stats); err != nil {
+	if err := m.store.publishGraph(ctx, row.ID, row.UpdatedAt, snap.commit, ref, files, facts, stats); err != nil {
 		return stats, err
 	}
 	if err := m.store.collectParses(ctx); err != nil {
@@ -353,9 +355,19 @@ func (s *store) saveParse(ctx context.Context, blob, lang, status string, facts 
 	return id, err
 }
 
+var errGraphStale = errors.New("repository configuration changed during graph build")
+
 // publishGraph publishes the snapshot and all its files together.
-func (s *store) publishGraph(ctx context.Context, repoID int64, commit, ref string, files []graphFile, facts snapshotFacts, stats graphStats) error {
+func (s *store) publishGraph(ctx context.Context, repoID int64, configAt time.Time, commit, ref string, files []graphFile, facts snapshotFacts, stats graphStats) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Lock the repository before its snapshots, as updateRepo does.
+		tag, err := tx.Exec(ctx, `UPDATE knowledge_repos SET graph_commit = $2 WHERE id = $1 AND updated_at = $3`, repoID, commit, configAt)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errGraphStale
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO code_snapshots (repo_id, commit, ref, parser_version, facts, stats)
 			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (repo_id, commit) DO UPDATE
 			SET ref = excluded.ref, parser_version = excluded.parser_version, facts = excluded.facts,
@@ -372,10 +384,7 @@ func (s *store) publishGraph(ctx context.Context, repoID int64, commit, ref stri
 			})); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_repos SET graph_commit = $2 WHERE id = $1`, repoID, commit); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `DELETE FROM code_snapshots WHERE repo_id = $1 AND commit <> $2`, repoID, commit)
+		_, err = tx.Exec(ctx, `DELETE FROM code_snapshots WHERE repo_id = $1 AND commit <> $2`, repoID, commit)
 		return err
 	})
 }
@@ -402,6 +411,7 @@ type graphSnapshot struct {
 	Facts         snapshotFacts
 	Stats         graphStats
 	Published     string // RFC 3339
+	sourceError   string
 	source        func(path string, line int) (text, code string)
 }
 

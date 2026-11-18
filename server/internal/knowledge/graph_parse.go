@@ -20,26 +20,26 @@ import (
 //   - Imports: one per import spec, Spec the unquoted path, Alias the explicit name ("." and "_"
 //     kept as written), Names empty;
 //   - Calls: every *ast.CallExpr whose Fun is an *ast.Ident (Name, no qualifier), an
-//     *ast.SelectorExpr (Name = Sel, Qualifier = the selector's X when X is an identifier, else
-//     "" with the selector kept as Name), or one of those under *ast.IndexExpr/IndexListExpr
+//     *ast.SelectorExpr (Name = Sel, Qualifier = the selector's X when X is a non-local identifier,
+//     else unknownQualifier), or one of those under *ast.IndexExpr/IndexListExpr
 //     (generic instantiation). Conversions to predeclared types (types.Universe) and builtins
 //     (len, append, make, …) are left out. Caller: the innermost symbol whose lines hold the call.
 //   - Names: goUnits' refs grouped by name.
 func goFacts(text string) (codeFacts, error) {
 	units, refs, err := goUnits(text)
 	if err != nil {
-		return codeFacts{}, err
+		return codeFacts{}, fmt.Errorf("%w: %v", errGraphSyntax, err)
 	}
 	files := token.NewFileSet()
 	file, err := goparser.ParseFile(files, "", text, 0)
 	if err != nil {
-		return codeFacts{}, err
+		return codeFacts{}, fmt.Errorf("%w: %v", errGraphSyntax, err)
 	}
 	facts := codeFacts{Package: file.Name.Name, Symbols: numberSymbols(collectSymbols(units)), Names: groupNames(refs)}
 	for _, spec := range file.Imports {
 		name, err := strconv.Unquote(spec.Path.Value)
 		if err != nil || !validRepoPath(name) {
-			return codeFacts{}, fmt.Errorf("invalid Go import path")
+			return codeFacts{}, fmt.Errorf("%w: invalid Go import path", errGraphSyntax)
 		}
 		imp := factImport{Spec: name, Line: files.PositionFor(spec.Pos(), false).Line}
 		if spec.Name != nil {
@@ -74,7 +74,7 @@ func goFacts(text string) (codeFacts, error) {
 		case *ast.SelectorExpr:
 			name = f.Sel
 			qualifier = unknownQualifier // factory().Run(), a[i].Run(): the receiver is not known
-			if x, ok := f.X.(*ast.Ident); ok {
+			if x, ok := f.X.(*ast.Ident); ok && (x.Obj == nil || file.Scope.Lookup(x.Name) == x.Obj) {
 				qualifier = x.Name
 			}
 		default:
@@ -129,7 +129,7 @@ func (l *syntaxLang) facts(text string) (facts codeFacts, err error) {
 	}
 	root := tree.RootNode()
 	if root.HasErrorOrMissing() {
-		return codeFacts{}, fmt.Errorf("parse syntax: error or missing node")
+		return codeFacts{}, errGraphSyntax
 	}
 	facts.Symbols, facts.Names = numberSymbols(collectSymbols(units)), groupNames(refs)
 	lines := newLineIndex(text)

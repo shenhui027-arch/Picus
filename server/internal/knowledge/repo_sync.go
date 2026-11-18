@@ -86,6 +86,11 @@ func (m *Module) repoLoop(ctx context.Context) {
 		case <-m.repoWake:
 		}
 		for ctx.Err() == nil {
+			if m.collectWanted.Swap(false) {
+				if err := m.store.collectParses(ctx); err != nil {
+					m.log.Warn("collect unused code parses", "error", err)
+				}
+			}
 			row, ok, err := m.store.claimRepo(ctx)
 			if err != nil {
 				m.log.Error("claim repository sync", "error", err)
@@ -168,6 +173,14 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 			m.log.Warn("check published code graph", "id", row.ID, "error", err)
 		}
 		graphCurrent = ok && snap.Commit == refs.code() && snap.Ref == ref && snap.ParserVersion == graphParserVersion
+		if graphCurrent && snap.Stats.Failed > 0 {
+			// Files without a parse ID failed temporarily and should be retried at the same commit.
+			if err := m.store.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM code_files
+				WHERE repo_id = $1 AND commit = $2 AND status = 'failed' AND parse_id IS NULL)`, row.ID, snap.Commit).Scan(&graphCurrent); err != nil {
+				m.log.Warn("check failed graph parses", "id", row.ID, "error", err)
+				graphCurrent = false
+			}
+		}
 	}
 	if codeCurrent && notesCurrent && graphCurrent {
 		result.stats.GraphError = ""
@@ -176,6 +189,8 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	graphFailure := func(err error) {
 		var re *repoError
 		switch {
+		case errors.Is(err, errGraphStale):
+			result.stats.GraphError = "knowledge.graph_stale"
 		case errors.Is(err, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
 			result.stats.GraphError = "knowledge.repo_timeout"
 		case errors.As(err, &re):

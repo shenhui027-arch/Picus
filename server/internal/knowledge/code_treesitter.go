@@ -218,7 +218,7 @@ func (l *syntaxLang) units(text string) (units []codeUnit, refs []symbolRef, err
 	}
 	root := tree.RootNode()
 	if root.HasErrorOrMissing() {
-		return nil, nil, fmt.Errorf("parse syntax: error or missing node")
+		return nil, nil, errGraphSyntax
 	}
 	lines := newLineIndex(text)
 	declared := map[[2]uint32]bool{}

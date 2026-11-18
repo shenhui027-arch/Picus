@@ -163,6 +163,8 @@ func RunParseWorker(stdin io.Reader, stdout io.Writer) int {
 			resp.Facts = &facts
 		case errors.Is(err, errNoParser), errors.Is(err, errLongLines):
 			resp.Error = err.Error()
+		case errors.Is(err, errGraphSyntax):
+			resp.Error = errGraphSyntax.Error()
 		default:
 			resp.Failure = err.Error()
 		}
@@ -376,6 +378,8 @@ func (p *parser) parseFacts(ctx context.Context, filePath, text string) (codeFac
 			err = errNoParser
 		case errLongLines.Error():
 			err = errLongLines
+		case errGraphSyntax.Error():
+			err = errGraphSyntax
 		}
 	}
 	if err != nil {

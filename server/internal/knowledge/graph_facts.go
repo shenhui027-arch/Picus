@@ -54,9 +54,8 @@ type factCall struct {
 	Qualifier string `json:"qualifier,omitempty"`
 }
 
-// unknownQualifier is the qualifier of a call whose receiver is not a plain name (factory().Run(),
-// a local function value): it matches no import, so the call is never resolved, only given
-// candidates.
+// unknownQualifier marks calls through a complex receiver, a local receiver or a local function
+// value. It matches no import, so the call only gets candidates.
 const unknownQualifier = "?"
 
 type factName struct {
@@ -73,6 +72,9 @@ const graphFormat = "graph"
 
 // errNoParser: the file's language has no parser; it is listed without facts.
 var errNoParser = errors.New("no parser for this language")
+
+// errGraphSyntax marks syntax failures that can be reused across sources.
+var errGraphSyntax = errors.New("invalid source syntax")
 
 // readFacts parses one file into its facts. It runs in the parse worker only: Go with goFacts,
 // the tree-sitter languages with syntaxLang.facts, chosen by the path's extension. A file with a

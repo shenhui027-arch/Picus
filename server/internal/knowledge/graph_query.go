@@ -32,8 +32,8 @@ import (
 
 // Resolution tiers, best first. A call (or import) resolves when the best tier holding candidates
 // holds exactly one; otherwise the answer carries up to graphCandidates candidates and reason
-// "ambiguous" (several in the best tier) or "unresolved" (none but by name across the source, or
-// none at all). Expanding further (depth > 1) follows resolved edges only.
+// "ambiguous" (several in the best tier or an ambiguous import) or "unresolved" (only speculative
+// candidates or none at all). Expanding further (depth > 1) follows resolved edges only.
 const (
 	tierSameFile    = "same_file"
 	tierSamePkg     = "same_package" // Go: same directory; Java: same package; py/js/ts: same directory
@@ -57,6 +57,7 @@ type graphDef struct {
 	Signature string `json:"signature,omitempty"` // its first line, with lines=1
 	parseID   int64
 	ord       int
+	parent    int
 	pkg       string
 }
 
@@ -83,21 +84,25 @@ type fileScope struct {
 // resolveCall picks the target of a call made in file among cands (every declaration of the
 // snapshot named call.Name; kinds that cannot be called — const, var, interface, type of non-Go —
 // left out). See the tiers above; per language:
-//   - Go: no qualifier → same file, then same directory; qualifier an import alias (or the last
-//     element of an import path without alias) → the directory that import resolves to
+//   - Go: no qualifier → same file, then same directory; qualifier an import alias (explicit or
+//     inferred from the path) → the directory that import resolves to
 //     (resolveImport); another qualifier (a variable, a field) → methods named so in the same
 //     directory or imported directories are candidates, never resolved (no types).
-//   - python, javascript, typescript: no qualifier → same file, then a name brought in by an import
-//     (Names or Alias) → that import's files; qualifier an import alias → that import's files;
-//     else by name.
-//   - java: no qualifier → same file, then same package (Package), then imports (exact class
-//     file, then "*" packages); qualifier a class name → that class's methods by the same tiers.
-func resolveCall(call factCall, file fileScope, cands []graphDef, snap graphSnapshot, files map[string]string) (target *graphDef, tier, reason string, others []graphDef) {
+//   - python, javascript, typescript: no qualifier → declarations at file level, then a name
+//     brought in by an import (Names or Alias); qualifier an import alias → that import's files.
+//   - java: no qualifier → methods in the same file and top-level class; qualifier a class name →
+//     that class's methods in the same file, package or imports (exact class, then "*" packages).
+func resolveCall(call factCall, caller *graphDef, file fileScope, cands []graphDef, snap graphSnapshot, files map[string]string) (target *graphDef, tier, reason string, others []graphDef) {
 	if len(cands) == 0 {
 		return nil, "", "unresolved", nil
 	}
-	var tiers [5][]graphDef
+	var tiers [6][]graphDef
 	imported, wildcard := make(map[string]bool), make(map[string]bool)
+	ambiguousImports := make(map[string]bool)
+	callerClass := ""
+	if file.Lang == "java" && call.Qualifier == "" && caller != nil {
+		callerClass, _, _ = strings.Cut(caller.Container, symbolPathSep)
+	}
 	boundQualifier := false
 	for _, imp := range file.Imports {
 		match, star := false, false
@@ -106,6 +111,11 @@ func resolveCall(call factCall, file fileScope, cands []graphDef, snap graphSnap
 			alias := imp.Alias
 			if alias == "" {
 				alias = path.Base(imp.Spec)
+				if major, ok := strings.CutPrefix(alias, "v"); ok && major != "" && strings.Trim(major, "0123456789") == "" {
+					if dir := path.Dir(imp.Spec); dir != "." {
+						alias = path.Base(dir)
+					}
+				}
 			}
 			match = call.Qualifier != "" && alias != "." && alias != "_" && alias == call.Qualifier
 			boundQualifier = boundQualifier || match
@@ -123,13 +133,17 @@ func resolveCall(call factCall, file fileScope, cands []graphDef, snap graphSnap
 				match = alias == call.Qualifier
 			}
 		case "java":
-			match, star = true, imp.Alias == "*"
+			match, star = call.Qualifier != "", imp.Alias == "*"
 		}
 		if match {
-			for _, p := range resolveImport(file, imp, snap, files) {
-				if star {
+			targets := resolveImport(file, imp, snap, files)
+			for _, p := range targets {
+				switch {
+				case star:
 					wildcard[p] = true
-				} else {
+				case file.Lang != "go" && len(targets) > 1:
+					ambiguousImports[p] = true
+				default:
 					imported[p] = true
 				}
 			}
@@ -159,7 +173,7 @@ func resolveCall(call factCall, file fileScope, cands []graphDef, snap graphSnap
 		}
 		script := (file.Lang == "javascript" || file.Lang == "typescript") && (cand.Lang == "javascript" || cand.Lang == "typescript")
 		if cand.Lang != file.Lang && !script {
-			tiers[4] = append(tiers[4], cand)
+			tiers[5] = append(tiers[5], cand)
 			continue
 		}
 		dir, fromDir := path.Dir(cand.Path), path.Dir(file.Path)
@@ -180,14 +194,20 @@ func resolveCall(call factCall, file fileScope, cands []graphDef, snap graphSnap
 				continue
 			}
 			if call.Qualifier != "" && !boundQualifier && cand.Kind == "method" && (dir == fromDir || wildcard[dir]) {
-				tiers[3] = append(tiers[3], cand)
+				tiers[4] = append(tiers[4], cand)
 				continue
 			}
 		case "java":
 			container, _, _ := strings.Cut(cand.Container, symbolPathSep)
-			if call.Qualifier != "" && (cand.Kind != "method" || container != call.Qualifier) {
-				tiers[4] = append(tiers[4], cand)
-				continue
+			if call.Qualifier == "" {
+				if cand.Kind == "method" && cand.Path == file.Path && callerClass != "" && container == callerClass {
+					tiers[0] = append(tiers[0], cand)
+					continue
+				}
+				break
+			}
+			if cand.Kind != "method" || container != call.Qualifier {
+				break
 			}
 			switch {
 			case cand.Path == file.Path:
@@ -199,12 +219,15 @@ func resolveCall(call factCall, file fileScope, cands []graphDef, snap graphSnap
 			case imported[cand.Path]:
 				tiers[2] = append(tiers[2], cand)
 				continue
-			case wildcard[dir]:
+			case ambiguousImports[cand.Path]:
 				tiers[3] = append(tiers[3], cand)
+				continue
+			case wildcard[dir]:
+				tiers[4] = append(tiers[4], cand)
 				continue
 			}
 		default:
-			if call.Qualifier == "" && cand.Path == file.Path {
+			if call.Qualifier == "" && cand.Path == file.Path && (cand.parent == -1 || cand.Container == "") {
 				tiers[0] = append(tiers[0], cand)
 				continue
 			}
@@ -212,17 +235,24 @@ func resolveCall(call factCall, file fileScope, cands []graphDef, snap graphSnap
 				tiers[2] = append(tiers[2], cand)
 				continue
 			}
+			if ambiguousImports[cand.Path] && cand.Container == "" {
+				tiers[3] = append(tiers[3], cand)
+				continue
+			}
 		}
-		tiers[4] = append(tiers[4], cand)
+		tiers[5] = append(tiers[5], cand)
 	}
 	for i, matches := range tiers {
 		if len(matches) == 0 {
 			continue
 		}
-		tier := [...]string{tierSameFile, tierSamePkg, tierImported, tierImported, tierByName}[i]
+		tier := [...]string{tierSameFile, tierSamePkg, tierImported, "", tierImported, tierByName}[i]
 		candidates := matches[:min(len(matches), graphCandidates)]
-		if i == 4 || i == 3 && file.Lang == "go" {
-			if i == 3 && len(matches) > 1 {
+		if i == 3 {
+			return nil, tier, "ambiguous", candidates
+		}
+		if i == 5 || i == 4 && file.Lang == "go" {
+			if i == 4 && len(matches) > 1 {
 				return nil, tier, "ambiguous", candidates
 			}
 			return nil, tier, "unresolved", candidates
@@ -356,8 +386,8 @@ func (m *Module) graphRoutes(r *httpapi.Router) {
 }
 
 // graphFor loads the published snapshot for a question with rev (see the top of the file): empty
-// rev, the snapshot's commit, its ref or the ref's short name answer without the network; any
-// other rev is resolved (m.history.Resolve) and compared.
+// rev, the snapshot's commit, its ref or the ref's short name match directly. Other revs are
+// compared by commit. Reading source lines also requires a successful upstream check.
 func (m *Module) graphFor(r *http.Request, id int64, rev string) (graphSnapshot, error) {
 	ctx := r.Context()
 	snap, ok, err := m.store.publishedSnapshot(ctx, id)
@@ -389,33 +419,26 @@ func (m *Module) graphFor(r *http.Request, id int64, rev string) (graphSnapshot,
 		}
 	}
 	if r.URL.Query().Get("lines") == "1" {
+		row, src, err := m.historySource(ctx, id)
+		if err == nil {
+			_, err = m.history.Resolve(ctx, src, snap.Commit)
+		}
+		if err != nil {
+			var ue *userError
+			if errors.As(err, &ue) && ue.code != "" {
+				snap.sourceError = ue.code
+			} else {
+				snap.sourceError, _ = historyFailure(err)
+			}
+			return snap, nil
+		}
+		rules := newRepoRules(row.Repo)
 		type sourceFile = struct {
 			lines []string
 			code  string
 		}
 		cache := make(map[string]sourceFile)
-		var src gitfetch.Source
-		var rules repoRules
-		var sourceCode string
-		started := false
 		snap.source = func(filePath string, line int) (string, string) {
-			if !started {
-				started = true
-				row, source, err := m.historySource(ctx, id)
-				if err != nil {
-					var ue *userError
-					if errors.As(err, &ue) && ue.code != "" {
-						sourceCode = ue.code
-					} else {
-						sourceCode, _ = historyFailure(err)
-					}
-				} else {
-					src, rules = source, newRepoRules(row.Repo)
-				}
-			}
-			if sourceCode != "" {
-				return "", sourceCode
-			}
 			file, cached := cache[filePath]
 			if !cached {
 				if !readable(rules, filePath) {
@@ -447,9 +470,8 @@ func (m *Module) graphFor(r *http.Request, id int64, rev string) (graphSnapshot,
 }
 
 // coverage is GET .../graph: the snapshot (commit, ref, published), its stats, and per language
-// what the graph has: definitions, imports, calls, and resolution "full" (go), "partial"
-// (python, javascript, typescript, java) or "none" (other languages: definitions are not read,
-// search only).
+// what the graph has: definitions, imports, calls, and resolution "partial" for parsed languages
+// or "none" for other languages.
 func (m *Module) graphCoverage(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	id, ok := repoID(w, r)
 	if !ok {
@@ -463,9 +485,7 @@ func (m *Module) graphCoverage(w http.ResponseWriter, r *http.Request, _ auth.Us
 	languages := make(map[string]map[string]any)
 	for lang := range snap.Stats.Languages {
 		resolution := "none"
-		if lang == "go" {
-			resolution = "full"
-		} else if graphLangs[lang] {
+		if graphLangs[lang] {
 			resolution = "partial"
 		}
 		languages[lang] = map[string]any{"definitions": graphLangs[lang], "imports": graphLangs[lang], "calls": graphLangs[lang], "resolution": resolution}
@@ -535,7 +555,7 @@ func (m *Module) graphDefinitions(w http.ResponseWriter, r *http.Request, _ auth
 	}
 	truncated := len(defs) > limit
 	defs = defs[:min(len(defs), limit)]
-	sourceError := ""
+	sourceError := snap.sourceError
 	if snap.source != nil {
 		for i := range defs {
 			text, code := snap.source(defs[i].Path, defs[i].StartLine)
@@ -631,7 +651,7 @@ func (m *Module) graphReferences(w http.ResponseWriter, r *http.Request, _ auth.
 		m.writeRepoError(w, r, userErrorCode("knowledge.graph_not_built", "代码图谱已更新，请重新查询"))
 		return
 	}
-	sourceError := ""
+	sourceError := snap.sourceError
 	if snap.source != nil {
 		for i := range refs {
 			for j := range refs[i].Lines {
@@ -654,7 +674,7 @@ func (m *Module) graphReferences(w http.ResponseWriter, r *http.Request, _ auth.
 // declaration has the name; still several: knowledge.graph_symbol_ambiguous with the candidates.
 // callers: call sites anywhere in the snapshot named like the symbol whose resolution is the
 // symbol (resolved), plus those that only have it among their candidates (listed apart, marked).
-// callees: the call sites inside the symbol's lines with their resolution. depth 1 (default) or
+// callees: the call sites whose caller is the symbol, with their resolution. depth 1 (default) or
 // 2: depth 2 repeats from each resolved caller (callee), up to graphNodesMax nodes in all;
 // truncated says the cap was hit.
 func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -708,7 +728,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 		m.writeRepoError(w, r, userErrorCode("knowledge.graph_not_built", "代码图谱已更新，请重新查询"))
 		return
 	}
-	const selectDefs = `SELECT f.path, f.lang, s.name, s.kind, s.container, s.start_line, s.end_line, p.id, s.ord, p.package
+	const selectDefs = `SELECT f.path, f.lang, s.name, s.kind, s.container, s.start_line, s.end_line, p.id, s.ord, COALESCE(s.parent_ord, -1), p.package
 		FROM code_files f JOIN code_parses p ON p.id = f.parse_id JOIN code_parse_symbols s ON s.parse_id = p.id
 		WHERE f.repo_id = $1 AND f.commit = $2 AND `
 	loadDefs := func(filter string, args ...any) ([]graphDef, error) {
@@ -718,7 +738,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 		}
 		var defs []graphDef
 		var d graphDef
-		_, err = pgx.ForEachRow(rows, []any{&d.Path, &d.Lang, &d.Name, &d.Kind, &d.Container, &d.StartLine, &d.EndLine, &d.parseID, &d.ord, &d.pkg}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&d.Path, &d.Lang, &d.Name, &d.Kind, &d.Container, &d.StartLine, &d.EndLine, &d.parseID, &d.ord, &d.parent, &d.pkg}, func() error {
 			defs = append(defs, d)
 			return nil
 		})
@@ -767,24 +787,30 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 	seen := make(map[pathLine]map[int]bool)
 	loadedImports := make(map[string]bool)
 	truncated := false
+	callers := direction == "callers"
+	remainingSites := 2000
 	for level, frontier := 1, roots; level <= depth && len(frontier) > 0; level++ {
 		var names, paths []string
-		var starts, ends []int
+		var ords []int
 		active := make(map[string]bool)
 		for _, at := range frontier {
 			names, paths = append(names, at.Name), append(paths, at.Path)
-			starts, ends = append(starts, at.StartLine), append(ends, at.EndLine)
+			ords = append(ords, at.ord)
 			active[nodeKey(at)] = true
+		}
+		var siteLimit any
+		if callers {
+			siteLimit = remainingSites + 1
 		}
 		rows, err := tx.Query(ctx, `SELECT f.path, f.lang, f.parse_id, c.line, c.col, c.name, c.qualifier, COALESCE(c.caller_ord, -1),
 			COALESCE(s.name, ''), COALESCE(s.kind, ''), COALESCE(s.container, ''), COALESCE(s.start_line, 0), COALESCE(s.end_line, 0)
 			FROM code_files f JOIN code_parse_calls c ON c.parse_id = f.parse_id
 			LEFT JOIN code_parse_symbols s ON s.parse_id = c.parse_id AND s.ord = c.caller_ord
 			WHERE f.repo_id = $1 AND f.commit = $2 AND (
-				($7 AND c.name = ANY($3)) OR (NOT $7 AND EXISTS (
-					SELECT 1 FROM unnest($4::text[], $5::integer[], $6::integer[]) AS span(path, first_line, last_line)
-					WHERE span.path = f.path AND c.line BETWEEN span.first_line AND span.last_line)))
-			ORDER BY f.path, c.line, c.col`, id, snap.Commit, names, paths, starts, ends, direction == "callers")
+				($6 AND c.name = ANY($3)) OR (NOT $6 AND EXISTS (
+					SELECT 1 FROM unnest($4::text[], $5::integer[]) AS caller(path, ord)
+					WHERE caller.path = f.path AND caller.ord = c.caller_ord)))
+			ORDER BY f.path, c.line, c.col LIMIT $7`, id, snap.Commit, names, paths, ords, callers, siteLimit)
 		if err != nil {
 			m.writeRepoError(w, r, err)
 			return
@@ -798,6 +824,13 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 		neededNames, neededImports := make(map[string]bool), make(map[string]bool)
 		_, err = pgx.ForEachRow(rows, []any{&caller.Path, &caller.Lang, &caller.parseID, &fact.Line, &fact.Col, &fact.Name, &fact.Qualifier, &fact.Caller,
 			&caller.Name, &caller.Kind, &caller.Container, &caller.StartLine, &caller.EndLine}, func() error {
+			if callers {
+				if remainingSites == 0 {
+					truncated = true
+					return nil
+				}
+				remainingSites--
+			}
 			if seen[pathLine{caller.Path, fact.Line}][fact.Col] {
 				return nil
 			}
@@ -830,7 +863,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 			return
 		}
 		cands := make(map[string][]graphDef)
-		if direction == "callers" {
+		if callers {
 			// Keep the queried declarations visible when the candidates are capped.
 			for _, d := range defs {
 				if active[nodeKey(d)] {
@@ -839,7 +872,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 			}
 		}
 		for _, d := range defs {
-			if direction != "callers" || !active[nodeKey(d)] {
+			if !callers || !active[nodeKey(d)] {
 				cands[d.Name] = append(cands[d.Name], d)
 			}
 		}
@@ -869,10 +902,10 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 		var next []graphDef
 		for _, site := range sites {
 			call := site.call
-			call.Target, call.Tier, call.Reason, call.Others = resolveCall(site.fact, scopes[call.Path], cands[call.Name], snap, files)
+			call.Target, call.Tier, call.Reason, call.Others = resolveCall(site.fact, call.Caller, scopes[call.Path], cands[call.Name], snap, files)
 			nextNode := call.Target
 			unresolvedCaller := false
-			if direction == "callers" {
+			if callers {
 				if call.Target != nil {
 					if !active[nodeKey(*call.Target)] {
 						continue
@@ -914,7 +947,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 		m.writeRepoError(w, r, err)
 		return
 	}
-	sourceError := ""
+	sourceError := snap.sourceError
 	if snap.source != nil {
 		signature := func(d *graphDef) *graphDef {
 			if d == nil {
@@ -940,7 +973,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 		}
 	}
 	answer := map[string]any{"repo": id, "commit": snap.Commit, "symbol": root, "direction": direction, "calls": calls, "truncated": truncated}
-	if direction == "callers" {
+	if callers {
 		answer["candidates"] = possible
 	}
 	if sourceError != "" {
@@ -1074,11 +1107,25 @@ func (m *Module) graphImports(w http.ResponseWriter, r *http.Request, _ auth.Use
 	items := make([]entry, 0)
 	var from fileScope
 	var imp factImport
-	_, err = pgx.ForEachRow(rows, []any{&from.Path, &from.Lang, &imp.Spec, &imp.Alias, &imp.Names, &imp.Line}, func() error {
+	importers, lastImporter, truncated := 0, "", false
+	for rows.Next() {
+		if err = rows.Scan(&from.Path, &from.Lang, &imp.Spec, &imp.Alias, &imp.Names, &imp.Line); err != nil {
+			break
+		}
 		targets := resolveImport(from, imp, snap, files)
-		if direction == "imported_by" && !slices.Contains(targets, filePath) &&
-			!((from.Lang == "go" || from.Lang == "java" && imp.Alias == "*") && slices.Contains(targets, dir)) {
-			return nil
+		if direction == "imported_by" {
+			if !slices.Contains(targets, filePath) &&
+				!((from.Lang == "go" || from.Lang == "java" && imp.Alias == "*") && slices.Contains(targets, dir)) {
+				continue
+			}
+			if from.Path != lastImporter {
+				if importers == graphLimitMax {
+					truncated = true
+					break
+				}
+				importers++
+				lastImporter = from.Path
+			}
 		}
 		reason := ""
 		switch {
@@ -1088,8 +1135,11 @@ func (m *Module) graphImports(w http.ResponseWriter, r *http.Request, _ auth.Use
 			reason = "ambiguous"
 		}
 		items = append(items, entry{from.Path, imp.Spec, imp.Alias, imp.Names, imp.Line, targets[:min(len(targets), graphCandidates)], reason})
-		return nil
-	})
+	}
+	rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
 	if err == nil {
 		err = tx.Commit(ctx)
 	}
@@ -1097,7 +1147,11 @@ func (m *Module) graphImports(w http.ResponseWriter, r *http.Request, _ auth.Use
 		m.writeRepoError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"repo": id, "commit": snap.Commit, "path": filePath, "direction": direction, "imports": items})
+	answer := map[string]any{"repo": id, "commit": snap.Commit, "path": filePath, "direction": direction, "imports": items}
+	if direction == "imported_by" {
+		answer["truncated"] = truncated
+	}
+	httpapi.WriteJSON(w, http.StatusOK, answer)
 }
 
 // graphFileSymbols is GET .../graph/symbols?rev=&path=: a file's declarations, for the code page's

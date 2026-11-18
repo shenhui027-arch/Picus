@@ -108,4 +108,20 @@ func TestCodeGraph(t *testing.T) {
 	if rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/graph/definitions?name=Get&rev="+synced.GraphCommit, nil, ""); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "knowledge.graph_not_built") {
 		t.Fatalf("an old commit answered from the new graph: %d %s", rec.Code, rec.Body.String())
 	}
+
+	// Excluding a directory takes the graph down at once: nothing of the old rules stays visible.
+	body, _ = json.Marshal(map[string]any{"name": "shop", "url": s.URL + "/repo.git", "branch": "master", "exclude_paths": []string{"api"}, "interval_minutes": 0})
+	if rec := env.do("admin", http.MethodPut, "/api/v1/knowledge/repos/1", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
+	}
+	// Either no graph yet, or one rebuilt under the new rules: never Handle from api/.
+	if rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/graph/definitions?name=Handle", nil, ""); rec.Code == http.StatusOK {
+		var defs struct {
+			Definitions []graphDef `json:"definitions"`
+		}
+		decode(t, rec, &defs)
+		if len(defs.Definitions) != 0 {
+			t.Fatalf("the graph of the old rules is still answered: %+v", defs)
+		}
+	}
 }

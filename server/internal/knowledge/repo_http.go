@@ -481,6 +481,8 @@ func (m *Module) deleteRepo(w http.ResponseWriter, r *http.Request, user auth.Us
 		m.writeRepoError(w, r, err)
 		return
 	}
+	m.collectWanted.Store(true)
+	m.wakeRepoSync()
 	if m.historyCache != nil {
 		if err := m.historyCache.Remove(id); err != nil {
 			m.writeRepoError(w, r, err)

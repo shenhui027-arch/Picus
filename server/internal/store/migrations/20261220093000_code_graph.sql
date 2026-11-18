@@ -4,8 +4,7 @@
 -- appears in two sources, is parsed once; and per source and commit only the list of files. No
 -- source code is stored: lines are read from the Git server when they are asked for.
 
--- One parse of one blob by one parser version. status: ok, or failed (parse error, time or memory
--- limit: the file has no facts and is listed with that status).
+-- One parse of one blob by one parser version. status: ok, or failed (syntax error).
 CREATE TABLE code_parses (
     id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     blob           TEXT NOT NULL,
@@ -67,6 +66,7 @@ CREATE TABLE code_parse_names (
     lines    INTEGER[] NOT NULL,
     PRIMARY KEY (name, parse_id)
 );
+CREATE INDEX code_parse_names_parse_idx ON code_parse_names (parse_id);
 
 -- A source's graph at one commit, written whole (with its files) in the transaction that points
 -- knowledge_repos.graph_commit at it; a source keeps its published snapshot only. facts: what resolving needs beyond the files (Go modules by directory).
