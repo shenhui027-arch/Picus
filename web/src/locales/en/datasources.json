@@ -84,5 +84,35 @@
     "pick": "Choose a data source",
     "none": "Grafana has no data source of this kind",
     "loading": "Reading Grafana data sources"
+  },
+  "caps": {
+    "title": "Metric coverage",
+    "probed": "{{source}} · probed {{when}}",
+    "refresh": "Probe again",
+    "failed": "Couldn't read metric coverage",
+    "object": {
+      "host": "Hosts",
+      "container": "Containers",
+      "pod": "Pods",
+      "process": "Processes"
+    },
+    "status": {
+      "available": "Present",
+      "absent": "None",
+      "failed": "Probe failed"
+    },
+    "bound": "Devices matched {{bound}}/{{total}}",
+    "allBound": "Every device was found in the metrics",
+    "missing": "{{count}} more not present",
+    "checked": "{{count}} checked",
+    "loading": "Reading metric coverage",
+    "refreshFailed": "Couldn't probe again",
+    "separator": ", ",
+    "more": " and {{count}} more",
+    "state": {
+      "unmatched": "{{name}} (not found)",
+      "ambiguous": "{{name}} (several hosts fit)",
+      "unknown": "{{name}} (lookup incomplete)"
+    }
   }
 }

@@ -49,6 +49,7 @@ func BuiltinWith(api http.Handler, topology Topology, now func() time.Time, verd
 	t := &toolset{api: api, topology: topology, now: now, templates: newTemplateCache(), verdicts: verdicts.withDefaults()}
 	return []agent.Tool{
 		t.queryPromQL(),
+		t.getMetricCapabilities(),
 		t.queryLogQL(),
 		t.logStats(),
 		t.logOverview(),

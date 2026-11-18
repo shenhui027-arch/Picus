@@ -33,6 +33,10 @@ type Module struct {
 	now     func() time.Time
 	loc     *time.Location
 	sockets Sockets // what the Edges see listening; nil when not connected
+
+	devices DeviceLister
+	// capabilities is shared by the copies some routes make of the module.
+	capabilities *capabilityState
 }
 
 // UseSources makes the module follow the data source settings instead of the environment, so an
@@ -44,7 +48,8 @@ func (m *Module) UseSources(r interface{ Source(string) config.Component }) { m.
 func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
 
 func New(cfg config.Config, log *slog.Logger) *Module {
-	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody, now: time.Now}
+	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody,
+		now: time.Now, capabilities: &capabilityState{kick: make(chan struct{}, 1)}}
 }
 
 // sourceTransport is the one way requests reach a data source: scoped credentials and scrubbed errors.
@@ -114,6 +119,9 @@ func (m *Module) Register(r *httpapi.Router) {
 		{"/metrics/label-values", m.metricLabelValues},
 		{"/metrics/query", m.metricQuery},
 		{"/metrics/query_range", m.metricQueryRange},
+		{"/capabilities", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
+			httpapi.WriteJSON(w, http.StatusOK, m.Capabilities(r.Context()))
+		}},
 		{"/logs/query", m.logQuery},
 		{"/logs/stats", m.logStats},
 		{"/logs/overview", m.logOverview},
@@ -131,6 +139,9 @@ func (m *Module) Register(r *httpapi.Router) {
 	for _, route := range routes {
 		r.Handle("GET "+apiPrefix+route.path, "viewer", route.handler)
 	}
+	r.Handle("POST "+apiPrefix+"/capabilities/refresh", "admin", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
+		httpapi.WriteJSON(w, http.StatusOK, m.RefreshCapabilities(r.Context()))
+	})
 }
 
 func (m *Module) config(w http.ResponseWriter, _ *http.Request, _ auth.User) {

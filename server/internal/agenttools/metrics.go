@@ -42,7 +42,8 @@ func (t *toolset) queryPromQL() agent.Tool {
 			"序列很多时只详细列出前 10 条并写明总数。结果会回显实际查询的时间窗口，写结论时请引用它。"+
 			"何时用：看某个服务或主机的 CPU、内存、请求量、错误率、延迟随时间怎么变，或确认某个时刻的当前值。"+
 			"参数：query 必填；默认查最近 60 分钟的范围（lookback_minutes 改长度，或用 start/end 指定 RFC3339 时间）；instant=true 只取一个时刻的值。"+
-			"没有数据不等于出错：可能是指标名或标签不对、这段时间没有采集到。查询语法错误或 Prometheus 连不上时会返回原因，请按原因调整。",
+			"没有数据不等于出错：可能是指标名或标签不对、这段时间没有采集到。查询语法错误或 Prometheus 连不上时会返回原因，请按原因调整。"+
+			"不确定指标名或标签时，先调用 get_metric_capabilities。",
 		promqlSchema, t.runPromQL)
 }
 
