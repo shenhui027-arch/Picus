@@ -56,6 +56,10 @@ func (c Checker) Check(dir string, data []byte, files []string) (Package, []Find
 		if len(meta.Name) > maxName || !skillNamePattern.MatchString(meta.Name) {
 			add("name-format", "name", maxName)
 		}
+		// The console keeps these two words for its own pages and for the upload address.
+		if meta.Name == "new" || meta.Name == "upload" {
+			add("name-reserved", "name", meta.Name)
+		}
 		if dir != "" && dir != meta.Name {
 			add("name-dir-mismatch", "name", meta.Name, dir)
 		}
@@ -279,6 +283,12 @@ var skillRules = map[string]rule{
 		"name 的写法不符合要求。请用 1 至 %d 个小写英文字母、数字或连字符，连字符只能单个出现在中间。",
 		"name 的格式有誤。請使用 1 到 %d 個小寫英文字母、數字或連字號，連字號只能單獨出現在中間。",
 		"name has an invalid format. Use 1 to %d lowercase ASCII letters, digits or single hyphens between them.",
+	},
+	"name-reserved": {
+		LevelError,
+		"name 不能是 %q：这个词留给控制台自己用。请换一个名称，并把目录名改成一样的。",
+		"name 不能是 %q：這個詞保留給控制台使用。請換一個名稱，並將目錄名稱改成一致。",
+		"name cannot be %q: the console keeps this word for itself. Choose another name and rename the directory to match.",
 	},
 	"name-dir-mismatch": {
 		LevelError,
