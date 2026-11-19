@@ -1203,6 +1203,24 @@
       "severity_off",
       "severity_off",
       "severity_off"
-    ]
+    ],
+    "cycles": {
+      "sentinel-primary-node-1": {
+        "cycles": 1,
+        "triggers": 2
+      },
+      "sentinel-primary-node-2": {
+        "cycles": 1,
+        "triggers": 2
+      },
+      "sentinel-primary-node-3": {
+        "cycles": 1,
+        "triggers": 2
+      },
+      "cache-down": {
+        "cycles": 1,
+        "triggers": 1
+      }
+    }
   }
 }
