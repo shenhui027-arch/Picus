@@ -71,6 +71,8 @@ COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certific
 COPY --from=server /out/picus /usr/local/bin/picus
 # The server hands these out as the install package for managed machines.
 COPY --from=edge-binaries /binaries/ /usr/local/share/picus/edge/
+# The built-in skills (skills.builtin_dir); an upgrade replaces them with the image.
+COPY --from=server /src/server/skills/ /usr/local/share/picus/skills/
 USER picus
 VOLUME /data
 EXPOSE 8080
