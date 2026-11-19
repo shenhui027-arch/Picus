@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle, Pencil, Play, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber, formatRecent } from '../../lib/format';
 import {
-  Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, Spinner, Swap, Switch, Table, TBody, Td, Th, THead,
+  Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, PinnedPage, Spinner, Swap, Switch, Table, TabsContent, TBody, Td, Th, THead,
   toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -269,10 +269,12 @@ function RunRow({ run, selected, onOpen }: { run: Run; selected: boolean; onOpen
 }
 
 export function TasksTab({
+  head,
   overviewDisabled,
   openRunId,
   onOpenRun,
 }: {
+  head: ReactNode;
   overviewDisabled: boolean;
   openRunId: number | null;
   onOpenRun: (id: number | null) => void;
@@ -332,7 +334,8 @@ export function TasksTab({
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <PinnedPage header={head} scrollKey="tasks">
+      <TabsContent value="tasks" className="flex flex-col gap-4 pt-0">
       <Panel
         title={t('tasks.title')}
         actions={
@@ -479,6 +482,7 @@ export function TasksTab({
       >
         {t('tasks.deleteText')}
       </ConfirmDialog>
-    </div>
+      </TabsContent>
+    </PinnedPage>
   );
 }

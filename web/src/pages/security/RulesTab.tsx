@@ -1,10 +1,10 @@
 import { ArrowUpRight, Check, ChevronRight, Copy, Minus, Search } from 'lucide-react';
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, Button, EmptyState, IconButton, Input, Panel, Switch, Table, Tabs, TabsList, TabsTrigger, TBody, Td, Th,
+  Badge, Button, EmptyState, IconButton, Input, PinnedPage, Switch, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th,
   THead, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -281,7 +281,7 @@ function RuleRow({
   );
 }
 
-export function RulesTab({ onJumpFindings }: { onJumpFindings: (ruleId: string) => void }) {
+export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFindings: (ruleId: string) => void }) {
   const { t } = useTranslation('security');
   const canOperate = useCanOperate();
   const ruleText = useRuleText();
@@ -374,56 +374,58 @@ export function RulesTab({ onJumpFindings }: { onJumpFindings: (ruleId: string) 
     );
   };
 
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Tabs
-          value={category}
-          onValueChange={next => setCategory(next as 'all' | Category)}
-          className="min-w-0"
-        >
-          <TabsList aria-label={t('filters.category')}>
-            {categorySegments.map(seg => {
-              const counts = segmentCounts[seg];
-              return (
-                <TabsTrigger key={seg} value={seg}>
-                  <span>{t(`category.${seg}`)}</span>
-                  {rules.data && (
-                    <span className="text-[11px] font-normal tabular-nums text-muted">
-                      {formatNumber(counts.enabled)}/{formatNumber(counts.total)}
-                    </span>
-                  )}
-                  {rules.data && counts.covered > 0 && (
-                    <span className="text-[11px] font-normal tabular-nums text-dim">
-                      {t('rules.coveredCount', { count: counts.covered })}
-                    </span>
-                  )}
-                </TabsTrigger>
-              );
-            })}
-          </TabsList>
-        </Tabs>
+  const filters = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Tabs
+        value={category}
+        onValueChange={next => setCategory(next as 'all' | Category)}
+        className="min-w-0"
+      >
+        <TabsList aria-label={t('filters.category')}>
+          {categorySegments.map(seg => {
+            const counts = segmentCounts[seg];
+            return (
+              <TabsTrigger key={seg} value={seg}>
+                <span>{t(`category.${seg}`)}</span>
+                {rules.data && (
+                  <span className="text-[11px] font-normal tabular-nums text-muted">
+                    {formatNumber(counts.enabled)}/{formatNumber(counts.total)}
+                  </span>
+                )}
+                {rules.data && counts.covered > 0 && (
+                  <span className="text-[11px] font-normal tabular-nums text-dim">
+                    {t('rules.coveredCount', { count: counts.covered })}
+                  </span>
+                )}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+      </Tabs>
 
-        <div className="relative min-w-[200px] flex-1 sm:max-w-[280px]">
-          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-          <Input
-            type="search"
-            aria-label={t('rules.search')}
-            placeholder={t('rules.search')}
-            value={search}
-            onChange={event => setSearch(event.target.value)}
-            className="bg-panel pl-8 [&::-webkit-search-cancel-button]:appearance-none"
-          />
-        </div>
-
-        {rules.data && (
-          <span className="ml-auto text-[13px] tabular-nums text-muted">
-            {t('rules.enabledCount', { count: scannableEnabled })}
-          </span>
-        )}
+      <div className="relative min-w-[200px] flex-1 sm:max-w-[280px]">
+        <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
+        <Input
+          type="search"
+          aria-label={t('rules.search')}
+          placeholder={t('rules.search')}
+          value={search}
+          onChange={event => setSearch(event.target.value)}
+          className="bg-panel pl-8 [&::-webkit-search-cancel-button]:appearance-none"
+        />
       </div>
 
-      <Panel className="overflow-hidden">
+      {rules.data && (
+        <span className="ml-auto text-[13px] tabular-nums text-muted">
+          {t('rules.enabledCount', { count: scannableEnabled })}
+        </span>
+      )}
+    </div>
+  );
+
+  return (
+    <PinnedPage scroll="card" header={<>{head}{filters}</>} scrollKey="rules">
+      <TabsContent value="rules" className="pt-0">
         {rules.isPending && (
           <div role="status" aria-label={t('common:loading')}><SkeletonRows rows={5} /></div>
         )}
@@ -476,7 +478,7 @@ export function RulesTab({ onJumpFindings }: { onJumpFindings: (ruleId: string) 
               </div>
             </Expand>
 
-            <div className="overflow-x-auto">
+            <div>
               <Table className="min-w-[820px]">
                 <THead>
                   <Tr>
@@ -520,7 +522,7 @@ export function RulesTab({ onJumpFindings }: { onJumpFindings: (ruleId: string) 
             </div>
           </>
         )}
-      </Panel>
-    </div>
+      </TabsContent>
+    </PinnedPage>
   );
 }

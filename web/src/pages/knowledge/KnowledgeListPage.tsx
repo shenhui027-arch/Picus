@@ -2,7 +2,7 @@ import { MoreHorizontal, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
 import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
@@ -84,7 +84,13 @@ export function KnowledgeListPage() {
   const filtered = type !== '' || q !== '' || attrs.service !== '' || attrs.environment !== '';
 
   return (
-    <Page>
+    <PinnedPage
+      scroll="card"
+      fill
+      scrollKey={`${page}:${type}:${q}:${attrs.service}:${attrs.environment}`}
+      footer={!list.isError && !list.isPending && items.length > 0 && total > 0 && <Pagination page={page} pageSize={listPageSize} total={total} onPage={setPage} />}
+      header={
+        <>
       <PageHeader
         title={t('list.title')}
         actions={
@@ -150,8 +156,10 @@ export function KnowledgeListPage() {
           </button>
         )}
       </div>
-
-      <section aria-label={t('list.listLabel')} className={`motion-base overflow-x-auto rounded-[10px] border border-line bg-panel transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+        </>
+      }
+    >
+      <div role="region" aria-label={t('list.listLabel')} className={`motion-base transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
         {list.isError ? (
           <EmptyState tone="bad" title={list.error.message} action={<Button onClick={() => list.refetch()}>{t('retry')}</Button>} />
         ) : list.isPending ? (
@@ -169,8 +177,7 @@ export function KnowledgeListPage() {
             />
           )
         ) : (
-          <>
-            <Table className="min-w-[820px]">
+          <Table className="min-w-[820px]">
               <THead>
                 <Tr>
                   <Th className="text-left">{t('list.columns.title')}</Th>
@@ -213,11 +220,9 @@ export function KnowledgeListPage() {
                   </Tr>
                 ))}
               </TBody>
-            </Table>
-            {total > 0 && <Pagination page={page} pageSize={listPageSize} total={total} onPage={setPage} />}
-          </>
+          </Table>
         )}
-      </section>
+      </div>
 
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {pack === 'export' && <ExportDialog onClose={() => setPack(null)} />}
@@ -225,6 +230,6 @@ export function KnowledgeListPage() {
       {pack !== 'import' && packRunning !== null && <PackImportWatcher id={packRunning} onEnd={() => setPackRunning(null)} />}
       {deleting && <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} />}
       {unresolved && <UnresolvedLinksDialog onClose={() => setUnresolved(false)} />}
-    </Page>
+    </PinnedPage>
   );
 }

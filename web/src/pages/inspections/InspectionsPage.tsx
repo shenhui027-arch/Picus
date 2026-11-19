@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatDateTime, formatRecent } from '../../lib/format';
-import { Ago, Badge, Button, EmptyState, IconButton, Page, PageHeader, Panel, Spinner, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
+import { Ago, Badge, Button, EmptyState, IconButton, PageHeader, PinnedPage, Spinner, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
 import { useCanOperate } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
@@ -110,12 +110,13 @@ export function InspectionsPage() {
   const createButton = <Button variant="primary" disabled={!canOperate} onClick={create}>{t('create')}</Button>;
 
   return (
-    <Page>
+    <PinnedPage scroll="card" header={
       <PageHeader
         title={t('title')}
         actions={canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>}
       />
-      <Panel className="overflow-hidden">
+    }>
+      <div>
         {tasks.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={4} /></div>}
         {tasks.isError && !tasks.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void tasks.refetch()}>{t('retry')}</Button>}>{tasks.error.message}</EmptyState>
@@ -124,7 +125,6 @@ export function InspectionsPage() {
           <div className="page-enter"><EmptyState title={t('list.empty')} action={canOperate ? <Button size="sm" onClick={create}>{t('create')}</Button> : undefined} /></div>
         )}
         {items.length > 0 && (
-          <div className="overflow-x-auto">
             <Table className="min-w-[860px]">
               <THead>
                 <Tr>
@@ -141,9 +141,8 @@ export function InspectionsPage() {
                 ))}
               </TBody>
             </Table>
-          </div>
         )}
-      </Panel>
+      </div>
 
       <ReportDrawer
         open={!!open} task={open ?? kept} canOperate={canOperate} onClose={() => setOpen(null)}
@@ -156,6 +155,6 @@ export function InspectionsPage() {
           onDeleted={() => { if (editing.task?.id === openID) setOpen(null); }}
         />
       )}
-    </Page>
+    </PinnedPage>
   );
 }

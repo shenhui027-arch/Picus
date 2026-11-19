@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { Ago, Badge, Button, IconButton, Pagination, Tooltip, type Tone } from '../../ui';
+import { Ago, Badge, Button, IconButton, Pagination, PinnedPage, TabsContent, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { Expand, SearchBox } from '../mcp/parts';
@@ -183,13 +183,15 @@ export const isPlainHTTP = (address: string | null | undefined) => /^http:\/\//i
  * fails, one sentence when it is empty, and the rows with the pager otherwise. A refetch keeps the
  * rows on screen.
  */
-export function ListFrame<T>({ query, page, onPage, empty, label, children }: {
+export function ListFrame<T>({ query, page, onPage, empty, label, children, pinned }: {
   query: UseQueryResult<Page<T>>;
   page: number;
   onPage: (page: number) => void;
   empty: ReactNode;
   label: string;
   children: (items: T[]) => ReactNode;
+  /** Set when the list is the whole page: the page's header and tab, and the list becomes the pinned card with its pager at the foot. */
+  pinned?: { header: ReactNode; tab: string };
 }) {
   const { t } = useTranslation('kube');
   const { data } = query;
@@ -197,8 +199,9 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children }: {
   const lastPage = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1;
   const pastEnd = !!data && !query.isPlaceholderData && page > lastPage;
   useEffect(() => { if (pastEnd) onPage(lastPage); }, [pastEnd, lastPage, onPage]);
-  return (
-    <section aria-label={label} aria-busy={query.isFetching} className="overflow-hidden rounded-[10px] border border-line bg-panel">
+  const pager = !!data && data.total > pageSize && <Pagination page={page} pageSize={pageSize} total={data.total} onPage={onPage} />;
+  const body = (
+    <>
       {query.isPending && <SkeletonTable label={t('loading')} />}
       {query.isError && !data && <ViewError error={query.error} onRetry={() => void query.refetch()} />}
       {data && (
@@ -208,12 +211,24 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children }: {
           {query.isError && <StaleNote error={query.error} className="border-b border-panel-2 px-4 py-1.5" />}
           {(data.items ?? []).length === 0 ? (
             <p role="status" className="page-enter px-4 py-8 text-center text-[13px] text-muted">{empty}</p>
-          ) : (
+          ) : pinned ? children(data.items ?? []) : (
             <div className="overflow-x-auto">{children(data.items ?? [])}</div>
           )}
-          {data.total > pageSize && <Pagination page={page} pageSize={pageSize} total={data.total} onPage={onPage} />}
+          {!pinned && pager}
         </div>
       )}
+    </>
+  );
+  if (pinned) {
+    return (
+      <PinnedPage header={pinned.header} scroll="card" fill footer={pager} scrollKey={`${pinned.tab}:${page}`}>
+        <TabsContent value={pinned.tab} aria-label={label} aria-busy={query.isFetching} className="page-enter pt-0">{body}</TabsContent>
+      </PinnedPage>
+    );
+  }
+  return (
+    <section aria-label={label} aria-busy={query.isFetching} className="overflow-hidden rounded-[10px] border border-line bg-panel">
+      {body}
     </section>
   );
 }

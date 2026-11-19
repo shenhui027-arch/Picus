@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, IconButton, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
+import { Button, EmptyState, IconButton, InfoTip, PageHeader, PinnedPage, Switch, Tooltip } from '../../ui';
 import { Expand } from '../mcp/parts';
 import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
@@ -49,6 +49,7 @@ export function DocsPage() {
   const [semanticWanted, setSemanticWanted] = useState(readSemanticWanted);
   const [importing, setImporting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLElement>(null);
   const currentQ = useRef(q);
   currentQ.current = q;
 
@@ -96,6 +97,11 @@ export function DocsPage() {
     setParams(current => withParams(current, { ...change, doc: '' }), { replace: true });
   }
 
+  // A new search or filter shows its results from the top.
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: 0 });
+  }, [q, type, attrs.service, attrs.environment, semanticWanted, neighbors]);
+
   const items = useMemo(() => {
     const seen = new Set<number>();
     return (search.data?.pages ?? []).flatMap(page => page.items).filter(hit => !seen.has(hit.document.id) && seen.add(hit.document.id));
@@ -115,53 +121,59 @@ export function DocsPage() {
   const loadMoreError = search.data && search.isError ? search.error : null;
 
   return (
-    <Page>
-      <PageHeader
-        title={t('docs.title')}
-        actions={canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
-      />
+    <PinnedPage
+      scroll="none"
+      header={
+        <>
+          <PageHeader
+            title={t('docs.title')}
+            actions={canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
+          />
 
-      <div className="motion-fast flex min-h-12 items-center gap-2.5 rounded-[10px] border border-line-strong bg-panel px-3.5 transition-[border-color,box-shadow] focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]">
-        <Search size={18} className="shrink-0 text-accent-fg" aria-hidden />
-        <input
-          ref={inputRef}
-          type="search"
-          data-quiet-focus
-          aria-label={t('docs.search.label')}
-          value={input}
-          placeholder={t('docs.search.placeholder')}
-          onChange={event => setInput(event.target.value)}
-          onKeyDown={event => event.key === 'Enter' && commit(input)}
-          className="min-w-0 flex-1 border-0 bg-transparent py-2 text-base text-fg outline-none placeholder:text-dim"
-        />
-        {hasQuery && first && <span className="shrink-0 text-[13px] text-muted">{t('docs.resultCount', { count: first.total, ms: first.took_ms })}</span>}
-        <InfoTip>{t('docs.search.tip')}</InfoTip>
-      </div>
+          <div className="motion-fast flex min-h-12 items-center gap-2.5 rounded-[10px] border border-line-strong bg-panel px-3.5 transition-[border-color,box-shadow] focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]">
+            <Search size={18} className="shrink-0 text-accent-fg" aria-hidden />
+            <input
+              ref={inputRef}
+              type="search"
+              data-quiet-focus
+              aria-label={t('docs.search.label')}
+              value={input}
+              placeholder={t('docs.search.placeholder')}
+              onChange={event => setInput(event.target.value)}
+              onKeyDown={event => event.key === 'Enter' && commit(input)}
+              className="min-w-0 flex-1 border-0 bg-transparent py-2 text-base text-fg outline-none placeholder:text-dim"
+            />
+            {hasQuery && first && <span className="shrink-0 text-[13px] text-muted">{t('docs.resultCount', { count: first.total, ms: first.took_ms })}</span>}
+            <InfoTip>{t('docs.search.tip')}</InfoTip>
+          </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <TypePill pressed={type === ''} onClick={() => chooseType('')}>{t('docs.all')}{total !== null && ` ${formatNumber(total)}`}</TypePill>
-        {docTypes.map(value => (
-          <TypePill key={value} pressed={type === value} onClick={() => chooseType(value)}>
-            {t(`type.${value}`)}{first && ` ${formatNumber(first.facets[value] ?? 0)}`}
-          </TypePill>
-        ))}
-        <AttrFilters value={attrs} onChange={chooseAttrs} />
-        <div className="ml-auto flex min-h-8 items-center gap-2 text-[13px] text-muted">
-          {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
-          <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
-          <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
-          {index.data && !semanticAvailable && <InfoTip>{unavailableReason || t('docs.semantic.unavailable')}</InfoTip>}
-          <Switch id="docs-neighbors" className="ml-2" checked={neighbors} onCheckedChange={value => setParams(current => withParams(current, { neighbors: value ? '1' : '' }), { replace: true })} />
-          <label htmlFor="docs-neighbors">{t('docs.neighbors.label')}</label>
-        </div>
-      </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <TypePill pressed={type === ''} onClick={() => chooseType('')}>{t('docs.all')}{total !== null && ` ${formatNumber(total)}`}</TypePill>
+            {docTypes.map(value => (
+              <TypePill key={value} pressed={type === value} onClick={() => chooseType(value)}>
+                {t(`type.${value}`)}{first && ` ${formatNumber(first.facets[value] ?? 0)}`}
+              </TypePill>
+            ))}
+            <AttrFilters value={attrs} onChange={chooseAttrs} />
+            <div className="ml-auto flex min-h-8 items-center gap-2 text-[13px] text-muted">
+              {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
+              <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
+              <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
+              {index.data && !semanticAvailable && <InfoTip>{unavailableReason || t('docs.semantic.unavailable')}</InfoTip>}
+              <Switch id="docs-neighbors" className="ml-2" checked={neighbors} onCheckedChange={value => setParams(current => withParams(current, { neighbors: value ? '1' : '' }), { replace: true })} />
+              <label htmlFor="docs-neighbors">{t('docs.neighbors.label')}</label>
+            </div>
+          </div>
 
-      {first && first.match !== 'all' && hasQuery && (
-        <p role="status" className="text-[13px] text-warn">{t(first.match === 'any' ? 'docs.matchAny' : 'docs.matchFuzzy')}</p>
-      )}
-      {first && first.ignored_keywords > 0 && hasQuery && (
-        <p role="status" className="text-[13px] text-warn">{t('docs.ignoredKeywords', { limit: 8, ignored: first.ignored_keywords })}</p>
-      )}
+          {first && first.match !== 'all' && hasQuery && (
+            <p role="status" className="text-[13px] text-warn">{t(first.match === 'any' ? 'docs.matchAny' : 'docs.matchFuzzy')}</p>
+          )}
+          {first && first.ignored_keywords > 0 && hasQuery && (
+            <p role="status" className="text-[13px] text-warn">{t('docs.ignoredKeywords', { limit: 8, ignored: first.ignored_keywords })}</p>
+          )}
+        </>
+      }
+    >
 
       {!hasQuery ? (
         <div className="rounded-[10px] border border-line bg-panel">
@@ -190,13 +202,13 @@ export function DocsPage() {
           </EmptyState>
         </div>
       ) : (
-        <div className="flex flex-wrap items-start gap-4">
-          <section aria-label={t('docs.results')} className={`flex min-w-0 flex-[1_1_420px] flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${search.isPlaceholderData ? 'opacity-60' : ''}`}>
+        <div className="flex flex-col gap-4 md:min-h-0 md:flex-1 md:flex-row">
+          <section ref={listRef} aria-label={t('docs.results')} className={`min-w-0 rounded-[10px] md:min-h-0 md:flex-[1_1_420px] md:overflow-y-auto border border-line bg-panel ${search.isPlaceholderData ? 'opacity-60' : ''}`}>
             {items.map((hit, index) => (
               <ResultRow key={hit.document.id} hit={hit} selected={hit.document.id === selectedId} first={index === 0} to={`?${withParams(params, { doc: String(hit.document.id) })}`} />
             ))}
             {search.hasNextPage && first && (
-              <button type="button" disabled={search.isFetchingNextPage} onClick={() => search.fetchNextPage()} className="motion-fast border-t border-panel-2 px-4 py-3 text-left text-[13px] font-semibold transition-colors hover:bg-panel-2 disabled:opacity-60">
+              <button type="button" disabled={search.isFetchingNextPage} onClick={() => search.fetchNextPage()} className="motion-fast block w-full border-t border-panel-2 px-4 py-3 text-left text-[13px] font-semibold transition-colors hover:bg-panel-2 disabled:opacity-60">
                 {search.isFetchingNextPage ? t('common:loading') : t('docs.loadMore', { count: Math.max(first.total - items.length, 0) })}
               </button>
             )}
@@ -208,7 +220,7 @@ export function DocsPage() {
       )}
 
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
-    </Page>
+    </PinnedPage>
   );
 }
 
@@ -346,7 +358,7 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
   }
 
   return (
-    <article aria-label={t('docs.preview')} className="sticky top-5 flex max-h-[calc(100vh-2.5rem)] min-w-0 flex-[1.3_1_480px] flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
+    <article aria-label={t('docs.preview')} className="flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:min-h-0 md:flex-[1.3_1_480px]">
       {content}
     </article>
   );

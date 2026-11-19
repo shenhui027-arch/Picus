@@ -5,8 +5,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import {
-  Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, Page, PageHeader,
-  Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
+  Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, PageHeader,
+  PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { SkeletonRows } from '../mcp/parts';
 import { isUnsaved, useDeleteRule, useAlertRules, useToggleRule, type Rule, type RuleSource } from './api';
@@ -124,7 +124,7 @@ export function AlertRulesPage() {
   const severities = data?.severities ?? [];
 
   return (
-    <Page>
+    <PinnedPage scroll="card" header={<>
       <PageHeader
         title={t('title')}
         actions={
@@ -197,7 +197,8 @@ export function AlertRulesPage() {
         </div>
       )}
 
-      <Panel className="overflow-hidden">
+    </>}>
+      <div>
         {rules.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={6} /></div>}
         {rules.isError && !data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void rules.refetch()}>{t('retry')}</Button>}>{rules.error.message}</EmptyState>
@@ -211,7 +212,6 @@ export function AlertRulesPage() {
           <div className="page-enter"><EmptyState title={t('list.emptyFiltered')} action={<Button size="sm" onClick={clearFilters}>{t('filters.clear')}</Button>} /></div>
         )}
         {shown.length > 0 && (
-          <div className="overflow-x-auto">
             <Table className="min-w-[980px]">
               <THead>
                 <Tr>
@@ -253,9 +253,8 @@ export function AlertRulesPage() {
                 })}
               </TBody>
             </Table>
-          </div>
         )}
-      </Panel>
+      </div>
 
       <RuleDetail
         open={!!open} rule={open ?? kept} canWrite={canWrite} readonlyReason={data?.readonly_reason ?? ''} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
@@ -270,6 +269,6 @@ export function AlertRulesPage() {
       >
         {t('delete.text')}
       </ConfirmDialog>
-    </Page>
+    </PinnedPage>
   );
 }

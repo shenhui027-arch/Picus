@@ -6,7 +6,7 @@ import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
+import { AskAssistant, Button, EmptyState, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
 import { defaultRangeSeconds, formatDuration, formatPercent, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { tracesHref } from './links';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
@@ -190,22 +190,74 @@ export function ServicesPage() {
     : 0;
   const rate = (rps: number) => t('services.rate', { value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }) });
 
-  return (
-    <Page>
-      <PageHeader
-        title={t('services.title')}
-        actions={
-          <>
-            <TimeRangePicker seconds={seconds} onChange={changeRange} />
-            <GrafanaLink source="prometheus" query={grafanaQuery} range={range} />
-            <Button onClick={manualRefresh}>
-              <RefreshCw size={14} aria-hidden className={services.isFetching ? 'animate-spin' : ''} />
-              {t('common.refresh')}
-            </Button>
-          </>
-        }
-      />
+  const ready = !services.isError && !!data && (data.items.length > 0 || data.components.length > 0);
 
+  return (
+    <PinnedPage
+      header={
+        <>
+        <PageHeader
+          title={t('services.title')}
+          actions={
+            <>
+              <TimeRangePicker seconds={seconds} onChange={changeRange} />
+              <GrafanaLink source="prometheus" query={grafanaQuery} range={range} />
+              <Button onClick={manualRefresh}>
+                <RefreshCw size={14} aria-hidden className={services.isFetching ? 'animate-spin' : ''} />
+                {t('common.refresh')}
+              </Button>
+            </>
+          }
+        />
+          {ready && data && (
+            <>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
+                    <span className="text-xs text-muted">{t('services.stats.services')}</span>
+                    <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums">{formatNumber(data.total)}</p>
+                    {unknown > 0 && <p className="text-xs text-dim">{t('services.stats.unknown', { count: unknown })}</p>}
+                  </div>
+                  <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
+                    <span className="text-xs text-muted">{t('services.status.ok')}</span>
+                    <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums text-ok">{formatNumber(count('ok'))}</p>
+                  </div>
+                  <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
+                    <span className="text-xs text-muted">{t('services.status.degraded')}</span>
+                    <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums text-warn">{formatNumber(count('degraded'))}</p>
+                  </div>
+                  <div className={down > 0 ? 'rounded-[10px] border border-bad-line bg-bad-soft px-3.5 py-3' : 'rounded-[10px] border border-line bg-panel px-3.5 py-3'}>
+                    <span className={`text-xs ${down > 0 ? 'text-bad-text' : 'text-muted'}`}>{t('services.status.down')}</span>
+                    <p className={`mt-0.5 text-xl font-semibold leading-7 tabular-nums ${down > 0 ? 'text-bad' : ''}`}>{formatNumber(down)}</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-0 flex-[0_1_280px]">
+                    <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+                    <Input type="text" aria-label={t('services.search.label')} placeholder={t('services.search.placeholder')} value={search} onChange={event => setSearch(event.target.value)} className="pl-8" />
+                  </div>
+                  <ToggleChips
+                    aria-label={t('services.abnormalFilter')}
+                    value={onlyAbnormal ? ['abnormal'] : []}
+                    onChange={next => setOnlyAbnormal(next.includes('abnormal'))}
+                    options={[{ value: 'abnormal', label: t('services.onlyAbnormal', { count: abnormalCount }) }]}
+                  />
+                  {namespaces.length > 0 && (
+                    <ToggleChips
+                      single
+                      aria-label={t('services.namespaceFilter')}
+                      value={[namespace]}
+                      onChange={([next]) => setNamespace(next)}
+                      options={['', ...namespaces].map(name => ({ value: name, label: name || t('common.all') }))}
+                    />
+                  )}
+                  <span className="ml-auto"><InfoTip>{t('services.hint', { minutes: data.window_seconds / 60 })}</InfoTip></span>
+                </div>
+            </>
+          )}
+        </>
+      }
+    >
       {services.isError ? (
         <Panel>
           <SourceErrorState error={services.error} onRetry={manualRefresh} />
@@ -220,48 +272,6 @@ export function ServicesPage() {
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-              <span className="text-xs text-muted">{t('services.stats.services')}</span>
-              <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums">{formatNumber(data.total)}</p>
-              {unknown > 0 && <p className="text-xs text-dim">{t('services.stats.unknown', { count: unknown })}</p>}
-            </div>
-            <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-              <span className="text-xs text-muted">{t('services.status.ok')}</span>
-              <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums text-ok">{formatNumber(count('ok'))}</p>
-            </div>
-            <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-              <span className="text-xs text-muted">{t('services.status.degraded')}</span>
-              <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums text-warn">{formatNumber(count('degraded'))}</p>
-            </div>
-            <div className={down > 0 ? 'rounded-[10px] border border-bad-line bg-bad-soft px-3.5 py-3' : 'rounded-[10px] border border-line bg-panel px-3.5 py-3'}>
-              <span className={`text-xs ${down > 0 ? 'text-bad-text' : 'text-muted'}`}>{t('services.status.down')}</span>
-              <p className={`mt-0.5 text-xl font-semibold leading-7 tabular-nums ${down > 0 ? 'text-bad' : ''}`}>{formatNumber(down)}</p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-0 flex-[0_1_280px]">
-              <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-              <Input type="text" aria-label={t('services.search.label')} placeholder={t('services.search.placeholder')} value={search} onChange={event => setSearch(event.target.value)} className="pl-8" />
-            </div>
-            <ToggleChips
-              aria-label={t('services.abnormalFilter')}
-              value={onlyAbnormal ? ['abnormal'] : []}
-              onChange={next => setOnlyAbnormal(next.includes('abnormal'))}
-              options={[{ value: 'abnormal', label: t('services.onlyAbnormal', { count: abnormalCount }) }]}
-            />
-            {namespaces.length > 0 && (
-              <ToggleChips
-                single
-                aria-label={t('services.namespaceFilter')}
-                value={[namespace]}
-                onChange={([next]) => setNamespace(next)}
-                options={['', ...namespaces].map(name => ({ value: name, label: name || t('common.all') }))}
-              />
-            )}
-            <span className="ml-auto"><InfoTip>{t('services.hint', { minutes: data.window_seconds / 60 })}</InfoTip></span>
-          </div>
 
           {failedComponents > 0 && !namespace && (
             <button
@@ -356,6 +366,6 @@ export function ServicesPage() {
           )}
         </>
       )}
-    </Page>
+    </PinnedPage>
   );
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
-import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner } from '../../ui';
+import { Button, EmptyState, FilterBox, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner } from '../../ui';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
@@ -217,32 +217,52 @@ export function IncidentListPage() {
     </FilterBox>
   );
 
+  const groupsFooter = groups.data && groups.data.total > pageSize && (
+    <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />
+  );
+  const alertsFooter = alerts.data && alerts.data.total > pageSize && (
+    <Pagination page={page} pageSize={pageSize} total={alerts.data.total} onPage={value => update({ page: String(value) })} />
+  );
+
   return (
-    <Page>
-      <PageHeader title={t('title')} />
-      {notConfigured && (
-        <WarningBanner title={t('ingest.title')}>
-          <Trans t={t} i18nKey="ingest.body" components={{ code: <code className="font-mono text-xs" /> }} />
-        </WarningBanner>
-      )}
-      <Tabs value={isAlerts ? 'alerts' : 'incidents'} onValueChange={value => update({ view: value, page: '' })}>
-        <TabsList aria-label={t('title')}>
-          <TabsTrigger value="incidents">{t('views.incidents')}</TabsTrigger>
-          <TabsTrigger value="alerts">{t('views.alerts')}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="incidents" className="page-enter flex flex-col gap-4">
-          <div className="flex flex-wrap gap-2">
-            <FilterBox label={t('filters.status')}>
-              <Select value={status} onValueChange={value => update({ status: value, page: '' })}>
-                <SelectTrigger aria-label={t('filters.status')} className={filterTrigger}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {statusOptions.map(value => <SelectItem key={value} value={value}>{t(`status.${value}`)}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </FilterBox>
-            {severityFilter}
-          </div>
-          <Panel className="overflow-x-auto">
+    <Tabs className="flex min-h-0 flex-col md:h-full" value={isAlerts ? 'alerts' : 'incidents'} onValueChange={value => update({ view: value, page: '' })}>
+      <PinnedPage
+        scroll="card"
+        fill
+        scrollKey={`${isAlerts ? 'alerts' : 'incidents'}:${page}`}
+        footer={isAlerts ? alertsFooter : groupsFooter}
+        header={(
+          <>
+            <PageHeader title={t('title')} />
+            {notConfigured && (
+              <WarningBanner title={t('ingest.title')}>
+                <Trans t={t} i18nKey="ingest.body" components={{ code: <code className="font-mono text-xs" /> }} />
+              </WarningBanner>
+            )}
+            <TabsList aria-label={t('title')}>
+              <TabsTrigger value="incidents">{t('views.incidents')}</TabsTrigger>
+              <TabsTrigger value="alerts">{t('views.alerts')}</TabsTrigger>
+            </TabsList>
+            {isAlerts ? (
+              <div className="flex flex-wrap gap-2">{severityFilter}</div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <FilterBox label={t('filters.status')}>
+                  <Select value={status} onValueChange={value => update({ status: value, page: '' })}>
+                    <SelectTrigger aria-label={t('filters.status')} className={filterTrigger}><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {statusOptions.map(value => <SelectItem key={value} value={value}>{t(`status.${value}`)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </FilterBox>
+                {severityFilter}
+              </div>
+            )}
+          </>
+        )}
+      >
+        <TabsContent value="incidents" className="page-enter pt-0">
+          <>
             {groups.isPending && (
               <div role="status" aria-label={t('list.loading')} className="flex flex-col gap-3 px-4 py-4">
                 {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
@@ -273,14 +293,10 @@ export function IncidentListPage() {
                 <TBody>{groups.data.items.flatMap(rows)}</TBody>
               </Table>
             )}
-            {groups.data && groups.data.total > pageSize && (
-              <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />
-            )}
-          </Panel>
+          </>
         </TabsContent>
-        <TabsContent value="alerts" className="page-enter flex flex-col gap-4">
-          <div className="flex flex-wrap gap-2">{severityFilter}</div>
-          <Panel className="overflow-x-auto">
+        <TabsContent value="alerts" className="page-enter pt-0">
+          <>
             {alerts.isPending && (
               <div role="status" aria-label={t('alerts.loading')} className="flex flex-col gap-3 px-4 py-4">
                 {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
@@ -315,12 +331,9 @@ export function IncidentListPage() {
                 <TBody>{alerts.data.items.map(alertRow)}</TBody>
               </Table>
             )}
-            {alerts.data && alerts.data.total > pageSize && (
-              <Pagination page={page} pageSize={pageSize} total={alerts.data.total} onPage={value => update({ page: String(value) })} />
-            )}
-          </Panel>
+          </>
         </TabsContent>
-      </Tabs>
-    </Page>
+      </PinnedPage>
+    </Tabs>
   );
 }

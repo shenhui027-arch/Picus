@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo, formatNumber, formatRecent } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, PinnedPage, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useConnectServer, useDeleteServer, useServers, useToolStats, type McpServer, type ToolStats } from './api';
 import { EndpointDialog } from './EndpointDialog';
@@ -120,24 +120,30 @@ export function McpPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4 px-7 py-5">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
-          <InfoTip>{t('about')}</InfoTip>
-        </div>
-        <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{t('viewEndpoint')}</Button>
-        <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>
-      </header>
+    <PinnedPage
+      scroll="card"
+      header={
+        <>
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
+              <InfoTip>{t('about')}</InfoTip>
+            </div>
+            <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{t('viewEndpoint')}</Button>
+            <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>
+          </header>
 
-      {items.length > 0 && (
-        <div className="flex items-center gap-3">
-          <SearchBox value={query} onChange={setQuery} label={t('search.label')} placeholder={t('search.placeholder')} className="w-[280px] max-w-full" />
-          <span className="text-xs tabular-nums text-dim">{t('search.total', { count: needle ? shown.length : items.length })}</span>
-        </div>
-      )}
-
-      <section aria-label={t('list.label')} className="overflow-hidden rounded-[10px] border border-line bg-panel">
+          {items.length > 0 && (
+            <div className="flex items-center gap-3">
+              <SearchBox value={query} onChange={setQuery} label={t('search.label')} placeholder={t('search.placeholder')} className="w-[280px] max-w-full" />
+              <span className="text-xs tabular-nums text-dim">{t('search.total', { count: needle ? shown.length : items.length })}</span>
+            </div>
+          )}
+          {activeTestError && !open && <p role="alert" className="ui-reveal text-[13px] text-bad">{t('actions.testFailed', { message: activeTestError.message })}</p>}
+        </>
+      }
+    >
+      <div role="region" aria-label={t('list.label')}>
         {servers.isPending && <SkeletonRows rows={3} />}
         {servers.isError && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void servers.refetch()}>{t('retry')}</Button>}>{servers.error.message}</EmptyState>
@@ -149,32 +155,29 @@ export function McpPage() {
           shown.length === 0 ? (
             <EmptyState title={t('list.noMatch')} action={<Button size="sm" onClick={() => setQuery('')}>{t('search.clear')}</Button>} />
           ) : (
-            <div className="overflow-x-auto">
-              <Table className="min-w-[760px]">
-                <THead>
-                  <Tr>
-                    <Th>{t('list.columns.service')}</Th>
-                    <Th>{t('list.columns.status')}</Th>
-                    <Th>{t('list.columns.tools')}</Th>
-                    <Th>{t('list.columns.address')}</Th>
-                    <Th>{t('list.columns.lastCall')}</Th>
-                    <Th><span className="sr-only">{t('list.columns.actions')}</span></Th>
-                  </Tr>
-                </THead>
-                <TBody>
-                  {shown.map(server => (
-                    <ServerRow
-                      key={server.id} server={server} stats={stats.get(server.id)} selected={server.id === openID}
-                      actions={actions} onOpen={() => setOpenID(server.id)}
-                    />
-                  ))}
-                </TBody>
-              </Table>
-            </div>
+            <Table className="min-w-[760px]">
+              <THead>
+                <Tr>
+                  <Th>{t('list.columns.service')}</Th>
+                  <Th>{t('list.columns.status')}</Th>
+                  <Th>{t('list.columns.tools')}</Th>
+                  <Th>{t('list.columns.address')}</Th>
+                  <Th>{t('list.columns.lastCall')}</Th>
+                  <Th><span className="sr-only">{t('list.columns.actions')}</span></Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {shown.map(server => (
+                  <ServerRow
+                    key={server.id} server={server} stats={stats.get(server.id)} selected={server.id === openID}
+                    actions={actions} onOpen={() => setOpenID(server.id)}
+                  />
+                ))}
+              </TBody>
+            </Table>
           )
         )}
-      </section>
-      {activeTestError && !open && <p role="alert" className="ui-reveal text-[13px] text-bad">{t('actions.testFailed', { message: activeTestError.message })}</p>}
+      </div>
 
       <ServerDrawer
         open={!!open} server={open ?? keptOpen} actions={actions} onClose={() => setOpenID(null)}
@@ -198,7 +201,7 @@ export function McpPage() {
         />
       )}
       {endpoint && <EndpointDialog key={endpoint.key} open={endpoint.open} onDone={() => setEndpoint({ ...endpoint, open: false })} />}
-    </div>
+    </PinnedPage>
   );
 }
 

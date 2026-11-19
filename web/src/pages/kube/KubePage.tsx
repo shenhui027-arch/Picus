@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMe } from '../../lib/session';
 import {
-  Button, EmptyState, IconButton, Page, PageHeader, Panel, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
+  Button, EmptyState, IconButton, Page, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { kubeKey, useClusters, useNamespaces, type Cluster } from './api';
@@ -113,8 +113,8 @@ function ClusterPage({ cluster, clusters, tab }: { cluster: Cluster; clusters: C
     setSearch(next);
   };
 
-  return (
-    <Page>
+  const head = (
+    <>
       <PageHeader
         title={t('title')}
         actions={(
@@ -125,19 +125,27 @@ function ClusterPage({ cluster, clusters, tab }: { cluster: Cluster; clusters: C
           </div>
         )}
       />
-      <Tabs activationMode="manual" value={tab} onValueChange={value => go({ tab: value as Tab })} className="flex flex-col">
-        <TabsList aria-label={t('tabs.label')} className="overflow-x-auto">
-          {tabs.map(value => <TabsTrigger key={value} value={value} className="motion-fast whitespace-nowrap transition-colors">{t(`tabs.${value}`)}</TabsTrigger>)}
-        </TabsList>
-        <TabsContent value="overview" className="page-enter"><OverviewTab cluster={cluster} /></TabsContent>
-        <TabsContent value="nodes" className="page-enter"><NodesTab cluster={cluster.id} /></TabsContent>
-        <TabsContent value="workloads" className="page-enter"><WorkloadsTab cluster={cluster.id} /></TabsContent>
-        <TabsContent value="pods" className="page-enter"><PodsTab cluster={cluster.id} /></TabsContent>
-        <TabsContent value="network" className="page-enter"><NetworkTab cluster={cluster.id} /></TabsContent>
-        <TabsContent value="events" className="page-enter"><EventsTab cluster={cluster.id} /></TabsContent>
-      </Tabs>
+      <TabsList aria-label={t('tabs.label')} className="overflow-x-auto">
+        {tabs.map(value => <TabsTrigger key={value} value={value} className="motion-fast whitespace-nowrap transition-colors">{t(`tabs.${value}`)}</TabsTrigger>)}
+      </TabsList>
+    </>
+  );
+
+  // The lists pin their own header and card; the overview is a board that scrolls as one, and so does the network tab (two lists).
+  return (
+    <Tabs activationMode="manual" value={tab} onValueChange={value => go({ tab: value as Tab })} className="flex min-h-0 flex-col md:h-full">
+      {tab === 'overview' && (
+        <PinnedPage header={head} scrollKey={tab}>
+          <TabsContent value="overview" className="page-enter pt-0"><OverviewTab cluster={cluster} /></TabsContent>
+        </PinnedPage>
+      )}
+      {tab === 'nodes' && <NodesTab cluster={cluster.id} head={head} />}
+      {tab === 'workloads' && <WorkloadsTab cluster={cluster.id} head={head} />}
+      {tab === 'pods' && <PodsTab cluster={cluster.id} head={head} />}
+      {tab === 'network' && <NetworkTab cluster={cluster.id} head={head} />}
+      {tab === 'events' && <EventsTab cluster={cluster.id} head={head} />}
       <KubeDrawer cluster={cluster.id} />
-    </Page>
+    </Tabs>
   );
 }
 
