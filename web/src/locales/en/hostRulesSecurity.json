@@ -28,5 +28,110 @@
     "title": "SSH login succeeded after repeated failures",
     "desc": "Detects a successful SSH login following repeated failures from the same address, indicating a password guess may have succeeded.",
     "fix": "Verify immediately whether this login was legitimate; if not, rotate the password, check authorized keys and cron jobs, and investigate lateral movement."
+  },
+  "account_uid0": {
+    "title": "Non-root account with UID 0",
+    "desc": "Finds local accounts other than root that have superuser privileges through UID 0.",
+    "fix": "Verify the account, then assign a unique nonzero UID or disable it if unused."
+  },
+  "account_empty_password": {
+    "title": "Login account has an empty password",
+    "desc": "Finds local login accounts with empty passwords that may allow passwordless access.",
+    "fix": "Set a strong password or lock password authentication and use managed keys."
+  },
+  "account_login_new": {
+    "title": "Login account changed",
+    "desc": "Tracks login accounts, numeric identities, home directories, and shells against the baseline.",
+    "fix": "Verify the account and its change history, then disable unauthorized accounts and review recent logins."
+  },
+  "account_password_never_expires": {
+    "title": "Account password never expires",
+    "desc": "Finds unlocked login accounts whose passwords have no practical maximum age.",
+    "fix": "Set a suitable maximum age for password-based accounts or lock passwords and switch to keys."
+  },
+  "sudoers_rules": {
+    "title": "Sudo rule changed",
+    "desc": "Tracks active lines in sudoers and its configuration fragments to spot unexpected privilege changes.",
+    "fix": "Review changes with visudo, remove unauthorized rules, and validate the syntax."
+  },
+  "sudoers_nopasswd": {
+    "title": "Unrestricted passwordless sudo",
+    "desc": "Detects sudo grants that allow any command without a password.",
+    "fix": "Use visudo to restrict passwordless access to specific required commands and require a password elsewhere."
+  },
+  "sensitive_file_permissions": {
+    "title": "Unsafe permissions on sensitive files",
+    "desc": "Checks ownership and permissions on account, authentication, and privilege configuration files.",
+    "fix": "Restore root ownership and distribution-recommended permissions, and restrict access to password files."
+  },
+  "world_writable_system_files": {
+    "title": "World-writable system files",
+    "desc": "Finds world-writable system files and directories where unprivileged users could tamper with content.",
+    "fix": "Verify package and file provenance, remove unnecessary write access, and investigate unexpected changes."
+  },
+  "suid_files_new": {
+    "title": "Setuid or setgid file changed",
+    "desc": "Tracks privileged file modes in system and temporary directories to spot unexpected escalation paths.",
+    "fix": "Verify the file and its need for elevated privileges, then remove unnecessary setuid or setgid bits."
+  },
+  "listen_ports_new": {
+    "title": "Non-loopback TCP listener changed",
+    "desc": "Tracks TCP listeners outside loopback to detect new ports and changes in owning processes.",
+    "fix": "Verify the listener, then stop unused services or restrict binding and network access."
+  },
+  "telnet_listening": {
+    "title": "Telnet is enabled",
+    "desc": "Looks for TCP port 23 outside loopback and Telnet daemons because Telnet sends sessions in clear text.",
+    "fix": "Disable Telnet and its listener, switch to SSH, and restrict remote management access."
+  },
+  "risky_service_exposed": {
+    "title": "Sensitive service port exposed",
+    "desc": "Finds common data and management service ports bound to non-loopback addresses.",
+    "fix": "Verify the actual listener and restrict it to dedicated addresses and trusted networks."
+  },
+  "docker_api_exposed": {
+    "title": "Docker API without TLS verification",
+    "desc": "Checks for Docker's clear-text listener or TCP settings without TLS client verification.",
+    "fix": "Remove unnecessary Docker TCP listeners. For remote access, require mutual TLS and restrict source addresses."
+  },
+  "os_end_of_life": {
+    "title": "OS release is past end of life",
+    "desc": "Checks whether a reported distribution release is past its standard maintenance date.",
+    "fix": "Back up workloads and schedule an upgrade to a release that still receives security updates."
+  },
+  "cron_entries_new": {
+    "title": "Scheduled job changed",
+    "desc": "Tracks cron configuration and periodic scripts to spot unexpected scheduled execution.",
+    "fix": "Verify the job owner, command, and change history, then remove unauthorized entries or scripts."
+  },
+  "systemd_units_new": {
+    "title": "Local startup unit changed",
+    "desc": "Tracks local systemd units or SysV startup scripts to detect unexpected persistence.",
+    "fix": "Verify the unit or script and its executable path, remove unauthorized entries, and reload the service manager."
+  },
+  "rc_local_changed": {
+    "title": "rc.local startup script changed",
+    "desc": "Tracks effective rc.local content to detect unexpected boot commands.",
+    "fix": "Verify boot commands and their change history, then remove unauthorized entries and inspect related programs."
+  },
+  "selinux_disabled": {
+    "title": "SELinux enforcement disabled",
+    "desc": "Checks whether SELinux is disabled in configuration or permissive at runtime.",
+    "fix": "Review workload policy, resolve denials, then enable enforcing mode and verify it after reboot."
+  },
+  "aslr_disabled": {
+    "title": "ASLR is not fully enabled",
+    "desc": "Checks that the kernel uses full address space layout randomization.",
+    "fix": "Verify application compatibility, then set kernel.randomize_va_space to 2 in persistent sysctl configuration."
+  },
+  "nfs_export_insecure": {
+    "title": "Overly permissive NFS export",
+    "desc": "Finds NFS exports open to all clients or retaining remote root privileges.",
+    "fix": "Restrict exports to approved clients, restore root_squash where appropriate, and reload the export configuration."
+  },
+  "ftp_anonymous": {
+    "title": "Anonymous FTP enabled",
+    "desc": "Checks for explicit anonymous access in vsftpd or ProFTPD configuration.",
+    "fix": "Disable anonymous logins and reload FTP. For public distribution, isolate the directory and restrict write access."
   }
 }

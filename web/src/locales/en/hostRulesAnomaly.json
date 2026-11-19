@@ -13,5 +13,55 @@
     "title": "Disk fills within 24 hours",
     "desc": "At its recent growth rate the filesystem will be full within a day, so act before it is.",
     "fix": "Find the fastest-growing directory (usually logs or data files), clean up or fix log rotation, and plan more space."
+  },
+  "file_descriptors_high": {
+    "title": "File descriptor usage high",
+    "desc": "Detects allocated file handles at 80% of the system limit, before new files and sockets fail to open.",
+    "fix": "Identify processes with the most open handles, fix leaks, and adjust the system limit if normal peaks require it."
+  },
+  "conntrack_high": {
+    "title": "Conntrack table nearly full",
+    "desc": "Detects conntrack usage at 80% of capacity, before new connections may be dropped.",
+    "fix": "Trace connection growth and check timeouts, then size the table for normal traffic and available memory."
+  },
+  "log_dir_large": {
+    "title": "Log storage usage high",
+    "desc": "Detects 10 GiB of logs in total or an individual log of at least 2 GiB before logs fill the filesystem.",
+    "fix": "Find the largest logs, review rotation and retention, and archive or remove logs approved for cleanup."
+  },
+  "large_file_growing": {
+    "title": "Recently modified large files",
+    "desc": "Detects files of at least 1 GiB modified in the last hour in log, temporary, or home directories to help trace disk usage.",
+    "fix": "Identify the writer and purpose, then limit output, rotate the file, or move it if appropriate."
+  },
+  "deleted_files_holding_space": {
+    "title": "Deleted files holding disk space",
+    "desc": "Detects at least 1 GiB held by open, deleted files that ordinary directory scans cannot see.",
+    "fix": "Find the processes holding the files, arrange a log reopen or controlled restart, and verify space is released."
+  },
+  "load_exceeds_cores": {
+    "title": "System load exceeds CPU count",
+    "desc": "Detects one-minute load at least twice the logical CPU count, indicating tasks may be waiting on CPU or I/O.",
+    "fix": "Check runnable and blocked tasks, identify the CPU or I/O bottleneck, and reduce the load."
+  },
+  "cpu_runaway_process": {
+    "title": "Persistent high process CPU use",
+    "desc": "Detects processes averaging at least 90% of one CPU core over a runtime of at least 30 minutes, which can contend for CPU.",
+    "fix": "Check whether the sustained usage is expected, profile hotspots or busy loops, and apply resource limits if needed."
+  },
+  "memory_hog_process": {
+    "title": "High memory use by one process",
+    "desc": "Detects a single process with resident memory at least 60% of host RAM before it crowds out other services.",
+    "fix": "Compare the process's resident memory with expected usage and investigate leaks, oversized caches, and limits."
+  },
+  "pid_usage_high": {
+    "title": "PID and thread usage high",
+    "desc": "Detects thread count at 80% of the lower of the PID and thread limits, before new tasks fail to start.",
+    "fix": "Identify processes with unusually many threads and review thread pools, leaks, and capacity limits."
+  },
+  "time_wait_exhaustion": {
+    "title": "Too many TIME_WAIT connections",
+    "desc": "Detects TIME_WAIT counts at 60% of the local ephemeral port range, a sign that short-lived connections may put pressure on ports.",
+    "fix": "Trace short-lived connections, prioritize connection reuse, and review the port range if pressure is confirmed."
   }
 }
