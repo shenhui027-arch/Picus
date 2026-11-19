@@ -54,6 +54,10 @@ func (m *Module) ExportLegacy(ctx context.Context) error {
 		return err
 	}
 
+	// The built-in rows are matched against what the directories hold now.
+	if err := m.reload(); err != nil {
+		return err
+	}
 	dir := m.writeDir()
 	c := m.snapshot()
 	names := slices.Sorted(maps.Keys(c.skills))
@@ -101,8 +105,14 @@ func (m *Module) ExportLegacy(ctx context.Context) error {
 				meta.Metadata[metaTools] = tools
 			}
 			wrote, err := m.exportLegacySkill(dir, meta, s.instructions)
+			if errors.Is(err, errNameTaken) {
+				// The directory holds something else: this skill gets a name nothing else can have.
+				name = fmt.Sprintf("skill-%d", s.id)
+				used[name], meta.Name = true, name
+				wrote, err = m.exportLegacySkill(dir, meta, s.instructions)
+			}
 			if err != nil {
-				return fmt.Errorf("export legacy skill %d: %w", s.id, err)
+				return fmt.Errorf("export legacy skill %d (%s): %w", s.id, s.name, err)
 			}
 			if wrote {
 				exported++
@@ -132,15 +142,21 @@ func (m *Module) ExportLegacy(ctx context.Context) error {
 }
 
 func (m *Module) exportLegacySkill(dir string, meta Meta, instructions string) (bool, error) {
-	info, err := os.Stat(filepath.Join(dir, meta.Name))
+	// A directory of that name is this skill only if an earlier, interrupted run wrote it: the same
+	// title and the same text. Anything else is another skill, and the table must not be dropped on
+	// the strength of it.
+	existing, err := os.ReadFile(filepath.Join(dir, meta.Name, skillFile))
 	if err == nil {
-		if !info.IsDir() {
-			return false, errNameTaken
+		if old, body, _, ok := parseSkill(existing); ok && old.Title("") == meta.Title("") && body == strings.TrimSpace(instructions) {
+			return false, nil
 		}
-		return false, nil
+		return false, errNameTaken
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return false, err
+	}
+	if taken, err := pathExists(filepath.Join(dir, meta.Name)); err != nil || taken {
+		return false, errors.Join(err, errNameTaken)
 	}
 	staged, err := stageSkill(dir, renderSkill(meta, instructions))
 	if err != nil {

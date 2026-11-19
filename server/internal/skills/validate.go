@@ -231,8 +231,11 @@ func skillMarkdownEscaped(line string, index int) bool {
 
 func checkSkillReference(findings []Finding, files []string, target string, line int) []Finding {
 	slashed := strings.ReplaceAll(target, "\\", "/")
-	if path.IsAbs(slashed) || skillDrivePathPattern.MatchString(slashed) ||
-		slices.Contains(strings.Split(slashed, "/"), "..") {
+	// A link that starts at the root is a page of some site, not a file of the skill; SKILL.md is the skill itself.
+	if path.IsAbs(slashed) || path.Clean(slashed) == skillFile {
+		return findings
+	}
+	if skillDrivePathPattern.MatchString(slashed) || slices.Contains(strings.Split(slashed, "/"), "..") {
 		return append(findings, finding("reference-outside", skillFile, "", line, target))
 	}
 	if _, exists := slices.BinarySearch(files, path.Clean(target)); !exists {

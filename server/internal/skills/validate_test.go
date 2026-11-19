@@ -74,7 +74,6 @@ func TestCheckRules(t *testing.T) {
 		"missing link":        {"demo", good + "见 [错误码](references/errno.md)\n", nil, LevelError, "reference-missing"},
 		"missing code path":   {"demo", good + "运行 `scripts/check.sh`\n", nil, LevelError, "reference-missing"},
 		"escaping link":       {"demo", good + "见 [外面](../other/SKILL.md)\n", nil, LevelError, "reference-outside"},
-		"absolute link":       {"demo", good + "见 [外面](/etc/passwd)\n", nil, LevelError, "reference-outside"},
 
 		"no trigger":      {"demo", skillMD("demo", "服务错误率升高时，确定受影响的接口和起止时间。", "确定受影响的接口以及故障范围和影响面。"), nil, LevelWarning, "description-no-trigger"},
 		"long body":       {"demo", good + strings.Repeat("一行\n", adviseBodyLines), nil, LevelWarning, "body-long"},
@@ -104,7 +103,7 @@ func TestCheckRules(t *testing.T) {
 
 	// What is fine: links to the web and to anchors, files that are there, metric names in code,
 	// anything inside a fenced block, and a skill written for another product with nothing of ours.
-	fine := good + "见 [文档](https://example.com/a.md)、[上文](#步骤)、[错误码](references/errno.md) 和 `scripts/check.sh`。\n" +
+	fine := good + "见 [文档](https://example.com/a.md)、[上文](#步骤)、[本文](SKILL.md#步骤)、[站内页面](/knowledge/12)、[错误码](references/errno.md) 和 `scripts/check.sh`。\n" +
 		"指标 `mysql_slave_status_last_io_errno` 不是工具。\n```\n[x](missing.md) `get_nothing` Zabbix\n```\n"
 	if _, findings := checker.Check("demo", []byte(fine), []string{"references/errno.md", "scripts/check.sh"}); hasErrors(findings) ||
 		!slices.Equal(rulesOf(findings, LevelWarning), []string{"scripts-not-executed"}) {

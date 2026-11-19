@@ -121,7 +121,18 @@ func (m *Module) place(staged, name string, replace bool) error {
 	if err := os.Rename(staged, dest); err != nil {
 		return errors.Join(err, os.Rename(trash, dest))
 	}
-	return os.RemoveAll(trash)
+	// The new skill is in place; what is left of the old one is hidden from the loader.
+	if err := os.RemoveAll(trash); err != nil {
+		m.log.Warn("remove replaced skill", "path", trash, "error", err)
+	}
+	return nil
+}
+
+// elsewhere reports whether name is a skill of a user directory other than the write directory.
+// It would stay in effect over whatever is written, so the name counts as taken.
+func (m *Module) elsewhere(name string) bool {
+	e, ok := m.snapshot().skills[name]
+	return ok && e.source == SourceUser && filepath.Dir(e.path) != filepath.Clean(m.writeDir())
 }
 
 func pathExists(filename string) (bool, error) {
@@ -146,6 +157,9 @@ func (m *Module) create(ctx context.Context, user auth.User, in Input) (string, 
 	data := renderSkill(meta, in.Instructions)
 	if _, findings := m.checker.Check(in.Name, data, nil); hasErrors(findings) {
 		return "", &invalidError{findings}
+	}
+	if m.elsewhere(in.Name) {
+		return "", errNameTaken
 	}
 	staged, err := stageSkill(dir, data)
 	if err != nil {
@@ -200,7 +214,7 @@ func (m *Module) update(ctx context.Context, user auth.User, name string, in Inp
 		if err != nil {
 			return "", err
 		}
-		if taken {
+		if other, ok := m.snapshot().skills[in.Name]; taken || ok && other.source == SourceUser {
 			return "", errNameTaken
 		}
 	}
@@ -251,8 +265,11 @@ func (m *Module) remove(ctx context.Context, user auth.User, name string) error 
 	if err != nil {
 		return err
 	}
-	if err := deleteState(ctx, m.pool, name); err != nil {
-		return errors.Join(err, os.Rename(trash, e.path))
+	// The built-in skill a user one stood in for shows again, and keeps the state of the name.
+	if !e.overrides {
+		if err := deleteState(ctx, m.pool, name); err != nil {
+			return errors.Join(err, os.Rename(trash, e.path))
+		}
 	}
 	return errors.Join(os.RemoveAll(trash), m.auditAndReload(ctx, user, "skills.delete", name))
 }
@@ -380,6 +397,9 @@ func (m *Module) upload(ctx context.Context, user auth.User, data []byte, overwr
 	}
 	if findings == nil {
 		findings = []Finding{}
+	}
+	if m.elsewhere(name) {
+		return "", nil, errNameTaken
 	}
 	if !overwrite {
 		taken, err := pathExists(filepath.Join(dir, name))

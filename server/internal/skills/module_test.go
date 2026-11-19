@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -474,11 +473,14 @@ func TestExportLegacy(t *testing.T) {
 		`INSERT INTO skills (name, description, category, instructions, tools, uses, last_used_at) VALUES
 			('Nginx 5xx 排查', 'Nginx 返回 5xx 增多时，区分是上游故障还是自身问题。', '中间件', '## 步骤' || chr(10) || '1. 看日志', '{query_logql,query_promql}', 4, now())`,
 		`INSERT INTO skills (name, description, instructions, enabled) VALUES ('值班交接', '短', '交接时看什么', false)`,
+		`INSERT INTO skills (name, description, instructions) VALUES ('Redis 排查', 'Redis 变慢或报错时，确定是内存、连接数还是慢命令造成的。', '库里的正文')`,
 	} {
 		if _, err := testPool.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// A directory that already has the name one of them would get holds another skill.
+	put(t, testUser, "redis/SKILL.md", skillMD("redis", "看看", "目录里原有的正文"))
 	if err := testModule.ExportLegacy(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -503,12 +505,17 @@ func TestExportLegacy(t *testing.T) {
 			written = text
 		}
 	}
-	if !strings.Contains(written, "交接时看什么") || len(got) != 2 {
+	if !strings.Contains(written, "交接时看什么") || len(got) != 4 {
 		t.Errorf("the skill with a short description: file %q, listed %d", written, len(got))
+	}
+	if kept := do[Skill](t, 200, "viewer", "GET", "/api/v1/skills/redis", nil); !strings.Contains(kept.Instructions, "目录里原有的正文") {
+		t.Errorf("the export overwrote a skill that was there: %+v", kept)
+	}
+	if moved := do[Skill](t, 200, "viewer", "GET", "/api/v1/skills/skill-4", nil); moved.Title != "Redis 排查" || moved.Instructions != "库里的正文" {
+		t.Errorf("the skill whose name was taken = %+v", moved)
 	}
 	// A second start has nothing to do.
 	if err := testModule.ExportLegacy(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = fmt.Sprint()
 }

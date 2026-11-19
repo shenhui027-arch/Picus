@@ -95,7 +95,7 @@ func (c *catalog) readSkill(dir, name, source string, dirInfo os.FileInfo, check
 		return
 	}
 
-	files, err := listSkillFiles(dir, dirInfo, maxPackageFiles)
+	files, err := listSkillFiles(dir, dirInfo, maxPackageFiles-1) // with SKILL.md, what an upload may hold
 	if err != nil {
 		c.problems = append(c.problems, fmt.Sprintf("%s：%v", dir, err))
 		return

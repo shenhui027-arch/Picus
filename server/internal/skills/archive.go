@@ -25,6 +25,11 @@ func unpack(data []byte, dest string) (files []string, findings []Finding, err e
 	if err != nil {
 		return nil, []Finding{finding("zip-invalid", "", "", 0)}, nil
 	}
+	// Archives made on Windows (Compress-Archive) separate with backslashes. They are read as
+	// slashes, so the checks below see the path the entry would really get.
+	for _, entry := range reader.File {
+		entry.Name = strings.ReplaceAll(entry.Name, "\\", "/")
+	}
 	entries, prefix, findings := checkSkillZip(reader.File)
 	if len(findings) != 0 {
 		return nil, findings, nil

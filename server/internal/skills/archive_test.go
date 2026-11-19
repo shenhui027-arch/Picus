@@ -66,6 +66,8 @@ func TestUnpack(t *testing.T) {
 	for name, files := range map[string][]zipFile{
 		"at the root": {{name: "SKILL.md", content: md}, {name: "scripts/check.sh", content: "#!/bin/sh\necho ok\n"},
 			{name: "assets/logo.png", content: "\x89PNG\x00\x01"}, {name: "references/", mode: fs.ModeDir | 0o755}, {name: "references/errno.md", content: "表"}},
+		"made on Windows": {{name: `demo\SKILL.md`, content: md}, {name: `demo\scripts\check.sh`, content: "#!/bin/sh\necho ok\n"},
+			{name: `demo\assets\logo.png`, content: "\x89PNG\x00\x01"}, {name: `demo\references\errno.md`, content: "表"}},
 		"in one directory": {{name: "demo/SKILL.md", content: md}, {name: "demo/scripts/check.sh", content: "#!/bin/sh\necho ok\n"},
 			{name: "demo/assets/logo.png", content: "\x89PNG\x00\x01"}, {name: "demo/references/errno.md", content: "表"},
 			{name: "__MACOSX/demo/._SKILL.md", content: "\x00"}, {name: "demo/.DS_Store", content: "\x00"}},
