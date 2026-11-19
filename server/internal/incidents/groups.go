@@ -25,6 +25,13 @@ const (
 	SourceInvestigation = "investigation"
 )
 
+// Impact is how a fault group reaches its users: the member whose object is an entry service or is
+// depended on by one, and the path from that object to the entry service.
+type Impact struct {
+	Member int64    `json:"member"`
+	Path   []string `json:"path"`
+}
+
 // Group is a fault group: the incidents of one fault, and which of them is the primary.
 type Group struct {
 	ID            int64         `json:"id"`
@@ -34,6 +41,7 @@ type Group struct {
 	Severity      string        `json:"severity"` // the most severe member's
 	Status        string        `json:"status"`   // the liveliest member's: firing, acknowledged, resolved, closed
 	EndedAt       *time.Time    `json:"ended_at"` // when the last member recovered or closed; nil while going on
+	Impact        *Impact       `json:"impact"`
 	MemberCount   int           `json:"member_count"`
 	Members       []GroupMember `json:"members"` // the primary first, then by start
 	Log           []GroupLog    `json:"log,omitempty"`
@@ -388,7 +396,11 @@ func (s *Service) newGroup(ctx context.Context, tx pgx.Tx, f fuser, id int64, so
 	if err := s.join(ctx, tx, id, groupID, source, nil, 0, nil, actor, began); err != nil {
 		return 0, err
 	}
-	return groupID, logGroup(ctx, tx, groupID, "primary", &id, actor, map[string]any{"reason": Reason{Code: "primary_only"}})
+	if err := logGroup(ctx, tx, groupID, "primary", &id, actor, map[string]any{"reason": Reason{Code: "primary_only"}}); err != nil {
+		return 0, err
+	}
+	// The primary stays; this records whether the new group reaches its users.
+	return groupID, s.refreshPrimary(ctx, tx, f, groupID)
 }
 
 // leftBehind finishes the group an incident left: deleted when nothing is left in it, otherwise the
@@ -425,6 +437,12 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 	if err != nil || len(members) == 0 {
 		return err
 	}
+	if len(members) <= maxPairwise {
+		f.locate(members)
+	}
+	if err := s.refreshImpact(ctx, tx, f, groupID, members); err != nil {
+		return err
+	}
 	if pinned && current != nil {
 		for _, m := range members {
 			if m.ID == *current {
@@ -443,9 +461,6 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 	for _, m := range members {
 		m.Flap = flaps[m.GroupKey]
 	}
-	if len(members) <= maxPairwise { // a larger group does not weigh its members against each other
-		f.locate(members)
-	}
 	top, why := f.primary(members)
 	if current != nil && *current == top.ID {
 		return nil
@@ -458,6 +473,31 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 		detail["from"] = *current
 	}
 	return logGroup(ctx, tx, groupID, "primary", &top.ID, "", detail)
+}
+
+// refreshImpact records whether the group reaches its users (Impact), from its located members: the
+// one nearest an entry service, the smaller id on a tie. Without a topology it records none.
+func (s *Service) refreshImpact(ctx context.Context, tx pgx.Tx, f fuser, groupID int64, members []*fusionItem) error {
+	var impact *Impact
+	if f.view != nil {
+		for _, it := range members {
+			if len(it.nodes) == 0 {
+				continue
+			}
+			path, ok := f.view.Entry(it.nodes, f.cfg.Hops)
+			if ok && (impact == nil || len(path) < len(impact.Path) || (len(path) == len(impact.Path) && it.ID < impact.Member)) {
+				impact = &Impact{Member: it.ID, Path: path}
+			}
+		}
+	}
+	var encoded []byte
+	if impact != nil {
+		encoded, _ = json.Marshal(impact)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE fault_groups SET impact = $2 WHERE id = $1 AND impact IS DISTINCT FROM $2`, groupID, encoded); err != nil {
+		return fmt.Errorf("set fault group impact: %w", err)
+	}
+	return nil
 }
 
 func logGroup(ctx context.Context, tx pgx.Tx, groupID int64, kind string, incidentID *int64, actor string, detail map[string]any) error {
@@ -656,13 +696,19 @@ func (s *Service) loadGroups(ctx context.Context, q db, groupIDs []int64, limit 
 		return out, nil
 	}
 	byID := map[int64]*Group{}
-	rows, err := q.Query(ctx, `SELECT id, COALESCE(primary_incident_id, 0), primary_pinned, started_at FROM fault_groups WHERE id = ANY($1)`, groupIDs)
+	rows, err := q.Query(ctx, `SELECT id, COALESCE(primary_incident_id, 0), primary_pinned, started_at, impact FROM fault_groups WHERE id = ANY($1)`, groupIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load fault groups: %w", err)
 	}
 	var g Group
-	if _, err := pgx.ForEachRow(rows, []any{&g.ID, &g.PrimaryID, &g.PrimaryPinned, &g.StartedAt}, func() error {
+	var impact []byte
+	if _, err := pgx.ForEachRow(rows, []any{&g.ID, &g.PrimaryID, &g.PrimaryPinned, &g.StartedAt, &impact}, func() error {
 		copied := g
+		if impact != nil {
+			if err := json.Unmarshal(impact, &copied.Impact); err != nil {
+				return fmt.Errorf("decode fault group impact: %w", err)
+			}
+		}
 		copied.Members = []GroupMember{}
 		byID[g.ID] = &copied
 		return nil

@@ -227,6 +227,10 @@ type Investigation struct {
 	// A fault group spanning at least ImpactObjects distinct objects is investigated automatically
 	// whatever its severity (0: severity alone decides).
 	ImpactObjects int `yaml:"impact_objects"`
+	// A fault group that reaches its users (an entry service is among its objects, or depends on one of
+	// them within fusion.hops) is investigated automatically as if it were ImpactSeverity, when its own
+	// severity is lower ("": severity and impact_objects alone decide).
+	ImpactSeverity string `yaml:"impact_severity"`
 }
 
 // Notifications controls when recovered alerts are settled.
@@ -447,7 +451,7 @@ func Defaults() Config {
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
-			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3},
+			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute},
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
@@ -719,6 +723,11 @@ func (c *Config) finish() error {
 	}
 	if c.Investigation.ModelRetryBackoff < 0 {
 		bad("investigation.model_retry_backoff 不能为负：%s", c.Investigation.ModelRetryBackoff)
+	}
+	switch c.Investigation.ImpactSeverity {
+	case "", "P1", "P2", "P3", "P4":
+	default:
+		bad("investigation.impact_severity 只能是 P1–P4 或留空：%q", c.Investigation.ImpactSeverity)
 	}
 	for _, n := range []struct {
 		key           string

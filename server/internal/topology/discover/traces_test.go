@@ -176,3 +176,24 @@ func TestTracedPeersAreKeyedByKindAddressAndPort(t *testing.T) {
 	mustEdge(t, o, billing, mysql, DependsOn)
 	mustEdge(t, o, orders, redis, DependsOn)
 }
+
+// Entry services are the ones called from outside what is traced: by an untraced caller (Tempo's
+// "user"), or by a service that nothing calls (a load generator, a batch job, a client app). What
+// they call in turn is not an entry.
+func TestEntryServices(t *testing.T) {
+	g := ServiceGraph{
+		Services: []Service{{Name: "web-proxy"}, {Name: "web-app"}, {Name: "load-gen"}, {Name: "gateway"}, {Name: "front"}},
+		Calls: []Call{
+			{Client: "user", Server: "web-proxy", ConnectionType: "virtual_node", VirtualNode: "client", Rate: 3},
+			{Client: "web-proxy", Server: "web-app", Rate: 3},
+			{Client: "load-gen", Server: "gateway", Rate: 5},
+			{Client: "gateway", Server: "front", Rate: 5},
+		},
+	}
+	o := derive(t, func() Observation { return FromServiceGraph(g) })
+	for name, want := range map[string]bool{"web-proxy": true, "gateway": true, "web-app": false, "load-gen": false, "front": false} {
+		if got := byKey(t, o, KindService, ServiceKey("", "", name)).Attrs[AttrEntry] == true; got != want {
+			t.Errorf("%s entry = %v, want %v", name, got, want)
+		}
+	}
+}

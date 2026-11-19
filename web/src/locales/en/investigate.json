@@ -195,7 +195,7 @@
   "reason": {
     "skipped": {
       "disabled": "Automatic investigation is turned off, so none was started. You can still choose Investigate.",
-      "severity_off": "Automatic investigation is not turned on for this severity, so none was started. You can still choose Investigate.",
+      "severity_off": "Automatic investigation is not turned on for this severity, and nothing in the group was seen to reach an entry service, so none was started. You can still choose Investigate.",
       "no_model": "No default model is set for investigations, so none was started. Set one, then choose Investigate.",
       "storm": "The hourly limit for automatic investigations was reached, so none was started. You can still choose Investigate.",
       "flapping": "This alert keeps firing and clearing on its own, so it is not investigated automatically when it is alone. You can still choose Investigate.",

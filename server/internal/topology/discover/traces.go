@@ -70,7 +70,8 @@ func ServiceKey(namespace, environment, name string) string {
 }
 
 // FromServiceGraph derives applications, services, middleware, external dependencies and the
-// calls between them.
+// calls between them. Services called directly by untraced callers or client-only services are marked
+// as entry services.
 //
 // A service end is identified by (namespace, environment, name). When the series carries neither
 // namespace nor environment (a Tempo without those dimensions), the name alone is looked up among
@@ -92,26 +93,61 @@ func FromServiceGraph(g ServiceGraph) Observation {
 
 	ambiguous := map[string]int{} // name -> skipped calls and hosts
 	// resolve gives the service an end of the graph stands for; false means the name is ambiguous.
-	resolve := func(namespace, environment, name string) (Service, bool) {
+	resolve := func(namespace, environment, name string, countAmbiguous bool) (Service, bool) {
 		if namespace == "" && environment == "" {
 			switch matches := byName[name]; len(matches) {
 			case 0:
 			case 1:
 				return matches[0], true
 			default:
-				ambiguous[name]++
+				if countAmbiguous {
+					ambiguous[name]++
+				}
 				return Service{}, false
 			}
 		}
 		return Service{Name: name, Namespace: namespace, Environment: environment}, true
 	}
 
+	entries, called := map[string]bool{}, map[string]bool{}
+	var tracedCalls [][2]string
+	for _, c := range g.Calls {
+		if c.Client == "" || c.Server == "" {
+			continue
+		}
+		virtualClient := c.ConnectionType == "virtual_node" && c.VirtualNode == "client"
+		if c.ConnectionType != "" && !virtualClient {
+			continue
+		}
+		from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, false)
+		to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server, false)
+		if !okFrom || !okTo {
+			continue
+		}
+		server := ServiceKey(to.Namespace, to.Environment, to.Name)
+		called[server] = true
+		if virtualClient {
+			entries[server] = true
+		} else {
+			client := ServiceKey(from.Namespace, from.Environment, from.Name)
+			tracedCalls = append(tracedCalls, [2]string{client, server})
+		}
+	}
+	for _, call := range tracedCalls {
+		if !called[call[0]] {
+			entries[call[1]] = true
+		}
+	}
+
 	// service adds the node of a service and returns its Ref.
 	service := func(s Service) string {
 		key := ServiceKey(s.Namespace, s.Environment, s.Name)
 		ref := "svc:" + key
-		b.node(Node{Ref: ref, Kind: KindService, Key: key, Name: s.Name,
-			Attrs: map[string]any{AttrNamespace: s.Namespace, AttrEnvironment: s.Environment}})
+		attrs := map[string]any{AttrNamespace: s.Namespace, AttrEnvironment: s.Environment}
+		if entries[key] {
+			attrs[AttrEntry] = true
+		}
+		b.node(Node{Ref: ref, Kind: KindService, Key: key, Name: s.Name, Attrs: attrs})
 		if s.Namespace != "" {
 			appKey := joinKey(s.Environment, s.Namespace)
 			appRef := "app:" + appKey
@@ -135,13 +171,13 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		}
 		switch c.ConnectionType {
 		case "":
-			from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client)
-			to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server)
+			from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
+			to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server, true)
 			if okFrom && okTo && from != to {
 				b.edge(service(from), service(to), Calls, detail())
 			}
 		case "database", "messaging_system":
-			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client)
+			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			if !ok {
 				continue
 			}
@@ -157,7 +193,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			if c.VirtualNode != "server" {
 				continue // an untraced caller ("user"): nothing of ours to draw
 			}
-			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client)
+			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			if !ok {
 				continue
 			}
@@ -175,7 +211,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		if !ok || h.Service == "" {
 			continue
 		}
-		s, ok := resolve(h.Namespace, h.Environment, h.Service)
+		s, ok := resolve(h.Namespace, h.Environment, h.Service, true)
 		if !ok {
 			continue
 		}

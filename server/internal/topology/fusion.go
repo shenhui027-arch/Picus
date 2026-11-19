@@ -64,6 +64,7 @@ type fusionView struct {
 	mu      sync.Mutex
 	located map[string][]int64
 	links   map[string]incidents.Link
+	entries map[string][]string
 }
 
 func newFusionView(g *graph, aliases []aliasRow) *fusionView {
@@ -330,6 +331,85 @@ func (v *fusionView) Link(a, b []int64, maxHops int) incidents.Link {
 	v.links[key] = link
 	v.mu.Unlock()
 	return link
+}
+
+// Entry walks back to the closest entry service along calls, dependencies and where services run.
+func (v *fusionView) Entry(nodes []int64, maxHops int) ([]string, bool) {
+	key := fmt.Sprint(nodes, maxHops)
+	v.mu.Lock()
+	result, cached := v.entries[key]
+	v.mu.Unlock()
+	if cached {
+		return result, result != nil
+	}
+
+	parents := map[int64]int64{}
+	var frontier []int64
+	for _, id := range nodes {
+		if n := v.g.nodes[id]; n == nil || hub(n.kind()) {
+			continue
+		}
+		if _, seen := parents[id]; !seen {
+			parents[id] = id
+			frontier = append(frontier, id)
+		}
+	}
+	for hop := 0; len(frontier) > 0; hop++ {
+		matches := map[int64]bool{}
+		for _, id := range frontier {
+			n := v.g.nodes[id]
+			if n.kind() == string(discover.KindService) && n.row.Attrs[discover.AttrEntry] == true {
+				matches[id] = true
+			}
+		}
+		if len(matches) > 0 {
+			for _, id := range v.g.order {
+				if !matches[id] {
+					continue
+				}
+				result = make([]string, hop+1)
+				for i := hop; i >= 0; i-- {
+					result[i] = v.g.nodes[id].row.Name
+					id = parents[id]
+				}
+				break
+			}
+			break
+		}
+		if hop >= maxHops {
+			break
+		}
+		var next []int64
+		for _, x := range frontier {
+			for _, e := range v.g.adj[x] {
+				if e.To != x {
+					continue
+				}
+				switch e.Relation {
+				case relationCalls, relationDependsOn, relationRunsOn:
+				default:
+					continue
+				}
+				y := e.other(x)
+				if _, seen := parents[y]; seen {
+					continue
+				}
+				if n := v.g.nodes[y]; n == nil || hub(n.kind()) {
+					continue
+				}
+				parents[y] = x
+				next = append(next, y)
+			}
+		}
+		frontier = next
+	}
+	v.mu.Lock()
+	if v.entries == nil || len(v.entries) >= maxMemo {
+		v.entries = map[string][]string{}
+	}
+	v.entries[key] = result
+	v.mu.Unlock()
+	return result, result != nil
 }
 
 func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
