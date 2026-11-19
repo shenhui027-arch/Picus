@@ -39,6 +39,9 @@ func TestScoreObjects(t *testing.T) {
 		// A note in brackets after the name says what and where it is, not which objects.
 		{"with a note", node, "mysql-orders（订单主库，主机 db-1 / 192.0.2.1）", "", VerdictHit},
 		{"a name with spaces", Truth{Expect: ExpectRootCause, Objects: []string{"Kafka broker 3"}}, "kafka broker 3（192.0.2.3:9092）", "", VerdictHit},
+		// The instance at the root cause's host, named at another port (its exporter's), is the root cause.
+		{"another port of the host", Truth{Expect: ExpectRootCause, Objects: []string{"nginx@node-1:80", "nginx@node-1"}}, "nginx@node-1:9113", "", VerdictHit},
+		{"another host", Truth{Expect: ExpectRootCause, Objects: []string{"nginx@node-1"}}, "nginx@node-2:9113", "", VerdictMiss},
 		{"a direct caller", node, "order-api", "", VerdictPartial},
 		// An edge whose end is the root cause is at most a partial hit.
 		{"edge to the root", node, "order-api→mysql-orders", "", VerdictPartial},
