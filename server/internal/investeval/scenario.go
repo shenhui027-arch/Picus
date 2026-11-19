@@ -18,10 +18,13 @@ package investeval
 
 import (
 	"bytes"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,6 +37,7 @@ import (
 const (
 	SourceSim      = "sim"
 	SourceRecorded = "recorded"
+	SourceDrill    = "drill"
 )
 
 // What a scenario expects of the conclusion.
@@ -82,6 +86,13 @@ type Truth struct {
 	Rejected []string `json:"rejected,omitempty"`
 	// Change is what changed on the root (deploy, disk, cpu, ...), when known.
 	Change string `json:"change,omitempty"`
+	// Stop is how the root-cause object stopped: manual or abnormal. Empty is not scored.
+	Stop string `json:"stop,omitempty"`
+	// Down and Up bound the fault on the root-cause object. Zero times are not scored.
+	Down time.Time `json:"down,omitzero"`
+	Up   time.Time `json:"up,omitzero"`
+	// Outside lists the incidents shown outside the group. Empty is not scored.
+	Outside []int64 `json:"outside,omitempty"`
 	// Note is what the person wrote when reviewing the report, or how the simulation drew the fault.
 	Note string `json:"note,omitempty"`
 	// From says where the truth comes from: "simulation", "confirmed" or "rejected".
@@ -151,7 +162,7 @@ func Save(dir string, s Scenario) error {
 	if err := writeJSON(filepath.Join(dir, scenarioFile), s); err != nil {
 		return err
 	}
-	if s.Source != SourceRecorded {
+	if s.Source != SourceRecorded && s.Source != SourceDrill {
 		return nil
 	}
 	f, err := os.Create(filepath.Join(dir, callsFile))
@@ -177,24 +188,32 @@ func Save(dir string, s Scenario) error {
 
 // Load reads a scenario directory written by Save.
 func Load(dir string) (Scenario, error) {
+	s, err := loadScenario(os.DirFS(filepath.Clean(dir)), ".", filepath.Base(dir))
+	if err != nil {
+		return s, fmt.Errorf("%s: %w", dir, err)
+	}
+	return s, nil
+}
+
+func loadScenario(fsys fs.FS, dir, name string) (Scenario, error) {
 	var s Scenario
-	raw, err := os.ReadFile(filepath.Join(dir, scenarioFile))
+	raw, err := fs.ReadFile(fsys, path.Join(dir, scenarioFile))
 	if err != nil {
 		return s, err
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return s, fmt.Errorf("%s: %w", filepath.Join(dir, scenarioFile), err)
+		return s, fmt.Errorf("%s: %w", path.Join(dir, scenarioFile), err)
 	}
 	if s.Name == "" {
-		s.Name = filepath.Base(dir)
+		s.Name = name
 	}
 	switch s.Source {
 	case SourceSim:
 		if s.Sim == nil {
 			return s, fmt.Errorf("%s: a simulated scenario needs sim", dir)
 		}
-	case SourceRecorded:
-		f, err := os.Open(filepath.Join(dir, callsFile))
+	case SourceRecorded, SourceDrill:
+		f, err := fsys.Open(path.Join(dir, callsFile))
 		if err != nil {
 			return s, err
 		}
@@ -203,12 +222,12 @@ func Load(dir string) (Scenario, error) {
 		for dec.More() {
 			var c Call
 			if err := dec.Decode(&c); err != nil {
-				return s, fmt.Errorf("%s: %w", filepath.Join(dir, callsFile), err)
+				return s, fmt.Errorf("%s: %w", path.Join(dir, callsFile), err)
 			}
 			c.Args = json.RawMessage(canonical(c.Args))
 			s.Calls = append(s.Calls, c)
 		}
-		if raw, err := os.ReadFile(filepath.Join(dir, reportFile)); err == nil {
+		if raw, err := fs.ReadFile(fsys, path.Join(dir, reportFile)); err == nil {
 			var r investigate.Report
 			if err := json.Unmarshal(raw, &r); err == nil {
 				s.Original = &r
@@ -223,11 +242,27 @@ func Load(dir string) (Scenario, error) {
 // LoadAll reads a scenario directory, or a directory of them (each subdirectory with a
 // scenario.json), in name order.
 func LoadAll(dir string) ([]Scenario, error) {
-	if _, err := os.Stat(filepath.Join(dir, scenarioFile)); err == nil {
-		s, err := Load(dir)
+	scenarios, err := loadScenarios(os.DirFS(filepath.Clean(dir)), ".", filepath.Base(dir))
+	if err != nil {
+		return scenarios, fmt.Errorf("%s: %w", dir, err)
+	}
+	return scenarios, nil
+}
+
+//go:embed drills
+var drillFiles embed.FS
+
+// Drills reads the built-in recordings in directory order.
+func Drills() ([]Scenario, error) {
+	return loadScenarios(drillFiles, "drills", "drills")
+}
+
+func loadScenarios(fsys fs.FS, dir, name string) ([]Scenario, error) {
+	if _, err := fs.Stat(fsys, path.Join(dir, scenarioFile)); err == nil {
+		s, err := loadScenario(fsys, dir, name)
 		return []Scenario{s}, err
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -236,11 +271,11 @@ func LoadAll(dir string) ([]Scenario, error) {
 		if !e.IsDir() {
 			continue
 		}
-		sub := filepath.Join(dir, e.Name())
-		if _, err := os.Stat(filepath.Join(sub, scenarioFile)); err != nil {
+		sub := path.Join(dir, e.Name())
+		if _, err := fs.Stat(fsys, path.Join(sub, scenarioFile)); err != nil {
 			continue
 		}
-		s, err := Load(sub)
+		s, err := loadScenario(fsys, sub, e.Name())
 		if err != nil {
 			return nil, err
 		}

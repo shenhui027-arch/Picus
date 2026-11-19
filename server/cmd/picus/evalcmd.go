@@ -34,14 +34,14 @@ import (
 // not a separate one, so that an investigation can be exported where the platform runs, with its
 // configuration, and a site that installs offline gets it with the platform:
 //
-//	picus eval run <场景目录|builtin[:c01/1,c03/2]> --model <rules|模型> [--effort E] [--out 目录] [--concurrency N]
+//	picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型> [--effort E] [--out 目录] [--concurrency N]
 //	picus eval export <调查报告ID> --out <目录> [--config 文件]
 //	picus eval compare <结果A> <结果B>
 //	picus eval rescore <结果目录> [--out 目录]
 func evalCommand(args []string, stdout, stderr io.Writer) int {
 	usage := func() int {
 		fmt.Fprintln(stderr, `用法：
-  picus eval run <场景目录|builtin[:c01/1,c03/2]> --model <rules|模型名> [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名]
+  picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型名> [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名]
   picus eval export <调查报告ID> --out <目录> [--config 文件]
   picus eval compare <结果A> <结果B>
   picus eval rescore <结果目录> [--out 目录]`)
@@ -115,7 +115,7 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(positional) != 1 {
-		fmt.Fprintln(stderr, "eval run 需要一个场景目录或 builtin")
+		fmt.Fprintln(stderr, "eval run 需要一个场景目录、builtin 或 drills")
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -281,8 +281,11 @@ func evalRescore(args []string, stdout, stderr io.Writer) int {
 }
 
 // evalScenarios reads the questions: "builtin" (the built-in set), "builtin:c01/1,c03/2" (those
-// simulated classes and seeds), or a directory of scenario directories.
+// simulated classes and seeds), "drills" (the drill recordings), or a directory of scenarios.
 func evalScenarios(source string) ([]investeval.Scenario, error) {
+	if source == "drills" {
+		return investeval.Drills()
+	}
 	if rest, ok := strings.CutPrefix(source, "builtin"); ok && (rest == "" || strings.HasPrefix(rest, ":")) {
 		var refs [][2]any
 		if rest == "" {

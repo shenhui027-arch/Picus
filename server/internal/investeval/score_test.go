@@ -36,6 +36,9 @@ func TestScoreObjects(t *testing.T) {
 		{"unrelated", edge, "redis", "", VerdictMiss},
 		{"node", node, "MySQL-Orders", "", VerdictHit},
 		{"a longer name", node, "mysql-orders-replica", "", VerdictMiss},
+		// A note in brackets after the name says what and where it is, not which objects.
+		{"with a note", node, "mysql-orders（订单主库，主机 db-1 / 192.0.2.1）", "", VerdictHit},
+		{"a name with spaces", Truth{Expect: ExpectRootCause, Objects: []string{"Kafka broker 3"}}, "kafka broker 3（192.0.2.3:9092）", "", VerdictHit},
 		{"a direct caller", node, "order-api", "", VerdictPartial},
 		// An edge whose end is the root cause is at most a partial hit.
 		{"edge to the root", node, "order-api→mysql-orders", "", VerdictPartial},

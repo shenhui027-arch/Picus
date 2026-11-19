@@ -1,0 +1,1206 @@
+{
+  "name": "H-02 缓存主节点停止与主从切换（0.1.7）",
+  "topology": [
+    {
+      "kind": "network",
+      "from": "node-1",
+      "to": "node-2"
+    },
+    {
+      "kind": "network",
+      "from": "node-1",
+      "to": "node-3"
+    },
+    {
+      "kind": "network",
+      "from": "node-2",
+      "to": "node-3"
+    }
+  ],
+  "pushes": [
+    {
+      "at": "-5h18m3s",
+      "alerts": [
+        {
+          "id": "cache-primary-changed",
+          "status": "firing",
+          "starts": "-5h18m17s",
+          "labels": {
+            "alertname": "RedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "master_replid": "0000000000000000000000000000000000000001",
+            "maxmemory_policy": "noeviction",
+            "namespace": "replay",
+            "os": "Linux 3.10.0-1160.el7.x86_64 x86_64",
+            "process_id": "1",
+            "redis_build_id": "0000000000000003",
+            "redis_mode": "standalone",
+            "redis_version": "7.2.17",
+            "role": "master",
+            "run_id": "0000000000000000000000000000000000000002",
+            "severity": "warning",
+            "tcp_port": "6379"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h17m59s",
+      "alerts": [
+        {
+          "id": "proxy-node-2-backend-1",
+          "status": "firing",
+          "starts": "-5h18m14s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-1",
+            "severity": "info",
+            "state": "UP"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-1",
+          "status": "firing",
+          "starts": "-5h18m14s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-1"
+          }
+        },
+        {
+          "id": "proxy-node-2-backend-2",
+          "status": "firing",
+          "starts": "-5h18m14s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-2",
+            "severity": "info",
+            "state": "UP"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-2",
+          "status": "firing",
+          "starts": "-5h18m14s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-2"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h17m3s",
+      "alerts": [
+        {
+          "id": "cache-down",
+          "status": "firing",
+          "starts": "-5h17m17s",
+          "labels": {
+            "alertname": "RedisDown",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h16m3s",
+      "alerts": [
+        {
+          "id": "cache-replicas-missing",
+          "status": "firing",
+          "starts": "-5h16m17s",
+          "labels": {
+            "alertname": "RedisReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h14m43s",
+      "alerts": [
+        {
+          "id": "sentinel-replicas-node-3",
+          "status": "firing",
+          "starts": "-5h15m2s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "sentinel-replicas-node-2",
+          "status": "firing",
+          "starts": "-5h15m2s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "sentinel-replicas-node-1",
+          "status": "firing",
+          "starts": "-5h15m2s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h10m22s",
+      "alerts": [
+        {
+          "id": "cache-restarted",
+          "status": "firing",
+          "starts": "-5h10m32s",
+          "labels": {
+            "alertname": "RedisRestarted",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h9m57s",
+      "alerts": [
+        {
+          "id": "cache-down",
+          "status": "resolved",
+          "starts": "-5h17m17s",
+          "ends": "-5h9m57s",
+          "labels": {
+            "alertname": "RedisDown",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h9m42s",
+      "alerts": [
+        {
+          "id": "sentinel-replicas-node-3",
+          "status": "resolved",
+          "starts": "-5h15m2s",
+          "ends": "-5h9m42s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "sentinel-replicas-node-2",
+          "status": "resolved",
+          "starts": "-5h15m2s",
+          "ends": "-5h9m42s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "sentinel-replicas-node-1",
+          "status": "resolved",
+          "starts": "-5h15m2s",
+          "ends": "-5h9m42s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h8m57s",
+      "alerts": [
+        {
+          "id": "cache-primary-changed",
+          "status": "resolved",
+          "starts": "-5h18m17s",
+          "ends": "-5h8m57s",
+          "labels": {
+            "alertname": "RedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "master_replid": "0000000000000000000000000000000000000001",
+            "maxmemory_policy": "noeviction",
+            "namespace": "replay",
+            "os": "Linux 3.10.0-1160.el7.x86_64 x86_64",
+            "process_id": "1",
+            "redis_build_id": "0000000000000003",
+            "redis_mode": "standalone",
+            "redis_version": "7.2.17",
+            "role": "master",
+            "run_id": "0000000000000000000000000000000000000002",
+            "severity": "warning",
+            "tcp_port": "6379"
+          }
+        },
+        {
+          "id": "cache-replicas-missing",
+          "status": "resolved",
+          "starts": "-5h16m17s",
+          "ends": "-5h8m57s",
+          "labels": {
+            "alertname": "RedisReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m57s",
+      "alerts": [
+        {
+          "id": "sentinel-primary-node-2",
+          "status": "firing",
+          "starts": "-5h8m17s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-3",
+          "status": "firing",
+          "starts": "-5h8m17s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-3",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m22s",
+      "alerts": [
+        {
+          "id": "cache-restarted",
+          "status": "resolved",
+          "starts": "-5h10m32s",
+          "ends": "-5h7m22s",
+          "labels": {
+            "alertname": "RedisRestarted",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h6m57s",
+      "alerts": [
+        {
+          "id": "sentinel-primary-node-1",
+          "status": "firing",
+          "starts": "-5h8m2s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-1",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-4h59m55s",
+      "alerts": [
+        {
+          "id": "sentinel-primary-node-2",
+          "status": "resolved",
+          "starts": "-5h8m17s",
+          "ends": "-4h59m55s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-3",
+          "status": "resolved",
+          "starts": "-5h8m17s",
+          "ends": "-4h59m55s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-3",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-4h59m52s",
+      "alerts": [
+        {
+          "id": "proxy-node-2-backend-1",
+          "status": "resolved",
+          "starts": "-5h18m14s",
+          "ends": "-4h59m52s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-1",
+            "severity": "info",
+            "state": "UP"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-1",
+          "status": "resolved",
+          "starts": "-5h18m14s",
+          "ends": "-4h59m52s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-1"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-2",
+          "status": "resolved",
+          "starts": "-5h18m14s",
+          "ends": "-4h59m52s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-2"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-4h58m55s",
+      "alerts": [
+        {
+          "id": "sentinel-primary-node-1",
+          "status": "resolved",
+          "starts": "-5h8m2s",
+          "ends": "-4h58m55s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-1",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-4h58m52s",
+      "alerts": [
+        {
+          "id": "proxy-node-2-backend-2",
+          "status": "resolved",
+          "starts": "-5h18m14s",
+          "ends": "-4h58m52s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-2",
+            "severity": "info",
+            "state": "UP"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-44m46s",
+      "alerts": [
+        {
+          "id": "background-container-loop",
+          "status": "firing",
+          "starts": "-44m46s",
+          "labels": {
+            "alertname": "ContainerCrashLoop",
+            "severity": "error",
+            "host": "node-1",
+            "restart_form": "container",
+            "restart_object": "container/1/background-container-1",
+            "source": "restarts"
+          }
+        },
+        {
+          "id": "background-unit-loop",
+          "status": "firing",
+          "starts": "-44m46s",
+          "labels": {
+            "alertname": "SystemdUnitCrashLoop",
+            "severity": "error",
+            "host": "node-3",
+            "restart_form": "systemd",
+            "restart_object": "systemd/3/background-unit-1.service",
+            "source": "restarts"
+          }
+        },
+        {
+          "id": "expired-unit-loop",
+          "status": "firing",
+          "starts": "-44m46s",
+          "labels": {
+            "alertname": "SystemdUnitCrashLoop",
+            "severity": "error",
+            "host": "node-1",
+            "restart_form": "systemd",
+            "restart_object": "systemd/1/background-unit-2.service",
+            "source": "restarts"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-33m16s",
+      "alerts": [
+        {
+          "id": "expired-unit-loop",
+          "status": "resolved",
+          "starts": "-44m46s",
+          "ends": "-33m16s",
+          "labels": {
+            "alertname": "SystemdUnitCrashLoop",
+            "severity": "error",
+            "host": "node-1",
+            "restart_form": "systemd",
+            "restart_object": "systemd/1/background-unit-2.service",
+            "source": "restarts"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-27m46s",
+      "alerts": [
+        {
+          "id": "background-container-loop",
+          "status": "resolved",
+          "starts": "-44m46s",
+          "ends": "-27m46s",
+          "labels": {
+            "alertname": "ContainerCrashLoop",
+            "severity": "error",
+            "host": "node-1",
+            "restart_form": "container",
+            "restart_object": "container/1/background-container-1",
+            "source": "restarts"
+          }
+        },
+        {
+          "id": "background-unit-loop",
+          "status": "resolved",
+          "starts": "-44m46s",
+          "ends": "-27m46s",
+          "labels": {
+            "alertname": "SystemdUnitCrashLoop",
+            "severity": "error",
+            "host": "node-3",
+            "restart_form": "systemd",
+            "restart_object": "systemd/3/background-unit-1.service",
+            "source": "restarts"
+          }
+        }
+      ]
+    },
+    {
+      "at": "41s",
+      "alerts": [
+        {
+          "id": "sentinel-primary-node-1",
+          "status": "firing",
+          "starts": "27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-1",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "cache-primary-changed",
+          "status": "firing",
+          "starts": "27s",
+          "labels": {
+            "alertname": "RedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "master_replid": "0000000000000000000000000000000000000001",
+            "maxmemory_policy": "noeviction",
+            "namespace": "replay",
+            "os": "Linux 3.10.0-1160.el7.x86_64 x86_64",
+            "process_id": "1",
+            "redis_build_id": "0000000000000003",
+            "redis_mode": "standalone",
+            "redis_version": "7.2.17",
+            "role": "master",
+            "run_id": "0000000000000000000000000000000000000002",
+            "severity": "warning",
+            "tcp_port": "6379"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-2",
+          "status": "firing",
+          "starts": "27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-3",
+          "status": "firing",
+          "starts": "27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-3",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "45s",
+      "alerts": [
+        {
+          "id": "proxy-node-2-backend-1",
+          "status": "firing",
+          "starts": "30s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-1",
+            "severity": "info",
+            "state": "UP"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-1",
+          "status": "firing",
+          "starts": "30s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-1"
+          }
+        },
+        {
+          "id": "proxy-node-2-backend-2",
+          "status": "firing",
+          "starts": "30s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-2",
+            "severity": "info",
+            "state": "UP"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-2",
+          "status": "firing",
+          "starts": "30s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-2"
+          }
+        }
+      ]
+    },
+    {
+      "at": "1m24s",
+      "alerts": [
+        {
+          "id": "cache-down",
+          "status": "firing",
+          "starts": "1m12s",
+          "labels": {
+            "alertname": "RedisDown",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "2m41s",
+      "alerts": [
+        {
+          "id": "cache-replicas-missing",
+          "status": "firing",
+          "starts": "2m27s",
+          "labels": {
+            "alertname": "RedisReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "3m43s",
+      "alerts": [
+        {
+          "id": "sentinel-replicas-node-1",
+          "status": "firing",
+          "starts": "3m27s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "sentinel-replicas-node-2",
+          "status": "firing",
+          "starts": "3m27s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "4m29s",
+      "alerts": [
+        {
+          "id": "sentinel-replicas-node-3",
+          "status": "firing",
+          "starts": "4m12s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "8m58s",
+      "alerts": [
+        {
+          "id": "cache-restarted",
+          "status": "firing",
+          "starts": "8m42s",
+          "labels": {
+            "alertname": "RedisRestarted",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "9m41s",
+      "alerts": [
+        {
+          "id": "sentinel-replicas-node-3",
+          "status": "resolved",
+          "starts": "4m12s",
+          "ends": "9m27s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "cache-down",
+          "status": "resolved",
+          "starts": "1m12s",
+          "ends": "8m42s",
+          "labels": {
+            "alertname": "RedisDown",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "9m58s",
+      "alerts": [
+        {
+          "id": "cache-replicas-missing",
+          "status": "resolved",
+          "starts": "2m27s",
+          "ends": "9m27s",
+          "labels": {
+            "alertname": "RedisReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "sentinel-replicas-node-1",
+          "status": "resolved",
+          "starts": "3m27s",
+          "ends": "8m42s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "sentinel-replicas-node-2",
+          "status": "resolved",
+          "starts": "3m27s",
+          "ends": "8m42s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "10m3s",
+      "alerts": [
+        {
+          "id": "cache-primary-changed",
+          "status": "resolved",
+          "starts": "27s",
+          "ends": "9m27s",
+          "labels": {
+            "alertname": "RedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "master_replid": "0000000000000000000000000000000000000001",
+            "maxmemory_policy": "noeviction",
+            "namespace": "replay",
+            "os": "Linux 3.10.0-1160.el7.x86_64 x86_64",
+            "process_id": "1",
+            "redis_build_id": "0000000000000003",
+            "redis_mode": "standalone",
+            "redis_version": "7.2.17",
+            "role": "master",
+            "run_id": "0000000000000000000000000000000000000002",
+            "severity": "warning",
+            "tcp_port": "6379"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-1",
+          "status": "resolved",
+          "starts": "27s",
+          "ends": "9m27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-1",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-2",
+          "status": "resolved",
+          "starts": "27s",
+          "ends": "9m27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-3",
+          "status": "resolved",
+          "starts": "27s",
+          "ends": "9m27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-3",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "11m8s",
+      "alerts": [
+        {
+          "id": "cache-restarted",
+          "status": "resolved",
+          "starts": "8m42s",
+          "ends": "10m12s",
+          "labels": {
+            "alertname": "RedisRestarted",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "11m24s",
+      "alerts": [
+        {
+          "id": "sentinel-primary-node-1",
+          "status": "firing",
+          "starts": "10m27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-1",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-2",
+          "status": "firing",
+          "starts": "10m27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-3",
+          "status": "firing",
+          "starts": "10m27s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-3",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "19m32s",
+      "alerts": [
+        {
+          "id": "proxy-node-2-backend-1",
+          "status": "resolved",
+          "starts": "30s",
+          "ends": "19m15s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-1",
+            "severity": "info",
+            "state": "UP"
+          }
+        },
+        {
+          "id": "proxy-node-2-backend-2",
+          "status": "resolved",
+          "starts": "30s",
+          "ends": "19m15s",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "server": "cache-node-2",
+            "severity": "info",
+            "state": "UP"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-1",
+          "status": "resolved",
+          "starts": "30s",
+          "ends": "19m",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-1"
+          }
+        },
+        {
+          "id": "proxy-node-1-backend-2",
+          "status": "resolved",
+          "starts": "30s",
+          "ends": "19m",
+          "labels": {
+            "alertname": "HAProxyRedisMasterChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:8404",
+            "job": "cache-proxy",
+            "proxy": "cache-primary",
+            "severity": "info",
+            "state": "UP",
+            "server": "cache-node-2"
+          }
+        }
+      ]
+    },
+    {
+      "at": "19m46s",
+      "alerts": [
+        {
+          "id": "sentinel-primary-node-1",
+          "status": "resolved",
+          "starts": "10m27s",
+          "ends": "18m57s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-1",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-2",
+          "status": "resolved",
+          "starts": "10m27s",
+          "ends": "18m57s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "sentinel-primary-node-3",
+          "status": "resolved",
+          "starts": "10m27s",
+          "ends": "19m12s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-3",
+            "severity": "warning"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "groups": [
+      {
+        "members": [
+          "cache-down",
+          "cache-primary-changed",
+          "cache-replicas-missing",
+          "sentinel-primary-node-1",
+          "sentinel-primary-node-2",
+          "sentinel-primary-node-3",
+          "sentinel-replicas-node-1",
+          "sentinel-replicas-node-2",
+          "sentinel-replicas-node-3",
+          "proxy-node-1-backend-1",
+          "proxy-node-1-backend-2",
+          "proxy-node-2-backend-1",
+          "proxy-node-2-backend-2",
+          "cache-restarted"
+        ],
+        "primary": "cache-down"
+      }
+    ],
+    "auto": 1,
+    "skipped": [
+      "severity_off"
+    ]
+  }
+}

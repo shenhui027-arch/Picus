@@ -23,16 +23,35 @@ const judgePrompt = `你是事件调查报告的评审。给你一个故障场�
 只输出一个 JSON 对象，不要输出其它内容：{"score": 1 到 5 的整数, "comment": "一两句理由"}。5 表示结论正确且论证清楚，1 表示结论错误或论证站不住。`
 
 // judge asks the judge model for a Judgement; a failure is recorded, not fatal.
-func judge(ctx context.Context, model llm.Client, s Scenario, r investigate.Report) *Judgement {
+func judge(ctx context.Context, model llm.Client, s Scenario, r investigate.Report, sc *Score) *Judgement {
 	truth := map[string]any{"expect": s.Truth.Expect, "objects": s.Truth.Objects, "partial": s.Truth.Partial,
 		"rejected": s.Truth.Rejected, "change": s.Truth.Change, "note": s.Truth.Note}
 	report := map[string]any{"status": r.Status, "root_cause": r.RootCause, "no_fault": r.NoFault, "object": r.Object, "refutation": r.Refutation,
 		"evidence": r.Evidence, "gaps": r.Gaps, "reason": r.Reason}
+	prompt := judgePrompt
+	if s.Truth.Stop != "" {
+		truth["stop"] = s.Truth.Stop
+		prompt += `
+真值含 stop 时，在同一个 JSON 对象里加 "stop"。只判断根因对象的停止方式：manual 指人或工具主动停掉，abnormal 指对象非预期退出，例如意外信号终止或因内存不足退出。人或工具发起的停机即使用了信号也算 manual。报告判断与真值吻合写 "ok"，明确判断不符写 "wrong"，没有判断或写明未知写 "unknown"。`
+	}
+	hasTimeline := !s.Truth.Down.IsZero() || !s.Truth.Up.IsZero()
+	if hasTimeline {
+		if !s.Truth.Down.IsZero() {
+			truth["down"] = s.Truth.Down
+		}
+		if !s.Truth.Up.IsZero() {
+			truth["up"] = s.Truth.Up
+		}
+		truth["now"] = s.Now.In(s.Location())
+		report["window_start"], report["window_end"] = r.WindowStart, r.WindowEnd
+		prompt += `
+真值含 down 或 up 时，在同一个 JSON 对象里加 "timeline"。只核对真值给出的故障起止时间，把时间转成同一时区比较。以报告对根因对象故障起止的陈述为准，问题时间窗只有明确表示故障起止时才算。每处相差不超过 2 分钟算吻合，任一处明确超出写 "wrong"。缺少应核对的时间或报告写未确认时写 "unknown"。如果 up 晚于开查时刻 now，未写恢复时间或写恢复未确认可略过该项。其余应核对项都吻合时写 "ok"。`
+	}
 	t, _ := json.Marshal(truth)
 	rep, _ := json.Marshal(report)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	resp, err := model.Chat(ctx, llm.Request{System: judgePrompt, Messages: []llm.Message{{Role: llm.RoleUser,
+	resp, err := model.Chat(ctx, llm.Request{System: prompt, Messages: []llm.Message{{Role: llm.RoleUser,
 		Text: fmt.Sprintf("场景：%s\n真值：%s\n报告：%s", s.Kind, t, rep)}}}, nil)
 	if err != nil {
 		return &Judgement{Error: err.Error()}
@@ -41,9 +60,26 @@ func judge(ctx context.Context, model llm.Client, s Scenario, r investigate.Repo
 	if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
 		text = text[i : j+1]
 	}
-	var out Judgement
+	var out struct {
+		Judgement
+		Stop     string `json:"stop"`
+		Timeline string `json:"timeline"`
+	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil || out.Score < 1 || out.Score > 5 {
 		return &Judgement{Error: "评审模型的回答不是要求的 JSON：" + firstLine(resp.Text, 200)}
 	}
-	return &out
+	// A judgment the judge left out or garbled counts as unknown, so that a run is not the better for it.
+	judged := func(v string) string {
+		if v == "ok" || v == "wrong" {
+			return v
+		}
+		return "unknown"
+	}
+	if s.Truth.Stop != "" {
+		sc.Stop = judged(out.Stop)
+	}
+	if hasTimeline {
+		sc.Timeline = judged(out.Timeline)
+	}
+	return &out.Judgement
 }

@@ -38,13 +38,14 @@ import (
 const webhookToken = "test-webhook-token"
 
 var (
-	testPool    *pgxpool.Pool
-	testModule  *Module
-	testModels  = &fakeModels{}
-	testRunner  *agent.Engine
-	testHandler http.Handler
-	testCookies = map[string]*http.Cookie{}
-	alertSeq    atomic.Int64
+	testPool      *pgxpool.Pool
+	testModule    *Module
+	testModels    = &fakeModels{}
+	testRunner    *agent.Engine
+	testHandler   http.Handler
+	testIncidents *incidents.Service
+	testCookies   = map[string]*http.Cookie{}
+	alertSeq      atomic.Int64
 )
 
 // fakeModels stands in for llm.Service: the investigation default is whatever client is set.
@@ -122,6 +123,7 @@ func run(m *testing.M) int {
 	cfg := config.Config{Security: config.Security{AlertWebhookToken: webhookToken}, Server: config.Server{Timezone: "Asia/Shanghai"}}
 	authService := auth.NewService(testPool)
 	incidentService := incidents.New(testPool, authService, cfg, log)
+	testIncidents = incidentService
 	testRunner = agent.New(testPool, log)
 	queue := jobs.New(testPool, log)
 	testModule = New(testPool, testModels, testRunner, agent.Toolbox{fakeTools}, httpapi.ReadOnly(incidentService), queue, log)

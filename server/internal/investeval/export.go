@@ -139,7 +139,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		c := Call{Tool: step.Name, Args: json.RawMessage(canonical(json.RawMessage(scrub(redact, canonical(step.Arguments))))), Summary: scrub(redact, step.Summary)}
 		c.Approval = step.Approval
 		// The calls the system made itself come first, under no delegate step, numbered prefetch_<n>.
-		if step.ParentStepID == nil && prefetched < 3 && slices.Contains(prefetchTools, step.Name) && step.Seq == prefetched+1 {
+		if step.ParentStepID == nil && prefetched < len(prefetchTools) && slices.Contains(prefetchTools, step.Name) && step.Seq == prefetched+1 {
 			c.Prefetch = true
 			prefetched++
 		}
@@ -220,7 +220,7 @@ func firstNonEmpty(values ...string) string {
 }
 
 // prefetchTools are the tools an investigation calls itself before the model's first turn.
-var prefetchTools = []string{"log_overview", "get_rca_candidates", agenttools.SimilarIncidentsName}
+var prefetchTools = []string{"log_overview", "get_rca_candidates", agenttools.SimilarIncidentsName, "concurrent_alerts"}
 
 // personFields name people in a recorded result (assignees, reviewers, the actors of a timeline):
 // their string values are emptied on export.

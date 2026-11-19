@@ -19,6 +19,7 @@ import (
 	"picus/internal/edgeproto"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/investigate"
 	"picus/internal/rcaeval"
 	"picus/internal/restarts"
 	"picus/internal/telemetry"
@@ -170,6 +171,8 @@ type environment struct {
 	close func()
 	// unrecorded lists the calls a replay had no recording of, as "tool args".
 	unrecorded func() []string
+	// concurrent is what a replay showed of the concurrent alerts; nil for a simulation.
+	concurrent *investigate.ConcurrentRecord
 }
 
 // simEnvironment serves the simulation through the real telemetry module and the read-only API,

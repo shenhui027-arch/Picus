@@ -1,0 +1,223 @@
+{
+  "name": "H-05 数据库从库复制 I/O 停止（0.1.7）",
+  "topology": [],
+  "pushes": [
+    {
+      "at": "-34h37m29s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "firing",
+          "starts": "-34h37m42s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h32m22s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "resolved",
+          "starts": "-34h37m42s",
+          "ends": "-34h32m22s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h14m45s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "firing",
+          "starts": "-34h14m45s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h8m44s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "resolved",
+          "starts": "-34h14m45s",
+          "ends": "-34h8m44s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-10h10m8s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "firing",
+          "starts": "-10h10m8s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-10h4m57s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "resolved",
+          "starts": "-10h10m8s",
+          "ends": "-10h5m53s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h17m44s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "firing",
+          "starts": "-5h17m57s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h12m44s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "resolved",
+          "starts": "-5h17m57s",
+          "ends": "-5h13m12s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "1m34s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "firing",
+          "starts": "1m17s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "5m44s",
+      "alerts": [
+        {
+          "id": "replica-io-stopped",
+          "status": "resolved",
+          "starts": "1m17s",
+          "ends": "5m32s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "groups": [
+      {
+        "members": [
+          "replica-io-stopped"
+        ],
+        "primary": "replica-io-stopped"
+      }
+    ],
+    "auto": 1,
+    "skipped": []
+  }
+}

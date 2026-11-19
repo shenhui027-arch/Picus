@@ -1,0 +1,532 @@
+{
+  "name": "H-03 一个消息队列节点被停止（0.1.7）",
+  "topology": [],
+  "pushes": [
+    {
+      "at": "-5h17m4s",
+      "alerts": [
+        {
+          "id": "broker-down",
+          "status": "firing",
+          "starts": "-5h17m18s",
+          "labels": {
+            "alertname": "KafkaBrokerDown",
+            "job": "queue",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h16m19s",
+      "alerts": [
+        {
+          "id": "isr-low",
+          "status": "firing",
+          "starts": "-5h16m33s",
+          "labels": {
+            "alertname": "KafkaUnderReplicatedPartitions",
+            "job": "queue",
+            "service": "queue",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "broker-jmx-down",
+          "status": "firing",
+          "starts": "-5h16m33s",
+          "labels": {
+            "alertname": "KafkaJmxDown",
+            "broker_id": "3",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h15m19s",
+      "alerts": [
+        {
+          "id": "broker-isr-low-node-2",
+          "status": "firing",
+          "starts": "-5h15m33s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "2",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h15m4s",
+      "alerts": [
+        {
+          "id": "broker-isr-low-node-1",
+          "status": "firing",
+          "starts": "-5h15m18s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "1",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h8m16s",
+      "alerts": [
+        {
+          "id": "broker-isr-low-node-2",
+          "status": "resolved",
+          "starts": "-5h15m33s",
+          "ends": "-5h8m16s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "2",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "broker-jmx-down",
+          "status": "resolved",
+          "starts": "-5h16m33s",
+          "ends": "-5h8m16s",
+          "labels": {
+            "alertname": "KafkaJmxDown",
+            "broker_id": "3",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h8m1s",
+      "alerts": [
+        {
+          "id": "broker-isr-low-node-1",
+          "status": "resolved",
+          "starts": "-5h15m18s",
+          "ends": "-5h8m1s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "1",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m16s",
+      "alerts": [
+        {
+          "id": "isr-low",
+          "status": "resolved",
+          "starts": "-5h16m33s",
+          "ends": "-5h7m16s",
+          "labels": {
+            "alertname": "KafkaUnderReplicatedPartitions",
+            "job": "queue",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m1s",
+      "alerts": [
+        {
+          "id": "broker-down",
+          "status": "resolved",
+          "starts": "-5h17m18s",
+          "ends": "-5h7m1s",
+          "labels": {
+            "alertname": "KafkaBrokerDown",
+            "job": "queue",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-49m17s",
+      "alerts": [
+        {
+          "id": "expired-replica-io",
+          "status": "firing",
+          "starts": "-49m34s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-45m7s",
+      "alerts": [
+        {
+          "id": "expired-replica-io",
+          "status": "resolved",
+          "starts": "-49m34s",
+          "ends": "-45m19s",
+          "labels": {
+            "alertname": "MysqlReplicationIoStopped",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9104",
+            "job": "db-replica",
+            "master_host": "192.0.2.2",
+            "master_uuid": "00000000-0000-4000-8000-000000000004",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-29m56s",
+      "alerts": [
+        {
+          "id": "background-cache-replicas-node-1",
+          "status": "firing",
+          "starts": "-30m10s",
+          "labels": {
+            "alertname": "RedisReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-28m8s",
+      "alerts": [
+        {
+          "id": "background-sentinel-replicas-node-3",
+          "status": "firing",
+          "starts": "-28m25s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-22m56s",
+      "alerts": [
+        {
+          "id": "background-sentinel-replicas-node-3",
+          "status": "resolved",
+          "starts": "-28m25s",
+          "ends": "-23m10s",
+          "labels": {
+            "alertname": "RedisSentinelReplicasMissing",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:9122",
+            "job": "cache-sentinel",
+            "master_address": "192.0.2.3:6379",
+            "master_name": "cache-primary-group",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-22m39s",
+      "alerts": [
+        {
+          "id": "background-cache-replicas-node-1",
+          "status": "resolved",
+          "starts": "-30m10s",
+          "ends": "-23m10s",
+          "labels": {
+            "alertname": "RedisReplicasMissing",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-21m13s",
+      "alerts": [
+        {
+          "id": "background-sentinel-primary-node-2",
+          "status": "firing",
+          "starts": "-22m10s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-12m51s",
+      "alerts": [
+        {
+          "id": "background-sentinel-primary-node-2",
+          "status": "resolved",
+          "starts": "-22m10s",
+          "ends": "-13m40s",
+          "labels": {
+            "alertname": "RedisSentinelMasterChanged",
+            "host": "node-2",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "1m54s",
+      "alerts": [
+        {
+          "id": "broker-down",
+          "status": "firing",
+          "starts": "1m41s",
+          "labels": {
+            "alertname": "KafkaBrokerDown",
+            "job": "queue",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "2m24s",
+      "alerts": [
+        {
+          "id": "broker-jmx-down",
+          "status": "firing",
+          "starts": "2m11s",
+          "labels": {
+            "alertname": "KafkaJmxDown",
+            "broker_id": "3",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "2m39s",
+      "alerts": [
+        {
+          "id": "isr-low",
+          "status": "firing",
+          "starts": "2m26s",
+          "labels": {
+            "alertname": "KafkaUnderReplicatedPartitions",
+            "job": "queue",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "3m24s",
+      "alerts": [
+        {
+          "id": "broker-isr-low-node-1",
+          "status": "firing",
+          "starts": "3m11s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "1",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "3m40s",
+      "alerts": [
+        {
+          "id": "broker-isr-low-node-2",
+          "status": "firing",
+          "starts": "3m26s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "2",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "10m55s",
+      "alerts": [
+        {
+          "id": "broker-jmx-down",
+          "status": "resolved",
+          "starts": "2m11s",
+          "ends": "10m26s",
+          "labels": {
+            "alertname": "KafkaJmxDown",
+            "broker_id": "3",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "broker-isr-low-node-1",
+          "status": "resolved",
+          "starts": "3m11s",
+          "ends": "10m26s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "1",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "11m11s",
+      "alerts": [
+        {
+          "id": "broker-isr-low-node-2",
+          "status": "resolved",
+          "starts": "3m26s",
+          "ends": "10m26s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "2",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "isr-low",
+          "status": "resolved",
+          "starts": "2m26s",
+          "ends": "10m26s",
+          "labels": {
+            "alertname": "KafkaUnderReplicatedPartitions",
+            "job": "queue",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "11m27s",
+      "alerts": [
+        {
+          "id": "broker-down",
+          "status": "resolved",
+          "starts": "1m41s",
+          "ends": "10m41s",
+          "labels": {
+            "alertname": "KafkaBrokerDown",
+            "job": "queue",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "groups": [
+      {
+        "members": [
+          "broker-down",
+          "broker-jmx-down",
+          "isr-low",
+          "broker-isr-low-node-1",
+          "broker-isr-low-node-2"
+        ],
+        "primary": "broker-down"
+      }
+    ],
+    "auto": 1,
+    "skipped": []
+  }
+}

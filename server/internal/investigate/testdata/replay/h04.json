@@ -1,0 +1,797 @@
+{
+  "name": "H-04 协调集群先后停止两个节点并失去多数（0.1.7）",
+  "topology": [
+    {"kind": "network", "from": "node-1", "to": "node-2"},
+    {"kind": "network", "from": "node-1", "to": "node-3"},
+    {"kind": "network", "from": "node-2", "to": "node-3"}
+  ],
+  "pushes": [
+    {
+      "at": "-37h7m39s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-1",
+          "status": "firing",
+          "starts": "-37h7m53s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-36h51m35s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-1",
+          "status": "resolved",
+          "starts": "-37h7m53s",
+          "ends": "-36h51m35s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h17m8s",
+      "alerts": [
+        {
+          "id": "zk-down-node-1",
+          "status": "firing",
+          "starts": "-5h17m23s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h16m8s",
+      "alerts": [
+        {
+          "id": "quorum-degraded",
+          "status": "firing",
+          "starts": "-5h16m23s",
+          "labels": {
+            "alertname": "ZookeeperQuorumDegraded",
+            "job": "zk",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h14m53s",
+      "alerts": [
+        {
+          "id": "followers-not-synced",
+          "status": "firing",
+          "starts": "-5h15m8s",
+          "labels": {
+            "alertname": "ZookeeperFollowersNotSynced",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h13m53s",
+      "alerts": [
+        {
+          "id": "followers-not-synced",
+          "status": "resolved",
+          "starts": "-5h15m8s",
+          "ends": "-5h13m53s",
+          "labels": {
+            "alertname": "ZookeeperFollowersNotSynced",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h12m53s",
+      "alerts": [
+        {
+          "id": "zk-down-node-3",
+          "status": "firing",
+          "starts": "-5h13m8s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "no-leader",
+          "status": "firing",
+          "starts": "-5h13m8s",
+          "labels": {
+            "alertname": "ZookeeperNoLeader",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m53s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-2",
+          "status": "firing",
+          "starts": "-5h8m8s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m38s",
+      "alerts": [
+        {
+          "id": "zk-restarted-node-3",
+          "status": "firing",
+          "starts": "-5h7m53s",
+          "labels": {
+            "alertname": "ZookeeperRestarted",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "info"
+          }
+        },
+        {
+          "id": "leader-changed-node-3",
+          "status": "firing",
+          "starts": "-5h7m53s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m8s",
+      "alerts": [
+        {
+          "id": "quorum-degraded",
+          "status": "resolved",
+          "starts": "-5h16m23s",
+          "ends": "-5h7m8s",
+          "labels": {
+            "alertname": "ZookeeperQuorumDegraded",
+            "job": "zk",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "zk-down-node-1",
+          "status": "resolved",
+          "starts": "-5h17m23s",
+          "ends": "-5h7m8s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h6m53s",
+      "alerts": [
+        {
+          "id": "zk-down-node-3",
+          "status": "resolved",
+          "starts": "-5h13m8s",
+          "ends": "-5h6m53s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "no-leader",
+          "status": "resolved",
+          "starts": "-5h13m8s",
+          "ends": "-5h6m53s",
+          "labels": {
+            "alertname": "ZookeeperNoLeader",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h3m38s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-3",
+          "status": "resolved",
+          "starts": "-5h7m53s",
+          "ends": "-5h3m38s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "zk-restarted-node-3",
+          "status": "resolved",
+          "starts": "-5h7m53s",
+          "ends": "-5h3m38s",
+          "labels": {
+            "alertname": "ZookeeperRestarted",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "info"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-4h57m47s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-2",
+          "status": "resolved",
+          "starts": "-5h8m8s",
+          "ends": "-4h57m47s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-55m18s",
+      "alerts": [
+        {
+          "id": "expired-cache-down",
+          "status": "firing",
+          "starts": "-55m30s",
+          "labels": {
+            "alertname": "RedisDown",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-47m1s",
+      "alerts": [
+        {
+          "id": "expired-cache-down",
+          "status": "resolved",
+          "starts": "-55m30s",
+          "ends": "-48m",
+          "labels": {
+            "alertname": "RedisDown",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:9121",
+            "job": "cache",
+            "namespace": "replay",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-21m41s",
+      "alerts": [
+        {
+          "id": "background-broker-jmx-node-3",
+          "status": "firing",
+          "starts": "-21m54s",
+          "labels": {
+            "alertname": "KafkaJmxDown",
+            "broker_id": "3",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-20m41s",
+      "alerts": [
+        {
+          "id": "background-broker-isr-node-1",
+          "status": "firing",
+          "starts": "-20m54s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "1",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-20m25s",
+      "alerts": [
+        {
+          "id": "background-broker-isr-node-2",
+          "status": "firing",
+          "starts": "-20m39s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "2",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-13m10s",
+      "alerts": [
+        {
+          "id": "background-broker-jmx-node-3",
+          "status": "resolved",
+          "starts": "-21m54s",
+          "ends": "-13m39s",
+          "labels": {
+            "alertname": "KafkaJmxDown",
+            "broker_id": "3",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "background-broker-isr-node-1",
+          "status": "resolved",
+          "starts": "-20m54s",
+          "ends": "-13m39s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "1",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-12m54s",
+      "alerts": [
+        {
+          "id": "background-broker-isr-node-2",
+          "status": "resolved",
+          "starts": "-20m39s",
+          "ends": "-13m39s",
+          "labels": {
+            "alertname": "KafkaBrokerUnderReplicated",
+            "broker_id": "2",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7071",
+            "job": "queue-jmx",
+            "service": "queue",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "1m35s",
+      "alerts": [
+        {
+          "id": "zk-down-node-1",
+          "status": "firing",
+          "starts": "1m22s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "2m32s",
+      "alerts": [
+        {
+          "id": "quorum-degraded",
+          "status": "firing",
+          "starts": "2m22s",
+          "labels": {
+            "alertname": "ZookeeperQuorumDegraded",
+            "job": "zk",
+            "severity": "error"
+          }
+        }
+      ]
+    },
+    {
+      "at": "3m35s",
+      "alerts": [
+        {
+          "id": "followers-not-synced",
+          "status": "firing",
+          "starts": "3m21s",
+          "labels": {
+            "alertname": "ZookeeperFollowersNotSynced",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "4m37s",
+      "alerts": [
+        {
+          "id": "followers-not-synced",
+          "status": "resolved",
+          "starts": "3m21s",
+          "ends": "4m21s",
+          "labels": {
+            "alertname": "ZookeeperFollowersNotSynced",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "5m39s",
+      "alerts": [
+        {
+          "id": "zk-down-node-3",
+          "status": "firing",
+          "starts": "5m22s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "no-leader",
+          "status": "firing",
+          "starts": "5m22s",
+          "labels": {
+            "alertname": "ZookeeperNoLeader",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "10m17s",
+      "alerts": [
+        {
+          "id": "zk-restarted-node-3",
+          "status": "firing",
+          "starts": "9m52s",
+          "labels": {
+            "alertname": "ZookeeperRestarted",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "info"
+          }
+        },
+        {
+          "id": "zk-restarted-node-1",
+          "status": "firing",
+          "starts": "9m52s",
+          "labels": {
+            "alertname": "ZookeeperRestarted",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "info"
+          }
+        },
+        {
+          "id": "leader-changed-node-2",
+          "status": "firing",
+          "starts": "9m52s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "leader-changed-node-3",
+          "status": "firing",
+          "starts": "9m52s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "leader-changed-node-1",
+          "status": "firing",
+          "starts": "9m52s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "10m47s",
+      "alerts": [
+        {
+          "id": "quorum-degraded",
+          "status": "resolved",
+          "starts": "2m22s",
+          "ends": "10m47s",
+          "labels": {
+            "alertname": "ZookeeperQuorumDegraded",
+            "job": "zk",
+            "severity": "error"
+          }
+        },
+        {
+          "id": "no-leader",
+          "status": "resolved",
+          "starts": "5m22s",
+          "ends": "10m47s",
+          "labels": {
+            "alertname": "ZookeeperNoLeader",
+            "job": "zk",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "zk-down-node-3",
+          "status": "resolved",
+          "starts": "5m22s",
+          "ends": "10m47s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "10m52s",
+      "alerts": [
+        {
+          "id": "zk-down-node-1",
+          "status": "resolved",
+          "starts": "1m22s",
+          "ends": "10m52s",
+          "labels": {
+            "alertname": "ZookeeperDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "11m17s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-1",
+          "status": "resolved",
+          "starts": "9m52s",
+          "ends": "11m17s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "zk-restarted-node-1",
+          "status": "resolved",
+          "starts": "9m52s",
+          "ends": "11m17s",
+          "labels": {
+            "alertname": "ZookeeperRestarted",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:7000",
+            "job": "zk",
+            "severity": "info"
+          }
+        }
+      ]
+    },
+    {
+      "at": "14m28s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-3",
+          "status": "resolved",
+          "starts": "9m52s",
+          "ends": "14m28s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "zk-restarted-node-3",
+          "status": "resolved",
+          "starts": "9m52s",
+          "ends": "14m28s",
+          "labels": {
+            "alertname": "ZookeeperRestarted",
+            "env": "replay",
+            "host": "node-3",
+            "instance": "192.0.2.3:7000",
+            "job": "zk",
+            "severity": "info"
+          }
+        }
+      ]
+    },
+    {
+      "at": "20m35s",
+      "alerts": [
+        {
+          "id": "leader-changed-node-2",
+          "status": "resolved",
+          "starts": "9m52s",
+          "ends": "20m35s",
+          "labels": {
+            "alertname": "ZookeeperLeaderChanged",
+            "env": "replay",
+            "host": "node-2",
+            "instance": "192.0.2.2:7000",
+            "job": "zk",
+            "severity": "warning"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "groups": [
+      {
+        "members": [
+          "zk-down-node-1",
+          "quorum-degraded",
+          "followers-not-synced",
+          "zk-down-node-3",
+          "no-leader",
+          "leader-changed-node-1",
+          "leader-changed-node-2",
+          "leader-changed-node-3",
+          "zk-restarted-node-1",
+          "zk-restarted-node-3"
+        ],
+        "primary": "zk-down-node-1"
+      }
+    ],
+    "auto": 1,
+    "skipped": []
+  }
+}

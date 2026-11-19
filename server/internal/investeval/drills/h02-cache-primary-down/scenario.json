@@ -1,0 +1,161 @@
+{
+  "name": "h02-cache-primary-down",
+  "source": "drill",
+  "kind": "缓存主节点宕机与主从切换",
+  "incident": {
+    "id": 72,
+    "group_key": "obj:[\"RedisDown\",\"namespace=site-1\",\"host=node-2\"]",
+    "title": "Redis node-2 不可用",
+    "description": "",
+    "severity": "P1",
+    "status": "firing",
+    "service": "redis",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "RedisDown",
+      "env": "site-1",
+      "host": "node-2",
+      "instance": "192.0.2.102:9121",
+      "job": "redis",
+      "namespace": "site-1",
+      "severity": "critical"
+    },
+    "rule": "RedisDown",
+    "object_kind": "host",
+    "object": "node-2",
+    "group_id": 190,
+    "alert_count": 4,
+    "firing_count": 1,
+    "started_at": "2026-11-17T14:50:48.531Z",
+    "last_seen_at": "2026-11-19T01:07:14.858785Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 1390,
+      "at": "2026-11-19T01:07:14.862897Z",
+      "kind": "system",
+      "actor": "",
+      "text": "告警再次触发，事件重开"
+    },
+    {
+      "id": 1389,
+      "at": "2026-11-19T01:07:14.861302Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisDown 触发：Redis node-2 不可用"
+    },
+    {
+      "id": 1181,
+      "at": "2026-11-18T19:55:54.138125Z",
+      "kind": "system",
+      "actor": "",
+      "text": "全部告警已恢复，事件自动恢复"
+    },
+    {
+      "id": 1180,
+      "at": "2026-11-18T19:55:54.135124Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisDown 恢复"
+    },
+    {
+      "id": 1168,
+      "at": "2026-11-18T19:48:48.441795Z",
+      "kind": "system",
+      "actor": "",
+      "text": "告警再次触发，事件重开"
+    },
+    {
+      "id": 1166,
+      "at": "2026-11-18T19:48:48.441177Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisDown 触发：Redis node-2 不可用"
+    },
+    {
+      "id": 927,
+      "at": "2026-11-18T15:02:58.53389Z",
+      "kind": "system",
+      "actor": "",
+      "text": "全部告警已恢复，事件自动恢复"
+    },
+    {
+      "id": 926,
+      "at": "2026-11-18T15:02:58.531145Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisDown 恢复"
+    },
+    {
+      "id": 918,
+      "at": "2026-11-18T14:56:43.79296Z",
+      "kind": "system",
+      "actor": "",
+      "text": "告警再次触发，事件重开"
+    },
+    {
+      "id": 917,
+      "at": "2026-11-18T14:56:43.792707Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisDown 触发：Redis node-2 不可用"
+    },
+    {
+      "id": 451,
+      "at": "2026-11-17T14:56:14.194751Z",
+      "kind": "system",
+      "actor": "",
+      "text": "全部告警已恢复，事件自动恢复"
+    },
+    {
+      "id": 448,
+      "at": "2026-11-17T14:56:14.185316Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisDown 恢复"
+    },
+    {
+      "id": 443,
+      "at": "2026-11-17T14:51:02.307705Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisDown 触发：Redis node-2 不可用，事件创建"
+    }
+  ],
+  "now": "2026-11-19T01:07:18.174094Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "redis@node-2:6379",
+      "redis@node-2",
+      "redis @ node-2"
+    ],
+    "partial": [
+      "redis-sentinel",
+      "redis-sentinel@node-1:26379",
+      "redis-sentinel@node-2:26379"
+    ],
+    "note": "现场记录确认原主节点的容器由人工停止，哨兵随后切换主库。",
+    "from": "drill",
+    "stop": "manual",
+    "down": "2026-11-19T01:05:51Z",
+    "up": "2026-11-19T01:14:46Z",
+    "outside": [
+      64,
+      65,
+      199,
+      204
+    ]
+  },
+  "incomplete": [
+    "演练导出未保存原站的环境说明。",
+    "开查状态由事件快照与历史时间线回拨，缺开查时的独立标签快照。",
+    "E3 similar_incidents、E12 get_service_overview 只有模型当时收到的结论，缺工具全文。",
+    "故障恢复时间取演练恢复操作的记录时刻，缺独立的对象就绪记录。"
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "name": "h04-coordinator-quorum-lost",
+  "source": "drill",
+  "kind": "协调集群失去多数派",
+  "incident": {
+    "id": 82,
+    "group_key": "obj:[\"ZookeeperDown\",\"host=node-1\"]",
+    "title": "ZooKeeper node-1 指标端口不可达",
+    "description": "容器停了或进程挂了",
+    "severity": "P1",
+    "status": "firing",
+    "service": "zookeeper",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "ZookeeperDown",
+      "env": "site-1",
+      "host": "node-1",
+      "instance": "192.0.2.101:7000",
+      "job": "zookeeper",
+      "severity": "critical"
+    },
+    "rule": "ZookeeperDown",
+    "object_kind": "host",
+    "object": "node-1",
+    "group_id": 192,
+    "alert_count": 4,
+    "firing_count": 1,
+    "started_at": "2026-11-17T15:46:54.541Z",
+    "last_seen_at": "2026-11-19T02:04:07.60529Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 1460,
+      "at": "2026-11-19T02:04:07.608078Z",
+      "kind": "system",
+      "actor": "",
+      "text": "告警再次触发，事件重开"
+    },
+    {
+      "id": 1459,
+      "at": "2026-11-19T02:04:07.607435Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperDown 触发：ZooKeeper node-1 指标端口不可达"
+    },
+    {
+      "id": 1257,
+      "at": "2026-11-18T20:55:25.126838Z",
+      "kind": "system",
+      "actor": "",
+      "text": "全部告警已恢复，事件自动恢复"
+    },
+    {
+      "id": 1255,
+      "at": "2026-11-18T20:55:25.12573Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperDown 恢复"
+    },
+    {
+      "id": 1237,
+      "at": "2026-11-18T20:45:25.134836Z",
+      "kind": "system",
+      "actor": "",
+      "text": "告警再次触发，事件重开"
+    },
+    {
+      "id": 1236,
+      "at": "2026-11-18T20:45:25.134637Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperDown 触发：ZooKeeper node-1 指标端口不可达"
+    },
+    {
+      "id": 1032,
+      "at": "2026-11-18T16:37:42.971931Z",
+      "kind": "system",
+      "actor": "",
+      "text": "全部告警已恢复，事件自动恢复"
+    },
+    {
+      "id": 1031,
+      "at": "2026-11-18T16:37:42.970912Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperDown 恢复"
+    },
+    {
+      "id": 1008,
+      "at": "2026-11-18T16:28:40.735411Z",
+      "kind": "system",
+      "actor": "",
+      "text": "告警再次触发，事件重开"
+    },
+    {
+      "id": 1007,
+      "at": "2026-11-18T16:28:40.735241Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperDown 触发：ZooKeeper node-1 指标端口不可达"
+    },
+    {
+      "id": 525,
+      "at": "2026-11-17T15:57:13.657226Z",
+      "kind": "system",
+      "actor": "",
+      "text": "全部告警已恢复，事件自动恢复"
+    },
+    {
+      "id": 519,
+      "at": "2026-11-17T15:57:13.650754Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperDown 恢复"
+    },
+    {
+      "id": 503,
+      "at": "2026-11-17T15:47:13.544803Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperDown 触发：ZooKeeper node-1 指标端口不可达，事件创建"
+    }
+  ],
+  "now": "2026-11-19T02:08:32.955479Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "zookeeper",
+      "ZooKeeper quorum"
+    ],
+    "partial": [
+      "zookeeper@node-1:2181",
+      "zookeeper@node-3:2181"
+    ],
+    "note": "现场记录确认 node-1 于 10:02:33 首先被人工停止，node-3 于 10:06:36 被人工停止后集群失去多数派。两次时间均为 UTC+08:00。",
+    "from": "drill",
+    "stop": "manual",
+    "down": "2026-11-19T02:06:36Z",
+    "up": "2026-11-19T02:12:03Z",
+    "outside": [
+      187,
+      188,
+      189,
+      190,
+      191
+    ]
+  },
+  "incomplete": [
+    "演练导出未保存原站的环境说明。",
+    "开查状态由事件快照与历史时间线回拨，缺开查时的独立标签快照。",
+    "E3 similar_incidents、E16 query_promql 只有模型当时收到的结论，缺工具全文。",
+    "E1 log_overview 保留当时可见的截断内容，缺其余原文。",
+    "故障恢复时间取演练恢复操作的记录时刻，缺独立的对象就绪记录。"
+  ]
+}

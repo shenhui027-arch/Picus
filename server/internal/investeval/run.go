@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -183,7 +184,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 			s.Truth, r.Truth = built.Truth, built.Truth
 		}
 		env = simEnvironment(s, sim, now, o.Verdicts)
-	case SourceRecorded:
+	case SourceRecorded, SourceDrill:
 		env = replayEnvironment(s, now, o.Verdicts, &asked)
 	default:
 		r.Error = fmt.Sprintf("未知的场景来源 %q", s.Source)
@@ -208,7 +209,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		o.SiteNotes = s.SiteNotes
 	}
 	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Tools: env.tools,
-		Language: language, Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes)})
+		Language: language, Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
 	began := time.Now()
 	res, err := engine.Run(agenttools.WithIncident(ctx, s.Incident.ID), req)
@@ -228,6 +229,16 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		}
 	}
 	engine.Forget(res.RunID)
+	// The platform keeps a draft refused only on what it says of the other alerts, when the model
+	// submits it again unchanged and the run stops on it: the last submission stands for that draft.
+	if res.Final == nil && res.StopReason == agent.StopFinalRejected {
+		for i, step := range slices.Backward(steps) {
+			if step.Kind == agent.StepTool && step.Name == investigate.SubmitName {
+				res.Final, steps = step.Arguments, steps[:i]
+				break
+			}
+		}
+	}
 	if o.onSteps != nil {
 		o.onSteps(res, steps)
 	}
@@ -239,9 +250,9 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		r.Usage.Unrecorded = len(env.unrecorded())
 	}
 	r.Calls = traces(steps, len(req.Prefetch))
-	r.Score = score(s, report, steps)
+	r.Score = score(s, report, steps, res.Final)
 	if o.Judge != nil {
-		r.Judge = judge(ctx, o.Judge, s, report)
+		r.Judge = judge(ctx, o.Judge, s, report, &r.Score)
 	}
 	return r
 }
