@@ -1,0 +1,62 @@
+{
+  "name": "h08-oracle-tablespace-full",
+  "source": "drill",
+  "kind": "业务表空间写满后插入失败",
+  "incident": {
+    "id": 221,
+    "group_key": "obj:[\"ApiErrorRateHigh\",\"service=erp-api\",\"host=node-2\"]",
+    "title": "erp-api 错误率升高",
+    "description": "",
+    "severity": "P2",
+    "status": "firing",
+    "service": "erp-api",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "ApiErrorRateHigh",
+      "env": "site-1",
+      "host": "node-2",
+      "service": "erp-api",
+      "severity": "warning"
+    },
+    "rule": "ApiErrorRateHigh",
+    "object_kind": "service",
+    "object": "erp-api",
+    "group_id": 320,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-19T08:12:30Z",
+    "last_seen_at": "2026-11-19T08:12:30Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 2210,
+      "at": "2026-11-19T08:12:30Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ApiErrorRateHigh 触发：erp-api 错误率升高"
+    }
+  ],
+  "now": "2026-11-19T08:15:00Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "ora-erp",
+      "ora-erp@node-1",
+      "ora-erp@node-1:1521"
+    ],
+    "partial": [],
+    "outside": [
+      207
+    ],
+    "note": "ora-erp 的业务表空间 ERP_DATA 可扩展的有效容量耗尽，插入报 ORA-01653，erp-api 写入失败。实例一直在线，会话与锁等待正常。数据文件的 AUTOEXTEND 与 MAXSIZE 需人工确认。",
+    "from": "drill"
+  },
+  "incomplete": [
+    "人工构造的演练数据：工具返回按标准 exporter 指标与日志格式生成，不是现场录制。"
+  ]
+}

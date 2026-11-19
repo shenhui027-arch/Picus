@@ -1,0 +1,66 @@
+{
+  "name": "h09-starrocks-be-down",
+  "source": "drill",
+  "kind": "分析库一台 BE 被内存不足杀掉后查询失败",
+  "incident": {
+    "id": 231,
+    "group_key": "obj:[\"StarRocksQueryErrorRateHigh\",\"env=site-1\",\"service=sr-olap\"]",
+    "title": "StarRocks sr-olap 查询失败率升高",
+    "description": "",
+    "severity": "P2",
+    "status": "firing",
+    "service": "sr-olap",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "StarRocksQueryErrorRateHigh",
+      "env": "site-1",
+      "service": "sr-olap",
+      "severity": "warning"
+    },
+    "rule": "StarRocksQueryErrorRateHigh",
+    "object_kind": "service",
+    "object": "sr-olap",
+    "group_id": 330,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-19T03:26:20Z",
+    "last_seen_at": "2026-11-19T03:30:00Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 2310,
+      "at": "2026-11-19T03:26:20Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "StarRocksQueryErrorRateHigh 触发：StarRocks sr-olap 查询失败率升高"
+    }
+  ],
+  "now": "2026-11-19T03:30:00Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "starrocks-be@node-3"
+    ],
+    "partial": [
+      "sr-olap",
+      "node-3",
+      "starrocks-be"
+    ],
+    "up": "2026-11-19T03:24:40Z",
+    "stop": "abnormal",
+    "note": "node-3 的 StarRocks BE 达到容器内存上限，于 11:24:12 被 OOM 杀掉。FE 约 11:24:27 判死，BE 存活数从 3 降到 2。容器于 11:24:40 自动拉起，约 11:24:47 心跳恢复，FE 报告的存活数回到 3。BE 失联期间和心跳恢复后数秒内出现 fragment RPC 失败，11:25 起新增查询错误的速率回到基线。",
+    "down": "2026-11-19T03:24:12Z",
+    "outside": [
+      215
+    ],
+    "from": "drill"
+  },
+  "incomplete": [
+    "人工构造的演练数据：工具返回按标准 exporter 指标与日志格式生成，不是现场录制。"
+  ]
+}
