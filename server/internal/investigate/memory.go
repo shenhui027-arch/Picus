@@ -172,8 +172,7 @@ func caseMarkdown(r Report, d incidentDetail, loc *time.Location) (title, markdo
 
 var errNotReviewed = errors.New("report not reviewed")
 
-// undoReview takes back the review of a report: it is pending again, and what it left in the
-// knowledge base is withdrawn.
+// undoReview returns a report to awaiting review and withdraws its contribution to the knowledge base.
 func (m *Module) undoReview(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := idParam(w, r.PathValue("id"), "investigate.report_not_found", "报告不存在")
 	if !ok {
@@ -203,7 +202,7 @@ func (m *Module) reopen(ctx context.Context, user auth.User, id int64) (Report, 
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
 	report, err := scanReport(tx.QueryRow(ctx,
 		`UPDATE investigation_reports
-		    SET status = 'pending', reviewed_by = '', reviewed_by_name = '', reviewed_at = NULL, review_note = ''
+		    SET status = 'awaiting_review', reviewed_by = '', reviewed_by_name = '', reviewed_at = NULL, review_note = ''
 		  WHERE id = $1 AND status IN ('confirmed', 'rejected') RETURNING `+reportColumns, id))
 	if errors.Is(err, errNotFound) {
 		if _, err := getReport(ctx, tx, id); err != nil {

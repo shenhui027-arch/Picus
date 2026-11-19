@@ -440,7 +440,7 @@ func TestSettle(t *testing.T) {
 		reason    string
 		code      string
 	}{
-		{"root cause", agent.Result{Status: agent.StatusCompleted, Final: args(nil)}, StatusPending, "内存耗尽", []string{"E1", "E1"}, "", ""},
+		{"root cause", agent.Result{Status: agent.StatusCompleted, Final: args(nil)}, StatusAwaitingReview, "内存耗尽", []string{"E1", "E1"}, "", ""},
 		{"inconclusive drops its root cause", agent.Result{Status: agent.StatusCompleted, Final: args(map[string]any{"conclusion": "inconclusive"})},
 			StatusInconclusive, "", []string{"E1", "E1"}, "证据不足", "model_inconclusive"},
 		{"text answer", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopNoFinalAnswer, Text: "根因是内存"},

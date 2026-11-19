@@ -136,7 +136,7 @@ const cycleIncidentJoins = ` JOIN incidents i ON i.id = c.incident_id
 		JOIN incidents p ON p.id = g.primary_incident_id
 		JOIN investigation_reports r ON r.group_id = g.id OR (r.group_id = 0 AND EXISTS (
 			SELECT 1 FROM fault_group_members fm WHERE fm.group_id = g.id AND fm.incident_id = r.incident_id))
-		WHERE g.id = m.group_id AND r.status IN ('pending', 'confirmed', 'rejected', 'inconclusive')
+		WHERE g.id = m.group_id AND r.status IN ('awaiting_review', 'confirmed', 'rejected', 'inconclusive')
 		ORDER BY (r.group_id = g.id) DESC, r.id DESC LIMIT 1
 	) fault ON true`
 

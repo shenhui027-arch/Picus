@@ -5,7 +5,7 @@ import { api } from '../../lib/api';
 import type { StepThinking } from '../assistant/api';
 import type { Retry, Step } from '../assistant/types';
 
-export type ReportStatus = 'queued' | 'investigating' | 'pending' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
+export type ReportStatus = 'queued' | 'investigating' | 'awaiting_review' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
 
 export interface Evidence {
   ref: string;

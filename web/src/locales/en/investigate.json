@@ -5,7 +5,7 @@
     "queued": "Queued",
     "retrying": "Queued to retry",
     "investigating": "Investigating",
-    "pending": "Needs confirmation",
+    "awaiting_review": "Needs confirmation",
     "confirmed": "Confirmed",
     "rejected": "Rejected",
     "inconclusive": "Inconclusive",

@@ -316,7 +316,7 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	incidentID := fire(t, "critical")
 
 	report := settled(t, incidentID)
-	if report.Status != StatusPending || report.RootCause != "api 内存耗尽被 OOMKilled" || report.Trigger != "auto" ||
+	if report.Status != StatusAwaitingReview || report.RootCause != "api 内存耗尽被 OOMKilled" || report.Trigger != "auto" ||
 		report.ModelName != "测试模型" || report.RunID == nil || report.ToolCalls != 2 || report.FinishedAt == nil {
 		t.Fatalf("report = %+v", report)
 	}
@@ -436,7 +436,7 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 		{
 			name:     "cites a ref that does not exist, then corrects it",
 			steps:    []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E1")},
-			status:   StatusPending,
+			status:   StatusAwaitingReview,
 			evidence: []string{"E1"},
 			modelWasTold: func(reqs []llm.Request) bool {
 				return strings.Contains(lastMessage(reqs[2]), "可用的引用号：E1")
@@ -492,7 +492,7 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 			if c.gap != "" && !slices.ContainsFunc(r.Gaps, func(g string) bool { return strings.HasPrefix(g, c.gap) }) {
 				t.Fatalf("gaps = %q", r.Gaps)
 			}
-			if (r.RootCause != "") != (c.status == StatusPending) {
+			if (r.RootCause != "") != (c.status == StatusAwaitingReview) {
 				t.Fatalf("root cause %q on a %s report", r.RootCause, r.Status)
 			}
 			if c.modelWasTold != nil && !c.modelWasTold(model.Requests()) {
@@ -518,7 +518,7 @@ func seedReport(t *testing.T, status string) Report {
 
 func TestConfirmAndReject(t *testing.T) {
 	setup(t, nil)
-	pending := seedReport(t, StatusPending)
+	pending := seedReport(t, StatusAwaitingReview)
 	path := func(r Report, action string) string { return fmt.Sprintf("/api/v1/investigations/%d/%s", r.ID, action) }
 
 	if status, _ := api(t, "viewer", "POST", path(pending, "confirm"), map[string]string{"note": ""}); status != http.StatusForbidden {
@@ -552,7 +552,7 @@ func TestConfirmAndReject(t *testing.T) {
 		t.Fatalf("reject confirmed: %d", status)
 	}
 
-	other := seedReport(t, StatusPending)
+	other := seedReport(t, StatusAwaitingReview)
 	if status, body := api(t, "operator", "POST", path(other, "reject"), map[string]string{"note": "不是这个原因"}); status != http.StatusOK || decode[Report](t, body).Status != StatusRejected {
 		t.Fatalf("reject: %d %s", status, body)
 	}
@@ -1046,7 +1046,7 @@ func TestLongFieldsAreCutAndMarkedAsStored(t *testing.T) {
 	}))
 	setup(t, model)
 	r := settled(t, fire(t, "critical"))
-	if r.Status != StatusPending || len([]rune(r.RootCause)) != maxText || len(r.Evidence) != maxEvidence ||
+	if r.Status != StatusAwaitingReview || len([]rune(r.RootCause)) != maxText || len(r.Evidence) != maxEvidence ||
 		len([]rune(r.Evidence[0].Finding)) != maxText || len([]rune(r.Gaps[1])) != maxText {
 		t.Fatalf("report = %+v", r)
 	}
@@ -1106,7 +1106,7 @@ func TestRetryShowsWhileRunningAndOnTheStep(t *testing.T) {
 		t.Fatalf("retry while running: %+v", seen)
 	}
 	r := settled(t, incidentID)
-	if r.Status != StatusPending || r.Retry != nil {
+	if r.Status != StatusAwaitingReview || r.Retry != nil {
 		t.Fatalf("report = %+v", r)
 	}
 	if raw := string(must(api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/incident/%d", incidentID), nil))); strings.Contains(raw, `"retry"`) {

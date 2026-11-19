@@ -5,7 +5,7 @@
     "queued": "排隊中",
     "retrying": "排隊重試中",
     "investigating": "調查中",
-    "pending": "待確認",
+    "awaiting_review": "待確認",
     "confirmed": "已確認",
     "rejected": "已否定",
     "inconclusive": "未能得出結論",

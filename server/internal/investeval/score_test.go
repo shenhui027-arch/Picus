@@ -12,7 +12,7 @@ import (
 )
 
 func pending(object, rootCause string) investigate.Report {
-	return investigate.Report{Status: investigate.StatusPending, Object: object, RootCause: rootCause}
+	return investigate.Report{Status: investigate.StatusAwaitingReview, Object: object, RootCause: rootCause}
 }
 
 func TestScoreObjects(t *testing.T) {
