@@ -162,19 +162,29 @@ tests:
         values: '1x2 0x10'
       - series: 'pg_up{instance="pg-2:9187"}'
         values: '1x12'
-      # 90 of 100 connections across states and databases alert; 30 of 100 do not.
-      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="active", usename="app", application_name="api"}'
-        values: '50x12'
-      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="idle", usename="app", application_name="api"}'
+      # A current exporter (no `server`): 90 of 100 connections, split across states, databases and
+      # wait events, alert. An old exporter with two DSNs (`server`): 90 of 100 on db-a alerts, 90
+      # of 500 on db-b does not.
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="active", usename="app", application_name="api", wait_event_type="IO", wait_event="DataFileRead"}'
+        values: '45x12'
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="active", usename="app", application_name="api", wait_event_type="Lock", wait_event="transactionid"}'
+        values: '5x12'
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="idle", usename="app", application_name="api", wait_event_type="Client", wait_event="ClientRead"}'
         values: '30x12'
-      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="report", state="idle", usename="bi", application_name="etl"}'
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="report", state="idle", usename="bi", application_name="etl", wait_event_type="Client", wait_event="ClientRead"}'
         values: '10x12'
-      - series: 'pg_settings_max_connections{instance="pg-1:9187", server="pg-1:5432"}'
+      - series: 'pg_settings_max_connections{instance="pg-1:9187"}'
         values: '100x12'
-      - series: 'pg_stat_activity_count{instance="pg-2:9187", datname="app", state="idle", usename="app", application_name="api"}'
+      - series: 'pg_stat_activity_count{instance="pg-old:9187", server="db-a:5432", datname="app", state="active"}'
+        values: '60x12'
+      - series: 'pg_stat_activity_count{instance="pg-old:9187", server="db-a:5432", datname="app", state="idle"}'
         values: '30x12'
-      - series: 'pg_settings_max_connections{instance="pg-2:9187", server="pg-2:5432"}'
+      - series: 'pg_settings_max_connections{instance="pg-old:9187", server="db-a:5432"}'
         values: '100x12'
+      - series: 'pg_stat_activity_count{instance="pg-old:9187", server="db-b:5432", datname="app", state="idle"}'
+        values: '90x12'
+      - series: 'pg_settings_max_connections{instance="pg-old:9187", server="db-b:5432"}'
+        values: '500x12'
       - series: 'pg_replication_lag_seconds{instance="pg-2:9187"}'
         values: '120x12'
       - series: 'pg_replication_lag_seconds{instance="pg-1:9187"}'
@@ -194,6 +204,10 @@ tests:
             exp_annotations:
               summary: 'PostgreSQL pg-1:9187 连接数接近上限'
               description: 'pg-1:9187 的连接数已到 max_connections 的 90%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
+          - exp_labels: {severity: warning, instance: 'pg-old:9187', server: 'db-a:5432'}
+            exp_annotations:
+              summary: 'PostgreSQL pg-old:9187 连接数接近上限'
+              description: 'pg-old:9187 的连接数已到 max_connections 的 90%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
       - eval_time: 8m
         alertname: PostgresReplicationLagHigh
         exp_alerts:
@@ -232,8 +246,8 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: 'pg-1:9187', datname: app, state: idle in transaction}
             exp_annotations:
-              summary: 'PostgreSQL pg-1:9187 有事务长时间空闲未提交'
-              description: 'pg-1:9187 的数据库 app 有事务开启后已空闲 1000 秒未提交，它持有的锁不会释放，也会挡住 vacuum。'
+              summary: 'PostgreSQL pg-1:9187 有事务空闲未提交'
+              description: 'pg-1:9187 的数据库 app 有事务已开启 1000 秒，目前空闲未提交，它持有的锁不会释放，也会挡住 vacuum。'
       - eval_time: 10m
         alertname: PostgresLongTransaction
         exp_alerts:
@@ -256,6 +270,13 @@ tests:
         values: '100x20'
       - series: 'redis_memory_used_bytes{instance="redis-2:9121"}'
         values: '950x20'
+      # 95% used, but 20 of it replication buffers that do not count towards eviction -> 75%, quiet.
+      - series: 'redis_memory_used_bytes{instance="redis-3:9121"}'
+        values: '95x20'
+      - series: 'redis_mem_not_counted_for_eviction_bytes{instance="redis-3:9121"}'
+        values: '20x20'
+      - series: 'redis_memory_max_bytes{instance="redis-3:9121"}'
+        values: '100x20'
       - series: 'redis_memory_max_bytes{instance="redis-2:9121"}'
         values: '0x20'
       - series: 'redis_evicted_keys_total{instance="redis-1:9121"}'
