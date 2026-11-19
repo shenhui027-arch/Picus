@@ -25,9 +25,10 @@ const (
 	keepRecentResults    = 4
 )
 
-// measure is the size in bytes of each part of a request.
-func measure(system string, specs []llm.ToolSpec, messages []llm.Message) ContextParts {
-	p := ContextParts{System: len(system)}
+// measure is the size in bytes of each part of a request. prefetch is the size of the prefetched
+// results that the first user message carries (loop.prefetch): counted apart from the history.
+func measure(system string, specs []llm.ToolSpec, messages []llm.Message, prefetch int) ContextParts {
+	p := ContextParts{System: len(system), Prefetch: prefetch, History: -prefetch}
 	for _, s := range specs {
 		p.Tools += len(s.Name) + len(s.Description) + len(s.Schema)
 	}
@@ -38,7 +39,7 @@ func measure(system string, specs []llm.ToolSpec, messages []llm.Message) Contex
 		}
 		p.History += len(m.Text)
 		if m.Reasoning != nil {
-			p.History += len(m.Reasoning.Text) + len(m.Reasoning.State)
+			p.Reasoning += len(m.Reasoning.Text) + len(m.Reasoning.State)
 		}
 		for _, c := range m.ToolCalls {
 			p.History += len(c.Name) + len(c.Arguments)
@@ -71,7 +72,7 @@ func (r *run) fit(l *loop, system string, specs []llm.ToolSpec) ContextParts {
 	if window <= 0 {
 		window = DefaultContextWindow
 	}
-	parts := measure(system, specs, l.messages)
+	parts := measure(system, specs, l.messages, l.prefetch)
 	if l.estimate(parts.total()) <= window*compressAbovePercent/100 {
 		return parts
 	}

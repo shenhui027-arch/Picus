@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"encoding/json"
+
 	"picus/internal/llm"
 )
 
@@ -57,6 +59,10 @@ type StepUsage struct {
 	CacheReadTokens  *int    `json:"cache_read_tokens"`
 	CacheWriteTokens *int    `json:"cache_write_tokens"`
 	ThinkingTokens   *int    `json:"thinking_tokens"`
+
+	// ContextParts is what the request of the turn was made of, as the engine measured it before
+	// sending it; InputTokens less CacheReadTokens is the part of it the service read afresh.
+	ContextParts *ContextParts `json:"context_parts"`
 }
 
 // modelUsage is the record of a model turn that answered resp, or failed with err. Input and output
@@ -89,7 +95,12 @@ func copied(n *int) *int {
 // usageParams are the values of the usage columns of a step: all NULL when it has no usage.
 func usageParams(u *StepUsage) []any {
 	if u == nil {
-		return []any{nil, nil, nil, nil, nil, nil, nil}
+		return []any{nil, nil, nil, nil, nil, nil, nil, nil}
 	}
-	return []any{u.StopReason, u.StopReasonRaw, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens}
+	var contextParts any
+	if u.ContextParts != nil {
+		raw, _ := json.Marshal(*u.ContextParts)
+		contextParts = string(raw)
+	}
+	return []any{u.StopReason, u.StopReasonRaw, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens, contextParts}
 }

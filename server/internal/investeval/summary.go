@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"picus/internal/agent"
 )
 
 // Run files.
@@ -75,6 +77,7 @@ type Summary struct {
 	InputTokens    int `json:"input_tokens"`
 	OutputTokens   int `json:"output_tokens"`
 	CacheRead      int `json:"cache_read_tokens"`
+	CacheMiss      int `json:"cache_miss_tokens"`
 
 	HitRate       float64 `json:"hit_rate"`        // points / questions with a root cause (partial counts half)
 	FalsePosRate  float64 `json:"false_pos_rate"`  // false positives / questions with nothing to find
@@ -89,6 +92,13 @@ type Summary struct {
 	Input    Spread `json:"input_tokens_per_q"`
 	Output   Spread `json:"output_tokens_per_q"`
 	Duration Spread `json:"duration_s"`
+
+	// Parts adds up Metrics.Parts of the questions.
+	Parts agent.ContextParts `json:"context_parts"`
+	// Judge is what the judge cost, apart from the investigations above: the calls it was asked
+	// (JudgeCalls) and their tokens.
+	JudgeCalls int  `json:"judge_calls"`
+	Judge      Cost `json:"judge"`
 }
 
 // VerdictAgreement is the agreement rate for an algorithm verdict, among questions with a first candidate.
@@ -216,6 +226,19 @@ func Summarize(results []Result) Summary {
 		s.InputTokens += m.InputTokens
 		s.OutputTokens += m.OutputTokens
 		s.CacheRead += m.CacheReadTokens
+		s.CacheMiss += m.CacheMissTokens
+		s.Parts.System += m.Parts.System
+		s.Parts.Tools += m.Parts.Tools
+		s.Parts.Prefetch += m.Parts.Prefetch
+		s.Parts.ToolResults += m.Parts.ToolResults
+		s.Parts.Reasoning += m.Parts.Reasoning
+		s.Parts.History += m.Parts.History
+		if r.Judge != nil && r.Judge.Usage != nil {
+			s.JudgeCalls++
+			s.Judge.InputTokens += r.Judge.Usage.InputTokens
+			s.Judge.OutputTokens += r.Judge.Usage.OutputTokens
+			s.Judge.CacheReadTokens += r.Judge.Usage.CacheReadTokens
+		}
 		ok += m.ToolCalls - m.FailedCalls
 		turns = append(turns, float64(m.Turns))
 		calls = append(calls, float64(m.ToolCalls))
@@ -334,7 +357,13 @@ func Markdown(o Outcome) string {
 	}
 	fmt.Fprintf(&b, "| 工具调用（失败、结论型） | %d（失败 %d，结论型占成功的 %s） |\n", s.ToolCalls, s.FailedCalls, pct(s.ConcludedRate))
 	fmt.Fprintf(&b, "| 草稿被校验退回 / 模型重试 / 未录制调用 / 近似作答 | %d / %d / %d / %d |\n", s.Rejected, s.Retries, s.Unrecorded, s.Approximate)
-	fmt.Fprintf(&b, "| 输入 / 输出 / 缓存命中 token | %d / %d / %d（缓存命中率 %s） |\n", s.InputTokens, s.OutputTokens, s.CacheRead, pct(s.CacheHitRate))
+	fmt.Fprintf(&b, "| 命中输入 / 未命中输入 / 输出 token | %d / %d / %d（缓存命中率 %s） |\n", s.CacheRead, s.CacheMiss, s.OutputTokens, pct(s.CacheHitRate))
+	fmt.Fprintf(&b, "| 输入组成（字节，各轮合计） | 系统 %d、工具定义 %d、首轮预取 %d、工具历史 %d、思考 %d、其余对话 %d |\n",
+		s.Parts.System, s.Parts.Tools, s.Parts.Prefetch, s.Parts.ToolResults, s.Parts.Reasoning, s.Parts.History)
+	if s.JudgeCalls > 0 {
+		fmt.Fprintf(&b, "| 评审用量（另计，不在上面） | %d 次：命中输入 %d / 未命中输入 %d / 输出 %d |\n",
+			s.JudgeCalls, s.Judge.CacheReadTokens, s.Judge.InputTokens-s.Judge.CacheReadTokens, s.Judge.OutputTokens)
+	}
 	// Nearly always true: a report keeps its citations only when submit_report passed them.
 	fmt.Fprintf(&b, "| 依据引用全部有效（次要：通过提交校验的报告必然满足） | %d/%d 份根因报告 |\n", s.ValidRefs, s.RootReports)
 	b.WriteString("\n| 每题分布 | P50 | P90 | 最大 |\n|---|---|---|---|\n")
@@ -411,6 +440,17 @@ func Compare(a, b Outcome) string {
 	fmt.Fprintf(&out, "| 每题耗时 P50（秒） | %.0f | %.0f |\n", sa.Duration.P50, sb.Duration.P50)
 	fmt.Fprintf(&out, "| 未录制调用 | %d | %d |\n", sa.Unrecorded, sb.Unrecorded)
 	fmt.Fprintf(&out, "| 近似作答 | %d | %d |\n", sa.Approximate, sb.Approximate)
+	fmt.Fprintf(&out, "| 轮数合计 | %.0f | %.0f |\n", sa.Turns.Sum, sb.Turns.Sum)
+	fmt.Fprintf(&out, "| 命中输入合计 | %d | %d |\n", sa.CacheRead, sb.CacheRead)
+	fmt.Fprintf(&out, "| 未命中输入合计 | %d | %d |\n", sa.CacheMiss, sb.CacheMiss)
+	fmt.Fprintf(&out, "| 输出合计 | %d | %d |\n", sa.OutputTokens, sb.OutputTokens)
+	fmt.Fprintf(&out, "| 停止方式吻合 | %s | %s |\n", agreed(sa.Stop), agreed(sb.Stop))
+	fmt.Fprintf(&out, "| 时间线吻合 | %s | %s |\n", agreed(sa.Timeline), agreed(sb.Timeline))
+	fmt.Fprintf(&out, "| 同期交代 | %d/%d | %d/%d |\n", sa.RelatedCovered, sa.RelatedTotal, sb.RelatedCovered, sb.RelatedTotal)
+	if sa.JudgeCalls > 0 || sb.JudgeCalls > 0 {
+		fmt.Fprintf(&out, "| 评审输入 / 输出合计 | %d / %d | %d / %d |\n",
+			sa.Judge.InputTokens, sa.Judge.OutputTokens, sb.Judge.InputTokens, sb.Judge.OutputTokens)
+	}
 
 	before := map[string]Result{}
 	for _, r := range a.Results {
@@ -445,6 +485,15 @@ func Compare(a, b Outcome) string {
 	list("变坏", worse)
 	list("得分不变、结论有变", changed)
 	return out.String()
+}
+
+func agreed(counts map[string]int) string {
+	ok := counts["ok"]
+	total := ok + counts["wrong"] + counts["unknown"]
+	if total == 0 {
+		return "不可评"
+	}
+	return fmt.Sprintf("%d/%d", ok, total)
 }
 
 func describe(r Result) string {

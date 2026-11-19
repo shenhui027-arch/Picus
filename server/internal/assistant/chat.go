@@ -718,9 +718,10 @@ func (m *Module) usage(ctx context.Context, conversationID int64, window int, tr
 	u.OutputTokens += sum.OutputTokens
 	u.ContextTokens = sum.ContextTokens
 	p := sum.ContextParts
-	if total := p.System + p.Tools + p.History + p.ToolResults; sum.ContextTokens > 0 && total > 0 {
+	history := p.History + p.Prefetch + p.Reasoning
+	if total := p.System + p.Tools + history + p.ToolResults; sum.ContextTokens > 0 && total > 0 {
 		scale := func(bytes int) int { return bytes * sum.ContextTokens / total }
-		u.Parts = &agent.ContextParts{System: scale(p.System), Tools: scale(p.Tools), History: scale(p.History), ToolResults: scale(p.ToolResults)}
+		u.Parts = &agent.ContextParts{System: scale(p.System), Tools: scale(p.Tools), History: scale(history), ToolResults: scale(p.ToolResults)}
 	}
 	return u, nil
 }
