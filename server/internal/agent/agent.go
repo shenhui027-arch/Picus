@@ -165,6 +165,13 @@ type Request struct {
 	// coordinator gets in full from the start (Tool.Resident); the others it loads by name. ""
 	// gives the coordinator every tool in full. Specialists always get their tools in full.
 	Role string
+	// Resident, when not nil, names the tools of the run the coordinator gets in full from the start
+	// in place of those Role makes resident; the others it loads by name. It is chosen before the
+	// run from what the run is about (an investigation's alert), so runs of one kind send the same
+	// tools and a service's prompt cache serves them: unlike Role, it holds for a model whose service
+	// caches the prefix (llm.StableTools), as loading one tool now and then costs less than sending
+	// every tool on every turn. A model that checks its prefix (llm.FixedPrefix) still gets every tool.
+	Resident []string
 	// Loaded names tools loaded earlier in the same conversation (LoadedTools): they are in full
 	// from the first turn. Names that are not loadable in this run are ignored.
 	Loaded []string

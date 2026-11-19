@@ -56,6 +56,7 @@ func NewRequest(b Setup) agent.Request {
 		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc), b.Context)}},
 		Prefetch:      prefetch,
 		Tools:         b.Tools,
+		Resident:      residentTools(b.Incident, b.Tools),
 		Final:         withRelated(submitTool(b.Language), b.Language, b.Concurrent),
 		DelegateBrief: b.DelegateBrief,
 		Limits:        b.Limits,

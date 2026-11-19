@@ -70,16 +70,17 @@ func (t Tool) brief() string {
 	return BriefOf(t.Description)
 }
 
-// declare splits the tools of the coordinator: those not resident for role are listed for loading,
-// in name order so the prompt stays the same from turn to turn and run to run. It returns the
-// section for the system prompt, "" when nothing is to be loaded.
-func (r *run) declare(l *loop, role string, loaded []string) string {
-	if role == "" {
+// declare splits the tools of the coordinator: those not resident are listed for loading, in name
+// order so the prompt stays the same from turn to turn and run to run. A tool is resident when it is
+// in resident, or, when resident is nil, when it is resident for role (Tool.ResidentFor); with
+// neither, every tool is. It returns the section for the system prompt, "" when nothing is to be loaded.
+func (r *run) declare(l *loop, role string, resident []string, loaded []string) string {
+	if role == "" && resident == nil {
 		return ""
 	}
 	var names []string
 	for _, name := range l.tools {
-		if !r.tools[name].ResidentFor(role) {
+		if resident != nil && !slices.Contains(resident, name) || resident == nil && !r.tools[name].ResidentFor(role) {
 			names = append(names, name)
 		}
 	}

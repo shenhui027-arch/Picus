@@ -24,7 +24,8 @@ func TestFixedPrefixKeepsTheTools(t *testing.T) {
 		use("", call("tool_c", `{}`)),
 		say("好。"),
 	)}
-	req := Request{Kind: KindChat, User: viewer, Model: model, Role: RoleAssistant, Tools: loadingTools(&b), Loaded: []string{"tool_c"}}
+	req := Request{Kind: KindChat, User: viewer, Model: model, Role: RoleAssistant, Tools: loadingTools(&b), Loaded: []string{"tool_c"},
+		Resident: []string{"tool_a"}}
 	res := mustRun(t, e, context.Background(), req)
 	if res.Status != StatusCompleted || b.n() != 1 {
 		t.Fatalf("result %+v, tool_b ran %d times", res, b.n())
@@ -103,5 +104,20 @@ func TestCachedPrefixKeepsTheTools(t *testing.T) {
 	}
 	if llm.StableTools(script()) || !llm.StableTools(model) || !llm.StableTools(checking{script()}) {
 		t.Fatal("StableTools")
+	}
+}
+
+// A set of resident tools chosen for the run holds for such a service: what is not in it is declared
+// and loaded on demand.
+func TestCachedPrefixKeepsTheResidentSet(t *testing.T) {
+	e := newEngine(t)
+	model := caching{script(say("好。"))}
+	mustRun(t, e, context.Background(), Request{Model: model, Role: RoleInvestigation, Tools: loadingTools(nil), Resident: []string{"tool_b"}})
+	first := model.request(t, 0)
+	names := strings.Join(toolNames(first.Tools), ",")
+	if !strings.Contains(names, "tool_b") || strings.Contains(names, "tool_a") || !strings.Contains(names, LoadToolsName) ||
+		!strings.Contains(first.System, "- tool_a") || strings.Contains(first.System, "- tool_b") {
+		t.Fatalf("tools %s, system:
+%s", names, first.System)
 	}
 }
