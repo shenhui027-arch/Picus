@@ -1,13 +1,13 @@
 {
-  "version": "1.0.2",
-  "inputs": "sha256:5d30e05ae2275ea81c86b30297f20083cea101332c87ae4ce51f5a22d31ff4d4",
+  "version": "1.0.3",
+  "inputs": "sha256:a1eb637c82d47ae1c5af0ae506234009f036d1dd29cd8ab38069a642b5344d10",
   "binaries": {
-    "linux-amd64": "sha256:b6006d3169b2f3a899b794f8ae41e2890d3047559d7994b3cf5eb8f6f535e4b4",
-    "linux-arm64": "sha256:abf0c84d2d6d5c8be6f6633849234798cdda6e4b300060a2270dd90689779ec6"
+    "linux-amd64": "sha256:3087f9c9657f8dc1cc58139fbe72d33752e3be13df9b328faffd3b8ac1dffba6",
+    "linux-arm64": "sha256:dac001d282b8a6f0d9f0ce158ba082ae8228bc1d3776c56488795d5c795b7158"
   },
   "archives": {
-    "oci": "sha256:e2f0f94a3564c49a6b7031be252320a6d865231534e4286edbe4ef7622c41ec9",
-    "linux-amd64": "sha256:c65178bbd558f2a63285fcc0e3e507569e0e4daffb22826272d4980f58dc56e9",
-    "linux-arm64": "sha256:daff97f3307bbf652e07c4b765526dfb6880030125b98a39971a8d00e4af7dbb"
+    "oci": "sha256:74c0c82cbdca35ad9b39fad0055ca64ea4f8dd1f27e7c39337282ea8cc8f89a6",
+    "linux-amd64": "sha256:3a1d52a4567f136dc937f4c5dfbf5eb608b3f6977dc82745eebd4f48ba407f6b",
+    "linux-arm64": "sha256:6f2bf4d72a2aab734cdb4e729112f9ede0860532e78ed54280ecaea82dfef00c"
   }
 }
