@@ -1,15 +1,17 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { formatDuration } from '../../lib/format';
-import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tr, WarningBanner } from '../../ui';
+import { formatDateTime, formatDuration } from '../../lib/format';
+import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner } from '../../ui';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
-import { pageSize, useIncidentGroups, useIngestStatus, type IncidentGroup, type IncidentStatus } from './api';
+import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type ActiveAlert, type AlertCycle, type IncidentGroup, type IncidentStatus } from './api';
 import { FlappingBadge, groupDuration, GroupMembers } from './group';
 import { assigneeName, IncidentStatusPill, incidentTitle, SeverityBadge } from './parts';
+import { formatTime, useTimezone } from './time';
 
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
@@ -29,34 +31,45 @@ const columns = 5;
  */
 export function IncidentListPage() {
   const { t } = useTranslation('incidents');
+  const timezone = useTimezone();
   const [params, setParams] = useSearchParams();
+  const isAlerts = params.get('view') === 'alerts';
   const status = statusOptions.find(value => value === params.get('status')) ?? defaultStatus;
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
-  const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page });
-  const postmortems = usePostmortemStatuses(groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []);
+  const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, !isAlerts);
+  const postmortems = usePostmortemStatuses(!isAlerts ? (groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []);
+  const alerts = useQuery({
+    queryKey: ['incidents', 'alerts', { severity, page }],
+    queryFn: () => fetchActiveAlerts({ page, severity }),
+    enabled: isAlerts,
+    refetchInterval: 15_000,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
   const [open, setOpen] = useState<Set<number>>(new Set());
 
   const ingest = useIngestStatus();
   const notConfigured = ingest.data?.configured === false;
 
   // A page past the end (stale link, or rows were cleaned up) has nothing to show: move to the last page.
-  const total = groups.data?.total ?? 0;
-  const stale = groups.isPlaceholderData;
+  const activeList = isAlerts ? alerts : groups;
+  const total = activeList.data?.total ?? 0;
+  const stale = activeList.isPlaceholderData;
   useEffect(() => {
     const last = Math.max(1, Math.ceil(total / pageSize));
-    if (groups.data && !stale && page > last) {
+    if (activeList.data && !stale && page > last) {
       const next = new URLSearchParams(params);
       if (last === 1) next.delete('page');
       else next.set('page', String(last));
       setParams(next, { replace: true });
     }
-  }, [groups.data, stale, total, page, params, setParams]);
+  }, [activeList.data, stale, total, page, params, setParams]);
 
   function update(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(changes)) {
-      if (value === '' || value === '1' || (key === 'status' && value === defaultStatus)) next.delete(key);
+      if (value === '' || value === '1' || (key === 'status' && value === defaultStatus) || (key === 'view' && value === 'incidents')) next.delete(key);
       else next.set(key, value);
     }
     setParams(next);
@@ -73,6 +86,9 @@ export function IncidentListPage() {
       <IncidentStatusPill status={value} />
       {postmortems.data?.has(id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(id)!} /></span>}
     </span>
+  );
+  const alertStatusCell = (value: AlertCycle['status']) => (
+    <StatusPill tone={value === 'firing' ? 'bad' : 'neutral'}>{value === 'firing' ? t('alerts.status.firing') : t('alerts.status.resolving')}</StatusPill>
   );
 
   const rows = (group: IncidentGroup) => {
@@ -130,6 +146,77 @@ export function IncidentListPage() {
     return out;
   };
 
+  const alertRow = (alert: ActiveAlert) => {
+    const fault = alert.related_fault;
+    const faultLink = fault ? `/incidents/${fault.report_incident_id}?report=${fault.report_id}#investigation` : '';
+    const lastTime = formatTime(alert.activity.last_triggered_at, timezone);
+    const fullLastTime = formatDateTime(alert.activity.last_triggered_at, timezone);
+    return (
+      <Tr key={alert.activity.id} className="motion-fast relative transition-colors hover:bg-panel-2">
+        <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={alert.severity} /></Td>
+        <Td className="max-md:pr-4">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <Link to={`/incidents/${alert.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
+          </span>
+          <span className="block text-xs text-muted">
+            {[`#${alert.id}`, alert.object || alert.service].filter(Boolean).join(' · ')}
+          </span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs md:hidden">
+            {alertStatusCell(alert.activity.status)}
+            <span className="tabular-nums text-muted">{t('alerts.triggered', { count: alert.activity.trigger_count })}</span>
+            <Tooltip content={fullLastTime}>
+              <time dateTime={alert.activity.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
+                · {t('alerts.lastTriggered', { time: lastTime })}
+              </time>
+            </Tooltip>
+            {fault && (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted">
+                <span aria-hidden className="shrink-0">·</span>
+                <Tooltip content={fault.title}>
+                  <span tabIndex={0} className="relative z-10 truncate rounded-sm outline-offset-2">{t('alerts.relatedFault', { title: fault.title })}</span>
+                </Tooltip>
+                <span aria-hidden className="shrink-0 text-dim">·</span>
+                <Link to={faultLink} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
+              </span>
+            )}
+          </span>
+        </Td>
+        <Td className={cx(wide, 'whitespace-nowrap text-muted')}>{t('alerts.triggered', { count: alert.activity.trigger_count })}</Td>
+        <Td className={cx(wide, 'whitespace-nowrap')}>
+          <Tooltip content={fullLastTime}>
+            <time dateTime={alert.activity.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
+              {lastTime}
+            </time>
+          </Tooltip>
+        </Td>
+        <Td className={cx(wide, 'whitespace-nowrap')}>{alertStatusCell(alert.activity.status)}</Td>
+        <Td className={wide}>
+          {fault ? (
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <Tooltip content={fault.title}>
+                <span tabIndex={0} className="relative z-10 max-w-[260px] truncate rounded-sm text-muted outline-offset-2">{fault.title}</span>
+              </Tooltip>
+              <span aria-hidden className="text-dim">·</span>
+              <Link to={faultLink} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
+            </span>
+          ) : <span className="text-dim">—</span>}
+        </Td>
+      </Tr>
+    );
+  };
+
+  const severityFilter = (
+    <FilterBox label={t('filters.severity')}>
+      <Select value={severity || anySeverity} onValueChange={value => update({ severity: value === anySeverity ? '' : value, page: '' })}>
+        <SelectTrigger aria-label={t('filters.severity')} className={filterTrigger}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value={anySeverity}>{t('filters.all')}</SelectItem>
+          {severities.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </FilterBox>
+  );
+
   return (
     <Page>
       <PageHeader title={t('title')} />
@@ -138,60 +225,102 @@ export function IncidentListPage() {
           <Trans t={t} i18nKey="ingest.body" components={{ code: <code className="font-mono text-xs" /> }} />
         </WarningBanner>
       )}
-      <div className="flex flex-wrap gap-2">
-        <FilterBox label={t('filters.status')}>
-          <Select value={status} onValueChange={value => update({ status: value, page: '' })}>
-            <SelectTrigger aria-label={t('filters.status')} className={filterTrigger}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {statusOptions.map(value => <SelectItem key={value} value={value}>{t(`status.${value}`)}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </FilterBox>
-        <FilterBox label={t('filters.severity')}>
-          <Select value={severity || anySeverity} onValueChange={value => update({ severity: value === anySeverity ? '' : value, page: '' })}>
-            <SelectTrigger aria-label={t('filters.severity')} className={filterTrigger}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={anySeverity}>{t('filters.all')}</SelectItem>
-              {severities.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </FilterBox>
-      </div>
-      <Panel className="overflow-x-auto">
-        {groups.isPending && (
-          <div role="status" aria-label={t('list.loading')} className="flex flex-col gap-3 px-4 py-4">
-            {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
+      <Tabs value={isAlerts ? 'alerts' : 'incidents'} onValueChange={value => update({ view: value, page: '' })}>
+        <TabsList aria-label={t('title')}>
+          <TabsTrigger value="incidents">{t('views.incidents')}</TabsTrigger>
+          <TabsTrigger value="alerts">{t('views.alerts')}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="incidents" className="page-enter flex flex-col gap-4">
+          <div className="flex flex-wrap gap-2">
+            <FilterBox label={t('filters.status')}>
+              <Select value={status} onValueChange={value => update({ status: value, page: '' })}>
+                <SelectTrigger aria-label={t('filters.status')} className={filterTrigger}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {statusOptions.map(value => <SelectItem key={value} value={value}>{t(`status.${value}`)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </FilterBox>
+            {severityFilter}
           </div>
-        )}
-        {groups.isError && !groups.data && (
-          <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
-        )}
-        {groups.isError && groups.data && (
-          <div role="alert" className="ui-reveal flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2 text-xs text-warn">
-            <span>{t('list.stale')}</span>
-            <Button size="sm" variant="ghost" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>
-          </div>
-        )}
-        {groups.data?.total === 0 && (
-          filtered
-            ? <EmptyState title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
-            : <EmptyState title={t('list.empty')} />
-        )}
-        {groups.data && groups.data.total > 0 && (
-          <>
-            <Table className="md:min-w-[640px]">
-              <THead>
-                <Tr>
-                  <Th className="max-md:w-0 max-md:whitespace-nowrap">{t('list.columns.severity')}</Th><Th className="max-md:pr-4">{t('list.columns.incident')}</Th>
-                  <Th className={wide}>{t('list.columns.status')}</Th><Th className={wide}>{t('list.columns.duration')}</Th><Th className={wide}>{t('list.columns.assignee')}</Th>
-                </Tr>
-              </THead>
-              <TBody>{groups.data.items.flatMap(rows)}</TBody>
-            </Table>
-            {groups.data.total > pageSize && <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />}
-          </>
-        )}
-      </Panel>
+          <Panel className="overflow-x-auto">
+            {groups.isPending && (
+              <div role="status" aria-label={t('list.loading')} className="flex flex-col gap-3 px-4 py-4">
+                {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
+              </div>
+            )}
+            {groups.isError && !groups.data && (
+              <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
+            )}
+            {groups.isError && groups.data && (
+              <div role="alert" className="ui-reveal flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2 text-xs text-warn">
+                <span>{t('list.stale')}</span>
+                <Button size="sm" variant="ghost" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>
+              </div>
+            )}
+            {groups.data?.total === 0 && (
+              filtered
+                ? <EmptyState title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
+                : <EmptyState title={t('list.empty')} />
+            )}
+            {groups.data && groups.data.total > 0 && (
+              <Table className="md:min-w-[640px]">
+                <THead>
+                  <Tr>
+                    <Th className="max-md:w-0 max-md:whitespace-nowrap">{t('list.columns.severity')}</Th><Th className="max-md:pr-4">{t('list.columns.incident')}</Th>
+                    <Th className={wide}>{t('list.columns.status')}</Th><Th className={wide}>{t('list.columns.duration')}</Th><Th className={wide}>{t('list.columns.assignee')}</Th>
+                  </Tr>
+                </THead>
+                <TBody>{groups.data.items.flatMap(rows)}</TBody>
+              </Table>
+            )}
+            {groups.data && groups.data.total > pageSize && (
+              <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />
+            )}
+          </Panel>
+        </TabsContent>
+        <TabsContent value="alerts" className="page-enter flex flex-col gap-4">
+          <div className="flex flex-wrap gap-2">{severityFilter}</div>
+          <Panel className="overflow-x-auto">
+            {alerts.isPending && (
+              <div role="status" aria-label={t('alerts.loading')} className="flex flex-col gap-3 px-4 py-4">
+                {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
+              </div>
+            )}
+            {alerts.isError && !alerts.data && (
+              <EmptyState tone="bad" title={t('alerts.failed')} action={<Button size="sm" onClick={() => void alerts.refetch()}>{t('list.retry')}</Button>}>{alerts.error.message}</EmptyState>
+            )}
+            {alerts.isError && alerts.data && (
+              <div role="alert" className="ui-reveal flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2 text-xs text-warn">
+                <span>{t('list.stale')}</span>
+                <Button size="sm" variant="ghost" onClick={() => void alerts.refetch()}>{t('list.retry')}</Button>
+              </div>
+            )}
+            {alerts.data?.total === 0 && (
+              severity !== ''
+                ? <EmptyState title={t('alerts.emptyFiltered')} action={<Button size="sm" onClick={() => update({ severity: '', page: '' })}>{t('alerts.showAll')}</Button>} />
+                : <EmptyState title={t('alerts.empty')} />
+            )}
+            {alerts.data && alerts.data.total > 0 && (
+              <Table className="md:min-w-[720px]">
+                <THead>
+                  <Tr>
+                    <Th className="max-md:w-0 max-md:whitespace-nowrap">{t('list.columns.severity')}</Th>
+                    <Th className="max-md:pr-4">{t('alerts.columns.title')}</Th>
+                    <Th className={wide}>{t('alerts.columns.triggers')}</Th>
+                    <Th className={wide}>{t('alerts.columns.lastTriggered')}</Th>
+                    <Th className={wide}>{t('list.columns.status')}</Th>
+                    <Th className={wide}>{t('alerts.columns.relatedFault')}</Th>
+                  </Tr>
+                </THead>
+                <TBody>{alerts.data.items.map(alertRow)}</TBody>
+              </Table>
+            )}
+            {alerts.data && alerts.data.total > pageSize && (
+              <Pagination page={page} pageSize={pageSize} total={alerts.data.total} onPage={value => update({ page: String(value) })} />
+            )}
+          </Panel>
+        </TabsContent>
+      </Tabs>
     </Page>
   );
 }

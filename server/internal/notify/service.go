@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -119,31 +121,69 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, queue 
 	return s
 }
 
-// Watch notifies every enabled channel when an incident opens, reopens or resolves.
+// Watch queues the notifications at the start and end of an alert cycle.
 func (s *Service) Watch(incidentService *incidents.Service) {
 	incidentService.OnChange(s.onChange)
 }
 
-// onChange runs inside the incident's transaction: it only writes rows and queues jobs. A quiet
-// change (a module asked for none) sends nothing.
+// onChange runs inside the incident's transaction: it only writes rows and queues jobs.
 func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
 	if change.Quiet {
 		return nil
 	}
 	id := change.Incident.ID
+	switch change.Kind {
+	case incidents.ChangeCycleOpened:
+	case incidents.ChangeCycleSettled:
+		// The incident title can change when the alert fires again during the cycle.
+		err := tx.QueryRow(ctx, `SELECT COALESCE((
+			SELECT message #>> '{incident,title}' FROM notify_deliveries
+			WHERE incident_id = $1 AND event = 'created' AND message #>> '{incident,activity,id}' = $2::bigint::text
+			ORDER BY id LIMIT 1), $3::text)`, id, change.Cycle.ID, change.Incident.Title).Scan(&change.Incident.Title)
+		if err != nil {
+			return fmt.Errorf("read original alert title: %w", err)
+		}
+	default:
+		return nil
+	}
 	return s.enqueue(ctx, tx, &id, buildMessage(change, s.loc, s.cfg.Server.PublicURL))
 }
 
-// enqueue records msg for every enabled channel and queues one send job each, in tx.
+// enqueue records and queues one job per enabled channel that needs this cycle message.
 func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg Message) error {
 	snapshot, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
+	withCard := []int64{}
+	if msg.Event == "resolved" {
+		rows, err := tx.Query(ctx, `SELECT c.id, c.target_hint, card.chat
+			FROM notify_channels c JOIN (
+				SELECT DISTINCT platform, CASE WHEN chat_id = '' THEN '@bound' ELSE chat_id END AS chat
+				FROM imbot_cards WHERE cycle_id = $1 AND NOT final AND platform <> $2
+					AND message_ref NOT LIKE 'pending:%' AND message_ref NOT LIKE 'text:%'
+			) card ON card.platform = split_part(c.target_hint, '/', 3)
+			WHERE c.enabled AND c.kind = $3`, msg.Incident.Activity.ID, kindWeCom, kindIMBot)
+		if err != nil {
+			return fmt.Errorf("read editable alert cards: %w", err)
+		}
+		var channelID int64
+		var target, chat string
+		_, err = pgx.ForEachRow(rows, []any{&channelID, &target, &chat}, func() error {
+			if u, err := url.Parse(target); err == nil && strings.TrimPrefix(u.Path, "/") == chat {
+				withCard = append(withCard, channelID)
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("read editable alert cards: %w", err)
+		}
+	}
 	rows, err := tx.Query(ctx,
 		`INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message)
-		 SELECT id, $1, $2, $3, $4 FROM notify_channels WHERE enabled ORDER BY id
-		 RETURNING id`, msg.Event, incidentID, msg.Title, snapshot)
+		 SELECT c.id, $1, $2, $3, $4 FROM notify_channels c
+		 WHERE c.enabled AND NOT (c.id = ANY($5::bigint[])) ORDER BY c.id
+		 RETURNING id`, msg.Event, incidentID, msg.Title, snapshot, withCard)
 	if err != nil {
 		return fmt.Errorf("record deliveries: %w", err)
 	}

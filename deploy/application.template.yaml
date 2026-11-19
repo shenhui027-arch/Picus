@@ -77,6 +77,10 @@ terminal:
   # 会话结束后录制保留多少天。
   recording_retention_days: 90
 
+notifications:
+  # 告警恢复后保持稳定多久才标记为已修复。窗口内再次触发会继续累计本轮次数，必须大于 0。
+  resolve_stability_window: 10m
+
 investigation:
   # 调查结束后过程步骤保留多少天（报告和依据、候选指向的调用保留）。
   process_retention_days: 90

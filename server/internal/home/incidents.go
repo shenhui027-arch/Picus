@@ -2,6 +2,7 @@ package home
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"picus/internal/auth"
@@ -33,14 +34,22 @@ type incidentsResponse struct {
 	BySeverity   map[string]int   `json:"by_severity"`   // "P1".."P4", only the levels that occur
 	FiringAlerts int              `json:"firing_alerts"` // alerts still firing across all active incidents
 	Items        []ActiveIncident `json:"items"`         // most severe first, then the newest; at most maxIncidents
+
+	ActiveAlerts     []incidents.Incident `json:"active_alerts"`
+	ActiveAlertTotal int                  `json:"active_alert_total"`
 	// FindingsState is StateError when the incidents were read but their investigation reports were not.
 	FindingsState string `json:"findings_state"`
 }
 
-// incidents reads the active incidents, then the newest report of the listed ones in one query.
+// incidents reads the active incidents and alert cycles, then the newest report of each listed incident.
 func (m *Module) incidents(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	body := incidentsResponse{State: StateError, FindingsState: StateOK, Items: []ActiveIncident{}, BySeverity: map[string]int{}}
+	body := incidentsResponse{
+		State: StateError, FindingsState: StateOK, Items: []ActiveIncident{},
+		BySeverity: map[string]int{}, ActiveAlerts: []incidents.Incident{},
+	}
 	var active incidents.ActiveList
+	var alerts []incidents.Incident
+	var alertTotal int
 	if !m.read(r.Context(), "incidents", func(ctx context.Context) error {
 		var err error
 		active, err = m.deps.Incidents.Active(ctx, maxIncidents)
@@ -50,6 +59,19 @@ func (m *Module) incidents(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	body.State, body.Total, body.FiringAlerts = StateOK, active.Total, active.FiringAlerts
+	if m.read(r.Context(), "active alerts", func(ctx context.Context) error {
+		source, ok := m.deps.Incidents.(interface {
+			ActiveAlerts(ctx context.Context, severities []string, limit, offset int) ([]incidents.Incident, int, error)
+		})
+		if !ok {
+			return errors.New("incident source cannot read active alerts")
+		}
+		var err error
+		alerts, alertTotal, err = source.ActiveAlerts(ctx, nil, 10, 0)
+		return err
+	}) {
+		body.ActiveAlerts, body.ActiveAlertTotal = alerts, alertTotal
+	}
 	if active.BySeverity != nil {
 		body.BySeverity = active.BySeverity
 	}

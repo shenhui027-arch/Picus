@@ -136,6 +136,9 @@ function Actions({ incident }: { incident: Incident }) {
 export function IncidentDetailPage() {
   const { t } = useTranslation('incidents');
   const { id = '' } = useParams();
+  const [params] = useSearchParams();
+  const rawReport = Number(params.get('report'));
+  const reportId = Number.isSafeInteger(rawReport) && rawReport > 0 ? rawReport : null;
   const detail = useIncident(id);
   const timezone = useTimezone();
   const incidentData = detail.data?.incident;
@@ -213,7 +216,7 @@ export function IncidentDetailPage() {
 
       <Sections incident={incident}>
         <GroupPanel incident={incident} group={group} />
-        <ReportPanel incidentId={incident.id} />
+        <ReportPanel incidentId={incident.id} reportId={reportId} />
         <div className="flex flex-wrap items-start gap-4">
           <Panel title={<>{t('detail.timeline.title')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
             <ul className="text-[13px] leading-5">

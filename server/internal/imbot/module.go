@@ -17,7 +17,6 @@ import (
 	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
-	"picus/internal/incidents"
 	"picus/internal/secrets"
 )
 
@@ -37,7 +36,6 @@ type Users interface {
 
 // Incidents is the part of incidents.Service this package uses.
 type Incidents interface {
-	Incident(ctx context.Context, id int64) (incidents.Incident, error)
 	Act(ctx context.Context, id int64, action string, user auth.User) error
 }
 

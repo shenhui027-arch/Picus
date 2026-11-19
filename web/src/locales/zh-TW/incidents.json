@@ -1,5 +1,31 @@
 {
   "title": "告警與事件",
+  "views": {
+    "incidents": "事件",
+    "alerts": "活動告警"
+  },
+  "alerts": {
+    "triggered_one": "已觸發 {{count}} 次",
+    "triggered_other": "已觸發 {{count}} 次",
+    "lastTriggered": "最近 {{time}}",
+    "status": {
+      "firing": "告警中",
+      "resolving": "已恢復，觀察中"
+    },
+    "relatedFault": "所屬故障：{{title}}",
+    "viewAnalysis": "檢視分析",
+    "empty": "沒有活動告警",
+    "emptyFiltered": "這個篩選下沒有活動告警",
+    "showAll": "檢視全部活動告警",
+    "loading": "正在載入活動告警",
+    "failed": "活動告警讀取失敗",
+    "columns": {
+      "title": "標題",
+      "triggers": "次數",
+      "lastTriggered": "最近觸發",
+      "relatedFault": "所屬故障"
+    }
+  },
   "status": {
     "active": "處理中",
     "firing": "進行中",

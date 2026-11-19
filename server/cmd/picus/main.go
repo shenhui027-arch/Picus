@@ -324,6 +324,20 @@ func run(log *slog.Logger, path string) error {
 	}
 	devicesModule.Listening()
 	go telemetryModule.StartCapabilityProbe(ctx)
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := incidentService.SettleCycles(ctx); err != nil && ctx.Err() == nil {
+					log.Warn("settle alert cycles", "error", err)
+				}
+			}
+		}
+	}()
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)

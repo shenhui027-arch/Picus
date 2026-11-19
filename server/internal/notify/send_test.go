@@ -282,28 +282,28 @@ func TestBuildMessage(t *testing.T) {
 	incident := incidents.Incident{ID: 7, Title: "磁盘将满", Severity: "P2", Status: incidents.StatusFiring, Service: "db",
 		Description: "剩余 5%", AlertCount: 3, StartedAt: started}
 
-	created := buildMessage(incidents.Change{Kind: incidents.ChangeCreated, Incident: incident}, shanghai, "https://picus.example.com")
+	cycle := &incidents.AlertCycle{ID: 11, Status: "firing", TriggerCount: 1, OpenedAt: started, LastTriggeredAt: started}
+	incident.RelatedFault = &incidents.RelatedFault{GroupID: 2, Title: "数据库故障", ReportID: 9, ReportIncidentID: 5}
+
+	created := buildMessage(incidents.Change{Kind: incidents.ChangeCycleOpened, Incident: incident, Cycle: cycle}, shanghai, "https://picus.example.com")
 	if created.Event != "created" || created.Title != "【P2 告警】磁盘将满" || created.Color != "orange" ||
-		created.Link != "https://picus.example.com/incidents/7" {
+		created.Link != "https://picus.example.com/incidents/7" || created.Incident.Activity != cycle {
 		t.Fatalf("created = %+v", created)
 	}
-	for _, want := range []string{"**级别**：P2", "**状态**：进行中", "**服务**：db", "**开始时间**：2026-11-12 08:00:00", "**告警条数**：3", "**描述**：剩余 5%", "(https://picus.example.com/incidents/7)"} {
+	for _, want := range []string{"**级别**：P2", "**状态**：告警中", "**服务**：db", "**开始时间**：2026-11-12 08:00:00", "已触发 1 次", "**描述**：剩余 5%",
+		"所属故障：数据库故障，[查看分析](https://picus.example.com/incidents/5?report=9#investigation)", "(https://picus.example.com/incidents/7)"} {
 		if !strings.Contains(created.Text, want) {
 			t.Errorf("created text lacks %q:\n%s", want, created.Text)
 		}
 	}
-	if strings.Contains(created.Text, "持续时长") {
-		t.Error("a new incident has no duration yet")
-	}
 
 	incident.Status, incident.ResolvedAt = incidents.StatusResolved, &resolved
-	done := buildMessage(incidents.Change{Kind: incidents.ChangeResolved, Incident: incident}, shanghai, "")
-	if done.Title != "【已恢复】磁盘将满" || done.Color != "green" || done.Link != "" ||
-		!strings.Contains(done.Text, "**持续时长**：2 小时 5 分钟") || strings.Contains(done.Text, "查看事件") {
-		t.Fatalf("resolved = %+v", done)
-	}
-
-	if again := buildMessage(incidents.Change{Kind: incidents.ChangeReopened, Incident: incident}, shanghai, ""); again.Title != "【再次触发】磁盘将满" {
-		t.Fatalf("reopened title = %q", again.Title)
+	settledCycle := *cycle
+	settledCycle.Status, settledCycle.TriggerCount, settledCycle.ResolvedAt = "resolved", 4, &resolved
+	done := buildMessage(incidents.Change{Kind: incidents.ChangeCycleSettled, Incident: incident, Cycle: &settledCycle}, shanghai, "")
+	if done.Event != "resolved" || done.Title != "已修复：磁盘将满" || done.Color != "green" || done.Link != "" ||
+		!strings.Contains(done.Text, "首次触发时间：2026-11-12 08:00:00") || !strings.Contains(done.Text, "共触发 4 次") ||
+		strings.Contains(done.Text, "查看事件") {
+		t.Fatalf("settled = %+v", done)
 	}
 }

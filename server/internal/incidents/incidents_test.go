@@ -94,20 +94,46 @@ func (r *recorder) hook(_ context.Context, _ pgx.Tx, change Change) error {
 	return nil
 }
 
+func isCycleKind(kind ChangeKind) bool {
+	return kind == ChangeCycleOpened || kind == ChangeCycleSettled
+}
+
+// kinds lists the incident lifecycle changes; alert cycle changes are read with of.
 func (r *recorder) kinds() []ChangeKind {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var kinds []ChangeKind
 	for _, c := range r.changes {
-		kinds = append(kinds, c.Kind)
+		if !isCycleKind(c.Kind) {
+			kinds = append(kinds, c.Kind)
+		}
 	}
 	return kinds
 }
 
+// last is the latest incident lifecycle change.
 func (r *recorder) last() Change {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.changes[len(r.changes)-1]
+	for i := len(r.changes) - 1; i >= 0; i-- {
+		if !isCycleKind(r.changes[i].Kind) {
+			return r.changes[i]
+		}
+	}
+	panic("no incident change recorded")
+}
+
+// of lists the changes of one kind, oldest first.
+func (r *recorder) of(kind ChangeKind) []Change {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Change
+	for _, c := range r.changes {
+		if c.Kind == kind {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func newEnv(t *testing.T, token string) *testEnv {

@@ -6,6 +6,7 @@ import { Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { useHomeAssets, useHomeChanges, useHomeIncidents, useHomeTodo } from './api';
+import { AlertsPanel } from './AlertsPanel';
 import { AssetsPanel } from './AssetsPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { ComponentsStrip } from './ComponentsStrip';
@@ -84,12 +85,13 @@ export function HomePage() {
         {/* Two columns when there is room; one column otherwise, with what waits for me first. */}
         <div className="flex flex-col gap-4 @[1000px]:grid @[1000px]:grid-cols-[minmax(0,1fr)_360px] @[1000px]:items-start">
           <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
-            <IncidentsPanel query={incidents} className="order-2" />
-            <AssetsPanel query={assets} admin={admin} className="order-3" />
+            <AlertsPanel query={incidents} className="order-2" />
+            <IncidentsPanel query={incidents} className="order-3" />
+            <AssetsPanel query={assets} admin={admin} className="order-4" />
           </div>
           <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
             {!viewer && <TodoPanel id="home-todo" query={todo} className="order-1" />}
-            <ChangesPanel query={changes} className="order-4" />
+            <ChangesPanel query={changes} className="order-5" />
           </div>
         </div>
 

@@ -37,6 +37,10 @@
     "alerts_other": "{{count}} alerts",
     "findingsFailed": "Couldn't load the AI findings; retrying shortly"
   },
+  "alerts": {
+    "title": "Active alerts",
+    "total": "Active alerts {{count}}"
+  },
   "assets": {
     "title": "Asset health",
     "kinds": {

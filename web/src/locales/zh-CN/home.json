@@ -37,6 +37,10 @@
     "alerts_other": "{{count}} 条告警",
     "findingsFailed": "AI 调查结论读取失败，稍后自动重试"
   },
+  "alerts": {
+    "title": "活动告警",
+    "total": "活动告警 {{count}}"
+  },
   "assets": {
     "title": "资产健康",
     "kinds": {

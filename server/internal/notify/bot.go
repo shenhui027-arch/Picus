@@ -32,7 +32,7 @@ func (s *Service) viaBot(ctx context.Context, deliveryID int64, address string, 
 		return &DeliveryFailure{Code: "notify.delivery_im_disabled"}
 	}
 	var incidentID int64
-	if msg.Incident != nil {
+	if msg.Event == "created" && msg.Incident != nil && msg.Incident.Activity != nil {
 		incidentID = msg.Incident.ID
 	}
 	return s.bot.Deliver(ctx, deliveryID, u.Host, strings.TrimPrefix(u.Path, "/"), incidentID, msg.Title, msg.Text)

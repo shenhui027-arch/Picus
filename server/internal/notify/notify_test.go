@@ -386,9 +386,16 @@ func TestSendTestRecordsADelivery(t *testing.T) {
 	}
 }
 
+// sampleChange is a change of incident id with its alert cycle (the cycle has the same id).
 func sampleChange(kind incidents.ChangeKind, id int64) incidents.Change {
-	return incidents.Change{Kind: kind, Incident: incidents.Incident{
-		ID: id, Title: "磁盘将满", Severity: "P1", Status: incidents.StatusFiring, AlertCount: 1, StartedAt: time.Now().Add(-time.Hour),
+	started := time.Now().Add(-time.Hour)
+	cycle := &incidents.AlertCycle{ID: id, Status: "firing", TriggerCount: 1, OpenedAt: started, LastTriggeredAt: started}
+	if kind == incidents.ChangeCycleSettled {
+		resolved := time.Now()
+		cycle.Status, cycle.TriggerCount, cycle.ResolvedAt = "resolved", 3, &resolved
+	}
+	return incidents.Change{Kind: kind, Cycle: cycle, Incident: incidents.Incident{
+		ID: id, Title: "磁盘将满", Severity: "P1", Status: incidents.StatusFiring, AlertCount: 1, StartedAt: started,
 	}}
 }
 
@@ -411,7 +418,7 @@ func commitChange(t *testing.T, change incidents.Change) {
 
 func TestChangeNotifiesEnabledChannelsOnly(t *testing.T) {
 	setup(t)
-	commitChange(t, sampleChange(incidents.ChangeCreated, 1))
+	commitChange(t, sampleChange(incidents.ChangeCycleOpened, 1))
 	if got := allDeliveries(t); len(got) != 0 {
 		t.Fatalf("no channels, yet deliveries = %+v", got)
 	}
@@ -424,10 +431,17 @@ func TestChangeNotifiesEnabledChannelsOnly(t *testing.T) {
 		t.Fatalf("disable: %d %s", status, raw)
 	}
 
+	// Incident lifecycle changes are not notified: only the start and end of an alert cycle are.
+	commitChange(t, sampleChange(incidents.ChangeCreated, 2))
+	commitChange(t, sampleChange(incidents.ChangeResolved, 2))
+	if got := allDeliveries(t); len(got) != 0 {
+		t.Fatalf("lifecycle changes queued deliveries = %+v", got)
+	}
+
 	// A change whose transaction rolls back queues nothing.
 	ctx := context.Background()
 	tx, _ := testPool.Begin(ctx)
-	if err := testService.onChange(ctx, tx, sampleChange(incidents.ChangeCreated, 2)); err != nil {
+	if err := testService.onChange(ctx, tx, sampleChange(incidents.ChangeCycleOpened, 2)); err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.Rollback(ctx)
@@ -435,7 +449,7 @@ func TestChangeNotifiesEnabledChannelsOnly(t *testing.T) {
 		t.Fatalf("rolled back, yet deliveries = %+v", got)
 	}
 
-	commitChange(t, sampleChange(incidents.ChangeCreated, 3))
+	commitChange(t, sampleChange(incidents.ChangeCycleOpened, 3))
 	waitFor(t, 15*time.Second, "the delivery to be sent", func() bool {
 		got := allDeliveries(t)
 		return len(got) == 1 && got[0].Status == "sent"
@@ -463,7 +477,7 @@ func TestFailedSendIsRetriedUntilItWorks(t *testing.T) {
 		return 200, okDingTalk
 	})
 	newChannel(t, "dingtalk", flaky.URL+"/robot/send?access_token=tok", "")
-	commitChange(t, sampleChange(incidents.ChangeCreated, 1))
+	commitChange(t, sampleChange(incidents.ChangeCycleOpened, 1))
 
 	// The queue takes a failed job again on a later poll.
 	seen := map[string]bool{}
@@ -535,7 +549,7 @@ func TestLastAttemptMarksFailedAndRetryRequeues(t *testing.T) {
 func TestDeletedChannelLeavesNothingToSend(t *testing.T) {
 	setup(t)
 	channel := newChannel(t, "wecom", "http://127.0.0.1:1/send?key=k", "")
-	commitChange(t, sampleChange(incidents.ChangeCreated, 1))
+	commitChange(t, sampleChange(incidents.ChangeCycleOpened, 1))
 	if got := allDeliveries(t); len(got) != 1 {
 		t.Fatalf("deliveries = %+v", got)
 	}
@@ -548,6 +562,45 @@ func TestDeletedChannelLeavesNothingToSend(t *testing.T) {
 	job := &jobs.Job[sendArgs]{Attempt: 1, MaxAttempts: 6, Args: sendArgs{DeliveryID: 12345}}
 	if err := worker.Work(context.Background(), job); err != nil {
 		t.Fatalf("a job for a vanished delivery must succeed, got %v", err)
+	}
+}
+
+// A channel that cannot edit the alert card gets a short "fixed" message when the cycle settles,
+// titled like the original card; a quiet settlement sends nothing.
+func TestSettledCycleSendsAShortFixedMessage(t *testing.T) {
+	setup(t)
+	receiver := newReceiver(t, always(204, ""))
+	newChannel(t, "webhook", receiver.URL+"/hook", "")
+	commitChange(t, sampleChange(incidents.ChangeCycleOpened, 5))
+
+	quiet := sampleChange(incidents.ChangeCycleSettled, 6)
+	quiet.Quiet = true
+	commitChange(t, quiet)
+
+	settled := sampleChange(incidents.ChangeCycleSettled, 5)
+	settled.Incident.Title = "磁盘将满（已改名）"
+	commitChange(t, settled)
+	waitFor(t, 15*time.Second, "both messages to be sent", func() bool {
+		got := allDeliveries(t)
+		return len(got) == 2 && got[0].Status == "sent" && got[1].Status == "sent"
+	})
+	fixed := allDeliveries(t)[0] // newest first
+	if fixed.Event != "resolved" || fixed.Title != "已修复：磁盘将满" || fixed.IncidentID == nil || *fixed.IncidentID != 5 {
+		t.Fatalf("fixed delivery = %+v", fixed)
+	}
+	calls := receiver.received()
+	if len(calls) != 2 {
+		t.Fatalf("receiver got %d calls", len(calls))
+	}
+	var body map[string]any
+	for _, c := range calls {
+		if b := decodeBody(t, c); b["event"] == "resolved" {
+			body = b
+		}
+	}
+	if text, _ := body["text"].(string); body["title"] != "已修复：磁盘将满" ||
+		!strings.Contains(text, "共触发 3 次") || !strings.Contains(text, "/incidents/5") {
+		t.Fatalf("fixed body = %v", body)
 	}
 }
 

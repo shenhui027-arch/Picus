@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import type { Incident, Severity } from '../incidents/api';
+import type { ActiveAlert, Incident, Severity } from '../incidents/api';
 
 /** How one source or asset class fared: `absent` means nothing of the kind is connected. */
 export type SourceState = 'ok' | 'absent' | 'error';
@@ -45,6 +45,8 @@ export interface HomeIncidents {
   by_severity: Partial<Record<Severity, number>>;
   firing_alerts: number;
   items: ActiveIncident[] | null;
+  active_alerts: ActiveAlert[] | null;
+  active_alert_total: number;
   findings_state: 'ok' | 'error';
   /** Set by the page, not the server: this read failed and this is the last good answer. */
   stale?: boolean;

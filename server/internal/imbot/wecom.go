@@ -239,6 +239,9 @@ func connWecomCard(c card, task string) map[string]any {
 	if c.Text != "" {
 		overflow = append(overflow, c.Text)
 	}
+	if c.RelatedFault != "" {
+		overflow = append(overflow, c.RelatedFault)
+	}
 	if c.Footer != "" {
 		overflow = append(overflow, c.Footer)
 	}
@@ -257,6 +260,9 @@ func connWecomCard(c card, task string) map[string]any {
 	}
 	if len(overflow) > 0 {
 		result["sub_title_text"] = strings.Join(overflow, "\n\n")
+	}
+	if c.AnalysisLink != "" {
+		result["jump_list"] = []map[string]any{{"type": 1, "title": c.AnalysisLabel, "url": c.AnalysisLink}}
 	}
 	if c.Link != "" {
 		result["card_action"] = map[string]any{"type": 1, "url": c.Link}
