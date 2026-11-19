@@ -72,6 +72,55 @@ groups:
           summary: '主机 {{ $labels.host_name }} 磁盘 {{ $labels.mountpoint }} 预计 24 小时内写满'
           description: '按过去 6 小时的趋势，{{ $labels.host_name }} 的 {{ $labels.mountpoint }} 将在 24 小时内耗尽，预测 24 小时后的剩余空间为 {{ $value | humanize1024 }}B（负值表示已写满）。'
 
+      # Memory that keeps climbing, the way a leak does. All of these are required: usage is past 60%;
+      # the 6h trend runs out of memory within 24h; the low points themselves are rising, the lowest
+      # usage of the last 2h being more than 5% of total above the lowest of the 2h that ended 4h
+      # ago; and the low point of the last hour is above that of the hour before. Comparing low
+      # points is what tells a leak from a sawtooth (GC, caches), which returns to the same low
+      # point however tall its peaks are; the last condition drops a one-off step up to a new level.
+      - alert: HostMemoryGrowingSteadily
+        expr: |
+          label_replace(
+            100 * sum by (host_name) (system_memory_usage_bytes{state="used"})
+                / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"}) > 60
+            and predict_linear((sum by (host_name) (system_memory_usage_bytes{state="used"}))[6h:5m], 24 * 3600)
+              > sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m])
+              - min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m] offset 4h)
+              > 0.05 * sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m]) > min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m] offset 1h),
+            "instance", "$1", "host_name", "(.*)")
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: '主机 {{ $labels.host_name }} 内存持续上涨'
+          description: '{{ $labels.host_name }} 的内存使用率为 {{ $value | printf "%.1f" }}%，过去 6 小时持续上涨且低点不断抬高，按此趋势 24 小时内耗尽。'
+
+      # Established TCP connections that keep piling up, the way leaked connections do. The lowest
+      # count of the last 2h must exceed 200, be 1.5 times the lowest of the 2h that ended 4h ago
+      # (so it is still rising, and a sawtooth that returns to its low point does not count), and be
+      # 1.5 times the lowest of the same 2h yesterday (so the daily traffic ramp does not count);
+      # and the lowest of the last hour must be above that of the hour before (so a one-off step up
+      # to a new level does not count).
+      # A host with less than a day of history has no yesterday to compare with and does not alert.
+      - alert: HostTcpConnectionsGrowingSteadily
+        expr: |
+          label_replace(
+            min_over_time((sum by (host_name) (system_network_connections{protocol="tcp", state="ESTABLISHED"}))[2h:1m]) > 200
+            and min_over_time((sum by (host_name) (system_network_connections{protocol="tcp", state="ESTABLISHED"}))[2h:1m])
+              > 1.5 * min_over_time((sum by (host_name) (system_network_connections{protocol="tcp", state="ESTABLISHED"}))[2h:1m] offset 4h)
+            and min_over_time((sum by (host_name) (system_network_connections{protocol="tcp", state="ESTABLISHED"}))[2h:1m])
+              > 1.5 * min_over_time((sum by (host_name) (system_network_connections{protocol="tcp", state="ESTABLISHED"}))[2h:1m] offset 1d)
+            and min_over_time((sum by (host_name) (system_network_connections{protocol="tcp", state="ESTABLISHED"}))[1h:1m]) > min_over_time((sum by (host_name) (system_network_connections{protocol="tcp", state="ESTABLISHED"}))[1h:1m] offset 1h),
+            "instance", "$1", "host_name", "(.*)")
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: '主机 {{ $labels.host_name }} TCP 连接数持续上涨'
+          description: '{{ $labels.host_name }} 最近 2 小时的已建立 TCP 连接数最低为 {{ $value | printf "%.0f" }}，比 4 小时前和昨天同一时段都高出五成以上，且没有回落。'
+
       - alert: HostInodesLow
         expr: |
           label_replace(
