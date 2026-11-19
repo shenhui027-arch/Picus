@@ -16,6 +16,9 @@ import (
 	"picus/internal/incidents"
 )
 
+// unknownFingerprint is what an Edge sends when it could not read an item's fingerprint this time.
+const unknownFingerprint = "?"
+
 const lockDeviceSQL = `SELECT pg_advisory_xact_lock(hashtext('hostsec:' || $1))`
 
 // ingest stores coverage, baseline, findings and incidents in the device-locked run transaction.
@@ -161,7 +164,9 @@ func (m *Module) applyCheck(ctx context.Context, tx pgx.Tx, runID int64, d devic
 			switch {
 			case !known:
 				change = hostrules.ChangeNew
-			case old.fingerprint != item.Fingerprint:
+			// "?" is a fingerprint the Edge could not read this time (a process it could not see):
+			// unknown, not changed.
+			case old.fingerprint != item.Fingerprint && item.Fingerprint != unknownFingerprint && old.fingerprint != unknownFingerprint:
 				change = hostrules.ChangeChanged
 			default:
 				continue

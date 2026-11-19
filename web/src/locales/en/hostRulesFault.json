@@ -13,5 +13,80 @@
     "title": "Persistent NIC errors",
     "desc": "Detects network interfaces that keep reporting receive or transmit errors, usually cabling, optics, switch ports or drivers, causing loss and retransmits.",
     "fix": "Check cables, optics and switch ports, and the NIC driver and firmware logs."
+  },
+  "oom_kill": {
+    "title": "OOM kills",
+    "desc": "Detects processes killed by the kernel for running out of memory in the last 24 hours, which can interrupt services.",
+    "fix": "Check each killed process and its memory limit, investigate leaks, and adjust limits or add memory if needed."
+  },
+  "filesystem_read_only": {
+    "title": "Filesystem unexpectedly read-only",
+    "desc": "Detects local filesystems mounted read-only when writes are expected, preventing applications from saving data.",
+    "fix": "Review kernel and disk logs, repair the underlying fault, and verify data integrity before restoring write access."
+  },
+  "clock_unsynchronized": {
+    "title": "Clock unsynchronized",
+    "desc": "Detects an unsynchronized system clock, which can interfere with authentication and log correlation.",
+    "fix": "Check the time sync service, upstream time sources, and connectivity, then confirm synchronization."
+  },
+  "systemd_units_failed": {
+    "title": "Failed systemd units",
+    "desc": "Detects systemd units in a failed state, which can leave services or scheduled jobs unavailable.",
+    "fix": "Review the failed unit's exit status and logs, fix the configuration or dependency, and restart the unit."
+  },
+  "zombie_processes": {
+    "title": "Too many zombie processes",
+    "desc": "Detects zombie processes accumulating under a parent or across the host and consuming available PIDs.",
+    "fix": "Identify parents that do not reap children, fix their exit handling, and schedule a parent service restart if needed."
+  },
+  "disk_smart_failing": {
+    "title": "Disk SMART failure",
+    "desc": "Detects failing SMART health checks or NVMe critical warnings so data can be protected before drive failure.",
+    "fix": "Verify backups, review the device's SMART details, and arrange replacement if the fault is confirmed."
+  },
+  "disk_io_errors": {
+    "title": "Disk I/O errors",
+    "desc": "Detects kernel disk and filesystem I/O errors from the last 24 hours that can cause failed writes or data corruption.",
+    "fix": "Identify the affected device, verify recent backups, and check drive health, connections, and the filesystem."
+  },
+  "hung_tasks": {
+    "title": "Hung kernel tasks",
+    "desc": "Detects tasks the kernel reported as blocked for a long time in the last 24 hours, which can leave services unresponsive.",
+    "fix": "Review blocked tasks' kernel stacks and I/O logs from the same time to trace storage, driver, or lock waits."
+  },
+  "recent_core_dumps": {
+    "title": "Recent core dumps",
+    "desc": "Detects core dumps and crash reports from the last 24 hours to identify programs that crashed.",
+    "fix": "Match the program and time to crash logs, then analyze the dump in a controlled environment and fix the crash."
+  },
+  "local_cert_expiring": {
+    "title": "Local certificate expiring",
+    "desc": "Detects expired local service certificates and those expiring within 30 days, which can cause clients to reject connections.",
+    "fix": "Renew the certificate, reload the service, and confirm it is serving the new certificate."
+  },
+  "fstab_not_mounted": {
+    "title": "Configured filesystem not mounted",
+    "desc": "Detects fstab entries meant to mount automatically that are missing, which can cause applications to write to the underlying directory.",
+    "fix": "Check fstab, the device, and boot logs, then fix the mount and verify the application uses the intended filesystem."
+  },
+  "reboot_required": {
+    "title": "Reboot required",
+    "desc": "Detects distribution reboot markers or pending kernel updates to identify fixes that have yet to take effect.",
+    "fix": "Review pending updates and boot settings, schedule a maintenance reboot, and verify the running kernel version."
+  },
+  "dns_resolver_missing": {
+    "title": "DNS resolver missing",
+    "desc": "Detects a missing resolv.conf or one with no nameserver entry, which can prevent the host from resolving names.",
+    "fix": "Configure a reachable resolver through the host's network manager and verify name resolution."
+  },
+  "nic_link_down": {
+    "title": "Physical NIC link down",
+    "desc": "Detects enabled physical interfaces with a down link, which can reduce host connectivity or redundancy.",
+    "fix": "Check the cable, optics, and peer switch port, then verify the link is back up."
+  },
+  "bond_degraded": {
+    "title": "Bond link degraded",
+    "desc": "Detects a down bond or member link, which can reduce redundancy or interrupt connectivity.",
+    "fix": "Check the bonding mode, member links, and switch port settings, then verify member links recover."
   }
 }

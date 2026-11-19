@@ -558,3 +558,16 @@ func TestMissingAnswerIsAFailure(t *testing.T) {
 		t.Fatalf("skipped = %v", reasons)
 	}
 }
+
+// An inventory item whose fingerprint the Edge could not read this time ("?") is unknown, not changed.
+func TestUnknownFingerprintIsNoChange(t *testing.T) {
+	e := setup(t)
+	k := key("root", "aaa")
+	k.Fingerprint = "opts-1"
+	e.scan(t, keys(edgeproto.SecurityOK, k))
+	k.Fingerprint = "?"
+	e.scan(t, keys(edgeproto.SecurityOK, k))
+	if got := e.findings(t, "all"); len(got) != 0 {
+		t.Fatalf("an unknown fingerprint was reported as a change: %+v", got)
+	}
+}

@@ -27,7 +27,7 @@ const (
 // Limits of one answer. Items beyond MaxSecurityItems are dropped and Truncated is set; a longer
 // text is cut.
 const (
-	MaxSecurityItems         = 500
+	MaxSecurityItems         = 2000
 	MaxSecurityEvidenceLines = 12
 	MaxSecurityText          = 300
 	// MaxSecurityAuthWindow bounds SecurityScanParams.AuthWindowSeconds.

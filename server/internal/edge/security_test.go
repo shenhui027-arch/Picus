@@ -34,7 +34,28 @@ func secSample(t *testing.T, files map[string]string) *secEnv {
 			t.Fatal(err)
 		}
 	}
-	return &secEnv{root: filepath.ToSlash(root), proc: filepath.ToSlash(root) + "/proc", now: func() time.Time { return secTestNow }}
+	// In a sample with a /proc, the Edge shares pid 1's network namespace, as a host Edge does, and
+	// pid 1 sees the sample's /proc/net tables unless a test gives it tables of its own.
+	proc := filepath.Join(root, "proc")
+	if _, err := os.Stat(proc); err == nil {
+		for _, pid := range []string{"self", "1"} {
+			dir := filepath.Join(proc, pid, "ns")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("net:[4026531840]", filepath.Join(dir, "net")); err != nil && !os.IsExist(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(proc, "net")); err == nil {
+		if _, err := os.Lstat(filepath.Join(proc, "1", "net")); os.IsNotExist(err) {
+			if err := os.Symlink("../net", filepath.Join(proc, "1", "net")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return &secEnv{root: filepath.ToSlash(root), proc: filepath.ToSlash(proc), now: func() time.Time { return secTestNow }}
 }
 
 func secRun(t *testing.T, env *secEnv, id string) edgeproto.SecurityCheck {

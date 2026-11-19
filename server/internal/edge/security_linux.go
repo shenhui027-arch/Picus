@@ -87,13 +87,15 @@ func (w *secCommandOutput) Write(p []byte) (int, error) {
 
 func machineSecEnv() *secEnv {
 	var root string
-	if _, err := os.Stat("/proc/1/root/etc"); err == nil {
+	_, err := os.Stat("/proc/1/root/etc")
+	if err == nil {
 		root = "/proc/1/root"
 	}
 	return &secEnv{
-		root: root,
-		proc: "/proc",
-		now:  time.Now,
+		root:         root,
+		proc:         "/proc",
+		rootFallback: errors.Is(err, os.ErrPermission),
+		now:          time.Now,
 		run: func(ctx context.Context, argv []string) ([]byte, error) {
 			const searchPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

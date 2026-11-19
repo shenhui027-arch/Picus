@@ -15,3 +15,7 @@ func secProcTCPSockets(_ *secEnv, _ int) ([]secSocket, error) {
 func secSocketOwners(_ *secEnv) map[string]int {
 	return map[string]int{}
 }
+
+func secTCPCoverage(e *secEnv) string { return "" }
+
+func secSameNetNS(e *secEnv) bool { return false }
