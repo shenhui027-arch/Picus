@@ -39,6 +39,7 @@ type Devices interface {
 type Telemetry interface {
 	Services(ctx context.Context) ([]telemetry.ServiceState, error)
 	ServiceGraph(ctx context.Context) ([]telemetry.GraphEdge, error)
+	ServerHandoffs(ctx context.Context, services []string) ([]telemetry.GraphEdge, error)
 	ServiceHosts(ctx context.Context) ([]telemetry.ServiceHost, error)
 	ServiceWorkloads(ctx context.Context) ([]telemetry.ServiceWorkload, error)
 }

@@ -226,10 +226,26 @@ func (m *Module) runTraces(ctx context.Context) {
 			return outcome{}, fail("upstream_unreachable", err.Error())
 		}
 		var g discover.ServiceGraph
+		var tracedServices []string
 		for _, s := range services {
 			// Services known only from logs or scrape jobs have no place in the call graph.
 			if s.Source == "traces" {
 				g.Services = append(g.Services, discover.Service{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment})
+				tracedServices = append(tracedServices, s.Name)
+			}
+		}
+		handoffs, err := m.telemetry.ServerHandoffs(ctx, tracedServices)
+		if err != nil {
+			m.log.Warn("read trace handoffs", "error", err)
+		} else if len(handoffs) > 0 {
+			seen := make(map[[2]string]bool, len(calls))
+			for _, c := range calls {
+				seen[[2]string{c.Client, c.Server}] = true
+			}
+			for _, c := range handoffs {
+				if !seen[[2]string{c.Client, c.Server}] {
+					calls = append(calls, c)
+				}
 			}
 		}
 		for _, c := range calls {

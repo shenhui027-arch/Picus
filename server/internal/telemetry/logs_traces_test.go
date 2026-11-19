@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -517,5 +518,27 @@ func TestTraceSpanNanosecondOrderAndDuration(t *testing.T) {
 	}
 	if d := spans[0].(map[string]any)["duration_ms"].(float64); math.Abs(d-0.1) > 1e-9 {
 		t.Errorf("duration_ms = %v, want 0.1", d)
+	}
+}
+
+// A reverse proxy records only server spans: what it hands on to is read from the server spans of
+// other services directly under its own, one search per service.
+func TestServerHandoffs(t *testing.T) {
+	tempo := newFakeStore(map[string]canned{"/api/search": {200, `{"traces":[
+		{"traceID":"aaa","spanSets":[{"spans":[{"spanID":"1","attributes":[{"key":"service.name","value":{"stringValue":"web-app"}}]}]}]},
+		{"traceID":"bbb","spanSet":{"spans":[{"spanID":"2","attributes":[{"key":"service.name","value":{"stringValue":"web-app"}}]},
+			{"spanID":"3","attributes":[{"key":"service.name","value":{"stringValue":"web-proxy"}}]}]}}]}`}})
+	defer tempo.Close()
+	m := newModule("", "", tempo.URL)
+	got, err := m.ServerHandoffs(context.Background(), []string{"web-proxy", "", "web-proxy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Client != "web-proxy" || got[0].Server != "web-app" || got[0].ConnectionType != "" {
+		t.Fatalf("handoffs = %+v", got)
+	}
+	want := `{ resource.service.name = "web-proxy" && kind = server } > { kind = server && resource.service.name != "web-proxy" } | select(resource.service.name)`
+	if qs := tempo.queries("/api/search"); len(qs) != 1 || qs[0] != want {
+		t.Errorf("queries = %q", qs)
 	}
 }
