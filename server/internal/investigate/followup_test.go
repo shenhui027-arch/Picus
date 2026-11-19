@@ -18,7 +18,7 @@ import (
 // report's evidence and window, and the opening looks up only the concurrent alerts.
 func TestLightFollowupStartsFromThePreviousReport(t *testing.T) {
 	start, end := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC), time.Date(2026, 11, 13, 9, 30, 0, 0, time.UTC)
-	previous := Report{ID: 7, Status: StatusPending, RootCause: "主库磁盘满", WindowStart: &start, WindowEnd: &end,
+	previous := Report{ID: 7, Status: StatusAwaitingReview, RootCause: "主库磁盘满", WindowStart: &start, WindowEnd: &end,
 		Evidence: []Evidence{{Ref: "E3", Tool: "query_promql", Finding: "磁盘使用率 09:05 起到 100%"}}}
 	base := &followupBase{Previous: previous}
 	text := groupMessage(incidentDetail{}, &previous, "joined_after", time.UTC, base)
