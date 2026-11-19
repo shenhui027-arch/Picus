@@ -45,6 +45,7 @@ type Config struct {
 	Features      Features      `yaml:"features"`
 	Deploy        Deploy        `yaml:"deploy"`
 	Restarts      Restarts      `yaml:"restarts"`
+	HostSecurity  HostSecurity  `yaml:"host_security"`
 	Approval      Approval      `yaml:"approval"`
 
 	// Fixed by the platform image, not read from the file.
@@ -157,6 +158,29 @@ type Restarts struct {
 	Loop          RestartIncident `yaml:"loop"`
 	LoopCount     int             `yaml:"loop_count"`
 	LoopWindow    time.Duration   `yaml:"loop_window"`
+}
+
+// Host scans: the scan tasks, their schedules and which rules are on live in the database (the
+// console sets them); Enabled false stops every scan. Incident says, per finding level, at which
+// severity (P1–P4) a finding opens an incident; empty opens none. Notify false keeps those incidents
+// off the notification channels. Closed findings and finished scan runs are kept RetentionDays days.
+type HostSecurity struct {
+	Enabled       bool                 `yaml:"enabled"`
+	RetentionDays int                  `yaml:"retention_days"`
+	Incident      HostSecurityIncident `yaml:"incident"`
+	Notify        bool                 `yaml:"notify"`
+}
+
+type HostSecurityIncident struct {
+	Critical string `yaml:"critical"`
+	High     string `yaml:"high"`
+	Medium   string `yaml:"medium"`
+	Low      string `yaml:"low"`
+}
+
+// Severity is the incident severity for a finding level, empty when that level opens none.
+func (i HostSecurityIncident) Severity(level string) string {
+	return map[string]string{"critical": i.Critical, "high": i.High, "medium": i.Medium, "low": i.Low}[level]
 }
 
 type RestartIncident struct {
@@ -412,6 +436,8 @@ func Defaults() Config {
 			Observability: Observability{Bundled: true, MetricsRetention: "30d"}},
 		Restarts: Restarts{RetentionDays: 90, Single: RestartIncident{Severity: "P4"}, Loop: RestartIncident{Severity: "P2", Notify: true},
 			LoopCount: 3, LoopWindow: 10 * time.Minute},
+		HostSecurity: HostSecurity{Enabled: true, RetentionDays: 90, Notify: true,
+			Incident: HostSecurityIncident{Critical: "P2", High: "P3"}},
 
 		Listen: ":8080", DataDir: "/data", EdgeDir: "/usr/local/share/picus/edge",
 	}
@@ -660,6 +686,7 @@ func (c *Config) finish() error {
 		{"knowledge.repo_cache.per_source_mb", c.Knowledge.RepoCache.PerSourceMB, 64, 65536},
 		{"restarts.retention_days", c.Restarts.RetentionDays, 1, 3650},
 		{"restarts.loop_count", c.Restarts.LoopCount, 2, 100},
+		{"host_security.retention_days", c.HostSecurity.RetentionDays, 1, 3650},
 	} {
 		if n.value < n.lo || n.value > n.hi {
 			bad("%s 应在 %d–%d 之间：%d", n.key, n.lo, n.hi, n.value)
@@ -682,6 +709,15 @@ func (c *Config) finish() error {
 		case "P1", "P2", "P3", "P4":
 		default:
 			bad("%s 应为 P1、P2、P3 或 P4：%q", key, value)
+		}
+	}
+
+	for key, value := range map[string]string{"critical": c.HostSecurity.Incident.Critical, "high": c.HostSecurity.Incident.High,
+		"medium": c.HostSecurity.Incident.Medium, "low": c.HostSecurity.Incident.Low} {
+		switch value {
+		case "", "P1", "P2", "P3", "P4":
+		default:
+			bad("host_security.incident.%s 应为 P1、P2、P3、P4 或留空：%q", key, value)
 		}
 	}
 

@@ -1,0 +1,17 @@
+{
+  "inodes_low": {
+    "title": "Inodes running low",
+    "desc": "Detects filesystems running out of free inodes, which prevents creating files or sockets even with free disk space.",
+    "fix": "Find and clean directories holding many small files (caches, sessions, mail queues), or move to a filesystem with more inodes."
+  },
+  "disk_space_low": {
+    "title": "Disk space low",
+    "desc": "Detects filesystems running out of free space; once full, writes fail and databases or logs may be corrupted.",
+    "fix": "Clean up logs, caches and deleted files still held open by processes, or grow the disk."
+  },
+  "network_errors": {
+    "title": "Persistent NIC errors",
+    "desc": "Detects network interfaces that keep reporting receive or transmit errors, usually cabling, optics, switch ports or drivers, causing loss and retransmits.",
+    "fix": "Check cables, optics and switch ports, and the NIC driver and firmware logs."
+  }
+}

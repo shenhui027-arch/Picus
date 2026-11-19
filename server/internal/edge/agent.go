@@ -456,7 +456,7 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 // are built into every Edge.
 func helloFeatures(methods map[string]Method) []string {
 	var features []string
-	for _, feature := range edgeproto.BaselineFeatures {
+	for _, feature := range edgeproto.Features {
 		implemented := true
 		for method, group := range edgeproto.FeatureOf {
 			stream := method == edgeproto.TypeTermOpen || method == edgeproto.TypeFileOpen

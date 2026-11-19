@@ -1,0 +1,17 @@
+{
+  "cpu_usage_high": {
+    "title": "CPU usage persistently high",
+    "desc": "Detects a host whose CPU stays near saturation, slowing services or pointing at a runaway or malicious program.",
+    "fix": "Find the processes using the most CPU and tell growth, a busy loop or a rogue program apart."
+  },
+  "memory_usage_high": {
+    "title": "Memory usage persistently high",
+    "desc": "Detects a host short of free memory for a long time; further growth leads to swapping or the OOM killer.",
+    "fix": "Find the processes using the most memory, look for leaks, and limit them or add memory."
+  },
+  "disk_fill_in_24h": {
+    "title": "Disk fills within 24 hours",
+    "desc": "At its recent growth rate the filesystem will be full within a day, so act before it is.",
+    "fix": "Find the fastest-growing directory (usually logs or data files), clean up or fix log rotation, and plan more space."
+  }
+}

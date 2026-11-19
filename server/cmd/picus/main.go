@@ -26,6 +26,7 @@ import (
 	"picus/internal/devices"
 	"picus/internal/feedback"
 	"picus/internal/home"
+	"picus/internal/hostsec"
 	"picus/internal/httpapi"
 	"picus/internal/imbot"
 	"picus/internal/incidents"
@@ -151,7 +152,17 @@ func run(log *slog.Logger, path string) error {
 	restartsModule := restarts.New(pool, devicesModule, topologyModule, incidentService,
 		restarts.Options{Config: cfg.Restarts, Location: siteZone, Interval: restarts.DefaultInterval}, log)
 	restartsModule.UseKube(kubeModule)
-	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule, kubeModule, restartsModule)
+	hostsecModule := hostsec.New(pool, queue, devicesModule, incidentService, topologyModule,
+		hostsec.Options{Config: cfg.HostSecurity}, log)
+	readAPI := httpapi.ReadOnly(
+		telemetryModule,
+		devicesModule,
+		incidentService,
+		knowledgeModule,
+		kubeModule,
+		restartsModule,
+		hostsecModule,
+	)
 	// A query that found nothing wrong reaches the model as one sentence; the detail stays with the step.
 	builtinTools := agenttools.BuiltinWith(readAPI, topologyModule, siteNow, agenttools.Verdicts{
 		Off: !cfg.Agent.Verdicts.Enabled, MetricDeviation: float64(cfg.Agent.Verdicts.MetricDeviationPercent) / 100,
@@ -306,6 +317,7 @@ func run(log *slog.Logger, path string) error {
 		assets.New(topologyModule, incidentService, homeModule, log),
 		alertRulesModule,
 		restartsModule,
+		hostsecModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

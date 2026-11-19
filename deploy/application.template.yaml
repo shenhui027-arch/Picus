@@ -186,6 +186,21 @@ restarts:
   loop_count: 3
   loop_window: 10m
 
+host_security:
+  # 主机危险扫描：Edge 按规则只读扫描主机，只检测、不处置。扫描任务、周期和每条规则的启停在控制台「主机安全」里设置；
+  # 这里为 false 时所有扫描都停止。
+  enabled: true
+  # 已修复、已确认、已忽略的隐患和扫描记录保留多少天。
+  retention_days: 90
+  # 各级别的隐患开事件时用的严重度（P1–P4）；留空表示该级别只记录、不开事件。
+  incident:
+    critical: P2
+    high: P3
+    medium: ""
+    low: ""
+  # false 时这些事件不发通知渠道。
+  notify: true
+
 features:
   # 允许管理员添加「本机进程」方式的 MCP 服务：等同允许管理员在平台容器里执行任意命令。
   mcp_allow_stdio: false
