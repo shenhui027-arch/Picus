@@ -193,7 +193,14 @@
       "socket": "Container runtime socket",
       "socketHint": "Left empty, the usual places of Docker, Podman, containerd, k3s and CRI-O are tried in turn.",
       "socketPlaceholder": "Find automatically",
-      "socketFormat": "Enter a canonical absolute path"
+      "socketFormat": "Enter a canonical absolute path",
+      "skillTools": "Skill tools",
+      "skillToolsShort": "Skill tools",
+      "skillToolsHint": "Lets investigations run the read-only tools bundled with skills on this machine.",
+      "skillScripts": "Skill scripts",
+      "skillScriptsShort": "Skill scripts",
+      "skillScriptsHint": "Also lets skills run their bundled shell scripts; scripts run with low privileges after a platform admin reviews and enables them.",
+      "skillScriptsConsequence": "Scripts come from the platform: if the platform is compromised, it can run arbitrary scripts on this machine as a low-privilege user."
     },
     "kube": {
       "nodes": "Max nodes",
@@ -450,7 +457,9 @@
       "restarts.containers": "Container restarts",
       "restarts.processes": "Process restarts",
       "topology.lldp": "LLDP neighbors",
-      "topology.processes": "Port owners"
+      "topology.processes": "Port owners",
+      "skilltool": "Skill tools",
+      "skilltool.scripts": "Skill scripts"
     },
     "reason": {
       "not_granted": "not granted",

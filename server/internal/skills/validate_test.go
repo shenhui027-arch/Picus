@@ -40,7 +40,7 @@ func rulesOf(findings []Finding, level string) []string {
 func TestCheckRules(t *testing.T) {
 	checker := Checker{Tools: platformTools}
 	good := skillMD("demo")
-	if pkg, findings := checker.Check("demo", []byte(good), nil); len(findings) != 0 || pkg.Meta.Name != "demo" ||
+	if pkg, findings := checker.Check("demo", []byte(good), nil, nil); len(findings) != 0 || pkg.Meta.Name != "demo" ||
 		pkg.Meta.Title("") != "测试技能" || pkg.Meta.Category() != "测试" || !slices.Equal(pkg.Meta.Tools(), []string{"query_promql"}) ||
 		!strings.HasPrefix(pkg.Body, "## 步骤") {
 		t.Fatalf("a good skill: %+v %+v", pkg, findings)
@@ -82,13 +82,13 @@ func TestCheckRules(t *testing.T) {
 		"unknown in body": {"demo", good + "再用 `get_everything` 查\n", nil, LevelWarning, "unknown-tool"},
 		"data source":     {"demo", good + "到 Zabbix 里看主机状态\n", nil, LevelWarning, "unknown-datasource"},
 		"unknown field":   {"demo", skillMD("demo", "metadata:", "disable-model-invocation: true\nmetadata:"), nil, LevelWarning, "unknown-field"},
-		"scripts":         {"demo", good, []string{"scripts/check.sh"}, LevelWarning, "scripts-not-executed"},
+		"scripts":         {"demo", good, []string{"scripts/check.sh"}, LevelWarning, "scripts-unreferenced"},
 	} {
 		var data []byte
 		if tc.data != "" {
 			data = []byte(tc.data)
 		}
-		_, findings := checker.Check(tc.dir, data, tc.files)
+		_, findings := checker.Check(tc.dir, data, tc.files, nil)
 		if !slices.Contains(rulesOf(findings, tc.level), tc.rule) {
 			t.Errorf("%s: findings %+v, want %s %s", name, findings, tc.level, tc.rule)
 		}
@@ -106,12 +106,12 @@ func TestCheckRules(t *testing.T) {
 	// anything inside a fenced block, and a skill written for another product with nothing of ours.
 	fine := good + "见 [文档](https://example.com/a.md)、[上文](#步骤)、[本文](SKILL.md#步骤)、[站内页面](/knowledge/12)、[错误码](references/errno.md) 和 `scripts/check.sh`。\n" +
 		"指标 `mysql_slave_status_last_io_errno` 不是工具。\n```\n[x](missing.md) `get_nothing` Zabbix\n```\n"
-	if _, findings := checker.Check("demo", []byte(fine), []string{"references/errno.md", "scripts/check.sh"}); hasErrors(findings) ||
-		!slices.Equal(rulesOf(findings, LevelWarning), []string{"scripts-not-executed"}) {
+	if _, findings := checker.Check("demo", []byte(fine), []string{"references/errno.md", "scripts/check.sh"}, nil); hasErrors(findings) ||
+		!slices.Equal(rulesOf(findings, LevelWarning), []string{"scripts-unreferenced"}) {
 		t.Errorf("a fine skill: %+v", findings)
 	}
 	plain := "---\nname: pdf-forms\ndescription: Fill in PDF forms. Use when the user asks to complete a form.\nlicense: MIT\nallowed-tools: Bash(pdftk:*) Read\n---\nRead the form first.\n"
-	if pkg, findings := checker.Check("pdf-forms", []byte(plain), nil); len(findings) != 0 || pkg.Meta.Title("en") != "pdf-forms" || len(pkg.Meta.Tools()) != 0 {
+	if pkg, findings := checker.Check("pdf-forms", []byte(plain), nil, nil); len(findings) != 0 || pkg.Meta.Title("en") != "pdf-forms" || len(pkg.Meta.Tools()) != 0 {
 		t.Errorf("a skill written to the specification alone: %+v %+v", pkg, findings)
 	}
 }
@@ -145,7 +145,7 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	checker := Checker{Tools: platformTools}
-	count := 0
+	count, tools := 0, 0
 	for _, item := range items {
 		if !item.IsDir() {
 			t.Errorf("%s: only skill directories belong here", item.Name())
@@ -158,7 +158,10 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pkg, findings := checker.Check(item.Name(), data, files)
+		pkg, findings := checker.Check(item.Name(), data, files, func(file string) ([]byte, error) {
+			return os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
+		})
+		tools += len(pkg.Tools)
 		for _, f := range findings {
 			if f.Level == LevelError || f.Rule == "unknown-tool" || f.Rule == "description-no-trigger" || f.Rule == "unknown-field" {
 				t.Errorf("%s: %s (%s line %d): %s", item.Name(), f.Rule, f.File, f.Line, f.Message["zh-CN"])
@@ -176,6 +179,10 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 				t.Errorf("%s has no %q", item.Name(), heading)
 			}
 		}
+	}
+	// The tools shipped with the product: every one passes the read-only policy (an error above otherwise).
+	if tools != 15 {
+		t.Errorf("%d built-in skill tools, want 15", tools)
 	}
 	if count < 8 {
 		t.Fatalf("%d built-in skills, want at least 8", count)

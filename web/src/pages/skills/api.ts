@@ -11,6 +11,58 @@ export interface Finding {
   message: Record<'zh-CN' | 'zh-TW' | 'en', string>;
 }
 
+export interface SkillToolParam {
+  name: string;
+  type: 'string' | 'int' | 'enum' | 'bool';
+  required: boolean;
+  description: string;
+  pattern: string;
+  min: number;
+  max: number;
+  values: string[];
+  default: string;
+}
+
+export interface SkillTool {
+  name: string;
+  title: string;
+  description: string;
+  component: string;
+  kind: 'command' | 'script' | 'builtin';
+  runtimes: ('process' | 'container' | 'pod')[];
+  timeout_seconds: number;
+  max_output_kb: number;
+  params: SkillToolParam[];
+  content: string;
+  script_file: string;
+  checks: { line: number; rule: string; text: string }[];
+  blocked: boolean;
+  hash: string;
+  enabled: boolean;
+  stale: boolean;
+  updated_by: string;
+  updated_at: string | null;
+  runs: number;
+  last_run_at: string | null;
+}
+
+export interface SkillToolRun {
+  id: number;
+  host: string;
+  container: string;
+  connection: string;
+  actor: string;
+  agent_run_id: number | null;
+  args: Record<string, unknown>;
+  status: 'ok' | 'failed' | 'timeout' | 'refused' | 'unknown';
+  detail: string;
+  exit_code: number;
+  duration_ms: number;
+  output_bytes: number;
+  truncated: boolean;
+  created_at: string;
+}
+
 export interface Skill {
   name: string;
   title: string;
@@ -19,6 +71,7 @@ export interface Skill {
   display_description: string;
   category: string;
   tools: string[];
+  skill_tools: SkillTool[];
   source: 'builtin' | 'user';
   overrides_builtin: boolean;
   enabled: boolean;
@@ -138,6 +191,35 @@ export function useSkillAction(name: string) {
       }
       return client.invalidateQueries({ queryKey: listKey });
     },
+  });
+}
+
+export function useSkillToolToggle(skill: string) {
+  const { i18n } = useTranslation();
+  const client = useQueryClient();
+  const lang = encodeURIComponent(i18n.language);
+  const encoded = encodeURIComponent(skill);
+  return useMutation<Skill, ApiError, { tool: string; enabled: boolean; hash: string }>({
+    mutationFn: ({ tool, enabled, hash }) =>
+      api<Skill>(`/skills/${encoded}/tools/${encodeURIComponent(tool)}?lang=${lang}`, {
+        method: 'PUT',
+        body: { enabled, hash },
+      }),
+    onSuccess: saved => {
+      client.setQueryData([...skillKey(skill), lang], saved);
+      void client.invalidateQueries({ queryKey: skillKey(skill), predicate: query => query.queryKey[3] !== lang });
+      return client.invalidateQueries({ queryKey: [...listKey, 'list'] });
+    },
+  });
+}
+
+export function useSkillToolRuns(skill: string, tool: Pick<SkillTool, 'name' | 'runs' | 'last_run_at'>, enabled: boolean) {
+  return useQuery({
+    queryKey: [...skillKey(skill), 'runs', tool.name, tool.runs, tool.last_run_at],
+    queryFn: () =>
+      api<{ items: SkillToolRun[] }>(`/skills/${encodeURIComponent(skill)}/tools/${encodeURIComponent(tool.name)}/runs?limit=20`),
+    enabled: Boolean(skill && tool.name && enabled),
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
   });
 }
 

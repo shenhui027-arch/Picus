@@ -180,7 +180,10 @@ func run(log *slog.Logger, path string) error {
 	for _, tool := range builtinTools {
 		skillToolNames = append(skillToolNames, tool.Name)
 	}
-	skillsModule := skills.New(pool, log, skills.Options{Dirs: dirs, Tools: skillToolNames})
+	skillsModule := skills.New(pool, log, skills.Options{
+		Dirs: dirs, Tools: skillToolNames, Hosts: devicesModule,
+		ToolsEnabled: cfg.Skills.Tools.Enabled, MaxToolCalls: cfg.Skills.Tools.MaxCallsPerRun,
+	})
 	if err := skillsModule.Reload(); err != nil {
 		log.Warn("reload skills", "error", err)
 	}

@@ -1,0 +1,263 @@
+//go:build linux
+
+package edge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"picus/internal/edgeproto"
+	"picus/internal/skilltool"
+)
+
+func skillRunner(cfg SkillToolConfig) *skillToolRunner {
+	return &skillToolRunner{cfg: cfg, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		slots: make(chan struct{}, edgeproto.SkillToolMaxConcurrent)}
+}
+
+func scriptTool(script string, timeout, outputKB int) (skilltool.Tool, string) {
+	tool := skilltool.Tool{
+		Name: "probe", Description: "看看", TimeoutSeconds: timeout, MaxOutputKB: outputKB,
+		Params: []skilltool.Param{{Name: "topic", Type: skilltool.TypeString, Pattern: `^[A-Za-z0-9._-]{1,64}$`, Required: true}},
+		Script: &skilltool.Script{File: "scripts/probe.sh", Interpreter: "sh", Args: []string{"{{topic}}"}},
+	}
+	return tool, script
+}
+
+func runSkill(t *testing.T, r *skillToolRunner, p edgeproto.SkillToolRunParams) (edgeproto.SkillToolResult, error) {
+	t.Helper()
+	if p.Hash == "" {
+		p.Hash = p.Tool.Hash([]byte(p.Script))
+	}
+	raw, _ := json.Marshal(p)
+	got, err := r.Run(context.Background(), raw)
+	if err != nil {
+		return edgeproto.SkillToolResult{}, err
+	}
+	return got.(edgeproto.SkillToolResult), nil
+}
+
+func refusedWith(t *testing.T, name string, err error, code, message string) {
+	t.Helper()
+	var reason reasonError
+	switch {
+	case err == nil:
+		t.Errorf("%s: ran", name)
+	case code != "" && (!errors.As(err, &reason) || reason.code != code || !strings.HasPrefix(reason.msg, message)):
+		t.Errorf("%s: %v, want %s / %s", name, err, code, message)
+	case code == "" && !strings.HasPrefix(err.Error(), message):
+		t.Errorf("%s: %v, want %s", name, err, message)
+	}
+}
+
+// What the platform sends is judged again here: a server that was taken over gets no further than
+// the owner's switches and this build's own read-only policy.
+func TestSkillToolRefusals(t *testing.T) {
+	tool, script := scriptTool("echo hi\n", 0, 0)
+	args := map[string]any{"topic": "orders"}
+
+	refusedWith(t, "skill tools not allowed", func() error {
+		_, err := runSkill(t, skillRunner(SkillToolConfig{}), edgeproto.SkillToolRunParams{Tool: tool, Script: script, Args: args})
+		return err
+	}(), edgeproto.ReasonNotGranted, "skill_tools_disabled")
+
+	tools := skillRunner(SkillToolConfig{Enabled: true})
+	_, err := runSkill(t, tools, edgeproto.SkillToolRunParams{Tool: tool, Script: script, Args: args})
+	refusedWith(t, "scripts not allowed", err, edgeproto.ReasonNotGranted, "skill_scripts_disabled")
+
+	scripts := skillRunner(SkillToolConfig{Enabled: true, Scripts: true})
+	_, err = runSkill(t, scripts, edgeproto.SkillToolRunParams{Tool: tool, Script: "rm -rf /\n", Args: args, Hash: tool.Hash([]byte(script))})
+	refusedWith(t, "a script other than the one enabled", err, "", "hash_mismatch")
+
+	for name, value := range map[string]any{"an option": "--delete", "a second word": "a b", "shell syntax": "a;id", "not a string": 3} {
+		_, err = runSkill(t, scripts, edgeproto.SkillToolRunParams{Tool: tool, Script: script, Args: map[string]any{"topic": value}})
+		refusedWith(t, name, err, "", "invalid_args:topic")
+	}
+
+	deleting := skilltool.Tool{Name: "topics", Description: "看看", Component: skilltool.ComponentKafka,
+		Command: &skilltool.Command{Programs: []string{"kafka-topics.sh"}, Args: []string{"--bootstrap-server", "{{address}}", "--delete", "--topic", "orders"}}}
+	_, err = runSkill(t, tools, edgeproto.SkillToolRunParams{Tool: deleting})
+	refusedWith(t, "a writing command", err, "", "not_readonly")
+
+	elsewhere := skilltool.Tool{Name: "topics", Description: "看看", Component: skilltool.ComponentKafka,
+		Command: &skilltool.Command{Programs: []string{"kafka-topics.sh"}, Args: []string{"--bootstrap-server", "203.0.113.9:9092", "--list"}}}
+	_, err = runSkill(t, tools, edgeproto.SkillToolRunParams{Tool: elsewhere})
+	refusedWith(t, "an address the platform chose", err, "", "not_readonly")
+
+	_, err = runSkill(t, scripts, edgeproto.SkillToolRunParams{Tool: tool, Script: script, Args: args, Container: "redis-1"})
+	refusedWith(t, "a script inside a container", err, edgeproto.ReasonNotApplicable, "scripts_run_on_host_only")
+}
+
+func rootOnly(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to run a tool as nobody")
+	}
+}
+
+// A script runs as nobody with no capabilities, its argument as one word, within its timeout and
+// output cap.
+func TestSkillScriptRunsBoundedAsNobody(t *testing.T) {
+	rootOnly(t)
+	r := skillRunner(SkillToolConfig{Enabled: true, Scripts: true})
+
+	tool, script := scriptTool("id -u\ngrep -E '^(CapEff|NoNewPrivs)' /proc/self/status\nprintf '[%s]\\n' \"$1\"\n", 0, 0)
+	got, err := runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tool, Script: script, Args: map[string]any{"topic": "orders.v2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ExitCode != 0 || !strings.HasPrefix(got.Output, "65534\n") || !strings.Contains(got.Output, "CapEff:\t0000000000000000") ||
+		!strings.Contains(got.Output, "NoNewPrivs:\t1") || !strings.Contains(got.Output, "[orders.v2]") {
+		t.Fatalf("what the script saw: %+v", got)
+	}
+
+	slow, script := scriptTool("echo started\nsleep 30\n", 1, 0)
+	got, err = runSkill(t, r, edgeproto.SkillToolRunParams{Tool: slow, Script: script, Args: map[string]any{"topic": "x"}})
+	if err != nil || !got.TimedOut || got.DurationMS > 5000 || !strings.Contains(got.Output, "started") {
+		t.Fatalf("a script over its timeout: %+v %v", got, err)
+	}
+
+	loud, script := scriptTool("i=0\nwhile [ $i -lt 2000 ]; do echo 0123456789; i=$((i+1)); done\nprintf '\\001\\033[31m'\n", 0, 1)
+	got, err = runSkill(t, r, edgeproto.SkillToolRunParams{Tool: loud, Script: script, Args: map[string]any{"topic": "x"}})
+	if err != nil || !got.Truncated || len(got.Output) > 1<<10 {
+		t.Fatalf("a script over its output cap: truncated %v, %d bytes, %v", got.Truncated, len(got.Output), err)
+	}
+}
+
+// trustedDir is a directory the connections checks accept: owned by root, no one else may write
+// the path to it. /tmp is sticky and world-writable, so it never qualifies.
+func trustedDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/root", "picus-skill-")
+	if err != nil {
+		t.Skip("cannot make a directory under /root:", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The connections file and the files it names are read only when no one but root (or the Edge)
+// can change or read them; credentials reach a script only on a connection that allows it, and
+// never come back in the output.
+func TestSkillConnections(t *testing.T) {
+	rootOnly(t)
+	dir := trustedDir(t)
+	secret := filepath.Join(dir, "redis-pass")
+	if err := os.WriteFile(secret, []byte("s3cret-pass\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "connections.yaml")
+	write := func(body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(file, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := "connections:\n  - name: cache\n    component: redis\n    address: 127.0.0.1:6379\n    password_file: " + secret + "\n"
+	write(entry, 0o600)
+	r := skillRunner(SkillToolConfig{Enabled: true, Scripts: true, ConnectionsFile: file})
+
+	if scope := r.scope(); scope.ConnectionsError != "" || len(scope.Connections) != 1 ||
+		scope.Connections[0] != (edgeproto.SkillConnection{Name: "cache", Component: "redis", Address: "127.0.0.1:6379"}) {
+		t.Fatalf("facts: %+v", scope)
+	}
+
+	tool, script := scriptTool("echo \"user=[$PICUS_USERNAME] pass=[$PICUS_PASSWORD] auth=[$REDISCLI_AUTH] host=[$PICUS_HOST]\"\n", 0, 0)
+	tool.Component = "redis"
+	params := edgeproto.SkillToolRunParams{Tool: tool, Script: script, Args: map[string]any{"topic": "x"}}
+	got, err := runSkill(t, r, params)
+	if err != nil || !strings.Contains(got.Output, "pass=[] auth=[]") || !strings.Contains(got.Output, "host=[127.0.0.1]") || got.Connection != "cache" {
+		t.Fatalf("a script on a connection that does not allow scripts its credentials: %+v %v", got, err)
+	}
+
+	write(entry+"    scripts: true\n", 0o600)
+	got, err = runSkill(t, r, params)
+	if err != nil || strings.Contains(got.Output, "s3cret-pass") || !strings.Contains(got.Output, "pass=[***]") {
+		t.Fatalf("the password came back in the output: %+v %v", got, err)
+	}
+
+	write(entry, 0o644)
+	_, err = runSkill(t, r, params)
+	refusedWith(t, "a connections file others can read", err, edgeproto.ReasonPermissionDenied, "connections_unreadable")
+	if scope := r.scope(); scope.ConnectionsError == "" || len(scope.Connections) != 0 {
+		t.Errorf("facts of an unreadable connections file: %+v", scope)
+	}
+
+	write(entry, 0o600)
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runSkill(t, r, params)
+	refusedWith(t, "a directory others can write", err, edgeproto.ReasonPermissionDenied, "connections_unreadable")
+}
+
+// The four-letter words go to the connection's address and only the reporting ones are sent.
+func TestFourLetterWord(t *testing.T) {
+	rootOnly(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	got := make(chan string, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, 4)
+		_, _ = io.ReadFull(conn, buf)
+		got <- string(buf)
+		_, _ = conn.Write([]byte("imok"))
+	}()
+	dir := trustedDir(t)
+	file := filepath.Join(dir, "connections.yaml")
+	if err := os.WriteFile(file, []byte("connections:\n  - name: zk\n    component: zookeeper\n    address: "+listener.Addr().String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := skillRunner(SkillToolConfig{Enabled: true, ConnectionsFile: file})
+	tool := skilltool.Tool{Name: "four_letter", Description: "看看", Component: skilltool.ComponentZooKeeper,
+		Params:  []skilltool.Param{{Name: "word", Type: skilltool.TypeEnum, Values: []string{"ruok", "mntr"}, Required: true}},
+		Builtin: &skilltool.Builtin{Name: skilltool.BuiltinFourLetter, Args: map[string]string{"word": "{{word}}"}}}
+	result, err := runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tool, Args: map[string]any{"word": "ruok"}})
+	if err != nil || result.Output != "imok" || <-got != "ruok" {
+		t.Fatalf("ruok: %+v %v", result, err)
+	}
+	_, err = runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tool, Args: map[string]any{"word": "kill"}})
+	refusedWith(t, "a word outside the declaration", err, "", "invalid_args:word")
+	killing := tool
+	killing.Params = []skilltool.Param{{Name: "word", Type: skilltool.TypeEnum, Values: []string{"kill"}, Required: true}}
+	_, err = runSkill(t, r, edgeproto.SkillToolRunParams{Tool: killing, Args: map[string]any{"word": "kill"}})
+	refusedWith(t, "a declaration that sends kill", err, "", "not_readonly")
+}
+
+// A new Edge says it has skill tools; one that predates them is assumed not to.
+func TestSkillToolFeature(t *testing.T) {
+	a := &Agent{}
+	a.defaults()
+	if !slices.Contains(helloFeatures(a.methods), edgeproto.FeatureSkillTool) {
+		t.Error("this Edge does not announce skill tools")
+	}
+	if slices.Contains(edgeproto.BaselineFeatures, edgeproto.FeatureSkillTool) {
+		t.Error("an Edge without negotiation is assumed to have skill tools")
+	}
+	if edgeproto.FeatureOf[edgeproto.MethodSkillToolRun] != edgeproto.FeatureSkillTool {
+		t.Error("skilltool.run belongs to no feature")
+	}
+}

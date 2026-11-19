@@ -32,8 +32,8 @@ var (
 	}
 )
 
-// Check reads SKILL.md and checks references against the skill's other files.
-func (c Checker) Check(dir string, data []byte, files []string) (Package, []Finding) {
+// Check reads SKILL.md and checks references and tool declarations against the skill's other files.
+func (c Checker) Check(dir string, data []byte, files []string, read func(file string) ([]byte, error)) (Package, []Finding) {
 	if data == nil {
 		return Package{}, []Finding{finding("skill-md-missing", skillFile, "", 0)}
 	}
@@ -93,12 +93,9 @@ func (c Checker) Check(dir string, data []byte, files []string) (Package, []Find
 	for field := range meta.Extra {
 		add("unknown-field", field, field)
 	}
-	for _, file := range files {
-		if strings.HasPrefix(file, "scripts/") && file != "scripts/" {
-			findings = append(findings, finding("scripts-not-executed", file, "", 0))
-			break
-		}
-	}
+	tools, toolFindings := toolsOf(files, read)
+	pkg.Tools = tools
+	findings = append(findings, toolFindings...)
 
 	if body == "" {
 		add("body-empty", "")
@@ -428,11 +425,41 @@ var skillRules = map[string]rule{
 		"Picus 會保留頂層欄位 %q，但不會讀取它。若要讓 Picus 使用這項資訊，請填入對應的規範欄位或支援的 metadata 鍵。",
 		"Picus preserves the unrecognized top-level field %q without using it. Use a standard field or a supported metadata key if Picus needs the information.",
 	},
-	"scripts-not-executed": {
+	"tools-invalid": {
+		LevelError,
+		"tools.yaml 有误（%s）。请对照文档里的工具声明格式修正。",
+		"tools.yaml 有誤（%s）。請對照文件中的工具宣告格式修正。",
+		"tools.yaml is invalid (%s). Correct it using the tool declaration format in the documentation.",
+	},
+	"tool-param": {
+		LevelError,
+		"工具参数的声明有误（%s）。请对照文档里的工具声明格式修正。",
+		"工具參數的宣告有誤（%s）。請對照文件中的工具宣告格式修正。",
+		"The tool parameter declaration is invalid (%s). Correct it using the tool declaration format in the documentation.",
+	},
+	"tool-not-readonly": {
+		LevelError,
+		"工具没有通过只读检查（%s）。命令模板只能用所属组件允许的只读命令和选项；需要别的命令时改写成 scripts/ 里的脚本工具，由管理员审查后启用。",
+		"工具未通過唯讀檢查（%s）。命令範本只能使用所屬元件允許的唯讀命令和選項；需要其他命令時，請改寫成 scripts/ 內的指令稿工具，由管理員審查後啟用。",
+		"The tool failed the read-only check (%s). Command templates may use only the read-only commands and options allowed for their component. For other commands, rewrite the tool as a script in scripts/ for an administrator to review and enable.",
+	},
+	"tool-script-missing": {
+		LevelError,
+		"工具引用的脚本 %q 不在技能包里，或不是 64 KB 以内的 UTF-8 文本。请补上该文件或改正路径。",
+		"工具引用的指令稿 %q 不在技能套件中，或不是 64 KB 以內的 UTF-8 文字。請加入此檔案或修正路徑。",
+		"The tool's script %q is missing from the package or is not UTF-8 text within 64 KB. Include the file or correct its path.",
+	},
+	"tool-script-unsafe": {
 		LevelWarning,
-		"包里有 scripts/ 下的脚本。此版本的 Picus 只能把它们当参考读取，请把需要执行的操作写成正文里的步骤。",
-		"套件內有 scripts/ 下的指令稿。此版本的 Picus 只能讀取它們作為參考，請在內文寫出需要執行的步驟。",
-		"The package contains files under scripts/. This version of Picus can read them as references only. Put any required actions in the written instructions.",
+		"工具 %s 的脚本里有只读工具不该出现的写法（%s）。这个工具不能启用，请去掉这些写法。",
+		"工具 %s 的指令稿含有唯讀工具不應使用的寫法（%s）。這個工具無法啟用，請移除這些寫法。",
+		"The script for tool %s uses syntax disallowed in read-only tools (%s). Remove it before enabling the tool.",
+	},
+	"scripts-unreferenced": {
+		LevelWarning,
+		"scripts/ 下的 %q 没有被 tools.yaml 里的工具引用，不会被执行，只能当参考读取。",
+		"scripts/ 下的 %q 未被 tools.yaml 中的工具引用，因此不會執行，只能當作參考讀取。",
+		"No tool in tools.yaml references %q under scripts/. It is available to read as a reference.",
 	},
 	"overrides-builtin": {
 		LevelWarning,

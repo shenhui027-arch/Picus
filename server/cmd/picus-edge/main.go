@@ -38,6 +38,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == edge.FileHelperCommand {
 		os.Exit(edge.RunFileHelper(os.Stdin, os.Stdout))
 	}
+	if len(os.Args) > 1 && os.Args[1] == edge.ToolExecCommand {
+		if len(os.Args) < 5 || os.Args[2] != "--" {
+			fmt.Fprintln(os.Stderr, "tool-exec: expected --, an absolute program path and an invocation name")
+			os.Exit(126)
+		}
+		os.Exit(edge.RunToolExec(os.Args[3:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == edge.RestartHelperCommand {
 		fs := flag.NewFlagSet(edge.RestartHelperCommand, flag.ContinueOnError)
 		units := fs.String("action-units", "", "允许重启的服务单元，逗号分隔")
@@ -179,8 +186,11 @@ func run(args []string) int {
 	allowUpload := fs.Bool("terminal-allow-upload", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_UPLOAD") == "true", "允许在终端审批的时间窗内向这台机器上传文件，需要 --allow-terminal。文件以终端用户的身份写入，能写哪里由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_UPLOAD=true）")
 	allowDownload := fs.Bool("terminal-allow-download", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD") == "true", "允许在终端审批的时间窗内从这台机器下载文件，需要 --allow-terminal。文件以终端用户的身份读取，能读哪些由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD=true）")
 	collectContainers := fs.Bool("collect-containers", os.Getenv("PICUS_EDGE_COLLECT_CONTAINERS") == "true", "只读列出这台机器上的容器：名称、镜像、状态、启动时间、端口映射、所属 Pod；不启停容器，不读日志和环境变量。需要 Edge 能连容器运行时的本地套接字，而能连这个套接字的进程在多数运行时上等同于拥有该运行时的全部权限。默认不采集（环境变量 PICUS_EDGE_COLLECT_CONTAINERS=true）")
+	allowSkillTools := fs.Bool("allow-skill-tools", os.Getenv("PICUS_EDGE_ALLOW_SKILL_TOOLS") == "true", "允许调查时执行技能自带的只读工具：限本机 Edge 的只读策略允许的命令和内置操作，以低权限、限时、限输出执行。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_TOOLS=true）")
+	allowSkillScripts := fs.Bool("allow-skill-scripts", os.Getenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS") == "true", "另外允许技能自带的 shell 脚本工具，需要 --allow-skill-tools。脚本由平台下发并由平台管理员审查，Edge 无法证明脚本只读。平台失陷后可在主机上以 nobody 身份执行任意脚本。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_SCRIPTS=true）")
+	skillConnections := fs.String("skill-connections", envOr("PICUS_EDGE_SKILL_CONNECTIONS", "/etc/picus-edge/connections.yaml"), "组件连接配置文件，地址和凭据由本机提供，连接清单上报名称、组件和地址（环境变量 PICUS_EDGE_SKILL_CONNECTIONS）")
 	containerSocket := fs.String("container-socket", os.Getenv("PICUS_EDGE_CONTAINER_SOCKET"), "容器运行时套接字的绝对路径，需要 --collect-containers；默认依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置（环境变量 PICUS_EDGE_CONTAINER_SOCKET）")
-	runAs := fs.String("run-as", "", "以 root 启动后立即切换到这个系统用户，只保留启动时被授予的能力（不开终端时连 CAP_SETUID、CAP_SETGID 也交出）；供不支持 AmbientCapabilities 的 systemd（229 以前）使用，安装脚本会自动加上")
+	runAs := fs.String("run-as", "", "以 root 启动后立即切换到这个系统用户，只保留启动时被授予的能力（终端和技能工具均关闭时，也交出 CAP_SETUID、CAP_SETGID）；供不支持 AmbientCapabilities 的 systemd（229 以前）使用，安装脚本会自动加上")
 	maxFileDefault, ok1 := envInt("PICUS_EDGE_TERMINAL_MAX_FILE_MB", edgeproto.FileDefaultMaxFile>>20)
 	maxWindowDefault, ok2 := envInt("PICUS_EDGE_TERMINAL_MAX_WINDOW_MB", edgeproto.FileDefaultMaxAll>>20)
 	maxFileMB := fs.Int64("terminal-max-file-mb", maxFileDefault, "上传或下载的单个文件最大多少 MB（环境变量 PICUS_EDGE_TERMINAL_MAX_FILE_MB）")
@@ -201,6 +211,10 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "--container-socket 必须是绝对路径，并且要同时给出 --collect-containers")
 		return exitUsage
 	}
+	if *allowSkillScripts && !*allowSkillTools {
+		fmt.Fprintln(os.Stderr, "--allow-skill-scripts 需要同时给出 --allow-skill-tools")
+		return exitUsage
+	}
 	if *actionHelper != "" && !filepath.IsAbs(*actionHelper) {
 		fmt.Fprintln(os.Stderr, "--action-helper 必须是绝对路径")
 		return exitUsage
@@ -211,7 +225,7 @@ func run(args []string) int {
 	if cmd == "run" {
 		// First of all: nothing below may run as root.
 		if *runAs != "" {
-			if err := edge.RunAs(*runAs, *allowTerminal); err != nil {
+			if err := edge.RunAs(*runAs, *allowTerminal || *allowSkillTools); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return exitFailure
 			}
@@ -338,7 +352,8 @@ func run(args []string) int {
 	}
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
-		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure, StateDir: *stateDir}
+		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure, StateDir: *stateDir,
+		SkillTools: edge.SkillToolConfig{Enabled: *allowSkillTools, Scripts: *allowSkillScripts, ConnectionsFile: *skillConnections}}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,

@@ -35,8 +35,8 @@ func TestCapabilitiesOfSamples(t *testing.T) {
 	} {
 		t.Run(sample, func(t *testing.T) {
 			got := sampleCapabilities(t, sample, nil)
-			if len(got) != 12 {
-				t.Errorf("%d capabilities, want 12", len(got))
+			if len(got) != 14 {
+				t.Errorf("%d capabilities, want 14", len(got))
 			}
 			// An observer not started yet is reported unavailable, not left out.
 			if c := got[edgeproto.CapRestartsContainers]; c.Granted && c.State != edgeproto.StateUnavailable {

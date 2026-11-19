@@ -128,6 +128,9 @@ type HostFacts struct {
 	// Containers says whether the owner turned container collection on (--collect-containers) and
 	// what answers on the socket; nil from an Edge too old to report it.
 	Containers *ContainerScope `json:"containers,omitempty"`
+	// SkillTools is the owner's grant for skill tools and the available connections, without secrets.
+	// It is nil from an Edge too old to report it.
+	SkillTools *SkillToolScope `json:"skill_tools,omitempty"`
 	// Capabilities and Host are empty or nil from an older Edge that does not report them.
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	Host         *HostSummary `json:"host,omitempty"`

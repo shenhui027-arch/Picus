@@ -32,7 +32,9 @@
     "clearFilters": "Clear filters",
     "view": "View skill: {{name}}",
     "usedTimes_one": "Used {{count}} time",
-    "usedTimes_other": "Used {{count}} times"
+    "usedTimes_other": "Used {{count}} times",
+    "toolCount_one": "{{count}} tool",
+    "toolCount_other": "{{count}} tools"
   },
   "source": {
     "builtin": "Built-in",
@@ -72,6 +74,65 @@
     "removeTitle": "Delete \"{{name}}\"?",
     "removeText": "This can't be undone.",
     "removeConfirm": "Delete"
+  },
+  "tools": {
+    "heading": "Bundled tools",
+    "kind": {
+      "command": "Command",
+      "script": "Script",
+      "builtin": "Built-in"
+    },
+    "stale": "Content changed",
+    "blocked": "Failed read-only check",
+    "checks": "Read-only check",
+    "line": "Line {{n}}",
+    "rule": {
+      "privilege": "Privilege escalation",
+      "file-remove": "File deletion",
+      "file-write": "File write",
+      "process": "Stop process or service",
+      "package": "Install or remove packages",
+      "remote-code": "Remote code execution",
+      "network-write": "Outbound write request",
+      "kafka-write": "Kafka write",
+      "zookeeper-write": "ZooKeeper write",
+      "redis-write": "Redis write",
+      "sql-write": "SQL write",
+      "container-write": "Container or cluster write"
+    },
+    "changed": "The content just changed and was refreshed. Review it again before enabling.",
+    "enableNamed": "Enable tool {{name}}",
+    "confirmScriptTitle": "Enable script tool {{name}}",
+    "confirmScriptBody": "This script runs with low privileges on the target host. Read the full script first.",
+    "confirmEnable": "Enable",
+    "enabling": "Enabling",
+    "content": "Tool content",
+    "runtime": {
+      "process": "Host process",
+      "container": "Container",
+      "pod": "Pod"
+    },
+    "params": "Parameters",
+    "required": "Required",
+    "timeout": "Timeout {{n}} s",
+    "output": "Max output {{n}} KB",
+    "lastRun": "Last called {{time}}",
+    "runs": "Recent calls",
+    "runStatus": {
+      "ok": "OK",
+      "failed": "Failed",
+      "timeout": "Timed out",
+      "refused": "Not run",
+      "unknown": "No answer"
+    },
+    "refused": {
+      "notGranted": "Not granted on host",
+      "edgeOutdated": "Edge version unsupported",
+      "offline": "Host offline",
+      "busy": "Host busy",
+      "config": "Host configuration unavailable",
+      "notApplicable": "Not applicable"
+    }
   },
   "editor": {
     "newTitle": "New skill",
@@ -127,6 +188,9 @@
     "no_user_dir": "No user skill directory is configured on the server, so skills can't be saved.",
     "upload_too_large": "The skill archive must not exceed {{max_mb}} MB",
     "not_zip": "Choose a .zip skill archive",
-    "cross_site_refused": "Cross-site uploads are not allowed; upload from the console"
+    "cross_site_refused": "Cross-site uploads are not allowed; upload from the console",
+    "tool_not_found": "Tool not found",
+    "tool_changed": "This tool's content just changed. Refresh and review it before trying again.",
+    "tool_unsafe": "This script failed the read-only check and can't be enabled"
   }
 }

@@ -1,0 +1,71 @@
+version: 1
+tools:
+  - name: consumer_group_describe
+    title: 消费组明细
+    title.zh-TW: 消費群組明細
+    title.en: Consumer group detail
+    description: >-
+      列出一个消费组每个分区的当前位点、最新位点、积压，以及是哪个成员（客户端 ID、主机）在消费。
+      指标只有积压数，看不出积压落在哪个成员、哪些分区没有人消费时用。
+    component: kafka
+    timeout_seconds: 30
+    params:
+      - name: group
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,200}$"
+        required: true
+        description: 消费组名
+    command:
+      programs: [kafka-consumer-groups.sh, kafka-consumer-groups]
+      args: ["--bootstrap-server", "{{address}}", "--describe", "--group", "{{group}}"]
+
+  - name: consumer_group_state
+    title: 消费组状态
+    title.zh-TW: 消費群組狀態
+    title.en: Consumer group state
+    description: >-
+      返回一个消费组的状态（Stable、PreparingRebalance、CompletingRebalance、Empty、Dead）、协调者 broker 和成员数。
+      怀疑消费组在反复重平衡，或成员数指标缺失时用。
+    component: kafka
+    timeout_seconds: 30
+    params:
+      - name: group
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,200}$"
+        required: true
+        description: 消费组名
+    command:
+      programs: [kafka-consumer-groups.sh, kafka-consumer-groups]
+      args: ["--bootstrap-server", "{{address}}", "--describe", "--group", "{{group}}", "--state"]
+
+  - name: topic_describe
+    title: 主题分区状态
+    title.zh-TW: 主題分割區狀態
+    title.en: Topic partitions
+    description: >-
+      列出一个主题每个分区的 leader、副本所在的 broker 和 ISR。
+      指标只有副本数量，要知道缺的是哪个 broker 上的副本、leader 落在哪里时用。
+    component: kafka
+    timeout_seconds: 30
+    params:
+      - name: topic
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,249}$"
+        required: true
+        description: 主题名
+    command:
+      programs: [kafka-topics.sh, kafka-topics]
+      args: ["--bootstrap-server", "{{address}}", "--describe", "--topic", "{{topic}}"]
+
+  - name: under_replicated_partitions
+    title: 副本不足的分区
+    title.zh-TW: 副本不足的分割區
+    title.en: Under-replicated partitions
+    description: >-
+      列出全集群当前副本不足的分区，以及各自的 leader、副本和 ISR；没有时返回为空。
+      指标显示有副本不足，要知道是哪些主题的哪些分区、缺哪个 broker 时用。
+    component: kafka
+    timeout_seconds: 30
+    command:
+      programs: [kafka-topics.sh, kafka-topics]
+      args: ["--bootstrap-server", "{{address}}", "--describe", "--under-replicated-partitions"]

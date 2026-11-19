@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -249,6 +250,15 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 				delete(prefetch, name)
 				calls = []Call{c}
 			}
+			// A skill tool is recorded once per host: a call that differs only in a number (a row limit)
+			// is answered by that recording.
+			if len(calls) == 0 && name == "run_skill_tool" {
+				if c, ok := sameSkillTool(recorded[name], args); ok {
+					approximated = append(approximated, name+" "+k.args)
+					calls = []Call{c}
+					k.args = "tool~" + canonical(c.Args)
+				}
+			}
 			// The nearest recorded call answers as it was: its content says over what window, and the
 			// product parses some contents, so nothing is put in front of it.
 			if len(calls) == 0 {
@@ -346,4 +356,41 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 			return slices.Clone(approximated)
 		},
 	}
+}
+
+// sameSkillTool finds the recorded call of the same skill tool on the same host: skill, tool, host
+// (whatever its case), container, connection and every argument that is not a number are equal.
+func sameSkillTool(recorded []Call, args json.RawMessage) (Call, bool) {
+	type call struct {
+		Skill      string         `json:"skill"`
+		Tool       string         `json:"tool"`
+		Host       string         `json:"host"`
+		Container  string         `json:"container"`
+		Connection string         `json:"connection"`
+		Args       map[string]any `json:"args"`
+	}
+	words := func(c call) map[string]any {
+		out := map[string]any{}
+		for name, value := range c.Args {
+			if _, number := value.(float64); !number {
+				out[name] = value
+			}
+		}
+		return out
+	}
+	var want call
+	if json.Unmarshal(args, &want) != nil {
+		return Call{}, false
+	}
+	for _, c := range recorded {
+		var have call
+		if json.Unmarshal(c.Args, &have) != nil {
+			continue
+		}
+		if have.Skill == want.Skill && have.Tool == want.Tool && strings.EqualFold(have.Host, want.Host) &&
+			have.Container == want.Container && have.Connection == want.Connection && reflect.DeepEqual(words(have), words(want)) {
+			return c, true
+		}
+	}
+	return Call{}, false
 }

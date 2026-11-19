@@ -31,7 +31,8 @@
     "noMatch": "沒有符合條件的技能",
     "clearFilters": "清除篩選",
     "view": "檢視技能：{{name}}",
-    "usedTimes_other": "用過 {{count}} 次"
+    "usedTimes_other": "用過 {{count}} 次",
+    "toolCount_other": "{{count}} 個工具"
   },
   "source": {
     "builtin": "內建",
@@ -71,6 +72,65 @@
     "removeTitle": "刪除「{{name}}」？",
     "removeText": "刪除後不能恢復。",
     "removeConfirm": "刪除"
+  },
+  "tools": {
+    "heading": "自帶工具",
+    "kind": {
+      "command": "命令",
+      "script": "指令碼",
+      "builtin": "內建"
+    },
+    "stale": "內容已變更",
+    "blocked": "未通過只讀檢查",
+    "checks": "只讀檢查",
+    "line": "第 {{n}} 行",
+    "rule": {
+      "privilege": "提權",
+      "file-remove": "刪除檔案",
+      "file-write": "寫檔案",
+      "process": "停程序或服務",
+      "package": "裝卸軟體",
+      "remote-code": "執行外來程式碼",
+      "network-write": "向外發寫請求",
+      "kafka-write": "Kafka 寫操作",
+      "zookeeper-write": "ZooKeeper 寫操作",
+      "redis-write": "Redis 寫操作",
+      "sql-write": "SQL 寫操作",
+      "container-write": "容器或叢集寫操作"
+    },
+    "changed": "內容剛剛變了，已重新整理，請重新檢視後再啟用",
+    "enableNamed": "啟用工具 {{name}}",
+    "confirmScriptTitle": "啟用指令碼工具 {{name}}",
+    "confirmScriptBody": "指令碼會在目標主機上以低權限執行，請先看完指令碼全文。",
+    "confirmEnable": "啟用",
+    "enabling": "正在啟用",
+    "content": "工具內容",
+    "runtime": {
+      "process": "主機程序",
+      "container": "容器",
+      "pod": "Pod"
+    },
+    "params": "引數",
+    "required": "必填",
+    "timeout": "超時 {{n}} 秒",
+    "output": "輸出上限 {{n}} KB",
+    "lastRun": "最近呼叫 {{time}}",
+    "runs": "最近呼叫",
+    "runStatus": {
+      "ok": "成功",
+      "failed": "失敗",
+      "timeout": "超時",
+      "refused": "未執行",
+      "unknown": "結果未知"
+    },
+    "refused": {
+      "notGranted": "主機未授權",
+      "edgeOutdated": "Edge 版本不支援",
+      "offline": "主機不線上",
+      "busy": "主機正忙",
+      "config": "主機配置不可用",
+      "notApplicable": "不適用"
+    }
   },
   "editor": {
     "newTitle": "新建技能",
@@ -126,6 +186,9 @@
     "no_user_dir": "伺服器未配置使用者技能目錄，無法儲存技能",
     "upload_too_large": "技能壓縮包不能超過 {{max_mb}} MB",
     "not_zip": "請選擇 .zip 格式的技能包",
-    "cross_site_refused": "請求來源不被接受，請從控制台頁面上傳"
+    "cross_site_refused": "請求來源不被接受，請從控制台頁面上傳",
+    "tool_not_found": "工具不存在",
+    "tool_changed": "工具內容剛剛變了，請重新整理後重新檢視再操作",
+    "tool_unsafe": "指令碼未通過只讀檢查，不能啟用"
   }
 }

@@ -1,0 +1,53 @@
+version: 1
+tools:
+  - name: info
+    title: INFO
+    description: >-
+      返回 Redis 实例 INFO 的一段：replication 是主从角色、链路状态和复制偏移；memory 是内存与碎片；
+      clients 是连接数和阻塞的客户端；persistence 是 RDB / AOF 的状态和最近一次结果；stats 是命中率、
+      淘汰和拒绝连接的计数；keyspace 是各库的键数。没有接 redis_exporter，或要核对实例自己此刻的值时用。
+    component: redis
+    timeout_seconds: 10
+    params:
+      - name: section
+        type: enum
+        values: [server, clients, memory, persistence, stats, replication, cpu, keyspace, commandstats]
+        required: true
+        description: INFO 的段名
+    command:
+      programs: [redis-cli]
+      args: ["INFO", "{{section}}"]
+
+  - name: slowlog
+    title: 慢日志
+    title.zh-TW: 慢日誌
+    title.en: Slow log
+    description: >-
+      返回最近的慢命令：发生时间、耗时（微秒）、命令和参数、客户端地址。
+      指标只有慢日志条数，要知道是哪条命令、哪个客户端慢时用。
+    component: redis
+    timeout_seconds: 10
+    params:
+      - name: count
+        type: int
+        min: 1
+        max: 64
+        default: "10"
+        description: 返回最近多少条
+    command:
+      programs: [redis-cli]
+      args: ["SLOWLOG", "GET", "{{count}}"]
+
+  - name: client_list
+    title: 当前连接
+    title.zh-TW: 目前連線
+    title.en: Client list
+    description: >-
+      列出当前每个连接的地址、存活和空闲时间、所在库、正在执行的命令、输出缓冲占用。
+      连接数打满、输出缓冲占内存，要找出是哪个客户端时用。连接很多时输出会被截断。
+    component: redis
+    timeout_seconds: 10
+    max_output_kb: 128
+    command:
+      programs: [redis-cli]
+      args: ["CLIENT", "LIST"]

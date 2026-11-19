@@ -31,7 +31,8 @@
     "noMatch": "没有符合条件的技能",
     "clearFilters": "清除筛选",
     "view": "查看技能：{{name}}",
-    "usedTimes_other": "用过 {{count}} 次"
+    "usedTimes_other": "用过 {{count}} 次",
+    "toolCount_other": "{{count}} 个工具"
   },
   "source": {
     "builtin": "内置",
@@ -71,6 +72,65 @@
     "removeTitle": "删除「{{name}}」？",
     "removeText": "删除后不能恢复。",
     "removeConfirm": "删除"
+  },
+  "tools": {
+    "heading": "自带工具",
+    "kind": {
+      "command": "命令",
+      "script": "脚本",
+      "builtin": "内置"
+    },
+    "stale": "内容已变更",
+    "blocked": "未通过只读检查",
+    "checks": "只读检查",
+    "line": "第 {{n}} 行",
+    "rule": {
+      "privilege": "提权",
+      "file-remove": "删除文件",
+      "file-write": "写文件",
+      "process": "停进程或服务",
+      "package": "装卸软件",
+      "remote-code": "执行外来代码",
+      "network-write": "向外发写请求",
+      "kafka-write": "Kafka 写操作",
+      "zookeeper-write": "ZooKeeper 写操作",
+      "redis-write": "Redis 写操作",
+      "sql-write": "SQL 写操作",
+      "container-write": "容器或集群写操作"
+    },
+    "changed": "内容刚刚变了，已刷新，请重新查看后再启用",
+    "enableNamed": "启用工具 {{name}}",
+    "confirmScriptTitle": "启用脚本工具 {{name}}",
+    "confirmScriptBody": "脚本会在目标主机上以低权限执行，请先看完脚本全文。",
+    "confirmEnable": "启用",
+    "enabling": "正在启用",
+    "content": "工具内容",
+    "runtime": {
+      "process": "主机进程",
+      "container": "容器",
+      "pod": "Pod"
+    },
+    "params": "参数",
+    "required": "必填",
+    "timeout": "超时 {{n}} 秒",
+    "output": "输出上限 {{n}} KB",
+    "lastRun": "最近调用 {{time}}",
+    "runs": "最近调用",
+    "runStatus": {
+      "ok": "成功",
+      "failed": "失败",
+      "timeout": "超时",
+      "refused": "未执行",
+      "unknown": "结果未知"
+    },
+    "refused": {
+      "notGranted": "主机未授权",
+      "edgeOutdated": "Edge 版本不支持",
+      "offline": "主机不在线",
+      "busy": "主机正忙",
+      "config": "主机配置不可用",
+      "notApplicable": "不适用"
+    }
   },
   "editor": {
     "newTitle": "新建技能",
@@ -126,6 +186,9 @@
     "no_user_dir": "服务器未配置用户技能目录，无法保存技能",
     "upload_too_large": "技能压缩包不能超过 {{max_mb}} MB",
     "not_zip": "请选择 .zip 格式的技能包",
-    "cross_site_refused": "请求来源不被接受，请从控制台页面上传"
+    "cross_site_refused": "请求来源不被接受，请从控制台页面上传",
+    "tool_not_found": "工具不存在",
+    "tool_changed": "工具内容刚刚变了，请刷新后重新查看再操作",
+    "tool_unsafe": "脚本未通过只读检查，不能启用"
   }
 }

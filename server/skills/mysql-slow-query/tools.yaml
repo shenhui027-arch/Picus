@@ -1,0 +1,47 @@
+version: 1
+tools:
+  - name: processlist
+    title: 当前会话
+    title.zh-TW: 目前工作階段
+    title.en: Process list
+    description: >-
+      列出当前不在休眠的会话：用户、来源、库、命令、已运行秒数、状态和语句的前 200 个字符，
+      按运行时间从长到短。指标显示慢查询或活跃线程数上升，要知道此刻是哪些语句在跑、卡在什么状态时用。
+    component: mysql
+    timeout_seconds: 15
+    params:
+      - name: limit
+        type: int
+        min: 1
+        max: 100
+        default: "30"
+        description: 最多返回多少行
+    command:
+      programs: [mysql, mariadb]
+      args:
+        - "--table"
+        - "-e"
+        - "SELECT id, user, host, db, command, time, state, left(info, 200) AS info FROM information_schema.processlist WHERE command <> 'Sleep' ORDER BY time DESC LIMIT {{limit}}"
+
+  - name: lock_waits
+    title: 锁等待
+    title.zh-TW: 鎖等待
+    title.en: Lock waits
+    description: >-
+      列出 InnoDB 当前的行锁等待：等了多久、锁在哪张表、等待方和持有方的会话号与语句的前 200 个字符。
+      指标显示行锁等待上升，要知道是谁挡住了谁时用。没有锁等待时返回为空。需要 sys 库（5.7 及以上）。
+    component: mysql
+    timeout_seconds: 15
+    params:
+      - name: limit
+        type: int
+        min: 1
+        max: 50
+        default: "20"
+        description: 最多返回多少行
+    command:
+      programs: [mysql, mariadb]
+      args:
+        - "--vertical"
+        - "-e"
+        - "SELECT wait_started, wait_age, locked_table, locked_type, waiting_pid, left(waiting_query, 200) AS waiting_query, blocking_pid, left(blocking_query, 200) AS blocking_query FROM sys.innodb_lock_waits ORDER BY wait_started LIMIT {{limit}}"

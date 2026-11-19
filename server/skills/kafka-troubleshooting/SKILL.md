@@ -13,7 +13,7 @@ metadata:
 ## 适用场景
 告警或用户反馈 Kafka broker 数量减少、controller 切换、出现离线分区或副本不足、消费组积压、生产或消费请求变慢、数据盘空间不足。
 
-证据只取 Prometheus 里已有的指标和 Loki 里已有的日志。常见来源有两类，指标名随版本和采集配置不同，先发现再查：
+证据先取 Prometheus 里已有的指标和 Loki 里已有的日志；指标答不了的，用本技能的自带工具到 broker 上查（见「自带工具」）。常见来源有两类，指标名随版本和采集配置不同，先发现再查：
 - kafka_exporter（集群外看到的视图）：`kafka_brokers`、`kafka_topic_partition_*`、`kafka_consumergroup_*`。
 - broker 上的 JMX exporter（broker 自己的视图）：`kafka_controller_*`、`kafka_server_*`、`kafka_network_*`、`kafka_log_*`。名字由 exporter 的规则配置决定，常见规则会去掉 `PerSec` 并把计数器写成 `_total`、把 `Percent` 写成 `_percent`，下文只写最常见的一种。
 
@@ -47,6 +47,14 @@ metadata:
    - 保留是否在清理：`kafka_topic_partition_oldest_offset` 长时间不前进，说明没有旧数据被删除。压缩主题（cleanup.policy=compact）和当前分段尚未滚动时也是这样，这两种要先排除，主题配置需人工确认。
    - 日志目录下线查 `kafka_log_logmanager_offlinelogdirectorycount`。
    - 主题的保留时间和保留大小配置没有指标，需人工确认。
+
+## 自带工具
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填 broker 所在的主机（跑在容器里时再给 `container`）：
+- 第 4 步积压只落在个别分区，或成员数没有变而消费速率下降：用 `consumer_group_describe` 看每个分区由哪个成员消费、哪些分区没有成员；怀疑反复重平衡时用 `consumer_group_state` 看消费组状态。
+- 第 3 步要知道缺的是哪个 broker 上的副本：先用 `under_replicated_partitions` 列出全部副本不足的分区，再对具体主题用 `topic_describe` 看 leader、副本和 ISR。
+- 现场没有 kafka_exporter 或 JMX 指标时，用这几个工具代替第 3、4 步里对应的查询。
+
+工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读，改不了任何东西；处置仍然交给人。
 
 ## 判断依据
 - broker 数减少、同一时间副本不足的分区数上升、controller 未变或随即切换到别的 broker：根因是那一个 broker 不可用，副本不足和 ISR 收缩是结果。被停止还是异常退出以重启记录为准。

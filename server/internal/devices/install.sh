@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
-#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]]
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]] [--allow-skill-tools [--allow-skill-scripts]]
 # Omit --token when reinstalling an enrolled Edge. To upgrade the binary and keep the existing settings:
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --upgrade [--insecure]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
@@ -20,6 +20,9 @@
 # container runtime's socket (--container-socket, or the first of the usual places that exists). The
 # Edge joins the socket's group to reach it, and whoever can use that socket can usually do anything
 # the runtime can (for Docker, that amounts to root).
+# --allow-skill-tools (off by default) grants policy-checked commands and built-in read-only tools.
+# --allow-skill-scripts requires --allow-skill-tools and trusts scripts approved on the platform.
+# Local connection settings may be placed in /etc/picus-edge/connections.yaml with mode 0600.
 # Restart records: the Edge follows the system journal to record every time a service goes down and
 # is brought back, so it joins the systemd-journal group when there is one (journal readers see the
 # logs of every service). --restart-hooks <list> (off by default; units, a trailing *, or "all")
@@ -59,6 +62,8 @@ TERMINAL_DOWNLOAD=""
 TERMINAL_MAX_FILE_MB=""
 TERMINAL_MAX_WINDOW_MB=""
 COLLECT_CONTAINERS=""
+ALLOW_SKILL_TOOLS=""
+ALLOW_SKILL_SCRIPTS=""
 CONTAINER_SOCKET=""
 RESTART_HOOKS=""
 while [ $# -gt 0 ]; do
@@ -84,6 +89,8 @@ while [ $# -gt 0 ]; do
     --terminal-max-file-mb) [ $# -ge 2 ] || { echo "--terminal-max-file-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_FILE_MB="$2"; shift 2 ;;
     --terminal-max-window-mb) [ $# -ge 2 ] || { echo "--terminal-max-window-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_WINDOW_MB="$2"; shift 2 ;;
     --collect-containers) COLLECT_CONTAINERS=1; shift ;;
+    --allow-skill-tools) ALLOW_SKILL_TOOLS=1; shift ;;
+    --allow-skill-scripts) ALLOW_SKILL_SCRIPTS=1; shift ;;
     --container-socket) [ $# -ge 2 ] || { echo "--container-socket 需要一个参数" >&2; exit 2; }; CONTAINER_SOCKET="$2"; shift 2 ;;
     --restart-hooks) [ $# -ge 2 ] || { echo "--restart-hooks 需要一个参数" >&2; exit 2; }; RESTART_HOOKS="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
@@ -114,6 +121,10 @@ for mb in "$TERMINAL_MAX_FILE_MB" "$TERMINAL_MAX_WINDOW_MB"; do
 done
 if [ -n "$CONTAINER_SOCKET" ] && [ -z "$COLLECT_CONTAINERS" ]; then
   echo "--container-socket 需要同时指定 --collect-containers。" >&2
+  exit 2
+fi
+if [ -n "$ALLOW_SKILL_SCRIPTS" ] && [ -z "$ALLOW_SKILL_TOOLS" ]; then
+  echo "--allow-skill-scripts 需要同时指定 --allow-skill-tools。" >&2
   exit 2
 fi
 if [ -n "$ALLOW_TERMINAL" ] && [ -z "$TERMINAL_USER" ]; then
@@ -439,6 +450,7 @@ EOF
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
   fi
   install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
+  install -d -m 0755 -o root -g root /etc/picus-edge
 
   # The token is spent here and never written to disk; the service starts from the stored credential.
   if [ -f "$STATE/credential.json" ]; then
@@ -753,6 +765,23 @@ SupplementaryGroups=$CONTAINER_GROUP
     CONTAINERS_NOTE="容器采集已开启：picus-edge 加入了套接字 $CONTAINER_SOCKET 的属组 $CONTAINER_GROUP，能使用这个套接字的进程通常拥有容器运行时的全部权限（Docker 即等同 root）。要关闭，不带 --collect-containers 重新运行安装脚本。"
   fi
 
+  SKILL_TOOLS_NOTE=""
+  if [ -n "$ALLOW_SKILL_TOOLS" ]; then
+    EXEC_ARGS="$EXEC_ARGS --allow-skill-tools"
+    # Host skill tools run as nobody: SETUID and SETGID switch users, KILL ends the process group.
+    if [ -z "$ALLOW_TERMINAL" ]; then
+      CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
+      CAPS_COMMENT="${CAPS_COMMENT}# Skill tools: CAP_SETUID and CAP_SETGID start host tools as nobody, CAP_KILL ends the process group at timeout.
+"
+    fi
+    SKILL_SCRIPTS_STATE=未开启
+    if [ -n "$ALLOW_SKILL_SCRIPTS" ]; then
+      EXEC_ARGS="$EXEC_ARGS --allow-skill-scripts"
+      SKILL_SCRIPTS_STATE=已授权
+    fi
+    SKILL_TOOLS_NOTE="技能工具已开启，脚本$SKILL_SCRIPTS_STATE。主机上的命令和脚本以 nobody 身份执行；组件连接在 /etc/picus-edge/connections.yaml 里登记（属主 root，权限 600）。"
+  fi
+
   LIMITS=""
   TERMINAL_NOTE=""
   if [ -n "$ALLOW_TERMINAL" ]; then
@@ -1023,6 +1052,7 @@ start_selftest() {
   echo "picus-edge 持有 CAP_SYS_PTRACE 和 CAP_DAC_READ_SEARCH，用来识别监听端口属于哪个进程（含容器里的进程），从而识别数据库与中间件；能控制这个进程的人可以读任意文件、查看任意进程，它启动的程序都不持有这两项能力。"
   [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
   [ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"
+  [ -z "$SKILL_TOOLS_NOTE" ] || printf '%s\n' "$SKILL_TOOLS_NOTE"
   [ -z "$RESTART_NOTE" ] || printf '%s\n' "$RESTART_NOTE"
 }
 

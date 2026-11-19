@@ -13,13 +13,15 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"picus/internal/skilltool"
 )
 
 // unpack checks an uploaded archive and writes its files into dest, an empty directory. The
 // archive holds one skill: SKILL.md at its root, or everything inside one top-level directory,
 // which is dropped. It answers the files written (slash-separated paths relative to dest, sorted,
-// SKILL.md included). With findings nothing usable was written and the caller removes dest; err is
-// for failures of the disk, not of the archive.
+// SKILL.md included). Findings accompanied by files are binary scripts to report if the manifest
+// checks pass. With other findings the caller removes dest. err is for disk failures.
 func unpack(data []byte, dest string) (files []string, findings []Finding, err error) {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -41,6 +43,9 @@ func unpack(data []byte, dest string) (files []string, findings []Finding, err e
 	}
 	defer root.Close()
 
+	hasManifest := slices.ContainsFunc(entries, func(entry *zip.File) bool {
+		return strings.TrimPrefix(entry.Name, prefix) == skilltool.File
+	})
 	files = make([]string, 0, len(entries))
 	total := 0
 	for _, entry := range entries {
@@ -56,8 +61,14 @@ func unpack(data []byte, dest string) (files []string, findings []Finding, err e
 		if err != nil {
 			return nil, []Finding{finding("zip-invalid", name, "", 0)}, nil
 		}
-		if (!utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0) && !allowsSkillZipBinary(name) {
-			return nil, []Finding{finding("zip-binary", name, "", 0, name)}, nil
+		if name != skilltool.File && (!utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0) &&
+			!allowsSkillZipBinary(name) {
+			binary := finding("zip-binary", name, "", 0, name)
+			if !hasManifest || !strings.HasPrefix(name, "scripts/") {
+				return nil, []Finding{binary}, nil
+			}
+			// Let the declaration checker report an invalid script referenced by a tool.
+			findings = append(findings, binary)
 		}
 		if err := writeSkillZipFile(root, name, content); err != nil {
 			return nil, nil, err
@@ -65,7 +76,7 @@ func unpack(data []byte, dest string) (files []string, findings []Finding, err e
 		files = append(files, name)
 	}
 	slices.Sort(files)
-	return files, nil, nil
+	return files, findings, nil
 }
 
 func checkSkillZip(entries []*zip.File) (files []*zip.File, prefix string, findings []Finding) {

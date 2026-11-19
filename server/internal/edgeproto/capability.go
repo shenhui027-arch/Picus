@@ -35,6 +35,8 @@ const (
 	CapInspect            = "inspect"
 	CapKube               = "kube"
 	CapContainers         = "containers"
+	CapSkillTool          = "skilltool"
+	CapSkillScripts       = "skilltool.scripts"
 	CapRestartsSystemd    = "restarts.systemd"
 	CapRestartsContainers = "restarts.containers"
 	CapRestartsProcesses  = "restarts.processes"

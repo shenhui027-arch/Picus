@@ -193,7 +193,14 @@
       "socket": "容器執行時套接字",
       "socketHint": "留空時依次查詢 Docker、Podman、containerd、k3s、CRI-O 的常見位置。",
       "socketPlaceholder": "自動查詢",
-      "socketFormat": "需填寫規範的絕對路徑"
+      "socketFormat": "需填寫規範的絕對路徑",
+      "skillTools": "技能工具",
+      "skillToolsShort": "技能工具",
+      "skillToolsHint": "允許調查時在這台機器上執行技能自帶的唯讀工具",
+      "skillScripts": "指令碼類技能工具",
+      "skillScriptsShort": "指令碼類技能工具",
+      "skillScriptsHint": "另外允許技能自帶的 shell 指令碼；指令碼經平台管理員檢視後啟用，以低權限執行",
+      "skillScriptsConsequence": "指令碼由平台下發：平台被攻破就能以低權限使用者在這台機器上執行任意指令碼"
     },
     "kube": {
       "nodes": "節點數上限",
@@ -450,7 +457,9 @@
       "restarts.containers": "容器重啟記錄",
       "restarts.processes": "程序重啟記錄",
       "topology.lldp": "LLDP 鄰居",
-      "topology.processes": "埠歸屬程序"
+      "topology.processes": "埠歸屬程序",
+      "skilltool": "技能工具",
+      "skilltool.scripts": "指令碼類技能工具"
     },
     "reason": {
       "not_granted": "未授權",

@@ -2,7 +2,7 @@ import { ArrowDownWideNarrow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { Button, EmptyState, PageHeader, Tooltip, useKept } from '../../ui';
+import { Badge, Button, EmptyState, PageHeader, Tooltip, useKept } from '../../ui';
 import { SearchBox } from '../mcp/parts';
 import { useSkills, type Skill } from './api';
 import { SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
@@ -35,15 +35,20 @@ function SkillCard({ skill, selected, onOpen }: { skill: Skill; selected: boolea
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[15px] font-semibold leading-[22px]">
-            {/* The whole card is the click target; the button is what keyboard and screen readers reach. */}
-            <button
-              type="button" onClick={onOpen} aria-label={t('view', { name: title })}
-              className="text-left after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent-fg"
-            >
-              {title}
-            </button>
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="min-w-0 truncate text-[15px] font-semibold leading-[22px]">
+              {/* The whole card is the click target; the button is what keyboard and screen readers reach. */}
+              <button
+                type="button" onClick={onOpen} aria-label={t('view', { name: title })}
+                className="text-left after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent-fg"
+              >
+                {title}
+              </button>
+            </h2>
+            {skill.skill_tools.length > 0 && (
+              <Badge tone="neutral">{t('toolCount', { count: skill.skill_tools.length })}</Badge>
+            )}
+          </div>
           {title !== skill.name && <p className="m-0 mt-0.5 truncate font-mono text-xs leading-4 text-dim">{skill.name}</p>}
         </div>
         <SourceTag source={skill.source} />
@@ -124,8 +129,16 @@ export function SkillListPage() {
       if (source === 'user' && item.source !== 'user') return false;
       if (category && item.category !== category) return false;
       if (!needle) return true;
-      return [item.name, item.title, item.display_title, item.description, item.display_description, categoryLabel(item.category), ...item.tools]
-        .some(text => text.toLowerCase().includes(needle));
+      return [
+        item.name,
+        item.title,
+        item.display_title,
+        item.description,
+        item.display_description,
+        categoryLabel(item.category),
+        ...item.tools,
+        ...item.skill_tools.flatMap(tool => [tool.name, tool.title, tool.component]),
+      ].some(text => text.toLowerCase().includes(needle));
     });
     const labelOf = (skill: Skill) => skill.display_title || skill.title || skill.name;
     return [...matched].sort((a, b) =>

@@ -1,0 +1,461 @@
+package skills
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+	"picus/internal/redact"
+	"picus/internal/skilltool"
+)
+
+// Hosts is the part of package devices that running a tool needs.
+type Hosts interface {
+	FindToolHost(ctx context.Context, name string) (devices.ToolHost, error)
+	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
+}
+
+type runUse struct {
+	skills  map[string]bool
+	calls   int
+	touched time.Time
+}
+
+func (m *Module) rememberLoaded(ctx context.Context, name string) {
+	id, ok := agent.RunID(ctx)
+	if !ok {
+		return
+	}
+	m.runMu.Lock()
+	defer m.runMu.Unlock()
+	if m.loaded == nil {
+		m.loaded = make(map[int64]*runUse)
+	}
+	use := m.loaded[id]
+	if use == nil {
+		use = &runUse{skills: make(map[string]bool)}
+		m.loaded[id] = use
+	}
+	use.skills[name] = true
+	use.touched = time.Now()
+	if len(m.loaded) > 2000 {
+		ids := slices.Collect(maps.Keys(m.loaded))
+		slices.SortFunc(ids, func(a, b int64) int {
+			return m.loaded[a].touched.Compare(m.loaded[b].touched)
+		})
+		for _, id := range ids[:len(ids)/2] {
+			delete(m.loaded, id)
+		}
+	}
+}
+
+const runSkillToolSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skill", "tool", "host"],
+  "properties": {
+    "skill": {"type": "string", "description": "技能名，照 load_skill 时的写法。"},
+    "tool": {"type": "string", "description": "工具名，取自该技能返回里的「自带工具」。"},
+    "host": {"type": "string", "description": "设备名或主机名：组件所在的那台主机。"},
+    "args": {"type": "object", "description": "工具的参数，按名字给值。"},
+    "container": {"type": "string", "description": "组件跑在容器里时的容器名（Pod 里写 Pod名/容器名）；跑在主机上时省略。"},
+    "connection": {"type": "string", "description": "主机上登记的连接名；只有一个或没有时省略。"}
+  }
+}`
+
+// runSkillToolDefinition is run_skill_tool as the model sees it; run carries a call out.
+func runSkillToolDefinition(resident []string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
+	return agent.Tool{
+		Name:        "run_skill_tool",
+		Source:      "skill",
+		MinRole:     "viewer",
+		ReadOnly:    true,
+		Resident:    resident,
+		Brief:       "调用已加载技能自带的只读工具，在目标主机上查询组件的实时状态。",
+		Description: "调用技能自带的只读工具：由目标主机上的 Edge 执行一条只读命令或脚本，返回输出。用来查指标和日志给不了的信息（例如消费组明细、当前会话、复制状态）。何时用：先用 load_skill 加载技能，它的返回里列出了自带工具和参数；指标能回答的问题先查指标。参数：skill 是技能名，tool 是工具名，host 是设备名或主机名（组件所在的主机），args 是工具的参数；组件跑在容器里时用 container 指定容器名；一台主机上同类组件有多个连接时用 connection 指定连接名。地址和凭据由主机上的配置提供，不要在参数里给。",
+		Schema:      json.RawMessage(runSkillToolSchema),
+		Run:         run,
+	}
+}
+
+func (m *Module) skillToolRunner(resident []string) agent.Tool {
+	return runSkillToolDefinition(resident, m.runSkillTool)
+}
+
+func skillToolError(format string, args ...any) *agent.UserError {
+	message, _ := redact.String(fmt.Sprintf(format, args...))
+	return &agent.UserError{Message: message}
+}
+
+func (m *Module) toolForRun(ctx context.Context, skill, tool string) (string, declaredTool, error) {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	c := m.snapshot()
+	states, err := m.states(ctx)
+	if err != nil {
+		return "", declaredTool{}, skillToolError("无法读取技能的启用状态。")
+	}
+	folded := foldName(skill)
+	e, found := findSkill(c, folded)
+	name := e.Meta.Name
+	if !found || !stateOf(states, name).Enabled {
+		return "", declaredTool{}, notAvailable(c, states, strings.TrimSpace(skill), folded, found)
+	}
+	i := slices.IndexFunc(e.Tools, func(t declaredTool) bool { return t.Name == tool })
+	if i < 0 {
+		if len(e.Tools) == 0 {
+			return "", declaredTool{}, skillToolError("技能「%s」没有名为「%s」的工具。这个技能没有自带工具。", name, tool)
+		}
+		names := make([]string, 0, len(e.Tools))
+		for _, t := range e.Tools {
+			names = append(names, t.Name)
+		}
+		return "", declaredTool{}, skillToolError("技能「%s」没有名为「%s」的工具。它的工具有：%s。", name, tool, strings.Join(names, "、"))
+	}
+	t := e.Tools[i]
+
+	var use *runUse
+	if id, ok := agent.RunID(ctx); ok {
+		m.runMu.Lock()
+		use = m.loaded[id]
+		loaded := use != nil && use.skills[name]
+		if loaded {
+			use.touched = time.Now()
+		}
+		m.runMu.Unlock()
+		if !loaded {
+			return "", declaredTool{}, skillToolError("先用 load_skill 加载技能「%s」，再调用它的工具。", name)
+		}
+	}
+
+	toolStates, err := m.toolStates(ctx)
+	if err != nil {
+		return "", declaredTool{}, skillToolError("无法读取技能工具的启用状态。")
+	}
+	s, recorded := toolStates[e.source+"/"+name+"/"+tool]
+	enabled, stale := toolEnabled(e.source, t, s, recorded)
+	switch {
+	case len(t.lint) != 0:
+		return "", declaredTool{}, skillToolError("工具「%s」的脚本没有通过只读检查，不能调用。", tool)
+	case stale:
+		return "", declaredTool{}, skillToolError("工具「%s」的内容变更后还没有重新启用，需要管理员在技能页查看并启用。", tool)
+	case !enabled:
+		return "", declaredTool{}, skillToolError("工具「%s」还没有启用，需要管理员在技能页查看并启用。", tool)
+	}
+
+	if use != nil {
+		m.runMu.Lock()
+		defer m.runMu.Unlock()
+		if use.calls >= m.maxToolCalls {
+			return "", declaredTool{}, skillToolError("这次运行调用技能工具已达 %d 次上限，请根据已有结果下结论。", m.maxToolCalls)
+		}
+		use.calls++
+	}
+	return name, t, nil
+}
+
+var (
+	toolContainerPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.\-/]{0,252}$`)
+	toolConnectionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+)
+
+func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	if !m.toolsEnabled || m.hosts == nil {
+		return agent.ToolResult{}, skillToolError("技能工具未启用。")
+	}
+	var in struct {
+		Skill      string         `json:"skill"`
+		Tool       string         `json:"tool"`
+		Host       string         `json:"host"`
+		Args       map[string]any `json:"args"`
+		Container  string         `json:"container"`
+		Connection string         `json:"connection"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
+	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF ||
+		strings.TrimSpace(in.Skill) == "" || in.Tool == "" || in.Host == "" {
+		return agent.ToolResult{}, skillToolError("参数不对：需要 skill、tool 和 host。")
+	}
+
+	name, t, err := m.toolForRun(ctx, in.Skill, in.Tool)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	args, err := skilltool.CheckArgs(t.Tool, in.Args)
+	if err != nil {
+		var arg *skilltool.ArgError
+		if errors.As(err, &arg) {
+			reason := "格式不符合要求"
+			switch arg.Reason {
+			case "unknown parameter":
+				reason = "没有这个参数"
+			case "required":
+				reason = "必填"
+			case "wrong type":
+				reason = "类型不对"
+			case "out of range":
+				reason = "超出范围"
+			case "not an allowed value":
+				reason = "不在允许的取值里"
+			}
+			return agent.ToolResult{}, skillToolError("参数 %s 不对：%s。\n%s", arg.Param, reason, toolParamLine(t.Params))
+		}
+		return agent.ToolResult{}, skillToolError("参数格式不符合要求。\n%s", toolParamLine(t.Params))
+	}
+	if in.Container != "" && !toolContainerPattern.MatchString(in.Container) {
+		return agent.ToolResult{}, skillToolError("container 的写法不对。")
+	}
+	if in.Connection != "" && !toolConnectionPattern.MatchString(in.Connection) {
+		return agent.ToolResult{}, skillToolError("connection 的写法不对。")
+	}
+	if len(t.Runtimes) != 0 {
+		process := slices.Contains(t.Runtimes, skilltool.RuntimeProcess)
+		container := slices.Contains(t.Runtimes, skilltool.RuntimeContainer) || slices.Contains(t.Runtimes, skilltool.RuntimePod)
+		if in.Container == "" && !process || in.Container != "" && !container {
+			return agent.ToolResult{}, skillToolError("这个工具不适用于这种运行形态。")
+		}
+	}
+
+	host, err := m.hosts.FindToolHost(ctx, in.Host)
+	switch {
+	case errors.Is(err, devices.ErrNotFound):
+		return agent.ToolResult{}, skillToolError("没有名为「%s」的设备。", in.Host)
+	case errors.Is(err, devices.ErrAmbiguousHost):
+		return agent.ToolResult{}, skillToolError("有多台设备叫「%s」，请用设备名。", in.Host)
+	case err != nil:
+		return agent.ToolResult{}, skillToolError("无法查找设备「%s」。", in.Host)
+	}
+
+	record := toolRun{
+		Host: host.Name, Container: in.Container, Connection: in.Connection,
+		Actor: cmp.Or(user.Username, "system"), Args: args, Status: "refused",
+	}
+	// Investigations use a synthetic user instead of running as the requester.
+	if user.ID == 0 && user.Username == "picus-investigator" {
+		record.Actor = "system"
+	}
+	if id, ok := agent.RunID(ctx); ok {
+		record.AgentRunID = &id
+	}
+	// A call refused before it is sent is kept as it ends; one that is sent is kept, with its audit
+	// entry, before it is sent: what ran on a host is never missing from the record.
+	var sentID int64
+	defer func() {
+		if sentID != 0 {
+			m.finishToolRun(ctx, sentID, record)
+		} else if record.Status == "refused" {
+			_, _ = m.recordToolRun(ctx, name, t.Name, host.ID, record)
+		}
+	}()
+	refuse := func(detail string, err error) (agent.ToolResult, error) {
+		record.Detail = detail
+		return agent.ToolResult{}, err
+	}
+
+	if !host.Online {
+		return refuse("offline", skillToolError("主机「%s」不在线，无法执行。", in.Host))
+	}
+	if !slices.Contains(host.Features, edgeproto.FeatureSkillTool) {
+		return refuse("edge_outdated", unsupportedToolEdge(in.Host))
+	}
+	if scope := host.SkillTools; scope != nil {
+		if !scope.Enabled {
+			return refuse("skill_tools_disabled", skillToolError(toolGrantMessage, in.Host))
+		}
+		if t.Script != nil && !scope.Scripts {
+			return refuse("skill_scripts_disabled", skillToolError(scriptGrantMessage, in.Host))
+		}
+	}
+
+	sent := record
+	sent.Status = "unknown"
+	if sentID, err = m.recordToolRun(ctx, name, t.Name, host.ID, sent); err != nil {
+		record.Status = "not_sent"
+		return agent.ToolResult{}, skillToolError("无法记录这次调用，没有执行。")
+	}
+	record.Status = "unknown"
+	timeout := time.Duration(cmp.Or(t.TimeoutSeconds, skilltool.DefaultTimeout)+10) * time.Second
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	response, err := m.hosts.Call(callCtx, host.ID, edgeproto.MethodSkillToolRun, edgeproto.SkillToolRunParams{
+		Skill: name, Tool: t.Tool, Hash: t.hash, Args: in.Args, Script: string(t.script),
+		Connection: in.Connection, Container: in.Container,
+	})
+	if err != nil {
+		detail, userErr := skillCallError(err, host, t.Component, in.Host, in.Container, in.Connection)
+		// An Edge that answered refused it; no answer at all leaves what happened unknown.
+		var edgeErr *devices.EdgeError
+		if errors.As(err, &edgeErr) {
+			record.Status = "refused"
+		}
+		return refuse(detail, userErr)
+	}
+
+	var result *edgeproto.SkillToolResult
+	if err := json.Unmarshal(response, &result); err != nil || result == nil {
+		record.Status = "failed"
+		return refuse("invalid_response", skillToolError("主机「%s」的 Edge 返回了无法读取的技能工具结果。", in.Host))
+	}
+	record.Status = "ok"
+	switch {
+	case result.TimedOut:
+		record.Status = "timeout"
+	case result.ExitCode != 0:
+		record.Status = "failed"
+	}
+	if result.Connection != "" {
+		record.Connection = result.Connection
+	}
+	record.ExitCode, record.DurationMS = result.ExitCode, result.DurationMS
+	record.OutputBytes, record.Truncated = len(result.Output), result.Truncated
+	return renderToolResult(name, t, in.Host, in.Container, *result), nil
+}
+
+const (
+	toolGrantMessage   = "主机「%s」未授权技能工具。需要主机主人在安装 Edge 时加上 --allow-skill-tools（设备页的安装命令里可以勾选）。"
+	scriptGrantMessage = "主机「%s」未授权脚本类技能工具。需要主机主人在安装 Edge 时加上 --allow-skill-scripts。"
+)
+
+func unsupportedToolEdge(host string) *agent.UserError {
+	return skillToolError("主机「%s」的 Edge 版本不支持技能工具，需要升级 Edge。", host)
+}
+
+func skillCallError(err error, host devices.ToolHost, component, name, container, connection string) (string, *agent.UserError) {
+	if errors.Is(err, devices.ErrEdgeOutdated) {
+		return "edge_outdated", unsupportedToolEdge(name)
+	}
+	var edgeErr *devices.EdgeError
+	if !errors.As(err, &edgeErr) {
+		return "no_response", skillToolError("主机「%s」没有应答：%s", name, err.Error())
+	}
+	reason := cmp.Or(edgeErr.Code, edgeErr.Message)
+	message := cmp.Or(edgeErr.Message, edgeErr.Code)
+	switch reason {
+	case edgeproto.CodeUnimplemented:
+		return "edge_outdated", unsupportedToolEdge(name)
+	case edgeproto.ReasonNotGranted:
+		switch message {
+		case "skill_tools_disabled":
+			return message, skillToolError(toolGrantMessage, name)
+		case "skill_scripts_disabled":
+			return message, skillToolError(scriptGrantMessage, name)
+		case "containers_disabled":
+			return message, skillToolError("主机「%s」未授权访问容器运行时，不能在容器里执行。需要主机主人在安装 Edge 时加上 --collect-containers。", name)
+		}
+		return reason, skillToolError("主机「%s」未授权执行这个技能工具。", name)
+	case edgeproto.ReasonMissingDependency:
+		if strings.HasPrefix(message, "program_not_trusted: ") {
+			return reason, skillToolError("主机「%s」上这个工具需要的程序不在受信任的位置（%s）。", name, message)
+		}
+		return reason, skillToolError("不适用：主机「%s」上没有这个工具需要的程序（%s）。", name, message)
+	case edgeproto.ReasonNotApplicable:
+		switch message {
+		case "container_not_found":
+			return message, skillToolError("不适用：主机「%s」上没有名为「%s」的运行中容器。", name, container)
+		case "container_ambiguous":
+			return message, skillToolError("主机「%s」上有多个容器匹配「%s」，请用 Pod名/容器名 或容器 ID 指定。", name, container)
+		case "scripts_run_on_host_only":
+			return message, skillToolError("脚本工具只在主机上执行，请去掉 container。")
+		}
+		return reason, skillToolError("不适用：%s。", message)
+	case edgeproto.ReasonPermissionDenied:
+		if message == "cannot_switch_user" {
+			return message, skillToolError("主机「%s」的 Edge 无法以独立用户执行技能工具。", name)
+		}
+		return reason, skillToolError("主机「%s」上的连接配置不可用：%s。", name, message)
+	case edgeproto.CodeBusy:
+		return reason, skillToolError("主机「%s」正在执行别的技能工具，稍后再试。", name)
+	case "unknown_connection", "ambiguous_connection":
+		var names []string
+		if host.SkillTools != nil {
+			for _, c := range host.SkillTools.Connections {
+				if c.Component == component {
+					names = append(names, c.Name)
+				}
+			}
+		}
+		slices.Sort(names)
+		if reason == "unknown_connection" {
+			hint := ""
+			if len(names) > 0 {
+				hint = "可用的连接：" + strings.Join(names, "、") + "。"
+			}
+			return reason, skillToolError("主机「%s」上没有名为「%s」的连接。%s", name, connection, hint)
+		}
+		hint := "。"
+		if len(names) > 0 {
+			hint = "：" + strings.Join(names, "、") + "。"
+		}
+		return reason, skillToolError("主机「%s」上这个组件有多个连接，请用 connection 指定%s", name, hint)
+	}
+	if strings.HasPrefix(reason, "invalid_args:") {
+		reason = "invalid_args"
+	}
+	switch reason {
+	case "hash_mismatch", "not_readonly", "invalid_request", "invalid_args":
+		return reason, skillToolError("主机「%s」的 Edge 拒绝执行（%s），平台和 Edge 的版本可能不一致。", name, message)
+	default:
+		return "edge_refused", skillToolError("主机「%s」的 Edge 拒绝执行：%s。", name, message)
+	}
+}
+
+func renderToolResult(skill string, t declaredTool, host, container string, result edgeproto.SkillToolResult) agent.ToolResult {
+	var header strings.Builder
+	fmt.Fprintf(&header, "主机 %s", host)
+	if container != "" {
+		fmt.Fprintf(&header, "，容器 %s", container)
+	}
+	if result.Connection != "" {
+		fmt.Fprintf(&header, "，连接 %s", result.Connection)
+		if result.Address != "" {
+			fmt.Fprintf(&header, "（%s）", result.Address)
+		}
+	} else if result.Address != "" {
+		fmt.Fprintf(&header, "，地址 %s", result.Address)
+	}
+	fmt.Fprintf(&header, "，退出码 %d，耗时 %d ms", result.ExitCode, result.DurationMS)
+	outcome := fmt.Sprintf("退出码 %d", result.ExitCode)
+	if result.TimedOut {
+		header.WriteString("，已超时终止")
+		outcome = "超时"
+	}
+	if result.Truncated {
+		header.WriteString("，输出过长已截断")
+	}
+	tool := skill + "/" + t.Name
+	out := agent.ToolResult{
+		Content: header.String() + "\n\n" + result.Output,
+		Summary: fmt.Sprintf("%s @ %s：%s", tool, host, outcome),
+	}
+	if result.ExitCode == 0 && !result.TimedOut {
+		text := strings.TrimSpace(result.Output)
+		conclusion := ""
+		if text == "" {
+			conclusion = "结果为空"
+		} else if t.NormalPattern != "" {
+			pattern, err := regexp.Compile(`\A(?:` + t.NormalPattern + `)\z`)
+			if err == nil && pattern.MatchString(text) {
+				conclusion = "结果正常"
+			}
+		}
+		if conclusion != "" {
+			out.Conclusion = fmt.Sprintf("在主机 %s 上执行 %s，%s。", host, tool, conclusion)
+		}
+	}
+	return out
+}
