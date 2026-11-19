@@ -63,7 +63,7 @@ func TestCheckRules(t *testing.T) {
 		"double hyphen":       {"a--b", skillMD("a--b"), nil, LevelError, "name-format"},
 		"chinese name":        {"排查", skillMD("排查"), nil, LevelError, "name-format"},
 		"long name":           {strings.Repeat("a", 65), skillMD(strings.Repeat("a", 65)), nil, LevelError, "name-format"},
-		"reserved name": {"new", skillMD("new"), nil, LevelError, "name-reserved"},
+		"reserved name":       {"new", skillMD("new"), nil, LevelError, "name-reserved"},
 		"other directory":     {"other", good, nil, LevelError, "name-dir-mismatch"},
 		"no description":      {"demo", skillMD("demo", "description: \"服务错误率升高时，确定受影响的接口和起止时间。\"\n", ""), nil, LevelError, "description-missing"},
 		"long description":    {"demo", skillMD("demo", "服务错误率升高时，确定受影响的接口和起止时间。", long), nil, LevelError, "description-too-long"},
