@@ -217,12 +217,7 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 	return result(out, summary)
 }
 
-// searchCode: GET /repos/{id}/search. Args: repo (required), query (required), regex (bool),
-// case_sensitive (bool), path (prefix or glob), lang, rev, limit (default 30, max 100), from and
-// from_line (to go on from a previous result). Result: commit, matches (path, line, symbol, text,
-// link, ref), and how far the scan went: complete, or truncated_by with next_from/next_from_line.
-// Only a complete scan without skipped files can return the NoData summary "该版本没有匹配".
-//
+// codeSearchDigest is what the Digest of search_code reads of its result.
 type codeSearchDigest struct {
 	Repo         string            `json:"repo"`
 	Commit       string            `json:"commit"`
@@ -235,6 +230,12 @@ type codeSearchDigest struct {
 	Binary       int               `json:"binary"`
 	PerFileCut   int               `json:"per_file_cut"`
 }
+
+// searchCode: GET /repos/{id}/search. Args: repo (required), query (required), regex (bool),
+// case_sensitive (bool), path (prefix or glob), lang, rev, limit (default 30, max 100), from and
+// from_line (to go on from a previous result). Result: commit, matches (path, line, symbol, text,
+// link, ref), and how far the scan went: complete, or truncated_by with next_from/next_from_line.
+// Only a complete scan without skipped files can return the NoData summary "该版本没有匹配".
 
 // Description: the way to find code by text — an error message as logged (its constant part, not
 // ids, numbers or timestamps), a function or file name from a stack trace, a span's code.function
