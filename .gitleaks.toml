@@ -8,4 +8,6 @@ paths = [
   '''server/internal/imbot/callback_test\.go''',
   '''tools/fakeim/main\.go''',
   '''server/internal/edge/security_test\.go''',
+  '''server/internal/edge/security_security_test\.go''',
+  '''server/internal/edge/security_malware_test\.go''',
 ]
