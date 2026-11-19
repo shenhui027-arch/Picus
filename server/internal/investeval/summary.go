@@ -54,6 +54,11 @@ type Summary struct {
 	SupportRefs int `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
 	SupportBase int `json:"support_base"`
 
+	RelatedCovered int            `json:"related_covered,omitempty"`
+	RelatedTotal   int            `json:"related_total,omitempty"`
+	Stop           map[string]int `json:"stop,omitempty"`
+	Timeline       map[string]int `json:"timeline,omitempty"`
+
 	MissedFault  int `json:"missed_fault"`   // questions with a fault concluded as no_fault
 	NoFaultNamed int `json:"no_fault_named"` // questions without a fault concluded as no_fault
 
@@ -116,7 +121,7 @@ func spread(values []float64) Spread {
 
 // Summarize adds up the results.
 func Summarize(results []Result) Summary {
-	s := Summary{ByVerdict: map[string]VerdictAgreement{}}
+	s := Summary{ByVerdict: map[string]VerdictAgreement{}, Stop: map[string]int{}, Timeline: map[string]int{}}
 	var points float64
 	var turns, calls, input, output, duration []float64
 	ok := 0
@@ -191,6 +196,14 @@ func Summarize(results []Result) Summary {
 			if sc.EvidenceSupports {
 				s.SupportRefs++
 			}
+		}
+		s.RelatedCovered += sc.RelatedCovered
+		s.RelatedTotal += sc.RelatedTotal
+		if sc.Stop != "" {
+			s.Stop[sc.Stop]++
+		}
+		if sc.Timeline != "" {
+			s.Timeline[sc.Timeline]++
 		}
 		s.ToolCalls += m.ToolCalls
 		s.Concluded += m.ConcludedCalls
@@ -295,6 +308,21 @@ func Markdown(o Outcome) string {
 	} else {
 		fmt.Fprintf(&b, "| 依据支撑真实根因（被引用的工具结果提到根因链上的对象） | %d/%d 份（有根因的题） |\n", s.SupportRefs, s.SupportBase)
 	}
+	related := "不可评"
+	if s.RelatedTotal > 0 {
+		related = fmt.Sprintf("%d/%d", s.RelatedCovered, s.RelatedTotal)
+	}
+	fmt.Fprintf(&b, "| 同期交代 | %s |\n", related)
+	for _, row := range []struct {
+		name   string
+		counts map[string]int
+	}{{"停止方式", s.Stop}, {"时间线", s.Timeline}} {
+		total := "不可评"
+		if len(row.counts) > 0 {
+			total = fmt.Sprintf("吻合 %d、错误 %d、未知 %d", row.counts["ok"], row.counts["wrong"], row.counts["unknown"])
+		}
+		fmt.Fprintf(&b, "| %s | %s |\n", row.name, total)
+	}
 	if s.RejectedRep > 0 || s.Unscored > 0 {
 		fmt.Fprintf(&b, "| 重复被驳回的结论 / 未判定 | %d / %d |\n", s.RejectedRep, s.Unscored)
 	}
@@ -315,18 +343,19 @@ func Markdown(o Outcome) string {
 		fmt.Fprintf(&b, "| %s | %.0f | %.0f | %.0f |\n", row.name, row.v.P50, row.v.P90, row.v.Max)
 	}
 
-	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 调用 | 输入 token | 耗时 | 原因 |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 同期交代 | 停止方式 | 时间线 | 调用 | 输入 token | 耗时 | 原因 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	judgmentText := map[string]string{"ok": "吻合", "wrong": "错误", "unknown": "未知", "": "不可评"}
 	for _, r := range o.Results {
 		prefix := ""
 		if len(r.Incomplete) > 0 {
 			prefix = "录制不完整：" + strings.Join(r.Incomplete, "；") + "；"
 		}
 		if r.Cancelled {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+"评测中途被取消，不计分"))
+			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+"评测中途被取消，不计分"))
 			continue
 		}
 		if r.Error != "" {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+r.Error))
+			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+r.Error))
 			continue
 		}
 		sc, m := r.Score, r.Usage
@@ -338,8 +367,13 @@ func Markdown(o Outcome) string {
 		if r.Judge != nil && r.Judge.Score > 0 {
 			judged += fmt.Sprintf("（评审 %d/5）", r.Judge.Score)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(object),
-			judged, cell(dash(sc.AlgoTop)), m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")))
+		related := "不可评"
+		if sc.RelatedTotal > 0 {
+			related = fmt.Sprintf("%d/%d", sc.RelatedCovered, sc.RelatedTotal)
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(object),
+			judged, cell(dash(sc.AlgoTop)), related, judgmentText[sc.Stop], judgmentText[sc.Timeline],
+			m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")))
 	}
 	return b.String()
 }

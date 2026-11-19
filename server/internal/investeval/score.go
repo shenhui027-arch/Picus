@@ -1,6 +1,7 @@
 package investeval
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,6 +57,10 @@ type Score struct {
 	AlgoTopHit      bool   `json:"algo_top_hit"`
 	Agreement       string `json:"agreement"`
 	ReportAgreement string `json:"rca_agreement,omitempty"` // as stored on the report
+	RelatedCovered  int    `json:"related_covered,omitempty"`
+	RelatedTotal    int    `json:"related_total,omitempty"`
+	Stop            string `json:"stop,omitempty"`
+	Timeline        string `json:"timeline,omitempty"`
 	// Reasons say why the report is not a hit, in Chinese, one per problem.
 	Reasons []string `json:"reasons,omitempty"`
 }
@@ -67,9 +72,39 @@ var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_know
 // score is the deterministic score of a report: whether it names the root cause, whether its kind
 // of conclusion fits the scenario, whether its evidence holds and supports it, and how it compares
 // with the algorithm's first candidate.
-func score(s Scenario, r investigate.Report, steps []agent.Step) Score {
+func score(s Scenario, r investigate.Report, steps []agent.Step, final ...json.RawMessage) Score {
 	sc := judgeConclusion(s.Truth, r)
 	sc.ReportAgreement = r.Agreement
+	if len(s.Truth.Outside) > 0 {
+		var submission struct {
+			Related []struct {
+				IncidentID  int64   `json:"incident_id"`
+				IncidentIDs []int64 `json:"incident_ids"`
+				Relation    string  `json:"relation"`
+				Reason      string  `json:"reason"`
+			} `json:"related"`
+		}
+		if len(final) > 0 && len(final[0]) > 0 {
+			_ = json.Unmarshal(final[0], &submission)
+		}
+		covered := map[int64]bool{}
+		for _, judgment := range submission.Related {
+			// The platform drops a judgment without a relation or a reason: it accounts for nothing.
+			if judgment.Relation == "" || strings.TrimSpace(judgment.Reason) == "" {
+				continue
+			}
+			covered[judgment.IncidentID] = true
+			for _, id := range judgment.IncidentIDs {
+				covered[id] = true
+			}
+		}
+		sc.RelatedTotal = len(s.Truth.Outside)
+		for _, id := range s.Truth.Outside {
+			if covered[id] {
+				sc.RelatedCovered++
+			}
+		}
+	}
 
 	// The evidence: the report holds only findings that passed the check when it was submitted.
 	byRef := map[string]agent.Step{}
@@ -226,7 +261,12 @@ func nameVerdict(t Truth, object, sentence string) (verdict, reason string) {
 	truth, partial, rejected := objectSet(t.Objects), objectSet(t.Partial), objectSet(t.Rejected)
 	want := strings.Join(t.Objects, "、")
 	if object != "" {
-		parts := splitObjects(object)
+		named := remark.ReplaceAllString(object, "")
+		parts := splitObjects(named)
+		// A name with spaces in it (a broker's, say) is one object.
+		if whole := normalize(named); truth[whole] || partial[whole] || rejected[whole] {
+			parts = []string{whole}
+		}
 		if len(parts) == 1 {
 			p := parts[0]
 			switch {
@@ -335,6 +375,9 @@ func mentions(text, object string) bool {
 		from = i + 1
 	}
 }
+
+// remark is a note in brackets after an object's name, such as what it is and where it runs.
+var remark = regexp.MustCompile(`\s*(?:（[^）]*）|\([^)]*\))`)
 
 var arrow = regexp.MustCompile(`\s*(?:->|→)\s*`)
 

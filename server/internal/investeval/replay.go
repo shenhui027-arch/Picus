@@ -48,6 +48,7 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 			prefetch[c.Tool] = c
 		}
 	}
+	record := &investigate.ConcurrentRecord{}
 	var mu sync.Mutex
 	used := map[key]int{}
 	var missed []string
@@ -70,6 +71,9 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 			mu.Unlock()
 			if c.Failed {
 				return agent.ToolResult{}, &agent.UserError{Message: c.Content}
+			}
+			if name == "concurrent_alerts" {
+				record.Shown(c.Content)
 			}
 			return agent.ToolResult{Content: c.Content, Summary: c.Summary, Conclusion: c.Conclusion}, nil
 		}
@@ -102,8 +106,9 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 		})
 	}
 	return environment{
-		tools: tools,
-		close: func() {},
+		tools:      tools,
+		close:      func() {},
+		concurrent: record,
 		unrecorded: func() []string {
 			mu.Lock()
 			defer mu.Unlock()

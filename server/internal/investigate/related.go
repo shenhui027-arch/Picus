@@ -64,6 +64,18 @@ func (r *concurrentRun) fallbackSubmission() json.RawMessage {
 	return r.fallback
 }
 
+// ConcurrentRecord keeps what concurrent_alerts showed a replayed run (an evaluation's), so that its
+// related judgments are checked as a live run's are. Give it to Setup.Concurrent.
+type ConcurrentRecord = concurrentRun
+
+// Shown records a concurrent_alerts result a replay gave the model.
+func (r *concurrentRun) Shown(content string) {
+	var v concurrentView
+	if json.Unmarshal([]byte(content), &v) == nil {
+		r.add(v, r.begin())
+	}
+}
+
 // begin counts a call and says whether it is the first (the prefetch).
 func (r *concurrentRun) begin() (first bool) {
 	r.mu.Lock()

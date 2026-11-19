@@ -27,6 +27,9 @@ func Rescore(o Outcome) Outcome {
 		}
 		old := r.Score
 		sc := judgeConclusion(r.Truth, *r.Report)
+		// The submitted judgments are not stored, and rescoring does not call the judge.
+		sc.RelatedCovered, sc.RelatedTotal = old.RelatedCovered, old.RelatedTotal
+		sc.Stop, sc.Timeline = old.Stop, old.Timeline
 		sc.EvidenceValid, sc.EvidenceSupports, sc.EvidenceUnknown = old.EvidenceValid, old.EvidenceSupports, true
 		sc.AlgoVerdict, sc.AlgoTop, sc.ReportAgreement = old.AlgoVerdict, old.AlgoTop, r.Report.Agreement
 		if sc.AlgoTop == "" && r.Report.TopObject != "" {

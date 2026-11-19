@@ -1,0 +1,112 @@
+{
+  "name": "h03-queue-node-stopped",
+  "source": "drill",
+  "kind": "消息队列节点停止",
+  "incident": {
+    "id": 187,
+    "group_key": "obj:[\"KafkaBrokerDown\",\"service=kafka\"]",
+    "title": "Kafka 在线 broker 只有 2 个（应为 3）",
+    "description": "",
+    "severity": "P1",
+    "status": "firing",
+    "service": "kafka",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "KafkaBrokerDown",
+      "job": "kafka",
+      "service": "kafka",
+      "severity": "critical"
+    },
+    "rule": "KafkaBrokerDown",
+    "object_kind": "service",
+    "object": "kafka",
+    "group_id": 191,
+    "alert_count": 2,
+    "firing_count": 1,
+    "started_at": "2026-11-18T20:21:09.969Z",
+    "last_seen_at": "2026-11-19T01:40:21.621341Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 1440,
+      "at": "2026-11-19T01:40:21.623509Z",
+      "kind": "system",
+      "actor": "",
+      "text": "告警再次触发，事件重开"
+    },
+    {
+      "id": 1439,
+      "at": "2026-11-19T01:40:21.623243Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "KafkaBrokerDown 触发：Kafka 在线 broker 只有 2 个（应为 3）"
+    },
+    {
+      "id": 1235,
+      "at": "2026-11-18T20:31:27.028352Z",
+      "kind": "system",
+      "actor": "",
+      "text": "全部告警已恢复，事件自动恢复"
+    },
+    {
+      "id": 1234,
+      "at": "2026-11-18T20:31:27.027111Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "KafkaBrokerDown 恢复"
+    },
+    {
+      "id": 1219,
+      "at": "2026-11-18T20:21:24.443361Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "KafkaBrokerDown 触发：Kafka 在线 broker 只有 2 个（应为 3），事件创建"
+    }
+  ],
+  "now": "2026-11-19T01:40:41.791418Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "kafka@node-3:9092",
+      "kafka@node-3",
+      "Kafka broker 3",
+      "broker 3"
+    ],
+    "partial": [
+      "kafka@node-1:9092",
+      "kafka@node-2:9092"
+    ],
+    "note": "现场记录确认队列第 3 个节点的容器由人工停止，在线 broker 从 3 个减为 2 个。",
+    "from": "drill",
+    "stop": "manual",
+    "down": "2026-11-19T01:38:28Z",
+    "up": "2026-11-19T01:48:54Z",
+    "outside": [
+      66,
+      67,
+      69,
+      70,
+      71,
+      72,
+      74,
+      75,
+      76,
+      77,
+      156,
+      157
+    ]
+  },
+  "incomplete": [
+    "演练导出未保存原站的环境说明。",
+    "开查状态由事件快照与历史时间线回拨，缺开查时的独立标签快照。",
+    "E3 similar_incidents、E6 query_promql、E14 query_logql、E19 query_logql 只有模型当时收到的结论，缺工具全文。",
+    "E1 log_overview、E7 log_samples、E11 get_restarts、E15 query_logql 保留当时可见的截断内容，缺其余原文。",
+    "调查中有 2 条系统补充消息，工具回放格式不保留这些消息。",
+    "故障恢复时间取演练恢复操作的记录时刻，缺独立的对象就绪记录。"
+  ]
+}

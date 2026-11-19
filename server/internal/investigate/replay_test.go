@@ -1,0 +1,320 @@
+package investigate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"testing"
+	"time"
+
+	"picus/internal/incidents"
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
+)
+
+// replayFixture is a field drill as Alertmanager pushed it (testdata/replay): batches at offsets from
+// the injection, and what the platform should make of them.
+type replayFixture struct {
+	Name   string `json:"name"`
+	Pushes []struct {
+		At     string        `json:"at"`
+		Alerts []replayAlert `json:"alerts"`
+	} `json:"pushes"`
+	// Topology are the relations fusion relied on in the field, between the objects the alerts name.
+	Topology []struct {
+		Kind   string `json:"kind"`
+		From   string `json:"from"`
+		To     string `json:"to"`
+		Toward int    `json:"toward"`
+	} `json:"topology"`
+	Expect struct {
+		Groups []struct {
+			Members []string `json:"members"`
+			Primary string   `json:"primary"`
+		} `json:"groups"`
+		Auto    int      `json:"auto"`
+		Skipped []string `json:"skipped"`
+	} `json:"expect"`
+}
+
+type replayAlert struct {
+	ID     string            `json:"id"`
+	Status string            `json:"status"`
+	Starts string            `json:"starts"`
+	Ends   string            `json:"ends"`
+	Labels map[string]string `json:"labels"`
+}
+
+// replayed are the drills the platform is checked against; a fix adds the drill it makes pass.
+var replayed = []string{"h02", "h03", "h04"}
+
+// Each field drill replayed against the platform: its incidents end up in the expected fault groups
+// with the expected primary, the fault is investigated automatically as often as expected, and what
+// was not investigated says why. Earlier rounds (negative offsets) are pushed first, with automatic
+// investigation off, and their recovery times are written back as they were, so that they lie as far
+// in the past as in the field.
+func TestDrillReplay(t *testing.T) {
+	for _, name := range replayed {
+		t.Run(name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("testdata", "replay", name+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f replayFixture
+			if err := json.Unmarshal(raw, &f); err != nil {
+				t.Fatal(err)
+			}
+			replay(t, name, f)
+		})
+	}
+}
+
+func replay(t *testing.T, name string, f replayFixture) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("replay") }))
+	topo := replayTopology{}
+	for _, l := range f.Topology {
+		topo[[2]string{l.From, l.To}] = incidents.Link{Kind: l.Kind, Hops: 1, Toward: l.Toward, Path: []string{l.From, l.To}}
+	}
+	testIncidents.UseTopology(topo)
+	t.Cleanup(func() { testIncidents.UseTopology(nil) })
+	endEarlierIncidents(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offset := func(s string) time.Duration {
+		t.Helper()
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			t.Fatalf("offset %q: %v", s, err)
+		}
+		return d
+	}
+	// The injection is put so that the last push is a minute ago: every time is in the past.
+	last := time.Duration(0)
+	for _, p := range f.Pushes {
+		last = max(last, offset(p.At))
+	}
+	inject := time.Now().Add(-last - time.Minute)
+	fingerprint := func(id string) string { return name + "/" + id }
+
+	exec(`UPDATE investigation_settings SET enabled = FALSE`)
+	var round time.Time
+	for _, p := range f.Pushes {
+		if round.IsZero() && offset(p.At) >= 0 {
+			exec(`UPDATE investigation_settings SET enabled = TRUE`)
+			round = time.Now()
+		}
+		// In the field investigations ran while the fault went on: let them, before anything recovers.
+		if !round.IsZero() && slices.ContainsFunc(p.Alerts, func(a replayAlert) bool { return a.Status == "resolved" }) {
+			waitForInvestigations(t)
+		}
+		var alerts []any
+		for _, a := range p.Alerts {
+			alert := map[string]any{"status": a.Status, "labels": a.Labels, "fingerprint": fingerprint(a.ID),
+				"annotations": map[string]string{"summary": a.Labels["alertname"]},
+				"startsAt":    inject.Add(offset(a.Starts)).Format(time.RFC3339Nano)}
+			if a.Ends != "" {
+				alert["endsAt"] = inject.Add(offset(a.Ends)).Format(time.RFC3339Nano)
+			}
+			alerts = append(alerts, alert)
+		}
+		body, _ := json.Marshal(map[string]any{"alerts": alerts})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/incidents/alertmanager", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+webhookToken)
+		rec := httptest.NewRecorder()
+		testHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("push at %s: %d %s", p.At, rec.Code, rec.Body)
+		}
+		// Earlier rounds recovered when the alerts said, not now. The round itself is pushed as it
+		// happens, in a hurry: its recoveries are as recent as the pushes.
+		if round.IsZero() {
+			exec(`UPDATE incidents i SET resolved_at = e.ended_at FROM incident_episodes e
+				WHERE e.incident_id = i.id AND e.ended_at IS NOT NULL AND i.status = 'resolved' AND i.resolved_at > e.ended_at
+				  AND e.id = (SELECT max(id) FROM incident_episodes WHERE incident_id = i.id)`)
+		}
+	}
+	if round.IsZero() {
+		t.Fatal("no push at or after the injection")
+	}
+
+	incidentOf := map[string]int64{}
+	for _, p := range f.Pushes {
+		for _, a := range p.Alerts {
+			var id int64
+			if err := testPool.QueryRow(ctx, `SELECT incident_id FROM incident_alerts WHERE fingerprint = $1 ORDER BY incident_id DESC LIMIT 1`,
+				fingerprint(a.ID)).Scan(&id); err != nil {
+				t.Fatalf("incident of %s: %v", a.ID, err)
+			}
+			incidentOf[a.ID] = id
+		}
+	}
+	var members []int64
+	for _, id := range incidentOf {
+		members = append(members, id)
+	}
+	waitForInvestigations(t)
+
+	for _, g := range f.Expect.Groups {
+		groupOf := func(alias string) (int64, int64) {
+			t.Helper()
+			var group, primary int64
+			if err := testPool.QueryRow(ctx, `SELECT g.id, COALESCE(g.primary_incident_id, 0) FROM fault_group_members m JOIN fault_groups g ON g.id = m.group_id
+				WHERE m.incident_id = $1`, incidentOf[alias]).Scan(&group, &primary); err != nil {
+				t.Fatalf("group of %s: %v", alias, err)
+			}
+			return group, primary
+		}
+		want, primary := groupOf(g.Primary)
+		if primary != incidentOf[g.Primary] {
+			t.Errorf("primary of the group of %s is #%d, want %s (#%d)", g.Primary, primary, g.Primary, incidentOf[g.Primary])
+		}
+		expected := map[int64]bool{incidentOf[g.Primary]: true}
+		for _, alias := range g.Members {
+			expected[incidentOf[alias]] = true
+			if got, _ := groupOf(alias); got != want {
+				t.Errorf("%s is in group %d, want %d with %s", alias, got, want, g.Primary)
+			}
+		}
+		// Nothing else of the drill joined it.
+		for alias, id := range incidentOf {
+			if got, _ := groupOf(alias); got == want && !expected[id] {
+				t.Errorf("%s is in the group of %s", alias, g.Primary)
+			}
+		}
+	}
+	var auto int
+	var skipped []string
+	rows, err := testPool.Query(ctx, `SELECT trigger, status, reason_code FROM investigation_reports
+		WHERE incident_id = ANY($1) AND created_at >= $2`, members, round)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var trigger, status, code string
+		if err := rows.Scan(&trigger, &status, &code); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case status == StatusSkipped:
+			skipped = append(skipped, code)
+		case trigger == "auto":
+			auto++
+		}
+	}
+	rows.Close()
+	sort.Strings(skipped)
+	expected := slices.Clone(f.Expect.Skipped)
+	sort.Strings(expected)
+	if auto != f.Expect.Auto || !slices.Equal(skipped, expected) {
+		t.Errorf("%s: %d automatic investigations, skipped %v; want %d, skipped %v", f.Name, auto, skipped, f.Expect.Auto, expected)
+	}
+	if t.Failed() {
+		dumpReplay(t, incidentOf, round)
+	}
+}
+
+// dumpReplay logs what became of each alert of a failed replay.
+func dumpReplay(t *testing.T, incidentOf map[string]int64, round time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	aliases := slices.Sorted(maps.Keys(incidentOf))
+	for _, alias := range aliases {
+		id := incidentOf[alias]
+		var group, primary int64
+		var status, reason string
+		_ = testPool.QueryRow(ctx, `SELECT COALESCE(g.id, 0), COALESCE(g.primary_incident_id, 0), i.status, COALESCE(m.reasons::text, '')
+			FROM incidents i LEFT JOIN fault_group_members m ON m.incident_id = i.id LEFT JOIN fault_groups g ON g.id = m.group_id
+			WHERE i.id = $1`, id).Scan(&group, &primary, &status, &reason)
+		var reports []string
+		rows, _ := testPool.Query(ctx, `SELECT trigger || '/' || status || '/' || COALESCE(reason_code, '') FROM investigation_reports
+			WHERE incident_id = $1 AND created_at >= $2 ORDER BY id`, id, round)
+		for rows != nil && rows.Next() {
+			var r string
+			_ = rows.Scan(&r)
+			reports = append(reports, r)
+		}
+		if rows != nil {
+			rows.Close()
+		}
+		t.Logf("%-32s #%d group %d (%s, primary #%d) %s reports %v", alias, id, group, status, primary, reason, reports)
+	}
+}
+
+// waitForInvestigations waits until no investigation is queued or running.
+func waitForInvestigations(t *testing.T) {
+	t.Helper()
+	waitUntil(t, "investigations to settle", func() bool {
+		var busy bool
+		if err := testPool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM investigation_reports WHERE status IN ('queued', 'investigating'))`).Scan(&busy); err != nil {
+			t.Fatal(err)
+		}
+		return !busy
+	})
+}
+
+// replayTopology knows the objects of a drill by name and the relations between them, listed one way
+// and read both ways; an instance is located at its host.
+type replayTopology map[[2]string]incidents.Link
+
+func (r replayTopology) FusionView(context.Context) (incidents.TopologyView, error) { return r, nil }
+
+func (r replayTopology) node(name string) int64 {
+	names := r.names()
+	return int64(slices.Index(names, name) + 1)
+}
+
+func (r replayTopology) names() []string {
+	var names []string
+	for pair := range r {
+		for _, n := range pair {
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (r replayTopology) Locate(kind, name string, _ incidents.Scope) []int64 {
+	if kind == incidents.ObjectPod {
+		return nil
+	}
+	if host, _, err := net.SplitHostPort(name); err == nil {
+		name = host
+	}
+	if id := r.node(name); id > 0 {
+		return []int64{id}
+	}
+	return nil
+}
+
+func (r replayTopology) Link(a, b []int64, _ int) incidents.Link {
+	names := r.names()
+	an, bn := names[a[0]-1], names[b[0]-1]
+	if an == bn {
+		return incidents.Link{Kind: incidents.LinkSameNode, Path: []string{an}}
+	}
+	if l, ok := r[[2]string{an, bn}]; ok {
+		return l
+	}
+	if l, ok := r[[2]string{bn, an}]; ok {
+		l.Toward = -l.Toward
+		l.Path = []string{an, bn}
+		return l
+	}
+	return incidents.Link{}
+}

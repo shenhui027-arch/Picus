@@ -1,0 +1,757 @@
+{
+  "name": "H-01 Web 代理停止，VIP 切换与回切（0.1.7）",
+  "topology": [
+    {"kind": "network", "from": "node-1", "to": "node-2"},
+    {"kind": "runs_on", "from": "web-app", "to": "node-2", "toward": 1}
+  ],
+  "pushes": [
+    {
+      "at": "-34h17m20s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "firing",
+          "starts": "-34h17m32s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "vip-failover",
+          "status": "firing",
+          "starts": "-34h17m32s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h13m20s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "resolved",
+          "starts": "-34h17m32s",
+          "ends": "-34h13m20s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h12m35s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "firing",
+          "starts": "-34h12m47s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h7m30s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "firing",
+          "starts": "-34h7m42s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "firing",
+          "starts": "-34h7m42s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h7m20s",
+      "alerts": [
+        {
+          "id": "vip-failover",
+          "status": "resolved",
+          "starts": "-34h17m32s",
+          "ends": "-34h7m20s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-34h2m32s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "resolved",
+          "starts": "-34h12m47s",
+          "ends": "-34h2m32s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-33h51m27s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "resolved",
+          "starts": "-34h7m42s",
+          "ends": "-33h51m27s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "resolved",
+          "starts": "-34h7m42s",
+          "ends": "-33h51m27s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-22h22m17s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "firing",
+          "starts": "-22h22m17s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-22h11m50s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "resolved",
+          "starts": "-22h22m17s",
+          "ends": "-22h11m50s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-9h34m59s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "firing",
+          "starts": "-9h34m59s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        },
+        {
+          "id": "vip-failover",
+          "status": "firing",
+          "starts": "-9h34m59s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-9h30m44s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "firing",
+          "starts": "-9h30m44s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-9h29m59s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "resolved",
+          "starts": "-9h34m59s",
+          "ends": "-9h30m44s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-9h25m9s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "firing",
+          "starts": "-9h25m9s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "firing",
+          "starts": "-9h25m9s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-9h24m59s",
+      "alerts": [
+        {
+          "id": "vip-failover",
+          "status": "resolved",
+          "starts": "-9h34m59s",
+          "ends": "-9h24m59s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-9h20m44s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "resolved",
+          "starts": "-9h30m44s",
+          "ends": "-9h20m44s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-9h9m9s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "resolved",
+          "starts": "-9h25m9s",
+          "ends": "-9h9m9s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "resolved",
+          "starts": "-9h25m9s",
+          "ends": "-9h9m9s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h17m20s",
+      "alerts": [
+        {
+          "id": "vip-failover",
+          "status": "firing",
+          "starts": "-5h17m32s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h16m51s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "firing",
+          "starts": "-5h17m2s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h12m51s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "resolved",
+          "starts": "-5h17m2s",
+          "ends": "-5h13m2s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h12m50s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "firing",
+          "starts": "-5h13m2s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m20s",
+      "alerts": [
+        {
+          "id": "vip-failover",
+          "status": "resolved",
+          "starts": "-5h17m32s",
+          "ends": "-5h7m20s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h7m16s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "firing",
+          "starts": "-5h7m27s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "firing",
+          "starts": "-5h7m27s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-5h2m50s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "resolved",
+          "starts": "-5h13m2s",
+          "ends": "-5h2m50s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "-4h51m13s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "resolved",
+          "starts": "-5h7m27s",
+          "ends": "-4h51m13s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "resolved",
+          "starts": "-5h7m27s",
+          "ends": "-4h51m13s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "43s",
+      "alerts": [
+        {
+          "id": "vip-failover",
+          "status": "firing",
+          "starts": "28s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "1m13s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "firing",
+          "starts": "58s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "4m16s",
+      "alerts": [
+        {
+          "id": "web-proxy-down",
+          "status": "resolved",
+          "starts": "58s",
+          "ends": "3m58s",
+          "labels": {
+            "alertname": "NginxDown",
+            "env": "replay",
+            "host": "node-1",
+            "instance": "192.0.2.1:9113",
+            "job": "web-proxy",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "4m17s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "firing",
+          "starts": "3m58s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "9m14s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "firing",
+          "starts": "9m3s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "firing",
+          "starts": "9m3s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "11m15s",
+      "alerts": [
+        {
+          "id": "vip-failover",
+          "status": "resolved",
+          "starts": "28s",
+          "ends": "11m15s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-2",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.2:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "13m47s",
+      "alerts": [
+        {
+          "id": "vip-failback",
+          "status": "resolved",
+          "starts": "3m58s",
+          "ends": "13m47s",
+          "labels": {
+            "alertname": "KeepalivedVIPOwnerChanged",
+            "env": "replay",
+            "host": "node-1",
+            "iname": "VI_REPLAY",
+            "instance": "192.0.2.1:9165",
+            "intf": "eth0",
+            "job": "vip-manager",
+            "severity": "warning",
+            "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "24m40s",
+      "alerts": [
+        {
+          "id": "web-proxy-latency",
+          "status": "resolved",
+          "starts": "9m3s",
+          "ends": "24m40s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-proxy",
+            "severity": "warning"
+          }
+        },
+        {
+          "id": "web-app-latency",
+          "status": "resolved",
+          "starts": "9m3s",
+          "ends": "24m40s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "web-app",
+            "severity": "warning"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "groups": [
+      {
+        "members": [
+          "web-proxy-down",
+          "vip-failover",
+          "vip-failback",
+          "web-app-latency"
+        ],
+        "primary": "web-proxy-down"
+      }
+    ],
+    "auto": 1,
+    "skipped": []
+  }
+}
