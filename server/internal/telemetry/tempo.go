@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -22,8 +23,9 @@ import (
 )
 
 const (
-	defaultTraceLimit = 20
-	maxTraceLimit     = 100
+	defaultTraceLimit  = 20
+	maxTraceLimit      = 100
+	clockSkewTolerance = int64(time.Second)
 )
 
 var traceIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{16,32}$`)
@@ -345,6 +347,7 @@ type spanView struct {
 	Kind          string            `json:"kind"`
 	Start         float64           `json:"start"`
 	DurationMs    float64           `json:"duration_ms"`
+	ClockSkewMs   float64           `json:"clock_skew_ms,omitempty"`
 	Status        string            `json:"status"`
 	StatusMessage string            `json:"status_message"`
 	Attributes    map[string]string `json:"attributes"`
@@ -357,6 +360,7 @@ type traceView struct {
 	SpanCount    int        `json:"span_count"`
 	ServiceCount int        `json:"service_count"`
 	ErrorCount   int        `json:"error_count"`
+	SkewedSpans  int        `json:"skewed_spans,omitempty"`
 	Partial      bool       `json:"partial"`
 	Environment  string     `json:"environment"`
 	Spans        []spanView `json:"spans"`
@@ -414,6 +418,7 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 	view := traceView{TraceID: requestedID, Spans: []spanView{}, Partial: strings.EqualFold(string(raw.Status), "PARTIAL")}
 	services := map[string]bool{}
 	var starts []int64 // nanoseconds, parallel to view.Spans; integers keep 1 ns apart spans in order
+	var ends []int64
 	var traceStart, traceEnd int64
 	var rootEnv, firstEnv string
 	for _, batch := range batches {
@@ -436,10 +441,11 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 				start, _ := strconv.ParseInt(string(span.StartTimeUnixNano), 10, 64)
 				end, _ := strconv.ParseInt(string(span.EndTimeUnixNano), 10, 64)
 				duration := max(end-start, 0)
+				end = start + duration
 				if len(view.Spans) == 0 || start < traceStart {
 					traceStart = start
 				}
-				traceEnd = max(traceEnd, start+duration)
+				traceEnd = max(traceEnd, end)
 				attrs := make(map[string]string, len(span.Attributes))
 				for _, attr := range span.Attributes {
 					attrs[attr.Key] = attr.Value.text()
@@ -471,8 +477,54 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 				services[service] = true
 				view.Spans = append(view.Spans, item)
 				starts = append(starts, start)
+				ends = append(ends, end)
 				view.SpanCount++
 			}
+		}
+	}
+	// A service can report timestamps on a different clock. A span cannot begin before the span that
+	// made it, so one that does by more than the tolerance starts a skewed subtree; its descendants
+	// share its offset. Only a minority is set aside: then the rest decide the trace's start and
+	// duration. A span starting after its parent ended is no sign (an asynchronous consumer does).
+	byID := make(map[string]int, len(view.Spans))
+	for i, span := range view.Spans {
+		byID[span.SpanID] = i
+	}
+	children := make([][]int, len(view.Spans))
+	order := make([]int, 0, len(view.Spans))
+	for i, span := range view.Spans {
+		if parent, ok := byID[span.ParentID]; ok && span.ParentID != "" {
+			children[parent] = append(children[parent], i)
+		} else {
+			order = append(order, i)
+		}
+	}
+	clockSkews := make([]int64, len(view.Spans))
+	skewedSpans := 0
+	for next := 0; next < len(order); next++ {
+		parent := order[next]
+		for _, child := range children[parent] {
+			skew := clockSkews[parent]
+			if skew == 0 && starts[parent]-starts[child] > clockSkewTolerance {
+				skew = starts[parent] - starts[child]
+			}
+			if skew != 0 {
+				clockSkews[child] = skew
+				skewedSpans++
+			}
+		}
+		order = append(order, children[parent]...)
+	}
+	if skewedSpans > 0 && skewedSpans < len(view.Spans)-skewedSpans {
+		view.SkewedSpans = skewedSpans
+		traceStart, traceEnd = math.MaxInt64, math.MinInt64
+		for i, skew := range clockSkews {
+			if skew != 0 {
+				view.Spans[i].ClockSkewMs = nsToMs(skew)
+				continue
+			}
+			traceStart = min(traceStart, starts[i])
+			traceEnd = max(traceEnd, ends[i])
 		}
 	}
 	sort.Stable(&spansByStart{view.Spans, starts})
