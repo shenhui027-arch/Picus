@@ -149,11 +149,13 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	o := investeval.Options{ModelName: *modelName, Effort: *effort, Concurrency: max(*concurrency, 1), Log: log,
 		ToolConcurrency: agent.DefaultToolConcurrency}
+	o.Limits.MaxInputTokens = config.Defaults().Investigation.TokenBudget
 	if cfg, err := config.Load(*path); err == nil {
 		v := cfg.Agent.Verdicts
 		o.Verdicts = agenttools.Verdicts{Off: !v.Enabled, MetricDeviation: float64(v.MetricDeviationPercent) / 100,
 			LogWarnLines: int64(v.LogWarnLines), TraceErrors: v.TraceErrors}
 		o.ToolConcurrency = cfg.Agent.ToolConcurrency
+		o.Limits.MaxInputTokens = cfg.Investigation.TokenBudget
 	} else if !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(stderr, "读配置文件 %s 失败，结论化阈值和工具并发用默认值：%v\n", *path, err)
 	}

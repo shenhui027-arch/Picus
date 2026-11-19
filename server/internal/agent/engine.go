@@ -115,7 +115,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	r := &run{
 		e: e, req: req, limits: limits, id: id, callerCtx: ctx, ctx: runCtx,
-		full: map[string]string{}, notified: map[string]bool{},
+		full: map[string]string{}, notified: map[string]bool{}, started: started,
 	}
 	coordinator := r.coordinator()
 	coordinator.messages = slices.Clone(req.History)
@@ -201,6 +201,12 @@ type run struct {
 
 	finalRejections int    // calls of the final tool sent back so far
 	lastRejected    string // the last call of the final tool, in the form sameCall gives, when it was sent back
+	// draft is the last call of the final tool sent back, when its arguments were a JSON object: the
+	// next call is laid over it (mergeDraft), so the model resends only what it corrects.
+	draft json.RawMessage
+
+	started time.Time // when the run began: a window ending before it is history (reusable)
+	closing bool      // the run entered its closing turn (closing.go)
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -353,6 +359,10 @@ func (r *run) loop(l *loop) outcome {
 				return *stop
 			}
 		}
+		if out, stopped := r.budget(l); stopped {
+			out.text = cmp.Or(out.text, lastText)
+			return out
+		}
 		specs := r.specs(l)
 		parts := r.fit(l, l.system, specs)
 		resp, out, ok := r.modelTurn(l, specs, parts)
@@ -450,9 +460,15 @@ func (r *run) loop(l *loop) outcome {
 			case l.final != nil && call.Name == l.final.Name:
 				reply, final, stop = r.callFinal(l, call)
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
-				reply, stop = r.delegate(l, call)
+				var refused bool
+				if reply, stop, refused = r.refuseClosing(l, call); !refused {
+					reply, stop = r.delegate(l, call)
+				}
 			case len(l.declared) > 0 && call.Name == LoadToolsName:
-				reply, stop = r.loadTools(l, call)
+				var refused bool
+				if reply, stop, refused = r.refuseClosing(l, call); !refused {
+					reply, stop = r.loadTools(l, call)
+				}
 			default:
 				reply, done, stop = r.callTool(l, call)
 			}
@@ -723,11 +739,13 @@ type pending struct {
 	order int // of the call in its turn
 }
 
-// prepare does everything before a run tool is carried out, in the order of the calls of a turn:
-// the call is counted, refused when the run has no such tool, it is not loaded or its arguments do
-// not pass, and otherwise given its ref and a started step. p is nil when the call is not to be
-// carried out: reply then answers it, and stop is set when the run has to end.
+// prepare counts the call, refuses it when the run is closing, the tool is unavailable or the
+// arguments do not pass, then gives it a ref and a step. p is nil when the call is refused or
+// answered from an earlier step. reply then answers it, and stop is set when the run has to end.
 func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message, stop *outcome) {
+	if reply, stop, refused := r.refuseClosing(l, call); refused {
+		return nil, reply, stop
+	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	r.toolCalls++
 	tool, inRun := r.tools[call.Name]
@@ -759,7 +777,11 @@ func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message
 		out := r.storeFailed(err)
 		return nil, reply, &out
 	}
-	return &pending{call: call, tool: tool, args: args, idx: idx}, reply, nil
+	p = &pending{call: call, tool: tool, args: args, idx: idx}
+	if reply, stop, reused := r.reuse(l, p); reused {
+		return nil, reply, stop
+	}
+	return p, reply, nil
 }
 
 // concurrent reports whether the calls of a turn may run at the same time: there are at least two,
@@ -1099,6 +1121,9 @@ func (r *run) storableArgs(raw json.RawMessage, n *int) json.RawMessage {
 // then the run ends as StopFinalRejected, that call recorded as sent back like the others.
 // Submissions are not counted as tool calls.
 func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final json.RawMessage, stop *outcome) {
+	if r.draft != nil {
+		call.Arguments = mergeDraft(r.draft, call.Arguments)
+	}
 	reject := func(args json.RawMessage, stop *outcome) *outcome {
 		if stop != nil {
 			return stop
@@ -1113,6 +1138,10 @@ func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final js
 	}
 	args, refused, stop := r.arguments(l, call, StepTool, l.final.Schema)
 	if refused != nil {
+		var draft map[string]json.RawMessage
+		if json.Unmarshal(call.Arguments, &draft) == nil && draft != nil {
+			r.draft = call.Arguments
+		}
 		return *refused, nil, reject(call.Arguments, stop)
 	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
@@ -1120,10 +1149,12 @@ func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final js
 	step := Step{Kind: StepTool, Name: call.Name}
 	step.Arguments = r.storableArgs(args, &step.Redacted)
 	if err != nil {
-		reply.Text, reply.IsError = fmt.Sprintf("结论未通过校验：%s。请改正后重新调用 %s。", err.Error(), call.Name), true
+		r.draft = args
+		reply.Text, reply.IsError = fmt.Sprintf("结论未通过校验：%s。请改正后重新调用 %s，只写要改的字段，没写的沿用这一稿。", err.Error(), call.Name), true
 		step.Status, step.Error, step.Result = StepError, err.Error(), reply.Text
 		return reply, nil, reject(args, r.record(l, step))
 	}
+	r.draft = nil
 	reply.Text = "结论已提交。"
 	step.Status, step.Summary, step.Result = StepOK, "提交结论", reply.Text
 	if stop := r.record(l, step); stop != nil {
@@ -1333,6 +1364,8 @@ func (r *run) notice(l *loop, reason string) {
 	r.notified[key] = true
 	var message string
 	switch reason {
+	case StopBudget:
+		message = "调查的 token 预算已用完，已停止运行并保留已取得的证据。"
 	case StopMaxDuration:
 		message = fmt.Sprintf("已达到总时长上限（%s），运行已停止，已取得的步骤保留。", humanDuration(r.limits.MaxDuration))
 	case StopMaxTokens:

@@ -124,6 +124,12 @@ type Limits struct {
 	// before the run ends as StopFinalRejected. A call sent back with the same arguments as the call
 	// of the final tool before it, also sent back, ends the run at once: the model is not correcting itself.
 	MaxFinalRejections int
+	// MaxInputTokens is a soft budget of the input of the whole run, cached input included, the turns
+	// of the specialists and every model retry counted. Past closeAtPercent of it the run goes into
+	// its closing turn: the coordinator is told to conclude with the evidence it has and the gaps,
+	// and other calls are no longer carried out (closing.go). A run with a FinalTool still without an
+	// answer once all of it is spent ends as StopBudget. 0: no budget.
+	MaxInputTokens int
 }
 
 // Run kinds.
@@ -222,6 +228,7 @@ const (
 	StopNoFinalAnswer = "no_final_answer" // a FinalTool was required and the model answered in text instead
 	StopInterrupted   = "interrupted"     // the server stopped while the run was going
 	StopFinalRejected = "final_rejected"  // calls of the FinalTool were sent back Limits.MaxFinalRejections times, or twice in a row with the same arguments
+	StopBudget        = "token_budget"    // the run used up Limits.MaxInputTokens without a final answer
 )
 
 // Result is the outcome of a run. Whatever the status, the steps taken so far are stored.

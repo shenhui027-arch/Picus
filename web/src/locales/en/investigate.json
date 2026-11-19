@@ -221,6 +221,7 @@
       "max_duration": "The investigation hit its time limit before a conclusion passed validation. The evidence gathered is below; you can analyze again.",
       "max_tokens": "The model's output hit the length limit and was cut off, so no complete report was submitted. The evidence gathered is below; you can analyze again.",
       "final_rejected": "The reports the model submitted were sent back by validation too many times, so the investigation stopped. The evidence gathered is below; you can analyze again.",
+      "token_budget": "The investigation used up its token budget before the model submitted a report that passed validation. The evidence gathered is below; you can analyze again.",
       "model_inconclusive": "The model judged the evidence insufficient to determine a root cause"
     },
     "requeued_one": " (queued again once)",

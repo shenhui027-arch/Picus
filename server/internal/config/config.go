@@ -223,6 +223,10 @@ type Investigation struct {
 	// MaxReportRejections is how many submitted reports may be sent back by validation before the
 	// investigation stops with what it has; the same report sent back twice in a row stops it at once.
 	MaxReportRejections int `yaml:"max_report_rejections"`
+	// TokenBudget is the soft budget of the input tokens of one investigation, cached input, the
+	// specialists, retries and the follow-ups of a fault group included: near it the investigation
+	// concludes with the evidence it has (agent.Limits.MaxInputTokens). 0: no budget.
+	TokenBudget int `yaml:"token_budget"`
 	// An automatic investigation of a fault group waits ConvergenceWait (ConvergenceWaitP1 when the
 	// group holds a P1) before it starts, so the related alerts arriving meanwhile are in it.
 	ConvergenceWait   time.Duration `yaml:"convergence_wait"`
@@ -441,7 +445,7 @@ func Defaults() Config {
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
-			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
+			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute},
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
@@ -732,6 +736,7 @@ func (c *Config) finish() error {
 	}{
 		{"investigation.model_retries", c.Investigation.ModelRetries, 0, 10},
 		{"investigation.max_report_rejections", c.Investigation.MaxReportRejections, 1, 20},
+		{"investigation.token_budget", c.Investigation.TokenBudget, 0, 100000000},
 		{"investigation.max_followups", c.Investigation.MaxFollowups, 0, 10},
 		{"investigation.impact_objects", c.Investigation.ImpactObjects, 0, 100},
 		{"topology.agent_max_nodes", c.Topology.AgentMaxNodes, 1, 200},
