@@ -73,7 +73,10 @@ export function PinnedPage({ header, children, scroll = 'page', fill = false, fo
   scrollKey?: unknown;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => scroller.current?.scrollTo({ top: 0 }), [scrollKey]);
+  useEffect(() => {
+    // Not an expression body: scrollTo returns a promise in current browsers, and an effect may only return a cleanup.
+    scroller.current?.scrollTo({ top: 0 });
+  }, [scrollKey]);
   const gutter = flush ? '' : 'px-4 md:px-7';
   const pinned = scroll === 'none' ? 'h-full overflow-hidden' : 'md:h-full md:overflow-hidden';
   return (
