@@ -1,0 +1,76 @@
+{
+  "name": "h12-coordinator-slow-leader-disk",
+  "source": "drill",
+  "kind": "协调集群 leader 所在主机磁盘打满，请求延迟升高",
+  "incident": {
+    "id": 237,
+    "group_key": "obj:[\"ZookeeperOutstandingRequestsHigh\",\"host=node-1\"]",
+    "title": "ZooKeeper 192.0.2.101:7000 请求积压",
+    "description": "192.0.2.101:7000 有 24 个请求排队未处理，已持续 5 分钟超过 10 个。",
+    "severity": "P2",
+    "status": "firing",
+    "service": "zookeeper",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "ZookeeperOutstandingRequestsHigh",
+      "env": "site-1",
+      "host": "node-1",
+      "instance": "192.0.2.101:7000",
+      "job": "zookeeper",
+      "severity": "warning"
+    },
+    "rule": "ZookeeperOutstandingRequestsHigh",
+    "object_kind": "host",
+    "object": "node-1",
+    "group_id": 242,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-19T07:25:39.000Z",
+    "last_seen_at": "2026-11-19T07:28:25.000Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 1711,
+      "at": "2026-11-19T07:25:54.000Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "ZookeeperOutstandingRequestsHigh 触发：ZooKeeper 192.0.2.101:7000 请求积压，事件创建"
+    }
+  ],
+  "now": "2026-11-19T07:28:34.000Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "node-2",
+      "node-2 磁盘",
+      "主机 node-2",
+      "192.0.2.102",
+      "mysql-backup",
+      "mysql-backup.service"
+    ],
+    "partial": [
+      "zookeeper@node-2:2181",
+      "zookeeper@node-2:7000",
+      "zookeeper@node-2",
+      "zookeeper",
+      "mysql@node-2:3306"
+    ],
+    "change": "disk",
+    "note": "剧本：15:19:58（UTC+08:00）node-2 上的 MySQL 备份开始全量导出，磁盘繁忙度升到约 98%；ZooKeeper leader 在 node-2，事务日志刷盘从约 3ms 升到数百毫秒，三个节点的请求延迟一起升高；15:25:41 Kafka broker 1 的会话过期，controller 切到 broker 3。",
+    "from": "drill",
+    "down": "2026-11-19T07:20:00Z",
+    "outside": [
+      238
+    ]
+  },
+  "incomplete": [
+    "这道题按故障剧本编写，不是现场导出：指标、日志由剧本按 ZooKeeper 自带的 Prometheus 指标、JMX exporter 和 node_exporter 的口径生成。",
+    "只收录了调查常用的查询；其余调用回放时记为未录制。",
+    "没有调用链数据。"
+  ]
+}

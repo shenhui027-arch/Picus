@@ -1,0 +1,68 @@
+{
+  "name": "h06-redis-maxmemory-writes-rejected",
+  "source": "drill",
+  "kind": "缓存内存达到上限后拒绝写入",
+  "incident": {
+    "id": 201,
+    "group_key": "obj:[\"RedisMemoryNearLimit\",\"env=site-1\",\"host=node-2\"]",
+    "title": "Redis redis-cache 内存使用率超过 95%（node-2）",
+    "description": "",
+    "severity": "P2",
+    "status": "firing",
+    "service": "redis-cache",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "RedisMemoryNearLimit",
+      "env": "site-1",
+      "host": "node-2",
+      "instance": "192.0.2.102:9121",
+      "job": "redis",
+      "service": "redis-cache",
+      "severity": "warning"
+    },
+    "rule": "RedisMemoryNearLimit",
+    "object_kind": "host",
+    "object": "node-2",
+    "group_id": 300,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-19T02:42:10Z",
+    "last_seen_at": "2026-11-19T02:44:30Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 2010,
+      "at": "2026-11-19T02:42:10Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "RedisMemoryNearLimit 触发：Redis redis-cache 内存使用率超过 95%（node-2）"
+    }
+  ],
+  "now": "2026-11-19T02:44:30Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "redis-cache",
+      "redis-cache@node-2",
+      "redis-cache@node-2:6379",
+      "redis@node-2",
+      "redis@node-2:6379"
+    ],
+    "partial": [
+      "order-api"
+    ],
+    "outside": [
+      188
+    ],
+    "note": "redis-cache 内存超过 maxmemory，淘汰策略为 noeviction，不淘汰任何键（淘汰数始终为 0），写命令被拒绝，order-api 写缓存报 OOM。实例一直在线，未重启。",
+    "from": "drill"
+  },
+  "incomplete": [
+    "人工构造的演练数据：工具返回按标准 exporter 指标与日志格式生成，不是现场录制。"
+  ]
+}

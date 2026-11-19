@@ -1,0 +1,68 @@
+{
+  "name": "h07-pg-idle-transaction-lock-wait",
+  "source": "drill",
+  "kind": "空闲事务长时间持锁导致业务语句等锁超时",
+  "incident": {
+    "id": 211,
+    "group_key": "obj:[\"PostgresLockWaiting\",\"host=node-1\"]",
+    "title": "PostgreSQL pg-orders 等待锁的会话数升高（node-1）",
+    "description": "",
+    "severity": "P2",
+    "status": "firing",
+    "service": "pg-orders",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "PostgresLockWaiting",
+      "env": "site-1",
+      "host": "node-1",
+      "instance": "192.0.2.101:9187",
+      "job": "postgres",
+      "service": "pg-orders",
+      "severity": "warning"
+    },
+    "rule": "PostgresLockWaiting",
+    "object_kind": "host",
+    "object": "node-1",
+    "group_id": 310,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-19T06:21:40Z",
+    "last_seen_at": "2026-11-19T06:21:40Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 2110,
+      "at": "2026-11-19T06:21:40Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "PostgresLockWaiting 触发：PostgreSQL pg-orders 等待锁的会话数升高（node-1）"
+    }
+  ],
+  "now": "2026-11-19T06:24:00Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "report-batch",
+      "report-batch@node-2"
+    ],
+    "partial": [
+      "pg-orders",
+      "pg-orders@node-1",
+      "postgres@node-1",
+      "pg-orders@node-1:5432"
+    ],
+    "outside": [
+      196
+    ],
+    "note": "report-batch 于 13:58:07 开启事务，13:58:10 完成 UPDATE 后空闲未提交（idle in transaction），仍持有 orders 表的行锁。14:18 起 order-api 的 PID 20417 持有该行的 tuple 锁并等待批任务的事务号，其余会话等同一行的 tuple 锁后触发 lock_timeout。没有死锁，PostgreSQL 实例一直在线，未重启。",
+    "from": "drill"
+  },
+  "incomplete": [
+    "人工构造的演练数据：工具返回按标准 exporter 指标与日志格式生成，不是现场录制。"
+  ]
+}

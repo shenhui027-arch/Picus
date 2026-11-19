@@ -2,6 +2,8 @@ package investeval
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +15,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/agenttools"
+	"picus/internal/auth"
 	"picus/internal/investigate"
 	"picus/internal/llm"
 	"picus/internal/rcaeval"
@@ -32,6 +35,8 @@ type Options struct {
 	Limits agent.Limits
 	// SiteNotes are the site notes every question is asked with (sitenotes.Section of them); "" for none.
 	SiteNotes string
+	// Skills are the skills the investigation may load; nil runs without any.
+	Skills agent.Source
 	// Concurrency is how many questions run at once; at least 1.
 	Concurrency int
 	// ToolConcurrency is how many read-only calls of one turn run at once (application.yaml
@@ -83,6 +88,7 @@ type Metrics struct {
 	ConcludedShare  float64 `json:"concluded_share"` // of the successful calls
 	ModelRetries    int     `json:"model_retries"`   // model calls sent again after a passing failure
 	Unrecorded      int     `json:"unrecorded"`      // replay: calls the recording did not hold
+	Approximate     int     `json:"approximate"`     // replay: calls answered from the nearest recording
 	InputTokens     int     `json:"input_tokens"`    // cached input included
 	OutputTokens    int     `json:"output_tokens"`
 	CacheReadTokens int     `json:"cache_read_tokens"`
@@ -192,6 +198,17 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	}
 	defer env.close()
 
+	var skillTools []agent.Tool
+	var skillNotes string
+	if o.Skills != nil {
+		var err error
+		skillTools, skillNotes, err = o.Skills.Tools(ctx)
+		if err != nil {
+			r.Error = err.Error()
+			return r
+		}
+	}
+
 	engine := agent.NewMemory(log)
 	engine.SetClock(now)
 	if o.ToolConcurrency > 0 {
@@ -208,8 +225,9 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	if o.SiteNotes == "" && s.SiteNotes != "" {
 		o.SiteNotes = s.SiteNotes
 	}
-	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Tools: env.tools,
-		Language: language, Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
+	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline,
+		Tools: withSkills(env.tools, skillTools), Notes: skillNotes, Language: language,
+		Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
 	began := time.Now()
 	res, err := engine.Run(agenttools.WithIncident(ctx, s.Incident.ID), req)
@@ -248,6 +266,9 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	r.Usage = metrics(res, steps, len(req.Prefetch))
 	if env.unrecorded != nil {
 		r.Usage.Unrecorded = len(env.unrecorded())
+	}
+	if env.approximate != nil {
+		r.Usage.Approximate = len(env.approximate())
 	}
 	r.Calls = traces(steps, len(req.Prefetch))
 	r.Score = score(s, report, steps, res.Final)
@@ -341,4 +362,28 @@ func firstLine(s string, limit int) string {
 		return string(r[:limit]) + "…"
 	}
 	return s
+}
+
+// withSkills adds the configured skills' tools to those of the environment. If the environment recorded
+// a call to load_skill, its recording takes precedence. The configured skills answer unrecorded calls.
+func withSkills(tools, skillTools []agent.Tool) []agent.Tool {
+	out := slices.Clone(tools)
+	for _, st := range skillTools {
+		i := slices.IndexFunc(out, func(t agent.Tool) bool { return t.Name == st.Name })
+		if i < 0 {
+			out = append(out, st)
+			continue
+		}
+		recorded, configured := out[i].Run, st.Run
+		st.Run = func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			res, err := recorded(ctx, user, args)
+			var ue *agent.UserError
+			if errors.As(err, &ue) && strings.HasPrefix(ue.Message, MsgUnrecorded) {
+				return configured(ctx, user, args)
+			}
+			return res, err
+		}
+		out[i] = st
+	}
+	return out
 }

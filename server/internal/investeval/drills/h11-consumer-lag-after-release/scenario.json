@@ -1,0 +1,72 @@
+{
+  "name": "h11-consumer-lag-after-release",
+  "source": "drill",
+  "kind": "消费方发布后变慢，消费组积压",
+  "incident": {
+    "id": 236,
+    "group_key": "obj:[\"KafkaConsumerGroupLagGrowing\",\"service=kafka\",\"consumergroup=settle\",\"topic=orders\"]",
+    "title": "Kafka 消费组 settle 在 orders 上积压增长",
+    "description": "192.0.2.103:9308 上消费组 settle 对主题 orders 的积压最近 5 分钟不低于 103655 条，且仍在增长，消费跟不上生产。",
+    "severity": "P2",
+    "status": "firing",
+    "service": "kafka",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "KafkaConsumerGroupLagGrowing",
+      "consumergroup": "settle",
+      "env": "site-1",
+      "instance": "192.0.2.103:9308",
+      "job": "kafka",
+      "service": "kafka",
+      "severity": "warning",
+      "topic": "orders"
+    },
+    "rule": "KafkaConsumerGroupLagGrowing",
+    "object_kind": "service",
+    "object": "kafka",
+    "group_id": 241,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-19T06:12:54.000Z",
+    "last_seen_at": "2026-11-19T06:14:21.000Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 1702,
+      "at": "2026-11-19T06:13:09.000Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "KafkaConsumerGroupLagGrowing 触发：Kafka 消费组 settle 在 orders 上积压增长，事件创建"
+    }
+  ],
+  "now": "2026-11-19T06:14:32.000Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "settle-worker",
+      "settle-worker 服务",
+      "settle-worker v2.5.0",
+      "settle-worker 2.5.0"
+    ],
+    "partial": [
+      "settle-worker@node-1",
+      "settle-worker@node-2",
+      "消费组 settle",
+      "settle"
+    ],
+    "change": "deploy",
+    "note": "剧本：14:02:10 与 14:02:26（UTC+08:00）消费方 settle-worker 的两个实例先后换成 2.5.0，新版本逐条同步写账，消费速率从每秒约 420 条降到约 96 条；生产速率不变，broker 无异常。",
+    "from": "drill",
+    "down": "2026-11-19T06:02:10Z"
+  },
+  "incomplete": [
+    "这道题按故障剧本编写，不是现场导出：指标、日志和重启记录由剧本按 kafka_exporter、JMX exporter 和 node_exporter 的口径生成。",
+    "只收录了调查常用的查询；其余调用回放时记为未录制。",
+    "没有调用链数据。"
+  ]
+}

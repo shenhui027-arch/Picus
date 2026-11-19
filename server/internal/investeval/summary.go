@@ -71,6 +71,7 @@ type Summary struct {
 	Rejected       int `json:"rejected_drafts"`
 	Retries        int `json:"model_retries"`
 	Unrecorded     int `json:"unrecorded"`
+	Approximate    int `json:"approximate"`
 	InputTokens    int `json:"input_tokens"`
 	OutputTokens   int `json:"output_tokens"`
 	CacheRead      int `json:"cache_read_tokens"`
@@ -211,6 +212,7 @@ func Summarize(results []Result) Summary {
 		s.Rejected += m.RejectedDrafts
 		s.Retries += m.ModelRetries
 		s.Unrecorded += m.Unrecorded
+		s.Approximate += m.Approximate
 		s.InputTokens += m.InputTokens
 		s.OutputTokens += m.OutputTokens
 		s.CacheRead += m.CacheReadTokens
@@ -331,7 +333,7 @@ func Markdown(o Outcome) string {
 		fmt.Fprintf(&b, "| 已取消（不计入以上各项） | %d |\n", s.Cancelled)
 	}
 	fmt.Fprintf(&b, "| 工具调用（失败、结论型） | %d（失败 %d，结论型占成功的 %s） |\n", s.ToolCalls, s.FailedCalls, pct(s.ConcludedRate))
-	fmt.Fprintf(&b, "| 草稿被校验退回 / 模型重试 / 未录制调用 | %d / %d / %d |\n", s.Rejected, s.Retries, s.Unrecorded)
+	fmt.Fprintf(&b, "| 草稿被校验退回 / 模型重试 / 未录制调用 / 近似作答 | %d / %d / %d / %d |\n", s.Rejected, s.Retries, s.Unrecorded, s.Approximate)
 	fmt.Fprintf(&b, "| 输入 / 输出 / 缓存命中 token | %d / %d / %d（缓存命中率 %s） |\n", s.InputTokens, s.OutputTokens, s.CacheRead, pct(s.CacheHitRate))
 	// Nearly always true: a report keeps its citations only when submit_report passed them.
 	fmt.Fprintf(&b, "| 依据引用全部有效（次要：通过提交校验的报告必然满足） | %d/%d 份根因报告 |\n", s.ValidRefs, s.RootReports)
@@ -408,6 +410,7 @@ func Compare(a, b Outcome) string {
 	fmt.Fprintf(&out, "| 每题工具调用（P50） | %.0f | %.0f |\n", sa.Calls.P50, sb.Calls.P50)
 	fmt.Fprintf(&out, "| 每题耗时 P50（秒） | %.0f | %.0f |\n", sa.Duration.P50, sb.Duration.P50)
 	fmt.Fprintf(&out, "| 未录制调用 | %d | %d |\n", sa.Unrecorded, sb.Unrecorded)
+	fmt.Fprintf(&out, "| 近似作答 | %d | %d |\n", sa.Approximate, sb.Approximate)
 
 	before := map[string]Result{}
 	for _, r := range a.Results {

@@ -155,6 +155,15 @@ agent:
     # 追加自己的正则（Go 语法）：有分组时替换第一个分组，否则替换整段匹配。例如 - 'emp-(\d{6})'
     patterns: []
 
+skills:
+  # 排查技能从这些目录读：每个技能一个子目录，里面是 SKILL.md。改动不用重启，按 rescan_interval 重新读取。
+  # 内置技能目录，随镜像发布，升级时整体替换，不要改里面的文件。
+  builtin_dir: /usr/local/share/picus/skills
+  # 自己的技能目录，可以写多个。同名技能覆盖内置的，靠后的目录覆盖靠前的；升级不动这些目录。
+  # /data 是平台数据卷（用了 deploy.data_dir 时在宿主机的 <data_dir>/picus 下）。
+  user_dirs: [/data/skills]
+  rescan_interval: 10s
+
 knowledge:
   embedding:
     # 一次向量化请求带多少段（1–128）和同时发几个请求（1–4）。CPU 上的 bge-m3 每秒约处理一段：

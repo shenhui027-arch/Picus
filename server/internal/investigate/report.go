@@ -234,7 +234,7 @@ var submitSchema = json.RawMessage(`{
     "ruled_out": {"type": "array", "description": "没选的候选及理由", "items": {
       "type": "object", "additionalProperties": false, "required": ["candidate"],
       "properties": {"candidate": {"type": "string", "description": "最后一次成功的 get_rca_candidates 中未选的候选编号，如 C2"}, "reason": {"type": "string", "description": "用 {{language}} 写未选该候选的理由"}}}},
-    "object": {"type": "string", "description": "没有 candidate 时写涉及的对象名，例如 order-api；给了 candidate 时可以不写"},
+    "object": {"type": "string", "description": "没有 candidate 时写涉及的对象名，例如 order-api。给了 candidate 时可以不写；候选是服务、而故障落在它的某一个实例上时，写到这个实例，例如 kafka@node-3:9092"},
     "window_start": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
     "window_end": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
     "evidence": {"type": "array", "description": "依据，用 {{language}} 写；根因至少一条且不能只有知识库或代码", "items": {
@@ -434,9 +434,10 @@ func decodeSubmission(args json.RawMessage) (submission, bool) {
 // tidy applies what the platform tolerates in a submission instead of sending it back: entries
 // without content are dropped, a time that cannot be read is left out, a reversed window is turned
 // round, and lists are cut to what a report keeps (cut names those that were). When a candidate
-// is given, the object is the one the candidates
-// result gives it; what the model wrote there is dropped, as it is told to put any further detail
-// in root_cause.
+// is given, the object is the one the candidates result gives it, unless the model named an
+// instance of it (kafka@node-3:9092 of kafka): a service-level candidate whose fault is one of its
+// instances is reported at that instance. Anything else the model wrote there is dropped, as it is
+// told to put any further detail in root_cause.
 func tidy(in submission, objects map[string]string) (out submission, cut []string) {
 	out = in
 	out.Conclusion = strings.TrimSpace(in.Conclusion)
@@ -446,6 +447,12 @@ func tidy(in submission, objects map[string]string) (out submission, cut []strin
 	out.Candidate = strings.TrimSpace(in.Candidate)
 	if object := objects[out.Candidate]; out.Candidate != "" && object != "" {
 		out.Object = object
+		if named := strings.TrimSpace(in.Object); instanceOf(named, object) != "" {
+			out.Object = named
+		} else if only := instancesIn(in.RootCause, object); len(only) == 1 {
+			// The root cause names one instance of the candidate: that is where the fault is.
+			out.Object = only[0]
+		}
 	}
 	start, end := windowTime(in.WindowStart), windowTime(in.WindowEnd)
 	if start != nil && end != nil && start.After(*end) {
@@ -514,6 +521,17 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		}
 		if len(in.Evidence) == 0 {
 			bad("conclusion 为 root_cause 时至少要有一条依据")
+		}
+		// An instance of the candidate must be one this run saw, not a guess.
+		if at := instanceOf(in.Object, objects[in.Candidate]); in.Candidate != "" && at != "" {
+			host, _, _ := strings.Cut(at, ":")
+			// The host as a whole name: node-1 is not seen in node-10.
+			named := regexp.MustCompile(`(^|[^A-Za-z0-9._-])` + regexp.QuoteMeta(host) + `($|[^A-Za-z0-9_-]|\.[^A-Za-z0-9])`)
+			if !slices.ContainsFunc(steps, func(s agent.Step) bool {
+				return s.Kind == agent.StepTool && s.Status == agent.StepOK && named.MatchString(s.Result+"\n"+s.FullResult)
+			}) {
+				bad("object 写的实例 %s 没有出现在本次的工具结果里；写本次查到的实例，或只写候选对象", in.Object)
+			}
 		}
 	case conclusionNoFault:
 		if strings.TrimSpace(in.NoFault) == "" {
@@ -1176,4 +1194,36 @@ func proposedRequests(steps []agent.Step) []int64 {
 		}
 	}
 	return ids
+}
+
+// instanceAt is where an instance of a service is: a host, with a port when given.
+var instanceAt = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(?::([0-9]{1,5}))?$`)
+
+// instanceOf returns where named is an instance of object ("node-3:9092" of "kafka@node-3:9092"
+// for "kafka"), or "" when named is not one.
+func instanceOf(named, object string) string {
+	at, ok := strings.CutPrefix(named, object+"@")
+	m := instanceAt.FindStringSubmatch(at)
+	if !ok || m == nil {
+		return ""
+	}
+	if m[1] != "" {
+		if port, err := strconv.Atoi(m[1]); err != nil || port < 1 || port > 65535 {
+			return ""
+		}
+	}
+	return at
+}
+
+// instancesIn lists the distinct instances of object ("kafka@node-3:9092" of "kafka") that text names.
+func instancesIn(text, object string) []string {
+	var out []string
+	pattern := regexp.MustCompile(`(?:^|[^A-Za-z0-9._-])(` + regexp.QuoteMeta(object) + `@[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]{1,5})?)`)
+	for _, m := range pattern.FindAllStringSubmatch(text, -1) {
+		name := strings.TrimRight(m[1], ".")
+		if instanceOf(name, object) != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }

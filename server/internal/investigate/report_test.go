@@ -158,11 +158,24 @@ func TestCheckCandidates(t *testing.T) {
 	}
 }
 
-// Given a candidate, the report's object is the candidate's, whatever the model wrote; without one,
+// Given a candidate, the report's object is the candidate's or one instance of it; without one,
 // or when the candidates result gives no object, it is what the model wrote.
 func TestObjectComesFromTheCandidate(t *testing.T) {
 	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3",
-		Result: candidatesResult("order-api", "mysql-orders")})
+		Result: candidatesResult("order-api", "mysql-orders")},
+		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_restarts", Status: agent.StepOK, Ref: "E4", Result: `{"items":[{"name":"mysql-orders","attrs":{"host":"node-3"}}]}`})
+	// An instance this run never saw is a guess: sent back.
+	unseen := args(map[string]any{"candidate": "C2", "object": "mysql-orders@node-99:3306", "refutation": "查过调用链，没有推翻",
+		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "调用链正常 [E1]"}}})
+	if err := check(unseen, steps); err == nil || !strings.Contains(err.Error(), "node-99") {
+		t.Fatalf("unseen instance: %v", err)
+	}
+	// node-3 is seen, node-3 is not node-30.
+	prefix := args(map[string]any{"candidate": "C2", "object": "mysql-orders@node-30:3306", "refutation": "查过调用链，没有推翻",
+		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "调用链正常 [E1]"}}})
+	if err := check(prefix, steps); err == nil {
+		t.Fatal("an instance on a host only named inside another's name passed")
+	}
 	for _, c := range []struct {
 		over   map[string]any
 		object string
@@ -171,6 +184,14 @@ func TestObjectComesFromTheCandidate(t *testing.T) {
 		{map[string]any{"candidate": "C2", "object": "order-api"}, "mysql-orders"},
 		{map[string]any{"candidate": "C2", "object": nil}, "mysql-orders"},
 		{map[string]any{"candidate": "", "object": "checkout-web"}, "checkout-web"},
+		// An instance of the candidate is the more precise object (drill H-03: one broker of the queue).
+		{map[string]any{"candidate": "C2", "object": "mysql-orders@node-3:3306"}, "mysql-orders@node-3:3306"},
+		{map[string]any{"candidate": "C2", "object": "mysql-orders@node-3:3306、order-api"}, "mysql-orders"},
+		{map[string]any{"candidate": "C2", "object": "mysql-orders@node-3:99999"}, "mysql-orders"},
+		// One instance of the candidate named in the root cause is the object; two leave the candidate.
+		{map[string]any{"candidate": "C2", "object": "mysql-orders", "root_cause": "mysql-orders@node-3:3306 被主动停止"}, "mysql-orders@node-3:3306"},
+		{map[string]any{"candidate": "C2", "object": nil, "root_cause": "mysql-orders@node-3:3306 与 mysql-orders@node-4:3306 先后停止"}, "mysql-orders"},
+		{map[string]any{"candidate": "C2", "object": "mysql-orders@"}, "mysql-orders"},
 	} {
 		c.over["refutation"] = "查过调用链，没有推翻"
 		c.over["ruled_out"] = []map[string]string{{"candidate": "C1", "reason": "调用链正常 [E1]"}}
