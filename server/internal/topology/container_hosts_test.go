@@ -77,3 +77,22 @@ func TestRoundReadsContainersBeforeTraces(t *testing.T) {
 		t.Fatalf("service -> container edges = %d, want 1", n)
 	}
 }
+
+// A reverse proxy that only records server spans hands requests on to the next service without a
+// client span, so Tempo's service graph has no call between them (drill F-06: nginx in front of the
+// application). The traces source adds the call it read from the spans themselves.
+func TestTracedProxyCallsWhatItHandsOnTo(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.telemetry.services = []telemetry.ServiceState{{Name: "web-proxy", Source: "traces"}, {Name: "web-app", Source: "traces"}, {Name: "db", Source: "traces"}}
+	e.telemetry.edges = []telemetry.GraphEdge{{Client: "web-app", Server: "db", Rate: 1}}
+	e.telemetry.handoffs = []telemetry.GraphEdge{{Client: "web-proxy", Server: "web-app"}, {Client: "web-app", Server: "db"}}
+	e.mod.runTraces(ctx)
+	calls := func(from, to string) int {
+		return e.count(`SELECT count(*) FROM topology_edges x JOIN topology_nodes a ON a.id = x.from_id JOIN topology_nodes b ON b.id = x.to_id
+		                 WHERE x.relation = 'calls' AND a.name = $1 AND b.name = $2`, from, to)
+	}
+	if calls("web-proxy", "web-app") != 1 || calls("web-app", "db") != 1 {
+		t.Fatalf("calls proxy->app %d, app->db %d", calls("web-proxy", "web-app"), calls("web-app", "db"))
+	}
+}

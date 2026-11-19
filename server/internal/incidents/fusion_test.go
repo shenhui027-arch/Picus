@@ -855,6 +855,31 @@ func TestEndedGroupTakesNoNewMember(t *testing.T) {
 	}
 }
 
+// An incident alone in its group that fires again long after it recovered is a new fault: it starts a
+// group of its own instead of going back into the earlier fault's (drill F-07: the proxy's latency came
+// back 35 minutes after F-06 and was filed under F-06's group). Firing again soon after is the same fault.
+func TestReopenedAloneAfterTheWindowStartsANewGroup(t *testing.T) {
+	e := newEnv(t, testToken)
+	slow := firing("HighLatency", "fp1", t0, "service", "web-proxy")
+	e.mustSend(slow)
+	first := e.group(e.incidentOf("HighLatency", "web-proxy").ID).ID
+	e.mustSend(resolved(slow))
+	again := slow
+	again.StartsAt = t0.Add(5 * time.Minute)
+	e.mustSend(again)
+	if g := e.group(e.incidentOf("HighLatency", "web-proxy").ID); g.ID != first {
+		t.Fatalf("firing again 4 minutes after recovering moved it to group %d from %d", g.ID, first)
+	}
+	e.mustSend(resolved(again))
+	later := slow
+	later.StartsAt = t0.Add(40 * time.Minute)
+	e.mustSend(later)
+	g := e.group(e.incidentOf("HighLatency", "web-proxy").ID)
+	if g.ID == first || g.StartedAt.Before(t0.Add(30*time.Minute)) {
+		t.Fatalf("firing again 34 minutes after recovering: group %d started %s, the earlier one %d", g.ID, g.StartedAt, first)
+	}
+}
+
 // Alerts of different services that only name their host share a group while they fail together: a
 // cache primary going down on a host brings its proxy, sentinel and replica alerts there, and a proxy
 // going down moves the virtual address its keepalived holds on that host.

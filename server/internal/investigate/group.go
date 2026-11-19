@@ -71,12 +71,14 @@ func (r groupReport) active() bool {
 }
 
 // groupReports lists automatic and follow-up reports, newest first. Reports belong to the group
-// they were queued for; only reports with no group or a deleted group follow their incident's current
-// group. A zero groupID looks up reports by incident only.
+// they were queued for; reports with no group or a deleted group follow their incident's current
+// group only if created at or after it started. A zero groupID looks up reports by incident only.
 func groupReports(ctx context.Context, db llm.Querier, groupID int64, incidentIDs []int64) ([]groupReport, error) {
 	rows, err := db.Query(ctx, `SELECT id, incident_id, trigger, status, created_at, finished_at, group_id FROM investigation_reports
 		WHERE trigger IN ('auto', 'followup') AND CASE WHEN $2 = 0 THEN incident_id = ANY($1)
-		ELSE group_id = $2 OR (incident_id = ANY($1) AND (group_id = 0 OR NOT EXISTS (SELECT 1 FROM fault_groups g WHERE g.id = investigation_reports.group_id))) END
+		ELSE group_id = $2 OR (incident_id = ANY($1)
+			AND (group_id = 0 OR NOT EXISTS (SELECT 1 FROM fault_groups g WHERE g.id = investigation_reports.group_id))
+			AND investigation_reports.created_at >= (SELECT started_at FROM fault_groups WHERE id = $2)) END
 		ORDER BY id DESC`, incidentIDs, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("list group reports: %w", err)

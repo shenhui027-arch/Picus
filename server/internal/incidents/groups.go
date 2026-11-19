@@ -191,7 +191,8 @@ const excludedBy = `x.incident_a = LEAST($1, gm.incident_id) AND x.incident_b = 
 // fuse places an incident just opened or reopened into a fault group: the group of the incident it
 // is most related to in a group with another firing or acknowledged member, or a group of its own.
 // Recently recovered members still provide evidence for an active group. A reopened incident stays
-// where it is while its group is still going on, and always when a person put it there.
+// where it is while its group is still going on, and always when a person put it there. A lone
+// member gets a new group if its previous episode ended more than the fusion window before reopening.
 // f was made before the transaction took any lock (Service.fuser).
 func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopened bool) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
@@ -272,7 +273,17 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopen
 			return fmt.Errorf("count fault group: %w", err)
 		}
 		if others == 0 {
-			return s.refreshPrimary(ctx, tx, f, old)
+			if !reopened {
+				return s.refreshPrimary(ctx, tx, f, old)
+			}
+			var ended *time.Time
+			if err := tx.QueryRow(ctx, `SELECT max(ended_at) FROM incident_episodes
+				WHERE incident_id = $1 AND ended_at IS NOT NULL AND started_at < $2`, id, self.StartedAt).Scan(&ended); err != nil {
+				return fmt.Errorf("load previous episode end: %w", err)
+			}
+			if ended == nil || self.StartedAt.Sub(*ended) <= s.fusion.Window {
+				return s.refreshPrimary(ctx, tx, f, old)
+			}
 		}
 		if _, err := s.newGroup(ctx, tx, f, id, SourceAuto, "", self.StartedAt); err != nil {
 			return err

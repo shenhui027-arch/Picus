@@ -65,6 +65,7 @@ type fakeTelemetry struct {
 	mu       sync.Mutex
 	services []telemetry.ServiceState
 	edges    []telemetry.GraphEdge
+	handoffs []telemetry.GraphEdge
 	hosts    []telemetry.ServiceHost
 	err      error
 }
@@ -82,6 +83,12 @@ func (f *fakeTelemetry) ServiceGraph(context.Context) ([]telemetry.GraphEdge, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.edges, f.err
+}
+
+func (f *fakeTelemetry) ServerHandoffs(context.Context, []string) ([]telemetry.GraphEdge, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.handoffs, f.err
 }
 
 func (f *fakeTelemetry) ServiceHosts(context.Context) ([]telemetry.ServiceHost, error) {
