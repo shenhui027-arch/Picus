@@ -91,7 +91,7 @@
   },
   "docker_api_exposed": {
     "title": "Docker API without TLS verification",
-    "desc": "Checks for Docker's clear-text listener or TCP settings without TLS client verification.",
+    "desc": "Checks for non-loopback TCP port 2375 listeners and running Docker daemons configured to serve TCP without TLS client verification.",
     "fix": "Remove unnecessary Docker TCP listeners. For remote access, require mutual TLS and restrict source addresses."
   },
   "os_end_of_life": {

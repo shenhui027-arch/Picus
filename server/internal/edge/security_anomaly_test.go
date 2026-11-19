@@ -62,17 +62,22 @@ func TestAnomalyRulesConntrack(t *testing.T) {
 		faExpect(t, secRun(t, secSample(t, map[string]string{count: "100\n", limit: "1000\n"}), hostrules.ConntrackHigh), edgeproto.SecurityOK, "")
 	})
 	t.Run("module not loaded", func(t *testing.T) {
-		got := secRun(t, secSample(t, map[string]string{"/etc/hostname": "web\n"}), hostrules.ConntrackHigh)
+		// A /proc makes the sample share pid 1's network namespace, so only the module is missing.
+		got := secRun(t, secSample(t, map[string]string{"/proc/uptime": "100.00 50.00\n"}), hostrules.ConntrackHigh)
 		faExpect(t, got, edgeproto.SecurityNotApplicable, "not_found")
+	})
+	t.Run("other namespace", func(t *testing.T) {
+		// The Edge's own namespace counters say nothing about the host's.
+		env := secSample(t, map[string]string{count: "900\n", limit: "1000\n"})
+		faOtherNetNS(t, env)
+		faExpect(t, secRun(t, env, hostrules.ConntrackHigh), edgeproto.SecurityNotApplicable, "other_netns")
 	})
 }
 
 func TestAnomalyRulesLoad(t *testing.T) {
-	// loadReading reads through gopsutil, which honours HOST_PROC rather than the scan's root.
+	// The load and core count come from the sample's /proc.
 	sample := func(t *testing.T, loadavg string) *secEnv {
-		env := secSample(t, map[string]string{"/proc/loadavg": loadavg, "/proc/cpuinfo": "processor\t: 0\n\nprocessor\t: 1\n"})
-		t.Setenv("HOST_PROC", filepath.FromSlash(env.proc))
-		return env
+		return secSample(t, map[string]string{"/proc/loadavg": loadavg, "/proc/cpuinfo": "processor\t: 0\n\nprocessor\t: 1\n"})
 	}
 	rule, _ := hostrules.Lookup(hostrules.LoadExceedsCores)
 	cases := []struct {
@@ -99,13 +104,8 @@ func TestAnomalyRulesLoad(t *testing.T) {
 		})
 	}
 	t.Run("unreadable", func(t *testing.T) {
-		t.Skip("BUG: loadReading ignores env and falls back to sysinfo(2), so an unreadable /proc/loadavg never reports failed")
-		env := secSample(t, map[string]string{"/etc/hostname": "web\n"})
-		t.Setenv("HOST_PROC", filepath.FromSlash(env.proc))
-		got := secRun(t, env, hostrules.LoadExceedsCores)
-		if got.State != edgeproto.SecurityFailed || len(got.Items) != 0 {
-			t.Fatalf("%+v", got)
-		}
+		env := secSample(t, map[string]string{"/proc/cpuinfo": "processor\t: 0\n"})
+		faExpect(t, secRun(t, env, hostrules.LoadExceedsCores), edgeproto.SecurityFailed, "permission_denied: /proc/loadavg")
 	})
 }
 
@@ -190,15 +190,40 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 		}
 		return files
 	}
-	// held makes a file standing in for an unlinked inode; the fd link names it with " (deleted)",
-	// as the kernel does, and following the link reaches the file.
+	// held makes a really unlinked inode of size bytes on disk (written, not sparse), kept open by
+	// this test: the fd link names it with " (deleted)", as the kernel does, and following the link
+	// (through /proc/self/fd) reaches the open file, whose link count is 0. The threshold is lowered
+	// to 1 MiB so the files stay small.
+	old := secDeletedHoldingMin
+	secDeletedHoldingMin = 1 << 20
+	t.Cleanup(func() { secDeletedHoldingMin = old })
 	held := func(t *testing.T, env *secEnv, name string, size int64) string {
-		faSparse(t, env, "/held/"+name+" (deleted)", size, secTestNow)
-		return filepath.ToSlash(faHost(env, "/held/"+name+" (deleted)"))
+		f, err := os.CreateTemp(t.TempDir(), "held")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		if _, err := f.Write(make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(f.Name()); err != nil {
+			t.Fatal(err)
+		}
+		link := faHost(env, "/held/"+name+" (deleted)")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), link); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(link)
 	}
 	t.Run("deleted file still open", func(t *testing.T) {
 		env := secSample(t, procFiles(map[int]string{2001: "java", 2002: "logrotate"}))
-		big, small := held(t, env, "app.log", 2*faGiB), held(t, env, "small.log", 10<<20)
+		big, small := held(t, env, "app.log", 2<<20), held(t, env, "small.log", 10<<10)
 		faLink(t, env, big, "/proc/2001/fd/3")
 		faLink(t, env, big, "/proc/2001/fd/4") // the same inode twice counts once
 		faLink(t, env, small, "/proc/2001/fd/5")
@@ -208,7 +233,7 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 		got := secRun(t, env, hostrules.DeletedFilesHoldingSpace)
 		key := strings.TrimSuffix(big, " (deleted)")
 		faExpect(t, got, edgeproto.SecurityOK, "", key)
-		if a := got.Items[0].Attrs; a["size"] != fmt.Sprint(2*faGiB) || a["process"] != "java" || a["count"] != "2" {
+		if a := got.Items[0].Attrs; a["size"] != fmt.Sprint(2<<20) || a["process"] != "java" || a["count"] != "2" {
 			t.Fatalf("attrs %v", a)
 		}
 		if ev := got.Items[0].Evidence; len(ev) != 2 || !strings.HasPrefix(ev[0], "pid=2001 ") {
@@ -217,7 +242,7 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 	})
 	t.Run("only small deleted files", func(t *testing.T) {
 		env := secSample(t, procFiles(map[int]string{2001: "java"}))
-		faLink(t, env, held(t, env, "small.log", 10<<20), "/proc/2001/fd/3")
+		faLink(t, env, held(t, env, "small.log", 10<<10), "/proc/2001/fd/3")
 		faExpect(t, secRun(t, env, hostrules.DeletedFilesHoldingSpace), edgeproto.SecurityOK, "")
 	})
 	t.Run("unreadable fd directory", func(t *testing.T) {
@@ -225,7 +250,7 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 		files["/proc/2003/stat"] = faStat(2003, "odd", 'S', 1, 0, 0, 0)
 		files["/proc/2003/fd"] = "not a directory\n"
 		env := secSample(t, files)
-		faLink(t, env, held(t, env, "app.log", 2*faGiB), "/proc/2001/fd/3")
+		faLink(t, env, held(t, env, "app.log", 2<<20), "/proc/2001/fd/3")
 		got := secRun(t, env, hostrules.DeletedFilesHoldingSpace)
 		// The readable processes still count; the scan says it is partial.
 		if got.State != edgeproto.SecurityDegraded || got.Detail != "/proc/2003/fd" || len(got.Items) != 1 {
@@ -382,5 +407,11 @@ func TestAnomalyRulesTimeWait(t *testing.T) {
 		if got.State != edgeproto.SecurityFailed || len(got.Items) != 0 {
 			t.Fatalf("%+v", got)
 		}
+	})
+	t.Run("other namespace", func(t *testing.T) {
+		// The port range is per namespace: an Edge outside the host's cannot judge it.
+		env := secSample(t, map[string]string{ports: "60000\t60099\n", "/proc/1/net/tcp": table(70)})
+		faOtherNetNS(t, env)
+		faExpect(t, secRun(t, env, hostrules.TimeWaitExhaustion), edgeproto.SecurityNotApplicable, "other_netns")
 	})
 }

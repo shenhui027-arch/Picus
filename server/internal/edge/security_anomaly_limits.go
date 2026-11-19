@@ -1,14 +1,15 @@
 package edge
 
 import (
-	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -27,15 +28,12 @@ func secAnomalyProcPath(env *secEnv, filename string) string {
 }
 
 func secAnomalyReadProc(env *secEnv, filename string) ([]byte, bool, error) {
-	f, _, err := secOpenRegular(secAnomalyProcPath(env, filename))
-	if err != nil {
-		return nil, false, err
-	}
-	defer f.Close()
-
-	// Procfs often reports a zero file size, even when a read returns data.
-	data, err := io.ReadAll(io.LimitReader(f, secAnomalyProcValueLimit+1))
-	return data, len(data) > secAnomalyProcValueLimit, err
+	var data []byte
+	truncated, err := secFaultReadLines(secAnomalyProcPath(env, filename), secAnomalyProcValueLimit, func(_ int, line string) bool {
+		data = []byte(line)
+		return false
+	})
+	return data, truncated, err
 }
 
 func secAnomalyReadDetail(filename string, err error) string {
@@ -108,7 +106,7 @@ func secFileDescriptorsHigh(_ context.Context, env *secEnv, _ edgeproto.Security
 	if percent := 100 * float64(used) / float64(maximum); percent >= 80 {
 		item := secAnomalyUsageItem("file-nr", used, maximum)
 		item.Attrs["percent"] = secAnomalyDecimal(percent)
-		item.Evidence = []string{filename + ":1: " + strings.TrimRight(string(data), "\r\n")}
+		item.Evidence = []string{secFaultEvidence(filename, 1, strings.TrimRight(string(data), "\r"))}
 		out.Items = append(out.Items, item)
 	}
 	return out
@@ -119,6 +117,9 @@ func secConntrackHigh(_ context.Context, env *secEnv, _ edgeproto.SecurityScanPa
 		countFile = "/proc/sys/net/netfilter/nf_conntrack_count"
 		maxFile   = "/proc/sys/net/netfilter/nf_conntrack_max"
 	)
+	if !secSameNetNS(env) {
+		return edgeproto.SecurityCheck{State: edgeproto.SecurityNotApplicable, Detail: "other_netns", Source: countFile}
+	}
 	var values [2]uint64
 	var evidence []string
 	for i, filename := range [...]string{countFile, maxFile} {
@@ -133,7 +134,7 @@ func secConntrackHigh(_ context.Context, env *secEnv, _ edgeproto.SecurityScanPa
 		if err != nil || (i == 1 && values[i] == 0) {
 			return secAnomalyIncomplete(filename, false, errSecAnomalyValue)
 		}
-		evidence = append(evidence, filename+":1: "+strings.TrimRight(string(data), "\r\n"))
+		evidence = append(evidence, secFaultEvidence(filename, 1, strings.TrimRight(string(data), "\r")))
 	}
 
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: countFile}
@@ -145,27 +146,45 @@ func secConntrackHigh(_ context.Context, env *secEnv, _ edgeproto.SecurityScanPa
 	return out
 }
 
-func secLoadExceedsCores(ctx context.Context, _ *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secLoadExceedsCores(_ context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const filename = "/proc/loadavg"
-	reading := loadReading(ctx)
-	if reading.Value == nil {
-		err := errSecAnomalyValue
-		switch sourceError := strings.ToLower(reading.Error); {
-		case ctx.Err() != nil:
-			err = ctx.Err()
-		case strings.Contains(sourceError, "permission denied"):
-			err = fs.ErrPermission
-		case strings.Contains(sourceError, "no such file"):
-			err = fs.ErrNotExist
+	proc := cmp.Or(env.proc, env.path("/proc"))
+	value := ""
+	truncated, err := secFaultReadLines(filepath.Join(proc, "loadavg"), secAnomalyProcValueLimit, func(_ int, line string) bool {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			value = fields[0]
 		}
-		return secAnomalyIncomplete(filename, false, err)
+		return false
+	})
+	if err != nil {
+		return secAnomalyIncomplete(filename, false, fs.ErrPermission)
+	}
+	if truncated {
+		return secAnomalyIncomplete(filename, true, nil)
+	}
+	load, err := strconv.ParseFloat(value, 64)
+	if err != nil || load < 0 || math.IsNaN(load) || math.IsInf(load, 0) {
+		return secAnomalyIncomplete(filename, false, errSecAnomalyValue)
+	}
+
+	cores := 0
+	truncated, err = secFaultReadLines(filepath.Join(proc, "cpuinfo"), 8<<20, func(_ int, line string) bool {
+		key, _, found := strings.Cut(line, ":")
+		if found && strings.TrimSpace(key) == "processor" {
+			cores++
+		}
+		return true
+	})
+	if err != nil || truncated || cores == 0 {
+		cores = runtime.NumCPU()
 	}
 
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: filename}
-	if *reading.Value >= 2 {
+	ratio := math.Round(load/float64(cores)*100) / 100
+	if ratio >= 2 {
 		out.Items = []edgeproto.SecurityItem{{
-			Key: "load", Summary: reading.Text,
-			Attrs: map[string]string{"ratio": strconv.FormatFloat(*reading.Value, 'f', -1, 64)},
+			Key: "load", Summary: fmt.Sprintf("load1 %.2f / %d cores", load, cores),
+			Attrs: map[string]string{"ratio": strconv.FormatFloat(ratio, 'f', -1, 64)},
 		}}
 	}
 	return out
@@ -173,6 +192,9 @@ func secLoadExceedsCores(ctx context.Context, _ *secEnv, _ edgeproto.SecuritySca
 
 func secTimeWaitExhaustion(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const portsFile = "/proc/sys/net/ipv4/ip_local_port_range"
+	if !secSameNetNS(env) {
+		return edgeproto.SecurityCheck{State: edgeproto.SecurityNotApplicable, Detail: "other_netns", Source: portsFile}
+	}
 	data, truncated, err := secAnomalyReadProc(env, portsFile)
 	if err != nil || truncated {
 		return secAnomalyIncomplete(portsFile, truncated, err)
@@ -192,7 +214,7 @@ func secTimeWaitExhaustion(ctx context.Context, env *secEnv, _ edgeproto.Securit
 		portRange := fmt.Sprintf("%d-%d", low, high)
 		out.Items = []edgeproto.SecurityItem{{
 			Key: "time_wait", Summary: fmt.Sprintf("%d/%d TIME_WAIT (%s)", count, width, portRange),
-			Evidence: []string{portsFile + ":1: " + strings.TrimRight(string(data), "\r\n")},
+			Evidence: []string{secFaultEvidence(portsFile, 1, strings.TrimRight(string(data), "\r"))},
 			Attrs:    map[string]string{"count": strconv.Itoa(count), "range": portRange},
 		}}
 	}
@@ -230,34 +252,20 @@ func secAnomalyTimeWaitTables(ctx context.Context, env *secEnv, dir string) (int
 }
 
 func secAnomalyTimeWaitCount(ctx context.Context, env *secEnv, filename string) (int, bool, error) {
-	f, _, err := secOpenRegular(secAnomalyProcPath(env, filename))
-	if err != nil {
-		return 0, false, err
-	}
-	defer f.Close()
-
 	// The shared socket view discards raw states, so count only the state column here.
-	input := &io.LimitedReader{R: f, N: 16 << 20}
-	reader := bufio.NewReader(input)
 	count := 0
-	for ctx.Err() == nil {
-		line, err := reader.ReadSlice('\n')
-		if err == nil || (errors.Is(err, io.EOF) && input.N > 0) {
-			fields := bytes.Fields(line)
-			if len(fields) >= 4 && string(fields[3]) == "06" {
-				count++
-			}
+	truncated, err := secFaultReadLines(secAnomalyProcPath(env, filename), 16<<20, func(_ int, line string) bool {
+		if ctx.Err() != nil {
+			return false
 		}
-		switch {
-		case err == nil:
-			continue
-		case errors.Is(err, io.EOF):
-			return count, input.N == 0, nil
-		case errors.Is(err, bufio.ErrBufferFull):
-			return count, true, nil
-		default:
-			return count, false, err
+		fields := strings.Fields(line)
+		if len(fields) >= 4 && fields[3] == "06" {
+			count++
 		}
+		return true
+	})
+	if err == nil {
+		err = ctx.Err()
 	}
-	return count, false, ctx.Err()
+	return count, truncated, err
 }

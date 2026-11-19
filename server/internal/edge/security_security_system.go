@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"strconv"
@@ -15,53 +16,54 @@ import (
 
 func secSELinuxDisabled(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const configPath = "/etc/selinux/config"
-	const runtimePath = "/sys/fs/selinux/enforce"
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: configPath}
-	data, truncated, err := secSecurityReadFile(ctx, env, configPath, 64<<10)
-	configReadable := err == nil
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	source, err := secSecurityOpenFile(ctx, env, configPath)
+	if errors.Is(err, fs.ErrNotExist) {
 		out.State, out.Detail = edgeproto.SecurityNotApplicable, "no_selinux"
 		return out
-	case err != nil:
-		secSecurityProblem(&out, secSecurityError(err, configPath), false)
-		data = nil
-	case truncated:
-		secSecurityProblem(&out, secDetail("truncated", configPath), true)
 	}
-
 	var config, configLine string
-	lineNo := 0
-	for line := range strings.SplitSeq(secSystemConfigText(data, truncated), "\n") {
-		if ctx.Err() != nil {
-			return out
-		}
-		lineNo++
-		setting, _, _ := strings.Cut(line, "#")
-		key, value, ok := strings.Cut(setting, "=")
-		if !ok || strings.TrimSpace(key) != "SELINUX" {
-			continue
-		}
-		switch mode := strings.ToLower(strings.TrimSpace(value)); mode {
-		case "disabled", "enforcing", "permissive":
-			config = mode
-			configLine = fmt.Sprintf("%s:%d: %s", configPath, lineNo, secSecurityRedact(setting))
+	if err == nil {
+		var truncated bool
+		_, truncated, err = secSecurityReadLines(ctx, source, 64<<10, func(lineNo int, line string, _ bool) {
+			setting, _, _ := strings.Cut(line, "#")
+			key, value, ok := strings.Cut(setting, "=")
+			if !ok || strings.TrimSpace(key) != "SELINUX" {
+				return
+			}
+			switch mode := strings.ToLower(strings.TrimSpace(value)); mode {
+			case "disabled", "enforcing", "permissive":
+				config = mode
+				configLine = secSecurityEvidence(configPath, lineNo, secRedact(setting))
+			}
+		})
+		source.Close()
+		if truncated {
+			secSecurityProblem(&out, secDetail("truncated", configPath), true)
 		}
 	}
+	configReadable := err == nil
+	if !configReadable {
+		secSecurityProblem(&out, secSecurityError(err, configPath), false)
+	}
 
-	var runtime string
-	data, truncated, err = secSecurityReadFile(ctx, env, runtimePath, 64)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		// A disabled kernel does not have a mounted selinuxfs.
-	case err != nil:
-		secSecurityProblem(&out, secSecurityError(err, runtimePath), false)
-	case truncated:
-		secSecurityProblem(&out, secDetail("truncated", runtimePath), true)
-	default:
-		out.Source += ", " + runtimePath
-		if value := strings.TrimSpace(string(data)); value == "0" || value == "1" {
-			runtime = value
+	var runtime, runtimePath string
+	for _, pathname := range []string{"/sys/fs/selinux/enforce", "/selinux/enforce"} {
+		data, truncated, err := secSecurityReadFile(ctx, env, pathname, 64)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			secSecurityProblem(&out, secSecurityError(err, pathname), false)
+		case truncated:
+			secSecurityProblem(&out, secDetail("truncated", pathname), true)
+		default:
+			if value := strings.TrimSpace(string(data)); value == "0" || value == "1" {
+				runtime, runtimePath = value, pathname
+				out.Source += ", " + pathname
+			}
+		}
+		if runtime != "" {
+			break
 		}
 	}
 	if !configReadable && runtime == "" && !out.Truncated {
@@ -78,7 +80,7 @@ func secSELinuxDisabled(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 			item.Evidence = append(item.Evidence, configLine)
 		}
 		if runtime != "" {
-			item.Evidence = append(item.Evidence, runtimePath+":1: "+runtime)
+			item.Evidence = append(item.Evidence, secSecurityEvidence(runtimePath, 1, secRedact(runtime)))
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -104,10 +106,11 @@ func secASLRDisabled(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanP
 		return out
 	}
 	if number != 2 {
+		value = secRedact(value)
 		out.Items = []edgeproto.SecurityItem{{
 			Key:      "randomize_va_space",
 			Summary:  "randomize_va_space=" + value,
-			Evidence: []string{pathname + ":1: " + value},
+			Evidence: []string{secSecurityEvidence(pathname, 1, value)},
 		}}
 	}
 	return out
@@ -137,7 +140,7 @@ func secNFSExportInsecure(ctx context.Context, env *secEnv, _ edgeproto.Security
 		if ctx.Err() != nil {
 			break
 		}
-		data, truncated, err := secSecurityReadFile(ctx, env, pathname, 256<<10)
+		source, err := secSecurityOpenFile(ctx, env, pathname)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -145,11 +148,15 @@ func secNFSExportInsecure(ctx context.Context, env *secEnv, _ edgeproto.Security
 			secSecurityProblem(&out, secSecurityError(err, pathname), false)
 			continue
 		}
-		read = true
+		size, truncated, err := secNFSExportFile(ctx, &out, seen, pathname, source)
+		source.Close()
+		read = read || err == nil || size > 0
+		if err != nil {
+			secSecurityProblem(&out, secSecurityError(err, pathname), false)
+		}
 		if truncated {
 			secSecurityProblem(&out, secDetail("truncated", pathname), true)
 		}
-		secNFSExportFile(ctx, &out, seen, pathname, secSystemConfigText(data, truncated))
 	}
 	if !read && out.State == edgeproto.SecurityDegraded && !out.Truncated {
 		out.State = edgeproto.SecurityFailed
@@ -157,23 +164,19 @@ func secNFSExportInsecure(ctx context.Context, env *secEnv, _ edgeproto.Security
 	return out
 }
 
-func secNFSExportFile(ctx context.Context, out *edgeproto.SecurityCheck, seen map[string]bool, pathname, text string) {
+func secNFSExportFile(ctx context.Context, out *edgeproto.SecurityCheck, seen map[string]bool, pathname string, source io.Reader) (int64, bool, error) {
 	var logical strings.Builder
-	var first, lineNo int
-	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
-		if ctx.Err() != nil {
-			return
-		}
-		lineNo++
+	var first int
+	return secSecurityReadLines(ctx, source, 256<<10, func(lineNo int, line string, long bool) {
 		if first == 0 {
 			first = lineNo
 		}
 		end := secUnquotedIndex(line, false, func(r rune) bool { return r == '#' })
 		physical := strings.TrimRightFunc(line[:end], unicode.IsSpace)
 		part, continued := strings.CutSuffix(physical, "\\")
-		logical.WriteString(part)
-		if continued {
-			continue
+		logical.WriteString(part[:min(len(part), secSecurityMaxLine-logical.Len())])
+		if continued && !long {
+			return
 		}
 
 		statement := logical.String()
@@ -188,7 +191,7 @@ func secNFSExportFile(ctx context.Context, out *edgeproto.SecurityCheck, seen ma
 		}
 		logical.Reset()
 		first = 0
-	}
+	})
 }
 
 func secNFSExportClients(ctx context.Context, out *edgeproto.SecurityCheck, seen map[string]bool, pathname, export, clients string, first int, statement string) {
@@ -240,13 +243,13 @@ func secNFSExportClients(ctx context.Context, out *edgeproto.SecurityCheck, seen
 		}
 		seen[key] = true
 		if evidence == nil {
-			evidence = []string{fmt.Sprintf("%s:%d: %s", pathname, first, secSecurityRedact(statement))}
+			evidence = []string{secSecurityEvidence(pathname, first, secRedact(statement))}
 		}
-		summary := key
+		summary := secRedact(key)
 		if unsafe {
 			summary += " (no_root_squash)"
 		}
-		out.Items = append(out.Items, edgeproto.SecurityItem{Key: key, Summary: summary, Evidence: evidence})
+		out.Items = append(out.Items, edgeproto.SecurityItem{Key: key, Summary: secSecurityText(summary), Evidence: evidence})
 	}
 }
 
@@ -258,7 +261,7 @@ func secFTPAnonymous(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanP
 		if ctx.Err() != nil {
 			break
 		}
-		data, truncated, err := secSecurityReadFile(ctx, env, pathname, 256<<10)
+		source, err := secSecurityOpenFile(ctx, env, pathname)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -266,54 +269,45 @@ func secFTPAnonymous(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanP
 			secSecurityProblem(&out, secSecurityError(err, pathname), false)
 			continue
 		}
-		read = true
-		if truncated {
-			secSecurityProblem(&out, secDetail("truncated", pathname), true)
-		}
-		lineNo := 0
-		for line := range strings.SplitSeq(secSystemConfigText(data, truncated), "\n") {
-			if ctx.Err() != nil {
-				break
+		found := false
+		size, truncated, err := secSecurityReadLines(ctx, source, 256<<10, func(lineNo int, line string, _ bool) {
+			if found {
+				return
 			}
-			lineNo++
 			end := secUnquotedIndex(line, true, func(r rune) bool { return r == '#' })
 			setting := strings.TrimSpace(line[:end])
 			summary := "anonymous_enable=YES"
 			if path.Base(pathname) == "vsftpd.conf" {
 				key, value, ok := strings.Cut(setting, "=")
 				if !ok || strings.TrimSpace(key) != "anonymous_enable" || !strings.EqualFold(strings.TrimSpace(value), "YES") {
-					continue
+					return
 				}
 			} else {
 				opening, _, ok := strings.Cut(setting, ">")
 				field, _ := secField(opening, false)
 				if !ok || !strings.EqualFold(field, "<Anonymous") {
-					continue
+					return
 				}
 				summary = "<Anonymous>"
 			}
 			out.Items = append(out.Items, edgeproto.SecurityItem{
 				Key:      pathname,
 				Summary:  pathname + ": " + summary,
-				Evidence: []string{fmt.Sprintf("%s:%d: %s", pathname, lineNo, secSecurityRedact(line[:end]))},
+				Evidence: []string{secSecurityEvidence(pathname, lineNo, secRedact(line[:end]))},
 			})
-			break
+			found = true
+		})
+		source.Close()
+		read = read || err == nil || size > 0
+		if err != nil {
+			secSecurityProblem(&out, secSecurityError(err, pathname), false)
+		}
+		if truncated {
+			secSecurityProblem(&out, secDetail("truncated", pathname), true)
 		}
 	}
 	if !read && out.State == edgeproto.SecurityDegraded && !out.Truncated {
 		out.State = edgeproto.SecurityFailed
 	}
 	return out
-}
-
-func secSystemConfigText(data []byte, truncated bool) string {
-	text := string(data)
-	if truncated {
-		// The last physical line may be missing its decisive setting or option.
-		if last := strings.LastIndexByte(text, '\n'); last >= 0 {
-			return text[:last]
-		}
-		return ""
-	}
-	return text
 }

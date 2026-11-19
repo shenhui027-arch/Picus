@@ -29,9 +29,6 @@ func secZombieProcesses(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 		out.State, out.Detail = edgeproto.SecurityFailed, secFaultError(err, source)
 		return out
 	}
-	if len(procs) == 8192 {
-		secFaultIssue(&out, secDetail("truncated", source), true)
-	}
 	type zombies struct {
 		count    int
 		evidence []string
@@ -79,7 +76,7 @@ func secZombieProcesses(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 		group.count++
 		all++
 		if len(group.evidence) < edgeproto.MaxSecurityEvidenceLines {
-			group.evidence = append(group.evidence, fmt.Sprintf("pid=%d uid=%d comm=%s", proc.PID, proc.UID, proc.Comm))
+			group.evidence = append(group.evidence, secText(secRedact(fmt.Sprintf("pid=%d uid=%d comm=%s", proc.PID, proc.UID, proc.Comm)), edgeproto.MaxSecurityText))
 		}
 	}
 	type report struct {
@@ -108,10 +105,11 @@ func secZombieProcesses(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 		}
 		count := strconv.Itoa(group.count)
 		out.Items = append(out.Items, edgeproto.SecurityItem{
-			Key: key, Summary: key + ": " + count, Evidence: group.evidence,
-			Attrs: map[string]string{"count": count, "parent": group.parent},
+			Key: key, Summary: secText(secRedact(key)+": "+count, edgeproto.MaxSecurityText), Evidence: group.evidence,
+			Attrs: map[string]string{"count": count, "parent": secText(secRedact(group.parent), edgeproto.MaxSecurityText)},
 		})
 	}
+	secApplyProcCoverage(&out, procEnv)
 	return out
 }
 
@@ -188,47 +186,44 @@ func secNICLinkDown(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanPa
 
 func secBondDegraded(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const source = "/proc/net/bonding"
+	if !secSameNetNS(env) {
+		return edgeproto.SecurityCheck{State: edgeproto.SecurityNotApplicable, Detail: "other_netns", Source: source}
+	}
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: source}
 	remaining := 4096
 	truncated, err := secFaultReadDir(ctx, env, source, &remaining, func(entry fs.DirEntry) {
 		bond := entry.Name()
 		filename := source + "/" + bond
-		data, truncated, err := secFaultRead(env, filename, 256<<10)
-		if err != nil {
-			secFaultIssue(&out, secFaultError(err, filename), false)
-			return
-		}
-		text := string(data)
-		if truncated {
-			secFaultIssue(&out, secDetail("truncated", filename), true)
-			if end := strings.LastIndexByte(text, '\n'); end >= 0 {
-				text = text[:end]
-			} else {
-				return
+		slave := ""
+		truncated, err := secFaultReadLines(env.path(filename), 256<<10, func(lineNumber int, line string) bool {
+			if ctx.Err() != nil {
+				return false
 			}
-		}
-		lineNumber, slave := 0, ""
-		for line := range strings.SplitSeq(text, "\n") {
-			lineNumber++
 			key, val, found := strings.Cut(strings.TrimSpace(line), ":")
 			if !found {
-				continue
+				return true
 			}
 			val = strings.TrimSpace(val)
 			if key == "Slave Interface" {
 				slave = val
 			}
 			if key == "MII Status" && val == "down" {
-				// A missing slave component identifies the bond itself.
-				itemKey, subject := bond+"/"+slave, bond
+				itemKey := bond
 				if slave != "" {
-					subject = itemKey
+					itemKey += "/" + slave
 				}
 				out.Items = append(out.Items, edgeproto.SecurityItem{
-					Key: itemKey, Summary: subject + ": MII Status: down",
+					Key: itemKey, Summary: secText(secRedact(itemKey)+": MII Status: down", edgeproto.MaxSecurityText),
 					Evidence: []string{secFaultEvidence(filename, lineNumber, line)},
 				})
 			}
+			return true
+		})
+		if err != nil {
+			secFaultIssue(&out, secFaultError(err, filename), false)
+		}
+		if truncated {
+			secFaultIssue(&out, secDetail("truncated", filename), true)
 		}
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -277,29 +272,31 @@ func secRebootRequired(ctx context.Context, env *secEnv, _ edgeproto.SecuritySca
 		item := edgeproto.SecurityItem{Key: "reboot", Summary: marker, Evidence: []string{marker}}
 		filename := marker + ".pkgs"
 		actual, err := secFaultFollow(env, filename)
-		var packages []byte
 		var truncated bool
 		if err == nil {
-			packages, truncated, err = secFaultRead(env, actual, 64<<10)
+			truncated, err = secFaultReadLines(env.path(actual), 64<<10, func(lineNumber int, line string) bool {
+				if len(item.Evidence) < edgeproto.MaxSecurityEvidenceLines && secFaultPackageName.MatchString(strings.TrimSpace(line)) {
+					item.Evidence = append(item.Evidence, secFaultEvidence(filename, lineNumber, line))
+				}
+				return ctx.Err() == nil
+			})
 		}
 		switch {
 		case truncated:
 			secFaultIssue(&out, secDetail("truncated", filename), true)
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			secFaultIssue(&out, secFaultError(err, filename), false)
-		case err == nil:
-			lineNumber := 0
-			for line := range strings.SplitSeq(string(packages), "\n") {
-				lineNumber++
-				if secFaultPackageName.MatchString(strings.TrimSpace(line)) {
-					item.Evidence = append(item.Evidence, secFaultEvidence(filename, lineNumber, line))
-					if len(item.Evidence) == edgeproto.MaxSecurityEvidenceLines {
-						break
-					}
-				}
-			}
 		}
 		out.Items = append(out.Items, item)
+		return out
+	}
+
+	const dpkg = "/var/lib/dpkg"
+	if secHostHas(env, dpkg) {
+		out.Source = dpkg
+		if out.State != edgeproto.SecurityOK {
+			out.State = edgeproto.SecurityFailed
+		}
 		return out
 	}
 
@@ -368,8 +365,8 @@ func secRebootRequired(ctx context.Context, env *secEnv, _ edgeproto.SecuritySca
 		out.State, out.Detail = edgeproto.SecurityFailed, secFaultError(err, release)
 	case running != latest:
 		out.Items = append(out.Items, edgeproto.SecurityItem{
-			Key: "reboot", Summary: running + " -> " + latest,
-			Evidence: []string{secFaultEvidence(release, 1, running), boot + "/vmlinuz-" + latest},
+			Key: "reboot", Summary: secText(secRedact(running)+" -> "+secRedact(latest), edgeproto.MaxSecurityText),
+			Evidence: []string{secFaultEvidence(release, 1, running), secText(boot+"/vmlinuz-"+latest, edgeproto.MaxSecurityText)},
 		})
 	}
 	return out

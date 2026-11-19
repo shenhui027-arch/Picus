@@ -15,7 +15,7 @@ import (
 	"picus/internal/edgeproto"
 )
 
-var secFaultABRTSuffix = regexp.MustCompile("-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2}:[0-9]{2}:[0-9]{2}-[0-9]+$")
+var secFaultABRTSuffix = regexp.MustCompile("-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?-[0-9]+$")
 
 func secFaultCoreName(source, name string) string {
 	switch source {
@@ -37,7 +37,10 @@ func secFaultCoreName(source, name string) string {
 	case "/var/spool/abrt":
 		return secFaultABRTSuffix.ReplaceAllString(name, "")
 	default:
-		base := strings.TrimSuffix(name, path.Ext(name))
+		base, ok := strings.CutSuffix(name, ".crash")
+		if !ok {
+			return ""
+		}
 		if ext := path.Ext(base); len(ext) > 1 {
 			if _, err := strconv.ParseUint(ext[1:], 10, 64); err == nil {
 				base = strings.TrimSuffix(base, ext)
@@ -45,6 +48,29 @@ func secFaultCoreName(source, name string) string {
 		}
 		return base
 	}
+}
+
+func secFaultABRTProgram(env *secEnv, dir string) string {
+	for _, file := range []string{"executable", "cmdline"} {
+		data, truncated, err := secFaultRead(env, dir+"/"+file, 4<<10)
+		if err != nil {
+			continue
+		}
+		program := strings.TrimSpace(string(data))
+		if file == "cmdline" {
+			if first, _, found := strings.Cut(program, "\x00"); found {
+				program, truncated = first, false
+			} else if end := strings.IndexAny(program, " \t\r\n"); end >= 0 {
+				program, truncated = program[:end], false
+			}
+		}
+		if !truncated && path.IsAbs(program) {
+			if name := path.Base(program); name != "/" {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 func secRecentCoreDumps(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
@@ -71,6 +97,14 @@ func secRecentCoreDumps(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 				}
 				return
 			}
+			switch path.Ext(entry.Name()) {
+			case ".upload", ".uploaded", ".lock", ".tmp", ".partial":
+				return
+			}
+			name := secFaultCoreName(source, entry.Name())
+			if name == "" && source != abrt {
+				return
+			}
 			info, err := entry.Info()
 			if err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
@@ -82,7 +116,11 @@ func secRecentCoreDumps(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 			if (!info.Mode().IsRegular() && !(source == abrt && entry.IsDir())) || at.Before(start) || at.After(now) {
 				return
 			}
-			name := secFaultCoreName(source, entry.Name())
+			if source == abrt && entry.IsDir() {
+				if program := secFaultABRTProgram(env, filename); program != "" {
+					name = program
+				}
+			}
 			if name == "" {
 				return
 			}
@@ -126,8 +164,9 @@ func secRecentCoreDumps(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 	for name, group := range groups {
 		count, latest := strconv.Itoa(group.count), group.latest.UTC().Format(time.RFC3339)
 		out.Items = append(out.Items, edgeproto.SecurityItem{
-			Key: name, Summary: name + ": " + count, Evidence: []string{group.path + " " + latest},
-			Attrs: map[string]string{"count": count, "latest": latest},
+			Key: name, Summary: secText(secRedact(name)+": "+count, edgeproto.MaxSecurityText),
+			Evidence: []string{secText(group.path+" "+latest, edgeproto.MaxSecurityText)},
+			Attrs:    map[string]string{"count": count, "latest": latest},
 		})
 	}
 	return out
@@ -181,7 +220,7 @@ func secLocalCertExpiring(ctx context.Context, env *secEnv, _ edgeproto.Security
 			if !cert.IsCA && !cert.NotAfter.After(now.Add(30*24*time.Hour)) {
 				days := strconv.FormatFloat(cert.NotAfter.Sub(now).Hours()/24, 'f', -1, 64)
 				notAfter := cert.NotAfter.UTC().Format(time.RFC3339)
-				subject := secFaultSecret.ReplaceAllString(cert.Subject.String(), "$1$2***")
+				subject := secText(secRedact(cert.Subject.String()), edgeproto.MaxSecurityText)
 				out.Items = append(out.Items, edgeproto.SecurityItem{
 					Key: filename, Summary: filename + ": " + notAfter,
 					Attrs: map[string]string{"not_after": notAfter, "days": days, "subject": subject},

@@ -1,7 +1,6 @@
 package edge
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -28,20 +27,18 @@ func secAnomalyProcEnv(env *secEnv) *secEnv {
 }
 
 func secAnomalyProcessEvidence(p secProc) string {
-	return fmt.Sprintf("pid=%d uid=%d comm=%s", p.PID, p.UID, p.Comm)
+	return secText(secRedact(fmt.Sprintf("pid=%d uid=%d comm=%s", p.PID, p.UID, p.Comm)), edgeproto.MaxSecurityText)
 }
 
 func secAnomalyProcessMatches(ctx context.Context, env *secEnv, match func(secProc) (float64, map[string]string)) edgeproto.SecurityCheck {
 	const source = "/proc"
-	procs, err := secProcesses(secAnomalyProcEnv(env))
+	procEnv := secAnomalyProcEnv(env)
+	procs, err := secProcesses(procEnv)
 	if err != nil {
 		return secAnomalyIncomplete(source, false, err)
 	}
 
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: source}
-	if len(procs) == 8192 {
-		secAnomalyDegrade(&out, secDetail("truncated", source), true)
-	}
 	type group struct {
 		item  edgeproto.SecurityItem
 		score float64
@@ -67,7 +64,7 @@ func secAnomalyProcessMatches(ctx context.Context, env *secEnv, match func(secPr
 		if g.count == 1 || score > g.score {
 			g.score = score
 			g.item.Key = key
-			g.item.Summary = fmt.Sprintf("%s: %s%%", key, secAnomalyDecimal(score))
+			g.item.Summary = secText(fmt.Sprintf("%s: %s%%", secRedact(key), secAnomalyDecimal(score)), edgeproto.MaxSecurityText)
 			g.item.Attrs = attrs
 		}
 		if len(g.item.Evidence) < edgeproto.MaxSecurityEvidenceLines {
@@ -79,6 +76,7 @@ func secAnomalyProcessMatches(ctx context.Context, env *secEnv, match func(secPr
 		g.item.Attrs["count"] = strconv.Itoa(g.count)
 		out.Items = append(out.Items, g.item)
 	}
+	secApplyProcCoverage(&out, procEnv)
 	return out
 }
 
@@ -91,11 +89,11 @@ func secCPURunawayProcess(ctx context.Context, env *secEnv, _ edgeproto.Security
 		if err != nil || truncated {
 			return secAnomalyIncomplete(uptimeFile, truncated, err)
 		}
-		fields := bytes.Fields(data)
+		fields := strings.Fields(string(data))
 		if len(fields) == 0 {
 			return secAnomalyIncomplete(uptimeFile, false, errSecAnomalyValue)
 		}
-		uptime, err = strconv.ParseFloat(string(fields[0]), 64)
+		uptime, err = strconv.ParseFloat(fields[0], 64)
 		if err != nil || uptime < 0 || math.IsNaN(uptime) || math.IsInf(uptime, 0) {
 			return secAnomalyIncomplete(uptimeFile, false, errSecAnomalyValue)
 		}
@@ -120,18 +118,19 @@ func secCPURunawayProcess(ctx context.Context, env *secEnv, _ edgeproto.Security
 
 func secMemoryHogProcess(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const filename = "/proc/meminfo"
-	data, truncated, err := secAnomalyReadProc(env, filename)
+	var memTotal uint64
+	var valueErr error
+	truncated, err := secFaultReadLines(secAnomalyProcPath(env, filename), secAnomalyProcValueLimit, func(_ int, line string) bool {
+		if value, ok := strings.CutPrefix(line, "MemTotal:"); ok {
+			memTotal, valueErr = secAnomalyUint([]byte(value), 0)
+			return false
+		}
+		return true
+	})
 	if err != nil || truncated {
 		return secAnomalyIncomplete(filename, truncated, err)
 	}
-	var memTotal uint64
-	for line := range bytes.SplitSeq(data, []byte("\n")) {
-		if value, ok := bytes.CutPrefix(line, []byte("MemTotal:")); ok {
-			memTotal, err = secAnomalyUint(value, 0)
-			break
-		}
-	}
-	if err != nil || memTotal == 0 {
+	if valueErr != nil || memTotal == 0 {
 		return secAnomalyIncomplete(filename, false, errSecAnomalyValue)
 	}
 	return secAnomalyProcessMatches(ctx, env, func(p secProc) (float64, map[string]string) {
@@ -203,14 +202,21 @@ func secPIDUsageHigh(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanP
 		if maximum == 0 || value < maximum {
 			maximum = value
 		}
-		evidence = append(evidence, filename+":1: "+strings.TrimRight(string(data), "\r\n"))
+		evidence = append(evidence, secFaultEvidence(filename, 1, strings.TrimRight(string(data), "\r")))
 	}
 
 	// The process cache omits Edge itself and does not contain thread counts.
 	var used uint64
 	out := secAnomalyWalkProcDirs(ctx, env, func(_ int, dir string, out *edgeproto.SecurityCheck) bool {
 		filename := dir + "/status"
-		data, truncated, err := secAnomalyReadProc(env, filename)
+		var threads uint64
+		truncated, err := secFaultReadLines(secAnomalyProcPath(env, filename), secAnomalyProcValueLimit, func(_ int, line string) bool {
+			if value, ok := strings.CutPrefix(line, "Threads:"); ok {
+				threads, _ = secAnomalyUint([]byte(value), 0)
+				return false
+			}
+			return true
+		})
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			return true // The process exited after the directory was listed.
@@ -222,17 +228,11 @@ func secPIDUsageHigh(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanP
 			return true
 		}
 
-		for line := range bytes.SplitSeq(data, []byte("\n")) {
-			if value, ok := bytes.CutPrefix(line, []byte("Threads:")); ok {
-				threads, err := secAnomalyUint(value, 0)
-				if err == nil && threads > 0 {
-					used += min(threads, ^uint64(0)-used)
-					return true
-				}
-				break
-			}
+		if threads == 0 {
+			secAnomalyDegrade(out, secAnomalyReadDetail(filename, errSecAnomalyValue), false)
+		} else {
+			used += min(threads, ^uint64(0)-used)
 		}
-		secAnomalyDegrade(out, secAnomalyReadDetail(filename, errSecAnomalyValue), false)
 		return true
 	})
 	if used == 0 && out.State == edgeproto.SecurityDegraded && !out.Truncated {
@@ -246,29 +246,33 @@ func secPIDUsageHigh(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanP
 	return out
 }
 
+type secAnomalyDeletedInode struct {
+	info fs.FileInfo
+	size uint64
+}
+
 type secAnomalyDeletedFile struct {
-	files []fs.FileInfo
+	files []secAnomalyDeletedInode
 	pids  map[int]struct{}
 	size  uint64
 }
 
-func (g *secAnomalyDeletedFile) add(ctx context.Context, info fs.FileInfo, pid int) {
+func (g *secAnomalyDeletedFile) add(ctx context.Context, info fs.FileInfo, size uint64, pid int) {
 	g.pids[pid] = struct{}{}
-	size := uint64(info.Size())
 	// Multiple descriptors can hold the same inode after an unlink.
 	for i, previous := range g.files {
 		if ctx.Err() != nil {
 			return
 		}
-		if os.SameFile(previous, info) {
-			if previous.Size() < info.Size() {
-				g.size += min(size-uint64(previous.Size()), ^uint64(0)-g.size)
-				g.files[i] = info
+		if os.SameFile(previous.info, info) {
+			if previous.size < size {
+				g.size += min(size-previous.size, ^uint64(0)-g.size)
+				g.files[i].size = size
 			}
 			return
 		}
 	}
-	g.files = append(g.files, info)
+	g.files = append(g.files, secAnomalyDeletedInode{info: info, size: size})
 	g.size += min(size, ^uint64(0)-g.size)
 }
 
@@ -303,17 +307,17 @@ func secAnomalyScanDeletedFDs(ctx context.Context, env *secEnv, pid int, dir str
 				continue
 			}
 			original, deleted := strings.CutSuffix(target, " (deleted)")
-			if !deleted || !path.IsAbs(original) {
+			if !deleted || !path.IsAbs(original) || strings.HasPrefix(original, "/memfd:") {
 				continue
 			}
-			info, err := os.Stat(full)
+			info, size, err := secAnomalyDeletedStat(full)
 			if err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
 					secAnomalyDegrade(out, secAnomalyReadDetail(filename, err), false)
 				}
 				continue
 			}
-			if !info.Mode().IsRegular() {
+			if info == nil {
 				continue
 			}
 			// A descriptor may be reused between readlink and stat.
@@ -325,7 +329,7 @@ func secAnomalyScanDeletedFDs(ctx context.Context, env *secEnv, pid int, dir str
 				g = &secAnomalyDeletedFile{pids: make(map[int]struct{})}
 				groups[original] = g
 			}
-			g.add(ctx, info, pid)
+			g.add(ctx, info, size, pid)
 		}
 		if readErr != nil {
 			if !errors.Is(readErr, io.EOF) && !errors.Is(readErr, fs.ErrNotExist) {
@@ -345,12 +349,16 @@ func secDeletedFilesHoldingSpace(ctx context.Context, env *secEnv, _ edgeproto.S
 	})
 
 	var snapshot map[int]secProc
+	procEnv := secAnomalyProcEnv(env)
 	for filename, g := range groups {
-		if g.size < secAnomalyGiB {
+		if g.size < secDeletedHoldingMin {
 			continue
 		}
 		if snapshot == nil && ctx.Err() == nil {
-			procs, _ := secProcesses(secAnomalyProcEnv(env))
+			procs, err := secProcesses(procEnv)
+			if err != nil && out.State == edgeproto.SecurityOK {
+				secAnomalyDegrade(&out, secAnomalyReadDetail("/proc", err), false)
+			}
 			snapshot = make(map[int]secProc, len(procs))
 			for _, p := range procs {
 				snapshot[p.PID] = p
@@ -371,15 +379,18 @@ func secDeletedFilesHoldingSpace(ctx context.Context, env *secEnv, _ edgeproto.S
 			}
 			if p.Comm == "" && ctx.Err() == nil {
 				if data, truncated, err := secAnomalyReadProc(env, fmt.Sprintf("/proc/%d/comm", pid)); err == nil && !truncated {
-					p.Comm = strings.TrimSuffix(string(data), "\n")
+					p.Comm = string(data)
 				}
 			}
 			if item.Attrs["process"] == "" {
-				item.Attrs["process"] = p.Comm
+				item.Attrs["process"] = secText(secRedact(p.Comm), edgeproto.MaxSecurityText)
 			}
 			item.Evidence = append(item.Evidence, secAnomalyProcessEvidence(p))
 		}
 		out.Items = append(out.Items, item)
+	}
+	if snapshot != nil {
+		secApplyProcCoverage(&out, procEnv)
 	}
 	return out
 }

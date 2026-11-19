@@ -39,8 +39,17 @@ func secRiskyServiceExposed(ctx context.Context, env *secEnv, _ edgeproto.Securi
 	return secSecurityTCPCheck(ctx, env, secRiskyTCPServices, true)
 }
 
-func secSecurityTCPCheck(ctx context.Context, env *secEnv, selected map[uint16]string, withOwners bool) edgeproto.SecurityCheck {
-	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: secSecurityTCPSource}
+func secSecurityTCPCheck(ctx context.Context, env *secEnv, selected map[uint16]string, withOwners bool) (out edgeproto.SecurityCheck) {
+	out = edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: secSecurityTCPSource}
+	usedProcesses := false
+	defer func() {
+		if detail := secTCPCoverage(env); out.State == edgeproto.SecurityOK && detail != "" {
+			out.State, out.Detail = edgeproto.SecurityDegraded, detail
+		}
+		if usedProcesses {
+			secApplyProcCoverage(&out, env)
+		}
+	}()
 	sockets, err := secTCPSockets(env)
 	if err != nil {
 		out.State, out.Detail = edgeproto.SecurityFailed, secSecurityError(err, "/proc/net/tcp")
@@ -71,6 +80,7 @@ func secSecurityTCPCheck(ctx context.Context, env *secEnv, selected map[uint16]s
 	var owners map[string]int
 	var byPID map[int]secProc
 	if withOwners && len(ports) != 0 && ctx.Err() == nil {
+		usedProcesses = true
 		procs, err := secProcesses(env)
 		if err != nil {
 			secSecurityProblem(&out, secSecurityError(err, "/proc"), false)
@@ -94,13 +104,16 @@ func secSecurityTCPCheck(ctx context.Context, env *secEnv, selected map[uint16]s
 			addresses = append(addresses, address.String())
 		}
 		key := "tcp/" + strconv.Itoa(int(port))
-		attrs := map[string]string{"addresses": strings.Join(addresses, ", ")}
-		item := edgeproto.SecurityItem{Key: key, Summary: key + " " + attrs["addresses"], Attrs: attrs}
+		attrs := map[string]string{"addresses": secSecurityText(strings.Join(addresses, ", "))}
+		item := edgeproto.SecurityItem{Key: key, Summary: secSecurityText(key + " " + attrs["addresses"]), Attrs: attrs}
 		if service := selected[port]; service != "" {
 			attrs["service"] = service
 		}
 		if withOwners {
 			secSecurityAddOwners(&item, entry.inodes, owners, byPID)
+		}
+		if selected == nil && item.Fingerprint == "" {
+			item.Fingerprint = "?"
 		}
 		out.Items = append(out.Items, item)
 		if ctx.Err() != nil {
@@ -120,7 +133,7 @@ func secSecurityAddOwners(item *edgeproto.SecurityItem, inodes []string, owners 
 	names := make(map[string]struct{})
 	for _, pid := range slices.Sorted(maps.Keys(pids)) {
 		if proc, ok := byPID[pid]; ok && proc.Comm != "" {
-			names[secSecurityRedact(proc.Comm)] = struct{}{}
+			names[secRedact(proc.Comm)] = struct{}{}
 			if len(item.Evidence) < edgeproto.MaxSecurityEvidenceLines {
 				item.Evidence = append(item.Evidence, secSecurityProcLine(proc))
 			}
@@ -128,14 +141,14 @@ func secSecurityAddOwners(item *edgeproto.SecurityItem, inodes []string, owners 
 	}
 	// Sort names so an owner restarting with a new PID does not change the fingerprint.
 	item.Fingerprint = strings.Join(slices.Sorted(maps.Keys(names)), ", ")
-	item.Attrs["process"] = item.Fingerprint
+	item.Attrs["process"] = secSecurityText(item.Fingerprint)
 	if len(pids) != 0 {
 		item.Attrs["count"] = strconv.Itoa(len(pids))
 	}
 }
 
 func secSecurityProcLine(proc secProc) string {
-	return fmt.Sprintf("pid=%d uid=%d comm=%s", proc.PID, proc.UID, secSecurityRedact(proc.Comm))
+	return secSecurityText(fmt.Sprintf("pid=%d uid=%d comm=%s", proc.PID, proc.UID, secRedact(proc.Comm)))
 }
 
 func secSecurityProcessItem(name string, procs []secProc) edgeproto.SecurityItem {
@@ -146,13 +159,14 @@ func secSecurityProcessItem(name string, procs []secProc) edgeproto.SecurityItem
 	return item
 }
 
-func secTelnetListening(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
-	out := secSecurityTCPCheck(ctx, env, map[uint16]string{23: ""}, false)
+func secTelnetListening(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) (out edgeproto.SecurityCheck) {
+	out = secSecurityTCPCheck(ctx, env, map[uint16]string{23: ""}, false)
 	out.Source += ", /proc"
 	if ctx.Err() != nil {
 		return out
 	}
 	procs, err := secProcesses(env)
+	defer secApplyProcCoverage(&out, env)
 	if err != nil {
 		if out.State != edgeproto.SecurityFailed {
 			secSecurityProblem(&out, secSecurityError(err, "/proc"), false)
@@ -177,78 +191,77 @@ func secTelnetListening(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 	return out
 }
 
-func secDockerAPIExposed(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secDockerAPIExposed(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) (out edgeproto.SecurityCheck) {
 	const configPath = "/etc/docker/daemon.json"
-	out := secSecurityTCPCheck(ctx, env, map[uint16]string{2375: ""}, false)
-	out.Source += ", /proc, " + configPath
-	readAny := out.State != edgeproto.SecurityFailed
-
-	var matches []secProc
-	if ctx.Err() == nil {
-		procs, err := secProcesses(env)
-		if err != nil {
+	out = secSecurityTCPCheck(ctx, env, map[uint16]string{2375: ""}, false)
+	out.Source += ", /proc"
+	if ctx.Err() != nil {
+		return out
+	}
+	procs, err := secProcesses(env)
+	defer secApplyProcCoverage(&out, env)
+	if err != nil {
+		if out.State != edgeproto.SecurityFailed {
 			secSecurityProblem(&out, secSecurityError(err, "/proc"), false)
-		} else {
-			readAny = true
-			for _, proc := range procs {
-				if ctx.Err() != nil {
-					break
-				}
-				if proc.Comm != "dockerd" {
-					continue
-				}
-				cmdline := fmt.Sprintf("/proc/%d/cmdline", proc.PID)
-				data, truncated, err := secSecurityDockerArgs(ctx, env, cmdline)
-				switch {
-				case errors.Is(err, fs.ErrNotExist):
-					// A process can exit between enumerating it and opening its arguments.
-				case err != nil:
-					secSecurityProblem(&out, secSecurityError(err, cmdline), false)
-				case truncated:
-					secSecurityProblem(&out, secDetail("truncated", cmdline), true)
-				case secSecurityDockerTCPFlag(strings.Split(string(data), "\x00")):
-					matches = append(matches, proc)
-				}
-			}
 		}
+		return out
+	}
+	if out.State == edgeproto.SecurityFailed {
+		out.State = edgeproto.SecurityDegraded
+	}
+	if !slices.ContainsFunc(procs, func(proc secProc) bool { return proc.Comm == "dockerd" }) {
+		return out
 	}
 
-	var configMatch bool
-	if ctx.Err() == nil {
-		data, truncated, err := secSecurityReadFile(ctx, env, configPath, 1<<20)
+	out.Source += ", " + configPath
+	var config struct {
+		Hosts     []string `json:"hosts"`
+		TLSVerify bool     `json:"tlsverify"`
+	}
+	data, truncated, err := secSecurityReadFile(ctx, env, configPath, 1<<20)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		secSecurityProblem(&out, secSecurityError(err, configPath), false)
+		return out
+	case truncated:
+		secSecurityProblem(&out, secDetail("truncated", configPath), true)
+		return out
+	default:
+		if err := json.Unmarshal(data, &config); err != nil {
+			secSecurityProblem(&out, secSecurityError(err, configPath), false)
+			return out
+		}
+	}
+	configTCP := slices.ContainsFunc(config.Hosts, func(host string) bool { return strings.HasPrefix(host, "tcp://") })
+	var matches []secProc
+	for _, proc := range procs {
+		if ctx.Err() != nil {
+			break
+		}
+		if proc.Comm != "dockerd" {
+			continue
+		}
+		cmdline := fmt.Sprintf("/proc/%d/cmdline", proc.PID)
+		data, truncated, err := secSecurityDockerArgs(ctx, env, cmdline)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
+			// A process can exit before its arguments are read.
 		case err != nil:
-			secSecurityProblem(&out, secSecurityError(err, configPath), false)
+			secSecurityProblem(&out, secSecurityError(err, cmdline), false)
 		case truncated:
-			secSecurityProblem(&out, secDetail("truncated", configPath), true)
-		default:
-			var config struct {
-				Hosts     []string `json:"hosts"`
-				TLSVerify bool     `json:"tlsverify"`
-			}
-			if err := json.Unmarshal(data, &config); err != nil {
-				secSecurityProblem(&out, secSecurityError(err, configPath), false)
-			} else {
-				readAny = true
-				configMatch = !config.TLSVerify && slices.ContainsFunc(config.Hosts, func(host string) bool {
-					return strings.HasPrefix(host, "tcp://")
-				})
-			}
+			secSecurityProblem(&out, secDetail("truncated", cmdline), true)
+		case secSecurityDockerTCPFlag(strings.Split(string(data), "\x00"), configTCP, config.TLSVerify):
+			matches = append(matches, proc)
 		}
 	}
-	if len(matches) != 0 || configMatch {
+	if len(matches) != 0 {
 		item := secSecurityProcessItem("dockerd", matches)
 		item.Summary = "dockerd tcp:// tlsverify=false"
-		if configMatch {
+		if configTCP {
 			item.Attrs["config"] = configPath
 		}
 		out.Items = append(out.Items, item)
-	}
-	if !readAny && !out.Truncated {
-		out.State = edgeproto.SecurityFailed
-	} else if out.State == edgeproto.SecurityFailed {
-		out.State = edgeproto.SecurityDegraded
 	}
 	return out
 }
@@ -264,8 +277,7 @@ func secSecurityDockerArgs(ctx context.Context, env *secEnv, cmdline string) ([]
 	return secSecurityReadFile(ctx, &secEnv{root: filepath.Dir(procPath)}, filename, limit)
 }
 
-func secSecurityDockerTCPFlag(args []string) bool {
-	var tcp, tlsVerify bool
+func secSecurityDockerTCPFlag(args []string, tcp, tlsVerify bool) bool {
 	for i := 1; i < len(args) && args[i] != "--"; i++ {
 		arg := args[i]
 		var host string

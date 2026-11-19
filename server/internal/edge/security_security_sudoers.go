@@ -3,8 +3,8 @@ package edge
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 
@@ -30,60 +30,78 @@ func secReadSudoers(ctx context.Context, env *secEnv) ([]secSudoersLine, edgepro
 	snapshot := secCached(env, "security:sudoers", func() result {
 		const maxFileBytes = 1 << 20
 		out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: secSudoersPath}
-		primary, truncated, err := secSecurityReadFile(ctx, env, secSudoersPath, maxFileBytes)
+		primary, err := secSecurityOpenFile(ctx, env, secSudoersPath)
 		if errors.Is(err, fs.ErrNotExist) {
 			out.State, out.Detail = edgeproto.SecurityNotApplicable, "not_found"
 			return result{check: out}
 		}
-		readAny := err == nil
+		readAny := false
 		var lines []secSudoersLine
 		remaining := int64(8 << 20)
-		add := func(filename string, data []byte, truncated bool) bool {
-			remaining -= int64(len(data))
-			if truncated {
-				secSecurityProblem(&out, secDetail("truncated", filename), true)
-			}
+		add := func(filename string, source *os.File) bool {
+			defer source.Close()
 			var logical strings.Builder
 			var quote byte
-			start, number := 1, 0
-			text := strings.TrimSuffix(secSecurityAccountLines(data, truncated), "\n")
-			hideEvidence := strings.Contains(strings.ToUpper(text), "PRIVATE KEY-----")
-			for physical := range strings.SplitSeq(text, "\n") {
-				if ctx.Err() != nil {
-					secSecurityProblem(&out, "timeout", false)
-					return false
+			start := 1
+			hideEvidence, clipped, full := false, false, false
+			size, truncated, err := secSecurityReadLines(ctx, source, min(remaining, maxFileBytes), func(number int, physical string, long bool) {
+				if full {
+					return
 				}
-				number++
+				hideEvidence = hideEvidence || strings.Contains(strings.ToUpper(physical), "PRIVATE KEY-----")
 				physical, quote = secSudoersWithoutComment(physical, quote, logical.Len() == 0)
 				physical = strings.TrimSuffix(physical, "\r")
-				if (len(physical)-len(strings.TrimRight(physical, "\\")))%2 == 1 {
-					logical.WriteString(physical[:len(physical)-1])
-					continue
+				continued := !long && (len(physical)-len(strings.TrimRight(physical, "\\")))%2 == 1
+				if continued {
+					physical = physical[:len(physical)-1]
 				}
-				logical.WriteString(physical)
+				room := secSecurityMaxLine - logical.Len()
+				logical.WriteString(physical[:min(len(physical), room)])
+				clipped = clipped || long || len(physical) > room
+				if continued {
+					return
+				}
 				line := secSudoersNormalize(logical.String())
 				if line != "" {
 					if len(lines) == 4000 {
 						secSecurityProblem(&out, secDetail("truncated", filename), true)
-						return false
+						full = true
+						return
 					}
 					display := "***"
+					prefix, _, heredoc := strings.Cut(line, "<<")
 					if !hideEvidence {
-						display = secSudoersDisplay(line)
+						display = secRedact(prefix)
+						equals := secSudoersDelimiter(display, "=")
+						if equals < len(display) && secSecurityHasEnvValue(display[equals+1:]) {
+							display = display[:equals+1]
+						}
+						display = secSecurityText(display)
 					}
+					hideEvidence = hideEvidence || heredoc
 					lines = append(lines, secSudoersLine{
 						filename: filename, number: start, hash: secSecurityHash(line),
 						text: display, noPasswordAll: secSudoersAllowsPasswordlessAll(line),
 					})
 				}
+				hideEvidence = hideEvidence || clipped
 				logical.Reset()
 				start, quote = number+1, 0
+				clipped = false
+			})
+			remaining -= size
+			readAny = readAny || err == nil || size > 0
+			if truncated {
+				secSecurityProblem(&out, secDetail("truncated", filename), true)
 			}
-			return true
+			if err != nil {
+				secSecurityProblem(&out, secSecurityError(err, filename), false)
+			}
+			return !full && ctx.Err() == nil
 		}
 		if err != nil {
 			secSecurityProblem(&out, secSecurityError(err, secSudoersPath), false)
-		} else if !add(secSudoersPath, primary, truncated) {
+		} else if !add(secSudoersPath, primary) {
 			return result{lines: lines, check: out}
 		}
 		entries, truncated, err := secSecurityReadDir(ctx, env, secSudoersDir, 1024)
@@ -103,7 +121,7 @@ func secReadSudoers(ctx context.Context, env *secEnv) ([]secSudoersLine, edgepro
 				secSecurityProblem(&out, secDetail("truncated", filename), true)
 				break
 			}
-			data, truncated, err := secSecurityReadFile(ctx, env, filename, min(remaining, maxFileBytes))
+			source, err := secSecurityOpenFile(ctx, env, filename)
 			if err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
 					secSecurityProblem(&out, secSecurityError(err, filename), false)
@@ -113,8 +131,7 @@ func secReadSudoers(ctx context.Context, env *secEnv) ([]secSudoersLine, edgepro
 				}
 				continue
 			}
-			readAny = true
-			if !add(filename, data, truncated) {
+			if !add(filename, source) {
 				break
 			}
 		}
@@ -215,17 +232,6 @@ func secSudoersDelimiter(line, delimiters string) int {
 	return len(line)
 }
 
-func secSudoersDisplay(line string) string {
-	// Command suffixes may contain environment assignments with non-secret variable names.
-	equals := secSudoersDelimiter(line, "=")
-	if equals < len(line) && !secSudoersInclude(line) {
-		line = secSecurityRedact(line[:equals+1]) + secSecurityScriptEvidence(line[equals+1:])
-	} else {
-		line = secSecurityRedact(line)
-	}
-	return secText(line, edgeproto.MaxSecurityText)
-}
-
 func secSudoersAllowsPasswordlessAll(line string) bool {
 	head, _, _ := strings.Cut(line, " ")
 	switch head {
@@ -321,7 +327,7 @@ func secSudoersCheck(ctx context.Context, env *secEnv, noPasswordOnly bool) edge
 			out.Items = append(out.Items, edgeproto.SecurityItem{
 				Key:      line.filename + "#" + line.hash,
 				Summary:  summary,
-				Evidence: []string{fmt.Sprintf("%s:%d: %s", line.filename, line.number, line.text)},
+				Evidence: []string{secSecurityEvidence(line.filename, line.number, line.text)},
 			})
 		}
 	}

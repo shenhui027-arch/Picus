@@ -299,6 +299,29 @@ func TestSecurityRulesSudoers(t *testing.T) {
 		secExpect(t, secRun(t, secSample(t, clean), hostrules.SudoersNOPASSWD), edgeproto.SecurityOK, "")
 	})
 
+	t.Run("credentials in commands", func(t *testing.T) {
+		got := secRun(t, secSample(t, map[string]string{"/etc/sudoers": "" +
+			"ops ALL=(root) NOPASSWD: /usr/bin/curl -u ops:s3cretPass https://example.test/a\n" +
+			"ci ALL=(root) NOPASSWD: /usr/bin/curl -H \"Authorization: Bearer tok3nValue\" https://example.test/b\n"}), hostrules.SudoersRules)
+		if len(got.Items) != 2 {
+			t.Fatalf("items %+v", got.Items)
+		}
+		evidence := got.Items[0].Evidence[0] + "\n" + got.Items[1].Evidence[0]
+		if !strings.Contains(evidence, "-u ops:*** ") || !strings.Contains(evidence, `"Authorization: ***"`) {
+			t.Fatalf("evidence %q", evidence)
+		}
+		secNoSecrets(t, got, "s3cretPass", "tok3nValue")
+	})
+
+	t.Run("quoted password keeps its quotes", func(t *testing.T) {
+		// The redactor keeps the quotes around a value it replaces, so the line still reads as written.
+		got := secRun(t, secSample(t, map[string]string{"/etc/sudoers": "ops ALL=(root) NOPASSWD: /usr/bin/curl -u ops:'s3cretPass' https://example.test/a\n"}), hostrules.SudoersRules)
+		secNoSecrets(t, got, "s3cretPass")
+		if ev := got.Items[0].Evidence[0]; !strings.Contains(ev, "-u ops:'***' https://example.test/a") {
+			t.Fatalf("evidence %q", ev)
+		}
+	})
+
 	t.Run("degraded", func(t *testing.T) {
 		for _, id := range []string{hostrules.SudoersRules, hostrules.SudoersNOPASSWD} {
 			// No sudo on the host.
@@ -420,13 +443,15 @@ func TestSecurityRulesWorldWritableSystemFiles(t *testing.T) {
 		secExpect(t, secRun(t, secSample(t, map[string]string{"/var/x": ""}), hostrules.WorldWritableSystemFiles), edgeproto.SecurityOK, "")
 	})
 	t.Run("depth limit", func(t *testing.T) {
-		// Four levels below a root is as deep as the walk goes; deeper is reported as truncated.
-		env := secSample(t, map[string]string{"/etc/a/b/c/d/e.conf": "x\n", "/etc/evil.conf": "x\n"})
-		secChmod(t, env, "/etc/evil.conf", 0o666)
+		// Six levels below a root is as deep as the walk goes. Stopping there is the rule's scope,
+		// not a partial read: only the entry budget makes a walk truncated.
+		env := secSample(t, map[string]string{"/etc/1/2/3/4/5/seen.conf": "x\n", "/etc/1/2/3/4/5/6/hidden.conf": "x\n"})
+		secChmod(t, env, "/etc/1/2/3/4/5/seen.conf", 0o666)
+		secChmod(t, env, "/etc/1/2/3/4/5/6/hidden.conf", 0o666)
 		got := secRun(t, env, hostrules.WorldWritableSystemFiles)
-		secExpect(t, got, edgeproto.SecurityDegraded, "truncated: /etc/a/b/c/d", "/etc/evil.conf")
-		if !got.Truncated {
-			t.Fatal("not marked truncated")
+		secExpect(t, got, edgeproto.SecurityOK, "", "/etc/1/2/3/4/5/seen.conf")
+		if got.Truncated {
+			t.Fatal("the depth limit marked the walk truncated")
 		}
 	})
 }
@@ -500,6 +525,21 @@ func TestSecurityRulesSUIDFiles(t *testing.T) {
 		secChmod(t, env, "/usr/bin/ls", 0o755)
 		secExpect(t, secRun(t, env, hostrules.SUIDFilesNew), edgeproto.SecurityOK, "")
 		secExpect(t, secRun(t, secSample(t, map[string]string{"/etc/hostname": "x"}), hostrules.SUIDFilesNew), edgeproto.SecurityOK, "")
+	})
+	t.Run("depth limit", func(t *testing.T) {
+		// The walk goes 32 levels below a root and stops there quietly, as world_writable does at 6.
+		dir := "/usr/lib"
+		for i := 1; i <= 31; i++ {
+			dir += fmt.Sprintf("/d%d", i)
+		}
+		env := secSample(t, map[string]string{dir + "/seen": "x", dir + "/d32/hidden": "x"})
+		secChmod(t, env, dir+"/seen", 0o755|fs.ModeSetuid)
+		secChmod(t, env, dir+"/d32/hidden", 0o755|fs.ModeSetuid)
+		got := secRun(t, env, hostrules.SUIDFilesNew)
+		secExpect(t, got, edgeproto.SecurityOK, "", dir+"/seen")
+		if got.Truncated {
+			t.Fatal("the depth limit marked the walk truncated")
+		}
 	})
 	t.Run("unresolvable root", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/usr/sbin/ok": "x"})
@@ -620,12 +660,29 @@ func TestSecurityRulesListenPorts(t *testing.T) {
 	})
 	t.Run("owner unknown", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/proc/net/tcp": secTCPTable(secTCPRow{local: "0.0.0.0:9000", inode: "77"})})
-		// Without /proc/1/net the scan falls back to /proc/net; an unknown owner is an empty fingerprint.
+		// An owner that cannot be named is "?", which the platform does not compare, so a listener
+		// whose process is briefly unreadable is not reported as changed.
 		got := secRun(t, env, hostrules.ListenPortsNew)
 		secExpect(t, got, edgeproto.SecurityOK, "", "tcp/9000")
-		if item := got.Items[0]; item.Fingerprint != "" || item.Attrs["process"] != "" {
+		if item := got.Items[0]; item.Fingerprint != "?" || item.Attrs["process"] != "" {
 			t.Fatalf("item %+v", item)
 		}
+	})
+	t.Run("partial tables", func(t *testing.T) {
+		// A missing tcp6 is a kernel without IPv6; an unreadable one hides listeners.
+		env := secSample(t, map[string]string{
+			"/proc/1/net/tcp":       secTCPTable(secTCPRow{local: "0.0.0.0:22", inode: "1"}),
+			"/proc/1/net/tcp6/.dir": "",
+		})
+		secExpect(t, secRun(t, env, hostrules.ListenPortsNew), edgeproto.SecurityDegraded, "partial: tcp6", "tcp/22")
+	})
+	t.Run("other network namespace", func(t *testing.T) {
+		// pid 1's tables are unreadable, so /proc/net may be the Edge's own namespace, not the host's.
+		env := secSample(t, map[string]string{
+			"/proc/1/net/.keep": "",
+			"/proc/net/tcp":     secTCPTable(secTCPRow{local: "0.0.0.0:22", inode: "1"}),
+		})
+		secExpect(t, secRun(t, env, hostrules.ListenPortsNew), edgeproto.SecurityDegraded, "other_netns", "tcp/22")
 	})
 	t.Run("clean", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/proc/1/net/tcp": secTCPTable(secTCPRow{local: "127.0.0.1:631", inode: "1"})})
@@ -714,10 +771,14 @@ func TestSecurityRulesDockerAPIExposed(t *testing.T) {
 		{name: "host equals", tcp: empty, args: []string{"dockerd", "--host=tcp://0.0.0.0:4243"}, state: edgeproto.SecurityOK, want: []string{"dockerd"}, count: "1"},
 		{name: "tls verified", tcp: empty, args: []string{"dockerd", "--tlsverify", "-H", "tcp://0.0.0.0:2376"}, state: edgeproto.SecurityOK},
 		{name: "unix socket only", tcp: empty, args: []string{"dockerd", "-H", "unix:///var/run/docker.sock"}, state: edgeproto.SecurityOK},
-		{name: "config", tcp: empty, config: `{"hosts": ["unix:///var/run/docker.sock", "tcp://0.0.0.0:2376"]}`, state: edgeproto.SecurityOK, want: []string{"dockerd"}, inConfig: true, count: "0"},
-		{name: "config with tls", tcp: empty, config: `{"hosts": ["tcp://0.0.0.0:2376"], "tlsverify": true}`, state: edgeproto.SecurityOK},
+		// daemon.json only matters for a running dockerd, merged with its command line.
+		{name: "config", tcp: empty, args: []string{"/usr/bin/dockerd"}, config: `{"hosts": ["unix:///var/run/docker.sock", "tcp://0.0.0.0:2376"]}`, state: edgeproto.SecurityOK, want: []string{"dockerd"}, inConfig: true, count: "1"},
+		{name: "config with tls", tcp: empty, args: []string{"/usr/bin/dockerd"}, config: `{"hosts": ["tcp://0.0.0.0:2376"], "tlsverify": true}`, state: edgeproto.SecurityOK},
+		{name: "flag with tls in config", tcp: empty, args: []string{"dockerd", "-H", "tcp://0.0.0.0:2376"}, config: `{"tlsverify": true}`, state: edgeproto.SecurityOK},
+		{name: "config without dockerd", tcp: empty, config: `{"hosts": ["tcp://0.0.0.0:2376"]}`, state: edgeproto.SecurityOK},
 		{name: "no docker", tcp: empty, state: edgeproto.SecurityOK},
-		{name: "malformed config", tcp: empty, config: `{"hosts": [`, state: edgeproto.SecurityDegraded, detail: "permission_denied: /etc/docker/daemon.json"},
+		{name: "malformed config", tcp: empty, args: []string{"dockerd"}, config: `{"hosts": [`, state: edgeproto.SecurityDegraded, detail: "permission_denied: /etc/docker/daemon.json"},
+		{name: "malformed config without dockerd", tcp: empty, config: `{"hosts": [`, state: edgeproto.SecurityOK},
 		// Nothing at all could be read.
 		{name: "nothing readable", state: edgeproto.SecurityFailed, detail: "permission_denied: /proc/net/tcp"},
 	}
@@ -791,6 +852,22 @@ func TestSecurityRulesCronEntries(t *testing.T) {
 		if before != again || before == after {
 			t.Fatalf("fingerprints %q %q %q", before, again, after)
 		}
+	})
+	t.Run("credentials in commands", func(t *testing.T) {
+		// Jobs that call APIs carry credentials in many shapes; none may reach the evidence.
+		got := secRun(t, secSample(t, map[string]string{"/etc/cron.d/ping": "" +
+			"*/10 * * * * root curl -s -u admin:s3cretPass -H \"Authorization: Bearer tok3nValue\" https://example.test/ping\n" +
+			"0 0 * * * root /opt/sync --token tok3nFlag --key 0123456789abcdef0123456789abcdefXYZ\n"}), hostrules.CronEntriesNew)
+		if len(got.Items) != 2 {
+			t.Fatalf("items %+v", got.Items)
+		}
+		evidence := got.Items[0].Evidence[0] + "\n" + got.Items[1].Evidence[0]
+		for _, kept := range []string{"-u admin:***", `"Authorization: ***"`, "--token ***", "--key ***"} {
+			if !strings.Contains(evidence, kept) {
+				t.Fatalf("evidence %q lacks %q", evidence, kept)
+			}
+		}
+		secNoSecrets(t, got, "s3cretPass", "tok3nValue", "tok3nFlag", "0123456789abcdef0123456789abcdef")
 	})
 	t.Run("clean", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/etc/crontab": "# nothing scheduled\n\n", "/etc/cron.d/.keep": ""})
@@ -874,8 +951,35 @@ func TestSecurityRulesSystemdUnits(t *testing.T) {
 			t.Fatalf("fingerprints %q %q %q", before, again, after)
 		}
 	})
+	t.Run("credentials in ExecStart", func(t *testing.T) {
+		unit := "/etc/systemd/system/report.service"
+		got := secRun(t, secSample(t, map[string]string{
+			"/run/systemd/system/.keep": "",
+			unit:                        "[Service]\nExecStart=/usr/bin/curl -u ops:s3cretPass -H \"Authorization: Bearer tok3nValue\" https://example.test/r\n",
+		}), hostrules.SystemdUnitsNew)
+		exec := secItem(t, got, unit).Attrs["exec"]
+		if !strings.HasPrefix(exec, "/usr/bin/curl -u ops:*** ") || !strings.Contains(exec, `"Authorization: ***"`) {
+			t.Fatalf("exec %q", exec)
+		}
+		secNoSecrets(t, got, "s3cretPass", "tok3nValue")
+	})
 	t.Run("clean", func(t *testing.T) {
 		secExpect(t, secRun(t, secSample(t, map[string]string{"/run/systemd/system/.keep": ""}), hostrules.SystemdUnitsNew), edgeproto.SecurityOK, "")
+	})
+	t.Run("init.d linked to rc.d", func(t *testing.T) {
+		// RHEL 6 keeps the scripts in /etc/rc.d/init.d; they are still reported under /etc/init.d.
+		env := secSample(t, map[string]string{"/etc/rc.d/init.d/nginx": "#!/bin/sh\n"})
+		secSymlink(t, env, "/etc/init.d", "rc.d/init.d")
+		got := secRun(t, env, hostrules.SystemdUnitsNew)
+		secExpect(t, got, edgeproto.SecurityOK, "", "/etc/init.d/nginx")
+		if got.Source != "/etc/init.d" {
+			t.Fatalf("source %q", got.Source)
+		}
+	})
+	t.Run("unit directories without a running systemd", func(t *testing.T) {
+		// Leftover unit files do not make systemd the service manager; /run/systemd/system does.
+		env := secSample(t, map[string]string{"/etc/systemd/system/app.service": "[Service]\n", "/etc/init.d/nginx": "#!/bin/sh\n"})
+		secExpect(t, secRun(t, env, hostrules.SystemdUnitsNew), edgeproto.SecurityOK, "", "/etc/init.d/nginx")
 	})
 	t.Run("init.d without systemd", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/etc/init.d/nginx": "#!/bin/sh\n"})
@@ -944,6 +1048,21 @@ func TestSecurityRulesRCLocal(t *testing.T) {
 			t.Fatalf("fingerprints differ: %q %q", only.Items[0].Fingerprint, got.Items[0].Fingerprint)
 		}
 	})
+	t.Run("heredoc", func(t *testing.T) {
+		// A heredoc body is data (often a key or config) and stays out of the evidence, though it
+		// still counts for the fingerprint.
+		body := "#!/bin/sh\ncat > /root/.netrc <<EOF\nmachine example.test login ops password s3cretPass\nEOF\n/usr/local/bin/start\n"
+		got := secRun(t, secSample(t, map[string]string{"/etc/rc.local": body}), hostrules.RCLocalChanged)
+		secExpect(t, got, edgeproto.SecurityOK, "", "/etc/rc.local")
+		if ev := got.Items[0].Evidence; len(ev) == 0 || !strings.HasPrefix(ev[0], "/etc/rc.local:2: cat > /root/.netrc") {
+			t.Fatalf("evidence %q", ev)
+		}
+		secNoSecrets(t, got, "s3cretPass", "machine example.test")
+		plain := secRun(t, secSample(t, map[string]string{"/etc/rc.local": strings.Replace(body, "s3cretPass", "other", 1)}), hostrules.RCLocalChanged)
+		if plain.Items[0].Fingerprint == got.Items[0].Fingerprint {
+			t.Fatal("the heredoc body is not in the fingerprint")
+		}
+	})
 	t.Run("clean", func(t *testing.T) {
 		secExpect(t, secRun(t, secSample(t, map[string]string{"/etc/hostname": "x"}), hostrules.RCLocalChanged), edgeproto.SecurityOK, "")
 	})
@@ -961,6 +1080,7 @@ func TestSecurityRulesSELinux(t *testing.T) {
 		name            string
 		config, enforce string // "" for absent
 		fifo            bool   // config is a pipe
+		oldMount        bool   // enforce lives at /selinux/enforce
 		state, detail   string
 		want            []string
 		attrConfig      string
@@ -969,6 +1089,8 @@ func TestSecurityRulesSELinux(t *testing.T) {
 		{name: "disabled in config", config: "# comment\nSELINUX=disabled\nSELINUXTYPE=targeted\n", state: edgeproto.SecurityOK, want: []string{"selinux"}, attrConfig: "disabled"},
 		{name: "permissive at runtime", config: "SELINUX=enforcing\n", enforce: "0\n", state: edgeproto.SecurityOK, want: []string{"selinux"}, attrConfig: "enforcing", attrRuntime: "0"},
 		{name: "enforcing", config: "SELINUX=enforcing\n", enforce: "1\n", state: edgeproto.SecurityOK},
+		// Kernels before selinuxfs moved to /sys mount it at /selinux.
+		{name: "permissive on an old kernel", config: "SELINUX=enforcing\n", enforce: "0\n", oldMount: true, state: edgeproto.SecurityOK, want: []string{"selinux"}, attrConfig: "enforcing", attrRuntime: "0"},
 		{name: "commented out", config: "#SELINUX=disabled\nSELINUX=enforcing\n", state: edgeproto.SecurityOK},
 		{name: "no selinux", state: edgeproto.SecurityNotApplicable, detail: "no_selinux"},
 		{name: "config not a file", fifo: true, state: edgeproto.SecurityFailed, detail: "permission_denied: /etc/selinux/config"},
@@ -979,8 +1101,11 @@ func TestSecurityRulesSELinux(t *testing.T) {
 			if tc.config != "" {
 				files["/etc/selinux/config"] = tc.config
 			}
-			if tc.enforce != "" {
-				files["/sys/fs/selinux/enforce"] = tc.enforce
+			if enforce := "/sys/fs/selinux/enforce"; tc.enforce != "" {
+				if tc.oldMount {
+					enforce = "/selinux/enforce"
+				}
+				files[enforce] = tc.enforce
 			}
 			env := secSample(t, files)
 			if tc.fifo {
@@ -991,6 +1116,9 @@ func TestSecurityRulesSELinux(t *testing.T) {
 			if len(tc.want) != 0 {
 				if a := got.Items[0].Attrs; a["config"] != tc.attrConfig || a["runtime"] != tc.attrRuntime {
 					t.Fatalf("attrs %v", a)
+				}
+				if tc.oldMount && !slices.Contains(got.Items[0].Evidence, "/selinux/enforce:1: 0") {
+					t.Fatalf("evidence %q", got.Items[0].Evidence)
 				}
 			}
 		})

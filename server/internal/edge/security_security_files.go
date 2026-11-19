@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -17,27 +17,37 @@ import (
 )
 
 func secSecurityReadFile(ctx context.Context, env *secEnv, pathname string, limit int64) ([]byte, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	resolved, info, err := secSecurityResolve(ctx, env, pathname)
-	if err != nil {
-		return nil, false, err
-	}
-	uid, _, _, _, _ := secSecurityStat(info)
-	f, _, err := secOpenKeyFile(env.root, resolved, uid)
+	f, err := secSecurityOpenFile(ctx, env, pathname)
 	if err != nil {
 		return nil, false, err
 	}
 	defer f.Close()
+	return secSecurityReadBounded(f, limit)
+}
+
+func secSecurityOpenFile(ctx context.Context, env *secEnv, pathname string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	resolved, info, err := secSecurityResolve(ctx, env, pathname)
+	if err != nil {
+		return nil, err
+	}
+	uid, _, _, _, _ := secSecurityStat(info)
+	f, _, err := secOpenKeyFile(env.root, resolved, uid)
+	if err != nil {
+		return nil, err
+	}
 	opened, err := f.Stat()
 	if err != nil {
-		return nil, false, err
+		f.Close()
+		return nil, err
 	}
 	if !os.SameFile(info, opened) {
-		return nil, false, fs.ErrPermission
+		f.Close()
+		return nil, fs.ErrPermission
 	}
-	return secSecurityReadBounded(f, limit)
+	return f, nil
 }
 
 func secSecurityReadBounded(f *os.File, limit int64) ([]byte, bool, error) {
@@ -47,6 +57,56 @@ func secSecurityReadBounded(f *os.File, limit int64) ([]byte, bool, error) {
 		return data[:limit], true, err
 	}
 	return data, false, err
+}
+
+const secSecurityMaxLine = 4 << 10
+
+// Keep only the first buffer of a long line, even while consuming the remainder.
+func secSecurityReadLines(ctx context.Context, source io.Reader, limit int64, visit func(int, string, bool)) (int64, bool, error) {
+	reader := bufio.NewReaderSize(io.LimitReader(source, limit+1), secSecurityMaxLine)
+	var size int64
+	for number := 1; ; number++ {
+		if err := ctx.Err(); err != nil {
+			return size, false, err
+		}
+		part, err := reader.ReadSlice('\n')
+		size += int64(len(part))
+		line := strings.TrimSuffix(string(part), "\n")
+		long := false
+		for errors.Is(err, bufio.ErrBufferFull) {
+			if err := ctx.Err(); err != nil {
+				return size, false, err
+			}
+			part, err = reader.ReadSlice('\n')
+			size += int64(len(part))
+			long = long || len(part) > 1 || (len(part) == 1 && part[0] != '\n')
+		}
+		if size > limit {
+			return limit, true, nil
+		}
+		if err == nil || (errors.Is(err, io.EOF) && line != "") {
+			visit(number, line, long)
+		}
+		if errors.Is(err, io.EOF) {
+			return size, false, nil
+		}
+		if err != nil {
+			return size, false, err
+		}
+	}
+}
+
+func secSecurityEvidence(pathname string, number int, line string) string {
+	return secSecurityText(fmt.Sprintf("%s:%d: %s", pathname, number, line))
+}
+
+func secSecurityText(s string) string {
+	text := secText(s, edgeproto.MaxSecurityText)
+	if len(s) > edgeproto.MaxSecurityText {
+		// A short prefix must not keep a larger source string alive.
+		return strings.Clone(text)
+	}
+	return text
 }
 
 func secSecurityReadDir(ctx context.Context, env *secEnv, dirname string, limit int) ([]os.DirEntry, bool, error) {
@@ -111,27 +171,6 @@ func secSecurityProblem(out *edgeproto.SecurityCheck, detail string, truncated b
 func secSecurityHash(s string) string {
 	hash := sha256.Sum256([]byte(s))
 	return fmt.Sprintf("%x", hash[:8])
-}
-
-var secSecuritySecrets = regexp.MustCompile(`(?i)(\bNOPASSWD[ \t]*:)|(\b[-\w]*(password|passwd|secret|token|api[-_]?key|authorization)[-\w]*["']?([ \t]*[=:][ \t]*|[ \t]+))((bearer|basic)[ \t]+)?("(\\.|[^"\\])*"?|'(\\.|[^'\\])*'?|(\\.|[^ \t;,"'])+)+`)
-var secSecurityURIAuth = regexp.MustCompile(`(://)[^/@\s]+@`)
-var secSecurityPasswordHash = regexp.MustCompile(`\$(1|2[abxy]?|5|6|7|y|gy|argon2(id|i|d))\$[^ \t;"',]+`)
-var secSecurityAssignments = regexp.MustCompile(`(^|[ \t;'"(=])([A-Za-z_][A-Za-z_0-9]*[ \t]*\+?=[ \t]*)("(\\.|[^"\\])*"?|'(\\.|[^'\\])*'?|(\\.|[^ \t;"'])+)+`)
-
-func secSecurityRedact(s string) string {
-	if strings.Contains(strings.ToUpper(s), "PRIVATE KEY-----") {
-		return "***"
-	}
-	s = secSecurityURIAuth.ReplaceAllString(s, "$1***@")
-	s = secSecurityPasswordHash.ReplaceAllString(s, "***")
-	return secSecuritySecrets.ReplaceAllStringFunc(s, func(match string) string {
-		groups := secSecuritySecrets.FindStringSubmatch(match)
-		if groups[1] != "" {
-			// NOPASSWD is a sudoers tag. Its command is independent of the tag.
-			return match
-		}
-		return groups[2] + "***"
-	})
 }
 
 // Resolve aliases inside the scanned host, including absolute usrmerge links.
@@ -205,7 +244,7 @@ func secSensitiveFilePermissions(ctx context.Context, env *secEnv, _ edgeproto.S
 
 func secWorldWritableSystemFiles(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	dirs := []string{"/etc", "/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/lib/systemd/system", "/etc/systemd/system"}
-	return secSecurityWalkPermissions(ctx, env, dirs, 4, 100000, false)
+	return secSecurityWalkPermissions(ctx, env, dirs, 6, 100000, false)
 }
 
 func secSUIDFilesNew(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
@@ -264,7 +303,7 @@ func secSecurityWalkPermissions(ctx context.Context, env *secEnv, dirs []string,
 		} else if mode.Perm()&0002 != 0 && (mode.IsRegular() || (mode.IsDir() && mode&fs.ModeSticky == 0)) {
 			out.Items = append(out.Items, edgeproto.SecurityItem{Key: name, Summary: fmt.Sprintf("%s %04o", name, mode.Perm())})
 		}
-		if !mode.IsDir() {
+		if !mode.IsDir() || depth >= maxDepth {
 			return
 		}
 		f, err := secSecurityOpenDir(ctx, env, name)
@@ -295,10 +334,6 @@ func secSecurityWalkPermissions(ctx context.Context, env *secEnv, dirs []string,
 				remaining--
 				if _, separateRoot := roots[child]; separateRoot || entry.Type()&fs.ModeSymlink != 0 {
 					continue
-				}
-				if depth == maxDepth {
-					secSecurityProblem(&out, secDetail("truncated", name), true)
-					return
 				}
 				childInfo, err := entry.Info()
 				if err != nil {

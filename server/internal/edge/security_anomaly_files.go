@@ -17,6 +17,10 @@ import (
 
 const secAnomalyGiB = 1 << 30
 
+// secDeletedHoldingMin is how much disk a deleted-but-open file must hold to be reported; a
+// variable so tests can stay small.
+var secDeletedHoldingMin uint64 = secAnomalyGiB
+
 func secAnomalyWalkFiles(ctx context.Context, env *secEnv, roots []string, maxDepth int, visit func(string, fs.FileInfo)) edgeproto.SecurityCheck {
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: strings.Join(roots, ", ")}
 	remaining := 50000

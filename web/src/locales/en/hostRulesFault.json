@@ -56,7 +56,7 @@
   },
   "recent_core_dumps": {
     "title": "Recent core dumps",
-    "desc": "Detects core dump files from the last 24 hours to identify programs that crashed.",
+    "desc": "Detects core dumps and crash reports from the last 24 hours to identify programs that crashed.",
     "fix": "Match the program and time to crash logs, then analyze the dump in a controlled environment and fix the crash."
   },
   "local_cert_expiring": {

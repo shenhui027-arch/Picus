@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -8,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -38,6 +38,43 @@ func secFaultReadPath(filename string, limit int64) ([]byte, bool, error) {
 		return data[:limit], true, err
 	}
 	return data, false, err
+}
+
+func secFaultLines(input io.Reader, limit int64, visit func(int, string) bool) (bool, error) {
+	bounded := &io.LimitedReader{R: input, N: limit + 1}
+	reader := bufio.NewReaderSize(bounded, 4<<10)
+	remaining := limit
+	for number := 1; ; number++ {
+		raw, err := reader.ReadSlice('\n')
+		line := strings.TrimSuffix(string(raw), "\n")
+		remaining -= int64(len(raw))
+		// Keep the prefix of a long line and consume the rest as one record.
+		for errors.Is(err, bufio.ErrBufferFull) {
+			raw, err = reader.ReadSlice('\n')
+			remaining -= int64(len(raw))
+		}
+		if remaining < 0 {
+			return true, nil
+		}
+		if errors.Is(err, io.EOF) {
+			if line != "" {
+				visit(number, line)
+			}
+			return false, nil
+		}
+		if err != nil || !visit(number, line) {
+			return false, err
+		}
+	}
+}
+
+func secFaultReadLines(filename string, limit int64, visit func(int, string) bool) (bool, error) {
+	f, _, err := secOpenRegular(filename)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	return secFaultLines(f, limit, visit)
 }
 
 func secFaultReadDir(ctx context.Context, env *secEnv, dir string, remaining *int, visit func(fs.DirEntry)) (bool, error) {
@@ -88,43 +125,49 @@ func secFaultIssue(out *edgeproto.SecurityCheck, detail string, truncated bool) 
 	out.Truncated = out.Truncated || truncated
 }
 
-var secFaultSecret = regexp.MustCompile("(?i)\\b(password|passwd|secret|token)([ \\t]*[=:][ \\t]*|[ \\t]+)(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^ \\t,;]+)")
-
 func secFaultEvidence(filename string, line int, raw string) string {
-	return fmt.Sprintf("%s:%d: %s", filename, line, secFaultSecret.ReplaceAllString(raw, "$1$2***"))
+	return secText(fmt.Sprintf("%s:%d: %s", filename, line, secRedact(raw)), edgeproto.MaxSecurityText)
 }
 
 type secFaultMount struct {
-	target, kind, options, evidence string
+	target, kind, evidence string
+	ro, noauto             bool
 }
 
-func secFaultMountRows(data []byte, filename string, truncated bool) []secFaultMount {
-	text := string(data)
-	if truncated {
-		// A partial last record cannot establish the mount options.
-		if end := strings.LastIndexByte(text, '\n'); end >= 0 {
-			text = text[:end]
-		} else {
-			return nil
-		}
-	}
+func secFaultMountRows(env *secEnv, filename string, limit int64) secFaultMountTable {
 	unescape := strings.NewReplacer("\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\")
-	var mounts []secFaultMount
-	lineNumber := 0
-	for line := range strings.SplitSeq(text, "\n") {
-		lineNumber++
+	table := secFaultMountTable{path: filename}
+	table.truncated, table.err = secFaultReadLines(env.path(filename), limit, func(number int, line string) bool {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
+			return true
 		}
 		fields := strings.Fields(line)
-		if len(fields) >= 4 {
-			mounts = append(mounts, secFaultMount{
-				target: unescape.Replace(fields[1]), kind: fields[2], options: fields[3],
-				evidence: secFaultEvidence(filename, lineNumber, line),
-			})
+		if len(fields) < 4 {
+			return true
 		}
-	}
-	return mounts
+		var options []string
+		var ro, noauto bool
+		for option := range strings.SplitSeq(fields[3], ",") {
+			switch option {
+			case "ro", "rw", "noauto":
+				if !slices.Contains(options, option) {
+					options = append(options, option)
+				}
+				ro = ro || option == "ro"
+				noauto = noauto || option == "noauto"
+			}
+		}
+		fact := fields[1] + " " + fields[2]
+		if len(options) != 0 {
+			fact += " " + strings.Join(options, ",")
+		}
+		table.rows = append(table.rows, secFaultMount{
+			target: unescape.Replace(fields[1]), kind: fields[2], ro: ro, noauto: noauto,
+			evidence: secFaultEvidence(filename, number, fact),
+		})
+		return true
+	})
+	return table
 }
 
 type secFaultMountTable struct {
@@ -136,17 +179,7 @@ type secFaultMountTable struct {
 
 func secFaultMounts(env *secEnv) secFaultMountTable {
 	return secCached(env, "fault.mounts", func() secFaultMountTable {
-		var table secFaultMountTable
-		for _, filename := range []string{"/proc/1/mounts", "/proc/self/mounts"} {
-			data, truncated, err := secFaultRead(env, filename, 2<<20)
-			if err == nil {
-				return secFaultMountTable{filename, secFaultMountRows(data, filename, truncated), truncated, nil}
-			}
-			if table.err == nil || errors.Is(table.err, fs.ErrNotExist) {
-				table.path, table.err = filename, err
-			}
-		}
-		return table
+		return secFaultMountRows(env, "/proc/1/mounts", 2<<20)
 	})
 }
 
@@ -154,8 +187,7 @@ const secFaultFstabPath = "/etc/fstab"
 
 func secFaultFstab(env *secEnv) secFaultMountTable {
 	return secCached(env, "fault.fstab", func() secFaultMountTable {
-		data, truncated, err := secFaultRead(env, secFaultFstabPath, 1<<20)
-		return secFaultMountTable{secFaultFstabPath, secFaultMountRows(data, secFaultFstabPath, truncated), truncated, err}
+		return secFaultMountRows(env, secFaultFstabPath, 1<<20)
 	})
 }
 
@@ -163,7 +195,7 @@ func secFilesystemReadOnly(ctx context.Context, env *secEnv, _ edgeproto.Securit
 	mounts := secFaultMounts(env)
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: mounts.path}
 	if mounts.err != nil {
-		out.State, out.Detail = edgeproto.SecurityFailed, secFaultError(mounts.err, mounts.path)
+		out.State, out.Detail = edgeproto.SecurityFailed, secDetail("permission_denied", mounts.path)
 		return out
 	}
 	fstab := secFaultFstab(env)
@@ -191,12 +223,11 @@ func secFilesystemReadOnly(ctx context.Context, env *secEnv, _ edgeproto.Securit
 			continue
 		}
 		config, found := configured[row.target]
-		if !found || !slices.Contains(strings.Split(row.options, ","), "ro") ||
-			slices.Contains(strings.Split(config.options, ","), "ro") {
+		if !found || !row.ro || config.ro {
 			continue
 		}
 		out.Items = append(out.Items, edgeproto.SecurityItem{
-			Key: row.target, Summary: row.target + " (" + row.kind + ", ro)", Evidence: []string{row.evidence, config.evidence},
+			Key: row.target, Summary: secText(secRedact(row.target+" ("+row.kind+", ro)"), edgeproto.MaxSecurityText), Evidence: []string{row.evidence, config.evidence},
 		})
 	}
 	return out
@@ -218,7 +249,7 @@ func secFstabNotMounted(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 	mounts := secFaultMounts(env)
 	switch {
 	case mounts.err != nil:
-		out.State, out.Detail = edgeproto.SecurityFailed, secFaultError(mounts.err, mounts.path)
+		out.State, out.Detail = edgeproto.SecurityFailed, secDetail("permission_denied", mounts.path)
 		return out
 	case mounts.truncated:
 		// Absence cannot be established from a prefix of the mount table.
@@ -233,10 +264,10 @@ func secFstabNotMounted(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 		if ctx.Err() != nil {
 			break
 		}
-		if row.kind == "swap" || slices.Contains(strings.Split(row.options, ","), "noauto") || mounted[row.target] {
+		if row.kind == "swap" || row.noauto || mounted[row.target] {
 			continue
 		}
-		out.Items = append(out.Items, edgeproto.SecurityItem{Key: row.target, Summary: row.target, Evidence: []string{row.evidence}})
+		out.Items = append(out.Items, edgeproto.SecurityItem{Key: row.target, Summary: secText(secRedact(row.target), edgeproto.MaxSecurityText), Evidence: []string{row.evidence}})
 	}
 	return out
 }
@@ -278,10 +309,14 @@ func secDNSResolverMissing(_ context.Context, env *secEnv, _ edgeproto.SecurityS
 	const filename = "/etc/resolv.conf"
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: filename}
 	actual, err := secFaultFollow(env, filename)
-	var data []byte
-	var truncated bool
+	var truncated, found bool
 	if err == nil {
-		data, truncated, err = secFaultRead(env, actual, 64<<10)
+		truncated, err = secFaultReadLines(env.path(actual), 64<<10, func(_ int, line string) bool {
+			config, _, _ := strings.Cut(line, "#")
+			fields := strings.Fields(config)
+			found = len(fields) >= 2 && fields[0] == "nameserver"
+			return !found
+		})
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		out.State, out.Detail = edgeproto.SecurityFailed, secFaultError(err, filename)
@@ -291,12 +326,8 @@ func secDNSResolverMissing(_ context.Context, env *secEnv, _ edgeproto.SecurityS
 		secFaultIssue(&out, secDetail("truncated", filename), true)
 		return out
 	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		config, _, _ := strings.Cut(line, "#")
-		fields := strings.Fields(config)
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			return out
-		}
+	if found {
+		return out
 	}
 	out.Items = append(out.Items, edgeproto.SecurityItem{Key: "resolv.conf", Summary: filename + ": no nameserver"})
 	return out

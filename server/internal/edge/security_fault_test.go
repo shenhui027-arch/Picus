@@ -99,6 +99,19 @@ func faExpect(t *testing.T, c edgeproto.SecurityCheck, state, detail string, key
 	}
 }
 
+// faOtherNetNS puts pid 1 in a network namespace other than the Edge's, as for an Edge in its own
+// container network.
+func faOtherNetNS(t *testing.T, env *secEnv) {
+	t.Helper()
+	link := faHost(env, "/proc/1/ns/net")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("net:[4026532999]", link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func faItem(t *testing.T, c edgeproto.SecurityCheck, key string) edgeproto.SecurityItem {
 	t.Helper()
 	for _, item := range c.Items {
@@ -118,7 +131,7 @@ func faStat(pid int, comm string, state byte, ppid int, utime, stime, start uint
 }
 
 // The journal command the kernel log rules run: the window starts 24 hours before the scan.
-const faJournalArgv = "journalctl -k --no-pager -o short-iso --since 2026-11-18 10:30:00"
+const faJournalArgv = "journalctl --no-pager -o short-iso _TRANSPORT=kernel --since 2026-11-18 10:30:00"
 
 // One kernel log feeding the three log rules, in journalctl's short-iso form.
 const faKernelJournal = `2026-11-17T09:00:00+0000 web kernel: Out of memory: Killed process 100 (stale) total-vm:1kB
@@ -214,7 +227,18 @@ func TestFaultRulesKernelLog(t *testing.T) {
 	})
 	t.Run("journal denied", func(t *testing.T) {
 		got := secRun(t, journal("Hint: You are currently not seeing messages from other users and the system.\nPermission denied\n", errors.New("exit status 1")), hostrules.OOMKill)
-		faExpect(t, got, edgeproto.SecurityFailed, "permission_denied: journalctl")
+		faExpect(t, got, edgeproto.SecurityFailed, "permission_denied: journal")
+	})
+	// Kernel 3.10 logs a candidate line ("Kill process") before the kill: only "Killed process" counts.
+	t.Run("oom candidate lines", func(t *testing.T) {
+		const log = "2026-11-19T09:00:00+0000 web kernel: Out of memory: Kill process 4321 (java) score 900 or sacrifice child\n" +
+			"2026-11-19T09:00:00+0000 web kernel: Killed process 4321 (java) total-vm:9000000kB, anon-rss:4000000kB\n" +
+			"2026-11-19T09:30:00+0000 web kernel: Out of memory: Kill process 600 (redis) score 800 or sacrifice child\n"
+		got := secRun(t, journal(log, nil), hostrules.OOMKill)
+		faExpect(t, got, edgeproto.SecurityOK, "", "java")
+		if java := got.Items[0]; java.Attrs["count"] != "1" || len(java.Evidence) != 2 {
+			t.Fatalf("java: %+v", java)
+		}
 	})
 }
 
@@ -242,18 +266,17 @@ func TestFaultRulesMounts(t *testing.T) {
 		faExpect(t, got, edgeproto.SecurityOK, "", "/data")
 		item := got.Items[0]
 		if got.Source != "/proc/1/mounts" || len(item.Evidence) != 2 ||
-			item.Evidence[0] != "/proc/1/mounts:2: /dev/sdb1 /data xfs ro,relatime 0 0" ||
-			item.Evidence[1] != "/etc/fstab:3: UUID=1111 /data xfs defaults 0 2" {
+			item.Evidence[0] != "/proc/1/mounts:2: /data xfs ro" ||
+			item.Evidence[1] != "/etc/fstab:3: /data xfs" {
 			t.Fatalf("source %q evidence %q", got.Source, item.Evidence)
 		}
 	})
-	t.Run("read only falls back to self mounts", func(t *testing.T) {
+	// The Edge's own mount table is not the host's (a sandbox remounts much of it read-only): without
+	// pid 1's table the rule fails rather than judge the host by the Edge.
+	t.Run("no fallback to self mounts", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/proc/self/mounts": mounts, "/etc/fstab": fstab})
 		got := secRun(t, env, hostrules.FilesystemReadOnly)
-		faExpect(t, got, edgeproto.SecurityOK, "", "/data")
-		if got.Source != "/proc/self/mounts" {
-			t.Fatalf("source %q", got.Source)
-		}
+		faExpect(t, got, edgeproto.SecurityFailed, "permission_denied: /proc/1/mounts")
 	})
 	t.Run("all writable", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/proc/1/mounts": strings.ReplaceAll(mounts, "/data xfs ro", "/data xfs rw"), "/etc/fstab": fstab})
@@ -261,9 +284,7 @@ func TestFaultRulesMounts(t *testing.T) {
 	})
 	t.Run("read only without mounts", func(t *testing.T) {
 		got := secRun(t, secSample(t, map[string]string{"/etc/fstab": fstab}), hostrules.FilesystemReadOnly)
-		if got.State != edgeproto.SecurityFailed || !strings.HasPrefix(got.Detail, "not_found: /proc/") || len(got.Items) != 0 {
-			t.Fatalf("%+v", got)
-		}
+		faExpect(t, got, edgeproto.SecurityFailed, "permission_denied: /proc/1/mounts")
 	})
 	t.Run("read only without fstab", func(t *testing.T) {
 		// Without fstab the Edge cannot tell an intended ro mount from a fault: degraded, nothing reported.
@@ -276,7 +297,7 @@ func TestFaultRulesMounts(t *testing.T) {
 		got := secRun(t, env, hostrules.FstabNotMounted)
 		// noauto and swap entries are not expected to be mounted; an escaped space still matches.
 		faExpect(t, got, edgeproto.SecurityOK, "", "/mnt/nas")
-		if ev := got.Items[0].Evidence; len(ev) != 1 || ev[0] != "/etc/fstab:9: nas:/export /mnt/nas nfs defaults,_netdev password=*** 0 0" {
+		if ev := got.Items[0].Evidence; len(ev) != 1 || ev[0] != "/etc/fstab:9: /mnt/nas nfs" || strings.Contains(ev[0], "hunter2") {
 			t.Fatalf("evidence %q", ev)
 		}
 	})
@@ -343,6 +364,11 @@ func TestFaultRulesClock(t *testing.T) {
 		got := secRun(t, secSample(t, map[string]string{"/etc/hostname": "web\n"}), hostrules.ClockUnsynchronized)
 		faExpect(t, got, edgeproto.SecurityNotApplicable, "no_time_sync")
 	})
+	// The host runs chronyd but the Edge's image has no client: not the same as "no time sync".
+	t.Run("tool only on the host", func(t *testing.T) {
+		got := secRun(t, secSample(t, map[string]string{"/usr/sbin/chronyd": "x"}), hostrules.ClockUnsynchronized)
+		faExpect(t, got, edgeproto.SecurityNotApplicable, "edge_tool_unavailable")
+	})
 }
 
 func TestFaultRulesSystemdUnits(t *testing.T) {
@@ -398,6 +424,11 @@ func TestFaultRulesSystemdUnits(t *testing.T) {
 				t.Fatalf("%s: %+v", name, got)
 			}
 		}
+	})
+	// The host booted with systemd (its runtime directory exists) but the Edge cannot run systemctl.
+	t.Run("tool only on the host", func(t *testing.T) {
+		got := secRun(t, secSample(t, map[string]string{"/run/systemd/system/.keep": ""}), hostrules.SystemdUnitsFailed)
+		faExpect(t, got, edgeproto.SecurityNotApplicable, "edge_tool_unavailable")
 	})
 }
 
@@ -461,6 +492,7 @@ func TestFaultRulesSMART(t *testing.T) {
 	denied := faReply{"Smartctl open device: /dev/sda failed: Permission denied\n", errors.New("exit status 2")}
 	cases := []struct {
 		name    string
+		files   map[string]string
 		replies map[string]faReply
 		state   string
 		detail  string
@@ -482,10 +514,22 @@ func TestFaultRulesSMART(t *testing.T) {
 		}, state: edgeproto.SecurityNotApplicable, detail: "no_raw_io"},
 		{name: "scan denied", replies: map[string]faReply{scan: {"Permission denied\n", errors.New("exit status 2")}},
 			state: edgeproto.SecurityNotApplicable, detail: "no_raw_io"},
+		// Without raw I/O the scan lists nothing although the host has a real disk.
+		{name: "empty scan with a disk", files: map[string]string{"/sys/block/sda/device/vendor": "ATA\n", "/sys/block/loop0/size": "0\n"},
+			replies: map[string]faReply{scan: {"", nil}}, state: edgeproto.SecurityNotApplicable, detail: "no_raw_io"},
+		// Only virtual block devices: nothing to check.
+		{name: "empty scan without disks", files: map[string]string{"/sys/block/loop0/size": "0\n"},
+			replies: map[string]faReply{scan: {"", nil}}, state: edgeproto.SecurityOK},
+		{name: "tool only on the host", files: map[string]string{"/usr/sbin/smartctl": "x"}, replies: nil,
+			state: edgeproto.SecurityNotApplicable, detail: "edge_tool_unavailable"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env := secSample(t, map[string]string{"/etc/hostname": "web\n"})
+			files := tc.files
+			if files == nil {
+				files = map[string]string{"/etc/hostname": "web\n"}
+			}
+			env := secSample(t, files)
 			env.run = faRun(tc.replies)
 			got := secRun(t, env, hostrules.DiskSMARTFailing)
 			faExpect(t, got, tc.state, tc.detail, tc.keys...)
@@ -517,20 +561,32 @@ func TestFaultRulesCoreDumps(t *testing.T) {
 		faTouch(t, env, crash, secTestNow.Add(-3*time.Hour))
 		faTouch(t, env, abrt, recent)
 		got := secRun(t, env, hostrules.RecentCoreDumps)
-		// Keyed by program name; the pid and timestamp in the file name are not part of it.
-		faExpect(t, got, edgeproto.SecurityOK, "", "_usr_bin_python3.10", "ccpp", "my.app", "nginx")
+		// Keyed by program name (ABRT: from the executable it recorded); the pid and timestamp in the name are not part of it.
+		faExpect(t, got, edgeproto.SecurityOK, "", "_usr_bin_python3.10", "foo", "my.app", "nginx")
 		if a := faItem(t, got, "nginx").Attrs; a["count"] != "2" || a["latest"] != recent.Format(time.RFC3339) {
 			t.Fatalf("nginx attrs %v", a)
 		}
 	})
 	t.Run("abrt directory with microseconds", func(t *testing.T) {
 		// Current ABRT names problem directories ccpp-<date>-<time>.<usec>-<pid>.
-		t.Skip("BUG: secFaultABRTSuffix does not strip a fractional-second suffix, so the key keeps the timestamp and pid")
 		const abrt = "/var/spool/abrt/ccpp-2026-11-19-09:12:33.620883-1234"
 		env := secSample(t, map[string]string{abrt + "/executable": "/usr/bin/foo"})
 		faTouch(t, env, abrt, recent)
 		got := secRun(t, env, hostrules.RecentCoreDumps)
-		faExpect(t, got, edgeproto.SecurityOK, "", "ccpp")
+		faExpect(t, got, edgeproto.SecurityOK, "", "foo")
+	})
+	// Ubuntu's whoopsie leaves .upload and .uploaded markers beside each .crash: one crash, not three.
+	t.Run("crash upload markers", func(t *testing.T) {
+		const crash = "/var/crash/_usr_sbin_nginx.0.crash"
+		env := secSample(t, map[string]string{crash: "x", "/var/crash/_usr_sbin_nginx.0.upload": "", "/var/crash/_usr_sbin_nginx.0.uploaded": ""})
+		for _, name := range []string{crash, "/var/crash/_usr_sbin_nginx.0.upload", "/var/crash/_usr_sbin_nginx.0.uploaded"} {
+			faTouch(t, env, name, recent)
+		}
+		got := secRun(t, env, hostrules.RecentCoreDumps)
+		faExpect(t, got, edgeproto.SecurityOK, "", "_usr_sbin_nginx")
+		if got.Items[0].Attrs["count"] != "1" {
+			t.Fatalf("attrs %v", got.Items[0].Attrs)
+		}
 	})
 	t.Run("only old dumps", func(t *testing.T) {
 		const old = "/var/crash/_usr_sbin_nginx.0.crash"
@@ -676,6 +732,11 @@ func TestFaultRulesRebootRequired(t *testing.T) {
 		got := secRun(t, rpm(t, "5.14.0-1000.el9.x86_64", "5.14.0-999.el9.x86_64", "5.14.0-1000.el9.x86_64"), hostrules.RebootRequired)
 		faExpect(t, got, edgeproto.SecurityOK, "")
 	})
+	// On a dpkg host the marker is the whole answer: no marker means no reboot is pending.
+	t.Run("debian without marker", func(t *testing.T) {
+		got := secRun(t, secSample(t, map[string]string{"/var/lib/dpkg/status": "Package: libc6\n"}), hostrules.RebootRequired)
+		faExpect(t, got, edgeproto.SecurityOK, "")
+	})
 	t.Run("no hint", func(t *testing.T) {
 		for name, env := range map[string]*secEnv{
 			"no marker no rpm":   secSample(t, map[string]string{"/etc/hostname": "web\n"}),
@@ -769,13 +830,20 @@ func TestFaultRulesBondDegraded(t *testing.T) {
 	t.Run("bond itself down", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/proc/net/bonding/bond1": "Bonding Mode: load balancing (round-robin)\nMII Status: down\n"})
 		got := secRun(t, env, hostrules.BondDegraded)
-		faExpect(t, got, edgeproto.SecurityOK, "", "bond1/")
+		faExpect(t, got, edgeproto.SecurityOK, "", "bond1")
 	})
 	t.Run("healthy", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/proc/net/bonding/bond0": header + "MII Status: up\n" + strings.ReplaceAll(slaves, "MII Status: down", "MII Status: up")})
 		faExpect(t, secRun(t, env, hostrules.BondDegraded), edgeproto.SecurityOK, "")
 	})
 	t.Run("no bonding", func(t *testing.T) {
-		faExpect(t, secRun(t, secSample(t, map[string]string{"/etc/hostname": "web\n"}), hostrules.BondDegraded), edgeproto.SecurityOK, "")
+		// A /proc without net/bonding: the host's namespace has no bonds.
+		faExpect(t, secRun(t, secSample(t, map[string]string{"/proc/uptime": "100.00 50.00\n"}), hostrules.BondDegraded), edgeproto.SecurityOK, "")
+	})
+	t.Run("other namespace", func(t *testing.T) {
+		// The Edge's own /proc/net/bonding would describe its namespace, not the host's.
+		env := secSample(t, map[string]string{"/proc/net/bonding/bond0": header + "MII Status: up\n" + slaves})
+		faOtherNetNS(t, env)
+		faExpect(t, secRun(t, env, hostrules.BondDegraded), edgeproto.SecurityNotApplicable, "other_netns")
 	})
 }

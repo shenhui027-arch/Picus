@@ -91,7 +91,7 @@
   },
   "docker_api_exposed": {
     "title": "Docker 缺少 TLS 验证",
-    "desc": "检查 Docker 明文端口监听及未启用 TLS 验证的 TCP 配置，防止未授权控制守护进程。",
+    "desc": "检查非回环地址上的 TCP 2375 监听，以及运行中的 Docker 是否配置了未经 TLS 验证的 TCP 接口。",
     "fix": "移除不必要的 Docker TCP 监听。确需远程使用时启用双向 TLS，并限制来源地址。"
   },
   "os_end_of_life": {

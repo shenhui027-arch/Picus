@@ -36,7 +36,7 @@
   },
   "deleted_files_holding_space": {
     "title": "Deleted files holding disk space",
-    "desc": "Detects at least 1 GiB held by open, deleted files that ordinary directory scans cannot see.",
+    "desc": "Detects at least 1 GiB of allocated disk space held by open, deleted files that ordinary directory scans cannot see.",
     "fix": "Find the processes holding the files, arrange a log reopen or controlled restart, and verify space is released."
   },
   "load_exceeds_cores": {
