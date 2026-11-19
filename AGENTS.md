@@ -53,6 +53,15 @@ tools/gate.sh
 6. **真实环境看一眼。** 界面在整套环境里打开看，接口实际调一次。
 7. **完全自研，自主可控。** 仓库里的代码都自己写，不拷贝任何项目的源码（自己的项目除外）；依赖只经包管理器引用，且只用 MIT / BSD / ISC / Apache-2.0；其它项目只借鉴设计和经验。细则见 [docs/开发约定.md](docs/开发约定.md)。提交信息用中文。
 
+## 调查评测按需跑
+
+`picus eval run` 每道题都调用真实模型，按改动范围选题：
+
+- **日常只跑受影响的 2～4 题**：挑用到改动的工具、技能或告警类型的演练题，`picus eval run drills --model deepseek-flash --only <题目,…> --merge <基线> --baseline <基线> --out <新目录>`：跑过的题替换进基线的那份结果，汇总里逐项对比。
+- **只有改了共享提示、工具协议或运行引擎才跑全套**：系统提示和调查指导（`internal/agent/prompts.go`、`internal/investigate/prompt.go`），工具定义、结果形状和结论化规则（`internal/agenttools`），以及 `internal/agent` 的循环本身。
+- 评审 `--judge` 默认不开，要评停止方式和时间线时再开；它的用量在汇总里单独一行。
+- 只改了打分规则时用 `picus eval rescore`，不重新调用模型。
+
 ## 分工与流程
 
 Claude 和 Codex 都读这份文件；下面写明各自做什么。Codex 只填后端实现；编排、任务分发、审查、前端开发、验证与合并都由 Claude 做。
