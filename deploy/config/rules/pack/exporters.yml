@@ -3,74 +3,26 @@
 # plus node_exporter's systemd collector (processes and units), and mysqld_exporter, postgres_exporter,
 # oracledb_exporter, redis_exporter, kafka_exporter, the JMX exporter on Kafka brokers and controllers,
 # and the metrics StarRocks, Doris and ZooKeeper serve themselves (databases and middleware).
-# Picus does not load this file; add it
-# to the Prometheus, Mimir ruler, vmalert or Thanos ruler that evaluates those metrics, and point that
+# Picus does not load this file; add it, together with ../host.yml (CPU, memory, disk, inode and
+# network rules for node_exporter and hostmetrics alike, which are not repeated here), to the
+# Prometheus, Mimir ruler, vmalert or Thanos ruler that evaluates those metrics, and point that
 # Alertmanager at Picus (docs/部署.md). The rules are written per kind of object, not per service, and
 # the thresholds are conservative. A group whose metrics you do not collect never fires.
+#
+# Labels: an alert must name the object it is about, so a rule never aggregates the target's labels
+# away: it keeps them all where it can (no aggregation, or `without`), and at least instance and the
+# object's own labels (pod, container) where it cannot. The rules about a database or
+# middleware add `service: <its kind>`, as the platform rules do: Picus files the alert under that
+# component and still places it by the host or instance the target names.
 groups:
   - name: picus-pack-host
     rules:
-      - alert: HostHighCpuUsage
-        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
-        for: 10m
-        labels: {severity: warning}
-        annotations:
-          summary: '主机 {{ $labels.instance }} CPU 使用率过高'
-          description: '{{ $labels.instance }} 的 CPU 使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
-
-      - alert: HostHighMemoryUsage
-        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
-        for: 10m
-        labels: {severity: warning}
-        annotations:
-          summary: '主机 {{ $labels.instance }} 内存使用率过高'
-          description: '{{ $labels.instance }} 的内存使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%。'
-
       - alert: HostOomKill
         expr: increase(node_vmstat_oom_kill[10m]) > 0
         labels: {severity: warning}
         annotations:
           summary: '主机 {{ $labels.instance }} 发生内核 OOM 杀进程'
           description: '{{ $labels.instance }} 在最近 10 分钟内有 {{ $value | printf "%.0f" }} 次 OOM 杀进程。'
-
-      - alert: HostDiskSpaceLow
-        expr: 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 85
-        for: 10m
-        labels: {severity: warning}
-        annotations:
-          summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 空间不足'
-          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 85%。'
-
-      - alert: HostDiskWillFillIn24h
-        expr: |
-          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}[6h], 24 * 3600) < 0
-          and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.4
-        for: 30m
-        labels: {severity: warning}
-        annotations:
-          summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 预计 24 小时内写满'
-          description: '按过去 6 小时的趋势，{{ $labels.instance }} 的 {{ $labels.mountpoint }} 将在 24 小时内耗尽。'
-
-      # Memory that keeps climbing, the way a leak does: usage past 60%, the 6h trend runs out within
-      # 24h, and the most memory available in the last 2h is more than 5% of total below the most
-      # available in the 2h that ended 4h ago, still falling hour over hour, and below anything seen
-      # in the day that ended 6h ago. Comparing the high points of available memory tells a leak
-      # from a sawtooth (GC, caches), which returns to the same point however tall its peaks are;
-      # the hour-over-hour check drops a one-off step up; and a level the host already reached
-      # within the day is a cycle (the daily load, a slow sawtooth), not a leak.
-      - alert: HostMemoryGrowingSteadily
-        expr: |
-          100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 60
-          and predict_linear(node_memory_MemAvailable_bytes[6h], 24 * 3600) < 0
-          and max_over_time(node_memory_MemAvailable_bytes[2h] offset 4h) - max_over_time(node_memory_MemAvailable_bytes[2h])
-            > 0.05 * node_memory_MemTotal_bytes
-          and max_over_time(node_memory_MemAvailable_bytes[1h]) < max_over_time(node_memory_MemAvailable_bytes[1h] offset 1h)
-          and max_over_time(node_memory_MemAvailable_bytes[2h]) < min_over_time(node_memory_MemAvailable_bytes[1d] offset 6h)
-        for: 1h
-        labels: {severity: warning}
-        annotations:
-          summary: '主机 {{ $labels.instance }} 内存持续上涨'
-          description: '{{ $labels.instance }} 的内存使用率为 {{ $value | printf "%.1f" }}%，过去 6 小时持续上涨且低点不断抬高，按此趋势 24 小时内耗尽。'
 
       # Established TCP connections that keep piling up, the way leaked connections do: the lowest
       # count of the last 2h exceeds 200, is 1.5 times the lowest of the 2h that ended 4h ago (still
@@ -89,14 +41,6 @@ groups:
           summary: '主机 {{ $labels.instance }} TCP 连接数持续上涨'
           description: '{{ $labels.instance }} 最近 2 小时的已建立 TCP 连接数最低为 {{ $value | printf "%.0f" }}，比 4 小时前高出五成以上，超过此前一天的最高值，且没有回落。'
 
-      - alert: HostInodesLow
-        expr: 100 * (1 - node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 90
-        for: 10m
-        labels: {severity: warning}
-        annotations:
-          summary: '主机 {{ $labels.instance }} 的 {{ $labels.mountpoint }} inode 不足'
-          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} inode 已使用 {{ $value | printf "%.1f" }}%。'
-
       - alert: HostFilesystemReadOnly
         # Only a mount that went read-only within the hour: one that has always been read-only is not news.
         expr: node_filesystem_readonly{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs|iso9660"} == 1 and changes(node_filesystem_readonly[1h]) > 0
@@ -105,14 +49,6 @@ groups:
         annotations:
           summary: '主机 {{ $labels.instance }} 的 {{ $labels.mountpoint }} 变成只读'
           description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }}（{{ $labels.device }}）已只读 5 分钟，写入会失败。'
-
-      - alert: HostNetworkErrors
-        expr: rate(node_network_receive_errs_total[5m]) + rate(node_network_transmit_errs_total[5m]) > 1
-        for: 15m
-        labels: {severity: warning}
-        annotations:
-          summary: '主机 {{ $labels.instance }} 网卡 {{ $labels.device }} 持续出错'
-          description: '{{ $labels.instance }} 的 {{ $labels.device }} 每秒 {{ $value | printf "%.1f" }} 个收发错误，已持续 15 分钟。'
 
       - alert: HostClockSkew
         expr: abs(node_timex_offset_seconds) > 0.05
@@ -225,7 +161,7 @@ groups:
       - alert: MysqlDown
         expr: mysql_up == 0
         for: 1m
-        labels: {severity: critical}
+        labels: {severity: critical, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 无法连接'
           description: 'mysqld_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
@@ -233,7 +169,7 @@ groups:
       - alert: MysqlConnectionsHigh
         expr: 100 * mysql_global_status_threads_connected / (mysql_global_variables_max_connections > 0) > 80
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 连接数接近上限'
           description: '{{ $labels.instance }} 的连接数已到 max_connections 的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
@@ -243,7 +179,7 @@ groups:
       - alert: MysqlReplicationIoThreadStopped
         expr: (mysql_slave_status_slave_io_running or mysql_slave_status_replica_io_running) == 0
         for: 2m
-        labels: {severity: critical}
+        labels: {severity: critical, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 复制 IO 线程未运行'
           description: '{{ $labels.instance }}{{ with $labels.channel_name }} 的复制通道 {{ . }}{{ end }} IO 线程已停止 2 分钟，从库不再接收主库的变更。'
@@ -251,7 +187,7 @@ groups:
       - alert: MysqlReplicationSqlThreadStopped
         expr: (mysql_slave_status_slave_sql_running or mysql_slave_status_replica_sql_running) == 0
         for: 2m
-        labels: {severity: critical}
+        labels: {severity: critical, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 复制 SQL 线程未运行'
           description: '{{ $labels.instance }}{{ with $labels.channel_name }} 的复制通道 {{ . }}{{ end }} SQL 线程已停止 2 分钟，从库不再回放变更。'
@@ -263,7 +199,7 @@ groups:
             - (mysql_slave_status_sql_delay or (mysql_slave_status_seconds_behind_master or mysql_slave_status_seconds_behind_source) * 0)
           > 60
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 复制延迟过大'
           description: '{{ $labels.instance }}{{ with $labels.channel_name }} 的复制通道 {{ . }}{{ end }} 落后主库 {{ $value | printf "%.0f" }} 秒，已持续 5 分钟超过 60 秒。'
@@ -273,7 +209,7 @@ groups:
       - alert: MysqlRowLockWaitsHigh
         expr: avg_over_time(mysql_global_status_innodb_row_lock_current_waits[5m]) > 1
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 行锁等待过多'
           description: '{{ $labels.instance }} 最近 5 分钟平均有 {{ $value | printf "%.1f" }} 个会话在等待行锁，已持续 5 分钟，可能有长事务持锁不放。'
@@ -284,7 +220,7 @@ groups:
         expr: |
           increase(mysql_info_schema_innodb_metrics_lock_lock_deadlocks_total[10m]) >= 3
           or increase(mysql_global_status_innodb_deadlocks[10m]) >= 3
-        labels: {severity: warning}
+        labels: {severity: warning, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 反复出现死锁'
           description: '{{ $labels.instance }} 最近 10 分钟发生了 {{ $value | printf "%.0f" }} 次死锁，被回滚的事务需要应用重试。'
@@ -296,7 +232,7 @@ groups:
           100 * rate(mysql_global_status_slow_queries[5m]) / (rate(mysql_global_status_questions[5m]) > 0) > 1
           and rate(mysql_global_status_slow_queries[5m]) > 0.1
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 慢查询占比过高'
           description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的语句是慢查询，已持续 10 分钟超过 1%。'
@@ -308,7 +244,7 @@ groups:
       - alert: PostgresDown
         expr: pg_up == 0
         for: 1m
-        labels: {severity: critical}
+        labels: {severity: critical, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 无法连接'
           description: 'postgres_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
@@ -320,7 +256,7 @@ groups:
               / on (cluster, namespace, pod, instance, job, server) group_left ()
                 (max by (cluster, namespace, pod, instance, job, server) (pg_settings_max_connections) > 0) > 80
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 连接数接近上限'
           description: '{{ $labels.instance }} 的连接数已到 max_connections 的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
@@ -330,14 +266,14 @@ groups:
       - alert: PostgresReplicationLagHigh
         expr: pg_replication_lag_seconds > 60
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 复制延迟过大'
           description: '{{ $labels.instance }} 的回放落后主库 {{ $value | printf "%.0f" }} 秒，已持续 5 分钟超过 60 秒。'
 
       - alert: PostgresDeadlocks
         expr: increase(pg_stat_database_deadlocks[10m]) >= 3
-        labels: {severity: warning}
+        labels: {severity: warning, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 反复出现死锁'
           description: '{{ $labels.instance }} 的数据库 {{ $labels.datname }} 最近 10 分钟发生了 {{ $value | printf "%.0f" }} 次死锁，被取消的事务需要应用重试。'
@@ -347,7 +283,7 @@ groups:
       - alert: PostgresIdleInTransaction
         expr: max without (usename, application_name, backend_type, wait_event_type, wait_event) (pg_stat_activity_max_tx_duration{state=~"idle in transaction.*"}) > 300
         for: 2m
-        labels: {severity: warning}
+        labels: {severity: warning, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 有事务空闲未提交'
           description: '{{ $labels.instance }} 的数据库 {{ $labels.datname }} 有事务已开启 {{ $value | printf "%.0f" }} 秒，目前空闲未提交，它持有的锁不会释放，也会挡住 vacuum。'
@@ -355,7 +291,7 @@ groups:
       - alert: PostgresLongTransaction
         expr: max without (usename, application_name, backend_type, wait_event_type, wait_event) (pg_stat_activity_max_tx_duration{state="active"}) > 1800
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 有长事务'
           description: '{{ $labels.instance }} 的数据库 {{ $labels.datname }} 有事务已运行 {{ $value | printf "%.0f" }} 秒，超过 30 分钟，会挡住 vacuum 并可能阻塞其他会话。'
@@ -366,7 +302,7 @@ groups:
       - alert: RedisDown
         expr: redis_up == 0
         for: 1m
-        labels: {severity: critical}
+        labels: {severity: critical, service: redis}
         annotations:
           summary: 'Redis {{ $labels.instance }} 无法连接'
           description: 'redis_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
@@ -378,7 +314,7 @@ groups:
           100 * (redis_memory_used_bytes - (redis_mem_not_counted_for_eviction_bytes or redis_memory_used_bytes * 0))
               / (redis_memory_max_bytes > 0) > 90
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: redis}
         annotations:
           summary: 'Redis {{ $labels.instance }} 内存接近 maxmemory'
           description: '{{ $labels.instance }} 已使用 maxmemory 的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 90%，到顶后会淘汰键或拒绝写入。'
@@ -386,7 +322,7 @@ groups:
       - alert: RedisEvictingKeys
         expr: rate(redis_evicted_keys_total[5m]) > 0
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: redis}
         annotations:
           summary: 'Redis {{ $labels.instance }} 持续淘汰键'
           description: '{{ $labels.instance }} 因内存到达 maxmemory，每秒淘汰 {{ $value | printf "%.1f" }} 个键，已持续 10 分钟。'
@@ -395,7 +331,7 @@ groups:
       - alert: RedisReplicaLinkDown
         expr: redis_master_link_up == 0
         for: 2m
-        labels: {severity: critical}
+        labels: {severity: critical, service: redis}
         annotations:
           summary: 'Redis 从库 {{ $labels.instance }} 与主库断开'
           description: '{{ $labels.instance }} 与主库的复制连接已断开 2 分钟，从库数据不再更新。'
@@ -408,14 +344,14 @@ groups:
             < 100 * rate(redis_keyspace_hits_total[1h] offset 30m) / (rate(redis_keyspace_hits_total[1h] offset 30m) + rate(redis_keyspace_misses_total[1h] offset 30m)) - 20
           and rate(redis_keyspace_hits_total[5m]) + rate(redis_keyspace_misses_total[5m]) > 10
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: redis}
         annotations:
           summary: 'Redis {{ $labels.instance }} 命中率骤降'
           description: '{{ $labels.instance }} 最近 5 分钟的命中率为 {{ $value | printf "%.1f" }}%，比此前一小时低 20 个百分点以上，已持续 10 分钟。'
 
       - alert: RedisRejectingConnections
         expr: increase(redis_rejected_connections_total[5m]) > 0
-        labels: {severity: critical}
+        labels: {severity: critical, service: redis}
         annotations:
           summary: 'Redis {{ $labels.instance }} 拒绝连接'
           description: '{{ $labels.instance }} 最近 5 分钟因连接数到达 maxclients 拒绝了 {{ $value | printf "%.0f" }} 个连接。'
@@ -431,7 +367,7 @@ groups:
           min_over_time(kafka_consumergroup_lag_sum[5m]) > 1000
           and deriv(kafka_consumergroup_lag_sum[15m]) > 0
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: kafka}
         annotations:
           summary: 'Kafka 消费组 {{ $labels.consumergroup }} 在 {{ $labels.topic }} 上积压增长'
           description: '{{ $labels.instance }} 上消费组 {{ $labels.consumergroup }} 对主题 {{ $labels.topic }} 的积压最近 5 分钟不低于 {{ $value | printf "%.0f" }} 条，且仍在增长，消费跟不上生产。'
@@ -439,7 +375,7 @@ groups:
       - alert: KafkaOfflinePartitions
         expr: kafka_controller_kafkacontroller_offlinepartitionscount > 0
         for: 1m
-        labels: {severity: critical}
+        labels: {severity: critical, service: kafka}
         annotations:
           summary: 'Kafka {{ $labels.instance }} 有离线分区'
           description: '控制器 {{ $labels.instance }} 报告 {{ $value | printf "%.0f" }} 个分区没有主副本，这些分区无法读写。'
@@ -450,7 +386,7 @@ groups:
           sum without (partition) (kafka_topic_partition_under_replicated_partition) > 0
           or kafka_server_replicamanager_underreplicatedpartitions > 0
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: kafka}
         annotations:
           summary: 'Kafka {{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 副本不足'
           description: '{{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 有 {{ $value | printf "%.0f" }} 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'
@@ -461,7 +397,7 @@ groups:
       - alert: OracleDown
         expr: oracledb_up == 0
         for: 1m
-        labels: {severity: critical}
+        labels: {severity: critical, service: oracle}
         annotations:
           summary: 'Oracle {{ $labels.instance }} 无法连接'
           description: 'oracledb_exporter 已连续 1 分钟连不上 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }}。'
@@ -472,7 +408,7 @@ groups:
           100 * oracledb_resource_current_utilization{resource_name=~"sessions|processes"}
               / (oracledb_resource_limit_value{resource_name=~"sessions|processes"} > 0) > 85
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: oracle}
         annotations:
           summary: 'Oracle {{ $labels.instance }} 的 {{ $labels.resource_name }} 接近上限'
           description: '{{ $labels.instance }} 的 {{ $labels.resource_name }} 已用到上限的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 85%，满了会拒绝新会话。'
@@ -481,7 +417,7 @@ groups:
       - alert: OracleTablespaceUsageHigh
         expr: oracledb_tablespace_used_percent{type="PERMANENT"} > 90
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: oracle}
         annotations:
           summary: 'Oracle {{ $labels.instance }} 表空间 {{ $labels.tablespace }} 空间不足'
           description: '{{ $labels.instance }} 的表空间 {{ $labels.tablespace }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%，写满后写入会报错。'
@@ -495,7 +431,7 @@ groups:
           avg_over_time(oracledb_wait_time_application{inst_id=""}[5m]) > 1
           or rate(oracledb_wait_time_application{inst_id!=""}[5m]) > 1
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: oracle}
         annotations:
           summary: 'Oracle {{ $labels.instance }} 锁等待过多'
           description: '{{ $labels.instance }} 最近 5 分钟平均有 {{ $value | printf "%.1f" }} 个会话在等待行锁或表锁（Application 等待类），已持续 5 分钟，可能有事务持锁不放。'
@@ -510,7 +446,7 @@ groups:
           (node_info{type="fe_node_num", state="total"} - ignoring (state) node_info{type="fe_node_num", state="alive"} > 0)
           and on (cluster, namespace, pod, instance, job) starrocks_fe_query_total
         for: 2m
-        labels: {severity: critical}
+        labels: {severity: critical, service: starrocks}
         annotations:
           summary: 'StarRocks 有 FE 节点下线'
           description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 FE 节点不在线，已持续 2 分钟。'
@@ -520,7 +456,7 @@ groups:
           (node_info{type="be_node_num", state="total"} - ignoring (state) node_info{type="be_node_num", state="alive"} > 0)
           and on (cluster, namespace, pod, instance, job) starrocks_fe_query_total
         for: 2m
-        labels: {severity: critical}
+        labels: {severity: critical, service: starrocks}
         annotations:
           summary: 'StarRocks 有 BE 节点下线'
           description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
@@ -530,7 +466,7 @@ groups:
           100 * rate(starrocks_fe_query_err[5m]) / (rate(starrocks_fe_query_total[5m]) > 0) > 10
           and rate(starrocks_fe_query_total[5m]) > 0.1
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: starrocks}
         annotations:
           summary: 'StarRocks FE {{ $labels.instance }} 查询失败率过高'
           description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的查询失败，已持续 5 分钟超过 10%。'
@@ -541,7 +477,7 @@ groups:
           100 * rate(starrocks_fe_txn_failed[5m]) / (rate(starrocks_fe_txn_begin[5m]) > 0) > 5
           and increase(starrocks_fe_txn_failed[5m]) >= 3
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: starrocks}
         annotations:
           summary: 'StarRocks 导入失败过多'
           description: 'FE {{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的导入事务失败，已持续 5 分钟超过 5%。'
@@ -549,7 +485,7 @@ groups:
       - alert: StarRocksCompactionBacklog
         expr: starrocks_fe_max_tablet_compaction_score > 100
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: starrocks}
         annotations:
           summary: 'StarRocks Compaction 积压'
           description: 'FE {{ $labels.instance }} 报告最高的 tablet compaction score 为 {{ $value | printf "%.0f" }}，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
@@ -557,7 +493,7 @@ groups:
       - alert: StarRocksBackendDiskUsageHigh
         expr: 100 * (1 - starrocks_be_disks_avail_capacity / (starrocks_be_disks_total_capacity > 0)) > 85
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: starrocks}
         annotations:
           summary: 'StarRocks BE {{ $labels.instance }} 磁盘 {{ $labels.path }} 空间不足'
           description: '{{ $labels.instance }} 的存储路径 {{ $labels.path }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
@@ -571,7 +507,7 @@ groups:
           (node_info{type="be_node_num", state="total"} - ignoring (state) node_info{type="be_node_num", state="alive"} > 0)
           and on (cluster, namespace, pod, instance, job) doris_fe_query_total
         for: 2m
-        labels: {severity: critical}
+        labels: {severity: critical, service: doris}
         annotations:
           summary: 'Doris 有 BE 节点下线'
           description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
@@ -581,7 +517,7 @@ groups:
           100 * rate(doris_fe_query_err[5m]) / (rate(doris_fe_query_total[5m]) > 0) > 10
           and rate(doris_fe_query_total[5m]) > 0.1
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: doris}
         annotations:
           summary: 'Doris FE {{ $labels.instance }} 查询失败率过高'
           description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的查询失败，已持续 5 分钟超过 10%。'
@@ -591,7 +527,7 @@ groups:
           100 * rate(doris_fe_txn_counter{type="failed"}[5m]) / ignoring (type) (rate(doris_fe_txn_counter{type="begin"}[5m]) > 0) > 5
           and ignoring (type) increase(doris_fe_txn_counter{type="failed"}[5m]) >= 3
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: doris}
         annotations:
           summary: 'Doris 导入失败过多'
           description: 'FE {{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的导入事务失败，已持续 5 分钟超过 5%。'
@@ -599,7 +535,7 @@ groups:
       - alert: DorisCompactionBacklog
         expr: doris_fe_max_tablet_compaction_score > 100
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: doris}
         annotations:
           summary: 'Doris Compaction 积压'
           description: 'FE {{ $labels.instance }} 报告最高的 tablet compaction score 为 {{ $value | printf "%.0f" }}，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
@@ -607,7 +543,7 @@ groups:
       - alert: DorisBackendDiskUsageHigh
         expr: 100 * (1 - doris_be_disks_avail_capacity / (doris_be_disks_total_capacity > 0)) > 85
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: doris}
         annotations:
           summary: 'Doris BE {{ $labels.instance }} 磁盘 {{ $labels.path }} 空间不足'
           description: '{{ $labels.instance }} 的存储路径 {{ $labels.path }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
@@ -619,7 +555,7 @@ groups:
       - alert: ZookeeperFollowerLost
         expr: synced_followers < max_over_time(synced_followers[1d])
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: zookeeper}
         annotations:
           summary: 'ZooKeeper 有 follower 掉线'
           description: 'leader {{ $labels.instance }} 当前只有 {{ $value | printf "%.0f" }} 个同步的 follower，少于过去一天的最大值，已持续 5 分钟。'
@@ -627,7 +563,7 @@ groups:
       # An election means the ensemble was without a leader for a while and served no requests.
       - alert: ZookeeperLeaderElection
         expr: increase(election_time_count[5m]) > 0
-        labels: {severity: warning}
+        labels: {severity: warning, service: zookeeper}
         annotations:
           summary: 'ZooKeeper {{ $labels.instance }} 发生 leader 选举'
           description: '{{ $labels.instance }} 最近 5 分钟参与了 leader 选举，选举期间集群没有 leader，不处理请求。'
@@ -635,7 +571,7 @@ groups:
       - alert: ZookeeperLatencyHigh
         expr: avg_latency > 100
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: zookeeper}
         annotations:
           summary: 'ZooKeeper {{ $labels.instance }} 请求延迟过高'
           description: '{{ $labels.instance }} 的平均请求延迟为 {{ $value | printf "%.0f" }} 毫秒，已持续 5 分钟超过 100 毫秒。'
@@ -643,7 +579,7 @@ groups:
       - alert: ZookeeperOutstandingRequestsHigh
         expr: outstanding_requests > 10
         for: 5m
-        labels: {severity: warning}
+        labels: {severity: warning, service: zookeeper}
         annotations:
           summary: 'ZooKeeper {{ $labels.instance }} 请求积压'
           description: '{{ $labels.instance }} 有 {{ $value | printf "%.0f" }} 个请求排队未处理，已持续 5 分钟超过 10 个。'
@@ -653,7 +589,7 @@ groups:
       - alert: ZookeeperFileDescriptorsHigh
         expr: 100 * open_file_descriptor_count / (max_file_descriptor_count > 0) > 80
         for: 10m
-        labels: {severity: warning}
+        labels: {severity: warning, service: zookeeper}
         annotations:
           summary: 'ZooKeeper {{ $labels.instance }} 文件描述符接近上限'
           description: '{{ $labels.instance }} 已用掉文件描述符上限的 {{ $value | printf "%.0f" }}%，已持续 10 分钟超过 80%，用完后新连接会被拒绝。'

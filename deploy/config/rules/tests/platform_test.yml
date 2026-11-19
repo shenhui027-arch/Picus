@@ -48,6 +48,28 @@ tests:
             exp_annotations:
               summary: '主机 web-1 CPU 使用率过高'
               description: 'web-1 的 CPU 使用率为 90.0%，已持续 10 分钟超过 85%。'
+  # The same rule on node_exporter: the alert keeps the labels of the scrape target (here host),
+  # so it lands on the machine they name, not on the exporter's address.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="10.0.0.5:9100", job="node", host="db-2", cpu="0", mode="idle"}'
+        values: '0+6x20'
+      - series: 'node_cpu_seconds_total{instance="10.0.0.5:9100", job="node", host="db-2", cpu="1", mode="idle"}'
+        values: '0+6x20'
+      - series: 'node_cpu_seconds_total{instance="10.0.0.6:9100", job="node", host="db-3", cpu="0", mode="idle"}'
+        values: '0+54x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: HostHighCpuUsage
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: 10.0.0.5:9100
+              job: node
+              host: db-2
+            exp_annotations:
+              summary: '主机 10.0.0.5:9100 CPU 使用率过高'
+              description: '10.0.0.5:9100 的 CPU 使用率为 90.0%，已持续 10 分钟超过 85%。'
   - interval: 1m
     input_series:
       - series: 'system_filesystem_usage_bytes{host_name="web-1", mountpoint="/data", state="used"}'

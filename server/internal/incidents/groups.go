@@ -160,13 +160,27 @@ func (s *Service) fuser(ctx context.Context) fuser {
 	return f
 }
 
+// locate finds each item's object in the topology. An object the topology does not know is placed by
+// the next object its labels name: a component's alert (service: mysql) by the host or instance its
+// target names.
 func (f fuser) locate(items []*fusionItem) {
 	if f.view == nil {
 		return
 	}
 	for _, it := range items {
-		if it.nodes == nil && it.Object.Kind != "" {
-			it.nodes = f.view.Locate(it.Object.Kind, bareName(it.Object, it.Labels), scopeOf(it.Labels))
+		if it.nodes != nil || it.Object.Kind == "" {
+			continue
+		}
+		scope := scopeOf(it.Labels)
+		it.nodes = f.view.Locate(it.Object.Kind, bareName(it.Object, it.Labels), scope)
+		if len(it.nodes) > 0 {
+			continue
+		}
+		for _, part := range objectParts(it.Labels)[1:] { // the first part is the object itself
+			if nodes := f.view.Locate(part.kind, part.value, scope); len(nodes) > 0 {
+				it.nodes = nodes
+				break
+			}
 		}
 	}
 }
