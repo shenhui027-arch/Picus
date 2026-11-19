@@ -231,6 +231,38 @@ func TestHostFailureTakesItsServicesAlong(t *testing.T) {
 	}
 }
 
+// A minor symptom something else depends on does not outrank a severe fault (drill H-01: the virtual
+// IP moving over, which the application on its new node alerted after, is a consequence of the proxy
+// going down).
+func TestSevereFaultOutranksMinorCause(t *testing.T) {
+	e := newEnv(t, testToken)
+	network := [2]any{[2]string{"node-1", "node-2"}, Link{Kind: LinkNetwork, Hops: 1, Path: []string{"node-1", "node-2"}}}
+	e.service.UseTopology(topoOf(network, link(LinkRunsOn, "web-app", "node-2")))
+	e.mustSend(firing("VIPOwnerChanged", "fp1", t0, "instance", "node-2:9165", "severity", "warning"))
+	e.mustSend(firing("ProxyDown", "fp2", t0.Add(30*time.Second), "instance", "node-1:9113", "severity", "critical"))
+	e.mustSend(firing("HighLatency", "fp3", t0.Add(time.Minute), "service", "web-app", "severity", "warning"))
+	proxy := e.incidentOf("ProxyDown", "node-1:9113")
+	g := e.group(proxy.ID)
+	if g.MemberCount != 3 || g.PrimaryID != proxy.ID {
+		t.Fatalf("group: %+v", g)
+	}
+}
+
+// What depends on a cause through another member makes it as serious: the host is still the primary
+// when the severe alert is about a caller of a service on it.
+func TestSeverityFlowsThroughDependents(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"), link(LinkCalls, "front", "svc-a")))
+	e.mustSend(firing("NodeDown", "fp1", t0, "instance", "node-1:9100", "severity", "warning"))
+	e.mustSend(firing("ServiceDown", "fp2", t0.Add(10*time.Second), "service", "svc-a", "severity", "warning"))
+	e.mustSend(firing("ServiceDown", "fp3", t0.Add(20*time.Second), "service", "svc-b", "severity", "warning"))
+	e.mustSend(firing("ErrorRate", "fp4", t0.Add(30*time.Second), "service", "front", "severity", "critical"))
+	node := e.incidentOf("NodeDown", "node-1:9100")
+	if g := e.group(node.ID); g.MemberCount != 4 || g.PrimaryID != node.ID {
+		t.Fatalf("group: %+v", g)
+	}
+}
+
 func TestClusterMemberFailureAndFailover(t *testing.T) {
 	e := newEnv(t, testToken)
 	e.mustSend(firing("InstanceDown", "fp1", t0, "instance", "db-1:5432", "replicaset", "main-db", "namespace", "data", "severity", "critical"))
