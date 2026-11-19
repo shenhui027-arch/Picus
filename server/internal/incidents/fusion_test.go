@@ -231,6 +231,24 @@ func TestHostFailureTakesItsServicesAlong(t *testing.T) {
 	}
 }
 
+// A component alert names the component and the machine its target runs on: the topology knows no
+// service of that name, so it is placed by the machine (drill F-06: row locks on the database held up
+// the application on the same machine).
+func TestComponentAlertIsPlacedByItsHost(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkRunsOn, "web-app", "node-2")))
+	e.mustSend(firing("HighLatency", "fp1", t0, "service", "web-app", "severity", "warning"))
+	e.mustSend(firing("RowLockWaitsHigh", "fp2", t0.Add(4*time.Minute), "service", "database", "host", "node-2",
+		"instance", "192.0.2.2:9104", "job", "database", "severity", "warning"))
+	app, locks := e.incidentOf("HighLatency", "web-app"), e.incidentOf("RowLockWaitsHigh", "database")
+	if app.GroupID != locks.GroupID {
+		t.Fatalf("application %d, row locks %d", app.GroupID, locks.GroupID)
+	}
+	if m := memberOf(e.group(locks.ID), locks.ID); m.RelatedTo == nil || reasonCodes(m)[0] != LinkRunsOn {
+		t.Fatalf("membership: %+v", m)
+	}
+}
+
 // A minor symptom something else depends on does not outrank a severe fault (drill H-01: the virtual
 // IP moving over, which the application on its new node alerted after, is a consequence of the proxy
 // going down).

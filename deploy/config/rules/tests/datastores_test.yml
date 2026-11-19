@@ -36,21 +36,21 @@ tests:
       - eval_time: 5m
         alertname: OracleDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'ora-1:9161'}
+          - exp_labels: {service: oracle, severity: critical, instance: 'ora-1:9161'}
             exp_annotations:
               summary: 'Oracle ora-1:9161 无法连接'
               description: 'oracledb_exporter 已连续 1 分钟连不上 ora-1:9161。'
       - eval_time: 8m
         alertname: OracleSessionsHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'ora-2:9161', resource_name: sessions}
+          - exp_labels: {service: oracle, severity: warning, instance: 'ora-2:9161', resource_name: sessions}
             exp_annotations:
               summary: 'Oracle ora-2:9161 的 sessions 接近上限'
               description: 'ora-2:9161 的 sessions 已用到上限的 90%，已持续 5 分钟超过 85%，满了会拒绝新会话。'
       - eval_time: 15m
         alertname: OracleTablespaceUsageHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'ora-2:9161', tablespace: USERS, type: PERMANENT}
+          - exp_labels: {service: oracle, severity: warning, instance: 'ora-2:9161', tablespace: USERS, type: PERMANENT}
             exp_annotations:
               summary: 'Oracle ora-2:9161 表空间 USERS 空间不足'
               description: 'ora-2:9161 的表空间 USERS 已使用 95.0%，已持续 10 分钟超过 90%，写满后写入会报错。'
@@ -71,11 +71,11 @@ tests:
       - eval_time: 14m
         alertname: OracleLockWaitsHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'ora-1:9161'}
+          - exp_labels: {service: oracle, severity: warning, instance: 'ora-1:9161'}
             exp_annotations:
               summary: 'Oracle ora-1:9161 锁等待过多'
               description: 'ora-1:9161 最近 5 分钟平均有 3.0 个会话在等待行锁或表锁（Application 等待类），已持续 5 分钟，可能有事务持锁不放。'
-          - exp_labels: {severity: warning, instance: 'ora-3:9161', inst_id: '1', wait_class: Application, con_id: '0'}
+          - exp_labels: {service: oracle, severity: warning, instance: 'ora-3:9161', inst_id: '1', wait_class: Application, con_id: '0'}
             exp_annotations:
               summary: 'Oracle ora-3:9161 锁等待过多'
               description: 'ora-3:9161 最近 5 分钟平均有 3.0 个会话在等待行锁或表锁（Application 等待类），已持续 5 分钟，可能有事务持锁不放。'
@@ -113,21 +113,21 @@ tests:
       - eval_time: 6m
         alertname: StarRocksBackendDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'sr-fe-1:8030', type: be_node_num}
+          - exp_labels: {service: starrocks, severity: critical, instance: 'sr-fe-1:8030', type: be_node_num}
             exp_annotations:
               summary: 'StarRocks 有 BE 节点下线'
               description: 'FE sr-fe-1:8030 看到 1 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
       - eval_time: 6m
         alertname: StarRocksFrontendDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'sr-fe-1:8030', type: fe_node_num}
+          - exp_labels: {service: starrocks, severity: critical, instance: 'sr-fe-1:8030', type: fe_node_num}
             exp_annotations:
               summary: 'StarRocks 有 FE 节点下线'
               description: 'FE sr-fe-1:8030 看到 1 个 FE 节点不在线，已持续 2 分钟。'
       - eval_time: 6m
         alertname: DorisBackendDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'doris-fe-1:8030', type: be_node_num}
+          - exp_labels: {service: doris, severity: critical, instance: 'doris-fe-1:8030', type: be_node_num}
             exp_annotations:
               summary: 'Doris 有 BE 节点下线'
               description: 'FE doris-fe-1:8030 看到 2 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
@@ -174,28 +174,28 @@ tests:
       - eval_time: 12m
         alertname: StarRocksQueryErrorRateHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'sr-fe-1:8030'}
+          - exp_labels: {service: starrocks, severity: warning, instance: 'sr-fe-1:8030'}
             exp_annotations:
               summary: 'StarRocks FE sr-fe-1:8030 查询失败率过高'
               description: 'sr-fe-1:8030 最近 5 分钟有 20.0% 的查询失败，已持续 5 分钟超过 10%。'
       - eval_time: 12m
         alertname: StarRocksLoadFailing
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'sr-fe-1:8030'}
+          - exp_labels: {service: starrocks, severity: warning, instance: 'sr-fe-1:8030'}
             exp_annotations:
               summary: 'StarRocks 导入失败过多'
               description: 'FE sr-fe-1:8030 最近 5 分钟有 10.0% 的导入事务失败，已持续 5 分钟超过 5%。'
       - eval_time: 12m
         alertname: DorisQueryErrorRateHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'doris-fe-1:8030'}
+          - exp_labels: {service: doris, severity: warning, instance: 'doris-fe-1:8030'}
             exp_annotations:
               summary: 'Doris FE doris-fe-1:8030 查询失败率过高'
               description: 'doris-fe-1:8030 最近 5 分钟有 20.0% 的查询失败，已持续 5 分钟超过 10%。'
       - eval_time: 12m
         alertname: DorisLoadFailing
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'doris-fe-1:8030'}
+          - exp_labels: {service: doris, severity: warning, instance: 'doris-fe-1:8030'}
             exp_annotations:
               summary: 'Doris 导入失败过多'
               description: 'FE doris-fe-1:8030 最近 5 分钟有 10.0% 的导入事务失败，已持续 5 分钟超过 5%。'
@@ -232,28 +232,28 @@ tests:
       - eval_time: 15m
         alertname: StarRocksCompactionBacklog
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'sr-fe-1:8030'}
+          - exp_labels: {service: starrocks, severity: warning, instance: 'sr-fe-1:8030'}
             exp_annotations:
               summary: 'StarRocks Compaction 积压'
               description: 'FE sr-fe-1:8030 报告最高的 tablet compaction score 为 300，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
       - eval_time: 15m
         alertname: DorisCompactionBacklog
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'doris-fe-1:8030'}
+          - exp_labels: {service: doris, severity: warning, instance: 'doris-fe-1:8030'}
             exp_annotations:
               summary: 'Doris Compaction 积压'
               description: 'FE doris-fe-1:8030 报告最高的 tablet compaction score 为 300，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
       - eval_time: 15m
         alertname: StarRocksBackendDiskUsageHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'sr-be-1:8040', path: /data1}
+          - exp_labels: {service: starrocks, severity: warning, instance: 'sr-be-1:8040', path: /data1}
             exp_annotations:
               summary: 'StarRocks BE sr-be-1:8040 磁盘 /data1 空间不足'
               description: 'sr-be-1:8040 的存储路径 /data1 已使用 90.0%，已持续 10 分钟超过 85%。'
       - eval_time: 15m
         alertname: DorisBackendDiskUsageHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'doris-be-1:8040', path: /data1}
+          - exp_labels: {service: doris, severity: warning, instance: 'doris-be-1:8040', path: /data1}
             exp_annotations:
               summary: 'Doris BE doris-be-1:8040 磁盘 /data1 空间不足'
               description: 'doris-be-1:8040 的存储路径 /data1 已使用 90.0%，已持续 10 分钟超过 85%。'
@@ -292,35 +292,35 @@ tests:
       - eval_time: 12m
         alertname: ZookeeperFollowerLost
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'zk-1:7000'}
+          - exp_labels: {service: zookeeper, severity: warning, instance: 'zk-1:7000'}
             exp_annotations:
               summary: 'ZooKeeper 有 follower 掉线'
               description: 'leader zk-1:7000 当前只有 1 个同步的 follower，少于过去一天的最大值，已持续 5 分钟。'
       - eval_time: 8m
         alertname: ZookeeperLeaderElection
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'zk-2:7000'}
+          - exp_labels: {service: zookeeper, severity: warning, instance: 'zk-2:7000'}
             exp_annotations:
               summary: 'ZooKeeper zk-2:7000 发生 leader 选举'
               description: 'zk-2:7000 最近 5 分钟参与了 leader 选举，选举期间集群没有 leader，不处理请求。'
       - eval_time: 8m
         alertname: ZookeeperLatencyHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'zk-2:7000'}
+          - exp_labels: {service: zookeeper, severity: warning, instance: 'zk-2:7000'}
             exp_annotations:
               summary: 'ZooKeeper zk-2:7000 请求延迟过高'
               description: 'zk-2:7000 的平均请求延迟为 250 毫秒，已持续 5 分钟超过 100 毫秒。'
       - eval_time: 8m
         alertname: ZookeeperOutstandingRequestsHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'zk-2:7000'}
+          - exp_labels: {service: zookeeper, severity: warning, instance: 'zk-2:7000'}
             exp_annotations:
               summary: 'ZooKeeper zk-2:7000 请求积压'
               description: 'zk-2:7000 有 40 个请求排队未处理，已持续 5 分钟超过 10 个。'
       - eval_time: 15m
         alertname: ZookeeperFileDescriptorsHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'zk-2:7000'}
+          - exp_labels: {service: zookeeper, severity: warning, instance: 'zk-2:7000'}
             exp_annotations:
               summary: 'ZooKeeper zk-2:7000 文件描述符接近上限'
               description: 'zk-2:7000 已用掉文件描述符上限的 88%，已持续 10 分钟超过 80%，用完后新连接会被拒绝。'

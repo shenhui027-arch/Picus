@@ -1,8 +1,10 @@
-# Host alerts for the machines whose metrics reach the bundled Prometheus through the OTel Collector's
-# hostmetrics receiver (system_* series, host label host_name; see compose.hostmetrics.yaml). Each
-# result carries instance = host_name, so Alertmanager, which groups by instance, opens one incident
-# per machine. Hosts watched by node_exporter in your own Prometheus take the rules in
-# pack/exporters.yml instead; this stack does not load that file.
+# Host alerts, one rule per condition whichever collector reads the machine: the OTel Collector's
+# hostmetrics receiver of the bundled stack (system_* series, host label host_name; see
+# compose.hostmetrics.yaml), or node_exporter in your own Prometheus (node_* series). The hostmetrics
+# side sets instance = host_name, so Alertmanager, which groups by instance, opens one incident per
+# machine. The node_exporter side keeps every label of the scrape target (host, job, env and the
+# like), so the incident lands on the machine the target names. Load this file together with
+# pack/exporters.yml, which holds the host rules only node_exporter can answer.
 groups:
   - name: picus-host
     rules:
@@ -12,12 +14,13 @@ groups:
             100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle"}[5m]))
                      / sum by (host_name) (rate(system_cpu_time_seconds_total[5m]))),
             "instance", "$1", "host_name", "(.*)") > 85
+          or 100 * (1 - avg without (cpu, mode) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: '主机 {{ $labels.host_name }} CPU 使用率过高'
-          description: '{{ $labels.host_name }} 的 CPU 使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
+          summary: '主机 {{ $labels.instance }} CPU 使用率过高'
+          description: '{{ $labels.instance }} 的 CPU 使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
 
       - alert: HostHighMemoryUsage
         expr: |
@@ -25,12 +28,13 @@ groups:
             100 * sum by (host_name) (system_memory_usage_bytes{state="used"})
                 / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"}),
             "instance", "$1", "host_name", "(.*)") > 90
+          or 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: '主机 {{ $labels.host_name }} 内存使用率过高'
-          description: '{{ $labels.host_name }} 的内存使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%。'
+          summary: '主机 {{ $labels.instance }} 内存使用率过高'
+          description: '{{ $labels.instance }} 的内存使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%。'
 
       - alert: HostDiskSpaceLow
         expr: |
@@ -38,12 +42,13 @@ groups:
             100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used"})
                 / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}),
             "instance", "$1", "host_name", "(.*)") > 85
+          or 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 85
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: '主机 {{ $labels.host_name }} 磁盘 {{ $labels.mountpoint }} 空间不足'
-          description: '{{ $labels.host_name }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 85%。'
+          summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 空间不足'
+          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 85%。'
 
       - alert: HostDiskSpaceCritical
         expr: |
@@ -55,8 +60,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: '主机 {{ $labels.host_name }} 磁盘 {{ $labels.mountpoint }} 即将写满'
-          description: '{{ $labels.host_name }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 95%。'
+          summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 即将写满'
+          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 95%。'
 
       - alert: HostDiskWillFillIn24h
         expr: |
@@ -65,12 +70,16 @@ groups:
             and sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="free"})
               / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}) < 0.4,
             "instance", "$1", "host_name", "(.*)")
+          or (
+            predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}[6h], 24 * 3600) < 0
+            and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.4
+          )
         for: 30m
         labels:
           severity: warning
         annotations:
-          summary: '主机 {{ $labels.host_name }} 磁盘 {{ $labels.mountpoint }} 预计 24 小时内写满'
-          description: '按过去 6 小时的趋势，{{ $labels.host_name }} 的 {{ $labels.mountpoint }} 将在 24 小时内耗尽，预测 24 小时后的剩余空间为 {{ $value | humanize1024 }}B（负值表示已写满）。'
+          summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 预计 24 小时内写满'
+          description: '按过去 6 小时的趋势，{{ $labels.instance }} 的 {{ $labels.mountpoint }} 将在 24 小时内耗尽，预测 24 小时后的剩余空间为 {{ $value | humanize1024 }}B（负值表示已写满）。'
 
       # Memory that keeps climbing, the way a leak does. All of these are required: usage is past 60%;
       # the 6h trend runs out of memory within 24h; the low points themselves are rising, the lowest
@@ -95,12 +104,20 @@ groups:
             and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m]) > min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m] offset 1h)
             and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m]) > max_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1d:5m] offset 6h),
             "instance", "$1", "host_name", "(.*)")
+          or (
+            100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 60
+            and predict_linear(node_memory_MemAvailable_bytes[6h], 24 * 3600) < 0
+            and max_over_time(node_memory_MemAvailable_bytes[2h] offset 4h) - max_over_time(node_memory_MemAvailable_bytes[2h])
+              > 0.05 * node_memory_MemTotal_bytes
+            and max_over_time(node_memory_MemAvailable_bytes[1h]) < max_over_time(node_memory_MemAvailable_bytes[1h] offset 1h)
+            and max_over_time(node_memory_MemAvailable_bytes[2h]) < min_over_time(node_memory_MemAvailable_bytes[1d] offset 6h)
+          )
         for: 1h
         labels:
           severity: warning
         annotations:
-          summary: '主机 {{ $labels.host_name }} 内存持续上涨'
-          description: '{{ $labels.host_name }} 的内存使用率为 {{ $value | printf "%.1f" }}%，过去 6 小时持续上涨且低点不断抬高，按此趋势 24 小时内耗尽。'
+          summary: '主机 {{ $labels.instance }} 内存持续上涨'
+          description: '{{ $labels.instance }} 的内存使用率为 {{ $value | printf "%.1f" }}%，过去 6 小时持续上涨且低点不断抬高，按此趋势 24 小时内耗尽。'
 
       - alert: HostInodesLow
         expr: |
@@ -108,21 +125,23 @@ groups:
             100 * sum by (host_name, mountpoint) (system_filesystem_inodes_usage{state="used"})
                 / sum by (host_name, mountpoint) (system_filesystem_inodes_usage),
             "instance", "$1", "host_name", "(.*)") > 90
+          or 100 * (1 - node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 90
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: '主机 {{ $labels.host_name }} 的 {{ $labels.mountpoint }} inode 不足'
-          description: '{{ $labels.host_name }} 的 {{ $labels.mountpoint }} inode 已使用 {{ $value | printf "%.1f" }}%，超过 90%。'
+          summary: '主机 {{ $labels.instance }} 的 {{ $labels.mountpoint }} inode 不足'
+          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} inode 已使用 {{ $value | printf "%.1f" }}%，超过 90%。'
 
       - alert: HostNetworkErrors
         expr: |
           label_replace(
             sum by (host_name, device) (rate(system_network_errors_total[5m])),
             "instance", "$1", "host_name", "(.*)") > 1
+          or rate(node_network_receive_errs_total[5m]) + rate(node_network_transmit_errs_total[5m]) > 1
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: '主机 {{ $labels.host_name }} 网卡 {{ $labels.device }} 持续出错'
-          description: '{{ $labels.host_name }} 的 {{ $labels.device }} 每秒 {{ $value | printf "%.1f" }} 个收发错误，已持续 15 分钟。'
+          summary: '主机 {{ $labels.instance }} 网卡 {{ $labels.device }} 持续出错'
+          description: '{{ $labels.instance }} 的 {{ $labels.device }} 每秒 {{ $value | printf "%.1f" }} 个收发错误，已持续 15 分钟。'

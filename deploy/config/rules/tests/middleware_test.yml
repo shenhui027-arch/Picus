@@ -28,14 +28,14 @@ tests:
       - eval_time: 5m
         alertname: MysqlDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'db-1:9104'}
+          - exp_labels: {service: mysql, severity: critical, instance: 'db-1:9104'}
             exp_annotations:
               summary: 'MySQL db-1:9104 无法连接'
               description: 'mysqld_exporter 已连续 1 分钟连不上 db-1:9104。'
       - eval_time: 8m
         alertname: MysqlConnectionsHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+          - exp_labels: {service: mysql, severity: warning, instance: 'db-1:9104'}
             exp_annotations:
               summary: 'MySQL db-1:9104 连接数接近上限'
               description: 'db-1:9104 的连接数已到 max_connections 的 85%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
@@ -55,14 +55,14 @@ tests:
       - eval_time: 6m
         alertname: MysqlReplicationIoThreadStopped
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'db-2:9104', channel_name: main}
+          - exp_labels: {service: mysql, severity: critical, instance: 'db-2:9104', channel_name: main}
             exp_annotations:
               summary: 'MySQL db-2:9104 复制 IO 线程未运行'
               description: 'db-2:9104 的复制通道 main IO 线程已停止 2 分钟，从库不再接收主库的变更。'
       - eval_time: 6m
         alertname: MysqlReplicationSqlThreadStopped
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'db-3:9104'}
+          - exp_labels: {service: mysql, severity: critical, instance: 'db-3:9104'}
             exp_annotations:
               summary: 'MySQL db-3:9104 复制 SQL 线程未运行'
               description: 'db-3:9104 SQL 线程已停止 2 分钟，从库不再回放变更。'
@@ -84,7 +84,7 @@ tests:
       - eval_time: 8m
         alertname: MysqlReplicationLagHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'db-2:9104'}
+          - exp_labels: {service: mysql, severity: warning, instance: 'db-2:9104'}
             exp_annotations:
               summary: 'MySQL db-2:9104 复制延迟过大'
               description: 'db-2:9104 落后主库 120 秒，已持续 5 分钟超过 60 秒。'
@@ -103,7 +103,7 @@ tests:
       - eval_time: 12m
         alertname: MysqlRowLockWaitsHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+          - exp_labels: {service: mysql, severity: warning, instance: 'db-1:9104'}
             exp_annotations:
               summary: 'MySQL db-1:9104 行锁等待过多'
               description: 'db-1:9104 最近 5 分钟平均有 3.0 个会话在等待行锁，已持续 5 分钟，可能有长事务持锁不放。'
@@ -121,11 +121,11 @@ tests:
       - eval_time: 10m
         alertname: MysqlDeadlocks
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+          - exp_labels: {service: mysql, severity: warning, instance: 'db-1:9104'}
             exp_annotations:
               summary: 'MySQL db-1:9104 反复出现死锁'
               description: 'db-1:9104 最近 10 分钟发生了 4 次死锁，被回滚的事务需要应用重试。'
-          - exp_labels: {severity: warning, instance: 'db-3:9104'}
+          - exp_labels: {service: mysql, severity: warning, instance: 'db-3:9104'}
             exp_annotations:
               summary: 'MySQL db-3:9104 反复出现死锁'
               description: 'db-3:9104 最近 10 分钟发生了 4 次死锁，被回滚的事务需要应用重试。'
@@ -150,7 +150,7 @@ tests:
       - eval_time: 16m
         alertname: MysqlSlowQueriesHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+          - exp_labels: {service: mysql, severity: warning, instance: 'db-1:9104'}
             exp_annotations:
               summary: 'MySQL db-1:9104 慢查询占比过高'
               description: 'db-1:9104 最近 5 分钟有 5.0% 的语句是慢查询，已持续 10 分钟超过 1%。'
@@ -193,25 +193,25 @@ tests:
       - eval_time: 5m
         alertname: PostgresDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'pg-1:9187'}
+          - exp_labels: {service: postgresql, severity: critical, instance: 'pg-1:9187'}
             exp_annotations:
               summary: 'PostgreSQL pg-1:9187 无法连接'
               description: 'postgres_exporter 已连续 1 分钟连不上 pg-1:9187。'
       - eval_time: 8m
         alertname: PostgresConnectionsHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'pg-1:9187'}
+          - exp_labels: {service: postgresql, severity: warning, instance: 'pg-1:9187'}
             exp_annotations:
               summary: 'PostgreSQL pg-1:9187 连接数接近上限'
               description: 'pg-1:9187 的连接数已到 max_connections 的 90%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
-          - exp_labels: {severity: warning, instance: 'pg-old:9187', server: 'db-a:5432'}
+          - exp_labels: {service: postgresql, severity: warning, instance: 'pg-old:9187', server: 'db-a:5432'}
             exp_annotations:
               summary: 'PostgreSQL pg-old:9187 连接数接近上限'
               description: 'pg-old:9187 的连接数已到 max_connections 的 90%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
       - eval_time: 8m
         alertname: PostgresReplicationLagHigh
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'pg-2:9187'}
+          - exp_labels: {service: postgresql, severity: warning, instance: 'pg-2:9187'}
             exp_annotations:
               summary: 'PostgreSQL pg-2:9187 复制延迟过大'
               description: 'pg-2:9187 的回放落后主库 120 秒，已持续 5 分钟超过 60 秒。'
@@ -237,21 +237,21 @@ tests:
       - eval_time: 10m
         alertname: PostgresDeadlocks
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'pg-1:9187', datname: app}
+          - exp_labels: {service: postgresql, severity: warning, instance: 'pg-1:9187', datname: app}
             exp_annotations:
               summary: 'PostgreSQL pg-1:9187 反复出现死锁'
               description: 'pg-1:9187 的数据库 app 最近 10 分钟发生了 4 次死锁，被取消的事务需要应用重试。'
       - eval_time: 10m
         alertname: PostgresIdleInTransaction
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'pg-1:9187', datname: app, state: idle in transaction}
+          - exp_labels: {service: postgresql, severity: warning, instance: 'pg-1:9187', datname: app, state: idle in transaction}
             exp_annotations:
               summary: 'PostgreSQL pg-1:9187 有事务空闲未提交'
               description: 'pg-1:9187 的数据库 app 有事务已开启 1000 秒，目前空闲未提交，它持有的锁不会释放，也会挡住 vacuum。'
       - eval_time: 10m
         alertname: PostgresLongTransaction
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'pg-2:9187', datname: report, state: active}
+          - exp_labels: {service: postgresql, severity: warning, instance: 'pg-2:9187', datname: report, state: active}
             exp_annotations:
               summary: 'PostgreSQL pg-2:9187 有长事务'
               description: 'pg-2:9187 的数据库 report 有事务已运行 2500 秒，超过 30 分钟，会挡住 vacuum 并可能阻塞其他会话。'
@@ -295,28 +295,28 @@ tests:
       - eval_time: 5m
         alertname: RedisDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'redis-1:9121'}
+          - exp_labels: {service: redis, severity: critical, instance: 'redis-1:9121'}
             exp_annotations:
               summary: 'Redis redis-1:9121 无法连接'
               description: 'redis_exporter 已连续 1 分钟连不上 redis-1:9121。'
       - eval_time: 8m
         alertname: RedisMemoryNearMaxmemory
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'redis-1:9121'}
+          - exp_labels: {service: redis, severity: warning, instance: 'redis-1:9121'}
             exp_annotations:
               summary: 'Redis redis-1:9121 内存接近 maxmemory'
               description: 'redis-1:9121 已使用 maxmemory 的 95%，已持续 5 分钟超过 90%，到顶后会淘汰键或拒绝写入。'
       - eval_time: 16m
         alertname: RedisEvictingKeys
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'redis-1:9121'}
+          - exp_labels: {service: redis, severity: warning, instance: 'redis-1:9121'}
             exp_annotations:
               summary: 'Redis redis-1:9121 持续淘汰键'
               description: 'redis-1:9121 因内存到达 maxmemory，每秒淘汰 2.0 个键，已持续 10 分钟。'
       - eval_time: 6m
         alertname: RedisReplicaLinkDown
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'redis-2:9121'}
+          - exp_labels: {service: redis, severity: critical, instance: 'redis-2:9121'}
             exp_annotations:
               summary: 'Redis 从库 redis-2:9121 与主库断开'
               description: 'redis-2:9121 与主库的复制连接已断开 2 分钟，从库数据不再更新。'
@@ -326,7 +326,7 @@ tests:
       - eval_time: 8m
         alertname: RedisRejectingConnections
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'redis-1:9121'}
+          - exp_labels: {service: redis, severity: critical, instance: 'redis-1:9121'}
             exp_annotations:
               summary: 'Redis redis-1:9121 拒绝连接'
               description: 'redis-1:9121 最近 5 分钟因连接数到达 maxclients 拒绝了 2 个连接。'
@@ -354,7 +354,7 @@ tests:
       - eval_time: 110m
         alertname: RedisHitRateDropped
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'redis-1:9121'}
+          - exp_labels: {service: redis, severity: warning, instance: 'redis-1:9121'}
             exp_annotations:
               summary: 'Redis redis-1:9121 命中率骤降'
               description: 'redis-1:9121 最近 5 分钟的命中率为 50.0%，比此前一小时低 20 个百分点以上，已持续 10 分钟。'
@@ -377,7 +377,7 @@ tests:
       - eval_time: 20m
         alertname: KafkaConsumerGroupLagGrowing
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'kafka-exporter:9308', consumergroup: orders, topic: order-events}
+          - exp_labels: {service: kafka, severity: warning, instance: 'kafka-exporter:9308', consumergroup: orders, topic: order-events}
             exp_annotations:
               summary: 'Kafka 消费组 orders 在 order-events 上积压增长'
               description: 'kafka-exporter:9308 上消费组 orders 对主题 order-events 的积压最近 5 分钟不低于 3200 条，且仍在增长，消费跟不上生产。'
@@ -406,18 +406,18 @@ tests:
       - eval_time: 5m
         alertname: KafkaOfflinePartitions
         exp_alerts:
-          - exp_labels: {severity: critical, instance: 'broker-1:7071'}
+          - exp_labels: {service: kafka, severity: critical, instance: 'broker-1:7071'}
             exp_annotations:
               summary: 'Kafka broker-1:7071 有离线分区'
               description: '控制器 broker-1:7071 报告 3 个分区没有主副本，这些分区无法读写。'
       - eval_time: 15m
         alertname: KafkaUnderReplicatedPartitions
         exp_alerts:
-          - exp_labels: {severity: warning, instance: 'kafka-exporter:9308', topic: order-events}
+          - exp_labels: {service: kafka, severity: warning, instance: 'kafka-exporter:9308', topic: order-events}
             exp_annotations:
               summary: 'Kafka kafka-exporter:9308 的主题 order-events 副本不足'
               description: 'kafka-exporter:9308 的主题 order-events 有 2 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'
-          - exp_labels: {severity: warning, instance: 'broker-2:7071'}
+          - exp_labels: {service: kafka, severity: warning, instance: 'broker-2:7071'}
             exp_annotations:
               summary: 'Kafka broker-2:7071 副本不足'
               description: 'broker-2:7071 有 4 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'
