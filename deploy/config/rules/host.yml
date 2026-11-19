@@ -72,6 +72,36 @@ groups:
           summary: '主机 {{ $labels.host_name }} 磁盘 {{ $labels.mountpoint }} 预计 24 小时内写满'
           description: '按过去 6 小时的趋势，{{ $labels.host_name }} 的 {{ $labels.mountpoint }} 将在 24 小时内耗尽，预测 24 小时后的剩余空间为 {{ $value | humanize1024 }}B（负值表示已写满）。'
 
+      # Memory that keeps climbing, the way a leak does. All of these are required: usage is past 60%;
+      # the 6h trend runs out of memory within 24h; the low points themselves are rising, the lowest
+      # usage of the last 2h being more than 5% of total above the lowest of the 2h that ended 4h
+      # ago; the low point of the last hour is above that of the hour before; and the lowest usage of
+      # the last 2h is above anything seen in the day that ended 6h ago. Comparing low points is
+      # what tells a leak from a sawtooth (GC, caches), which returns to the same low point however
+      # tall its peaks are; the hour-over-hour check drops a one-off step up to a new level; and a
+      # level the host already reached within the day is a cycle (the daily load, a slow sawtooth),
+      # not a leak. The total here is the sum of the states, as in HostHighMemoryUsage; where it
+      # overstates physical memory the rule only fires later.
+      - alert: HostMemoryGrowingSteadily
+        expr: |
+          label_replace(
+            100 * sum by (host_name) (system_memory_usage_bytes{state="used"})
+                / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"}) > 60
+            and predict_linear((sum by (host_name) (system_memory_usage_bytes{state="used"}))[6h:5m], 24 * 3600)
+              > sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m])
+              - min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m] offset 4h)
+              > 0.05 * sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m]) > min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m] offset 1h)
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m]) > max_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1d:5m] offset 6h),
+            "instance", "$1", "host_name", "(.*)")
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: '主机 {{ $labels.host_name }} 内存持续上涨'
+          description: '{{ $labels.host_name }} 的内存使用率为 {{ $value | printf "%.1f" }}%，过去 6 小时持续上涨且低点不断抬高，按此趋势 24 小时内耗尽。'
+
       - alert: HostInodesLow
         expr: |
           label_replace(
