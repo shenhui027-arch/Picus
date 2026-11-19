@@ -1,0 +1,64 @@
+{
+  "name": "h10-doris-compaction-backlog",
+  "source": "drill",
+  "kind": "高频小批导入使版本数堆积，导入被拒",
+  "incident": {
+    "id": 241,
+    "group_key": "obj:[\"DorisLoadFailing\",\"env=site-1\",\"service=doris-dw\"]",
+    "title": "Doris doris-dw 导入失败数升高",
+    "description": "",
+    "severity": "P2",
+    "status": "firing",
+    "service": "doris-dw",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "DorisLoadFailing",
+      "env": "site-1",
+      "service": "doris-dw",
+      "severity": "warning"
+    },
+    "rule": "DorisLoadFailing",
+    "object_kind": "service",
+    "object": "doris-dw",
+    "group_id": 340,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-19T07:41:00Z",
+    "last_seen_at": "2026-11-19T07:43:30Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 2410,
+      "at": "2026-11-19T07:41:00Z",
+      "kind": "alert",
+      "actor": "",
+      "text": "DorisLoadFailing 触发：Doris doris-dw 导入失败数升高"
+    }
+  ],
+  "now": "2026-11-19T07:43:30Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "clickstream-loader",
+      "clickstream-loader@node-2"
+    ],
+    "partial": [
+      "doris-dw",
+      "dw.ods_click",
+      "doris-be"
+    ],
+    "note": "clickstream-loader 于 14:30:05 改为单 worker 每 500 毫秒导入 200 行，FE 每秒开始约 2 笔事务。dw.ods_click 的 tablet 104387 新增版本超过合并速度，版本数超过 2000 后导入被 -235 拒绝，15:38:20 起发起的导入事务几乎全部失败。回放显示 3 台 BE 在线，磁盘剩余比例稳定，进程 RSS 未上升。",
+    "outside": [
+      219
+    ],
+    "from": "drill"
+  },
+  "incomplete": [
+    "人工构造的演练数据：工具返回按标准 exporter 指标与日志格式生成，不是现场录制。"
+  ]
+}
