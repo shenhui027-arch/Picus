@@ -1,11 +1,14 @@
 ---
-name: 主机负载与内存压力
+name: host-load-memory
 description: "主机负载高、变卡或内存告警时，判断是 CPU、内存还是磁盘 IO 造成，并找出时间线索。"
-category: 主机
-tools: [query_devices, get_metric_capabilities, query_promql, query_logql, query_incidents, search_knowledge]
-i18n:
-  zh-TW: {name: 主機負載與記憶體壓力, description: "主機負載過高、反應變慢或出現記憶體告警時，調查 CPU、記憶體及磁碟 I/O。"}
-  en: {name: Host load and memory pressure, description: "Investigate CPU, memory, and disk I/O when a host slows down, runs under high load, or raises a memory alert."}
+metadata:
+  category: "主机"
+  description.en: "Investigate CPU, memory, and disk I/O when a host slows down, runs under high load, or raises a memory alert."
+  description.zh-TW: "主機負載過高、反應變慢或出現記憶體告警時，調查 CPU、記憶體及磁碟 I/O。"
+  picus-tools: "query_devices get_metric_capabilities query_promql query_logql query_incidents search_knowledge"
+  title: "主机负载与内存压力"
+  title.en: "Host load and memory pressure"
+  title.zh-TW: "主機負載與記憶體壓力"
 ---
 ## 适用场景
 主机 CPU 负载、内存使用率告警，或上面的服务整体变慢、出现 OOM。

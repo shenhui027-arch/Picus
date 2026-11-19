@@ -1,11 +1,14 @@
 ---
-name: Kubernetes Pod 反复重启
+name: k8s-pod-restarts
 description: "Pod 反复重启或处于 CrashLoopBackOff 时，查清重启次数、容器上次终止的原因和退出码、崩溃前的日志与相关事件。"
-category: Kubernetes
-tools: [get_restarts, query_kube, get_metric_capabilities, query_promql, log_overview, log_samples, query_logql, query_incidents, get_topology]
-i18n:
-  zh-TW: {name: Kubernetes Pod 反覆重新啟動, description: "Pod 反覆重新啟動或出現 CrashLoopBackOff 時，查明重啟次數、上次終止的原因、結束代碼、日誌與事件。"}
-  en: {name: Kubernetes Pod restarts, description: "Investigate repeated Pod restarts or CrashLoopBackOff using restart counts, termination reasons, exit codes, logs, and events."}
+metadata:
+  category: "Kubernetes"
+  description.en: "Investigate repeated Pod restarts or CrashLoopBackOff using restart counts, termination reasons, exit codes, logs, and events."
+  description.zh-TW: "Pod 反覆重新啟動或出現 CrashLoopBackOff 時，查明重啟次數、上次終止的原因、結束代碼、日誌與事件。"
+  picus-tools: "get_restarts query_kube get_metric_capabilities query_promql log_overview log_samples query_logql query_incidents get_topology"
+  title: "Kubernetes Pod 反复重启"
+  title.en: "Kubernetes Pod restarts"
+  title.zh-TW: "Kubernetes Pod 反覆重新啟動"
 ---
 ## 适用场景
 收到容器重启、CrashLoopBackOff、OOMKilled 相关告警，Pod 的重启次数持续增加，或某个服务的实例数忽高忽低。

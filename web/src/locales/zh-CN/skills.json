@@ -1,29 +1,40 @@
 {
   "title": "技能",
-  "importButton": "导入技能包",
   "newButton": "新建技能",
+  "download": "下载",
+  "files": "附带文件",
+  "overridesBuiltin": "覆盖内置",
+  "copyReadonly": "复制为自建技能（内置技能只读）",
+  "readonlyTitle": "内置技能是只读的",
+  "readonlyBody": "先在详情页「复制为自建技能」，再修改副本。",
   "retry": "重试",
   "cancel": "取消",
+  "fields": {
+    "title": "名称",
+    "name": "标识",
+    "nameHint": "小写字母、数字和连字符"
+  },
+  "finding": {
+    "error": "错误",
+    "warning": "警告"
+  },
   "list": {
     "loadFailed": "技能读取失败",
     "emptyTitle": "还没有任何技能",
     "searchLabel": "搜索技能",
-    "searchPlaceholder": "搜索名称、说明或工具名",
+    "searchPlaceholder": "搜索名称、标识、说明或工具名",
     "chipAll": "全部 {{count}}",
     "chipBuiltin": "内置 {{count}}",
-    "chipCustom": "自建 {{count}}",
+    "chipUser": "自建 {{count}}",
     "sortByUses": "按使用次数排序",
     "noMatch": "没有符合条件的技能",
     "clearFilters": "清除筛选",
-    "exportCustom": "导出全部自建",
-    "exportCustomLabel": "导出全部自建技能",
-    "exportFailed": "导出失败",
     "view": "查看技能：{{name}}",
     "usedTimes_other": "用过 {{count}} 次"
   },
   "source": {
     "builtin": "内置",
-    "custom": "自建"
+    "user": "自建"
   },
   "categories": {
     "Kubernetes": "Kubernetes",
@@ -45,18 +56,16 @@
     "enableNamed": "启用技能 {{name}}",
     "category": "分类",
     "uncategorized": "未分类",
-    "owner": "归属",
     "uses": "使用次数",
     "lastUsed": "最近使用",
     "never": "没有",
     "suggestedTools": "建议工具",
+    "otherFiles": "其它",
     "body": "正文",
     "noBody": "这个技能没有正文。",
     "edit": "编辑技能",
     "copy": "复制为自建技能",
-    "copyBuiltin": "复制为自建技能（内置技能不能直接修改）",
-    "export": "导出这个技能",
-    "exportFailed": "导出失败",
+    "downloadFailed": "下载失败",
     "remove": "删除技能",
     "removeTitle": "删除「{{name}}」？",
     "removeText": "删除后不能恢复。",
@@ -67,9 +76,6 @@
     "editTitle": "编辑技能：{{name}}",
     "noPermissionTitle": "没有权限",
     "noPermissionBody": "只有管理员可以新建或编辑技能。",
-    "builtinLockedTitle": "内置技能不能直接修改",
-    "builtinLockedBody": "先在详情页「复制为自建」，再改副本。",
-    "name": "名称",
     "category": "分类（可选）",
     "description": "一句话说明",
     "required": "必填",
@@ -97,23 +103,27 @@
     "discardText": "关闭后这次的修改不会保存。",
     "discard": "放弃修改"
   },
-  "import": {
-    "title": "导入技能包",
-    "help": "选择导出的 .json 技能包，重名的会跳过。",
-    "fileLabel": "选择技能包文件",
-    "importing": "正在导入",
-    "invalidFile": "这不是 Picus 的技能包：文件需要是 JSON，并包含 skills 列表。请用「导出」得到的文件。",
-    "emptyFile": "这个技能包里没有技能。",
-    "summary": "共 {{total}} 个，创建 {{created}} 个，跳过 {{skipped}} 个。",
-    "created": "已创建",
-    "skipped": "已跳过",
+  "upload": {
+    "button": "上传技能包",
+    "title": "上传技能包",
+    "hint": "zip 包里是一个技能目录：SKILL.md，可带 scripts/、references/、assets/",
+    "dropHint": "拖放 .zip 到这里，或点击选择",
+    "choose": "选择文件",
+    "uploading": "正在上传 {{name}}",
+    "exists": "已有同名技能 {{name}}",
+    "overwrite": "覆盖",
+    "success": "已上传",
     "done": "完成"
   },
   "errors": {
     "not_found": "技能不存在",
-    "invalid": "填写的内容有不合规的地方，请检查后重试",
-    "name_taken": "已有同名的技能，请换一个名称",
-    "builtin_edit": "内置技能不能直接编辑，请复制为自建后再改",
-    "builtin_delete": "内置技能不能删除，可以停用它"
+    "invalid": "技能不符合规范，请按提示修改后重试",
+    "name_taken": "已有同名的技能，请换一个标识",
+    "readonly": "内置技能是只读的，可以停用它，或复制一份再改",
+    "no_user_dir": "服务器未配置用户技能目录，无法保存技能",
+    "exists": "已有同名技能 {{name}}",
+    "upload_too_large": "技能压缩包不能超过 {{max_mb}} MB",
+    "not_zip": "请选择 .zip 格式的技能包",
+    "cross_site_refused": "请求来源不被接受，请从控制台页面上传"
   }
 }

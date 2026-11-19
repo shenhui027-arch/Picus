@@ -1,11 +1,14 @@
 ---
-name: 服务错误率升高排查
+name: service-error-rate
 description: "某个服务的错误率升高时，定位是哪个接口、哪个下游或哪类错误造成的。"
-category: 服务
-tools: [get_service_overview, query_promql, log_overview, log_samples, query_traces, get_trace, query_incidents, get_topology, search_knowledge]
-i18n:
-  zh-TW: {name: 服務錯誤率升高排查, description: "服務錯誤率升高時，找出受影響的端點、下游服務或錯誤類型。"}
-  en: {name: Rising service error rate, description: "Identify the endpoints, downstream dependencies, and error types involved when a service error rate rises."}
+metadata:
+  category: "服务"
+  description.en: "Identify the endpoints, downstream dependencies, and error types involved when a service error rate rises."
+  description.zh-TW: "服務錯誤率升高時，找出受影響的端點、下游服務或錯誤類型。"
+  picus-tools: "get_service_overview query_promql log_overview log_samples query_traces get_trace query_incidents get_topology search_knowledge"
+  title: "服务错误率升高排查"
+  title.en: "Rising service error rate"
+  title.zh-TW: "服務錯誤率升高排查"
 ---
 ## 适用场景
 服务的错误率告警，或用户反馈接口报错增多。先确认服务名和错误开始的大致时间。

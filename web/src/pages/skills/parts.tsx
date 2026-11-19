@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
 import { Badge, Tooltip } from '../../ui';
-import type { Skill } from './api';
+import type { Finding, Skill } from './api';
 
 /** Only admins change skills; everyone else reads. */
 export function useIsAdmin(): boolean {
@@ -9,9 +9,9 @@ export function useIsAdmin(): boolean {
   return role === 'admin';
 }
 
-export function SourceTag({ builtin }: { builtin: boolean }) {
+export function SourceTag({ source }: { source: Skill['source'] }) {
   const { t } = useTranslation('skills', { keyPrefix: 'source' });
-  return <Badge tone={builtin ? 'neutral' : 'accent'}>{builtin ? t('builtin') : t('custom')}</Badge>;
+  return <Badge tone={source === 'builtin' ? 'neutral' : 'accent'}>{t(source)}</Badge>;
 }
 
 /** Translates known built-in category names; custom categories show as written. */
@@ -51,5 +51,41 @@ export function StateText({ skill }: { skill: Skill }) {
       <span aria-hidden className={`size-1.5 rounded-full ${skill.enabled ? 'bg-ok' : 'bg-dim'}`} />
       {skill.enabled ? t('enabled') : t('disabled')}
     </span>
+  );
+}
+
+/** Validation errors and warnings, errors first, in the console's language with file/field/line and rule ID. */
+export function FindingList({ findings, className = '' }: { findings: Finding[]; className?: string }) {
+  const { t, i18n } = useTranslation('skills');
+  if (findings.length === 0) return null;
+  const hasError = findings.some(item => item.level === 'error');
+  const sorted = [...findings].sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1));
+  const lang = i18n.resolvedLanguage || i18n.language;
+  const messageOf = (item: Finding) => {
+    if (lang.startsWith('en')) return item.message?.en || item.message?.['zh-CN'] || '';
+    if (lang === 'zh-TW') return item.message?.['zh-TW'] || item.message?.['zh-CN'] || '';
+    return item.message?.['zh-CN'] || item.message?.en || '';
+  };
+  return (
+    <ul
+      role={hasError ? 'alert' : 'status'}
+      className={`ui-reveal m-0 flex list-none flex-col divide-y divide-panel-2 rounded-lg border bg-bg/40 p-0 ${
+        hasError ? 'border-bad-line/70' : 'border-warn/35'
+      } ${className}`}
+    >
+      {sorted.map((item, index) => {
+        const location = item.file ? (item.line ? `${item.file}:${item.line}` : item.file) : item.line ? `L${item.line}` : '';
+        const meta = [location, item.field, item.rule].filter(Boolean).join(' · ');
+        return (
+          <li key={`${item.rule}-${item.file}-${item.field ?? ''}-${item.line ?? ''}-${index}`} className="flex items-start gap-2.5 px-3 py-2">
+            <Badge tone={item.level === 'error' ? 'bad' : 'warn'}>{t(`finding.${item.level}`)}</Badge>
+            <div className="min-w-0 flex-1">
+              <p className="m-0 break-words text-[13px] leading-5 text-fg">{messageOf(item)}</p>
+              {meta && <p className="m-0 mt-0.5 break-all font-mono text-[11px] leading-4 text-dim">{meta}</p>}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

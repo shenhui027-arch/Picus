@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -40,6 +41,7 @@ type Config struct {
 	Notifications Notifications `yaml:"notifications"`
 	Fusion        Fusion        `yaml:"fusion"`
 	Agent         Agent         `yaml:"agent"`
+	Skills        Skills        `yaml:"skills"`
 	Knowledge     Knowledge     `yaml:"knowledge"`
 	Edge          Edge          `yaml:"edge"`
 	Features      Features      `yaml:"features"`
@@ -288,6 +290,22 @@ type AgentVerdicts struct {
 	TraceErrors int `yaml:"trace_errors"`
 }
 
+// Skills are the directories the troubleshooting skills are read from (package skills).
+type Skills struct {
+	// BuiltinDir holds the skills shipped with the product; an upgrade replaces it.
+	BuiltinDir string `yaml:"builtin_dir"`
+	// UserDirs hold the site's own skills. A skill here replaces one of the same name in BuiltinDir,
+	// and a later directory replaces an earlier one.
+	UserDirs []string `yaml:"user_dirs"`
+	// RescanInterval is how often the directories are read again for added, changed and removed skills.
+	RescanInterval time.Duration `yaml:"rescan_interval"`
+}
+
+// Dirs lists the directories in the order they are read: the built-in one, then the user ones.
+func (s Skills) Dirs() []string {
+	return append([]string{s.BuiltinDir}, s.UserDirs...)
+}
+
 type Knowledge struct {
 	Embedding      IndexConfig     `yaml:"embedding"`
 	TraceIntervals int             `yaml:"trace_intervals"` // release intervals read by one trace call
@@ -403,7 +421,8 @@ func Defaults() Config {
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 2 * time.Minute},
-		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
+		Agent:  Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
+		Skills: Skills{BuiltinDir: "/usr/local/share/picus/skills", UserDirs: []string{"/data/skills"}, RescanInterval: 10 * time.Second},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5,
@@ -472,6 +491,9 @@ func checkNode(n *yaml.Node, t reflect.Type, path string) error {
 			return fmt.Errorf("%s 应为一组值，如 [a, b]（第 %d 行）", path, n.Line)
 		}
 		for i, item := range n.Content {
+			if path == "skills.user_dirs" && item.Tag == "!!null" {
+				return fmt.Errorf("%s[%d] 应为非空的绝对路径（第 %d 行）", path, i, item.Line)
+			}
 			if err := checkNode(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
 				return err
 			}
@@ -551,6 +573,17 @@ func (c *Config) finish() error {
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	if _, err := redact.New(c.Agent.Redaction.Config()); err != nil {
 		bad("agent.redaction 有误：%v", err)
+	}
+	if !path.IsAbs(c.Skills.BuiltinDir) {
+		bad("skills.builtin_dir 应为非空的绝对路径：%q", c.Skills.BuiltinDir)
+	}
+	for i, dir := range c.Skills.UserDirs {
+		if !path.IsAbs(dir) {
+			bad("skills.user_dirs[%d] 应为非空的绝对路径：%q", i, dir)
+		}
+	}
+	if c.Skills.RescanInterval < time.Second {
+		bad("skills.rescan_interval 不能小于 1s：%s", c.Skills.RescanInterval)
 	}
 
 	if c.Server.PublicURL != "" {

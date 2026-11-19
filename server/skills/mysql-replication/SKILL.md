@@ -1,11 +1,14 @@
 ---
-name: MySQL 复制排查
+name: mysql-replication
 description: "MySQL 复制线程停止或复制延迟时，确定受影响的实例和通道、状态起止以及可能的停止原因。"
-category: 数据库
-tools: [query_promql, query_logql]
-i18n:
-  zh-TW: {name: MySQL 複寫排查, description: "MySQL 複寫執行緒停止或複寫延遲時，確認受影響的執行個體與通道、狀態起訖及可能的停止原因。"}
-  en: {name: MySQL replication troubleshooting, description: "Investigate stopped replication threads or replication lag to identify the affected instance and channel, the timing, and the likely cause."}
+metadata:
+  category: "数据库"
+  description.en: "Investigate stopped replication threads or replication lag to identify the affected instance and channel, the timing, and the likely cause."
+  description.zh-TW: "MySQL 複寫執行緒停止或複寫延遲時，確認受影響的執行個體與通道、狀態起訖及可能的停止原因。"
+  picus-tools: "query_promql query_logql"
+  title: "MySQL 复制排查"
+  title.en: "MySQL replication troubleshooting"
+  title.zh-TW: "MySQL 複寫排查"
 ---
 ## 适用场景
 告警或用户反馈 MySQL 复制 IO 线程或 SQL 线程停止，或复制延迟升高。

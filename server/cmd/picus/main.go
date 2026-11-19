@@ -156,9 +156,25 @@ func run(log *slog.Logger, path string) error {
 	builtinTools := agenttools.BuiltinWith(readAPI, topologyModule, siteNow, agenttools.Verdicts{
 		Off: !cfg.Agent.Verdicts.Enabled, MetricDeviation: float64(cfg.Agent.Verdicts.MetricDeviationPercent) / 100,
 		LogWarnLines: int64(cfg.Agent.Verdicts.LogWarnLines), TraceErrors: cfg.Agent.Verdicts.TraceErrors})
-	skillsModule := skills.New(pool, log)
-	if err := skillsModule.Seed(ctx); err != nil {
-		return err
+	skillPaths := cfg.Skills.Dirs()
+	dirs := make([]skills.Dir, len(skillPaths))
+	for i, dir := range skillPaths {
+		source := skills.SourceUser
+		if i == 0 {
+			source = skills.SourceBuiltin
+		}
+		dirs[i] = skills.Dir{Path: dir, Source: source}
+	}
+	skillToolNames := make([]string, 0, len(builtinTools))
+	for _, tool := range builtinTools {
+		skillToolNames = append(skillToolNames, tool.Name)
+	}
+	skillsModule := skills.New(pool, log, skills.Options{Dirs: dirs, Tools: skillToolNames})
+	if err := skillsModule.Reload(); err != nil {
+		log.Warn("reload skills", "error", err)
+	}
+	if err := skillsModule.ExportLegacy(ctx); err != nil {
+		log.Error("export legacy skills", "error", err)
 	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.Features.MCPAllowStdio, PublicURL: cfg.Server.PublicURL, SerialReads: !cfg.Agent.MCPConcurrentReads}, log)
 	mcpModule.UseApprovals(actionsModule)
@@ -324,6 +340,7 @@ func run(log *slog.Logger, path string) error {
 	}
 	devicesModule.Listening()
 	go telemetryModule.StartCapabilityProbe(ctx)
+	go skillsModule.Watch(ctx, cfg.Skills.RescanInterval)
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()

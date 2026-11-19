@@ -1,11 +1,14 @@
 ---
-name: 磁盘空间增长分析
+name: disk-growth
 description: "磁盘使用率告警或空间不断减少时，算出还能撑多久、是缓慢增长还是突然增长，并找线索。"
-category: 主机
-tools: [query_devices, get_metric_capabilities, query_promql, log_stats, log_overview, query_incidents, search_knowledge]
-i18n:
-  zh-TW: {name: 磁碟空間成長分析, description: "磁碟使用率告警或可用空間持續減少時，估算剩餘時間並找出成長的起點與可能原因。"}
-  en: {name: Disk space growth, description: "Estimate when a filesystem might fill up and investigate when and why disk use started growing."}
+metadata:
+  category: "主机"
+  description.en: "Estimate when a filesystem might fill up and investigate when and why disk use started growing."
+  description.zh-TW: "磁碟使用率告警或可用空間持續減少時，估算剩餘時間並找出成長的起點與可能原因。"
+  picus-tools: "query_devices get_metric_capabilities query_promql log_stats log_overview query_incidents search_knowledge"
+  title: "磁盘空间增长分析"
+  title.en: "Disk space growth"
+  title.zh-TW: "磁碟空間成長分析"
 ---
 ## 适用场景
 主机磁盘使用率告警、可用空间或 inode 持续下降，或容器可写层在长大，需要判断多久会写满、增长从何时开始。

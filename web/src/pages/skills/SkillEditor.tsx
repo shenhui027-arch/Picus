@@ -1,12 +1,18 @@
 import { Plus, X } from 'lucide-react';
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { Button, ConfirmDialog, Drawer, EmptyState, Field, Input, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip } from '../../ui';
 import { useAssistantTools } from '../assistant/api';
 import { MarkdownView } from '../knowledge/MarkdownView';
-import { isValidToolName, lengthOf, limits, useSaveSkill, useSkill, type Skill, type SkillInput } from './api';
-import { useIsAdmin } from './parts';
+import { isValidSkillName, isValidToolName, lengthOf, limits, useSaveSkill, useSkill, type Skill, type SkillInput } from './api';
+import { FindingList, useIsAdmin } from './parts';
+
+function slugifySkillName(title: string): string {
+  const slug = title.toLowerCase().match(/[a-z0-9]+/g)?.join('-') ?? '';
+  return slug.slice(0, limits.name).replace(/-+$/, '');
+}
 
 /** Picks tool names from the platform's tools as toggles, and accepts typed ones the list does not have. */
 function ToolPicker({ value, typed, error, onTypedChange, onAddTyped, onChange }: {
@@ -72,8 +78,11 @@ function SkillForm({ skill, categories, formID, onDirty, onSaved, onPending }: {
   onPending: (state: { pending: boolean; tooLong: boolean; error: string }) => void;
 }) {
   const { t } = useTranslation('skills', { keyPrefix: 'editor' });
-  const save = useSaveSkill(skill?.id);
+  const { t: tc } = useTranslation('skills');
+  const save = useSaveSkill(skill?.name);
+  const [title, setTitle] = useState(skill?.title ?? '');
   const [name, setName] = useState(skill?.name ?? '');
+  const [nameTouched, setNameTouched] = useState(false);
   const [description, setDescription] = useState(skill?.description ?? '');
   const [category, setCategory] = useState(skill?.category ?? '');
   const [tools, setTools] = useState<string[]>(skill?.tools ?? []);
@@ -83,13 +92,31 @@ function SkillForm({ skill, categories, formID, onDirty, onSaved, onPending }: {
   const [tab, setTab] = useState<'edit' | 'preview'>('edit');
   const [tried, setTried] = useState(false);
   const categoryList = useId();
+  const topRef = useRef<HTMLFormElement>(null);
 
-  const tooLong = lengthOf(name) > limits.name || lengthOf(description) > limits.description || lengthOf(category) > limits.category || lengthOf(instructions) > limits.instructions;
-  const error = save.isError ? save.error.message : '';
+  const trimmedName = name.trim();
+  const tooLong = lengthOf(trimmedName) > limits.name || lengthOf(description) > limits.description || lengthOf(category) > limits.category || lengthOf(instructions) > limits.instructions;
+  const invalidFindings = save.isError && save.error.code === 'skills.invalid' ? (save.error.findings ?? []) : [];
+  const error = save.isError && !(save.error.code === 'skills.invalid' && invalidFindings.length > 0) ? save.error.message : '';
+
   // The buttons live in the drawer's footer, outside this form; tell it what they should show.
   useEffect(() => onPending({ pending: save.isPending, tooLong, error }), [save.isPending, tooLong, error, onPending]);
+  useEffect(() => {
+    if (invalidFindings.length > 0) topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [invalidFindings]);
+
   const touch = <T,>(set: (value: T) => void) => (value: T) => { set(value); onDirty(true); };
   const over = (text: string, max: number) => (lengthOf(text) > max ? t('counter', { length: formatNumber(lengthOf(text)), max: formatNumber(max) }) : undefined);
+
+  const serverNameInvalid = invalidFindings.some(item => item.level === 'error' && item.field === 'name') && save.variables?.name === trimmedName;
+  const serverDescInvalid = invalidFindings.some(item => item.level === 'error' && item.field === 'description') && save.variables?.description === description.trim();
+
+  const nameError =
+    over(trimmedName, limits.name) ??
+    (trimmedName && !isValidSkillName(trimmedName) ? tc('fields.nameHint') : undefined) ??
+    (tried && !trimmedName ? t('required') : undefined);
+  const descriptionError = over(description, limits.description) ?? (tried && !description.trim() ? t('required') : undefined);
+  const instructionsError = over(instructions, limits.instructions) ?? (tried && !instructions.trim() ? t('required') : undefined);
 
   function addTyped() {
     const candidate = typed.trim();
@@ -148,18 +175,65 @@ function SkillForm({ skill, categories, formID, onDirty, onSaved, onPending }: {
     }
     setToolError('');
     if (!instructions.trim() && tab === 'preview') setTab('edit');
-    if (tooLong || !name.trim() || !description.trim() || !instructions.trim()) return;
-    const body: SkillInput = { name: name.trim(), description: description.trim(), category: category.trim(), instructions: instructions.trim(), tools: mergedTools };
+    if (tooLong || !trimmedName || !isValidSkillName(trimmedName) || !description.trim() || !instructions.trim()) return;
+    const body: SkillInput = {
+      name: trimmedName,
+      title: title.trim(),
+      description: description.trim(),
+      category: category.trim(),
+      tools: mergedTools,
+      instructions: instructions.trim(),
+    };
     save.mutate(body, { onSuccess: saved => { onDirty(false); onSaved(saved); } });
   }
 
-  const instructionsError = over(instructions, limits.instructions) ?? (tried && !instructions.trim() ? t('required') : undefined);
-
   return (
-    <form id={formID} onSubmit={submit} noValidate className="flex min-h-full flex-col gap-4 px-6 py-5">
-      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Field label={t('name')} error={over(name, limits.name) ?? (tried && !name.trim() ? t('required') : undefined)}>
-          {control => <Input {...control} data-autofocus value={name} onChange={event => touch(setName)(event.target.value)} />}
+    <form ref={topRef} id={formID} onSubmit={submit} noValidate className="flex min-h-full flex-col gap-4 px-6 py-5">
+      {invalidFindings.length > 0 && <FindingList findings={invalidFindings} />}
+      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
+        <Field label={tc('fields.title')}>
+          {control => (
+            <Input
+              {...control}
+              data-autofocus
+              value={title}
+              onChange={event => {
+                const next = event.target.value;
+                setTitle(next);
+                if (!skill && !nameTouched) setName(slugifySkillName(next));
+                onDirty(true);
+              }}
+            />
+          )}
+        </Field>
+        <Field label={tc('fields.name')} hint={tc('fields.nameHint')} error={nameError}>
+          {control => (
+            <Input
+              {...control}
+              aria-invalid={control['aria-invalid'] || serverNameInvalid || undefined}
+              spellCheck={false}
+              autoCapitalize="off"
+              className="font-mono"
+              value={name}
+              onChange={event => {
+                setName(event.target.value);
+                setNameTouched(true);
+                onDirty(true);
+              }}
+            />
+          )}
+        </Field>
+      </div>
+      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]">
+        <Field label={t('description')} error={descriptionError}>
+          {control => (
+            <Input
+              {...control}
+              aria-invalid={control['aria-invalid'] || serverDescInvalid || undefined}
+              value={description}
+              onChange={event => touch(setDescription)(event.target.value)}
+            />
+          )}
         </Field>
         <Field label={t('category')} error={over(category, limits.category)}>
           {control => (
@@ -169,19 +243,12 @@ function SkillForm({ skill, categories, formID, onDirty, onSaved, onPending }: {
             </>
           )}
         </Field>
-        <div className="sm:col-span-2">
-          <Field label={t('description')} error={over(description, limits.description) ?? (tried && !description.trim() ? t('required') : undefined)}>
-            {control => <Input {...control} value={description} onChange={event => touch(setDescription)(event.target.value)} />}
-          </Field>
-        </div>
-        <div className="sm:col-span-2">
-          <ToolPicker
-            value={tools} typed={typed} error={toolError || undefined}
-            onTypedChange={value => { setTyped(value); setToolError(''); if (value.trim()) onDirty(true); }}
-            onAddTyped={addTyped} onChange={updateTools}
-          />
-        </div>
       </div>
+      <ToolPicker
+        value={tools} typed={typed} error={toolError || undefined}
+        onTypedChange={value => { setTyped(value); setToolError(''); if (value.trim()) onDirty(true); }}
+        onAddTyped={addTyped} onChange={updateTools}
+      />
       <Tabs value={tab} onValueChange={value => setTab(value as 'edit' | 'preview')} className="flex min-h-[460px] flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="text-[13px] font-medium">{t('instructions')}</span>
@@ -210,31 +277,52 @@ function SkillForm({ skill, categories, formID, onDirty, onSaved, onPending }: {
   );
 }
 
-/** New skill (`id` undefined) or an edit of a custom one, in a wide drawer: the body is long Markdown. */
-export function SkillEditor({ id, open, categories, onClose, onSaved }: {
-  id?: string; open: boolean; categories: string[]; onClose: () => void; onSaved: (skill: Skill) => void;
+/** New skill (`name` undefined) or an edit of a user skill, in a wide drawer: the body is long Markdown. */
+export function SkillEditor({ name, open, categories, onClose, onSaved }: {
+  name?: string; open: boolean; categories: string[]; onClose: () => void; onSaved: (skill: Skill) => void;
 }) {
   const { t } = useTranslation('skills', { keyPrefix: 'editor' });
   const { t: tc } = useTranslation('skills');
   const isAdmin = useIsAdmin();
-  const existing = useSkill(id);
+  const existing = useSkill(name);
   const formID = useId();
   const [dirty, setDirty] = useState(false);
   const [asking, setAsking] = useState(false);
   const [state, setState] = useState({ pending: false, tooLong: false, error: '' });
 
   const close = () => (dirty ? setAsking(true) : onClose());
-  const ready = isAdmin && (id === undefined || (existing.data && !existing.data.builtin));
+  const ready = isAdmin && (name === undefined || (existing.data && existing.data.source === 'user'));
   let notice: ReactNode = null;
   if (!isAdmin) notice = <EmptyState title={t('noPermissionTitle')}>{t('noPermissionBody')}</EmptyState>;
-  else if (id !== undefined && existing.isPending) notice = null;
-  else if (id !== undefined && existing.isError) notice = <EmptyState tone="bad" title={tc('list.loadFailed')} action={<Button size="sm" onClick={() => void existing.refetch()}>{tc('retry')}</Button>}>{existing.error.message}</EmptyState>;
-  else if (existing.data?.builtin) notice = <EmptyState title={t('builtinLockedTitle')}>{t('builtinLockedBody')}</EmptyState>;
+  else if (name !== undefined && existing.isPending) {
+    notice = (
+      <div aria-hidden className="flex flex-col gap-3 px-6 py-5">
+        {['w-1/2', 'w-full', 'w-3/4', 'w-full'].map((width, index) => (
+          <span key={index} className={`ui-skeleton h-4 ${width} rounded`} />
+        ))}
+      </div>
+    );
+  } else if (name !== undefined && existing.isError) {
+    const missing = existing.error instanceof ApiError && existing.error.status === 404;
+    notice = (
+      <EmptyState
+        tone="bad"
+        title={missing ? tc('drawer.notFoundTitle') : tc('list.loadFailed')}
+        action={missing ? <Button size="sm" onClick={onClose}>{tc('drawer.close')}</Button> : <Button size="sm" onClick={() => void existing.refetch()}>{tc('retry')}</Button>}
+      >
+        {missing ? tc('drawer.notFoundBody') : existing.error.message}
+      </EmptyState>
+    );
+  } else if (existing.data?.source === 'builtin') {
+    notice = <EmptyState title={tc('readonlyTitle')}>{tc('readonlyBody')}</EmptyState>;
+  }
+
+  const editDisplayTitle = existing.data ? existing.data.display_title || existing.data.title || existing.data.name : '';
 
   return (
     <Drawer
       open={open} onClose={close} width="w-[min(960px,100vw)]"
-      title={id === undefined ? t('newTitle') : existing.data ? t('editTitle', { name: existing.data.name }) : ' '}
+      title={name === undefined ? t('newTitle') : existing.data ? t('editTitle', { name: editDisplayTitle }) : ' '}
       footer={ready && (
         <>
           {state.error && <p role="alert" className="ui-reveal min-w-0 truncate text-[13px] text-bad">{state.error}</p>}
@@ -251,7 +339,7 @@ export function SkillEditor({ id, open, categories, onClose, onSaved }: {
       {notice}
       {ready && (
         <SkillForm
-          key={existing.data?.id ?? 'new'} skill={existing.data} categories={categories} formID={formID}
+          key={existing.data?.name ?? 'new'} skill={existing.data} categories={categories} formID={formID}
           onDirty={setDirty} onPending={setState} onSaved={onSaved}
         />
       )}

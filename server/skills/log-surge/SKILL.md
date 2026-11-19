@@ -1,11 +1,14 @@
 ---
-name: 日志突增分析
+name: log-surge
 description: "日志量或错误日志突然增多时，找出是哪个服务、哪类信息，以及它从什么时候开始。"
-category: 日志
-tools: [log_stats, log_overview, log_samples, get_service_overview, query_promql, query_traces, get_trace, query_incidents, search_knowledge]
-i18n:
-  zh-TW: {name: 日誌量突增分析, description: "日誌量或錯誤日誌突然增加時，找出涉及的服務、訊息類型和開始時間。"}
-  en: {name: Log volume surge, description: "Find the services, message types, and onset time behind a jump in log volume or error logs."}
+metadata:
+  category: "日志"
+  description.en: "Find the services, message types, and onset time behind a jump in log volume or error logs."
+  description.zh-TW: "日誌量或錯誤日誌突然增加時，找出涉及的服務、訊息類型和開始時間。"
+  picus-tools: "log_stats log_overview log_samples get_service_overview query_promql query_traces get_trace query_incidents search_knowledge"
+  title: "日志突增分析"
+  title.en: "Log volume surge"
+  title.zh-TW: "日誌量突增分析"
 ---
 ## 适用场景
 日志存储增长异常、错误日志告警，或发现某段时间日志量明显高于平时。

@@ -1,11 +1,14 @@
 ---
-name: 数据库连接数打满
+name: db-connections
 description: "出现 Too many connections 或连接池耗尽时，找出谁占满了连接、为什么没有释放。"
-category: 数据库
-tools: [query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_devices, search_knowledge]
-i18n:
-  zh-TW: {name: 資料庫連線數達上限, description: "出現 Too many connections 或連線池耗盡時，調查哪些用戶端持有連線及可能原因。"}
-  en: {name: Database connection exhaustion, description: "Investigate which clients hold connections and why when the database or connection pool runs out of capacity."}
+metadata:
+  category: "数据库"
+  description.en: "Investigate which clients hold connections and why when the database or connection pool runs out of capacity."
+  description.zh-TW: "出現 Too many connections 或連線池耗盡時，調查哪些用戶端持有連線及可能原因。"
+  picus-tools: "query_promql log_overview log_samples query_logql query_traces get_trace query_devices search_knowledge"
+  title: "数据库连接数打满"
+  title.en: "Database connection exhaustion"
+  title.zh-TW: "資料庫連線數達上限"
 ---
 ## 适用场景
 应用报「Too many connections」、连接超时，或数据库连接数接近上限并持续不降。

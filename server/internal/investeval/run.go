@@ -20,7 +20,6 @@ import (
 	"picus/internal/llm"
 	"picus/internal/rcaeval"
 	"picus/internal/sitenotes"
-	"picus/internal/skills"
 )
 
 // Options say how the questions are asked.
@@ -36,6 +35,8 @@ type Options struct {
 	Limits agent.Limits
 	// SiteNotes are the site notes every question is asked with (sitenotes.Section of them); "" for none.
 	SiteNotes string
+	// Skills are the skills the investigation may load; nil runs without any.
+	Skills agent.Source
 	// Concurrency is how many questions run at once; at least 1.
 	Concurrency int
 	// ToolConcurrency is how many read-only calls of one turn run at once (application.yaml
@@ -197,15 +198,15 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	}
 	defer env.close()
 
-	skillSource, err := skills.Builtin()
-	if err != nil {
-		r.Error = err.Error()
-		return r
-	}
-	skillTools, skillNotes, err := skillSource.Tools(ctx)
-	if err != nil {
-		r.Error = err.Error()
-		return r
+	var skillTools []agent.Tool
+	var skillNotes string
+	if o.Skills != nil {
+		var err error
+		skillTools, skillNotes, err = o.Skills.Tools(ctx)
+		if err != nil {
+			r.Error = err.Error()
+			return r
+		}
 	}
 
 	engine := agent.NewMemory(log)
@@ -363,9 +364,8 @@ func firstLine(s string, limit int) string {
 	return s
 }
 
-// withSkills adds the built-in skills' tools to those of the environment. A tool the environment also
-// has (a recording that called load_skill) answers what it recorded; what it did not record, the
-// built-in skills answer.
+// withSkills adds the configured skills' tools to those of the environment. If the environment recorded
+// a call to load_skill, its recording takes precedence. The configured skills answer unrecorded calls.
 func withSkills(tools, skillTools []agent.Tool) []agent.Tool {
 	out := slices.Clone(tools)
 	for _, st := range skillTools {
@@ -374,12 +374,12 @@ func withSkills(tools, skillTools []agent.Tool) []agent.Tool {
 			out = append(out, st)
 			continue
 		}
-		recorded, builtin := out[i].Run, st.Run
+		recorded, configured := out[i].Run, st.Run
 		st.Run = func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
 			res, err := recorded(ctx, user, args)
 			var ue *agent.UserError
 			if errors.As(err, &ue) && strings.HasPrefix(ue.Message, MsgUnrecorded) {
-				return builtin(ctx, user, args)
+				return configured(ctx, user, args)
 			}
 			return res, err
 		}

@@ -1,11 +1,14 @@
 ---
-name: 发布后健康检查
+name: post-release-check
 description: "服务发布或变更之后，对比前后的错误率、延迟和新增错误，判断这次发布是否健康。"
-category: 发布
-tools: [get_service_overview, query_promql, log_overview, log_samples, query_traces, get_trace, query_incidents, search_knowledge]
-i18n:
-  zh-TW: {name: 發布後健康檢查, description: "比較服務發布或變更前後的錯誤率、延遲和新出現的錯誤。"}
-  en: {name: Post-release health check, description: "Compare error rate, latency, and new errors before and after a service release or change."}
+metadata:
+  category: "发布"
+  description.en: "Compare error rate, latency, and new errors before and after a service release or change."
+  description.zh-TW: "比較服務發布或變更前後的錯誤率、延遲和新出現的錯誤。"
+  picus-tools: "get_service_overview query_promql log_overview log_samples query_traces get_trace query_incidents search_knowledge"
+  title: "发布后健康检查"
+  title.en: "Post-release health check"
+  title.zh-TW: "發布後健康檢查"
 ---
 ## 适用场景
 服务刚发布、升级或改过配置，需要检查是否引入错误率、延迟或新报错的回退。服务、环境和发布时间由变更记录或人确认。时间不明确时只看现状，发布前后差异需要人确认。

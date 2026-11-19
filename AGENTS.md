@@ -18,6 +18,7 @@
 | `web/src/styles.css` | 设计 token，全站唯一一份，取值来自原型 |
 | `deploy/` | 一键栈：`compose.yaml`、`Dockerfile` 和各组件配置；`install.sh` 一键安装，见 docs/部署.md |
 | `docs/蓝图.md`、`docs/原型/` | 产品蓝图与界面原型 |
+| `server/skills` | 内置排查技能：一个技能一个目录（`SKILL.md`），随镜像发布，写法见 docs/技能编写.md |
 | `tools/gate.sh` | 合并前门禁 |
 | `tools/release.sh` | 出发布包（`dist/`），用法见 docs/部署.md |
 

@@ -1,11 +1,14 @@
 ---
-name: 容器资源与 OOM
+name: container-resources
 description: "容器或 Pod 被 OOM 杀掉、CPU 被限流、内存接近上限、可写层或文件描述符不断增长时，用容器指标找出是谁、从何时开始、离上限多远。"
-category: 容器
-tools: [get_metric_capabilities, query_promql, query_kube, get_restarts, query_devices, log_overview, query_incidents, search_knowledge]
-i18n:
-  zh-TW: {name: 容器資源與 OOM, description: "容器或 Pod 遭 OOM 終止、CPU 被限流、記憶體接近上限或磁碟與檔案描述符持續增加時，找出是哪個容器、從何時開始、離上限多遠。"}
-  en: {name: Container resources and OOM, description: "Find which container was OOM-killed, CPU-throttled, near its memory limit, or growing on disk or file descriptors, since when, and how close to its limit."}
+metadata:
+  category: "容器"
+  description.en: "Find which container was OOM-killed, CPU-throttled, near its memory limit, or growing on disk or file descriptors, since when, and how close to its limit."
+  description.zh-TW: "容器或 Pod 遭 OOM 終止、CPU 被限流、記憶體接近上限或磁碟與檔案描述符持續增加時，找出是哪個容器、從何時開始、離上限多遠。"
+  picus-tools: "get_metric_capabilities query_promql query_kube get_restarts query_devices log_overview query_incidents search_knowledge"
+  title: "容器资源与 OOM"
+  title.en: "Container resources and OOM"
+  title.zh-TW: "容器資源與 OOM"
 ---
 ## 适用场景
 容器或 Pod 退出码 137、OOMKilled、反复重启，服务变慢怀疑 CPU 被限流，或容器内存、可写层、文件描述符持续上涨。

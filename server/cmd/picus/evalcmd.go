@@ -28,20 +28,21 @@ import (
 	"picus/internal/llm"
 	"picus/internal/redact"
 	"picus/internal/sitenotes"
+	"picus/internal/skills"
 )
 
 // evalCommand evaluates investigations end to end (package investeval). It is part of this binary,
 // not a separate one, so that an investigation can be exported where the platform runs, with its
 // configuration, and a site that installs offline gets it with the platform:
 //
-//	picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型> [--effort E] [--out 目录] [--concurrency N]
+//	picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型> [--effort E] [--out 目录] [--concurrency N] [--skills 目录]
 //	picus eval export <调查报告ID> --out <目录> [--config 文件]
 //	picus eval compare <结果A> <结果B>
 //	picus eval rescore <结果目录> [--out 目录]
 func evalCommand(args []string, stdout, stderr io.Writer) int {
 	usage := func() int {
 		fmt.Fprintln(stderr, `用法：
-  picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型名> [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名]
+  picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型名> [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名] [--skills 目录]
   picus eval export <调查报告ID> --out <目录> [--config 文件]
   picus eval compare <结果A> <结果B>
   picus eval rescore <结果目录> [--out 目录]`)
@@ -109,6 +110,7 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	baseline := flags.String("baseline", "", "与这个已有结果对比，写进汇总")
 	judgeName := flags.String("judge", "", "可选：用这个模型给报告文字打分（默认不评）")
 	history := flags.Bool("history", false, "给仿真题加一条相似的历史：有根因的题加一份确认过的同类案例，无故障的题加一份被驳回的误判；用于对比历史案例的作用")
+	skillsDir := flags.String("skills", "", "技能目录；不写时用当前目录下的 skills（在仓库的 server/ 里运行时），没有就用内置目录")
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径；存在时取其中 agent.verdicts 的结论化阈值和 agent.tool_concurrency")
 	positional, err := parseInterleaved(flags, args)
 	if err != nil {
@@ -154,6 +156,17 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		o.ToolConcurrency = cfg.Agent.ToolConcurrency
 	} else if !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(stderr, "读配置文件 %s 失败，结论化阈值和工具并发用默认值：%v\n", *path, err)
+	}
+	if *skillsDir == "" {
+		if info, err := os.Stat("skills"); err == nil && info.IsDir() {
+			*skillsDir = "skills"
+		} else {
+			*skillsDir = config.Defaults().Skills.BuiltinDir
+		}
+	}
+	if o.Skills, err = skills.Static(skills.Dir{Path: *skillsDir, Source: skills.SourceBuiltin}); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	if o.Model, o.ContextWindow, err = evalModel(*modelName, *provider, *baseURL, *keyEnv, log); err != nil {
 		fmt.Fprintln(stderr, err)
