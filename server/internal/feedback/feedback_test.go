@@ -487,7 +487,7 @@ func TestReportFeedback(t *testing.T) {
 	for _, row := range []struct {
 		into              *int64
 		status, rootCause string
-	}{{&report, "pending", "orders-worker 磁盘写满"}, {&inconclusive, "inconclusive", ""}} {
+	}{{&report, "awaiting_review", "orders-worker 磁盘写满"}, {&inconclusive, "inconclusive", ""}} {
 		if err := e.pool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, root_cause, object) VALUES ($1, 'manual', $2, $3, 'orders-worker') RETURNING id`,
 			incidentID, row.status, row.rootCause).Scan(row.into); err != nil {
 			t.Fatal(err)

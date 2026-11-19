@@ -16,16 +16,17 @@ import (
 	"picus/internal/agenttools"
 )
 
-// Report statuses.
+// Report statuses. A report that reached a conclusion is awaiting review: the conclusion is a
+// candidate until a person confirms or rejects it.
 const (
-	StatusQueued        = "queued"
-	StatusInvestigating = "investigating"
-	StatusPending       = "pending"
-	StatusConfirmed     = "confirmed"
-	StatusRejected      = "rejected"
-	StatusInconclusive  = "inconclusive"
-	StatusFailed        = "failed"
-	StatusSkipped       = "skipped"
+	StatusQueued         = "queued"
+	StatusInvestigating  = "investigating"
+	StatusAwaitingReview = "awaiting_review"
+	StatusConfirmed      = "confirmed"
+	StatusRejected       = "rejected"
+	StatusInconclusive   = "inconclusive"
+	StatusFailed         = "failed"
+	StatusSkipped        = "skipped"
 )
 
 // Report is one investigation of an incident, as the API returns it.
@@ -788,9 +789,9 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 		out.evidence = append(out.evidence, evidenceOf(byRef, e.Ref, e.Finding))
 	}
 	if in.Conclusion == conclusionRootCause {
-		out.status, out.rootCause = StatusPending, in.RootCause
+		out.status, out.rootCause = StatusAwaitingReview, in.RootCause
 	} else if in.Conclusion == conclusionNoFault {
-		out.status, out.noFault = StatusPending, in.NoFault
+		out.status, out.noFault = StatusAwaitingReview, in.NoFault
 		out.rootCause, out.object, out.candidate, out.agreement = "", "", "", ""
 	} else {
 		out.status, out.reasonCode, out.reason = StatusInconclusive, "model_inconclusive", "模型判断证据不足以确定根因"

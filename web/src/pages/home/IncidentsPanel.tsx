@@ -9,9 +9,9 @@ import type { ActiveIncident, FindingStatus, HomeIncidents } from './api';
 import { Dot, HomePanel, PanelError, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
 
 const findingTone: Record<FindingStatus, Tone> = {
-  queued: 'info', investigating: 'info', pending: 'accent', confirmed: 'ok', rejected: 'neutral', inconclusive: 'neutral', failed: 'neutral', skipped: 'neutral',
+  queued: 'info', investigating: 'info', awaiting_review: 'accent', confirmed: 'ok', rejected: 'neutral', inconclusive: 'neutral', failed: 'neutral', skipped: 'neutral',
 };
-const findingText: Partial<Record<FindingStatus, string>> = { queued: 'text-info', investigating: 'text-info', pending: 'text-accent-text', confirmed: 'text-ok' };
+const findingText: Partial<Record<FindingStatus, string>> = { queued: 'text-info', investigating: 'text-info', awaiting_review: 'text-accent-text', confirmed: 'text-ok' };
 
 /** An investigation that was never started says nothing worth a line. */
 const shown = (incident: ActiveIncident) => !!incident.finding && incident.finding.status !== 'skipped';

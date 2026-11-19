@@ -341,7 +341,7 @@ func TestReportRejectedForItsJudgmentsKeepsItsConclusion(t *testing.T) {
 	x := alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", unique("billing"), "severity", "warning")
 	a := alert(t, "HostDown", now, false, "host", unique("node"), "severity", "critical")
 	report := settled(t, a)
-	if report.Status != StatusPending || report.RootCause != "api 内存耗尽被 OOMKilled" ||
+	if report.Status != StatusAwaitingReview || report.RootCause != "api 内存耗尽被 OOMKilled" ||
 		!slices.ContainsFunc(report.Gaps, func(g string) bool { return strings.Contains(g, "关联告警评估未完成") }) {
 		t.Fatalf("report = %+v", report)
 	}

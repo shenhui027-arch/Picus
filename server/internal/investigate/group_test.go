@@ -441,11 +441,11 @@ func TestSeenMembersAndLooked(t *testing.T) {
 		t.Fatalf("seen: %v", seen)
 	}
 	started := time.Now()
-	r := Report{Status: StatusPending, StartedAt: &started, ReasonParams: map[string]any{paramSeen: []any{1.0, 7.0}}}
+	r := Report{Status: StatusAwaitingReview, StartedAt: &started, ReasonParams: map[string]any{paramSeen: []any{1.0, 7.0}}}
 	if !looked(r, incidents.GroupMember{Incident: incidents.Incident{ID: 7}}) || looked(r, incidents.GroupMember{Incident: incidents.Incident{ID: 2}}) {
 		t.Fatal("looked by the recorded members")
 	}
-	old := Report{Status: StatusPending, StartedAt: &started}
+	old := Report{Status: StatusAwaitingReview, StartedAt: &started}
 	if looked(old, incidents.GroupMember{JoinedAt: started.Add(time.Second)}) || !looked(old, incidents.GroupMember{JoinedAt: started.Add(-time.Second)}) {
 		t.Fatal("looked by time for a report without the record")
 	}

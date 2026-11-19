@@ -32,7 +32,7 @@ export interface Asset {
   stale?: boolean;
 }
 
-export type FindingStatus = 'queued' | 'investigating' | 'pending' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
+export type FindingStatus = 'queued' | 'investigating' | 'awaiting_review' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
 
 export interface ActiveIncident extends Incident {
   /** no_fault is set instead of root_cause when the report found the alert reflects no fault. */

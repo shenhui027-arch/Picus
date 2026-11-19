@@ -5,7 +5,7 @@
     "queued": "排队中",
     "retrying": "排队重试中",
     "investigating": "调查中",
-    "pending": "待确认",
+    "awaiting_review": "待确认",
     "confirmed": "已确认",
     "rejected": "已否定",
     "inconclusive": "未能得出结论",

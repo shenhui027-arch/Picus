@@ -86,7 +86,7 @@ function SteerBox({ reportId }: { reportId: number }) {
 const statusTone: Record<ReportStatus, Tone> = {
   queued: 'info',
   investigating: 'info',
-  pending: 'warn',
+  awaiting_review: 'warn',
   confirmed: 'ok',
   rejected: 'neutral',
   inconclusive: 'warn',
@@ -98,7 +98,7 @@ type FrameTone = 'ok' | 'neutral' | 'warn' | 'bad';
 const frameTone: Record<ReportStatus, FrameTone> = {
   queued: 'neutral',
   investigating: 'neutral',
-  pending: 'ok',
+  awaiting_review: 'ok',
   confirmed: 'ok',
   rejected: 'neutral',
   inconclusive: 'warn',
@@ -490,8 +490,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const gaps = report.gaps ?? [];
   const startedAt = report.started_at ?? report.created_at;
   const finishedAt = report.finished_at ?? report.created_at;
-  const hasRootCause = (status === 'pending' || status === 'confirmed' || status === 'rejected') && report.root_cause !== '';
-  const complete = status === 'pending' || status === 'confirmed' || status === 'rejected';
+  const hasRootCause = (status === 'awaiting_review' || status === 'confirmed' || status === 'rejected') && report.root_cause !== '';
+  const complete = status === 'awaiting_review' || status === 'confirmed' || status === 'rejected';
   const noFault = complete ? report.no_fault ?? '' : '';
   const ran = !active && status !== 'skipped';
   const absolute = (iso: string) => formatClock(iso, timezone, true);
@@ -544,7 +544,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         {(complete || status === 'inconclusive') && <ReportFeedback reportId={report.id} />}
         {canOperate && (
           <span className={`flex flex-wrap items-center gap-2 ${ran ? '' : 'ml-auto'}`}>
-            {status === 'pending' && (
+            {status === 'awaiting_review' && (
               <>
                 <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>{t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}</Button>
                 <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>{t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}</Button>
@@ -556,7 +556,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
       </header>
 
       <div className="flex flex-col gap-3.5 px-4 pb-4 pt-3.5">
-        {reviewing && status === 'pending' && (
+        {reviewing && status === 'awaiting_review' && (
           <ReviewForm
             title={reviewing === 'confirm' ? t('review.confirmPrompt') : t(noFault ? 'review.rejectNoFaultPrompt' : 'review.rejectPrompt')}
             confirmLabel={reviewing === 'confirm' ? t('review.confirmSubmit') : t('review.rejectSubmit')}

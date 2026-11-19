@@ -161,7 +161,7 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, final ...json.R
 func judgeConclusion(t Truth, r investigate.Report) Score {
 	sc := Score{Scored: true}
 	switch r.Status {
-	case investigate.StatusPending, investigate.StatusConfirmed, investigate.StatusRejected:
+	case investigate.StatusAwaitingReview, investigate.StatusConfirmed, investigate.StatusRejected:
 		sc.Conclusion = "root_cause"
 		if strings.TrimSpace(r.NoFault) != "" {
 			sc.Conclusion = "no_fault"

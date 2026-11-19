@@ -107,7 +107,7 @@ func TestSettleNoFault(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
-	if out.status != StatusPending || out.noFault == "" || out.rootCause != "" || out.object != "" || out.candidate != "" {
+	if out.status != StatusAwaitingReview || out.noFault == "" || out.rootCause != "" || out.object != "" || out.candidate != "" {
 		t.Errorf("outcome %+v", out)
 	}
 	if out.agreement != "" || out.topObject != "db-a" {

@@ -20,7 +20,7 @@ func TestStepsArePagedAndEvidenceStaysReachable(t *testing.T) {
 		submit(conclusionRootCause, "api 内存耗尽", "E1", "E3"),
 	))
 	report := settled(t, fire(t, "critical"))
-	if report.Status != StatusPending || len(report.Evidence) != 2 {
+	if report.Status != StatusAwaitingReview || len(report.Evidence) != 2 {
 		t.Fatalf("report = %+v", report)
 	}
 	type page struct {

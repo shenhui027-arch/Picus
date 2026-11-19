@@ -32,7 +32,7 @@ func TestPurgeKeepsTheReportAndWhatItPointsAt(t *testing.T) {
 	if old.Agreement != AgreementNoCandidates {
 		t.Errorf("a root cause without candidates stored agreement %q", old.Agreement)
 	}
-	if old.Status != StatusPending || recent.Status != StatusPending || len(old.Evidence) == 0 {
+	if old.Status != StatusAwaitingReview || recent.Status != StatusAwaitingReview || len(old.Evidence) == 0 {
 		t.Fatalf("reports: %+v / %+v", old, recent)
 	}
 
@@ -109,7 +109,7 @@ func TestReportKeepsTheComparedCandidate(t *testing.T) {
 		}}}
 	testModule.toolbox = agent.Toolbox{fakeTools, ranked}
 	r := settled(t, fire(t, "critical"))
-	if r.Status != StatusPending || r.Agreement != AgreementLower || r.TopObject != "order-api" || r.Object != "mysql-orders" {
+	if r.Status != StatusAwaitingReview || r.Agreement != AgreementLower || r.TopObject != "order-api" || r.Object != "mysql-orders" {
 		t.Fatalf("report: %s %q %q %q (%s)", r.Status, r.Agreement, r.TopObject, r.Object, r.Reason)
 	}
 	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/incident/%d", r.IncidentID), nil)

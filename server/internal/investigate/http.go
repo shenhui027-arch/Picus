@@ -357,7 +357,7 @@ func (m *Module) startManual(ctx context.Context, user auth.User, incidentID int
 	return report, tx.Commit(ctx)
 }
 
-// review confirms or rejects the root cause of a pending report.
+// review confirms or rejects the conclusion of a report awaiting review.
 func (m *Module) review(w http.ResponseWriter, r *http.Request, user auth.User, status, action string) {
 	id, ok := idParam(w, r.PathValue("id"), "investigate.report_not_found", "报告不存在")
 	if !ok {
@@ -394,11 +394,11 @@ func (m *Module) setReview(ctx context.Context, user auth.User, id int64, status
 		return Report{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
-	// The row lock of the UPDATE makes a second review wait and then find the report no longer pending.
+	// The row lock makes a second review wait and then find the report no longer awaiting review.
 	report, err := scanReport(tx.QueryRow(ctx,
 		`UPDATE investigation_reports
 		    SET status = $2, reviewed_by = $3, reviewed_by_name = $4, reviewed_at = now(), review_note = $5
-		  WHERE id = $1 AND status = 'pending' RETURNING `+reportColumns,
+		  WHERE id = $1 AND status = 'awaiting_review' RETURNING `+reportColumns,
 		id, status, user.Username, user.DisplayName, note))
 	if errors.Is(err, errNotFound) {
 		if _, err := getReport(ctx, tx, id); err != nil {

@@ -35,7 +35,7 @@ func TestRetryCause(t *testing.T) {
 		{outcome{status: StatusFailed, reasonCode: "cancelled"}, true, causeInterrupted},
 		{outcome{status: StatusFailed, reasonCode: "cancelled"}, false, ""},
 		{outcome{status: StatusInconclusive, reasonCode: "model_inconclusive"}, false, ""},
-		{outcome{status: StatusPending}, false, ""},
+		{outcome{status: StatusAwaitingReview}, false, ""},
 	}
 	for _, c := range cases {
 		if got := retryCause(c.o, c.stopping); got != c.want {
@@ -116,9 +116,9 @@ func TestInconclusiveIsNotRetried(t *testing.T) {
 func TestHourlyBudgetCountsRetriedAndFailedOnce(t *testing.T) {
 	setup(t, nil)
 	if _, err := testPool.Exec(context.Background(), `INSERT INTO investigation_reports (incident_id, trigger, status, model_retries, reason_code) VALUES
-		(1, 'auto', 'inconclusive', 0, ''), (2, 'auto', 'pending', 0, ''), (3, 'auto', 'skipped', 0, 'storm'),
-		(4, 'auto', 'failed', 0, 'llm.key_rejected'), (5, 'auto', 'queued', 1, 'retry_scheduled'), (6, 'auto', 'pending', 2, ''),
-		(7, 'manual', 'pending', 0, ''), (8, 'auto', 'investigating', 0, ''), (9, 'auto', 'failed', 2, 'llm.rate_limited'),
+		(1, 'auto', 'inconclusive', 0, ''), (2, 'auto', 'awaiting_review', 0, ''), (3, 'auto', 'skipped', 0, 'storm'),
+		(4, 'auto', 'failed', 0, 'llm.key_rejected'), (5, 'auto', 'queued', 1, 'retry_scheduled'), (6, 'auto', 'awaiting_review', 2, ''),
+		(7, 'manual', 'awaiting_review', 0, ''), (8, 'auto', 'investigating', 0, ''), (9, 'auto', 'failed', 2, 'llm.rate_limited'),
 		(10, 'auto', 'failed', 0, 'no_model'), (11, 'auto', 'failed', 0, 'incident_unreadable'),
 		(12, 'auto', 'skipped', 1, 'incident_over'), (13, 'auto', 'failed', 1, 'incident_unreadable')`); err != nil {
 		t.Fatal(err)

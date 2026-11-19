@@ -44,7 +44,7 @@ func TestReviewKeepsCases(t *testing.T) {
 	incidentID := fire(t, "P3") // P3 is not investigated automatically
 	var id int64
 	if err := testPool.QueryRow(context.Background(), `INSERT INTO investigation_reports (incident_id, trigger, status, root_cause, object, evidence)
-		VALUES ($1, 'manual', 'pending', 'db-main 连接耗尽', 'db-main', '[{"ref":"E2","tool":"query_promql","finding":"db-main 连接数到顶"}]') RETURNING id`, incidentID).Scan(&id); err != nil {
+		VALUES ($1, 'manual', 'awaiting_review', 'db-main 连接耗尽', 'db-main', '[{"ref":"E2","tool":"query_promql","finding":"db-main 连接数到顶"}]') RETURNING id`, incidentID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	path := func(action string) string { return fmt.Sprintf("/api/v1/investigations/%d/%s", id, action) }
@@ -70,7 +70,7 @@ func TestReviewKeepsCases(t *testing.T) {
 		t.Fatalf("viewer undo: %d", status)
 	}
 	status, body := api(t, "operator", "POST", path("unreview"), nil)
-	if r := decode[Report](t, body); status != http.StatusOK || r.Status != StatusPending || r.ReviewedAt != nil || r.ReviewNote != "" {
+	if r := decode[Report](t, body); status != http.StatusOK || r.Status != StatusAwaitingReview || r.ReviewedAt != nil || r.ReviewNote != "" {
 		t.Fatalf("undo: %d %+v", status, r)
 	}
 	if status, _ := api(t, "operator", "POST", path("unreview"), nil); status != http.StatusConflict {
@@ -158,7 +158,7 @@ func TestNewestConfirmationKeepsTheCase(t *testing.T) {
 	seed := func() int64 {
 		var id int64
 		if err := testPool.QueryRow(context.Background(), `INSERT INTO investigation_reports (incident_id, trigger, status, root_cause, object)
-			VALUES ($1, 'manual', 'pending', 'db-main 连接耗尽', 'db-main') RETURNING id`, incidentID).Scan(&id); err != nil {
+			VALUES ($1, 'manual', 'awaiting_review', 'db-main 连接耗尽', 'db-main') RETURNING id`, incidentID).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return id
