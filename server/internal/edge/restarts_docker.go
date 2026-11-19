@@ -64,7 +64,8 @@ type dockerEvent struct {
 type containerTrack struct {
 	record   edgeproto.RestartRecord
 	died     bool
-	reported bool // the down-only record has been emitted
+	reported bool      // the down-only record has been emitted
+	stopped  time.Time // when the stop came, for the die that may follow it
 }
 
 // containerMachine turns container events into records. Pure: times come from the events.
@@ -125,6 +126,11 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 			}
 		case !at.After(*t.record.DownAt):
 			return edgeproto.RestartRecord{}, false
+		case ev.Action == "die" && !t.stopped.IsZero() && at.Sub(t.stopped) <= containerDieAfterStop:
+			// The die of a reported stop, come after it: its exit code is the stop's.
+			if t.record.ExitCode != nil && attrs["exitCode"] == strconv.Itoa(*t.record.ExitCode) {
+				return edgeproto.RestartRecord{}, false
+			}
 		case ev.Action != "start":
 			// A new exit can arrive after a missed start.
 			t = nil
@@ -152,7 +158,9 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 		r.Reason = edgeproto.ReasonOOMKill
 	case "die":
 		t.died = true
-		r.DownAt = &at
+		if !t.reported {
+			r.DownAt = &at
+		}
 		if attrs["oomKilled"] == "true" {
 			r.Reason = edgeproto.ReasonOOMKill
 		}
@@ -164,7 +172,7 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 		}
 	case "stop":
 		r.Trigger = edgeproto.TriggerManual
-		t.reported = true
+		t.reported, t.stopped = true, at
 	case "start":
 		delete(m.tracks, id)
 		r.UpAt = &at
@@ -182,6 +190,9 @@ func (m *containerMachine) feed(ev dockerEvent, backfill bool) (edgeproto.Restar
 	}
 	if ev.Action == "stop" || ev.Action == "start" {
 		r.Name, r.Image = attrs["name"], attrs["image"]
+		return *r, true
+	}
+	if ev.Action == "die" && t.reported && r.ExitCode != nil {
 		return *r, true
 	}
 	return edgeproto.RestartRecord{}, false
@@ -597,6 +608,8 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 					stop()
 				} else if r.UpAt != nil {
 					m.settle(&r, nil, time.Time{})
+				} else if ev.Action == "stop" && !backfill && !replaying && r.ExitCode == nil {
+					m.stoppedExit(ctx, client, &r)
 				}
 				rememberOwner(r.Object)
 				l.add(r)
@@ -773,4 +786,32 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			timer.Reset(containerCountEvery)
 		}
 	}
+}
+
+// containerDieAfterStop is how long after a stop its die may still come (Docker can send kill, stop, die).
+const containerDieAfterStop = 5 * time.Second
+
+// stoppedExit fills in the exit code of a stop reported before its die (Docker may send kill, stop,
+// die in that order) from the stopped container, when it is still the stop just seen.
+func (m *containerMachine) stoppedExit(ctx context.Context, client *http.Client, r *edgeproto.RestartRecord) {
+	inspectCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	var detail struct {
+		State struct {
+			Running    bool      `json:"Running"`
+			FinishedAt time.Time `json:"FinishedAt"`
+			ExitCode   *int      `json:"ExitCode"`
+		} `json:"State"`
+	}
+	if dockerGet(inspectCtx, client, "/containers/"+url.PathEscape(r.Object)+"/json", &detail) != nil ||
+		detail.State.Running {
+		return
+	}
+	// Only an exit between the going down and just after the stop is this stop's, not a later one's.
+	t := m.tracks[r.Object]
+	if t == nil || detail.State.FinishedAt.Before(r.DownAt.Add(-5*time.Second)) || detail.State.FinishedAt.After(t.stopped.Add(containerDieAfterStop)) {
+		return
+	}
+	r.ExitCode = detail.State.ExitCode
+	t.record.ExitCode = r.ExitCode
 }
