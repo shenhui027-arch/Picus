@@ -1,6 +1,6 @@
 import {
   Activity, BellPlus, BellRing, BookOpen, Boxes, CalendarCheck, FileSearch, GitBranch, Home, LineChart, ListTree, MessagesSquare, Network, Plug,
-  ScrollText, Settings, ShieldCheck, ShipWheel, SquareTerminal, Wrench, type LucideIcon,
+  ScrollText, Settings, ShieldAlert, ShieldCheck, ShipWheel, SquareTerminal, Wrench, type LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -63,6 +63,7 @@ export const navGroups: NavGroup[] = [
     key: 'daily',
     items: [
       { path: '/inspections', key: 'tasks', icon: CalendarCheck, milestone: 'M8' },
+      { path: '/security', key: 'security', icon: ShieldAlert },
       { path: '/approvals', key: 'approvals', icon: ShieldCheck, milestone: 'M8' },
     ],
   },

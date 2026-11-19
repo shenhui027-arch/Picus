@@ -1,0 +1,32 @@
+{
+  "ssh_empty_passwords": {
+    "title": "SSH 允許空口令登入",
+    "desc": "檢測 sshd 是否允許無口令帳戶直接登入；一旦存在空口令帳戶即可被免認證入侵。",
+    "fix": "在 sshd_config 中設定 PermitEmptyPasswords no，然後重新載入 sshd。"
+  },
+  "ssh_root_login": {
+    "title": "SSH 允許 root 直接登入",
+    "desc": "檢測 sshd 是否允許 root 直接遠端登入；開啟後暴力破解可直接針對最高權限帳戶，也難以區分操作人。",
+    "fix": "在 sshd_config 中設定 PermitRootLogin no（或 prohibit-password 只允許金鑰），改用普通帳戶登入後再提權。"
+  },
+  "ssh_password_auth": {
+    "title": "SSH 開啟口令認證",
+    "desc": "檢測 sshd 是否啟用口令或互動式口令認證；開啟口令認證會使主機暴露於弱口令撞庫與暴力猜測。",
+    "fix": "確認所有帳戶都已配置金鑰後，在 sshd_config 中設定 PasswordAuthentication no 和 KbdInteractiveAuthentication no。"
+  },
+  "ssh_authorized_keys": {
+    "title": "SSH 授權公鑰變化",
+    "desc": "清點各帳戶 authorized_keys 中的公鑰並對比基線；攻擊者常通過寫入公鑰留下免密後門。",
+    "fix": "核對這把公鑰屬於誰、何時為何加入；不認識的立即從 authorized_keys 刪除並排查該帳戶的登入記錄。"
+  },
+  "ssh_bruteforce": {
+    "title": "SSH 暴力破解",
+    "desc": "從認證日誌檢測同一來源地址短時間內的大量失敗登入嘗試，提示正在遭受口令猜測攻擊。",
+    "fix": "在防火牆或 fail2ban 中封禁來源地址，限制 SSH 只對可信網段開放，並關閉口令認證。"
+  },
+  "ssh_login_after_failures": {
+    "title": "多次失敗後 SSH 登入成功",
+    "desc": "檢測同一來源地址連續多次認證失敗後成功登入，意味著口令猜測可能已經撞中。",
+    "fix": "立即核實這次登入是否本人所為；不是的話修改該帳戶口令、檢查新增公鑰與計劃任務，並從這台主機排查橫向移動。"
+  }
+}

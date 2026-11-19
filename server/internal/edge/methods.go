@@ -30,6 +30,8 @@ func DefaultMethods() map[string]Method {
 		},
 		edgeproto.MethodSNMPProbe: snmpProbe,
 		edgeproto.MethodSNMPWalk:  snmpWalk,
+		// security.scan reads fixed places only: the server chooses which checks, nothing else.
+		edgeproto.MethodSecurityScan: securityScan,
 	}
 }
 

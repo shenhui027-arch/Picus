@@ -1,0 +1,32 @@
+{
+  "ssh_empty_passwords": {
+    "title": "SSH permits empty passwords",
+    "desc": "Checks whether sshd allows accounts with empty passwords to sign in without authentication.",
+    "fix": "Set PermitEmptyPasswords no in sshd_config, then reload sshd."
+  },
+  "ssh_root_login": {
+    "title": "SSH permits direct root login",
+    "desc": "Checks whether sshd lets root sign in directly, exposing the superuser account to brute-force guesses and hiding who logged in.",
+    "fix": "Set PermitRootLogin no (or prohibit-password for keys only) in sshd_config, and escalate from an ordinary account."
+  },
+  "ssh_password_auth": {
+    "title": "SSH password authentication enabled",
+    "desc": "Checks whether sshd accepts password or keyboard-interactive authentication, which exposes accounts to password guessing.",
+    "fix": "After confirming every account has an SSH key, set PasswordAuthentication no and KbdInteractiveAuthentication no in sshd_config."
+  },
+  "ssh_authorized_keys": {
+    "title": "SSH authorized keys changed",
+    "desc": "Inventories authorized_keys across accounts against the baseline; unfamiliar keys often mark persistent backdoor access.",
+    "fix": "Verify who owns this key and why it was added; remove unrecognized keys from authorized_keys at once and audit recent logins."
+  },
+  "ssh_bruteforce": {
+    "title": "SSH brute-force attempts",
+    "desc": "Detects bursts of failed SSH logins from the same source address in authentication logs.",
+    "fix": "Block the source address in the firewall or fail2ban, restrict SSH to trusted networks, and disable password authentication."
+  },
+  "ssh_login_after_failures": {
+    "title": "SSH login succeeded after repeated failures",
+    "desc": "Detects a successful SSH login following repeated failures from the same address, indicating a password guess may have succeeded.",
+    "fix": "Verify immediately whether this login was legitimate; if not, rotate the password, check authorized keys and cron jobs, and investigate lateral movement."
+  }
+}

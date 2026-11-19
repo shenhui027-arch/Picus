@@ -73,6 +73,9 @@
       "tasks": {
         "label": "Inspections"
       },
+      "security": {
+        "label": "Host security"
+      },
       "approvals": {
         "label": "Approvals"
       },

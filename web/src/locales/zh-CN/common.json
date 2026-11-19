@@ -73,6 +73,9 @@
       "tasks": {
         "label": "巡检任务"
       },
+      "security": {
+        "label": "主机安全"
+      },
       "approvals": {
         "label": "审批"
       },

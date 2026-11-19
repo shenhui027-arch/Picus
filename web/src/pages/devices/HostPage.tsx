@@ -21,6 +21,7 @@ import { DeviceMetrics } from './HostMetrics';
 import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { HostWorkloads } from './HostWorkloads';
 import { RestartsPanel } from '../restarts/RestartsPanel';
+import { HostSecurityPanel } from '../security/HostSecurityPanel';
 import { RelatedIncidents } from './RelatedIncidents';
 import { DeviceStatus } from './status';
 
@@ -101,6 +102,7 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
           k[0] === 'devices' ||
           k[0] === 'assets' ||
           k[0] === 'restarts' ||
+          k[0] === 'host-security' ||
           (k[0] === 'telemetry' && !(reprobe && k[1] === 'capabilities')),
       }),
     ]);
@@ -144,6 +146,7 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
         <div className="flex min-w-0 flex-col gap-4">
           <RelatedIncidents path={`hosts/${device.id}`} scope="host" />
           <RestartsPanel scope={{ deviceIds: [device.id] }} />
+          <HostSecurityPanel deviceId={device.id} online={device.status === 'online'} />
           <ChangesPanel query={changes} hint={t('changes.hint')} here={here} />
           <section aria-label={t('detail.host')} className={`${card} flex flex-col gap-3.5 p-4`}>
             <UsageSection device={device} now={now} timezone={timezone} />

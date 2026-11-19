@@ -234,7 +234,8 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 			`{"action":"get","resource":"pod","namespace":"a","name":"b"}`,
 			`{"action":"logs","namespace":"a","name":"b","container":"c","tail":10,"previous":true}`,
 		},
-		"get_restarts": {`{"host":"a","name":"nginx","abnormal_only":true,"lookback_minutes":60}`, `{"object":"systemd/1/a.service","node_id":3,"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"get_restarts":      {`{"host":"a","name":"nginx","abnormal_only":true,"lookback_minutes":60}`, `{"object":"systemd/1/a.service","node_id":3,"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"get_host_security": {`{"host":"a","status":"all","level":"high","rule":"ssh_authorized_keys","category":"security"}`},
 	}
 	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
 		var schema struct {
@@ -274,6 +275,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
 		symbolDefs: ok(`{"items":[],"total":0}`), symbolRefs: ok(`{"items":[],"total":0,"files":0}`),
 		"GET /api/v1/restarts":               ok(`{"items":[],"total":0,"coverage":{"state":"unknown","missing":[]}}`),
+		"GET /api/v1/host-security/findings": ok(`{"items":[],"total":0}`),
+		"GET /api/v1/host-security/rules":    ok(`{"enabled":true,"items":[]}`),
 		"GET /api/v1/telemetry/capabilities": ok(`{"source":"prom","objects":[],"hosts":[]}`),
 	}
 	all[knowledgeReadRoute] = ok(`{"document":{"id":7,"title":"处置步骤","updated_at":"2026-11-13T02:00:00Z"},"section":1,"content":"核对指标","section_runes":4}`)
@@ -298,8 +301,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
-	if len(seen) != 13 { // similar_incidents reads the incident, then searches
-		t.Fatalf("%d calls reached the modules, want 13", len(seen))
+	if len(seen) != 15 { // similar_incidents reads the incident, then searches
+		t.Fatalf("%d calls reached the modules, want 15", len(seen))
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {

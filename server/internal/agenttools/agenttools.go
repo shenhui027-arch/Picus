@@ -79,6 +79,7 @@ func BuiltinWith(api http.Handler, topology Topology, now func() time.Time, verd
 		t.getTopology(),
 		t.queryKube(),
 		t.getRestarts(),
+		t.getHostSecurity(),
 	}
 }
 

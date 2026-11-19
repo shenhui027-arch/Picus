@@ -257,5 +257,17 @@
   },
   "audit": {
     "invalid_offset": "The page offset must be a whole number of zero or more"
+  },
+  "host_security": {
+    "not_found": "This record does not exist",
+    "not_open": "This finding has already been handled",
+    "not_closed": "Only accepted or ignored findings can be reopened",
+    "not_accepted": "Only accepted or ignored baseline entries can be revoked",
+    "offline": "The device is offline and cannot be scanned right now",
+    "disabled": "Host security monitoring is disabled",
+    "running": "This task is already running; wait for the current scan to finish",
+    "bad_rule": "Includes an unknown rule or one covered by an alert rule",
+    "bad_task": "Invalid scan task settings; check the name, schedule, hosts and rules",
+    "bad_query": "Invalid query parameters"
   }
 }
