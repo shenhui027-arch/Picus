@@ -1,12 +1,17 @@
 package investigate
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"picus/internal/agent"
 	"picus/internal/incidents"
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
 )
 
 // A follow-up for a member that joined later starts from the report it follows: it is told that
@@ -30,5 +35,46 @@ func TestLightFollowupStartsFromThePreviousReport(t *testing.T) {
 	}
 	if lightFollowup("primary_changed") {
 		t.Fatal("a changed primary is investigated afresh")
+	}
+}
+
+// A member that joins after a report with evidence is followed up from that report: the follow-up is
+// told its findings and does not look the group over again.
+func TestLateJoinerFollowUpStartsFromTheReport(t *testing.T) {
+	var mu sync.Mutex
+	var followup *llm.Request
+	cluster := unique("main-db")
+	db := func(n int) string { return fmt.Sprintf("db-%d.%s:5432", n, cluster) }
+	ref := regexp.MustCompile(`^\[(E\d+)\] 工具 query_promql`)
+	model := llmtest.NewFunc(func(_ int, req llm.Request) llmtest.Step {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.Contains(req.Messages[0].Text, "补充调查") {
+			if followup == nil {
+				followup = &req
+			}
+			return gapsOnly(db(2))
+		}
+		if last := req.Messages[len(req.Messages)-1]; last.Role == llm.RoleTool {
+			if m := ref.FindStringSubmatch(last.Text); m != nil {
+				return submit(conclusionInconclusive, "", m[1])
+			}
+		}
+		return call("query_promql", map[string]any{})
+	})
+	setup(t, model)
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "InstanceDown", now, false, "instance", db(1), "replicaset", cluster, "namespace", "data", "severity", "critical")
+	if first := settled(t, a); len(first.Evidence) == 0 {
+		t.Fatalf("first report has no evidence: %+v", first)
+	}
+	alert(t, "RoleChanged", now.Add(2*time.Second), false, "instance", db(2), "replicaset", cluster, "namespace", "data")
+	if r := settled(t, a); r.Trigger != triggerFollowup {
+		t.Fatalf("follow-up: %+v", r)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if followup == nil || !strings.Contains(followup.Messages[0].Text, "上一份报告的依据") || strings.Contains(followup.Messages[0].Text, "[E1] 工具 log_overview") {
+		t.Fatalf("follow-up was not told the report it follows: %+v", followup)
 	}
 }
