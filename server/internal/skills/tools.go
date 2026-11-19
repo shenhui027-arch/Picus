@@ -15,6 +15,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/skilltool"
 )
 
 const (
@@ -35,7 +36,7 @@ const loadSkillSchema = `{
 
 const loadSkillDescription = "加载一个技能的全文。技能是针对一类问题写好的排查方法（适用场景、步骤、判断依据、后续建议），清单在系统提示词的「可用技能」里。" +
 	"何时用：觉得某个技能和当前问题相关时，先加载它，再参考里面的只读步骤。" +
-	"参数：name 是清单里的技能名称。返回技能的说明、建议使用的工具和正文；加载技能不会增加可用的工具，步骤里要用的仍是你已有的工具。" +
+	"参数：name 是清单里的技能名称。返回技能的说明、建议使用的工具和正文；技能自带的只读工具列在返回里，用 run_skill_tool 调用；其余步骤用你已有的工具。" +
 	"要阅读附带文件，把清单里的相对路径作为 file 参数传入。"
 
 // Static loads skills once as a tool source with every skill enabled and no database.
@@ -55,8 +56,15 @@ func Static(dirs ...Dir) (agent.Source, error) {
 
 func (c catalog) Tools(context.Context) ([]agent.Tool, string, error) {
 	tools, note := skillTools(c, nil, func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
-		return loadSkill(ctx, c, nil, raw, nil)
+		return loadSkill(ctx, c, nil, nil, raw, true, nil)
 	})
+	// Without devices nothing can run: the definition is there so that a replayed recording of a
+	// call is answered under the tool's real description, and any other call is told why not.
+	if len(tools) != 0 && slices.ContainsFunc(slices.Collect(maps.Values(c.skills)), func(e entry) bool { return len(e.Tools) != 0 }) {
+		tools = append(tools, runSkillToolDefinition(tools[0].Resident, func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{}, &agent.UserError{Message: "不适用：这次运行没有接入主机，不能执行技能工具。请用指标和日志继续。"}
+		}))
+	}
 	return tools, note, nil
 }
 
@@ -68,6 +76,24 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 		return nil, "", fmt.Errorf("list enabled skills: %w", err)
 	}
 	tools, note := skillTools(c, states, m.runLoadSkill)
+	if len(tools) == 0 || !m.toolsEnabled || m.hosts == nil {
+		return tools, note, nil
+	}
+	toolStates, err := m.toolStates(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("list enabled skill tools: %w", err)
+	}
+	for name, e := range c.skills {
+		if !stateOf(states, name).Enabled {
+			continue
+		}
+		for _, t := range e.Tools {
+			s, recorded := toolStates[e.source+"/"+name+"/"+t.Name]
+			if enabled, _ := toolEnabled(e.source, t, s, recorded); enabled {
+				return append(tools, m.skillToolRunner(tools[0].Resident)), note, nil
+			}
+		}
+	}
 	return tools, note, nil
 }
 
@@ -139,10 +165,14 @@ func (m *Module) runLoadSkill(ctx context.Context, _ auth.User, raw json.RawMess
 	if err != nil {
 		return agent.ToolResult{}, fmt.Errorf("find skill: %w", err)
 	}
-	return loadSkill(ctx, m.snapshot(), states, raw, m.countUse)
+	return loadSkill(ctx, m.snapshot(), states, m.toolStates, raw, m.toolsEnabled && m.hosts != nil,
+		func(ctx context.Context, name string) {
+			m.countUse(ctx, name)
+			m.rememberLoaded(ctx, name)
+		})
 }
 
-func loadSkill(ctx context.Context, c catalog, states map[string]state, raw json.RawMessage, count func(context.Context, string)) (agent.ToolResult, error) {
+func loadSkill(ctx context.Context, c catalog, states map[string]state, readToolStates func(context.Context) (map[string]toolState, error), raw json.RawMessage, showTools bool, count func(context.Context, string)) (agent.ToolResult, error) {
 	var args struct {
 		Name string  `json:"name"`
 		File *string `json:"file"`
@@ -158,22 +188,51 @@ func loadSkill(ctx context.Context, c catalog, states map[string]state, raw json
 	}
 	if args.File != nil {
 		file := path.Clean(*args.File)
-		content, err := readAttachment(e, file)
+		if len(e.Files) == 0 {
+			return agent.ToolResult{}, &agent.UserError{Message: "这个技能没有附带文件。"}
+		}
+		if !slices.Contains(e.Files, file) {
+			return agent.ToolResult{}, &agent.UserError{Message: "找不到这个附带文件。可用文件有：" + strings.Join(e.Files, "、") + "。"}
+		}
+		content, err := readAttachment(e.path, file, maxReadBytes)
 		if err != nil {
 			return agent.ToolResult{}, err
+		}
+		if len(content) > maxReadBytes {
+			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("技能附带文件不能超过 %d KB。", maxReadBytes>>10)}
+		}
+		if !utf8.Valid(content) {
+			return agent.ToolResult{}, &agent.UserError{Message: "技能附带文件不是 UTF-8 文本。"}
 		}
 		return agent.ToolResult{
 			Content: fmt.Sprintf("技能：%s\n文件：%s\n\n%s", name, file, content),
 			Summary: "读取技能文件：" + file,
 		}, nil
 	}
+	var enabledTools []declaredTool
+	if showTools && len(e.Tools) != 0 {
+		var toolStates map[string]toolState
+		if readToolStates != nil {
+			var err error
+			toolStates, err = readToolStates(ctx)
+			if err != nil {
+				return agent.ToolResult{}, fmt.Errorf("list enabled skill tools: %w", err)
+			}
+		}
+		for _, t := range e.Tools {
+			s, recorded := toolStates[e.source+"/"+name+"/"+t.Name]
+			if enabled, _ := toolEnabled(e.source, t, s, recorded); enabled {
+				enabledTools = append(enabledTools, t)
+			}
+		}
+	}
 	if count != nil {
 		count(ctx, name)
 	}
-	return agent.ToolResult{Content: renderForModel(e), Summary: "加载技能：" + name}, nil
+	return agent.ToolResult{Content: renderForModel(e, enabledTools), Summary: "加载技能：" + name}, nil
 }
 
-func renderForModel(e entry) string {
+func renderForModel(e entry, tools []declaredTool) string {
 	var out strings.Builder
 	name := e.Meta.Name
 	fmt.Fprintf(&out, "技能：%s", name)
@@ -185,54 +244,73 @@ func renderForModel(e entry) string {
 		fmt.Fprintf(&out, "建议使用的工具：%s（只是建议，实际可用的工具以本次运行的工具表为准）\n", strings.Join(tools, "、"))
 	}
 	if len(e.Files) > 0 {
-		fmt.Fprintf(&out, "附带文件：%s（需要时用 load_skill 的 file 参数读取；脚本只能阅读，不会被执行）\n", strings.Join(e.Files, "、"))
+		fmt.Fprintf(&out, "附带文件：%s（需要时用 load_skill 的 file 参数读取）\n", strings.Join(e.Files, "、"))
+	}
+	if len(tools) > 0 {
+		out.WriteString("自带工具（只读，在目标主机上执行；用 run_skill_tool 调用，skill 填本技能名）：\n")
+		for _, t := range tools {
+			fmt.Fprintf(&out, "- %s：%s\n  %s\n", t.Name, oneLine(t.Description), toolParamLine(t.Params))
+		}
 	}
 	out.WriteString("\n")
 	out.WriteString(e.Body)
 	return out.String()
 }
 
-func readAttachment(e entry, file string) (string, error) {
-	if !slices.Contains(e.Files, file) {
-		if len(e.Files) == 0 {
-			return "", &agent.UserError{Message: "这个技能没有附带文件。"}
-		}
-		return "", &agent.UserError{Message: "找不到这个附带文件。可用文件有：" + strings.Join(e.Files, "、") + "。"}
+func toolParamLine(params []skilltool.Param) string {
+	if len(params) == 0 {
+		return "参数：无"
 	}
+	var out strings.Builder
+	out.WriteString("参数：")
+	for i, p := range params {
+		if i > 0 {
+			out.WriteString("；")
+		}
+		fmt.Fprintf(&out, "%s（%s", p.Name, p.Type)
+		if p.Required {
+			out.WriteString("，必填")
+		}
+		switch p.Type {
+		case skilltool.TypeInt:
+			fmt.Fprintf(&out, "，%d–%d", p.Min, p.Max)
+		case skilltool.TypeEnum:
+			fmt.Fprintf(&out, "，取值 %s", strings.Join(p.Values, "|"))
+		}
+		if p.Default != "" {
+			fmt.Fprintf(&out, "，默认 %s", oneLine(p.Default))
+		}
+		fmt.Fprintf(&out, "）%s", oneLine(p.Description))
+	}
+	return out.String()
+}
+
+// readAttachment returns up to limit+1 bytes so the caller can detect a file over its limit.
+func readAttachment(dir, file string, limit int) ([]byte, error) {
 	unreadable := &agent.UserError{Message: "读不到技能附带文件「" + file + "」。"}
-	root, err := os.OpenRoot(e.path)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", unreadable
+		return nil, unreadable
 	}
 	defer root.Close()
 	rel := filepath.FromSlash(file)
 	info, err := root.Stat(rel)
 	if err != nil {
-		return "", unreadable
+		return nil, unreadable
 	}
 	if !info.Mode().IsRegular() {
-		return "", &agent.UserError{Message: "技能附带文件不是普通文件。"}
-	}
-	tooLarge := &agent.UserError{Message: fmt.Sprintf("技能附带文件不能超过 %d KB。", maxReadBytes>>10)}
-	if info.Size() > maxReadBytes {
-		return "", tooLarge
+		return nil, &agent.UserError{Message: "技能附带文件不是普通文件。"}
 	}
 	f, err := root.Open(rel)
 	if err != nil {
-		return "", unreadable
+		return nil, unreadable
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxReadBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
-		return "", unreadable
+		return nil, unreadable
 	}
-	if len(data) > maxReadBytes {
-		return "", tooLarge
-	}
-	if !utf8.Valid(data) {
-		return "", &agent.UserError{Message: "技能附带文件不是 UTF-8 文本。"}
-	}
-	return string(data), nil
+	return data, nil
 }
 
 // notAvailable tells the model which skills it may ask for instead.

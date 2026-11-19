@@ -3,6 +3,8 @@ package edge
 import (
 	"errors"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -44,7 +46,7 @@ func (o *outcomes) fail(name, state, reason, detail string) {
 
 // capabilities overlays actual failures on the owner's grants and existing host checks.
 // info is the container runtime as this facts report found it, so both say the same.
-func (a *Agent) capabilities(info ContainerInfo) []edgeproto.Capability {
+func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolScope) []edgeproto.Capability {
 	h := theHost()
 	capability := func(name string, granted bool) edgeproto.Capability {
 		if !granted {
@@ -90,6 +92,38 @@ func (a *Agent) capabilities(info ContainerInfo) []edgeproto.Capability {
 			container.State, container.Reason, container.Detail = edgeproto.StateDegraded, edgeproto.ReasonTemporaryFailure, info.Err.Error()
 		}
 	}
+	var skillScope *edgeproto.SkillToolScope
+	if len(scopes) != 0 {
+		skillScope = scopes[0]
+	} else {
+		runner := skillToolRunner{cfg: a.SkillTools}
+		skillScope = runner.scope()
+	}
+	tools := capability(edgeproto.CapSkillTool, skillScope.Enabled)
+	scripts := capability(edgeproto.CapSkillScripts, skillScope.Enabled && skillScope.Scripts)
+	canIsolateTools := tools.Granted && skillCanIsolateTool()
+	for _, c := range []*edgeproto.Capability{&tools, &scripts} {
+		if !c.Granted {
+			continue
+		}
+		switch {
+		case runtime.GOOS != "linux":
+			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, edgeproto.ReasonNotApplicable, "unsupported_platform"
+		case !canIsolateTools:
+			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, "Edge 缺少 CAP_SETUID、CAP_SETGID、CAP_KILL，不能以独立用户执行技能工具"
+		}
+	}
+	if tools.State == edgeproto.StateOK && skillScope.ConnectionsError != "" {
+		tools.State, tools.Reason, tools.Detail = edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, skillScope.ConnectionsError
+	}
+	if scripts.State == edgeproto.StateOK {
+		if _, _, err := lookSkillProgram([]string{"sh"}); errors.Is(err, exec.ErrNotFound) {
+			scripts.State, scripts.Reason, scripts.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "interpreter_not_found: sh"
+		} else if err != nil {
+			scripts.State, scripts.Reason, scripts.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, err.Error()
+		}
+	}
+
 	restartSystemd := capability(edgeproto.CapRestartsSystemd, true)
 	restartContainer := capability(edgeproto.CapRestartsContainers, a.Containers.Enabled)
 
@@ -119,7 +153,7 @@ func (a *Agent) capabilities(info ContainerInfo) []edgeproto.Capability {
 
 	all := []edgeproto.Capability{
 		terminal, upload, download, action, inspect, kube, container,
-		restartSystemd, restartContainer, restartProcess, lldp, topologyProcess,
+		restartSystemd, restartContainer, restartProcess, lldp, topologyProcess, tools, scripts,
 	}
 	a.outcomes.mu.Lock()
 	defer a.outcomes.mu.Unlock()

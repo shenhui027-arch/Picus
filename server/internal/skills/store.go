@@ -155,7 +155,7 @@ func (m *Module) create(ctx context.Context, user auth.User, in Input) (string, 
 	in.apply(&meta)
 	meta.Name, meta.Description = in.Name, in.Description
 	data := renderSkill(meta, in.Instructions)
-	if _, findings := m.checker.Check(in.Name, data, nil); hasErrors(findings) {
+	if _, findings := m.checker.Check(in.Name, data, nil, nil); hasErrors(findings) {
 		return "", &invalidError{findings}
 	}
 	if m.elsewhere(in.Name) {
@@ -205,7 +205,17 @@ func (m *Module) update(ctx context.Context, user auth.User, name string, in Inp
 	in.apply(&meta)
 	meta.Name, meta.Description = in.Name, in.Description
 	data := renderSkill(meta, in.Instructions)
-	if _, findings := m.checker.Check(in.Name, data, e.Files); hasErrors(findings) {
+	info, err := os.Stat(e.path)
+	if err != nil {
+		return "", err
+	}
+	files, err := listSkillFiles(e.path, info, maxPackageFiles-1)
+	if err != nil {
+		return "", err
+	}
+	if _, findings := m.checker.Check(in.Name, data, files, func(file string) ([]byte, error) {
+		return readAttachment(e.path, file, maxToolsFileBytes)
+	}); hasErrors(findings) {
 		return "", &invalidError{findings}
 	}
 	dest := filepath.Join(filepath.Dir(e.path), in.Name)
@@ -265,11 +275,16 @@ func (m *Module) remove(ctx context.Context, user auth.User, name string) error 
 	if err != nil {
 		return err
 	}
-	// The built-in skill a user one stood in for shows again, and keeps the state of the name.
-	if !e.overrides {
-		if err := deleteState(ctx, m.pool, name); err != nil {
-			return errors.Join(err, os.Rename(trash, e.path))
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		// A restored built-in keeps the skill's state, but the deleted tools lose their decisions.
+		if e.overrides {
+			_, err := tx.Exec(ctx, `DELETE FROM skill_tool_state WHERE skill = $1 AND source = 'user'`, name)
+			return err
 		}
+		return deleteState(ctx, tx, name)
+	})
+	if err != nil {
+		return errors.Join(err, os.Rename(trash, e.path))
 	}
 	return errors.Join(os.RemoveAll(trash), m.auditAndReload(ctx, user, "skills.delete", name))
 }
@@ -312,7 +327,8 @@ func (m *Module) copySkill(ctx context.Context, user auth.User, name string) (st
 	}
 	meta.Metadata[metaTitle] = meta.Title("") + "（副本）"
 	meta.Name = newName
-	staged, err := stageSkill(dir, renderSkill(meta, e.Body))
+	data := renderSkill(meta, e.Body)
+	staged, err := stageSkill(dir, data)
 	if err != nil {
 		return "", err
 	}
@@ -335,6 +351,11 @@ func (m *Module) copySkill(ctx context.Context, user auth.User, name string) (st
 		if err := copyAttachment(root, rel, filepath.Join(staged, rel)); err != nil {
 			return "", err
 		}
+	}
+	if _, findings := m.checker.Check(newName, data, files, func(file string) ([]byte, error) {
+		return readAttachment(staged, file, maxToolsFileBytes)
+	}); hasErrors(findings) {
+		return "", &invalidError{findings}
 	}
 	if err := m.place(staged, newName, false); err != nil {
 		return "", err
@@ -371,12 +392,12 @@ func (m *Module) upload(ctx context.Context, user auth.User, data []byte, overwr
 		return "", nil, err
 	}
 	defer os.RemoveAll(staged)
-	files, findings, err := unpack(data, staged)
+	files, zipFindings, err := unpack(data, staged)
 	if err != nil {
 		return "", nil, err
 	}
-	if len(findings) != 0 {
-		return "", nil, &invalidError{findings}
+	if files == nil && len(zipFindings) != 0 {
+		return "", nil, &invalidError{zipFindings}
 	}
 	skillData, err := os.ReadFile(filepath.Join(staged, skillFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -385,11 +406,16 @@ func (m *Module) upload(ctx context.Context, user auth.User, data []byte, overwr
 		return "", nil, err
 	}
 	files = slices.DeleteFunc(files, func(file string) bool { return file == skillFile })
-	pkg, _ := m.checker.Check("", skillData, files)
-	name := pkg.Meta.Name
-	_, findings = m.checker.Check(name, skillData, files)
+	meta, _, _, _ := parseSkill(skillData)
+	name := meta.Name
+	_, findings := m.checker.Check(name, skillData, files, func(file string) ([]byte, error) {
+		return readAttachment(staged, file, maxToolsFileBytes)
+	})
 	if hasErrors(findings) {
 		return "", nil, &invalidError{findings}
+	}
+	if len(zipFindings) != 0 {
+		return "", nil, &invalidError{zipFindings}
 	}
 	old := m.snapshot().skills[name]
 	if old.source == SourceBuiltin || old.overrides {

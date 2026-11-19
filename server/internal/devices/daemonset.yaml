@@ -82,6 +82,12 @@ spec:
             - name: PICUS_EDGE_CONTAINER_SOCKET
               value: {{.Socket}}
 {{- end}}
+            # Skill tools and scripts are separate opt-ins. Scripts also require skill tools.
+            # When enabling them, append "SETUID", "SETGID", "KILL" to securityContext.capabilities.add below.
+            - name: PICUS_EDGE_ALLOW_SKILL_TOOLS
+              value: "false"
+            - name: PICUS_EDGE_ALLOW_SKILL_SCRIPTS
+              value: "false"
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: false

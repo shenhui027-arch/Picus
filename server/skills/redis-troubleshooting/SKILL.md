@@ -33,6 +33,14 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
    - 查 `redis_latest_fork_usec`（微秒）。日志查 `Background saving started`、`Can't save in background: fork`、`Asynchronous AOF fsync is taking too long`。已确认主机时用 `query_devices(name=<主机>)` 看内存快照和采样时间。
 9. 用 `search_knowledge(query=<现象或原文错误>)` 找已知案例。对齐每个实例的状态变化、日志首现及调用方影响，按相邻样本界定起点。状态样本有缺口时写明时间精度和覆盖范围。
 
+## 自带工具
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填实例所在的主机（跑在容器里时再给 `container`；一台主机上有多个实例时用 `connection` 指定）：
+- 指标显示慢命令增多，要知道是哪条命令、哪个客户端：用 `slowlog`。
+- 连接数打满或输出缓冲占内存，要找出是哪个客户端：用 `client_list`。
+- 没有接 redis_exporter，或要核对实例自己此刻的主从角色、链路状态、持久化结果：用 `info`，`section` 传 `replication`、`persistence`、`memory` 等。
+
+工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读；慢日志和连接列表里可能带业务键名，报告里只引用定位问题需要的部分。
+
 ## 判断依据
 - 用量接近 `maxmemory` 是线索。有 `redis_mem_not_counted_for_eviction_bytes` 时，从 `redis_memory_used_bytes` 扣除这部分再比上限。用客户端 `OOM command not allowed` 原文确认拒写。淘汰速率为零时，查 `redis_instance_info` 的 `maxmemory_policy`，区分 `noeviction` 与 `volatile-*` 下缺少可淘汰的 TTL 键。缺标签时写明策略待确认。`volatile-*` 下仍有 TTL 键时，写明具体淘汰条件待确认。
 - 贴顶且淘汰增多、命中率下降时，结合调用方回源增加判断淘汰引发的缓存未命中。RSS 显著高于已用内存提示碎片或其他 RSS 开销，结合分配器碎片率验证。

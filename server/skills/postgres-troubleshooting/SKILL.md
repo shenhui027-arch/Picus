@@ -35,6 +35,14 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
    - 查 `pg_stat_user_tables_n_dead_tup` 对照 `pg_stat_user_tables_n_live_tup`，按表看 `pg_stat_user_tables_last_autovacuum`、`pg_stat_user_tables_autovacuum_count`，对照 `pg_database_size_bytes` 的走势及长事务。
    - 用 `count by (__name__) ({__name__=~"pg_database_wraparound_.*"})` 发现事务号年龄指标，如 `pg_database_wraparound_age_datfrozenxid`。旧名带 `_seconds` 时仍按事务号个数解读。日志查 `automatic vacuum of table`、`oldest xmin is far in the past`、`must be vacuumed within`。
 
+## 自带工具
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填实例所在的主机（跑在容器里时再给 `container`；一台主机上有多个实例时用 `connection` 指定）：
+- 连接数或活跃会话数上升，要知道此刻是哪些语句在跑、有没有 idle in transaction 的长事务：用 `activity`。
+- 锁等待或死锁上升，要知道是谁挡住了谁：用 `lock_waits`，再用 `activity` 看 `blocked_by` 里的会话。
+- 复制延迟升高，要知道是哪个备库落后、慢在写入、刷盘还是回放：在主库上用 `replication`。
+
+工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读，结束会话等处置交给人；语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+
 ## 判断依据
 - 等锁会话增加，且一个 `idle in transaction` 或长时间 `active` 的事务在等锁开始前已持续增长时，用持锁 PID、`application_name`、`usename` 和拓扑定位客户端。证据吻合时，报告的根因对象只写持锁事务的来源服务或任务的名称（不带数据库实例、会话号），数据库实例写在根因描述里作为受影响位置。缺持锁 PID 或客户端映射时，写明缺项，归因待确认。
 - 死锁计数上升且出现 `deadlock detected` 时，按日志里的语句对定位死锁；只有锁超时或缺死锁证据时，记录已证实的等待及缺少的计数或日志。

@@ -651,6 +651,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == FileHelperCommand {
 		os.Exit(RunFileHelper(os.Stdin, os.Stdout))
 	}
+	// The skill tool tests start this binary as the Edge starts its tool helper.
+	if len(os.Args) > 4 && os.Args[1] == ToolExecCommand && os.Args[2] == "--" {
+		os.Exit(RunToolExec(os.Args[3:]))
+	}
 	if err := ClearInheritableCaps(); err != nil {
 		fmt.Fprintln(os.Stderr, "ClearInheritableCaps:", err)
 	}

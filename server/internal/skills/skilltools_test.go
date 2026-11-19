@@ -1,0 +1,294 @@
+package skills
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+)
+
+const scriptToolYAML = `version: 1
+tools:
+  - name: queue_depth
+    title: 队列深度
+    description: 列出每个队列的消息数。指标只有总数时用。
+    component: rabbitmq
+    params:
+      - {name: vhost, type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", required: true}
+      - {name: limit, type: int, min: 1, max: 200, default: "50"}
+    script:
+      file: scripts/queue_depth.sh
+      interpreter: sh
+      args: ["{{vhost}}", "{{limit}}"]
+`
+
+const commandToolYAML = `version: 1
+tools:
+  - name: info
+    description: 返回 INFO 的一段。没有指标时用。
+    component: redis
+    normal_pattern: "^role:master$"
+    params:
+      - {name: section, type: enum, values: [replication, memory], required: true}
+    command:
+      programs: [redis-cli]
+      args: ["INFO", "{{section}}"]
+`
+
+func toolOf(t *testing.T, role, skill, tool string) SkillTool {
+	t.Helper()
+	got := do[Skill](t, 200, role, "GET", "/api/v1/skills/"+skill, nil)
+	i := slices.IndexFunc(got.SkillTools, func(st SkillTool) bool { return st.Name == tool })
+	if i < 0 {
+		t.Fatalf("%s has no tool %s: %+v", skill, tool, got.SkillTools)
+	}
+	return got.SkillTools[i]
+}
+
+func errorCode(raw []byte) string {
+	var p struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &p)
+	return p.Code
+}
+
+// A tool of a site's own skill runs only after an administrator has read and enabled exactly what
+// would run; a script the lint objects to cannot be enabled at all.
+func TestToolEnablingFollowsTheContent(t *testing.T) {
+	setup(t)
+	put(t, testUser, "mq-check/SKILL.md", skillMD("mq-check"))
+	put(t, testUser, "mq-check/tools.yaml", scriptToolYAML)
+	put(t, testUser, "mq-check/scripts/queue_depth.sh", "#!/bin/sh\nrabbitmqctl -q list_queues -p \"$1\" name messages | head -n \"$2\"\n")
+	reload(t)
+
+	tool := toolOf(t, "viewer", "mq-check", "queue_depth")
+	if tool.Enabled || tool.Stale || tool.Blocked || tool.Kind != "script" || len(tool.Hash) != 64 ||
+		!strings.Contains(tool.Content, "rabbitmqctl -q list_queues") {
+		t.Fatalf("a new tool of a user skill: %+v", tool)
+	}
+	path := "/api/v1/skills/mq-check/tools/queue_depth"
+	if status, _ := call(t, "operator", "PUT", path, map[string]any{"enabled": true, "hash": tool.Hash}); status != 403 {
+		t.Fatalf("an operator enabled a tool: %d", status)
+	}
+	if status, raw := call(t, "admin", "PUT", path, map[string]any{"enabled": true, "hash": strings.Repeat("0", 64)}); status != 409 || errorCode(raw) != "skills.tool_changed" {
+		t.Fatalf("enabling what was not read: %d %s", status, raw)
+	}
+	do[Skill](t, 200, "admin", "PUT", path, map[string]any{"enabled": true, "hash": tool.Hash})
+	if got := toolOf(t, "viewer", "mq-check", "queue_depth"); !got.Enabled || got.UpdatedBy == "" {
+		t.Fatalf("after enabling: %+v", got)
+	}
+	var audited int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'skills.tool_enable' AND target = 'mq-check/queue_depth'`).Scan(&audited); err != nil || audited != 1 {
+		t.Fatalf("audit entries of the enabling: %d %v", audited, err)
+	}
+
+	// The script changes: what was enabled is no longer what would run.
+	put(t, testUser, "mq-check/scripts/queue_depth.sh", "#!/bin/sh\nrabbitmqctl -q list_queues -p \"$1\" name messages consumers | head -n \"$2\"\n")
+	reload(t)
+	changed := toolOf(t, "viewer", "mq-check", "queue_depth")
+	if changed.Enabled || !changed.Stale || changed.Hash == tool.Hash {
+		t.Fatalf("after the script changed: %+v", changed)
+	}
+	if status, raw := call(t, "admin", "PUT", path, map[string]any{"enabled": true, "hash": tool.Hash}); status != 409 || errorCode(raw) != "skills.tool_changed" {
+		t.Fatalf("enabling with the old hash: %d %s", status, raw)
+	}
+
+	// A script that deletes a queue is shown with what the lint found, and stays off.
+	put(t, testUser, "mq-check/scripts/queue_depth.sh", "#!/bin/sh\nrabbitmqctl delete_queue \"$1\"\nrm -rf /var/lib/rabbitmq\n")
+	reload(t)
+	unsafe := toolOf(t, "viewer", "mq-check", "queue_depth")
+	if unsafe.Enabled || !unsafe.Blocked || len(unsafe.Checks) == 0 || unsafe.Checks[0].Rule != "file-remove" || unsafe.Checks[0].Line != 3 {
+		t.Fatalf("a script the lint objects to: %+v", unsafe)
+	}
+	if status, raw := call(t, "admin", "PUT", path, map[string]any{"enabled": true, "hash": unsafe.Hash}); status != 409 || errorCode(raw) != "skills.tool_unsafe" {
+		t.Fatalf("enabling a blocked tool: %d %s", status, raw)
+	}
+
+	// A command template outside the read-only policy is refused with the skill.
+	put(t, testUser, "bad-redis/SKILL.md", skillMD("bad-redis"))
+	put(t, testUser, "bad-redis/tools.yaml", strings.Replace(commandToolYAML, `["INFO", "{{section}}"]`, `["FLUSHALL"]`, 1))
+	reload(t)
+	if status, _ := call(t, "viewer", "GET", "/api/v1/skills/bad-redis", nil); status != 404 {
+		t.Fatalf("a skill with a writing command was loaded: %d", status)
+	}
+}
+
+// A built-in skill's tools are on as shipped; a user skill of the same name starts over.
+func TestBuiltinToolsAreOnAndKeptApart(t *testing.T) {
+	setup(t)
+	put(t, testBuiltin, "redis-check/SKILL.md", skillMD("redis-check"))
+	put(t, testBuiltin, "redis-check/tools.yaml", commandToolYAML)
+	reload(t)
+	shipped := toolOf(t, "viewer", "redis-check", "info")
+	if !shipped.Enabled || shipped.Kind != "command" || shipped.Component != "redis" {
+		t.Fatalf("a built-in tool: %+v", shipped)
+	}
+	path := "/api/v1/skills/redis-check/tools/info"
+	do[Skill](t, 200, "admin", "PUT", path, map[string]any{"enabled": false, "hash": shipped.Hash})
+
+	put(t, testUser, "redis-check/SKILL.md", skillMD("redis-check"))
+	put(t, testUser, "redis-check/tools.yaml", commandToolYAML)
+	reload(t)
+	own := toolOf(t, "viewer", "redis-check", "info")
+	if own.Enabled || own.Stale {
+		t.Fatalf("the overriding skill's tool took over the built-in one's state: %+v", own)
+	}
+	do[Skill](t, 200, "admin", "PUT", path, map[string]any{"enabled": true, "hash": own.Hash})
+	do[struct{}](t, 204, "admin", "DELETE", "/api/v1/skills/redis-check", nil)
+	if back := toolOf(t, "viewer", "redis-check", "info"); back.Enabled {
+		t.Fatalf("removing the override switched the built-in tool back on: %+v", back)
+	}
+}
+
+type fakeHosts struct {
+	host   devices.ToolHost
+	result edgeproto.SkillToolResult
+	err    error
+	calls  []edgeproto.SkillToolRunParams
+}
+
+func (f *fakeHosts) FindToolHost(_ context.Context, name string) (devices.ToolHost, error) {
+	if !strings.EqualFold(name, f.host.Name) {
+		return devices.ToolHost{}, devices.ErrNotFound
+	}
+	return f.host, nil
+}
+
+func (f *fakeHosts) Call(_ context.Context, _ int64, method string, params any) (json.RawMessage, error) {
+	if method != edgeproto.MethodSkillToolRun {
+		return nil, errors.New("unexpected method " + method)
+	}
+	f.calls = append(f.calls, params.(edgeproto.SkillToolRunParams))
+	if f.err != nil {
+		return nil, f.err
+	}
+	return json.Marshal(f.result)
+}
+
+// A call reaches the Edge only for a loaded skill, an enabled tool, valid arguments and a host that
+// can take it; every refusal says why, and what ran is kept.
+func TestRunSkillTool(t *testing.T) {
+	setup(t)
+	if _, err := testPool.Exec(context.Background(), `TRUNCATE skill_tool_runs`); err != nil {
+		t.Fatal(err)
+	}
+	put(t, testBuiltin, "redis-check/SKILL.md", skillMD("redis-check"))
+	put(t, testBuiltin, "redis-check/tools.yaml", commandToolYAML)
+	put(t, testUser, "mq-check/SKILL.md", skillMD("mq-check"))
+	put(t, testUser, "mq-check/tools.yaml", scriptToolYAML)
+	put(t, testUser, "mq-check/scripts/queue_depth.sh", "#!/bin/sh\nrabbitmqctl -q list_queues -p \"$1\" name messages | head -n \"$2\"\n")
+	reload(t)
+
+	hosts := &fakeHosts{
+		host: devices.ToolHost{ID: 7, Name: "node-1", Online: true, Features: []string{edgeproto.FeatureSkillTool},
+			SkillTools: &edgeproto.SkillToolScope{Enabled: true}},
+		result: edgeproto.SkillToolResult{Output: "role:slave\nmaster_link_status:down\n", DurationMS: 12, Program: "redis-cli", Address: "127.0.0.1:6379"},
+	}
+	testModule.hosts, testModule.toolsEnabled, testModule.maxToolCalls = hosts, true, 50
+	t.Cleanup(func() { testModule.hosts, testModule.toolsEnabled = nil, false })
+
+	ctx := agent.WithRunID(context.Background(), 4201)
+	tools, _, err := testModule.Tools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := func(name string) agent.Tool {
+		i := slices.IndexFunc(tools, func(tool agent.Tool) bool { return tool.Name == name })
+		if i < 0 {
+			t.Fatalf("no tool %s among %d", name, len(tools))
+		}
+		return tools[i]
+	}
+	user := auth.User{Username: "viewer", Role: "viewer"}
+	run := func(args map[string]any) (agent.ToolResult, error) {
+		raw, _ := json.Marshal(args)
+		return byName("run_skill_tool").Run(ctx, user, raw)
+	}
+	refused := func(name string, args map[string]any, want string) {
+		t.Helper()
+		before := len(hosts.calls)
+		_, err := run(args)
+		var userErr *agent.UserError
+		if !errors.As(err, &userErr) || !strings.Contains(userErr.Message, want) {
+			t.Errorf("%s: err = %v, want a UserError with %q", name, err, want)
+		}
+		if len(hosts.calls) != before {
+			t.Errorf("%s: the Edge was called", name)
+		}
+	}
+	info := map[string]any{"skill": "redis-check", "tool": "info", "host": "node-1", "args": map[string]any{"section": "replication"}}
+
+	refused("a skill not loaded in this run", info, "load_skill")
+	loaded, err := byName("load_skill").Run(ctx, user, json.RawMessage(`{"name":"redis-check"}`))
+	if err != nil || !strings.Contains(loaded.Content, "自带工具") || !strings.Contains(loaded.Content, "- info：") {
+		t.Fatalf("load_skill does not list the tool: %q %v", loaded.Content, err)
+	}
+	if _, err := byName("load_skill").Run(ctx, user, json.RawMessage(`{"name":"mq-check"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	refused("a tool that is not enabled", map[string]any{"skill": "mq-check", "tool": "queue_depth", "host": "node-1", "args": map[string]any{"vhost": "orders"}}, "还没有启用")
+	refused("an unknown tool", map[string]any{"skill": "redis-check", "tool": "flush", "host": "node-1"}, "info")
+	refused("a value outside the declaration", map[string]any{"skill": "redis-check", "tool": "info", "host": "node-1", "args": map[string]any{"section": "replication --eval x"}}, "section")
+	refused("an argument that was not declared", map[string]any{"skill": "redis-check", "tool": "info", "host": "node-1", "args": map[string]any{"section": "memory", "host": "10.0.0.9"}}, "host")
+	refused("an unknown host", map[string]any{"skill": "redis-check", "tool": "info", "host": "node-9", "args": map[string]any{"section": "memory"}}, "node-9")
+
+	// An Edge that predates skill tools is never asked.
+	hosts.host.Features = []string{edgeproto.FeatureInspect}
+	refused("an old Edge", info, "不支持")
+	hosts.host.Features = []string{edgeproto.FeatureSkillTool}
+	// The owner did not allow it: said so by the platform from facts, and by the Edge itself.
+	hosts.host.SkillTools = &edgeproto.SkillToolScope{}
+	refused("a host whose owner did not allow it", info, "--allow-skill-tools")
+	hosts.host.SkillTools = nil
+	hosts.err = &devices.EdgeError{Code: edgeproto.ReasonNotGranted, Message: "skill_tools_disabled"}
+	if _, err := run(info); err == nil || !strings.Contains(err.Error(), "未授权") {
+		t.Errorf("the Edge's own refusal: %v", err)
+	}
+	hosts.err = &devices.EdgeError{Code: edgeproto.ReasonMissingDependency, Message: "program_not_found: redis-cli"}
+	if _, err := run(info); err == nil || !strings.Contains(err.Error(), "不适用") {
+		t.Errorf("a host without the program: %v", err)
+	}
+	hosts.err = nil
+	hosts.host.SkillTools = &edgeproto.SkillToolScope{Enabled: true}
+
+	result, err := run(info)
+	if err != nil || !strings.Contains(result.Content, "master_link_status:down") || !strings.Contains(result.Content, "node-1") || result.Conclusion != "" {
+		t.Fatalf("a call that found something: %+v %v", result, err)
+	}
+	sent := hosts.calls[len(hosts.calls)-1]
+	if sent.Skill != "redis-check" || sent.Tool.Name != "info" || sent.Hash != sent.Tool.Hash(nil) || sent.Script != "" {
+		t.Fatalf("what was sent to the Edge: %+v", sent)
+	}
+
+	// Output that says all is well is given to the model as one sentence.
+	hosts.result.Output = "role:master\n"
+	result, err = run(info)
+	if err != nil || result.Conclusion == "" || !strings.Contains(result.Conclusion, "node-1") {
+		t.Fatalf("a call that found nothing wrong: %+v %v", result, err)
+	}
+	testModule.maxToolCalls = 1 // every attempt of the run counts, the refused ones too
+	refused("more calls than a run may make", info, "上限")
+
+	var runs, okRuns, audited int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*), count(*) FILTER (WHERE status = 'ok') FROM skill_tool_runs WHERE skill = 'redis-check' AND tool = 'info' AND host = 'node-1'`).Scan(&runs, &okRuns); err != nil || okRuns != 2 || runs < 4 {
+		t.Fatalf("kept runs: %d, ok %d, %v", runs, okRuns, err)
+	}
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'skills.tool_run' AND target = 'redis-check/info'`).Scan(&audited); err != nil || audited != runs {
+		t.Fatalf("audit entries: %d for %d runs, %v", audited, runs, err)
+	}
+	listed := do[struct {
+		Items []map[string]any `json:"items"`
+	}](t, 200, "viewer", "GET", "/api/v1/skills/redis-check/tools/info/runs", nil)
+	if len(listed.Items) != runs || listed.Items[0]["status"] != "ok" || listed.Items[0]["host"] != "node-1" {
+		t.Fatalf("the runs as the console lists them: %+v", listed.Items)
+	}
+}

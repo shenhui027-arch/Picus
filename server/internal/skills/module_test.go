@@ -33,7 +33,7 @@ func setup(t *testing.T) {
 			}
 		}
 	}
-	for _, sql := range []string{`TRUNCATE skill_state`, `DELETE FROM audit_log WHERE action LIKE 'skills.%'`} {
+	for _, sql := range []string{`TRUNCATE skill_state`, `TRUNCATE skill_tool_state`, `DELETE FROM audit_log WHERE action LIKE 'skills.%'`} {
 		if _, err := testPool.Exec(context.Background(), sql); err != nil {
 			t.Fatal(err)
 		}
@@ -310,7 +310,7 @@ func TestUploadAndDownload(t *testing.T) {
 
 	status, _, ok := upload("", pack("nginx-5xx", "第一版"))
 	if status != 201 || ok.Skill.Name != "nginx-5xx" || ok.Skill.Source != SourceUser || !slices.Equal(ok.Skill.Files, []string{"scripts/check.sh"}) ||
-		!slices.Equal(rulesOf(ok.Findings, LevelWarning), []string{"scripts-not-executed"}) {
+		!slices.Equal(rulesOf(ok.Findings, LevelWarning), []string{"scripts-unreferenced"}) {
 		t.Fatalf("upload: %d %+v", status, ok)
 	}
 
@@ -436,13 +436,13 @@ func TestStatic(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools, note, err := source.Tools(context.Background())
-	if err != nil || len(tools) != 1 || !strings.Contains(note, "- mysql-replication：") {
+	if err != nil || len(tools) != 2 || tools[1].Name != "run_skill_tool" || !strings.Contains(note, "- mysql-replication：") {
 		t.Fatalf("tools = %+v, note = %q, err = %v", tools, note, err)
 	}
 	for _, name := range []string{"mysql-replication", "MySQL 复制排查"} {
 		raw, _ := json.Marshal(map[string]string{"name": name})
 		result, err := tools[0].Run(context.Background(), auth.User{Role: "viewer"}, raw)
-		if err != nil || !strings.Contains(result.Content, "## 判断依据") {
+		if err != nil || !strings.Contains(result.Content, "## 判断依据") || !strings.Contains(result.Content, "- replica_status：") {
 			t.Fatalf("load %q = %q %v", name, result.Content, err)
 		}
 	}

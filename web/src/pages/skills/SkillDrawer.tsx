@@ -9,6 +9,7 @@ import { useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { downloadSkill, useSkill, useSkillAction, type Skill } from './api';
 import { FindingList, SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
+import { SkillTools } from './SkillTools';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -194,6 +195,7 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
               <ToolTags tools={data.tools} />
             </section>
           )}
+          <SkillTools key={scopeKey} skill={data} isAdmin={isAdmin} />
           <AttachedFiles files={data.files} />
           {data.findings && data.findings.length > 0 && <FindingList findings={data.findings} />}
           <section className="flex flex-col gap-2 border-t border-panel-2 pt-5">

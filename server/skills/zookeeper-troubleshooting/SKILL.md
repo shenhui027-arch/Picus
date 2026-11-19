@@ -13,7 +13,7 @@ metadata:
 ## 适用场景
 告警或用户反馈 ZooKeeper 节点不可达、集群失去多数或发生选举、请求延迟升高、未完成请求堆积、连接数或 watch 数或 znode 数异常增长，或者 Kafka、HDFS、YARN、HBase 等依赖它的组件同时报会话超时。
 
-证据只取 Prometheus 里已有的指标和 Loki 里已有的日志。指标来自 ZooKeeper 自带的 Prometheus 指标输出（3.6 及以上，需在配置里开启），指标名没有统一前缀，例如 `outstanding_requests`、`znode_count`、`updatelatency`。也有现场用独立的 exporter，指标名带 `zk_` 或 `zookeeper_` 前缀。先发现再查。
+证据先取 Prometheus 里已有的指标和 Loki 里已有的日志；没有指标或要看某个节点自己的视图时，用本技能的自带工具（见「自带工具」）。指标来自 ZooKeeper 自带的 Prometheus 指标输出（3.6 及以上，需在配置里开启），指标名没有统一前缀，例如 `outstanding_requests`、`znode_count`、`updatelatency`。也有现场用独立的 exporter，指标名带 `zk_` 或 `zookeeper_` 前缀。先发现再查。
 
 ## 步骤
 1. 先确认现场有哪些 ZooKeeper 指标和抓取目标。用 `query_promql` 查 `up{job=~".*zookeeper.*|.*zk.*"}` 找到抓取任务和各节点的实例标签，再用 `count by (__name__) ({job="<任务名>"})` 列出指标名；结果截断时加 `__name__=~".*latency.*|.*outstanding.*|.*fsync.*"` 这类条件缩小。下面某一步要用的指标不存在时，跳过那一步并在报告里写「缺少该指标，需人工确认」。
@@ -42,6 +42,15 @@ metadata:
    - Kafka（ZooKeeper 模式）：controller 是否切换查 `kafka_controller_kafkacontroller_activecontrollercount`，ZooKeeper 会话是否断开或过期查 `rate(kafka_server_sessionexpirelistener_zookeeperdisconnects_total[5m])`、`rate(kafka_server_sessionexpirelistener_zookeeperexpires_total[5m])`（JMX exporter 的规则不同，也可能写成 `..._zookeeperdisconnectspersec`，先发现指标名），ZooKeeper 请求耗时查 `kafka_server_zookeeperclientmetrics_zookeeperrequestlatencyms`。
    - Hadoop 系（HDFS 的主备切换、YARN ResourceManager、HBase）没有通用的指标名，按现场已有的指标或它们的日志核对；用 `query_logql` 在依赖方日志里搜 `(?i)session expired|session timed out|ConnectionLoss`。
    - 把依赖方出现异常的时间与 ZooKeeper 异常的时间对齐，ZooKeeper 在前、依赖方在后才能写成因果。
+
+## 自带工具
+指标和日志仍是首选。下面几种情况用 `run_skill_tool` 调本技能的 `four_letter`，`host` 填节点所在的主机（跑在容器里时再给 `container`），每个节点各查一次：
+- 现场没有开 ZooKeeper 的指标输出：`word` 传 `mntr`，返回里有角色（`zk_server_state`）、平均和最大延迟、待处理请求数、连接数、znode 数，leader 上还有 follower 数和同步中的 follower 数。
+- 要确认每个节点此刻的角色和 zxid（判断是否发生了选举、有没有节点掉队）：`word` 传 `srvr`。
+- 连接数异常，要找出是哪个客户端：`word` 传 `cons`。
+- 只想知道进程是否还在应答：`word` 传 `ruok`。
+
+节点回「is not executed because it is not in the whitelist」说明它没有放开这条命令（`4lw.commands.whitelist`），在报告里写明需人工确认。工具返回「不适用」「主机未授权」或「不支持」时同样处理，不要重试。
 
 ## 判断依据
 - 所有实例都没有 leader 序列、`looking_count` 持续增加，或在线的投票成员不超过半数：根因是 ZooKeeper 集群失去多数，报告对象写集群而不是某一个节点，并写明是哪几个节点先后下线、哪一个下线后跌破多数。

@@ -1,0 +1,58 @@
+version: 1
+tools:
+  - name: activity
+    title: 活动会话
+    title.zh-TW: 活動工作階段
+    title.en: Active sessions
+    description: >-
+      列出当前不空闲的会话：用户、库、应用名、来源、状态、等待事件、事务和语句各自已经持续多久、
+      语句的前 200 个字符，按语句开始时间从早到晚。连接数或活跃会话数上升，要知道此刻是哪些语句在跑、
+      有没有 idle in transaction 的长事务时用。
+    component: postgres
+    timeout_seconds: 15
+    params:
+      - name: limit
+        type: int
+        min: 1
+        max: 100
+        default: "30"
+        description: 最多返回多少行
+    command:
+      programs: [psql]
+      args:
+        - "-x"
+        - "-c"
+        - "SELECT pid, usename, datname, application_name, client_addr, state, wait_event_type, wait_event, now() - xact_start AS xact_age, now() - query_start AS query_age, left(query, 200) AS query FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY query_start LIMIT {{limit}}"
+
+  - name: lock_waits
+    title: 锁等待
+    title.zh-TW: 鎖等待
+    title.en: Lock waits
+    description: >-
+      列出正在等锁的会话，以及挡住它的会话号（blocked_by）、等待事件、已等多久和语句的前 200 个字符。
+      指标显示锁等待或死锁上升，要知道是谁挡住了谁时用；再用 activity 看 blocked_by 里的会话在做什么。
+      没有锁等待时返回为空。
+    component: postgres
+    timeout_seconds: 15
+    command:
+      programs: [psql]
+      args:
+        - "-x"
+        - "-c"
+        - "SELECT a.pid, a.usename, a.datname, pg_blocking_pids(a.pid) AS blocked_by, a.wait_event_type, a.wait_event, now() - a.query_start AS waiting, left(a.query, 200) AS query FROM pg_stat_activity a WHERE cardinality(pg_blocking_pids(a.pid)) > 0 ORDER BY a.query_start"
+
+  - name: replication
+    title: 流复制状态
+    title.zh-TW: 串流複寫狀態
+    title.en: Replication status
+    description: >-
+      在主库上列出每个备库的连接状态、同步方式、落后主库多少字节，以及写入、刷盘、回放三段各自的延迟。
+      指标只有总的复制延迟，要知道是哪个备库落后、慢在哪一段时用。返回为空表示没有备库连着。
+    component: postgres
+    timeout_seconds: 15
+    command:
+      programs: [psql]
+      args:
+        - "-x"
+        - "-c"
+        - "SELECT application_name, client_addr, state, sync_state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes, write_lag, flush_lag, replay_lag FROM pg_stat_replication"

@@ -8,11 +8,14 @@
 // Loading is progressive: the system prompt lists name and description, load_skill answers the
 // body, and the files beside it are read one at a time when the model asks.
 //
-// A skill is only text. Loading one never adds a tool or a permission to a run, and nothing in
-// scripts/ is ever executed: a script can be read like any other file.
+// A skill can bring its own read-only tools, declared in tools.yaml and run by the Edge.
 package skills
 
-import "time"
+import (
+	"time"
+
+	"picus/internal/skilltool"
+)
 
 const (
 	SourceBuiltin = "builtin" // the directory shipped with the product
@@ -21,7 +24,7 @@ const (
 	skillFile = "SKILL.md"
 
 	LevelError   = "error"   // the skill is refused (upload, save) or skipped (directory load)
-	LevelWarning = "warning" // shown, never blocks
+	LevelWarning = "warning" // shown, never blocks loading the skill
 )
 
 // Limits. Those of name, description and compatibility are the specification's.
@@ -65,6 +68,7 @@ type Package struct {
 	Meta  Meta
 	Body  string   // SKILL.md after the front matter, trimmed
 	Files []string // every other file: slash-separated paths relative to the skill, sorted
+	Tools []declaredTool
 }
 
 // Finding is one result of checking a skill against the rules (validate.go).
@@ -84,19 +88,57 @@ type Skill struct {
 	Title       string `json:"title"` // metadata title, or the name
 	Description string `json:"description"`
 	// DisplayTitle and DisplayDescription are Title and Description in the language asked for.
-	DisplayTitle       string     `json:"display_title"`
-	DisplayDescription string     `json:"display_description"`
-	Category           string     `json:"category"`
-	Tools              []string   `json:"tools"`
-	Source             string     `json:"source"`
-	OverridesBuiltin   bool       `json:"overrides_builtin"` // a user skill with the name of a built-in one
-	Enabled            bool       `json:"enabled"`
-	Uses               int64      `json:"uses"`
-	LastUsedAt         *time.Time `json:"last_used_at"`
-	UpdatedAt          time.Time  `json:"updated_at"` // when SKILL.md was last written
-	Files              []string   `json:"files"`
-	Instructions       string     `json:"instructions,omitempty"`
-	Findings           []Finding  `json:"findings,omitempty"`
+	DisplayTitle       string      `json:"display_title"`
+	DisplayDescription string      `json:"display_description"`
+	Category           string      `json:"category"`
+	Tools              []string    `json:"tools"`
+	SkillTools         []SkillTool `json:"skill_tools"`
+	Source             string      `json:"source"`
+	OverridesBuiltin   bool        `json:"overrides_builtin"` // a user skill with the name of a built-in one
+	Enabled            bool        `json:"enabled"`
+	Uses               int64       `json:"uses"`
+	LastUsedAt         *time.Time  `json:"last_used_at"`
+	UpdatedAt          time.Time   `json:"updated_at"` // when SKILL.md was last written
+	Files              []string    `json:"files"`
+	Instructions       string      `json:"instructions,omitempty"`
+	Findings           []Finding   `json:"findings,omitempty"`
+}
+
+// SkillTool is a tool declaration and its effective state as the API shows them.
+type SkillTool struct {
+	Name           string                  `json:"name"`
+	Title          string                  `json:"title"`
+	Description    string                  `json:"description"`
+	Component      string                  `json:"component"`
+	Kind           string                  `json:"kind"`
+	Runtimes       []string                `json:"runtimes"`
+	TimeoutSeconds int                     `json:"timeout_seconds"`
+	MaxOutputKB    int                     `json:"max_output_kb"`
+	Params         []SkillToolParam        `json:"params"`
+	Content        string                  `json:"content"`
+	ScriptFile     string                  `json:"script_file"`
+	Hash           string                  `json:"hash"`
+	Enabled        bool                    `json:"enabled"`
+	Stale          bool                    `json:"stale"`
+	Checks         []skilltool.LintFinding `json:"checks"`
+	Blocked        bool                    `json:"blocked"`
+	UpdatedBy      string                  `json:"updated_by"`
+	UpdatedAt      *time.Time              `json:"updated_at"`
+	Runs           int                     `json:"runs"`
+	LastRunAt      *time.Time              `json:"last_run_at"`
+}
+
+// SkillToolParam is the parameter declaration as the API shows it.
+type SkillToolParam struct {
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required"`
+	Description string   `json:"description"`
+	Pattern     string   `json:"pattern"`
+	Min         int      `json:"min"`
+	Max         int      `json:"max"`
+	Values      []string `json:"values"`
+	Default     string   `json:"default"`
 }
 
 // Input is what the console's editor sends: the fields it shows of one SKILL.md.

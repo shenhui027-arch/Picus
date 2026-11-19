@@ -100,7 +100,9 @@ func (c *catalog) readSkill(dir, name, source string, dirInfo os.FileInfo, check
 		c.problems = append(c.problems, fmt.Sprintf("%s：%v", dir, err))
 		return
 	}
-	pkg, findings := checker.Check(name, data, files)
+	pkg, findings := checker.Check(name, data, files, func(file string) ([]byte, error) {
+		return readAttachment(dir, file, maxToolsFileBytes)
+	})
 	if hasErrors(findings) {
 		for _, f := range findings {
 			if f.Level == LevelError {
@@ -173,24 +175,38 @@ func listSkillFiles(dir string, dirInfo os.FileInfo, limit int) ([]string, error
 type Options struct {
 	Dirs  []Dir
 	Tools []string
+	// ToolsEnabled and MaxToolCalls come from config.Skills.Tools.
+	ToolsEnabled bool
+	MaxToolCalls int
+	// Hosts runs skill tools on devices; nil (the evaluation, tests) offers no run_skill_tool.
+	Hosts Hosts
 }
 
 // Module serves the catalog, file operations and skill state.
 type Module struct {
-	pool    *pgxpool.Pool
-	log     *slog.Logger
-	dirs    []Dir
-	checker Checker
+	pool         *pgxpool.Pool
+	log          *slog.Logger
+	dirs         []Dir
+	checker      Checker
+	toolsEnabled bool
+	maxToolCalls int
+	hosts        Hosts
 
 	mu           sync.RWMutex
 	cat          catalog
 	lastProblems string
 
 	writeMu sync.Mutex // one filesystem change or scan at a time
+
+	runMu  sync.Mutex
+	loaded map[int64]*runUse
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, o Options) *Module {
-	return &Module{pool: pool, log: log, dirs: slices.Clone(o.Dirs), checker: Checker{Tools: slices.Clone(o.Tools)}}
+	return &Module{
+		pool: pool, log: log, dirs: slices.Clone(o.Dirs), checker: Checker{Tools: slices.Clone(o.Tools)},
+		toolsEnabled: o.ToolsEnabled, maxToolCalls: o.MaxToolCalls, hosts: o.Hosts,
+	}
 }
 
 // Reload reads the directories again and puts what it finds in effect.

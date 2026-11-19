@@ -163,6 +163,10 @@ skills:
   # /data 是平台数据卷（用了 deploy.data_dir 时在宿主机的 <data_dir>/picus 下）。
   user_dirs: [/data/skills]
   rescan_interval: 10s
+  # Allow read-only skill tools on devices and set the call limit for each run.
+  tools:
+    enabled: true
+    max_calls_per_run: 30
 
 knowledge:
   embedding:

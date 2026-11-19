@@ -43,6 +43,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -100,6 +101,8 @@ type Agent struct {
 	// Containers is the owner's switch for listing this machine's containers; the zero value
 	// collects none.
 	Containers ContainerConfig
+	// SkillTools is the owner's grant for skill tools; the zero value refuses every call.
+	SkillTools SkillToolConfig
 	// StateDir holds connection status, restart watcher state and the upload ledger.
 	StateDir string
 
@@ -180,6 +183,11 @@ func (a *Agent) defaults() {
 		a.outcomes.factsChanged = make(chan struct{}, 1)
 		a.restarts.outcomes = &a.outcomes
 		a.methods[edgeproto.MethodRestartsList] = a.restarts.method
+		runner := &skillToolRunner{
+			cfg: a.SkillTools, containers: a.Containers, stateDir: a.StateDir, log: a.Log,
+			slots: make(chan struct{}, edgeproto.SkillToolMaxConcurrent),
+		}
+		a.methods[edgeproto.MethodSkillToolRun] = runner.Run
 	}
 	if a.spawn == nil {
 		a.spawn = startShell
@@ -200,6 +208,11 @@ func (a *Agent) defaults() {
 func (a *Agent) Run(ctx context.Context) error {
 	a.defaults()
 	a.uploads = newUploadLedger(a.StateDir)
+	if runtime.GOOS == "linux" && a.StateDir != "" {
+		if err := clearSkillToolTemp(a.StateDir); err != nil {
+			a.Log.Warn("clearing skill tool temporary files failed", "error", err)
+		}
+	}
 	wsURL, err := tunnelURL(a.Server, a.Insecure)
 	if err != nil {
 		return err
@@ -399,7 +412,9 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		facts.Terminal = a.Terminal.scope(&a.factsPTY)
 		var runtime ContainerInfo
 		facts.Containers, runtime = a.Containers.scope(ctx)
-		facts.Capabilities = a.capabilities(runtime)
+		runner := skillToolRunner{cfg: a.SkillTools}
+		facts.SkillTools = runner.scope()
+		facts.Capabilities = a.capabilities(runtime, facts.SkillTools)
 		facts.Host = hostSummary(theHost())
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}

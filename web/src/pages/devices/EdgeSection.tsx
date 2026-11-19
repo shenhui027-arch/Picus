@@ -16,12 +16,14 @@ interface Grants {
   actions: boolean; units: string; cleanDirs: string; certTargets: string;
   terminal: boolean; terminalUser: string; terminalRoot: boolean; upload: boolean; download: boolean;
   containers: boolean; socket: string;
+  skillTools: boolean; skillScripts: boolean;
 }
 
 const noGrants: Grants = {
   actions: false, units: '', cleanDirs: '', certTargets: '',
   terminal: false, terminalUser: '', terminalRoot: false, upload: false, download: false,
   containers: false, socket: '',
+  skillTools: false, skillScripts: false,
 };
 
 /** The items of a comma-separated list, trimmed; a space inside an item stays part of it. */
@@ -91,6 +93,10 @@ function grantFlags(grants: Grants, userPlaceholder: string): string {
     flags.push('--collect-containers');
     if (grants.socket.trim()) flags.push(`--container-socket ${shellWord(grants.socket.trim())}`);
   }
+  if (grants.skillTools) {
+    flags.push('--allow-skill-tools');
+    if (grants.skillScripts) flags.push('--allow-skill-scripts');
+  }
   return flags.length ? ` ${flags.join(' ')}` : '';
 }
 
@@ -123,7 +129,7 @@ function GrantOptions({ grants, onChange, disabled }: { grants: Grants; onChange
     const bad = badItem(key, grants[key]);
     return field(key, placeholder, false, bad ? t(`${key}${bad.problem}`, { item: bad.item }) : undefined);
   };
-  const on = (['actions', 'terminal', 'containers'] as const).filter(key => grants[key]);
+  const on = (['actions', 'terminal', 'containers', 'skillTools', 'skillScripts'] as const).filter(key => grants[key]);
   const hasCertTargets = asList(grants.certTargets) !== '';
   const userErr = terminalUserProblem(grants);
   const sockErr = socketProblem(grants.socket);
@@ -139,7 +145,7 @@ function GrantOptions({ grants, onChange, disabled }: { grants: Grants; onChange
           <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
           {t('toggle')}
         </button>
-        {!open && on.map(key => <span key={key} className="ui-reveal"><Badge tone={key === 'actions' ? 'accent' : 'warn'}>{t(`${key}Short`)}</Badge></span>)}
+        {!open && on.map(key => <span key={key} className="ui-reveal"><Badge tone={key === 'actions' ? 'accent' : key === 'skillTools' ? 'info' : 'warn'}>{t(`${key}Short`)}</Badge></span>)}
         {!open && hasCertTargets && <span className="ui-reveal"><Badge tone="info">{t('certTargetsShort')}</Badge></span>}
       </div>
       <Expand open={open} id={panelID}>
@@ -177,6 +183,25 @@ function GrantOptions({ grants, onChange, disabled }: { grants: Grants; onChange
                 <div className={grid}>{field('socket', t('socketPlaceholder'), false, sockErr ? t(sockErr) : undefined)}</div>
               </>
             )}
+          </div>
+          <div className={group}>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <Toggle
+                checked={grants.skillTools}
+                disabled={disabled}
+                onChange={skillTools => set(skillTools ? { skillTools: true } : { skillTools: false, skillScripts: false })}
+                label={t('skillTools')}
+                hint={t('skillToolsHint')}
+              />
+              <Toggle
+                checked={grants.skillTools && grants.skillScripts}
+                disabled={disabled || !grants.skillTools}
+                onChange={skillScripts => set({ skillScripts })}
+                label={t('skillScripts')}
+                hint={t('skillScriptsHint')}
+              />
+            </div>
+            {grants.skillTools && grants.skillScripts && <Consequence>{t('skillScriptsConsequence')}</Consequence>}
           </div>
           <div className={group}>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">

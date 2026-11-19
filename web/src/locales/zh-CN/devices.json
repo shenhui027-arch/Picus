@@ -193,7 +193,14 @@
       "socket": "容器运行时套接字",
       "socketHint": "留空时依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置。",
       "socketPlaceholder": "自动查找",
-      "socketFormat": "需填写规范的绝对路径"
+      "socketFormat": "需填写规范的绝对路径",
+      "skillTools": "技能工具",
+      "skillToolsShort": "技能工具",
+      "skillToolsHint": "允许调查时在这台机器上执行技能自带的只读工具",
+      "skillScripts": "脚本类技能工具",
+      "skillScriptsShort": "脚本类技能工具",
+      "skillScriptsHint": "另外允许技能自带的 shell 脚本；脚本经平台管理员查看后启用，以低权限执行",
+      "skillScriptsConsequence": "脚本由平台下发：平台被攻破就能以低权限用户在这台机器上执行任意脚本"
     },
     "kube": {
       "nodes": "节点数上限",
@@ -450,7 +457,9 @@
       "restarts.containers": "容器重启记录",
       "restarts.processes": "进程重启记录",
       "topology.lldp": "LLDP 邻居",
-      "topology.processes": "端口归属进程"
+      "topology.processes": "端口归属进程",
+      "skilltool": "技能工具",
+      "skilltool.scripts": "脚本类技能工具"
     },
     "reason": {
       "not_granted": "未授权",

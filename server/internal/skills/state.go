@@ -59,11 +59,17 @@ func renameState(ctx context.Context, db auth.Execer, oldName, newName string) e
 	if err := deleteState(ctx, db, newName); err != nil {
 		return err
 	}
-	_, err := db.Exec(ctx, `UPDATE skill_state SET name = $2 WHERE name = $1`, oldName, newName)
+	if _, err := db.Exec(ctx, `UPDATE skill_state SET name = $2 WHERE name = $1`, oldName, newName); err != nil {
+		return err
+	}
+	_, err := db.Exec(ctx, `UPDATE skill_tool_state SET skill = $2 WHERE skill = $1 AND source = 'user'`, oldName, newName)
 	return err
 }
 
 func deleteState(ctx context.Context, db auth.Execer, name string) error {
-	_, err := db.Exec(ctx, `DELETE FROM skill_state WHERE name = $1`, name)
+	if _, err := db.Exec(ctx, `DELETE FROM skill_state WHERE name = $1`, name); err != nil {
+		return err
+	}
+	_, err := db.Exec(ctx, `DELETE FROM skill_tool_state WHERE skill = $1 AND source = 'user'`, name)
 	return err
 }

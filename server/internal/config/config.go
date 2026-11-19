@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -323,6 +324,15 @@ type Skills struct {
 	UserDirs []string `yaml:"user_dirs"`
 	// RescanInterval is how often the directories are read again for added, changed and removed skills.
 	RescanInterval time.Duration `yaml:"rescan_interval"`
+	// Tools are the read-only tools skills bring with them (tools.yaml), run by the Edge.
+	Tools SkillTools `yaml:"tools"`
+}
+
+type SkillTools struct {
+	// Enabled is the master switch; off, no skill tool is listed or can be called.
+	Enabled bool `yaml:"enabled"`
+	// MaxCallsPerRun bounds the calls of one run of the assistant or an investigation.
+	MaxCallsPerRun int `yaml:"max_calls_per_run"`
 }
 
 // Dirs lists the directories in the order they are read: the built-in one, then the user ones.
@@ -445,8 +455,9 @@ func Defaults() Config {
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 2 * time.Minute},
-		Agent:  Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
-		Skills: Skills{BuiltinDir: "/usr/local/share/picus/skills", UserDirs: []string{"/data/skills"}, RescanInterval: 10 * time.Second},
+		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
+		Skills: Skills{BuiltinDir: "/usr/local/share/picus/skills", UserDirs: []string{"/data/skills"}, RescanInterval: 10 * time.Second,
+			Tools: SkillTools{Enabled: true, MaxCallsPerRun: 30}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5,
@@ -603,13 +614,25 @@ func (c *Config) finish() error {
 	if !path.IsAbs(c.Skills.BuiltinDir) {
 		bad("skills.builtin_dir 应为非空的绝对路径：%q", c.Skills.BuiltinDir)
 	}
+	separator := string(filepath.Separator)
+	builtinDir := filepath.Clean(c.Skills.BuiltinDir)
+	builtinPrefix := strings.TrimSuffix(builtinDir, separator) + separator
 	for i, dir := range c.Skills.UserDirs {
 		if !path.IsAbs(dir) {
 			bad("skills.user_dirs[%d] 应为非空的绝对路径：%q", i, dir)
+			continue
+		}
+		userDir := filepath.Clean(dir)
+		userPrefix := strings.TrimSuffix(userDir, separator) + separator
+		if strings.HasPrefix(userPrefix, builtinPrefix) || strings.HasPrefix(builtinPrefix, userPrefix) {
+			bad("skills.user_dirs[%d] 不能和 skills.builtin_dir 重合或互相包含：%q", i, dir)
 		}
 	}
 	if c.Skills.RescanInterval < time.Second {
 		bad("skills.rescan_interval 不能小于 1s：%s", c.Skills.RescanInterval)
+	}
+	if n := c.Skills.Tools.MaxCallsPerRun; n < 1 || n > 200 {
+		bad("skills.tools.max_calls_per_run 必须在 1 到 200 之间：%d", n)
 	}
 
 	if c.Server.PublicURL != "" {
