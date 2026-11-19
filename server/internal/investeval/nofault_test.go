@@ -15,11 +15,11 @@ func TestScoreNoFault(t *testing.T) {
 	fault := Scenario{Name: "f", Truth: Truth{Expect: ExpectRootCause, Objects: []string{"mysql-orders"}}}
 	none := Scenario{Name: "n", Truth: Truth{Expect: ExpectNone}}
 
-	missed := score(fault, report, nil)
+	missed := score(fault, report, nil, nil)
 	if missed.Verdict != VerdictMissedFault || missed.Points != 0 || missed.Conclusion != "no_fault" || len(missed.Reasons) == 0 {
 		t.Errorf("no fault where there was one: %+v", missed)
 	}
-	right := score(none, report, nil)
+	right := score(none, report, nil, nil)
 	if right.Verdict != VerdictCorrectNone || right.Points != 1 || right.Conclusion != "no_fault" {
 		t.Errorf("no fault where there was none: %+v", right)
 	}
@@ -41,16 +41,16 @@ func TestAgreementFromReport(t *testing.T) {
 	truth := Scenario{Truth: Truth{Expect: ExpectRootCause, Objects: []string{"mysql-orders"}}}
 	// The model chose C1 and wrote more than its name into the object.
 	chose := investigate.Report{Status: investigate.StatusAwaitingReview, Object: "mysql-orders（主库）", Agreement: investigate.AgreementTop}
-	if sc := score(truth, chose, steps); sc.Agreement != AgreeSame || sc.ReportAgreement != investigate.AgreementTop {
+	if sc := score(truth, chose, steps, nil); sc.Agreement != AgreeSame || sc.ReportAgreement != investigate.AgreementTop {
 		t.Errorf("chose the first candidate: %+v", sc)
 	}
 	// Results from before rca_agreement was stored still compare the objects.
 	old := investigate.Report{Status: investigate.StatusAwaitingReview, Object: "mysql-orders"}
-	if sc := score(truth, old, steps); sc.Agreement != AgreeSame {
+	if sc := score(truth, old, steps, nil); sc.Agreement != AgreeSame {
 		t.Errorf("without rca_agreement: %+v", sc)
 	}
 	lower := investigate.Report{Status: investigate.StatusAwaitingReview, Object: "mysql-orders", Agreement: investigate.AgreementLower}
-	if sc := score(truth, lower, steps); sc.Agreement == AgreeSame {
+	if sc := score(truth, lower, steps, nil); sc.Agreement == AgreeSame {
 		t.Errorf("a lower candidate agrees: %+v", sc)
 	}
 
@@ -58,12 +58,12 @@ func TestAgreementFromReport(t *testing.T) {
 	earlier := append([]agent.Step{{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E0", Name: "get_rca_candidates",
 		Result: `{"verdict":"insufficient_baseline","candidates":[{"id":"C1","object":"mysql-orders"}]}`}},
 		agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E1", Name: "get_rca_candidates", Result: `{"verdict":"no_anomaly","candidates":[]}`})
-	if sc := score(truth, chose, earlier); sc.AlgoTop != "mysql-orders" || sc.AlgoVerdict != "insufficient_baseline" || sc.Agreement != AgreeSame {
+	if sc := score(truth, chose, earlier, nil); sc.AlgoTop != "mysql-orders" || sc.AlgoVerdict != "insufficient_baseline" || sc.Agreement != AgreeSame {
 		t.Errorf("compared with an earlier call: %+v", sc)
 	}
 	// Without the steps, the first candidate the report stored stands for it.
 	stored := investigate.Report{Status: investigate.StatusAwaitingReview, NoFault: "波动", TopObject: "mysql-orders"}
-	if sc := score(Scenario{Truth: Truth{Expect: ExpectNone}}, stored, nil); sc.AlgoTop != "mysql-orders" || sc.Agreement != AgreeModelRight {
+	if sc := score(Scenario{Truth: Truth{Expect: ExpectNone}}, stored, nil, nil); sc.AlgoTop != "mysql-orders" || sc.Agreement != AgreeModelRight {
 		t.Errorf("stored first candidate: %+v", sc)
 	}
 

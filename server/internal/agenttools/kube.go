@@ -61,13 +61,32 @@ const kubeSchema = `{
   }
 }`
 
+type kubeListDigest struct {
+	Cluster   string                     `json:"cluster"`
+	Resource  string                     `json:"resource"`
+	Total     *int                       `json:"total"`
+	Returned  int                        `json:"returned"`
+	Truncated bool                       `json:"truncated"`
+	Missing   map[string]json.RawMessage `json:"missing"`
+}
+
 func (t *toolset) queryKube() agent.Tool {
-	return tool("query_kube",
+	out := tool("query_kube",
 		brief("要查 Kubernetes 集群、节点、工作负载、Pod 的状态或 Pod 日志时用：返回只读的对象列表、详情和事件。"),
 		"只读排查 Kubernetes 的 Pod 重启、CrashLoopBackOff、OOMKilled、启动或拉镜像失败、节点异常和副本不足。找异常 Pod 用 list pods health=unhealthy，状态、重启次数、上次终止原因和退出码看 list pods 或 get pod。"+
 			"overview 的 truncated 列出的资源已达读取上限，数量是下限，健康汇总和异常列表不完整。列表看 total 和 returned，未列全就加 namespace、q 等过滤。truncated=true 表示结果被截断。"+
 			"不含 Secret 内容、环境变量或注解。集群读取失败时可看原因代码。",
 		kubeSchema, t.runKube)
+	out.Digest = digestOf(t.verdicts, func(v *kubeListDigest) (any, string) {
+		label, ok := kubeListResources[v.Resource]
+		if !ok || v.Cluster == "" || v.Total == nil || *v.Total != 0 || v.Returned != 0 || v.Truncated || len(v.Missing) != 0 {
+			return nil, ""
+		}
+		subject := fmt.Sprintf("集群「%s」的%s", v.Cluster, label)
+		return nil, noDataConclusion("query_kube", subject, "本次列表查询中", "Kubernetes",
+			"没有符合本次筛选条件的"+label, "这一结果仅覆盖本次资源查询的范围。")
+	})
+	return out
 }
 
 type kubeArgs struct {

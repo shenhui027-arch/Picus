@@ -37,13 +37,36 @@ const knowledgeSchema = `{
   "required": ["query"]
 }`
 
+type knowledgeSearchDigest struct {
+	Query    string            `json:"query"`
+	Total    *int              `json:"total"`
+	Returned int               `json:"returned"`
+	Linked   []json.RawMessage `json:"linked"`
+	Note     string            `json:"note"`
+}
+
 func (t *toolset) searchKnowledge() agent.Tool {
-	return knowledgeTool("search_knowledge",
+	out := knowledgeTool("search_knowledge",
 		brief("查 SOP、Runbook、历史案例或产品手册，返回命中的文档段落。", agent.RoleAssistant, agent.RoleInvestigation),
 		"找类似故障的案例和排查处置步骤。返回总命中数，以及每篇的标题、类型、来源、更新时间、章节、snippet（命中摘录）和 content（整节）。"+
 			"content 缺失、content_truncated=true 或要看相邻章节时，用 ref 调 read_knowledge。引用写成 [标题](link)，指向原文段落。incident_id 标识历史事件。"+
 			"note 提示仅关键词检索时，无命中可换近义词或缩短关键词。",
 		knowledgeSchema, t.runKnowledge)
+	out.Digest = digestOf(t.verdicts, digestKnowledgeSearch)
+	return out
+}
+
+// digestKnowledgeSearch concludes a search that found nothing; the note of the search, when there is
+// one (keyword-only search, filters dropped), comes with it.
+func digestKnowledgeSearch(v *knowledgeSearchDigest) (any, string) {
+	if v.Total == nil || *v.Total != 0 || v.Returned != 0 || len(v.Linked) != 0 {
+		return nil, ""
+	}
+	caveat := "没有命中只说明知识库里没有这样写的内容，换一种描述或更短的关键词仍可能找到。"
+	if note := strings.TrimSpace(v.Note); note != "" {
+		caveat = note + " " + caveat
+	}
+	return nil, noDataConclusion("search_knowledge", "检索 "+quoted(v.Query), "本次查询中", "知识库", "没有匹配的文档", caveat)
 }
 
 func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {

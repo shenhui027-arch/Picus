@@ -72,29 +72,14 @@ var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_know
 // score is the deterministic score of a report: whether it names the root cause, whether its kind
 // of conclusion fits the scenario, whether its evidence holds and supports it, and how it compares
 // with the algorithm's first candidate.
-func score(s Scenario, r investigate.Report, steps []agent.Step, final ...json.RawMessage) Score {
+func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *investigate.ConcurrentRecord, final ...json.RawMessage) Score {
 	sc := judgeConclusion(s.Truth, r)
 	sc.ReportAgreement = r.Agreement
 	if len(s.Truth.Outside) > 0 {
-		var submission struct {
-			Related []struct {
-				IncidentID  int64   `json:"incident_id"`
-				IncidentIDs []int64 `json:"incident_ids"`
-				Relation    string  `json:"relation"`
-				Reason      string  `json:"reason"`
-			} `json:"related"`
-		}
-		if len(final) > 0 && len(final[0]) > 0 {
-			_ = json.Unmarshal(final[0], &submission)
-		}
+		// A judgment without a relation or a reason accounts for nothing; a category, for its members.
 		covered := map[int64]bool{}
-		for _, judgment := range submission.Related {
-			// The platform drops a judgment without a relation or a reason: it accounts for nothing.
-			if judgment.Relation == "" || strings.TrimSpace(judgment.Reason) == "" {
-				continue
-			}
-			covered[judgment.IncidentID] = true
-			for _, id := range judgment.IncidentIDs {
+		if len(final) > 0 && len(final[0]) > 0 {
+			for _, id := range investigate.RelatedIDs(final[0], concurrent) {
 				covered[id] = true
 			}
 		}

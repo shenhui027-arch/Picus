@@ -633,7 +633,7 @@ func seenMembers(d incidentDetail, steps []agent.Step, run *concurrentRun, final
 		run.mu.Unlock()
 	}
 	shown := run.shown()
-	for _, e := range decodeRelated(final) {
+	for _, e := range decodeRelated(final, run) {
 		if shown[e.IncidentID] {
 			seen[e.IncidentID] = true
 		}

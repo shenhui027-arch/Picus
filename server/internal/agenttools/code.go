@@ -223,12 +223,25 @@ func (t *toolset) runReadCode(ctx context.Context, user auth.User, raw json.RawM
 // link, ref), and how far the scan went: complete, or truncated_by with next_from/next_from_line.
 // Only a complete scan without skipped files can return the NoData summary "该版本没有匹配".
 //
+type codeSearchDigest struct {
+	Repo         string            `json:"repo"`
+	Commit       string            `json:"commit"`
+	Matches      []json.RawMessage `json:"matches"`
+	Complete     bool              `json:"complete"`
+	TruncatedBy  string            `json:"truncated_by"`
+	NextFrom     string            `json:"next_from"`
+	NextFromLine int               `json:"next_from_line"`
+	Large        int               `json:"large"`
+	Binary       int               `json:"binary"`
+	PerFileCut   int               `json:"per_file_cut"`
+}
+
 // Description: the way to find code by text — an error message as logged (its constant part, not
 // ids, numbers or timestamps), a function or file name from a stack trace, a span's code.function
 // or code.filepath attribute. No semantic search: natural-language questions find nothing; search
 // for words the code itself contains.
 func (t *toolset) searchCode() agent.Tool {
-	return knowledgeTool("search_code",
+	out := knowledgeTool("search_code",
 		brief("按代码原文或正则搜索，定位指定版本里的报错文字或函数名。"),
 		"在指定仓库版本里按文本搜索。用日志报错中不变的文字（去掉编号、数值和时间），或用堆栈、span 的 code.function、code.filepath 提供的函数名和文件名定位。已知路径时用 path 缩小到对应目录或文件。"+
 			"query 填代码里实际出现的文字，支持 RE2 正则和区分大小写。自然语言问题请先提取关键词。repo 填仓库来源名，rev 默认在用版本，lang 可限定语言，limit 默认 30、上限 100。"+
@@ -245,6 +258,16 @@ func (t *toolset) searchCode() agent.Tool {
 			"from":{"type":"string","description":"续查起始路径，填上次的 next_from。"},
 			"from_line":{"type":"integer","minimum":0,"description":"起始路径已扫到的行，填上次的 next_from_line。"}
 		},"required":["repo","query"]}`, t.runSearchCode)
+	out.Digest = digestOf(t.verdicts, func(v *codeSearchDigest) (any, string) {
+		if v.Repo == "" || v.Commit == "" || !v.Complete || len(v.Matches) != 0 || v.TruncatedBy != "" || v.NextFrom != "" || v.NextFromLine != 0 ||
+			v.Large != 0 || v.Binary != 0 || v.PerFileCut != 0 {
+			return nil, ""
+		}
+		source := fmt.Sprintf("仓库「%s」，提交 %s", v.Repo, v.Commit)
+		return nil, noDataConclusion("search_code", "代码文本", "本次搜索中", source,
+			"扫描范围内没有匹配查询式的代码", "搜索只覆盖本次扫描的可读文件和行。")
+	})
+	return out
 }
 
 func (t *toolset) runSearchCode(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {

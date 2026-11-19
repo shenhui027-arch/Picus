@@ -279,7 +279,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		r.Usage.Approximate = len(env.approximate())
 	}
 	r.Calls = traces(steps, len(req.Prefetch))
-	r.Score = score(s, report, steps, res.Final)
+	r.Score = score(s, report, steps, env.concurrent, res.Final)
 	if o.Judge != nil {
 		r.Judge = judge(ctx, o.Judge, s, report, &r.Score)
 	}

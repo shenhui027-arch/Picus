@@ -447,13 +447,34 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 }
 
 func (t *toolset) logOverview() agent.Tool {
-	return tool("log_overview",
+	out := tool("log_overview",
 		brief("要知道服务及其上下游在故障前后日志变了什么时用：返回归并后的模板、前后行数和变化类型。", agent.RoleInvestigation),
 		"先对比故障窗和基线的日志模板，再读原文。service、services、selector 三选一，上游只包含直接调用者。"+
 			"模板变量用 <*>，含两窗行数、级别、服务、首次出现时间和样例。new 新出现，surge 突增，gone 消失，steady 无明显变化。unseen 基线未读全，是否新增未知。unread 故障窗未读全，是否消失未知，count=0 也未确认。"+
 			"estimated、baseline_estimated 分别标记故障窗、基线的估算行数，其余为精确计数。优先展示新增或突增的 warn 及以上模板。排序按行数对数加权，低频模板也可能是根因线索。blind_spots 和 scan 说明覆盖范围及盲区。unmerged.singles 是故障窗只出现一次、未能归并的原文，值得逐条看。"+
 			"用 id 归并对比，拿 sample_ref 调 log_samples 取原文。按关键字或 trace_id 查原文用 query_logql。",
 		logOverviewSchema, t.runLogOverview)
+	out.Digest = digestOf(t.verdicts, func(v *logOverviewOutput) (any, string) {
+		if len(v.Templates) == 0 {
+			return nil, ""
+		}
+		short := struct {
+			*logOverviewOutput
+			SteadyTemplates int `json:"steady_templates"`
+		}{logOverviewOutput: v}
+		kept := v.Templates[:0]
+		for _, item := range v.Templates {
+			if item.Change == "steady" {
+				short.SteadyTemplates++
+				continue
+			}
+			item.LogQL = ""
+			kept = append(kept, item)
+		}
+		v.Templates = kept
+		return short, ""
+	})
+	return out
 }
 
 type logRouteSample struct {

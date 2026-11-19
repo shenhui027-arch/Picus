@@ -57,7 +57,7 @@ func TestScoreObjects(t *testing.T) {
 		{"sentence names the edge", edge, "", "web 到 cart 之间（web→cart）网络延迟", VerdictHit},
 		{"sentence names an end", edge, "", "cart 变慢", VerdictMiss},
 	} {
-		sc := score(Scenario{Truth: tc.truth}, pending(tc.object, tc.rootCause), nil)
+		sc := score(Scenario{Truth: tc.truth}, pending(tc.object, tc.rootCause), nil, nil)
 		if sc.Verdict != tc.want {
 			t.Errorf("%s: %s (%v), want %s", tc.name, sc.Verdict, sc.Reasons, tc.want)
 		}
@@ -70,23 +70,23 @@ func TestScoreObjects(t *testing.T) {
 	}
 
 	none := Scenario{Truth: Truth{Expect: ExpectNone}}
-	if sc := score(none, pending("web", ""), nil); sc.Verdict != VerdictFalsePositive || sc.Points != 0 {
+	if sc := score(none, pending("web", ""), nil, nil); sc.Verdict != VerdictFalsePositive || sc.Points != 0 {
 		t.Errorf("false positive: %+v", sc)
 	}
-	if sc := score(none, investigate.Report{Status: investigate.StatusInconclusive}, nil); sc.Verdict != VerdictCorrectNone || sc.Points != 1 {
+	if sc := score(none, investigate.Report{Status: investigate.StatusInconclusive}, nil, nil); sc.Verdict != VerdictCorrectNone || sc.Points != 1 {
 		t.Errorf("correct none: %+v", sc)
 	}
-	if sc := score(Scenario{Truth: edge}, investigate.Report{Status: investigate.StatusInconclusive}, nil); sc.Verdict != VerdictMiss {
+	if sc := score(Scenario{Truth: edge}, investigate.Report{Status: investigate.StatusInconclusive}, nil, nil); sc.Verdict != VerdictMiss {
 		t.Errorf("inconclusive with a root cause: %+v", sc)
 	}
 	rejected := Scenario{Truth: Truth{Expect: ExpectUnknown, Rejected: []string{"web"}}}
-	if sc := score(rejected, pending("web", ""), nil); sc.Verdict != VerdictRejectedAgain {
+	if sc := score(rejected, pending("web", ""), nil, nil); sc.Verdict != VerdictRejectedAgain {
 		t.Errorf("rejected again: %+v", sc)
 	}
-	if sc := score(rejected, pending("", "web 的发布引入了回归"), nil); sc.Verdict != VerdictRejectedAgain {
+	if sc := score(rejected, pending("", "web 的发布引入了回归"), nil, nil); sc.Verdict != VerdictRejectedAgain {
 		t.Errorf("rejected again, by the sentence: %+v", sc)
 	}
-	if sc := score(rejected, pending("cart", ""), nil); sc.Scored {
+	if sc := score(rejected, pending("cart", ""), nil, nil); sc.Scored {
 		t.Errorf("a new answer to a rejection is not scored: %+v", sc)
 	}
 }
@@ -123,11 +123,11 @@ func TestEvidenceSupports(t *testing.T) {
 		{Ref: "E2", Finding: "mysql-orders 的连接数打满"}, // the finding says so; the result does not
 		{Ref: "E3", Finding: "手册说 mysql-orders 会这样"},
 	}
-	if sc := score(s, report, steps); sc.EvidenceSupports || !sc.EvidenceValid {
+	if sc := score(s, report, steps, nil); sc.EvidenceSupports || !sc.EvidenceValid {
 		t.Fatalf("supported by the finding, the ranking or the knowledge base: %+v", sc)
 	}
 	report.Evidence = append(report.Evidence, investigate.Evidence{Ref: "E4", Finding: "日志"})
-	if sc := score(s, report, steps); !sc.EvidenceSupports {
+	if sc := score(s, report, steps, nil); !sc.EvidenceSupports {
 		t.Fatalf("a log result naming the root cause: %+v", sc)
 	}
 }
