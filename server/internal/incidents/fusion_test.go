@@ -424,20 +424,23 @@ func TestCoarseAndFineSenderGroupingAgree(t *testing.T) {
 
 func TestFlappingIncidentIsNeverPrimary(t *testing.T) {
 	e := newEnv(t, testToken)
-	// The same alert fires and clears again and again within the lookback.
+	// The same alert fires and clears within a minute again and again within the lookback, which
+	// runs back from now.
+	base := time.Now().UTC().Truncate(time.Second).Add(-5 * time.Hour)
 	for i := range 3 {
-		a := firing("ConnTrack", "fp1", t0.Add(time.Duration(i)*time.Hour), "host", "node-9")
+		a := firing("ConnTrack", "fp1", base.Add(time.Duration(i)*time.Hour), "host", "node-9")
 		e.mustSend(a)
 		e.mustSend(resolved(a))
 	}
-	e.mustSend(firing("ConnTrack", "fp1", t0.Add(4*time.Hour), "host", "node-9"))
-	e.mustSend(firing("HostDown", "fp2", t0.Add(4*time.Hour+time.Minute), "host", "node-9"))
+	e.mustSend(firing("ConnTrack", "fp1", base.Add(4*time.Hour), "host", "node-9"))
+	e.mustSend(firing("HostDown", "fp2", base.Add(4*time.Hour+time.Minute), "host", "node-9"))
 	flap, down := e.incidentOf("ConnTrack", "node-9"), e.incidentOf("HostDown", "node-9")
 	g := e.group(down.ID)
 	if !slices.Equal(memberIDs(g), []int64{flap.ID, down.ID}) || g.PrimaryID != down.ID {
 		t.Fatalf("group: %+v", g)
 	}
-	if f := memberOf(g, flap.ID).Flapping; !f.Flapping || f.Count != 4 {
+	// The round going on is not one of them.
+	if f := memberOf(g, flap.ID).Flapping; !f.Flapping || f.Count != 3 || f.TypicalSeconds != 60 {
 		t.Fatalf("flapping: %+v", f)
 	}
 	if memberOf(g, down.ID).Flapping.Flapping {
@@ -642,17 +645,19 @@ func TestRemovedIncidentStaysApartFromItsFormerGroup(t *testing.T) {
 func TestManualEndsDoNotMakeFlapping(t *testing.T) {
 	e := newEnv(t, testToken)
 	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second).Add(-5 * time.Hour)
 	for i := range 3 {
-		a := firing("ConnTrack", "fp1", t0.Add(time.Duration(i)*time.Hour), "host", "node-9")
+		a := firing("ConnTrack", "fp1", base.Add(time.Duration(i)*time.Hour), "host", "node-9")
 		e.mustSend(a)
 		if err := e.service.act(ctx, e.incidentOf("ConnTrack", "node-9").ID, "resolve", auth.User{Username: "ops"}, "", false); err != nil {
 			t.Fatal(err)
 		}
 		e.mustSend(resolved(a))
 	}
-	e.mustSend(firing("ConnTrack", "fp1", t0.Add(4*time.Hour), "host", "node-9"))
+	e.mustSend(firing("ConnTrack", "fp1", base.Add(4*time.Hour), "host", "node-9"))
 	inc := e.incidentOf("ConnTrack", "node-9")
-	if f := memberOf(e.group(inc.ID), inc.ID).Flapping; f.Count != 4 || f.Flapping || f.TypicalSeconds != 0 {
+	// Rounds a person ended say nothing of how long the condition lasts: none counts.
+	if f := memberOf(e.group(inc.ID), inc.ID).Flapping; f.Count != 0 || f.Flapping || f.TypicalSeconds != 0 {
 		t.Fatalf("flapping: %+v", f)
 	}
 }

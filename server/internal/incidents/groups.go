@@ -37,6 +37,8 @@ type Group struct {
 	MemberCount   int           `json:"member_count"`
 	Members       []GroupMember `json:"members"` // the primary first, then by start
 	Log           []GroupLog    `json:"log,omitempty"`
+
+	FlappingDuration time.Duration `json:"-"` // how long to give a flapping episode to recover
 }
 
 // GroupMember is one incident of a group, and why it is there.
@@ -112,15 +114,16 @@ const maxCandidates = 500
 
 func seconds(d time.Duration) float64 { return d.Seconds() }
 
-// loadFlapping reads how often each rule and object fired within the lookback before it last did.
+// loadFlapping counts short episodes that recovered by alert within the current lookback.
 func (s *Service) loadFlapping(ctx context.Context, q db, keys []string) (map[string]Flapping, error) {
-	// Every start counts, but only an episode the alerts ended tells how long the condition lasts: one a
-	// person resolved or closed ended when they got to it.
 	rows, err := q.Query(ctx, `SELECT group_key, count(*),
-		percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at - started_at)) FILTER (WHERE ended_at IS NOT NULL AND ended_by = 'alert')
-		FROM incident_episodes e WHERE group_key = ANY($1)
-		  AND started_at > (SELECT max(started_at) FROM incident_episodes x WHERE x.group_key = e.group_key) - make_interval(secs => $2)
-		GROUP BY group_key`, keys, seconds(s.fusion.FlappingLookback))
+		percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at - started_at))
+		FROM incident_episodes WHERE group_key = ANY($1)
+		  AND started_at > statement_timestamp() - make_interval(secs => $2)
+		  AND started_at <= statement_timestamp()
+		  AND ended_at IS NOT NULL AND ended_by = 'alert'
+		  AND ended_at - started_at < make_interval(secs => $3)
+		GROUP BY group_key`, keys, seconds(s.fusion.FlappingLookback), seconds(s.fusion.FlappingDuration))
 	if err != nil {
 		return nil, fmt.Errorf("count episodes: %w", err)
 	}
@@ -129,15 +132,11 @@ func (s *Service) loadFlapping(ctx context.Context, q db, keys []string) (map[st
 	for rows.Next() {
 		var key string
 		var count int
-		var typical *float64
+		var typical float64
 		if err := rows.Scan(&key, &count, &typical); err != nil {
 			return nil, fmt.Errorf("count episodes: %w", err)
 		}
-		var d time.Duration
-		if typical != nil {
-			d = time.Duration(*typical * float64(time.Second))
-		}
-		found[key] = flapping(s.fusion, count, d, typical != nil)
+		found[key] = flapping(s.fusion, count, typical)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("count episodes: %w", err)
@@ -759,6 +758,7 @@ func (s *Service) groupByID(ctx context.Context, q db, groupID int64) (*Group, e
 		return nil, err
 	}
 	g := groups[0]
+	g.FlappingDuration = s.fusion.FlappingDuration
 	rows, err := q.Query(ctx, `SELECT id, at, kind, incident_id, actor, detail FROM fault_group_log WHERE group_id = $1 ORDER BY id DESC LIMIT 200`, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("load fault group log: %w", err)

@@ -317,17 +317,27 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 				return err
 			}
 		}
-		if status == http.StatusOK && (over(detail) || superseded(ctx, m.pool, report, detail, m.log)) {
+		ended := over(detail)
+		if status == http.StatusOK && (ended || superseded(ctx, m.pool, report, detail, m.log)) {
 			reason, code := "事件已恢复或已关闭，没有调查。需要时可以点「重新分析」", "incident_over"
 			if detail.Group != nil && detail.Group.MemberCount > 1 {
 				reason = "故障组内的事件已全部恢复或关闭，没有调查。需要时可以点「重新分析」"
 			}
-			if !over(detail) {
+			var triggerID *int64
+			if !ended {
 				reason, code = "两个故障组合并了，由同组更早排队的调查覆盖", "merged"
+			} else if trigger, ok := report.ReasonParams["flapping_trigger"].(float64); ok && report.ReasonCode == reasonConverging && detail.Group != nil {
+				episode, _ := report.ReasonParams["episode_started_at"].(string)
+				if gm := member(detail.Group, int64(trigger)); gm != nil && gm.Status == incidents.StatusResolved &&
+					gm.EpisodeStartedAt != nil && gm.EpisodeStartedAt.UTC().Format(time.RFC3339Nano) == episode {
+					code, reason = "flapping", "这是反复触发又很快自愈的告警，单独出现时不自动调查。需要时可以点「发起调查」"
+					triggerID = &gm.ID
+				}
 			}
 			if _, err := m.pool.Exec(ctx,
-				`UPDATE investigation_reports SET status = 'skipped', reason_code = $2, reason = $3, finished_at = now()
-				 WHERE id = $1 AND status = 'queued'`, reportID, code, reason); err != nil {
+				`UPDATE investigation_reports SET status = 'skipped', reason_code = $2, reason = $3, finished_at = now(),
+				                                 incident_id = COALESCE($4, incident_id)
+				 WHERE id = $1 AND status = 'queued'`, reportID, code, reason, triggerID); err != nil {
 				m.release()
 				return err
 			}

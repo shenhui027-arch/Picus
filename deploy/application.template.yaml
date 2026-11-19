@@ -122,10 +122,11 @@ fusion:
     shared_max: 20
     close_in_time: 10
     per_hop: 15
-  # 同一规则同一对象在 flapping_lookback 内触发至少 flapping_count 次、典型持续不超过 flapping_duration 的，标为反复自愈。
+  # 从判定时刻往前看 flapping_lookback，同一规则同一对象有至少 flapping_count 轮短时自愈，就标为反复自愈。
+  # 只有告警自行恢复、且持续时间短于 flapping_duration 的轮次才算。
   flapping_lookback: 24h
   flapping_count: 3
-  flapping_duration: 5m
+  flapping_duration: 2m
 
 agent:
   # 模型一次要求的多个只读工具调用最多同时执行几个（1–16，1 为逐个执行）。同时执行的查询会同时打到

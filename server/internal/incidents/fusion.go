@@ -120,10 +120,10 @@ func (it *fusionItem) conflict(b *fusionItem) bool {
 	return false
 }
 
-// Flapping is how often the incident's rule and object fired lately.
+// Flapping is how often the incident's rule and object recovered quickly lately.
 type Flapping struct {
-	Count          int  `json:"count"`           // times it started within the lookback, this one included
-	TypicalSeconds int  `json:"typical_seconds"` // the median of how long those that recovered by themselves lasted; 0 when none did
+	Count          int  `json:"count"`           // short alert-ended episodes within the lookback
+	TypicalSeconds int  `json:"typical_seconds"` // median duration of those episodes; 0 when there are none
 	Flapping       bool `json:"flapping"`
 }
 
@@ -410,10 +410,9 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	return top, Reason{Code: "primary_earliest"}
 }
 
-// flapping judges counts of the lookback: often enough, and typically over quickly.
-func flapping(cfg config.Fusion, count int, typical time.Duration, ended bool) Flapping {
-	return Flapping{Count: count, TypicalSeconds: int(typical.Seconds()),
-		Flapping: count >= cfg.FlappingCount && ended && typical <= cfg.FlappingDuration}
+// flapping judges whether there were enough short episodes in the lookback.
+func flapping(cfg config.Fusion, count int, typicalSeconds float64) Flapping {
+	return Flapping{Count: count, TypicalSeconds: int(typicalSeconds), Flapping: count >= cfg.FlappingCount}
 }
 
 // ReasonText words a reason for the model, in Chinese like the rest of what the system tells it.
