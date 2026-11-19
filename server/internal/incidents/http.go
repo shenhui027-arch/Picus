@@ -169,9 +169,19 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	pageSize = min(pageSize, 100)
 
-	items, total, err := listIncidents(r.Context(), s.pool, listFilter{
-		statuses: statuses, severities: severities, limit: pageSize, offset: (page - 1) * pageSize,
-	})
+	offset := (page - 1) * pageSize
+	var (
+		items []Incident
+		total int
+		err   error
+	)
+	if query.Get("activity") == "active" {
+		items, total, err = s.ActiveAlerts(r.Context(), severities, pageSize, offset)
+	} else {
+		items, total, err = listIncidents(r.Context(), s.pool, listFilter{
+			statuses: statuses, severities: severities, limit: pageSize, offset: offset,
+		})
+	}
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return

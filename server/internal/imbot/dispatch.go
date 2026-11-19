@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/incidents"
@@ -233,6 +235,21 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 		m.reply(ctx, in.Platform, target{User: in.UserID}, text(lang, "reject_how", id))
 		return actionResult{}
 	}
+	var cardID int64
+	var cycleID *int64
+	var cardFinal bool
+	if in.MessageRef != "" {
+		err := m.pool.QueryRow(ctx, `SELECT id, cycle_id, final FROM imbot_cards
+			WHERE platform = $1 AND message_ref = $2 AND kind = 'incident' AND ref_id = $3`,
+			in.Platform, in.MessageRef, id).Scan(&cardID, &cycleID, &cardFinal)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			m.logUnexpected("read cycle before IM action", err)
+			return actionResult{Toast: text(lang, "failed")}
+		}
+	}
+	if cycleID != nil {
+		ctx = context.WithValue(ctx, incidents.AlertCycle{}, *cycleID)
+	}
 	err = m.deps.Incidents.Act(ctx, id, action, user)
 	if errors.Is(err, incidents.ErrNotFound) {
 		return missing
@@ -253,16 +270,17 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 			return actionResult{Toast: text(lang, "failed")}
 		}
 	}
-	inc, readErr := m.deps.Incidents.Incident(ctx, id)
+	if cycleID == nil || cardFinal {
+		return actionResult{Toast: toast}
+	}
+	inc, readErr := incidents.CardIncident(ctx, m.pool, id, *cycleID)
 	if readErr != nil {
 		m.logUnexpected("read incident after IM action", readErr)
 		return actionResult{Toast: toast}
 	}
 	c, state, final := m.incidentCard(inc, lang)
-	if err == nil && in.MessageRef != "" {
-		if _, err := m.pool.Exec(ctx, `UPDATE imbot_cards SET state = $3, final = $4, tried_at = now()
-			WHERE platform = $1 AND message_ref = $2 AND kind = 'incident' AND ref_id = $5 AND NOT final`,
-			in.Platform, in.MessageRef, state, final, id); err != nil {
+	if err == nil {
+		if err := m.recordCardState(ctx, cardID, state, final); err != nil {
 			m.logUnexpected("record incident card action", err)
 		}
 	}

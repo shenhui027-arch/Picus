@@ -72,14 +72,17 @@ type target struct {
 // card is what the bot shows about an incident or an action request, before a platform shapes it.
 // All text is plain: a connector escapes it for its own markup.
 type card struct {
-	Title   string
-	Tone    string // red, orange, yellow, blue, green or grey
-	Fields  []field
-	Text    string   // a paragraph under the fields; may be empty
-	Footer  string   // the state line, e.g. who acknowledged; may be empty
-	Link    string   // console address; empty without a public URL
-	LinkTo  string   // label of the link
-	Buttons []button // none on a card that can no longer be acted on
+	Title         string
+	Tone          string // red, orange, yellow, blue, green or grey
+	Fields        []field
+	Text          string   // a paragraph under the fields; may be empty
+	Footer        string   // the state line, e.g. who acknowledged; may be empty
+	Link          string   // console address; empty without a public URL
+	LinkTo        string   // label of the link
+	RelatedFault  string   // related fault line; may be empty
+	AnalysisLink  string   // console address of the fault analysis
+	AnalysisLabel string   // label of the analysis link
+	Buttons       []button // none on a card that can no longer be acted on
 }
 
 type field struct{ Label, Value string }
@@ -154,8 +157,7 @@ type connector interface {
 	displayName(ctx context.Context, userID string) (string, error)
 }
 
-// errNotUpdatable is what updateCard returns for a message the platform can never change in
-// place; the caller sends the current state as a new message instead.
+// errNotUpdatable is what updateCard returns for a message the platform can never change in place.
 var errNotUpdatable = errors.New("imbot: message cannot be updated")
 
 // Reason codes of a failed platform call, shown in the console as "imbot.reason.<code>".

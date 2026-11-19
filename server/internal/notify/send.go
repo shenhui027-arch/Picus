@@ -93,7 +93,7 @@ func buildRequest(ctx context.Context, kind string, c credentials, msg Message, 
 		body = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": withHeading(msg)}}
 	default:
 		fields := map[string]any{"event": msg.Event, "incident": msg.Incident, "url": msg.Link}
-		if msg.Incident == nil {
+		if msg.Incident == nil || msg.Incident.Activity != nil {
 			fields["title"], fields["text"] = msg.Title, msg.Text
 		}
 		body = fields

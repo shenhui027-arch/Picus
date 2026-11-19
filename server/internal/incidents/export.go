@@ -37,7 +37,7 @@ type NewIncident struct {
 	Quiet bool
 }
 
-// Open creates the incident inside tx and runs the change hooks (ChangeCreated). When an incident with
+// Open creates the incident and its alert cycle inside tx and runs the change hooks. When an incident with
 // the same group key is still open, that one is returned instead and TimelineText is added to its timeline.
 func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident, error) {
 	// The caller already holds a connection: leave topology relations unknown.
@@ -73,7 +73,12 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if inc, err = getIncident(ctx, tx, id); err != nil {
 		return Incident{}, err
 	}
-	return inc, s.emit(ctx, tx, []Change{{Kind: ChangeCreated, Incident: inc, Quiet: in.Quiet}})
+	changes, err := s.recordCycleTriggers(ctx, tx, id, Incident{}, 1, in.Quiet,
+		[]Change{{Kind: ChangeCreated, Incident: inc, Quiet: in.Quiet}})
+	if err != nil {
+		return Incident{}, err
+	}
+	return inc, s.emit(ctx, tx, changes)
 }
 
 // ResolveSystem marks a firing or acknowledged incident resolved inside tx on the system's behalf,
@@ -94,6 +99,9 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text s
 	if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
 		return err
 	}
+	if err := s.startCycleResolution(ctx, tx, id, quiet); err != nil {
+		return err
+	}
 	if err := addTimeline(ctx, tx, id, "system", "", text); err != nil {
 		return err
 	}
@@ -108,6 +116,7 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text s
 // IM bot). It is the console's own path: the same checks, timeline entry and audit row, and an
 // acknowledge never takes an incident over from someone else. The caller has checked that user
 // may operate incidents. A refusal the person can act on carries a code, see ConflictCode.
+// A cycle ID under AlertCycle{} in ctx limits the action to that unfinished cycle.
 func (s *Service) Act(ctx context.Context, id int64, action string, user auth.User) error {
 	if action != "acknowledge" && action != "resolve" {
 		return fmt.Errorf("unknown action %q", action)

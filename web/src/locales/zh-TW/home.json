@@ -37,6 +37,10 @@
     "alerts_other": "{{count}} 條告警",
     "findingsFailed": "AI 調查結論讀取失敗，稍後自動重試"
   },
+  "alerts": {
+    "title": "活動告警",
+    "total": "活動告警 {{count}}"
+  },
   "assets": {
     "title": "資產健康",
     "kinds": {

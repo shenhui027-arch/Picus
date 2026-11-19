@@ -1,5 +1,31 @@
 {
   "title": "Alerts & incidents",
+  "views": {
+    "incidents": "Incidents",
+    "alerts": "Active alerts"
+  },
+  "alerts": {
+    "triggered_one": "Triggered {{count}} time",
+    "triggered_other": "Triggered {{count}} times",
+    "lastTriggered": "Latest {{time}}",
+    "status": {
+      "firing": "Firing",
+      "resolving": "Recovered, observing"
+    },
+    "relatedFault": "Related fault: {{title}}",
+    "viewAnalysis": "View analysis",
+    "empty": "No active alerts",
+    "emptyFiltered": "No active alerts match this filter",
+    "showAll": "Show all active alerts",
+    "loading": "Loading active alerts",
+    "failed": "Couldn't load active alerts",
+    "columns": {
+      "title": "Title",
+      "triggers": "Triggers",
+      "lastTriggered": "Last triggered",
+      "relatedFault": "Related fault"
+    }
+  },
   "status": {
     "active": "Active",
     "firing": "Firing",

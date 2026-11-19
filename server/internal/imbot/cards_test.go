@@ -11,7 +11,6 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
-	"picus/internal/incidents"
 	"picus/internal/jobs"
 )
 
@@ -37,13 +36,6 @@ func (r *fixedPlatform) updateCard(context.Context, string, string, card) error 
 	return nil
 }
 
-type oneIncident struct{ status string }
-
-func (o *oneIncident) Incident(context.Context, int64) (incidents.Incident, error) {
-	return incidents.Incident{ID: 7, Title: "磁盘告警", Severity: "P2", Status: o.status}, nil
-}
-func (*oneIncident) Act(context.Context, int64, string, auth.User) error { return nil }
-
 func botWith(t *testing.T, platform string, conn connector, deps Deps) *Module {
 	t.Helper()
 	if testPool == nil {
@@ -58,9 +50,10 @@ func botWith(t *testing.T, platform string, conn connector, deps Deps) *Module {
 }
 
 // A text message of DingTalk and a WeCom card without an unused code cannot be changed: the
-// connectors say so, and the new state of the incident goes out as a new message that replaces
-// the tracked one, instead of being recorded as shown.
-func TestAStateChangeOfAFixedMessageIsSentAsANewOne(t *testing.T) {
+// connectors say so. An alert card belongs to one alert cycle: a retried delivery of that cycle
+// does not send it again, and a state change it cannot show ends its syncing instead of sending a
+// new message (the notify module sends such channels the short "fixed" message).
+func TestAFixedAlertCardIsNotSentAgain(t *testing.T) {
 	ctx := context.Background()
 	if err := (&dingtalk{}).updateCard(ctx, "text:1", "", card{}); !errors.Is(err, errNotUpdatable) {
 		t.Fatalf("DingTalk text update: %v", err)
@@ -68,24 +61,50 @@ func TestAStateChangeOfAFixedMessageIsSentAsANewOne(t *testing.T) {
 	if err := (&wecom{}).updateCard(ctx, "task-1", "", card{}); !errors.Is(err, errNotUpdatable) {
 		t.Fatalf("WeCom update without a code: %v", err)
 	}
-	conn, incident := &fixedPlatform{fixed: true}, &oneIncident{status: incidents.StatusFiring}
-	bot := botWith(t, DingTalk, conn, Deps{Incidents: incident})
-	if err := bot.Deliver(ctx, 0, DingTalk, "chat-1", 7, "", ""); err != nil {
+	conn := &fixedPlatform{fixed: true}
+	bot := botWith(t, DingTalk, conn, Deps{})
+	if _, err := testPool.Exec(ctx, `TRUNCATE incidents, notify_channels RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	incident.status = incidents.StatusAcknowledged
+	var incidentID, cycleID, deliveryID int64
+	err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		VALUES ('disk', '磁盘告警', 'P2', 'firing', now(), now()) RETURNING id`).Scan(&incidentID)
+	if err == nil {
+		err = testPool.QueryRow(ctx, `INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at)
+			VALUES ($1, 'firing', now(), now()) RETURNING id`, incidentID).Scan(&cycleID)
+	}
+	if err == nil {
+		err = testPool.QueryRow(ctx, `WITH c AS (INSERT INTO notify_channels (name, kind, target_hint, credentials)
+			VALUES ('bot', 'imbot', 'imbot://bot/dingtalk/chat-1', '') RETURNING id)
+			INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message)
+			SELECT id, 'created', $1, '磁盘告警', jsonb_build_object('incident', jsonb_build_object('title', '磁盘告警',
+				'activity', jsonb_build_object('id', $2::bigint))) FROM c RETURNING id`, incidentID, cycleID).Scan(&deliveryID)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := bot.Deliver(ctx, deliveryID, DingTalk, "chat-1", incidentID, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE incidents SET status = 'acknowledged'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := testPool.Exec(ctx, `UPDATE imbot_cards SET tried_at = now() - interval '1 minute'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := bot.syncCards(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var ref, state string
-	if err := testPool.QueryRow(ctx, `SELECT message_ref, state FROM imbot_cards WHERE NOT final`).Scan(&ref, &state); err != nil {
+	var ref string
+	var cardCycle int64
+	var final bool
+	if err := testPool.QueryRow(ctx, `SELECT message_ref, cycle_id, final FROM imbot_cards`).Scan(&ref, &cardCycle, &final); err != nil {
 		t.Fatal(err)
 	}
-	if len(conn.keys) != 2 || ref != "message-2" || state != incidents.StatusAcknowledged+"|" {
-		t.Fatalf("%d messages sent, tracking %q in state %q", len(conn.keys), ref, state)
+	if len(conn.keys) != 1 || ref != "message-1" || cardCycle != cycleID || !final {
+		t.Fatalf("%d messages sent, tracking %q of cycle %d (want %d), final %v", len(conn.keys), ref, cardCycle, cycleID, final)
 	}
 }
 

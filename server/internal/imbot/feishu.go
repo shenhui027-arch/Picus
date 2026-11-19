@@ -250,6 +250,13 @@ func connFeishuCard(c card) map[string]any {
 	if c.Text != "" {
 		elements = append(elements, map[string]any{"tag": "div", "text": map[string]string{"tag": "lark_md", "content": connFeishuMD(c.Text)}})
 	}
+	if c.RelatedFault != "" {
+		line := connFeishuMD(c.RelatedFault)
+		if link := connMarkdownLink(c.AnalysisLabel, c.AnalysisLink); link != "" {
+			line += "，" + link
+		}
+		elements = append(elements, map[string]any{"tag": "div", "text": map[string]string{"tag": "lark_md", "content": line}})
+	}
 	if c.Footer != "" {
 		elements = append(elements, map[string]any{"tag": "note", "elements": []any{plain(c.Footer)}})
 	}

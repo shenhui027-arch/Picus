@@ -1,7 +1,7 @@
 import { ChevronRight, ChevronUp, Loader, Sparkles } from 'lucide-react';
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { formatAgo, formatClock } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { formatTokens } from '../../lib/tokens';
@@ -407,7 +407,7 @@ function HistorySelect({ history, latestId, value, onChange }: { history: Histor
 function NeutralBox({ title, children }: { title: string; children: ReactNode }) {
   const { t } = useTranslation('investigate');
   return (
-    <section aria-label={t('title')} className={`rounded-[10px] border ${frameStyle.neutral.box}`}>
+    <section id="investigation" aria-label={t('title')} className={`scroll-mt-4 rounded-[10px] border ${frameStyle.neutral.box}`}>
       <div className={`flex items-center gap-2 border-b px-4 py-3 ${frameStyle.neutral.head}`}>
         <Sparkles size={18} aria-hidden className={frameStyle.neutral.icon} />
         <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
@@ -520,7 +520,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   );
 
   return (
-    <section aria-label={t('title')} className={`rounded-[10px] border ${style.box}`}>
+    <section id="investigation" aria-label={t('title')} className={`scroll-mt-4 rounded-[10px] border ${style.box}`}>
       <header className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 ${style.head}`}>
         {active ? <Loader size={18} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={18} aria-hidden className={style.icon} />}
         <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
@@ -681,20 +681,45 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
 }
 
 /** The incident page's root-cause report: whatever state the investigation is in, shown as it is. */
-export function ReportPanel({ incidentId }: { incidentId: string | number }) {
+export function ReportPanel({ incidentId, reportId = null }: { incidentId: string | number; reportId?: number | null }) {
   const { t } = useTranslation('investigate');
+  const { hash } = useLocation();
   const me = useMe();
   const reports = useIncidentReports(incidentId);
-  const currentKey = String(incidentId);
-  const [view, setView] = useState<{ incidentId: string; id: number } | null>(null);
-  if (view && view.incidentId !== currentKey) setView(null);
-  const setViewId = (id: number | null) => setView(id === null ? null : { incidentId: currentKey, id });
+  const scope = `${incidentId}:${reportId ?? ''}`;
+  const [view, setView] = useState<{ scope: string; id: number | null }>({ scope, id: reportId });
+  if (view.scope !== scope) setView({ scope, id: reportId });
+  const setViewId = (id: number | null) => setView({ scope, id });
   const latestId = reports.data?.report?.id ?? null;
-  const viewId = view?.incidentId === currentKey ? view.id : null;
-  const picked = viewId !== null && viewId !== latestId && (reports.data ? reports.data.history.some(entry => entry.id === viewId) : false) ? viewId : null;
+  const hasReport = (id: number | null): id is number =>
+    id !== null && !!reports.data && (latestId === id || reports.data.history.some(entry => entry.id === id));
+  const rawViewId = view.scope === scope ? view.id : reportId;
+  const validViewId = hasReport(rawViewId) ? rawViewId : null;
+  const picked = validViewId !== null && validViewId !== latestId ? validViewId : null;
   const older = useReport(picked);
   const role = me.data?.role;
   const canOperate = role === 'admin' || role === 'operator';
+
+  const hasHash = hash === '#investigation';
+  const reportOwned = hasReport(reportId);
+  const shouldScroll = hasHash || reportOwned;
+  const readyToScroll = !reports.isPending && (picked === null || !older.isPending);
+  const scrolledRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!shouldScroll) {
+      if (!reports.isPending) scrolledRef.current = null;
+      return;
+    }
+    if (!readyToScroll) return;
+    const key = `${incidentId}:${reportOwned ? reportId : ''}:${hasHash ? hash : ''}`;
+    if (scrolledRef.current === key) return;
+    const target = document.getElementById('investigation');
+    if (!target) return;
+    scrolledRef.current = key;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  }, [hasHash, hash, incidentId, readyToScroll, reportId, reportOwned, reports.isPending, shouldScroll]);
 
   const failure = (message: string, retry: () => void) => (
     <NeutralBox title={t('title')}>
@@ -713,7 +738,7 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   }
 
   // Another member's investigation, newer than this incident's own, covers it; or it ran without it (joined too late).
-  if (group?.covered_by || group?.joined_late) {
+  if (!reportOwned && validViewId === null && (group?.covered_by || group?.joined_late)) {
     const covered = (group.covered_by ?? group.joined_late)!;
     return (
       <NeutralBox title={t('title')}>

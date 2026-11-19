@@ -29,6 +29,9 @@ func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *
 	if fusion.Threshold == 0 { // a configuration not read from a file (tests)
 		fusion = config.Defaults().Fusion
 	}
+	if cfg.Notifications.ResolveStabilityWindow == 0 {
+		cfg.Notifications = config.Defaults().Notifications
+	}
 	return &Service{pool: pool, cfg: cfg, fusion: fusion, log: log}
 }
 
@@ -81,6 +84,8 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 	}
 	var changes []Change
 	var changeKind ChangeKind
+	before := inc
+	newTriggers := 0
 	recovered := false
 	var recoveredAt time.Time // the latest end a recovering alert reported
 	for _, alert := range group.alerts {
@@ -130,6 +135,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			inc = Incident{ID: id, Status: StatusFiring}
 			found = true
 			changeKind = ChangeCreated
+			newTriggers++
 			continue
 		}
 
@@ -151,6 +157,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			}
 			continue
 		}
+		newTriggers++
 		if err := countFiring(ctx, tx, inc.ID, alert.severity(), payload.title(group, alert), payload.description(group, alert)); err != nil {
 			return err
 		}
@@ -179,6 +186,13 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 		changes = append(changes, Change{Kind: changeKind, Incident: inc})
 	}
 
+	if newTriggers > 0 {
+		changes, err = s.recordCycleTriggers(ctx, tx, inc.ID, before, newTriggers, false, changes)
+		if err != nil {
+			return err
+		}
+	}
+
 	if found && recovered {
 		if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
 			return err
@@ -188,6 +202,9 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 				return err
 			}
 			if err := setStatus(ctx, tx, inc.ID, StatusResolved); err != nil {
+				return err
+			}
+			if err := s.startCycleResolution(ctx, tx, inc.ID, false); err != nil {
 				return err
 			}
 			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineAutoResolved); err != nil {
@@ -222,6 +239,15 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		inc, err := lockIncident(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if cardCycleID, ok := ctx.Value(AlertCycle{}).(int64); ok {
+			cycleID, _, err := activeCycle(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if cycleID != cardCycleID {
+				return errNotFound
+			}
 		}
 		var text string
 		var changes []Change
@@ -268,6 +294,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
 				return err
 			}
+			if err := s.startCycleResolution(ctx, tx, id, false); err != nil {
+				return err
+			}
 			text = TimelineMarkedResolved
 		case "close":
 			if inc.Status == StatusClosed {
@@ -277,6 +306,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				return err
 			}
 			if err := setStatus(ctx, tx, id, StatusClosed); err != nil {
+				return err
+			}
+			if err := closeCycle(ctx, tx, id); err != nil {
 				return err
 			}
 			text = TimelineClosed

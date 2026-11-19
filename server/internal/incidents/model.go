@@ -18,6 +18,25 @@ const (
 	StatusClosed       = "closed"       // 已关闭
 )
 
+// AlertCycle is one alert's card: from its first trigger until it stays recovered for the stability window.
+type AlertCycle struct {
+	ID              int64      `json:"id"`
+	Status          string     `json:"status"` // firing, resolving, resolved
+	TriggerCount    int        `json:"trigger_count"`
+	OpenedAt        time.Time  `json:"opened_at"`
+	LastTriggeredAt time.Time  `json:"last_triggered_at"`
+	ResolveAfter    *time.Time `json:"resolve_after"`
+	ResolvedAt      *time.Time `json:"resolved_at"`
+}
+
+// RelatedFault is the fault group an alert belongs to, when that group has an analysis.
+type RelatedFault struct {
+	GroupID          int64  `json:"group_id"`
+	Title            string `json:"title"`
+	ReportID         int64  `json:"report_id"`
+	ReportIncidentID int64  `json:"report_incident_id"`
+}
+
 // Incident is one merged problem. Severity is "P1" (most severe) to "P4".
 type Incident struct {
 	ID           int64             `json:"id"`
@@ -40,6 +59,8 @@ type Incident struct {
 	LastSeenAt   time.Time         `json:"last_seen_at"` // last time Alertmanager reported it firing
 	ResolvedAt   *time.Time        `json:"resolved_at"`
 	ClosedAt     *time.Time        `json:"closed_at"`
+	Activity     *AlertCycle       `json:"activity,omitempty"`
+	RelatedFault *RelatedFault     `json:"related_fault,omitempty"`
 }
 
 // TimelineReopened is the system line written when a resolved incident fires again.
@@ -74,6 +95,9 @@ const (
 	ChangeReopened ChangeKind = "reopened" // a resolved incident fired again
 	ChangeResolved ChangeKind = "resolved" // its alerts all recovered, or someone marked it resolved
 
+	ChangeCycleOpened  ChangeKind = "cycle_opened"
+	ChangeCycleSettled ChangeKind = "cycle_settled"
+
 	// ChangeRegrouped is a person's move of an incident into another fault group, or out of its group.
 	// It goes to the regroup hooks only (OnRegroup), not to the change hooks: it is no news to notify.
 	ChangeRegrouped ChangeKind = "regrouped"
@@ -83,6 +107,7 @@ const (
 type Change struct {
 	Kind     ChangeKind
 	Incident Incident
+	Cycle    *AlertCycle
 	// Quiet: the module that made the change asked for no notification (NewIncident.Quiet,
 	// ResolveSystem); the notify hook skips it.
 	Quiet bool

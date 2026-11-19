@@ -19,6 +19,12 @@ func TestCreatedChangeDescribesTheWholeGroup(t *testing.T) {
 	if inc := e.changes.last().Incident; inc.Severity != "P1" || inc.AlertCount != 2 {
 		t.Fatalf("created snapshot: %+v", inc)
 	}
+	// The notification goes out with the opened alert cycle, counted as its first trigger.
+	opened := e.changes.of(ChangeCycleOpened)
+	if len(opened) != 1 || opened[0].Incident.Severity != "P1" || opened[0].Incident.AlertCount != 2 ||
+		opened[0].Cycle == nil || opened[0].Cycle.TriggerCount != 1 {
+		t.Fatalf("cycle opened: %+v", opened)
+	}
 }
 
 // An alert whose incident people closed keeps firing; it must not be counted into the incident a

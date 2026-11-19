@@ -1,5 +1,31 @@
 {
   "title": "告警与事件",
+  "views": {
+    "incidents": "事件",
+    "alerts": "活动告警"
+  },
+  "alerts": {
+    "triggered_one": "已触发 {{count}} 次",
+    "triggered_other": "已触发 {{count}} 次",
+    "lastTriggered": "最近 {{time}}",
+    "status": {
+      "firing": "告警中",
+      "resolving": "已恢复，观察中"
+    },
+    "relatedFault": "所属故障：{{title}}",
+    "viewAnalysis": "查看分析",
+    "empty": "没有活动告警",
+    "emptyFiltered": "这个筛选下没有活动告警",
+    "showAll": "查看全部活动告警",
+    "loading": "正在载入活动告警",
+    "failed": "活动告警读取失败",
+    "columns": {
+      "title": "标题",
+      "triggers": "次数",
+      "lastTriggered": "最近触发",
+      "relatedFault": "所属故障"
+    }
+  },
   "status": {
     "active": "处理中",
     "firing": "进行中",

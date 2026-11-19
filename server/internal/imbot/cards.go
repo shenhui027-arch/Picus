@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,19 +23,26 @@ func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, stat
 	if c.Tone == "" {
 		c.Tone = "blue"
 	}
-	switch inc.Status {
-	case incidents.StatusResolved:
+	cycle := inc.Activity
+	status := cycle.Status
+	if status == "resolved" && inc.ClosedAt != nil && cycle.ResolvedAt.Equal(*inc.ClosedAt) {
+		status = "closed"
+	}
+	switch status {
+	case "resolving":
+		c.Tone = "orange"
+	case "resolved":
 		c.Tone = "green"
-	case incidents.StatusClosed:
+	case "closed":
 		c.Tone = "grey"
 	}
-	c.Fields = []field{{text(lang, "card.incident.status"), cardValue(lang, "card.incident.status.", inc.Status)}}
+	c.Fields = []field{{text(lang, "card.incident.status"), cardValue(lang, "card.incident.status.", status)}}
 	if inc.Service != "" {
 		c.Fields = append(c.Fields, field{text(lang, "card.incident.service"), plain(inc.Service)})
 	}
 	c.Fields = append(c.Fields,
-		field{text(lang, "card.incident.started"), m.formatTime(inc.StartedAt)},
-		field{text(lang, "card.incident.alerts"), strconv.Itoa(inc.AlertCount)})
+		field{text(lang, "card.incident.started"), m.formatTime(cycle.OpenedAt)},
+		field{text(lang, "card.incident.triggers"), text(lang, "card.incident.trigger_summary", cycle.TriggerCount, m.formatTime(cycle.LastTriggeredAt))})
 	if inc.Assignee != "" {
 		name := inc.AssigneeName
 		if name == "" {
@@ -49,17 +55,30 @@ func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, stat
 		c.Link = fmt.Sprintf("%s/incidents/%d", m.deps.PublicURL, inc.ID)
 	}
 	c.LinkTo = text(lang, "card.incident.view")
-	token := fmt.Sprintf("incident:%d:", inc.ID)
-	switch inc.Status {
-	case incidents.StatusFiring:
-		c.Buttons = []button{
-			{Label: text(lang, "card.incident.btn_acknowledge"), Token: token + "acknowledge", Style: "primary"},
-			{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve"},
+	var reportID int64
+	if fault := inc.RelatedFault; fault != nil {
+		reportID = fault.ReportID
+		c.RelatedFault = text(lang, "card.incident.related_fault", plain(fault.Title))
+		if m.deps.PublicURL != "" {
+			c.AnalysisLink = fmt.Sprintf("%s/incidents/%d?report=%d#investigation", m.deps.PublicURL, fault.ReportIncidentID, reportID)
+			c.AnalysisLabel = text(lang, "card.incident.view_analysis")
 		}
-	case incidents.StatusAcknowledged:
-		c.Buttons = []button{{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve", Style: "primary"}}
 	}
-	return c, inc.Status + "|" + inc.Assignee, inc.Status == incidents.StatusClosed
+	final = cycle.Status == "resolved"
+	if !final {
+		token := fmt.Sprintf("incident:%d:", inc.ID)
+		switch inc.Status {
+		case incidents.StatusFiring:
+			c.Buttons = []button{
+				{Label: text(lang, "card.incident.btn_acknowledge"), Token: token + "acknowledge", Style: "primary"},
+				{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve"},
+			}
+		case incidents.StatusAcknowledged:
+			c.Buttons = []button{{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve", Style: "primary"}}
+		}
+	}
+	state = fmt.Sprintf("%s|%s|%s|%d|%d", inc.Status, inc.Assignee, status, cycle.TriggerCount, reportID)
+	return c, state, final
 }
 
 func (m *Module) approvalCard(req actions.Request, lang string) (c card, state string, final bool) {
@@ -138,6 +157,7 @@ type trackedCard struct {
 	ID                         int64
 	Kind                       string
 	RefID                      int64
+	CycleID                    *int64
 	Platform, ChatID, IMUserID string
 	MessageRef, Aux, State     string
 	Final                      bool
@@ -147,9 +167,9 @@ type trackedCard struct {
 func insertCard(ctx context.Context, db rowQuerier, item trackedCard) error {
 	var id int64
 	return db.QueryRow(ctx, `INSERT INTO imbot_cards
-		(kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		item.Kind, item.RefID, item.Platform, item.ChatID, item.IMUserID, item.MessageRef, item.Aux, item.State, item.Final).Scan(&id)
+		(kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final, cycle_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		item.Kind, item.RefID, item.Platform, item.ChatID, item.IMUserID, item.MessageRef, item.Aux, item.State, item.Final, item.CycleID).Scan(&id)
 }
 
 func (m *Module) sendCard(ctx context.Context, conn connector, to target, c card, key string) (string, string, error) {
@@ -187,7 +207,7 @@ func deliveryError(err error) error {
 	return &notify.DeliveryFailure{Code: "notify.delivery_im_failed", Params: params}
 }
 
-// Deliver implements notify.Bot. Successful updates reuse the message already in that target.
+// Deliver implements notify.Bot. Each incident delivery is tied to the cycle that queued it.
 func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat string, incidentID int64, title, body string) error {
 	conn, cfg, enabled := m.connectorOf(platform)
 	if !enabled {
@@ -212,12 +232,21 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 	var c card
 	var state string
 	var final bool
+	var cycleID int64
 	if incidentID != 0 {
-		inc, err := m.deps.Incidents.Incident(ctx, incidentID)
+		var initialTitle string
+		err := m.pool.QueryRow(ctx, `SELECT (message #>> '{incident,activity,id}')::bigint,
+			message #>> '{incident,title}' FROM notify_deliveries WHERE id = $1`, deliveryID).Scan(&cycleID, &initialTitle)
+		if err != nil {
+			m.logUnexpected("read IM delivery cycle", err)
+			return &notify.DeliveryFailure{Code: "notify.delivery_im_incident_unavailable"}
+		}
+		inc, err := incidents.CardIncident(ctx, m.pool, incidentID, cycleID)
 		if err != nil {
 			m.logUnexpected("read IM notification incident", err)
 			return &notify.DeliveryFailure{Code: "notify.delivery_im_incident_unavailable"}
 		}
+		inc.Title = initialTitle
 		c, state, final = m.incidentCard(inc, cfg.Language)
 	}
 	var lastErr error
@@ -232,7 +261,7 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 				m.textSentTo(deliveryID, key, true)
 			}
 		} else {
-			err = m.deliverIncident(ctx, conn, platform, to, incidentID, c, state, final)
+			err = m.deliverIncident(ctx, conn, platform, to, incidentID, cycleID, c, state, final)
 		}
 		if err != nil {
 			lastErr = deliveryError(err)
@@ -266,52 +295,30 @@ func (m *Module) textSentTo(deliveryID int64, key string, mark bool) bool {
 	return m.textSent[deliveryID][key]
 }
 
-func (m *Module) deliverIncident(ctx context.Context, conn connector, platform string, to target, id int64, c card, state string, final bool) error {
+func (m *Module) deliverIncident(ctx context.Context, conn connector, platform string, to target, id, cycleID int64, c card, state string, final bool) error {
 	m.cardsMu.Lock()
 	defer m.cardsMu.Unlock()
-	var oldID int64
-	var ref, aux string
-	err := m.pool.QueryRow(ctx, `SELECT id, message_ref, aux FROM imbot_cards
-		WHERE kind = 'incident' AND ref_id = $1 AND platform = $2 AND chat_id = $3 AND im_user_id = $4 AND NOT final
-		ORDER BY id DESC LIMIT 1`, id, platform, to.Chat, to.User).Scan(&oldID, &ref, &aux)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		m.logUnexpected("find existing incident card", err)
+	var sent bool
+	err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM imbot_cards
+		WHERE cycle_id = $1 AND platform = $2 AND chat_id = $3 AND im_user_id = $4)`,
+		cycleID, platform, to.Chat, to.User).Scan(&sent)
+	if err != nil {
+		m.logUnexpected("find existing incident cycle card", err)
 		return errors.New("读取 IM 卡片失败")
 	}
-	if err == nil {
-		if err := m.updateCard(ctx, conn, ref, aux, c); err == nil {
-			_, err = m.pool.Exec(ctx, `UPDATE imbot_cards SET state = $2, final = $3, tried_at = now() WHERE id = $1`, oldID, state, final)
-			if err != nil {
-				m.logUnexpected("record incident card update", err)
-				return errors.New("记录 IM 卡片失败")
-			}
-			return nil
-		} else if !errors.Is(err, errNotUpdatable) {
-			m.logPlatform("update incident card before redelivery", platform, err)
-		}
+	if sent {
+		return nil
 	}
-	ref, aux, err = m.sendCard(ctx, conn, to, c, "")
+	ref, aux, err := m.sendCard(ctx, conn, to, c, "")
 	if err != nil {
 		return err
 	}
-	tx, err := m.pool.Begin(ctx)
-	if err != nil {
-		m.logUnexpected("begin recording incident card", err)
-		return errors.New("记录 IM 卡片失败")
-	}
-	defer tx.Rollback(ctx)
-	item := trackedCard{Kind: "incident", RefID: id, Platform: platform, ChatID: to.Chat, IMUserID: to.User,
-		MessageRef: ref, Aux: aux, State: state, Final: final}
-	err = insertCard(ctx, tx, item)
-	if err == nil && oldID != 0 {
-		// Once replaced, a failed old message must not be revived by the reconciliation loop.
-		_, err = tx.Exec(ctx, `UPDATE imbot_cards SET final = true, tried_at = now() WHERE id = $1`, oldID)
-	}
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
-	if err != nil {
-		m.logUnexpected("record incident card delivery", err)
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+	defer cancel()
+	item := trackedCard{Kind: "incident", RefID: id, CycleID: &cycleID, Platform: platform, ChatID: to.Chat,
+		IMUserID: to.User, MessageRef: ref, Aux: aux, State: state, Final: final}
+	if err := insertCard(recordCtx, m.pool, item); err != nil {
+		m.logUnexpected("record incident cycle card delivery", err)
 		return errors.New("记录 IM 卡片失败")
 	}
 	return nil
@@ -476,7 +483,8 @@ func (m *Module) syncCards(ctx context.Context) error {
 	// Filter disabled platforms before the limit, or their old cards could starve active ones.
 	rows, err := m.pool.Query(ctx, `SELECT id FROM imbot_cards WHERE NOT final
 		AND message_ref NOT LIKE 'pending:%' AND platform = ANY($1::text[]) AND tried_at < now() - interval '4 seconds'
-		ORDER BY tried_at, id LIMIT 200`, active)
+		AND (kind <> 'incident' OR (platform <> $2 AND message_ref NOT LIKE 'text:%'))
+		ORDER BY tried_at, id LIMIT 200`, active, WeCom)
 	if err != nil {
 		return err
 	}
@@ -500,10 +508,10 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	m.cardsMu.Lock()
 	defer m.cardsMu.Unlock()
 	var item trackedCard
-	err := m.pool.QueryRow(ctx, `SELECT id, kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final, created_at
+	err := m.pool.QueryRow(ctx, `SELECT id, kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final, created_at, cycle_id
 		FROM imbot_cards WHERE id = $1 AND NOT final AND message_ref NOT LIKE 'pending:%'`, id).
 		Scan(&item.ID, &item.Kind, &item.RefID, &item.Platform, &item.ChatID, &item.IMUserID,
-			&item.MessageRef, &item.Aux, &item.State, &item.Final, &item.CreatedAt)
+			&item.MessageRef, &item.Aux, &item.State, &item.Final, &item.CreatedAt, &item.CycleID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -526,15 +534,15 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 			return m.recordCardState(ctx, item.ID, item.State, true)
 		}
 	}
-	if item.CreatedAt.Before(time.Now().Add(-7 * 24 * time.Hour)) {
-		return m.recordCardState(ctx, item.ID, item.State, true)
-	}
 	var c card
 	var state string
 	var final bool
 	switch item.Kind {
 	case "incident":
-		inc, err := m.deps.Incidents.Incident(ctx, item.RefID)
+		if item.CycleID == nil {
+			return m.recordCardState(ctx, item.ID, item.State, true)
+		}
+		inc, err := incidents.CardIncident(ctx, m.pool, item.RefID, *item.CycleID)
 		if errors.Is(err, incidents.ErrNotFound) {
 			return m.recordCardState(ctx, item.ID, item.State, true)
 		}
@@ -543,6 +551,9 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 		}
 		c, state, final = m.incidentCard(inc, cfg.Language)
 	case "approval":
+		if item.CreatedAt.Before(time.Now().Add(-7 * 24 * time.Hour)) {
+			return m.recordCardState(ctx, item.ID, item.State, true)
+		}
 		req, err := m.deps.Approvals.Request(ctx, item.RefID)
 		if errors.Is(err, actions.ErrNotFound) {
 			return m.recordCardState(ctx, item.ID, item.State, true)
@@ -560,6 +571,9 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	if state != item.State {
 		if err := m.updateCard(ctx, conn, item.MessageRef, item.Aux, c); err != nil {
 			if errors.Is(err, errNotUpdatable) {
+				if item.Kind == "incident" {
+					return m.recordCardState(ctx, item.ID, item.State, true)
+				}
 				ref, aux, err := m.sendCard(ctx, conn, target{Chat: item.ChatID, User: item.IMUserID}, c, "")
 				if err != nil {
 					return m.cardAttemptFailed(ctx, item.ID, err)

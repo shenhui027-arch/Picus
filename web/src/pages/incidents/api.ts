@@ -27,6 +27,28 @@ export interface Incident {
   group_id: number;
 }
 
+export interface AlertCycle {
+  id: number;
+  status: 'firing' | 'resolving' | 'resolved';
+  trigger_count: number;
+  opened_at: string;
+  last_triggered_at: string;
+  resolve_after: string | null;
+  resolved_at: string | null;
+}
+
+export interface RelatedFault {
+  group_id: number;
+  title: string;
+  report_id: number;
+  report_incident_id: number;
+}
+
+export type ActiveAlert = Incident & {
+  activity: AlertCycle;
+  related_fault?: RelatedFault;
+};
+
 /** One ground of a fault group membership or of its primary; the console words it by code. */
 export interface Reason {
   code: string;
@@ -119,6 +141,18 @@ export function useIncidentGroups(filter: IncidentFilter, enabled = true) {
   });
 }
 
+/** Active alerts (open alert cycles), newest trigger first. */
+export async function fetchActiveAlerts(params: { page?: number; page_size?: number; severity?: string } = {}): Promise<{ items: ActiveAlert[]; total: number }> {
+  const query = new URLSearchParams({
+    activity: 'active',
+    page: String(params.page ?? 1),
+    page_size: String(params.page_size ?? pageSize),
+  });
+  if (params.severity) query.set('severity', params.severity);
+  const data = await api<{ items: ActiveAlert[] | null; total: number }>(`/incidents?${query}`);
+  return { items: data.items ?? [], total: data.total };
+}
+
 export type GroupAction = 'remove' | 'move' | 'primary';
 
 /** A person's correction of the incident's fault group. */
@@ -161,6 +195,7 @@ export function useIncidentAction(id: string) {
     onSuccess: detail => {
       client.setQueryData(['incidents', 'detail', id], detail);
       void client.invalidateQueries({ queryKey: ['incidents', 'groups'] });
+      void client.invalidateQueries({ queryKey: ['incidents', 'alerts'] });
       void client.invalidateQueries({ queryKey: ['incidents', 'detail'], predicate: query => query.queryKey[2] !== id });
       void client.invalidateQueries({ queryKey: ['postmortems', 'incident', detail.incident.id] });
       void client.invalidateQueries({ queryKey: ['home'] });

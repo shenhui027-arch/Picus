@@ -37,6 +37,7 @@ type Config struct {
 	Topology      Topology      `yaml:"topology"`
 	Terminal      Terminal      `yaml:"terminal"`
 	Investigation Investigation `yaml:"investigation"`
+	Notifications Notifications `yaml:"notifications"`
 	Fusion        Fusion        `yaml:"fusion"`
 	Agent         Agent         `yaml:"agent"`
 	Knowledge     Knowledge     `yaml:"knowledge"`
@@ -199,6 +200,11 @@ type Investigation struct {
 	// A fault group spanning at least ImpactObjects distinct objects is investigated automatically
 	// whatever its severity (0: severity alone decides).
 	ImpactObjects int `yaml:"impact_objects"`
+}
+
+// Notifications controls when recovered alerts are settled.
+type Notifications struct {
+	ResolveStabilityWindow time.Duration `yaml:"resolve_stability_window"`
 }
 
 // Fusion decides which incidents belong to one fault group (package incidents, fusion.go). A new or
@@ -390,6 +396,7 @@ func Defaults() Config {
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
 			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3},
+		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute},
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
 			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
@@ -605,6 +612,9 @@ func (c *Config) finish() error {
 		if window < 0 {
 			bad("topology.freshness.%s 不能为负：%s", source, window)
 		}
+	}
+	if c.Notifications.ResolveStabilityWindow <= 0 {
+		bad("notifications.resolve_stability_window 应大于 0：%s", c.Notifications.ResolveStabilityWindow)
 	}
 	if c.Terminal.IdleTimeout <= 0 {
 		bad("terminal.idle_timeout 应大于 0：%s", c.Terminal.IdleTimeout)

@@ -35,12 +35,15 @@ func TestOpenCreatesOnceAndMergesIntoOpenIncident(t *testing.T) {
 	if kinds := e.changes.kinds(); len(kinds) != 1 || kinds[0] != ChangeCreated {
 		t.Fatalf("hooks = %v, want one created", kinds)
 	}
+	if opened := e.changes.of(ChangeCycleOpened); len(opened) != 1 || opened[0].Cycle.TriggerCount != 1 {
+		t.Fatalf("cycle opened = %+v, want one", opened)
+	}
 
 	second := open("第二次")
 	if second.ID != first.ID {
 		t.Fatalf("same group key opened incident %d, want %d", second.ID, first.ID)
 	}
-	if got := len(e.changes.kinds()); got != 1 {
+	if got := len(e.changes.kinds()) + len(e.changes.of(ChangeCycleOpened)); got != 2 {
 		t.Fatalf("merging into an open incident ran the hooks again: %d changes", got)
 	}
 	timeline := e.timeline(first.ID)
