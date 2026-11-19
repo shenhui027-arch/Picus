@@ -232,6 +232,7 @@ func run(log *slog.Logger, path string) error {
 	notifyService.UseBot(imbotModule)
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
+	investigateModule.SetAlertRules(telemetryModule)
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)

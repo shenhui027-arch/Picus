@@ -1,9 +1,12 @@
 package investigate
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"time"
+
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"picus/internal/agent"
 	"picus/internal/incidents"
@@ -26,8 +29,11 @@ type Setup struct {
 	SiteNotes string
 	Language  string // of the report: zh-CN, zh-TW or en
 	Started   time.Time
-	Location  *time.Location // the site's time zone, in which times are written for the model
-	Limits    agent.Limits
+	// RuleWait is how long the incident's alert rule waits for its condition to hold (its `for`)
+	// before it fires; 0 when unknown. The opening window starts that much earlier.
+	RuleWait time.Duration
+	Location *time.Location // the site's time zone, in which times are written for the model
+	Limits   agent.Limits
 }
 
 // NewRequest is the run of an investigation: the instructions, the incident as the user message,
@@ -37,7 +43,7 @@ func NewRequest(b Setup) agent.Request {
 	if loc == nil {
 		loc = time.Local
 	}
-	prefetch := opening(b.Incident, anchor(b.Incident, b.Timeline), b.Tools, b.Started, loc)
+	prefetch := opening(b.Incident, anchor(b.Incident, b.Timeline), b.RuleWait, b.Tools, b.Started, loc)
 	// The concurrent alerts, when the run has the tool: the model starts from the whole fault (related.go).
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
 		prefetch = append(prefetch, agent.Prefetch{Name: concurrentTool, Arguments: json.RawMessage(`{}`)})
@@ -102,3 +108,35 @@ func ComparedCandidates(steps []agent.Step) (top, verdict string) {
 
 // SubmitName is the name of the tool an investigation ends with.
 const SubmitName = submitName
+
+// AlertRules lists the alert rules of the Prometheus the incidents come from (telemetry.Module).
+type AlertRules interface {
+	AlertRules(ctx context.Context) ([]v1.RuleGroup, error)
+}
+
+// SetAlertRules lets investigations read how long an incident's rule waits before it fires. Call it
+// before the queue starts; without it the opening window uses the default lead alone.
+func (m *Module) SetAlertRules(rules AlertRules) { m.rules = rules }
+
+// ruleWait is the `for` of the first alerting rule named rule; 0 when there is none, it cannot be
+// read (logged at debug), or no rules source is set.
+func (m *Module) ruleWait(ctx context.Context, rule string) time.Duration {
+	if rule == "" || m.rules == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	groups, err := m.rules.AlertRules(ctx)
+	if err != nil {
+		m.log.Debug("read alert rules for investigation", "rule", rule, "error", err)
+		return 0
+	}
+	for _, group := range groups {
+		for _, raw := range group.Rules {
+			if r, ok := raw.(v1.AlertingRule); ok && r.Name == rule {
+				return time.Duration(r.Duration * float64(time.Second))
+			}
+		}
+	}
+	return 0
+}

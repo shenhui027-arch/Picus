@@ -128,20 +128,15 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 const (
 	overviewTool   = "log_overview"
 	candidatesTool = "get_rca_candidates"
-	// The fault window of the opening overview starts a little before the incident (the first
-	// sign in the logs often comes before the metric crosses its threshold) and ends when the
-	// incident recovered, or overviewMaxWindow after it began, whichever is first. It is anchored
-	// to the incident, not to the moment the investigation runs: an incident looked into hours
-	// later must still get the logs of its own time.
-	overviewLead      = 2 * time.Minute
+	// The alert rule fires after its condition has held for its `for` duration. The opening fault
+	// window starts overviewLead plus that duration before the incident, up to overviewMaxLead.
+	// It ends at recovery or overviewMaxWindow after the incident began, whichever is first.
+	// An incident looked into hours later must still get the logs of its own time.
+	overviewLead      = 5 * time.Minute
+	overviewMaxLead   = 30 * time.Minute
 	overviewMaxWindow = time.Hour
 )
 
-// opening is what the system looks up itself before the model is first asked, over the time of
-// the incident: a log overview of the incident's service and its dependencies, and the ranked
-// root cause candidates. The model then starts from templates, counts and candidates with their
-// evidence instead of spending its first turns finding out what there is. A tool the run does
-// not have is not prefetched.
 // anchor is when the episode under investigation began: the incident's start, or the latest time it
 // was reopened. A reopened incident is a new episode; its first one says nothing about this one.
 func anchor(inc incidents.Incident, timeline []incidents.TimelineEntry) time.Time {
@@ -154,11 +149,15 @@ func anchor(inc incidents.Incident, timeline []incidents.TimelineEntry) time.Tim
 	return at
 }
 
-func opening(inc incidents.Incident, began time.Time, tools []agent.Tool, now time.Time, loc *time.Location) []agent.Prefetch {
+// opening prefetches a log overview of the incident's service and its dependencies and the ranked
+// root cause candidates. The fault window reaches back before the incident to account for ruleWait.
+// The model starts from templates, counts and candidates with their evidence. A tool the run does
+// not have is not prefetched.
+func opening(inc incidents.Incident, began time.Time, ruleWait time.Duration, tools []agent.Tool, now time.Time, loc *time.Location) []agent.Prefetch {
 	has := func(name string) bool {
 		return slices.ContainsFunc(tools, func(t agent.Tool) bool { return t.Name == name })
 	}
-	start, end := openingWindow(inc, began, now)
+	start, end := openingWindow(inc, began, ruleWait, now)
 	window := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": end.In(loc).Format(time.RFC3339)}
 	var out []agent.Prefetch
 	if has(overviewTool) {
@@ -188,11 +187,11 @@ func opening(inc incidents.Incident, began time.Time, tools []agent.Tool, now ti
 	return out
 }
 
-// openingWindow is the fault window of the opening overview: from overviewLead before the incident
-// began to its recovery, at most overviewMaxWindow after it began, and never past now (an incident
-// still firing is looked at up to the present).
-func openingWindow(inc incidents.Incident, began, now time.Time) (start, end time.Time) {
-	start = began.Add(-overviewLead)
+// openingWindow starts overviewLead plus a nonnegative ruleWait before the incident began, up to
+// overviewMaxLead. It ends at recovery, overviewMaxWindow after the incident began, or now,
+// whichever is first, and includes at least the first minute after the incident began.
+func openingWindow(inc incidents.Incident, began time.Time, ruleWait time.Duration, now time.Time) (start, end time.Time) {
+	start = began.Add(-min(overviewLead+max(ruleWait, 0), overviewMaxLead))
 	end = began.Add(overviewMaxWindow)
 	if inc.ResolvedAt != nil && inc.ResolvedAt.Before(end) {
 		end = *inc.ResolvedAt

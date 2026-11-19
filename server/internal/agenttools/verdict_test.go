@@ -179,16 +179,22 @@ func logLines(levels ...string) string {
 }
 
 func TestLogQLConcludesOnlyQuietPlainLooks(t *testing.T) {
-	quiet, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info", "info", "debug"))}), "query_logql", `{"query":"{service_name=\"checkout\"}"}`)
-	if !strings.Contains(quiet.Conclusion, "无异常") || !strings.Contains(quiet.Conclusion, "匹配的全部 3 行") || !strings.Contains(quiet.Conclusion, "Loki") {
+	quiet, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info", "info", "debug", "info", "info", "debug"))}), "query_logql", `{"query":"{service_name=\"checkout\"}"}`)
+	if !strings.Contains(quiet.Conclusion, "无异常") || !strings.Contains(quiet.Conclusion, "匹配的全部 6 行") || !strings.Contains(quiet.Conclusion, "Loki") {
 		t.Errorf("quiet logs: %q", quiet.Conclusion)
 	}
 	// Only a plain stream selector is judged; a | or ! inside the selector's values is no filter.
 	for _, query := range []string{`{service_name="a|b"}`, `{service_name!="checkout"}`, `{service_name=~"check.*", env!~"dev|qa"}`} {
 		args, _ := json.Marshal(map[string]string{"query": query})
-		if res, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info"))}), "query_logql", string(args)); res.Conclusion == "" {
+		if res, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info", "info", "info", "info", "info", "info"))}), "query_logql", string(args)); res.Conclusion == "" {
 			t.Errorf("%s: not concluded", query)
 		}
+	}
+	// A few lines are shorter than any verdict and may be the answer themselves (drill F-02: the one
+	// info line of the flag service saying its file was written): they are given as they are.
+	few, _ := mustRun(t, newFake(map[string]reply{lokiQuery: ok(logLines("info"))}), "query_logql", `{"query":"{service_name=\"checkout\"}"}`)
+	if few.Conclusion != "" || !strings.Contains(few.Content, "request served in 12ms") {
+		t.Errorf("one quiet line: concluded %q, content %s", few.Conclusion, few.Content)
 	}
 	accessLog := `{"items":[{"time":1,"line":"\"GET /pay HTTP/1.1\" 503 87","level":"info","service":"checkout","labels":{}}]}`
 	for name, c := range map[string]struct{ body, query string }{

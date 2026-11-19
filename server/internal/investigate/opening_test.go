@@ -21,15 +21,15 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 		start, end string
 	}{
 		{"still firing: up to now", incidents.Incident{Service: "order-api", StartedAt: at(10, 0)}, at(10, 3),
-			"2026-11-13T09:58:00+08:00", "2026-11-13T10:03:00+08:00"},
+			"2026-11-13T09:55:00+08:00", "2026-11-13T10:03:00+08:00"},
 		{"looked into three hours after it recovered: the incident's own time, not the last hour",
 			incidents.Incident{Service: "order-api", StartedAt: at(10, 0), ResolvedAt: &resolved}, at(13, 0),
-			"2026-11-13T09:58:00+08:00", "2026-11-13T10:15:00+08:00"},
+			"2026-11-13T09:55:00+08:00", "2026-11-13T10:15:00+08:00"},
 		{"open for hours: the first hour, where it began", incidents.Incident{Service: "order-api", StartedAt: at(10, 0)}, at(15, 0),
-			"2026-11-13T09:58:00+08:00", "2026-11-13T11:00:00+08:00"},
+			"2026-11-13T09:55:00+08:00", "2026-11-13T11:00:00+08:00"},
 	}
 	for _, c := range cases {
-		got := opening(c.inc, c.inc.StartedAt, tools, c.now, loc)
+		got := opening(c.inc, c.inc.StartedAt, 0, tools, c.now, loc)
 		if len(got) != 2 || got[0].Name != "log_overview" || got[1].Name != "get_rca_candidates" {
 			t.Fatalf("%s: prefetch %+v", c.name, got)
 		}
@@ -40,11 +40,11 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 		}
 	}
 	// Without the tool in the run nothing is prefetched; without a service every service is in scope.
-	if got := opening(cases[0].inc, cases[0].inc.StartedAt, nil, cases[0].now, loc); got != nil {
+	if got := opening(cases[0].inc, cases[0].inc.StartedAt, 0, nil, cases[0].now, loc); got != nil {
 		t.Errorf("prefetch without the tool: %+v", got)
 	}
 	var args map[string]string
-	_ = json.Unmarshal(opening(incidents.Incident{StartedAt: at(10, 0)}, at(10, 0), tools, at(10, 3), loc)[0].Arguments, &args)
+	_ = json.Unmarshal(opening(incidents.Incident{StartedAt: at(10, 0)}, at(10, 0), 0, tools, at(10, 3), loc)[0].Arguments, &args)
 	if args["selector"] != `{service_name=~".+"}` || args["service"] != "" {
 		t.Errorf("no service: %v", args)
 	}
@@ -71,10 +71,30 @@ func TestOpeningFollowsTheLatestReopening(t *testing.T) {
 		t.Fatalf("never reopened: anchor = %v", got)
 	}
 	tools := []agent.Tool{{Name: "log_overview"}, {Name: "get_rca_candidates"}}
-	got := opening(inc, anchor(inc, timeline), tools, at(12, 4), loc)
+	got := opening(inc, anchor(inc, timeline), 0, tools, at(12, 4), loc)
 	var args map[string]string
 	_ = json.Unmarshal(got[1].Arguments, &args)
-	if args["start"] != "2026-11-13T11:58:00+08:00" || args["end"] != "2026-11-13T12:04:00+08:00" || args["alert_at"] != "2026-11-13T12:00:00+08:00" {
+	if args["start"] != "2026-11-13T11:55:00+08:00" || args["end"] != "2026-11-13T12:04:00+08:00" || args["alert_at"] != "2026-11-13T12:00:00+08:00" {
 		t.Errorf("reopened: %v", args)
+	}
+}
+
+// The window starts before the incident by as long as its rule waits before firing, on top of the
+// lead: the fault began that much earlier (drill F-02: the flag file was written two minutes before
+// the incident began, under a rule that waits a minute; F-04's rule waits ten). At most half an hour.
+func TestOpeningLeadCoversTheRuleWait(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	began := time.Date(2026, 11, 20, 2, 39, 37, 0, loc)
+	tools := []agent.Tool{{Name: "log_overview"}}
+	for wait, start := range map[time.Duration]string{
+		time.Minute:      "2026-11-20T02:33:37+08:00",
+		10 * time.Minute: "2026-11-20T02:24:37+08:00",
+		time.Hour:        "2026-11-20T02:09:37+08:00",
+	} {
+		var args map[string]string
+		_ = json.Unmarshal(opening(incidents.Incident{Service: "frontend-proxy", StartedAt: began}, began, wait, tools, began.Add(5*time.Minute), loc)[0].Arguments, &args)
+		if args["start"] != start {
+			t.Errorf("rule waits %s: window starts %s, want %s", wait, args["start"], start)
+		}
 	}
 }
