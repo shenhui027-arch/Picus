@@ -389,3 +389,31 @@ func TestPromQLRangeGivesTheChangesOfAState(t *testing.T) {
 		t.Fatal("a varying series got changes")
 	}
 }
+
+// Spans whose clock disagrees with their parent's are shown with how far off they are and said so,
+// and offsets keep their milliseconds however large (drill F-02: every offset read 86621700, a day's
+// worth rounded to six digits, so no span could be told from the next).
+func TestGetTraceShowsClockSkewAndExactOffsets(t *testing.T) {
+	spans := []string{
+		`{"span_id":"a1","service":"web","name":"GET /cart","kind":"server","start":1790000000000,"duration_ms":100,"status":"ok"}`,
+		`{"span_id":"a2","parent_id":"a1","service":"shipping","name":"POST quote","kind":"client","start":1790000000010.25,"duration_ms":10,"status":"ok"}`,
+		`{"span_id":"a3","parent_id":"a2","service":"quote","name":"POST /quote","kind":"server","start":1789913378311.25,"duration_ms":5.125,"status":"ok","clock_skew_ms":86621699}`,
+	}
+	body := `{"trace_id":"0af7651916cd43dd8448eb211c80319c","start":1790000000000,"duration_ms":100,"span_count":3,"service_count":3,"error_count":0,` +
+		`"skewed_spans":1,"spans":[` + strings.Join(spans, ",") + `]}`
+	res, out := mustRun(t, newFake(map[string]reply{traceByID: ok(body)}), "get_trace", `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`)
+	byID := map[string]map[string]any{}
+	for _, s := range asList(t, out["spans"]) {
+		span := asMap(t, s)
+		byID[span["span_id"].(string)] = span
+	}
+	if byID["a2"]["offset_ms"] != 10.25 || byID["a3"]["duration_ms"] != 5.125 || byID["a3"]["clock_skew_ms"] != float64(86621699) || byID["a1"]["clock_skew_ms"] != nil {
+		t.Errorf("spans = %v", byID)
+	}
+	if note, _ := out["note"].(string); !strings.Contains(note, "quote") || !strings.Contains(note, "24h3m42s") {
+		t.Errorf("note = %q", out["note"])
+	}
+	if !strings.Contains(res.Summary, "1 个 span 时间异常") {
+		t.Errorf("summary = %q", res.Summary)
+	}
+}

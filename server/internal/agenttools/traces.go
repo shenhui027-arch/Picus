@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -181,7 +183,7 @@ func (t *toolset) getTrace() agent.Tool {
 	return tool("get_trace",
 		brief("已有 trace_id、要看这次请求错在哪一跳或慢在哪时用：返回这条调用链的 span 明细。", agent.RoleInvestigation),
 		"取一条调用链的 span，按开始时间排序。每个 span 给出服务、操作、相对调用链开始的偏移、耗时、状态、span_id 与 parent_id（可还原父子关系）；出错的 span 另带状态信息和少量属性。"+
-			"span 超过 60 个时保留全部出错的和最慢的，并写明省略了多少个（父子链可能因此断开）。"+
+			"span 超过 60 个时，先保留出错的，再保留时间异常的，最后按耗时从长到短补足，并写明省略了多少个（父子链可能因此断开）。"+
 			"何时用：已经有 trace_id，想知道一次请求慢在哪个服务、错在哪一跳。参数：trace_id 必填。"+
 			"找不到时（超过保留时间或 ID 写错）会返回原因。",
 		traceSchema, t.runGetTrace)
@@ -203,6 +205,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		SpanCount    int     `json:"span_count"`
 		ServiceCount int     `json:"service_count"`
 		ErrorCount   int     `json:"error_count"`
+		SkewedSpans  int     `json:"skewed_spans"`
 		Partial      bool    `json:"partial"`
 		Environment  string  `json:"environment"`
 		Spans        []struct {
@@ -213,6 +216,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 			Kind          string            `json:"kind"`
 			Start         float64           `json:"start"`
 			DurationMs    float64           `json:"duration_ms"`
+			ClockSkewMs   float64           `json:"clock_skew_ms"`
 			Status        string            `json:"status"`
 			StatusMessage string            `json:"status_message"`
 			Attributes    map[string]string `json:"attributes"`
@@ -222,7 +226,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		return agent.ToolResult{}, err
 	}
 
-	// Keep every failed span, then the slowest of the rest, up to the cap; list them in time order.
+	// Keep failed spans first, then skewed spans, then the slowest of the rest. List them in time order.
 	keep := make([]bool, len(resp.Spans))
 	kept := 0
 	for i, s := range resp.Spans {
@@ -230,6 +234,24 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 			keep[i] = true
 			kept++
 		}
+	}
+	var skewNote string
+	if resp.SkewedSpans > 0 {
+		services := map[string]bool{}
+		var maxSkewMs float64
+		for i, s := range resp.Spans {
+			if s.ClockSkewMs == 0 {
+				continue
+			}
+			services[s.Service] = true
+			maxSkewMs = max(maxSkewMs, math.Abs(s.ClockSkewMs))
+			if !keep[i] && kept < maxSpansShown {
+				keep[i] = true
+				kept++
+			}
+		}
+		skew := time.Duration(maxSkewMs * float64(time.Millisecond)).Round(time.Second).String()
+		skewNote = fmt.Sprintf("有 %d 个 span（服务 %s）与父 span 相差约 %s，疑似该服务的时钟或时间戳有误；整条的开始时间和耗时不含它们，它们的 offset_ms 按记录的时间算。", resp.SkewedSpans, strings.Join(sortedKeys(services), "、"), skew)
 	}
 	if kept < maxSpansShown {
 		order := make([]int, 0, len(resp.Spans))
@@ -256,6 +278,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		Kind          string            `json:"kind,omitempty"`
 		OffsetMs      any               `json:"offset_ms"`
 		DurationMs    any               `json:"duration_ms"`
+		ClockSkewMs   any               `json:"clock_skew_ms,omitempty"`
 		Status        string            `json:"status"`
 		StatusMessage string            `json:"status_message,omitempty"`
 		Attributes    map[string]string `json:"attributes,omitempty"`
@@ -275,7 +298,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		Spans        []span `json:"spans"`
 		Note         string `json:"note,omitempty"`
 	}{
-		Source: resp.Source, TraceID: resp.TraceID, Start: t.formatMillis(resp.Start), DurationMs: number(resp.DurationMs), Environment: resp.Environment,
+		Source: resp.Source, TraceID: resp.TraceID, Start: t.formatMillis(resp.Start), DurationMs: millis(resp.DurationMs), Environment: resp.Environment,
 		SpanCount: resp.SpanCount, ServiceCount: resp.ServiceCount, ErrorSpans: resp.ErrorCount, Partial: resp.Partial, Spans: []span{},
 	}
 	for i, s := range resp.Spans {
@@ -284,7 +307,10 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		}
 		view := span{
 			SpanID: s.SpanID, ParentID: s.ParentID, Service: s.Service, Operation: s.Name, Kind: s.Kind,
-			OffsetMs: number(s.Start - resp.Start), DurationMs: number(s.DurationMs), Status: s.Status,
+			OffsetMs: millis(s.Start - resp.Start), DurationMs: millis(s.DurationMs), Status: s.Status,
+		}
+		if s.ClockSkewMs != 0 {
+			view.ClockSkewMs = millis(s.ClockSkewMs)
 		}
 		if s.Status == "error" {
 			view.StatusMessage = clip(singleLine(s.StatusMessage), maxAttributeRunes)
@@ -298,6 +324,10 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		out.Note = "Tempo 只能拼出这条调用链的一部分，span 可能不全。"
 	}
 	summary := fmt.Sprintf("调用链共 %d 个 span、%d 个服务，耗时 %s ms，%d 个 span 出错", resp.SpanCount, resp.ServiceCount, number(resp.DurationMs), resp.ErrorCount)
+	if resp.SkewedSpans > 0 {
+		out.Note = strings.TrimSpace(out.Note + " " + skewNote)
+		summary += fmt.Sprintf("，%d 个 span 时间异常", resp.SkewedSpans)
+	}
 	return result(out, summary)
 }
 
@@ -315,4 +345,18 @@ func errorAttributes(attrs map[string]string) map[string]string {
 		out[k] = clip(singleLine(attrs[k]), maxAttributeRunes)
 	}
 	return out
+}
+
+// millis renders a duration or an offset in milliseconds to a microsecond, however large: number()
+// keeps six significant digits, which turns a day's offset into whole tenths of a second.
+func millis(v float64) any {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
+	rounded := v
+	// At 2^43 milliseconds the float64 spacing already exceeds one microsecond.
+	if math.Abs(v) < 1<<43 {
+		rounded = math.Round(v*1000) / 1000
+	}
+	return json.Number(strconv.FormatFloat(rounded, 'f', -1, 64))
 }

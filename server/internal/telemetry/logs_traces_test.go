@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type recordedRequest struct {
@@ -540,5 +542,54 @@ func TestServerHandoffs(t *testing.T) {
 	want := `{ resource.service.name = "web-proxy" && kind = server } > { kind = server && resource.service.name != "web-proxy" } | select(resource.service.name)`
 	if qs := tempo.queries("/api/search"); len(qs) != 1 || qs[0] != want {
 		t.Errorf("queries = %q", qs)
+	}
+}
+
+// One service's spans a day off their parent (drill F-02: the quote service's spans came out 24h03m
+// earlier than the shipping call that made them) are marked, and the trace's start and duration are
+// those of the rest: a wrong clock in one service does not stretch the whole trace to a day.
+func TestTraceViewSetsAsideASkewedSubtree(t *testing.T) {
+	const skew = int64(86621700) * int64(time.Millisecond)
+	base := int64(1795142527000000000)
+	span := func(id, parent, name string, start, end int64) string {
+		return fmt.Sprintf(`{"traceId":"7f3a0000000000000000000000000002","spanId":%q,"parentSpanId":%q,"name":%q,"kind":2,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","status":{}}`,
+			id, parent, name, start, end)
+	}
+	resource := func(service string, spans ...string) string {
+		return `{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"` + service + `"}}]},"scopeSpans":[{"spans":[` + strings.Join(spans, ",") + `]}]}`
+	}
+	var raw otlpTrace
+	payload := `{"trace":{"resourceSpans":[` +
+		resource("web", span("00000000000000a1", "", "GET /cart", base, base+100*int64(time.Millisecond)),
+			span("00000000000000a5", "00000000000000a1", "render", base+30*int64(time.Millisecond), base+90*int64(time.Millisecond))) + `,` +
+		resource("shipping", span("00000000000000a2", "00000000000000a1", "POST quote", base+10*int64(time.Millisecond), base+20*int64(time.Millisecond))) + `,` +
+		resource("quote",
+			span("00000000000000a3", "00000000000000a2", "POST /quote", base+11*int64(time.Millisecond)-skew, base+16*int64(time.Millisecond)-skew),
+			span("00000000000000a4", "00000000000000a3", "calculate", base+12*int64(time.Millisecond)-skew, base+13*int64(time.Millisecond)-skew)) + `]}}`
+	if err := json.Unmarshal([]byte(payload), &raw); err != nil {
+		t.Fatal(err)
+	}
+	view := buildTraceView("7f3a0000000000000000000000000002", raw)
+	if view.Start != nsToMs(base) || view.DurationMs != 100 || view.SkewedSpans != 2 || view.SpanCount != 5 {
+		t.Fatalf("start %v duration %v skewed %d spans %d", view.Start, view.DurationMs, view.SkewedSpans, view.SpanCount)
+	}
+	for _, s := range view.Spans {
+		want := 0.0
+		if s.Service == "quote" {
+			want = nsToMs(skew - int64(time.Millisecond))
+		}
+		if s.ClockSkewMs != want {
+			t.Errorf("%s %s: clock skew %v, want %v", s.Service, s.Name, s.ClockSkewMs, want)
+		}
+	} // A consumer that picks a message up seconds after the producer's span ended is no clock skew.
+	async := `{"trace":{"resourceSpans":[` +
+		resource("checkout", span("00000000000000b1", "", "publish orders", base, base+int64(time.Millisecond))) + `,` +
+		resource("accounting", span("00000000000000b2", "00000000000000b1", "orders process", base+5*int64(time.Second), base+6*int64(time.Second))) + `]}}`
+	var later otlpTrace
+	if err := json.Unmarshal([]byte(async), &later); err != nil {
+		t.Fatal(err)
+	}
+	if v := buildTraceView("7f3a0000000000000000000000000003", later); v.SkewedSpans != 0 || v.DurationMs != 6000 {
+		t.Errorf("asynchronous consumer: skewed %d, duration %v", v.SkewedSpans, v.DurationMs)
 	}
 }
