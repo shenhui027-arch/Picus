@@ -43,6 +43,7 @@ const (
 	DefaultConvergenceWaitP1 = 20 * time.Second
 	DefaultMaxFollowups      = 2
 	DefaultImpactObjects     = 3
+	DefaultImpactSeverity    = "P2"
 
 	triggerFollowup = "followup"
 	// reasonConverging is the reason code of a group investigation waiting for related alerts.
@@ -258,6 +259,15 @@ func activeSeverity(g *incidents.Group) string {
 	return severity
 }
 
+// effectiveSeverity is activeSeverity, raised to the impact severity when the group reaches its users.
+func (m *Module) effectiveSeverity(g *incidents.Group) string {
+	severity := activeSeverity(g)
+	if g.Impact != nil && m.impactSeverity != "" {
+		return min(severity, m.impactSeverity)
+	}
+	return severity
+}
+
 // admit queues an automatic investigation or records why the trigger's episode was skipped.
 func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, episodeStart time.Time) error {
 	settings, err := loadSettings(ctx, tx)
@@ -266,11 +276,17 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 	}
 	var code, reason string
 	episode := episodeStart.UTC().Format(time.RFC3339Nano)
+	severity := activeSeverity(group)
+	admittedByImpact := !slices.Contains(settings.Severities, severity) && slices.Contains(settings.Severities, m.effectiveSeverity(group))
 	switch {
 	case !settings.Enabled:
 		code, reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
-	case !slices.Contains(settings.Severities, activeSeverity(group)) && !m.wide(group):
-		code, reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", activeSeverity(group))
+	case !slices.Contains(settings.Severities, severity) && !admittedByImpact && !m.wide(group):
+		format := "%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」"
+		if m.impactSeverity != "" {
+			format = "%s 级别的事件没有开启自动调查，组里也没有看到影响入口服务的迹象，所以没有自动调查。需要时可以点「发起调查」"
+		}
+		code, reason = "severity_off", fmt.Sprintf(format, severity)
 	default:
 		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
 		if err != nil {
@@ -295,6 +311,12 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 		if allFlapping(group) {
 			earliest = episodeStart.Add(group.FlappingDuration)
 			params = map[string]any{"flapping_trigger": trigger, "episode_started_at": episode}
+		}
+		if admittedByImpact {
+			if params == nil {
+				params = map[string]any{}
+			}
+			params["impact"] = group.Impact
 		}
 		_, err = m.queueGroup(ctx, tx, group, trigger, "auto", params, earliest)
 		return err
@@ -389,7 +411,7 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	switch {
 	case group.PrimaryID != last.IncidentID && (primary == nil || !looked(report, *primary)):
 		why = "primary_changed"
-	case (reopened || gm == nil || !looked(report, *gm)) && (slices.Contains(settings.Severities, activeSeverity(group)) || m.wide(group)):
+	case (reopened || gm == nil || !looked(report, *gm)) && (slices.Contains(settings.Severities, activeSeverity(group)) || slices.Contains(settings.Severities, m.effectiveSeverity(group)) || m.wide(group)):
 		why = "joined_after"
 	default:
 		return false, nil
@@ -794,6 +816,10 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 // SetImpactObjects sets how many distinct objects a fault group must span to be investigated whatever
 // its severity (0: severity alone decides). Call it before the queue starts.
 func (m *Module) SetImpactObjects(n int) { m.impactObjects = max(n, 0) }
+
+// SetImpactSeverity sets the severity a fault group reaching its users (incidents.Group.Impact) is
+// investigated at when its own is lower; "" turns that off. Call it before the queue starts.
+func (m *Module) SetImpactSeverity(severity string) { m.impactSeverity = severity }
 
 // wide says whether the group spans enough distinct objects to be investigated even when none of its
 // incidents is severe enough on its own: many low-severity alerts on different objects at once

@@ -82,7 +82,8 @@ type Module struct {
 	incidents                  *incidents.Service
 	convergence, convergenceP1 time.Duration
 	maxFollowups               int
-	impactObjects              int // see SetImpactObjects
+	impactObjects              int    // see SetImpactObjects
+	impactSeverity             string // see SetImpactSeverity
 	// noConcurrentPrefetch leaves the concurrent alerts tool (and so its prefetch) out of the run;
 	// only tests written before that prefetch set it.
 	noConcurrentPrefetch bool
@@ -113,6 +114,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		runs: map[int64]*concurrentRun{}, retention: defaultRetention,
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
+		impactSeverity: DefaultImpactSeverity,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})

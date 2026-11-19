@@ -18,9 +18,11 @@ import (
 	"picus/internal/config"
 )
 
-// fakeTopology knows nodes by name and the links between them, listed one way and read both ways.
+// fakeTopology knows nodes by name and the links between them, listed one way and read both ways,
+// and which of them are entry services.
 type fakeTopology struct {
-	links map[[2]string]Link
+	links   map[[2]string]Link
+	entries map[string]bool
 }
 
 func (f *fakeTopology) FusionView(context.Context) (TopologyView, error) { return f, nil }
@@ -35,7 +37,34 @@ func nodeID(name string) int64 {
 	return int64(len(fakeNames))
 }
 
+// Entry walks from the node to what depends on it, one listed link at a time.
+func (f *fakeTopology) Entry(nodes []int64, maxHops int) ([]string, bool) {
+	paths := [][]string{{fakeNames[nodes[0]-1]}}
+	for hop := 0; hop <= maxHops; hop++ {
+		var next [][]string
+		for _, p := range paths {
+			x := p[len(p)-1]
+			if f.entries[x] {
+				return p, true
+			}
+			for pair, l := range f.links {
+				switch {
+				case pair[1] == x && l.Toward == 1:
+					next = append(next, append(slices.Clone(p), pair[0]))
+				case pair[0] == x && l.Toward == -1:
+					next = append(next, append(slices.Clone(p), pair[1]))
+				}
+			}
+		}
+		paths = next
+	}
+	return nil, false
+}
+
 func (f *fakeTopology) known(name string) bool {
+	if f.entries[name] {
+		return true
+	}
 	for pair := range f.links {
 		if pair[0] == name || pair[1] == name {
 			return true
@@ -246,6 +275,24 @@ func TestComponentAlertIsPlacedByItsHost(t *testing.T) {
 	}
 	if m := memberOf(e.group(locks.ID), locks.ID); m.RelatedTo == nil || reasonCodes(m)[0] != LinkRunsOn {
 		t.Fatalf("membership: %+v", m)
+	}
+}
+
+// A group records how it reaches its users: a host alert where a service runs that an entry service
+// calls (drill F-04: CPU on the machine of the shop's frontend), not a host nothing of the kind uses.
+func TestGroupRecordsHowItReachesUsers(t *testing.T) {
+	e := newEnv(t, testToken)
+	topo := topoOf(link(LinkRunsOn, "web-frontend", "node-1"), link(LinkCalls, "web-gateway", "web-frontend"), link(LinkRunsOn, "batch", "node-3"))
+	topo.entries = map[string]bool{"web-gateway": true}
+	e.service.UseTopology(topo)
+	e.mustSend(firing("HostHighCpuUsage", "fp1", t0, "host", "node-1", "instance", "192.0.2.1:9100", "severity", "warning"))
+	e.mustSend(firing("HostHighCpuUsage", "fp2", t0, "host", "node-3", "instance", "192.0.2.3:9100", "severity", "warning"))
+	busy := e.group(e.incidentOf("HostHighCpuUsage", "node-1").ID)
+	if busy.Impact == nil || busy.Impact.Member != busy.PrimaryID || !slices.Equal(busy.Impact.Path, []string{"node-1", "web-frontend", "web-gateway"}) {
+		t.Fatalf("impact of the frontend's machine: %+v", busy.Impact)
+	}
+	if quiet := e.group(e.incidentOf("HostHighCpuUsage", "node-3").ID); quiet.Impact != nil {
+		t.Fatalf("impact of the batch machine: %+v", quiet.Impact)
 	}
 }
 

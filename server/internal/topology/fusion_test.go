@@ -201,3 +201,37 @@ func TestFusionLocate(t *testing.T) {
 		}
 	}
 }
+
+// Entry walks from an object to what depends on it until an entry service: from the database's host
+// through the database and the services calling it to the one users call; a machine nothing of the
+// kind uses has none, and the walk does not pass a hub (the application).
+func TestFusionEntry(t *testing.T) {
+	f := newFixture()
+	f.node(1, "service", "web", 0)
+	f.node(2, "service", "api", 0)
+	f.node(3, "middleware", "pg", 4)
+	f.node(4, "host", "host-db", 0)
+	f.node(5, "host", "host-b", 0)
+	f.node(6, "service", "worker", 0)
+	f.node(7, "application", "shop", 0)
+	f.edge(100, 1, 2, "calls", nil, 0)
+	f.edge(101, 2, 3, "depends_on", nil, 0)
+	f.edge(102, 3, 4, "runs_on", nil, 0)
+	f.edge(103, 6, 5, "runs_on", nil, 0)
+	f.edge(104, 6, 7, "belongs_to", nil, 0)
+	f.edge(105, 1, 7, "belongs_to", nil, 0)
+	f.snap.nodes[0].Attrs[discover.AttrEntry] = true // web
+	v := newFusionView(build(f.snap, staleAfter, true, true), nil)
+	if path, ok := v.Entry([]int64{4}, 3); !ok || !reflect.DeepEqual(path, []string{"host-db", "pg", "api", "web"}) {
+		t.Errorf("from host-db: %v %v", path, ok)
+	}
+	if path, ok := v.Entry([]int64{4}, 2); ok {
+		t.Errorf("from host-db within 2 hops: %v", path)
+	}
+	if path, ok := v.Entry([]int64{1}, 2); !ok || !reflect.DeepEqual(path, []string{"web"}) {
+		t.Errorf("web itself: %v %v", path, ok)
+	}
+	if path, ok := v.Entry([]int64{5}, 4); ok {
+		t.Errorf("from host-b: %v", path)
+	}
+}

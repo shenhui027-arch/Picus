@@ -147,6 +147,7 @@ const (
 	AttrSubtype     = "subtype"     // "mysql", "redis", "kafka", "switch", "router", "firewall", ...
 	AttrNamespace   = "namespace"   // service.namespace of a service; the Kubernetes namespace of a container
 	AttrEnvironment = "environment" // deployment.environment of a service
+	AttrEntry       = "entry"       // bool: a service users or a traffic source call directly (see FromServiceGraph)
 	AttrDeviceID    = "device_id"   // id in package devices, on a host running an Edge
 	AttrIPs         = "ips"         // []string
 	AttrMACs        = "macs"        // []string
