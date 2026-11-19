@@ -117,7 +117,6 @@ func TestCachedPrefixKeepsTheResidentSet(t *testing.T) {
 	names := strings.Join(toolNames(first.Tools), ",")
 	if !strings.Contains(names, "tool_b") || strings.Contains(names, "tool_a") || !strings.Contains(names, LoadToolsName) ||
 		!strings.Contains(first.System, "- tool_a") || strings.Contains(first.System, "- tool_b") {
-		t.Fatalf("tools %s, system:
-%s", names, first.System)
+		t.Fatalf("tools %s, system: %s", names, first.System)
 	}
 }
