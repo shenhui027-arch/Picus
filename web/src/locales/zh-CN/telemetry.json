@@ -222,6 +222,7 @@
     "title": "日志",
     "query": "查询语句",
     "run": "运行查询",
+    "back": "返回上一个查询",
     "volume": {
       "label": "日志量",
       "chart": "日志量柱状图",
@@ -235,6 +236,7 @@
       "failed": "字段统计加载失败",
       "empty": "这段时间没有可统计的字段",
       "pick": "只看 {{field}} 为 {{value}} 的日志",
+      "unpick": "再次点击取消此筛选",
       "fields": {
         "service_name": "服务",
         "detected_level": "级别"

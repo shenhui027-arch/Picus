@@ -222,6 +222,7 @@
     "title": "日誌",
     "query": "查詢語句",
     "run": "執行查詢",
+    "back": "返回上一個查詢",
     "volume": {
       "label": "日誌量",
       "chart": "日誌量柱狀圖",
@@ -235,6 +236,7 @@
       "failed": "欄位統計載入失敗",
       "empty": "這段時間沒有可統計的欄位",
       "pick": "只看 {{field}} 為 {{value}} 的日誌",
+      "unpick": "再次點選取消此篩選",
       "fields": {
         "service_name": "服務",
         "detected_level": "級別"

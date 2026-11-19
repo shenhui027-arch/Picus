@@ -1,12 +1,14 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { Fragment, startTransition, useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
+import { ArrowLeft } from 'lucide-react';
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, InfoTip, Input, PageHeader, Panel, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Button, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
 import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
+import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
 
 const defaultQuery = '{service_name=~".+"}';
 const maxBars = 120;
@@ -19,6 +21,16 @@ function fixedRange(from: string | null, to: string | null): TimeRange | undefin
   const start = Number(from);
   const end = Number(to);
   return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
+}
+
+/**
+ * How many in-page query steps lie behind this history entry. Each new query or time range pushes an entry carrying
+ * `{ logsDepth: depth + 1 }`; arriving from the nav or another page carries none, so that entry is depth 0.
+ */
+function historyDepth(state: unknown): number {
+  if (typeof state !== 'object' || state === null || !('logsDepth' in state)) return 0;
+  const depth = state.logsDepth;
+  return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : 0;
 }
 
 const isErrorLevel = (level: string) => level === 'error' || level === 'fatal' || level === 'critical';
@@ -70,7 +82,7 @@ function VolumeSection({ query, range, runSeq }: { query: string; range: TimeRan
   const ticks = [0, 1, 2, 3, 4].map(i => formatTime((range.start + ((range.end - range.start) * i) / 4) * 1000, timeZone, 'minute'));
 
   return (
-    <section aria-label={t('logs.volume.label')} className="border-b border-panel-2 px-4 pb-2.5 pt-3.5 md:pl-5 md:pr-7">
+    <section aria-label={t('logs.volume.label')} className="shrink-0 border-b border-panel-2 px-4 pb-2.5 pt-3.5 md:pl-5 md:pr-7">
       {volume.isError ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-bad">
           <span>{t('logs.volume.failed')}: {errorMessage(volume.error)}</span>
@@ -126,9 +138,23 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
     retry: false,
   });
   const groups = (facets.data?.items ?? []).filter(group => group.values.length > 0);
+  // A label with a picked value lists its values as if it were not picked (the other filters still apply), so another
+  // value can replace it in one click. Same query key shape as above, so going back to that query reuses the result.
+  const pickedGroups = groups.filter(g => facetValue(query, g.label) !== undefined);
+  const unpicked = useQueries({
+    queries: pickedGroups.map(group => {
+      const other = withoutFacet(query, group.label);
+      return {
+        queryKey: ['telemetry', 'logs', 'facets', other, range.start, range.end, runSeq],
+        queryFn: () => fetchFacets(other, range),
+        staleTime: 30_000,
+        retry: false,
+      };
+    }),
+  });
 
   return (
-    <aside aria-label={t('logs.facets.label')} className="flex flex-col gap-3.5 border-b border-panel-2 px-4 py-4 text-[13px] md:w-56 md:shrink-0 md:border-b-0 md:border-r md:pl-7 md:pr-4">
+    <aside aria-label={t('logs.facets.label')} className="flex max-h-[30vh] shrink-0 flex-col gap-3.5 overflow-y-auto border-b border-panel-2 px-4 py-4 text-[13px] md:max-h-none md:w-56 md:border-b-0 md:border-r md:pl-7 md:pr-4">
       {facets.isError ? (
         <div role="alert" className="flex flex-col items-start gap-1.5 text-xs leading-5 text-bad">
           <p>{t('logs.facets.failed')}: {errorMessage(facets.error)}</p>
@@ -139,23 +165,35 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
       ) : groups.length === 0 ? (
         <p role="status" className="text-xs leading-5 text-dim">{t('logs.facets.empty')}</p>
       ) : (
-        groups.map(group => (
-          <div key={group.label} className="flex flex-col gap-1">
-            <h2 className="text-xs font-semibold leading-[18px] text-dim">{t(`logs.facets.fields.${group.label}`, { defaultValue: group.title })}</h2>
-            {group.values.map(item => (
-              <Tooltip key={item.value} content={t('logs.facets.pick', { field: t(`logs.facets.fields.${group.label}`, { defaultValue: group.title }), value: item.value })}>
-                <button
-                  type="button"
-                  onClick={() => onPick(group.label, item.value)}
-                  className="flex min-h-[26px] w-full items-center gap-2 rounded text-left motion-fast transition-colors hover:bg-panel"
-                >
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
-                  <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
-                </button>
-              </Tooltip>
-            ))}
-          </div>
-        ))
+        groups.map(group => {
+          const picked = facetValue(query, group.label);
+          const i = pickedGroups.indexOf(group);
+          const values = unpicked[i]?.data?.items.find(g => g.label === group.label)?.values ?? group.values;
+          return (
+            <div key={group.label} className="flex flex-col gap-1">
+              <h2 className="text-xs font-semibold leading-[18px] text-dim">{t(`logs.facets.fields.${group.label}`, { defaultValue: group.title })}</h2>
+              {values.map(item => {
+                const active = item.value === picked;
+                return (
+                  <Tooltip
+                    key={item.value}
+                    content={active ? t('logs.facets.unpick') : t('logs.facets.pick', { field: t(`logs.facets.fields.${group.label}`, { defaultValue: group.title }), value: item.value })}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onPick(group.label, item.value)}
+                      className={`flex min-h-[26px] w-full items-center gap-2 rounded text-left motion-fast transition-colors ${active ? 'bg-selected text-fg' : 'hover:bg-panel'}`}
+                    >
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
+                      <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
+                    </button>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          );
+        })
       )}
     </aside>
   );
@@ -246,7 +284,7 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
     body = (
       <>
         <table className="w-full min-w-[760px] border-collapse font-mono text-xs leading-5">
-          <thead>
+          <thead className="sticky top-0 z-[1] bg-bg shadow-[inset_0_-1px_0_var(--color-panel-2)]">
             <tr className="text-left font-sans text-dim">
               <th className="w-px whitespace-nowrap py-2 pl-4 pr-2 font-medium md:pl-5">{t('logs.table.time')}</th>
               <th className="w-px whitespace-nowrap p-2 font-medium">{t('logs.table.level')}</th>
@@ -274,12 +312,16 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
       </>
     );
   }
-  return <section aria-label={t('logs.table.label')} className="flex-1 overflow-x-auto">{body}</section>;
+  return <section aria-label={t('logs.table.label')} className="shrink-0 overflow-x-auto md:min-h-0 md:flex-1 md:shrink md:overflow-auto">{body}</section>;
 }
 
 export function LogsPage() {
   const { t } = useTranslation('telemetry');
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const depth = historyDepth(location.state);
   const applied = params.get('q') ?? defaultQuery;
   const fromParam = params.get('from');
   const toParam = params.get('to');
@@ -293,21 +335,42 @@ export function LogsPage() {
   // Arriving from another page with `?q=` (or going back) replaces whatever was being typed.
   useEffect(() => setDraft(applied), [applied]);
 
+  // Going back (this page's button or the browser's) lands on an earlier query: run it again rather than show a stale result.
+  // Adjusted while rendering, not in an effect, so the stale range is never fetched first.
+  const [seenKey, setSeenKey] = useState(location.key);
+  if (location.key !== seenKey) {
+    setSeenKey(location.key);
+    if (navigationType === 'POP') {
+      refresh();
+      setRunSeq(n => n + 1);
+    }
+  }
+
   // Running a query keeps an absolute window (that is what the user arrived with); otherwise it re-anchors the preset to now.
-  const run = (query: string) => {
-    setParams(fixed ? { q: query, from: String(fixed.start), to: String(fixed.end) } : { q: query, range: String(seconds) }, { replace: query === applied });
-    refresh();
-    setRunSeq(n => n + 1);
+  // A new query is a step the back button can undo; re-running the same one replaces the entry and keeps its depth.
+  const run = (input: string) => {
+    const query = input.trim();
+    // The router applies the new URL in a transition; re-anchoring in the same one keeps the old query from being fetched again.
+    startTransition(() => {
+      setParams(
+        fixed ? { q: query, from: String(fixed.start), to: String(fixed.end) } : { q: query, range: String(seconds) },
+        query === applied ? { replace: true, state: location.state } : { state: { logsDepth: depth + 1 } },
+      );
+      refresh();
+      setRunSeq(n => n + 1);
+    });
   };
 
-  // Picking any preset leaves the absolute window: drop from/to and remember the preset instead.
+  // Picking any preset leaves the absolute window: drop from/to and remember the preset instead. It is a step too.
   const changeRange = (value: number) => {
-    setSeconds(value);
-    setParams({ q: applied, range: String(value) }, { replace: true });
+    startTransition(() => {
+      setSeconds(value);
+      setParams({ q: applied, range: String(value) }, { state: { logsDepth: depth + 1 } });
+    });
   };
 
-  // Escapes for a LogQL double-quoted string.
-  const pick = (label: string, value: string) => run(`${applied} | ${label}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+  // A facet click picks a value, swaps it for another of the same label, or clears it when picked again.
+  const pick = (label: string, value: string) => run(toggleFacet(applied, label, value));
 
   const logs = useQuery({
     queryKey: ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq],
@@ -317,47 +380,52 @@ export function LogsPage() {
   });
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
-        <PageHeader
-          title={t('logs.title')}
-          actions={
-            <>
-              <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
-              <GrafanaLink source="loki" query={applied} range={range} />
-            </>
-          }
-        />
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={event => {
-            event.preventDefault();
-            run(draft);
-          }}
-        >
-          <div className="relative min-w-0 flex-[1_1_200px]">
-            <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
-            <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
-          </div>
-          <Button type="submit" variant="primary">{t('logs.run')}</Button>
-        </form>
-      </div>
-
+    <PinnedPage
+      flush
+      scroll="none"
+      header={
+        <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
+          <PageHeader
+            title={t('logs.title')}
+            actions={
+              <>
+                <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+                <GrafanaLink source="loki" query={applied} range={range} />
+              </>
+            }
+          />
+          <form
+            className="flex flex-wrap gap-2"
+            onSubmit={event => {
+              event.preventDefault();
+              run(draft);
+            }}
+          >
+            <IconButton label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)} className="self-center"><ArrowLeft size={16} aria-hidden /></IconButton>
+            <div className="relative min-w-0 flex-[1_1_200px]">
+              <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
+              <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
+            </div>
+            <Button type="submit" variant="primary">{t('logs.run')}</Button>
+          </form>
+        </div>
+      }
+    >
       {logs.isError ? (
-        <div className="px-4 py-5 md:px-7">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-7">
           <Panel>
             <SourceErrorState error={logs.error} onRetry={() => run(applied)} />
           </Panel>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <FacetsAside query={applied} range={range} runSeq={runSeq} onPick={pick} />
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
             <VolumeSection query={applied} range={range} runSeq={runSeq} />
             <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
           </div>
         </div>
       )}
-    </div>
+    </PinnedPage>
   );
 }

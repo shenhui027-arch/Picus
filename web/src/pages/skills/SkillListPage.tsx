@@ -2,7 +2,7 @@ import { ArrowDownWideNarrow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { Badge, Button, EmptyState, PageHeader, Tooltip, useKept } from '../../ui';
+import { Badge, Button, EmptyState, PageHeader, PinnedPage, Tooltip, useKept } from '../../ui';
 import { SearchBox } from '../mcp/parts';
 import { useSkills, type Skill } from './api';
 import { SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
@@ -156,17 +156,39 @@ export function SkillListPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4 px-7 py-5">
-      <PageHeader
-        title={t('title')}
-        actions={isAdmin && (
-          <>
-            <Button onClick={() => setUploading({ key: Date.now(), open: true })}>{t('upload.button')}</Button>
-            <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
-          </>
-        )}
-      />
-
+    <PinnedPage
+      header={(
+        <>
+          <PageHeader
+            title={t('title')}
+            actions={isAdmin && (
+              <>
+                <Button onClick={() => setUploading({ key: Date.now(), open: true })}>{t('upload.button')}</Button>
+                <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
+              </>
+            )}
+          />
+          {items.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-[260px] max-w-full" />
+              <Chip active={source === 'all' && !category} onClick={() => pick('all')}>{t('list.chipAll', { count: items.length })}</Chip>
+              <Chip active={source === 'builtin' && !category} onClick={() => pick('builtin')}>{t('list.chipBuiltin', { count: builtinCount })}</Chip>
+              <Chip active={source === 'user' && !category} onClick={() => pick('user')}>{t('list.chipUser', { count: userCount })}</Chip>
+              <span aria-hidden className="mx-1 h-4 w-px bg-line-strong" />
+              {categories.map(name => <Chip key={name} active={category === name} onClick={() => pick('all', category === name ? '' : name)}>{categoryLabel(name)}</Chip>)}
+              <Tooltip content={t('list.sortByUses')}>
+                <button
+                  type="button" aria-pressed={byUses} onClick={() => setByUses(!byUses)} aria-label={t('list.sortByUses')}
+                  className={`motion-fast ml-auto inline-flex size-[30px] items-center justify-center rounded-lg transition-[background-color,color] ${byUses ? 'bg-accent-soft text-accent-text' : 'text-dim hover:bg-panel hover:text-fg'}`}
+                >
+                  <ArrowDownWideNarrow size={15} aria-hidden />
+                </button>
+              </Tooltip>
+            </div>
+          )}
+        </>
+      )}
+    >
       {skills.isPending && <SkeletonCards />}
       {skills.isError && (
         <div className="rounded-[10px] border border-line bg-panel">
@@ -179,40 +201,22 @@ export function SkillListPage() {
         </div>
       )}
       {items.length > 0 && (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-[260px] max-w-full" />
-            <Chip active={source === 'all' && !category} onClick={() => pick('all')}>{t('list.chipAll', { count: items.length })}</Chip>
-            <Chip active={source === 'builtin' && !category} onClick={() => pick('builtin')}>{t('list.chipBuiltin', { count: builtinCount })}</Chip>
-            <Chip active={source === 'user' && !category} onClick={() => pick('user')}>{t('list.chipUser', { count: userCount })}</Chip>
-            <span aria-hidden className="mx-1 h-4 w-px bg-line-strong" />
-            {categories.map(name => <Chip key={name} active={category === name} onClick={() => pick('all', category === name ? '' : name)}>{categoryLabel(name)}</Chip>)}
-            <Tooltip content={t('list.sortByUses')}>
-              <button
-                type="button" aria-pressed={byUses} onClick={() => setByUses(!byUses)} aria-label={t('list.sortByUses')}
-                className={`motion-fast ml-auto inline-flex size-[30px] items-center justify-center rounded-lg transition-[background-color,color] ${byUses ? 'bg-accent-soft text-accent-text' : 'text-dim hover:bg-panel hover:text-fg'}`}
-              >
-                <ArrowDownWideNarrow size={15} aria-hidden />
-              </button>
-            </Tooltip>
+        shown.length === 0 ? (
+          <div className="rounded-[10px] border border-line bg-panel">
+            <EmptyState title={t('list.noMatch')} action={<Button size="sm" onClick={() => { setQuery(''); pick('all'); }}>{t('list.clearFilters')}</Button>} />
           </div>
-          {shown.length === 0 ? (
-            <div className="rounded-[10px] border border-line bg-panel">
-              <EmptyState title={t('list.noMatch')} action={<Button size="sm" onClick={() => { setQuery(''); pick('all'); }}>{t('list.clearFilters')}</Button>} />
-            </div>
-          ) : (
-            <div className="grid gap-3.5 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
-              {shown.map(skill => (
-                <SkillCard
-                  key={skill.name}
-                  skill={skill}
-                  selected={skill.name === openName}
-                  onOpen={() => void navigate(`/skills/${encodeURIComponent(skill.name)}`)}
-                />
-              ))}
-            </div>
-          )}
-        </>
+        ) : (
+          <div className="pt-0.5 grid gap-3.5 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
+            {shown.map(skill => (
+              <SkillCard
+                key={skill.name}
+                skill={skill}
+                selected={skill.name === openName}
+                onOpen={() => void navigate(`/skills/${encodeURIComponent(skill.name)}`)}
+              />
+            ))}
+          </div>
+        )
       )}
 
       {keptName && <SkillDrawer name={keptName} open={!!openName} onClose={() => void navigate('/skills')} />}
@@ -224,6 +228,6 @@ export function SkillListPage() {
         />
       )}
       {uploading && <UploadDialog key={uploading.key} open={uploading.open} onDone={() => setUploading({ ...uploading, open: false })} />}
-    </div>
+    </PinnedPage>
   );
 }

@@ -222,6 +222,7 @@
     "title": "Logs",
     "query": "Query",
     "run": "Run query",
+    "back": "Back to previous query",
     "volume": {
       "label": "Log volume",
       "chart": "Log volume chart",
@@ -235,6 +236,7 @@
       "failed": "Couldn't load field stats",
       "empty": "No fields to summarize in this period",
       "pick": "Show only logs where {{field}} is {{value}}",
+      "unpick": "Click again to remove this filter",
       "fields": {
         "service_name": "Service",
         "detected_level": "Level"
