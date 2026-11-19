@@ -102,6 +102,9 @@ type Metrics struct {
 	CacheMissTokens int `json:"cache_miss_tokens"`
 	// Parts adds up what the model turns sent (StepUsage.ContextParts), in bytes, over every turn.
 	Parts agent.ContextParts `json:"context_parts"`
+	// PerTurn is every model turn in the order taken, the specialists' included: what the service
+	// counted (the step's own usage, nil where it said nothing) and what the request was made of.
+	PerTurn []*agent.StepUsage `json:"per_turn,omitempty"`
 }
 
 // CallTrace is one tool call of a run, for the detail.
@@ -309,6 +312,7 @@ func metrics(res agent.Result, steps []agent.Step, prefetch int) Metrics {
 		switch s.Kind {
 		case agent.StepModel:
 			m.ModelRetries += s.Retries
+			m.PerTurn = append(m.PerTurn, s.Usage)
 			if s.Usage != nil && s.Usage.CacheReadTokens != nil {
 				m.CacheReadTokens += *s.Usage.CacheReadTokens
 				m.CacheReported = true
