@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Badge, type Tone } from './Badge';
 
 /**
@@ -49,6 +49,48 @@ export function PageHeader({ title, description, actions, className = '' }: { ti
 /** The standard page body: padding and vertical rhythm under the shell. */
 export function Page({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <div className={`flex flex-col gap-4 px-4 py-5 md:px-7 ${className}`}>{children}</div>;
+}
+
+/**
+ * A page whose header (title, actions, search, filters, tabs) stays put while only the content scrolls; the page itself
+ * never scrolls. `scroll` says how the content does:
+ * - `page` (default): the content area scrolls as one region — card grids, lists, several panels.
+ * - `card`: the content sits in one bordered card that scrolls inside, so a table's head sticks to the card's top. The card
+ *   hugs short content; with `fill` (a paged list) it always fills the height. `footer` (the Pagination) is pinned to the
+ *   card's bottom.
+ * - `none`: the content gets the remaining height and its own children scroll (each with `min-h-0` and an overflow).
+ * On a narrow screen a pinned header would eat the viewport, so `page` and `card` pin from `md` up and scroll as a whole
+ * below it; `none` always pins. `flush` leaves the gutters to the page, for full-bleed layouts. A change of `scrollKey`
+ * (the page number, the open tab) brings the content back to its top.
+ */
+export function PinnedPage({ header, children, scroll = 'page', fill = false, footer, flush = false, scrollKey }: {
+  header: ReactNode;
+  children: ReactNode;
+  scroll?: 'page' | 'card' | 'none';
+  fill?: boolean;
+  footer?: ReactNode;
+  flush?: boolean;
+  scrollKey?: unknown;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => scroller.current?.scrollTo({ top: 0 }), [scrollKey]);
+  const gutter = flush ? '' : 'px-4 md:px-7';
+  const pinned = scroll === 'none' ? 'h-full overflow-hidden' : 'md:h-full md:overflow-hidden';
+  return (
+    <div className={`flex min-w-0 flex-col ${pinned}`}>
+      <div className={`flex shrink-0 flex-col ${flush ? '' : `gap-4 pb-4 pt-5 ${gutter}`}`}>{header}</div>
+      {scroll === 'card' ? (
+        <div className={`flex flex-col md:min-h-0 md:flex-1 ${flush ? '' : `pb-5 ${gutter}`}`}>
+          <section className={`flex flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:min-h-0 ${fill ? 'md:flex-1' : ''}`}>
+            <div ref={scroller} className="overflow-x-auto md:min-h-0 md:flex-1 md:overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:bg-panel [&_thead]:shadow-[inset_0_-1px_0_var(--color-panel-2)]">{children}</div>
+            {footer && <div className="shrink-0">{footer}</div>}
+          </section>
+        </div>
+      ) : (
+        <div ref={scroller} className={`flex flex-col ${scroll === 'page' ? 'md:min-h-0 md:flex-1 md:overflow-y-auto [&>*]:shrink-0' : 'min-h-0 flex-1'} ${flush ? '' : `gap-4 pb-5 ${gutter}`}`}>{children}</div>
+      )}
+    </div>
+  );
 }
 
 /** A bordered surface, optionally with a title row. Panels do not nest. */
