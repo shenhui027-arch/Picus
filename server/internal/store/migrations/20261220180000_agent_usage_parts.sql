@@ -1,6 +1,6 @@
 -- +goose Up
 -- What each model turn was made of (agent.ContextParts, in bytes: system, tools, prefetch, history,
--- tool_results, reasoning), so the cost of a run can be told apart turn by turn; NULL for turns
+-- tool_results, thinking), so the cost of a run can be told apart turn by turn; NULL for turns
 -- older than this record.
 ALTER TABLE agent_steps ADD COLUMN context_parts JSONB;
 

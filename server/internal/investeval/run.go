@@ -319,7 +319,7 @@ func metrics(res agent.Result, steps []agent.Step, prefetch int) Metrics {
 				m.Parts.Tools += p.Tools
 				m.Parts.Prefetch += p.Prefetch
 				m.Parts.ToolResults += p.ToolResults
-				m.Parts.Reasoning += p.Reasoning
+				m.Parts.Thinking += p.Thinking
 				m.Parts.History += p.History
 			}
 		case agent.StepTool:

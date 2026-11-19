@@ -39,7 +39,7 @@ func measure(system string, specs []llm.ToolSpec, messages []llm.Message, prefet
 		}
 		p.History += len(m.Text)
 		if m.Reasoning != nil {
-			p.Reasoning += len(m.Reasoning.Text) + len(m.Reasoning.State)
+			p.Thinking += len(m.Reasoning.Text) + len(m.Reasoning.State)
 		}
 		for _, c := range m.ToolCalls {
 			p.History += len(c.Name) + len(c.Arguments)

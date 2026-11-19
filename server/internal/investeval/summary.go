@@ -231,7 +231,7 @@ func Summarize(results []Result) Summary {
 		s.Parts.Tools += m.Parts.Tools
 		s.Parts.Prefetch += m.Parts.Prefetch
 		s.Parts.ToolResults += m.Parts.ToolResults
-		s.Parts.Reasoning += m.Parts.Reasoning
+		s.Parts.Thinking += m.Parts.Thinking
 		s.Parts.History += m.Parts.History
 		if r.Judge != nil && r.Judge.Usage != nil {
 			s.JudgeCalls++
@@ -359,7 +359,7 @@ func Markdown(o Outcome) string {
 	fmt.Fprintf(&b, "| 草稿被校验退回 / 模型重试 / 未录制调用 / 近似作答 | %d / %d / %d / %d |\n", s.Rejected, s.Retries, s.Unrecorded, s.Approximate)
 	fmt.Fprintf(&b, "| 命中输入 / 未命中输入 / 输出 token | %d / %d / %d（缓存命中率 %s） |\n", s.CacheRead, s.CacheMiss, s.OutputTokens, pct(s.CacheHitRate))
 	fmt.Fprintf(&b, "| 输入组成（字节，各轮合计） | 系统 %d、工具定义 %d、首轮预取 %d、工具历史 %d、思考 %d、其余对话 %d |\n",
-		s.Parts.System, s.Parts.Tools, s.Parts.Prefetch, s.Parts.ToolResults, s.Parts.Reasoning, s.Parts.History)
+		s.Parts.System, s.Parts.Tools, s.Parts.Prefetch, s.Parts.ToolResults, s.Parts.Thinking, s.Parts.History)
 	if s.JudgeCalls > 0 {
 		fmt.Fprintf(&b, "| 评审用量（另计，不在上面） | %d 次：命中输入 %d / 未命中输入 %d / 输出 %d |\n",
 			s.JudgeCalls, s.Judge.CacheReadTokens, s.Judge.InputTokens-s.Judge.CacheReadTokens, s.Judge.OutputTokens)

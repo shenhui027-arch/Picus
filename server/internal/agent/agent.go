@@ -242,11 +242,11 @@ type ContextParts struct {
 	Prefetch    int `json:"prefetch"`     // the results of Request.Prefetch
 	History     int `json:"history"`      // the rest of the messages: questions, answers, call arguments
 	ToolResults int `json:"tool_results"` // the replies to tool calls
-	Reasoning   int `json:"reasoning"`    // the thinking of earlier turns the history carries
+	Thinking    int `json:"thinking"`     // the thinking of earlier turns the history carries
 }
 
 func (p ContextParts) total() int {
-	return p.System + p.Tools + p.Prefetch + p.History + p.ToolResults + p.Reasoning
+	return p.System + p.Tools + p.Prefetch + p.History + p.ToolResults + p.Thinking
 }
 
 // Usage is the token use of a set of runs: the totals, and the context of the latest finished one.
