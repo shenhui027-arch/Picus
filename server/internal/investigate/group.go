@@ -26,7 +26,8 @@ import (
 // and the concurrency therefore count groups. What happens when an incident joins depends on
 // where the group's investigation is:
 //   - none yet: the group is admitted (enabled, severity by the group's most severe member, not only
-//     flapping members, a model, the hourly budget) and queued to start after the convergence wait;
+//     flapping members, a model, the hourly budget) and queued after the convergence wait, giving
+//     groups made up of flapping members time to recover;
 //   - waiting or running: nothing is queued; a running one is told about the new member, as data;
 //   - finished: a new member the report did not see is followed up when the group's severity allows automatic
 //     investigation, or when the group's primary changed, a few times at most, with the earlier
@@ -194,7 +195,18 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 		if active.Status == StatusInvestigating && active.IncidentID != inc.ID {
 			return m.queue.InsertTx(ctx, tx, groupNoteArgs{ReportID: active.ID, IncidentID: inc.ID, Reopened: change.Kind == incidents.ChangeReopened}, insertOpts)
 		}
+		// A member that does not flap ends the wait for the flapping ones to recover.
+		if active.Status == StatusQueued && active.Trigger == "auto" && !allFlapping(group) {
+			_, err := tx.Exec(ctx, `UPDATE investigation_reports SET retry_at = LEAST(retry_at, $2) WHERE id = $1 AND status = 'queued'`,
+				active.ID, time.Now().Add(m.wait(group)))
+			return err
+		}
 		return nil
+	}
+	gm := member(group, inc.ID)
+	episodeStart := inc.StartedAt
+	if gm != nil && gm.EpisodeStartedAt != nil {
+		episodeStart = *gm.EpisodeStartedAt
 	}
 	var done *groupReport
 	for i := range reports {
@@ -210,9 +222,13 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 		_, err := m.followUp(ctx, tx, group, inc, change.Kind == incidents.ChangeReopened, *done)
 		return err
 	}
-	// Nothing ran for the group yet (or only skips): admit the group. A group already decided is not
-	// skipped again row by row: its members say they are covered by the group.
-	return m.admit(ctx, tx, group, inc.ID, len(reports) == 0)
+	return m.admit(ctx, tx, group, inc.ID, episodeStart)
+}
+
+// allFlapping says whether every member of the group flaps: it is investigated only once its round
+// outlasts what its flapping rounds lasted.
+func allFlapping(g *incidents.Group) bool {
+	return len(g.Members) > 0 && !slices.ContainsFunc(g.Members, func(gm incidents.GroupMember) bool { return !gm.Flapping.Flapping })
 }
 
 // othersGoingOn says whether a member of the group other than id is still firing or acknowledged.
@@ -240,29 +256,26 @@ func activeSeverity(g *incidents.Group) string {
 	return severity
 }
 
-// admit decides whether the group is investigated automatically now: queued after the convergence
-// wait, or skipped with why (written only when recordSkip).
-func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, recordSkip bool) error {
+// admit queues an automatic investigation or records why the trigger's episode was skipped.
+func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, episodeStart time.Time) error {
 	settings, err := loadSettings(ctx, tx)
 	if err != nil {
 		return err
 	}
-	skip := newReport{incidentID: group.PrimaryID, trigger: "auto", status: StatusSkipped, language: m.language}
-	flapping := len(group.Members) > 0 && !slices.ContainsFunc(group.Members, func(gm incidents.GroupMember) bool { return !gm.Flapping.Flapping })
+	var code, reason string
+	episode := episodeStart.UTC().Format(time.RFC3339Nano)
 	switch {
 	case !settings.Enabled:
-		skip.reasonCode, skip.reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
+		code, reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
 	case !slices.Contains(settings.Severities, activeSeverity(group)) && !m.wide(group):
-		skip.reasonCode, skip.reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", activeSeverity(group))
-	case flapping:
-		skip.reasonCode, skip.reason = "flapping", "这是反复触发又很快自愈的告警，单独出现时不自动调查。需要时可以点「发起调查」"
+		code, reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", activeSeverity(group))
 	default:
 		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			skip.reasonCode, skip.reason = "no_model", "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」"
+			code, reason = "no_model", "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」"
 			break
 		}
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
@@ -272,19 +285,25 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 			return err
 		}
 		if settings.UsedThisHour >= settings.MaxPerHour {
-			skip.reasonCode, skip.reason = "storm", fmt.Sprintf("最近一小时自动调查已达 %d 次上限，所以没有自动调查。需要时可以点「发起调查」", settings.MaxPerHour)
+			code, reason = "storm", fmt.Sprintf("最近一小时自动调查已达 %d 次上限，所以没有自动调查。需要时可以点「发起调查」", settings.MaxPerHour)
 			break
 		}
-		_, err = m.queueGroup(ctx, tx, group, trigger, "auto", nil)
+		var earliest time.Time
+		var params map[string]any
+		if allFlapping(group) {
+			earliest = episodeStart.Add(group.FlappingDuration)
+			params = map[string]any{"flapping_trigger": trigger, "episode_started_at": episode}
+		}
+		_, err = m.queueGroup(ctx, tx, group, trigger, "auto", params, earliest)
 		return err
 	}
-	if !recordSkip {
-		return nil
-	}
-	_, err = insertReport(ctx, tx, skip)
-	if errors.Is(err, errBusy) {
-		return nil // a person's investigation of the primary is already waiting or running
-	}
+	// Group changes are serialized. The episode also identifies a skip when the alert clock is ahead.
+	_, err = tx.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, reason, language, reason_params, created_at)
+		SELECT $1, 'auto', 'skipped', $3, $4, $5, jsonb_build_object('episode_started_at', $6::text), clock_timestamp()
+		WHERE NOT EXISTS (SELECT 1 FROM investigation_reports
+		                   WHERE incident_id = $1 AND (reason_params->>'episode_started_at' = $6
+		                        OR reason_params->>'episode_started_at' IS NULL AND created_at >= $2))`,
+		trigger, episodeStart, code, reason, m.language, episode)
 	return err
 }
 
@@ -296,11 +315,14 @@ func (m *Module) wait(group *incidents.Group) time.Duration {
 	return m.convergence
 }
 
-// queueGroup queues a group investigation to start after the convergence wait. It returns false
-// when the target already has one waiting or running (a person's, which then covers the group).
+// queueGroup queues a group investigation to start after the convergence wait and no earlier than earliest.
+// It returns false when the target already has one waiting or running (a person's, which then covers the group).
 // The insert must not fail on that: it runs in the incident's transaction.
-func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, kind string, params map[string]any) (queued bool, err error) {
+func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, kind string, params map[string]any, earliest time.Time) (queued bool, err error) {
 	at := time.Now().Add(m.wait(group))
+	if earliest.After(at) {
+		at = earliest
+	}
 	if params == nil {
 		params = map[string]any{}
 	}
@@ -376,7 +398,7 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if settings, err = loadSettings(ctx, tx); err != nil || settings.UsedThisHour >= settings.MaxPerHour {
 		return false, err
 	}
-	return m.queueGroup(ctx, tx, group, inc.ID, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": inc.ID})
+	return m.queueGroup(ctx, tx, group, inc.ID, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": inc.ID}, time.Time{})
 }
 
 // over says whether what an automatic investigation would look at has ended: the incident, or, for

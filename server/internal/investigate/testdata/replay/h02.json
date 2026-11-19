@@ -1200,6 +1200,8 @@
     ],
     "auto": 1,
     "skipped": [
+      "severity_off",
+      "severity_off",
       "severity_off"
     ]
   }

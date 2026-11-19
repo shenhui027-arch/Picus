@@ -1,8 +1,17 @@
 {
   "name": "H-01 Web 代理停止，VIP 切换与回切（0.1.7）",
   "topology": [
-    {"kind": "network", "from": "node-1", "to": "node-2"},
-    {"kind": "runs_on", "from": "web-app", "to": "node-2", "toward": 1}
+    {
+      "kind": "network",
+      "from": "node-1",
+      "to": "node-2"
+    },
+    {
+      "kind": "runs_on",
+      "from": "web-app",
+      "to": "node-2",
+      "toward": 1
+    }
   ],
   "pushes": [
     {
@@ -752,6 +761,9 @@
       }
     ],
     "auto": 1,
-    "skipped": []
+    "skipped": [
+      "severity_off",
+      "severity_off"
+    ]
   }
 }

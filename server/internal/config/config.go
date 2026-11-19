@@ -219,8 +219,8 @@ type Fusion struct {
 	// SharedLabels only add a little each: they say the two are near each other, not that they are one fault.
 	SharedLabels []string      `yaml:"shared_labels"`
 	Weights      FusionWeights `yaml:"weights"`
-	// An incident whose rule and object fired at least FlappingCount times within FlappingLookback and
-	// typically recovered within FlappingDuration is flapping: shown as such, never a group's primary.
+	// An incident is flapping if at least FlappingCount episodes of its rule and object started within
+	// FlappingLookback and recovered by alert in less than FlappingDuration each.
 	FlappingLookback time.Duration `yaml:"flapping_lookback"`
 	FlappingCount    int           `yaml:"flapping_count"`
 	FlappingDuration time.Duration `yaml:"flapping_duration"`
@@ -395,7 +395,7 @@ func Defaults() Config {
 			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
-			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 5 * time.Minute},
+			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 2 * time.Minute},
 		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
