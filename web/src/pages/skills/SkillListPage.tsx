@@ -74,7 +74,7 @@ function SkeletonCards() {
 }
 
 /** `/skills/:name`, `/skills/:name/edit` and `/skills/new` are this page with a drawer open, so a link opens the right one. */
-const routePattern = /^\/skills(?:\/(?:(new)|([^/]+?)(\/edit)?))?\/?$/;
+const routePattern = /^\/skills(?:\/(?:(new)|(?!new(?:\/|$)|upload(?:\/|$))([^/]+?)(\/edit)?))?\/?$/;
 
 function decodeSegment(raw: string | undefined): string | null {
   if (!raw) return null;
@@ -100,7 +100,7 @@ export function SkillListPage() {
 
   const route = routePattern.exec(location.pathname);
   const openName = decodeSegment(route?.[2]);
-  const badRoute = !route || (route[2] !== undefined && openName === null);
+  const badRoute = !route || (route[2] !== undefined && (!openName || openName === 'new' || openName === 'upload'));
   const editing = route?.[1] ? 'new' : route?.[3] ? openName : null;
   const keptName = useKept(openName);
   const keptEditing = useKept(editing);

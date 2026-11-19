@@ -1,17 +1,20 @@
 import { Plus, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { Button, ConfirmDialog, Drawer, EmptyState, Field, Input, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip } from '../../ui';
 import { useAssistantTools } from '../assistant/api';
 import { MarkdownView } from '../knowledge/MarkdownView';
-import { isValidSkillName, isValidToolName, lengthOf, limits, useSaveSkill, useSkill, type Skill, type SkillInput } from './api';
+import { isValidSkillName, isValidToolName, lengthOf, limits, useSaveSkill, useSkill, type Finding, type Skill, type SkillInput } from './api';
 import { FindingList, useIsAdmin } from './parts';
 
+const emptyFindings: Finding[] = [];
+
 function slugifySkillName(title: string): string {
-  const slug = title.toLowerCase().match(/[a-z0-9]+/g)?.join('-') ?? '';
-  return slug.slice(0, limits.name).replace(/-+$/, '');
+  const slug = (title.toLowerCase().match(/[a-z0-9]+/g)?.join('-') ?? '').slice(0, limits.name).replace(/-+$/, '');
+  return isValidSkillName(slug) ? slug : '';
 }
 
 /** Picks tool names from the platform's tools as toggles, and accepts typed ones the list does not have. */
@@ -96,13 +99,16 @@ function SkillForm({ skill, categories, formID, onDirty, onSaved, onPending }: {
 
   const trimmedName = name.trim();
   const tooLong = lengthOf(trimmedName) > limits.name || lengthOf(description) > limits.description || lengthOf(category) > limits.category || lengthOf(instructions) > limits.instructions;
-  const invalidFindings = save.isError && save.error.code === 'skills.invalid' ? (save.error.findings ?? []) : [];
+  const invalidFindings =
+    save.isError && save.error.code === 'skills.invalid' && save.error.findings ? save.error.findings : emptyFindings;
   const error = save.isError && !(save.error.code === 'skills.invalid' && invalidFindings.length > 0) ? save.error.message : '';
 
   // The buttons live in the drawer's footer, outside this form; tell it what they should show.
   useEffect(() => onPending({ pending: save.isPending, tooLong, error }), [save.isPending, tooLong, error, onPending]);
   useEffect(() => {
-    if (invalidFindings.length > 0) topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (invalidFindings.length === 0) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    topRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
   }, [invalidFindings]);
 
   const touch = <T,>(set: (value: T) => void) => (value: T) => { set(value); onDirty(true); };
@@ -111,8 +117,10 @@ function SkillForm({ skill, categories, formID, onDirty, onSaved, onPending }: {
   const serverNameInvalid = invalidFindings.some(item => item.level === 'error' && item.field === 'name') && save.variables?.name === trimmedName;
   const serverDescInvalid = invalidFindings.some(item => item.level === 'error' && item.field === 'description') && save.variables?.description === description.trim();
 
+  const reserved = trimmedName === 'new' || trimmedName === 'upload';
   const nameError =
     over(trimmedName, limits.name) ??
+    (reserved ? tc('fields.nameReserved') : undefined) ??
     (trimmedName && !isValidSkillName(trimmedName) ? tc('fields.nameHint') : undefined) ??
     (tried && !trimmedName ? t('required') : undefined);
   const descriptionError = over(description, limits.description) ?? (tried && !description.trim() ? t('required') : undefined);
@@ -283,18 +291,40 @@ export function SkillEditor({ name, open, categories, onClose, onSaved }: {
 }) {
   const { t } = useTranslation('skills', { keyPrefix: 'editor' });
   const { t: tc } = useTranslation('skills');
+  const navigate = useNavigate();
   const isAdmin = useIsAdmin();
-  const existing = useSkill(name);
+  const existing = useSkill(name, open);
   const formID = useId();
   const [dirty, setDirty] = useState(false);
   const [asking, setAsking] = useState(false);
   const [state, setState] = useState({ pending: false, tooLong: false, error: '' });
 
-  const close = () => (dirty ? setAsking(true) : onClose());
-  const ready = isAdmin && (name === undefined || (existing.data && existing.data.source === 'user'));
+  const close = () => {
+    if (state.pending) return;
+    if (dirty) setAsking(true);
+    else onClose();
+  };
+
+  const missing = existing.error instanceof ApiError && existing.error.status === 404;
+  const ready = isAdmin && (name === undefined || (!existing.isError && existing.data && existing.data.source === 'user'));
   let notice: ReactNode = null;
-  if (!isAdmin) notice = <EmptyState title={t('noPermissionTitle')}>{t('noPermissionBody')}</EmptyState>;
-  else if (name !== undefined && existing.isPending) {
+  if (!isAdmin) {
+    notice = (
+      <EmptyState title={t('noPermissionTitle')} action={<Button size="sm" onClick={() => void navigate('/skills')}>{t('backToList')}</Button>}>
+        {t('noPermissionBody')}
+      </EmptyState>
+    );
+  } else if (name !== undefined && existing.isError) {
+    notice = (
+      <EmptyState
+        tone="bad"
+        title={missing ? tc('drawer.notFoundTitle') : tc('list.loadFailed')}
+        action={missing ? <Button size="sm" onClick={() => void navigate('/skills')}>{t('backToList')}</Button> : <Button size="sm" onClick={() => void existing.refetch()}>{tc('retry')}</Button>}
+      >
+        {missing ? tc('drawer.notFoundBody') : existing.error.message}
+      </EmptyState>
+    );
+  } else if (name !== undefined && !existing.data) {
     notice = (
       <div aria-hidden className="flex flex-col gap-3 px-6 py-5">
         {['w-1/2', 'w-full', 'w-3/4', 'w-full'].map((width, index) => (
@@ -302,33 +332,35 @@ export function SkillEditor({ name, open, categories, onClose, onSaved }: {
         ))}
       </div>
     );
-  } else if (name !== undefined && existing.isError) {
-    const missing = existing.error instanceof ApiError && existing.error.status === 404;
+  } else if (existing.data?.source === 'builtin') {
+    const builtinName = existing.data.name;
     notice = (
       <EmptyState
-        tone="bad"
-        title={missing ? tc('drawer.notFoundTitle') : tc('list.loadFailed')}
-        action={missing ? <Button size="sm" onClick={onClose}>{tc('drawer.close')}</Button> : <Button size="sm" onClick={() => void existing.refetch()}>{tc('retry')}</Button>}
+        title={tc('readonlyTitle')}
+        action={<Button size="sm" onClick={() => void navigate(`/skills/${encodeURIComponent(builtinName)}`)}>{t('backToDetail')}</Button>}
       >
-        {missing ? tc('drawer.notFoundBody') : existing.error.message}
+        {tc('readonlyBody')}
       </EmptyState>
     );
-  } else if (existing.data?.source === 'builtin') {
-    notice = <EmptyState title={tc('readonlyTitle')}>{tc('readonlyBody')}</EmptyState>;
   }
 
   const editDisplayTitle = existing.data ? existing.data.display_title || existing.data.title || existing.data.name : '';
+  let drawerTitle: string;
+  if (!isAdmin) drawerTitle = t('noPermissionTitle');
+  else if (name === undefined) drawerTitle = t('newTitle');
+  else if (existing.isError) drawerTitle = missing ? tc('drawer.notFoundTitle') : tc('list.loadFailed');
+  else drawerTitle = t('editTitle', { name: editDisplayTitle || name });
 
   return (
     <Drawer
       open={open} onClose={close} width="w-[min(960px,100vw)]"
-      title={name === undefined ? t('newTitle') : existing.data ? t('editTitle', { name: editDisplayTitle }) : ' '}
+      title={drawerTitle}
       footer={ready && (
         <>
           {state.error && <p role="alert" className="ui-reveal min-w-0 truncate text-[13px] text-bad">{state.error}</p>}
           {!state.error && state.tooLong && <p role="alert" className="ui-reveal min-w-0 truncate text-[13px] text-bad">{t('tooLong')}</p>}
           <div className="ml-auto flex gap-2">
-            <Button onClick={close}>{tc('cancel')}</Button>
+            <Button disabled={state.pending} onClick={close}>{tc('cancel')}</Button>
             <Button type="submit" form={formID} variant="primary" aria-label={t('saveLabel')} disabled={state.pending || state.tooLong}>
               {state.pending ? t('saving') : t('save')}
             </Button>
@@ -344,7 +376,7 @@ export function SkillEditor({ name, open, categories, onClose, onSaved }: {
         />
       )}
       <ConfirmDialog
-        open={asking} onOpenChange={setAsking} title={t('discardTitle')} confirm={t('discard')}
+        open={asking} onOpenChange={next => { if (!state.pending) setAsking(next); }} title={t('discardTitle')} confirm={t('discard')}
         onConfirm={() => { setAsking(false); setDirty(false); onClose(); }}
       >
         {t('discardText')}

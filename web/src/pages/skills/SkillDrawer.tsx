@@ -133,10 +133,10 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
   const { t } = useTranslation('skills', { keyPrefix: 'drawer' });
   const { t: tc } = useTranslation('skills');
   const categoryLabel = useCategoryLabel();
-  const skill = useSkill(name);
+  const skill = useSkill(name, open);
   const isAdmin = useIsAdmin();
   const timezone = useTimezone();
-  const data = skill.data;
+  const data = skill.isError ? undefined : skill.data;
   const [prev, setPrev] = useState({ name, open });
   const [visit, setVisit] = useState(0);
   const [actionError, setActionError] = useState('');
@@ -151,15 +151,21 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
   const scopeKey = data ? `${data.name}-${visit}` : String(visit);
   const displayTitle = data ? data.display_title || data.title || data.name : '';
 
+  const drawerTitle: ReactNode = skill.isError ? (
+    missing ? t('notFoundTitle') : tc('list.loadFailed')
+  ) : data ? (
+    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span>{displayTitle}</span>
+      {displayTitle !== data.name && <code className="font-mono text-xs font-normal text-dim">{data.name}</code>}
+    </span>
+  ) : (
+    <code className="font-mono text-sm font-normal text-muted">{name}</code>
+  );
+
   return (
     <Drawer
       open={open} onClose={onClose} width="w-[min(720px,100vw)]"
-      title={data ? (
-        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span>{displayTitle}</span>
-          {displayTitle !== data.name && <code className="font-mono text-xs font-normal text-dim">{data.name}</code>}
-        </span>
-      ) : (skill.isPending ? ' ' : t('notFoundTitle'))}
+      title={drawerTitle}
       meta={data && (
         <span className="flex flex-wrap items-center gap-2.5 text-xs">
           <SourceTag source={data.source} />
@@ -169,19 +175,11 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
       )}
       actions={data && <Actions key={scopeKey} skill={data} isAdmin={isAdmin} onError={setActionError} />}
     >
-      {skill.isPending && (
-        <div aria-hidden className="flex flex-col gap-3 px-6 py-5">
-          {['w-3/4', 'w-full', 'w-5/6', 'w-2/3', 'w-full', 'w-1/2'].map((width, index) => (
-            <span key={index} className={`ui-skeleton h-3.5 ${width} rounded`} />
-          ))}
-        </div>
-      )}
-      {skill.isError && (
+      {skill.isError ? (
         <EmptyState tone="bad" title={missing ? t('notFoundTitle') : tc('list.loadFailed')} action={missing ? <Button size="sm" onClick={onClose}>{t('close')}</Button> : <Button size="sm" onClick={() => void skill.refetch()}>{tc('retry')}</Button>}>
           {missing ? t('notFoundBody') : skill.error.message}
         </EmptyState>
-      )}
-      {data && (
+      ) : data ? (
         <div key={data.name} className="ui-swap flex flex-col gap-5 px-6 py-5">
           <p className="text-sm leading-6 text-fg">{data.display_description || data.description}</p>
           {actionError && <p role="alert" className="ui-reveal text-[13px] text-bad">{actionError}</p>}
@@ -202,6 +200,12 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
             <h3 className="sr-only">{t('body')}</h3>
             {data.instructions ? <div className="max-w-[68ch]"><MarkdownView body={data.instructions} /></div> : <p className="text-[13px] text-muted">{t('noBody')}</p>}
           </section>
+        </div>
+      ) : (
+        <div aria-hidden className="flex flex-col gap-3 px-6 py-5">
+          {['w-3/4', 'w-full', 'w-5/6', 'w-2/3', 'w-full', 'w-1/2'].map((width, index) => (
+            <span key={index} className={`ui-skeleton h-3.5 ${width} rounded`} />
+          ))}
         </div>
       )}
     </Drawer>

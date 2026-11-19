@@ -12,7 +12,8 @@
   "fields": {
     "title": "Name",
     "name": "Identifier",
-    "nameHint": "Lowercase letters, digits and hyphens"
+    "nameHint": "Lowercase letters, digits and hyphens",
+    "nameReserved": "\"new\" and \"upload\" are reserved identifiers"
   },
   "finding": {
     "error": "Error",
@@ -77,6 +78,8 @@
     "editTitle": "Edit skill: {{name}}",
     "noPermissionTitle": "No permission",
     "noPermissionBody": "Only admins can create or edit skills.",
+    "backToDetail": "Back to details",
+    "backToList": "Back to list",
     "category": "Category (optional)",
     "description": "One-line description",
     "required": "Required",
@@ -111,7 +114,7 @@
     "dropHint": "Drop a .zip file here, or choose one",
     "choose": "Choose file",
     "uploading": "Uploading {{name}}",
-    "exists": "Skill \"{{name}}\" already exists",
+    "exists": "Skill \"{{name}}\" already exists. Overwriting replaces its SKILL.md and all bundled files.",
     "overwrite": "Overwrite",
     "success": "Uploaded",
     "done": "Done"
@@ -122,7 +125,6 @@
     "name_taken": "A skill with this identifier already exists. Choose another.",
     "readonly": "Built-in skills are read-only. You can disable it, or copy it first to edit.",
     "no_user_dir": "No user skill directory is configured on the server, so skills can't be saved.",
-    "exists": "Skill \"{{name}}\" already exists",
     "upload_too_large": "The skill archive must not exceed {{max_mb}} MB",
     "not_zip": "Choose a .zip skill archive",
     "cross_site_refused": "Cross-site uploads are not allowed; upload from the console"

@@ -1,5 +1,5 @@
 import { Upload } from 'lucide-react';
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner } from '../../ui';
 import { useUploadSkill } from './api';
@@ -11,6 +11,7 @@ export function UploadDialog({ open, onDone }: { open: boolean; onDone: () => vo
   const { t: tc } = useTranslation('skills');
   const upload = useUploadSkill();
   const picker = useRef<HTMLInputElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -18,8 +19,13 @@ export function UploadDialog({ open, onDone }: { open: boolean; onDone: () => vo
   const done = upload.isSuccess && !!upload.data;
   const isExists = upload.isError && upload.error.code === 'skills.exists';
   const isInvalid = upload.isError && upload.error.code === 'skills.invalid';
+  const canRetry = upload.isError && !!file && (upload.error.status === 0 || upload.error.status >= 500);
   const errorFindings = upload.isError ? (upload.error.findings ?? []) : [];
   const conflictName = isExists && typeof upload.error.details?.name === 'string' ? upload.error.details.name : '';
+
+  useEffect(() => {
+    if (done) doneRef.current?.focus({ preventScroll: true });
+  }, [done]);
 
   function start(picked: File | undefined) {
     if (!picked || busy) return;
@@ -57,7 +63,7 @@ export function UploadDialog({ open, onDone }: { open: boolean; onDone: () => vo
           >
             <Upload size={20} className="text-dim" aria-hidden />
             <p className="m-0 text-[13px] text-muted">{t('dropHint')}</p>
-            <Button onClick={() => picker.current?.click()} disabled={busy}>{t('choose')}</Button>
+            <Button data-autofocus onClick={() => picker.current?.click()} disabled={busy}>{t('choose')}</Button>
             <input
               ref={picker}
               type="file"
@@ -113,13 +119,18 @@ export function UploadDialog({ open, onDone }: { open: boolean; onDone: () => vo
 
         <DialogFooter>
           {done ? (
-            <Button data-autofocus variant="primary" onClick={onDone}>{t('done')}</Button>
+            <Button ref={doneRef} variant="primary" onClick={onDone}>{t('done')}</Button>
           ) : (
             <>
               <Button onClick={onDone} disabled={busy}>{tc('cancel')}</Button>
               {isExists && file && (
                 <Button variant="primary" disabled={busy} onClick={() => upload.mutate({ file, overwrite: true })}>
                   {t('overwrite')}
+                </Button>
+              )}
+              {canRetry && file && (
+                <Button variant="primary" disabled={busy} onClick={() => upload.mutate({ file, overwrite: upload.variables?.overwrite ?? false })}>
+                  {tc('retry')}
                 </Button>
               )}
             </>

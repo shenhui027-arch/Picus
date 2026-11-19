@@ -44,7 +44,10 @@ type SkillRequestError = ApiError & { findings?: Finding[] };
 /** The limits the server enforces; the form shows them so a long text is caught before saving. */
 export const limits = { name: 64, description: 1024, category: 20, instructions: 60000, tools: 20 } as const;
 
-export const isValidSkillName = (s: string) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s) && s.length <= 64;
+const reservedSkillNames = new Set(['new', 'upload']);
+
+export const isValidSkillName = (s: string) =>
+  !reservedSkillNames.has(s) && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s) && s.length <= 64;
 
 export const isValidToolName = (name: string) => /^[a-zA-Z0-9_-]{1,64}$/.test(name);
 
@@ -87,61 +90,74 @@ export function useSkills() {
   return useQuery({ queryKey: [...listKey, 'list', lang], queryFn: () => api<{ items: Skill[]; total: number }>(`/skills?lang=${lang}`), retry: 1 });
 }
 
-export function useSkill(name: string | undefined) {
+export function useSkill(name: string | undefined, enabled = true) {
   const { i18n } = useTranslation();
   const lang = encodeURIComponent(i18n.language);
   return useQuery({
     queryKey: [...skillKey(name ?? ''), lang],
     queryFn: () => api<Skill>(`/skills/${encodeURIComponent(name ?? '')}?lang=${lang}`),
-    enabled: !!name,
+    enabled: !!name && enabled,
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
   });
 }
 
-/** Everything under ['skills'] (the list and every opened skill) is stale after a change. */
-function useInvalidate() {
-  const client = useQueryClient();
-  return () => client.invalidateQueries({ queryKey: listKey });
-}
-
 export function useSaveSkill(name?: string) {
-  const invalidate = useInvalidate();
+  const { i18n } = useTranslation();
+  const client = useQueryClient();
+  const lang = encodeURIComponent(i18n.language);
   return useMutation<Skill, SkillRequestError, SkillInput>({
     mutationFn: input =>
-      skillRequest<Skill>(name === undefined ? '/skills' : `/skills/${encodeURIComponent(name)}`, {
+      skillRequest<Skill>(name === undefined ? `/skills?lang=${lang}` : `/skills/${encodeURIComponent(name)}?lang=${lang}`, {
         method: name === undefined ? 'POST' : 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       }),
-    onSuccess: invalidate,
+    onSuccess: saved => {
+      if (name !== undefined && saved.name !== name) {
+        client.removeQueries({ queryKey: skillKey(name) });
+      }
+      return client.invalidateQueries({ queryKey: listKey });
+    },
   });
 }
 
 export function useSkillAction(name: string) {
-  const invalidate = useInvalidate();
+  const { i18n } = useTranslation();
+  const client = useQueryClient();
+  const lang = encodeURIComponent(i18n.language);
   const encoded = encodeURIComponent(name);
   return useMutation({
     // Copy and enable/disable answer with the skill; delete answers with 204.
     mutationFn: async (action: 'enable' | 'disable' | 'copy' | 'delete'): Promise<Skill | undefined> => {
       if (action === 'delete') return api<undefined>(`/skills/${encoded}`, { method: 'DELETE' });
-      return api<Skill>(`/skills/${encoded}/${action}`, { method: 'POST', body: {} });
+      return api<Skill>(`/skills/${encoded}/${action}?lang=${lang}`, { method: 'POST', body: {} });
     },
-    onSuccess: invalidate,
+    onSuccess: (_data, action) => {
+      if (action === 'delete') {
+        client.removeQueries({ queryKey: skillKey(name) });
+      }
+      return client.invalidateQueries({ queryKey: listKey });
+    },
   });
 }
 
 export function useUploadSkill() {
-  const invalidate = useInvalidate();
+  const { i18n } = useTranslation();
+  const client = useQueryClient();
+  const lang = encodeURIComponent(i18n.language);
   return useMutation<{ skill: Skill; findings: Finding[] }, SkillRequestError, { file: File; overwrite: boolean }>({
     mutationFn: async ({ file, overwrite }) => {
-      const data = await skillRequest<{ skill: Skill; findings?: Finding[] }>(`/skills/upload${overwrite ? '?overwrite=true' : ''}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/zip' },
-        body: file,
-      });
+      const data = await skillRequest<{ skill: Skill; findings?: Finding[] }>(
+        `/skills/upload?lang=${lang}${overwrite ? '&overwrite=true' : ''}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/zip' },
+          body: file,
+        },
+      );
       return { skill: data.skill, findings: data.findings ?? [] };
     },
-    onSuccess: invalidate,
+    onSuccess: () => client.invalidateQueries({ queryKey: listKey }),
   });
 }
 

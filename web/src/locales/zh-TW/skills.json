@@ -12,7 +12,8 @@
   "fields": {
     "title": "名稱",
     "name": "標識",
-    "nameHint": "小寫字母、數字和連字元"
+    "nameHint": "小寫字母、數字和連字元",
+    "nameReserved": "new 和 upload 是保留名，請換一個標識"
   },
   "finding": {
     "error": "錯誤",
@@ -76,6 +77,8 @@
     "editTitle": "編輯技能：{{name}}",
     "noPermissionTitle": "沒有權限",
     "noPermissionBody": "只有管理員可以新建或編輯技能。",
+    "backToDetail": "返回詳情",
+    "backToList": "返回列表",
     "category": "分類（可選）",
     "description": "一句話說明",
     "required": "必填",
@@ -110,7 +113,7 @@
     "dropHint": "拖放 .zip 到這裡，或點選選擇",
     "choose": "選擇檔案",
     "uploading": "正在上傳 {{name}}",
-    "exists": "已有同名技能 {{name}}",
+    "exists": "已有同名技能 {{name}}，覆蓋會替換它的 SKILL.md 和全部附帶檔案",
     "overwrite": "覆蓋",
     "success": "已上傳",
     "done": "完成"
@@ -121,7 +124,6 @@
     "name_taken": "已有同名的技能，請換一個標識",
     "readonly": "內建技能是隻讀的，可以停用它，或複製一份再改",
     "no_user_dir": "伺服器未配置使用者技能目錄，無法儲存技能",
-    "exists": "已有同名技能 {{name}}",
     "upload_too_large": "技能壓縮包不能超過 {{max_mb}} MB",
     "not_zip": "請選擇 .zip 格式的技能包",
     "cross_site_refused": "請求來源不被接受，請從控制台頁面上傳"

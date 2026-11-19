@@ -12,7 +12,8 @@
   "fields": {
     "title": "名称",
     "name": "标识",
-    "nameHint": "小写字母、数字和连字符"
+    "nameHint": "小写字母、数字和连字符",
+    "nameReserved": "new 和 upload 是保留名，请换一个标识"
   },
   "finding": {
     "error": "错误",
@@ -76,6 +77,8 @@
     "editTitle": "编辑技能：{{name}}",
     "noPermissionTitle": "没有权限",
     "noPermissionBody": "只有管理员可以新建或编辑技能。",
+    "backToDetail": "返回详情",
+    "backToList": "返回列表",
     "category": "分类（可选）",
     "description": "一句话说明",
     "required": "必填",
@@ -110,7 +113,7 @@
     "dropHint": "拖放 .zip 到这里，或点击选择",
     "choose": "选择文件",
     "uploading": "正在上传 {{name}}",
-    "exists": "已有同名技能 {{name}}",
+    "exists": "已有同名技能 {{name}}，覆盖会替换它的 SKILL.md 和全部附带文件",
     "overwrite": "覆盖",
     "success": "已上传",
     "done": "完成"
@@ -121,7 +124,6 @@
     "name_taken": "已有同名的技能，请换一个标识",
     "readonly": "内置技能是只读的，可以停用它，或复制一份再改",
     "no_user_dir": "服务器未配置用户技能目录，无法保存技能",
-    "exists": "已有同名技能 {{name}}",
     "upload_too_large": "技能压缩包不能超过 {{max_mb}} MB",
     "not_zip": "请选择 .zip 格式的技能包",
     "cross_site_refused": "请求来源不被接受，请从控制台页面上传"
