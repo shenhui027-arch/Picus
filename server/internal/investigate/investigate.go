@@ -687,7 +687,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 
 	// The fault group, and for a follow-up the investigation it follows (group.go); the concurrent
 	// alerts, looked up before the model is first asked (related.go).
-	groupText := m.groupContext(ctx, reportID, detail)
+	groupText, base := m.groupContext(ctx, reportID, detail)
 	run := m.openRun(reportID)
 	defer m.closeRun(reportID)
 	if !m.noConcurrentPrefetch {
@@ -721,9 +721,17 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	m.mu.Unlock()
 	var recorded bool
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
-		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
+		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
 	if m.limits.MaxInputTokens > 0 {
 		req.Limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
+		if base != nil {
+			spent, err := m.roundSpent(ctx, reportID)
+			if err != nil {
+				m.log.Warn("read investigation round token usage", "report", reportID, "error", err)
+			} else {
+				req.Limits.MaxInputTokens = max(req.Limits.MaxInputTokens-spent, m.limits.MaxInputTokens/minBudgetShare)
+			}
+		}
 	}
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
