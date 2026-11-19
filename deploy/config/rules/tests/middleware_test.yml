@@ -1,0 +1,423 @@
+# Run: promtool test rules middleware_test.yml  (from deploy/config/rules/tests)
+# The database and middleware groups of the rule pack. Every test has the instance that must alert
+# and, beside it, instances that must stay quiet: exp_alerts lists all alerts of that name.
+rule_files:
+  - ../pack/exporters.yml
+evaluation_interval: 1m
+tests:
+  # ---- MySQL ----
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{instance="db-1:9104"}'
+        values: '1x2 0x10'
+      - series: 'mysql_up{instance="db-2:9104"}'
+        values: '1x12'
+      # 85% of max_connections alerts, 50% does not.
+      - series: 'mysql_global_status_threads_connected{instance="db-1:9104"}'
+        values: '170x12'
+      - series: 'mysql_global_variables_max_connections{instance="db-1:9104"}'
+        values: '200x12'
+      - series: 'mysql_global_status_threads_connected{instance="db-2:9104"}'
+        values: '100x12'
+      - series: 'mysql_global_variables_max_connections{instance="db-2:9104"}'
+        values: '200x12'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MysqlDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MysqlDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'db-1:9104'}
+            exp_annotations:
+              summary: 'MySQL db-1:9104 无法连接'
+              description: 'mysqld_exporter 已连续 1 分钟连不上 db-1:9104。'
+      - eval_time: 8m
+        alertname: MysqlConnectionsHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+            exp_annotations:
+              summary: 'MySQL db-1:9104 连接数接近上限'
+              description: 'db-1:9104 的连接数已到 max_connections 的 85%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
+
+  # Replication threads, under the names of both MySQL generations; a running thread stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_slave_status_replica_io_running{instance="db-2:9104", channel_name="main"}'
+        values: '1x2 0x10'
+      - series: 'mysql_slave_status_slave_io_running{instance="db-3:9104"}'
+        values: '1x12'
+      - series: 'mysql_slave_status_slave_sql_running{instance="db-3:9104"}'
+        values: '1x2 0x10'
+      - series: 'mysql_slave_status_replica_sql_running{instance="db-2:9104", channel_name="main"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MysqlReplicationIoThreadStopped
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'db-2:9104', channel_name: main}
+            exp_annotations:
+              summary: 'MySQL db-2:9104 复制 IO 线程未运行'
+              description: 'db-2:9104 的复制通道 main IO 线程已停止 2 分钟，从库不再接收主库的变更。'
+      - eval_time: 6m
+        alertname: MysqlReplicationSqlThreadStopped
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'db-3:9104'}
+            exp_annotations:
+              summary: 'MySQL db-3:9104 复制 SQL 线程未运行'
+              description: 'db-3:9104 SQL 线程已停止 2 分钟，从库不再回放变更。'
+
+  # Lag: 120s behind alerts; a replica delayed by an hour on purpose and one 10s behind do not.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_slave_status_seconds_behind_master{instance="db-2:9104"}'
+        values: '120x12'
+      - series: 'mysql_slave_status_seconds_behind_source{instance="db-3:9104"}'
+        values: '3610x12'
+      - series: 'mysql_slave_status_sql_delay{instance="db-3:9104"}'
+        values: '3600x12'
+      - series: 'mysql_slave_status_seconds_behind_master{instance="db-4:9104"}'
+        values: '10x12'
+      - series: 'mysql_slave_status_sql_delay{instance="db-4:9104"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: MysqlReplicationLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'db-2:9104'}
+            exp_annotations:
+              summary: 'MySQL db-2:9104 复制延迟过大'
+              description: 'db-2:9104 落后主库 120 秒，已持续 5 分钟超过 60 秒。'
+
+  # Row locks: three sessions stuck for minutes alert; a one-scrape pile-up does not.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_innodb_row_lock_current_waits{instance="db-1:9104"}'
+        values: '0x2 3x20'
+      - series: 'mysql_global_status_innodb_row_lock_current_waits{instance="db-2:9104"}'
+        values: '0x5 4 0x16'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MysqlRowLockWaitsHigh
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MysqlRowLockWaitsHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+            exp_annotations:
+              summary: 'MySQL db-1:9104 行锁等待过多'
+              description: 'db-1:9104 最近 5 分钟平均有 3.0 个会话在等待行锁，已持续 5 分钟，可能有长事务持锁不放。'
+
+  # Deadlocks: four in ten minutes alert (either counter); a single one does not.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_info_schema_innodb_metrics_lock_lock_deadlocks_total{instance="db-1:9104"}'
+        values: '0x5 1 2 3 4x10'
+      - series: 'mysql_global_status_innodb_deadlocks{instance="db-2:9104"}'
+        values: '0x5 1x13'
+      - series: 'mysql_global_status_innodb_deadlocks{instance="db-3:9104"}'
+        values: '0x5 1 2 3 4x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlDeadlocks
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+            exp_annotations:
+              summary: 'MySQL db-1:9104 反复出现死锁'
+              description: 'db-1:9104 最近 10 分钟发生了 4 次死锁，被回滚的事务需要应用重试。'
+          - exp_labels: {severity: warning, instance: 'db-3:9104'}
+            exp_annotations:
+              summary: 'MySQL db-3:9104 反复出现死锁'
+              description: 'db-3:9104 最近 10 分钟发生了 4 次死锁，被回滚的事务需要应用重试。'
+
+  # Slow queries: 5% of 10 statements a second alerts; 10% on an almost idle server and 0.5% on a
+  # busy one do not.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_slow_queries{instance="db-1:9104"}'
+        values: '0+30x20'
+      - series: 'mysql_global_status_questions{instance="db-1:9104"}'
+        values: '0+600x20'
+      - series: 'mysql_global_status_slow_queries{instance="db-2:9104"}'
+        values: '0+0.6x20'
+      - series: 'mysql_global_status_questions{instance="db-2:9104"}'
+        values: '0+6x20'
+      - series: 'mysql_global_status_slow_queries{instance="db-3:9104"}'
+        values: '0+30x20'
+      - series: 'mysql_global_status_questions{instance="db-3:9104"}'
+        values: '0+6000x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: MysqlSlowQueriesHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'db-1:9104'}
+            exp_annotations:
+              summary: 'MySQL db-1:9104 慢查询占比过高'
+              description: 'db-1:9104 最近 5 分钟有 5.0% 的语句是慢查询，已持续 10 分钟超过 1%。'
+
+  # ---- PostgreSQL ----
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{instance="pg-1:9187"}'
+        values: '1x2 0x10'
+      - series: 'pg_up{instance="pg-2:9187"}'
+        values: '1x12'
+      # A current exporter (no `server`): 90 of 100 connections, split across states, databases and
+      # wait events, alert. An old exporter with two DSNs (`server`): 90 of 100 on db-a alerts, 90
+      # of 500 on db-b does not.
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="active", usename="app", application_name="api", wait_event_type="IO", wait_event="DataFileRead"}'
+        values: '45x12'
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="active", usename="app", application_name="api", wait_event_type="Lock", wait_event="transactionid"}'
+        values: '5x12'
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="app", state="idle", usename="app", application_name="api", wait_event_type="Client", wait_event="ClientRead"}'
+        values: '30x12'
+      - series: 'pg_stat_activity_count{instance="pg-1:9187", datname="report", state="idle", usename="bi", application_name="etl", wait_event_type="Client", wait_event="ClientRead"}'
+        values: '10x12'
+      - series: 'pg_settings_max_connections{instance="pg-1:9187"}'
+        values: '100x12'
+      - series: 'pg_stat_activity_count{instance="pg-old:9187", server="db-a:5432", datname="app", state="active"}'
+        values: '60x12'
+      - series: 'pg_stat_activity_count{instance="pg-old:9187", server="db-a:5432", datname="app", state="idle"}'
+        values: '30x12'
+      - series: 'pg_settings_max_connections{instance="pg-old:9187", server="db-a:5432"}'
+        values: '100x12'
+      - series: 'pg_stat_activity_count{instance="pg-old:9187", server="db-b:5432", datname="app", state="idle"}'
+        values: '90x12'
+      - series: 'pg_settings_max_connections{instance="pg-old:9187", server="db-b:5432"}'
+        values: '500x12'
+      - series: 'pg_replication_lag_seconds{instance="pg-2:9187"}'
+        values: '120x12'
+      - series: 'pg_replication_lag_seconds{instance="pg-1:9187"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'pg-1:9187'}
+            exp_annotations:
+              summary: 'PostgreSQL pg-1:9187 无法连接'
+              description: 'postgres_exporter 已连续 1 分钟连不上 pg-1:9187。'
+      - eval_time: 8m
+        alertname: PostgresConnectionsHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'pg-1:9187'}
+            exp_annotations:
+              summary: 'PostgreSQL pg-1:9187 连接数接近上限'
+              description: 'pg-1:9187 的连接数已到 max_connections 的 90%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
+          - exp_labels: {severity: warning, instance: 'pg-old:9187', server: 'db-a:5432'}
+            exp_annotations:
+              summary: 'PostgreSQL pg-old:9187 连接数接近上限'
+              description: 'pg-old:9187 的连接数已到 max_connections 的 90%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
+      - eval_time: 8m
+        alertname: PostgresReplicationLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'pg-2:9187'}
+            exp_annotations:
+              summary: 'PostgreSQL pg-2:9187 复制延迟过大'
+              description: 'pg-2:9187 的回放落后主库 120 秒，已持续 5 分钟超过 60 秒。'
+
+  # Deadlocks and transactions: only the database and state at fault alert.
+  - interval: 1m
+    input_series:
+      - series: 'pg_stat_database_deadlocks{instance="pg-1:9187", datname="app"}'
+        values: '0x5 1 2 3 4x10'
+      - series: 'pg_stat_database_deadlocks{instance="pg-1:9187", datname="report"}'
+        values: '0x5 1x13'
+      - series: 'pg_stat_activity_max_tx_duration{instance="pg-1:9187", datname="app", state="idle in transaction"}'
+        values: '400+60x18'
+      - series: 'pg_stat_activity_max_tx_duration{instance="pg-1:9187", datname="app", state="active"}'
+        values: '100x18'
+      - series: 'pg_stat_activity_max_tx_duration{instance="pg-1:9187", datname="app", state="idle"}'
+        values: '0x18'
+      - series: 'pg_stat_activity_max_tx_duration{instance="pg-2:9187", datname="report", state="active"}'
+        values: '1900+60x18'
+      - series: 'pg_stat_activity_max_tx_duration{instance="pg-2:9187", datname="report", state="idle in transaction"}'
+        values: '20x18'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PostgresDeadlocks
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'pg-1:9187', datname: app}
+            exp_annotations:
+              summary: 'PostgreSQL pg-1:9187 反复出现死锁'
+              description: 'pg-1:9187 的数据库 app 最近 10 分钟发生了 4 次死锁，被取消的事务需要应用重试。'
+      - eval_time: 10m
+        alertname: PostgresIdleInTransaction
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'pg-1:9187', datname: app, state: idle in transaction}
+            exp_annotations:
+              summary: 'PostgreSQL pg-1:9187 有事务空闲未提交'
+              description: 'pg-1:9187 的数据库 app 有事务已开启 1000 秒，目前空闲未提交，它持有的锁不会释放，也会挡住 vacuum。'
+      - eval_time: 10m
+        alertname: PostgresLongTransaction
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'pg-2:9187', datname: report, state: active}
+            exp_annotations:
+              summary: 'PostgreSQL pg-2:9187 有长事务'
+              description: 'pg-2:9187 的数据库 report 有事务已运行 2500 秒，超过 30 分钟，会挡住 vacuum 并可能阻塞其他会话。'
+
+  # ---- Redis ----
+  - interval: 1m
+    input_series:
+      - series: 'redis_up{instance="redis-1:9121"}'
+        values: '1x2 0x18'
+      - series: 'redis_up{instance="redis-2:9121"}'
+        values: '1x20'
+      # 95% of maxmemory alerts; an instance without maxmemory (0) has no limit to approach.
+      - series: 'redis_memory_used_bytes{instance="redis-1:9121"}'
+        values: '95x20'
+      - series: 'redis_memory_max_bytes{instance="redis-1:9121"}'
+        values: '100x20'
+      - series: 'redis_memory_used_bytes{instance="redis-2:9121"}'
+        values: '950x20'
+      # 95% used, but 20 of it replication buffers that do not count towards eviction -> 75%, quiet.
+      - series: 'redis_memory_used_bytes{instance="redis-3:9121"}'
+        values: '95x20'
+      - series: 'redis_mem_not_counted_for_eviction_bytes{instance="redis-3:9121"}'
+        values: '20x20'
+      - series: 'redis_memory_max_bytes{instance="redis-3:9121"}'
+        values: '100x20'
+      - series: 'redis_memory_max_bytes{instance="redis-2:9121"}'
+        values: '0x20'
+      - series: 'redis_evicted_keys_total{instance="redis-1:9121"}'
+        values: '0+120x20'
+      - series: 'redis_evicted_keys_total{instance="redis-2:9121"}'
+        values: '7x20'
+      - series: 'redis_master_link_up{instance="redis-2:9121"}'
+        values: '1x2 0x18'
+      - series: 'redis_master_link_up{instance="redis-3:9121"}'
+        values: '1x20'
+      - series: 'redis_rejected_connections_total{instance="redis-1:9121"}'
+        values: '0x5 2x15'
+      - series: 'redis_rejected_connections_total{instance="redis-2:9121"}'
+        values: '9x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RedisDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'redis-1:9121'}
+            exp_annotations:
+              summary: 'Redis redis-1:9121 无法连接'
+              description: 'redis_exporter 已连续 1 分钟连不上 redis-1:9121。'
+      - eval_time: 8m
+        alertname: RedisMemoryNearMaxmemory
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'redis-1:9121'}
+            exp_annotations:
+              summary: 'Redis redis-1:9121 内存接近 maxmemory'
+              description: 'redis-1:9121 已使用 maxmemory 的 95%，已持续 5 分钟超过 90%，到顶后会淘汰键或拒绝写入。'
+      - eval_time: 16m
+        alertname: RedisEvictingKeys
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'redis-1:9121'}
+            exp_annotations:
+              summary: 'Redis redis-1:9121 持续淘汰键'
+              description: 'redis-1:9121 因内存到达 maxmemory，每秒淘汰 2.0 个键，已持续 10 分钟。'
+      - eval_time: 6m
+        alertname: RedisReplicaLinkDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'redis-2:9121'}
+            exp_annotations:
+              summary: 'Redis 从库 redis-2:9121 与主库断开'
+              description: 'redis-2:9121 与主库的复制连接已断开 2 分钟，从库数据不再更新。'
+      - eval_time: 4m
+        alertname: RedisRejectingConnections
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: RedisRejectingConnections
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'redis-1:9121'}
+            exp_annotations:
+              summary: 'Redis redis-1:9121 拒绝连接'
+              description: 'redis-1:9121 最近 5 分钟因连接数到达 maxclients 拒绝了 2 个连接。'
+
+  # Hit ratio: 99% falling to 50% alerts; a ratio that is low but steady does not, nor does the
+  # same fall on an instance answering one lookup a second.
+  - interval: 1m
+    input_series:
+      - series: 'redis_keyspace_hits_total{instance="redis-1:9121"}'
+        values: '0+5940x90 537600+3000x25'
+      - series: 'redis_keyspace_misses_total{instance="redis-1:9121"}'
+        values: '0+60x90 8400+3000x25'
+      - series: 'redis_keyspace_hits_total{instance="redis-2:9121"}'
+        values: '0+3600x115'
+      - series: 'redis_keyspace_misses_total{instance="redis-2:9121"}'
+        values: '0+2400x115'
+      - series: 'redis_keyspace_hits_total{instance="redis-3:9121"}'
+        values: '0+59.4x90 5376+30x25'
+      - series: 'redis_keyspace_misses_total{instance="redis-3:9121"}'
+        values: '0+0.6x90 84+30x25'
+    alert_rule_test:
+      - eval_time: 85m
+        alertname: RedisHitRateDropped
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: RedisHitRateDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'redis-1:9121'}
+            exp_annotations:
+              summary: 'Redis redis-1:9121 命中率骤降'
+              description: 'redis-1:9121 最近 5 分钟的命中率为 50.0%，比此前一小时低 20 个百分点以上，已持续 10 分钟。'
+
+  # ---- Kafka ----
+  # Lag: a group that keeps falling behind alerts; one that catches up between polls, and one with a
+  # large backlog that is no longer growing, do not.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag_sum{instance="kafka-exporter:9308", consumergroup="orders", topic="order-events"}'
+        values: '0+200x30'
+      - series: 'kafka_consumergroup_lag_sum{instance="kafka-exporter:9308", consumergroup="billing", topic="order-events"}'
+        values: '0 1500 3000 0 1500 3000 0 1500 3000 0 1500 3000 0 1500 3000 0 1500 3000 0 1500 3000 0 1500 3000 0 1500 3000 0 1500 3000 0'
+      - series: 'kafka_consumergroup_lag_sum{instance="kafka-exporter:9308", consumergroup="audit", topic="order-events"}'
+        values: '5000x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: KafkaConsumerGroupLagGrowing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaConsumerGroupLagGrowing
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'kafka-exporter:9308', consumergroup: orders, topic: order-events}
+            exp_annotations:
+              summary: 'Kafka 消费组 orders 在 order-events 上积压增长'
+              description: 'kafka-exporter:9308 上消费组 orders 对主题 order-events 的积压最近 5 分钟不低于 3200 条，且仍在增长，消费跟不上生产。'
+
+  # Partitions: offline ones on the controller, under-replicated ones from either exporter; a
+  # partition that is back in sync within minutes (a rolling restart) stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_controller_kafkacontroller_offlinepartitionscount{instance="broker-1:7071"}'
+        values: '0x2 3x15'
+      - series: 'kafka_controller_kafkacontroller_offlinepartitionscount{instance="broker-2:7071"}'
+        values: '0x17'
+      - series: 'kafka_topic_partition_under_replicated_partition{instance="kafka-exporter:9308", topic="order-events", partition="0"}'
+        values: '1x17'
+      - series: 'kafka_topic_partition_under_replicated_partition{instance="kafka-exporter:9308", topic="order-events", partition="1"}'
+        values: '1x17'
+      - series: 'kafka_topic_partition_under_replicated_partition{instance="kafka-exporter:9308", topic="order-events", partition="2"}'
+        values: '0x17'
+      - series: 'kafka_topic_partition_under_replicated_partition{instance="kafka-exporter:9308", topic="logs", partition="0"}'
+        values: '0x2 1x5 0x10'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{instance="broker-2:7071"}'
+        values: '4x17'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{instance="broker-1:7071"}'
+        values: '0x17'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KafkaOfflinePartitions
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: 'broker-1:7071'}
+            exp_annotations:
+              summary: 'Kafka broker-1:7071 有离线分区'
+              description: '控制器 broker-1:7071 报告 3 个分区没有主副本，这些分区无法读写。'
+      - eval_time: 15m
+        alertname: KafkaUnderReplicatedPartitions
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: 'kafka-exporter:9308', topic: order-events}
+            exp_annotations:
+              summary: 'Kafka kafka-exporter:9308 的主题 order-events 副本不足'
+              description: 'kafka-exporter:9308 的主题 order-events 有 2 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'
+          - exp_labels: {severity: warning, instance: 'broker-2:7071'}
+            exp_annotations:
+              summary: 'Kafka broker-2:7071 副本不足'
+              description: 'broker-2:7071 有 4 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'
