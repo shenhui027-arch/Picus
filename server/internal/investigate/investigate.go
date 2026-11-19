@@ -64,6 +64,7 @@ type Module struct {
 	queue        *jobs.Queue
 	log          *slog.Logger
 	limits       agent.Limits
+	rules        AlertRules // see SetAlertRules
 	loc          *time.Location
 	language     string // of automatic investigations, and of manual ones that named none
 	proposals    func(reportID, incidentID int64, requestedBy string) []agent.Tool
@@ -701,7 +702,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	m.mu.Unlock()
 	var recorded bool
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
-		Language: language, Started: started, Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
+		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)

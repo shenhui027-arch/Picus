@@ -18,6 +18,9 @@ const (
 	maxLogLineRunes = 500
 	noLogsNote      = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
 	noLogsCaveat    = "可能是选择器的标签或关键字不对、这段时间确实没有日志，或日志还没有进入 Loki。"
+	// A few lines can be shorter than a verdict, and an info line about a config reload or flag
+	// change can be the answer, so give the model the lines themselves.
+	fewLogLines = 5
 )
 
 const logqlSchema = `{
@@ -174,8 +177,9 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	}
 	// A query that filters lines in any way (keeping or dropping them, != "error" included) has its
 	// answer in the lines; only a plain look at a stream is judged, and only when the lines returned
-	// are all there were: a sample of the newest lines says nothing of the older ones.
-	if !t.verdicts.Off && !picksLines(query) && !out.HasMore {
+	// are all there were: a sample of the newest lines says nothing of the older ones. A few lines
+	// are given as they are (fewLogLines).
+	if !t.verdicts.Off && !picksLines(query) && !out.HasMore && len(resp.Items) > fewLogLines {
 		var suspect int64
 		for _, item := range resp.Items {
 			if suspectLine(item.Level, item.Line) {
