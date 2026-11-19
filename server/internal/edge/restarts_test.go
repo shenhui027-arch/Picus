@@ -357,3 +357,60 @@ func TestUnownedContainerIsCheckedForRemoval(t *testing.T) {
 		t.Fatalf("two runtimes: %+v", removed)
 	}
 }
+
+// Docker may send a person's stop before the die that carries the exit code: the stop record reports
+// the code the stopped container shows, and a late die adds what is still missing to the same stop.
+func TestStopCarriesTheExitCode(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("container collection is Linux only")
+	}
+	ev := func(action string, offset time.Duration, attrs map[string]string) dockerEvent {
+		e := dockerEvent{Type: "container", Action: action, TimeNano: t0.Add(offset).UnixNano()}
+		e.Actor.ID, e.Actor.Attributes = "c1", map[string]string{"name": "web", "image": "nginx:1.27"}
+		for k, v := range attrs {
+			e.Actor.Attributes[k] = v
+		}
+		return e
+	}
+	socket := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"State":{"Running":false,"FinishedAt":%q,"ExitCode":143}}`, t0.Add(time.Second).Format(time.RFC3339Nano))
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Close() })
+	client := newDockerClient(socket)
+
+	m := newContainerMachine("docker")
+	if _, ok := m.feed(ev("kill", 0, map[string]string{"signal": "15"}), false); ok {
+		t.Fatal("kill alone is no record")
+	}
+	stop, ok := m.feed(ev("stop", time.Second, nil), false)
+	if !ok || stop.ExitCode != nil || stop.UpAt != nil || stop.Trigger != edgeproto.TriggerManual {
+		t.Fatalf("stop: %+v", stop)
+	}
+	m.stoppedExit(context.Background(), client, &stop)
+	if stop.ExitCode == nil || *stop.ExitCode != 143 {
+		t.Fatalf("stop after inspecting: %+v", stop)
+	}
+	// The die that follows has nothing more to say; the start completes the same stop.
+	if r, ok := m.feed(ev("die", 1100*time.Millisecond, map[string]string{"exitCode": "143"}), false); ok {
+		t.Fatalf("late die re-reported: %+v", r)
+	}
+	up, ok := m.feed(ev("start", 3*time.Second, nil), false)
+	if !ok || !sameTime(up.DownAt, stop.DownAt) || !sameTime(up.UpAt, at(3*time.Second)) || up.ExitCode == nil || *up.ExitCode != 143 {
+		t.Fatalf("start: %+v", up)
+	}
+
+	// When the container could not be asked, the late die fills the code in on the same stop.
+	m = newContainerMachine("docker")
+	m.feed(ev("kill", 0, map[string]string{"signal": "15"}), false)
+	stop, _ = m.feed(ev("stop", time.Second, nil), false)
+	die, ok := m.feed(ev("die", 1100*time.Millisecond, map[string]string{"exitCode": "143"}), false)
+	if !ok || die.ExitCode == nil || *die.ExitCode != 143 || !sameTime(die.DownAt, stop.DownAt) || die.UpAt != nil {
+		t.Fatalf("late die: %+v (stop %+v)", die, stop)
+	}
+}
