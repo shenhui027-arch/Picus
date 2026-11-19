@@ -348,24 +348,45 @@ const causeLag = 2 * time.Minute
 // on each other; a larger group (an alert storm) is decided by severity and start alone.
 const maxPairwise = 50
 
-// primary picks the member most likely to be the cause: the one the most other members depend on
-// (and that did not start alerting clearly after them), then the most severe, then the earliest.
+// primary picks the member most likely to be the cause. A cause is as serious as the worst of what
+// depends on it, directly or through other members, so members are ranked first by that effective
+// severity (their own, or that of the most severe member depending on them, whichever is worse): a
+// minor symptom something depends on does not outrank a severe fault. Then by how many other members
+// depend on them (and did not start alerting clearly before them), their own severity, and their start.
 // A flapping member is the primary only when every member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	cause := map[int64]int{}
+	var votes [][2]int64 // {on, by}
+	vote := func(on, by *fusionItem) {
+		cause[on.ID]++
+		votes = append(votes, [2]int64{on.ID, by.ID})
+	}
 	if len(members) <= maxPairwise {
 		for i, a := range members {
 			for _, b := range members[i+1:] {
 				switch rel := f.pair(a, b); rel.toward {
 				case 1: // a depends on b
 					if !b.StartedAt.After(a.StartedAt.Add(causeLag)) {
-						cause[b.ID]++
+						vote(b, a)
 					}
 				case -1:
 					if !a.StartedAt.After(b.StartedAt.Add(causeLag)) {
-						cause[a.ID]++
+						vote(a, b)
 					}
 				}
+			}
+		}
+	}
+	effective := map[int64]string{}
+	for _, m := range members {
+		effective[m.ID] = m.Severity
+	}
+	// Severity flows along the votes until nothing changes: at most once per member.
+	for changed := true; changed; {
+		changed = false
+		for _, v := range votes {
+			if s := min(effective[v[0]], effective[v[1]]); s != effective[v[0]] {
+				effective[v[0]], changed = s, true
 			}
 		}
 	}
@@ -374,8 +395,8 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 		pool = slices.Clone(members)
 	}
 	slices.SortStableFunc(pool, func(a, b *fusionItem) int {
-		return cmp.Or(cmp.Compare(cause[b.ID], cause[a.ID]), cmp.Compare(a.Severity, b.Severity),
-			a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(cmp.Compare(effective[a.ID], effective[b.ID]), cmp.Compare(cause[b.ID], cause[a.ID]),
+			cmp.Compare(a.Severity, b.Severity), a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID))
 	})
 	top := pool[0]
 	switch {
@@ -383,7 +404,7 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 		return top, Reason{Code: "primary_only"}
 	case cause[top.ID] > 0:
 		return top, Reason{Code: "primary_cause", Params: map[string]any{"dependents": cause[top.ID]}}
-	case len(pool) > 1 && pool[1].Severity != top.Severity:
+	case len(pool) > 1 && effective[pool[1].ID] != effective[top.ID]:
 		return top, Reason{Code: "primary_severity"}
 	}
 	return top, Reason{Code: "primary_earliest"}
