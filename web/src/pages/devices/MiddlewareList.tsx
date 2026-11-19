@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formatAgo } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Badge, Button, buttonClass, EmptyState, Input, Page, Pagination, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, buttonClass, EmptyState, Input, Pagination, PinnedPage, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
 import { LivenessBadge, Rows, sourceText, StaleStrip } from './blocks';
@@ -115,65 +115,64 @@ export function MiddlewareList() {
   const isEmpty = Boolean(data && data.total === 0 && !q && !draft.trim());
   const showSearch = !isEmpty && !(list.isError && !data);
 
+  const hasRows = Boolean(data && !(data.total === 0 && !q) && items.length > 0);
+
   return (
-    <Page>
-      <ResourcesHeader />
+    <PinnedPage
+      scroll="card"
+      fill={hasRows}
+      scrollKey={page}
+      header={<>
+        <ResourcesHeader />
 
-      {showSearch && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="relative flex-[1_1_220px] sm:flex-[0_1_300px]">
-            <Search size={16} strokeWidth={1.8} aria-hidden className="pointer-events-none absolute left-2.5 top-2 text-muted" />
-            <Input type="search" value={draft} onChange={event => setDraft(event.target.value)} aria-label={t('middleware.searchLabel')} placeholder={t('middleware.searchPlaceholder')} className="h-[34px] pl-8 [&::-webkit-search-cancel-button]:appearance-none" />
+        {showSearch && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="relative flex-[1_1_220px] sm:flex-[0_1_300px]">
+              <Search size={16} strokeWidth={1.8} aria-hidden className="pointer-events-none absolute left-2.5 top-2 text-muted" />
+              <Input type="search" value={draft} onChange={event => setDraft(event.target.value)} aria-label={t('middleware.searchLabel')} placeholder={t('middleware.searchPlaceholder')} className="h-[34px] pl-8 [&::-webkit-search-cancel-button]:appearance-none" />
+            </div>
           </div>
-        </div>
+        )}
+
+        {data && list.isError && <StaleStrip onRetry={() => void list.refetch()} />}
+      </>}
+      footer={hasRows && data && (data.total > middlewarePageSize || page > 1) && (
+        <Pagination page={page} pageSize={middlewarePageSize} total={data.total} onPage={goTo} />
       )}
-
-      {data && list.isError && <StaleStrip onRetry={() => void list.refetch()} />}
-
+    >
       {list.isPending ? (
-        <div className="rounded-[10px] border border-line bg-panel"><Rows count={4} height="h-9" /></div>
+        <Rows count={4} height="h-9" />
       ) : list.isError && !data ? (
-        <Panel>
-          <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: list.error.message })} action={<Button size="sm" onClick={() => void list.refetch()}>{t('list.retry')}</Button>} />
-        </Panel>
+        <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: list.error.message })} action={<Button size="sm" onClick={() => void list.refetch()}>{t('list.retry')}</Button>} />
       ) : data && data.total === 0 && !q ? (
-        <Panel>
-          <EmptyState title={t('middleware.empty')} action={<Link to="/topology?type=mw" className={buttonClass()}>{t('middleware.openTopology')}</Link>} />
-        </Panel>
+        <EmptyState title={t('middleware.empty')} action={<Link to="/topology?type=mw" className={buttonClass()}>{t('middleware.openTopology')}</Link>} />
       ) : data && (
-        <section aria-label={t('middleware.regionLabel')} className={`overflow-hidden rounded-[10px] border border-line bg-panel transition-opacity motion-fast ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+        <div aria-label={t('middleware.regionLabel')} role="region" className={`transition-opacity motion-fast ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
           {items.length === 0 && data.total > 0 ? (
             <EmptyState title={t('middleware.pastEnd')} action={<Button onClick={() => goTo(1)}>{t('middleware.firstPage')}</Button>} />
           ) : items.length === 0 ? (
             <EmptyState title={t('middleware.noMatch')} action={<Button onClick={clearSearch}>{t('filters.clear')}</Button>} />
           ) : (
-            <>
-              <div className="overflow-x-auto">
-                <Table aria-label={t('middleware.tableLabel')} className="min-w-[780px]">
-                  <THead>
-                    <tr>
-                      <Th>{t('middleware.columns.name')}</Th>
-                      <Th>{t('middleware.columns.type')}</Th>
-                      <Th>{t('middleware.columns.host')}</Th>
-                      <Th className="text-right">{t('middleware.columns.port')}</Th>
-                      <Th>{t('middleware.columns.liveness')}</Th>
-                      <Th>{t('middleware.columns.dependents')}</Th>
-                      <Th className="max-[1279px]:hidden">{t('middleware.columns.sources')}</Th>
-                      <Th>{t('middleware.columns.lastSeen')}</Th>
-                    </tr>
-                  </THead>
-                  <TBody>
-                    {items.map(item => <Row key={item.id} item={item} now={data.now} timezone={timezone} />)}
-                  </TBody>
-                </Table>
-              </div>
-              {(data.total > middlewarePageSize || page > 1) && (
-                <Pagination page={page} pageSize={middlewarePageSize} total={data.total} onPage={goTo} />
-              )}
-            </>
+            <Table aria-label={t('middleware.tableLabel')} className="min-w-[780px]">
+              <THead>
+                <tr>
+                  <Th>{t('middleware.columns.name')}</Th>
+                  <Th>{t('middleware.columns.type')}</Th>
+                  <Th>{t('middleware.columns.host')}</Th>
+                  <Th className="text-right">{t('middleware.columns.port')}</Th>
+                  <Th>{t('middleware.columns.liveness')}</Th>
+                  <Th>{t('middleware.columns.dependents')}</Th>
+                  <Th className="max-[1279px]:hidden">{t('middleware.columns.sources')}</Th>
+                  <Th>{t('middleware.columns.lastSeen')}</Th>
+                </tr>
+              </THead>
+              <TBody>
+                {items.map(item => <Row key={item.id} item={item} now={data.now} timezone={timezone} />)}
+              </TBody>
+            </Table>
           )}
-        </section>
+        </div>
       )}
-    </Page>
+    </PinnedPage>
   );
 }

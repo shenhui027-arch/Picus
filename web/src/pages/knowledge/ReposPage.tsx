@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { Ago, Button, ConfirmDialog, EmptyState, PageHeader, PinnedPage, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
 import { codeLink, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
@@ -231,18 +231,21 @@ export function ReposPage() {
   const add = () => setEditing('new');
 
   return (
-    <Page>
-      <PageHeader
-        title={t('repos.title')}
-        actions={
-          <>
-            <Link to="/knowledge" className={`${actionLink} h-[34px]`}>{t('document.backToList')}</Link>
-            {canManageRepos && data && data.items.length > 0 && <Button variant="primary" onClick={add}>{t('repos.add')}</Button>}
-          </>
-        }
-      />
-
-      <Panel className="overflow-x-auto">
+    <PinnedPage
+      scroll="card"
+      header={
+        <PageHeader
+          title={t('repos.title')}
+          actions={
+            <>
+              <Link to="/knowledge" className={`${actionLink} h-[34px]`}>{t('document.backToList')}</Link>
+              {canManageRepos && data && data.items.length > 0 && <Button variant="primary" onClick={add}>{t('repos.add')}</Button>}
+            </>
+          }
+        />
+      }
+    >
+      <div>
         {repos.isError ? (
           <EmptyState tone="bad" title={repos.error.message} action={<Button onClick={() => repos.refetch()}>{t('retry')}</Button>} />
         ) : !data ? (
@@ -272,7 +275,7 @@ export function ReposPage() {
             </TBody>
           </Table>
         )}
-      </Panel>
+      </div>
 
       {editing && defaults && (
         <RepoDialog key={editing === 'new' ? 'new' : editing.id} repo={editing === 'new' ? undefined : editing} defaults={defaults} onClose={() => setEditing(null)} />
@@ -293,6 +296,6 @@ export function ReposPage() {
       >
         {t('repos.delete.consequence')}
       </ConfirmDialog>
-    </Page>
+    </PinnedPage>
   );
 }

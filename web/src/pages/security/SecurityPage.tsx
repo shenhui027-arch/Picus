@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, Count, Page, PageHeader, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip,
+  Badge, Count, PageHeader, Tabs, TabsList, TabsTrigger, Tooltip,
 } from '../../ui';
 import { BlockError } from '../devices/blocks';
 import { categories, useOverview, validLevels } from './api';
@@ -98,8 +98,8 @@ export function SecurityPage() {
     </span>
   ) : null;
 
-  return (
-    <Page>
+  const head = (
+    <>
       <PageHeader
         title={t('title')}
         actions={overview.data?.enabled === false ? <Badge tone="neutral">{t('disabled')}</Badge> : undefined}
@@ -181,62 +181,65 @@ export function SecurityPage() {
         ) : null}
       </section>
 
-      <Tabs value={tab} onValueChange={next => update({ tab: next })}>
-        <TabsList aria-label={t('title')}>
-          <TabsTrigger value="findings">
-            <span>{t('tabs.findings')}</span>
-            {openTotal !== undefined && <Count value={openTotal} className="text-xs text-muted" />}
-          </TabsTrigger>
-          <TabsTrigger value="rules">
-            <span>{t('tabs.rules')}</span>
-            {rulesSummary && <Count value={rulesSummary.enabled} className="text-xs text-muted" />}
-          </TabsTrigger>
-          <TabsTrigger value="tasks">{t('tabs.tasks')}</TabsTrigger>
-        </TabsList>
+      <TabsList aria-label={t('title')}>
+        <TabsTrigger value="findings">
+          <span>{t('tabs.findings')}</span>
+          {openTotal !== undefined && <Count value={openTotal} className="text-xs text-muted" />}
+        </TabsTrigger>
+        <TabsTrigger value="rules">
+          <span>{t('tabs.rules')}</span>
+          {rulesSummary && <Count value={rulesSummary.enabled} className="text-xs text-muted" />}
+        </TabsTrigger>
+        <TabsTrigger value="tasks">{t('tabs.tasks')}</TabsTrigger>
+      </TabsList>
+    </>
+  );
 
-        <TabsContent value="findings">
-          <FindingsTab
-            devices={devices}
-            status={status}
-            category={category}
-            level={level}
-            deviceId={deviceId}
-            rule={rule}
-            q={q}
-            page={page}
-            findingId={findingId}
-            onUpdateParams={update}
-          />
-        </TabsContent>
-
-        <TabsContent value="rules">
-          <RulesTab
-            onJumpFindings={ruleId =>
-              update({
-                tab: null,
-                status: null,
-                category: null,
-                level: null,
-                device: null,
-                rule: ruleId,
-                q: null,
-                page: null,
-              })
-            }
-          />
-        </TabsContent>
-
-        <TabsContent value="tasks">
-          <TasksTab
-            overviewDisabled={overview.data?.enabled === false}
-            openRunId={runId}
-            onOpenRun={nextRunId => update({ run: nextRunId === null ? null : String(nextRunId) }, true)}
-          />
-        </TabsContent>
-      </Tabs>
+  return (
+    <Tabs value={tab} onValueChange={next => update({ tab: next })} className="flex min-h-0 flex-col md:h-full">
+      {tab === 'findings' && (
+        <FindingsTab
+          head={head}
+          devices={devices}
+          status={status}
+          category={category}
+          level={level}
+          deviceId={deviceId}
+          rule={rule}
+          q={q}
+          page={page}
+          findingId={findingId}
+          onUpdateParams={update}
+        />
+      )}
+      {tab === 'rules' && (
+        <RulesTab
+          head={head}
+          onJumpFindings={ruleId =>
+            update({
+              tab: null,
+              status: null,
+              category: null,
+              level: null,
+              device: null,
+              rule: ruleId,
+              q: null,
+              page: null,
+            })
+          }
+        />
+      )}
+      {tab === 'tasks' && (
+        <TasksTab
+          head={head}
+          overviewDisabled={overview.data?.enabled === false}
+          openRunId={runId}
+          onOpenRun={nextRunId => update({ run: nextRunId === null ? null : String(nextRunId) }, true)}
+        />
+      )}
 
       <FindingDrawer id={findingId} onClose={() => update({ finding: null }, true)} />
       <RunDrawer id={runId} onClose={() => update({ run: null }, true)} />
-    </Page>
+    </Tabs>
   );
 }

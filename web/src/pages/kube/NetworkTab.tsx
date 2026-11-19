@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { Badge, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Badge, PinnedPage, TabsContent, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { useIngresses, useServices, type ServicePort } from './api';
 import { DebouncedSearch, ListFrame, Ratio } from './parts';
 import { sameSubject, useDrawer, useFilters } from './url';
@@ -10,7 +11,7 @@ export function portText(port: ServicePort): string {
   return `${port.port}${port.node_port ? `:${port.node_port}` : ''}/${port.protocol}`;
 }
 
-export function NetworkTab({ cluster }: { cluster: number }) {
+export function NetworkTab({ cluster, head }: { cluster: number; head: ReactNode }) {
   const { t } = useTranslation('kube');
   const filters = useFilters();
   const drawer = useDrawer();
@@ -21,10 +22,17 @@ export function NetworkTab({ cluster }: { cluster: number }) {
   const ingresses = useIngresses(cluster, { namespace: filters.namespace, q, page: ingressPage });
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <DebouncedSearch value={q} onChange={value => filters.set({ q: value, ipage: '' })} label={t('search.label')} placeholder={t('search.name')} />
-      </div>
+    <PinnedPage
+      header={(
+        <>
+          {head}
+          <div className="flex flex-wrap items-center gap-2">
+            <DebouncedSearch value={q} onChange={value => filters.set({ q: value, ipage: '' })} label={t('search.label')} placeholder={t('search.name')} />
+          </div>
+        </>
+      )}
+    >
+      <TabsContent value="network" className="page-enter flex flex-col gap-3 pt-0">
       <h2 className="mt-1 text-sm font-semibold">{t('network.services')}</h2>
       <ListFrame
         query={services} page={filters.page} onPage={page => filters.set({ page: String(page) })}
@@ -113,6 +121,7 @@ export function NetworkTab({ cluster }: { cluster: number }) {
           </Table>
         )}
       </ListFrame>
-    </div>
+      </TabsContent>
+    </PinnedPage>
   );
 }

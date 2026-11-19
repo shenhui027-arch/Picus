@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Button, EmptyState, InfoTip, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Button, EmptyState, InfoTip, PageHeader, Panel, PinnedPage, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange } from './common';
 import { TraceDetailPanel } from './TraceDetail';
 import { fetchTraceServices, searchTraces, traceSearchLimit } from './tracesApi';
@@ -75,40 +75,44 @@ export function TracesPage() {
   const noServices = services.isSuccess && services.data.items.length === 0;
 
   return (
-    <Page>
-      <PageHeader
-        title={t('traces.title')}
-        actions={
-          <>
-            <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
-            <Button variant="primary" onClick={runSearch}>
-              {t('traces.search')}
-            </Button>
-          </>
-        }
-      />
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <FilterSelect label={t('traces.filters.service')} value={service} onChange={value => updateFilter('service', value)} options={[{ value: '', label: t('common.all') }, ...serviceNames.map(name => ({ value: name, label: name }))]} />
-        <FilterSelect
-          label={t('traces.filters.status')}
-          value={status}
-          onChange={value => updateFilter('status', value)}
-          options={[
-            { value: '', label: t('common.all') },
-            { value: 'error', label: t('traces.filters.error') },
-            { value: 'ok', label: t('traces.filters.ok') },
-          ]}
-        />
-        <FilterSelect
-          label={t('traces.filters.minDuration')}
-          value={minDuration}
-          onChange={value => updateFilter('min', value)}
-          options={[{ value: '', label: t('common.all') }, ...durationThresholds.map(ms => ({ value: String(ms), label: formatDuration(ms) }))]}
-        />
-        <TimeRangePicker seconds={seconds} onChange={changeRange} />
-        <InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip>
-      </div>
-
+    <PinnedPage
+      header={
+        <>
+          <PageHeader
+            title={t('traces.title')}
+            actions={
+              <>
+                <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
+                <Button variant="primary" onClick={runSearch}>
+                  {t('traces.search')}
+                </Button>
+              </>
+            }
+          />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <FilterSelect label={t('traces.filters.service')} value={service} onChange={value => updateFilter('service', value)} options={[{ value: '', label: t('common.all') }, ...serviceNames.map(name => ({ value: name, label: name }))]} />
+            <FilterSelect
+              label={t('traces.filters.status')}
+              value={status}
+              onChange={value => updateFilter('status', value)}
+              options={[
+                { value: '', label: t('common.all') },
+                { value: 'error', label: t('traces.filters.error') },
+                { value: 'ok', label: t('traces.filters.ok') },
+              ]}
+            />
+            <FilterSelect
+              label={t('traces.filters.minDuration')}
+              value={minDuration}
+              onChange={value => updateFilter('min', value)}
+              options={[{ value: '', label: t('common.all') }, ...durationThresholds.map(ms => ({ value: String(ms), label: formatDuration(ms) }))]}
+            />
+            <TimeRangePicker seconds={seconds} onChange={changeRange} />
+            <InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip>
+          </div>
+        </>
+      }
+    >
       <Panel className="overflow-x-auto">
         {/* Capped at about the sticky header plus nine 37px rows so the detail below stays on the same screen. */}
         <div aria-label={t('traces.list.label')} role="region" className="max-h-[370px] overflow-y-auto">
@@ -183,6 +187,6 @@ export function TracesPage() {
       </Panel>
 
       {selectedId && <TraceDetailPanel traceId={selectedId} />}
-    </Page>
+    </PinnedPage>
   );
 }

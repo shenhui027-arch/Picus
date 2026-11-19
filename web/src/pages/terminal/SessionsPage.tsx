@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock, formatDuration, formatNumber, formatRecent } from '../../lib/format';
-import { Button, buttonClass, ConfirmDialog, EmptyState, Page, PageHeader, Pagination, Panel, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
+import { Button, buttonClass, ConfirmDialog, EmptyState, PageHeader, Pagination, PinnedPage, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
 import { useMe } from '../../lib/session';
 import { formatBytes } from '../devices/format';
 import { useTimezone } from '../incidents/time';
@@ -181,16 +181,21 @@ export function SessionsPage() {
   }, [settled, page, last, params, setParams]);
 
   return (
-    <Page>
-      <PageHeader title={t('title')} />
-
-      <Tabs value={filter} onValueChange={value => { setOpened(null); update({ filter: value, page: null }); }}>
-        <TabsList aria-label={t('filter.label')}>
-          {filters.map(value => <TabsTrigger key={value} value={value}>{t(`filter.${value}`)}</TabsTrigger>)}
-        </TabsList>
-      </Tabs>
-
-      <Panel className="overflow-hidden">
+    <Tabs value={filter} onValueChange={value => { setOpened(null); update({ filter: value, page: null }); }} className="flex min-h-0 flex-col md:h-full">
+      <PinnedPage
+        scroll="card"
+        fill
+        scrollKey={`${filter}:${page}`}
+        footer={total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
+        header={(
+          <>
+            <PageHeader title={t('title')} />
+            <TabsList aria-label={t('filter.label')}>
+              {filters.map(value => <TabsTrigger key={value} value={value}>{t(`filter.${value}`)}</TabsTrigger>)}
+            </TabsList>
+          </>
+        )}
+      >
         {list.isPending && <SkeletonRows rows={5} />}
         {list.isError && !list.data && (list.error instanceof ApiError && list.error.status === 403 ? (
           <EmptyState title={list.error.message} />
@@ -203,32 +208,28 @@ export function SessionsPage() {
           </div>
         )}
         {items.length > 0 && (
-          <>
-            <div className={`motion-fast overflow-x-auto transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
-              <Table className="min-w-[1040px]">
-                <THead>
-                  <Tr>
-                    <Th className="w-9"><span className="sr-only">{t('list.expand')}</span></Th>
-                    <Th className="w-[22%]">{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
-                    <Th>{t('list.scope')}</Th><Th>{t('list.time')}</Th><Th>{t('list.countsHead')}</Th><Th>{t('list.status')}</Th><Th><span className="sr-only">{t('list.actions')}</span></Th>
-                  </Tr>
-                </THead>
-                <TBody>
-                  {items.map(window => (
-                    <Fragment key={window.id}>
-                      <Row window={window} open={opened === window.id} onToggle={() => setOpened(opened === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
-                      {opened === window.id && (
-                        <tr className="border-t border-panel-2 bg-panel-2/40"><td colSpan={10} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
-                      )}
-                    </Fragment>
-                  ))}
-                </TBody>
-              </Table>
-            </div>
-            {total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
-          </>
+          <div className={`motion-fast transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+            <Table className="min-w-[1040px]">
+              <THead>
+                <Tr>
+                  <Th className="w-9"><span className="sr-only">{t('list.expand')}</span></Th>
+                  <Th className="w-[22%]">{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
+                  <Th>{t('list.scope')}</Th><Th>{t('list.time')}</Th><Th>{t('list.countsHead')}</Th><Th>{t('list.status')}</Th><Th><span className="sr-only">{t('list.actions')}</span></Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {items.map(window => (
+                  <Fragment key={window.id}>
+                    <Row window={window} open={opened === window.id} onToggle={() => setOpened(opened === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
+                    {opened === window.id && (
+                      <tr className="border-t border-panel-2 bg-panel-2/40"><td colSpan={10} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
+                    )}
+                  </Fragment>
+                ))}
+              </TBody>
+            </Table>
+          </div>
         )}
-      </Panel>
 
       {ending && (
         <ConfirmDialog
@@ -255,6 +256,7 @@ export function SessionsPage() {
           {t('terminate.text', { user: target.session.user_display_name || target.session.username })}
         </ConfirmDialog>
       )}
-    </Page>
+      </PinnedPage>
+    </Tabs>
   );
 }

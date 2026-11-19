@@ -1,11 +1,11 @@
 import { Search, Siren } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Ago, Button, EmptyState, Input, Pagination, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
-  SelectTrigger, SelectValue, Table, Tabs, TabsList, TabsTrigger, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
+  Ago, Button, EmptyState, Input, Pagination, PinnedPage, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
+  SelectTrigger, SelectValue, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
@@ -38,14 +38,14 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
       <Td className="w-[1%] whitespace-nowrap">
         <LevelBadge level={finding.level} />
       </Td>
-      <Td className="max-w-[380px]">
+      <Td className="w-full min-w-[220px] max-w-0">
         <span className="block truncate font-medium text-fg">{title}</span>
         <span className="block truncate font-mono text-xs text-muted">{finding.summary}</span>
       </Td>
       <Td className="w-[1%] whitespace-nowrap">
         <CategoryLabel category={finding.category} />
       </Td>
-      <Td className="whitespace-nowrap">
+      <Td className="w-[1%] whitespace-nowrap">
         <Link
           to={`/devices/hosts/${finding.device_id}`}
           onClick={stop}
@@ -79,6 +79,7 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
 }
 
 export interface FindingsTabProps {
+  head: ReactNode;
   devices: OverviewDevice[];
   status: FindingStatus | 'all';
   category?: Category;
@@ -92,6 +93,7 @@ export interface FindingsTabProps {
 }
 
 export function FindingsTab({
+  head,
   devices,
   status,
   category,
@@ -166,7 +168,7 @@ export function FindingsTab({
   const isCleanOpen = status === 'open' && deviceId === null && !category && !level && !rule && !q;
   const hasAnyFilter = !isCleanOpen;
 
-  return (
+  const filters = (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ToggleChips
@@ -280,8 +282,25 @@ export function FindingsTab({
           </SelectContent>
         </Select>
       </div>
+    </div>
+  );
 
-      <Panel className="overflow-hidden">
+  return (
+    <PinnedPage
+      scroll="card"
+      fill
+      header={<>{head}{filters}</>}
+      footer={total > pageSize && (
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPage={next => onUpdateParams({ page: String(next) })}
+        />
+      )}
+      scrollKey={`findings:${page}`}
+    >
+      <TabsContent value="findings" className="pt-0">
         {findings.isPending && (
           <div role="status" aria-label={t('common:loading')}><SkeletonRows rows={5} /></div>
         )}
@@ -303,43 +322,33 @@ export function FindingsTab({
           </div>
         )}
         {items.length > 0 && (
-          <>
-            <div className={cx('motion-fast overflow-x-auto transition-opacity', findings.isPlaceholderData && 'opacity-60')}>
-              <Table className="min-w-[780px]">
-                <THead>
-                  <Tr>
-                    <Th>{t('columns.level')}</Th>
-                    <Th>{t('columns.finding')}</Th>
-                    <Th>{t('columns.category')}</Th>
-                    <Th>{t('columns.device')}</Th>
-                    <Th>{t('columns.firstSeen')}</Th>
-                    <Th>{t('columns.lastSeen')}</Th>
-                    <Th className="text-right"><span className="sr-only">{t('columns.incident')}</span></Th>
-                  </Tr>
-                </THead>
-                <TBody>
-                  {items.map(item => (
-                    <FindingRow
-                      key={item.id}
-                      finding={item}
-                      selected={item.id === findingId}
-                      onOpen={() => onUpdateParams({ finding: String(item.id) }, true)}
-                    />
-                  ))}
-                </TBody>
-              </Table>
-            </div>
-            {total > pageSize && (
-              <Pagination
-                page={page}
-                pageSize={pageSize}
-                total={total}
-                onPage={next => onUpdateParams({ page: String(next) })}
-              />
-            )}
-          </>
+          <div className={cx('motion-fast transition-opacity', findings.isPlaceholderData && 'opacity-60')}>
+            <Table className="min-w-[780px]">
+              <THead>
+                <Tr className="whitespace-nowrap">
+                  <Th>{t('columns.level')}</Th>
+                  <Th>{t('columns.finding')}</Th>
+                  <Th>{t('columns.category')}</Th>
+                  <Th>{t('columns.device')}</Th>
+                  <Th>{t('columns.firstSeen')}</Th>
+                  <Th>{t('columns.lastSeen')}</Th>
+                  <Th className="text-right"><span className="sr-only">{t('columns.incident')}</span></Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {items.map(item => (
+                  <FindingRow
+                    key={item.id}
+                    finding={item}
+                    selected={item.id === findingId}
+                    onOpen={() => onUpdateParams({ finding: String(item.id) }, true)}
+                  />
+                ))}
+              </TBody>
+            </Table>
+          </div>
         )}
-      </Panel>
-    </div>
+      </TabsContent>
+    </PinnedPage>
   );
 }

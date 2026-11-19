@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useMe } from '../../lib/session';
-import { Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, Page, PageHeader, Panel, Swap, Switch, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useLeaving } from '../../ui';
+import { Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, PageHeader, PinnedPage, Swap, Switch, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useLeaving } from '../../ui';
 import { useCanOperate } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
@@ -94,12 +94,10 @@ export function ListPage() {
   };
 
   return (
-    <Page>
-      <PageHeader
-        title={t('title')}
-        actions={canOperate ? <NewWorkflowMenu /> : undefined}
-      />
-      <Panel className="overflow-hidden">
+    <PinnedPage
+      scroll="card"
+      header={<PageHeader title={t('title')} actions={canOperate ? <NewWorkflowMenu /> : undefined} />}
+    >
         {list.isPending && <SkeletonRows rows={4} />}
         {list.isError && !list.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
@@ -111,7 +109,7 @@ export function ListPage() {
           </div>
         )}
         {items.length > 0 && (
-          <div className="overflow-x-auto">
+          <>
             <Table className="min-w-[860px]">
               <THead>
                 <Tr>
@@ -129,9 +127,8 @@ export function ListPage() {
                 ))}
               </TBody>
             </Table>
-          </div>
+          </>
         )}
-      </Panel>
       {enabling && <EnableDialog workflowID={enabling.id} open={enabling.open} onClose={() => setEnabling({ ...enabling, open: false })} />}
       <ConfirmDialog
         open={!!deleting} onOpenChange={open => { if (!open) setDeleting(null); }}
@@ -139,6 +136,6 @@ export function ListPage() {
       >
         {t('list.deleteText')}
       </ConfirmDialog>
-    </Page>
+    </PinnedPage>
   );
 }

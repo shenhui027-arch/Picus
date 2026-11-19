@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router';
 import { formatAgo } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, EmptyState, Input, Page, Pagination, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Button, EmptyState, Input, Pagination, PinnedPage, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { useDevices, type Device } from './api';
 import { StaleStrip } from './blocks';
 import { DeviceDetail } from './DeviceDetail';
@@ -154,7 +154,7 @@ function HostList() {
   const showFilters = !isEmpty && !(devices.isError && !devices.data);
 
   return (
-    <Page>
+    <PinnedPage scroll="page" scrollKey={currentPage} header={<>
       <ResourcesHeader hideEnroll={isEmpty} />
 
       {showFilters && (
@@ -176,7 +176,7 @@ function HostList() {
       )}
 
       {devices.data && devices.isError && <StaleStrip onRetry={() => void devices.refetch()} />}
-
+    </>}>
       {devices.isPending && (
         <div role="status" aria-label={common('loading')} className="flex flex-col gap-2 rounded-[10px] border border-line bg-panel p-4">
           {[0, 1, 2].map(row => <span key={row} aria-hidden className="ui-skeleton h-9 rounded-md" />)}
@@ -250,6 +250,6 @@ function HostList() {
           )}
         </div>
       )}
-    </Page>
+    </PinnedPage>
   );
 }
