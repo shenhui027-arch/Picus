@@ -920,6 +920,9 @@ func TestStartRetriesADatabaseFailure(t *testing.T) {
 
 func TestHourlyCapHoldsUnderConcurrentIncidents(t *testing.T) {
 	setup(t, llmtest.NewScripted())
+	// The queued ones start only after every incident was admitted: they fail on the missing incident
+	// before the model is asked, which costs nothing and would free the budget for those still waiting.
+	testModule.SetGrouping(3*time.Second, 3*time.Second, DefaultMaxFollowups)
 	ctx := context.Background()
 	if _, err := testPool.Exec(ctx, `UPDATE investigation_settings SET max_per_hour = 2`); err != nil {
 		t.Fatal(err)

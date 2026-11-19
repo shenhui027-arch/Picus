@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -113,7 +114,10 @@ func replay(t *testing.T, name string, f replayFixture) {
 		last = max(last, offset(p.At))
 	}
 	inject := time.Now().Add(-last - time.Minute)
-	fingerprint := func(id string) string { return name + "/" + id }
+	// Fingerprints of this run only: an alert a closed incident of an earlier run holds with a later
+	// start would be taken for that incident's and dropped.
+	run := strconv.FormatInt(time.Now().UnixNano(), 36)
+	fingerprint := func(id string) string { return name + "/" + run + "/" + id }
 
 	exec(`UPDATE investigation_settings SET enabled = FALSE`)
 	var round time.Time
@@ -292,7 +296,9 @@ func dumpReplay(t *testing.T, incidentOf map[string]int64, round time.Time) {
 		if rows != nil {
 			rows.Close()
 		}
-		t.Logf("%-32s #%d group %d (%s, primary #%d) %s reports %v", alias, id, group, status, primary, reason, reports)
+		var cycles string
+		_ = testPool.QueryRow(ctx, `SELECT COALESCE(string_agg(id || ':' || status || '×' || trigger_count, ' ' ORDER BY id), '') FROM incident_alert_cycles WHERE incident_id = $1`, id).Scan(&cycles)
+		t.Logf("%-32s #%d group %d (%s, primary #%d) %s reports %v cycles [%s]", alias, id, group, status, primary, reason, reports, cycles)
 	}
 }
 
