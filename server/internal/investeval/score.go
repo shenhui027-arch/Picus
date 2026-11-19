@@ -270,7 +270,9 @@ func nameVerdict(t Truth, object, sentence string) (verdict, reason string) {
 		if len(parts) == 1 {
 			p := parts[0]
 			switch {
-			case truth[p]:
+			case truth[p], !rejected[p] && truth[hostOf(p)]:
+				// An instance at the root cause's host is it, whichever of its ports (the service's or
+				// its exporter's) the report names.
 				return VerdictHit, ""
 			case endsIn(p, truth):
 				return VerdictPartial, "给出的是一条边 " + object + "，根因是它的一端 " + want + "（部分命中）"
@@ -396,4 +398,15 @@ func orDash(s string) string {
 		return "（未写对象）"
 	}
 	return s
+}
+
+// hostOf is an instance named service@host:port without its port ("nginx@node-1" of
+// "nginx@node-1:9113"), or "" when object is not such a name.
+func hostOf(object string) string {
+	service, at, ok := strings.Cut(object, "@")
+	host, port, hasPort := strings.Cut(at, ":")
+	if !ok || !hasPort || service == "" || host == "" || port == "" || strings.ContainsAny(port, ":@") {
+		return ""
+	}
+	return service + "@" + host
 }

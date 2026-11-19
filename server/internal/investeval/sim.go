@@ -171,6 +171,8 @@ type environment struct {
 	close func()
 	// unrecorded lists the calls a replay had no recording of, as "tool args".
 	unrecorded func() []string
+	// approximate lists the calls answered from the nearest recording, as "tool args".
+	approximate func() []string
 	// concurrent is what a replay showed of the concurrent alerts; nil for a simulation.
 	concurrent *investigate.ConcurrentRecord
 }

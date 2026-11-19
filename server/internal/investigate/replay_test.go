@@ -42,6 +42,12 @@ type replayFixture struct {
 		} `json:"groups"`
 		Auto    int      `json:"auto"`
 		Skipped []string `json:"skipped"`
+		// Cycles are the alert cycles (one notification card each) the round opens for an alert, and
+		// how often the last of them was triggered.
+		Cycles map[string]struct {
+			Cycles   int `json:"cycles"`
+			Triggers int `json:"triggers"`
+		} `json:"cycles"`
 	} `json:"expect"`
 }
 
@@ -111,8 +117,22 @@ func replay(t *testing.T, name string, f replayFixture) {
 
 	exec(`UPDATE investigation_settings SET enabled = FALSE`)
 	var round time.Time
+	var firstCycle int64 // the first alert cycle the round may open
+	// settleCycles ends the stability window of every recovered alert cycle and settles them.
+	settleCycles := func() {
+		t.Helper()
+		exec(`UPDATE incident_alert_cycles SET resolve_after = now() - interval '1 second' WHERE status = 'resolving'`)
+		if err := testIncidents.SettleCycles(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, p := range f.Pushes {
 		if round.IsZero() && offset(p.At) >= 0 {
+			// Earlier rounds lie hours back: their recoveries are long settled.
+			settleCycles()
+			if err := testPool.QueryRow(ctx, `SELECT COALESCE(max(id), 0) + 1 FROM incident_alert_cycles`).Scan(&firstCycle); err != nil {
+				t.Fatal(err)
+			}
 			exec(`UPDATE investigation_settings SET enabled = TRUE`)
 			round = time.Now()
 		}
@@ -220,6 +240,29 @@ func replay(t *testing.T, name string, f replayFixture) {
 	sort.Strings(expected)
 	if auto != f.Expect.Auto || !slices.Equal(skipped, expected) {
 		t.Errorf("%s: %d automatic investigations, skipped %v; want %d, skipped %v", f.Name, auto, skipped, f.Expect.Auto, expected)
+	}
+
+	// Notifications: an alert that fires again within the stability window stays one card, counted up;
+	// once the window passes, every cycle of the round is settled and none is left open.
+	cycleOf := func(alias string) (cycles, triggers int, open bool) {
+		t.Helper()
+		if err := testPool.QueryRow(ctx, `SELECT count(*), COALESCE(max(trigger_count) FILTER (WHERE id = (SELECT max(id) FROM incident_alert_cycles WHERE incident_id = $1)), 0),
+			COALESCE(bool_or(status <> 'resolved'), false)
+			FROM incident_alert_cycles WHERE incident_id = $1 AND id >= $2`, incidentOf[alias], firstCycle).Scan(&cycles, &triggers, &open); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for alias, want := range f.Expect.Cycles {
+		if cycles, triggers, _ := cycleOf(alias); cycles != want.Cycles || triggers != want.Triggers {
+			t.Errorf("%s: %d alert cycles, the last triggered %d times; want %d, %d", alias, cycles, triggers, want.Cycles, want.Triggers)
+		}
+	}
+	settleCycles()
+	for alias := range incidentOf {
+		if _, _, open := cycleOf(alias); open {
+			t.Errorf("%s: an alert cycle is still open after its window", alias)
+		}
 	}
 	if t.Failed() {
 		dumpReplay(t, incidentOf, round)
