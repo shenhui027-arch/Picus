@@ -19,6 +19,7 @@ import (
 type Setup struct {
 	Incident incidents.Incident
 	Timeline []incidents.TimelineEntry // newest first, as the incidents API lists it
+	Alerts   []incidents.Alert         // as the incidents API lists them; their notes go into the user message
 	Context  string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
 	// DelegateBrief is told to every specialist the run delegates to: the fault group in brief (related.go).
 	DelegateBrief string
@@ -59,7 +60,7 @@ func NewRequest(b Setup) agent.Request {
 		Role:          agent.RoleInvestigation,
 		User:          investigator,
 		Instructions:  joinNonEmpty(promptInvestigation, b.SiteNotes, b.Notes, promptFusion, agent.AnswerLanguage(b.Language)),
-		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline}, loc), b.Context)}},
+		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context)}},
 		Prefetch:      prefetch,
 		Tools:         b.Tools,
 		Resident:      residentTools(b.Incident, b.Tools),

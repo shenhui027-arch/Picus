@@ -74,6 +74,16 @@
     "alerts_one": "{{count}} alert ({{firing}} firing)",
     "alerts_other": "{{count}} alerts ({{firing}} firing)",
     "topology": "Related topology",
+    "runbook": "Runbook",
+    "newWindow": "(opens in a new window)",
+    "alertList": {
+      "title": "Alerts",
+      "unnamed": "Unnamed alert",
+      "status": {
+        "firing": "Firing",
+        "resolved": "Resolved"
+      }
+    },
     "assignee": "Assignee",
     "timeline": {
       "title": "Timeline",

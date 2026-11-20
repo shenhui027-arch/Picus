@@ -61,6 +61,7 @@ type Incident struct {
 	ClosedAt     *time.Time        `json:"closed_at"`
 	Activity     *AlertCycle       `json:"activity,omitempty"`
 	RelatedFault *RelatedFault     `json:"related_fault,omitempty"`
+	RunbookURL   string            `json:"runbook_url,omitempty"` // only CardIncident and the notify hook fill it, from the highest-priority alert with a safe runbook
 }
 
 // TimelineEntry is one line of an incident's history. A line the platform writes has a Code (the

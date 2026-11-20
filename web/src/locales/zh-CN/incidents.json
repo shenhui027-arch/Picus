@@ -74,6 +74,16 @@
     "alerts_one": "告警 {{count}} 条（当前触发 {{firing}} 条）",
     "alerts_other": "告警 {{count}} 条（当前触发 {{firing}} 条）",
     "topology": "相关拓扑",
+    "runbook": "Runbook",
+    "newWindow": "（在新窗口打开）",
+    "alertList": {
+      "title": "告警",
+      "unnamed": "未命名告警",
+      "status": {
+        "firing": "触发中",
+        "resolved": "已恢复"
+      }
+    },
     "assignee": "负责人",
     "timeline": {
       "title": "时间线",

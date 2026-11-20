@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"picus/internal/incidents"
 )
 
 type wecom struct {
@@ -261,8 +263,15 @@ func connWecomCard(c card, task string) map[string]any {
 	if len(overflow) > 0 {
 		result["sub_title_text"] = strings.Join(overflow, "\n\n")
 	}
+	var jumps []map[string]any
 	if c.AnalysisLink != "" {
-		result["jump_list"] = []map[string]any{{"type": 1, "title": c.AnalysisLabel, "url": c.AnalysisLink}}
+		jumps = append(jumps, map[string]any{"type": 1, "title": c.AnalysisLabel, "url": c.AnalysisLink})
+	}
+	if link := incidents.SafeLink(c.RunbookLink); link != "" {
+		jumps = append(jumps, map[string]any{"type": 1, "title": c.RunbookLabel, "url": link})
+	}
+	if len(jumps) > 0 {
+		result["jump_list"] = jumps
 	}
 	if c.Link != "" {
 		result["card_action"] = map[string]any{"type": 1, "url": c.Link}

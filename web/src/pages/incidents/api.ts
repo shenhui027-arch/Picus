@@ -105,10 +105,23 @@ export interface TimelineEntry extends Partial<Coded> {
   text: string;
 }
 
+/** One alert of the incident with the annotations worth showing; runbook_url is http(s) only, but is checked again before it becomes a link. */
+export interface IncidentAlert {
+  fingerprint: string;
+  name: string;
+  status: 'firing' | 'resolved';
+  starts_at: string;
+  summary?: string;
+  description?: string;
+  runbook_url?: string;
+}
+
 interface IncidentDetail {
   incident: Incident;
   timeline: TimelineEntry[];
   group: IncidentGroup | null;
+  /** Firing first, newest first; absent from a server older than this field. */
+  alerts?: IncidentAlert[];
 }
 
 export type IncidentAction = 'acknowledge' | 'resolve' | 'close';

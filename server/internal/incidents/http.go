@@ -227,12 +227,17 @@ func (s *Service) writeDetail(w http.ResponseWriter, r *http.Request, id int64) 
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
+	alerts, err := listAlerts(r.Context(), s.pool, id)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
 	group, err := s.groupOf(r.Context(), s.pool, id)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"incident": inc, "timeline": timeline, "group": group})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"incident": inc, "timeline": timeline, "group": group, "alerts": alerts})
 }
 
 func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User, action string) {

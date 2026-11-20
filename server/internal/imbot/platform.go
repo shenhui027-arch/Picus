@@ -80,6 +80,8 @@ type card struct {
 	Link          string   // console address; empty without a public URL
 	LinkTo        string   // label of the link
 	RelatedFault  string   // related fault line; may be empty
+	RunbookLink   string   // the alert's runbook (http or https only); may be empty
+	RunbookLabel  string   // label of the runbook link
 	AnalysisLink  string   // console address of the fault analysis
 	AnalysisLabel string   // label of the analysis link
 	Buttons       []button // none on a card that can no longer be acted on

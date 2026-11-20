@@ -92,7 +92,8 @@ func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
 	for i := 53; i >= 0; i-- {
 		entries = append(entries, fmt.Sprintf(`{"id":%d,"at":"2026-11-13T01:%02d:00Z","kind":"alert","actor":"","text":"entry %d"}`, i, i, i))
 	}
-	f := newFake(map[string]reply{incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[` + strings.Join(entries, ",") + `]}`)})
+	const alert = `{"name":"BackendErrors","description":"payments 上游超时","runbook_url":"https://docs.example.com/checkout"}`
+	f := newFake(map[string]reply{incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[` + strings.Join(entries, ",") + `],"alerts":[` + alert + `]}`)})
 
 	res, out := mustRun(t, f, "query_incidents", `{"id":12}`)
 
@@ -101,6 +102,13 @@ func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
 	}
 	if out["title"] != "checkout 错误率过高" || out["description"] != "5xx 比例超过 5%" || asMap(t, out["labels"])["alertname"] != "HighErrorRate" {
 		t.Errorf("out = %v", out)
+	}
+	notes, runbooks := asList(t, out["alert_notes"]), asList(t, out["runbooks"])
+	if len(notes) != 1 || asMap(t, notes[0])["alert"] != "BackendErrors" || asMap(t, notes[0])["description"] != "payments 上游超时" {
+		t.Errorf("alert notes = %v", notes)
+	}
+	if len(runbooks) != 1 || runbooks[0] != "https://docs.example.com/checkout" {
+		t.Errorf("runbooks = %v", runbooks)
 	}
 	timeline := asList(t, out["timeline"])
 	if len(timeline) != 40 || out["timeline_total"] != float64(55) || out["timeline_omitted_earliest"] != float64(15) {
@@ -115,6 +123,16 @@ func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
 	}
 	if !strings.Contains(res.Summary, "#12") || !strings.Contains(res.Summary, "时间线 55 条") {
 		t.Errorf("summary = %q", res.Summary)
+	}
+}
+
+func TestIncidentDetailOmitsEmptyAlertNotes(t *testing.T) {
+	f := newFake(map[string]reply{incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`)})
+	_, out := mustRun(t, f, "query_incidents", `{"id":12}`)
+	for _, key := range []string{"alert_notes", "runbooks"} {
+		if _, ok := out[key]; ok {
+			t.Errorf("unexpected %s in %v", key, out)
+		}
 	}
 }
 

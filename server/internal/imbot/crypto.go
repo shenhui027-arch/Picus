@@ -358,6 +358,9 @@ func connCardContent(c card) string {
 	if c.Text != "" {
 		lines = append(lines, connMarkdown(c.Text))
 	}
+	if link := connMarkdownLink(c.RunbookLabel, c.RunbookLink); link != "" {
+		lines = append(lines, link)
+	}
 	if c.RelatedFault != "" {
 		line := connMarkdown(c.RelatedFault)
 		if link := connMarkdownLink(c.AnalysisLabel, c.AnalysisLink); link != "" {

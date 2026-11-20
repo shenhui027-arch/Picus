@@ -134,6 +134,11 @@ func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chan
 	id := change.Incident.ID
 	switch change.Kind {
 	case incidents.ChangeCycleOpened:
+		runbook, err := incidents.Runbook(ctx, tx, id)
+		if err != nil {
+			return fmt.Errorf("read runbook: %w", err)
+		}
+		change.Incident.RunbookURL = runbook
 	case incidents.ChangeCycleSettled:
 		// The incident title can change when the alert fires again during the cycle.
 		err := tx.QueryRow(ctx, `SELECT COALESCE((
