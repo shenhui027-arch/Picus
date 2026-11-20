@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 
+	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/telemetry"
 )
@@ -23,12 +24,12 @@ import (
 func TestReloadURLInvalid(t *testing.T) {
 	s := &Service{reloadURL: "http://%"}
 	err := s.reload(context.Background())
-	var got *apiError
+	var got *catalog.PublishError
 	if !errors.As(err, &got) {
-		t.Fatalf("reload returned %v, want *apiError", err)
+		t.Fatalf("reload returned %v, want *catalog.PublishError", err)
 	}
-	if got.status != http.StatusBadGateway || got.code != "alertrules.reload_url_invalid" ||
-		got.message != "Prometheus 没能加载新的规则：地址不合法" || got.params != nil {
+	if got.Status != http.StatusBadGateway || got.Code != "alertrules.reload_url_invalid" ||
+		got.Message != "Prometheus 没能加载新的规则：地址不合法" || got.Params != nil {
 		t.Errorf("reload returned %+v, want 502 reload_url_invalid with the original message and no params", *got)
 	}
 }
@@ -57,18 +58,18 @@ func TestRulesUnreadable(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var got *apiError
+			var got *catalog.PublishError
 			if !errors.As(tc.err, &got) {
-				t.Fatalf("got %v, want *apiError", tc.err)
+				t.Fatalf("got %v, want *catalog.PublishError", tc.err)
 			}
-			if got.status != http.StatusBadGateway || got.code != "alertrules.rules_unreadable" {
-				t.Errorf("status and code = %d, %q, want 502 alertrules.rules_unreadable", got.status, got.code)
+			if got.Status != http.StatusBadGateway || got.Code != "alertrules.rules_unreadable" {
+				t.Errorf("status and code = %d, %q, want 502 alertrules.rules_unreadable", got.Status, got.Code)
 			}
-			if got.message != tc.message {
-				t.Errorf("message = %q, want %q", got.message, tc.message)
+			if got.Message != tc.message {
+				t.Errorf("message = %q, want %q", got.Message, tc.message)
 			}
-			if !reflect.DeepEqual(got.params, tc.params) {
-				t.Errorf("params = %#v, want %#v", got.params, tc.params)
+			if !reflect.DeepEqual(got.Params, tc.params) {
+				t.Errorf("params = %#v, want %#v", got.Params, tc.params)
 			}
 		})
 	}
@@ -159,14 +160,14 @@ func TestReloadUnreachable(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := reloadUnreachable(tt.err)
-			var got *apiError
+			var got *catalog.PublishError
 			if !errors.As(err, &got) {
-				t.Fatalf("reloadUnreachable(%v) = %v, want *apiError", tt.err, err)
+				t.Fatalf("reloadUnreachable(%v) = %v, want *catalog.PublishError", tt.err, err)
 			}
-			if got.status != http.StatusBadGateway || got.code != tt.code {
-				t.Errorf("status and code = %d, %q, want %d, %q", got.status, got.code, http.StatusBadGateway, tt.code)
+			if got.Status != http.StatusBadGateway || got.Code != tt.code {
+				t.Errorf("status and code = %d, %q, want %d, %q", got.Status, got.Code, http.StatusBadGateway, tt.code)
 			}
-			if value := got.params[tt.param]; value != tt.want {
+			if value := got.Params[tt.param]; value != tt.want {
 				t.Errorf("params[%q] = %v, want %v", tt.param, value, tt.want)
 			}
 		})
@@ -197,18 +198,18 @@ func TestRestoreFailedCause(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := restoreFailed(tc.cause, "restore_failed", restoration)
-			var got *apiError
+			var got *catalog.PublishError
 			if !errors.As(err, &got) {
-				t.Fatalf("restoreFailed returned %v, want *apiError", err)
+				t.Fatalf("restoreFailed returned %v, want *catalog.PublishError", err)
 			}
-			if got.status != http.StatusInternalServerError || got.code != "alertrules.restore_failed" {
-				t.Errorf("status and code = %d, %q, want %d, %q", got.status, got.code, http.StatusInternalServerError, "alertrules.restore_failed")
+			if got.Status != http.StatusInternalServerError || got.Code != "alertrules.restore_failed" {
+				t.Errorf("status and code = %d, %q, want %d, %q", got.Status, got.Code, http.StatusInternalServerError, "alertrules.restore_failed")
 			}
 			if want := "规则没有保存（" + tc.cause.Error() + "）。" + restoration; got.Error() != want {
 				t.Errorf("message = %q, want %q", got.Error(), want)
 			}
-			if !reflect.DeepEqual(got.params, tc.want) {
-				t.Errorf("params = %#v, want %#v", got.params, tc.want)
+			if !reflect.DeepEqual(got.Params, tc.want) {
+				t.Errorf("params = %#v, want %#v", got.Params, tc.want)
 			}
 		})
 	}

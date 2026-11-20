@@ -12,8 +12,6 @@
       "name_conflict",
       "name_invalid",
       "name_required",
-      "name_taken",
-      "not_found",
       "not_loaded",
       "readonly",
       "reload_failed",

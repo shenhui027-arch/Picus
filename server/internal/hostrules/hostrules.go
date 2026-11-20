@@ -77,13 +77,12 @@ type Rule struct {
 	ID, Category, Kind, Level, Source string
 	CostMS                            int
 	Requires                          []string
-	// Enabled is the default after applying the site catalog.
-	Enabled bool
-	// SiteDisabled means the console cannot enable the check.
-	SiteDisabled bool
-	CoveredBy    string
-	Params       []RuleParam // Sorted by name.
-	Levels       *Levels
+	Enabled                           bool
+	CatalogSource                     string // "builtin", "file" or "ui"
+	UIYAML                            string
+	CoveredBy                         string
+	Params                            []RuleParam // Sorted by name.
+	Levels                            *Levels
 	// Title and Fix are generated from the zh-CN web locales.
 	Title, Fix string
 	Judge      func(change string, item edgeproto.SecurityItem) (level string, ok bool)
@@ -147,6 +146,7 @@ func (r Rule) Tuned() bool {
 type Catalog struct {
 	rules    []Rule
 	byID     map[string]Rule
+	belowUI  map[string]Rule
 	eol      eolCatalog
 	warnings catalog.Errors
 }
@@ -192,6 +192,16 @@ func Builtin() []Rule { return copyRules(builtinCatalog().rules) }
 // Lookup finds a rule in the current catalog by ID.
 func Lookup(id string) (Rule, bool) {
 	r, ok := current().byID[id]
+	return copyRule(r), ok
+}
+
+// BelowUI returns the effective rule with the UI layer removed.
+func BelowUI(id string) (Rule, bool) {
+	c := current()
+	r, ok := c.belowUI[id]
+	if !ok {
+		r, ok = c.byID[id]
+	}
 	return copyRule(r), ok
 }
 

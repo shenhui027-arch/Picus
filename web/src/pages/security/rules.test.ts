@@ -1,24 +1,29 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ruleChanged, type RuleItem } from './api';
+import { checkLayer, ruleChanged, type RuleItem } from './api';
 import { unreadableConnections, type Device } from '../devices/api';
 
 // The app's i18n setup needs a page; these tests pass their own t.
 vi.mock('../../i18n', () => ({ default: { language: 'en', t: (key: string) => key } }));
 
 const rule = (extra: Partial<RuleItem>) => ({
-  id: 'r', covered_by: '', site_disabled: false, enabled: true, default_enabled: true, ...extra,
+  id: 'r', covered_by: '', enabled: true, default_enabled: true, level: 'medium', default_level: 'medium', default_levels: null,
+  catalog_layers: ['builtin'], ui_value: null, params: [{ name: 'pct', value: 80, default: 80, range: [1, 100], attr: '' }], ...extra,
 }) as RuleItem;
 
 describe('ruleChanged', () => {
-  it('marks a switch the console moved off the catalog default', () => {
+  it('marks a check the console changed', () => {
     expect(ruleChanged(rule({}))).toBe(false);
-    expect(ruleChanged(rule({ enabled: false }))).toBe(true);
-    expect(ruleChanged(rule({ default_enabled: false }))).toBe(true);
+    expect(ruleChanged(rule({ catalog_layers: ['builtin', 'ui'] }))).toBe(true);
+    expect(ruleChanged(rule({ catalog_layers: ['builtin', 'ui'], covered_by: 'HostDown' }))).toBe(false);
   });
+});
 
-  it('leaves out what the console cannot switch', () => {
-    expect(ruleChanged(rule({ enabled: false, site_disabled: true }))).toBe(false);
-    expect(ruleChanged(rule({ enabled: false, covered_by: 'HostDown' }))).toBe(false);
+describe('checkLayer', () => {
+  it('keeps only what differs from below, and is null when nothing does', () => {
+    expect(checkLayer(rule({}), { enabled: false })).toEqual({ id: 'r', enabled: false });
+    expect(checkLayer(rule({}), { enabled: true })).toBeNull();
+    expect(checkLayer(rule({ ui_value: { id: 'r', params: { pct: 90 } } }), { enabled: false })).toEqual({ id: 'r', params: { pct: 90 }, enabled: false });
+    expect(checkLayer(rule({ ui_value: { id: 'r', params: { pct: 90 } } }), { params: { pct: 80 } })).toBeNull();
   });
 });
 

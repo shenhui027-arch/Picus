@@ -129,13 +129,13 @@ func detail(root string, d catalog.Domain, key string, layers entryLayers, versi
 	entry := entryDetail{Key: key, Source: layers.source(), Layers: layers, Version: version, Apply: d.Apply}
 	data := effectiveYAML(root, d, key)
 	entry.EffectiveYAML = string(data)
-	entry.Effective, _ = yamlValue(data)
+	entry.Effective, _ = YAMLValue(data)
 	entry.BelowValue = entry.Effective
 	if layers.UI == nil {
 		return entry, nil
 	}
 	var err error
-	if entry.UIValue, err = yamlValue([]byte(layers.UI.YAML)); err != nil {
+	if entry.UIValue, err = YAMLValue([]byte(layers.UI.YAML)); err != nil {
 		return entryDetail{}, err
 	}
 	if d.Effective == nil {
@@ -155,6 +155,6 @@ func detail(root string, d catalog.Domain, key string, layers entryLayers, versi
 			return entryDetail{}, err
 		}
 	}
-	entry.BelowValue, _ = yamlValue(effectiveYAML(tmp, d, key))
+	entry.BelowValue, _ = YAMLValue(effectiveYAML(tmp, d, key))
 	return entry, nil
 }

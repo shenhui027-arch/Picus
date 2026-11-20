@@ -135,6 +135,12 @@
     "cancel": "取消",
     "save": "保存",
     "saved": "已保存「{{name}}」",
-    "created": "已创建「{{name}}」"
+    "created": "已创建「{{name}}」",
+    "nameLocked": "服务器文件里也有这条规则，名称不能在界面中修改"
+  },
+  "fields": {
+    "label": "标签 {{name}}",
+    "on": "启用",
+    "off": "停用"
   }
 }

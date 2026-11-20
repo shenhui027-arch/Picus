@@ -130,7 +130,7 @@ func candidate(d catalog.Domain, key string, in payload) ([]byte, error) {
 			return fail("$", err)
 		}
 	}
-	if _, err := yamlValue(data); err != nil {
+	if _, err := YAMLValue(data); err != nil {
 		return fail("$", err)
 	}
 	return data, nil
@@ -375,15 +375,15 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 	if len(problems) != 0 {
 		return result, invalid(s.root, problems, warnings)
 	}
-	if activate != nil {
-		activate()
-		activated = true
-	}
 	if d.Publish != nil {
-		published = true
+		if activate != nil {
+			activate()
+			activated = true
+		}
 		if err := d.PublishActive(ctx); err != nil {
 			return result, err
 		}
+		published = true
 	}
 	for _, edit := range edits {
 		if err := recordEdit(ctx, tx, d.Dir, actor, note, edit); err != nil {
@@ -395,6 +395,10 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		return result, err
 	}
 	committed = true
+	// Without an external publisher, expose the new runtime value only after commit.
+	if activate != nil && !activated {
+		activate()
+	}
 	catalog.Activated(d.Dir, activate, warnings)
 	result.Warnings = issuesAt(s.root, warnings)
 	return result, nil

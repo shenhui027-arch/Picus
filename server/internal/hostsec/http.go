@@ -23,8 +23,6 @@ import (
 // Register adds the host security routes.
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/host-security/rules", "viewer", m.listRules)
-	r.Handle("PUT /api/v1/host-security/rules", "operator", m.putRules)
-	r.Handle("POST /api/v1/host-security/rules/reset", "operator", m.resetRules)
 	r.Handle("GET /api/v1/host-security/tasks", "viewer", m.listTasks)
 	r.Handle("POST /api/v1/host-security/tasks", "operator", m.saveTask)
 	r.Handle("PUT /api/v1/host-security/tasks/{id}", "operator", m.saveTask)
@@ -56,77 +54,6 @@ func (m *Module) listRules(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"enabled": m.opts.Config.Enabled, "items": items})
-}
-
-func (m *Module) putRules(w http.ResponseWriter, r *http.Request, user auth.User) {
-	var in struct {
-		IDs     []string `json:"ids"`
-		Enabled *bool    `json:"enabled"`
-	}
-	if !httpapi.ReadJSON(w, r, &in) {
-		return
-	}
-	if in.Enabled == nil {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_rule", "请指定规则的启停状态")
-		return
-	}
-	for _, id := range in.IDs {
-		rule, ok := hostrules.Lookup(id)
-		if !ok || rule.CoveredBy != "" {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_rule", "规则不存在或由告警规则覆盖")
-			return
-		}
-		if *in.Enabled && rule.SiteDisabled {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.site_disabled", "现场目录已停用该检查，不能在界面开启")
-			return
-		}
-	}
-	ctx := r.Context()
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO host_security_rules (rule_id, enabled)
-			SELECT DISTINCT rule_id, $2::boolean FROM unnest($1::text[]) AS ids(rule_id) ORDER BY rule_id
-			ON CONFLICT (rule_id) DO UPDATE SET enabled = EXCLUDED.enabled`, in.IDs, *in.Enabled); err != nil {
-			return err
-		}
-		return auth.AuditIn(ctx, tx, user.Username, "host_security.rules", "host_security_rule:"+strings.Join(in.IDs, ","))
-	})
-	if err != nil {
-		m.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (m *Module) resetRules(w http.ResponseWriter, r *http.Request, user auth.User) {
-	var in struct {
-		IDs []string `json:"ids"`
-	}
-	if !httpapi.ReadJSON(w, r, &in) {
-		return
-	}
-	if len(in.IDs) == 0 {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_rule", "请指定要恢复默认的规则")
-		return
-	}
-	for _, id := range in.IDs {
-		rule, ok := hostrules.Lookup(id)
-		if !ok || rule.CoveredBy != "" {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_rule", "规则不存在或由告警规则覆盖")
-			return
-		}
-	}
-	ctx := r.Context()
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM host_security_rules WHERE rule_id = ANY($1::text[])`, in.IDs); err != nil {
-			return err
-		}
-		return auth.AuditIn(ctx, tx, user.Username, "host_security.rules_reset", "host_security_rule:"+strings.Join(in.IDs, ","))
-	})
-	if err != nil {
-		m.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (m *Module) listTasks(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -389,11 +316,6 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		m.fail(w, r, err)
 		return
 	}
-	overrides, err := m.ruleOverrides(ctx, m.pool)
-	if err != nil {
-		m.fail(w, r, err)
-		return
-	}
 	rules := hostrules.All()
 	var enabled, covered int
 	for _, rule := range rules {
@@ -401,7 +323,7 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			covered++
 			continue
 		}
-		if ruleEnabled(rule, overrides[rule.ID]) {
+		if rule.Enabled {
 			enabled++
 		}
 	}

@@ -26,22 +26,11 @@ func (m *Module) ingest(ctx context.Context, tx pgx.Tx, runID int64, d devices.D
 	if len(res.Checks) == 0 {
 		return nil
 	}
-	// A rule can be disabled by inserting its first override. Keep that write ordered with ingest too.
-	if _, err := tx.Exec(ctx, `LOCK TABLE host_security_rules IN SHARE MODE`); err != nil {
-		return err
-	}
-	overrides, err := m.ruleOverrides(ctx, tx)
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC()
 	seen := make(map[string]bool, len(res.Checks))
 	for _, c := range res.Checks {
 		rule, ok := hostrules.Lookup(c.ID)
-		if !ok || rule.CoveredBy != "" || seen[c.ID] {
-			continue
-		}
-		if !ruleEnabled(rule, overrides[c.ID]) {
+		if !ok || !rule.Enabled || rule.CoveredBy != "" || seen[c.ID] {
 			continue
 		}
 		seen[c.ID] = true

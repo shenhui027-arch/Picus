@@ -7,13 +7,13 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/rulefmt"
 	"github.com/prometheus/prometheus/promql/parser"
 	"gopkg.in/yaml.v3"
 
+	"picus/internal/catalog"
 	"picus/internal/textutil"
 )
 
@@ -37,62 +37,53 @@ const (
 	maxRules            = 500
 )
 
-// Input is the body of a create or update.
+// Input holds the merged values before validation.
 type Input struct {
-	Name        string            `json:"name"`
-	Expr        string            `json:"expr"`
-	For         string            `json:"for"`
-	Severity    string            `json:"severity"`
-	Labels      map[string]string `json:"labels"`
-	Summary     string            `json:"summary"`
-	Description string            `json:"description"`
-	Enabled     *bool             `json:"enabled"` // omitted means enabled
+	Name        string
+	Expr        string
+	For         string
+	Severity    string
+	Labels      map[string]string
+	Summary     string
+	Description string
+	Enabled     *bool // omitted means enabled
 }
 
-// Stored is a custom rule as kept in the database.
-type Stored struct {
-	ID          int64             `json:"id"`
-	Name        string            `json:"name"`
-	Expr        string            `json:"expr"`
-	For         string            `json:"for"`
-	Severity    string            `json:"severity"`
-	Labels      map[string]string `json:"labels"`
-	Summary     string            `json:"summary"`
-	Description string            `json:"description"`
-	Enabled     bool              `json:"enabled"`
-	CreatedAt   time.Time         `json:"created_at"`
-	CreatedBy   string            `json:"created_by"`
-	UpdatedAt   time.Time         `json:"updated_at"`
-	UpdatedBy   string            `json:"updated_by"`
+// ruleSpec is a validated rule in the directory's YAML format.
+type ruleSpec struct {
+	Name        string            `yaml:"name"`
+	Expr        string            `yaml:"expr"`
+	For         string            `yaml:"for,omitempty"`
+	Severity    string            `yaml:"severity"`
+	Labels      map[string]string `yaml:"labels,omitempty"`
+	Summary     string            `yaml:"summary,omitempty"`
+	Description string            `yaml:"description,omitempty"`
+	Enabled     bool              `yaml:"enabled"`
 }
 
-// apiError is a refusal the console shows by its code.
-type apiError struct {
-	status  int
-	code    string
-	message string
-	params  map[string]any
+func refuse(status int, code, message string, params map[string]any) *catalog.PublishError {
+	return &catalog.PublishError{Status: status, Code: "alertrules." + code, Message: message, Params: params}
 }
 
-func (e *apiError) Error() string { return e.message }
-
-func refuse(status int, code, message string, params map[string]any) error {
-	return &apiError{status: status, code: "alertrules." + code, message: message, params: params}
+func invalid(code, message string) *catalog.PublishError {
+	return refuse(http.StatusBadRequest, code, message, nil)
 }
-
-func invalid(code, message string) error { return refuse(http.StatusBadRequest, code, message, nil) }
 
 var alertName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// validate checks a request and returns it cleaned: trimmed, the duration in Prometheus' notation.
-func validate(in Input) (Stored, error) {
-	out := Stored{
-		Name: strings.TrimSpace(in.Name), Expr: strings.TrimSpace(in.Expr), Severity: in.Severity,
-		Labels: map[string]string{}, Summary: strings.TrimSpace(in.Summary), Description: strings.TrimSpace(in.Description),
-		Enabled: in.Enabled == nil || *in.Enabled,
+// validate checks the merged rule and normalizes the expression, annotations and duration.
+func validate(in Input) (ruleSpec, *catalog.PublishError) {
+	out := ruleSpec{
+		Name:        in.Name,
+		Expr:        strings.TrimSpace(in.Expr),
+		Severity:    in.Severity,
+		Labels:      map[string]string{},
+		Summary:     strings.TrimSpace(in.Summary),
+		Description: strings.TrimSpace(in.Description),
+		Enabled:     in.Enabled == nil || *in.Enabled,
 	}
 	switch {
-	case out.Name == "":
+	case strings.TrimSpace(out.Name) == "":
 		return out, invalid("name_required", "请填写规则名称")
 	case len(out.Name) > 128 || !alertName.MatchString(out.Name):
 		return out, invalid("name_invalid", "规则名称只能包含字母、数字和下划线，不能以数字开头，最长 128 个字符")
@@ -151,10 +142,10 @@ func incidentSeverity(severity string) string {
 
 // render writes the enabled rules as one rule file, a single group with the rules ordered by name,
 // and checks it the way Prometheus will when it loads it.
-func render(rules []Stored) ([]byte, error) {
+func render(rules []ruleSpec) ([]byte, error) {
 	groups := rulefmt.RuleGroups{Groups: []rulefmt.RuleGroup{}}
 	if len(rules) > 0 {
-		sorted := append([]Stored(nil), rules...)
+		sorted := append([]ruleSpec(nil), rules...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 		group := rulefmt.RuleGroup{Name: groupName}
 		for _, r := range sorted {
@@ -173,7 +164,7 @@ func render(rules []Stored) ([]byte, error) {
 			if r.For != "" {
 				d, err := model.ParseDuration(r.For)
 				if err != nil {
-					return nil, fmt.Errorf("rule %s: stored duration %q: %w", r.Name, r.For, err)
+					return nil, fmt.Errorf("rule %s: duration %q: %w", r.Name, r.For, err)
 				}
 				forDuration = d
 			}

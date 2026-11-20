@@ -152,7 +152,7 @@ func (s *Service) section(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		s.answer(w, r, nil, err)
 		return
 	}
-	latest, err := latestVersions(r.Context(), s.pool, dir)
+	latest, err := LatestVersions(r.Context(), s.pool, dir)
 	if err != nil {
 		s.answer(w, r, nil, err)
 		return
@@ -161,12 +161,12 @@ func (s *Service) section(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		Key    string   `json:"key"`
 		Source string   `json:"source"`
 		Layers []string `json:"layers"`
-		versionInfo
+		VersionInfo
 	}
 	items := make([]item, 0, len(entries))
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
 		e := entries[key]
-		items = append(items, item{Key: key, Source: e.source(), Layers: e.names(), versionInfo: latest[key]})
+		items = append(items, item{Key: key, Source: e.source(), Layers: e.names(), VersionInfo: latest[key]})
 	}
 	s.answer(w, r, map[string]any{"items": items}, nil)
 }

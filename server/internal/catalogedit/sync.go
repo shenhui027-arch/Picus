@@ -217,11 +217,18 @@ func (s *Service) healLocked(ctx context.Context, d catalog.Domain) (count int, 
 		return 0, err
 	}
 	var missing []healFile
+	redactions := make(map[int64][]byte)
 	for rows.Next() {
 		var v healFile
 		var after *string
 		if err := rows.Scan(&v.id, &v.key, &v.op, &v.from, &after); err != nil {
 			return 0, err
+		}
+		if v.op == "import" && after != nil {
+			data := yamlBytes(after)
+			if safe := redactYAML(dir, data); !bytes.Equal(safe, data) {
+				redactions[v.id] = safe
+			}
 		}
 		if after != nil && len(uiFiles(files, v.key)) == 0 {
 			v.path, v.data = uiPath(v.key), yamlBytes(after)
@@ -262,9 +269,10 @@ func (s *Service) healLocked(ctx context.Context, d catalog.Domain) (count int, 
 		action := "catalog.self_heal"
 		if v.op == "import" {
 			action = "catalog.import"
-			if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET after_yaml=$1 WHERE id=$2", string(redactYAML(dir, v.data)), v.id); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET file=$1, after_yaml=$2 WHERE id=$3", v.path, string(redactYAML(dir, v.data)), v.id); err != nil {
 				return 0, err
 			}
+			delete(redactions, v.id)
 		}
 		if v.from != v.path && strings.HasPrefix(v.from, "ui/") {
 			if err := recordFile(ctx, tx, dir, v.from, nil); err != nil {
@@ -275,6 +283,13 @@ func (s *Service) healLocked(ctx context.Context, d catalog.Domain) (count int, 
 			return 0, err
 		}
 		if err := auth.AuditDetailIn(ctx, tx, "system", action, target(dir, v.key), map[string]any{"version_id": v.id}); err != nil {
+			return 0, err
+		}
+	}
+	// Imports arrive directly from SQL. Scrub history even when validation skips the
+	// import or an existing UI file makes reconstruction unnecessary.
+	for id, data := range redactions {
+		if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET after_yaml=$1 WHERE id=$2", string(data), id); err != nil {
 			return 0, err
 		}
 	}

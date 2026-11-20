@@ -17,7 +17,8 @@ type dbReader interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-type versionInfo struct {
+// VersionInfo is the metadata of the latest version for one entry.
+type VersionInfo struct {
 	Version   int        `json:"version"`
 	UpdatedAt *time.Time `json:"updated_at"`
 	UpdatedBy *string    `json:"updated_by"`
@@ -52,8 +53,8 @@ func getVersion(ctx context.Context, db dbReader, id int64) (versionRow, error) 
 	return scanVersion(db.QueryRow(ctx, "SELECT "+versionCols+" FROM catalog_versions WHERE id=$1", id))
 }
 
-func entryVersion(ctx context.Context, db dbReader, dir, key string) (versionInfo, error) {
-	var v versionInfo
+func entryVersion(ctx context.Context, db dbReader, dir, key string) (VersionInfo, error) {
+	var v VersionInfo
 	err := db.QueryRow(ctx, `SELECT version, created_at, actor FROM catalog_versions
 		WHERE category=$1 AND entry_key=$2 ORDER BY version DESC LIMIT 1`, dir, key).Scan(&v.Version, &v.UpdatedAt, &v.UpdatedBy)
 	if err == pgx.ErrNoRows {
@@ -62,17 +63,18 @@ func entryVersion(ctx context.Context, db dbReader, dir, key string) (versionInf
 	return v, err
 }
 
-func latestVersions(ctx context.Context, db dbReader, dir string) (map[string]versionInfo, error) {
+// LatestVersions reads the latest version metadata for each key in a category.
+func LatestVersions(ctx context.Context, db dbReader, dir string) (map[string]VersionInfo, error) {
 	rows, err := db.Query(ctx, `SELECT DISTINCT ON (entry_key) entry_key, version, created_at, actor
 		FROM catalog_versions WHERE category=$1 ORDER BY entry_key, version DESC`, dir)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	latest := make(map[string]versionInfo)
+	latest := make(map[string]VersionInfo)
 	for rows.Next() {
 		var key string
-		var info versionInfo
+		var info VersionInfo
 		if err := rows.Scan(&key, &info.Version, &info.UpdatedAt, &info.UpdatedBy); err != nil {
 			return nil, err
 		}
@@ -118,7 +120,7 @@ func redactYAML(dir string, data []byte) []byte {
 		return nil
 	}
 	if dir == "redaction" {
-		doc, err := yamlValue(data)
+		doc, err := YAMLValue(data)
 		if err != nil {
 			return []byte("# [REDACTED]\n")
 		}

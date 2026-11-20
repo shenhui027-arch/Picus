@@ -115,6 +115,19 @@ export function useRuleParamText(): (id: string, category: Category, name: strin
   );
 }
 
+/** A threshold's sentence with U+0000 where the value goes, for putting a number field there. */
+export function useRuleParamSentence(): (id: string, category: Category, name: string) => string {
+  const { t, i18n } = useTranslation(allRuleNamespaces);
+  return useCallback(
+    (id: string, category: Category, name: string): string => {
+      const ns = ruleNamespaces[category];
+      const key = `${id}.params.${name}`;
+      return i18n.exists(key, { ns }) ? t(key, { ns, value: '\u0000' }) : `${name} \u0000`;
+    },
+    [t, i18n],
+  );
+}
+
 export function CategoryLabel({ category, className }: { category: Category; className?: string }) {
   const { t } = useTranslation('security');
   const Icon = categoryIcons[category];

@@ -1,7 +1,5 @@
-// Package alertrules lists the alert rules Prometheus has loaded and lets administrators write their
-// own. Custom rules live in the database; the enabled ones are rendered into one rule file in a
-// directory Prometheus loads, and Prometheus is asked to reload after each change. That only works
-// while the platform runs the Prometheus the data source points at; otherwise the rules are read only.
+// Package alertrules lists alert rules and publishes enabled catalog rules to the platform's
+// Prometheus. Rules are read only when the configured source is external.
 package alertrules
 
 import (
@@ -16,13 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
+	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
@@ -47,22 +45,35 @@ type Service struct {
 	pool      *pgxpool.Pool
 	rules     Rules
 	incidents Incidents
-	source    func(name string) config.Component // where Prometheus is; replaced by UseSources
-	dir       string                             // where the rule file is written
+	source    atomic.Pointer[func(string) config.Component]
+	dir       string
 	reloadURL string
 	client    *http.Client
 	log       *slog.Logger
-	mu        sync.Mutex // one change at a time: each rewrites the whole file
 }
 
 func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, cfg config.Config, log *slog.Logger) *Service {
-	return &Service{pool: pool, rules: rules, incidents: incidentService, source: cfg.Component,
+	s := &Service{pool: pool, rules: rules, incidents: incidentService,
 		dir: cfg.RulesDir, reloadURL: cfg.PrometheusReloadURL,
 		client: &http.Client{Timeout: reloadTimeout, CheckRedirect: httpapi.NoRedirect}, log: log}
+	source := cfg.Component
+	s.source.Store(&source)
+	activeService.Store(s)
+	return s
 }
 
 // UseSources follows the data source settings, so pointing Prometheus elsewhere makes the rules read only.
-func (s *Service) UseSources(r interface{ Source(string) config.Component }) { s.source = r.Source }
+func (s *Service) UseSources(r interface{ Source(string) config.Component }) {
+	source := r.Source
+	s.source.Store(&source)
+}
+
+func (s *Service) prometheusSource() config.Component {
+	if source := s.source.Load(); source != nil {
+		return (*source)("Prometheus")
+	}
+	return config.Component{}
+}
 
 // mode says whether the custom rules can be written, and if not, why: "not_configured" or "external_source".
 func (s *Service) mode() (bool, string) {
@@ -70,76 +81,72 @@ func (s *Service) mode() (bool, string) {
 		return false, "not_configured"
 	}
 	reload, err1 := url.Parse(s.reloadURL)
-	source, err2 := url.Parse(s.source("Prometheus").URL)
+	source, err2 := url.Parse(s.prometheusSource().URL)
 	if err1 != nil || err2 != nil || reload.Host == "" || reload.Host != source.Host {
 		return false, "external_source"
 	}
 	return true, ""
 }
 
-func (s *Service) nameInUse(ctx context.Context, name string) error {
-	groups, err := s.rules.AlertRules(ctx)
-	if err != nil {
-		return err
-	}
-	for _, g := range groups {
-		if filepath.Base(g.File) == fileName {
-			continue
-		}
-		for _, raw := range g.Rules {
-			if ar, ok := raw.(v1.AlertingRule); ok && ar.Name == name {
-				return refuse(http.StatusConflict, "name_conflict", "已有一条同名的内置规则；同名规则的告警会被归并到同一个事件，请换一个名称", nil)
-			}
-		}
-	}
-	return nil
-}
-
-// apply runs change and the audit in one transaction, then publishes the new rule file. The
-// transaction commits only once Prometheus has taken the file; otherwise the file is put back.
-func (s *Service) apply(ctx context.Context, change func(tx pgx.Tx) error) error {
+func (s *Service) publish(ctx context.Context) error {
 	if editable, _ := s.mode(); !editable {
 		return refuse(http.StatusConflict, "readonly", "当前接的不是平台自带的 Prometheus，告警规则只读", nil)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
+	value := activeRules.Load()
+	if value == nil {
+		return nil
 	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
-	if err := change(tx); err != nil {
-		return err
+	if len(value.rules) != 0 {
+		if err := s.checkNames(ctx, value.rules); err != nil {
+			return err
+		}
 	}
-	enabled, err := listRules(ctx, tx, true)
-	if err != nil {
-		return err
-	}
-	content, err := render(enabled)
-	if err != nil {
-		return err
-	}
+
 	path := filepath.Join(s.dir, fileName)
 	previous, err := os.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return writeFailed(err)
 	}
-	if existed && bytes.Equal(previous, content) {
-		return tx.Commit(ctx) // a disabled rule changed: nothing for Prometheus to see
+	if existed && bytes.Equal(previous, value.content) {
+		return nil
 	}
-	if err := writeAtomic(path, content); err != nil {
+	if err := writeAtomic(path, value.content); err != nil {
 		return writeFailed(err)
 	}
 	err = s.reload(ctx)
 	if err == nil {
-		err = s.confirmLoaded(ctx, len(enabled))
+		err = s.confirmLoaded(ctx, value.enabled)
 	}
 	if err != nil {
 		return s.restore(ctx, path, previous, existed, err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return s.restore(ctx, path, previous, existed, err)
+	return nil
+}
+
+func (s *Service) checkNames(ctx context.Context, rules []customRule) error {
+	groups, err := s.rules.AlertRules(ctx)
+	if err != nil {
+		if failure, ok := telemetry.FailureOf(err); ok {
+			return &catalog.PublishError{Status: failure.Status, Code: failure.Code, Message: failure.Message, Params: failure.Params}
+		}
+		return rulesUnreadable(err)
+	}
+	builtin := make(map[string]bool)
+	for _, g := range groups {
+		if filepath.Base(g.File) == fileName {
+			continue
+		}
+		for _, raw := range g.Rules {
+			if ar, ok := raw.(v1.AlertingRule); ok {
+				builtin[ar.Name] = true
+			}
+		}
+	}
+	for _, rule := range rules {
+		if builtin[rule.Name] {
+			return refuse(http.StatusConflict, "name_conflict", "已有一条同名的内置规则；同名规则的告警会被归并到同一个事件，请换一个名称", nil)
+		}
 	}
 	return nil
 }
@@ -170,45 +177,14 @@ func (s *Service) restore(ctx context.Context, path string, previous []byte, exi
 func restoreFailed(cause error, code, text string) error {
 	detail := textutil.ClipRunes(cause.Error(), 300)
 	params := map[string]any{"detail": detail}
-	var apiErr *apiError
+	var apiErr *catalog.PublishError
 	if errors.As(cause, &apiErr) {
-		params["cause_code"] = apiErr.code
-		if apiErr.params != nil {
-			params["cause_params"] = apiErr.params
+		params["cause_code"] = apiErr.Code
+		if apiErr.Params != nil {
+			params["cause_params"] = apiErr.Params
 		}
 	}
 	return refuse(http.StatusInternalServerError, code, "规则没有保存（"+detail+"）。"+text, params)
-}
-
-// Sync writes the rule file from the database when it differs from what is on disk, at startup.
-// Failures are logged only: Prometheus may not be up yet, and it loads the file itself when it starts.
-func (s *Service) Sync(ctx context.Context) {
-	if editable, _ := s.mode(); !editable {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	enabled, err := listRules(ctx, s.pool, true)
-	if err != nil {
-		s.log.Error("sync alert rules", "error", err)
-		return
-	}
-	content, err := render(enabled)
-	if err != nil {
-		s.log.Error("sync alert rules", "error", err)
-		return
-	}
-	path := filepath.Join(s.dir, fileName)
-	if previous, err := os.ReadFile(path); err == nil && bytes.Equal(previous, content) {
-		return
-	}
-	if err := writeAtomic(path, content); err != nil {
-		s.log.Error("sync alert rules", "path", path, "error", err)
-		return
-	}
-	if err := s.reload(ctx); err != nil {
-		s.log.Warn("sync alert rules: reload Prometheus", "error", err)
-	}
 }
 
 func writeFailed(err error) error {
@@ -251,7 +227,7 @@ func (s *Service) reload(ctx context.Context) error {
 	if err != nil {
 		return refuse(http.StatusBadGateway, "reload_url_invalid", "Prometheus 没能加载新的规则：地址不合法", nil)
 	}
-	if source := s.source("Prometheus"); source.AuthHeader != "" {
+	if source := s.prometheusSource(); source.AuthHeader != "" {
 		if base, err := url.Parse(source.URL); err == nil && base.Host == req.URL.Host {
 			req.Header.Set("Authorization", source.AuthHeader)
 		}
@@ -346,8 +322,6 @@ func ErrorCodes() []string {
 		"name_conflict",
 		"name_invalid",
 		"name_required",
-		"name_taken",
-		"not_found",
 		"not_loaded",
 		"readonly",
 		"reload_failed",

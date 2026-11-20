@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import { catalogKeys, patchOver, type CatalogEntry, type Layer } from '../../lib/catalog';
 
 export type RuleSource = 'builtin' | 'custom' | 'external';
 export type RuleState = 'inactive' | 'pending' | 'firing' | 'disabled' | 'unknown';
@@ -7,9 +8,13 @@ export type RuleState = 'inactive' | 'pending' | 'firing' | 'disabled' | 'unknow
 export interface Rule {
   /** Stable and unique across sources; the row identity. */
   key: string;
-  /** The stored id of a custom rule; null for the others. */
-  id: number | null;
   source: RuleSource;
+  /** For a custom rule, the layer of the site catalog it comes from (a server file or the console); null for the others, and for a custom rule Prometheus still has but the catalog no longer does. */
+  catalog_source?: Layer;
+  /** Every layer that has the rule; a rule only the console has can be deleted, others only restored. */
+  catalog_layers: Layer[];
+  /** The custom rule's latest version in the history; 0 when it has none. */
+  version: number;
   name: string;
   expr: string;
   /** Prometheus duration such as "2m"; empty fires at once. */
@@ -34,9 +39,9 @@ export interface Rule {
   updated_by: string;
 }
 
-/** A custom rule Prometheus has but the database does not: it has no id to edit, switch or delete by. */
-export function isUnsaved(rule: Pick<Rule, 'source' | 'id'>): boolean {
-  return rule.source === 'custom' && rule.id === null;
+/** A custom rule Prometheus has but the catalog does not: it can only be looked at. */
+export function isUnsaved(rule: Pick<Rule, 'source' | 'catalog_source'>): boolean {
+  return rule.source === 'custom' && !rule.catalog_source;
 }
 
 export interface SeverityLevel {
@@ -77,6 +82,26 @@ export function useAlertRules() {
   });
 }
 
+/** A rule the console created and no server file has: deleting it removes it. */
+export function deletable(rule: Pick<Rule, 'catalog_layers'>): boolean {
+  return rule.catalog_layers.length === 1 && rule.catalog_layers[0] === 'ui';
+}
+
+/** The catalog where custom rules live: catalog.d/alert-rules/, one entry per rule, keyed by name. */
+export const rulesDir = 'alert-rules';
+
+/** A custom rule as the catalog writes it. */
+export interface RuleValue extends Record<string, unknown> {
+  name: string;
+  expr: string;
+  for?: string;
+  severity: string;
+  labels?: Record<string, string>;
+  summary?: string;
+  description?: string;
+  enabled: boolean;
+}
+
 /** The body of a save from an existing rule, for changes that touch one field (enable, disable). */
 export function toInput(rule: Rule, changes: Partial<RuleInput> = {}): RuleInput {
   const { severity: _severity, ...labels } = rule.labels;
@@ -93,34 +118,50 @@ export function toInput(rule: Rule, changes: Partial<RuleInput> = {}): RuleInput
   };
 }
 
+/** The catalog value of a form: empty optional fields are left out. */
+export function toValue(input: RuleInput): RuleValue {
+  const value: RuleValue = { name: input.name, expr: input.expr, severity: input.severity, enabled: input.enabled };
+  if (input.for) value.for = input.for;
+  if (Object.keys(input.labels).length) value.labels = input.labels;
+  if (input.summary) value.summary = input.summary;
+  if (input.description) value.description = input.description;
+  return value;
+}
+
+/** What to write for a rule: the console layer over what the server file has, or null to restore. */
+export function layerFor(entry: CatalogEntry<RuleValue> | undefined, value: RuleValue) {
+  const below = entry?.below_value;
+  if (!below) return value;
+  // A field the file has and the form left empty is cleared on purpose, not left out.
+  const full: RuleValue = { for: '', labels: {}, summary: '', description: '', ...value };
+  return patchOver(below, full, 'name');
+}
+
 function useRefreshList() {
   const client = useQueryClient();
-  return () => client.invalidateQueries({ queryKey: listKey });
+  return () => {
+    void client.invalidateQueries({ queryKey: listKey });
+    void client.invalidateQueries({ queryKey: ['catalog', rulesDir] });
+  };
 }
 
-export function useSaveRule(id: number | null) {
-  const refresh = useRefreshList();
-  return useMutation({
-    mutationFn: (input: RuleInput) => api<unknown>(id === null ? '/alert-rules' : `/alert-rules/${id}`, { method: id === null ? 'POST' : 'PUT', body: input }),
-    // A reload that failed still changed nothing, but the list is cheap to re-read and shows the truth either way.
-    onSettled: refresh,
-  });
+export function useRulesRefresh() {
+  return useRefreshList();
 }
 
-export function useDeleteRule() {
-  const refresh = useRefreshList();
-  return useMutation({
-    mutationFn: (id: number) => api<void>(`/alert-rules/${id}`, { method: 'DELETE' }),
-    onSettled: refresh,
-  });
-}
-
-/** Enables or disables a custom rule: the whole rule is saved again with the one field changed. */
+/** Enables or disables a custom rule: the console layer gets the switch, or loses it when that is what the file says. */
 export function useToggleRule() {
   const refresh = useRefreshList();
+  const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ rule, enabled }: { rule: Rule; enabled: boolean }) =>
-      api<unknown>(`/alert-rules/${rule.id}`, { method: 'PUT', body: toInput(rule, { enabled }) }),
+    mutationFn: async ({ rule, enabled }: { rule: Rule; enabled: boolean }) => {
+      const path = `/catalog/${rulesDir}/entries/${encodeURIComponent(rule.name)}`;
+      const entry = await client.fetchQuery({ queryKey: catalogKeys.entry(rulesDir, rule.name), queryFn: () => api<CatalogEntry<RuleValue>>(path), staleTime: 0 });
+      const value = { ...(entry.effective as RuleValue), enabled };
+      const layer = entry.below_value ? patchOver(entry.below_value, { ...entry.ui_value, name: rule.name, enabled } as RuleValue, 'name') : value;
+      if (layer === null) return api<unknown>(`${path}/restore`, { method: 'POST', body: { base_version: entry.version } });
+      return api<unknown>(path, { method: 'PUT', body: { value: layer, base_version: entry.version } });
+    },
     onSettled: refresh,
   });
 }

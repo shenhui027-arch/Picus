@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import type { BatchResult, Layer } from '../../lib/catalog';
 
 export type Category = 'security' | 'fault' | 'anomaly' | 'malware';
 export type Level = 'critical' | 'high' | 'medium' | 'low';
@@ -40,10 +41,21 @@ export interface RuleItem {
   requires: string[];
   covered_by: string;
   enabled: boolean;
+  /** What is in effect without the console's change (the server file's setting or the built-in one). */
   default_enabled: boolean;
-  /** Turned off by a site catalog file; the console cannot turn it on. */
-  site_disabled: boolean;
-  /** Reporting thresholds the Edge applies, as in effect; default is the built-in value. */
+  default_level: Level;
+  default_levels: RuleLevels | null;
+  /** Where the setting in effect comes from; the console's layer wins over a server file. */
+  catalog_source: Layer;
+  /** Every layer that has the check; "ui" means the console changed it and "restore" can drop that. */
+  catalog_layers: Layer[];
+  /** The console's own change (a patch), null when there is none. */
+  ui_value: CheckLayer | null;
+  /** The check's latest version in the history; 0 when it has none. */
+  version: number;
+  /** The level can be picked here (not set by a ladder or by code). */
+  level_editable: boolean;
+  /** Reporting thresholds the Edge applies, as in effect; default is the value without the console's change. */
   params: RuleParam[];
   /** Level ladder over one attribute, null for a rule judged by its level or by code. */
   levels: RuleLevels | null;
@@ -57,9 +69,24 @@ export interface RuleParam {
   name: string;
   value: number;
   default: number;
+  /** Allowed values, [min, max]. */
+  range: [number, number] | null;
+  /** The reported attribute this threshold gates (the one the ladder levels), if any. */
+  attr: string;
 }
 
-interface RuleLevelStep {
+/** The console's layer of a check as the catalog writes it: only what differs from below. */
+export interface CheckLayer extends Record<string, unknown> {
+  id: string;
+  enabled?: boolean;
+  level?: Level;
+  params?: Record<string, number>;
+  levels?: { steps: RuleLevelStep[]; otherwise?: Level | '' };
+}
+
+export const checksDir = 'host-checks';
+
+export interface RuleLevelStep {
   min?: number;
   max?: number;
   level: Level;
@@ -269,8 +296,8 @@ export function useRules() {
   });
 }
 
-/** A rule the console can switch whose switch is not where the catalog puts it. */
-export const ruleChanged = (item: RuleItem) => !item.covered_by && !item.site_disabled && item.enabled !== item.default_enabled;
+/** The console changed this check; "restore" drops that. */
+export const ruleChanged = (item: RuleItem) => !item.covered_by && item.catalog_layers.includes('ui');
 
 /** Shows `ids` switched by `next` at once, the overview count with them; the context rolls it back. */
 async function patchRules(client: QueryClient, ids: string[], next: (item: RuleItem) => boolean) {
@@ -298,6 +325,46 @@ async function patchRules(client: QueryClient, ids: string[], next: (item: RuleI
   return { beforeRules, beforeOverview };
 }
 
+type BatchItem = { key: string; value: CheckLayer } | { key: string; restore: true };
+
+function normalLevels(levels: { steps: RuleLevelStep[]; otherwise?: string } | null | undefined) {
+  if (!levels) return null;
+  return { steps: levels.steps.map(s => ({ min: s.min, max: s.max, level: s.level })), otherwise: levels.otherwise ?? '' };
+}
+
+/** The console layer of `rule` with `change` applied; fields equal to what is below are dropped. Null: nothing left, restore. */
+export function checkLayer(rule: RuleItem, change: Partial<Omit<CheckLayer, 'id'>>): CheckLayer | null {
+  const layer: CheckLayer = { ...(rule.ui_value ?? {}), ...change, id: rule.id };
+  if (layer.enabled === undefined || layer.enabled === rule.default_enabled) delete layer.enabled;
+  if (layer.level === undefined || layer.level === rule.default_level) delete layer.level;
+  if (layer.params) {
+    const params = Object.fromEntries(Object.entries(layer.params).filter(([name, value]) => rule.params.find(p => p.name === name)?.default !== value));
+    if (Object.keys(params).length) layer.params = params;
+    else delete layer.params;
+  }
+  if (layer.levels && JSON.stringify(normalLevels(layer.levels)) === JSON.stringify(normalLevels(rule.default_levels))) delete layer.levels;
+  return Object.keys(layer).length > 1 ? layer : null;
+}
+
+/** A save of one check from the tuning form: the catalog's own entry endpoint, so the history shows it as one version. */
+export function checkBatchItem(rule: RuleItem, layer: CheckLayer | null): BatchItem | null {
+  if (layer) return { key: rule.id, value: layer };
+  return rule.catalog_layers.includes('ui') ? { key: rule.id, restore: true } : null;
+}
+
+async function sendBatch(rules: RuleItem[], layers: (CheckLayer | null)[], note?: string) {
+  const items: BatchItem[] = [];
+  const base_versions: Record<string, number> = {};
+  rules.forEach((rule, i) => {
+    const item = checkBatchItem(rule, layers[i]);
+    if (!item) return;
+    items.push(item);
+    base_versions[rule.id] = rule.version;
+  });
+  if (items.length === 0) return;
+  await api<BatchResult>(`/catalog/${checksDir}/batch`, { method: 'POST', body: { items, note, base_versions } });
+}
+
 function useRulesMutation<T extends { ids: string[] }>(
   send: (input: T) => Promise<void>,
   next: (input: T) => (item: RuleItem) => boolean,
@@ -310,23 +377,44 @@ function useRulesMutation<T extends { ids: string[] }>(
       if (context?.beforeRules) client.setQueryData(rulesKey, context.beforeRules);
       if (context?.beforeOverview) client.setQueryData(overviewKey, context.beforeOverview);
     },
-    onSuccess: () => client.invalidateQueries({ queryKey: rootKey }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: rootKey });
+      void client.invalidateQueries({ queryKey: ['catalog', checksDir] });
+    },
   });
 }
 
+/** Switches checks on or off: one batch in the catalog, one version per check. */
 export function useSetRules() {
+  const client = useQueryClient();
   return useRulesMutation(
-    (input: { ids: string[]; enabled: boolean }) => api<void>('/host-security/rules', { method: 'PUT', body: input }),
-    ({ enabled }) => item => (enabled && item.site_disabled ? item.enabled : enabled),
+    (input: { ids: string[]; enabled: boolean }) => {
+      const rules = (client.getQueryData<RulesResponse>(rulesKey)?.items ?? []).filter(item => input.ids.includes(item.id));
+      return sendBatch(rules, rules.map(rule => checkLayer(rule, { enabled: input.enabled })));
+    },
+    ({ enabled }) => () => enabled,
   );
 }
 
-/** Drops the console's switch of `ids`: each goes back to the catalog's default. */
+/** Drops the console's change of `ids`: each goes back to the server file's setting or the default. */
 export function useResetRules() {
+  const client = useQueryClient();
   return useRulesMutation(
-    (input: { ids: string[] }) => api<void>('/host-security/rules/reset', { method: 'POST', body: input }),
-    () => item => !item.site_disabled && item.default_enabled,
+    (input: { ids: string[] }) => {
+      const rules = (client.getQueryData<RulesResponse>(rulesKey)?.items ?? []).filter(item => input.ids.includes(item.id));
+      return sendBatch(rules, rules.map(() => null));
+    },
+    () => item => item.default_enabled,
   );
+}
+
+/** Invalidates what a check save changes. */
+export function useRulesRefresh() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: rootKey });
+    void client.invalidateQueries({ queryKey: ['catalog', checksDir] });
+  };
 }
 
 export function useTasks() {

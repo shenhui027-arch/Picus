@@ -8,16 +8,18 @@ import {
   THead, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useCanOperate } from '../actions/parts';
+import { SourceBadge, useCanEditCatalog } from '../../ui/catalog';
 import { Expand, SkeletonRows } from '../mcp/parts';
-import { categories, ruleChanged, useResetRules, useRules, useSetRules, type Category, type RuleItem } from './api';
+import { categories, checksDir, ruleChanged, useResetRules, useRules, useSetRules, type Category, type RuleItem } from './api';
+import { EolEditor } from './EolEditor';
+import { RuleTuning } from './RuleTuning';
 import {
   CategoryLabel, formatActualMs, formatCostMs, LevelBadge, SourceLabel, useRuleParamText, useRuleText, type RuleText,
 } from './parts';
 
 const categorySegments: ('all' | Category)[] = ['all', ...categories];
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
-const toggleable = (item: RuleItem) => !item.covered_by && !item.site_disabled;
+const toggleable = (item: RuleItem) => !item.covered_by;
 /** Turning these off can hide an intrusion; the console asks first. */
 const riskyCategories = new Set<Category>(['security', 'malware']);
 
@@ -78,7 +80,7 @@ function CheckBox({
   return box;
 }
 
-function RuleDetailPane({ rule, text }: { rule: RuleItem; text: RuleText }) {
+function RuleDetailPane({ rule, text, canEdit }: { rule: RuleItem; text: RuleText; canEdit: boolean }) {
   const { t } = useTranslation('security');
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'failed'>('idle');
   const timer = useRef<number>(undefined);
@@ -100,7 +102,8 @@ function RuleDetailPane({ rule, text }: { rule: RuleItem; text: RuleText }) {
   return (
     <div className="flex flex-col gap-2.5 px-4 py-3.5 pl-11 text-[13px] leading-5">
       {text.desc && <p className="m-0 text-fg">{text.desc}</p>}
-      <RuleThresholds rule={rule} />
+      {canEdit && !rule.covered_by ? <RuleTuning rule={rule} title={text.title} canEdit={canEdit} /> : <RuleThresholds rule={rule} />}
+      {rule.id === 'os_end_of_life' && <EolEditor />}
       {text.fix && (
         <div className="flex flex-col gap-0.5">
           <span className="text-xs font-semibold text-muted">{t('rules.fix')}</span>
@@ -209,9 +212,8 @@ function RuleRow({
   const { t } = useTranslation('security');
   const panelId = useId();
   const isCovered = Boolean(rule.covered_by);
-  const siteDisabled = !isCovered && rule.site_disabled;
   const dimmed = !isCovered && !rule.enabled;
-  const locked = !canOperate || siteDisabled;
+  const locked = !canOperate;
   const changed = ruleChanged(rule);
 
   const switchEl = (
@@ -250,7 +252,7 @@ function RuleRow({
         className={cx('motion-fast transition-[background-color,opacity]', dimmed && 'opacity-60', expanded && 'bg-panel-2/40')}
       >
         <Td className="w-[1%] pr-1">
-          {!isCovered && !siteDisabled && (
+          {!isCovered && (
             <CheckBox
               checked={checked}
               disabled={!canOperate}
@@ -276,7 +278,7 @@ function RuleRow({
           ) : !locked ? (
             switchEl
           ) : (
-            <Tooltip content={siteDisabled ? t('rules.siteDisabledTip') : t('readOnly')}>
+            <Tooltip content={t('readOnly')}>
               <span tabIndex={0} onClick={stop} onKeyDown={stop} className="inline-flex rounded-full [&>button]:pointer-events-none">
                 {switchEl}
               </span>
@@ -290,15 +292,10 @@ function RuleRow({
           <span className="flex items-center gap-1.5">
             <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', expanded && 'rotate-90')} />
             <span className="truncate font-medium text-fg">{text.title}</span>
-            {siteDisabled && <Badge tone="neutral">{t('rules.siteDisabled')}</Badge>}
-            {changed && (
-              <span className="ui-reveal inline-flex shrink-0 items-center">
-                <Tooltip content={t(rule.default_enabled ? 'rules.changedTipOn' : 'rules.changedTipOff')}>
-                  <span tabIndex={0} onClick={stop} onKeyDown={stop} className="inline-flex cursor-help rounded outline-offset-2">
-                    <Badge tone="accent">{t('rules.changed')}</Badge>
-                  </span>
-                </Tooltip>
-                {canOperate && (
+            {!isCovered && rule.catalog_source !== 'builtin' && (
+              <span className="ui-reveal inline-flex shrink-0 items-center" onClick={stop} onKeyDown={stop}>
+                <SourceBadge source={rule.catalog_source} />
+                {canOperate && changed && (
                   <IconButton
                     label={t('rules.reset')}
                     onClick={event => {
@@ -356,7 +353,7 @@ function RuleRow({
       <tr className={expanded ? 'border-t border-panel-2 bg-bg/40' : 'border-0'}>
         <td colSpan={9} className="p-0">
           <Expand open={expanded} id={panelId}>
-            <RuleDetailPane rule={rule} text={text} />
+            <RuleDetailPane rule={rule} text={text} canEdit={canOperate} />
           </Expand>
         </td>
       </tr>
@@ -366,7 +363,7 @@ function RuleRow({
 
 export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFindings: (ruleId: string) => void }) {
   const { t } = useTranslation('security');
-  const canOperate = useCanOperate();
+  const canOperate = useCanEditCatalog(checksDir);
   const ruleText = useRuleText();
   const rules = useRules();
   const setRules = useSetRules();

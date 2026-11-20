@@ -135,6 +135,12 @@
     "cancel": "Cancel",
     "save": "Save",
     "saved": "Saved \"{{name}}\"",
-    "created": "Created \"{{name}}\""
+    "created": "Created \"{{name}}\"",
+    "nameLocked": "A server file also defines this rule; its name cannot be changed here"
+  },
+  "fields": {
+    "label": "Label {{name}}",
+    "on": "Enabled",
+    "off": "Disabled"
   }
 }

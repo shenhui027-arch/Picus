@@ -641,7 +641,7 @@ func testScanAndHeal(t *testing.T, f *fixture) {
 	}
 	const imported = "id: imported\nthreshold: 8\n"
 	rows := f.history(t, "imported")
-	if len(rows) != 1 || rows[0].After == nil || *rows[0].After != imported ||
+	if len(rows) != 1 || rows[0].File != uiPath("imported") || rows[0].After == nil || *rows[0].After != imported ||
 		f.file(t, uiPath("imported")) != imported || f.auditCount(t, "imported", "system", "catalog.import") != 1 {
 		t.Fatalf("imported history = %+v", rows)
 	}
@@ -736,7 +736,7 @@ func testConcurrentWrites(t *testing.T, f *fixture) {
 		t.Fatalf("concurrent writes: versions=%v, history=%+v, active=%d", byVersion, rows, f.value("cpu"))
 	}
 	for i, row := range rows {
-		value, err := yamlValue(yamlBytes(row.After))
+		value, err := YAMLValue(yamlBytes(row.After))
 		entry, _ := value.(map[string]any)
 		if err != nil || row.Version != i+1 || entry["threshold"] != byVersion[i+1] {
 			t.Fatalf("row %d = %+v, entries = %v, err = %v", i, row, byVersion, err)

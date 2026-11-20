@@ -135,6 +135,12 @@
     "cancel": "取消",
     "save": "儲存",
     "saved": "已儲存「{{name}}」",
-    "created": "已建立「{{name}}」"
+    "created": "已建立「{{name}}」",
+    "nameLocked": "伺服器檔案裡也有這條規則，名稱不能在介面中修改"
+  },
+  "fields": {
+    "label": "標籤 {{name}}",
+    "on": "啟用",
+    "off": "停用"
   }
 }

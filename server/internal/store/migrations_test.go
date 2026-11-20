@@ -4,12 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
+
+	"picus/internal/alertrules"
+	"picus/internal/catalog"
+	"picus/internal/catalogedit"
+	_ "picus/internal/hostrules"
 )
+
+const migrationTestDatabase = "picus_test_store"
 
 // migrationProvider returns goose over an empty database of this package's own, or skips the
 // test when PICUS_TEST_DATABASE_URL is not set.
@@ -24,8 +35,7 @@ func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	const name = "picus_test_store"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
+	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + migrationTestDatabase + ` WITH (FORCE)`, `CREATE DATABASE ` + migrationTestDatabase} {
 		if _, err := admin.Exec(statement); err != nil {
 			t.Fatal(err)
 		}
@@ -34,7 +44,7 @@ func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed.Path = "/" + name
+	parsed.Path = "/" + migrationTestDatabase
 	db, err := sql.Open("pgx", parsed.String())
 	if err != nil {
 		t.Fatal(err)
@@ -202,5 +212,115 @@ func TestDropUnreadColumnsMigration(t *testing.T) {
 	}
 	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+func TestCatalogLegacyImportAndHeal(t *testing.T) {
+	const version = 20261226100000
+	const retired = ".old/check-废"
+	longRetired := strings.Repeat("z", 201)
+	ctx := t.Context()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, version-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO alert_rules (name, expr, for_duration, severity, labels, summary, created_by, updated_by, updated_at)
+		VALUES ('UpgradeDisk', 'disk_used > 0.9', '10m', 'warning', '{"team":"ops"}', 'https://tester:fixture-only-password@example.test', 'creator', 'editor', '2026-11-14 10:00:00Z');
+		INSERT INTO host_security_rules (rule_id, enabled)
+		VALUES ('ssh_bruteforce', false), ('.old/check-废', true), (repeat('z', 201), true), ('log_dir_large', false);
+		INSERT INTO catalog_versions (category, entry_key, version, op, source, layer)
+		VALUES ('host-checks', 'log_dir_large', 3, 'file_change', 'file', 'file');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		dir, key, payload string
+		actor             sql.NullString
+	}{
+		{alertrules.Dir, "UpgradeDisk", `{"name":"UpgradeDisk","expr":"disk_used > 0.9","for":"10m","severity":"warning","labels":{"team":"ops"},"summary":"https://tester:fixture-only-password@example.test","enabled":true}`,
+			sql.NullString{String: "editor", Valid: true}},
+		{"host-checks", "ssh_bruteforce", `{"id":"ssh_bruteforce","enabled":false}`, sql.NullString{}},
+		{"host-checks", retired, `{"id":".old/check-废","enabled":true}`, sql.NullString{}},
+		{"host-checks", longRetired, `{"id":"` + longRetired + `","enabled":true}`, sql.NullString{}},
+	} {
+		var file string
+		var actor sql.NullString
+		var valid bool
+		err := db.QueryRow(`SELECT file, actor, version = 1 AND op = 'import' AND source = 'upgrade' AND layer = 'ui'
+			AND before_yaml IS NULL AND after_yaml::jsonb = $3::jsonb AND note = '从 0.1.7 导入'
+			AND (category <> 'alert-rules' OR created_at = '2026-11-14 10:00:00Z')
+			FROM catalog_versions WHERE category = $1 AND entry_key = $2`, tc.dir, tc.key, tc.payload).
+			Scan(&file, &actor, &valid)
+		wantFile := "ui/" + catalog.FileName(tc.key) + ".yaml"
+		if tc.key == longRetired {
+			wantFile = ""
+		}
+		if err != nil || file != wantFile || actor != tc.actor || !valid {
+			t.Fatalf("import %s/%s: file=%q actor=%+v valid=%v, err=%v", tc.dir, tc.key, file, actor, valid, err)
+		}
+	}
+	var imports int
+	if err := db.QueryRow("SELECT count(*) FROM catalog_versions WHERE op = 'import'").Scan(&imports); err != nil || imports != 4 {
+		t.Fatalf("import count = %d, err = %v", imports, err)
+	}
+	var dropped bool
+	if err := db.QueryRow("SELECT to_regclass('alert_rules') IS NULL AND to_regclass('host_security_rules') IS NULL").Scan(&dropped); err != nil || !dropped {
+		t.Fatalf("dropped legacy tables = %v, err = %v", dropped, err)
+	}
+
+	cfg, err := pgxpool.ParseConfig(os.Getenv("PICUS_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = migrationTestDatabase
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	root := t.TempDir()
+	service := catalogedit.New(pool, root, slog.Default())
+	for _, tc := range []struct{ dir, key, first, content string }{
+		{alertrules.Dir, "UpgradeDisk", "name: UpgradeDisk", "team: ops"},
+		{"host-checks", "ssh_bruteforce", "id: ssh_bruteforce", "enabled: false"},
+	} {
+		if count, err := service.Heal(ctx, tc.dir); err != nil || count != 1 {
+			t.Fatalf("Heal(%s) = %d, %v", tc.dir, count, err)
+		}
+		data, err := os.ReadFile(filepath.Join(root, tc.dir, "ui", catalog.FileName(tc.key)+".yaml"))
+		if err != nil || !strings.HasPrefix(string(data), tc.first+"\n") || !strings.Contains(string(data), tc.content) {
+			t.Fatalf("healed %s/%s: %s, %v", tc.dir, tc.key, data, err)
+		}
+		var file, after string
+		if err := db.QueryRow("SELECT file, after_yaml FROM catalog_versions WHERE category = $1 AND entry_key = $2", tc.dir, tc.key).
+			Scan(&file, &after); err != nil || file != "ui/"+catalog.FileName(tc.key)+".yaml" || !strings.HasPrefix(after, tc.first+"\n") {
+			t.Fatalf("stored file and block YAML for %s/%s: %q, %q, %v", tc.dir, tc.key, file, after, err)
+		}
+		if tc.dir == alertrules.Dir && (!strings.Contains(string(data), "fixture-only-password") ||
+			strings.Contains(after, "fixture-only-password") || !strings.Contains(after, "[REDACTED]")) {
+			t.Fatal("legacy alert content did not stay intact in the UI file while being redacted in history")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "host-checks", "ui", catalog.FileName(retired)+".yaml")); !os.IsNotExist(err) {
+		t.Fatalf("obsolete check file: %v", err)
+	}
+	var skipped bool
+	if err := db.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM audit_log WHERE action = 'catalog.import_skipped'
+			AND target = $1 AND actor = 'system'
+	)`, "catalog:host-checks/"+retired).Scan(&skipped); err != nil || !skipped {
+		t.Fatalf("invalid import audit = %v, err = %v", skipped, err)
+	}
+	if _, err := provider.ApplyVersion(ctx, version, false); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow("SELECT (SELECT count(*) FROM alert_rules) + (SELECT count(*) FROM host_security_rules)").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("rollback left %d legacy rows, err = %v", count, err)
 	}
 }

@@ -23,15 +23,16 @@ type Change struct {
 // Changes compares the fields of two YAML entries. Nil denotes a missing entry.
 func Changes(before, after []byte) []Change {
 	changes := []Change{}
-	a, errA := yamlValue(before)
-	b, errB := yamlValue(after)
+	a, errA := YAMLValue(before)
+	b, errB := YAMLValue(after)
 	if errA != nil || errB != nil {
 		return changes
 	}
 	return diff(changes, "", a, b)
 }
 
-func yamlValue(data []byte) (any, error) {
+// YAMLValue decodes YAML into a value that can be serialized as JSON.
+func YAMLValue(data []byte) (any, error) {
 	if data == nil {
 		return nil, nil
 	}

@@ -288,13 +288,9 @@ func (m *Module) plan(ctx context.Context, runID int64) error {
 			return err
 		}
 
-		overrides, err := m.ruleOverrides(ctx, tx)
-		if err != nil {
-			return err
-		}
 		plannedRules := make([]string, 0)
 		for _, rule := range hostrules.All() {
-			if ruleEnabled(rule, overrides[rule.ID]) && rule.CoveredBy == "" && (len(ruleIDs) == 0 || slices.Contains(ruleIDs, rule.ID)) {
+			if rule.Enabled && rule.CoveredBy == "" && (len(ruleIDs) == 0 || slices.Contains(ruleIDs, rule.ID)) {
 				plannedRules = append(plannedRules, rule.ID)
 			}
 		}
@@ -322,11 +318,7 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 	started := time.Now()
 	var ruleIDs []string
 	var authWindowSeconds int
-	err := m.pool.QueryRow(ctx, `SELECT ARRAY(
-			SELECT p.rule_id FROM unnest(r.rule_ids) WITH ORDINALITY AS p(rule_id, pos)
-			LEFT JOIN host_security_rules o ON o.rule_id = p.rule_id
-			WHERE o.enabled IS DISTINCT FROM false ORDER BY p.pos
-		), r.auth_window_seconds FROM host_security_runs r
+	err := m.pool.QueryRow(ctx, `SELECT r.rule_ids, r.auth_window_seconds FROM host_security_runs r
 		WHERE r.id = $1 AND r.status = 'running' AND NOT EXISTS (
 			SELECT 1 FROM host_security_run_devices rd WHERE rd.run_id = r.id AND rd.device_id = $2
 		)`, args.RunID, args.DeviceID).Scan(&ruleIDs, &authWindowSeconds)
@@ -353,7 +345,7 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 	wanted := ruleIDs[:0]
 	for _, id := range ruleIDs {
 		rule, ok := hostrules.Lookup(id)
-		if !ok || rule.SiteDisabled || rule.CoveredBy != "" {
+		if !ok || !rule.Enabled || rule.CoveredBy != "" {
 			continue
 		}
 		wanted = append(wanted, id)

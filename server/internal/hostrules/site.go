@@ -117,6 +117,7 @@ func Build(checks []catalog.Item[Check], eol []catalog.Item[EOLPlatform]) (*Cata
 	var issues catalog.Errors
 	builtin := builtinCatalog()
 	byID := maps.Clone(builtin.byID)
+	belowUI := make(map[string]Rule)
 	lastTuned := make(map[string]int)
 	for i, file := range checks {
 		c := file.Value
@@ -130,8 +131,17 @@ func Build(checks []catalog.Item[Check], eol []catalog.Item[EOLPlatform]) (*Cata
 		case base.CoveredBy != "":
 			d.add("id", "由告警规则 %s 覆盖，请在告警规则里调整", base.CoveredBy)
 		default:
-			r := overrideRule(&d, base, byID[c.ID], c)
+			previous := byID[c.ID]
+			r := overrideRule(&d, base, previous, c)
 			if len(d.issues) == 0 {
+				r.CatalogSource = "file"
+				if file.Layer == "ui" {
+					r.CatalogSource = "ui"
+					r.UIYAML = c.rawYAML
+					if previous.CatalogSource != "ui" {
+						belowUI[c.ID] = previous
+					}
+				}
 				byID[c.ID] = r
 				if len(c.Params) != 0 || c.Levels != nil {
 					lastTuned[c.ID] = i
@@ -197,7 +207,7 @@ func Build(checks []catalog.Item[Check], eol []catalog.Item[EOLPlatform]) (*Cata
 	for i, r := range builtin.rules {
 		rules[i] = byID[r.ID]
 	}
-	return &Catalog{rules: rules, byID: byID, eol: dates, warnings: warnings}, nil
+	return &Catalog{rules: rules, byID: byID, belowUI: belowUI, eol: dates, warnings: warnings}, nil
 }
 
 // Warnings returns a copy of the warnings found while building the catalog.
@@ -222,7 +232,7 @@ func overrideRule(d *diagnostics, base, effective Rule, c Check) Rule {
 
 	r := copyRule(effective)
 	if c.Enabled != nil {
-		r.Enabled, r.SiteDisabled = *c.Enabled, !*c.Enabled
+		r.Enabled = *c.Enabled
 	}
 	if _, written := c.fields["level"]; written || c.Level != "" {
 		switch {

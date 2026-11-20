@@ -3,13 +3,15 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
+import { useCatalogRestore } from '../../lib/catalog';
 import { useMe } from '../../lib/session';
+import { useCanEditCatalog } from '../../ui/catalog';
 import {
   Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, PageHeader,
   PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { SkeletonRows } from '../mcp/parts';
-import { isUnsaved, useDeleteRule, useAlertRules, useToggleRule, type Rule, type RuleSource } from './api';
+import { deletable, isUnsaved, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleSource } from './api';
 import { EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { RuleEditor, type EditorTarget } from './RuleEditor';
@@ -39,8 +41,12 @@ function RowMenu({ rule, canWrite, onView, onEdit, onCopy, onToggle, onDelete }:
           <>
             <DropdownMenuItem onSelect={onEdit}><Pencil size={14} aria-hidden />{t('actions.edit')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={onToggle}><Power size={14} aria-hidden />{rule.enabled ? t('actions.disable') : t('actions.enable')}</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem tone="danger" onSelect={onDelete}><Trash2 size={14} aria-hidden />{t('actions.delete')}</DropdownMenuItem>
+            {deletable(rule) && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem tone="danger" onSelect={onDelete}><Trash2 size={14} aria-hidden />{t('actions.delete')}</DropdownMenuItem>
+              </>
+            )}
           </>
         )}
       </DropdownMenuContent>
@@ -55,8 +61,10 @@ export function AlertRulesPage() {
   const navigate = useNavigate();
   const rules = useAlertRules();
   const toggle = useToggleRule();
-  const remove = useDeleteRule();
+  const refresh = useRulesRefresh();
+  const remove = useCatalogRestore(rulesDir);
   const isAdmin = useMe().data?.role === 'admin';
+  const canEdit = useCanEditCatalog(rulesDir);
   const [params, setParams] = useSearchParams();
   const openKey = params.get('rule');
   const [search, setSearch] = useState('');
@@ -68,7 +76,7 @@ export function AlertRulesPage() {
 
   const data = rules.data;
   const items = useMemo(() => data?.items ?? [], [data]);
-  const canWrite = isAdmin && !!data?.editable;
+  const canWrite = canEdit && !!data?.editable;
   const open = items.find(rule => rule.key === openKey) ?? null;
   const kept = useKept(open);
   const keptDeleting = useKept(deleting);
@@ -96,18 +104,19 @@ export function AlertRulesPage() {
     setParams(next, { replace: true });
   };
   const edit = (target: EditorTarget) => {
-    if (target.mode === 'edit' && target.rule.id === null) return;
+    if (target.mode === 'edit' && isUnsaved(target.rule)) return;
     setOpen(null);
     setEditing({ target, key: Date.now(), open: true });
   };
   const view = (rule: Rule) => void navigate(`/metrics?query=${encodeURIComponent(rule.expr)}`);
-  const setEnabled = (rule: Rule, enabled: boolean) => rule.id !== null && toggle.mutate({ rule, enabled }, {
+  const setEnabled = (rule: Rule, enabled: boolean) => !isUnsaved(rule) && toggle.mutate({ rule, enabled }, {
     onError: error => toast({ title: t('toggleFailed', { name: rule.name }), description: error.message, tone: 'bad' }),
   });
   const confirmDelete = () => {
-    if (!deleting || deleting.id === null) return;
+    if (!deleting || isUnsaved(deleting)) return;
     const rule = deleting;
-    remove.mutate(deleting.id, {
+    remove.mutate({ key: rule.name, base_version: rule.version }, {
+      onSettled: refresh,
       onSuccess: () => {
         toast({ title: t('delete.done', { name: rule.name }) });
         setDeleting(null);

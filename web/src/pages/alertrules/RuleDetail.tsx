@@ -2,10 +2,12 @@ import { Copy, LineChart, Pencil, Trash2 } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { useCatalogEntry } from '../../lib/catalog';
 import { Ago, Badge, Button, Drawer, Switch } from '../../ui';
+import { EntryMenu, restoreTarget, SourceBadge } from '../../ui/catalog';
 import { useTimezone } from '../incidents/time';
-import { isUnsaved, type Rule } from './api';
-import { LevelLabel, SourceLabel, StatePill } from './parts';
+import { isUnsaved, rulesDir, type Rule, type RuleValue } from './api';
+import { LevelLabel, SourceLabel, StatePill, useRuleFields } from './parts';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -47,19 +49,25 @@ export function RuleDetail({ open, rule, canWrite, readonlyReason, toggling, onC
   const { t } = useTranslation('alertrules');
   const timezone = useTimezone();
   const switchID = useId();
-  // A rule the database does not know has no id: it can only be looked at.
+  // A rule the catalog does not know can only be looked at.
   const custom = rule?.source === 'custom' && !isUnsaved(rule);
+  const fields = useRuleFields();
+  const entry = useCatalogEntry<RuleValue>(rulesDir, open && custom ? rule.name : null);
+  // Only a rule the console created can be deleted; one from a server file is restored from the menu.
+  const canDelete = !!entry.data?.layers.ui && restoreTarget(entry.data) === 'none';
 
   return (
     <Drawer
       open={open}
       onClose={onClose}
       title={rule?.name ?? ''}
+      actions={custom && entry.data ? <EntryMenu dir={rulesDir} entry={entry.data} title={rule.name} fields={fields} /> : undefined}
       meta={rule && (
         <div className="flex flex-wrap items-center gap-2">
           <StatePill rule={rule} readonlyReason={readonlyReason} />
           <LevelLabel rule={rule} />
           <SourceLabel rule={rule} />
+          {rule.catalog_source && <SourceBadge source={rule.catalog_source} />}
           {rule.state !== 'firing' && rule.pending_count > 0 && <Badge tone="warn">{t('detail.pending', { count: rule.pending_count })}</Badge>}
         </div>
       )}
@@ -82,7 +90,7 @@ export function RuleDetail({ open, rule, canWrite, readonlyReason, toggling, onC
           {canWrite && custom && (
             <>
               <Button onClick={() => onEdit(rule)}><Pencil size={15} aria-hidden />{t('actions.edit')}</Button>
-              <Button variant="danger" onClick={() => onDelete(rule)}><Trash2 size={15} aria-hidden />{t('actions.delete')}</Button>
+              {canDelete && <Button variant="danger" onClick={() => onDelete(rule)}><Trash2 size={15} aria-hidden />{t('actions.delete')}</Button>}
             </>
           )}
         </>
