@@ -39,7 +39,7 @@ type Devices interface {
 type Telemetry interface {
 	Services(ctx context.Context) ([]telemetry.ServiceState, error)
 	ServiceGraph(ctx context.Context) ([]telemetry.GraphEdge, error)
-	ServerHandoffs(ctx context.Context, services []string) ([]telemetry.GraphEdge, error)
+	ServerHandoff(ctx context.Context, service string) ([]string, error)
 	ServiceHosts(ctx context.Context) ([]telemetry.ServiceHost, error)
 	ServiceWorkloads(ctx context.Context) ([]telemetry.ServiceWorkload, error)
 }
@@ -84,6 +84,8 @@ type Module struct {
 
 	assets assetsCache // the resource pages' reading of the graph
 	fusion fusionCache // the view fault groups read (fusion.go)
+
+	handoffs handoffCache
 
 	// pods are the pod names (lower case) of each cluster as the kube source last read them, for
 	// the traces source to tell pods from machines without asking the clusters itself.

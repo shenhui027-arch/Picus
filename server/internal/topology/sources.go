@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 	"picus/internal/kube"
+	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
 
@@ -226,28 +228,13 @@ func (m *Module) runTraces(ctx context.Context) {
 			return outcome{}, fail("upstream_unreachable", err.Error())
 		}
 		var g discover.ServiceGraph
-		var tracedServices []string
 		for _, s := range services {
 			// Services known only from logs or scrape jobs have no place in the call graph.
 			if s.Source == "traces" {
 				g.Services = append(g.Services, discover.Service{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment})
-				tracedServices = append(tracedServices, s.Name)
 			}
 		}
-		handoffs, err := m.telemetry.ServerHandoffs(ctx, tracedServices)
-		if err != nil {
-			m.log.Warn("read trace handoffs", "error", err)
-		} else if len(handoffs) > 0 {
-			seen := make(map[[2]string]bool, len(calls))
-			for _, c := range calls {
-				seen[[2]string{c.Client, c.Server}] = true
-			}
-			for _, c := range handoffs {
-				if !seen[[2]string{c.Client, c.Server}] {
-					calls = append(calls, c)
-				}
-			}
-		}
+		calls = m.addTraceHandoffs(ctx, services, calls, time.Now)
 		for _, c := range calls {
 			g.Calls = append(g.Calls, discover.Call{Client: c.Client, ClientNamespace: c.ClientNamespace, ClientEnvironment: c.ClientEnvironment,
 				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
@@ -274,6 +261,47 @@ func (m *Module) runTraces(ctx context.Context) {
 		}
 		return result, nil
 	})
+}
+
+// addTraceHandoffs fills calls that a service without client spans can only show in traces.
+func (m *Module) addTraceHandoffs(ctx context.Context, services []telemetry.ServiceState, calls []telemetry.GraphEdge, now func() time.Time) []telemetry.GraphEdge {
+	clients := make(map[string]bool, len(calls))
+	seen := make(map[[2]string]bool, len(calls))
+	for _, c := range calls {
+		clients[c.Client] = true
+		seen[[2]string{c.Client, c.Server}] = true
+	}
+	var candidates []string
+	for _, service := range services {
+		if service.Source == "traces" && service.Name != "" && !clients[service.Name] {
+			candidates = append(candidates, service.Name)
+		}
+	}
+	sort.Strings(candidates)
+	candidates = slices.Compact(candidates)
+
+	var overloadedService string
+	for _, service := range m.handoffs.due(candidates, now(), handoffsPerRound) {
+		children, err := m.telemetry.ServerHandoff(ctx, service)
+		if err == nil {
+			m.handoffs.record(service, children, now())
+		} else if telemetry.Overloaded(err) {
+			overloadedService = service
+			break // an overloaded store gets no further search this round
+		}
+	}
+	// A success resets the step, but any overload this round still pauses the next round.
+	if overloadedService != "" {
+		if rounds := m.handoffs.failed(m.interval); rounds > 0 {
+			m.log.Warn("back off trace handoffs", "service", overloadedService, "skip_rounds", rounds)
+		}
+	}
+	for _, edge := range m.handoffs.edges(now()) {
+		if !seen[edge] {
+			calls = append(calls, telemetry.GraphEdge{Client: edge[0], Server: edge[1]})
+		}
+	}
+	return calls
 }
 
 // containerNames are the names a process in a container or pod may report as host.name: the pods

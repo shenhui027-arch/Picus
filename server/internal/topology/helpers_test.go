@@ -62,12 +62,14 @@ func (f *fakeDevices) Call(ctx context.Context, id int64, method string, params 
 }
 
 type fakeTelemetry struct {
-	mu       sync.Mutex
-	services []telemetry.ServiceState
-	edges    []telemetry.GraphEdge
-	handoffs []telemetry.GraphEdge
-	hosts    []telemetry.ServiceHost
-	err      error
+	mu             sync.Mutex
+	services       []telemetry.ServiceState
+	edges          []telemetry.GraphEdge
+	handoffs       []telemetry.GraphEdge
+	handoffErrors  map[string]error
+	handoffQueries []string
+	hosts          []telemetry.ServiceHost
+	err            error
 }
 
 func (f *fakeTelemetry) Services(context.Context) ([]telemetry.ServiceState, error) {
@@ -85,10 +87,20 @@ func (f *fakeTelemetry) ServiceGraph(context.Context) ([]telemetry.GraphEdge, er
 	return f.edges, f.err
 }
 
-func (f *fakeTelemetry) ServerHandoffs(context.Context, []string) ([]telemetry.GraphEdge, error) {
+func (f *fakeTelemetry) ServerHandoff(_ context.Context, service string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.handoffs, f.err
+	f.handoffQueries = append(f.handoffQueries, service)
+	if err := f.handoffErrors[service]; err != nil {
+		return nil, err
+	}
+	var children []string
+	for _, edge := range f.handoffs {
+		if edge.Client == service {
+			children = append(children, edge.Server)
+		}
+	}
+	return children, f.err
 }
 
 func (f *fakeTelemetry) ServiceHosts(context.Context) ([]telemetry.ServiceHost, error) {

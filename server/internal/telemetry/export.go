@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/url"
 	"sort"
 	"strconv"
-	"sync"
 	"time"
 
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
@@ -224,91 +224,70 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 }
 
 const (
-	maxHandoffServices = 50
-	handoffConcurrency = 4
-	handoffTraces      = 20
+	handoffTraces  = 20
+	handoffTimeout = 10 * time.Second
 )
 
-// ServerHandoffs returns the calls a traced service hands on without a client span of its own: a
-// server span of another service directly under one of its server spans within the last 5 minutes
-// (a reverse proxy such as nginx or an ingress, whose calls Tempo's service graph leaves out).
-// services are the traced service names to look at; at most maxHandoffServices of them, in order.
-func (m *Module) ServerHandoffs(ctx context.Context, services []string) ([]GraphEdge, error) {
+// ServerHandoff returns the services whose server spans sit directly under service's own server
+// spans within the last 5 minutes, as happens with a reverse proxy without a client span.
+func (m *Module) ServerHandoff(ctx context.Context, service string) ([]string, error) {
 	base, err := m.baseURL(tempoSource)
 	if err != nil {
 		return nil, m.upstream(tempoSource, err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	ctx, cancel := context.WithTimeout(ctx, handoffTimeout)
 	defer cancel()
 	now := m.now()
 	start, end := unixSeconds(timeRange{start: now.Add(-5 * time.Minute), end: now})
-	group, gctx := errgroup.WithContext(ctx)
-	group.SetLimit(handoffConcurrency)
+	name := traceQLEscaper.Replace(service)
+	query := `{ resource.service.name = "` + name + `" && kind = server } > { kind = server && resource.service.name != "` + name + `" } | select(resource.service.name)`
+	params := url.Values{"q": {query}, "start": {start}, "end": {end}, "limit": {strconv.Itoa(handoffTraces)}, "spss": {"10"}}
+	var resp struct {
+		Traces []struct {
+			SpanSet struct {
+				Spans []struct {
+					Attributes []otlpAttr `json:"attributes"`
+				} `json:"spans"`
+			} `json:"spanSet"`
+			SpanSets []struct {
+				Spans []struct {
+					Attributes []otlpAttr `json:"attributes"`
+				} `json:"spans"`
+			} `json:"spanSets"`
+		} `json:"traces"`
+	}
+	if err := m.getJSON(ctx, base, "/api/search", params, &resp); err != nil {
+		return nil, m.upstream(tempoSource, err)
+	}
 	seen := map[string]bool{}
-	var out []GraphEdge
-	var mu sync.Mutex
-	for _, service := range services {
-		if service == "" || seen[service] {
-			continue
-		}
-		seen[service] = true
-		group.Go(func() error {
-			name := traceQLEscaper.Replace(service)
-			query := `{ resource.service.name = "` + name + `" && kind = server } > { kind = server && resource.service.name != "` + name + `" } | select(resource.service.name)`
-			params := url.Values{"q": {query}, "start": {start}, "end": {end}, "limit": {strconv.Itoa(handoffTraces)}, "spss": {"10"}}
-			var resp struct {
-				Traces []struct {
-					SpanSet struct {
-						Spans []struct {
-							Attributes []otlpAttr `json:"attributes"`
-						} `json:"spans"`
-					} `json:"spanSet"`
-					SpanSets []struct {
-						Spans []struct {
-							Attributes []otlpAttr `json:"attributes"`
-						} `json:"spans"`
-					} `json:"spanSets"`
-				} `json:"traces"`
-			}
-			if err := m.getJSON(gctx, base, "/api/search", params, &resp); err != nil {
-				return err
-			}
-			children := map[string]bool{}
-			for _, trace := range resp.Traces {
-				for _, set := range append(trace.SpanSets, trace.SpanSet) {
-					for _, span := range set.Spans {
-						for _, attr := range span.Attributes {
-							if attr.Key == "service.name" {
-								child := attr.Value.text()
-								if child != "" && child != service {
-									children[child] = true
-								}
-							}
+	var children []string
+	for _, trace := range resp.Traces {
+		for _, set := range append(trace.SpanSets, trace.SpanSet) {
+			for _, span := range set.Spans {
+				for _, attr := range span.Attributes {
+					if attr.Key == "service.name" {
+						child := attr.Value.text()
+						if child != "" && child != service && !seen[child] {
+							seen[child] = true
+							children = append(children, child)
 						}
 					}
 				}
 			}
-			mu.Lock()
-			for child := range children {
-				out = append(out, GraphEdge{Client: service, Server: child})
-			}
-			mu.Unlock()
-			return nil
-		})
-		if len(seen) == maxHandoffServices {
-			break
 		}
 	}
-	if err := group.Wait(); err != nil {
-		return nil, m.upstream(tempoSource, err)
+	sort.Strings(children)
+	return children, nil
+}
+
+// Overloaded says whether err is a timeout or a 5xx from the trace store: a reason to back off.
+func Overloaded(err error) bool {
+	var timeout net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		return true
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Client == out[j].Client {
-			return out[i].Server < out[j].Server
-		}
-		return out[i].Client < out[j].Client
-	})
-	return out, nil
+	var status *statusError
+	return errors.As(err, &status) && status.status/100 == 5
 }
 
 // ServiceHosts returns which hosts each service had spans from in the last 5 minutes.
