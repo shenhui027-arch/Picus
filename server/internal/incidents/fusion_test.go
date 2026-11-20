@@ -513,6 +513,28 @@ func TestFlappingIncidentIsNeverPrimary(t *testing.T) {
 	}
 }
 
+// An alert whose labels name nothing (a host rule summed into one series without host_name) does not
+// lead a group that has an incident on a machine, however early it started; alone, it still does.
+// Its title, rendered from an empty label, comes without the doubled space.
+func TestIncidentPointingAtNothingDoesNotLeadAGroup(t *testing.T) {
+	f := fuser{cfg: config.Defaults().Fusion}
+	nothing := &fusionItem{ID: 1, Labels: map[string]string{"alertname": "HostHighCpuUsage", "severity": "warning"}, Severity: "P3", StartedAt: t0}
+	host := &fusionItem{ID: 2, Object: Object{Kind: ObjectHost, Name: "hadoop101"}, Service: "node", Severity: "P3", StartedAt: t0.Add(45 * time.Second),
+		Labels: map[string]string{"alertname": "HostHighCpuUsage", "host": "hadoop101", "instance": "192.168.10.101:9100", "job": "node", "severity": "warning"}}
+	nothing.derive()
+	host.derive()
+	if top, _ := f.primary([]*fusionItem{nothing, host}); top != host {
+		t.Fatalf("primary %d, want the host's incident", top.ID)
+	}
+	if top, why := f.primary([]*fusionItem{nothing}); top != nothing || why.Code != "primary_only" {
+		t.Fatalf("alone: %d %+v", top.ID, why)
+	}
+	alert := webhookAlert{Labels: nothing.Labels, Annotations: map[string]string{"summary": "主机  CPU 使用率过高 "}}
+	if title := (webhookPayload{}).title(alertGroup{}, alert); title != "主机 CPU 使用率过高" {
+		t.Fatalf("title %q", title)
+	}
+}
+
 func TestCorrectionsAreRespected(t *testing.T) {
 	e := newEnv(t, testToken)
 	operator := e.login("ops", "operator")

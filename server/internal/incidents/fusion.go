@@ -104,6 +104,13 @@ func (it *fusionItem) derive() {
 	}
 }
 
+// located tells whether the incident points at anything: an object, a label naming one, or a
+// service. One that points at nothing (an alert whose labels name no machine, service or other
+// object) cannot be where a fault is, so it never leads a group that has one that does.
+func (it *fusionItem) located() bool {
+	return it.Object.Kind != "" || len(objectParts(it.Labels)) > 0 || strings.TrimSpace(it.Service) != ""
+}
+
 // sameObject is whether a and b are about one object: the same most specific object in the same
 // scope, and no other kind of object both name differs (a service label an exporter puts on the
 // alerts of every machine it watches does not make two machines one object).
@@ -358,7 +365,8 @@ const maxPairwise = 50
 // severity (their own, or that of the most severe member depending on them, whichever is worse): a
 // minor symptom something depends on does not outrank a severe fault. Then by how many other members
 // depend on them (and did not start alerting clearly before them), their own severity, and their start.
-// A flapping member is the primary only when every member flaps.
+// A member that points at nothing can lead only when no member points at anything.
+// A flapping member is the primary only when every eligible member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	cause := map[int64]int{}
 	var votes [][2]int64 // {on, by}
@@ -395,9 +403,13 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 			}
 		}
 	}
-	pool := slices.DeleteFunc(slices.Clone(members), func(m *fusionItem) bool { return m.Flap.Flapping })
+	located := slices.DeleteFunc(slices.Clone(members), func(m *fusionItem) bool { return !m.located() })
+	if len(located) == 0 {
+		located = members
+	}
+	pool := slices.DeleteFunc(slices.Clone(located), func(m *fusionItem) bool { return m.Flap.Flapping })
 	if len(pool) == 0 {
-		pool = slices.Clone(members)
+		pool = slices.Clone(located)
 	}
 	slices.SortStableFunc(pool, func(a, b *fusionItem) int {
 		return cmp.Or(cmp.Compare(effective[a.ID], effective[b.ID]), cmp.Compare(cause[b.ID], cause[a.ID]),

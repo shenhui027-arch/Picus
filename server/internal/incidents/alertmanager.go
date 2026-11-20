@@ -118,12 +118,17 @@ func (a webhookAlert) service() string {
 }
 
 // title of the incident the alert opens. An incident about one object takes the alert's own
-// summary: the body may hold alerts about other objects too.
+// summary: the body may hold alerts about other objects too. Whitespace in the title is normalized.
 func (p webhookPayload) title(g alertGroup, alert webhookAlert) string {
-	if g.object.Kind != "" {
-		return firstNonEmpty(alert.Annotations["summary"], alert.name())
+	s := firstNonEmpty(alert.Annotations["summary"], alert.name())
+	if g.object.Kind == "" {
+		s = firstNonEmpty(p.CommonAnnotations["summary"], s)
 	}
-	return firstNonEmpty(p.CommonAnnotations["summary"], alert.Annotations["summary"], alert.name())
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return alert.name()
+	}
+	return s
 }
 
 func (p webhookPayload) description(g alertGroup, alert webhookAlert) string {
