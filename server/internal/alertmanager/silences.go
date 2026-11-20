@@ -121,8 +121,10 @@ func (c *Client) CreateSilence(ctx context.Context, s NewSilence) (string, error
 // ErrRejected wraps the text of a request Alertmanager refused as invalid (HTTP 400).
 var ErrRejected = errors.New("alertmanager rejected the request")
 
-// ExpireSilence tries addresses in order, moving on after a transport error or a 5xx response.
-// It returns ErrSilenceNotFound if Alertmanager answers 404.
+// ExpireSilence ends the silence on the first member that can: a member answering 404 may only be
+// behind in the cluster's gossip, so the next one is asked, as after a transport error or a 5xx. It
+// returns ErrSilenceNotFound only when every member answers 404; when some answer 404 and others cannot
+// be reached, the error of the unreachable ones (the silence may well exist).
 func (c *Client) ExpireSilence(ctx context.Context, id string) error {
 	addresses := c.Addresses()
 	if len(addresses) == 0 {
@@ -130,15 +132,22 @@ func (c *Client) ExpireSilence(ctx context.Context, id string) error {
 	}
 	endpoint := "/api/v2/silence/" + url.PathEscape(id)
 	var errs []error
+	notFound := 0
 	for _, address := range addresses {
 		status, err := c.request(ctx, address, http.MethodDelete, endpoint, nil, nil)
-		if status == http.StatusNotFound {
-			return ErrSilenceNotFound
-		}
-		if status != 0 && status < http.StatusInternalServerError {
+		switch {
+		case err == nil:
+			return nil // the cluster passes the end on to the other members
+		case status == http.StatusNotFound:
+			notFound++ // this member may not have it yet: ask the next
+		case status != 0 && status < http.StatusInternalServerError:
 			return err
+		default:
+			errs = append(errs, err)
 		}
-		errs = append(errs, err)
+	}
+	if notFound == len(addresses) {
+		return ErrSilenceNotFound
 	}
 	return errors.Join(errs...)
 }
