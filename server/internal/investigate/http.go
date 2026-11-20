@@ -24,6 +24,7 @@ var severities = []string{"P1", "P2", "P3", "P4"}
 func (m *Module) Register(r *httpapi.Router) {
 	const base = "/api/v1/investigations"
 	r.Handle("GET "+base+"/settings", "viewer", m.getSettings)
+	r.Handle("GET "+base+"/tools", "viewer", m.listTools)
 	r.Handle("PUT "+base+"/settings", "admin", m.putSettings)
 	r.Handle("GET "+base+"/{id}", "viewer", m.get)
 	// "incident/{incidentID}" and "{id}/steps" overlap (incident/steps), which ServeMux refuses to
@@ -45,6 +46,26 @@ func (m *Module) Register(r *httpapi.Router) {
 			m.decide(w, req, user, action)
 		})
 	}
+}
+
+func (m *Module) listTools(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	tools, _, _ := m.toolbox.Collect(ctx)
+	type item struct {
+		Name   string `json:"name"`
+		Source string `json:"source"`
+		Brief  string `json:"brief"`
+	}
+	items := make([]item, 0, len(tools))
+	for _, tool := range tools {
+		brief := tool.Brief
+		if brief == "" {
+			brief = agent.BriefOf(tool.Description)
+		}
+		items = append(items, item{Name: tool.Name, Source: tool.Source, Brief: brief})
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 // steer stores a clue for a running or retrying investigation and passes it to the current run,

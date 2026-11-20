@@ -4,13 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { diffValues, fieldRule, issueAt, patchOver, unclaimedIssues, useCatalogEntry, useFieldRules, type CatalogEntry } from '../../../lib/catalog';
 import { Badge, Button, IconButton, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Switch, ToggleChips, Tooltip } from '../../../ui';
-import { EntryMenu, IssueList, RestoreDialog, SourceBadge, useCanEditCatalog, useEntrySave } from '../../../ui/catalog';
+import { AppendTags, EntryMenu, IssueList, RestoreDialog, SourceBadge, useCanEditCatalog, useEntrySave } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
 import {
   componentLayer, componentsDir, iconKeys, matchKeys, readOnlyMatchKeys, traitKeys,
   type ComponentFamily, type ComponentRole, type ComponentTryInput, type ComponentTryResult, type MatchKey, type MatchLists, type PortUse,
 } from './api';
-import { ChipsField } from './ChipsField';
 import { ComponentTry } from './ComponentTry';
 import { PortsEditor, Row, Section } from './parts';
 import { FamilyIcon, useComponentFields, useWords } from './words';
@@ -42,12 +41,13 @@ function MatchRows({ match, below, onChange, hit, prefix, disabled, lockNote, id
         const kindOf = (word: string) => extraLocked.find(x => x.v === word)?.key;
         return (
           <Row key={key} label={t(`field.match.${key}`)} htmlFor={`${idPrefix}-${key}`}>
-            <ChipsField
+            <AppendTags
+              mono
               id={`${idPrefix}-${key}`}
               locked={locked}
               value={ownOf(key)}
               onChange={next => onChange({ ...match, [key]: [...lockedOf(key), ...next] })}
-              hits={word => hit(kindOf(word) ?? key, word)}
+              highlight={word => hit(kindOf(word) ?? key, word)}
               lockNote={lockNote}
               disabled={disabled}
               placeholder={t(`placeholder.${key}`)}

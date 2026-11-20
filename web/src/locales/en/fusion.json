@@ -1,0 +1,74 @@
+{
+  "sections": {
+    "host_rules": {
+      "title": "Host-level rule names",
+      "hint": "Alerts of these rules are faults of the host itself and group with the services running on it"
+    },
+    "peer_labels": {
+      "title": "Peer labels",
+      "hint": "Two objects with the same value of one of these are one replica set or one workload"
+    },
+    "shared_labels": {
+      "title": "Shared labels",
+      "hint": "The same value adds a little: the two are close, which alone does not make one group"
+    }
+  },
+  "fields": {
+    "host_rules": "Host-level rule names",
+    "peer_labels": "Peer labels",
+    "shared_labels": "Shared labels"
+  },
+  "placeholder": {
+    "host_rules": "Type a rule name pattern such as Disk*, then Enter",
+    "peer_labels": "Type a label name, then Enter",
+    "shared_labels": "Type a label name, then Enter"
+  },
+  "invalidGlob": "Not a valid pattern: * any characters, ? one character, [abc] one of them",
+  "examples": {
+    "title": "Recent alert rules",
+    "hits": "{{hits}} of {{total}} match",
+    "pattern": "\"{{pattern}}\" matches {{count}}",
+    "empty": "No alerts yet; matching examples will show here"
+  },
+  "suggest": "Labels on recent alerts",
+  "fromEntry": "From the entry \"{{name}}\"",
+  "unsaved_one": "{{count}} unsaved change",
+  "unsaved_other": "{{count}} unsaved changes",
+  "discard": "Discard",
+  "save": "Save",
+  "saveTitle": "Save fusion rules",
+  "readOnly": "Only operators and admins can change this",
+  "labels": {
+    "key": "Label",
+    "value": "Value",
+    "add": "Add label",
+    "remove": "Remove this label",
+    "locked": "A lower layer has this label; only its value can change"
+  },
+  "try": {
+    "a": "Alert A",
+    "b": "Alert B",
+    "recent": "Recent",
+    "manual": "Labels",
+    "pick": "Pick an alert",
+    "noRecent": "No alerts yet; type labels instead",
+    "grouped": "Would group together",
+    "separate": "Would stay apart",
+    "score": "Score {{score}}",
+    "threshold": "Threshold {{threshold}}",
+    "hostRule": "host fault",
+    "reasons": "Why",
+    "noReason": "Nothing relates them enough to group",
+    "topology": {
+      "none": "No topology data: relations are treated as unknown",
+      "unavailable": "The topology cannot be read right now: relations are treated as unknown"
+    },
+    "unsavedHint": "Uses the unsaved rules on this page",
+    "labelsRequired": "Both alerts need labels"
+  },
+  "load": {
+    "loading": "Loading fusion rules",
+    "failed": "Could not load the fusion rules",
+    "retry": "Retry"
+  }
+}

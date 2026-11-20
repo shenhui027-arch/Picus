@@ -1,0 +1,275 @@
+{
+  "title": "调查常驻工具",
+  "add": "新建规则",
+  "newRule": "新规则",
+  "unsavedDot": "有未保存的改动",
+  "count": {
+    "resident_one": "常驻 {{count}}",
+    "resident_other": "常驻 {{count}}",
+    "on_demand_one": "按需 {{count}}",
+    "on_demand_other": "按需 {{count}}"
+  },
+  "rules": {
+    "default": {
+      "title": "默认",
+      "desc": "多数调查用不到的工具：开始时只声明一行，模型需要时再加载。没有列在任何按需名单里的工具都从第一轮起常驻。"
+    },
+    "host_security": {
+      "title": "主机安全",
+      "desc": "主机安全产生的告警上，主机安全工具从第一轮起常驻。"
+    },
+    "kubernetes": {
+      "title": "Kubernetes",
+      "desc": "告警对象在 Kubernetes 上时，Kubernetes 查询工具从第一轮起常驻。"
+    }
+  },
+  "fields": {
+    "id": "规则名",
+    "object_kinds": "对象种类",
+    "has_labels": "带有标签",
+    "labels": "标签等于",
+    "label": "标签 {{name}}",
+    "rules": "告警规则名",
+    "families": "组件",
+    "resident": "常驻工具",
+    "on_demand": "按需工具"
+  },
+  "placeholder": {
+    "has_labels": "输入标签名，回车添加",
+    "rules": "输入规则名模式，如 Kafka*，回车添加"
+  },
+  "group": {
+    "match": "适用的告警",
+    "matchHint": "满足任一条件即适用",
+    "tools": "工具"
+  },
+  "hint": {
+    "resident": "适用的告警上第一轮就给全",
+    "on_demand": "所有告警上只声明一行"
+  },
+  "idInvalid": "只能用小写字母、数字、_ 和 -",
+  "idTaken": "已有同名规则",
+  "cancel": "取消",
+  "create": "创建",
+  "locked": "下层已有，不能移除",
+  "kinds": {
+    "pod": "Pod",
+    "workload": "工作负载",
+    "service": "服务",
+    "container": "容器",
+    "process": "进程",
+    "unit": "系统服务",
+    "host": "主机",
+    "instance": "实例",
+    "device": "设备"
+  },
+  "picker": {
+    "search": "搜索名称或说明",
+    "none": "没有匹配的项",
+    "addTool": "添加工具",
+    "addFamily": "添加组件",
+    "noFamilies": "拓扑还没有组件目录",
+    "group": {
+      "builtin": "内置工具",
+      "skill": "技能",
+      "mcp": "MCP"
+    }
+  },
+  "tool": {
+    "allMcp": "所有 MCP 工具",
+    "allMcpBrief": "现场接入的全部 MCP 服务的工具，包括以后新接入的",
+    "mcpServer": "MCP · {{server}}",
+    "mcpServerBrief": "MCP 服务 {{server}} 的全部工具"
+  },
+  "summary": {
+    "kinds": "对象种类 {{list}}",
+    "hasLabels": "带有 {{list}}",
+    "labels": "{{list}}",
+    "rules": "规则 {{list}}",
+    "families": "组件 {{list}}",
+    "more": "{{list}} 等 {{count}} 个",
+    "or": " 或 ",
+    "all": "不区分告警：只决定哪些工具按需"
+  },
+  "try": {
+    "kind": "对象种类",
+    "anyKind": "不限",
+    "rule": "告警规则名",
+    "labels": "告警标签",
+    "matched": "命中的规则",
+    "noMatch": "没有命中任何规则，只按默认名单处理",
+    "family": "识别为组件 {{family}}",
+    "resident_one": "常驻 {{count}} 个",
+    "resident_other": "常驻 {{count}} 个",
+    "onDemand_one": "按需加载 {{count}} 个",
+    "onDemand_other": "按需加载 {{count}} 个",
+    "residentBy": "由「{{rules}}」设为常驻",
+    "residentDefault": "不在任何按需名单里，默认常驻",
+    "onDemandBy": "列在「{{rules}}」的按需名单里",
+    "toolsUnknown": "暂时读不到工具清单，只按规则里写到的工具推算",
+    "more_one": "还有 {{count}} 个",
+    "more_other": "还有 {{count}} 个"
+  },
+  "because": {
+    "object_kind": "对象 {{value}}",
+    "has_label": "带 {{value}}",
+    "label": "{{value}}",
+    "rule": "规则 {{value}}",
+    "family": "组件 {{value}}"
+  },
+  "load": {
+    "loading": "正在读取调查设置",
+    "failed": "调查设置读取失败",
+    "retry": "重试"
+  },
+  "tools": {
+    "query_promql": {
+      "name": "查询指标",
+      "desc": "执行 PromQL，看指标随时间的变化或某一时刻的值"
+    },
+    "get_metric_capabilities": {
+      "name": "查看指标口径",
+      "desc": "写查询前确认主机、容器、Pod、进程有哪些指标和标签"
+    },
+    "query_logql": {
+      "name": "查询日志",
+      "desc": "按关键字、trace_id 或条件精确查日志原文"
+    },
+    "log_stats": {
+      "name": "日志量统计",
+      "desc": "日志量按级别、服务和时间的分布"
+    },
+    "log_overview": {
+      "name": "日志变化概览",
+      "desc": "故障前后服务及上下游的日志模板变化"
+    },
+    "log_samples": {
+      "name": "日志样本",
+      "desc": "按概览给出的引用读取模板原文和 trace_id"
+    },
+    "service_anomalies": {
+      "name": "指标异常起点",
+      "desc": "告警服务及上下游哪项指标先异常"
+    },
+    "trace_error_summary": {
+      "name": "调用链错误汇总",
+      "desc": "故障窗口内调用链错在哪、慢在哪，与基线对比"
+    },
+    "get_rca_candidates": {
+      "name": "根因候选",
+      "desc": "合并指标、调用链和日志，给出带证据的根因候选"
+    },
+    "query_traces": {
+      "name": "搜索调用链",
+      "desc": "按服务、状态、耗时找出错或慢的请求"
+    },
+    "get_trace": {
+      "name": "调用链详情",
+      "desc": "一条调用链的 span 明细"
+    },
+    "get_service_overview": {
+      "name": "服务健康",
+      "desc": "各服务的健康状态、请求量、错误率和延迟"
+    },
+    "query_devices": {
+      "name": "查询设备",
+      "desc": "主机是否在线、资源和软硬件信息"
+    },
+    "query_incidents": {
+      "name": "查询事件",
+      "desc": "事件列表，或单个事件的详情与时间线"
+    },
+    "similar_incidents": {
+      "name": "相似历史事件",
+      "desc": "人确认过的根因、被否定的结论和复盘案例"
+    },
+    "search_knowledge": {
+      "name": "搜索知识库",
+      "desc": "SOP、Runbook、历史案例和产品手册"
+    },
+    "read_knowledge": {
+      "name": "阅读知识库",
+      "desc": "接着读命中文档的整节或后续内容"
+    },
+    "find_definition": {
+      "name": "查找定义",
+      "desc": "函数或类型在代码图谱里的定义"
+    },
+    "find_references": {
+      "name": "查找引用",
+      "desc": "符号在哪些代码行出现"
+    },
+    "read_code": {
+      "name": "读取代码",
+      "desc": "指定版本、文件和位置的源码"
+    },
+    "search_code": {
+      "name": "搜索代码",
+      "desc": "按原文或正则搜索代码"
+    },
+    "code_calls": {
+      "name": "调用关系",
+      "desc": "符号的调用方或被调方"
+    },
+    "code_imports": {
+      "name": "依赖关系",
+      "desc": "文件导入什么，或被哪些文件导入"
+    },
+    "compare_versions": {
+      "name": "版本对比",
+      "desc": "文件或模块在两个版本间的改动"
+    },
+    "repo_versions": {
+      "name": "仓库版本",
+      "desc": "在用版本、发布线和相邻版本"
+    },
+    "version_commits": {
+      "name": "版本间提交",
+      "desc": "两个版本之间合入的提交"
+    },
+    "commit_detail": {
+      "name": "提交详情",
+      "desc": "一个提交的说明、作者、文件和 diff"
+    },
+    "trace_versions": {
+      "name": "追查引入版本",
+      "desc": "问题由哪个版本引入、在哪个版本修复"
+    },
+    "get_topology": {
+      "name": "查询拓扑",
+      "desc": "从节点出发按方向、关系和跳数查拓扑"
+    },
+    "query_kube": {
+      "name": "查询 Kubernetes",
+      "desc": "集群、节点、工作负载、Pod 的状态与日志"
+    },
+    "get_restarts": {
+      "name": "重启记录",
+      "desc": "服务、容器、Pod 或进程是否挂过、被拉起过"
+    },
+    "get_host_security": {
+      "name": "主机安全",
+      "desc": "主机的安全、故障、异常和恶意程序隐患"
+    },
+    "propose_action": {
+      "name": "提出处置",
+      "desc": "提交待审批的处置单，批准后由 Edge 执行"
+    },
+    "get_action_status": {
+      "name": "处置结果",
+      "desc": "提出的处置动作的审批与执行结果"
+    },
+    "run_skill_tool": {
+      "name": "运行技能工具",
+      "desc": "运行技能里声明的主机工具"
+    },
+    "concurrent_alerts": {
+      "name": "同期告警",
+      "desc": "调查期间同时发生的其他告警"
+    },
+    "load_tools": {
+      "name": "加载工具",
+      "desc": "按名字加载只声明了一行的工具"
+    }
+  }
+}

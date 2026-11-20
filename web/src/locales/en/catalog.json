@@ -113,5 +113,12 @@
     "compare_layers": "Only versions from the same source can be compared",
     "try_input": "The try input is not valid",
     "try_timeout": "The try took too long; try again"
+  },
+  "append": {
+    "locked": "From a lower layer; cannot be removed",
+    "lockedLabel": "Locked",
+    "remove": "Remove {{word}}",
+    "none": "None",
+    "matched": "matched"
   }
 }

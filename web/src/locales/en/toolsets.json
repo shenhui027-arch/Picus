@@ -1,0 +1,275 @@
+{
+  "title": "Resident investigation tools",
+  "add": "New rule",
+  "newRule": "New rule",
+  "unsavedDot": "Unsaved changes",
+  "count": {
+    "resident_one": "{{count}} resident",
+    "resident_other": "{{count}} resident",
+    "on_demand_one": "{{count}} on demand",
+    "on_demand_other": "{{count}} on demand"
+  },
+  "rules": {
+    "default": {
+      "title": "Default",
+      "desc": "Tools most investigations do not need: declared in one line at first and loaded when the model asks. A tool on no on-demand list is resident from the first turn."
+    },
+    "host_security": {
+      "title": "Host security",
+      "desc": "On alerts from host security, the host security tool is resident from the first turn."
+    },
+    "kubernetes": {
+      "title": "Kubernetes",
+      "desc": "When the alert is about something on Kubernetes, the Kubernetes tool is resident from the first turn."
+    }
+  },
+  "fields": {
+    "id": "Rule name",
+    "object_kinds": "Object kinds",
+    "has_labels": "Has labels",
+    "labels": "Label equals",
+    "label": "Label {{name}}",
+    "rules": "Alert rule names",
+    "families": "Components",
+    "resident": "Resident tools",
+    "on_demand": "On-demand tools"
+  },
+  "placeholder": {
+    "has_labels": "Type a label name, then Enter",
+    "rules": "Type a rule name pattern such as Kafka*, then Enter"
+  },
+  "group": {
+    "match": "Applies to alerts",
+    "matchHint": "any one condition is enough",
+    "tools": "Tools"
+  },
+  "hint": {
+    "resident": "In full from the first turn on matching alerts",
+    "on_demand": "One line only, on every alert"
+  },
+  "idInvalid": "Lowercase letters, digits, _ and - only",
+  "idTaken": "A rule of this name exists",
+  "cancel": "Cancel",
+  "create": "Create",
+  "locked": "From a lower layer; cannot be removed",
+  "kinds": {
+    "pod": "Pod",
+    "workload": "Workload",
+    "service": "Service",
+    "container": "Container",
+    "process": "Process",
+    "unit": "System service",
+    "host": "Host",
+    "instance": "Instance",
+    "device": "Device"
+  },
+  "picker": {
+    "search": "Search names or descriptions",
+    "none": "Nothing matches",
+    "addTool": "Add tool",
+    "addFamily": "Add component",
+    "noFamilies": "The topology has no component catalog yet",
+    "group": {
+      "builtin": "Built-in",
+      "skill": "Skills",
+      "mcp": "MCP"
+    }
+  },
+  "tool": {
+    "allMcp": "All MCP tools",
+    "allMcpBrief": "Every tool of every MCP server connected here, including ones added later",
+    "mcpServer": "MCP · {{server}}",
+    "mcpServerBrief": "Every tool of the MCP server {{server}}"
+  },
+  "summary": {
+    "kinds": "kinds {{list}}",
+    "hasLabels": "has {{list}}",
+    "labels": "{{list}}",
+    "rules": "rules {{list}}",
+    "families": "components {{list}}",
+    "more": "{{list}} and {{count}} in all",
+    "or": " or ",
+    "all": "No conditions: only sets on-demand tools"
+  },
+  "try": {
+    "kind": "Object kind",
+    "anyKind": "Any",
+    "rule": "Alert rule",
+    "labels": "Alert labels",
+    "matched": "Matching rules",
+    "noMatch": "No rule matches: only the default lists apply",
+    "family": "Recognized as {{family}}",
+    "resident_one": "{{count}} resident",
+    "resident_other": "{{count}} resident",
+    "onDemand_one": "{{count}} loaded on demand",
+    "onDemand_other": "{{count}} loaded on demand",
+    "residentBy": "Resident by \"{{rules}}\"",
+    "residentDefault": "On no on-demand list: resident by default",
+    "onDemandBy": "On the on-demand list of \"{{rules}}\"",
+    "toolsUnknown": "The tool list cannot be read now: worked out from the tools the rules name",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more"
+  },
+  "because": {
+    "object_kind": "object {{value}}",
+    "has_label": "has {{value}}",
+    "label": "{{value}}",
+    "rule": "rule {{value}}",
+    "family": "component {{value}}"
+  },
+  "load": {
+    "loading": "Loading investigation settings",
+    "failed": "Could not load the investigation settings",
+    "retry": "Retry"
+  },
+  "tools": {
+    "query_promql": {
+      "name": "Query metrics",
+      "desc": "Runs PromQL to see how a metric moves or its value at a moment"
+    },
+    "get_metric_capabilities": {
+      "name": "Metric catalog",
+      "desc": "Which metrics and labels hosts, containers, pods and processes have"
+    },
+    "query_logql": {
+      "name": "Query logs",
+      "desc": "Exact log lines by keyword, trace_id or condition"
+    },
+    "log_stats": {
+      "name": "Log volume",
+      "desc": "Log volume by level, service and time"
+    },
+    "log_overview": {
+      "name": "Log changes",
+      "desc": "How the logs of a service and its neighbours changed around a fault"
+    },
+    "log_samples": {
+      "name": "Log samples",
+      "desc": "The raw lines and trace_id behind an overview reference"
+    },
+    "service_anomalies": {
+      "name": "Metric anomalies",
+      "desc": "Which metric of the service and its neighbours turned first"
+    },
+    "trace_error_summary": {
+      "name": "Trace error summary",
+      "desc": "Where traces fail or slow down in the fault window, against a baseline"
+    },
+    "get_rca_candidates": {
+      "name": "Root cause candidates",
+      "desc": "Root cause candidates from metrics, traces and logs, with evidence"
+    },
+    "query_traces": {
+      "name": "Search traces",
+      "desc": "Failing or slow requests by service, status and duration"
+    },
+    "get_trace": {
+      "name": "Trace detail",
+      "desc": "The spans of one trace"
+    },
+    "get_service_overview": {
+      "name": "Service health",
+      "desc": "Health, traffic, errors and latency of the services"
+    },
+    "query_devices": {
+      "name": "Query devices",
+      "desc": "Whether hosts are up, their resources and specs"
+    },
+    "query_incidents": {
+      "name": "Query incidents",
+      "desc": "Incidents, or one incident with its timeline"
+    },
+    "similar_incidents": {
+      "name": "Similar incidents",
+      "desc": "Confirmed causes, rejected conclusions and postmortems of similar ones"
+    },
+    "search_knowledge": {
+      "name": "Search knowledge",
+      "desc": "SOPs, runbooks, past cases and manuals"
+    },
+    "read_knowledge": {
+      "name": "Read knowledge",
+      "desc": "The whole section or what follows a knowledge hit"
+    },
+    "find_definition": {
+      "name": "Find definition",
+      "desc": "Where a function or type is defined"
+    },
+    "find_references": {
+      "name": "Find references",
+      "desc": "Where a symbol is used"
+    },
+    "read_code": {
+      "name": "Read code",
+      "desc": "Source at a version, file and line"
+    },
+    "search_code": {
+      "name": "Search code",
+      "desc": "Search code by text or regex"
+    },
+    "code_calls": {
+      "name": "Call graph",
+      "desc": "Callers and callees of a symbol"
+    },
+    "code_imports": {
+      "name": "Imports",
+      "desc": "What a file imports and who imports it"
+    },
+    "compare_versions": {
+      "name": "Compare versions",
+      "desc": "What changed in a file or module between two versions"
+    },
+    "repo_versions": {
+      "name": "Repository versions",
+      "desc": "The version in use, release lines and neighbours"
+    },
+    "version_commits": {
+      "name": "Commits between versions",
+      "desc": "Commits merged between two versions"
+    },
+    "commit_detail": {
+      "name": "Commit detail",
+      "desc": "Message, author, files and diff of a commit"
+    },
+    "trace_versions": {
+      "name": "Trace a change",
+      "desc": "Which version brought a problem in and which fixed it"
+    },
+    "get_topology": {
+      "name": "Query topology",
+      "desc": "Walk the topology from a node by direction, relation and hops"
+    },
+    "query_kube": {
+      "name": "Query Kubernetes",
+      "desc": "State and logs of clusters, nodes, workloads and pods"
+    },
+    "get_restarts": {
+      "name": "Restarts",
+      "desc": "Whether services, containers, pods or processes went down and came back"
+    },
+    "get_host_security": {
+      "name": "Host security",
+      "desc": "Security, fault, anomaly and malware findings of a host"
+    },
+    "propose_action": {
+      "name": "Propose an action",
+      "desc": "Files an action for approval, run by the Edge once approved"
+    },
+    "get_action_status": {
+      "name": "Action status",
+      "desc": "Approval and outcome of proposed actions"
+    },
+    "run_skill_tool": {
+      "name": "Run a skill tool",
+      "desc": "Runs a host tool a skill declares"
+    },
+    "concurrent_alerts": {
+      "name": "Concurrent alerts",
+      "desc": "Other alerts firing at the same time"
+    },
+    "load_tools": {
+      "name": "Load tools",
+      "desc": "Loads tools declared by one line only"
+    }
+  }
+}

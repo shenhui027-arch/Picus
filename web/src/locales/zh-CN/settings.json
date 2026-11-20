@@ -14,7 +14,8 @@
     "discovery": "网络发现",
     "kubernetes": "Kubernetes 集群",
     "imbot": "IM 机器人",
-    "siteNotes": "环境说明"
+    "siteNotes": "环境说明",
+    "redaction": "脱敏规则"
   },
   "about": {
     "title": "关于这套平台",

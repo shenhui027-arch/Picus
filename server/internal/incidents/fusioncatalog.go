@@ -1,14 +1,19 @@
 package incidents
 
 import (
+	"context"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
+	"unicode/utf8"
 
 	"picus/internal/catalog"
+	"picus/internal/config"
 )
 
 // The rule name globs and labels fusion reads are knowledge that grows with the ecosystem, so they
@@ -80,6 +85,7 @@ func init() {
 	key := catalog.KeyField("name")
 	catalog.Register(catalog.Domain{
 		Name: "告警融合", Dir: fusionDir, Build: buildFusion, Key: key, Apply: catalog.Hot,
+		Try: tryFusion,
 		Fields: []catalog.FieldRule{
 			{Path: "name", Merge: "fixed", Note: "已有告警融合条目的键不能修改。"},
 			{Path: "host_rules", Merge: "append", Note: "主机故障规则只追加，不能删除下层规则。"},
@@ -95,6 +101,148 @@ func init() {
 			return catalog.ValueDocs(entries, func(e fusionEntry) string { return e.Name })
 		},
 	})
+}
+
+// tryEnvironment 是启动时提供给融合试用的只读环境。
+type tryEnvironment struct {
+	cfg      config.Fusion
+	topology Topology
+}
+
+var tryEnv atomic.Pointer[tryEnvironment]
+
+type fusionTryAlert struct {
+	Labels    map[string]*string `json:"labels"`
+	StartedAt *string            `json:"started_at"`
+	EndedAt   *string            `json:"ended_at"`
+	Status    *string            `json:"status"`
+}
+
+type fusionTryObject struct {
+	Rule       string `json:"rule"`
+	HostRule   bool   `json:"host_rule"`
+	ObjectKind string `json:"object_kind"`
+	Object     string `json:"object"`
+	Placed     bool   `json:"placed"`
+}
+
+type fusionTryResult struct {
+	Score     int             `json:"score"`
+	Threshold int             `json:"threshold"`
+	Grouped   bool            `json:"grouped"`
+	Reasons   []Reason        `json:"reasons"`
+	Topology  string          `json:"topology"`
+	A         fusionTryObject `json:"a"`
+	B         fusionTryObject `json:"b"`
+}
+
+func tryFusion(root string, input json.RawMessage) (any, error) {
+	// Read the staged files before the worker starts: the directory goes once the request ends.
+	rules, _, err := resolveFusionSite(root)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.RunTry(5*time.Second, func() (any, error) { return fusionTrial(rules, input) })
+}
+
+// fusionTrial scores the two alerts of input under rules, reading nothing it could change.
+func fusionTrial(rules *fusionRules, input json.RawMessage) (any, error) {
+	var in struct {
+		A fusionTryAlert `json:"a"`
+		B fusionTryAlert `json:"b"`
+	}
+	if len(input) > 1<<20 {
+		return nil, &catalog.TryInputError{Field: "input", Message: "融合试用输入不能超过 1 MiB"}
+	}
+	if err := json.Unmarshal(input, &in); err != nil {
+		return nil, &catalog.TryInputError{Field: "input", Message: "请提供 a、b 两条告警，labels 的值必须是字符串"}
+	}
+	now := time.Now()
+	a, err := in.A.item("a", 1, now)
+	if err != nil {
+		return nil, err
+	}
+	b, err := in.B.item("b", 2, now)
+	if err != nil {
+		return nil, err
+	}
+	f := fuser{rules: rules}
+	topology := "none"
+	if env := tryEnv.Load(); env == nil {
+		f.cfg = config.Defaults().Fusion
+	} else {
+		f.cfg = env.cfg
+		if env.topology != nil {
+			topology = "unavailable"
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			view, err := env.topology.FusionView(ctx)
+			if err == nil && ctx.Err() == nil && view != nil {
+				f.view = view
+				topology = "used"
+			}
+			cancel()
+		}
+	}
+	f.locate([]*fusionItem{a, b})
+	rel := f.pair(a, b)
+	describe := func(it *fusionItem) fusionTryObject {
+		rule := ruleOf(it.Labels)
+		return fusionTryObject{
+			Rule: rule, HostRule: rules.hostRule(rule), ObjectKind: it.Object.Kind,
+			Object: it.Object.Name, Placed: len(it.nodes) > 0,
+		}
+	}
+	return fusionTryResult{
+		Score: rel.score, Threshold: f.cfg.Threshold, Grouped: rel.score >= f.cfg.Threshold,
+		Reasons: append([]Reason{}, rel.reasons...), Topology: topology, A: describe(a), B: describe(b),
+	}, nil
+}
+
+func (a fusionTryAlert) item(side string, id int64, now time.Time) (*fusionItem, error) {
+	switch {
+	case a.Labels == nil:
+		return nil, &catalog.TryInputError{Field: side + ".labels", Message: side + ".labels 必填"}
+	case len(a.Labels) > 64:
+		return nil, &catalog.TryInputError{Field: side + ".labels", Message: side + ".labels 最多填写 64 个标签"}
+	}
+	labels := make(map[string]string, len(a.Labels))
+	for k, v := range a.Labels {
+		if v == nil {
+			return nil, &catalog.TryInputError{Field: side + ".labels", Message: side + ".labels 的值必须是字符串"}
+		}
+		if utf8.RuneCountInString(k) > 256 || utf8.RuneCountInString(*v) > 256 {
+			return nil, &catalog.TryInputError{Field: side + ".labels", Message: side + ".labels 的键和值最多各 256 个字符"}
+		}
+		labels[k] = *v
+	}
+	it := &fusionItem{
+		ID: id, Labels: labels, Object: objectOf(labels), Service: (webhookAlert{Labels: labels}).service(),
+		Status: StatusFiring, StartedAt: now,
+	}
+	if a.Status != nil {
+		switch *a.Status {
+		case StatusFiring, StatusAcknowledged, StatusResolved, StatusClosed:
+			it.Status = *a.Status
+		default:
+			return nil, &catalog.TryInputError{Field: side + ".status", Message: side + ".status 必须是 firing、acknowledged、resolved 或 closed"}
+		}
+	}
+	if a.StartedAt != nil {
+		start, err := time.Parse(time.RFC3339, *a.StartedAt)
+		if err != nil {
+			return nil, &catalog.TryInputError{Field: side + ".started_at", Message: side + ".started_at 必须是 RFC3339 时间"}
+		}
+		it.StartedAt = start
+	}
+	if a.EndedAt != nil {
+		end, err := time.Parse(time.RFC3339, *a.EndedAt)
+		if err != nil {
+			return nil, &catalog.TryInputError{Field: side + ".ended_at", Message: side + ".ended_at 必须是 RFC3339 时间"}
+		}
+		it.EndedAt = &end
+	}
+	it.derive()
+	return it, nil
 }
 
 func buildFusion(root string) (func(), error) {

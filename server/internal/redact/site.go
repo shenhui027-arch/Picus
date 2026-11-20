@@ -1,9 +1,13 @@
 package redact
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -37,6 +41,7 @@ type SiteSample struct {
 func init() {
 	catalog.Register(catalog.Domain{
 		Name: "脱敏规则", Dir: siteDir, Build: buildSite, Key: siteKey, Apply: catalog.Hot,
+		Try:       tryRedaction,
 		WriteRole: "admin",
 		Fields: []catalog.FieldRule{
 			{Path: "name", Merge: "fixed", Note: "已有正则条目的键不能修改，_settings 为设置保留名。"},
@@ -57,6 +62,132 @@ func init() {
 			return catalog.ValueDocs(entries, siteEntryKey)
 		},
 	})
+}
+
+type tryHit struct {
+	Rule  string `json:"rule"`
+	Count int    `json:"count"`
+}
+
+type trySpan struct {
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Rule  string `json:"rule"`
+}
+
+type tryResult struct {
+	Output string    `json:"output"`
+	Count  int       `json:"count"`
+	Hits   []tryHit  `json:"hits"`
+	Spans  []trySpan `json:"spans"`
+}
+
+func tryRedaction(root string, input json.RawMessage) (any, error) {
+	const maxText = 64 << 10
+	var in struct {
+		Text *string `json:"text"`
+	}
+	if len(input) > 8*maxText {
+		return nil, &catalog.TryInputError{Field: "text", Message: "脱敏试用输入不能超过 512 KiB"}
+	}
+	if err := json.Unmarshal(input, &in); err != nil || in.Text == nil {
+		return nil, &catalog.TryInputError{Field: "text", Message: "请提供字符串 text"}
+	}
+	text := *in.Text
+	if len(text) > maxText {
+		return nil, &catalog.TryInputError{Field: "text", Message: "text 不能超过 64 KiB"}
+	}
+	// Read the staged files before the worker starts: the directory goes once the request ends.
+	r, _, err := resolveSite(root)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.RunTry(3*time.Second, func() (any, error) { return r.explain(text), nil })
+}
+
+// explain redacts text and says, rule by rule, which stretches of it each one masks.
+func (r *Redactor) explain(text string) tryResult {
+	result := tryResult{Hits: []tryHit{}, Spans: []trySpan{}}
+	result.Output, result.Count = r.Redact(text)
+	if text == "" {
+		return result
+	}
+	offsets := make([]int, len(text)+1)
+	units := 0
+	for i, ch := range text {
+		for j := 0; j < utf8.RuneLen(ch); j++ {
+			offsets[i+j] = units
+		}
+		if ch > '\uFFFF' {
+			units++
+		}
+		units++
+	}
+	offsets[len(text)] = units
+	byName := make(map[string][]rule)
+	for _, ru := range r.rules {
+		byName[ru.name] = append(byName[ru.name], ru)
+	}
+	for _, name := range r.Rules() {
+		spans := ruleSpans(text, byName[name], name == RuleKeyValue && r.containers)
+		if len(spans) > 0 {
+			result.Hits = append(result.Hits, tryHit{Rule: name, Count: len(spans)})
+		}
+		for _, sp := range spans {
+			result.Spans = append(result.Spans, trySpan{Start: offsets[sp.from], End: offsets[sp.to], Rule: name})
+		}
+	}
+	slices.SortStableFunc(result.Spans, func(a, b trySpan) int { return cmp.Compare(a.Start, b.Start) })
+	return result
+}
+
+// ruleSpans 复用已编译的表达式，单独运行同名规则，并把容器替换后的偏移还原到原文。
+func ruleSpans(text string, rules []rule, maskContainers bool) []span {
+	single := Redactor{byWord: map[string][]int{}}
+	for _, ru := range rules {
+		if len(ru.triggers) > 0 {
+			single.addTriggered(ru)
+		} else {
+			single.rules = append(single.rules, ru)
+		}
+	}
+	var containers []span
+	var maskedStarts []int
+	if maskContainers {
+		delta := 0
+		text, _ = maskCredentialContainers(text, false, func(start, end int) {
+			containers = append(containers, span{from: start, to: end})
+			maskedStarts = append(maskedStarts, start-delta)
+			delta += end - start - len(quotedPlaceholder)
+		})
+	}
+	spans := single.findSpans(text)
+	if len(containers) == 0 {
+		return mergeSpans(spans)
+	}
+	original := func(at int, end bool) int {
+		i, _ := slices.BinarySearch(maskedStarts, at)
+		if i < len(maskedStarts) && maskedStarts[i] == at {
+			return containers[i].from
+		}
+		if i == 0 {
+			return at
+		}
+		sp := containers[i-1]
+		after := at - (maskedStarts[i-1] + len(quotedPlaceholder))
+		if after >= 0 {
+			return sp.to + after
+		}
+		if end {
+			return sp.to
+		}
+		return sp.from
+	}
+	for i := range spans {
+		spans[i].from = original(spans[i].from, false)
+		spans[i].to = original(spans[i].to, true)
+	}
+	return mergeSpans(append(containers, spans...))
 }
 
 func siteKey(entry map[string]yaml.Node) (string, error) {
