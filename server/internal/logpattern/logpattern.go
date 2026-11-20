@@ -18,6 +18,7 @@ package logpattern
 
 import (
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -50,7 +51,7 @@ const (
 const (
 	// MaxTokens is how many tokens of a line take part in its template; the rest is ignored.
 	MaxTokens = 48
-	// MaxLineTokens bounds how far TailShapes reads a line past MaxTokens.
+	// MaxLineTokens bounds how far LineShape and TailShapes read past MaxTokens.
 	MaxLineTokens = 512
 	// SimilarityThreshold is the share of constant words a line must have in common with a
 	// template of its bucket to join it.
@@ -257,6 +258,19 @@ func Display(tokens []Token) string { return display(tokens) }
 // template before relying on it. "" for the empty-line sentinel.
 func ShapePattern(tokens []Token) string {
 	return shapePatternOf(tokens, len(tokens) >= MaxTokens)
+}
+
+// LineShape is the end-anchored shape of the first physical line, including its tail.
+// It returns "" for an empty line or one that reaches MaxLineTokens.
+func LineShape(raw string) string {
+	if end := strings.IndexAny(raw, "\r\n"); end >= 0 {
+		raw = raw[:end]
+	}
+	tokens := parseLimit(raw, MaxLineTokens)
+	if len(tokens) >= MaxLineTokens {
+		return ""
+	}
+	return shapePatternOf(tokens, false)
 }
 
 // TailShapes extends a template that reached MaxTokens with what its lines hold after the cut, so
