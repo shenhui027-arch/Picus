@@ -109,7 +109,7 @@ export interface ChatHeader {
   onNew: () => void;
 }
 
-export interface ChatProps {
+interface ChatProps {
   /** The open conversation; undefined is a blank new one. */
   id: string | undefined;
   /** Moves to another conversation (or a new one): a navigation on the page, a state change in the drawer. */

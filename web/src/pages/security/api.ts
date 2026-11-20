@@ -11,7 +11,7 @@ export type CheckState = 'ok' | 'degraded' | 'not_applicable' | 'failed' | 'unsu
 export type DeviceScanStatus = 'ok' | 'offline' | 'edge_outdated' | 'failed' | 'pending';
 export type RunStatus = 'queued' | 'running' | 'done' | 'failed';
 export type RunTrigger = 'schedule' | 'manual';
-export type FindingActionKind = 'accept' | 'ignore' | 'reopen' | 'recheck';
+type FindingActionKind = 'accept' | 'ignore' | 'reopen' | 'recheck';
 
 export const categories: Category[] = ['security', 'fault', 'anomaly', 'malware'];
 export const validLevels: Level[] = ['critical', 'high', 'medium', 'low'];
@@ -23,7 +23,7 @@ export interface LevelCounts {
   low: number;
 }
 
-export interface StatusCounts {
+interface StatusCounts {
   open: number;
   accepted: number;
   ignored: number;
@@ -59,7 +59,7 @@ export interface RuleParam {
   default: number;
 }
 
-export interface RuleLevelStep {
+interface RuleLevelStep {
   min?: number;
   max?: number;
   level: Level;
@@ -71,7 +71,7 @@ export interface RuleLevels {
   otherwise: Level | '';
 }
 
-export interface RulesResponse {
+interface RulesResponse {
   enabled: boolean;
   items: RuleItem[];
 }
@@ -190,7 +190,7 @@ export interface OverviewDevice {
   open: LevelCounts;
 }
 
-export interface Overview {
+interface Overview {
   enabled: boolean;
   open: LevelCounts;
   rules: {
@@ -218,7 +218,7 @@ export interface DeviceRule {
   scanned_at: string | null;
 }
 
-export interface DeviceCoverage {
+interface DeviceCoverage {
   device_id: number;
   device_name: string;
   status: DeviceScanStatus;
@@ -230,7 +230,7 @@ export interface DeviceCoverage {
   rules: DeviceRule[];
 }
 
-export interface FindingFilter {
+interface FindingFilter {
   deviceId?: number;
   status: FindingStatus | 'all';
   category?: Category;
@@ -241,7 +241,7 @@ export interface FindingFilter {
   offset: number;
 }
 
-export interface FindingsResponse {
+interface FindingsResponse {
   total: number;
   items: Finding[];
   counts: StatusCounts;

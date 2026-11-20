@@ -104,7 +104,7 @@ export interface ActionRequest {
   max_transfers?: number | null;
 }
 
-export interface ApprovalList {
+interface ApprovalList {
   items: ActionRequest[];
   total: number;
   todo_count: number;
@@ -112,7 +112,7 @@ export interface ApprovalList {
   waiting_count?: number;
 }
 
-export interface NewRequest {
+interface NewRequest {
   action: string;
   params: Record<string, string>;
   device_id: number;

@@ -8,7 +8,7 @@ export type DocFormat = 'markdown' | 'text' | 'docx' | 'pdf';
 
 export const docTypes: DocType[] = ['sop', 'runbook', 'case', 'manual'];
 
-export interface KnowledgeExportInput {
+interface KnowledgeExportInput {
   types: DocType[];
   path_prefix: string;
   vectors: boolean;
@@ -145,7 +145,7 @@ export interface DocumentDetail extends KnowledgeDocument {
 }
 
 /** A link inside the knowledge base that points to no document. */
-export interface UnresolvedLink {
+interface UnresolvedLink {
   document: DocumentRef;
   label: string;
   target: string;
@@ -196,7 +196,7 @@ export interface SearchSemantic {
   rerank_reason: RerankReason | '';
 }
 
-export interface SearchResponse {
+interface SearchResponse {
   items: SearchHit[];
   total: number;
   facets: Record<DocType, number>;
@@ -217,7 +217,7 @@ export interface SearchNeighbor {
   direction: 'out' | 'in';
 }
 
-export interface KnowledgeStats {
+interface KnowledgeStats {
   documents: number;
   by_type: Record<DocType, number>;
   added_this_week: number;
@@ -227,7 +227,7 @@ export interface KnowledgeStats {
   unresolved_links: number;
 }
 
-export interface ImportItem {
+interface ImportItem {
   file: string;
   ok: boolean;
   replaced?: boolean;
@@ -237,13 +237,13 @@ export interface ImportItem {
   code?: string;
 }
 
-export interface ImportResponse {
+interface ImportResponse {
   items: ImportItem[];
   imported: number;
   failed: number;
 }
 
-export const searchPageSize = 10;
+const searchPageSize = 10;
 export const listPageSize = 20;
 
 function query(params: Record<string, string | number | boolean | undefined>): string {
@@ -467,7 +467,7 @@ export interface RepoDefaults {
 }
 
 /** Admins get full sources plus `defaults` and `limits`; everyone else gets summaries only. */
-export interface ReposResponse {
+interface ReposResponse {
   items: (Repo | RepoSummary)[];
   total: number;
   defaults?: RepoDefaults;
@@ -478,7 +478,7 @@ export function isFullRepo(repo: Repo | RepoSummary): repo is Repo {
   return 'url' in repo;
 }
 
-export interface RepoInput {
+interface RepoInput {
   name: string;
   url: string;
   branch: string;
@@ -493,7 +493,7 @@ export interface RepoInput {
 }
 
 /** commit is what the code would be indexed at; tags are the versions to choose from, newest first. */
-export type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[] } | { ok: false; code: string; detail: string; tags?: string[] };
+type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[] } | { ok: false; code: string; detail: string; tags?: string[] };
 
 /** Everything a repository sync can change: documents, search results, totals (not the source list itself). */
 function invalidateIndexed(client: QueryClient) {
@@ -657,7 +657,7 @@ export interface VectorIndex {
 }
 
 /** The reply to an action; an inspection also carries what it did. */
-export type IndexActionResult = VectorIndex & { last_check?: IndexCheck | null };
+type IndexActionResult = VectorIndex & { last_check?: IndexCheck | null };
 
 export type IndexAction = 'retry' | 'recheck' | 'check' | 'rebuild' | 'accept' | 'switch' | 'rollback';
 
@@ -685,11 +685,11 @@ export function useIndexAction() {
 
 export type SymbolKind = 'function' | 'method' | 'class' | 'interface' | 'struct' | 'type' | 'enum' | 'const' | 'var';
 
-export const referencesShown = 100;
+const referencesShown = 100;
 
 
 /** What one build of a source's code graph read, by language too. */
-export interface RepoGraphStats {
+interface RepoGraphStats {
   files: number;
   parsed: number;
   reused: number;
@@ -715,7 +715,7 @@ export interface RepoGraph {
 }
 
 /** A file read at a version from the Git server; `commit` is the full commit it was read at. */
-export interface CodeFile {
+interface CodeFile {
   commit: string;
   path: string;
   size: number;
@@ -724,7 +724,7 @@ export interface CodeFile {
   binary?: boolean;
 }
 
-export interface CodeTree {
+interface CodeTree {
   commit: string;
   path: string;
   entries: { name: string; dir: boolean }[];
@@ -744,7 +744,7 @@ export interface GraphSymbol {
   signature?: string;
 }
 
-export interface GraphReferences {
+interface GraphReferences {
   commit: string;
   references: { path: string; lines: { line: number; symbol?: string; text?: string }[] }[];
   truncated: boolean;

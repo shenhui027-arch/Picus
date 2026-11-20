@@ -25,8 +25,7 @@
     "internal": "伺服器內部錯誤"
   },
   "network": {
-    "unreachable": "連不上伺服器，請檢查網路後重試",
-    "timeout": "請求超時，請稍後重試"
+    "unreachable": "連不上伺服器，請檢查網路後重試"
   },
   "assistant": {
     "busy": "上一條回覆還在生成中",
@@ -127,9 +126,7 @@
     "window_not_active": "這個時間窗已經結束",
     "transfer_limit_reached": "這個時間窗的傳輸次數已用完",
     "transfer_not_enabled": "這台機器沒有開放這個方向的檔案傳輸",
-    "transfer_transfer_disabled": "這台機器沒有開放檔案傳輸",
     "transfer_scope_changed": "這台機器的設定變了，傳輸已停止",
-    "transfer_window_expired": "時間窗已到期",
     "transfer_too_many": "這個時間窗裡同時進行的傳輸太多",
     "transfer_invalid_path": "路徑不合法",
     "transfer_not_found": "檔案或目錄不存在",
@@ -142,7 +139,6 @@
     "transfer_size_mismatch": "大小不符，傳輸已丟棄",
     "transfer_io_error": "讀寫檔案失敗",
     "transfer_protocol": "裝置應答異常",
-    "transfer_terminal_disabled": "這台機器沒有開放終端",
     "transfer_unsupported_platform": "這台機器的系統不支援",
     "transfer_invalid_request": "裝置認為請求不完整",
     "unavailable_on_device": "這台主機的終端不可用：{{reason}}",
@@ -153,8 +149,7 @@
     "recording_incomplete": "回放沒有讀完整，請重試"
   },
   "actions": {
-    "terminal_not_requester": "只有申請人本人能開啟這個終端",
-    "terminal_not_approved": "這個申請還沒有獲批，或已經開啟過"
+    "terminal_not_requester": "只有申請人本人能開啟這個終端"
   },
   "postmortem": {
     "not_found": "這份復盤不存在",

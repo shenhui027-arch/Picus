@@ -65,7 +65,7 @@ export function parseStep<T>(step: Pick<Step, 'result' | 'concluded' | 'full_res
   return step.result ? parseResult<T>(step.result) : null;
 }
 
-export function parseResult<T>(result: string): T | null {
+function parseResult<T>(result: string): T | null {
   const newline = result.indexOf('\n');
   if (newline < 0) return null;
   let body = result.slice(newline + 1);

@@ -59,7 +59,7 @@ export interface TestResult {
   detail: string;
 }
 
-export interface Chat {
+interface Chat {
   platform: PlatformId;
   chat_id: string;
   name: string;

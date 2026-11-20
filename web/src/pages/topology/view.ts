@@ -63,7 +63,7 @@ export interface DrawnEdge {
   backward?: number;
 }
 
-export const groupKey = (layer: Layer) => `group-${layer}`;
+const groupKey = (layer: Layer) => `group-${layer}`;
 
 /**
  * The services an application is entered by: those of its services that no other service of it

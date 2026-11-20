@@ -90,12 +90,12 @@ export interface TerminalWindow {
   can_end: boolean;
 }
 
-export interface TerminalWindowDetail extends TerminalWindow {
+interface TerminalWindowDetail extends TerminalWindow {
   sessions: TerminalSession[];
   transfers: TerminalTransfer[];
 }
 
-export interface WindowList {
+interface WindowList {
   items: TerminalWindow[];
   total: number;
 }
@@ -187,7 +187,7 @@ function fromBase64(text: string): Uint8Array {
 }
 
 /** Reads a recording: the first line is the header, every other line is one event. A line that does not parse is skipped. */
-export function parseRecording(text: string): Recording {
+function parseRecording(text: string): Recording {
   const lines = text.split('\n');
   let header: RecordingHeader | null = null;
   try {

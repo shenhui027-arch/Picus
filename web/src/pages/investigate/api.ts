@@ -130,7 +130,7 @@ export interface AutoState {
 }
 
 /** How the incident's fault group bears on its investigations; null when it is alone in its group. */
-export interface GroupCoverage {
+interface GroupCoverage {
   group_id: number;
   /** The group's latest investigation, of another member and newer than this incident's own. */
   covered_by: { report_id: number; incident_id: number; status: ReportStatus } | null;
@@ -140,7 +140,7 @@ export interface GroupCoverage {
   joined_after: number;
 }
 
-export interface IncidentReports {
+interface IncidentReports {
   report: Report | null;
   history: HistoryEntry[];
   auto: AutoState;
@@ -162,7 +162,7 @@ export interface InvestigationSettings {
 }
 
 /** What a save sends: the server rejects fields it does not know, so the read-only count stays out. */
-export type InvestigationSettingsInput = Omit<InvestigationSettings, 'used_this_hour'>;
+type InvestigationSettingsInput = Omit<InvestigationSettings, 'used_this_hour'>;
 
 export const isActive = (status: ReportStatus | undefined) => status === 'queued' || status === 'investigating';
 
@@ -200,7 +200,7 @@ interface StepPage {
 }
 
 /** How many of the coordinator's steps a page of the process holds (the specialists' come with them). */
-export const stepPageSize = 200;
+const stepPageSize = 200;
 
 const fetchStepPage = (reportId: number, before: number) =>
   api<StepPage>(`/investigations/${reportId}/steps?limit=${stepPageSize}${before ? `&before=${before}` : ''}`);

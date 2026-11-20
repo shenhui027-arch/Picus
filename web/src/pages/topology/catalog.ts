@@ -2,12 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
 /** A default port of a component and what it serves (`query`, `http`, …); a hint, the node shows the port it really listens on. */
-export interface CatalogPort {
+interface CatalogPort {
   port: number;
   use: string;
 }
 
-export interface CatalogRole {
+interface CatalogRole {
   role: string;
   display: string;
   subtype: string;
@@ -26,7 +26,7 @@ export interface CatalogMetric {
 }
 
 /** One component family of the server's catalog (`GET /topology/catalog`), built in or added on site. */
-export interface CatalogFamily {
+interface CatalogFamily {
   family: string;
   display: string;
   kind: 'middleware' | 'collector' | 'tool';
@@ -42,7 +42,7 @@ export interface CatalogFamily {
 }
 
 /** What one subtype reads as: its family's words and icon, and its role when it is one. */
-export interface CatalogEntry {
+interface CatalogEntry {
   family: CatalogFamily;
   role?: CatalogRole;
 }

@@ -87,7 +87,7 @@ export interface TopoEdge {
   objects: string[] | null;
 }
 
-export interface Graph {
+interface Graph {
   nodes: TopoNode[] | null;
   edges: TopoEdge[] | null;
   total_nodes: number;
@@ -371,7 +371,7 @@ export interface OfflineItem {
   incidents: { id: number; title: string; severity: string; status: string }[] | null;
 }
 
-export interface OfflineList {
+interface OfflineList {
   items: OfflineItem[] | null;
   counts: Graph['offline'];
 }

@@ -4,14 +4,14 @@ import type { HomeChanges } from '../home/api';
 import type { Incident } from '../incidents/api';
 import type { Coded, NodeKind, NodeStatus } from '../topology/api';
 
-export interface DeviceDisk {
+interface DeviceDisk {
   mountpoint: string;
   device: string;
   fstype: string;
   total_bytes: number;
 }
 
-export interface DeviceInterface {
+interface DeviceInterface {
   name: string;
   mac: string;
   /** CIDR addresses. Go serializes an empty slice as null. */
@@ -102,7 +102,7 @@ export interface Device {
   metrics: DeviceMetrics | null;
 }
 
-export interface DeviceList {
+interface DeviceList {
   items: Device[];
   total: number;
   /** The server's clock; relative times are measured against it, not the browser's. */
@@ -174,7 +174,7 @@ export function useHostContainers(deviceId: number) {
   });
 }
 
-export interface EnrollmentToken {
+interface EnrollmentToken {
   id: number;
   token: string;
   expires_at: string;
@@ -236,9 +236,9 @@ export interface AssetRelation {
 }
 
 /** `not_in_topology`: discovery has no node for this machine yet, so nothing can be said to run on it. */
-export type AssetState = 'ok' | 'not_in_topology';
+type AssetState = 'ok' | 'not_in_topology';
 
-export interface HostWorkloads {
+interface HostWorkloads {
   state: AssetState;
   node: AssetNode | null;
   items: AssetRelation[] | null;
@@ -254,7 +254,7 @@ export interface RelatedIncident extends Incident {
 }
 
 /** Open incidents first, then the ones recovered or closed within `window_days`; `truncated` when not every incident was compared. */
-export interface RelatedIncidents {
+interface RelatedIncidents {
   state: AssetState;
   items: RelatedIncident[] | null;
   truncated: boolean;
@@ -295,7 +295,7 @@ export interface PeerEndpoint {
 /** "address:port", as the traces named it. */
 export const endpointText = ({ address, port }: PeerEndpoint) => (port > 0 ? `${address.includes(':') ? `[${address}]` : address}:${port}` : address);
 
-export interface MiddlewareList {
+interface MiddlewareList {
   items: MiddlewareInstance[] | null;
   total: number;
   now: string;
@@ -356,7 +356,7 @@ export function useMiddlewareInstance(id: number) {
   });
 }
 
-export interface ServiceEntry extends AssetNode {
+interface ServiceEntry extends AssetNode {
   namespace: string;
   environment: string;
 }

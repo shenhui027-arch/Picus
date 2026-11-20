@@ -39,7 +39,7 @@ function symbolLink(at: CodeAt, path: string, start: number, end: number, name: 
  * The file a pane is about: a source, the commit it was read at (what the graph is asked about), a
  * path, and the page's rev as written (a tag stays a tag in the links; '' takes the commit).
  */
-export interface CodeAt {
+interface CodeAt {
   repo: number;
   commit: string;
   rev: string;

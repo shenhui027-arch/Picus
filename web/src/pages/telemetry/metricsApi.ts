@@ -19,7 +19,7 @@ export interface RangeSeries {
   points: [number, number | null][];
 }
 
-export interface RangeResult {
+interface RangeResult {
   items: RangeSeries[];
   total: number;
   step: number;
@@ -32,7 +32,7 @@ export type MetricObject = 'host' | 'container' | 'pod' | 'process';
  * The panels for one kind of object, written for the metric names the source actually has (schema).
  * Their queries hold `$sel`, the matchers that pick the object; no items means the source has no such metrics.
  */
-export interface PanelSet {
+interface PanelSet {
   object: MetricObject;
   schema: string;
   /** Hosts only: the label that names a host, and the series to list the hosts from. */
@@ -49,7 +49,7 @@ export const panelsQuery = (object: MetricObject) => ({
   retry: false,
 });
 
-export interface Selector {
+interface Selector {
   label: string;
   value: string;
 }
@@ -123,9 +123,9 @@ export function seriesName(legend: string, labels: Record<string, string>): stri
 export const fetchHosts = (range: TimeRange, set: PanelSet) =>
   api<{ items: string[]; total: number }>(`/telemetry/metrics/label-values?${queryString(range, { label: set.host_label, match: set.host_metric })}`);
 
-export const fetchRange = (query: string, range: TimeRange) => api<RangeResult>(`/telemetry/metrics/query_range?${queryString(range, { query })}`);
+const fetchRange = (query: string, range: TimeRange) => api<RangeResult>(`/telemetry/metrics/query_range?${queryString(range, { query })}`);
 
-export interface InstantSample {
+interface InstantSample {
   labels: Record<string, string>;
   /** Unix milliseconds of the sample. */
   time: number;

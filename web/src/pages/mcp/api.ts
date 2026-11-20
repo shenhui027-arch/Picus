@@ -27,7 +27,7 @@ export interface McpServer {
   updated_at: string;
 }
 
-export interface McpServerList {
+interface McpServerList {
   items: McpServer[];
   total: number;
   stdio_allowed: boolean;
@@ -48,7 +48,7 @@ export interface McpTool {
   schema?: unknown;
 }
 
-export interface ServerInput {
+interface ServerInput {
   name: string;
   transport: Transport;
   url: string;
@@ -61,7 +61,7 @@ export interface ServerInput {
   enabled: boolean;
 }
 
-export interface Endpoint {
+interface Endpoint {
   url: string;
   tools: { name: string; description: string }[];
 }

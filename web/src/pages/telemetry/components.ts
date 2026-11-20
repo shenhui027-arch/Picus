@@ -3,7 +3,7 @@ import type { ServiceComponent } from './servicesApi';
 /** A component whose liveness check failed: never folded away. */
 export const componentAbnormal = (component: ServiceComponent) => component.liveness === 'down' || component.liveness === 'partial';
 
-export interface ComponentGroups {
+interface ComponentGroups {
   /** Failed liveness, pinned on top whatever else they are. */
   abnormal: ServiceComponent[];
   /** Everything else that is more than a part of a machine's own system. */

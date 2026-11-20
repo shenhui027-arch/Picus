@@ -92,7 +92,7 @@ export function useActionName(): (id: string) => string {
 }
 
 /** One argv as a person would type it: arguments with spaces or shell characters are single-quoted. */
-export function commandLine(argv: string[]): string {
+function commandLine(argv: string[]): string {
   return argv.map(arg => (arg === '' || /[\s'"\\$`*?;&|<>(){}[\]#~!]/.test(arg) ? `'${arg.replaceAll("'", `'\\''`)}'` : arg)).join(' ');
 }
 
@@ -108,7 +108,7 @@ export function useParamSummary(): (params: Record<string, string> | null | unde
  * A built-in step in one exact sentence. Its args are the behavior the Edge will apply (recursion, links, file
  * systems, what is removed), so each clause follows the arg rather than being assumed.
  */
-export function useBuiltinText(): (step: Step) => string {
+function useBuiltinText(): (step: Step) => string {
   const { t } = useTranslation('actions', { keyPrefix: 'builtin' });
   return ({ builtin = '', args = {} }) => {
     switch (builtin) {

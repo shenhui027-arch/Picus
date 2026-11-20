@@ -45,7 +45,7 @@ export function serviceCallsQuery(service: string, namespace = '', environment =
 export const serverCallsQuery = (name: string) => `sum by (client) (rate(traces_service_graph_request_total{server=${quoted(name)}}[5m]))`;
 
 /** One name the service graph knows an instance by, and the environment of its callers and its db.system when known. */
-export interface ServerTarget { name: string; environment?: string; system?: string }
+interface ServerTarget { name: string; environment?: string; system?: string }
 
 /** Requests into one instance, by caller: every name it goes by, each in its callers' environment. */
 export function instanceCallsQuery(targets: ServerTarget[]): string {

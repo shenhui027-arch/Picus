@@ -1,7 +1,7 @@
 import { api } from '../../lib/api';
 import { queryString, type TimeRange } from './common';
 
-export interface TraceSummary {
+interface TraceSummary {
   trace_id: string;
   root_service: string;
   root_name: string;
@@ -13,14 +13,14 @@ export interface TraceSummary {
   services: string[];
 }
 
-export interface TraceSearchResult {
+interface TraceSearchResult {
   items: TraceSummary[];
   total: number;
   /** The TraceQL the server actually sent to Tempo; the Grafana link reuses it. */
   query: string;
 }
 
-export interface TraceSearchFilter {
+interface TraceSearchFilter {
   service: string;
   status: string;
   minDurationMs: string;

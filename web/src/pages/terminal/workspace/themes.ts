@@ -9,7 +9,7 @@ import type { ITheme } from '@xterm/xterm';
  * The surrounding chrome (bars, panels) still uses the console's tokens.
  */
 
-export interface Scheme {
+interface Scheme {
   id: string;
   /** Light schemes get a dark-on-light treatment of the pane chrome. */
   light: boolean;

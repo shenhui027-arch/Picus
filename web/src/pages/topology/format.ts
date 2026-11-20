@@ -22,12 +22,12 @@ export function codeText(group: string, code: string, params?: Params): string {
 }
 
 /** A 0–1 ratio as a percentage, with more precision for small values. */
-export function formatRatio(ratio: number): string {
+function formatRatio(ratio: number): string {
   return formatNumber(ratio, { style: 'percent', maximumFractionDigits: ratio < 0.1 ? 2 : 1 });
 }
 
 /** Seconds as "380 ms" below one second, "2.4 s" above. */
-export function formatSeconds(seconds: number): string {
+function formatSeconds(seconds: number): string {
   return seconds < 1
     ? tt('unit.milliseconds', { value: formatNumber(seconds * 1000, { maximumFractionDigits: 0 }) })
     : tt('unit.seconds', { value: formatNumber(seconds, { maximumFractionDigits: 2 }) });

@@ -91,7 +91,7 @@ export function isPasswordChangeRequired(error: unknown): boolean {
 }
 
 /** Whether the server refused the call because there is no active session anymore. */
-export function isSessionExpired(error: unknown): boolean {
+function isSessionExpired(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401 && (error.code === 'auth.session_expired' || error.code === 'auth.required');
 }
 

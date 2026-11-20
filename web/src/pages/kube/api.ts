@@ -62,7 +62,7 @@ export interface Page<T> {
   fetched_at: string;
 }
 
-export interface Namespace {
+interface Namespace {
   name: string;
   phase: string;
   created_at: string;
@@ -76,9 +76,9 @@ export interface Condition {
   since?: string;
 }
 
-export type NodeStatus = 'ready' | 'not_ready' | 'unknown';
+type NodeStatus = 'ready' | 'not_ready' | 'unknown';
 
-export interface KubeNode {
+interface KubeNode {
   name: string;
   status: NodeStatus;
   unschedulable: boolean;
@@ -100,13 +100,13 @@ export interface KubeNode {
   created_at: string;
 }
 
-export interface Taint {
+interface Taint {
   key: string;
   value?: string;
   effect: string;
 }
 
-export interface NodeDetail extends KubeNode {
+interface NodeDetail extends KubeNode {
   conditions: Condition[] | null;
   taints: Taint[] | null;
   labels: Record<string, string> | null;
@@ -140,7 +140,7 @@ export interface Workload {
   created_at: string;
 }
 
-export interface WorkloadDetail extends Workload {
+interface WorkloadDetail extends Workload {
   selector: Record<string, string> | null;
   labels: Record<string, string> | null;
   strategy?: string;
@@ -212,7 +212,7 @@ export interface ServicePort {
   protocol: string;
 }
 
-export interface Service {
+interface Service {
   namespace: string;
   name: string;
   type: string;
@@ -226,7 +226,7 @@ export interface Service {
   created_at: string;
 }
 
-export interface IngressRule {
+interface IngressRule {
   host: string;
   path: string;
   path_type?: string;
@@ -234,7 +234,7 @@ export interface IngressRule {
   port: string;
 }
 
-export interface Ingress {
+interface Ingress {
   namespace: string;
   name: string;
   class: string;
@@ -291,7 +291,7 @@ export interface Overview {
   fetched_at: string;
 }
 
-export interface Logs {
+interface Logs {
   container: string;
   text: string;
   lines: number;
@@ -299,7 +299,7 @@ export interface Logs {
 }
 
 /** The fields of a device this page reads; `kube_api` is the address the Edge was started with (--kube-api), "" or absent when none. */
-export interface EdgeDevice {
+interface EdgeDevice {
   id: number;
   name: string;
   status: 'online' | 'offline';
@@ -347,7 +347,7 @@ function useView<T>(cluster: number, key: unknown[], path: string, enabled = tru
   });
 }
 
-export interface ListParams {
+interface ListParams {
   namespace?: string;
   q?: string;
   page?: number;

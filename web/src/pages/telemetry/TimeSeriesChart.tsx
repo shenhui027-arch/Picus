@@ -4,7 +4,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { formatTime, formatUnit, useSiteTimezone, type TimeRange } from './common';
 
-export interface ChartSeries {
+interface ChartSeries {
   name: string;
   /** [Unix milliseconds, value]; null draws a gap. */
   points: [number, number | null][];

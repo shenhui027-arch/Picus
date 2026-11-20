@@ -78,7 +78,7 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
   );
 }
 
-export interface FindingsTabProps {
+interface FindingsTabProps {
   head: ReactNode;
   devices: OverviewDevice[];
   status: FindingStatus | 'all';

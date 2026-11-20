@@ -81,7 +81,7 @@ export interface Result {
   readings: Reading[];
 }
 
-export interface RunDetail {
+interface RunDetail {
   run: Run;
   task_name: string;
   previous_run_id: number | null;
@@ -99,7 +99,7 @@ export interface TaskInput {
 /** The run has not finished yet: poll it. */
 export const active = (run: Run | null | undefined) => !!run && (run.status === 'queued' || run.status === 'running');
 
-export const toInput = (task: Task): TaskInput => ({ name: task.name, checks: task.checks, device_ids: task.device_ids, interval_minutes: task.interval_minutes, enabled: task.enabled });
+const toInput = (task: Task): TaskInput => ({ name: task.name, checks: task.checks, device_ids: task.device_ids, interval_minutes: task.interval_minutes, enabled: task.enabled });
 
 const tasksKey = ['inspections', 'tasks'];
 

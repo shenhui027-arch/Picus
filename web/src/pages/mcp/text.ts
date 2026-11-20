@@ -4,7 +4,7 @@ export function summaryOf(text: string): string {
   return line.length > 140 ? `${line.slice(0, 140)}…` : line;
 }
 
-export interface Param {
+interface Param {
   name: string;
   type: string;
   required: boolean;

@@ -4,7 +4,7 @@ import { TermHighlighted } from './common';
 import { MarkdownView } from './MarkdownView';
 
 /** Where to bring into view: a heading of a Markdown body (-1 = the top) or a block of a plain-text body. */
-export interface BodyTarget {
+interface BodyTarget {
   section: number;
   ordinal: number;
 }

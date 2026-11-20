@@ -108,7 +108,7 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
 }
 
 /** Answers the question of reply `messageId`; stable across renders, the rows are memoized. */
-export type AnswerQuestion = (messageId: number, optionId: string, label: string) => void;
+type AnswerQuestion = (messageId: number, optionId: string, label: string) => void;
 
 // The card stands for the call that asked; a failed call stays a row, the model was told why.
 const isAsk = (step: { kind: string; name: string; status: string }) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';

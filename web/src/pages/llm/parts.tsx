@@ -4,7 +4,7 @@ import { formatTokens, fullTokens, outputPresets, readTokens, tokenInput, tokenP
 import { Button, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../../ui';
 import { capabilities, type Capability, type InputLimitSource, type PrefixCheck, type Provider } from './api';
 
-export type ProviderStatus = 'untested' | 'ok' | 'failed' | 'disabled';
+type ProviderStatus = 'untested' | 'ok' | 'failed' | 'disabled';
 
 export function statusOf(provider: Provider): ProviderStatus {
   if (!provider.enabled) return 'disabled';

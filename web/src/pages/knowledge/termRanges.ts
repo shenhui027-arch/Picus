@@ -53,7 +53,7 @@ function startsWord(text: string, at: number): boolean {
 }
 
 /** Half-open [start, end) UTF-16 ranges of `text` that match any of `terms` (already folded), merged. */
-export function findTermRanges(text: string, terms: string[]): [number, number][] {
+function findTermRanges(text: string, terms: string[]): [number, number][] {
   const folded = fold(text);
   const ranges: [number, number][] = [];
   for (const term of terms) {

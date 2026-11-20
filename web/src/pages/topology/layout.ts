@@ -84,7 +84,7 @@ const HCOL = NODE_W + 22;
 const HROW = NODE_H + 22;
 const BOX_PAD = 18;
 /** The frame's header, where the machine's name sits. */
-export const BOX_HEAD = 48;
+const BOX_HEAD = 48;
 /** Between two frames: the room bundles cross. */
 const BOX_GAP = 104;
 /** A band's top, where its layer's name sits, and its bottom. */
@@ -92,7 +92,6 @@ export const LANE_TOP = 30;
 const LANE_BOTTOM = 14;
 const LANE_GAP = 8;
 /** Looking at one machine: the chips of the others, in a strip above its frame. */
-export const PEER_W = NODE_W;
 export const PEER_H = 44;
 const PEER_GAP = 72;
 /** Below a row of frames: the tracks of bundles between frames that are not neighbours. */
@@ -622,7 +621,7 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       const near = links.filter(link => link.source === key || link.target === key).flatMap(link => (link.source === key ? link.inner?.[1] : link.inner?.[0]) ?? []);
       return { key, want: near.length ? near.reduce((sum, end) => sum + across_(end), 0) / near.length : 0 };
     }).sort((a, b) => a.want - b.want || compare(a.key, b.key));
-    const placed = placeRow(wants.map(item => item.want - PEER_W / 2), PEER_W + 20);
+    const placed = placeRow(wants.map(item => item.want - NODE_W / 2), NODE_W + 20);
     wants.forEach((item, index) => positions.set(item.key, { x: Math.round(placed[index]), y: -PEER_H - PEER_GAP }));
   }
 
@@ -631,7 +630,7 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   const paths = new Map<string, EdgePath>();
   const nodeSide = (key: string, side: 'l' | 'r'): End => {
     const at = positions.get(key) ?? { x: 0, y: 0 };
-    const width = isPeer.has(key) ? PEER_W : NODE_W;
+    const width = NODE_W;
     const height = isPeer.has(key) ? PEER_H : NODE_H;
     return side === 'l' ? { point: { x: at.x, y: at.y + height / 2 }, dir: { x: 1, y: 0 } } : { point: { x: at.x + width, y: at.y + height / 2 }, dir: { x: -1, y: 0 } };
   };
@@ -699,7 +698,7 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
     const key = index === 0 ? link.source : link.target;
     const near = link.inner?.[index] ?? [];
     const chip = positions.get(index === 0 ? link.target : link.source);
-    const want = near.length ? near.reduce((sum, end) => sum + across_(end), 0) / near.length : (chip?.x ?? 0) + PEER_W / 2;
+    const want = near.length ? near.reduce((sum, end) => sum + across_(end), 0) / near.length : (chip?.x ?? 0) + NODE_W / 2;
     const list = tops.get(key) ?? [];
     list.push({ link, end: index as 0 | 1, want });
     tops.set(key, list);
@@ -712,7 +711,7 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       const x = frame ? Math.max(frame.x + 16, Math.min(frame.x + frame.width - 16, placed[index])) : placed[index];
       const box = { x, y: frame ? frame.y : (positions.get(key)?.y ?? 0) };
       const chip = positions.get(item.end === 0 ? item.link.target : item.link.source)!;
-      const top = { x: chip.x + PEER_W / 2, y: chip.y + PEER_H };
+      const top = { x: chip.x + NODE_W / 2, y: chip.y + PEER_H };
       const ends = item.end === 0 ? [box, top] : [top, box];
       const into = (point: Placed) => (point === box ? { x: 0, y: 1 } : { x: 0, y: -1 });
       finish(item.link, ends, { x: -into(ends[0]).x, y: -into(ends[0]).y }, into(ends[1]), { x: (box.x + top.x) / 2, y: (box.y + top.y) / 2 }, 'curve');
@@ -883,7 +882,7 @@ function components(keys: string[], out: Map<string, FlowLink[]>): Map<string, n
  * that only things depend on and that depends on nothing (a database, a queue, a third-party API)
  * moves to the last column, so the stores line up on the right.
  */
-export function columnsOf(keys: string[], links: FlowLink[]): { column: Map<string, number>; back: Set<string> } {
+function columnsOf(keys: string[], links: FlowLink[]): { column: Map<string, number>; back: Set<string> } {
   const out = new Map<string, FlowLink[]>(keys.map(key => [key, []]));
   const callers = new Map<string, number>(keys.map(key => [key, 0]));
   for (const link of links) {
@@ -1129,11 +1128,4 @@ export function routePath(points: Placed[]): { line: string; arrow: string } {
   }
   const arrow = `M${round(end.x)},${round(end.y)}L${round(base.x)},${round(end.y - ARROW / 2)}L${round(base.x)},${round(end.y + ARROW / 2)}Z`;
   return { line, arrow };
-}
-
-/** Which sides an edge leaves and enters by: bottom → top between rows, side to side within one. */
-export function edgeHandles(from: Placed, to: Placed): { sourceHandle: string; targetHandle: string } {
-  if (from.y + NODE_H <= to.y) return { sourceHandle: 'bottom-source', targetHandle: 'top-target' };
-  if (to.y + NODE_H <= from.y) return { sourceHandle: 'top-source', targetHandle: 'bottom-target' };
-  return from.x <= to.x ? { sourceHandle: 'right-source', targetHandle: 'left-target' } : { sourceHandle: 'left-source', targetHandle: 'right-target' };
 }

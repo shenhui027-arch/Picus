@@ -22,7 +22,7 @@ export interface PageSubject {
   tooLong?: boolean;
 }
 
-export interface DockState {
+interface DockState {
   open: boolean;
   /** The object a message would carry: the one a quick question named, else the page's; null once removed. */
   subject: PageSubject | null;

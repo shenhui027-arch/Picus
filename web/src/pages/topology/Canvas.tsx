@@ -18,7 +18,7 @@ import { buildHostView, type BundleMember, type HostBox } from './hosts';
 import { useCatalog } from './catalog';
 import { iconOf, layerAccent } from './icons';
 import { goneState, layerOrder, severity } from './labels';
-import { columnsFor, LANE_TOP, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, PEER_W, routePath, SHARED, type Band, type HostLink, type Layout, type Placed } from './layout';
+import { columnsFor, LANE_TOP, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, routePath, SHARED, type Band, type HostLink, type Layout, type Placed } from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
 import { buildView, type DrawnEdge, type ViewMode } from './view';
 
@@ -705,7 +705,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const links = drawn.filter(edge => edge.source === peer.key || edge.target === peer.key).reduce((sum, edge) => sum + (members.get(edge.id)?.length ?? 0), 0);
       keep(`${nodeLook(host, now)}|${status}|${links}`, {
         id: peer.key, type: 'peer', position, data: { host, status, links },
-        selectable: false, focusable: false, width: PEER_W, height: PEER_H, zIndex: nodeZ,
+        selectable: false, focusable: false, width: NODE_W, height: PEER_H, zIndex: nodeZ,
       });
     }
     for (const { layer, x, y } of layout.labels) {
@@ -945,7 +945,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
   const placeOf = (key: string): { x: number; y: number; w: number; h: number } | undefined => {
     const position = layout.positions.get(key);
     const chip = key.startsWith('peer-');
-    if (position) return { ...position, w: chip ? PEER_W : NODE_W, h: chip ? PEER_H : NODE_H };
+    if (position) return { ...position, w: NODE_W, h: chip ? PEER_H : NODE_H };
     const frame = layout.frames?.find(item => item.key === key);
     return frame && { x: frame.x, y: frame.y, w: Math.min(frame.width, 320), h: 44 };
   };

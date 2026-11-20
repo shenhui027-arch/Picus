@@ -14,11 +14,11 @@ export interface User {
 }
 
 /** What the login page may show before anyone has signed in. */
-export interface PublicInfo {
+interface PublicInfo {
   site: { name: string };
 }
 
-export interface SystemInfo {
+interface SystemInfo {
   name: string;
   version: string;
   site: { name: string; timezone: string };
