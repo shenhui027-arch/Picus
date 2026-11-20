@@ -18,6 +18,8 @@ import (
 	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
+	"picus/internal/alertmanager"
+	"picus/internal/alertpush"
 	"picus/internal/alertrules"
 	"picus/internal/assets"
 	"picus/internal/assistant"
@@ -133,6 +135,9 @@ func run(log *slog.Logger, path string) error {
 	if err := sources.Load(ctx); err != nil {
 		return err
 	}
+	amClient := alertmanager.New(sources, cfg.Alerting.Peers)
+	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
+	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
 	telemetryModule.UseSources(sources)
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
@@ -375,6 +380,7 @@ func run(log *slog.Logger, path string) error {
 			}
 		}
 	}()
+	go alertPusher.Run(ctx)
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)

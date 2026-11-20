@@ -36,11 +36,16 @@ type NewIncident struct {
 	// Quiet keeps the creation off the notification channels (Change.Quiet); the incident is
 	// otherwise like any other.
 	Quiet bool
+	// Alert sends this detected alert to Alertmanager before starting the incident's alert cycle.
+	Alert bool
+	// AlertName is the alertname label sent to Alertmanager.
+	AlertName string
 }
 
-// Open creates the incident and its alert cycle inside tx and runs the change hooks. When an incident with
-// the same group key is still open, that one is returned instead. Either way the timeline gets the
-// caller's code and parameters, or a TimelineCreated entry if no code was supplied.
+// Open creates the incident inside tx. It starts its alert cycle and runs the change hooks at once
+// unless a configured Alertmanager must route the local alert first. When an incident with the same
+// group key is still open, that one is returned instead. Either way the timeline gets the caller's
+// code and parameters, or a TimelineCreated entry if no code was supplied.
 func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident, error) {
 	// The caller already holds a connection: leave topology relations unknown.
 	f := fuser{cfg: s.fusion}
@@ -78,6 +83,21 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if inc, err = getIncident(ctx, tx, id); err != nil {
 		return Incident{}, err
 	}
+	if in.Alert {
+		direct := s.amConfigured == nil || !s.amConfigured()
+		if err := recordLocalAlert(ctx, tx, id, in, inc.StartedAt, direct); err != nil {
+			return Incident{}, err
+		}
+		if !direct {
+			if s.amKick != nil {
+				s.amKick()
+			}
+			return inc, nil
+		}
+		if err := addTimeline(ctx, tx, id, "system", "", TimelineAlertDirect, map[string]any{"reason": DirectNotConfigured}, ""); err != nil {
+			return Incident{}, err
+		}
+	}
 	changes, err := s.recordCycleTriggers(ctx, tx, id, Incident{}, 1, in.Quiet,
 		[]Change{{Kind: ChangeCreated, Incident: inc, Quiet: in.Quiet}})
 	if err != nil {
@@ -102,6 +122,9 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, code s
 		return err
 	}
 	if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
+		return err
+	}
+	if err := s.endLocalAlerts(ctx, tx, id, false); err != nil {
 		return err
 	}
 	if err := s.startCycleResolution(ctx, tx, id, quiet); err != nil {

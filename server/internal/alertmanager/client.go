@@ -1,0 +1,243 @@
+// Package alertmanager talks to the Alertmanager v2 API: it posts the alerts Picus detects itself
+// and reads back what Alertmanager did with them. The address and credentials are the Alertmanager
+// data source's (datasources), followed by the cluster peers of alerting.alertmanager_peers.
+package alertmanager
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"picus/internal/config"
+	"picus/internal/httpapi"
+)
+
+// Sources is the part of datasources.Reader the client needs.
+type Sources interface {
+	Source(name string) config.Component
+}
+
+// ErrNotConfigured is returned by every call while no Alertmanager address is set.
+var ErrNotConfigured = errors.New("alertmanager not configured")
+
+// Client is safe for concurrent use. It reads the data source on every call, so a change saved in
+// the console takes effect at once.
+type Client struct {
+	sources Sources
+	peers   []string
+	http    *http.Client
+}
+
+// requestTimeout bounds one call to one address.
+const requestTimeout = 10 * time.Second
+
+func New(sources Sources, peers []string) *Client {
+	return &Client{sources: sources, peers: peers, http: &http.Client{CheckRedirect: httpapi.NoRedirect}}
+}
+
+// Address is one Alertmanager to call: its base URL (no trailing slash) and Authorization header.
+type Address struct {
+	URL        string
+	AuthHeader string
+}
+
+// Addresses lists the data source address first, then each peer with the data source's
+// Authorization header; nil when the data source has no URL (peers alone do not count).
+func (c *Client) Addresses() []Address {
+	source := c.sources.Source("Alertmanager")
+	base := strings.TrimRight(source.URL, "/")
+	if base == "" {
+		return nil
+	}
+	addresses := make([]Address, 0, 1+len(c.peers))
+	addresses = append(addresses, Address{URL: base, AuthHeader: source.AuthHeader})
+	for _, peer := range c.peers {
+		addresses = append(addresses, Address{URL: strings.TrimRight(peer, "/"), AuthHeader: source.AuthHeader})
+	}
+	return addresses
+}
+
+// Configured reports whether an Alertmanager address is set.
+func (c *Client) Configured() bool { return len(c.Addresses()) > 0 }
+
+// Alert is one alert as POST /api/v2/alerts takes it.
+type Alert struct {
+	Labels       map[string]string `json:"labels"`
+	Annotations  map[string]string `json:"annotations,omitempty"`
+	StartsAt     time.Time         `json:"startsAt"`
+	EndsAt       time.Time         `json:"endsAt"`
+	GeneratorURL string            `json:"generatorURL,omitempty"`
+}
+
+// PostAlerts posts the alerts to every address, concurrently. It returns one error per address
+// that did not answer 200, in the order of Addresses, each naming the address (redacted of any
+// userinfo); nil when all accepted. An empty alerts slice posts nothing. ErrNotConfigured when no
+// address is set.
+func (c *Client) PostAlerts(ctx context.Context, alerts []Alert) error {
+	addresses := c.Addresses()
+	if len(addresses) == 0 {
+		return ErrNotConfigured
+	}
+	if len(alerts) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(alerts)
+	if err != nil {
+		return err
+	}
+
+	post := func(address Address) error {
+		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, address.URL+"/api/v2/alerts", bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if address.AuthHeader != "" {
+			req.Header.Set("Authorization", address.AuthHeader)
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		return nil
+	}
+
+	errs := make([]error, len(addresses))
+	var wg sync.WaitGroup
+	for i, address := range addresses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := post(address); err != nil {
+				if urlErr, ok := err.(*url.Error); ok {
+					err = urlErr.Err
+				}
+				errs[i] = fmt.Errorf("%s: %w", redactURL(address.URL), err)
+			}
+		}()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// AlertState is how Alertmanager holds one alert: State "active", "suppressed" or "unprocessed",
+// with the silences and inhibiting alerts that suppress it.
+type AlertState struct {
+	Fingerprint string            `json:"fingerprint"`
+	Labels      map[string]string `json:"labels"`
+	StartsAt    time.Time         `json:"startsAt"`
+	EndsAt      time.Time         `json:"endsAt"`
+	State       string            `json:"state"`
+	SilencedBy  []string          `json:"silencedBy"`
+	InhibitedBy []string          `json:"inhibitedBy"`
+}
+
+// Matcher is one label matcher of the v2 API.
+type Matcher struct {
+	Name    string `json:"name"`
+	Value   string `json:"value"`
+	IsRegex bool   `json:"isRegex"`
+	IsEqual bool   `json:"isEqual"`
+}
+
+// Alerts lists the alerts Alertmanager holds (active, silenced and inhibited) that match every
+// matcher, asking the addresses in order until one answers.
+func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, error) {
+	addresses := c.Addresses()
+	if len(addresses) == 0 {
+		return nil, ErrNotConfigured
+	}
+	query := url.Values{
+		"active": {"true"}, "silenced": {"true"}, "inhibited": {"true"}, "unprocessed": {"true"},
+	}
+	for _, matcher := range matchers {
+		op := "="
+		switch {
+		case matcher.IsRegex && matcher.IsEqual:
+			op = "=~"
+		case matcher.IsRegex:
+			op = "!~"
+		case !matcher.IsEqual:
+			op = "!="
+		}
+		query.Add("filter", matcher.Name+op+strconv.Quote(matcher.Value))
+	}
+	endpoint := "/api/v2/alerts?" + query.Encode()
+
+	get := func(address Address) ([]AlertState, error) {
+		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address.URL+endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		if address.AuthHeader != "" {
+			req.Header.Set("Authorization", address.AuthHeader)
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		var body []struct {
+			AlertState
+			Status struct {
+				State       string   `json:"state"`
+				SilencedBy  []string `json:"silencedBy"`
+				InhibitedBy []string `json:"inhibitedBy"`
+			} `json:"status"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		alerts := make([]AlertState, 0, len(body))
+		for _, item := range body {
+			alert := item.AlertState
+			alert.State, alert.SilencedBy, alert.InhibitedBy = item.Status.State, item.Status.SilencedBy, item.Status.InhibitedBy
+			alerts = append(alerts, alert)
+		}
+		return alerts, nil
+	}
+
+	var errs []error
+	for _, address := range addresses {
+		alerts, err := get(address)
+		if err == nil {
+			return alerts, nil
+		}
+		if urlErr, ok := err.(*url.Error); ok {
+			err = urlErr.Err
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", redactURL(address.URL), err))
+	}
+	return nil, errors.Join(errs...)
+}
+
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
+}

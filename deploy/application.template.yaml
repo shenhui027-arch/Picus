@@ -95,6 +95,17 @@ notifications:
   # 告警恢复后保持稳定多久才标记为已修复。窗口内再次触发会继续累计本轮次数，必须大于 0。
   resolve_stability_window: 10m
 
+alerting:
+  # Picus 自己检测出的告警（主机安全、异常重启）推给 Alertmanager，经同一个 webhook 回到 Picus，
+  # 所以 Alertmanager 里的静默、抑制、路由对它们同样生效。没配 Alertmanager 或推送失败时直接生成事件，
+  # 并继续重试推送。
+  # Alertmanager 集群的其他成员；datasources.alertmanager.url 是第一个，每条告警都推给全部成员。
+  alertmanager_peers: []
+  # 告警持续期间多久重推一次；每次推送声明 4 个间隔后结束，不依赖 Alertmanager 的 resolve_timeout。
+  resend_interval: 1m
+  # 推送后等 webhook 送回的时限；超时且没被静默或抑制的，直接生成事件。
+  route_timeout: 2m
+
 investigation:
   # 调查结束后过程步骤保留多少天（报告和依据、候选指向的调用保留）。
   process_retention_days: 90

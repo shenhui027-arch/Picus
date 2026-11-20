@@ -237,7 +237,14 @@ func (s *Service) writeDetail(w http.ResponseWriter, r *http.Request, id int64) 
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"incident": inc, "timeline": timeline, "group": group, "alerts": alerts})
+	route, err := s.LocalRoute(r.Context(), id)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"incident": inc, "timeline": timeline, "group": group, "alerts": alerts, "alert_route": route,
+	})
 }
 
 func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User, action string) {

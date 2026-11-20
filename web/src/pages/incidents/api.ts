@@ -116,12 +116,25 @@ export interface IncidentAlert {
   runbook_url?: string;
 }
 
+/** How an alert Picus detected itself went through Alertmanager; null for every other incident. */
+export interface AlertRoute {
+  state: 'pending' | 'routed' | 'direct' | 'suppressed' | 'dropped';
+  /** For `direct`: not_configured, push_failed or not_routed_back. */
+  reason: string;
+  suppressed_by: string[];
+  routed_at: string | null;
+  accepted_at: string | null;
+  push_error: string;
+  fingerprint: string;
+}
+
 interface IncidentDetail {
   incident: Incident;
   timeline: TimelineEntry[];
   group: IncidentGroup | null;
   /** Firing first, newest first; absent from a server older than this field. */
   alerts?: IncidentAlert[];
+  alert_route?: AlertRoute | null;
 }
 
 export type IncidentAction = 'acknowledge' | 'resolve' | 'close';

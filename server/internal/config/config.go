@@ -40,6 +40,7 @@ type Config struct {
 	Terminal      Terminal      `yaml:"terminal"`
 	Investigation Investigation `yaml:"investigation"`
 	Notifications Notifications `yaml:"notifications"`
+	Alerting      Alerting      `yaml:"alerting"`
 	Fusion        Fusion        `yaml:"fusion"`
 	Agent         Agent         `yaml:"agent"`
 	Skills        Skills        `yaml:"skills"`
@@ -447,6 +448,7 @@ func Defaults() Config {
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute},
+		Alerting:      defaultAlerting(),
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
@@ -610,6 +612,7 @@ func (c *Config) finish() error {
 	var errs []string
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	c.Catalog.check(bad)
+	c.Alerting.check(bad)
 	if !path.IsAbs(c.Skills.BuiltinDir) {
 		bad("skills.builtin_dir 应为非空的绝对路径：%q", c.Skills.BuiltinDir)
 	}

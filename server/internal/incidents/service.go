@@ -23,6 +23,8 @@ type Service struct {
 	log          *slog.Logger
 	hooks        []Hook
 	regroupHooks []Hook
+	amConfigured func() bool
+	amKick       func()
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *slog.Logger) *Service {
@@ -55,9 +57,21 @@ func (e conflictError) Error() string { return e.text }
 // ingest applies one Alertmanager notification. Each group key commits on its own, so a failure
 // leaves earlier groups applied; Alertmanager retries the whole body and the repeats are no-ops.
 func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
-	if len(payload.Alerts) == 0 {
+	var local, external []webhookAlert
+	for _, alert := range payload.Alerts {
+		if _, ok := alert.Labels[LabelPicusKey]; ok {
+			local = append(local, alert)
+		} else {
+			external = append(external, alert)
+		}
+	}
+	if err := s.routeBack(ctx, local); err != nil {
+		return err
+	}
+	if len(external) == 0 {
 		return nil
 	}
+	payload.Alerts = external
 	// The topology is read before any transaction: reading it borrows another connection, which must
 	// not happen while this one holds the fault groups' lock. Even a body of recoveries only may open
 	// an incident (a recovery that overtook its firing), so it is always read.
@@ -409,6 +423,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
 				return err
 			}
+			if err := s.endLocalAlerts(ctx, tx, id, true); err != nil {
+				return err
+			}
 			if err := s.startCycleResolution(ctx, tx, id, false); err != nil {
 				return err
 			}
@@ -421,6 +438,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				return err
 			}
 			if err := setStatus(ctx, tx, id, StatusClosed); err != nil {
+				return err
+			}
+			if err := s.endLocalAlerts(ctx, tx, id, true); err != nil {
 				return err
 			}
 			if err := closeCycle(ctx, tx, id); err != nil {
