@@ -59,11 +59,18 @@ type Tool struct {
 	// on every turn. A run playing either role without being listed here sees only the Brief and
 	// loads the tool with load_tools when it needs it; a run playing no role gets every tool in full.
 	Resident []string
-	// ReadOnly says a call only reads and needs no other call of the same turn, so it may run at the
-	// same time as them. The calls of a turn that are all read-only run together (at most
-	// Engine.SetToolConcurrency at once); a single other call makes the whole turn run one by one, in
-	// order. Unset, the safe default, means one by one.
+	// ReadOnly says a call only reads and may run alongside other calls. Mark dependencies on
+	// state from other calls of the same turn with TurnState. The calls of a turn that are all
+	// read-only run together (at most Engine.SetToolConcurrency at once); a single other call
+	// makes the whole turn run one by one, in order. Unset, the safe default, means one by one.
 	ReadOnly bool
+	// TurnState is how a call relates to what the run keeps for its later calls and no check of the
+	// engine sees: TurnStateSets for a call that sets it (load_skill marks a skill loaded for the run),
+	// TurnStateNeeds for one that reads it (run_skill_tool needs its skill loaded). For the engine
+	// only; the model never sees it. In a turn whose calls run at the same time, the calls that need
+	// it start once every call that sets it has finished, whatever their order in the turn; the other
+	// calls do not wait. "" is a call that neither sets nor needs any of it.
+	TurnState TurnState
 	// FilesApproval says a call only files a request that waits on a person's approval (an action, an
 	// external write): its step records whether one was filed (Step.Approval), so people see it.
 	FilesApproval bool
@@ -79,6 +86,14 @@ type Tool struct {
 	// source down, nothing found) and any other error for the unexpected.
 	Run func(ctx context.Context, user auth.User, args json.RawMessage) (ToolResult, error)
 }
+
+// TurnState is Tool.TurnState.
+type TurnState string
+
+const (
+	TurnStateSets  TurnState = "sets"
+	TurnStateNeeds TurnState = "needs"
+)
 
 // CapabilityKnowledge marks the tools that read the knowledge base.
 const CapabilityKnowledge = "knowledge"

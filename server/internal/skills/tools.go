@@ -120,6 +120,7 @@ func skillTools(c catalog, states map[string]state, run func(context.Context, au
 		MinRole:     "viewer",
 		Source:      "skill",
 		ReadOnly:    true,
+		TurnState:   agent.TurnStateSets,
 		Run:         run,
 	}
 	return []agent.Tool{tool}, note.String()

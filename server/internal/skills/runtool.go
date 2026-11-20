@@ -83,6 +83,7 @@ func runSkillToolDefinition(resident []string, run func(context.Context, auth.Us
 		Source:      "skill",
 		MinRole:     "viewer",
 		ReadOnly:    true,
+		TurnState:   agent.TurnStateNeeds,
 		Resident:    resident,
 		Brief:       "调用已加载技能自带的只读工具，在目标主机上查询组件的实时状态。",
 		Description: "调用技能自带的只读工具：由目标主机上的 Edge 执行一条只读命令或脚本，返回输出。用来查指标和日志给不了的信息（例如消费组明细、当前会话、复制状态）。何时用：先用 load_skill 加载技能，它的返回里列出了自带工具和参数；指标能回答的问题先查指标。参数：skill 是技能名，tool 是工具名，host 是设备名或主机名（组件所在的主机），args 是工具的参数；组件跑在容器里时用 container 指定容器名；一台主机上同类组件有多个连接时用 connection 指定连接名。地址和凭据由主机上的配置提供，不要在参数里给。",

@@ -50,7 +50,8 @@ func TestForWorkflowRendersCallableToolsAndGaps(t *testing.T) {
 		t.Fatalf("tools = %+v, want one attachment tool", skill.Tools)
 	}
 	tool := skill.Tools[0]
-	if tool.Name != "read_skill_file" || !tool.ReadOnly || tool.MinRole != "viewer" || tool.Source != "skill" || tool.Resident != nil {
+	if tool.Name != "read_skill_file" || !tool.ReadOnly || tool.TurnState != "" ||
+		tool.MinRole != "viewer" || tool.Source != "skill" || tool.Resident != nil {
 		t.Fatalf("attachment tool = %+v", tool)
 	}
 	_, attachmentHint, _ := strings.Cut(skill.Text, "（需要时用 ")
