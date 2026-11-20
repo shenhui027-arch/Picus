@@ -85,6 +85,13 @@
       }
     },
     "assignee": "Assignee",
+    "route": {
+      "pending": "Awaiting Alertmanager",
+      "suppressed": "Silenced in Alertmanager",
+      "direct": "Not via Alertmanager",
+      "pendingTip": "Posted to Alertmanager; notified and investigated once it is routed back",
+      "suppressedTip": "Held by {{count}} silence(s) or inhibition(s); notified and investigated once they end"
+    },
     "timeline": {
       "title": "Timeline",
       "count_one": "{{count}} entry",
@@ -113,7 +120,15 @@
         "restart_recovered": "The object is running again, incident resolved automatically",
         "restart_deleted": "The object was deleted, incident resolved automatically",
         "restart_stable": "The object has run stably for {{duration}}, incident resolved automatically",
-        "inspection_result": "Inspection task \"{{task}}\": {{device}} {{check}} {{status}}"
+        "inspection_result": "Inspection task \"{{task}}\": {{device}} {{check}} {{status}}",
+        "alert_routed": "Routed back by Alertmanager",
+        "alert_direct": "Raised without Alertmanager ({{reason}})",
+        "alert_suppressed": "Silenced or inhibited in Alertmanager: no notification or investigation for now"
+      },
+      "direct": {
+        "not_configured": "no Alertmanager is configured",
+        "push_failed": "posting to Alertmanager failed",
+        "not_routed_back": "Alertmanager did not route it back in time"
       },
       "restart": {
         "cause": {

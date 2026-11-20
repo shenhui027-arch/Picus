@@ -64,10 +64,13 @@ func (m *Module) raise(ctx context.Context, tx pgx.Tx, r Record) error {
 		}
 	}
 	in := incidentFor(r, loop, count, m.opts.Config.LoopWindow, m.opts.Location)
+	in.Alert = true
+	in.AlertName = "AbnormalRestart"
 	kind, cfg := "single", m.opts.Config.Single
 	in.GroupKey = fmt.Sprintf("restarts:%d", r.ID)
 	if loop {
 		kind, cfg = "loop", m.opts.Config.Loop
+		in.AlertName = "RestartLoop"
 		in.GroupKey = group
 		if group == "" {
 			in.GroupKey = fmt.Sprintf("restarts:loop:%s:%d", r.ObjectKey, r.ID)

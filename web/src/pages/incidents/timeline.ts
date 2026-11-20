@@ -14,6 +14,7 @@ const prepare: Record<string, (params: Params, t: TFunction<'incidents'>) => Par
     return { ...params, cause, down: params.down || t('detail.timeline.restart.unknownTime'), up: params.up || t('detail.timeline.restart.notUp') };
   },
   restart_stable: params => ({ ...params, duration: formatDuration(Number(params.minutes ?? 0) * 60_000) }),
+  alert_direct: (params, t) => ({ ...params, reason: t(`detail.timeline.direct.${String(params.reason ?? '')}`, { defaultValue: String(params.reason ?? '') }) }),
 };
 
 /** A timeline line in the reader's language: the platform's line from its code, followed by what was

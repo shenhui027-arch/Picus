@@ -12,7 +12,7 @@ import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { AlertsPanel, IncidentBrief } from './AlertList';
-import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
+import { useIncident, useIncidentAction, type AlertRoute, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { FlappingBadge, GroupPanel, JoinGroup } from './group';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
@@ -71,6 +71,24 @@ function BackLink() {
     <Link to="/incidents" className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg">
       <ChevronLeft size={14} aria-hidden />{t('detail.back')}
     </Link>
+  );
+}
+
+/**
+ * Where an alert Picus detected itself stands with Alertmanager, shown only while it says something:
+ * held for routing, held by a silence or inhibition, or raised without Alertmanager.
+ */
+function RouteBadge({ route }: { route: AlertRoute }) {
+  const { t } = useTranslation('incidents');
+  if (route.state === 'routed' || route.state === 'dropped') return null;
+  const tone: Tone = route.state === 'direct' ? 'warn' : 'neutral';
+  const tip = route.state === 'direct'
+    ? t(`detail.timeline.direct.${route.reason}`, { defaultValue: route.reason })
+    : route.state === 'suppressed' ? t('detail.route.suppressedTip', { count: route.suppressed_by.length }) : t('detail.route.pendingTip');
+  return (
+    <Tooltip content={route.push_error ? `${tip} · ${route.push_error}` : tip}>
+      <span tabIndex={0} className="inline-flex rounded-full outline-offset-2"><StatusPill tone={tone}>{t(`detail.route.${route.state}`)}</StatusPill></span>
+    </Tooltip>
   );
 }
 
@@ -204,6 +222,7 @@ export function IncidentDetailPage() {
           <IncidentStatusPill status={incident.status} />
           <span className="text-muted">#{incident.id}</span>
           {self && <FlappingBadge member={self} />}
+          {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
           {incident.object
             ? <span className="font-mono text-xs text-muted">{incident.rule} · {incident.object}</span>
             : incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>}

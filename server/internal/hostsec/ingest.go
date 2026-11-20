@@ -267,6 +267,8 @@ func (m *Module) syncIncident(ctx context.Context, tx pgx.Tx, d devices.Device, 
 			Description: description.String(),
 			Severity:    severity,
 			Quiet:       quiet,
+			Alert:       true,
+			AlertName:   rule.ID,
 			Labels: map[string]string{
 				"source": "host_security", "host": d.Name, "device_id": deviceID,
 				"host_security_rule": rule.ID, "host_security_category": rule.Category, "host_security_level": highest,

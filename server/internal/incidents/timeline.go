@@ -34,6 +34,7 @@ var builtinTimelineCodes = [...]string{
 	TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
 	TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineClosed,
 	TimelineGroupRemoved, TimelineGroupMoved, TimelineGroupPrimary, TimelineGroupAttached,
+	TimelineAlertRouted, TimelineAlertDirect, TimelineAlertSuppressed,
 }
 
 var (
@@ -87,6 +88,21 @@ func (e TimelineEntry) Line() string {
 		return note(alert+" 触发") + "，事件创建"
 	case TimelineAlertRecovered:
 		return alert + " 恢复"
+	case TimelineAlertRouted:
+		return "经 Alertmanager 路由送达"
+	case TimelineAlertDirect:
+		reason := ParamText(e.Params["reason"])
+		switch reason {
+		case DirectNotConfigured:
+			reason = "没有配置 Alertmanager"
+		case DirectPushFailed:
+			reason = "推送 Alertmanager 失败"
+		case DirectNotRoutedBack:
+			reason = "Alertmanager 没有在时限内送回"
+		}
+		return "未经 Alertmanager，直接生成（" + reason + "）"
+	case TimelineAlertSuppressed:
+		return "被 Alertmanager 静默或抑制，暂不通知、不调查"
 	case TimelineReopened:
 		return "告警再次触发，事件重开"
 	case TimelineAutoResolved:

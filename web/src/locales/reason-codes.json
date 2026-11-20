@@ -41,9 +41,12 @@
   "incidents": {
     "detail.timeline.code": [
       "acknowledged",
+      "alert_direct",
       "alert_fired",
       "alert_fired_created",
       "alert_recovered",
+      "alert_routed",
+      "alert_suppressed",
       "auto_resolved",
       "closed",
       "created",
