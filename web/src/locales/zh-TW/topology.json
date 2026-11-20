@@ -340,7 +340,9 @@
     "deploy": "部署於",
     "link": "網路連線",
     "offline": "已斷開",
-    "unknown": "無法確認"
+    "unknown": "無法確認",
+    "pending": "待確認",
+    "dormant": "長期無流量"
   },
   "newNode": {
     "title": "新增節點",
@@ -544,7 +546,9 @@
       "online": "線上",
       "disconnected": "已斷開",
       "unknown": "無法確認",
-      "known_offline": "已知下線"
+      "known_offline": "已知下線",
+      "pending": "待確認",
+      "dormant": "長期無流量"
     },
     "badge": {
       "disconnected": "已斷開",
@@ -576,9 +580,18 @@
       "disconnected": "斷開",
       "unknown": "無法確認",
       "known_offline": "確認為已知下線",
-      "removed": "已移除"
+      "removed": "已移除",
+      "pending": "待確認",
+      "dormant": "長期無流量"
     },
-    "relationChange": "{{name}}：{{state}}"
+    "relationChange": "{{name}}：{{state}}",
+    "endpointDown": {
+      "container": "一端的容器已停止",
+      "kube": "一端的工作負載已下線",
+      "edge": "一端的例項已不在",
+      "traces": "一端已下線（僅憑呼叫鏈）",
+      "none": "一端已下線"
+    }
   },
   "offline": {
     "entry_one": "{{count}} 個已斷開，待確認",

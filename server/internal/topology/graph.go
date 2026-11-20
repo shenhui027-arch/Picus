@@ -62,19 +62,20 @@ type edgeSource struct {
 
 // gedge is an edge as shown: the stored rows of every source that saw it, interfaces folded.
 type gedge struct {
-	ID       string
-	IDs      []int64
-	From     int64
-	To       int64
-	Relation string
-	Stale    bool
-	Manual   bool
-	LastSeen *time.Time
-	FromPort string
-	ToPort   string
-	Sources  []edgeSource
-	presence presenceView
-	objects  []string // the relations (edgeObject) it shows: one, or several where interfaces or containers folded
+	ID          string
+	IDs         []int64
+	From        int64
+	To          int64
+	Relation    string
+	Stale       bool
+	Manual      bool
+	LastSeen    *time.Time
+	LastTraffic *time.Time
+	FromPort    string
+	ToPort      string
+	Sources     []edgeSource
+	presence    presenceView
+	objects     []string // the relations (edgeObject) it shows: one, or several where interfaces or containers folded
 }
 
 func (e *gedge) other(id int64) int64 {
@@ -691,6 +692,9 @@ func (g *graph) impact(start int64) []impacted {
 				continue
 			}
 			for _, e := range g.adj[x] {
+				if e.excluded() {
+					continue
+				}
 				y, redundant, ok := g.affected(x, e)
 				if !ok || visited[y] != nil {
 					continue

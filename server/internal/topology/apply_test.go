@@ -264,7 +264,7 @@ func TestPruneForgetsOnlyOldAutomaticData(t *testing.T) {
 	e.exec(`UPDATE topology_node_sources SET last_seen_at = `+old+` WHERE node_id IN (SELECT id FROM topology_nodes WHERE key = 'device:30') OR node_id = $1`, a)
 	e.exec(`UPDATE topology_edges SET last_seen_at = `+old+` WHERE to_id IN ($1, $2) OR source = 'manual'`, a, b)
 
-	nodes, edges, err := e.mod.store.prune(context.Background(), pruneAfter)
+	nodes, edges, err := e.mod.store.prune(context.Background(), pruneAfter, 4*pruneAfter, pruneAfter)
 	if err != nil || nodes != 1 || edges != 2 {
 		t.Fatalf("pruned %d nodes, %d edges, %v; want 1 and 2", nodes, edges, err)
 	}
@@ -308,7 +308,7 @@ func TestKubeNodeJoinsEdgeHost(t *testing.T) {
 
 	// A week later the cluster is gone: what only it reported is pruned, the Edge host stays.
 	e.exec(`UPDATE topology_node_sources SET last_seen_at = now() - interval '8 days' WHERE source = 'kube'`)
-	if nodes, _, err := e.mod.store.prune(context.Background(), pruneAfter); err != nil || nodes != 3 {
+	if nodes, _, err := e.mod.store.prune(context.Background(), pruneAfter, 4*pruneAfter, pruneAfter); err != nil || nodes != 3 {
 		t.Fatalf("pruned %d nodes, %v; want the cluster, the workload and the second worker", nodes, err)
 	}
 	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, edgeHost); got != 1 {

@@ -38,7 +38,8 @@ type Devices interface {
 // Telemetry is what the topology needs from package telemetry. Errors carry the Chinese reason.
 type Telemetry interface {
 	Services(ctx context.Context) ([]telemetry.ServiceState, error)
-	ServiceGraph(ctx context.Context) ([]telemetry.GraphEdge, error)
+	ServiceGraph(ctx context.Context, window time.Duration) ([]telemetry.GraphEdge, error)
+	ActiveServices(ctx context.Context, window time.Duration) ([]telemetry.ServiceID, error)
 	ServerHandoff(ctx context.Context, service string) ([]string, error)
 	ServiceHosts(ctx context.Context) ([]telemetry.ServiceHost, error)
 	ServiceWorkloads(ctx context.Context) ([]telemetry.ServiceWorkload, error)
@@ -69,8 +70,12 @@ type Module struct {
 	kube      Kube // nil: no cluster source; guarded by mu
 	log       *slog.Logger
 
-	interval     time.Duration // traces, devices, edge; 0: no background discovery
-	snmpInterval time.Duration
+	interval      time.Duration // traces, devices, edge; 0: no background discovery
+	snmpInterval  time.Duration
+	edgeIdleAfter time.Duration
+	edgeRetention time.Duration
+	traceSilence  time.Duration
+	traceCursor   time.Time // when the last successful traces run read the service graph; rounds never overlap
 	// freshness and freshnessFactor set the sources' windows (staleAfterFor).
 	freshness       map[string]time.Duration
 	freshnessFactor int
@@ -109,6 +114,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		store: &store{pool: pool, interval: cfg.Topology.Interval}, auth: authService, box: box,
 		devices: devicesModule, telemetry: telemetryModule, incidents: incidentService, log: log,
 		interval: cfg.Topology.Interval, snmpInterval: cfg.Topology.SNMPInterval,
+		edgeIdleAfter: cfg.Topology.EdgeIdleAfter, edgeRetention: cfg.Topology.EdgeRetention, traceSilence: cfg.Topology.TraceOnlySilence,
 		freshness: cfg.Topology.Freshness.BySource(), freshnessFactor: cfg.Topology.FreshnessFactor,
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
@@ -187,4 +193,11 @@ func (m *Module) staleAfterFor(source string) time.Duration {
 		interval = time.Minute // discovery off: what was seen stays current for a while, then its sources are overdue
 	}
 	return time.Duration(max(m.freshnessFactor, 1)) * interval
+}
+
+func (m *Module) health(snap snapshot, devs map[int64]devices.Device) *sourceHealth {
+	h := newSourceHealth(snap, m.staleAfterFor, devs)
+	h.silence = m.traceSilence
+	h.idleAfter = m.edgeIdleAfter
+	return h
 }

@@ -5,13 +5,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Service is a traced service as the telemetry module knows it.
 type Service struct {
-	Name        string
-	Namespace   string // service.namespace; becomes the application the service belongs to
-	Environment string // deployment.environment
+	Name                    string
+	Namespace               string    // service.namespace; becomes the application the service belongs to
+	Environment             string    // deployment.environment
+	LastSpanAt, ActiveSince time.Time // zero leaves the stored attribute as it was
 }
 
 // Call is one edge of the Tempo service graph: Client called Server within the lookback window.
@@ -34,6 +36,7 @@ type Call struct {
 	ServerPort    int
 	Rate          float64 // calls per second
 	FailedRate    float64 // failed calls per second
+	Traffic       bool
 }
 
 // ServiceHost says a service has an instance on the host with this name (the host.name resource attribute).
@@ -80,6 +83,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 	b := newBuilder(SourceTraces, "")
 
 	byName := map[string][]Service{}
+	byKey := make(map[string]Service, len(g.Services))
 	services := slices.Clone(g.Services)
 	slices.SortFunc(services, func(a, b Service) int {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Namespace, b.Namespace),
@@ -88,6 +92,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 	for _, s := range services {
 		if s.Name != "" {
 			byName[s.Name] = append(byName[s.Name], s)
+			byKey[ServiceKey(s.Namespace, s.Environment, s.Name)] = s
 		}
 	}
 
@@ -144,6 +149,13 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		key := ServiceKey(s.Namespace, s.Environment, s.Name)
 		ref := "svc:" + key
 		attrs := map[string]any{AttrNamespace: s.Namespace, AttrEnvironment: s.Environment}
+		activity := byKey[key]
+		if !activity.LastSpanAt.IsZero() {
+			attrs[AttrLastSpanAt] = activity.LastSpanAt.UTC().Format(time.RFC3339)
+		}
+		if !activity.ActiveSince.IsZero() {
+			attrs[AttrActiveSince] = activity.ActiveSince.UTC().Format(time.RFC3339)
+		}
 		if entries[key] {
 			attrs[AttrEntry] = true
 		}
@@ -173,8 +185,9 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		case "":
 			from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server, true)
-			if okFrom && okTo && from != to {
-				b.edge(service(from), service(to), Calls, detail())
+			if okFrom && okTo && ServiceKey(from.Namespace, from.Environment, from.Name) != ServiceKey(to.Namespace, to.Environment, to.Name) {
+				e := b.edge(service(from), service(to), Calls, detail())
+				e.Traffic = e.Traffic || c.Traffic
 			}
 		case "database", "messaging_system":
 			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
@@ -188,7 +201,8 @@ func FromServiceGraph(g ServiceGraph) Observation {
 					subtype = "messaging"
 				}
 			}
-			b.edge(service(from), middlewareNode(b, from.Environment, subtype, c), DependsOn, detail())
+			e := b.edge(service(from), middlewareNode(b, from.Environment, subtype, c), DependsOn, detail())
+			e.Traffic = e.Traffic || c.Traffic
 		case "virtual_node":
 			if c.VirtualNode != "server" {
 				continue // an untraced caller ("user"): nothing of ours to draw
@@ -200,7 +214,8 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			key := joinKey(from.Environment, c.Server)
 			to := "ext:" + key
 			b.node(Node{Ref: to, Kind: KindExternal, Key: key, Name: c.Server})
-			b.edge(service(from), to, DependsOn, detail())
+			e := b.edge(service(from), to, DependsOn, detail())
+			e.Traffic = e.Traffic || c.Traffic
 		}
 		// Any other connection type is one this code does not know the meaning of; leave it out
 		// rather than guess.

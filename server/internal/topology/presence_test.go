@@ -338,7 +338,7 @@ func TestKeptOfflineSurvivesUnknownAndPruning(t *testing.T) {
 		t.Fatalf("kept, Edge offline: %+v %+v", n, edge)
 	}
 	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '30 days' WHERE from_id = $1`, redis)
-	if _, _, err := e.mod.store.prune(ctx, 7*24*time.Hour); err != nil {
+	if _, _, err := e.mod.store.prune(ctx, 7*24*time.Hour, 30*24*time.Hour, 7*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if e.count(`SELECT count(*) FROM topology_edges WHERE from_id = $1 AND to_id = $2`, redis, host) != 1 {

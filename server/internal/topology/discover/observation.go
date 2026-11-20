@@ -110,6 +110,8 @@ type Edge struct {
 	// Detail says how the edge is known: "via" ("lldp", "cdp", "fdb", "tcp", "listen", "trace", ...),
 	// "reporter" (the device or Edge that reported it), port names, call rates.
 	Detail map[string]any
+	// Traffic means this observation saw a call or connection on the edge; it advances last_traffic_at.
+	Traffic bool
 }
 
 // Observation is everything one source saw in one run. Missing nodes and edges keep their last
@@ -144,16 +146,18 @@ type Note struct {
 
 // Well-known Attrs keys. Sources use these names so the console can show them uniformly.
 const (
-	AttrSubtype     = "subtype"     // "mysql", "redis", "kafka", "switch", "router", "firewall", ...
-	AttrNamespace   = "namespace"   // service.namespace of a service; the Kubernetes namespace of a container
-	AttrEnvironment = "environment" // deployment.environment of a service
-	AttrEntry       = "entry"       // bool: a service users or a traffic source call directly (see FromServiceGraph)
-	AttrDeviceID    = "device_id"   // id in package devices, on a host running an Edge
-	AttrIPs         = "ips"         // []string
-	AttrMACs        = "macs"        // []string
-	AttrDescription = "description" // sysDescr, platform, or a person's note
-	AttrAddress     = "address"     // management address ("ip:port") of an SNMP device, "ip:port" of a middleware instance
-	AttrDiscovered  = "discovered"  // true on a machine nobody manages: found only through others' reports
+	AttrSubtype     = "subtype"      // "mysql", "redis", "kafka", "switch", "router", "firewall", ...
+	AttrNamespace   = "namespace"    // service.namespace of a service; the Kubernetes namespace of a container
+	AttrEnvironment = "environment"  // deployment.environment of a service
+	AttrLastSpanAt  = "last_span_at" // when this service last had a span, RFC 3339
+	AttrActiveSince = "active_since" // when this service's current active period began, RFC 3339
+	AttrEntry       = "entry"        // bool: a service users or a traffic source call directly (see FromServiceGraph)
+	AttrDeviceID    = "device_id"    // id in package devices, on a host running an Edge
+	AttrIPs         = "ips"          // []string
+	AttrMACs        = "macs"         // []string
+	AttrDescription = "description"  // sysDescr, platform, or a person's note
+	AttrAddress     = "address"      // management address ("ip:port") of an SNMP device, "ip:port" of a middleware instance
+	AttrDiscovered  = "discovered"   // true on a machine nobody manages: found only through others' reports
 
 	// On a middleware node found from traces: the server.address and server.port its calls carried, which
 	// are part of its identity ([]{"address", "port"} with at most one entry, as Tempo reported it), and

@@ -48,14 +48,15 @@ type sourceSeen struct {
 }
 
 type edgeRow struct {
-	ID        int64
-	From      int64
-	To        int64
-	Relation  string
-	Source    string
-	Detail    map[string]any
-	LastSeen  time.Time
-	FirstSeen time.Time
+	ID          int64
+	From        int64
+	To          int64
+	Relation    string
+	Source      string
+	Detail      map[string]any
+	LastSeen    time.Time
+	FirstSeen   time.Time
+	LastTraffic *time.Time
 }
 
 type aliasRow struct {
@@ -129,7 +130,7 @@ func loadIn(ctx context.Context, tx pgx.Tx) (snapshot, error) {
 	}); err != nil {
 		return snap, err
 	}
-	rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at, first_seen_at FROM topology_edges ORDER BY id`)
+	rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at, first_seen_at, last_traffic_at FROM topology_edges ORDER BY id`)
 	if err != nil {
 		return snap, err
 	}
@@ -140,6 +141,32 @@ func loadIn(ctx context.Context, tx pgx.Tx) (snapshot, error) {
 		return snap, err
 	}
 	return snap, nil
+}
+
+type serviceActivity struct{ lastSpan, activeSince, created time.Time }
+
+func (s *store) serviceActivity(ctx context.Context) (map[string]serviceActivity, error) {
+	rows, err := s.pool.Query(ctx, `SELECT key, COALESCE(attrs->>$1::text, ''), COALESCE(attrs->>$2::text, ''), created_at
+		FROM topology_nodes WHERE kind = 'service' AND owner_id IS NULL`, discover.AttrLastSpanAt, discover.AttrActiveSince)
+	if err != nil {
+		return nil, err
+	}
+	activity := map[string]serviceActivity{}
+	var key, span, since string
+	var created time.Time
+	_, err = pgx.ForEachRow(rows, []any{&key, &span, &since, &created}, func() error {
+		lastSpan, _ := time.Parse(time.RFC3339, span)
+		activeSince, _ := time.Parse(time.RFC3339, since)
+		activity[key] = serviceActivity{lastSpan: lastSpan, activeSince: activeSince, created: created}
+		return nil
+	})
+	return activity, err
+}
+
+func (s *store) hasTrafficEdges(ctx context.Context, source string) (bool, error) {
+	var has bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM topology_edges WHERE source = $1 AND last_traffic_at IS NOT NULL)`, source).Scan(&has)
+	return has, err
 }
 
 // aliases returns the aliases of the given nodes, or of every node when ids is nil.
@@ -292,21 +319,35 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	})
 }
 
-// prune deletes the automatic edges not seen for olderThan, and the automatic nodes no source has
-// seen for as long that nobody manages: machines only heard of, machines only a cluster reported,
-// the workloads and clusters of the kube source, and the containers of a host. Manual nodes and edges stay.
-func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
+// prune deletes automatic non-traffic edges and unmanaged automatic nodes unseen for olderThan.
+// An automatic traffic edge is retained for retention after going idle for idleAfter or losing an endpoint.
+// Manual and acknowledged offline objects are exempt from these deletions.
+func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
 			 AND e.last_seen_at < now() - $1::double precision * interval '1 second'
+			 AND e.relation <> ALL($2::text[])
 			 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.relation = e.relation
 			     AND ((a.from_id = e.from_id AND a.to_id = e.to_id)
-			          OR (e.relation = 'connects' AND a.from_id = e.to_id AND a.to_id = e.from_id)))`, olderThan.Seconds())
+			          OR (e.relation = 'connects' AND a.from_id = e.to_id AND a.to_id = e.from_id)))`, olderThan.Seconds(), trafficRelations)
 		if err != nil {
 			return err
 		}
 		edges = tag.RowsAffected()
+		tag, err = tx.Exec(ctx,
+			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
+			 AND e.relation = ANY($1::text[])
+			 AND (COALESCE(e.last_traffic_at, e.last_seen_at) < now() - $2::double precision * interval '1 second'
+			      OR EXISTS (SELECT 1 FROM topology_presence p WHERE p.node_id IN (e.from_id, e.to_id)
+			          AND p.state IN ('disconnected', 'known_offline')
+			          AND p.since < now() - $3::double precision * interval '1 second'))
+			 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.relation = e.relation
+			     AND a.from_id = e.from_id AND a.to_id = e.to_id)`, trafficRelations, idleAfter.Seconds()+retention.Seconds(), retention.Seconds())
+		if err != nil {
+			return err
+		}
+		edges += tag.RowsAffected()
 		tag, err = tx.Exec(ctx,
 			`DELETE FROM topology_nodes n
 			 WHERE NOT n.manual

@@ -175,6 +175,7 @@ func (a *applier) run(ctx context.Context) error {
 	edgeIndex := map[edgeKey]int{}
 	var fromIDs, toIDs []int64
 	var relations, details []string
+	var traffics []bool
 	for _, e := range a.obs.Edges {
 		fromID, toID := a.resolve(a.refs[e.From]), a.resolve(a.refs[e.To])
 		if fromID == toID {
@@ -196,6 +197,7 @@ func (a *applier) run(ctx context.Context) error {
 		key := edgeKey{fromID, toID, e.Relation}
 		if i, ok := edgeIndex[key]; ok {
 			details[i] = string(encoded)
+			traffics[i] = traffics[i] || e.Traffic
 			continue
 		}
 		edgeIndex[key] = len(fromIDs)
@@ -203,14 +205,16 @@ func (a *applier) run(ctx context.Context) error {
 		toIDs = append(toIDs, toID)
 		relations = append(relations, string(e.Relation))
 		details = append(details, string(encoded))
+		traffics = append(traffics, e.Traffic)
 	}
 	if len(fromIDs) > 0 {
 		if _, err := a.tx.Exec(ctx,
-			`INSERT INTO topology_edges (from_id, to_id, relation, source, detail)
-			 SELECT t.from_id, t.to_id, t.relation, $5, t.detail::jsonb
-			   FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[]) AS t(from_id, to_id, relation, detail)
-			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET detail = EXCLUDED.detail, last_seen_at = now()`,
-			fromIDs, toIDs, relations, details, source); err != nil {
+			`INSERT INTO topology_edges (from_id, to_id, relation, source, detail, last_traffic_at)
+			 SELECT t.from_id, t.to_id, t.relation, $6, t.detail::jsonb, CASE WHEN t.traffic THEN now() END
+			   FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::bool[]) AS t(from_id, to_id, relation, detail, traffic)
+			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET detail = EXCLUDED.detail, last_seen_at = now(),
+			     last_traffic_at = CASE WHEN EXCLUDED.last_traffic_at IS NOT NULL THEN EXCLUDED.last_traffic_at ELSE topology_edges.last_traffic_at END`,
+			fromIDs, toIDs, relations, details, traffics, source); err != nil {
 			return fmt.Errorf("upsert edges: %w", err)
 		}
 	}
@@ -952,6 +956,7 @@ func (a *applier) merge(ctx context.Context, survivor, loser int64) error {
 			`UPDATE topology_edges d
 			    SET last_seen_at = greatest(d.last_seen_at, e.last_seen_at),
 			        first_seen_at = least(d.first_seen_at, e.first_seen_at),
+			        last_traffic_at = greatest(d.last_traffic_at, e.last_traffic_at),
 			        detail = CASE WHEN e.last_seen_at > d.last_seen_at THEN e.detail ELSE d.detail END
 			   FROM topology_edges e
 			  WHERE e.` + end + ` = $2 AND d.` + end + ` = $1 AND d.` + other + ` = e.` + other + `

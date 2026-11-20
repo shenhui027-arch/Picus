@@ -17,17 +17,13 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// What the processes inside this machine's containers hold. A container on a bridge or pod
-// network has a network namespace of its own, so its sockets are not in the host's socket tables;
-// the processes are on the host all the same. Every process whose network namespace is not the
-// Edge's own and whose cgroup names a container is grouped by namespace; each namespace's socket
-// tables are read once, through one of its processes, and each socket is given to the process
-// that holds it. Telling the namespaces apart and seeing other users' sockets takes
-// CAP_SYS_PTRACE (and CAP_DAC_READ_SEARCH for their fd directories); without them the lists are
-// shorter and say so in HostObservation.Incomplete.
-//
-// Where ns/net cannot be read (kernels before 3.8), no namespace but the Edge's own shows: the
-// Edge then reports the host's sockets only, as it did before 1.0.4.
+// What listens inside this machine's containers. A container on a bridge network has a network
+// namespace of its own, so its sockets are not in the host's socket tables; the processes are on
+// the host all the same. Every process whose network namespace is not the Edge's own and whose
+// cgroup names a container is grouped by namespace; the namespace's listening sockets are read
+// through one of its processes and given to the process that holds each. Telling the namespaces
+// apart and seeing other users' sockets takes CAP_SYS_PTRACE (and CAP_DAC_READ_SEARCH for their fd
+// directories); without them the list is simply shorter.
 
 // containerIDPattern is a runtime's container id as cgroup paths carry it: Docker, containerd,
 // CRI-O and Podman all use 64 hex digits ("/docker/<id>", "docker-<id>.scope", "crio-<id>.scope",
@@ -43,205 +39,119 @@ func containerOfCgroup(cgroup []byte) string {
 	return string(ids[len(ids)-1])
 }
 
-// scanProcesses walks proc once. For every numeric entry it reads ns/net and cgroup (at most 64
-// KiB); a process that is in a container is recorded in containerOf and members whatever its
-// namespace, and also in namespaces and scopes (netScopeOf) when its namespace is not the one of
-// "self/ns/net". A process that has exited is skipped; the first os.ErrPermission is kept in
-// denied. When the Edge's own namespace cannot be read, namespaces stays empty and containerOf
-// is still filled. ctx running out sets cut and returns what was read. The maps are never nil.
-func scanProcesses(ctx context.Context, proc procReader) *procScan {
-	scan := &procScan{
-		namespaces:  map[string][]nsMember{},
-		containerOf: map[int32]string{},
-		members:     map[string][]int32{},
-		scopes:      map[string]string{},
-	}
-	if ctx.Err() != nil {
-		scan.cut = true
-		return scan
-	}
-	noteDenied := func(err error) {
-		if scan.denied == nil && errors.Is(err, os.ErrPermission) {
-			scan.denied = err
-		}
-	}
-	self, selfErr := proc.Readlink("self/ns/net")
-	noteDenied(selfErr)
-	entries, err := proc.ReadDir("")
-	noteDenied(err)
-	for _, name := range entries {
-		if ctx.Err() != nil {
-			scan.cut = true
-			break
-		}
-		number, err := strconv.ParseUint(name, 10, 31)
-		if err != nil || number == 0 {
-			continue
-		}
-		pid := int32(number)
-		link, linkErr := proc.Readlink(pidPath(pid, "ns/net"))
-		noteDenied(linkErr)
-		cgroup, err := proc.ReadFile(pidPath(pid, "cgroup"), 64<<10)
-		if err != nil {
-			noteDenied(err)
-			continue
-		}
-		container := containerOfCgroup(cgroup)
-		if container == "" {
-			continue
-		}
-		scan.containerOf[pid] = container
-		scan.members[container] = append(scan.members[container], pid)
-		if selfErr == nil && linkErr == nil && link != self {
-			scan.namespaces[link] = append(scan.namespaces[link], nsMember{pid: pid, container: container})
-			scan.scopes[container] = netScopeOf(link)
-		}
-	}
-	for _, members := range scan.members {
-		sort.Slice(members, func(i, j int) bool { return members[i] < members[j] })
-	}
-	for _, members := range scan.namespaces {
-		sort.Slice(members, func(i, j int) bool { return members[i].pid < members[j].pid })
-	}
-	return scan
+type nsMember struct {
+	pid       int32
+	container string
 }
 
-// namespaceSockets reads the socket tables of every namespace in scan, in sorted namespace order.
-//
-// Per namespace: the socket inodes of each member (socketInodes) map to their holder, lowest pid
-// first; the four tables tcp, tcp6, udp, udp6 are read once, from the first member whose
-// pidPath(pid, "net/tcp") can be read (a missing tcp6 or udp6, IPv6 being off, is no error).
-// Only sockets with a holder are kept, each with pid, container and scope set from it.
-//
-// It returns the namespaces' listeners, built per container with buildListeners and given
-// Container and NetScope as before, and their LISTEN and ESTABLISHED TCP sockets for
-// foldConnections.
-// Permission errors go to scan.denied; ctx running out sets scan.cut and stops between
-// namespaces.
-func namespaceSockets(ctx context.Context, proc procReader, scan *procScan, procName func(int32) string) ([]edgeproto.Listener, []sock) {
-	const tableLimit = 16 << 20
-	var listeners []edgeproto.Listener
-	var connections []sock
-	namespaces := make([]string, 0, len(scan.namespaces))
-	for link := range scan.namespaces {
-		namespaces = append(namespaces, link)
-	}
-	sort.Strings(namespaces)
-	noteDenied := func(err error) {
-		if scan.denied == nil && errors.Is(err, os.ErrPermission) {
-			scan.denied = err
-		}
-	}
-	for _, link := range namespaces {
-		if ctx.Err() != nil {
-			scan.cut = true
-			break
-		}
-		members := scan.namespaces[link]
-		holders := map[string]nsMember{}
-		for _, member := range members {
-			inodes, err := socketInodes(proc, member.pid)
-			noteDenied(err)
-			for _, inode := range inodes {
-				if _, exists := holders[inode]; !exists {
-					holders[inode] = member
-				}
-			}
-		}
-		if len(holders) == 0 {
-			continue
-		}
-
-		var tablePID int32
-		var tcp []byte
-		for _, member := range members {
-			data, err := proc.ReadFile(pidPath(member.pid, "net/tcp"), tableLimit)
-			if err != nil {
-				noteDenied(err)
-				continue
-			}
-			tablePID, tcp = member.pid, data
-			break
-		}
-		if tablePID == 0 {
-			continue
-		}
-
-		scope := netScopeOf(link)
-		groups := map[string][]sock{}
-		collect := func(data []byte, proto string) {
-			for _, row := range parseSocketTable(data, proto) {
-				holder, ok := holders[row.inode]
-				if !ok {
-					continue
-				}
-				s := row.sock
-				s.pid, s.container, s.scope = holder.pid, holder.container, scope
-				// The listening ones tell foldConnections which connections are inbound.
-				if s.proto == "tcp" && (s.status == "ESTABLISHED" || s.status == "LISTEN") {
-					connections = append(connections, s)
-				}
-				if s.status != "ESTABLISHED" {
-					groups[s.container] = append(groups[s.container], s)
-				}
-			}
-		}
-		collect(tcp, "tcp")
-		for _, table := range []struct{ name, proto string }{
-			{"tcp6", "tcp"}, {"udp", "udp"}, {"udp6", "udp"},
-		} {
-			data, err := proc.ReadFile(pidPath(tablePID, "net/"+table.name), tableLimit)
-			if err != nil {
-				noteDenied(err)
-				continue
-			}
-			collect(data, table.proto)
-		}
-
-		containers := make([]string, 0, len(groups))
-		for container := range groups {
-			containers = append(containers, container)
-		}
-		sort.Strings(containers)
-		for _, container := range containers {
-			sockets := groups[container]
-			group, _ := buildListeners(sockets, procName, len(sockets))
-			for i := range group {
-				group[i].Container, group[i].NetScope = container, scope
-			}
-			listeners = append(listeners, group...)
-		}
-	}
-	return listeners, connections
-}
-
-// socketInodes are the inodes of the sockets a process holds, from its fd directory. The first
-// permission error, on the directory or an entry, is returned along with what was read.
-func socketInodes(proc procReader, pid int32) ([]string, error) {
-	entries, err := proc.ReadDir(pidPath(pid, "fd"))
+func (c *collector) containerListeners(ctx context.Context, names *processNames) []edgeproto.Listener {
+	self, err := os.Readlink("/proc/self/ns/net")
 	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return nil, err
-		}
-		return nil, nil
+		return nil
 	}
-	var inodes []string
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	namespaces := map[string][]nsMember{}
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
+		pid, err := strconv.ParseInt(e.Name(), 10, 32)
+		if err != nil {
+			continue
+		}
+		dir := "/proc/" + e.Name()
+		ns, err := os.Readlink(dir + "/ns/net")
+		if err != nil || ns == self {
+			continue
+		}
+		cgroup, err := os.ReadFile(dir + "/cgroup")
+		if err != nil {
+			continue
+		}
+		if id := containerOfCgroup(cgroup); id != "" {
+			namespaces[ns] = append(namespaces[ns], nsMember{int32(pid), id})
+		}
+	}
+	keys := make([]string, 0, len(namespaces))
+	for ns := range namespaces {
+		keys = append(keys, ns)
+	}
+	sort.Strings(keys)
+	var out []edgeproto.Listener
+	for _, ns := range keys {
+		if ctx.Err() != nil {
+			break
+		}
+		members := namespaces[ns]
+		owners := map[string]nsMember{} // socket inode -> the process holding it, lowest pid first
+		for _, m := range members {
+			inodes, err := socketInodes(m.pid)
+			if c.fdDenied == nil && errors.Is(err, os.ErrPermission) {
+				c.fdDenied = err
+			}
+			for _, inode := range inodes {
+				if cur, ok := owners[inode]; !ok || m.pid < cur.pid {
+					owners[inode] = m
+				}
+			}
+		}
+		if len(owners) == 0 {
+			continue
+		}
+		byContainer := map[string][]sock{}
+		for _, table := range []struct{ file, proto string }{{"tcp", "tcp"}, {"tcp6", "tcp"}, {"udp", "udp"}, {"udp6", "udp"}} {
+			data, err := os.ReadFile("/proc/" + strconv.Itoa(int(members[0].pid)) + "/net/" + table.file)
+			if err != nil {
+				continue
+			}
+			for _, s := range parseSocketTable(data, table.proto) {
+				if m, ok := owners[s.inode]; ok {
+					s.pid = m.pid
+					byContainer[m.container] = append(byContainer[m.container], s.sock)
+				}
+			}
+		}
+		ids := make([]string, 0, len(byContainer))
+		for id := range byContainer {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			listeners, _ := buildListeners(byContainer[id], names.name, edgeproto.MaxListeners)
+			for i := range listeners {
+				listeners[i].Container = id
+			}
+			out = append(out, listeners...)
+		}
+	}
+	return out
+}
+
+// socketInodes are the inodes of the sockets a process holds, from its fd directory.
+func socketInodes(pid int32) ([]string, error) {
+	dir := "/proc/" + strconv.Itoa(int(pid)) + "/fd/"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
 	var denied error
-	for _, name := range entries {
-		link, err := proc.Readlink(pidPath(pid, "fd/"+name))
+	for _, e := range entries {
+		target, err := os.Readlink(dir + e.Name())
 		if err != nil {
 			if denied == nil && errors.Is(err, os.ErrPermission) {
 				denied = err
 			}
 			continue
 		}
-		if inode, ok := strings.CutPrefix(link, "socket:["); ok {
-			if inode, ok := strings.CutSuffix(inode, "]"); ok && inode != "" {
-				inodes = append(inodes, inode)
-			}
+		if inode, ok := strings.CutPrefix(target, "socket:["); ok {
+			out = append(out, strings.TrimSuffix(inode, "]"))
 		}
 	}
-	return inodes, denied
+	return out, denied
 }
 
 type tableSock struct {
@@ -254,8 +164,7 @@ type tableSock struct {
 //	sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
 //	 0: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 31337 ...
 //
-// Addresses are hex in host byte order per 32-bit word; for TCP, st 0A is LISTEN and 01 is
-// ESTABLISHED.
+// Addresses are hex in host byte order per 32-bit word; st 0A is LISTEN for TCP.
 func parseSocketTable(data []byte, proto string) []tableSock {
 	var out []tableSock
 	for i, line := range bytes.Split(data, []byte("\n")) {
@@ -269,13 +178,8 @@ func parseSocketTable(data []byte, proto string) []tableSock {
 			continue
 		}
 		s := tableSock{sock: sock{proto: proto, local: local, lport: lport, remote: remote, rport: rport, hasRemoteEntry: true}, inode: f[9]}
-		if proto == "tcp" {
-			switch f[3] {
-			case "0A":
-				s.status = "LISTEN"
-			case "01":
-				s.status = "ESTABLISHED"
-			}
+		if proto == "tcp" && f[3] == "0A" {
+			s.status = "LISTEN"
 		}
 		out = append(out, s)
 	}

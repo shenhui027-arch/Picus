@@ -1,0 +1,87 @@
+package topology
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"picus/internal/telemetry"
+	"picus/internal/topology/discover"
+)
+
+func svcNode(ref, name string) discover.Node {
+	return discover.Node{Ref: ref, Kind: discover.KindService, Key: discover.ServiceKey("", "", name), Name: name}
+}
+
+// Only an edge that carried traffic moves last_traffic_at; another sighting keeps it.
+func TestApplyRecordsTraffic(t *testing.T) {
+	e := setup(t)
+	nodes := []discover.Node{svcNode("a", "a"), svcNode("b", "b")}
+	busy := edge("a", "b", discover.Calls)
+	busy.Traffic = true
+	e.apply(obs(discover.SourceTraces, nodes, busy))
+	e.exec(`UPDATE topology_edges SET last_traffic_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour'`)
+	e.apply(obs(discover.SourceTraces, nodes, edge("a", "b", discover.Calls)))
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE last_traffic_at < now() - interval '59 minutes'
+		AND last_seen_at > now() - interval '1 minute'`); n != 1 {
+		t.Fatalf("a sighting without traffic moved last_traffic_at, or did not refresh last_seen_at (%d)", n)
+	}
+	e.apply(obs(discover.SourceTraces, nodes, busy))
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE last_traffic_at > now() - interval '1 minute'`); n != 1 {
+		t.Fatalf("traffic did not move last_traffic_at (%d)", n)
+	}
+}
+
+// Calls outlive the seven-day rule of the other edges; they go once idle past retention.
+func TestPruneKeepsTrafficEdgesUntilRetention(t *testing.T) {
+	e := setup(t)
+	nodes := []discover.Node{svcNode("a", "a"), svcNode("b", "b"), svcNode("c", "c"),
+		managed("h1", 1, "h1"), managed("h2", 2, "h2")}
+	ab, ac := edge("a", "b", discover.Calls), edge("a", "c", discover.Calls)
+	ab.Traffic, ac.Traffic = true, true
+	e.apply(obs(discover.SourceTraces, nodes, ab, ac, edge("h1", "h2", discover.Connects)))
+	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '8 days', last_traffic_at = now() - interval '8 days'`)
+	a, c := e.keyNode(discover.ServiceKey("", "", "a")), e.keyNode(discover.ServiceKey("", "", "c"))
+	e.exec(`UPDATE topology_edges SET last_traffic_at = now() - interval '40 days' WHERE from_id = $1 AND to_id = $2`, a, c)
+	_, edges, err := e.mod.store.prune(context.Background(), pruneAfter, 30*24*time.Hour, 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edges != 2 {
+		t.Fatalf("pruned %d edges, want the connects and the call idle past retention", edges)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE relation = 'calls'`); n != 1 {
+		t.Fatalf("calls left = %d, want a -> b", n)
+	}
+}
+
+// The first round ever reads seven days back; later rounds read since the last one.
+func TestTracesReadIncrementally(t *testing.T) {
+	e := setup(t)
+	fake := e.telemetry
+	fake.services = []telemetry.ServiceState{{Name: "a", Source: "traces"}, {Name: "b", Source: "traces"}}
+	fake.edges = []telemetry.GraphEdge{{Client: "a", Server: "b", Rate: 1, Traffic: true}}
+	fake.active = []telemetry.ServiceID{{Name: "b"}}
+	e.mod.runTraces(context.Background())
+	e.mod.runTraces(context.Background())
+	if len(fake.windows) != 2 || fake.windows[0] != 7*24*time.Hour || fake.windows[1] != 2*time.Minute {
+		t.Fatalf("windows = %v, want [168h 2m]", fake.windows)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE relation = 'calls' AND last_traffic_at > now() - interval '1 minute'`); n != 1 {
+		t.Fatalf("calls with traffic = %d", n)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE kind = 'service' AND name = 'b' AND attrs ? 'last_span_at' AND attrs ? 'active_since'`); n != 1 {
+		t.Fatal("the active service has no last_span_at and active_since")
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE kind = 'service' AND name = 'a' AND attrs ? 'last_span_at'`); n != 0 {
+		t.Fatal("a service without spans got last_span_at")
+	}
+
+	// After a restart of the server with edges stored, the first round reads an hour back.
+	e.mod.traceCursor = time.Time{}
+	fake.windows = nil
+	e.mod.runTraces(context.Background())
+	if len(fake.windows) != 1 || fake.windows[0] != time.Hour {
+		t.Fatalf("window after restart = %v, want 1h", fake.windows)
+	}
+}

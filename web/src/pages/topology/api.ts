@@ -15,7 +15,9 @@ export interface Coded {
 }
 
 /** Whether a node or relation is still seen (the server's presence.go). */
-export type PresenceState = 'online' | 'disconnected' | 'unknown' | 'known_offline';
+/** pending and dormant are states of a relation that carries traffic: an end came back since the
+ * last traffic, or there was none for a long while. */
+export type PresenceState = 'online' | 'disconnected' | 'unknown' | 'known_offline' | 'pending' | 'dormant';
 
 export interface Presence {
   state: PresenceState;
@@ -23,8 +25,10 @@ export interface Presence {
   since: string | null;
   last_seen_at: string | null;
   sources: string[] | null;
-  /** Why it is unknown: edge_offline, source_failed, source_stalled. */
+  /** Why it is unknown (edge_offline, source_failed, …), or endpoint_down for a relation one end of which went away. */
   reason?: string;
+  /** For endpoint_down: what told that end was gone (container, kube, edge, traces). */
+  basis?: string;
   /** Found again after a person removed it. */
   new?: boolean;
 }
@@ -72,6 +76,8 @@ export interface TopoEdge {
   stale: boolean;
   manual: boolean;
   last_seen_at: string | null;
+  /** When traffic last passed, for a relation that carries it. */
+  last_traffic_at?: string | null;
   from_port: string;
   to_port: string;
   sources: EdgeSource[] | null;

@@ -88,24 +88,29 @@ func (c *handoffCache) failed(interval time.Duration) int {
 	return 0
 }
 
-func (c *handoffCache) edges(now time.Time) [][2]string {
+type handoffEdge struct {
+	client, server string
+	fresh          bool
+}
+
+func (c *handoffCache) edges(now time.Time) []handoffEdge {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var edges [][2]string
+	var edges []handoffEdge
 	for service, result := range c.results {
 		if now.Sub(result.at) >= handoffTTL {
 			delete(c.results, service)
 			continue
 		}
 		for _, child := range result.children {
-			edges = append(edges, [2]string{service, child})
+			edges = append(edges, handoffEdge{client: service, server: child, fresh: result.at.Equal(now)})
 		}
 	}
 	sort.Slice(edges, func(i, j int) bool {
-		if edges[i][0] == edges[j][0] {
-			return edges[i][1] < edges[j][1]
+		if edges[i].client == edges[j].client {
+			return edges[i].server < edges[j].server
 		}
-		return edges[i][0] < edges[j][0]
+		return edges[i].client < edges[j].client
 	})
 	return edges
 }

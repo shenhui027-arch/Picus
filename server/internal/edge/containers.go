@@ -18,8 +18,7 @@ import (
 // Off unless the machine's owner starts the Edge with --collect-containers. The server cannot
 // steer it: it rides on "topology.observe", which takes no parameters, and the socket comes from
 // the owner's flag or the fixed list below. Only fixed read-only requests are sent: nothing is
-// started, stopped or changed, and no logs are read. Of the processes' environment, only the two
-// OpenTelemetry variables otelidentity.go names are looked at.
+// started, stopped or changed, and neither logs nor environment variables are read.
 //
 // Whoever can reach a runtime's socket can usually do anything that runtime can, which is why
 // the owner has to opt in.
@@ -94,10 +93,6 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 		return
 	}
 	c.outcomes.ok(edgeproto.CapContainers)
-	for i := range list {
-		list[i].NetScope = c.scan.scopes[list[i].ID]
-		list[i].Service = c.ids.container(c.scan.members[list[i].ID])
-	}
 	data, _ := json.Marshal(c.obs)
 	used := len(data)
 	budget := min(edgeproto.MaxContainersBytes, edgeproto.MaxObservationBytes-used)
@@ -145,10 +140,9 @@ func runtimeName(ctx context.Context, root, socket string) (api, name string, er
 }
 
 // capContainers orders running containers first, then by name, and applies the caps of
-// edgeproto: MaxContainers, MaxContainerPorts, MaxContainerNetworks, MaxContainerAliases and
-// MaxContainerLabels per container, MaxContainerString bytes per string (cut on a UTF-8
-// boundary; network names, addresses, aliases, NetworkMode, label keys and values included) and
-// budget bytes for the encoded list. dropped is how many containers were left out.
+// edgeproto: MaxContainers, MaxContainerPorts per container, MaxContainerString bytes per string
+// (cut on a UTF-8 boundary) and budget bytes for the encoded list. dropped is how many
+// containers were left out.
 func capContainers(list []edgeproto.Container, budget int) (kept []edgeproto.Container, dropped int) {
 	if list == nil {
 		list = []edgeproto.Container{}
@@ -167,38 +161,6 @@ func capContainers(list []edgeproto.Container, budget int) (kept []edgeproto.Con
 		c.Runtime = capContainerString(c.Runtime)
 		if len(c.Ports) > edgeproto.MaxContainerPorts {
 			c.Ports = c.Ports[:edgeproto.MaxContainerPorts]
-		}
-		c.NetworkMode = capContainerString(c.NetworkMode)
-		if len(c.Networks) > edgeproto.MaxContainerNetworks {
-			c.Networks = c.Networks[:edgeproto.MaxContainerNetworks]
-		}
-		for j := range c.Networks {
-			network := &c.Networks[j]
-			network.Name = capContainerString(network.Name)
-			network.IP = capContainerString(network.IP)
-			network.IPv6 = capContainerString(network.IPv6)
-			if len(network.Aliases) > edgeproto.MaxContainerAliases {
-				network.Aliases = network.Aliases[:edgeproto.MaxContainerAliases]
-			}
-			for k, alias := range network.Aliases {
-				network.Aliases[k] = capContainerString(alias)
-			}
-		}
-		if len(c.Labels) > 0 {
-			keys := make([]string, 0, len(c.Labels))
-			for key := range c.Labels {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			keys = keys[:min(len(keys), edgeproto.MaxContainerLabels)]
-			labels := make(map[string]string, len(keys))
-			for _, key := range keys {
-				capped := capContainerString(key)
-				if _, exists := labels[capped]; !exists {
-					labels[capped] = capContainerString(c.Labels[key])
-				}
-			}
-			c.Labels = labels
 		}
 	}
 	kept = list
@@ -243,22 +205,4 @@ func capContainerString(s string) string {
 		end--
 	}
 	return s[:end]
-}
-
-// picusLabels are the labels whose key starts with "picus.", nil when there are none. Caps are
-// capContainers' job.
-func picusLabels(labels ...map[string]string) map[string]string {
-	var out map[string]string
-	for _, source := range labels {
-		for key, value := range source {
-			if !strings.HasPrefix(key, "picus.") {
-				continue
-			}
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[key] = value
-		}
-	}
-	return out
 }

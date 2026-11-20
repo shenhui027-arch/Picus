@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -38,20 +37,15 @@ func TestCollectContainers(t *testing.T) {
 		case "/containers/json":
 			fmt.Fprint(w, `[
 				{"Id":"bbb","Names":["/web"],"Image":"nginx:1.27","State":"running",
-				 "Ports":[{"IP":"0.0.0.0","PrivatePort":80,"PublicPort":8080,"Type":"tcp"}],
-				 "Labels":{"picus.service":"shop-web","picus.depends_on":"api,redis","com.docker.compose.service":"web","maintainer":"x"}},
+				 "Ports":[{"IP":"0.0.0.0","PrivatePort":80,"PublicPort":8080,"Type":"tcp"}],"Labels":{}},
 				{"Id":"aaa","Names":["/k8s_app_api-1_shop_x_0"],"Image":"shop/api:2","State":"exited","Ports":[],
 				 "Labels":{"io.kubernetes.container.name":"app","io.kubernetes.pod.name":"api-1","io.kubernetes.pod.namespace":"shop"}},
 				{"Id":"ccc","Names":["/k8s_POD_api-1"],"Image":"pause:3.9","State":"running","Ports":[],
 				 "Labels":{"io.kubernetes.docker.type":"podsandbox"}}]`)
 		case "/containers/bbb/json":
-			fmt.Fprint(w, `{"State":{"StartedAt":"2026-11-14T08:00:00.5Z"},"Config":{"Hostname":"Web-Frontend"},
-				"HostConfig":{"NetworkMode":"shop_default"},
-				"NetworkSettings":{"Networks":{
-					"shop_default":{"IPAddress":"172.21.0.4","GlobalIPv6Address":"","Aliases":["web","bbb"],"DNSNames":["web","web-1","bbb"]},
-					"metrics":{"IPAddress":"172.30.0.9","Aliases":null}}}}`)
+			fmt.Fprint(w, `{"State":{"StartedAt":"2026-11-14T08:00:00.5Z"},"Config":{"Hostname":"Web-Frontend"}}`)
 		case "/containers/aaa/json":
-			fmt.Fprint(w, `{"State":{"StartedAt":"0001-01-01T00:00:00Z"},"Config":{"Hostname":"aaa"},"HostConfig":{"NetworkMode":"host"},"NetworkSettings":{"Networks":{}}}`)
+			fmt.Fprint(w, `{"State":{"StartedAt":"0001-01-01T00:00:00Z"},"Config":{"Hostname":"aaa"}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -60,16 +54,9 @@ func TestCollectContainers(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
 
-	// The web container's processes are in a namespace of their own and name their service.
-	proc := newFakeProc(hostNS)
-	webID := "bbb" + strings.Repeat("0", 61)
-	proc.add(fakeProcess{pid: 70, ns: "net:[42]", cgroup: "0::/docker/" + webID + "\n", environ: "SECRET=1\x00OTEL_SERVICE_NAME=web\x00"})
 	collect := func(cfg ContainerConfig) edgeproto.HostObservation {
 		var obs edgeproto.HostObservation
-		c := &collector{obs: &obs, proc: proc, ids: newServiceIdentities(proc)}
-		c.scan = scanProcesses(context.Background(), proc)
-		c.scan.scopes["bbb"], c.scan.members["bbb"] = c.scan.scopes[webID], c.scan.members[webID] // the fixture's short id
-		c.containers(context.Background(), cfg)
+		(&collector{obs: &obs}).containers(context.Background(), cfg)
 		return obs
 	}
 
@@ -83,18 +70,6 @@ func TestCollectContainers(t *testing.T) {
 		web.StartedAt == nil || !web.StartedAt.Equal(started) || web.Hostname != "web-frontend" ||
 		len(web.Ports) != 1 || web.Ports[0] != (edgeproto.ContainerPort{Protocol: "tcp", HostIP: "0.0.0.0", HostPort: 8080, ContainerPort: 80}) {
 		t.Errorf("web = %+v", web)
-	}
-	wantNetworks := []edgeproto.ContainerNetwork{
-		{Name: "metrics", IP: "172.30.0.9"},
-		{Name: "shop_default", IP: "172.21.0.4", Aliases: []string{"web", "web-1"}},
-	}
-	if web.NetworkMode != "shop_default" || !reflect.DeepEqual(web.Networks, wantNetworks) ||
-		!reflect.DeepEqual(web.Labels, map[string]string{"picus.service": "shop-web", "picus.depends_on": "api,redis"}) ||
-		web.NetScope != "netns:42" || web.Service == nil || web.Service.Name != "web" {
-		t.Errorf("web network and identity = %+v", web)
-	}
-	if app.NetworkMode != "host" || app.Networks != nil || app.Labels != nil || app.NetScope != "" || app.Service != nil {
-		t.Errorf("app network and identity = %+v", app)
 	}
 	if app.Name != "app" || app.Pod != "api-1" || app.Namespace != "shop" || app.State != "exited" || app.StartedAt != nil || app.Ports == nil || app.Hostname != "" {
 		t.Errorf("app = %+v", app)
@@ -125,27 +100,6 @@ func TestCollectContainers(t *testing.T) {
 	}
 	if kept, dropped := capContainers(many[:20], 0); len(kept) != 0 || dropped != 20 {
 		t.Errorf("no budget: kept %d, dropped %d", len(kept), dropped)
-	}
-
-	// The per-container caps of the network facts and labels.
-	wide := edgeproto.Container{ID: "w", State: "running", NetworkMode: strings.Repeat("n", 300), Labels: map[string]string{}}
-	for i := 0; i < edgeproto.MaxContainerNetworks+3; i++ {
-		network := edgeproto.ContainerNetwork{Name: fmt.Sprint("net", i), IP: "10.0.0.1"}
-		for a := 0; a < edgeproto.MaxContainerAliases+3; a++ {
-			network.Aliases = append(network.Aliases, strings.Repeat("a", 300))
-		}
-		wide.Networks = append(wide.Networks, network)
-	}
-	for i := 0; i < edgeproto.MaxContainerLabels+5; i++ {
-		wide.Labels[fmt.Sprintf("picus.k%02d", i)] = strings.Repeat("v", 300)
-	}
-	kept, _ = capContainers([]edgeproto.Container{wide}, edgeproto.MaxContainersBytes)
-	w := kept[0]
-	if len(w.NetworkMode) > edgeproto.MaxContainerString || len(w.Networks) != edgeproto.MaxContainerNetworks ||
-		len(w.Networks[0].Aliases) != edgeproto.MaxContainerAliases || len(w.Networks[0].Aliases[0]) > edgeproto.MaxContainerString ||
-		len(w.Labels) != edgeproto.MaxContainerLabels || len(w.Labels["picus.k00"]) > edgeproto.MaxContainerString || w.Labels["picus.k20"] != "" {
-		t.Errorf("caps of the network facts: mode %d, networks %d, aliases %d, labels %d",
-			len(w.NetworkMode), len(w.Networks), len(w.Networks[0].Aliases), len(w.Labels))
 	}
 }
 

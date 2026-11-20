@@ -55,25 +55,26 @@ func presentNode(n *gnode) nodeView {
 }
 
 type edgeView struct {
-	ID         string       `json:"id"`
-	IDs        []int64      `json:"ids"`
-	From       int64        `json:"from"`
-	To         int64        `json:"to"`
-	Relation   string       `json:"relation"`
-	Stale      bool         `json:"stale"`
-	Manual     bool         `json:"manual"`
-	LastSeenAt *time.Time   `json:"last_seen_at"`
-	FromPort   string       `json:"from_port"`
-	ToPort     string       `json:"to_port"`
-	Sources    []edgeSource `json:"sources"`
-	Presence   presenceView `json:"presence"`
+	ID            string       `json:"id"`
+	IDs           []int64      `json:"ids"`
+	From          int64        `json:"from"`
+	To            int64        `json:"to"`
+	Relation      string       `json:"relation"`
+	Stale         bool         `json:"stale"`
+	Manual        bool         `json:"manual"`
+	LastSeenAt    *time.Time   `json:"last_seen_at"`
+	LastTrafficAt *time.Time   `json:"last_traffic_at"`
+	FromPort      string       `json:"from_port"`
+	ToPort        string       `json:"to_port"`
+	Sources       []edgeSource `json:"sources"`
+	Presence      presenceView `json:"presence"`
 	// Objects are the relations it shows (presence.go), as a confirm names them.
 	Objects []string `json:"objects"`
 }
 
 func presentEdge(e *gedge) edgeView {
 	return edgeView{ID: e.ID, IDs: e.IDs, From: e.From, To: e.To, Relation: e.Relation, Stale: e.Stale, Manual: e.Manual,
-		LastSeenAt: e.LastSeen, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects}
+		LastSeenAt: e.LastSeen, LastTrafficAt: e.LastTraffic, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects}
 }
 
 // statusFor reads what node statuses are judged from, side by side. A source that cannot be read
@@ -127,7 +128,7 @@ func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, 
 	}
 	g := build(snap, m.staleAfterFor, fold, containers)
 	g.judge(data)
-	g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
+	g.present(snap, m.health(snap, data.devices))
 	return g, snap, warnings, data, nil
 }
 
@@ -138,7 +139,7 @@ func (m *Module) graphIn(ctx context.Context, tx pgx.Tx, data statusData, fold, 
 	}
 	g := build(snap, m.staleAfterFor, fold, containers)
 	g.judge(data)
-	g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
+	g.present(snap, m.health(snap, data.devices))
 	return g, snap, nil
 }
 
@@ -278,7 +279,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	body["now"] = g.now
 	// The count is of everything, as the list of what waits (offlineHandler) has it, whatever this view folds.
 	raw := build(snap, m.staleAfterFor, false, true)
-	raw.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
+	raw.present(snap, m.health(snap, data.devices))
 	body["offline"] = offlineCounts(raw)
 	body["presence_cursor"] = snap.cursor
 	body["warnings"] = warnings
@@ -408,7 +409,7 @@ func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*gr
 		}
 		g = build(snap, m.staleAfterFor, false, true)
 		g.judge(data)
-		g.present(snap, newSourceHealth(snap, m.staleAfterFor, data.devices))
+		g.present(snap, m.health(snap, data.devices))
 	}
 	return g, data, true
 }
