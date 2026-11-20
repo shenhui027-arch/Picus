@@ -73,6 +73,7 @@ type fakeAM struct {
 	alerts     map[string]alertmanager.Alert // by fingerprint
 	posts      int
 	failPosts  bool
+	failGroups bool                // answer /api/v2/alerts/groups with 503
 	suppressed map[string][]string // fingerprint → silence ids
 	muted      map[string][]string // fingerprint → time intervals muting its group
 	config     string              // served at /api/v2/status; empty answers 500
@@ -113,6 +114,8 @@ func newFakeAM(t *testing.T) *fakeAM {
 					"status": map[string]any{"state": state, "silencedBy": silenced, "inhibitedBy": []string{}}})
 			}
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/alerts/groups" && f.failGroups:
+			http.Error(w, "busy", http.StatusServiceUnavailable)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/alerts/groups":
 			receiver := cmp.Or(f.receiver, "picus")
 			var out []map[string]any
@@ -674,4 +677,82 @@ receivers:
 	if r := e.route(inc.ID); r.State != incidents.RouteDirect || r.Reason != incidents.DirectNoPicusRoute {
 		t.Fatalf("route = %+v", r)
 	}
+}
+
+// #254: an alert missing only from the members that answered is not known to be missing.
+func TestPartialAnswersAreNotAbsence(t *testing.T) {
+	setup := func(t *testing.T) (*env, int64) {
+		e := newEnv(t)
+		inc := e.open("hostsec:7:ssh_root_login")
+		e.round()
+		e.peer.mu.Lock()
+		e.peer.alerts = map[string]alertmanager.Alert{} // B has not got it (or lost it)
+		e.peer.mu.Unlock()
+		return e, inc.ID
+	}
+	// No configuration readable here: wait = route_timeout (2m), bound = 4m. Only the route check runs:
+	// a full round would post the alert to B again.
+	check := func(t *testing.T, e *env) {
+		t.Helper()
+		if err := e.pusher.routeCheck(context.Background(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("A down, B empty: waits", func(t *testing.T) {
+		e, id := setup(t)
+		e.am.mu.Lock()
+		e.am.failGroups = true
+		e.am.mu.Unlock()
+		e.age(3 * time.Minute)
+		check(t, e)
+		e.wantCounts(0, 0)
+		if r := e.route(id); r.State != incidents.RoutePending {
+			t.Fatalf("route = %+v", r)
+		}
+
+		// A answers again and reports the alert muted: held.
+		fp := e.heldFingerprint()
+		e.am.mu.Lock()
+		e.am.failGroups = false
+		e.am.muted[fp] = []string{"sunday-maintenance"}
+		e.am.mu.Unlock()
+		check(t, e)
+		e.wantCounts(0, 0)
+		if r := e.route(id); r.State != incidents.RouteMuted {
+			t.Fatalf("route = %+v", r)
+		}
+	})
+
+	t.Run("every member answers, none holds it: missing", func(t *testing.T) {
+		e, id := setup(t)
+		e.am.mu.Lock()
+		e.am.alerts = map[string]alertmanager.Alert{}
+		e.am.mu.Unlock()
+		e.age(3 * time.Minute)
+		check(t, e)
+		e.wantCounts(1, 1)
+		if r := e.route(id); r.State != incidents.RouteDirect || r.Reason != incidents.DirectNotRoutedBack {
+			t.Fatalf("route = %+v", r)
+		}
+	})
+
+	t.Run("every member down: bounded", func(t *testing.T) {
+		e, id := setup(t)
+		e.am.mu.Lock()
+		e.am.failGroups = true
+		e.am.mu.Unlock()
+		e.peer.mu.Lock()
+		e.peer.failGroups = true
+		e.peer.mu.Unlock()
+		e.age(3 * time.Minute)
+		check(t, e)
+		e.wantCounts(0, 0)
+		e.age(5 * time.Minute)
+		check(t, e)
+		e.wantCounts(1, 1)
+		if r := e.route(id); r.State != incidents.RouteDirect || r.Reason != incidents.DirectStatusUnknown {
+			t.Fatalf("route = %+v", r)
+		}
+	})
 }

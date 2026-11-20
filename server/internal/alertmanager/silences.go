@@ -131,23 +131,19 @@ func (c *Client) ExpireSilence(ctx context.Context, id string) error {
 		return ErrNotConfigured
 	}
 	endpoint := "/api/v2/silence/" + url.PathEscape(id)
-	var errs []error
-	notFound := 0
+	var t tally
 	for _, address := range addresses {
 		status, err := c.request(ctx, address, http.MethodDelete, endpoint, nil, nil)
+		t.add(status, err, true)
 		switch {
 		case err == nil:
 			return nil // the cluster passes the end on to the other members
-		case status == http.StatusNotFound:
-			notFound++ // this member may not have it yet: ask the next
-		case status != 0 && status < http.StatusInternalServerError:
+		case status != 0 && status != http.StatusNotFound && status < http.StatusInternalServerError:
 			return err
-		default:
-			errs = append(errs, err)
 		}
 	}
-	if notFound == len(addresses) {
+	if t.notFound == t.Members {
 		return ErrSilenceNotFound
 	}
-	return errors.Join(errs...)
+	return errors.Join(t.errs...)
 }

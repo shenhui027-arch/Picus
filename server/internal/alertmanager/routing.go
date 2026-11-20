@@ -208,12 +208,13 @@ type Group struct {
 // Groups lists the alert groups holding alerts that match every matcher, muted ones included
 // (muted=true, active/silenced/inhibited=true), asking every member concurrently. The groups are
 // merged by receiver and group labels; an alert in a merged group is merged by fingerprint as Alerts
-// merges (any member suppressed wins; SilencedBy, InhibitedBy and MutedBy are unions). A joined error
-// only when every member fails.
-func (c *Client) Groups(ctx context.Context, matchers []Matcher) ([]Group, error) {
+// merges (any member suppressed wins; SilencedBy, InhibitedBy and MutedBy are unions). Coverage says
+// how many members answered: a group missing from an incomplete answer may be on a member that did
+// not. A joined error only when no member answers.
+func (c *Client) Groups(ctx context.Context, matchers []Matcher) ([]Group, Coverage, error) {
 	addresses := c.Addresses()
 	if len(addresses) == 0 {
-		return nil, ErrNotConfigured
+		return nil, Coverage{}, ErrNotConfigured
 	}
 	query := url.Values{
 		"active": {"true"}, "silenced": {"true"}, "inhibited": {"true"}, "muted": {"true"},
@@ -247,8 +248,12 @@ func (c *Client) Groups(ctx context.Context, matchers []Matcher) ([]Group, error
 	}
 	wg.Wait()
 
-	if !slices.Contains(errs, nil) {
-		return nil, errors.Join(errs...)
+	var t tally
+	for _, err := range errs {
+		t.add(0, err, false)
+	}
+	if t.Answered == 0 {
+		return nil, t.Coverage, errors.Join(t.errs...)
 	}
 	groups := make([]Group, 0)
 	groupPositions := make(map[struct{ receiver, labels string }]int)
@@ -306,5 +311,5 @@ func (c *Client) Groups(ctx context.Context, matchers []Matcher) ([]Group, error
 			}
 		}
 	}
-	return groups, nil
+	return groups, t.Coverage, nil
 }

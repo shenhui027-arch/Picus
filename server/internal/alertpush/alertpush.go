@@ -32,7 +32,7 @@ type Incidents interface {
 type Alertmanager interface {
 	Configured() bool
 	PostAlerts(ctx context.Context, alerts []alertmanager.Alert) error
-	Groups(ctx context.Context, matchers []alertmanager.Matcher) ([]alertmanager.Group, error)
+	Groups(ctx context.Context, matchers []alertmanager.Matcher) ([]alertmanager.Group, alertmanager.Coverage, error)
 	Routing(ctx context.Context) (*alertmanager.Routing, error)
 }
 
@@ -64,10 +64,13 @@ const (
 //     released once when it does.
 //  3. Definite failure: never accepted by any member for a whole wait (DirectPushFailed); the running
 //     configuration routes it to no Picus receiver (DirectNoPicusRoute, at once once accepted); a wait
-//     over and no member holds it in a Picus group (DirectNotRoutedBack); or a member holds it active
+//     over, every member answered and none holds it in a Picus group (DirectNotRoutedBack); or a member holds it active
 //     in a Picus group, unmuted, for two whole waits (DirectNotRoutedBack: the webhook is not getting through).
-//  4. Unknown: the status calls fail, or the group shows no flag either way. Never taken for a routing
-//     failure on its own: the row waits until two whole waits are over, then DirectStatusUnknown.
+//  4. Unknown: the status calls fail, the group shows no flag either way, or the alert is missing only
+//     from the members that answered while others did not (Coverage not complete: the silent member may
+//     be the one holding it). Never taken for a routing failure on its own: the row waits until two
+//     whole waits are over, then DirectStatusUnknown. "Missing" (DirectNotRoutedBack) needs every member
+//     to have answered; a hold any answering member reports is acted on at once.
 //
 // The wait of an alert is, when the running configuration can be read (Routing), the largest
 // group_wait + group_interval of the Picus routes its labels match, plus routeMargin; otherwise
@@ -140,7 +143,7 @@ func (m *Module) routeCheck(ctx context.Context, now time.Time) error {
 			continue
 		}
 
-		groups, groupErr := m.am.Groups(ctx, []alertmanager.Matcher{
+		groups, coverage, groupErr := m.am.Groups(ctx, []alertmanager.Matcher{
 			{Name: incidents.LabelPicusIncident, Value: strconv.FormatInt(alert.IncidentID, 10), IsEqual: true},
 		})
 		if ctx.Err() != nil {
@@ -193,10 +196,17 @@ func (m *Module) routeCheck(ctx context.Context, now time.Time) error {
 			if elapsed >= 2*wait {
 				reason = incidents.DirectStatusUnknown
 			}
+		case !coverage.Complete() && alert.RouteState != incidents.RoutePending:
+			// The members that answered show no hold, but one that did not may be the one holding it.
 		case alert.RouteState != incidents.RoutePending:
 			if _, err := m.pool.Exec(ctx, `UPDATE local_alerts SET route_state = 'pending', state_at = $2
 				WHERE id = $1 AND route_state IN ('suppressed','muted')`, alert.ID, now); err != nil {
 				return fmt.Errorf("wait for local alert to be routed again: %w", err)
+			}
+		case !present && !coverage.Complete():
+			// Absent only from the members that answered: not known to be absent.
+			if elapsed >= 2*wait {
+				reason = incidents.DirectStatusUnknown
 			}
 		case !present && elapsed >= wait, active && elapsed >= 2*wait:
 			reason = incidents.DirectNotRoutedBack
