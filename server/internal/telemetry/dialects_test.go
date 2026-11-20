@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -194,7 +195,19 @@ func TestSiteDialects(t *testing.T) {
 	builtinKeys := MeaningKeys()
 	activate, err := buildDialects(root)
 	if err != nil {
-		t.Fatal(err)
+		var warnings catalog.Errors
+		if !errors.As(err, &warnings) {
+			t.Fatal(err)
+		}
+		for _, warning := range warnings {
+			var w catalog.Warning
+			if !errors.As(warning, &w) {
+				t.Fatal(warning)
+			}
+		}
+	}
+	if activate == nil {
+		t.Fatal("build did not return an activation function")
 	}
 	if activeDialects.Load() != builtin {
 		t.Fatal("build changed the active catalog before activation")
@@ -290,5 +303,55 @@ func TestSiteDialects(t *testing.T) {
 	}
 	if !slices.Equal(ids, rcaHostResourceIDs) {
 		t.Errorf("host RCA queries = %v, want %v", ids, rcaHostResourceIDs)
+	}
+}
+
+func TestSiteDialectWarnings(t *testing.T) {
+	const host = `- dialect: categraf_host
+  display: Categraf
+  object: host
+  priority: 30
+  series:
+    - {name: categraf_cpu_usage, meaning: CPU usage}
+  labels:
+    host: {default: machine}
+`
+	complete := host + `  scrape: {metric: categraf_cpu_usage, source_label: machine}
+  inventory: {label_values: machine}
+  capabilities:
+`
+	for _, id := range rcaHostResourceIDs {
+		complete += fmt.Sprintf("    - {id: %s, use: rca, query: 'sum by (machine) (categraf_cpu_usage)'}\n", id)
+	}
+	for _, tc := range []struct {
+		name, input string
+		paths       []string
+	}{
+		{"missing scrape and inventory", host, []string{"bad.yaml:$[0].scrape", "bad.yaml:$[0].inventory"}},
+		{"complete host dialect", complete, nil},
+		{"existing dialect patch", "dialect: node_exporter\nmetric_prefix: site_\n", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			activate, err := buildDialects(dialectSite(t, map[string]string{"bad.yaml": tc.input}))
+			if activate == nil {
+				t.Fatalf("build did not return an activation function: %v", err)
+			}
+			if len(tc.paths) == 0 {
+				if err != nil {
+					t.Fatalf("build returned unexpected warnings or errors: %v", err)
+				}
+				return
+			}
+			var warnings catalog.Errors
+			if !errors.As(err, &warnings) || len(warnings) != len(tc.paths) {
+				t.Fatalf("build returned %v, want %d warnings", err, len(tc.paths))
+			}
+			for i, warning := range warnings {
+				var w catalog.Warning
+				if !errors.As(warning, &w) || !strings.Contains(warning.Error(), tc.paths[i]) {
+					t.Errorf("problem = %v, want a warning at %s", warning, tc.paths[i])
+				}
+			}
+		})
 	}
 }

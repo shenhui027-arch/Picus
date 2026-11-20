@@ -3,6 +3,10 @@
 # 已有口径只能设置 metric_prefix、追加 series、按 id 覆盖已有能力的 query 或 requires。
 # 查询写规范指标名，程序会自动加上所属口径的前缀。
 # 追加的 series 要写 meaning，界面原样显示；内置指标的含义按界面语言显示，现场追加的不翻译。
+# 新增主机口径（object: host）时注意：
+#   - 写了 scrape 和 use: rca 的查询（两者须同时写），才参与 RCA 的主机资源分析；
+#   - 写了 inventory，才参与设备绑定，设备页才会用它出面板。
+# 写漏了不算错误，picus catalog check 和平台启动时会报警告。
 #
 # - dialect: node_exporter
 #   metric_prefix: "site_"

@@ -110,7 +110,9 @@ type Capability struct {
 	// Legend 里可用 {{$角色}}；有分组扩展时自动追加 " {{标签}}"。
 	Legend   string   `yaml:"legend"`
 	Requires []string `yaml:"requires"` // 规范指标名，全部存在才出面板；rca 不用
-	// GroupBy 拼成 $by；GroupByIfPresent 里的标签只要 Requires 任一序列带着就追加；GroupByIfRole 里的角色对象解析出来就追加。
+	// GroupBy renders $by. GroupByIfPresent adds a label if any required series has it.
+	// GroupByIfRole adds a resolved label only if every probed required series has it,
+	// so both sides of an on join use the same grouping.
 	GroupBy          []string `yaml:"group_by"`
 	GroupByIfPresent []string `yaml:"group_by_if_present"`
 	GroupByIfRole    []string `yaml:"group_by_if_role"`

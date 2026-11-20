@@ -12,6 +12,7 @@ import (
 	"picus/internal/telemetry"
 )
 
+// Activate the metric dialect catalog before constructing this tool's description (see cmd/picus/startup_order_test.go).
 func (t *toolset) getMetricCapabilities() agent.Tool {
 	return tool("get_metric_capabilities",
 		brief("写 PromQL 前查看指标口径、标签名和设备选择器，确认主机、容器、Pod、进程有哪些指标。"),

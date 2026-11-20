@@ -1,0 +1,548 @@
+{
+  "capabilities": {
+    "probed_at": "2026-09-21T15:13:20Z",
+    "source": "",
+    "objects": [
+      {
+        "object": "host",
+        "status": "available",
+        "schema": "node_exporter+otel_hostmetrics",
+        "series": [
+          {
+            "name": "node_uname_info",
+            "schema": "node_exporter",
+            "meaning": "主机名与内核信息",
+            "meaning_key": "node_uname_info",
+            "present": true,
+            "labels": [
+              "cpu",
+              "job",
+              "mode"
+            ]
+          },
+          {
+            "name": "node_cpu_seconds_total",
+            "schema": "node_exporter",
+            "meaning": "各模式累计 CPU 时间",
+            "meaning_key": "node_cpu_seconds_total",
+            "present": true,
+            "labels": [
+              "cpu",
+              "job",
+              "mode"
+            ]
+          },
+          {
+            "name": "node_load1",
+            "schema": "node_exporter",
+            "meaning": "主机一分钟平均负载",
+            "meaning_key": "node_load1",
+            "present": false
+          },
+          {
+            "name": "node_memory_MemAvailable_bytes",
+            "schema": "node_exporter",
+            "meaning": "主机可用内存",
+            "meaning_key": "node_memory_MemAvailable_bytes",
+            "present": true,
+            "labels": [
+              "cpu",
+              "job",
+              "mode"
+            ]
+          },
+          {
+            "name": "node_memory_MemTotal_bytes",
+            "schema": "node_exporter",
+            "meaning": "主机内存总量",
+            "meaning_key": "node_memory_MemTotal_bytes",
+            "present": true,
+            "labels": [
+              "cpu",
+              "job",
+              "mode"
+            ]
+          },
+          {
+            "name": "node_memory_SwapFree_bytes",
+            "schema": "node_exporter",
+            "meaning": "主机空闲交换空间",
+            "meaning_key": "node_memory_SwapFree_bytes",
+            "present": false
+          },
+          {
+            "name": "node_vmstat_oom_kill",
+            "schema": "node_exporter",
+            "meaning": "主机 OOM 终止次数",
+            "meaning_key": "node_vmstat_oom_kill",
+            "present": false
+          },
+          {
+            "name": "node_filesystem_avail_bytes",
+            "schema": "node_exporter",
+            "meaning": "文件系统可用空间",
+            "meaning_key": "node_filesystem_avail_bytes",
+            "present": false
+          },
+          {
+            "name": "node_filesystem_size_bytes",
+            "schema": "node_exporter",
+            "meaning": "文件系统总空间",
+            "meaning_key": "node_filesystem_size_bytes",
+            "present": false
+          },
+          {
+            "name": "node_filesystem_files_free",
+            "schema": "node_exporter",
+            "meaning": "文件系统空闲 inode 数",
+            "meaning_key": "node_filesystem_files_free",
+            "present": false
+          },
+          {
+            "name": "node_filesystem_readonly",
+            "schema": "node_exporter",
+            "meaning": "文件系统是否只读",
+            "meaning_key": "node_filesystem_readonly",
+            "present": false
+          },
+          {
+            "name": "node_disk_io_time_seconds_total",
+            "schema": "node_exporter",
+            "meaning": "磁盘 I/O 累计忙碌时间",
+            "meaning_key": "node_disk_io_time_seconds_total",
+            "present": false
+          },
+          {
+            "name": "node_disk_read_bytes_total",
+            "schema": "node_exporter",
+            "meaning": "磁盘累计读取字节数",
+            "meaning_key": "node_disk_read_bytes_total",
+            "present": false
+          },
+          {
+            "name": "node_disk_written_bytes_total",
+            "schema": "node_exporter",
+            "meaning": "磁盘累计写入字节数",
+            "meaning_key": "node_disk_written_bytes_total",
+            "present": false
+          },
+          {
+            "name": "node_network_receive_bytes_total",
+            "schema": "node_exporter",
+            "meaning": "网卡累计接收字节数",
+            "meaning_key": "node_network_receive_bytes_total",
+            "present": false
+          },
+          {
+            "name": "node_network_transmit_bytes_total",
+            "schema": "node_exporter",
+            "meaning": "网卡累计发送字节数",
+            "meaning_key": "node_network_transmit_bytes_total",
+            "present": false
+          },
+          {
+            "name": "node_network_receive_errs_total",
+            "schema": "node_exporter",
+            "meaning": "网卡接收错误次数",
+            "meaning_key": "node_network_receive_errs_total",
+            "present": false
+          },
+          {
+            "name": "node_netstat_Tcp_RetransSegs",
+            "schema": "node_exporter",
+            "meaning": "TCP 重传报文段数",
+            "meaning_key": "node_netstat_Tcp_RetransSegs",
+            "present": false
+          },
+          {
+            "name": "node_nf_conntrack_entries",
+            "schema": "node_exporter",
+            "meaning": "连接追踪表项数",
+            "meaning_key": "node_nf_conntrack_entries",
+            "present": false
+          },
+          {
+            "name": "node_filefd_allocated",
+            "schema": "node_exporter",
+            "meaning": "已分配文件描述符数",
+            "meaning_key": "node_filefd_allocated",
+            "present": false
+          },
+          {
+            "name": "node_timex_offset_seconds",
+            "schema": "node_exporter",
+            "meaning": "系统时钟偏差秒数",
+            "meaning_key": "node_timex_offset_seconds",
+            "present": false
+          },
+          {
+            "name": "node_pressure_cpu_waiting_seconds_total",
+            "schema": "node_exporter",
+            "meaning": "任务等待 CPU 的累计时间",
+            "meaning_key": "node_pressure_cpu_waiting_seconds_total",
+            "present": false
+          },
+          {
+            "name": "node_systemd_unit_state",
+            "schema": "node_exporter",
+            "meaning": "systemd 单元状态",
+            "meaning_key": "node_systemd_unit_state",
+            "present": false
+          },
+          {
+            "name": "system_cpu_time_seconds_total",
+            "schema": "otel_hostmetrics",
+            "meaning": "各状态累计 CPU 时间",
+            "meaning_key": "system_cpu_time_seconds_total",
+            "present": true,
+            "labels": [
+              "host_name",
+              "state"
+            ]
+          },
+          {
+            "name": "system_memory_usage_bytes",
+            "schema": "otel_hostmetrics",
+            "meaning": "各状态的内存用量",
+            "meaning_key": "system_memory_usage_bytes",
+            "present": true,
+            "labels": [
+              "host_name",
+              "state"
+            ]
+          },
+          {
+            "name": "system_cpu_load_average_1m",
+            "schema": "otel_hostmetrics",
+            "meaning": "主机一分钟平均负载",
+            "meaning_key": "system_cpu_load_average_1m",
+            "present": false
+          },
+          {
+            "name": "system_filesystem_usage_bytes",
+            "schema": "otel_hostmetrics",
+            "meaning": "文件系统各状态空间用量",
+            "meaning_key": "system_filesystem_usage_bytes",
+            "present": false
+          },
+          {
+            "name": "system_disk_io_bytes_total",
+            "schema": "otel_hostmetrics",
+            "meaning": "磁盘累计读写字节数",
+            "meaning_key": "system_disk_io_bytes_total",
+            "present": false
+          },
+          {
+            "name": "system_network_io_bytes_total",
+            "schema": "otel_hostmetrics",
+            "meaning": "网卡累计收发字节数",
+            "meaning_key": "system_network_io_bytes_total",
+            "present": false
+          }
+        ]
+      },
+      {
+        "object": "container",
+        "status": "absent",
+        "series": [
+          {
+            "name": "container_cpu_usage_seconds_total",
+            "schema": "cadvisor",
+            "meaning": "容器累计 CPU 时间",
+            "meaning_key": "container_cpu_usage_seconds_total",
+            "present": false
+          },
+          {
+            "name": "container_cpu_cfs_throttled_periods_total",
+            "schema": "cadvisor",
+            "meaning": "容器 CPU 被限流的周期数",
+            "meaning_key": "container_cpu_cfs_throttled_periods_total",
+            "present": false
+          },
+          {
+            "name": "container_cpu_cfs_throttled_seconds_total",
+            "schema": "cadvisor",
+            "meaning": "容器 CPU 被限流的累计时间",
+            "meaning_key": "container_cpu_cfs_throttled_seconds_total",
+            "present": false
+          },
+          {
+            "name": "container_cpu_cfs_periods_total",
+            "schema": "cadvisor",
+            "meaning": "容器 CPU 调度周期数",
+            "meaning_key": "container_cpu_cfs_periods_total",
+            "present": false
+          },
+          {
+            "name": "container_memory_working_set_bytes",
+            "schema": "cadvisor",
+            "meaning": "容器内存工作集大小",
+            "meaning_key": "container_memory_working_set_bytes",
+            "present": false
+          },
+          {
+            "name": "container_memory_rss",
+            "schema": "cadvisor",
+            "meaning": "容器常驻内存大小",
+            "meaning_key": "container_memory_rss",
+            "present": false
+          },
+          {
+            "name": "container_spec_memory_limit_bytes",
+            "schema": "cadvisor",
+            "meaning": "容器内存上限",
+            "meaning_key": "container_spec_memory_limit_bytes",
+            "present": false
+          },
+          {
+            "name": "container_memory_failcnt",
+            "schema": "cadvisor",
+            "meaning": "容器内存触及限制的次数",
+            "meaning_key": "container_memory_failcnt",
+            "present": false
+          },
+          {
+            "name": "container_oom_events_total",
+            "schema": "cadvisor",
+            "meaning": "容器 OOM 事件数",
+            "meaning_key": "container_oom_events_total",
+            "present": false
+          },
+          {
+            "name": "container_fs_usage_bytes",
+            "schema": "cadvisor",
+            "meaning": "容器文件系统用量",
+            "meaning_key": "container_fs_usage_bytes",
+            "present": false
+          },
+          {
+            "name": "container_fs_writes_bytes_total",
+            "schema": "cadvisor",
+            "meaning": "容器累计写入字节数",
+            "meaning_key": "container_fs_writes_bytes_total",
+            "present": false
+          },
+          {
+            "name": "container_network_receive_bytes_total",
+            "schema": "cadvisor",
+            "meaning": "容器累计接收字节数",
+            "meaning_key": "container_network_receive_bytes_total",
+            "present": false
+          },
+          {
+            "name": "container_network_receive_errors_total",
+            "schema": "cadvisor",
+            "meaning": "容器网络接收错误次数",
+            "meaning_key": "container_network_receive_errors_total",
+            "present": false
+          },
+          {
+            "name": "container_processes",
+            "schema": "cadvisor",
+            "meaning": "容器进程数",
+            "meaning_key": "container_processes",
+            "present": false
+          },
+          {
+            "name": "container_file_descriptors",
+            "schema": "cadvisor",
+            "meaning": "容器打开的文件描述符数",
+            "meaning_key": "container_file_descriptors",
+            "present": false
+          },
+          {
+            "name": "container_last_seen",
+            "schema": "cadvisor",
+            "meaning": "容器最后观测时间",
+            "meaning_key": "container_last_seen",
+            "present": false
+          }
+        ]
+      },
+      {
+        "object": "pod",
+        "status": "absent",
+        "series": [
+          {
+            "name": "kube_pod_info",
+            "schema": "kube_state_metrics",
+            "meaning": "Pod 基本信息",
+            "meaning_key": "kube_pod_info",
+            "present": false
+          },
+          {
+            "name": "kube_pod_status_phase",
+            "schema": "kube_state_metrics",
+            "meaning": "Pod 所处阶段",
+            "meaning_key": "kube_pod_status_phase",
+            "present": false
+          },
+          {
+            "name": "kube_pod_container_status_restarts_total",
+            "schema": "kube_state_metrics",
+            "meaning": "Pod 容器重启次数",
+            "meaning_key": "kube_pod_container_status_restarts_total",
+            "present": false
+          },
+          {
+            "name": "kube_pod_container_status_last_terminated_reason",
+            "schema": "kube_state_metrics",
+            "meaning": "容器上次终止原因",
+            "meaning_key": "kube_pod_container_status_last_terminated_reason",
+            "present": false
+          },
+          {
+            "name": "kube_pod_container_resource_requests",
+            "schema": "kube_state_metrics",
+            "meaning": "Pod 容器资源请求量",
+            "meaning_key": "kube_pod_container_resource_requests",
+            "present": false
+          },
+          {
+            "name": "kube_pod_container_resource_limits",
+            "schema": "kube_state_metrics",
+            "meaning": "Pod 容器资源上限",
+            "meaning_key": "kube_pod_container_resource_limits",
+            "present": false
+          },
+          {
+            "name": "kube_deployment_status_replicas_available",
+            "schema": "kube_state_metrics",
+            "meaning": "Deployment 可用副本数",
+            "meaning_key": "kube_deployment_status_replicas_available",
+            "present": false
+          }
+        ]
+      },
+      {
+        "object": "process",
+        "status": "absent",
+        "series": [
+          {
+            "name": "namedprocess_namegroup_cpu_seconds_total",
+            "schema": "process_exporter",
+            "meaning": "进程组累计 CPU 时间",
+            "meaning_key": "namedprocess_namegroup_cpu_seconds_total",
+            "present": false
+          },
+          {
+            "name": "namedprocess_namegroup_memory_bytes",
+            "schema": "process_exporter",
+            "meaning": "进程组内存用量",
+            "meaning_key": "namedprocess_namegroup_memory_bytes",
+            "present": false
+          },
+          {
+            "name": "namedprocess_namegroup_num_procs",
+            "schema": "process_exporter",
+            "meaning": "进程组进程数",
+            "meaning_key": "namedprocess_namegroup_num_procs",
+            "present": false
+          },
+          {
+            "name": "namedprocess_namegroup_num_threads",
+            "schema": "process_exporter",
+            "meaning": "进程组线程数",
+            "meaning_key": "namedprocess_namegroup_num_threads",
+            "present": false
+          },
+          {
+            "name": "namedprocess_namegroup_open_filedesc",
+            "schema": "process_exporter",
+            "meaning": "进程组打开的文件描述符数",
+            "meaning_key": "namedprocess_namegroup_open_filedesc",
+            "present": false
+          },
+          {
+            "name": "namedprocess_namegroup_worst_fd_ratio",
+            "schema": "process_exporter",
+            "meaning": "组内最高文件描述符使用率",
+            "meaning_key": "namedprocess_namegroup_worst_fd_ratio",
+            "present": false
+          },
+          {
+            "name": "namedprocess_namegroup_read_bytes_total",
+            "schema": "process_exporter",
+            "meaning": "进程组累计读取字节数",
+            "meaning_key": "namedprocess_namegroup_read_bytes_total",
+            "present": false
+          },
+          {
+            "name": "namedprocess_namegroup_oldest_start_time_seconds",
+            "schema": "process_exporter",
+            "meaning": "组内最早启动进程的时间",
+            "meaning_key": "namedprocess_namegroup_oldest_start_time_seconds",
+            "present": false
+          }
+        ]
+      }
+    ],
+    "hosts": [
+      {
+        "device_id": 1,
+        "device": "web-1",
+        "state": "unknown"
+      },
+      {
+        "device_id": 2,
+        "device": "db",
+        "state": "unmatched"
+      },
+      {
+        "device_id": 3,
+        "device": "node-a",
+        "state": "unmatched"
+      },
+      {
+        "device_id": 4,
+        "device": "cache",
+        "state": "bound",
+        "schema": "otel_hostmetrics",
+        "label": "host_name",
+        "value": "cache",
+        "matched_by": "hostname"
+      }
+    ]
+  },
+  "panels": {
+    "container": {
+      "object": "container",
+      "schema": "",
+      "host_label": "",
+      "host_metric": "",
+      "items": []
+    },
+    "host": {
+      "object": "host",
+      "schema": "node_exporter",
+      "host_label": "",
+      "host_metric": "node_uname_info",
+      "items": []
+    },
+    "pod": {
+      "object": "pod",
+      "schema": "",
+      "host_label": "",
+      "host_metric": "",
+      "items": []
+    },
+    "process": {
+      "object": "process",
+      "schema": "",
+      "host_label": "",
+      "host_metric": "",
+      "items": []
+    }
+  },
+  "requests": [
+    "/api/v1/label/host_name/values end=2026-09-21T15:13:20Z match[]=system_cpu_time_seconds_total match[]=system_memory_usage_bytes start=2026-09-21T14:58:20Z",
+    "/api/v1/labels end=2026-09-21T15:13:20Z match[]=node_cpu_seconds_total start=2026-09-21T14:58:20Z",
+    "/api/v1/labels end=2026-09-21T15:13:20Z match[]=node_memory_MemAvailable_bytes start=2026-09-21T14:58:20Z",
+    "/api/v1/labels end=2026-09-21T15:13:20Z match[]=node_memory_MemTotal_bytes start=2026-09-21T14:58:20Z",
+    "/api/v1/labels end=2026-09-21T15:13:20Z match[]=node_uname_info start=2026-09-21T14:58:20Z",
+    "/api/v1/labels end=2026-09-21T15:13:20Z match[]=system_cpu_time_seconds_total start=2026-09-21T14:58:20Z",
+    "/api/v1/labels end=2026-09-21T15:13:20Z match[]=system_memory_usage_bytes start=2026-09-21T14:58:20Z",
+    "/api/v1/query limit=5000 query=node_uname_info time=1790003600",
+    "/api/v1/query query=count by (__name__) ({__name__=~\"node_uname_info|node_cpu_seconds_total|node_load1|node_memory_MemAvailable_bytes|node_memory_MemTotal_bytes|node_memory_SwapFree_bytes|node_vmstat_oom_kill|node_filesystem_avail_bytes|node_filesystem_size_bytes|node_filesystem_files_free|node_filesystem_readonly|node_disk_io_time_seconds_total|node_disk_read_bytes_total|node_disk_written_bytes_total|node_network_receive_bytes_total|node_network_transmit_bytes_total|node_network_receive_errs_total|node_netstat_Tcp_RetransSegs|node_nf_conntrack_entries|node_filefd_allocated|node_timex_offset_seconds|node_pressure_cpu_waiting_seconds_total|node_systemd_unit_state|system_cpu_time_seconds_total|system_memory_usage_bytes|system_cpu_load_average_1m|system_filesystem_usage_bytes|system_disk_io_bytes_total|system_network_io_bytes_total|container_cpu_usage_seconds_total|container_cpu_cfs_throttled_periods_total|container_cpu_cfs_throttled_seconds_total|container_cpu_cfs_periods_total|container_memory_working_set_bytes|container_memory_rss|container_spec_memory_limit_bytes|container_memory_failcnt|container_oom_events_total|container_fs_usage_bytes|container_fs_writes_bytes_total|container_network_receive_bytes_total|container_network_receive_errors_total|container_processes|container_file_descriptors|container_last_seen|kube_pod_info|kube_pod_status_phase|kube_pod_container_status_restarts_total|kube_pod_container_status_last_terminated_reason|kube_pod_container_resource_requests|kube_pod_container_resource_limits|kube_deployment_status_replicas_available|namedprocess_namegroup_cpu_seconds_total|namedprocess_namegroup_memory_bytes|namedprocess_namegroup_num_procs|namedprocess_namegroup_num_threads|namedprocess_namegroup_open_filedesc|namedprocess_namegroup_worst_fd_ratio|namedprocess_namegroup_read_bytes_total|namedprocess_namegroup_oldest_start_time_seconds\"}) time=1790003600"
+  ]
+}
