@@ -22,6 +22,8 @@
    page: measured on a 400-node graph, panning went from ~14 ms to ~9.5 ms per frame. */
 .picus-topo .react-flow__minimap {
   contain: layout paint;
+  /* Above the zoom buttons and the legend, which sit in the same corner. */
+  margin: 0 16px 60px 0;
   border: 1px solid var(--color-line-strong);
   border-radius: 8px;
   overflow: hidden;
@@ -62,12 +64,149 @@
  */
 .topo-node {
   opacity: calc(var(--topo-rest, 1) * var(--topo-dim, 1));
-  box-shadow: 0 0 0 2px var(--topo-ring, transparent), 0 0 0 2px transparent;
+  box-shadow: 0 0 0 1.5px var(--topo-ring, transparent), 0 0 0 0 transparent;
   transition:
     opacity var(--motion-base) var(--ease-smooth),
     box-shadow var(--motion-base) var(--ease-smooth),
+    border-color var(--motion-fast) var(--ease-smooth),
     outline-color var(--motion-fast) var(--ease-smooth);
 }
+
+/* A card: neutral, the layer's color only in its thin bar and its icon. Healthy needs no mark. */
+.topo-card {
+  background: var(--color-topo-card);
+  border-color: var(--color-topo-card-line);
+}
+
+.topo-card:hover { border-color: var(--color-line-strong); }
+
+.topo-bar {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--topo-accent, var(--color-dim));
+  opacity: 0.85;
+}
+
+.topo-icon {
+  display: grid;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--topo-accent, var(--color-dim));
+  background: color-mix(in srgb, var(--topo-accent, var(--color-dim)) 13%, transparent);
+}
+
+/* Gone: no layer color left, so it reads as absent at a glance. */
+.topo-gone { --topo-accent: var(--color-dim); }
+.topo-gone .text-fg { color: var(--color-muted); }
+
+/* Something wrong: a ring in its color (a broken one with a soft glow), and a dot. */
+.topo-ring-bad { --topo-ring: var(--color-bad); box-shadow: 0 0 0 1.5px var(--color-bad), 0 0 18px -4px color-mix(in srgb, var(--color-bad) 70%, transparent); }
+.topo-ring-warn { --topo-ring: var(--color-warn); }
+
+.topo-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+.topo-dot-bad { background: var(--color-bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bad) 22%, transparent); }
+.topo-dot-warn { background: var(--color-warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warn) 18%, transparent); }
+
+/*
+ * Semantic zoom. `--topo-inv` (1 at a readable zoom, larger as the view zooms out) keeps names,
+ * frame headers and band names a readable size on screen; `.topo-far` (zoomed out) drops a card's
+ * second line and icon so its name gets the room. Both are set on the canvas by ZoomScale.
+ */
+.topo-name {
+  font-size: calc(13px * var(--topo-inv, 1));
+  line-height: 1.3;
+}
+
+.picus-topo.topo-far .topo-sub,
+.picus-topo.topo-far .topo-icon { display: none; }
+.picus-topo.topo-far .topo-dot { width: calc(7px * var(--topo-inv, 1)); height: calc(7px * var(--topo-inv, 1)); }
+
+/* A machine's frame: a dashed outline, a lighter inside, a header for its name. */
+.topo-frame {
+  position: relative;
+  border: calc(1.5px * var(--topo-inv, 1)) dashed var(--color-topo-box-line);
+  border-radius: 16px;
+  background: var(--color-topo-frame);
+  transition: border-color var(--motion-base) var(--ease-smooth);
+}
+.topo-frame:hover { border-color: var(--color-topo-box-hover); }
+.topo-frame-bad { border-color: color-mix(in srgb, var(--color-bad) 55%, var(--color-topo-box-line)); }
+.topo-frame-gone { opacity: 0.6; }
+/* The region of what runs on no single machine: no outline, no fill. */
+.topo-frame-shared,
+.topo-frame-shared:hover { border-color: transparent; background: none; }
+
+.topo-head-row {
+  position: absolute;
+  inset: 0 0 auto 0;
+  display: flex;
+  height: 46px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 10px;
+}
+.topo-head { gap: calc(8px * var(--topo-inv, 1)); padding: 3px 6px; }
+.topo-head-text { font-size: calc(14px * var(--topo-inv, 1)); line-height: 1.2; }
+.topo-head-meta { font-size: calc(12px * var(--topo-inv, 1)); }
+.topo-head-icon { width: calc(15px * var(--topo-inv, 1)); height: calc(15px * var(--topo-inv, 1)); flex: none; }
+.topo-focus { width: calc(28px * var(--topo-inv, 1)); height: calc(28px * var(--topo-inv, 1)); opacity: 0.55; }
+.topo-frame:hover .topo-focus,
+.topo-focus:focus-visible { opacity: 1; }
+
+/* A layer's band inside a frame: a faint tint with the layer's color at its left edge, its name on top. */
+.topo-lane {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--topo-accent) 7%, var(--color-topo-band)) 0, var(--color-topo-band) 70%);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--topo-accent) 55%, transparent);
+}
+.topo-frame-shared .topo-lane { left: 0; right: 0; }
+
+.topo-lane-label {
+  position: absolute;
+  left: 10px;
+  top: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--topo-inv, 1));
+  border-radius: 6px;
+  padding: 0 6px;
+  font-size: calc(12px * var(--topo-inv, 1));
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--color-muted);
+  transition: color var(--motion-fast) var(--ease-smooth), background-color var(--motion-fast) var(--ease-smooth);
+}
+.topo-lane-label:hover { color: var(--color-fg); background: color-mix(in srgb, var(--color-panel-2) 70%, transparent); }
+.topo-lane-dot {
+  width: calc(6px * var(--topo-inv, 1));
+  height: calc(6px * var(--topo-inv, 1));
+  border-radius: 999px;
+  background: var(--topo-accent);
+}
+
+/* Another machine, folded into a chip while one machine is looked at alone. */
+.topo-peer {
+  background: var(--color-topo-card);
+  border-color: var(--color-topo-box-line);
+  border-style: dashed;
+}
+.topo-peer:hover { border-color: var(--color-accent-fg); }
 
 /* A node's restart mark sits beside its box: it fades with the node. */
 .topo-mark {
@@ -75,8 +214,6 @@
   transition: opacity var(--motion-base) var(--ease-smooth);
 }
 
-.topo-ring-bad { --topo-ring: var(--color-bad); }
-.topo-ring-warn { --topo-ring: var(--color-warn); }
 /* Presence. Gone: greyed, dashed, the badge says so. Kept offline: fainter still, no longer asking for
    attention. Unknown (nobody can look): dotted, a little faint, colors kept. */
 .topo-presence-off { --topo-rest: 0.8; }
@@ -125,75 +262,149 @@
   transition: none;
 }
 
-/* Edges. */
+/*
+ * Lines, by meaning. Traffic is a cool line with an arrowhead, and drifting dots while it is live;
+ * what runs where is a faint dashed line in the background; waiting for traffic is yellow and dashed;
+ * no traffic for long is faint; gone is grey and dashed; not knowable is dotted. The impact highlight
+ * (Canvas) paints the affected path yellow and the fault path red over all of these.
+ */
 .picus-topo .react-flow__edge {
   transition: opacity var(--motion-base) var(--ease-smooth);
 }
 
 .picus-topo .react-flow__edge.topo-edge .react-flow__edge-path {
-  stroke: var(--color-topo-edge);
-  stroke-width: 1.5;
+  stroke: var(--color-topo-flow);
+  stroke-width: var(--topo-w, 1.4px);
+  stroke-linecap: round;
   transition:
     opacity var(--motion-base) var(--ease-smooth),
     stroke var(--motion-base) var(--ease-smooth),
     stroke-width var(--motion-base) var(--ease-smooth);
 }
 
-/* The call flow's arrowheads follow their line's color, highlights included. */
 .picus-topo .react-flow__edge.topo-edge .topo-arrow {
-  fill: var(--color-topo-edge);
+  fill: var(--color-topo-flow);
   transition:
     opacity var(--motion-base) var(--ease-smooth),
     fill var(--motion-base) var(--ease-smooth);
 }
 
-.picus-topo .react-flow__edge.topo-deploy .react-flow__edge-path {
-  stroke-dasharray: 6 4;
+/* An application's way in: the same traffic, a little quieter. */
+.picus-topo .react-flow__edge.topo-member .react-flow__edge-path { opacity: 0.7; }
+
+/* Live traffic: a few dots drift along the line, the way it flows. */
+.picus-topo .topo-dots { display: none; }
+.picus-topo .react-flow__edge.topo-edge .topo-dots {
+  display: inline;
+  stroke: var(--color-topo-flow-dot);
+  stroke-width: 2.2px;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 26;
+  opacity: 0.85;
+  pointer-events: none;
+  animation: topo-flow 1.8s linear infinite;
+}
+.picus-topo .react-flow__edge.topo-edge .topo-dots-back { animation-direction: reverse; }
+
+@keyframes topo-flow {
+  to { stroke-dashoffset: -26.1; }
 }
 
-/* What collects what: thin and faint, it is background. */
+@media (prefers-reduced-motion: reduce) {
+  .picus-topo .react-flow__edge.topo-edge .topo-dots { display: none; }
+}
+
+/* Nothing drifts while the layout changes. */
+.picus-topo.topo-moving .react-flow__edge.topo-edge .topo-dots { display: none; }
+
+/* What runs where, what belongs to what: background. */
+.picus-topo .react-flow__edge.topo-deploy .react-flow__edge-path {
+  stroke: var(--color-topo-deploy);
+  stroke-width: var(--topo-w, 1px);
+  stroke-dasharray: 4 4;
+}
+.picus-topo .react-flow__edge.topo-deploy .topo-arrow { fill: var(--color-topo-deploy); }
+
+/* What collects what: thin and faint. */
 .picus-topo .react-flow__edge.topo-watch .react-flow__edge-path {
   stroke: var(--color-dim);
-  stroke-width: 1;
+  stroke-width: 1px;
+  stroke-dasharray: 1 4;
   opacity: 0.55;
 }
 
 .picus-topo .react-flow__edge.topo-link .react-flow__edge-path {
+  stroke: var(--color-topo-link);
   stroke-dasharray: 2 4;
 }
 
-/* Traffic relations: waiting for traffic since an end came back keeps its color, dashed; none for long, faint. */
+/* Waiting for traffic since an end came back: yellow, dashed. */
 .picus-topo .react-flow__edge.topo-pend .react-flow__edge-path {
-  stroke-dasharray: 7 5;
+  stroke: var(--color-warn);
+  stroke-dasharray: 6 5;
 }
+.picus-topo .react-flow__edge.topo-pend .topo-arrow { fill: var(--color-warn); }
 
 .picus-topo .react-flow__edge.topo-dorm .react-flow__edge-path,
 .picus-topo .react-flow__edge.topo-dorm .topo-arrow {
-  opacity: 0.28;
+  opacity: 0.25;
 }
 
-/* A relation no longer seen: grey, dashed and faded, whatever its kind; one nobody can look at: dotted. */
+/* No longer seen: grey, dashed and faded, whatever its kind; nobody can look: dotted. */
 .picus-topo .react-flow__edge.topo-off .react-flow__edge-path {
   stroke: var(--color-dim);
   stroke-dasharray: 5 5;
-  opacity: 0.5;
+  opacity: 0.45;
+}
+.picus-topo .react-flow__edge.topo-off .topo-arrow {
+  fill: var(--color-dim);
+  opacity: 0.45;
 }
 
 .picus-topo .react-flow__edge.topo-unk .react-flow__edge-path {
   stroke: var(--color-dim);
-  stroke-dasharray: 1 5;
-  opacity: 0.6;
+  stroke-dasharray: 0.5 5;
+  opacity: 0.7;
 }
-
 .picus-topo .react-flow__edge.topo-unk .topo-arrow {
   fill: var(--color-dim);
-  opacity: 0.6;
+  opacity: 0.7;
 }
 
-.picus-topo .react-flow__edge.topo-off .topo-arrow {
-  fill: var(--color-dim);
-  opacity: 0.5;
+/* A bundle's count: a small pill on the line, framed in the line's color. */
+/* Its body keeps a readable size on screen (`--topo-inv`); scaled about the line it sits on. */
+.picus-topo .topo-count-body { transform: scale(var(--topo-inv, 1)); }
+.picus-topo .topo-count rect {
+  fill: var(--color-panel);
+  stroke: var(--color-topo-flow);
+  stroke-width: 1px;
+  transition: stroke var(--motion-base) var(--ease-smooth);
 }
+.picus-topo .topo-count text {
+  fill: var(--color-fg);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.picus-topo .topo-pend .topo-count rect { stroke: var(--color-warn); }
+.picus-topo .topo-deploy .topo-count rect { stroke: var(--color-topo-deploy); }
+
+/* A bundle answers the pointer (its relations show in a tooltip) along a wide invisible stroke. */
+.picus-topo .react-flow__edge.topo-bundle { pointer-events: visibleStroke; }
+.picus-topo .topo-hit { stroke: transparent; stroke-width: 16px; pointer-events: stroke; }
+
+/* The legend's samples, drawn by the same rules. */
+.topo-swatch path { fill: none; stroke: var(--color-topo-flow); stroke-width: 1.6px; stroke-linecap: round; }
+.topo-swatch-bundle path { stroke-width: 3.2px; }
+.topo-swatch-pending path { stroke: var(--color-warn); stroke-dasharray: 6 5; }
+.topo-swatch-impact path { stroke: var(--color-warn); stroke-width: 2px; }
+.topo-swatch-fault path { stroke: var(--color-bad); stroke-width: 3px; }
+.topo-swatch-dormant path { opacity: 0.3; }
+.topo-swatch-offline path { stroke: var(--color-dim); stroke-dasharray: 5 5; opacity: 0.6; }
+.topo-swatch-unknown path { stroke: var(--color-dim); stroke-dasharray: 0.5 5; }
+.topo-swatch-deploy path { stroke: var(--color-topo-deploy); stroke-width: 1.2px; stroke-dasharray: 4 4; }
+.topo-swatch-link path { stroke: var(--color-topo-link); stroke-dasharray: 2 4; }
+.topo-swatch-watch path { stroke: var(--color-dim); stroke-width: 1px; stroke-dasharray: 1 4; }
 
 /* Hiding what is gone fades it where it stands (Canvas hiddenCss). */
 .picus-topo .react-flow__node,
@@ -201,15 +412,15 @@
   transition: opacity var(--motion-base) var(--ease-smooth);
 }
 
-/* Minimap nodes, one fill per layer. */
+/* Minimap nodes, one fill per layer; frames as outlines; bands and labels not at all. */
 .picus-topo .react-flow__minimap-node.topo-mm-application { fill: var(--color-topo-app-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-service { fill: var(--color-topo-svc-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-workload { fill: var(--color-topo-wl-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-middleware { fill: var(--color-topo-mw-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-device { fill: var(--color-topo-dev-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-network { fill: var(--color-topo-net-line); }
-.picus-topo .react-flow__minimap-node.topo-mm-label { fill: transparent; }
-.picus-topo .react-flow__minimap-node.topo-mm-hidden { fill: transparent; }
+.picus-topo .react-flow__minimap-node.topo-mm-box { fill: transparent; stroke: var(--color-topo-box-line); stroke-width: 6px; }
+.picus-topo .react-flow__minimap-node.topo-mm-none { fill: transparent; }
 
 /* Content swapped in place (the side panel between overview, node and box selection). */
 .topo-fade-in {
@@ -238,4 +449,27 @@
 
 @keyframes topo-pop-in {
   from { opacity: 0; transform: scale(0.94); }
+}
+
+/* The detail panel: on a wide screen it slides in over the canvas's right edge, and out of sight again. */
+@media (width >= 64rem) {
+  .topo-panel {
+    transform: translateX(100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform var(--motion-base) ease-in,
+      box-shadow var(--motion-base) ease-in,
+      visibility 0s linear var(--motion-base);
+  }
+
+  .topo-panel-open {
+    transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    box-shadow: -16px 0 40px -16px rgb(0 0 0 / 0.65);
+    transition:
+      transform var(--motion-slow) var(--ease-smooth),
+      box-shadow var(--motion-slow) var(--ease-smooth);
+  }
 }

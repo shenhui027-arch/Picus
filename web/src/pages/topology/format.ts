@@ -84,13 +84,20 @@ export function reasonText(reason: Coded): string {
 }
 
 /** The display name of a node's type: its subtype when it has one, otherwise its kind. */
+/**
+ * A node's type in words. A component's role (`starrocks_fe`, `doris_be`, `dolphinscheduler_worker`)
+ * reads as its family when the role itself has no words of its own: the name already says the role.
+ */
 export function typeName(kind: NodeKind, subtype: string): string {
-  return subtype ? codeText('subtype', subtype) : codeText('kind', kind);
+  if (!subtype) return codeText('kind', kind);
+  const family = subtype.split('_')[0];
+  if (family !== subtype && !i18n.exists(`subtype.${subtype}`, { ns })) return codeText('subtype', family);
+  return codeText('subtype', subtype);
 }
 
-/** The second line of a node: its type, and why it has its status when there is a reason. */
-export function subtitleOf(node: TopoNode): string {
-  const kindName = typeName(node.kind, node.subtype);
+/** The second line of a node: its type (and port, when its name no longer shows it), and why it has its status when there is a reason. */
+export function subtitleOf(node: TopoNode, port?: string): string {
+  const kindName = port ? `${typeName(node.kind, node.subtype)} · ${port}` : typeName(node.kind, node.subtype);
   const type = node.namespace ? tt('node.namespaced', { type: kindName, namespace: node.namespace }) : kindName;
   const reasons = [node.reason ? reasonText(node.reason) : node.status === 'offline' ? tt('status.offline') : '', ...(node.hints ?? []).map(reasonText)];
   const reason = reasons.filter(Boolean).join(tt('list.clauses'));
