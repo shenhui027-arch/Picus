@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, FlaskConical, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { diffValues, fieldRule, issueAt, unclaimedIssues, useCatalogEntry, useFieldRules, type CatalogEntry } from '../../../lib/catalog';
+import { diffValues, fieldRule, issueAt, patchOver, unclaimedIssues, useCatalogEntry, useFieldRules, type CatalogEntry } from '../../../lib/catalog';
 import { Badge, Button, IconButton, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Switch, ToggleChips, Tooltip } from '../../../ui';
 import { EntryMenu, IssueList, RestoreDialog, SourceBadge, useCanEditCatalog, useEntrySave } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
@@ -222,7 +222,7 @@ export function ComponentEditor({ familyKey, create, probe, onBack, onCreated }:
   const title = form.display || form.family || t('list.new');
 
   // Nothing left over what is below: that is a restore, not a save that would pin today's values.
-  const nothingOver = !isNew && Object.keys(layer).every(k => k === 'family');
+  const nothingOver = !isNew && patchOver(below, layer, 'family') === null;
   const save = () => {
     if (nothingOver) { if (data?.layers.ui) setRestoring(true); return; }
     saver.request({ key: key!, value: layer, base_version: isNew ? 0 : data!.version, before: effective, after: form });
