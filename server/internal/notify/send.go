@@ -22,6 +22,7 @@ const (
 	// kindIMBot is a chat of the IM bot: the address is "imbot://<platform>/<chat id>" and the
 	// message goes out through the bot as a card people can act on.
 	kindIMBot = "imbot"
+	kindEmail = "email"
 
 	sendTimeout     = 10 * time.Second
 	maxResponseSize = 64 << 10
@@ -31,8 +32,9 @@ const (
 // credentials is what the encrypted column holds. Both parts can identify the receiver or let
 // someone post as us, so they never leave the server.
 type credentials struct {
-	URL    string `json:"url"`
-	Secret string `json:"secret"`
+	URL    string         `json:"url"`
+	Secret string         `json:"secret"`
+	Email  *emailSettings `json:"email,omitempty"`
 }
 
 // send posts msg to the receiver and judges its answer. Transport errors can expose the

@@ -43,7 +43,11 @@ func (s *Service) recordCycleTriggers(ctx context.Context, tx pgx.Tx, incidentID
 		if err != nil {
 			return nil, fmt.Errorf("count alert cycle triggers: %w", err)
 		}
-		return changes, nil
+		inc, err := CardIncident(ctx, tx, incidentID, id)
+		if err != nil {
+			return nil, err
+		}
+		return append(changes, Change{Kind: ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity, Quiet: quiet}), nil
 	}
 
 	if err := tx.QueryRow(ctx, `INSERT INTO incident_alert_cycles

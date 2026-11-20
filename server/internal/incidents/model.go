@@ -89,6 +89,9 @@ const (
 
 	ChangeCycleOpened  ChangeKind = "cycle_opened"
 	ChangeCycleSettled ChangeKind = "cycle_settled"
+	// ChangeCycleTriggered is a further firing in an active cycle. Cycle carries the latest count.
+	// Only notifications use it.
+	ChangeCycleTriggered ChangeKind = "cycle_triggered"
 
 	// ChangeRegrouped is a person's move of an incident into another fault group, or out of its group.
 	// It goes to the regroup hooks only (OnRegroup), not to the change hooks: it is no news to notify.

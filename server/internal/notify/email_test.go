@@ -1,0 +1,252 @@
+package notify
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/config"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+)
+
+const smtpPassword = "s3cret-Pw-never-shown"
+
+// emailSetup gives the service its email rules and a channel that sends to two addresses through smtp.
+func emailSetup(t *testing.T, smtp *fakeSMTP, hourly int) Channel {
+	t.Helper()
+	setup(t)
+	before := testService.cfg.Notifications.Email
+	testService.cfg.Notifications.Email = config.EmailNotifications{UpdateWindow: 10 * time.Minute, PerRecipientHourly: hourly}
+	t.Cleanup(func() { testService.cfg.Notifications.Email = before })
+	if _, err := testPool.Exec(context.Background(), `TRUNCATE notify_email_threads`); err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(smtp.port())
+	status, raw := api(t, "admin", "POST", "/api/v1/notify/channels", map[string]any{
+		"name": fmt.Sprintf("邮件-%d", channelSeq.Add(1)), "kind": "email", "secret": smtpPassword,
+		"email": map[string]any{"host": smtp.host(), "port": port, "security": "none", "username": "alerts@example.com",
+			"from": "Picus <alerts@example.com>", "recipients": []string{"ops@example.com", "dba@example.com"}, "language": "zh-CN"},
+	})
+	mustStatus(t, 201, status, raw)
+	if strings.Contains(string(raw), smtpPassword) {
+		t.Fatal("the created channel answers with its password")
+	}
+	return decode[Channel](t, raw)
+}
+
+// cycleIncident stores an incident with an open alert cycle, as the incident service leaves them.
+func cycleIncident(t *testing.T, title string) incidents.Change {
+	t.Helper()
+	ctx := context.Background()
+	var id, cycle int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, description, severity, status, service, labels, started_at, last_seen_at)
+		VALUES ($1, $2, '磁盘使用率 97%', 'P1', 'firing', 'db', '{}', now(), now()) RETURNING id`, "email:"+title, title).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO incident_alert_cycles (incident_id, status, trigger_count, opened_at, last_triggered_at)
+		VALUES ($1, 'firing', 1, now(), now()) RETURNING id`, id).Scan(&cycle); err != nil {
+		t.Fatal(err)
+	}
+	inc, err := incidents.CardIncident(ctx, testPool, id, cycle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return incidents.Change{Kind: incidents.ChangeCycleOpened, Incident: inc, Cycle: inc.Activity}
+}
+
+func flushEmail(t *testing.T) {
+	t.Helper()
+	if err := (&emailFlushWorker{service: testService}).Work(context.Background(), &jobs.Job[emailFlushArgs]{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitMails(t *testing.T, smtp *fakeSMTP, n int) []receivedMail {
+	t.Helper()
+	waitFor(t, 15*time.Second, fmt.Sprintf("%d emails", n), func() bool { return len(smtp.received()) >= n })
+	time.Sleep(200 * time.Millisecond) // nothing more should come
+	got := smtp.received()
+	if len(got) != n {
+		t.Fatalf("%d emails, want %d", len(got), n)
+	}
+	return got
+}
+
+func TestEmailPasswordStaysOnTheServer(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	channel := emailSetup(t, smtp, 20)
+	status, raw := api(t, "admin", "GET", "/api/v1/notify/channels", nil)
+	mustStatus(t, 200, status, raw)
+	if strings.Contains(string(raw), smtpPassword) || !channel.HasSecret {
+		t.Fatalf("channel list: %s", raw)
+	}
+	// Changing the settings without a password keeps the stored one.
+	status, raw = api(t, "admin", "PUT", fmt.Sprintf("/api/v1/notify/channels/%d", channel.ID), map[string]any{
+		"name": channel.Name, "email": map[string]any{"host": smtp.host(), "port": mustPort(smtp), "security": "none", "username": "alerts@example.com",
+			"from": "alerts@example.com", "recipients": []string{"ops@example.com"}}})
+	mustStatus(t, 200, status, raw)
+
+	status, raw = api(t, "admin", "POST", fmt.Sprintf("/api/v1/notify/channels/%d/test", channel.ID), map[string]any{})
+	mustStatus(t, 200, status, raw)
+	mails := waitMails(t, smtp, 1)
+	if mails[0].To[0] != "ops@example.com" || !strings.Contains(mails[0].subject(), "测试") {
+		t.Fatalf("test email: %+v", mails[0])
+	}
+	smtp.mu.Lock()
+	auths := smtp.auths
+	smtp.mu.Unlock()
+	if len(auths) != 1 || auths[0] != "alerts@example.com\x00"+smtpPassword {
+		t.Fatalf("the stored password was not used: %q", auths)
+	}
+	status, raw = api(t, "admin", "GET", "/api/v1/notify/deliveries", nil)
+	if status != 200 || strings.Contains(string(raw), smtpPassword) {
+		t.Fatalf("deliveries: %s", raw)
+	}
+
+	status, raw = api(t, "admin", "POST", "/api/v1/notify/channels", map[string]any{"name": "坏邮件", "kind": "email",
+		"email": map[string]any{"host": "smtp.example.com", "port": 587, "security": "starttls", "from": "nobody", "recipients": []string{"ops@example.com"}}})
+	if status != 400 || !strings.Contains(string(raw), "notify.email_from_invalid") {
+		t.Fatalf("bad sender: %d %s", status, raw)
+	}
+}
+
+func mustPort(smtp *fakeSMTP) int { p, _ := strconv.Atoi(smtp.port()); return p }
+
+// One alert cycle is one thread per recipient: the first email sets the Message-ID, later ones reply to
+// it with the same subject; more triggers within the window become one reply; the recovery is not held back.
+func TestEmailThreadAndUpdateWindow(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	emailSetup(t, smtp, 20)
+	opened := cycleIncident(t, "数据库磁盘将满")
+	commitChange(t, opened)
+	mails := waitMails(t, smtp, 2)
+	first := mails[0]
+	root := first.Header.Get("Message-Id")
+	if !strings.HasPrefix(root, fmt.Sprintf("<picus.")) || first.Header.Get("In-Reply-To") != "" ||
+		!strings.Contains(first.subject(), "数据库磁盘将满") || !strings.Contains(first.subject(), "P1") {
+		t.Fatalf("first email headers: %v", first.Header)
+	}
+	if !strings.Contains(first.Text, "磁盘使用率 97%") || !strings.Contains(first.HTML, "数据库磁盘将满") || !strings.Contains(first.HTML, "style=") {
+		t.Fatalf("first email body:\n%s\n%s", first.Text, first.HTML)
+	}
+	if mails[1].Header.Get("Message-Id") == root {
+		t.Fatal("two recipients share a Message-ID")
+	}
+
+	ctx := context.Background()
+	for range 3 {
+		if _, err := testPool.Exec(ctx, `UPDATE incident_alert_cycles SET trigger_count = trigger_count + 1 WHERE id = $1`, opened.Cycle.ID); err != nil {
+			t.Fatal(err)
+		}
+		triggered := opened
+		triggered.Kind = incidents.ChangeCycleTriggered
+		commitChange(t, triggered)
+	}
+	flushEmail(t) // within the window: nothing
+	waitMails(t, smtp, 2)
+
+	if _, err := testPool.Exec(ctx, `UPDATE notify_email_threads SET last_sent_at = now() - interval '11 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	flushEmail(t)
+	mails = waitMails(t, smtp, 4)
+	var update receivedMail
+	for _, m := range mails[2:] {
+		if m.To[0] == first.To[0] {
+			update = m
+		}
+	}
+	if update.Header.Get("In-Reply-To") != root || update.Header.Get("References") != root || update.subject() != first.subject() ||
+		!strings.Contains(update.Text, "4") {
+		t.Fatalf("update: %v\n%s", update.Header, update.Text)
+	}
+	flushEmail(t) // the pending mark was cleared
+	waitMails(t, smtp, 4)
+
+	// A resolve is only told once the cycle settles after the stability window; then at once.
+	resolved := opened
+	resolved.Kind = incidents.ChangeResolved
+	commitChange(t, resolved)
+	waitMails(t, smtp, 4)
+	if _, err := testPool.Exec(ctx, `UPDATE incident_alert_cycles SET status = 'resolved', resolved_at = now() WHERE id = $1`, opened.Cycle.ID); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := incidents.CardIncident(ctx, testPool, opened.Incident.ID, opened.Cycle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, incidents.Change{Kind: incidents.ChangeCycleSettled, Incident: settled, Cycle: settled.Activity})
+	mails = waitMails(t, smtp, 6)
+	for _, m := range mails[4:] {
+		if m.Header.Get("In-Reply-To") == "" || m.subject() != first.subject() {
+			t.Fatalf("recovery is not a reply in the thread: %v", m.Header)
+		}
+	}
+}
+
+// Past the hourly cap an email is held, and goes out later in one summary.
+func TestEmailRecipientCapAndDigest(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	emailSetup(t, smtp, 2)
+	for _, title := range []string{"甲告警", "乙告警", "丙告警"} {
+		commitChange(t, cycleIncident(t, title))
+		time.Sleep(300 * time.Millisecond)
+	}
+	waitMails(t, smtp, 4) // two recipients × two alerts
+	waitFor(t, 10*time.Second, "the third alert to be held", func() bool {
+		held := 0
+		for _, d := range allDeliveries(t) {
+			if d.Status == "held" {
+				held++
+			}
+		}
+		return held == 2
+	})
+
+	var heldTitle string
+	for _, d := range allDeliveries(t) {
+		if d.Status == "held" {
+			heldTitle = d.Title
+		}
+	}
+	flushEmail(t) // the hour is still full
+	waitMails(t, smtp, 4)
+	if _, err := testPool.Exec(context.Background(), `UPDATE notify_deliveries SET sent_at = now() - interval '2 hours' WHERE status = 'sent'`); err != nil {
+		t.Fatal(err)
+	}
+	flushEmail(t)
+	mails := waitMails(t, smtp, 6)
+	for _, m := range mails[4:] {
+		if !strings.Contains(m.Text, heldTitle) {
+			t.Fatalf("summary does not list the held alert:\n%s", m.Text)
+		}
+	}
+	for _, d := range allDeliveries(t) {
+		if d.Status == "held" {
+			t.Fatalf("still held after the summary: %+v", d)
+		}
+	}
+}
+
+// A refused send is retried until it goes out.
+func TestEmailSendIsRetried(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	smtp.failNext = 1
+	emailSetup(t, smtp, 20)
+	commitChange(t, cycleIncident(t, "重试告警"))
+	waitMails(t, smtp, 2)
+	waitFor(t, 10*time.Second, "both deliveries to be sent", func() bool {
+		attempts, sent := 0, 0
+		for _, d := range allDeliveries(t) {
+			attempts += d.Attempts
+			if d.Status == "sent" {
+				sent++
+			}
+		}
+		return sent == 2 && attempts == 3
+	})
+}

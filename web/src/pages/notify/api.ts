@@ -1,9 +1,25 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
-export type ChannelKind = 'dingtalk' | 'feishu' | 'wecom' | 'webhook' | 'imbot';
-export type DeliveryStatus = 'pending' | 'retrying' | 'sent' | 'failed';
-export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test' | 'workflow' | 'conclusion';
+export type ChannelKind = 'dingtalk' | 'feishu' | 'wecom' | 'webhook' | 'imbot' | 'email';
+/** `held`: an email the recipient's hourly cap held back; `digested`: it went out in a summary email. */
+export type DeliveryStatus = 'pending' | 'retrying' | 'sent' | 'failed' | 'held' | 'digested';
+export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test' | 'workflow' | 'conclusion' | 'updated' | 'digest';
+
+export type EmailSecurity = 'none' | 'starttls' | 'tls';
+
+/** An email channel's settings; the password travels as the channel's `secret` and is never sent back. */
+export interface EmailSettings {
+  host: string;
+  port: number;
+  security: EmailSecurity;
+  username: string;
+  from: string;
+  skip_verify: boolean;
+  recipients: string[];
+  /** zh-CN, zh-TW or en; empty for the platform's default. */
+  language: string;
+}
 
 export interface Channel {
   id: number;
@@ -18,12 +34,16 @@ export interface Channel {
   created_at: string;
   updated_at: string;
   last_delivery: { status: DeliveryStatus; event: DeliveryEvent; at: string; error: string } | null;
+  /** An email channel's settings, without the password; absent for other kinds or undecryptable credentials. */
+  email?: EmailSettings;
 }
 
 interface Delivery {
   id: number;
   channel_id: number;
   channel_name: string;
+  /** The address an email delivery went to; empty for other kinds. */
+  recipient?: string;
   event: DeliveryEvent;
   incident_id: number | null;
   title: string;
@@ -40,6 +60,7 @@ interface NewChannel {
   url: string;
   secret: string;
   enabled: boolean;
+  email?: EmailSettings;
 }
 
 /** Empty `url` / `secret` keep the stored value; `clear_secret` removes the secret. */
@@ -49,6 +70,7 @@ interface ChannelEdit {
   secret: string;
   clear_secret: boolean;
   enabled: boolean;
+  email?: EmailSettings;
 }
 
 export const deliveriesPageSize = 20;

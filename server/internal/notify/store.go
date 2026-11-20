@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -15,7 +16,9 @@ import (
 	"picus/internal/store"
 )
 
-// Channel is a channel as the API shows it: the address is reduced to a hint and the secret to a flag.
+type emailView = emailSettings
+
+// Channel is a channel as the API shows it: the webhook address is reduced to a hint and the secret to a flag.
 type Channel struct {
 	ID            int64         `json:"id"`
 	Name          string        `json:"name"`
@@ -27,6 +30,7 @@ type Channel struct {
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
 	LastDelivery  *LastDelivery `json:"last_delivery"`
+	Email         *emailView    `json:"email,omitempty"`
 }
 
 // ChannelRef describes a channel without reading its address or credentials.
@@ -57,6 +61,7 @@ func (s *Service) Channels(ctx context.Context) ([]ChannelRef, error) {
 type DeliveryState struct {
 	ID          int64          `json:"id"`
 	Channel     string         `json:"channel"`
+	Recipient   string         `json:"recipient"`
 	Status      string         `json:"status"`
 	Error       string         `json:"error"`
 	ErrorCode   string         `json:"error_code,omitempty"`
@@ -68,7 +73,7 @@ func (s *Service) Deliveries(ctx context.Context, ids []int64) ([]DeliveryState,
 	if len(ids) == 0 {
 		return []DeliveryState{}, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT d.id, c.name, d.status, d.error, COALESCE(d.error_info->>'code', ''), d.error_info->'params'
+	rows, err := s.pool.Query(ctx, `SELECT d.id, c.name, d.recipient, d.status, d.error, COALESCE(d.error_info->>'code', ''), d.error_info->'params'
 		FROM notify_deliveries d
 		JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = ANY($1::bigint[]) ORDER BY d.id`, ids)
 	if err != nil {
@@ -97,6 +102,7 @@ type Delivery struct {
 	ID          int64          `json:"id"`
 	ChannelID   int64          `json:"channel_id"`
 	ChannelName string         `json:"channel_name"`
+	Recipient   string         `json:"recipient"`
 	Event       string         `json:"event"`
 	IncidentID  *int64         `json:"incident_id"` // null for a test message
 	Title       string         `json:"title"`
@@ -117,6 +123,7 @@ type channelInput struct {
 	Secret      string
 	ClearSecret bool
 	Enabled     *bool // nil: enabled on create, unchanged on update
+	Email       *emailSettings
 }
 
 // channels lists all channels, or only the one with the given id when it is not zero.
@@ -142,8 +149,11 @@ func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 			&status, &event, &at, &reason, &last.ErrorCode, &last.ErrorParams); err != nil {
 			return c, err
 		}
-		_, err := s.openCredentials(sealed)
-		c.CredentialsOK = err == nil
+		creds, err := s.openCredentials(sealed)
+		c.CredentialsOK = err == nil && (c.Kind != kindEmail || creds.Email != nil)
+		if c.CredentialsOK && c.Kind == kindEmail {
+			c.Email = creds.Email
+		}
 		if status != nil {
 			last.Status, last.Event, last.At, last.Error = *status, *event, *at, *reason
 			c.LastDelivery = &last
@@ -153,7 +163,12 @@ func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 }
 
 func (s *Service) createChannel(ctx context.Context, in channelInput, actor string) (int64, error) {
-	sealed, err := s.sealCredentials(credentials{URL: in.URL, Secret: in.Secret})
+	c := credentials{URL: in.URL, Secret: in.Secret, Email: in.Email}
+	hint := targetHint(c.URL)
+	if c.Email != nil {
+		hint = "smtp://" + net.JoinHostPort(c.Email.Host, fmt.Sprint(c.Email.Port))
+	}
+	sealed, err := s.sealCredentials(c)
 	if err != nil {
 		return 0, err
 	}
@@ -166,7 +181,7 @@ func (s *Service) createChannel(ctx context.Context, in channelInput, actor stri
 	err = tx.QueryRow(ctx,
 		`INSERT INTO notify_channels (name, kind, enabled, target_hint, has_secret, credentials)
 		 VALUES ($1, $2, COALESCE($3::boolean, TRUE), $4, $5, $6) RETURNING id`,
-		in.Name, in.Kind, in.Enabled, targetHint(in.URL), in.Secret != "", sealed).Scan(&id)
+		in.Name, in.Kind, in.Enabled, hint, in.Secret != "", sealed).Scan(&id)
 	if err := store.UniqueViolation(err, errNameTaken); err != nil {
 		return 0, err
 	}
@@ -191,11 +206,18 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 	if err != nil {
 		return err
 	}
-	if in.URL != "" && !targetFits(kind, in.URL) {
+	if (in.URL != "" && (kind == kindEmail || !targetFits(kind, in.URL))) || (in.Email != nil && kind != kindEmail) {
 		return errTargetInvalid
 	}
 	c, err := s.openCredentials(sealed)
 	switch {
+	case kind == kindEmail:
+		c.URL = ""
+		if in.Email != nil {
+			c.Email = in.Email
+		} else if err != nil || c.Email == nil {
+			return errCredentialsLost
+		}
 	case err != nil && in.URL == "":
 		return errCredentialsLost
 	case err != nil, in.URL != "" && in.URL != c.URL:
@@ -209,10 +231,14 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 	if sealed, err = s.sealCredentials(c); err != nil {
 		return err
 	}
+	hint := targetHint(c.URL)
+	if c.Email != nil {
+		hint = "smtp://" + net.JoinHostPort(c.Email.Host, fmt.Sprint(c.Email.Port))
+	}
 	_, err = tx.Exec(ctx,
 		`UPDATE notify_channels
 		    SET name = $2, enabled = COALESCE($3::boolean, enabled), target_hint = $4, has_secret = $5, credentials = $6, updated_at = now()
-		  WHERE id = $1`, id, in.Name, in.Enabled, targetHint(c.URL), c.Secret != "", sealed)
+		  WHERE id = $1`, id, in.Name, in.Enabled, hint, c.Secret != "", sealed)
 	if err := store.UniqueViolation(err, errNameTaken); err != nil {
 		return err
 	}
@@ -256,7 +282,7 @@ func (s *Service) deliveries(ctx context.Context, id int64, limit, offset int) (
 		return nil, 0, fmt.Errorf("count deliveries: %w", err)
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT d.id, d.channel_id, c.name, d.event, d.incident_id, d.title, d.status, d.attempts, d.error, d.created_at, d.sent_at,
+		`SELECT d.id, d.channel_id, c.name, d.recipient, d.event, d.incident_id, d.title, d.status, d.attempts, d.error, d.created_at, d.sent_at,
 		        COALESCE(d.error_info->>'code', ''), d.error_info->'params'
 		   FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
 		  WHERE $1 = 0 OR d.id = $1

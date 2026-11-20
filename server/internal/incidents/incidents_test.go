@@ -95,7 +95,7 @@ func (r *recorder) hook(_ context.Context, _ pgx.Tx, change Change) error {
 }
 
 func isCycleKind(kind ChangeKind) bool {
-	return kind == ChangeCycleOpened || kind == ChangeCycleSettled
+	return kind == ChangeCycleOpened || kind == ChangeCycleSettled || kind == ChangeCycleTriggered
 }
 
 // kinds lists the incident lifecycle changes; alert cycle changes are read with of.
