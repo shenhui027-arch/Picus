@@ -1,0 +1,17 @@
+# 主机安全：get_host_security 平时按需，主机安全产生的告警（source=host_security）上常驻。
+id: host_security
+match:
+  labels: {source: host_security}
+resident: [get_host_security]
+on_demand: [get_host_security]
+samples:
+  - object_kind: host
+    labels: {source: host_security, host: node-1}
+    resident: [get_host_security]
+    on_demand: [query_kube, read_code]
+  - object_kind: host
+    labels: {source: prometheus, host: node-1}
+    on_demand: [get_host_security]
+  - object_kind: pod
+    labels: {source: host_security, namespace: shop}
+    resident: [get_host_security, query_kube]
