@@ -1,0 +1,7 @@
+# exporter 标签里的关系：拓扑据此画实例之间的连线。查询每条结果是一条关系。
+relations:
+  - name: redis_replica
+    kind: replication         # 从库 depends_on 主库
+    query: 'max by (job, instance, master_host, master_port) (redis_slave_info)'
+    host: master_host
+    port: master_port

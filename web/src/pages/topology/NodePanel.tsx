@@ -12,6 +12,7 @@ import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQ
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
 import { useCatalog } from './catalog';
+import { ComponentPack } from './ComponentPack';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { goneState, impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
@@ -304,6 +305,7 @@ function Detail({ detail, impact, canOperate, onSelect, onLocate, onScopeHost, s
       )}
 
       {node.kind === 'middleware' && node.attrs && <InstanceFacts attrs={node.attrs} />}
+      {node.kind === 'middleware' && node.subtype && <ComponentPack subtype={node.subtype} labels={detail.links.metric_labels} subject={subject} />}
 
       {node.kind === 'host' && node.attrs && <UnrecognizedListeners attrs={node.attrs} />}
 

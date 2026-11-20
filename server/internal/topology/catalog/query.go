@@ -17,6 +17,8 @@ type Catalog struct {
 	aliasWidth int
 	defaults   map[string][]int
 	shared     map[int]bool
+	relations  []RelationRule
+	byRule     map[string]RelationRule
 
 	familyProcesses processIndex
 	roleProcesses   processIndex
@@ -51,12 +53,21 @@ func index(families []Family, words naming) *Catalog {
 	c := &Catalog{
 		families: families, words: words, byFamily: make(map[string]Family, len(families)),
 		byRole: map[string]roleMatch{}, byAlias: map[string]aliasMatch{}, defaults: map[string][]int{}, shared: map[int]bool{},
+		byRule:          map[string]RelationRule{},
 		familyProcesses: processIndex{exact: map[string][]processMatch{}},
 		roleProcesses:   processIndex{exact: map[string][]processMatch{}},
 	}
 	firstFamily := map[int]string{}
 	for _, f := range families {
 		c.byFamily[f.Family] = f
+		for _, relation := range f.Relations {
+			if relation.Peer == "" {
+				relation.Peer = f.Family
+			}
+			rule := RelationRule{Relation: relation, Family: f.Family}
+			c.relations = append(c.relations, rule)
+			c.byRule[rule.Name] = rule
+		}
 		familyPorts := []int(nil)
 		for _, r := range f.Roles {
 			subtype := r.Subtype(f.Family)
@@ -162,6 +173,34 @@ func (c *Catalog) Families() []Family {
 		families = append(families, cloneFamily(f))
 	}
 	return families
+}
+
+// Metrics returns the family metrics applicable to subtype, with detached role lists.
+func (c *Catalog) Metrics(subtype string) []Metric {
+	role := c.byRole[subtype].role.Role
+	var metrics []Metric
+	for _, metric := range c.byFamily[c.RoleFamily(subtype)].Metrics {
+		if len(metric.Roles) == 0 || (role != "" && slices.ContainsFunc(metric.Roles, func(name string) bool {
+			return strings.EqualFold(name, role)
+		})) {
+			metrics = append(metrics, cloneMetric(metric))
+		}
+	}
+	return metrics
+}
+
+// Skills returns a detached list of skill names from the subtype's family.
+func (c *Catalog) Skills(subtype string) []string {
+	return slices.Clone(c.byFamily[c.RoleFamily(subtype)].Skills)
+}
+
+// Relations returns the rules in catalog file and declaration order.
+func (c *Catalog) Relations() []RelationRule { return slices.Clone(c.relations) }
+
+// RelationRule looks up a rule by its catalog-wide name.
+func (c *Catalog) RelationRule(name string) (RelationRule, bool) {
+	rule, ok := c.byRule[name]
+	return rule, ok
 }
 
 func (c *Catalog) Kind(family string) string { return c.byFamily[family].Kind }

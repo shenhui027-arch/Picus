@@ -1,3 +1,6 @@
+# 生成文件，勿手改。源文件：deploy/config/rules/pack/src/workloads.yml（主机、容器、Pod、进程）与
+# server/internal/topology/catalog/components/<族>/rules.yml（各组件）。改源文件后在 server/ 下执行
+# go test ./internal/topology/catalog/ -run TestRulePack -update 刷新。
 # Generic alert rules for metrics your own monitoring already collects: node_exporter (hosts),
 # cAdvisor or the kubelet (containers), kube-state-metrics (pods and workloads), process-exporter
 # plus node_exporter's systemd collector (processes and units), and mysqld_exporter, postgres_exporter,
@@ -154,6 +157,91 @@ groups:
           summary: 'systemd 单元 {{ $labels.unit }} 失败'
           description: '{{ $labels.instance }} 上 {{ $labels.unit }} 已处于 failed 状态 5 分钟。'
 
+  # Apache Doris, from the metrics its FE and BE nodes serve themselves. Doris reports no count of
+  # live FEs, so there is no FE rule here.
+  - name: picus-pack-doris
+    rules:
+      - alert: DorisBackendDown
+        expr: |
+          (node_info{type="be_node_num", state="total"} - ignoring (state) node_info{type="be_node_num", state="alive"} > 0)
+          and on (cluster, namespace, pod, instance, job) doris_fe_query_total
+        for: 2m
+        labels: {severity: critical, service: doris}
+        annotations:
+          summary: 'Doris 有 BE 节点下线'
+          description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
+
+      - alert: DorisQueryErrorRateHigh
+        expr: |
+          100 * rate(doris_fe_query_err[5m]) / (rate(doris_fe_query_total[5m]) > 0) > 10
+          and rate(doris_fe_query_total[5m]) > 0.1
+        for: 5m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris FE {{ $labels.instance }} 查询失败率过高'
+          description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的查询失败，已持续 5 分钟超过 10%。'
+
+      - alert: DorisLoadFailing
+        expr: |
+          100 * rate(doris_fe_txn_counter{type="failed"}[5m]) / ignoring (type) (rate(doris_fe_txn_counter{type="begin"}[5m]) > 0) > 5
+          and ignoring (type) increase(doris_fe_txn_counter{type="failed"}[5m]) >= 3
+        for: 5m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris 导入失败过多'
+          description: 'FE {{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的导入事务失败，已持续 5 分钟超过 5%。'
+
+      - alert: DorisCompactionBacklog
+        expr: doris_fe_max_tablet_compaction_score > 100
+        for: 10m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris Compaction 积压'
+          description: 'FE {{ $labels.instance }} 报告最高的 tablet compaction score 为 {{ $value | printf "%.0f" }}，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
+
+      - alert: DorisBackendDiskUsageHigh
+        expr: 100 * (1 - doris_be_disks_avail_capacity / (doris_be_disks_total_capacity > 0)) > 85
+        for: 10m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris BE {{ $labels.instance }} 磁盘 {{ $labels.path }} 空间不足'
+          description: '{{ $labels.instance }} 的存储路径 {{ $labels.path }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
+
+  # kafka_exporter for consumer groups and topics; the JMX exporter on the brokers for what only a
+  # broker knows (its common metric names, as in the jmx_exporter Kafka example).
+  - name: picus-pack-kafka
+    rules:
+      # Lag that has stayed above 1000 messages for 5m and is still growing: the group is not
+      # keeping up. A group that falls behind and catches up between polls never holds the floor.
+      - alert: KafkaConsumerGroupLagGrowing
+        expr: |
+          min_over_time(kafka_consumergroup_lag_sum[5m]) > 1000
+          and deriv(kafka_consumergroup_lag_sum[15m]) > 0
+        for: 5m
+        labels: {severity: warning, service: kafka}
+        annotations:
+          summary: 'Kafka 消费组 {{ $labels.consumergroup }} 在 {{ $labels.topic }} 上积压增长'
+          description: '{{ $labels.instance }} 上消费组 {{ $labels.consumergroup }} 对主题 {{ $labels.topic }} 的积压最近 5 分钟不低于 {{ $value | printf "%.0f" }} 条，且仍在增长，消费跟不上生产。'
+
+      - alert: KafkaOfflinePartitions
+        expr: kafka_controller_kafkacontroller_offlinepartitionscount > 0
+        for: 1m
+        labels: {severity: critical, service: kafka}
+        annotations:
+          summary: 'Kafka {{ $labels.instance }} 有离线分区'
+          description: '控制器 {{ $labels.instance }} 报告 {{ $value | printf "%.0f" }} 个分区没有主副本，这些分区无法读写。'
+
+      # 10m: a rolling restart leaves partitions under-replicated for a few minutes at a time.
+      - alert: KafkaUnderReplicatedPartitions
+        expr: |
+          sum without (partition) (kafka_topic_partition_under_replicated_partition) > 0
+          or kafka_server_replicamanager_underreplicatedpartitions > 0
+        for: 10m
+        labels: {severity: warning, service: kafka}
+        annotations:
+          summary: 'Kafka {{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 副本不足'
+          description: '{{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 有 {{ $value | printf "%.0f" }} 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'
+
   # mysqld_exporter. `instance` is the database the alert is about: the exporter's own address when it
   # runs beside one server, the target address when one exporter probes several.
   - name: picus-pack-mysql
@@ -236,6 +324,51 @@ groups:
         annotations:
           summary: 'MySQL {{ $labels.instance }} 慢查询占比过高'
           description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的语句是慢查询，已持续 10 分钟超过 1%。'
+
+  # oracledb_exporter, the original (iamseth) and Oracle's own successor; both use these names.
+  - name: picus-pack-oracle
+    rules:
+      - alert: OracleDown
+        expr: oracledb_up == 0
+        for: 1m
+        labels: {severity: critical, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 无法连接'
+          description: 'oracledb_exporter 已连续 1 分钟连不上 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }}。'
+
+      # A resource without a limit reports -1 and has nothing to approach.
+      - alert: OracleSessionsHigh
+        expr: |
+          100 * oracledb_resource_current_utilization{resource_name=~"sessions|processes"}
+              / (oracledb_resource_limit_value{resource_name=~"sessions|processes"} > 0) > 85
+        for: 5m
+        labels: {severity: warning, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 的 {{ $labels.resource_name }} 接近上限'
+          description: '{{ $labels.instance }} 的 {{ $labels.resource_name }} 已用到上限的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 85%，满了会拒绝新会话。'
+
+      # Permanent tablespaces only: temporary and undo space is reused, and a full one is not news.
+      - alert: OracleTablespaceUsageHigh
+        expr: oracledb_tablespace_used_percent{type="PERMANENT"} > 90
+        for: 10m
+        labels: {severity: warning, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 表空间 {{ $labels.tablespace }} 空间不足'
+          description: '{{ $labels.instance }} 的表空间 {{ $labels.tablespace }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%，写满后写入会报错。'
+
+      # Time waited in the Application wait class, where row and table lock waits are counted, as
+      # seconds waited per second: above 1 means more than one session was waiting the whole time.
+      # The original exporter reports that figure directly; the successor, whose series carry
+      # inst_id, reports the cumulative seconds.
+      - alert: OracleLockWaitsHigh
+        expr: |
+          avg_over_time(oracledb_wait_time_application{inst_id=""}[5m]) > 1
+          or rate(oracledb_wait_time_application{inst_id!=""}[5m]) > 1
+        for: 5m
+        labels: {severity: warning, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 锁等待过多'
+          description: '{{ $labels.instance }} 最近 5 分钟平均有 {{ $value | printf "%.1f" }} 个会话在等待行锁或表锁（Application 等待类），已持续 5 分钟，可能有事务持锁不放。'
 
   # postgres_exporter. An exporter given several DSNs reports pg_up 0 only when all of them fail;
   # scrape each database on its own (/probe, or one exporter each) to be told about one of them.
@@ -356,86 +489,6 @@ groups:
           summary: 'Redis {{ $labels.instance }} 拒绝连接'
           description: '{{ $labels.instance }} 最近 5 分钟因连接数到达 maxclients 拒绝了 {{ $value | printf "%.0f" }} 个连接。'
 
-  # kafka_exporter for consumer groups and topics; the JMX exporter on the brokers for what only a
-  # broker knows (its common metric names, as in the jmx_exporter Kafka example).
-  - name: picus-pack-kafka
-    rules:
-      # Lag that has stayed above 1000 messages for 5m and is still growing: the group is not
-      # keeping up. A group that falls behind and catches up between polls never holds the floor.
-      - alert: KafkaConsumerGroupLagGrowing
-        expr: |
-          min_over_time(kafka_consumergroup_lag_sum[5m]) > 1000
-          and deriv(kafka_consumergroup_lag_sum[15m]) > 0
-        for: 5m
-        labels: {severity: warning, service: kafka}
-        annotations:
-          summary: 'Kafka 消费组 {{ $labels.consumergroup }} 在 {{ $labels.topic }} 上积压增长'
-          description: '{{ $labels.instance }} 上消费组 {{ $labels.consumergroup }} 对主题 {{ $labels.topic }} 的积压最近 5 分钟不低于 {{ $value | printf "%.0f" }} 条，且仍在增长，消费跟不上生产。'
-
-      - alert: KafkaOfflinePartitions
-        expr: kafka_controller_kafkacontroller_offlinepartitionscount > 0
-        for: 1m
-        labels: {severity: critical, service: kafka}
-        annotations:
-          summary: 'Kafka {{ $labels.instance }} 有离线分区'
-          description: '控制器 {{ $labels.instance }} 报告 {{ $value | printf "%.0f" }} 个分区没有主副本，这些分区无法读写。'
-
-      # 10m: a rolling restart leaves partitions under-replicated for a few minutes at a time.
-      - alert: KafkaUnderReplicatedPartitions
-        expr: |
-          sum without (partition) (kafka_topic_partition_under_replicated_partition) > 0
-          or kafka_server_replicamanager_underreplicatedpartitions > 0
-        for: 10m
-        labels: {severity: warning, service: kafka}
-        annotations:
-          summary: 'Kafka {{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 副本不足'
-          description: '{{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 有 {{ $value | printf "%.0f" }} 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'
-
-  # oracledb_exporter, the original (iamseth) and Oracle's own successor; both use these names.
-  - name: picus-pack-oracle
-    rules:
-      - alert: OracleDown
-        expr: oracledb_up == 0
-        for: 1m
-        labels: {severity: critical, service: oracle}
-        annotations:
-          summary: 'Oracle {{ $labels.instance }} 无法连接'
-          description: 'oracledb_exporter 已连续 1 分钟连不上 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }}。'
-
-      # A resource without a limit reports -1 and has nothing to approach.
-      - alert: OracleSessionsHigh
-        expr: |
-          100 * oracledb_resource_current_utilization{resource_name=~"sessions|processes"}
-              / (oracledb_resource_limit_value{resource_name=~"sessions|processes"} > 0) > 85
-        for: 5m
-        labels: {severity: warning, service: oracle}
-        annotations:
-          summary: 'Oracle {{ $labels.instance }} 的 {{ $labels.resource_name }} 接近上限'
-          description: '{{ $labels.instance }} 的 {{ $labels.resource_name }} 已用到上限的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 85%，满了会拒绝新会话。'
-
-      # Permanent tablespaces only: temporary and undo space is reused, and a full one is not news.
-      - alert: OracleTablespaceUsageHigh
-        expr: oracledb_tablespace_used_percent{type="PERMANENT"} > 90
-        for: 10m
-        labels: {severity: warning, service: oracle}
-        annotations:
-          summary: 'Oracle {{ $labels.instance }} 表空间 {{ $labels.tablespace }} 空间不足'
-          description: '{{ $labels.instance }} 的表空间 {{ $labels.tablespace }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%，写满后写入会报错。'
-
-      # Time waited in the Application wait class, where row and table lock waits are counted, as
-      # seconds waited per second: above 1 means more than one session was waiting the whole time.
-      # The original exporter reports that figure directly; the successor, whose series carry
-      # inst_id, reports the cumulative seconds.
-      - alert: OracleLockWaitsHigh
-        expr: |
-          avg_over_time(oracledb_wait_time_application{inst_id=""}[5m]) > 1
-          or rate(oracledb_wait_time_application{inst_id!=""}[5m]) > 1
-        for: 5m
-        labels: {severity: warning, service: oracle}
-        annotations:
-          summary: 'Oracle {{ $labels.instance }} 锁等待过多'
-          description: '{{ $labels.instance }} 最近 5 分钟平均有 {{ $value | printf "%.1f" }} 个会话在等待行锁或表锁（Application 等待类），已持续 5 分钟，可能有事务持锁不放。'
-
   # StarRocks, from the metrics its FE and BE nodes serve themselves. Every FE reports the node
   # counts, so a lost node raises one alert per FE that sees it.
   - name: picus-pack-starrocks
@@ -496,56 +549,6 @@ groups:
         labels: {severity: warning, service: starrocks}
         annotations:
           summary: 'StarRocks BE {{ $labels.instance }} 磁盘 {{ $labels.path }} 空间不足'
-          description: '{{ $labels.instance }} 的存储路径 {{ $labels.path }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
-
-  # Apache Doris, from the metrics its FE and BE nodes serve themselves. Doris reports no count of
-  # live FEs, so there is no FE rule here.
-  - name: picus-pack-doris
-    rules:
-      - alert: DorisBackendDown
-        expr: |
-          (node_info{type="be_node_num", state="total"} - ignoring (state) node_info{type="be_node_num", state="alive"} > 0)
-          and on (cluster, namespace, pod, instance, job) doris_fe_query_total
-        for: 2m
-        labels: {severity: critical, service: doris}
-        annotations:
-          summary: 'Doris 有 BE 节点下线'
-          description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
-
-      - alert: DorisQueryErrorRateHigh
-        expr: |
-          100 * rate(doris_fe_query_err[5m]) / (rate(doris_fe_query_total[5m]) > 0) > 10
-          and rate(doris_fe_query_total[5m]) > 0.1
-        for: 5m
-        labels: {severity: warning, service: doris}
-        annotations:
-          summary: 'Doris FE {{ $labels.instance }} 查询失败率过高'
-          description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的查询失败，已持续 5 分钟超过 10%。'
-
-      - alert: DorisLoadFailing
-        expr: |
-          100 * rate(doris_fe_txn_counter{type="failed"}[5m]) / ignoring (type) (rate(doris_fe_txn_counter{type="begin"}[5m]) > 0) > 5
-          and ignoring (type) increase(doris_fe_txn_counter{type="failed"}[5m]) >= 3
-        for: 5m
-        labels: {severity: warning, service: doris}
-        annotations:
-          summary: 'Doris 导入失败过多'
-          description: 'FE {{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的导入事务失败，已持续 5 分钟超过 5%。'
-
-      - alert: DorisCompactionBacklog
-        expr: doris_fe_max_tablet_compaction_score > 100
-        for: 10m
-        labels: {severity: warning, service: doris}
-        annotations:
-          summary: 'Doris Compaction 积压'
-          description: 'FE {{ $labels.instance }} 报告最高的 tablet compaction score 为 {{ $value | printf "%.0f" }}，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
-
-      - alert: DorisBackendDiskUsageHigh
-        expr: 100 * (1 - doris_be_disks_avail_capacity / (doris_be_disks_total_capacity > 0)) > 85
-        for: 10m
-        labels: {severity: warning, service: doris}
-        annotations:
-          summary: 'Doris BE {{ $labels.instance }} 磁盘 {{ $labels.path }} 空间不足'
           description: '{{ $labels.instance }} 的存储路径 {{ $labels.path }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
 
   # ZooKeeper's own Prometheus metrics provider (3.6 and later), whose names carry no prefix.

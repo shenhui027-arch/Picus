@@ -32,7 +32,10 @@ func (l location) errorf(format string, args ...any) error {
 
 // Validate checks complete definitions, including shared process ownership and sample references.
 func Validate(families []Family) error {
-	return validateFamilies(families, indexLocation)
+	var issues filecatalog.Errors
+	issues.Add(validateFamilies(families, indexLocation))
+	issues.Add(validatePacks(families, func(i int, _ string) location { return indexLocation(i) }))
+	return issues.Err()
 }
 
 func validateFamilies(families []Family, source func(int) location) error {

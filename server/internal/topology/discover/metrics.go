@@ -63,6 +63,7 @@ func SubtypeFamily(subtype string) string {
 // FromMetrics links endpoints that the exporter labels and managed host inventory identify.
 func FromMetrics(in MetricsInput) Observation {
 	b := newBuilder(SourceMetrics, "")
+	components := catalog.Active()
 	normalize := func(name string) string {
 		name = strings.TrimSpace(name)
 		if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
@@ -148,7 +149,7 @@ func FromMetrics(in MetricsInput) Observation {
 					ports = instance.ContainerPorts
 				}
 			}
-			if (family == "" || SubtypeFamily(instance.Subtype) == family) &&
+			if (family == "" || components.ProtocolFamily(instance.Subtype) == family) &&
 				(port == 0 || slices.Contains(ports, port)) {
 				matches = append(matches, instance)
 			}
@@ -166,7 +167,7 @@ func FromMetrics(in MetricsInput) Observation {
 		}
 		return matches
 	}
-	subject := func(r ExporterRelationIn) (*MetricsHost, *MetricsInstance) {
+	subject := func(r ExporterRelationIn, family string) (*MetricsHost, *MetricsInstance) {
 		address, found := byTarget[[2]string{r.Job, r.Instance}]
 		if !found {
 			address = r.Instance
@@ -183,13 +184,7 @@ func FromMetrics(in MetricsInput) Observation {
 			var matches []*MetricsInstance
 			switch listener.Role {
 			case RoleCollector:
-				family := SubtypeFamily(listener.Monitors)
-				if r.Rule == "redis_sentinel" {
-					family = "redis-sentinel"
-				}
-				if family != "" {
-					matches = watchedInstances(host, listener.Process, family)
-				}
+				matches = watchedInstances(host, listener.Process, family)
 			case RoleMiddleware:
 				matches = instancesAt(host, "", "", port)
 			}
@@ -211,7 +206,7 @@ func FromMetrics(in MetricsInput) Observation {
 			return nil, nil
 		}
 		if port == 0 {
-			ports := catalog.Active().DefaultPorts(family)
+			ports := components.DefaultPorts(family)
 			if len(ports) != 1 {
 				return nil, nil
 			}
@@ -236,7 +231,22 @@ func FromMetrics(in MetricsInput) Observation {
 		return ref
 	}
 
-	scrapeNode := func(host *MetricsHost, container string, port int, job string) (ref string, ambiguous bool) {
+	monitor := func(from, to, job, instance string, detail map[string]any) {
+		detail["job"], detail["instance"] = job, instance
+		edge := b.edge(from, to, Monitors, detail)
+		if edge == nil || job == "" || instance == "" {
+			return
+		}
+		// The builder folds sightings of the same edge into one row. Keep track of
+		// conflicting complete selectors even after that fold.
+		if edge.Detail["job"] == "" || edge.Detail["instance"] == "" {
+			edge.Detail["job"], edge.Detail["instance"] = job, instance
+		} else if edge.Detail["job"] != job || edge.Detail["instance"] != instance {
+			edge.Detail["metric_labels_ambiguous"] = true
+		}
+	}
+
+	scrapeNode := func(host *MetricsHost, container string, port int, job, instance string) (ref string, ambiguous bool) {
 		switch matches := instancesAt(host, container, "", port); len(matches) {
 		case 0:
 		case 1:
@@ -272,9 +282,9 @@ func FromMetrics(in MetricsInput) Observation {
 		ref = "proc:" + strings.TrimPrefix(owner, "host:") + ":" + process
 		b.node(Node{Ref: ref, Kind: KindProcess, Owner: owner, Key: "proc/" + process, Name: process + "@" + host.Name,
 			Attrs: map[string]any{AttrProcess: process, AttrRole: found.Role}})
-		if family := SubtypeFamily(found.Monitors); found.Role == RoleCollector && family != "" {
+		if family := components.ProtocolFamily(found.Monitors); found.Role == RoleCollector && family != "" {
 			if watched := watchedInstances(host, process, family); len(watched) == 1 {
-				b.edge(ref, instanceNode(host, watched[0].Key, watched[0].Name, nil), Monitors, map[string]any{"via": "exporter", "job": job})
+				monitor(ref, instanceNode(host, watched[0].Key, watched[0].Name, nil), job, instance, map[string]any{"via": "exporter"})
 			}
 		}
 		return ref, false
@@ -320,37 +330,49 @@ func FromMetrics(in MetricsInput) Observation {
 	}
 
 	unmatched := 0
-	brokers := map[string]map[*MetricsInstance]*MetricsHost{}
+	type clusterKey struct{ family, job string }
+	type member struct {
+		host *MetricsHost
+		via  string
+	}
+	clusters := map[clusterKey]map[*MetricsInstance]member{}
 	for _, r := range in.Relations {
-		if r.Rule == "kafka_broker" {
-			host, instance := peer(r.PeerHost, "kafka", r.PeerPort)
+		rule, ok := components.RelationRule(r.Rule)
+		if !ok {
+			unmatched++
+			continue
+		}
+		via := rule.Via
+		if via == "" {
+			via = rule.Kind
+		}
+		if rule.Kind == "membership" {
+			host, instance := peer(r.PeerHost, rule.Family, r.PeerPort)
 			if instance == nil || r.Job == "" {
 				unmatched++
 				continue
 			}
-			if brokers[r.Job] == nil {
-				brokers[r.Job] = map[*MetricsInstance]*MetricsHost{}
+			key := clusterKey{rule.Family, r.Job}
+			if clusters[key] == nil {
+				clusters[key] = map[*MetricsInstance]member{}
 			}
-			brokers[r.Job][instance] = host
+			if _, found := clusters[key][instance]; !found {
+				clusters[key][instance] = member{host, via}
+			}
 			continue
 		}
-		switch r.Rule {
-		case "mysql_replica", "redis_replica", "redis_sentinel":
-		default:
-			continue
-		}
-		fromHost, from := subject(r)
+		fromHost, from := subject(r, components.ProtocolFamily(rule.Family))
 		if from == nil {
 			unmatched++
 			continue
 		}
-		family := SubtypeFamily(from.Subtype)
+		family := components.ProtocolFamily(from.Subtype)
 		relation := DependsOn
-		detail := map[string]any{"via": "replication", "job": r.Job}
-		if r.Rule == "redis_sentinel" {
-			family = "redis"
+		detail := map[string]any{"via": via, "job": r.Job}
+		if rule.Kind == "monitors" {
+			family = rule.Peer
 			relation = Monitors
-			detail["via"], detail["group"] = "sentinel", r.Name
+			detail["group"] = r.Name
 		}
 		toHost, to := peer(r.PeerHost, family, r.PeerPort)
 		if to == nil {
@@ -359,15 +381,15 @@ func FromMetrics(in MetricsInput) Observation {
 		}
 		b.edge(instanceNode(fromHost, from.Key, from.Name, nil), instanceNode(toHost, to.Key, to.Name, nil), relation, detail)
 	}
-	for job, members := range brokers {
+	for key, members := range clusters {
 		if len(members) < 2 {
 			continue
 		}
-		cluster := "cluster:kafka:" + job
-		b.node(Node{Ref: cluster, Kind: KindMiddleware, Key: "cluster/kafka/" + job, Name: job,
-			Attrs: map[string]any{AttrSubtype: "kafka-cluster"}})
-		for instance, host := range members {
-			b.edge(instanceNode(host, instance.Key, instance.Name, nil), cluster, BelongsTo, map[string]any{"via": "membership", "job": job})
+		cluster := "cluster:" + key.family + ":" + key.job
+		b.node(Node{Ref: cluster, Kind: KindMiddleware, Key: "cluster/" + key.family + "/" + key.job, Name: key.job,
+			Attrs: map[string]any{AttrSubtype: key.family + "-cluster"}})
+		for instance, member := range members {
+			b.edge(instanceNode(member.host, instance.Key, instance.Name, nil), cluster, BelongsTo, map[string]any{"via": member.via, "job": key.job})
 		}
 	}
 
@@ -387,14 +409,14 @@ func FromMetrics(in MetricsInput) Observation {
 				}
 				var ambiguous bool
 				if promContainer != "" {
-					to, ambiguous = scrapeNode(promHost, promContainer, port, target.Job)
+					to, ambiguous = scrapeNode(promHost, promContainer, port, target.Job, target.Instance)
 				}
 				if to == "" && !ambiguous {
-					to, _ = scrapeNode(promHost, "", port, target.Job)
+					to, _ = scrapeNode(promHost, "", port, target.Job, target.Instance)
 				}
 			} else if host, known := byAlias[hostname]; known {
 				if host != nil {
-					to, _ = scrapeNode(host, "", port, target.Job)
+					to, _ = scrapeNode(host, "", port, target.Job, target.Instance)
 				}
 			} else if hostname != "" && !isIP && !strings.ContainsAny(hostname, ".:/") {
 				var matches []MetricsContainer
@@ -411,7 +433,7 @@ func FromMetrics(in MetricsInput) Observation {
 				}
 				if len(matches) == 1 {
 					c := matches[0]
-					to, _ = scrapeNode(promHost, c.ID, port, target.Job)
+					to, _ = scrapeNode(promHost, c.ID, port, target.Job, target.Instance)
 					if to == "" {
 						owner := hostNode(promHost)
 						to = "ct:" + strings.TrimPrefix(owner, "host:") + ":" + c.ID
@@ -423,7 +445,7 @@ func FromMetrics(in MetricsInput) Observation {
 				unmatched++
 				continue
 			}
-			b.edge(prometheus, to, Monitors, map[string]any{"via": "scrape", "job": target.Job, "health": target.Health})
+			monitor(prometheus, to, target.Job, target.Instance, map[string]any{"via": "scrape", "health": target.Health})
 		}
 	}
 	if unmatched > 0 {

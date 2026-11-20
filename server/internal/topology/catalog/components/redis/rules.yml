@@ -1,0 +1,60 @@
+groups:
+  # redis_exporter.
+  - name: picus-pack-redis
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels: {severity: critical, service: redis}
+        annotations:
+          summary: 'Redis {{ $labels.instance }} 无法连接'
+          description: 'redis_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+
+      # Only an instance with maxmemory set has a limit to approach. Memory Redis leaves out when it
+      # decides to evict (replication and AOF buffers) is left out here too, where the exporter has it.
+      - alert: RedisMemoryNearMaxmemory
+        expr: |
+          100 * (redis_memory_used_bytes - (redis_mem_not_counted_for_eviction_bytes or redis_memory_used_bytes * 0))
+              / (redis_memory_max_bytes > 0) > 90
+        for: 5m
+        labels: {severity: warning, service: redis}
+        annotations:
+          summary: 'Redis {{ $labels.instance }} 内存接近 maxmemory'
+          description: '{{ $labels.instance }} 已使用 maxmemory 的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 90%，到顶后会淘汰键或拒绝写入。'
+
+      - alert: RedisEvictingKeys
+        expr: rate(redis_evicted_keys_total[5m]) > 0
+        for: 10m
+        labels: {severity: warning, service: redis}
+        annotations:
+          summary: 'Redis {{ $labels.instance }} 持续淘汰键'
+          description: '{{ $labels.instance }} 因内存到达 maxmemory，每秒淘汰 {{ $value | printf "%.1f" }} 个键，已持续 10 分钟。'
+
+      # The series exists on replicas only.
+      - alert: RedisReplicaLinkDown
+        expr: redis_master_link_up == 0
+        for: 2m
+        labels: {severity: critical, service: redis}
+        annotations:
+          summary: 'Redis 从库 {{ $labels.instance }} 与主库断开'
+          description: '{{ $labels.instance }} 与主库的复制连接已断开 2 分钟，从库数据不再更新。'
+
+      # Hit ratio of the last 5m against the hour that ended 30m ago: a fall of 20 points or more, on
+      # an instance answering more than 10 lookups a second.
+      - alert: RedisHitRateDropped
+        expr: |
+          100 * rate(redis_keyspace_hits_total[5m]) / (rate(redis_keyspace_hits_total[5m]) + rate(redis_keyspace_misses_total[5m]))
+            < 100 * rate(redis_keyspace_hits_total[1h] offset 30m) / (rate(redis_keyspace_hits_total[1h] offset 30m) + rate(redis_keyspace_misses_total[1h] offset 30m)) - 20
+          and rate(redis_keyspace_hits_total[5m]) + rate(redis_keyspace_misses_total[5m]) > 10
+        for: 10m
+        labels: {severity: warning, service: redis}
+        annotations:
+          summary: 'Redis {{ $labels.instance }} 命中率骤降'
+          description: '{{ $labels.instance }} 最近 5 分钟的命中率为 {{ $value | printf "%.1f" }}%，比此前一小时低 20 个百分点以上，已持续 10 分钟。'
+
+      - alert: RedisRejectingConnections
+        expr: increase(redis_rejected_connections_total[5m]) > 0
+        labels: {severity: critical, service: redis}
+        annotations:
+          summary: 'Redis {{ $labels.instance }} 拒绝连接'
+          description: '{{ $labels.instance }} 最近 5 分钟因连接数到达 maxclients 拒绝了 {{ $value | printf "%.0f" }} 个连接。'

@@ -1,0 +1,8 @@
+# exporter 标签里的关系：拓扑据此画实例之间的连线。查询每条结果是一条关系。
+relations:
+  - name: mysql_replica
+    kind: replication         # 从库 depends_on 主库
+    query: 'max by (job, instance, master_host, channel_name) (mysql_slave_status_slave_io_running)'
+    host: master_host
+    # mysqld_exporter 把主库端口放在另一个指标里，按同样的标签对上。
+    port_query: 'max by (job, instance, master_host, channel_name) (mysql_slave_status_master_port)'

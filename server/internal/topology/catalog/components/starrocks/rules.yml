@@ -1,0 +1,62 @@
+groups:
+  # StarRocks, from the metrics its FE and BE nodes serve themselves. Every FE reports the node
+  # counts, so a lost node raises one alert per FE that sees it.
+  - name: picus-pack-starrocks
+    rules:
+      # node_info is also Doris's name for these counts; the join keeps the FEs that are StarRocks.
+      - alert: StarRocksFrontendDown
+        expr: |
+          (node_info{type="fe_node_num", state="total"} - ignoring (state) node_info{type="fe_node_num", state="alive"} > 0)
+          and on (cluster, namespace, pod, instance, job) starrocks_fe_query_total
+        for: 2m
+        labels: {severity: critical, service: starrocks}
+        annotations:
+          summary: 'StarRocks 有 FE 节点下线'
+          description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 FE 节点不在线，已持续 2 分钟。'
+
+      - alert: StarRocksBackendDown
+        expr: |
+          (node_info{type="be_node_num", state="total"} - ignoring (state) node_info{type="be_node_num", state="alive"} > 0)
+          and on (cluster, namespace, pod, instance, job) starrocks_fe_query_total
+        for: 2m
+        labels: {severity: critical, service: starrocks}
+        annotations:
+          summary: 'StarRocks 有 BE 节点下线'
+          description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
+
+      - alert: StarRocksQueryErrorRateHigh
+        expr: |
+          100 * rate(starrocks_fe_query_err[5m]) / (rate(starrocks_fe_query_total[5m]) > 0) > 10
+          and rate(starrocks_fe_query_total[5m]) > 0.1
+        for: 5m
+        labels: {severity: warning, service: starrocks}
+        annotations:
+          summary: 'StarRocks FE {{ $labels.instance }} 查询失败率过高'
+          description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的查询失败，已持续 5 分钟超过 10%。'
+
+      # Load transactions; only the leader FE counts them.
+      - alert: StarRocksLoadFailing
+        expr: |
+          100 * rate(starrocks_fe_txn_failed[5m]) / (rate(starrocks_fe_txn_begin[5m]) > 0) > 5
+          and increase(starrocks_fe_txn_failed[5m]) >= 3
+        for: 5m
+        labels: {severity: warning, service: starrocks}
+        annotations:
+          summary: 'StarRocks 导入失败过多'
+          description: 'FE {{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的导入事务失败，已持续 5 分钟超过 5%。'
+
+      - alert: StarRocksCompactionBacklog
+        expr: starrocks_fe_max_tablet_compaction_score > 100
+        for: 10m
+        labels: {severity: warning, service: starrocks}
+        annotations:
+          summary: 'StarRocks Compaction 积压'
+          description: 'FE {{ $labels.instance }} 报告最高的 tablet compaction score 为 {{ $value | printf "%.0f" }}，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
+
+      - alert: StarRocksBackendDiskUsageHigh
+        expr: 100 * (1 - starrocks_be_disks_avail_capacity / (starrocks_be_disks_total_capacity > 0)) > 85
+        for: 10m
+        labels: {severity: warning, service: starrocks}
+        annotations:
+          summary: 'StarRocks BE {{ $labels.instance }} 磁盘 {{ $labels.path }} 空间不足'
+          description: '{{ $labels.instance }} 的存储路径 {{ $labels.path }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'

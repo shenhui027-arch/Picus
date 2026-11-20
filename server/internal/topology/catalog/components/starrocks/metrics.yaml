@@ -1,0 +1,26 @@
+# 节点面板的关键指标（FE、BE 自己暴露的指标）。$sel 换成这个实例的 job、instance 标签。
+metrics:
+  - id: queries
+    title: '每秒查询数'
+    unit: number
+    legend: '{{instance}}'
+    roles: [FE]
+    query: 'rate(starrocks_fe_query_total{$sel}[$__rate_interval])'
+  - id: query_errors
+    title: '每秒失败查询数'
+    unit: number
+    legend: '{{instance}}'
+    roles: [FE]
+    query: 'rate(starrocks_fe_query_err{$sel}[$__rate_interval])'
+  - id: compaction_score
+    title: '最高 Compaction Score'
+    unit: number
+    legend: '{{instance}}'
+    roles: [FE]
+    query: 'starrocks_fe_max_tablet_compaction_score{$sel}'
+  - id: disk_usage
+    title: '磁盘使用率'
+    unit: percent
+    legend: '{{instance}} {{path}}'
+    roles: [BE]
+    query: '100 * (1 - starrocks_be_disks_avail_capacity{$sel} / (starrocks_be_disks_total_capacity{$sel} > 0))'

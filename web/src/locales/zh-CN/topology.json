@@ -698,5 +698,55 @@
     "title": "未识别的监听进程",
     "more_one": "另有 {{count}} 个未列出",
     "more_other": "另有 {{count}} 个未列出"
+  },
+  "pack": {
+    "metrics": "关键指标",
+    "skills": "排查技能",
+    "ask": "按「{{skill}}」排查 {{name}}",
+    "openMetric": "在指标页打开{{metric}}"
+  },
+  "componentMetric": {
+    "mysql": {
+      "connections": "连接数",
+      "queries": "每秒查询数",
+      "slow_queries": "每秒慢查询数",
+      "replication_lag": "复制延迟"
+    },
+    "postgresql": {
+      "connections": "连接数",
+      "commits": "每秒提交事务数",
+      "replication_lag": "复制延迟"
+    },
+    "redis": {
+      "memory": "内存使用",
+      "clients": "客户端连接数",
+      "commands": "每秒命令数",
+      "hit_ratio": "命中率"
+    },
+    "kafka": {
+      "consumer_lag": "消费组积压",
+      "under_replicated": "副本不足的分区"
+    },
+    "oracle": {
+      "sessions": "会话数占上限",
+      "tablespace": "表空间使用率"
+    },
+    "starrocks": {
+      "queries": "每秒查询数",
+      "query_errors": "每秒失败查询数",
+      "compaction_score": "最高 Compaction Score",
+      "disk_usage": "磁盘使用率"
+    },
+    "doris": {
+      "queries": "每秒查询数",
+      "query_errors": "每秒失败查询数",
+      "compaction_score": "最高 Compaction Score",
+      "disk_usage": "磁盘使用率"
+    },
+    "zookeeper": {
+      "latency": "平均延迟（毫秒）",
+      "outstanding": "排队请求数",
+      "followers": "已同步的 Follower 数"
+    }
   }
 }

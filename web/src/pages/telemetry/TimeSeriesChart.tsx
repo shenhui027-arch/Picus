@@ -47,7 +47,8 @@ function align(series: ChartSeries[]): (number | null)[][] {
   return [xs, ...columns];
 }
 
-export function TimeSeriesChart({ title, series, unit, range, height = 150 }: { title: string; series: ChartSeries[]; unit: string; range: TimeRange; height?: number }) {
+/** `legend` false leaves out the series list (a single series its caption already names). */
+export function TimeSeriesChart({ title, series, unit, range, height = 150, legend = true }: { title: string; series: ChartSeries[]; unit: string; range: TimeRange; height?: number; legend?: boolean }) {
   const { t, i18n } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const host = useRef<HTMLDivElement>(null);
@@ -126,7 +127,7 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150 }: { 
     <div className="px-3 pb-3 pt-2">
       <div ref={host} role="img" aria-label={t('metrics.chartLabel', { title, count: series.length })} onMouseLeave={() => setHover(null)} className="w-full" style={{ height }} />
       <p className="mt-1 h-4 text-[11px] leading-4 tabular-nums text-dim">{hoverX == null ? '' : formatTime(hoverX * 1000, timeZone, 'date')}</p>
-      <ul className="flex max-h-[72px] flex-wrap gap-x-4 gap-y-0.5 overflow-y-auto text-[11px] leading-4 text-muted">
+      {legend && <ul className="flex max-h-[72px] flex-wrap gap-x-4 gap-y-0.5 overflow-y-auto text-[11px] leading-4 text-muted">
         {series.map((s, i) => {
           const value = safeHover === null ? undefined : data[i + 1][safeHover];
           return (
@@ -137,7 +138,7 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150 }: { 
             </li>
           );
         })}
-      </ul>
+      </ul>}
     </div>
   );
 }

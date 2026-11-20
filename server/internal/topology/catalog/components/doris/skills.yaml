@@ -1,0 +1,2 @@
+# 节点面板上可以直接用来问助手的排查技能，名字对应 server/skills/<名>/SKILL.md。
+skills: [doris-troubleshooting]

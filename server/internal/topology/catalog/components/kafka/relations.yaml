@@ -1,0 +1,6 @@
+# exporter 标签里的关系：拓扑据此画实例之间的连线。查询每条结果是一条关系。
+relations:
+  - name: kafka_broker
+    kind: membership          # 同一 job 报出的 broker 归入一个集群节点
+    query: 'max by (job, instance, address, id) (kafka_broker_info)'
+    host: address             # host:port
