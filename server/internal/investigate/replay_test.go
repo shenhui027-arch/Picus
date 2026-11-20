@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -392,7 +393,7 @@ func (r replayTopology) Locate(kind, name string, _ incidents.Scope) []int64 {
 	return nil
 }
 
-func (r replayTopology) Link(a, b []int64, _ int) incidents.Link {
+func (r replayTopology) Link(a, b []int64, maxHops int) incidents.Link {
 	names := r.names()
 	an, bn := names[a[0]-1], names[b[0]-1]
 	if an == bn {
@@ -406,7 +407,46 @@ func (r replayTopology) Link(a, b []int64, _ int) incidents.Link {
 		l.Path = []string{an, bn}
 		return l
 	}
+	// Like the real view, a chain of calls within maxHops relates the two: one depends on the other
+	// through what lies between (an application, its database proxy, the database). Only calls are
+	// followed, so the walk never passes through a host.
+	if path := r.callChain(an, bn, maxHops); path != nil {
+		return incidents.Link{Kind: incidents.LinkCalls, Hops: len(path) - 1, Toward: 1, Path: path}
+	}
+	if path := r.callChain(bn, an, maxHops); path != nil {
+		slices.Reverse(path)
+		return incidents.Link{Kind: incidents.LinkCalls, Hops: len(path) - 1, Toward: -1, Path: path}
+	}
 	return incidents.Link{}
+}
+
+// callChain is the shortest walk from a to what it depends on, along calls only, ending at b; nil
+// when there is none within maxHops.
+func (r replayTopology) callChain(a, b string, maxHops int) []string {
+	pairs := slices.SortedFunc(maps.Keys(r.links), func(p, q [2]string) int {
+		return strings.Compare(p[0]+"\x00"+p[1], q[0]+"\x00"+q[1])
+	})
+	paths := [][]string{{a}}
+	for hop := 1; hop <= maxHops; hop++ {
+		var next [][]string
+		for _, p := range paths {
+			x := p[len(p)-1]
+			for _, pair := range pairs {
+				l := r.links[pair]
+				if pair[0] != x || l.Kind != incidents.LinkCalls || l.Toward != 1 || slices.Contains(p, pair[1]) ||
+					r.kinds[pair[1]] == incidents.ObjectHost {
+					continue
+				}
+				q := append(slices.Clone(p), pair[1])
+				if pair[1] == b {
+					return q
+				}
+				next = append(next, q)
+			}
+		}
+		paths = next
+	}
+	return nil
 }
 
 // Entry walks from the node to what depends on it, one listed relation at a time.
