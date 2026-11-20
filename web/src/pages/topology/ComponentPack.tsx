@@ -1,0 +1,93 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ChartLine, Sparkles } from 'lucide-react';
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { askAssistant, type PageSubject } from '../../lib/assistantDock';
+import { useSkills } from '../skills/api';
+import { useTimeRange, type TimeRange } from '../telemetry/common';
+import { exactly, metricsHref, withSelector } from '../telemetry/links';
+import { rangeQuery, seriesName } from '../telemetry/metricsApi';
+import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
+import { catalogEntry, type CatalogMetric } from './catalog';
+
+const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
+const heading = 'flex items-center gap-1 text-[13px] font-semibold leading-5';
+
+function MetricChart({ family, metric, sel, range }: { family: string; metric: CatalogMetric; sel: string; range: TimeRange }) {
+  const { t } = useTranslation('topology');
+  const title = t(`componentMetric.${family}.${metric.id}`, { defaultValue: metric.title });
+  const query = withSelector(metric.query, sel);
+  const result = useQuery({ ...rangeQuery(query, range), placeholderData: keepPreviousData });
+  const series = useMemo(
+    () => (result.data?.items ?? []).map(item => ({ name: seriesName(metric.legend, item.labels), points: item.points })),
+    [result.data, metric.legend],
+  );
+  // A metric this exporter does not report draws nothing rather than an empty frame.
+  if (!series.some(s => s.points.some(([, value]) => value !== null))) return null;
+  return (
+    <div data-metric-chart className="page-enter min-w-0">
+      <div className="flex items-center gap-1">
+        <h4 className="min-w-0 flex-1 truncate text-xs text-muted">{title}</h4>
+        <Link to={metricsHref(query)} aria-label={t('pack.openMetric', { metric: title })} className="motion-fast rounded p-0.5 text-dim transition-colors hover:text-fg">
+          <ChartLine size={13} aria-hidden />
+        </Link>
+      </div>
+      <TimeSeriesChart title={title} series={series} unit={metric.unit} range={range} height={72} />
+    </div>
+  );
+}
+
+/**
+ * What the component catalog brings to a middleware instance: its key metrics, drawn from the one
+ * scrape target that reports it, and the skills to troubleshoot it with, each a question to the assistant.
+ */
+export function ComponentPack({ subtype, labels, subject }: { subtype: string; labels?: { job: string; instance: string }; subject: PageSubject }) {
+  const { t } = useTranslation('topology');
+  const { range } = useTimeRange(3600);
+  const entry = catalogEntry(subtype);
+  const role = entry?.role?.role.toLowerCase();
+  const metrics = (entry?.family.metrics ?? []).filter(m => (m.roles?.length ? role !== undefined && m.roles.some(r => r.toLowerCase() === role) : true));
+  const wanted = entry?.family.skills ?? [];
+  const skills = useSkills();
+  const usable = wanted.length > 0
+    ? (skills.data?.items ?? []).filter(s => s.enabled && wanted.includes(s.name)).sort((a, b) => wanted.indexOf(a.name) - wanted.indexOf(b.name))
+    : [];
+  if (!entry) return null;
+  const sel = labels ? `${exactly('job', labels.job)},${exactly('instance', labels.instance)}` : '';
+  return (
+    <>
+      {sel && metrics.length > 0 && (
+        // Hidden until one of its charts has data: the exporter may report none of them for this instance.
+        <div className={`${section} [&:not(:has([data-metric-chart]))]:hidden`}>
+          <h3 className={heading}>{t('pack.metrics')}</h3>
+          <div className="flex flex-col gap-2">
+            {metrics.map(metric => <MetricChart key={metric.id} family={entry.family.family} metric={metric} sel={sel} range={range} />)}
+          </div>
+        </div>
+      )}
+      {usable.length > 0 && (
+        <div className={section}>
+          <h3 className={heading}>{t('pack.skills')}</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {usable.map(skill => {
+              const title = skill.display_title || skill.title || skill.name;
+              return (
+                <button
+                  key={skill.name}
+                  type="button"
+                  title={skill.display_description || skill.description}
+                  onClick={() => askAssistant({ subject, question: t('pack.ask', { skill: title, name: subject.name }) })}
+                  className="motion-fast inline-flex h-7 items-center gap-1 rounded-lg border border-line-strong px-2.5 text-xs font-medium text-fg transition-colors hover:bg-panel-2"
+                >
+                  <Sparkles size={12} aria-hidden className="text-accent-fg" />
+                  {title}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

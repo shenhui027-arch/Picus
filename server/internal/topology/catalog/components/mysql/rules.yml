@@ -1,0 +1,83 @@
+groups:
+  # mysqld_exporter. `instance` is the database the alert is about: the exporter's own address when it
+  # runs beside one server, the target address when one exporter probes several.
+  - name: picus-pack-mysql
+    rules:
+      - alert: MysqlDown
+        expr: mysql_up == 0
+        for: 1m
+        labels: {severity: critical, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 无法连接'
+          description: 'mysqld_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+
+      - alert: MysqlConnectionsHigh
+        expr: 100 * mysql_global_status_threads_connected / (mysql_global_variables_max_connections > 0) > 80
+        for: 5m
+        labels: {severity: warning, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 连接数接近上限'
+          description: '{{ $labels.instance }} 的连接数已到 max_connections 的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
+
+      # The series exist on replicas only. MySQL 8.4 reports replica_* / *_source names, earlier
+      # versions slave_* / *_master, so each rule reads whichever is there.
+      - alert: MysqlReplicationIoThreadStopped
+        expr: (mysql_slave_status_slave_io_running or mysql_slave_status_replica_io_running) == 0
+        for: 2m
+        labels: {severity: critical, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 复制 IO 线程未运行'
+          description: '{{ $labels.instance }}{{ with $labels.channel_name }} 的复制通道 {{ . }}{{ end }} IO 线程已停止 2 分钟，从库不再接收主库的变更。'
+
+      - alert: MysqlReplicationSqlThreadStopped
+        expr: (mysql_slave_status_slave_sql_running or mysql_slave_status_replica_sql_running) == 0
+        for: 2m
+        labels: {severity: critical, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 复制 SQL 线程未运行'
+          description: '{{ $labels.instance }}{{ with $labels.channel_name }} 的复制通道 {{ . }}{{ end }} SQL 线程已停止 2 分钟，从库不再回放变更。'
+
+      # A replica delayed on purpose (SQL_Delay) is behind by that much by design, so it is subtracted.
+      - alert: MysqlReplicationLagHigh
+        expr: |
+          (mysql_slave_status_seconds_behind_master or mysql_slave_status_seconds_behind_source)
+            - (mysql_slave_status_sql_delay or (mysql_slave_status_seconds_behind_master or mysql_slave_status_seconds_behind_source) * 0)
+          > 60
+        for: 5m
+        labels: {severity: warning, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 复制延迟过大'
+          description: '{{ $labels.instance }}{{ with $labels.channel_name }} 的复制通道 {{ . }}{{ end }} 落后主库 {{ $value | printf "%.0f" }} 秒，已持续 5 分钟超过 60 秒。'
+
+      # Sessions waiting for a row lock, averaged over 5m: above 1 means that, on average, more
+      # than one session was stuck behind another transaction the whole time.
+      - alert: MysqlRowLockWaitsHigh
+        expr: avg_over_time(mysql_global_status_innodb_row_lock_current_waits[5m]) > 1
+        for: 5m
+        labels: {severity: warning, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 行锁等待过多'
+          description: '{{ $labels.instance }} 最近 5 分钟平均有 {{ $value | printf "%.1f" }} 个会话在等待行锁，已持续 5 分钟，可能有长事务持锁不放。'
+
+      # MySQL counts deadlocks in information_schema.innodb_metrics (--collect.info_schema.innodb_metrics);
+      # MariaDB and Percona Server also report them in the global status.
+      - alert: MysqlDeadlocks
+        expr: |
+          increase(mysql_info_schema_innodb_metrics_lock_lock_deadlocks_total[10m]) >= 3
+          or increase(mysql_global_status_innodb_deadlocks[10m]) >= 3
+        labels: {severity: warning, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 反复出现死锁'
+          description: '{{ $labels.instance }} 最近 10 分钟发生了 {{ $value | printf "%.0f" }} 次死锁，被回滚的事务需要应用重试。'
+
+      # Share of statements that are slow, with a floor on the rate so a few slow statements on an idle
+      # server do not read as a high share.
+      - alert: MysqlSlowQueriesHigh
+        expr: |
+          100 * rate(mysql_global_status_slow_queries[5m]) / (rate(mysql_global_status_questions[5m]) > 0) > 1
+          and rate(mysql_global_status_slow_queries[5m]) > 0.1
+        for: 10m
+        labels: {severity: warning, service: mysql}
+        annotations:
+          summary: 'MySQL {{ $labels.instance }} 慢查询占比过高'
+          description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的语句是慢查询，已持续 10 分钟超过 1%。'

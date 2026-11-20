@@ -698,5 +698,55 @@
     "title": "未識別的監聽程序",
     "more_one": "另有 {{count}} 個未列出",
     "more_other": "另有 {{count}} 個未列出"
+  },
+  "pack": {
+    "metrics": "關鍵指標",
+    "skills": "排查技能",
+    "ask": "按「{{skill}}」排查 {{name}}",
+    "openMetric": "在指標頁開啟{{metric}}"
+  },
+  "componentMetric": {
+    "mysql": {
+      "connections": "連線數",
+      "queries": "每秒查詢數",
+      "slow_queries": "每秒慢查詢數",
+      "replication_lag": "複製延遲"
+    },
+    "postgresql": {
+      "connections": "連線數",
+      "commits": "每秒提交事務數",
+      "replication_lag": "複製延遲"
+    },
+    "redis": {
+      "memory": "記憶體使用",
+      "clients": "客戶端連線數",
+      "commands": "每秒命令數",
+      "hit_ratio": "命中率"
+    },
+    "kafka": {
+      "consumer_lag": "消費組積壓",
+      "under_replicated": "副本不足的分割槽"
+    },
+    "oracle": {
+      "sessions": "會話數佔上限",
+      "tablespace": "表空間使用率"
+    },
+    "starrocks": {
+      "queries": "每秒查詢數",
+      "query_errors": "每秒失敗查詢數",
+      "compaction_score": "最高 Compaction Score",
+      "disk_usage": "磁碟使用率"
+    },
+    "doris": {
+      "queries": "每秒查詢數",
+      "query_errors": "每秒失敗查詢數",
+      "compaction_score": "最高 Compaction Score",
+      "disk_usage": "磁碟使用率"
+    },
+    "zookeeper": {
+      "latency": "平均延遲（毫秒）",
+      "outstanding": "排隊請求數",
+      "followers": "已同步的 Follower 數"
+    }
   }
 }

@@ -1,0 +1,45 @@
+groups:
+  # oracledb_exporter, the original (iamseth) and Oracle's own successor; both use these names.
+  - name: picus-pack-oracle
+    rules:
+      - alert: OracleDown
+        expr: oracledb_up == 0
+        for: 1m
+        labels: {severity: critical, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 无法连接'
+          description: 'oracledb_exporter 已连续 1 分钟连不上 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }}。'
+
+      # A resource without a limit reports -1 and has nothing to approach.
+      - alert: OracleSessionsHigh
+        expr: |
+          100 * oracledb_resource_current_utilization{resource_name=~"sessions|processes"}
+              / (oracledb_resource_limit_value{resource_name=~"sessions|processes"} > 0) > 85
+        for: 5m
+        labels: {severity: warning, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 的 {{ $labels.resource_name }} 接近上限'
+          description: '{{ $labels.instance }} 的 {{ $labels.resource_name }} 已用到上限的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 85%，满了会拒绝新会话。'
+
+      # Permanent tablespaces only: temporary and undo space is reused, and a full one is not news.
+      - alert: OracleTablespaceUsageHigh
+        expr: oracledb_tablespace_used_percent{type="PERMANENT"} > 90
+        for: 10m
+        labels: {severity: warning, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 表空间 {{ $labels.tablespace }} 空间不足'
+          description: '{{ $labels.instance }} 的表空间 {{ $labels.tablespace }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 90%，写满后写入会报错。'
+
+      # Time waited in the Application wait class, where row and table lock waits are counted, as
+      # seconds waited per second: above 1 means more than one session was waiting the whole time.
+      # The original exporter reports that figure directly; the successor, whose series carry
+      # inst_id, reports the cumulative seconds.
+      - alert: OracleLockWaitsHigh
+        expr: |
+          avg_over_time(oracledb_wait_time_application{inst_id=""}[5m]) > 1
+          or rate(oracledb_wait_time_application{inst_id!=""}[5m]) > 1
+        for: 5m
+        labels: {severity: warning, service: oracle}
+        annotations:
+          summary: 'Oracle {{ $labels.instance }} 锁等待过多'
+          description: '{{ $labels.instance }} 最近 5 分钟平均有 {{ $value | printf "%.1f" }} 个会话在等待行锁或表锁（Application 等待类），已持续 5 分钟，可能有事务持锁不放。'

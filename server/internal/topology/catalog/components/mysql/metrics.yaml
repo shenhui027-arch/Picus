@@ -1,0 +1,22 @@
+# 节点面板的关键指标（mysqld_exporter）。$sel 换成这个实例的 job、instance 标签。
+metrics:
+  - id: connections
+    title: '连接数'
+    unit: number
+    legend: '{{instance}}'
+    query: 'mysql_global_status_threads_connected{$sel}'
+  - id: queries
+    title: '每秒查询数'
+    unit: number
+    legend: '{{instance}}'
+    query: 'rate(mysql_global_status_queries{$sel}[$__rate_interval])'
+  - id: slow_queries
+    title: '每秒慢查询数'
+    unit: number
+    legend: '{{instance}}'
+    query: 'rate(mysql_global_status_slow_queries{$sel}[$__rate_interval])'
+  - id: replication_lag
+    title: '复制延迟'
+    unit: seconds
+    legend: '{{instance}} {{channel_name}}'
+    query: 'mysql_slave_status_seconds_behind_master{$sel} or mysql_slave_status_seconds_behind_source{$sel}'

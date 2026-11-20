@@ -19,6 +19,7 @@ import (
 	"picus/internal/edgeproto"
 	"picus/internal/incidents"
 	"picus/internal/telemetry"
+	"picus/internal/topology/catalog"
 	"picus/internal/topology/discover"
 )
 
@@ -58,6 +59,9 @@ func TestCatalogViewer(t *testing.T) {
 		if f.Kind == "infra_daemon" {
 			t.Errorf("catalog exposed infrastructure family %s", f.Family)
 		}
+		if f.Metrics == nil || f.Skills == nil {
+			t.Errorf("%s: metrics and skills must be arrays", f.Family)
+		}
 		if f.Family != "starrocks" {
 			continue
 		}
@@ -76,10 +80,67 @@ func TestCatalogViewer(t *testing.T) {
 		if !slices.Equal(roles, []string{"starrocks_fe", "starrocks_be", "starrocks_cn"}) {
 			t.Errorf("StarRocks roles = %v", roles)
 		}
+		if !slices.ContainsFunc(f.Metrics, func(metric catalog.Metric) bool {
+			return metric.ID == "disk_usage" && slices.Equal(metric.Roles, []string{"BE"}) && strings.Contains(metric.Query, "$sel")
+		}) || !slices.Equal(f.Skills, []string{"starrocks-troubleshooting"}) {
+			t.Errorf("StarRocks metrics = %+v, skills = %v", f.Metrics, f.Skills)
+		}
 	}
 	if !found {
 		t.Fatal("StarRocks is missing")
 	}
+}
+
+func TestMiddlewareNodeMetricLabels(t *testing.T) {
+	e := setup(t)
+	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 1, Name: "metrics-host",
+		Interfaces: []edgeproto.Interface{{Name: "eth0", Addrs: []string{"10.0.0.1/24"}, Up: true}}},
+		edgeproto.HostObservation{Listeners: []edgeproto.Listener{
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 3306, PID: 10, Process: "mysqld"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 9104, PID: 11, Process: "mysqld_exporter"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 9090, PID: 12, Process: "prometheus"},
+		}}, nil))
+	var id int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT id FROM topology_nodes WHERE kind = 'middleware' AND name = $1`,
+		"mysql@metrics-host:3306").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := fmt.Sprintf("/api/v1/topology/nodes/%d", id)
+	check := func(want string) {
+		t.Helper()
+		var body struct {
+			Links struct {
+				MetricLabels map[string]string `json:"metric_labels"`
+			} `json:"links"`
+		}
+		if status := e.do(http.MethodGet, endpoint, "viewer", nil, &body); status != http.StatusOK {
+			t.Fatalf("node detail: %d", status)
+		}
+		got := body.Links.MetricLabels
+		if want == "" {
+			if got != nil {
+				t.Errorf("metric labels = %v, want absent", got)
+			}
+		} else if len(got) != 2 || got["job"] != "mysql" || got["instance"] != want {
+			t.Errorf("metric labels = %v, want job=mysql, instance=%s", got, want)
+		}
+	}
+	check("")
+	e.mod.prometheusAddr = "10.0.0.1:9090"
+	e.telemetry.targets = []telemetry.ScrapeTarget{
+		{Job: "mysql", Instance: "db-label", ScrapeURL: "http://10.0.0.1:9104/metrics"},
+		{Job: "mysql", Instance: "other-label", ScrapeURL: "http://10.0.0.1:9104/metrics"},
+	}
+	e.mod.runMetrics(context.Background())
+	check("")
+	e.telemetry.targets[1] = telemetry.ScrapeTarget{
+		Job: "mysql", Instance: "db-label", ScrapeURL: "http://10.0.0.1:3306/metrics",
+	}
+	e.mod.runMetrics(context.Background())
+	check("db-label")
+	e.telemetry.targets[1].Instance = "other-label"
+	e.mod.runMetrics(context.Background())
+	check("")
 }
 
 func TestGraphStaleNodesStayAndStatuses(t *testing.T) {

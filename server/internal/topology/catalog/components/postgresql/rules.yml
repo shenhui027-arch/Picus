@@ -1,0 +1,59 @@
+groups:
+  # postgres_exporter. An exporter given several DSNs reports pg_up 0 only when all of them fail;
+  # scrape each database on its own (/probe, or one exporter each) to be told about one of them.
+  - name: picus-pack-postgres
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels: {severity: critical, service: postgresql}
+        annotations:
+          summary: 'PostgreSQL {{ $labels.instance }} 无法连接'
+          description: 'postgres_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+
+      # `server` tells the databases of an exporter given several DSNs apart; newer exporters do not set it.
+      - alert: PostgresConnectionsHigh
+        expr: |
+          100 * sum without (datname, state, usename, application_name, backend_type, wait_event_type, wait_event) (pg_stat_activity_count)
+              / on (cluster, namespace, pod, instance, job, server) group_left ()
+                (max by (cluster, namespace, pod, instance, job, server) (pg_settings_max_connections) > 0) > 80
+        for: 5m
+        labels: {severity: warning, service: postgresql}
+        annotations:
+          summary: 'PostgreSQL {{ $labels.instance }} 连接数接近上限'
+          description: '{{ $labels.instance }} 的连接数已到 max_connections 的 {{ $value | printf "%.0f" }}%，已持续 5 分钟超过 80%，满了会拒绝新连接。'
+
+      # The exporter reports 0 on a primary and on a replica that has replayed everything it received,
+      # so a replica cut off from its primary reads as caught up; this rule sees slow replay only.
+      - alert: PostgresReplicationLagHigh
+        expr: pg_replication_lag_seconds > 60
+        for: 5m
+        labels: {severity: warning, service: postgresql}
+        annotations:
+          summary: 'PostgreSQL {{ $labels.instance }} 复制延迟过大'
+          description: '{{ $labels.instance }} 的回放落后主库 {{ $value | printf "%.0f" }} 秒，已持续 5 分钟超过 60 秒。'
+
+      - alert: PostgresDeadlocks
+        expr: increase(pg_stat_database_deadlocks[10m]) >= 3
+        labels: {severity: warning, service: postgresql}
+        annotations:
+          summary: 'PostgreSQL {{ $labels.instance }} 反复出现死锁'
+          description: '{{ $labels.instance }} 的数据库 {{ $labels.datname }} 最近 10 分钟发生了 {{ $value | printf "%.0f" }} 次死锁，被取消的事务需要应用重试。'
+
+      # The oldest transaction per database and state: the labels that change while a transaction
+      # runs (what it waits on, who runs it) are dropped so `for` sees one steady series.
+      - alert: PostgresIdleInTransaction
+        expr: max without (usename, application_name, backend_type, wait_event_type, wait_event) (pg_stat_activity_max_tx_duration{state=~"idle in transaction.*"}) > 300
+        for: 2m
+        labels: {severity: warning, service: postgresql}
+        annotations:
+          summary: 'PostgreSQL {{ $labels.instance }} 有事务空闲未提交'
+          description: '{{ $labels.instance }} 的数据库 {{ $labels.datname }} 有事务已开启 {{ $value | printf "%.0f" }} 秒，目前空闲未提交，它持有的锁不会释放，也会挡住 vacuum。'
+
+      - alert: PostgresLongTransaction
+        expr: max without (usename, application_name, backend_type, wait_event_type, wait_event) (pg_stat_activity_max_tx_duration{state="active"}) > 1800
+        for: 5m
+        labels: {severity: warning, service: postgresql}
+        annotations:
+          summary: 'PostgreSQL {{ $labels.instance }} 有长事务'
+          description: '{{ $labels.instance }} 的数据库 {{ $labels.datname }} 有事务已运行 {{ $value | printf "%.0f" }} 秒，超过 30 分钟，会挡住 vacuum 并可能阻塞其他会话。'

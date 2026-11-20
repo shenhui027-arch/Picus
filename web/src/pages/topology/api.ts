@@ -144,7 +144,8 @@ export interface NodeDetail {
     sources: EdgeSource[] | null;
     presence: Presence;
   }[] | null;
-  links: { device_id?: number; service?: string; kube_cluster_id?: number };
+  /** metric_labels: the job and instance labels of the one scrape target that reports this middleware instance, when the metrics source found exactly one. */
+  links: { device_id?: number; service?: string; kube_cluster_id?: number; metric_labels?: { job: string; instance: string } };
   now: string;
 }
 

@@ -12,11 +12,13 @@ import (
 
 	"github.com/prometheus/common/model"
 	"golang.org/x/sync/errgroup"
+
+	"picus/internal/topology/catalog"
 )
 
 // ExporterRelation is one relation an exporter reports about the instance it watches, as the labels say.
 type ExporterRelation struct {
-	Rule     string // a name of exporterRules
+	Rule     string // a relation rule name from the component catalog
 	Job      string
 	Instance string // the instance label of the series: the exporter's target
 	PeerHost string // the other end: a host name or an IP
@@ -29,23 +31,7 @@ type ScrapeTarget struct {
 	Job, Instance, ScrapeURL, Health string
 }
 
-// exporterRule reads one kind of relation from the labels of one metric.
-type exporterRule struct {
-	name  string
-	query string // an instant query returning one series per relation
-	host  string // the label holding the peer host, or host:port when port is ""
-	port  string // the label holding the peer port, "" when host carries it
-	group string // the label naming the group, "" when none
-}
-
-var exporterRules = []exporterRule{
-	{name: "mysql_replica", query: `max by (job, instance, master_host, channel_name) (mysql_slave_status_slave_io_running)`, host: "master_host"},
-	{name: "redis_replica", query: `max by (job, instance, master_host, master_port) (redis_slave_info)`, host: "master_host", port: "master_port"},
-	{name: "redis_sentinel", query: `max by (job, instance, master_name, master_address) (redis_sentinel_master_status)`, host: "master_address", group: "master_name"},
-	{name: "kafka_broker", query: `max by (job, instance, address, id) (kafka_broker_info)`, host: "address"},
-}
-
-// ExporterRelations reads the current relations and joins MySQL ports by replication channel.
+// ExporterRelations reads the current relations and joins optional port samples by their full label set.
 func (m *Module) ExporterRelations(ctx context.Context) ([]ExporterRelation, error) {
 	prom, _, err := m.promAPI()
 	if err != nil {
@@ -55,43 +41,42 @@ func (m *Module) ExporterRelations(ctx context.Context) ([]ExporterRelation, err
 	defer cancel()
 
 	at := m.now()
+	rules := catalog.Active().Relations()
 	group, gctx := errgroup.WithContext(ctx)
-	vectors := make([]model.Vector, len(exporterRules))
-	for i, rule := range exporterRules {
+	vectors := make([]model.Vector, len(rules))
+	portVectors := make([]model.Vector, len(rules))
+	for i, rule := range rules {
 		group.Go(func() error {
-			vector, _, err := m.instantVector(gctx, prom, rule.query, at)
+			vector, _, err := m.instantVector(gctx, prom, rule.Query, at)
 			vectors[i] = vector
 			return err
 		})
+		if rule.PortQuery != "" {
+			group.Go(func() error {
+				vector, _, err := m.instantVector(gctx, prom, rule.PortQuery, at)
+				portVectors[i] = vector
+				return err
+			})
+		}
 	}
-	var mysqlPortVector model.Vector
-	group.Go(func() error {
-		vector, _, err := m.instantVector(gctx, prom, `max by (job, instance, master_host, channel_name) (mysql_slave_status_master_port)`, at)
-		mysqlPortVector = vector
-		return err
-	})
 	if err := group.Wait(); err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 
-	mysqlKey := func(labels model.Metric) [4]string {
-		return [4]string{string(labels["job"]), string(labels["instance"]), string(labels["master_host"]), string(labels["channel_name"])}
-	}
-	mysqlPorts := map[[4]string]int{}
-	for _, sample := range mysqlPortVector {
-		if value := float64(sample.Value); value >= 1 && value <= 65535 && value == math.Trunc(value) {
-			mysqlPorts[mysqlKey(sample.Metric)] = int(value)
-		}
-	}
-
 	var out []ExporterRelation
-	for i, rule := range exporterRules {
+	for i, rule := range rules {
+		ports := make(map[model.Fingerprint]int, len(portVectors[i]))
+		for _, sample := range portVectors[i] {
+			if value := float64(sample.Value); value >= 1 && value <= 65535 && value == math.Trunc(value) {
+				ports[sample.Metric.Fingerprint()] = int(value)
+			}
+		}
 		for _, sample := range vectors[i] {
 			labels := sample.Metric
-			host := strings.TrimSpace(string(labels[model.LabelName(rule.host)]))
+			host := strings.TrimSpace(string(labels[model.LabelName(rule.Host)]))
 			var rawPort string
-			if rule.port != "" {
-				rawPort = string(labels[model.LabelName(rule.port)])
+			if rule.Port != "" {
+				rawPort = string(labels[model.LabelName(rule.Port)])
 			}
 			if rawPort == "" {
 				if h, port, err := net.SplitHostPort(host); err == nil {
@@ -115,15 +100,15 @@ func (m *Module) ExporterRelations(ctx context.Context) ([]ExporterRelation, err
 			if value, err := strconv.ParseUint(rawPort, 10, 16); err == nil {
 				port = int(value)
 			}
-			if port == 0 && rule.name == "mysql_replica" {
-				port = mysqlPorts[mysqlKey(labels)]
+			if port == 0 && len(ports) > 0 {
+				port = ports[labels.Fingerprint()]
 			}
 			var name string
-			if rule.group != "" {
-				name = string(labels[model.LabelName(rule.group)])
+			if rule.Group != "" {
+				name = string(labels[model.LabelName(rule.Group)])
 			}
 			out = append(out, ExporterRelation{
-				Rule: rule.name, Job: string(labels["job"]), Instance: string(labels["instance"]),
+				Rule: rule.Name, Job: string(labels["job"]), Instance: string(labels["instance"]),
 				PeerHost: host, PeerPort: port, Name: name,
 			})
 		}

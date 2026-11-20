@@ -1,0 +1,17 @@
+# 节点面板的关键指标（postgres_exporter）。$sel 换成这个实例的 job、instance 标签。
+metrics:
+  - id: connections
+    title: '连接数'
+    unit: number
+    legend: '{{instance}}'
+    query: 'sum without (datname, state, usename, application_name, backend_type, wait_event_type, wait_event) (pg_stat_activity_count{$sel})'
+  - id: commits
+    title: '每秒提交事务数'
+    unit: number
+    legend: '{{instance}}'
+    query: 'sum without (datname, datid) (rate(pg_stat_database_xact_commit{$sel}[$__rate_interval]))'
+  - id: replication_lag
+    title: '复制延迟'
+    unit: seconds
+    legend: '{{instance}}'
+    query: 'pg_replication_lag_seconds{$sel}'

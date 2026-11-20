@@ -61,10 +61,10 @@ func TestFromMetricsExporterRelations(t *testing.T) {
 			{Rule: "kafka_broker", Job: "kafka", Instance: "192.168.10.101:9308", PeerHost: "hadoop102", PeerPort: 9092},
 			{Rule: "kafka_broker", Job: "kafka", Instance: "192.168.10.101:9308", PeerHost: "192.168.10.103", PeerPort: 9092},
 			{Rule: "mysql_replica", Job: "mysql", Instance: "10.9.9.9:9104", PeerHost: "192.168.10.102", PeerPort: 3306}, // no such host
+			{Rule: "unknown_rule", Job: "mysql", Instance: "192.168.10.103:9104", PeerHost: "hadoop102"},
 		},
 		Targets: []ScrapeTargetIn{
 			{Job: "mysql", Instance: "orders-replica", ScrapeURL: "http://192.168.10.103:9104/metrics", Health: "up"},
-			{Job: "mysql", Instance: "192.168.10.103:9104", ScrapeURL: "http://192.168.10.103:9104/metrics", Health: "up"},
 			{Job: "node", Instance: "192.168.10.102:9100", ScrapeURL: "http://192.168.10.102:9100/metrics", Health: "down"},
 			{Job: "redis", Instance: "192.168.10.102:6379", ScrapeURL: "http://192.168.10.102:6379/scrape", Health: "up"},
 		},
@@ -98,19 +98,40 @@ func TestFromMetricsExporterRelations(t *testing.T) {
 	if e := got["prometheus@hadoop101:9090 -monitors-> node_exporter@hadoop102"]; e.Detail["health"] != "down" {
 		t.Errorf("a failing scrape: detail = %v", e.Detail)
 	}
+	for _, link := range []string{
+		"prometheus@hadoop101:9090 -monitors-> mysqld_exporter@hadoop103",
+		"mysqld_exporter@hadoop103 -monitors-> mysql@hadoop103:3306",
+	} {
+		if detail := got[link].Detail; detail["job"] != "mysql" || detail["instance"] != "orders-replica" {
+			t.Errorf("%s: expected the relabelled target, detail = %v", link, detail)
+		}
+	}
+	if e := got["redis-sentinel@hadoop103:26379 -monitors-> redis@hadoop102:6379"]; e.Detail["group"] != "mymaster" {
+		t.Errorf("sentinel group: detail = %v", e.Detail)
+	}
+	if cluster := byKey(t, o, KindMiddleware, "cluster/kafka/kafka"); cluster.Attrs[AttrSubtype] != "kafka-cluster" {
+		t.Errorf("Kafka cluster = %+v", cluster)
+	}
 	for name := range got {
 		if strings.Contains(name, "10.9.9.9") {
 			t.Errorf("linked an unknown host: %s", name)
 		}
 	}
-	found := false
-	for _, n := range o.Notes {
-		if n.Code == "metrics_unmatched" && n.Params["count"].(int) >= 1 {
-			found = true
-		}
+	if notes := notesWithCode(o, "metrics_unmatched"); len(notes) != 1 || notes[0].Params["count"] != 2 {
+		t.Errorf("notes = %v, want two unmatched relations", o.Notes)
 	}
-	if !found {
-		t.Errorf("notes = %v, want metrics_unmatched", o.Notes)
+}
+
+func TestFromMetricsRetainsConflictingSelectorsOnOneEdge(t *testing.T) {
+	const link = "mysqld_exporter@hadoop103 -monitors-> mysql@hadoop103:3306"
+	target := ScrapeTargetIn{Job: "mysql", Instance: "db", ScrapeURL: "http://192.168.10.103:9104/metrics"}
+	in := MetricsInput{Hosts: metricsHosts(), Prometheus: "192.168.10.101:9090", Targets: []ScrapeTargetIn{target, target}}
+	if detail := metricsLinks(FromMetrics(in))[link].Detail; detail["instance"] != "db" || detail["metric_labels_ambiguous"] != nil {
+		t.Fatalf("duplicate labels: detail = %v", detail)
+	}
+	in.Targets[1].Instance = "other-db"
+	if detail := metricsLinks(FromMetrics(in))[link].Detail; detail["metric_labels_ambiguous"] != true {
+		t.Errorf("conflicting labels: detail = %v", detail)
 	}
 }
 

@@ -1,0 +1,22 @@
+# 节点面板的关键指标（redis_exporter）。$sel 换成这个实例的 job、instance 标签。
+metrics:
+  - id: memory
+    title: '内存使用'
+    unit: bytes
+    legend: '{{instance}}'
+    query: 'redis_memory_used_bytes{$sel}'
+  - id: clients
+    title: '客户端连接数'
+    unit: number
+    legend: '{{instance}}'
+    query: 'redis_connected_clients{$sel}'
+  - id: commands
+    title: '每秒命令数'
+    unit: number
+    legend: '{{instance}}'
+    query: 'rate(redis_commands_processed_total{$sel}[$__rate_interval])'
+  - id: hit_ratio
+    title: '命中率'
+    unit: percent
+    legend: '{{instance}}'
+    query: '100 * rate(redis_keyspace_hits_total{$sel}[$__rate_interval]) / (rate(redis_keyspace_hits_total{$sel}[$__rate_interval]) + rate(redis_keyspace_misses_total{$sel}[$__rate_interval]))'

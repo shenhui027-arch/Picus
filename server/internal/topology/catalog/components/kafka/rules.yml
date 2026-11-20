@@ -1,0 +1,35 @@
+groups:
+  # kafka_exporter for consumer groups and topics; the JMX exporter on the brokers for what only a
+  # broker knows (its common metric names, as in the jmx_exporter Kafka example).
+  - name: picus-pack-kafka
+    rules:
+      # Lag that has stayed above 1000 messages for 5m and is still growing: the group is not
+      # keeping up. A group that falls behind and catches up between polls never holds the floor.
+      - alert: KafkaConsumerGroupLagGrowing
+        expr: |
+          min_over_time(kafka_consumergroup_lag_sum[5m]) > 1000
+          and deriv(kafka_consumergroup_lag_sum[15m]) > 0
+        for: 5m
+        labels: {severity: warning, service: kafka}
+        annotations:
+          summary: 'Kafka 消费组 {{ $labels.consumergroup }} 在 {{ $labels.topic }} 上积压增长'
+          description: '{{ $labels.instance }} 上消费组 {{ $labels.consumergroup }} 对主题 {{ $labels.topic }} 的积压最近 5 分钟不低于 {{ $value | printf "%.0f" }} 条，且仍在增长，消费跟不上生产。'
+
+      - alert: KafkaOfflinePartitions
+        expr: kafka_controller_kafkacontroller_offlinepartitionscount > 0
+        for: 1m
+        labels: {severity: critical, service: kafka}
+        annotations:
+          summary: 'Kafka {{ $labels.instance }} 有离线分区'
+          description: '控制器 {{ $labels.instance }} 报告 {{ $value | printf "%.0f" }} 个分区没有主副本，这些分区无法读写。'
+
+      # 10m: a rolling restart leaves partitions under-replicated for a few minutes at a time.
+      - alert: KafkaUnderReplicatedPartitions
+        expr: |
+          sum without (partition) (kafka_topic_partition_under_replicated_partition) > 0
+          or kafka_server_replicamanager_underreplicatedpartitions > 0
+        for: 10m
+        labels: {severity: warning, service: kafka}
+        annotations:
+          summary: 'Kafka {{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 副本不足'
+          description: '{{ $labels.instance }}{{ with $labels.topic }} 的主题 {{ . }}{{ end }} 有 {{ $value | printf "%.0f" }} 个分区的同步副本少于副本数，已持续 10 分钟，再有副本下线可能丢数据或不可用。'

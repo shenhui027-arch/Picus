@@ -1,0 +1,12 @@
+# 节点面板的关键指标（oracledb_exporter）。$sel 换成这个实例的 job、instance 标签。
+metrics:
+  - id: sessions
+    title: '会话数占上限'
+    unit: percent
+    legend: '{{instance}} {{resource_name}}'
+    query: '100 * oracledb_resource_current_utilization{resource_name=~"sessions|processes",$sel} / (oracledb_resource_limit_value{resource_name=~"sessions|processes",$sel} > 0)'
+  - id: tablespace
+    title: '表空间使用率'
+    unit: percent
+    legend: '{{tablespace}}'
+    query: 'oracledb_tablespace_used_percent{type="PERMANENT",$sel}'

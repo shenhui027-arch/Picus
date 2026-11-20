@@ -1,0 +1,46 @@
+groups:
+  # ZooKeeper's own Prometheus metrics provider (3.6 and later), whose names carry no prefix.
+  - name: picus-pack-zookeeper
+    rules:
+      # Only the leader reports its synced followers: fewer than it had within the day is a member lost.
+      - alert: ZookeeperFollowerLost
+        expr: synced_followers < max_over_time(synced_followers[1d])
+        for: 5m
+        labels: {severity: warning, service: zookeeper}
+        annotations:
+          summary: 'ZooKeeper 有 follower 掉线'
+          description: 'leader {{ $labels.instance }} 当前只有 {{ $value | printf "%.0f" }} 个同步的 follower，少于过去一天的最大值，已持续 5 分钟。'
+
+      # An election means the ensemble was without a leader for a while and served no requests.
+      - alert: ZookeeperLeaderElection
+        expr: increase(election_time_count[5m]) > 0
+        labels: {severity: warning, service: zookeeper}
+        annotations:
+          summary: 'ZooKeeper {{ $labels.instance }} 发生 leader 选举'
+          description: '{{ $labels.instance }} 最近 5 分钟参与了 leader 选举，选举期间集群没有 leader，不处理请求。'
+
+      - alert: ZookeeperLatencyHigh
+        expr: avg_latency > 100
+        for: 5m
+        labels: {severity: warning, service: zookeeper}
+        annotations:
+          summary: 'ZooKeeper {{ $labels.instance }} 请求延迟过高'
+          description: '{{ $labels.instance }} 的平均请求延迟为 {{ $value | printf "%.0f" }} 毫秒，已持续 5 分钟超过 100 毫秒。'
+
+      - alert: ZookeeperOutstandingRequestsHigh
+        expr: outstanding_requests > 10
+        for: 5m
+        labels: {severity: warning, service: zookeeper}
+        annotations:
+          summary: 'ZooKeeper {{ $labels.instance }} 请求积压'
+          description: '{{ $labels.instance }} 有 {{ $value | printf "%.0f" }} 个请求排队未处理，已持续 5 分钟超过 10 个。'
+
+      # Each connection holds a file descriptor, and the descriptor limit is the one bound on
+      # connections that ZooKeeper reports.
+      - alert: ZookeeperFileDescriptorsHigh
+        expr: 100 * open_file_descriptor_count / (max_file_descriptor_count > 0) > 80
+        for: 10m
+        labels: {severity: warning, service: zookeeper}
+        annotations:
+          summary: 'ZooKeeper {{ $labels.instance }} 文件描述符接近上限'
+          description: '{{ $labels.instance }} 已用掉文件描述符上限的 {{ $value | printf "%.0f" }}%，已持续 10 分钟超过 80%，用完后新连接会被拒绝。'

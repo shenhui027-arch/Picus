@@ -1,0 +1,50 @@
+groups:
+  # Apache Doris, from the metrics its FE and BE nodes serve themselves. Doris reports no count of
+  # live FEs, so there is no FE rule here.
+  - name: picus-pack-doris
+    rules:
+      - alert: DorisBackendDown
+        expr: |
+          (node_info{type="be_node_num", state="total"} - ignoring (state) node_info{type="be_node_num", state="alive"} > 0)
+          and on (cluster, namespace, pod, instance, job) doris_fe_query_total
+        for: 2m
+        labels: {severity: critical, service: doris}
+        annotations:
+          summary: 'Doris 有 BE 节点下线'
+          description: 'FE {{ $labels.instance }} 看到 {{ $value | printf "%.0f" }} 个 BE 节点不在线，已持续 2 分钟，它们上面的副本不可用。'
+
+      - alert: DorisQueryErrorRateHigh
+        expr: |
+          100 * rate(doris_fe_query_err[5m]) / (rate(doris_fe_query_total[5m]) > 0) > 10
+          and rate(doris_fe_query_total[5m]) > 0.1
+        for: 5m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris FE {{ $labels.instance }} 查询失败率过高'
+          description: '{{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的查询失败，已持续 5 分钟超过 10%。'
+
+      - alert: DorisLoadFailing
+        expr: |
+          100 * rate(doris_fe_txn_counter{type="failed"}[5m]) / ignoring (type) (rate(doris_fe_txn_counter{type="begin"}[5m]) > 0) > 5
+          and ignoring (type) increase(doris_fe_txn_counter{type="failed"}[5m]) >= 3
+        for: 5m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris 导入失败过多'
+          description: 'FE {{ $labels.instance }} 最近 5 分钟有 {{ $value | printf "%.1f" }}% 的导入事务失败，已持续 5 分钟超过 5%。'
+
+      - alert: DorisCompactionBacklog
+        expr: doris_fe_max_tablet_compaction_score > 100
+        for: 10m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris Compaction 积压'
+          description: 'FE {{ $labels.instance }} 报告最高的 tablet compaction score 为 {{ $value | printf "%.0f" }}，已持续 10 分钟超过 100，合并跟不上导入，查询会变慢。'
+
+      - alert: DorisBackendDiskUsageHigh
+        expr: 100 * (1 - doris_be_disks_avail_capacity / (doris_be_disks_total_capacity > 0)) > 85
+        for: 10m
+        labels: {severity: warning, service: doris}
+        annotations:
+          summary: 'Doris BE {{ $labels.instance }} 磁盘 {{ $labels.path }} 空间不足'
+          description: '{{ $labels.instance }} 的存储路径 {{ $labels.path }} 已使用 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'

@@ -14,6 +14,17 @@ export interface CatalogRole {
   ports: CatalogPort[] | null;
 }
 
+/** A key metric of a component: `$sel` takes the instance's own label matchers (see metric_labels in a node's links). */
+export interface CatalogMetric {
+  id: string;
+  title: string;
+  unit: 'percent' | 'bytes' | 'bytes_per_second' | 'seconds' | 'number';
+  legend: string;
+  /** The roles it applies to; empty for the whole family. */
+  roles: string[] | null;
+  query: string;
+}
+
 /** One component family of the server's catalog (`GET /topology/catalog`), built in or added on site. */
 export interface CatalogFamily {
   family: string;
@@ -25,6 +36,9 @@ export interface CatalogFamily {
   aliases: string[] | null;
   ports: CatalogPort[] | null;
   roles: CatalogRole[] | null;
+  metrics: CatalogMetric[] | null;
+  /** Skill names (server/skills/<name>) for troubleshooting it. */
+  skills: string[] | null;
 }
 
 /** What one subtype reads as: its family's words and icon, and its role when it is one. */

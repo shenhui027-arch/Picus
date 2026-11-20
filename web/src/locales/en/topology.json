@@ -705,5 +705,55 @@
     "title": "Unrecognized listeners",
     "more_one": "{{count}} more not listed",
     "more_other": "{{count}} more not listed"
+  },
+  "pack": {
+    "metrics": "Key metrics",
+    "skills": "Troubleshooting skills",
+    "ask": "Troubleshoot {{name}} with \"{{skill}}\"",
+    "openMetric": "Open {{metric}} on the metrics page"
+  },
+  "componentMetric": {
+    "mysql": {
+      "connections": "Connections",
+      "queries": "Queries per second",
+      "slow_queries": "Slow queries per second",
+      "replication_lag": "Replication lag"
+    },
+    "postgresql": {
+      "connections": "Connections",
+      "commits": "Commits per second",
+      "replication_lag": "Replication lag"
+    },
+    "redis": {
+      "memory": "Memory used",
+      "clients": "Connected clients",
+      "commands": "Commands per second",
+      "hit_ratio": "Hit ratio"
+    },
+    "kafka": {
+      "consumer_lag": "Consumer group lag",
+      "under_replicated": "Under-replicated partitions"
+    },
+    "oracle": {
+      "sessions": "Sessions of limit",
+      "tablespace": "Tablespace usage"
+    },
+    "starrocks": {
+      "queries": "Queries per second",
+      "query_errors": "Failed queries per second",
+      "compaction_score": "Max compaction score",
+      "disk_usage": "Disk usage"
+    },
+    "doris": {
+      "queries": "Queries per second",
+      "query_errors": "Failed queries per second",
+      "compaction_score": "Max compaction score",
+      "disk_usage": "Disk usage"
+    },
+    "zookeeper": {
+      "latency": "Average latency (ms)",
+      "outstanding": "Outstanding requests",
+      "followers": "Synced followers"
+    }
   }
 }

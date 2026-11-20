@@ -1,0 +1,9 @@
+# exporter 标签里的关系：拓扑据此画实例之间的连线。查询每条结果是一条关系。
+relations:
+  - name: redis_sentinel
+    kind: monitors            # 哨兵 monitors 它看管的主库
+    peer: redis
+    query: 'max by (job, instance, master_name, master_address) (redis_sentinel_master_status)'
+    host: master_address      # host:port
+    group: master_name
+    via: sentinel             # 界面显示「哨兵」

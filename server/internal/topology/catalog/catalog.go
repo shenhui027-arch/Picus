@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"unicode"
 
+	"gopkg.in/yaml.v3"
+
 	filecatalog "picus/internal/catalog"
 )
 
@@ -22,16 +24,19 @@ const (
 )
 
 type Family struct {
-	Family         string   `yaml:"family"`
-	Display        string   `yaml:"display"`
-	Kind           string   `yaml:"kind"`
-	Icon           string   `yaml:"icon"`
-	ProtocolFamily string   `yaml:"protocol_family"`
-	Aliases        []string `yaml:"aliases"`
-	Match          Match    `yaml:"match"`
-	Ports          []Port   `yaml:"ports"`
-	Roles          []Role   `yaml:"roles"`
-	Samples        []Sample `yaml:"samples"`
+	Family         string     `yaml:"family"`
+	Display        string     `yaml:"display"`
+	Kind           string     `yaml:"kind"`
+	Icon           string     `yaml:"icon"`
+	ProtocolFamily string     `yaml:"protocol_family"`
+	Aliases        []string   `yaml:"aliases"`
+	Match          Match      `yaml:"match"`
+	Ports          []Port     `yaml:"ports"`
+	Roles          []Role     `yaml:"roles"`
+	Samples        []Sample   `yaml:"samples"`
+	Metrics        []Metric   `yaml:"metrics"`
+	Skills         []string   `yaml:"skills"`
+	Relations      []Relation `yaml:"relations"`
 }
 
 type Match struct {
@@ -78,7 +83,7 @@ type naming struct {
 	CollectorWordSuffix    string   `yaml:"collector_word_suffix"`
 }
 
-//go:embed components/*.yaml naming.yaml
+//go:embed components/*/component.yaml components/*/metrics.yaml components/*/skills.yaml components/*/relations.yaml naming.yaml
 var builtins embed.FS
 
 // SiteDir is the sub-directory of the site catalog root (catalog.d) holding the site's component additions.
@@ -106,6 +111,16 @@ func build(root string) (func(), error) {
 		return nil, err
 	}
 	if root != "" {
+		// Inspect key presence as well as values, so an explicit null cannot define site relations.
+		fields, err := filecatalog.LoadSite[map[string]yaml.Node](root, SiteDir)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range fields {
+			if _, present := entry.Value["relations"]; present {
+				return nil, entry.Error("relations", "关系规则只在内置目录里")
+			}
+		}
 		items, err := filecatalog.LoadSite[Family](root, SiteDir)
 		if err != nil {
 			return nil, err
@@ -134,7 +149,7 @@ func Builtin() (*Catalog, error) {
 
 // BuiltinFiles reads the component definitions with their embedded file names.
 func BuiltinFiles() ([]filecatalog.File[Family], error) {
-	return filecatalog.Load[Family](builtins, "components/*.yaml")
+	return loadPacks(builtins)
 }
 
 func loadBuiltin() (*Catalog, error) {
@@ -180,7 +195,16 @@ func Merge(base *Catalog, items []filecatalog.Item[Family]) (*Catalog, error) {
 	families, err := filecatalog.Merge(base.families, site, func(f Family) string { return f.Family },
 		func(current, add Family, exists bool, i int) (Family, error) {
 			at := siteLocation(i)
+			if add.Relations != nil {
+				return Family{}, at.child("relations").errorf("关系规则只在内置目录里")
+			}
 			if err := validateFamily(add, at, exists); err != nil {
+				return Family{}, err
+			}
+			if err := validateMetricIDs(add.Metrics, at); err != nil {
+				return Family{}, err
+			}
+			if err := validateSkills(add.Skills, at, false); err != nil {
 				return Family{}, err
 			}
 			add = cloneFamily(add)
@@ -191,6 +215,8 @@ func Merge(base *Catalog, items []filecatalog.Item[Family]) (*Catalog, error) {
 				if err != nil {
 					return Family{}, err
 				}
+			} else {
+				merged.Skills = filecatalog.AppendUnique(nil, add.Skills, skillName)
 			}
 			if err := addClaims(&owners, familyClaims(add, current.Roles, at)); err != nil {
 				return Family{}, err
@@ -201,6 +227,9 @@ func Merge(base *Catalog, items []filecatalog.Item[Family]) (*Catalog, error) {
 		return nil, err
 	}
 	if err := validateReferences(site, families, siteLocation); err != nil {
+		return nil, err
+	}
+	if err := validateSiteMetrics(site, families, siteLocation); err != nil {
 		return nil, err
 	}
 	return index(families, base.words), nil
@@ -243,7 +272,10 @@ func mergeFamily(f, add Family, at location) (Family, error) {
 	f.Ports = filecatalog.AppendUnique(f.Ports, add.Ports, portNumber)
 	f.Samples = filecatalog.AppendUnique(f.Samples, add.Samples, sampleKey)
 	f.Roles = roles
-	return f, nil
+	f.Skills = filecatalog.AppendUnique(f.Skills, add.Skills, skillName)
+	f.Metrics, err = filecatalog.Merge(f.Metrics, add.Metrics, func(m Metric) string { return m.ID },
+		func(_ Metric, incoming Metric, _ bool, _ int) (Metric, error) { return incoming, nil })
+	return f, err
 }
 
 func roleKey(r Role) string {
@@ -291,5 +323,16 @@ func cloneFamily(f Family) Family {
 	for i := range f.Samples {
 		f.Samples[i].Ports = slices.Clone(f.Samples[i].Ports)
 	}
+	f.Metrics = slices.Clone(f.Metrics)
+	for i := range f.Metrics {
+		f.Metrics[i] = cloneMetric(f.Metrics[i])
+	}
+	f.Skills = slices.Clone(f.Skills)
+	f.Relations = slices.Clone(f.Relations)
 	return f
+}
+
+func cloneMetric(m Metric) Metric {
+	m.Roles = slices.Clone(m.Roles)
+	return m
 }

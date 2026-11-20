@@ -191,8 +191,9 @@ chmod 755 "$OUT/install.sh"
 cp -R deploy/config "$OUT/config"
 # The site catalog directory: README and commented-out examples. install.sh never overwrites a site's file.
 cp -R deploy/catalog.d "$OUT/catalog.d"
-# The rule tests and the development stack's settings are not part of an installation.
-rm -rf "$OUT/config/rules/tests" "$OUT/config/dev"
+# The rule tests, the rule pack's sources (exporters.yml is generated from them) and the development
+# stack's settings are not part of an installation.
+rm -rf "$OUT/config/rules/tests" "$OUT/config/rules/pack/src" "$OUT/config/dev"
 echo "$V" > "$OUT/VERSION"
 cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"

@@ -41,6 +41,8 @@ type catalogFamilyView struct {
 	Subtype string            `json:"subtype"`
 	Ports   []catalog.Port    `json:"ports"`
 	Roles   []catalogRoleView `json:"roles"`
+	Metrics []catalog.Metric  `json:"metrics"`
+	Skills  []string          `json:"skills"`
 }
 
 func (m *Module) catalogHandler(w http.ResponseWriter, _ *http.Request, _ auth.User) {
@@ -53,7 +55,8 @@ func (m *Module) catalogHandler(w http.ResponseWriter, _ *http.Request, _ auth.U
 		view := catalogFamilyView{
 			Family: f.Family, Display: f.Display, Kind: f.Kind, Icon: f.Icon, Subtype: f.Family,
 			Aliases: append([]string{}, f.Aliases...), Ports: append([]catalog.Port{}, f.Ports...),
-			Roles: make([]catalogRoleView, 0, len(f.Roles)),
+			Roles:   make([]catalogRoleView, 0, len(f.Roles)),
+			Metrics: append([]catalog.Metric{}, f.Metrics...), Skills: append([]string{}, f.Skills...),
 		}
 		if view.Display == "" {
 			view.Display = f.Family
@@ -448,6 +451,30 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	if clusterID := attrInt(attrs, discover.AttrKubeClusterID); clusterID > 0 {
 		links["kube_cluster_id"] = clusterID
+	}
+	if n.kind() == string(discover.KindMiddleware) {
+		var labels [2]string
+		for _, e := range snap.edges {
+			if e.To != id || e.Source != string(discover.SourceMetrics) || e.Relation != string(discover.Monitors) {
+				continue
+			}
+			via, _ := e.Detail["via"].(string)
+			job, _ := e.Detail["job"].(string)
+			instance, _ := e.Detail["instance"].(string)
+			if (via != "scrape" && via != "exporter") || job == "" || instance == "" {
+				continue
+			}
+			pair := [2]string{job, instance}
+			ambiguous, _ := e.Detail["metric_labels_ambiguous"].(bool)
+			if ambiguous || (labels[0] != "" && labels != pair) {
+				labels = [2]string{}
+				break
+			}
+			labels = pair
+		}
+		if labels[0] != "" {
+			links["metric_labels"] = map[string]string{"job": labels[0], "instance": labels[1]}
+		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"node": view, "summary": summary(g, n, data), "relations": relations, "links": links, "now": g.now,
