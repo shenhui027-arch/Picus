@@ -1,0 +1,10 @@
+# Rule name globs (path.Match) of alerts about the host itself: down, out of a resource. Such an alert
+# groups with the services running there; other alerts sharing only a host do not.
+name: host-faults
+host_rules: ["Host*", "Node*"]
+samples:
+  - {rule: HostDown, expect_host_rule: true}
+  - {rule: HostOutOfMemory, expect_host_rule: true}
+  - {rule: NodeFilesystemAlmostOutOfSpace, expect_host_rule: true}
+  - {rule: MySQLDown, expect_host_rule: false}
+  - {rule: KubePodCrashLooping, expect_host_rule: false}

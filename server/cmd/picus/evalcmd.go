@@ -20,13 +20,13 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/auth"
+	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/investeval"
 	"picus/internal/investigate"
 	"picus/internal/llm"
-	"picus/internal/redact"
 	"picus/internal/sitenotes"
 	"picus/internal/skills"
 )
@@ -389,12 +389,11 @@ func evalExport(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	redactor, err := redact.New(cfg.Agent.Redaction.Config())
-	if err != nil {
-		fmt.Fprintln(stderr, err)
+	// The export masks with the site's redaction, as the platform does (catalog.d/redaction/).
+	if err := catalog.Activate(cfg.Catalog.Dir); err != nil {
+		fmt.Fprintf(stderr, "现场补充目录 %s 有误：%v\n", cfg.Catalog.Dir, err)
 		return 1
 	}
-	redact.SetDefault(redactor)
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	// Read only: no migration, nothing written.
 	pool, err := pgxpool.New(ctx, cfg.Database.URL())

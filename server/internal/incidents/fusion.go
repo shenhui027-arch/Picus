@@ -3,7 +3,6 @@ package incidents
 import (
 	"cmp"
 	"context"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -194,13 +193,7 @@ func (f fuser) hostFault(it *fusionItem) bool {
 			return true
 		}
 	}
-	rule := ruleOf(it.Labels)
-	for _, pattern := range f.cfg.HostRules {
-		if matched, _ := path.Match(pattern, rule); matched {
-			return true
-		}
-	}
-	return false
+	return currentFusion().hostRule(ruleOf(it.Labels))
 }
 
 // hostTieOnly reports weak topology evidence between a host and a separate object or between
@@ -280,7 +273,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	}
 	peer := "" // the peer label that counted
 	if !countedSameObject {
-		for _, label := range f.cfg.PeerLabels {
+		for _, label := range currentFusion().peerLabels {
 			if v := a.Labels[label]; v != "" && v == b.Labels[label] && samePeerScope(a.Labels, b.Labels) {
 				if consider(weigh(w.PeerLabel), Reason{Code: "peer_label", Params: map[string]any{"label": label, "value": v}}) {
 					peer = label
@@ -301,7 +294,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	r.score = structural
 	r.reasons = append(r.reasons, strongest)
 	var shared []string
-	for _, label := range f.cfg.SharedLabels {
+	for _, label := range currentFusion().sharedLabels {
 		// A peer label that already counted does not count again as a shared one.
 		if label == peer || slices.Contains(shared, label) {
 			continue

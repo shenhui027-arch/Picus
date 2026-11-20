@@ -26,7 +26,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"picus/internal/catalog"
-	"picus/internal/redact"
 )
 
 // DefaultPath is where the platform container finds the file.
@@ -257,15 +256,9 @@ type Fusion struct {
 	// MergeThreshold is the score at which an incident related to more than one group merges the others
 	// into the one it joins; under Threshold it acts as Threshold.
 	MergeThreshold int `yaml:"merge_threshold"`
-	// PeerLabels name a group of peers (a replica set, a workload): two objects carrying the same value, in the same
-	// namespace and cluster (both labels equal or both absent), are members of one group.
-	PeerLabels []string `yaml:"peer_labels"`
-	// SharedLabels only add a little each: they say the two are near each other, not that they are one fault.
-	SharedLabels []string `yaml:"shared_labels"`
-	// HostRules are rule name globs for faults of the host itself, which can group with services
-	// running there. Otherwise, sharing a host alone is weak evidence.
-	HostRules []string      `yaml:"host_rules"`
-	Weights   FusionWeights `yaml:"weights"`
+	// The rule name globs of host faults and the peer and shared labels are a catalog of package
+	// incidents (fusioncatalog/ plus the site's catalog.d/fusion/), not configuration.
+	Weights FusionWeights `yaml:"weights"`
 	// An incident is flapping if at least FlappingCount episodes of its rule and object started within
 	// FlappingLookback and recovered by alert in less than FlappingDuration each.
 	FlappingLookback time.Duration `yaml:"flapping_lookback"`
@@ -291,6 +284,7 @@ type FusionWeights struct {
 }
 
 // Agent tunes the tool-calling loop shared by the assistant, the investigations and the workflows.
+// The redaction of what tools return is chosen in catalog.d/redaction/ (package redact).
 type Agent struct {
 	// ToolConcurrency read-only tool calls of one model turn run at once, at most; 1 runs them in turn.
 	ToolConcurrency int `yaml:"tool_concurrency"`
@@ -301,22 +295,6 @@ type Agent struct {
 	// Verdicts are the rules by which a query that found nothing wrong is given to the model as one
 	// sentence instead of its whole result.
 	Verdicts AgentVerdicts `yaml:"verdicts"`
-	// Redaction masks credentials in what tools return, before the model reads it and before it is
-	// stored (package redact).
-	Redaction AgentRedaction `yaml:"redaction"`
-}
-
-// AgentRedaction chooses the rules of redact.Config: the built-in ones, less those disabled, and
-// patterns of one's own (their first group is masked, else the whole match).
-type AgentRedaction struct {
-	BuiltinRules  bool     `yaml:"builtin_rules"`
-	DisabledRules []string `yaml:"disabled_rules"`
-	Patterns      []string `yaml:"patterns"`
-}
-
-// Config is the redact.Config the section describes.
-func (r AgentRedaction) Config() redact.Config {
-	return redact.Config{Builtin: r.BuiltinRules, Disabled: r.DisabledRules, Patterns: r.Patterns}
 }
 
 type AgentVerdicts struct {
@@ -466,13 +444,10 @@ func Defaults() Config {
 			ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute},
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
-			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
-			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
-			HostRules:    []string{"Host*", "Node*"},
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 2 * time.Minute},
-		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Redaction: AgentRedaction{BuiltinRules: true}, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
+		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		Skills: Skills{BuiltinDir: "/usr/local/share/picus/skills", UserDirs: []string{"/data/skills"}, RescanInterval: 10 * time.Second,
 			Tools: SkillTools{Enabled: true, MaxCallsPerRun: 30}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
@@ -628,9 +603,6 @@ func (c *Config) finish() error {
 	var errs []string
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	c.Catalog.check(bad)
-	if _, err := redact.New(c.Agent.Redaction.Config()); err != nil {
-		bad("agent.redaction 有误：%v", err)
-	}
 	if !path.IsAbs(c.Skills.BuiltinDir) {
 		bad("skills.builtin_dir 应为非空的绝对路径：%q", c.Skills.BuiltinDir)
 	}
@@ -741,11 +713,6 @@ func (c *Config) finish() error {
 		"fusion.flapping_lookback": c.Fusion.FlappingLookback, "fusion.flapping_duration": c.Fusion.FlappingDuration} {
 		if value <= 0 {
 			bad("%s 应大于 0：%s", key, value)
-		}
-	}
-	for _, pattern := range c.Fusion.HostRules {
-		if _, err := path.Match(pattern, ""); pattern == "" || err == path.ErrBadPattern {
-			bad("fusion.host_rules 里的 %q 不是合法的通配模式", pattern)
 		}
 	}
 	if c.Investigation.ConvergenceWait < 0 || c.Investigation.ConvergenceWaitP1 < 0 {

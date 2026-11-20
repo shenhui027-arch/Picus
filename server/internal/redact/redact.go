@@ -12,8 +12,9 @@
 // no trigger and run once over the whole text. Trace IDs, hashes, UUIDs and plain numbers match no
 // rule: hex and digits alone are never taken for a secret.
 //
-// The package imports nothing of Picus, so any package may use it (the agent engine, the action
-// notices, the MCP server, workflows, an evaluation export).
+// The site chooses the rules in catalog.d/redaction/ (site.go): patterns of its own, built-in rules
+// turned off. The package imports nothing of Picus but the catalog loader, so any package may use it
+// (the agent engine, the action notices, the MCP server, workflows, an evaluation export).
 package redact
 
 import (
@@ -227,13 +228,25 @@ func New(cfg Config) (*Redactor, error) {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		re, err := regexp.Compile(p)
+		re, err := compilePattern(p)
 		if err != nil {
-			return nil, fmt.Errorf("redaction: pattern %d %q: %w", i+1, p, err)
+			return nil, fmt.Errorf("redaction: pattern %d: %w", i+1, err)
 		}
 		r.rules = append(r.rules, groups(rule{name: fmt.Sprintf("pattern_%d", i+1), re: re}, true))
 	}
 	return r, nil
+}
+
+// compilePattern compiles a pattern of one's own.
+func compilePattern(p string) (*regexp.Regexp, error) {
+	if strings.TrimSpace(p) == "" {
+		return nil, fmt.Errorf("正则不能为空")
+	}
+	re, err := regexp.Compile(p)
+	if err != nil {
+		return nil, fmt.Errorf("正则 %q 编译不过：%w", p, err)
+	}
+	return re, nil
 }
 
 // groups finds the named groups of ru: s (and b, the bare value) are replaced, blk marks a YAML
@@ -837,8 +850,8 @@ var current atomic.Pointer[Redactor]
 
 func init() { current.Store(builtinOnly) }
 
-// Default is the redactor of the process: the built-in rules until SetDefault replaces it with the
-// configured one at startup.
+// Default is the redactor of the process: the built-in rules until catalog.Activate replaces it, at
+// startup, with the one catalog.d/redaction/ describes.
 func Default() *Redactor { return current.Load() }
 
 // SetDefault makes r the redactor of the process (nil: the built-in rules).

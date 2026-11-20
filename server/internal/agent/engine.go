@@ -50,8 +50,8 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 // turn. Call it before the first Run.
 func (e *Engine) SetToolConcurrency(n int) { e.concurrency = max(n, 1) }
 
-// SetRedactor sets the redactor of what tools return, as the configuration describes it. Call it
-// before the first Run; without it the process default applies.
+// SetRedactor sets the redactor of what tools return. Call it before the first Run; without it the
+// process default applies, which catalog.Activate builds from catalog.d/redaction/.
 func (e *Engine) SetRedactor(r *redact.Redactor) { e.redactor = r }
 
 // redact masks the credentials in s, adding how many to n.

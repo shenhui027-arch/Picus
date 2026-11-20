@@ -1,0 +1,9 @@
+# Labels naming a group of peers (a replica set, a workload): two objects with the same value, in the
+# same namespace and cluster, are members of one group. The first label both carry counts.
+name: peer-labels
+peer_labels: [replicaset, replica_set, statefulset, deployment]
+samples:
+  - {label: replicaset, expect_peer: true, expect_shared: false}
+  - {label: deployment, expect_peer: true}
+  - {label: statefulset, expect_peer: true}
+  - {label: instance, expect_peer: false}
