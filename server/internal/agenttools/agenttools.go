@@ -27,11 +27,11 @@ import (
 	"picus/internal/httpapi"
 )
 
-// Topology is what the topology module will provide once it is merged; nil until then.
+// Topology is the topology module's read-only view for the agent.
 type Topology interface {
-	// Subgraph returns the nodes and edges around a node (or the whole graph summary when node is empty).
-	Subgraph(ctx context.Context, user auth.User, node string, depth int) (json.RawMessage, error)
-	// Impact returns what depends on the node, upstream first.
+	// Query walks the topology from a node within the configured limits, nearest first, or gives the overview when q.Node is "".
+	Query(ctx context.Context, user auth.User, q agent.TopologyQuery) (json.RawMessage, error)
+	// Impact returns what depends on the node, nearest first, at most the configured number of nodes.
 	Impact(ctx context.Context, user auth.User, node string) (json.RawMessage, error)
 }
 

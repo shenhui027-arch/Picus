@@ -58,6 +58,9 @@ topology:
   edge_idle_after: 168h
   edge_retention: 720h
   trace_only_silence: 30m
+  # 智能体单次拓扑遍历默认返回的节点数和连线上限。
+  agent_max_nodes: 30
+  agent_max_edges: 60
   # 节点和其他连线超过所属来源的新鲜度窗口没再被看到，就显示为已断开；来源本身看不到（Edge 离线、查询失败）时显示为未知。
   # 窗口默认是该来源上报间隔的 freshness_factor 倍（Edge、调用链、集群按 interval，SNMP 按 snmp_interval），
   # 可在 freshness 里按来源单独指定（0 表示按倍数）。

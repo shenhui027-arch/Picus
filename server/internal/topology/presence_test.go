@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -262,27 +263,31 @@ func TestOfflineConfirmations(t *testing.T) {
 func TestAgentTopologyMarksWhatIsNotOnline(t *testing.T) {
 	e, host, redis := presenceEnv(t)
 	e.age(redis, "edge", 5*time.Minute)
-	raw, err := e.mod.Subgraph(context.Background(), auth.User{Username: "v", Role: "viewer"}, fmt.Sprint(host), 1)
+	raw, err := e.mod.Query(context.Background(), auth.User{Username: "v", Role: "viewer"}, agent.TopologyQuery{Node: fmt.Sprint(host), Direction: "both", Hops: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out struct {
-		Nodes    []agentNode `json:"nodes"`
-		Edges    []agentEdge `json:"edges"`
-		Inactive []agentEdge `json:"inactive_edges"`
+		Nodes []struct {
+			ID       int64  `json:"id"`
+			Presence string `json:"presence"`
+		} `json:"nodes"`
+		Edges []struct {
+			State string `json:"state"`
+		} `json:"edges"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Edges) != 0 || len(out.Inactive) != 1 || out.Inactive[0].Presence != presenceDisconnected || out.Inactive[0].LastSeen == nil {
-		t.Fatalf("edges %+v, inactive %+v", out.Edges, out.Inactive)
+	if len(out.Edges) != 1 || out.Edges[0].State != presenceDisconnected {
+		t.Fatalf("edges %+v", out.Edges)
 	}
 	for _, n := range out.Nodes {
 		if n.ID == redis && n.Presence != presenceDisconnected {
 			t.Errorf("redis %+v", n)
 		}
 	}
-	raw, err = e.mod.Subgraph(context.Background(), auth.User{Username: "v", Role: "viewer"}, "", 0)
+	raw, err = e.mod.Query(context.Background(), auth.User{Username: "v", Role: "viewer"}, agent.TopologyQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
