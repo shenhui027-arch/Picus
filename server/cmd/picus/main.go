@@ -240,6 +240,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
 	investigateModule.SetReportRejections(cfg.Investigation.MaxReportRejections)
+	investigateModule.SetTokenBudget(cfg.Investigation.TokenBudget)
 	investigateModule.SetSiteNotes(siteNotesModule.Section)
 	investigateModule.SetCaseStore(knowledgeModule)
 	// People's word on replies and reports: corrections of reports become cases, of replies site note candidates.

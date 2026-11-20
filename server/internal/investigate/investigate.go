@@ -155,6 +155,25 @@ func (m *Module) SetRetention(d time.Duration) {
 // stops with what it has (agent.Limits.MaxFinalRejections; 0 keeps the default). Call it before the queue starts.
 func (m *Module) SetReportRejections(n int) { m.limits.MaxFinalRejections = n }
 
+// SetTokenBudget sets the soft budget of the input tokens of an investigation (agent.Limits.MaxInputTokens).
+func (m *Module) SetTokenBudget(n int) { m.limits.MaxInputTokens = n }
+
+// minBudgetShare is the share of the budget a run gets at least, however much the earlier attempts of
+// its report spent: a retry still has room to conclude.
+const minBudgetShare = 5
+
+// remainingBudget is the budget of the next run of report reportID: the investigation budget less
+// what its earlier attempts spent (Report.InputTokens), at least 1/minBudgetShare of it.
+func (m *Module) remainingBudget(ctx context.Context, reportID int64) int {
+	budget := m.limits.MaxInputTokens
+	report, err := getReport(ctx, m.pool, reportID)
+	if err != nil {
+		m.log.Warn("read investigation token usage", "report", reportID, "error", err)
+		return budget
+	}
+	return max(budget-int(report.InputTokens), budget/minBudgetShare)
+}
+
 // SetLanguage sets the language reports are written in when no person asked for one.
 func (m *Module) SetLanguage(language string) { m.language = language }
 
@@ -703,6 +722,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	var recorded bool
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
 		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run})
+	if m.limits.MaxInputTokens > 0 {
+		req.Limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
+	}
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)

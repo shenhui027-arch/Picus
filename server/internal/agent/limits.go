@@ -67,6 +67,7 @@ func (l Limits) withDefaults(kind string) Limits {
 		MaxResultBytes:     pickInt(l.MaxResultBytes, d.MaxResultBytes),
 		ToolTimeout:        pickDur(l.ToolTimeout, d.ToolTimeout),
 		MaxFinalRejections: pickInt(l.MaxFinalRejections, d.MaxFinalRejections),
+		MaxInputTokens:     max(l.MaxInputTokens, 0),
 	}
 }
 
