@@ -71,7 +71,6 @@
   },
   "chips": {
     "remove": "Remove {{word}}",
-    "none": "None",
     "weak_process": "needs support",
     "process_with_suffix": "suffix allowed"
   },

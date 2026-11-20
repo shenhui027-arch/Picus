@@ -1,6 +1,7 @@
 package toolsets
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,104 @@ import (
 	"picus/internal/catalog/catalogtest"
 	"picus/internal/incidents"
 )
+
+func TestTryToolsetsUsesCandidateMatches(t *testing.T) {
+	root := writeSite(t, map[string]string{"x.yaml": `
+- id: disk
+  match: {rules: ["Disk*"]}
+  resident: [query_kube]
+  samples:
+    - rule: DiskFull
+      labels: {alertname: Other}
+      resident: [query_kube]
+    - rule: Other
+      labels: {alertname: DiskFull}
+      on_demand: [query_kube]
+- id: database
+  match: {families: [mysql]}
+  resident: [query_kube, "mcp:tickets"]
+  samples:
+    - labels: {component: unknown, job: MySQL, service: redis}
+      resident: [query_kube, "mcp:tickets"]
+    - labels: {component: redis, job: mysql}
+      on_demand: [query_kube, "mcp:tickets"]
+`})
+	previousSource := toolSource.Load()
+	t.Cleanup(func() { toolSource.Store(previousSource) })
+	UseTools(func(ctx context.Context) []agent.Tool {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("tool source has no deadline")
+		}
+		return testTools()
+	})
+	before := Active()
+	input := []byte(`{"object_kind":"host","labels":{"alertname":"DiskFull","component":"unknown","job":"MySQL","service":"redis"}}`)
+	value, err := tryToolsets(root, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := value.(tryResult)
+	if !got.ToolsKnown || got.Family != "mysql" || len(got.Matched) != 2 ||
+		got.Matched[0].ID != "disk" || !slices.Equal(got.Matched[0].Because, []tryCondition{{Kind: "rule", Value: "Disk*"}}) ||
+		got.Matched[1].ID != "database" || !slices.Equal(got.Matched[1].Because, []tryCondition{{Kind: "family", Value: "mysql"}}) {
+		t.Fatalf("unexpected matches: %+v", got)
+	}
+	checkTool := func(items []tryTool, name string, by []string) {
+		t.Helper()
+		for _, tool := range items {
+			if tool.Name == name {
+				if tool.By == nil || !slices.Equal(tool.By, by) {
+					t.Errorf("%s: by = %v, want %v", name, tool.By, by)
+				}
+				return
+			}
+		}
+		t.Errorf("missing %s in %v", name, items)
+	}
+	checkTool(got.Resident, "query_promql", nil)
+	checkTool(got.Resident, "query_kube", []string{"disk", "database"})
+	checkTool(got.Resident, "mcp_tickets__list", []string{"database"})
+	checkTool(got.OnDemand, "read_code", []string{"default"})
+	checkTool(got.OnDemand, "mcp_cmdb__find", []string{"default"})
+
+	UseTools(nil)
+	value, err = tryToolsets(root, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = value.(tryResult)
+	if got.ToolsKnown || slices.ContainsFunc(slices.Concat(got.Resident, got.OnDemand), func(tool tryTool) bool {
+		return strings.HasPrefix(tool.Name, "mcp")
+	}) {
+		t.Fatalf("unexpected fallback tools: %+v", got)
+	}
+	checkTool(got.Resident, "query_kube", []string{"disk", "database"})
+	checkTool(got.OnDemand, "read_code", []string{"default"})
+	if Active() != before {
+		t.Fatal("try changed the active toolsets")
+	}
+}
+
+func TestToolsetRuleAndFamilyValidation(t *testing.T) {
+	root := writeSite(t, map[string]string{"x.yaml": `
+id: invalid
+match:
+  rules: ["", "["]
+  families: ["", MySQL, "a/b"]
+resident: [query_kube]
+`})
+	_, err := buildSet(root)
+	if err == nil {
+		t.Fatal("accepted invalid rules and families")
+	}
+	for _, field := range []string{
+		"match.rules[0]", "match.rules[1]", "match.families[0]", "match.families[1]", "match.families[2]",
+	} {
+		if !strings.Contains(err.Error(), field) {
+			t.Errorf("missing error for %s: %v", field, err)
+		}
+	}
+}
 
 func TestBuiltinSamples(t *testing.T) {
 	files, err := BuiltinFiles()

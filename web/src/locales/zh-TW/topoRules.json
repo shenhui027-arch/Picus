@@ -71,7 +71,6 @@
   },
   "chips": {
     "remove": "移除 {{word}}",
-    "none": "無",
     "weak_process": "需佐證",
     "process_with_suffix": "可帶字尾"
   },

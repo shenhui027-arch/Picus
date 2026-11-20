@@ -10,19 +10,26 @@
 package toolsets
 
 import (
+	"cmp"
+	"context"
 	"embed"
+	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"picus/internal/agent"
 	"picus/internal/catalog"
 	"picus/internal/incidents"
+	topocatalog "picus/internal/topology/catalog"
 )
 
 // Rule is one entry of the catalog: a built-in file, or an entry of a site file.
@@ -46,6 +53,8 @@ type Match struct {
 	ObjectKinds []string          `yaml:"object_kinds"` // the incident's object kind is one of these
 	HasLabels   []string          `yaml:"has_labels"`   // the alert carries one of these labels, not blank
 	Labels      map[string]string `yaml:"labels"`       // the alert carries one of these labels with exactly this value
+	Rules       []string          `yaml:"rules"`
+	Families    []string          `yaml:"families"`
 }
 
 // Sample is an alert and what the whole catalog makes of it: each tool under Resident is resident
@@ -53,6 +62,7 @@ type Match struct {
 type Sample struct {
 	ObjectKind string            `yaml:"object_kind"`
 	Labels     map[string]string `yaml:"labels"`
+	Rule       string            `yaml:"rule"`
 	Resident   []string          `yaml:"resident"`
 	OnDemand   []string          `yaml:"on_demand"`
 }
@@ -72,6 +82,17 @@ var builtin = sync.OnceValues(loadBuiltin)
 
 var active atomic.Pointer[Set]
 
+var toolSource atomic.Pointer[func(context.Context) []agent.Tool]
+
+// UseTools 设置试用读取的调查工具源，nil 表示没有工具源。
+func UseTools(f func(ctx context.Context) []agent.Tool) {
+	if f == nil {
+		toolSource.Store(nil)
+		return
+	}
+	toolSource.Store(&f)
+}
+
 // The built-in catalog is active until startup activates the one with the site additions.
 func init() {
 	s, err := Builtin()
@@ -82,6 +103,7 @@ func init() {
 	key := catalog.KeyField("id")
 	catalog.Register(catalog.Domain{
 		Name: "调查常驻工具", Dir: SiteDir, Build: build, Key: key, Apply: catalog.Hot,
+		Try: tryToolsets,
 		Fields: []catalog.FieldRule{
 			{Path: "id", Merge: "fixed", Note: "已有工具集的键不能修改。"},
 			{Path: "resident", Merge: "append", Note: "常驻工具只追加。"},
@@ -89,6 +111,8 @@ func init() {
 			{Path: "match.object_kinds", Merge: "append", Note: "对象种类只追加。"},
 			{Path: "match.has_labels", Merge: "append", Note: "要求存在的标签只追加。"},
 			{Path: "match.labels", Merge: "patch", Note: "按标签名合并，已有名称的标签值可覆盖。"},
+			{Path: "match.rules", Merge: "append", Note: "规则名模式只追加。"},
+			{Path: "match.families", Merge: "append", Note: "组件族只追加。"},
 			{Path: "samples", Merge: "append", Note: "工具集样例只追加。"},
 		},
 		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtins, "*.yaml", key) },
@@ -208,11 +232,16 @@ func loadBuiltin() (*Set, error) {
 // Resident names the tools of tools an investigation of inc has in full from the start, in the
 // order of tools.
 func (s *Set) Resident(inc incidents.Incident, tools []agent.Tool) []string {
+	return s.resident(inc, tools, componentFamily(inc.Labels))
+}
+
+func (s *Set) resident(inc incidents.Incident, tools []agent.Tool, family string) []string {
 	var onDemand, resident []string
 	for _, rule := range s.rules {
 		onDemand = append(onDemand, rule.OnDemand...)
-		if matchesIncident(rule.Match, inc) {
+		for range rule.Match.conditions(inc, family) {
 			resident = append(resident, rule.Resident...)
+			break
 		}
 	}
 
@@ -227,7 +256,7 @@ func (s *Set) Resident(inc incidents.Incident, tools []agent.Tool) []string {
 
 // Check tells whether the catalog makes of the sample's alert what the sample says; nil when it does.
 func (s *Set) Check(sample Sample) error {
-	inc := incidents.Incident{ObjectKind: sample.ObjectKind, Labels: sample.Labels}
+	inc := incidents.Incident{ObjectKind: sample.ObjectKind, Labels: sample.Labels, Rule: sample.Rule}
 	names := slices.Concat(sample.Resident, sample.OnDemand)
 	tools := make([]agent.Tool, 0, len(names))
 	for _, name := range names {
@@ -263,6 +292,8 @@ func mergeRule(current, addition Rule, exists bool, _ int) (Rule, error) {
 	current.OnDemand = catalog.AppendUnique(current.OnDemand, addition.OnDemand, key)
 	current.Match.ObjectKinds = catalog.AppendUnique(current.Match.ObjectKinds, addition.Match.ObjectKinds, key)
 	current.Match.HasLabels = catalog.AppendUnique(current.Match.HasLabels, addition.Match.HasLabels, key)
+	current.Match.Rules = catalog.AppendUnique(current.Match.Rules, addition.Match.Rules, key)
+	current.Match.Families = catalog.AppendUnique(current.Match.Families, addition.Match.Families, key)
 	if len(addition.Match.Labels) > 0 {
 		labels := make(map[string]string, len(current.Match.Labels)+len(addition.Match.Labels))
 		maps.Copy(labels, current.Match.Labels)
@@ -273,21 +304,180 @@ func mergeRule(current, addition Rule, exists bool, _ int) (Rule, error) {
 	return current, nil
 }
 
-func matchesIncident(match Match, inc incidents.Incident) bool {
-	if slices.Contains(match.ObjectKinds, inc.ObjectKind) {
-		return true
-	}
-	for _, key := range match.HasLabels {
-		if strings.TrimSpace(inc.Labels[key]) != "" {
-			return true
+func componentFamily(labels map[string]string) string {
+	c := topocatalog.Active()
+	for _, key := range [...]string{"component", "job", "service"} {
+		if name := strings.ToLower(labels[key]); name != "" {
+			if family := c.ComponentFamily(name); family != "" {
+				return family
+			}
 		}
 	}
-	for key, value := range match.Labels {
-		if inc.Labels[key] == value {
-			return true
+	return ""
+}
+
+// conditions 逐条给出成立的条件，常驻判定可以在第一条成立时停止。
+func (match Match) conditions(inc incidents.Incident, family string) iter.Seq2[string, string] {
+	return func(yield func(kind, value string) bool) {
+		if slices.Contains(match.ObjectKinds, inc.ObjectKind) && !yield("object_kind", inc.ObjectKind) {
+			return
+		}
+		for _, key := range match.HasLabels {
+			if strings.TrimSpace(inc.Labels[key]) != "" && !yield("has_label", key) {
+				return
+			}
+		}
+		for key, value := range match.Labels {
+			if inc.Labels[key] == value && !yield("label", key+"="+value) {
+				return
+			}
+		}
+		name := cmp.Or(inc.Rule, inc.Labels["alertname"])
+		for _, pattern := range match.Rules {
+			if ok, _ := path.Match(pattern, name); ok && !yield("rule", pattern) {
+				return
+			}
+		}
+		if family != "" && slices.Contains(match.Families, family) {
+			yield("family", family)
 		}
 	}
-	return false
+}
+
+type tryCondition struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+type tryMatch struct {
+	ID      string         `json:"id"`
+	Because []tryCondition `json:"because"`
+}
+
+type tryTool struct {
+	Name string   `json:"name"`
+	By   []string `json:"by"`
+}
+
+type tryResult struct {
+	Matched    []tryMatch `json:"matched"`
+	Family     string     `json:"family"`
+	Resident   []tryTool  `json:"resident"`
+	OnDemand   []tryTool  `json:"on_demand"`
+	ToolsKnown bool       `json:"tools_known"`
+}
+
+func tryToolsets(root string, input json.RawMessage) (any, error) {
+	// Read the staged files before the worker starts: the directory goes once the request ends.
+	s, err := buildSet(root)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.RunTry(5*time.Second, func() (any, error) { return s.trial(input) })
+}
+
+// trial answers a try of input under s: the rules it matches and where each tool ends up.
+func (s *Set) trial(input json.RawMessage) (any, error) {
+	var in *struct {
+		ObjectKind string             `json:"object_kind"`
+		Labels     map[string]*string `json:"labels"`
+		Rule       string             `json:"rule"`
+	}
+	if len(input) > 64<<10 {
+		return nil, &catalog.TryInputError{Field: "input", Message: "工具集试用输入不能超过 64 KiB"}
+	}
+	if err := json.Unmarshal(input, &in); err != nil || in == nil {
+		return nil, &catalog.TryInputError{Field: "labels", Message: "请填写告警对象，labels 的值必须是字符串"}
+	}
+	if len(in.Labels) > 64 {
+		return nil, &catalog.TryInputError{Field: "labels", Message: "labels 最多填写 64 个标签"}
+	}
+	if in.ObjectKind != "" && !slices.Contains(objectKinds, in.ObjectKind) {
+		return nil, &catalog.TryInputError{Field: "object_kind", Message: "object_kind 不是已知的对象种类"}
+	}
+	labels := make(map[string]string, len(in.Labels))
+	for k, v := range in.Labels {
+		if v == nil {
+			return nil, &catalog.TryInputError{Field: "labels", Message: "labels 的值必须是字符串"}
+		}
+		labels[k] = *v
+	}
+	inc := incidents.Incident{ObjectKind: in.ObjectKind, Labels: labels, Rule: in.Rule}
+	result := tryResult{
+		Family:   componentFamily(labels),
+		Matched:  []tryMatch{},
+		Resident: []tryTool{},
+		OnDemand: []tryTool{},
+	}
+	matched := make(map[string]bool)
+	for _, rule := range s.rules {
+		var because []tryCondition
+		for kind, value := range rule.Match.conditions(inc, result.Family) {
+			because = append(because, tryCondition{Kind: kind, Value: value})
+		}
+		if len(because) > 0 {
+			slices.SortFunc(because, func(a, b tryCondition) int {
+				return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Value, b.Value))
+			})
+			result.Matched = append(result.Matched, tryMatch{ID: rule.ID, Because: because})
+			matched[rule.ID] = true
+		}
+	}
+	tools := tryTools()
+	result.ToolsKnown = tools != nil
+	if !result.ToolsKnown {
+		tools = s.namedTools()
+	}
+	resident := s.resident(inc, tools, result.Family)
+	for _, tool := range tools {
+		item := tryTool{Name: tool.Name, By: []string{}}
+		if slices.Contains(resident, tool.Name) {
+			for _, rule := range s.rules {
+				if matched[rule.ID] && includesTool(rule.Resident, tool) {
+					item.By = append(item.By, rule.ID)
+				}
+			}
+			result.Resident = append(result.Resident, item)
+		} else {
+			for _, rule := range s.rules {
+				if includesTool(rule.OnDemand, tool) {
+					item.By = append(item.By, rule.ID)
+				}
+			}
+			result.OnDemand = append(result.OnDemand, item)
+		}
+	}
+	return result, nil
+}
+
+func tryTools() []agent.Tool {
+	source := toolSource.Load()
+	if source == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	tools := (*source)(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return tools
+}
+
+func (s *Set) namedTools() []agent.Tool {
+	names := map[string]bool{}
+	for _, rule := range s.rules {
+		for _, name := range slices.Concat(rule.Resident, rule.OnDemand) {
+			if !strings.HasPrefix(name, "mcp:") {
+				names[name] = true
+			}
+		}
+	}
+	tools := make([]agent.Tool, 0, len(names))
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		tools = append(tools, agent.Tool{Name: name, Source: "builtin"})
+	}
+	return tools
 }
 
 func includesTool(names []string, tool agent.Tool) bool {
@@ -306,6 +496,7 @@ func includesTool(names []string, tool agent.Tool) bool {
 var (
 	ruleIDPattern   = regexp.MustCompile(`^[a-z0-9_-]+$`)
 	toolNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
+	familyPattern   = regexp.MustCompile(`^[a-z0-9_.-]+$`)
 	objectKinds     = []string{
 		incidents.ObjectPod, incidents.ObjectWorkload, incidents.ObjectService,
 		incidents.ObjectContainer, incidents.ObjectProcess, incidents.ObjectUnit,
@@ -328,7 +519,7 @@ func validate(rule Rule, extends bool, fieldError func(string, string, ...any) c
 		if len(rule.Resident) == 0 && len(rule.OnDemand) == 0 {
 			report("resident", "resident 和 on_demand 至少填写一项")
 		}
-		if len(rule.Resident) > 0 && len(match.ObjectKinds) == 0 && len(match.HasLabels) == 0 && len(match.Labels) == 0 {
+		if len(rule.Resident) > 0 && len(match.ObjectKinds)+len(match.HasLabels)+len(match.Labels)+len(match.Rules)+len(match.Families) == 0 {
 			report("match", "填写 resident 时必须指定至少一个匹配条件")
 		}
 	}
@@ -347,6 +538,16 @@ func validate(rule Rule, extends bool, fieldError func(string, string, ...any) c
 	for _, key := range slices.Sorted(maps.Keys(match.Labels)) {
 		if key == "" || match.Labels[key] == "" {
 			report(fmt.Sprintf("match.labels[%q]", key), "标签的键和值都不能为空")
+		}
+	}
+	for i, pattern := range match.Rules {
+		if _, err := path.Match(pattern, ""); strings.TrimSpace(pattern) == "" || err != nil {
+			report(fmt.Sprintf("match.rules[%d]", i), "%q 不是合法的通配模式", pattern)
+		}
+	}
+	for i, family := range match.Families {
+		if !familyPattern.MatchString(family) {
+			report(fmt.Sprintf("match.families[%d]", i), "组件族不能为空，只能包含小写字母、数字、_、. 和 -")
 		}
 	}
 	for i, sample := range rule.Samples {

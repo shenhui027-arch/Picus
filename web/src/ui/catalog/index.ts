@@ -8,3 +8,4 @@ export {
   ConfigFileDialog, EntryMenu, IssueList, RestoreDialog, SaveDialog, SourceBadge, TryPanel, VersionHistory,
   restoreTarget, useAppliedText, useCanEditCatalog, useEntrySave, useSavedToast,
 } from './parts';
+export { AppendTags } from './AppendTags';

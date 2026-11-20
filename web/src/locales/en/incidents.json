@@ -3,7 +3,9 @@
   "views": {
     "incidents": "Incidents",
     "alerts": "Active alerts",
-    "silences": "Silences"
+    "silences": "Silences",
+    "fusion": "Fusion rules",
+    "investigation": "Investigation"
   },
   "alerts": {
     "triggered_one": "Triggered {{count}} time",

@@ -216,14 +216,7 @@ func New(cfg Config) (*Redactor, error) {
 				ru.keyRe = keyRe
 				r.containers = true
 			}
-			r.rules = append(r.rules, ru)
-			for _, t := range b.triggers {
-				if _, seen := r.byWord[t.word]; !seen {
-					r.first[t.word[0]] = append(r.first[t.word[0]], len(r.words))
-					r.words = append(r.words, t.word)
-				}
-				r.byWord[t.word] = append(r.byWord[t.word], len(r.rules)-1)
-			}
+			r.addTriggered(ru)
 		}
 	}
 	for i, p := range cfg.Patterns {
@@ -247,6 +240,17 @@ func New(cfg Config) (*Redactor, error) {
 		r.rules = append(r.rules, groups(rule{name: name, re: re}, true))
 	}
 	return r, nil
+}
+
+func (r *Redactor) addTriggered(ru rule) {
+	r.rules = append(r.rules, ru)
+	for _, t := range ru.triggers {
+		if _, seen := r.byWord[t.word]; !seen {
+			r.first[t.word[0]] = append(r.first[t.word[0]], len(r.words))
+			r.words = append(r.words, t.word)
+		}
+		r.byWord[t.word] = append(r.byWord[t.word], len(r.rules)-1)
+	}
 }
 
 // Rules lists the names of the rules r applies, built-in ones once each, in order.
@@ -328,7 +332,7 @@ func sourceMask(s string) string {
 }
 
 // maskCredentialContainers replaces non-empty objects and arrays under credential keys.
-func maskCredentialContainers(s string, source bool) (string, int) {
+func maskCredentialContainers(s string, source bool, record func(start, end int)) (string, int) {
 	trimmed := strings.TrimSpace(s)
 	if !(strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) || !json.Valid([]byte(s)) {
 		return s, 0
@@ -359,6 +363,9 @@ func maskCredentialContainers(s string, source bool) (string, int) {
 			// Copy the original spelling of untouched tokens for the text rules that follow.
 			rebuilt.WriteString(s[last:start])
 			last = int(dec.InputOffset())
+			if record != nil {
+				record(start, last)
+			}
 			if source {
 				rebuilt.WriteString(sourceMask(s[start:last]))
 			} else {
@@ -386,35 +393,14 @@ func (r *Redactor) redact(s string, source bool) (string, int) {
 	}
 	n0 := 0
 	if r.containers {
-		s, n0 = maskCredentialContainers(s, source)
+		s, n0 = maskCredentialContainers(s, source, nil)
 	}
-	var spans []span
-	if len(r.words) > 0 {
-		spans = r.triggered(s, spans)
-	}
-	for i := range r.rules {
-		if r.rules[i].triggers == nil {
-			for _, m := range r.rules[i].re.FindAllStringSubmatchIndex(s, -1) {
-				spans, _ = r.rules[i].collect(s, 0, len(s), m, -1, -1, spans)
-			}
-		}
-	}
+	spans := r.findSpans(s)
 	if len(spans) == 0 {
 		return s, n0
 	}
 	// Rules may overlap: what any of them would replace is replaced, in one piece.
-	sort.SliceStable(spans, func(i, j int) bool { return spans[i].from < spans[j].from })
-	merged := spans[:1]
-	for _, sp := range spans[1:] {
-		last := &merged[len(merged)-1]
-		if sp.from < last.to {
-			if sp.to > last.to {
-				last.to = sp.to
-			}
-			continue
-		}
-		merged = append(merged, sp)
-	}
+	merged := mergeSpans(spans)
 	var b strings.Builder
 	b.Grow(len(s))
 	last := 0
@@ -429,6 +415,38 @@ func (r *Redactor) redact(s string, source bool) (string, int) {
 	}
 	b.WriteString(s[last:])
 	return b.String(), n0 + len(merged)
+}
+
+func (r *Redactor) findSpans(s string) []span {
+	var spans []span
+	if len(r.words) > 0 {
+		spans = r.triggered(s, spans)
+	}
+	for i := range r.rules {
+		if r.rules[i].triggers == nil {
+			for _, m := range r.rules[i].re.FindAllStringSubmatchIndex(s, -1) {
+				spans, _ = r.rules[i].collect(s, 0, len(s), m, -1, -1, spans)
+			}
+		}
+	}
+	return spans
+}
+
+func mergeSpans(spans []span) []span {
+	if len(spans) == 0 {
+		return spans
+	}
+	sort.SliceStable(spans, func(i, j int) bool { return spans[i].from < spans[j].from })
+	merged := spans[:1]
+	for _, sp := range spans[1:] {
+		last := &merged[len(merged)-1]
+		if sp.from < last.to {
+			last.to = max(last.to, sp.to)
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	return merged
 }
 
 // triggered finds the spans of the built-in rules: each is tried where one of its triggers says it

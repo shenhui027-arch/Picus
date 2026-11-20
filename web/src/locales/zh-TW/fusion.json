@@ -1,0 +1,74 @@
+{
+  "sections": {
+    "host_rules": {
+      "title": "主機級規則名",
+      "hint": "命中的告警算作主機本身的故障，會與這台主機上的服務併為一組"
+    },
+    "peer_labels": {
+      "title": "同組標籤",
+      "hint": "兩個物件這個標籤的值相同，就是同一組副本或同一個工作負載"
+    },
+    "shared_labels": {
+      "title": "輔助標籤",
+      "hint": "值相同只加少量分數，說明兩者相近，不足以單獨並組"
+    }
+  },
+  "fields": {
+    "host_rules": "主機級規則名",
+    "peer_labels": "同組標籤",
+    "shared_labels": "輔助標籤"
+  },
+  "placeholder": {
+    "host_rules": "輸入規則名模式，如 Disk*，回車新增",
+    "peer_labels": "輸入標籤名，回車新增",
+    "shared_labels": "輸入標籤名，回車新增"
+  },
+  "invalidGlob": "不是合法的通配模式：* 任意多個字元，? 一個字元，[abc] 其中之一",
+  "examples": {
+    "title": "最近的告警規則",
+    "hits": "命中 {{hits}} / {{total}}",
+    "pattern": "「{{pattern}}」命中 {{count}} 個",
+    "empty": "還沒有告警，命中示例會出現在這裡"
+  },
+  "suggest": "最近告警裡的標籤",
+  "fromEntry": "來自條目「{{name}}」",
+  "unsaved_one": "{{count}} 處改動未儲存",
+  "unsaved_other": "{{count}} 處改動未儲存",
+  "discard": "放棄",
+  "save": "儲存",
+  "saveTitle": "儲存融合規則",
+  "readOnly": "只有維運人員和管理員可以修改",
+  "labels": {
+    "key": "標籤名",
+    "value": "值",
+    "add": "新增標籤",
+    "remove": "移除這個標籤",
+    "locked": "下層已有這個標籤，只能改值"
+  },
+  "try": {
+    "a": "告警 A",
+    "b": "告警 B",
+    "recent": "最近告警",
+    "manual": "手填標籤",
+    "pick": "選擇一條告警",
+    "noRecent": "還沒有告警，可以改成手填標籤",
+    "grouped": "會併為一組",
+    "separate": "不會並組",
+    "score": "得分 {{score}}",
+    "threshold": "門檻 {{threshold}}",
+    "hostRule": "主機級故障",
+    "reasons": "理由",
+    "noReason": "沒有足以並組的關聯",
+    "topology": {
+      "none": "沒有拓撲資料，拓撲關係按未知處理",
+      "unavailable": "拓撲暫時讀不到，拓撲關係按未知處理"
+    },
+    "unsavedHint": "按頁面上尚未儲存的規則計算",
+    "labelsRequired": "兩條告警都要有標籤"
+  },
+  "load": {
+    "loading": "正在讀取融合規則",
+    "failed": "融合規則讀取失敗",
+    "retry": "重試"
+  }
+}

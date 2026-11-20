@@ -1,0 +1,74 @@
+{
+  "sections": {
+    "host_rules": {
+      "title": "主机级规则名",
+      "hint": "命中的告警算作主机本身的故障，会与这台主机上的服务并为一组"
+    },
+    "peer_labels": {
+      "title": "同组标签",
+      "hint": "两个对象这个标签的值相同，就是同一组副本或同一个工作负载"
+    },
+    "shared_labels": {
+      "title": "辅助标签",
+      "hint": "值相同只加少量分数，说明两者相近，不足以单独并组"
+    }
+  },
+  "fields": {
+    "host_rules": "主机级规则名",
+    "peer_labels": "同组标签",
+    "shared_labels": "辅助标签"
+  },
+  "placeholder": {
+    "host_rules": "输入规则名模式，如 Disk*，回车添加",
+    "peer_labels": "输入标签名，回车添加",
+    "shared_labels": "输入标签名，回车添加"
+  },
+  "invalidGlob": "不是合法的通配模式：* 任意多个字符，? 一个字符，[abc] 其中之一",
+  "examples": {
+    "title": "最近的告警规则",
+    "hits": "命中 {{hits}} / {{total}}",
+    "pattern": "「{{pattern}}」命中 {{count}} 个",
+    "empty": "还没有告警，命中示例会出现在这里"
+  },
+  "suggest": "最近告警里的标签",
+  "fromEntry": "来自条目「{{name}}」",
+  "unsaved_one": "{{count}} 处改动未保存",
+  "unsaved_other": "{{count}} 处改动未保存",
+  "discard": "放弃",
+  "save": "保存",
+  "saveTitle": "保存融合规则",
+  "readOnly": "只有运维人员和管理员可以修改",
+  "labels": {
+    "key": "标签名",
+    "value": "值",
+    "add": "添加标签",
+    "remove": "移除这个标签",
+    "locked": "下层已有这个标签，只能改值"
+  },
+  "try": {
+    "a": "告警 A",
+    "b": "告警 B",
+    "recent": "最近告警",
+    "manual": "手填标签",
+    "pick": "选择一条告警",
+    "noRecent": "还没有告警，可以改成手填标签",
+    "grouped": "会并为一组",
+    "separate": "不会并组",
+    "score": "得分 {{score}}",
+    "threshold": "门槛 {{threshold}}",
+    "hostRule": "主机级故障",
+    "reasons": "理由",
+    "noReason": "没有足以并组的关联",
+    "topology": {
+      "none": "没有拓扑数据，拓扑关系按未知处理",
+      "unavailable": "拓扑暂时读不到，拓扑关系按未知处理"
+    },
+    "unsavedHint": "按页面上尚未保存的规则计算",
+    "labelsRequired": "两条告警都要有标签"
+  },
+  "load": {
+    "loading": "正在读取融合规则",
+    "failed": "融合规则读取失败",
+    "retry": "重试"
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "title": "Redaction rules",
+  "adminOnly": "Only admins can change the redaction rules",
+  "saveTitle": "Save built-in rule settings",
+  "builtin": {
+    "title": "Built-in rules",
+    "master": "Use the built-in rules",
+    "masterHint": "Off leaves only the rules of your own below",
+    "lockedOff": "Off in a server file",
+    "lockedNote": "A server file turns this rule off, and the console cannot turn it back on; change the file on the server",
+    "key_value": {
+      "name": "Passwords and tokens in key-values",
+      "desc": "The value of a key that names a credential: password=, \"api_key\": , --password, YAML blocks",
+      "example": "password=[REDACTED]"
+    },
+    "bearer": {
+      "name": "Bearer tokens",
+      "desc": "The token after Bearer, anywhere",
+      "example": "Authorization: Bearer [REDACTED]"
+    },
+    "url_password": {
+      "name": "Passwords in URLs",
+      "desc": "The password in scheme://user:pass@host",
+      "example": "redis://:[REDACTED]@cache:6379"
+    },
+    "private_key": {
+      "name": "Private keys",
+      "desc": "PEM private key blocks, and base64-encoded ones as Kubernetes keeps them",
+      "example": "-----BEGIN PRIVATE KEY-----[REDACTED]"
+    },
+    "jwt": {
+      "name": "JWT",
+      "desc": "Three-part tokens starting with eyJ…",
+      "example": "[REDACTED]"
+    },
+    "cloud_key": {
+      "name": "Cloud and code host keys",
+      "desc": "Key formats of AWS, GitHub, GitLab, Slack, Alibaba Cloud, Tencent Cloud, model services and more",
+      "example": "AKIA[REDACTED]"
+    }
+  },
+  "risk": {
+    "one": "With this off, such credentials may reach model context and investigation archives in plain text.",
+    "all": "With this off, no built-in rule applies: credentials may reach model context and investigation archives in plain text."
+  },
+  "change": {
+    "builtinOff": "Turned the built-in rules off",
+    "builtinOn": "Turned the built-in rules on",
+    "disabled": "Turned off the built-in rule \"{{name}}\"",
+    "enabled": "Turned the built-in rule \"{{name}}\" back on"
+  },
+  "custom": {
+    "title": "Rules of your own",
+    "add": "Add rule",
+    "new": "New rule",
+    "empty": "No rules of your own yet",
+    "nameInvalid": "No spaces in the name",
+    "nameTaken": "This name is taken",
+    "noGroup": "The regex has no group in parentheses; only the whole match can be replaced",
+    "replacesFile": "A server file has a rule of this name. Once saved, this one replaces it whole, samples included."
+  },
+  "fields": {
+    "name": "Name",
+    "pattern": "Regex",
+    "scope": "Replace",
+    "text": "Sample text",
+    "samples": "Self-checks"
+  },
+  "scope": {
+    "whole": "Whole match",
+    "group": "Part in parentheses"
+  },
+  "textHint": "For the preview only; not saved",
+  "samplesHint": "Checked with the rule when saving",
+  "samplesCount_one": "{{count}} sample",
+  "samplesCount_other": "{{count}} samples",
+  "removeSample": "Remove this sample",
+  "preview": {
+    "matches_one": "{{count}} match",
+    "matches_other": "{{count}} matches"
+  },
+  "cancel": "Cancel",
+  "create": "Create",
+  "try": {
+    "placeholder": "Paste some log lines, configuration or command output",
+    "count_one": "{{count}} replaced",
+    "count_other": "{{count}} replaced",
+    "view": "Show",
+    "marked": "Matches",
+    "output": "Redacted",
+    "private": "The sample text is used for this try only: never saved, never in the history."
+  },
+  "load": {
+    "loading": "Loading redaction rules",
+    "failed": "Could not load the redaction rules",
+    "retry": "Retry"
+  }
+}

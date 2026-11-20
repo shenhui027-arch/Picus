@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,47 @@ import (
 	"picus/internal/catalog"
 	"picus/internal/catalog/catalogtest"
 )
+
+func TestTryFusionUsesCandidateRules(t *testing.T) {
+	beforeEnv := tryEnv.Swap(nil)
+	t.Cleanup(func() { tryEnv.Store(beforeEnv) })
+	before := currentFusion()
+	root := writeFusionSite(t, map[string]string{"x.yaml": "name: host-faults\nhost_rules: [Disk*]\n"})
+	value, err := tryFusion(root, []byte(`{
+		"a":{"labels":{"alertname":"DiskFull","host":"node-1"}},
+		"b":{"labels":{"alertname":"HostDown","host":"node-1"}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := value.(fusionTryResult)
+	if got.Topology != "none" || got.A.Rule != "DiskFull" || !got.A.HostRule ||
+		got.A.ObjectKind != ObjectHost || got.A.Object != "node-1" || got.A.Placed {
+		t.Fatalf("unexpected host preview: %+v", got)
+	}
+	if currentFusion() != before || before.hostRule("DiskFull") {
+		t.Fatal("try changed the active rules")
+	}
+
+	value, err = tryFusion(root, []byte(`{
+		"a":{"labels":{"pod":"checkout-1","deployment":"checkout","namespace":"shop"}},
+		"b":{"labels":{"pod":"checkout-2","deployment":"checkout","namespace":"shop"}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = value.(fusionTryResult)
+	if !slices.ContainsFunc(got.Reasons, func(r Reason) bool {
+		return r.Code == "peer_label" && r.Params["label"] == "deployment"
+	}) {
+		t.Fatalf("missing peer_label: %+v", got)
+	}
+	_, err = tryFusion(root, []byte(`{"a":{},"b":{"labels":{}}}`))
+	var invalid *catalog.TryInputError
+	if !errors.As(err, &invalid) {
+		t.Fatalf("missing labels: %v", err)
+	}
+}
 
 // Every built-in entry carries samples, and they hold for the built-in catalog.
 func TestFusionCatalogSamples(t *testing.T) {

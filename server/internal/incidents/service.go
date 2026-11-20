@@ -35,11 +35,15 @@ func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *
 	if cfg.Notifications.ResolveStabilityWindow == 0 {
 		cfg.Notifications = config.Defaults().Notifications
 	}
+	tryEnv.Store(&tryEnvironment{cfg: fusion})
 	return &Service{pool: pool, cfg: cfg, fusion: fusion, log: log}
 }
 
 // UseTopology lets fault groups see how the objects of incidents relate. Call it at startup.
-func (s *Service) UseTopology(t Topology) { s.topology = t }
+func (s *Service) UseTopology(t Topology) {
+	s.topology = t
+	tryEnv.Store(&tryEnvironment{cfg: s.fusion, topology: t})
+}
 
 // OnChange registers a hook. Call it at startup, before the server takes requests.
 func (s *Service) OnChange(hook Hook) { s.hooks = append(s.hooks, hook) }

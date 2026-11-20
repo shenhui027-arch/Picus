@@ -30,6 +30,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/investigate/toolsets"
 	"picus/internal/jobs"
 	"picus/internal/llm"
 )
@@ -111,6 +112,10 @@ type Module struct {
 // New registers the investigation job, so it must run before the queue starts. api is an
 // httpapi.ReadOnly handler that serves the incidents module.
 func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, api http.Handler, queue *jobs.Queue, log *slog.Logger) *Module {
+	toolsets.UseTools(func(ctx context.Context) []agent.Tool {
+		tools, _, _ := toolbox.Collect(ctx)
+		return tools
+	})
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, language: agent.DefaultLanguage,

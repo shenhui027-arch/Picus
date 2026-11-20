@@ -4,13 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { diffValues, fieldRule, issueAt, patchOver, unclaimedIssues, useCatalogEntry, useFieldRules, type CatalogEntry } from '../../../lib/catalog';
 import { Badge, Button, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, ToggleChips, Tooltip } from '../../../ui';
-import { EntryMenu, IssueList, RestoreDialog, SourceBadge, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../../ui/catalog';
+import { AppendTags, EntryMenu, IssueList, RestoreDialog, SourceBadge, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
 import {
   deviceSubtypes, genericProfile, oidPattern, profileLayer, profilesDir,
   type ProfileSubtype, type ProfileTable, type ProfileTryInput, type ProfileTryResult, type SnmpVendorProfile,
 } from './api';
-import { ChipsField } from './ChipsField';
 import { ProfileTry } from './ProfileTry';
 import { Row, Section } from './parts';
 import { useWords } from './words';
@@ -70,8 +69,8 @@ function SubtypeRules({ rules, below, onChange, disabled, hitWord, lockNote }: {
         return (
           <div key={id(rule)} className="ui-reveal grid gap-1.5 sm:grid-cols-[120px_minmax(0,1fr)] sm:items-start sm:gap-3">
             <span className="text-[13px] leading-8">{rule.fallback ? t('subtype.fallback') : w.subtype(rule.subtype ?? '')}</span>
-            <ChipsField locked={locked} value={rule.sys_descr.filter(x => !locked.includes(x))} mono={false} disabled={disabled} lockNote={lockNote}
-              hits={word => !!hitWord && word.toLowerCase() === hitWord.toLowerCase()}
+            <AppendTags locked={locked} value={rule.sys_descr.filter(x => !locked.includes(x))} mono={false} disabled={disabled} lockNote={lockNote}
+              highlight={word => !!hitWord && word.toLowerCase() === hitWord.toLowerCase()}
               aria-label={t('profile.keywordsOf', { subtype: rule.fallback ? t('subtype.fallback') : w.subtype(rule.subtype ?? '') })}
               onChange={next => {
                 const words = [...locked, ...next];
@@ -338,15 +337,15 @@ export function ProfileEditor({ name, create, probe, profiles, onCreated }: {
           {isGeneric ? <p className="m-0 text-[13px] text-dim">{t('profile.genericMatch')}</p> : (
             <>
               <Row label={t('profile.oid')} htmlFor="p-oid">
-                <ChipsField id="p-oid" locked={lockedOid} value={(form.match?.sys_object_id ?? []).filter(x => !lockedOid.includes(x))} disabled={locked}
+                <AppendTags mono id="p-oid" locked={lockedOid} value={(form.match?.sys_object_id ?? []).filter(x => !lockedOid.includes(x))} disabled={locked}
                   accept={word => oidPattern.test(word)} placeholder={t('placeholder.add')} lockNote={fieldRule(rules, 'match')?.note}
-                  hits={word => !!hitHere?.oid_prefix && word.replace(/^\./, '') === hitHere.oid_prefix.replace(/^\./, '')}
+                  highlight={word => !!hitHere?.oid_prefix && word.replace(/^\./, '') === hitHere.oid_prefix.replace(/^\./, '')}
                   onChange={next => set({ match: { ...form.match, sys_object_id: [...lockedOid, ...next] } })} />
               </Row>
               <Row label={t('profile.descr')} htmlFor="p-descr">
-                <ChipsField id="p-descr" mono={false} locked={lockedDescr} value={(form.match?.sys_descr ?? []).filter(x => !lockedDescr.includes(x))} disabled={locked}
+                <AppendTags id="p-descr" mono={false} locked={lockedDescr} value={(form.match?.sys_descr ?? []).filter(x => !lockedDescr.includes(x))} disabled={locked}
                   placeholder={t('placeholder.add')} lockNote={fieldRule(rules, 'match')?.note}
-                  hits={word => !!hitHere?.descr_keyword && word.toLowerCase() === hitHere.descr_keyword.toLowerCase()}
+                  highlight={word => !!hitHere?.descr_keyword && word.toLowerCase() === hitHere.descr_keyword.toLowerCase()}
                   onChange={next => set({ match: { ...form.match, sys_descr: [...lockedDescr, ...next] } })} />
               </Row>
             </>

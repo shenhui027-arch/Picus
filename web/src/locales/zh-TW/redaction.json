@@ -1,0 +1,98 @@
+{
+  "title": "脫敏規則",
+  "adminOnly": "只有管理員可以修改脫敏規則",
+  "saveTitle": "儲存內建規則設定",
+  "builtin": {
+    "title": "內建規則",
+    "master": "啟用內建規則",
+    "masterHint": "關閉後只剩下面的自定義規則",
+    "lockedOff": "伺服器檔案已停用",
+    "lockedNote": "伺服器檔案裡停用了這條規則，介面不能重新啟用；要啟用請修改伺服器上的檔案",
+    "key_value": {
+      "name": "鍵值中的密碼與權杖",
+      "desc": "鍵名錶示憑據時替換它的值：password=、\"api_key\": 、--password、YAML 塊",
+      "example": "password=[REDACTED]"
+    },
+    "bearer": {
+      "name": "Bearer 權杖",
+      "desc": "任何位置的 Bearer 後面的權杖",
+      "example": "Authorization: Bearer [REDACTED]"
+    },
+    "url_password": {
+      "name": "地址裡的密碼",
+      "desc": "scheme://user:pass@host 裡的密碼",
+      "example": "redis://:[REDACTED]@cache:6379"
+    },
+    "private_key": {
+      "name": "私鑰",
+      "desc": "PEM 私鑰塊，以及 Kubernetes 裡 base64 編碼的私鑰",
+      "example": "-----BEGIN PRIVATE KEY-----[REDACTED]"
+    },
+    "jwt": {
+      "name": "JWT",
+      "desc": "eyJ… 開頭的三段式權杖",
+      "example": "[REDACTED]"
+    },
+    "cloud_key": {
+      "name": "雲與程式碼平台金鑰",
+      "desc": "AWS、GitHub、GitLab、Slack、阿里雲、騰訊雲、模型服務等金鑰格式",
+      "example": "AKIA[REDACTED]"
+    }
+  },
+  "risk": {
+    "one": "停用後，這類憑據可能以明文進入模型上下文和調查存檔。",
+    "all": "關閉後，所有內建規則都不再生效，憑據可能以明文進入模型上下文和調查存檔。"
+  },
+  "change": {
+    "builtinOff": "關閉了內建規則",
+    "builtinOn": "啟用了內建規則",
+    "disabled": "停用了內建規則「{{name}}」",
+    "enabled": "重新啟用了內建規則「{{name}}」"
+  },
+  "custom": {
+    "title": "自定義規則",
+    "add": "新增規則",
+    "new": "新規則",
+    "empty": "還沒有自定義規則",
+    "nameInvalid": "名稱不能含空白",
+    "nameTaken": "這個名字已被佔用",
+    "noGroup": "正則裡沒有括號分組，只能整段替換",
+    "replacesFile": "伺服器檔案裡有同名規則。儲存後，介面上的這條會整條替換它，包括樣例。"
+  },
+  "fields": {
+    "name": "名稱",
+    "pattern": "正則",
+    "scope": "替換",
+    "text": "樣例文本",
+    "samples": "自檢樣例"
+  },
+  "scope": {
+    "whole": "整段匹配",
+    "group": "括號內部分"
+  },
+  "textHint": "只用於預覽，不儲存",
+  "samplesHint": "儲存時隨規則一起校驗",
+  "samplesCount_one": "{{count}} 條",
+  "samplesCount_other": "{{count}} 條",
+  "removeSample": "移除這條樣例",
+  "preview": {
+    "matches_one": "{{count}} 處命中",
+    "matches_other": "{{count}} 處命中"
+  },
+  "cancel": "取消",
+  "create": "建立",
+  "try": {
+    "placeholder": "貼上一段日誌、配置或命令輸出",
+    "count_one": "替換了 {{count}} 處",
+    "count_other": "替換了 {{count}} 處",
+    "view": "顯示方式",
+    "marked": "標出命中",
+    "output": "脫敏結果",
+    "private": "樣例文本只用於這次試用，不會儲存，也不進版本記錄。"
+  },
+  "load": {
+    "loading": "正在讀取脫敏規則",
+    "failed": "脫敏規則讀取失敗",
+    "retry": "重試"
+  }
+}

@@ -13,8 +13,12 @@ import { FlappingBadge, groupDuration, GroupMembers } from './group';
 import { assigneeName, IncidentStatusPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 import { SilencesView } from '../silences/SilencesView';
+import { FusionView } from '../fusion/FusionView';
+import { ToolsetsView } from '../toolsets/ToolsetsView';
 
-const views = ['incidents', 'alerts', 'silences'] as const;
+const views = ['incidents', 'alerts', 'silences', 'fusion', 'investigation'] as const;
+/** Views that set how alerts are handled rather than list them: no list filters, no pages. */
+const settingViews: readonly string[] = ['silences', 'fusion', 'investigation'];
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
 const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: '' };
@@ -246,8 +250,10 @@ export function IncidentListPage() {
               <TabsTrigger value="incidents">{t('views.incidents')}</TabsTrigger>
               <TabsTrigger value="alerts">{t('views.alerts')}</TabsTrigger>
               <TabsTrigger value="silences">{t('views.silences')}</TabsTrigger>
+              <TabsTrigger value="fusion">{t('views.fusion')}</TabsTrigger>
+              <TabsTrigger value="investigation">{t('views.investigation')}</TabsTrigger>
             </TabsList>
-            {view === 'silences' ? null : isAlerts ? (
+            {settingViews.includes(view) ? null : isAlerts ? (
               <div className="flex flex-wrap gap-2">{severityFilter}</div>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -339,6 +345,12 @@ export function IncidentListPage() {
         </TabsContent>
         <TabsContent value="silences" className="page-enter pt-0">
           {view === 'silences' && <SilencesView />}
+        </TabsContent>
+        <TabsContent value="fusion" className="page-enter pt-0">
+          {view === 'fusion' && <FusionView />}
+        </TabsContent>
+        <TabsContent value="investigation" className="page-enter pt-0">
+          {view === 'investigation' && <ToolsetsView />}
         </TabsContent>
       </PinnedPage>
     </Tabs>

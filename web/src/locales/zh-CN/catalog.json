@@ -113,5 +113,12 @@
     "compare_layers": "只能对比同一来源的版本",
     "try_input": "试一下的输入不正确",
     "try_timeout": "试一下超时，请重试"
+  },
+  "append": {
+    "locked": "下层已有，不能移除",
+    "lockedLabel": "已锁定",
+    "remove": "移除 {{word}}",
+    "none": "无",
+    "matched": "命中"
   }
 }

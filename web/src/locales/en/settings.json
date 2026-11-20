@@ -14,7 +14,8 @@
     "discovery": "Network discovery",
     "kubernetes": "Kubernetes clusters",
     "imbot": "IM bots",
-    "siteNotes": "Site notes"
+    "siteNotes": "Site notes",
+    "redaction": "Redaction"
   },
   "about": {
     "title": "About this platform",

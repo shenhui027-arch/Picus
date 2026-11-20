@@ -148,8 +148,16 @@ type Flapping struct {
 
 // fuser scores incidents against each other under one configuration and one view of the topology.
 type fuser struct {
-	cfg  config.Fusion
-	view TopologyView // nil: the topology could not be read
+	cfg   config.Fusion
+	view  TopologyView // nil: the topology could not be read
+	rules *fusionRules
+}
+
+func (f fuser) catalog() *fusionRules {
+	if f.rules != nil {
+		return f.rules
+	}
+	return currentFusion()
 }
 
 // relation is what pair found between two incidents.
@@ -193,7 +201,7 @@ func (f fuser) hostFault(it *fusionItem) bool {
 			return true
 		}
 	}
-	return currentFusion().hostRule(ruleOf(it.Labels))
+	return f.catalog().hostRule(ruleOf(it.Labels))
 }
 
 // hostTieOnly reports weak topology evidence between a host and a separate object or between
@@ -273,7 +281,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	}
 	peer := "" // the peer label that counted
 	if !countedSameObject {
-		for _, label := range currentFusion().peerLabels {
+		for _, label := range f.catalog().peerLabels {
 			if v := a.Labels[label]; v != "" && v == b.Labels[label] && samePeerScope(a.Labels, b.Labels) {
 				if consider(weigh(w.PeerLabel), Reason{Code: "peer_label", Params: map[string]any{"label": label, "value": v}}) {
 					peer = label
@@ -294,7 +302,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	r.score = structural
 	r.reasons = append(r.reasons, strongest)
 	var shared []string
-	for _, label := range currentFusion().sharedLabels {
+	for _, label := range f.catalog().sharedLabels {
 		// A peer label that already counted does not count again as a shared one.
 		if label == peer || slices.Contains(shared, label) {
 			continue

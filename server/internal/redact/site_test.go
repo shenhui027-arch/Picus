@@ -1,12 +1,92 @@
 package redact
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
+
+	"picus/internal/catalog"
 )
+
+func TestTryRedactionExplainsCandidateRules(t *testing.T) {
+	before := Default()
+	root := writeSite(t, map[string]string{"x.yaml": `
+- name: employee
+  pattern: 'emp-([0-9]+)'
+- name: overlapping
+  pattern: 'password=(?P<s>abc)'
+`})
+	value, err := tryRedaction(root, []byte(`{"text":"中😀 password=abc emp-1234"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := value.(tryResult)
+	if got.Output != "中😀 password=[REDACTED] emp-[REDACTED]" || got.Count != 2 ||
+		!slices.Equal(got.Hits, []tryHit{{RuleKeyValue, 1}, {"employee", 1}, {"overlapping", 1}}) ||
+		!slices.Equal(got.Spans, []trySpan{{13, 16, RuleKeyValue}, {13, 16, "overlapping"}, {21, 25, "employee"}}) {
+		t.Fatalf("unexpected redaction preview: %+v", got)
+	}
+
+	text := `{"credentials":{"note":"中😀"},"password":"abc"}`
+	input, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err = tryRedaction(root, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = value.(tryResult)
+	units := utf16.Encode([]rune(text))
+	if got.Output != `{"credentials":"[REDACTED]","password":"[REDACTED]"}` || got.Count != 2 ||
+		!slices.Equal(got.Hits, []tryHit{{RuleKeyValue, 2}}) || len(got.Spans) != 2 {
+		t.Fatalf("unexpected container preview: %+v", got)
+	}
+	for i, want := range []string{`{"note":"中😀"}`, "abc"} {
+		sp := got.Spans[i]
+		if marked := string(utf16.Decode(units[sp.Start:sp.End])); marked != want || sp.Rule != RuleKeyValue {
+			t.Errorf("span %d marked %q, want %q (%+v)", i, marked, want, sp)
+		}
+	}
+	disabled := writeSite(t, map[string]string{"x.yaml": "disable: [key_value]\n"})
+	value, err = tryRedaction(disabled, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = value.(tryResult)
+	if got.Output != text || got.Count != 0 || len(got.Hits) != 0 || len(got.Spans) != 0 {
+		t.Fatalf("key_value is disabled: %+v", got)
+	}
+	if Default() != before {
+		t.Fatal("try changed the default redactor")
+	}
+}
+
+func TestTryRedactionInputLimit(t *testing.T) {
+	root := t.TempDir()
+	value, err := tryRedaction(root, []byte(`{"text":""}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := value.(tryResult)
+	if got.Output != "" || got.Count != 0 || got.Hits == nil || got.Spans == nil || len(got.Hits)+len(got.Spans) != 0 {
+		t.Fatalf("empty input: %+v", got)
+	}
+	input, err := json.Marshal(map[string]string{"text": strings.Repeat("中", (64<<10)/3+1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tryRedaction(root, input)
+	var invalid *catalog.TryInputError
+	if !errors.As(err, &invalid) {
+		t.Fatalf("over-limit input: %v", err)
+	}
+}
 
 func writeSite(t *testing.T, files map[string]string) string {
 	t.Helper()

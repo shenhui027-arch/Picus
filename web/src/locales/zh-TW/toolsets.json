@@ -1,0 +1,275 @@
+{
+  "title": "調查常駐工具",
+  "add": "新建規則",
+  "newRule": "新規則",
+  "unsavedDot": "有未儲存的改動",
+  "count": {
+    "resident_one": "常駐 {{count}}",
+    "resident_other": "常駐 {{count}}",
+    "on_demand_one": "按需 {{count}}",
+    "on_demand_other": "按需 {{count}}"
+  },
+  "rules": {
+    "default": {
+      "title": "預設",
+      "desc": "多數調查用不到的工具：開始時只宣告一行，模型需要時再載入。沒有列在任何按需名單裡的工具都從第一輪起常駐。"
+    },
+    "host_security": {
+      "title": "主機安全",
+      "desc": "主機安全產生的告警上，主機安全工具從第一輪起常駐。"
+    },
+    "kubernetes": {
+      "title": "Kubernetes",
+      "desc": "告警物件在 Kubernetes 上時，Kubernetes 查詢工具從第一輪起常駐。"
+    }
+  },
+  "fields": {
+    "id": "規則名",
+    "object_kinds": "物件種類",
+    "has_labels": "帶有標籤",
+    "labels": "標籤等於",
+    "label": "標籤 {{name}}",
+    "rules": "告警規則名",
+    "families": "元件",
+    "resident": "常駐工具",
+    "on_demand": "按需工具"
+  },
+  "placeholder": {
+    "has_labels": "輸入標籤名，回車新增",
+    "rules": "輸入規則名模式，如 Kafka*，回車新增"
+  },
+  "group": {
+    "match": "適用的告警",
+    "matchHint": "滿足任一條件即適用",
+    "tools": "工具"
+  },
+  "hint": {
+    "resident": "適用的告警上第一輪就給全",
+    "on_demand": "所有告警上只宣告一行"
+  },
+  "idInvalid": "只能用小寫字母、數字、_ 和 -",
+  "idTaken": "已有同名規則",
+  "cancel": "取消",
+  "create": "建立",
+  "locked": "下層已有，不能移除",
+  "kinds": {
+    "pod": "Pod",
+    "workload": "工作負載",
+    "service": "服務",
+    "container": "容器",
+    "process": "程序",
+    "unit": "系統服務",
+    "host": "主機",
+    "instance": "例項",
+    "device": "裝置"
+  },
+  "picker": {
+    "search": "搜尋名稱或說明",
+    "none": "沒有匹配的項",
+    "addTool": "新增工具",
+    "addFamily": "新增元件",
+    "noFamilies": "拓撲還沒有元件目錄",
+    "group": {
+      "builtin": "內建工具",
+      "skill": "技能",
+      "mcp": "MCP"
+    }
+  },
+  "tool": {
+    "allMcp": "所有 MCP 工具",
+    "allMcpBrief": "現場接入的全部 MCP 服務的工具，包括以後新接入的",
+    "mcpServer": "MCP · {{server}}",
+    "mcpServerBrief": "MCP 服務 {{server}} 的全部工具"
+  },
+  "summary": {
+    "kinds": "物件種類 {{list}}",
+    "hasLabels": "帶有 {{list}}",
+    "labels": "{{list}}",
+    "rules": "規則 {{list}}",
+    "families": "元件 {{list}}",
+    "more": "{{list}} 等 {{count}} 個",
+    "or": " 或 ",
+    "all": "不區分告警：只決定哪些工具按需"
+  },
+  "try": {
+    "kind": "物件種類",
+    "anyKind": "不限",
+    "rule": "告警規則名",
+    "labels": "告警標籤",
+    "matched": "命中的規則",
+    "noMatch": "沒有命中任何規則，只按預設名單處理",
+    "family": "識別為元件 {{family}}",
+    "resident_one": "常駐 {{count}} 個",
+    "resident_other": "常駐 {{count}} 個",
+    "onDemand_one": "按需載入 {{count}} 個",
+    "onDemand_other": "按需載入 {{count}} 個",
+    "residentBy": "由「{{rules}}」設為常駐",
+    "residentDefault": "不在任何按需名單裡，預設常駐",
+    "onDemandBy": "列在「{{rules}}」的按需名單裡",
+    "toolsUnknown": "暫時讀不到工具清單，只按規則裡寫到的工具推算",
+    "more_one": "還有 {{count}} 個",
+    "more_other": "還有 {{count}} 個"
+  },
+  "because": {
+    "object_kind": "物件 {{value}}",
+    "has_label": "帶 {{value}}",
+    "label": "{{value}}",
+    "rule": "規則 {{value}}",
+    "family": "元件 {{value}}"
+  },
+  "load": {
+    "loading": "正在讀取調查設定",
+    "failed": "調查設定讀取失敗",
+    "retry": "重試"
+  },
+  "tools": {
+    "query_promql": {
+      "name": "查詢指標",
+      "desc": "執行 PromQL，看指標隨時間的變化或某一時刻的值"
+    },
+    "get_metric_capabilities": {
+      "name": "檢視指標口徑",
+      "desc": "寫查詢前確認主機、容器、Pod、程序有哪些指標和標籤"
+    },
+    "query_logql": {
+      "name": "查詢日誌",
+      "desc": "按關鍵字、trace_id 或條件精確查日誌原文"
+    },
+    "log_stats": {
+      "name": "日誌量統計",
+      "desc": "日誌量按級別、服務和時間的分佈"
+    },
+    "log_overview": {
+      "name": "日誌變化概覽",
+      "desc": "故障前後服務及上下游的日誌模板變化"
+    },
+    "log_samples": {
+      "name": "日誌樣本",
+      "desc": "按概覽給出的引用讀取模板原文和 trace_id"
+    },
+    "service_anomalies": {
+      "name": "指標異常起點",
+      "desc": "告警服務及上下游哪項指標先異常"
+    },
+    "trace_error_summary": {
+      "name": "呼叫鏈錯誤彙總",
+      "desc": "故障視窗內呼叫鏈錯在哪、慢在哪，與基線對比"
+    },
+    "get_rca_candidates": {
+      "name": "根因候選",
+      "desc": "合併指標、呼叫鏈和日誌，給出帶證據的根因候選"
+    },
+    "query_traces": {
+      "name": "搜尋呼叫鏈",
+      "desc": "按服務、狀態、耗時找出錯或慢的請求"
+    },
+    "get_trace": {
+      "name": "呼叫鏈詳情",
+      "desc": "一條呼叫鏈的 span 明細"
+    },
+    "get_service_overview": {
+      "name": "服務健康",
+      "desc": "各服務的健康狀態、請求量、錯誤率和延遲"
+    },
+    "query_devices": {
+      "name": "查詢裝置",
+      "desc": "主機是否線上、資源和軟硬體資訊"
+    },
+    "query_incidents": {
+      "name": "查詢事件",
+      "desc": "事件列表，或單個事件的詳情與時間線"
+    },
+    "similar_incidents": {
+      "name": "相似歷史事件",
+      "desc": "人確認過的根因、被否定的結論和復盤案例"
+    },
+    "search_knowledge": {
+      "name": "搜尋知識庫",
+      "desc": "SOP、Runbook、歷史案例和產品手冊"
+    },
+    "read_knowledge": {
+      "name": "閱讀知識庫",
+      "desc": "接著讀命中文件的整節或後續內容"
+    },
+    "find_definition": {
+      "name": "查詢定義",
+      "desc": "函式或類型在程式碼圖譜裡的定義"
+    },
+    "find_references": {
+      "name": "查詢引用",
+      "desc": "符號在哪些程式碼行出現"
+    },
+    "read_code": {
+      "name": "讀取程式碼",
+      "desc": "指定版本、檔案和位置的原始碼"
+    },
+    "search_code": {
+      "name": "搜尋程式碼",
+      "desc": "按原文或正則搜尋程式碼"
+    },
+    "code_calls": {
+      "name": "呼叫關係",
+      "desc": "符號的呼叫方或被調方"
+    },
+    "code_imports": {
+      "name": "依賴關係",
+      "desc": "檔案匯入什麼，或被哪些檔案匯入"
+    },
+    "compare_versions": {
+      "name": "版本對比",
+      "desc": "檔案或模組在兩個版本間的改動"
+    },
+    "repo_versions": {
+      "name": "儲存庫版本",
+      "desc": "在用版本、釋出線和相鄰版本"
+    },
+    "version_commits": {
+      "name": "版本間提交",
+      "desc": "兩個版本之間合入的提交"
+    },
+    "commit_detail": {
+      "name": "提交詳情",
+      "desc": "一個提交的說明、作者、檔案和 diff"
+    },
+    "trace_versions": {
+      "name": "追查引入版本",
+      "desc": "問題由哪個版本引入、在哪個版本修復"
+    },
+    "get_topology": {
+      "name": "查詢拓撲",
+      "desc": "從節點出發按方向、關係和跳數查拓撲"
+    },
+    "query_kube": {
+      "name": "查詢 Kubernetes",
+      "desc": "叢集、節點、工作負載、Pod 的狀態與日誌"
+    },
+    "get_restarts": {
+      "name": "重啟記錄",
+      "desc": "服務、容器、Pod 或程序是否掛過、被拉起過"
+    },
+    "get_host_security": {
+      "name": "主機安全",
+      "desc": "主機的安全、故障、異常和惡意程式隱患"
+    },
+    "propose_action": {
+      "name": "提出處置",
+      "desc": "提交待審批的處置單，批准後由 Edge 執行"
+    },
+    "get_action_status": {
+      "name": "處置結果",
+      "desc": "提出的處置動作的審批與執行結果"
+    },
+    "run_skill_tool": {
+      "name": "執行技能工具",
+      "desc": "執行技能裡宣告的主機工具"
+    },
+    "concurrent_alerts": {
+      "name": "同期告警",
+      "desc": "調查期間同時發生的其他告警"
+    },
+    "load_tools": {
+      "name": "載入工具",
+      "desc": "按名字載入只聲明瞭一行的工具"
+    }
+  }
+}
