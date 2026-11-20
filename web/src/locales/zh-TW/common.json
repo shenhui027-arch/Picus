@@ -11,13 +11,8 @@
   "nav": {
     "label": "主導航",
     "open": "開啟導航",
-    "groups": {
-      "observability": "可觀測",
-      "resources": "資源",
-      "agents": "智慧體",
-      "knowledge": "知識",
-      "daily": "日常"
-    },
+    "collapse": "收起側邊欄",
+    "expand": "展開側邊欄",
     "items": {
       "home": {
         "label": "首頁"

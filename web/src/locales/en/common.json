@@ -11,13 +11,8 @@
   "nav": {
     "label": "Main navigation",
     "open": "Open navigation",
-    "groups": {
-      "observability": "Observability",
-      "resources": "Resources",
-      "agents": "Agents",
-      "knowledge": "Knowledge",
-      "daily": "Operations"
-    },
+    "collapse": "Collapse sidebar",
+    "expand": "Expand sidebar",
     "items": {
       "home": {
         "label": "Home"
