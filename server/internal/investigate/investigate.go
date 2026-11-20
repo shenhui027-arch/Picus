@@ -74,6 +74,9 @@ type Module struct {
 	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
 	siteNotes func(context.Context) string
 	retention time.Duration // how long the process of a finished investigation is kept; see purge.go
+
+	concludedHooks []ConcludedHook
+
 	// An investigation failed by a passing model failure is queued again maxRetries times at most,
 	// first after retryBackoff; see retry.go.
 	maxRetries   int
@@ -610,7 +613,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 				}); err != nil {
 					m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
 				}
-				return nil
+				return m.concluded(saveCtx, tx, reportID)
 			})
 		}
 		var err error

@@ -94,6 +94,10 @@ terminal:
 notifications:
   # 告警恢复后保持稳定多久才标记为已修复。窗口内再次触发会继续累计本轮次数，必须大于 0。
   resolve_stability_window: 10m
+  # 谁给人发告警通知。full（默认，推荐）：Alertmanager 只路由给 picus 接收器，人收到的告警通知（IM、邮件）
+  # 全部由 Picus 发，一个告警一张卡。conclusions_only：保留 Alertmanager 原有的通知渠道，Picus 不再发告警卡片，
+  # 只在调查完成后发结论。两种模式下 Alertmanager 的路由写法见部署文档。
+  mode: full
 
 alerting:
   # Picus 自己检测出的告警（主机安全、异常重启）推给 Alertmanager，经同一个 webhook 回到 Picus，

@@ -244,10 +244,20 @@ type Investigation struct {
 	ImpactSeverity string `yaml:"impact_severity"`
 }
 
-// Notifications controls when recovered alerts are settled.
+// Notifications controls when recovered alerts are settled and which notifications Picus sends.
 type Notifications struct {
 	ResolveStabilityWindow time.Duration `yaml:"resolve_stability_window"`
+	// Mode is NotifyFull (Picus sends every alert card; Alertmanager routes only to Picus) or
+	// NotifyConclusionsOnly (Alertmanager keeps notifying people itself; Picus sends only the
+	// conclusions of its investigations).
+	Mode string `yaml:"mode"`
 }
+
+// The notification modes (notifications.mode).
+const (
+	NotifyFull            = "full"
+	NotifyConclusionsOnly = "conclusions_only"
+)
 
 // Fusion decides which incidents belong to one fault group (package incidents, fusion.go). A new or
 // reopened incident joins the group of the most related incident that is going on or recovered less
@@ -447,7 +457,7 @@ func Defaults() Config {
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
-		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute},
+		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute, Mode: NotifyFull},
 		Alerting:      defaultAlerting(),
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
@@ -708,6 +718,9 @@ func (c *Config) finish() error {
 	}
 	if c.Notifications.ResolveStabilityWindow <= 0 {
 		bad("notifications.resolve_stability_window 应大于 0：%s", c.Notifications.ResolveStabilityWindow)
+	}
+	if c.Notifications.Mode != NotifyFull && c.Notifications.Mode != NotifyConclusionsOnly {
+		bad("notifications.mode 应为 full 或 conclusions_only：%q", c.Notifications.Mode)
 	}
 	if c.Terminal.IdleTimeout <= 0 {
 		bad("terminal.idle_timeout 应大于 0：%s", c.Terminal.IdleTimeout)

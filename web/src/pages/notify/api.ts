@@ -3,7 +3,7 @@ import { api } from '../../lib/api';
 
 export type ChannelKind = 'dingtalk' | 'feishu' | 'wecom' | 'webhook' | 'imbot';
 export type DeliveryStatus = 'pending' | 'retrying' | 'sent' | 'failed';
-export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test' | 'workflow';
+export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test' | 'workflow' | 'conclusion';
 
 export interface Channel {
   id: number;

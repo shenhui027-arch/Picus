@@ -12,7 +12,8 @@
     "reopened": "再次觸發",
     "resolved": "恢復",
     "test": "測試",
-    "workflow": "工作流"
+    "workflow": "工作流",
+    "conclusion": "分析結論"
   },
   "status": {
     "pending": "等待",

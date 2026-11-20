@@ -128,7 +128,7 @@ func (s *Service) Watch(incidentService *incidents.Service) {
 
 // onChange runs inside the incident's transaction: it only writes rows and queues jobs.
 func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
-	if change.Quiet {
+	if change.Quiet || s.cfg.Notifications.Mode == config.NotifyConclusionsOnly {
 		return nil
 	}
 	id := change.Incident.ID

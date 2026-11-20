@@ -12,7 +12,8 @@
     "reopened": "Reopened",
     "resolved": "Resolved",
     "test": "Test",
-    "workflow": "Workflow"
+    "workflow": "Workflow",
+    "conclusion": "Conclusion"
   },
   "status": {
     "pending": "Pending",
