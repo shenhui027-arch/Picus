@@ -212,14 +212,21 @@ describe('layoutHosts', () => {
     }
   });
 
-  it('lines a layer up across the frames of a row, in layer order', () => {
-    const { layout } = sampleHosts();
-    const bands = layout.bands ?? [];
-    for (let i = 1; i < bands.length; i += 1) {
-      const [a, b] = [bands[i - 1], bands[i]];
-      if (a.y + a.height <= b.y) expect(layerOrder.indexOf(a.layer) < layerOrder.indexOf(b.layer) || b.y > a.y + a.height + 40).toBe(true);
+  it('gives every frame its own bands, in layer order, each holding its layer’s nodes and no more room', () => {
+    const { view, layout } = sampleHosts();
+    const layerOf = new Map(view.items.map(item => [item.key, item.layer]));
+    for (const frame of layout.frames ?? []) {
+      const order = frame.bands.map(band => layerOrder.indexOf(band.layer));
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      for (const band of frame.bands) {
+        const inside = view.items.filter(item => item.region === frame.key && layerOf.get(item.key) === band.layer);
+        expect(band.count).toBe(inside.length);
+        const bottoms = inside.map(item => at_(layout, item.key).y + NODE_H - frame.y);
+        for (const item of inside) expect(at_(layout, item.key).y - frame.y).toBeGreaterThanOrEqual(band.y);
+        // The band ends just below its last row.
+        expect(band.y + band.height - Math.max(...bottoms)).toBeLessThan(24);
+      }
     }
-    expect(new Set(bands.map(band => band.layer))).toEqual(new Set(layerOrder));
   });
 
   it('sends calls inside a frame downwards', () => {

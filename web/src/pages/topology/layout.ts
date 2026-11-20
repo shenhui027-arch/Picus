@@ -53,9 +53,8 @@ export interface Layout {
   labels: { layer: Layer; x: number; y: number }[];
   /** Call flow only: each edge as the points it passes through, from its source to its target. */
   routes?: Map<string, Placed[]>;
-  /** Layered view only: the machines' frames, the layer bands across them, each line's path, and how far the drawing reaches. */
+  /** Layered view only: the machines' frames (with their layers' bands), each line's path, and how far the drawing reaches. */
   frames?: Frame[];
-  bands?: Band[];
   paths?: Map<string, EdgePath>;
   extent?: { left: number; right: number; bottom: number };
 }
@@ -80,18 +79,18 @@ const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const byKindName = (a: LayoutItem, b: LayoutItem) => (a.kind === b.kind ? compare(a.name, b.name) || compare(a.key, b.key) : compare(a.kind, b.kind));
 const itemOrder = (a: LayoutItem, b: LayoutItem) => layerIndex(a) - layerIndex(b) || byKindName(a, b);
 
-/** The layered view: one frame per machine, side by side, its contents in bands every frame shares. */
-const HCOL = NODE_W + 24;
-const HROW = NODE_H + 24;
-const BOX_PAD = 22;
+/** The layered view: one frame per machine, its contents in a band per layer. */
+const HCOL = NODE_W + 22;
+const HROW = NODE_H + 22;
+const BOX_PAD = 18;
 /** The frame's header, where the machine's name sits. */
-export const BOX_HEAD = 44;
+export const BOX_HEAD = 48;
 /** Between two frames: the room bundles cross. */
-const BOX_GAP = 112;
-const LANE_PAD = 14;
-const LANE_GAP = 10;
-/** Room left of the first frame for the band names. */
-export const BAND_LABEL = 168;
+const BOX_GAP = 104;
+/** A band's top, where its layer's name sits, and its bottom. */
+export const LANE_TOP = 30;
+const LANE_BOTTOM = 14;
+const LANE_GAP = 8;
 /** Looking at one machine: the chips of the others, in a strip above its frame. */
 export const PEER_W = NODE_W;
 export const PEER_H = 44;
@@ -135,14 +134,14 @@ export interface Frame {
   y: number;
   width: number;
   height: number;
+  /** Its layers' bands, top to bottom, from the frame's top. */
+  bands: Band[];
 }
 
-/** A layer's band across one row of frames, and how many nodes it holds. */
+/** A layer's band in one frame, and how many nodes it holds. */
 export interface Band {
   layer: Layer;
-  x: number;
   y: number;
-  width: number;
   height: number;
   count: number;
 }
@@ -474,20 +473,32 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
     arranged.set(key, arrangeRegion(members, inside.get(key) ?? [], pull, linked, cols));
   }
 
-  // Frames wrap into rows, so the drawing keeps about the canvas's proportions (`aspect`) instead of running
-  // off to one side: as many rows as the total width needs, the frames split over them in order so
-  // that the widest row is as narrow as it can be.
-  const sizes = columns.map(key => {
-    const { width, rows } = arranged.get(key)!;
-    let height = BOX_HEAD + 6 + BOX_PAD;
-    for (const count of rows.values()) if (count) height += 2 * LANE_PAD + count * NODE_H + (count - 1) * (HROW - NODE_H) + LANE_GAP;
-    return { width: Math.max(width, NODE_W) + 2 * BOX_PAD, height };
+  // Each frame's own bands, as tall as its own rows: a frame with two services in a layer gives
+  // that layer the room of two services, whatever the frame beside it holds.
+  const shapes = columns.map(key => {
+    const { width, rows, place } = arranged.get(key)!;
+    const bands: Band[] = [];
+    let top = BOX_HEAD;
+    for (const layer of layerOrder) {
+      const lines = rows.get(layer) ?? 0;
+      if (!lines) continue;
+      const height = LANE_TOP + lines * NODE_H + (lines - 1) * (HROW - NODE_H) + LANE_BOTTOM;
+      const count = [...place.values()].filter(spot => spot.layer === layer).length;
+      bands.push({ layer, y: top, height, count });
+      top += height + LANE_GAP;
+    }
+    // An empty frame is a header only, wide enough for the machine's name.
+    return { width: Math.max(width, bands.length ? NODE_W : NODE_W + 60) + 2 * BOX_PAD, height: Math.max(BOX_HEAD + 8, top - LANE_GAP + BOX_PAD - 4), bands };
   });
-  const area = sizes.reduce((sum, size) => sum + (size.width + BOX_GAP) * (size.height + FRAME_ROW_GAP), 0);
-  const total = sizes.reduce((sum, size) => sum + size.width, 0) + BOX_GAP * Math.max(0, sizes.length - 1);
-  const target = Math.max(...sizes.map(size => size.width), Math.sqrt(area * aspect));
-  const rowCount = Math.max(1, Math.min(sizes.length, Math.round(total / target)));
-  const rowsOfFrames = splitRows(sizes.map(size => size.width), rowCount, BOX_GAP);
+
+  // Frames wrap into rows, so the drawing keeps about the canvas's proportions (`aspect`) instead of
+  // running off to one side: as many rows as the total width needs, the frames split over them in
+  // order so that the widest row is as narrow as it can be.
+  const area = shapes.reduce((sum, size) => sum + (size.width + BOX_GAP) * (size.height + FRAME_ROW_GAP), 0);
+  const total = shapes.reduce((sum, size) => sum + size.width, 0) + BOX_GAP * Math.max(0, shapes.length - 1);
+  const target = Math.max(...shapes.map(size => size.width), Math.sqrt(area * aspect));
+  const rowCount = Math.max(1, Math.min(shapes.length, Math.round(total / target)));
+  const rowsOfFrames = splitRows(shapes.map(size => size.width), rowCount, BOX_GAP);
   const rowOf = new Map<string, number>();
   rowsOfFrames.forEach((list, row) => list.forEach(index => rowOf.set(columns[index], row)));
   for (const key of peers) rowOf.set(key, 0);
@@ -497,40 +508,23 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
     return rowOf.get(ra) === rowOf.get(rb) && Math.abs((column.get(ra) ?? 0) - (column.get(rb) ?? 0)) === 1;
   };
 
-  // Each row: its frames side by side, its bands as tall as its tallest frame needs.
-  interface Row { top: number; height: number; bands: Map<Layer, Band>; right: number; frames: string[] }
-  const rows: Row[] = rowsOfFrames.map(list => {
-    const keys = list.map(index => columns[index]);
-    const bandsHere = new Map<Layer, Band>();
-    let top = BOX_HEAD + 6;
-    for (const layer of layerOrder) {
-      const lines = Math.max(0, ...keys.map(key => arranged.get(key)!.rows.get(layer) ?? 0));
-      if (!lines) continue;
-      const height = 2 * LANE_PAD + lines * NODE_H + (lines - 1) * (HROW - NODE_H);
-      const count = keys.reduce((sum, key) => sum + [...arranged.get(key)!.place.values()].filter(spot => spot.layer === layer).length, 0);
-      bandsHere.set(layer, { layer, x: 0, y: top, width: 0, height, count });
-      top += height + LANE_GAP;
-    }
-    return { top: 0, height: top - LANE_GAP, bands: bandsHere, right: 0, frames: keys };
-  });
-
   // Across first (x only): where each frame and node sits in its row.
+  interface Row { top: number; right: number; frames: string[] }
+  const rows: Row[] = rowsOfFrames.map(list => ({ top: 0, right: 0, frames: list.map(index => columns[index]) }));
   const local = new Map<string, Placed>();
   const frames: Frame[] = [];
   for (const row of rows) {
     let left = 0;
     for (const key of row.frames) {
       const { place } = arranged.get(key)!;
-      const size = sizes[columns.indexOf(key)];
-      let bottom = BOX_HEAD + 10;
+      const shape = shapes[columns.indexOf(key)];
+      const bandOf = new Map(shape.bands.map(band => [band.layer, band]));
       for (const [item, spot] of place) {
-        const band = row.bands.get(spot.layer)!;
-        const at = { x: left + BOX_PAD + spot.x, y: band.y + LANE_PAD + spot.row * HROW };
-        local.set(item, at);
-        bottom = Math.max(bottom, at.y + NODE_H + BOX_PAD);
+        const band = bandOf.get(spot.layer)!;
+        local.set(item, { x: left + BOX_PAD + spot.x, y: band.y + LANE_TOP + spot.row * HROW });
       }
-      frames.push({ key, x: left, y: 0, width: size.width, height: bottom });
-      left += size.width + BOX_GAP;
+      frames.push({ key, x: left, y: 0, width: shape.width, height: shape.height, bands: shape.bands });
+      left += shape.width + BOX_GAP;
     }
     row.right = left - BOX_GAP;
   }
@@ -609,8 +603,6 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   const positions = new Map<string, Placed>();
   for (const [key, at] of local) positions.set(key, { x: at.x, y: at.y + rows[rowOfKey(key)].top });
   for (const frame of frames) frame.y = rows[rowOf.get(frame.key) ?? 0].top;
-  const bands: Band[] = [];
-  for (const row of rows) for (const band of row.bands.values()) bands.push({ ...band, x: -BAND_LABEL, y: band.y + row.top, width: row.right + 32 + BAND_LABEL });
   const middle = (key: string) => {
     const at = positions.get(key);
     if (at) return at.y + NODE_H / 2;
@@ -794,7 +786,7 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   }
 
   const right = Math.max(NODE_W, ...rows.map(row => row.right));
-  return { positions, labels: [], frames, bands, paths, extent: { left: -BAND_LABEL, right: right + 32, bottom: top } };
+  return { positions, labels: [], frames, paths, extent: { left: 0, right, bottom: top } };
 }
 
 /**

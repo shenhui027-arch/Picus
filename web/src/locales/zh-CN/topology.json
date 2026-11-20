@@ -26,7 +26,9 @@
     "all": "看全部主机",
     "shared": "不在单台主机上",
     "links_one": "{{count}} 条连接",
-    "links_other": "{{count}} 条连接"
+    "links_other": "{{count}} 条连接",
+    "nodes_one": "{{count}} 个节点",
+    "nodes_other": "{{count}} 个节点"
   },
   "filter": {
     "application": "业务系统",
@@ -134,7 +136,15 @@
     "job": "Job",
     "cronjob": "CronJob",
     "kafka-cluster": "Kafka 集群",
-    "prometheus": "Prometheus"
+    "prometheus": "Prometheus",
+    "starrocks": "StarRocks",
+    "doris": "Doris",
+    "dolphinscheduler": "DolphinScheduler",
+    "hdfs": "HDFS",
+    "flink": "Flink",
+    "valkey": "Valkey",
+    "envoy": "Envoy",
+    "redis-sentinel": "Redis Sentinel"
   },
   "node": {
     "subtitle": "{{type}} · {{reason}}",

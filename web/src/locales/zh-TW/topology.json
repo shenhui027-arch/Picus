@@ -26,7 +26,9 @@
     "all": "看全部主機",
     "shared": "不在單台主機上",
     "links_one": "{{count}} 條連線",
-    "links_other": "{{count}} 條連線"
+    "links_other": "{{count}} 條連線",
+    "nodes_one": "{{count}} 個節點",
+    "nodes_other": "{{count}} 個節點"
   },
   "filter": {
     "application": "業務系統",
@@ -134,7 +136,15 @@
     "job": "Job",
     "cronjob": "CronJob",
     "kafka-cluster": "Kafka 叢集",
-    "prometheus": "Prometheus"
+    "prometheus": "Prometheus",
+    "starrocks": "StarRocks",
+    "doris": "Doris",
+    "dolphinscheduler": "DolphinScheduler",
+    "hdfs": "HDFS",
+    "flink": "Flink",
+    "valkey": "Valkey",
+    "envoy": "Envoy",
+    "redis-sentinel": "Redis Sentinel"
   },
   "node": {
     "subtitle": "{{type}} · {{reason}}",

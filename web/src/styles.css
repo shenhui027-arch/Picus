@@ -94,11 +94,14 @@
   --color-topo-net-bg: #27272a;
   --color-topo-net-line: #71717a;
   --color-topo-net-fg: #e4e4e7;
-  /* The canvas itself: a node's card and its border, a layer's band, a machine's dashed frame. */
-  --color-topo-card: #15151c;
-  --color-topo-card-line: #2a2a35;
-  --color-topo-band: #0f0f15;
-  --color-topo-box-line: #3a3a4a;
+  /* The canvas itself: a node's card and its border; a machine's frame (a step lighter than the
+     canvas), its dashed outline and that outline under the pointer; a layer's band inside a frame. */
+  --color-topo-card: #191921;
+  --color-topo-card-line: #2e2e3a;
+  --color-topo-frame: #111117;
+  --color-topo-box-line: #545469;
+  --color-topo-box-hover: #6e6e86;
+  --color-topo-band: #15151c;
   /* Lines: traffic (cool, a step brighter than the canvas) and the dots that drift along it while
      it is live; what runs where (background); a network cable. Waiting, affected and broken use
      warn and bad. */

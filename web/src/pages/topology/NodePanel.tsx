@@ -1,10 +1,11 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
+import { X } from 'lucide-react';
 import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, toast } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
@@ -307,8 +308,8 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
   );
 }
 
-/** With nothing selected: how discovery is doing. */
-function Overview({ isAdmin }: { isAdmin: boolean }) {
+/** How discovery is doing (behind the page's "last scan" line). */
+export function DiscoveryOverview({ isAdmin }: { isAdmin: boolean }) {
   const { t } = useTranslation(['topology', 'telemetry']);
   const discovery = useDiscovery();
   const timezone = useTimezone();
@@ -337,7 +338,6 @@ interface PanelProps {
   boxSelected: TopoNode[];
   onClearBox: () => void;
   canOperate: boolean;
-  isAdmin: boolean;
   onSelect: (id: number | null) => void;
   onLocate: Locate;
   /** The layered view: look at one machine alone (null: all again). */
@@ -345,19 +345,50 @@ interface PanelProps {
   scopedHost?: number | null;
 }
 
-/** The right-hand panel: the selected node, a box selection, or an overview. */
-export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, isAdmin, onSelect, onLocate, onScopeHost, scopedHost = null }: PanelProps) {
+/**
+ * The detail panel: the selected node or a box selection. With neither it is out of the way; on a
+ * wide screen it slides in over the canvas's right edge (the canvas keeps its width, so nothing
+ * is laid out again), on a narrow one it sits below the canvas.
+ */
+export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, onSelect, onLocate, onScopeHost, scopedHost = null }: PanelProps) {
   const { t } = useTranslation('topology');
-  const detail = useNodeDetail(selectedId);
-  // The content fades in whenever the panel switches between overview, a node and a box selection.
-  const mode = selectedId !== null ? `node-${selectedId}-${detail.data ? 'ready' : 'waiting'}` : boxSelected.length > 0 ? 'box' : 'overview';
+  // While the panel slides out, it keeps showing what it showed.
+  const [leaving, setLeaving] = useState<{ id: number | null; box: TopoNode[] } | null>(null);
+  const last = useRef<{ id: number | null; box: TopoNode[] }>({ id: selectedId, box: boxSelected });
+  const open = selectedId !== null || boxSelected.length > 0;
+  useEffect(() => {
+    if (open) {
+      last.current = { id: selectedId, box: boxSelected };
+      setLeaving(null);
+      return;
+    }
+    if (last.current.id === null && last.current.box.length === 0) return;
+    setLeaving(last.current);
+    last.current = { id: null, box: [] };
+    const timer = window.setTimeout(() => setLeaving(null), 260);
+    return () => window.clearTimeout(timer);
+  }, [open, selectedId, boxSelected]);
+  const shownId = open ? selectedId : (leaving?.id ?? null);
+  const shownBox = open ? boxSelected : (leaving?.box ?? []);
+  const detail = useNodeDetail(shownId);
+  // The content fades in whenever the panel switches between a node and a box selection.
+  const mode = shownId !== null ? `node-${shownId}-${detail.data ? 'ready' : 'waiting'}` : 'box';
+  const close = () => (selectedId !== null ? onSelect(null) : onClearBox());
   return (
-    <aside aria-label={t('panel.label')} className="w-full shrink-0 border-t border-panel-2 bg-sidebar lg:w-[320px] lg:overflow-y-auto lg:border-l lg:border-t-0">
+    <aside
+      aria-label={t('panel.label')}
+      aria-hidden={!open}
+      className={`topo-panel w-full shrink-0 border-t border-panel-2 bg-sidebar lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:w-[340px] lg:overflow-y-auto lg:border-l lg:border-t-0 ${open ? 'topo-panel-open' : 'max-lg:hidden'}`}
+    >
+      {(shownId !== null || shownBox.length > 0) && (
+        <button type="button" aria-label={t('panel.deselect')} onClick={close} className="motion-fast absolute right-3 top-3 z-10 grid size-7 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg">
+          <X size={15} aria-hidden />
+        </button>
+      )}
       <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
-        {selectedId === null && boxSelected.length > 0 && <Selection nodes={boxSelected} onSelect={onSelect} onClear={onClearBox} />}
-        {selectedId === null && boxSelected.length === 0 && <Overview isAdmin={isAdmin} />}
-        {selectedId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
-        {selectedId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
+        {shownId === null && shownBox.length > 0 && <Selection nodes={shownBox} onSelect={onSelect} onClear={onClearBox} />}
+        {shownId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
+        {shownId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
           <EmptyState title={t('panel.gone')} action={<Button onClick={() => onSelect(null)}>{t('panel.deselect')}</Button>} />
         ) : (
           <EmptyState
@@ -368,7 +399,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
             {detail.error.message}
           </EmptyState>
         ))}
-        {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} />}
+        {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} />}
       </div>
     </aside>
   );

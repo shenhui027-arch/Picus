@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
+import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
 import { homes } from './hosts';
@@ -11,7 +11,7 @@ import { TopologyCanvas } from './Canvas';
 import { codeText, formatAge, siteTime, warningDetail } from './format';
 import { goneState, kindLayer, layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
-import { NodePanel } from './NodePanel';
+import { DiscoveryOverview, NodePanel } from './NodePanel';
 import { OfflinePanel } from './OfflinePanel';
 import { RestartMarks } from '../restarts/RestartMark';
 import { viewGraph, viewShows, type ViewMode } from './view';
@@ -290,11 +290,19 @@ export function TopologyPage() {
     });
   };
 
+  // The last scan, and behind it how each source of discovery is doing (once the side panel's overview).
   const discoveryLine = data && (
     <span className="whitespace-nowrap text-[13px] text-muted">
-      {data.discovery.last_finished_at
-        ? <span title={siteTime(data.discovery.last_finished_at, timezone)}>{t('page.lastScan', { age: formatAge(data.discovery.last_finished_at, data.now) })}</span>
-        : t('page.neverScanned')}
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" title={data.discovery.last_finished_at ? siteTime(data.discovery.last_finished_at, timezone) : undefined} className="motion-fast rounded-md px-1 py-0.5 transition-colors hover:bg-panel-2 hover:text-fg">
+            {data.discovery.last_finished_at ? t('page.lastScan', { age: formatAge(data.discovery.last_finished_at, data.now) }) : t('page.neverScanned')}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-80">
+          <DiscoveryOverview isAdmin={isAdmin} />
+        </PopoverContent>
+      </Popover>
       {data.discovery.unmanaged > 0 && (
         <> · <button type="button" onClick={showUnmanaged} className="text-accent-fg hover:text-accent-text hover:underline">{t('page.unmanaged', { count: data.discovery.unmanaged })}</button></>
       )}
@@ -408,7 +416,7 @@ export function TopologyPage() {
         </div>
       </header>
 
-      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+      <div className="relative flex flex-1 flex-col lg:min-h-0 lg:flex-row">
         <section aria-label={t('canvas.label')} className={`flex min-w-0 flex-1 flex-col ${hasCanvas ? 'min-h-[420px] lg:min-h-0' : ''}`}>
           {data && (graph.isError || warnings.length > 0 || incidentUnmatched) && (
             <div className="flex flex-col gap-2 px-7 pt-3">
@@ -480,7 +488,7 @@ export function TopologyPage() {
             )}
           </div>
         </section>
-        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} isAdmin={isAdmin} onSelect={select} onLocate={locateNode} onScopeHost={mode === 'infra' ? scopeHost : undefined} scopedHost={hostScope} />
+        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} onSelect={select} onLocate={locateNode} onScopeHost={mode === 'infra' ? scopeHost : undefined} scopedHost={hostScope} />
       </div>
 
       <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => locateNode(node.id, { kind: node.kind })} />

@@ -1,8 +1,9 @@
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
+import { useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
-  Background, BackgroundVariant, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useViewport,
+  Background, BackgroundVariant, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore,
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
@@ -10,12 +11,13 @@ import { ChevronDown, ChevronRight, CircleHelp, Focus, Globe, Search, Server, Sl
 import { Tooltip } from '../../ui';
 import { NodeMarks, RestartMark } from '../restarts/RestartMark';
 import './topology.css';
-import type { Impact, Layer, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
+import { api } from '../../lib/api';
+import type { Impact, Layer, NodeDetail, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
 import { formatAge, listText, subtitleOf, typeName } from './format';
 import { buildHostView, type BundleMember, type HostBox } from './hosts';
 import { iconOf, layerAccent } from './icons';
 import { goneState, layerOrder, severity } from './labels';
-import { columnsFor, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, PEER_W, routePath, SHARED, type Band, type HostLink, type Layout, type Placed } from './layout';
+import { columnsFor, LANE_TOP, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, PEER_W, routePath, SHARED, type Band, type HostLink, type Layout, type Placed } from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
 import { buildView, type DrawnEdge, type ViewMode } from './view';
 
@@ -34,17 +36,19 @@ type Motion = {
   enter?: boolean;
   exit?: boolean;
 };
-/** `now` is the server clock the node's relative times are measured against; `label` is the name as drawn (without its machine, inside that machine's frame). */
-type TopoNodeData = Motion & { node: TopoNode; now: string; label?: string };
+/**
+ * `now` is the server clock the node's relative times are measured against. Inside its machine's
+ * frame a node is drawn by `label` (its name without the machine) and its port goes to the second line.
+ */
+type TopoNodeData = Motion & { node: TopoNode; now: string; label?: string; port?: string };
 type GroupData = Motion & { layer: Layer; count: number; abnormal: number; status: NodeStatus };
 type LabelData = { layer: Layer; collapsed: boolean };
-type BandData = { layer: Layer };
-/** A machine's frame, or (no `host`) the region of what runs on no single machine. */
-type BoxData = { host?: TopoNode; status: NodeStatus; count: number; focused: boolean; alone?: boolean };
+/** A machine's frame, or (no `host`) the region of what runs on no single machine; `bands` are its layers. */
+type BoxData = { host?: TopoNode; address?: string; status: NodeStatus; count: number; focused: boolean; alone?: boolean; bands: Band[]; collapsed: string };
 type PeerData = { host: TopoNode; status: NodeStatus; links: number };
 type FlowNode =
   | Node<TopoNodeData, 'topo'> | Node<GroupData, 'group'> | Node<LabelData, 'layer'>
-  | Node<BandData, 'band'> | Node<BoxData, 'box'> | Node<PeerData, 'peer'>;
+  | Node<BoxData, 'box'> | Node<PeerData, 'peer'>;
 
 const layerOf = (node: FlowNode): Layer | null => (node.type === 'topo' ? node.data.node.layer : node.type === 'group' || node.type === 'layer' ? node.data.layer : null);
 
@@ -122,7 +126,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
   // Presence (gone, unknown) speaks louder than an older server's stale flag; health comes on top of either.
   const state = node.presence?.state ?? (node.stale ? 'disconnected' : 'online');
   const rest = node.status === 'offline' ? 'topo-rest-offline' : '';
-  const subtitle = subtitleOf(node);
+  const subtitle = subtitleOf(node, data.port);
   const presence = presenceLine(node, now, t);
   const gone = goneState(state);
   const Icon = iconOf(node.kind, node.subtype);
@@ -139,8 +143,8 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
         <span aria-hidden className="topo-bar" />
         <span aria-hidden className="topo-icon"><Icon size={15} strokeWidth={1.9} /></span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium leading-[18px] text-fg">{data.label ?? node.name}</span>
-          <span className="block truncate text-[11px] leading-4 text-dim">{subtitle}</span>
+          <span className="topo-name block truncate font-medium text-fg">{data.label ?? node.name}</span>
+          <span className="topo-sub block truncate text-[11px] leading-4 text-dim">{subtitle}</span>
         </span>
         {!gone && <StatusDot status={node.status} className="absolute right-2 top-2" />}
         {state !== 'online' ? (
@@ -185,8 +189,8 @@ const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<Group
       >
         <span aria-hidden className="topo-bar" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-semibold leading-[18px] text-fg">{t('group.summary', { layer, count: data.count })}</span>
-          {data.abnormal > 0 && <span className="block truncate text-[11px] leading-4 text-dim">{t('group.abnormal', { count: data.abnormal })}</span>}
+          <span className="topo-name block truncate font-semibold text-fg">{t('group.summary', { layer, count: data.count })}</span>
+          {data.abnormal > 0 && <span className="topo-sub block truncate text-[11px] leading-4 text-dim">{t('group.abnormal', { count: data.abnormal })}</span>}
         </span>
         <StatusDot status={data.status} />
       </button>
@@ -213,27 +217,44 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
   );
 });
 
-/** A layer's band across every frame: only a tint; its name floats at the left edge of the view (BandLabels). */
-const BandView = memo(function BandView({ data }: NodeProps<Node<BandData, 'band'>>) {
-  return <span aria-hidden className={`topo-band block h-full w-full ${layerAccent[data.layer]}`} />;
-});
-
 /**
- * A machine's frame: a dashed outline around what runs on it, its name in the header. The header
- * selects the machine; the button beside it opens this machine alone (or, alone already, all again).
+ * A machine's frame: a dashed outline around what runs on it, its layers' bands inside, its name,
+ * address and size in the header. The header selects the machine; the button beside it opens this
+ * machine alone (or, alone already, all of them again). A band's name collapses or expands its layer.
  */
 const BoxView = memo(function BoxView({ data }: NodeProps<Node<BoxData, 'box'>>) {
   const { t } = useTranslation('topology');
-  const { onSelect, onScopeHost } = useContext(CanvasContext);
+  const { onSelect, onScopeHost, onToggleLayer } = useContext(CanvasContext);
   const { host } = data;
+  const bands = data.bands.map(band => {
+    const name = t(`layer.${band.layer}`);
+    const folded = data.collapsed.split(',').includes(band.layer);
+    return (
+      <div key={band.layer} className={`topo-lane ${layerAccent[band.layer]}`} style={{ top: band.y, height: band.height }}>
+        <button
+          type="button"
+          aria-expanded={!folded}
+          title={t(folded ? 'group.expand' : 'group.collapse', { layer: name })}
+          onClick={() => onToggleLayer(band.layer)}
+          className="topo-lane-label motion-fast pointer-events-auto"
+          style={{ height: LANE_TOP - 6 }}
+        >
+          <span aria-hidden className="topo-lane-dot" />{name}<span className="tabular-nums opacity-60">{band.count}</span>
+        </button>
+      </div>
+    );
+  });
   // With no machine on the canvas (a filter left them out) the region needs no name: it is everything.
-  if (!host && data.alone) return <div className="h-full w-full" />;
   if (!host) {
     return (
       <div className="topo-frame topo-frame-shared h-full w-full">
-        <span className="flex h-11 items-center gap-2 px-4 text-[12px] font-medium text-dim">
-          <Globe size={14} strokeWidth={1.8} aria-hidden />{t('host.shared')}<span className="tabular-nums opacity-70">{data.count}</span>
-        </span>
+        {bands}
+        {!data.alone && (
+          <span className="topo-head-row text-dim">
+            <Globe aria-hidden className="topo-head-icon" />
+            <span className="topo-head-text font-medium">{t('host.shared')}</span>
+          </span>
+        )}
       </div>
     );
   }
@@ -243,16 +264,18 @@ const BoxView = memo(function BoxView({ data }: NodeProps<Node<BoxData, 'box'>>)
   return (
     <div className={`topo-frame h-full w-full ${gone ? 'topo-frame-gone' : ''} ${data.status === 'bad' ? 'topo-frame-bad' : ''}`}>
       <Handles />
-      <span className="flex h-11 items-center gap-1 px-2.5">
+      {bands}
+      <span className="topo-head-row">
         <button
           type="button"
           onClick={() => onSelect(host.id)}
-          title={[host.name, subtitleOf(host)].filter(Boolean).join('\n')}
-          className="topo-node topo-head motion-fast pointer-events-auto flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-panel-2"
+          title={[host.name, data.address, subtitleOf(host)].filter(Boolean).join('\n')}
+          className="topo-node topo-head motion-fast pointer-events-auto flex min-w-0 items-center rounded-md text-left transition-colors hover:bg-panel-2"
         >
-          <Server size={15} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
-          <span className="truncate text-[13px] font-semibold text-fg">{host.name}</span>
-          <span className="shrink-0 text-xs tabular-nums text-dim">{data.count}</span>
+          <Server aria-hidden className="topo-head-icon text-muted" />
+          <span className="topo-head-text min-w-[3em] truncate font-semibold text-fg">{host.name}</span>
+          {data.address && data.address !== host.name && <span className="topo-head-meta shrink-0 tabular-nums text-muted">{data.address}</span>}
+          {data.count > 0 && <span className="topo-head-meta shrink-0 tabular-nums text-dim">{t('host.nodes', { count: data.count })}</span>}
           {!gone && <StatusDot status={data.status} />}
         </button>
         <span className="flex-1" />
@@ -261,9 +284,9 @@ const BoxView = memo(function BoxView({ data }: NodeProps<Node<BoxData, 'box'>>)
             type="button"
             aria-label={label}
             onClick={() => onScopeHost(data.focused ? null : host.id)}
-            className="topo-focus motion-fast pointer-events-auto grid size-7 shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg"
+            className="topo-focus motion-fast pointer-events-auto grid shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg"
           >
-            {data.focused ? <X size={14} aria-hidden /> : <Focus size={14} aria-hidden />}
+            {data.focused ? <X aria-hidden className="topo-head-icon" /> : <Focus aria-hidden className="topo-head-icon" />}
           </button>
         </Tooltip>
       </span>
@@ -286,8 +309,8 @@ const PeerView = memo(function PeerView({ data }: NodeProps<Node<PeerData, 'peer
       >
         <Server size={15} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium leading-[18px] text-fg">{data.host.name}</span>
-          <span className="block truncate text-[11px] leading-4 text-dim">{t('host.links', { count: data.links })}</span>
+          <span className="topo-name block truncate font-medium text-fg">{data.host.name}</span>
+          <span className="topo-sub block truncate text-[11px] leading-4 text-dim">{t('host.links', { count: data.links })}</span>
         </span>
         {!gone && <StatusDot status={data.status} />}
       </button>
@@ -295,7 +318,7 @@ const PeerView = memo(function PeerView({ data }: NodeProps<Node<PeerData, 'peer
   );
 });
 
-const nodeTypes = { topo: TopoNodeView, group: GroupNodeView, layer: LayerLabel, band: BandView, box: BoxView, peer: PeerView };
+const nodeTypes = { topo: TopoNodeView, group: GroupNodeView, layer: LayerLabel, box: BoxView, peer: PeerView };
 
 /** An edge on a path the layout made, ending in an arrowhead; a bundle shows its count, and live traffic a few moving dots. */
 type RouteData = { line: string; arrow: string; count?: number; mid?: Placed; live?: 'forward' | 'backward'; width?: number };
@@ -311,8 +334,11 @@ const RouteEdge = memo(function RouteEdge({ data }: EdgeProps<Edge<RouteData, 'r
       {data.arrow && <path d={data.arrow} className="topo-arrow" />}
       {data.count !== undefined && data.count > 1 && data.mid && (
         <g className="topo-count" transform={`translate(${data.mid.x},${data.mid.y})`}>
-          <rect x={-(7 + digits * 3.2)} y={-8} width={14 + digits * 6.4} height={16} rx={8} />
-          <text textAnchor="middle" dominantBaseline="central">{data.count}</text>
+          {/* Kept a readable size on screen whatever the zoom (topology.css). */}
+          <g className="topo-count-body">
+            <rect x={-(8 + digits * 3.4)} y={-9} width={16 + digits * 6.8} height={18} rx={9} />
+            <text textAnchor="middle" dominantBaseline="central">{data.count}</text>
+          </g>
         </g>
       )}
     </>
@@ -324,9 +350,43 @@ const edgeTypes = { route: RouteEdge };
 /** Nodes stack above every edge, the highlighted ones included (those reach z-index 2 among the edges); frames and bands lie below them all. */
 const nodeZ = 5;
 
-// The fitted graph keeps clear of what floats over the canvas: the search box and help on top, the
-// zoom buttons and legend at the bottom.
-const fitOptions = { padding: { top: '64px', bottom: '64px', left: '24px', right: '24px' }, maxZoom: 1 } as const;
+/**
+ * Fitting the view: the whole drawing when that keeps names readable, otherwise this zoom from the
+ * top left (the rest is a pan away, and the minimap shows it). Either way the drawing starts at the
+ * top, clear of the search box, never floating in the middle of empty space.
+ */
+const minFitZoom = 0.55;
+const fitPadding = { top: 60, bottom: 56, left: 24, right: 24 };
+
+/** Fits the drawing into the canvas (see minFitZoom); false while React Flow has no nodes yet. */
+function fitDrawing(flow: ReturnType<typeof useReactFlow<FlowNode, Edge>>, element: HTMLElement | null, options: { duration?: number } = {}): boolean {
+  const nodes = flow.getNodes();
+  if (!element || nodes.length === 0) return false;
+  const bounds = flow.getNodesBounds(nodes);
+  const width = element.clientWidth - fitPadding.left - fitPadding.right;
+  const height = element.clientHeight - fitPadding.top - fitPadding.bottom;
+  if (width <= 0 || height <= 0 || bounds.width <= 0) return false;
+  const zoom = Math.min(1, Math.max(minFitZoom, Math.min(width / bounds.width, height / bounds.height)));
+  const x = bounds.width * zoom <= width ? fitPadding.left + (width - bounds.width * zoom) / 2 - bounds.x * zoom : fitPadding.left - bounds.x * zoom;
+  void flow.setViewport({ x, y: fitPadding.top - bounds.y * zoom, zoom }, options);
+  return true;
+}
+
+/**
+ * Semantic zoom: below a readable zoom a card keeps its name at a readable size on screen and drops
+ * its second line, and frame headers and band names grow the same way. It writes two values on the
+ * canvas element (no node re-renders), in steps, so a zoom gesture restyles the canvas a few times only.
+ */
+function ZoomScale({ target }: { target: RefObject<HTMLDivElement | null> }) {
+  const zoom = useStore(state => Math.round(state.transform[2] * 20) / 20);
+  useLayoutEffect(() => {
+    const element = target.current;
+    if (!element) return;
+    element.style.setProperty('--topo-inv', Math.min(1.9, Math.max(1, 0.85 / zoom)).toFixed(3));
+    element.classList.toggle('topo-far', zoom < 0.75);
+  }, [zoom, target]);
+  return null;
+}
 
 /** Above this many traffic lines, none carries the moving dots: the canvas stays light on a big graph. */
 const maxLiveEdges = 160;
@@ -429,6 +489,57 @@ function planRelayout(previous: Shown, next: Layout, nextFold: Map<string, strin
 /** `[data-id="…"]` for a list of React Flow ids, ready to go inside `:is(...)`. */
 const byIds = (ids: Iterable<string>) => [...ids].map(id => `[data-id="${CSS.escape(id)}"]`).join(',');
 
+/** How wide the detail panel is where it floats over the canvas (TopologyPage). */
+const panelWidth = 340;
+
+/** The hosts' addresses, from their details (the graph does not carry them); read once in a while, not polled. */
+function useHostAddresses(ids: number[]): Map<number, string> {
+  const results = useQueries({
+    queries: ids.slice(0, 40).map(id => ({
+      queryKey: ['topology', 'host-address', id],
+      queryFn: () => api<NodeDetail>(`/topology/nodes/${id}`),
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+  });
+  const key = results.map(result => (typeof result.data?.node.attrs?.address === 'string' ? result.data.node.attrs.address : '')).join('|');
+  return useMemo(() => {
+    const map = new Map<number, string>();
+    key.split('|').forEach((address, index) => { if (address && ids[index] !== undefined) map.set(ids[index], address); });
+    return map;
+    // `key` stands for the results.
+  }, [key, ids.join(',')]);
+}
+
+const instanceName = /^(.*)@([^@:]+)(?::(\d+))?$/;
+
+/**
+ * Inside its machine's frame a node's name no longer says the machine: `mysql@db-01:3306` reads
+ * `mysql` with `3306` on its second line. Only the frame's own name or address goes (`nginx@site-a`
+ * keeps its `@site-a`); two that would read the same keep their port: `kafka :9092`, `kafka :9093`.
+ * Outside the frames, names stay whole.
+ */
+function frameLabels(nodes: TopoNode[], boxes: HostBox[], regionOfKey: Map<string, string>, addresses: Map<number, string>) {
+  const machine = new Map(boxes.map(item => [item.key, [item.host.name.toLowerCase(), addresses.get(item.host.id)?.toLowerCase() ?? '']]));
+  const found = new Map<number, { label: string; port?: string; region: string; name: string }>();
+  for (const node of nodes) {
+    const region = regionOfKey.get(String(node.id));
+    const names = region && machine.get(region);
+    const match = names && instanceName.exec(node.name);
+    if (!names || !match || !match[1] || !names.includes(match[2].toLowerCase())) continue;
+    found.set(node.id, { label: match[1], port: match[3], region: region!, name: node.name });
+  }
+  const seen = new Map<string, number>();
+  for (const item of found.values()) seen.set(`${item.region}|${item.label}`, (seen.get(`${item.region}|${item.label}`) ?? 0) + 1);
+  const result = new Map<number, { label: string; port?: string }>();
+  for (const [id, item] of found) {
+    const twin = (seen.get(`${item.region}|${item.label}`) ?? 0) > 1;
+    // Two of a kind with no port to tell them apart keep their whole names.
+    result.set(id, twin ? (item.port ? { label: `${item.label} :${item.port}`, port: item.port } : { label: item.name }) : { label: item.label, port: item.port });
+  }
+  return result;
+}
+
 interface CanvasProps {
   mode: ViewMode;
   nodes: TopoNode[];
@@ -525,6 +636,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
   }, [mode, shapeNodes, shapeEdges, collapsed, cols, hostScope, aspect]);
   const { keyById, foldKey, drawn, layout, members, regionOfKey } = view;
   const byId = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
+  const addresses = useHostAddresses(view.boxes.map(item => item.host.id));
 
   // A collapsed layer's count and worst status follow every refresh, like a frame's; the health of what is gone is of when it was last seen, so it does not count.
   const groups = useMemo(() => {
@@ -566,12 +678,6 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       next.set(node.id, { look, node: chosen });
       result.push(chosen);
     };
-    (layout.bands ?? []).forEach((band, index) => {
-      keep(band.layer, {
-        id: `band-${index}`, type: 'band', position: { x: band.x, y: band.y }, data: { layer: band.layer },
-        selectable: false, focusable: false, width: band.width, height: band.height, zIndex: -2,
-      });
-    });
     const boxes = new Map(view.boxes.map(item => [item.key, item]));
     for (const frame of layout.frames ?? []) {
       const item = boxes.get(frame.key);
@@ -580,8 +686,11 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const status = host && !goneState(host.presence?.state) && severity[host.status] > severity[inside] ? host.status : inside;
       const count = item ? item.count : view.sharedCount;
       const focused = hostScope !== null && host?.id === hostScope;
-      keep(`${host ? nodeLook(host, now) : ''}|${status}|${count}|${focused}`, {
-        id: frame.key, type: 'box', position: { x: frame.x, y: frame.y }, data: { host, status: host ? status : 'ok', count, focused, alone: view.boxes.length === 0 },
+      const address = host ? addresses.get(host.id) : undefined;
+      const folded = [...collapsed].join(',');
+      keep(`${host ? nodeLook(host, now) : ''}|${status}|${count}|${focused}|${address ?? ''}|${folded}|${frame.bands.map(band => `${band.layer}:${band.y}:${band.height}:${band.count}`).join(' ')}`, {
+        id: frame.key, type: 'box', position: { x: frame.x, y: frame.y },
+        data: { host, address, status: host ? status : 'ok', count, focused, alone: view.boxes.length === 0, bands: frame.bands, collapsed: folded },
         selectable: false, focusable: false, width: frame.width, height: frame.height, zIndex: -1,
       });
     }
@@ -607,19 +716,17 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const position = layout.positions.get(key);
       if (position) keep(`${group.count}|${group.abnormal}|${group.status}`, { id: key, type: 'group', position, data: group, selectable: false, focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
     }
-    // Inside its machine's frame, a node's name no longer says the machine: `mysql@db-01:3306` reads `mysql:3306`.
-    const hostName = new Map(view.boxes.map(item => [item.key, item.host.name]));
+    const labels = frameLabels(nodes, view.boxes, regionOfKey, addresses);
     for (const node of nodes) {
       const key = String(node.id);
       const position = layout.positions.get(key);
       if (!position) continue;
-      const machine = hostName.get(regionOfKey.get(key) ?? '');
-      const label = machine && node.name.includes(`@${machine}`) ? node.name.replace(`@${machine}`, '') || node.name : undefined;
-      keep(`${nodeLook(node, now)}|${label ?? ''}`, { id: key, type: 'topo', position, data: { node, now, label }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
+      const { label, port } = labels.get(node.id) ?? {};
+      keep(`${nodeLook(node, now)}|${label ?? ''}|${port ?? ''}`, { id: key, type: 'topo', position, data: { node, now, label, port }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
     }
     nodeCache.current = next;
     return result;
-  }, [layout, groups, nodes, now, collapsed, boxSelected, view, byId, regionHealth, hostScope, drawn, members, regionOfKey]);
+  }, [layout, groups, nodes, now, collapsed, boxSelected, view, byId, regionHealth, hostScope, drawn, members, regionOfKey, addresses]);
 
   // Relayout animation. The plan is made before the browser paints the new layout, so the first
   // frame already shows the starting places and the edges are already out of sight.
@@ -817,12 +924,13 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const retry = () => {
         if (left > 0) timer = window.setTimeout(() => attempt(left - 1), 50);
       };
-      if (flow.getNodes().length === 0) return retry();
-      void flow.fitView({ ...fitOptions, ...(first ? { duration: 0 } : viewMotion('slow')) }).then(ok => {
-        if (cancelled) return;
-        if (ok) fitted.current = fitKey;
-        else retry();
-      });
+      if (cancelled) return;
+      if (fitDrawing(flow, box.current, first ? { duration: 0 } : viewMotion('slow'))) {
+        fitted.current = fitKey;
+        // A selected node (the page may have opened on one) is not left out of sight by the fit.
+        requestAnimationFrame(() => revealRef.current());
+      }
+      else retry();
     };
     timer = window.setTimeout(() => attempt(20), 0);
     return () => {
@@ -855,8 +963,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
     // Handled once its node is laid out: its layer may have just been expanded.
   }, [locate, layout]);
 
-  // A node selected some other way (the impact list, a new node) is brought into view if it is off screen.
-  useEffect(() => {
+  // A node selected some other way (the impact list, a new node, a link) is brought into view if it is off screen.
+  const reveal = () => {
     if (selectedId === null || !box.current) return;
     const key = keyById.get(selectedId);
     const place = key && placeOf(key);
@@ -864,11 +972,16 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
     const { x, y, zoom } = flow.getViewport();
     const left = place.x * zoom + x;
     const top = place.y * zoom + y;
-    const { clientWidth, clientHeight } = box.current;
+    const { clientHeight } = box.current;
+    // The detail panel floats over the canvas's right edge on a wide screen.
+    const clientWidth = box.current.clientWidth - (window.matchMedia('(min-width: 64rem)').matches ? panelWidth : 0);
     if (left >= 0 && top >= 0 && left + place.w * zoom <= clientWidth && top + place.h * zoom <= clientHeight) return;
     centerOn(key, zoom);
-    // Only a change of selection moves the view; a relayout of the same selection does not.
-  }, [selectedId]);
+  };
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
+  // Only a change of selection moves the view; a relayout of the same selection does not.
+  useEffect(() => reveal(), [selectedId]);
 
   // Hover: the pointer's node or bundle and what it touches lit, the rest faded (while nothing is selected).
   const hover = useMemo(hoverStore, []);
@@ -941,7 +1054,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
               ariaLabel={t('canvas.minimap')}
               nodeClassName={node => {
                 const item = node as FlowNode;
-                if (item.type === 'layer' || item.type === 'band') return 'topo-mm-none';
+                if (item.type === 'layer') return 'topo-mm-none';
                 if (item.type === 'box') return 'topo-mm-box';
                 if (item.type === 'peer') return 'topo-mm-device';
                 return item.type === 'topo' && hiddenIds.has(item.data.node.id) ? 'topo-mm-none' : `topo-mm-${layerOf(item) ?? 'device'}`;
@@ -949,7 +1062,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
             />
           )}
         </ReactFlow>
-        {layout.bands && <BandLabels bands={layout.bands} collapsed={collapsed} />}
+        <ZoomScale target={box} />
         <HoverLayer store={hover} active={selectedId === null} drawn={drawn} links={view.links} members={members} byId={byId} hosts={view.boxes.concat(view.peers)} container={box} />
         <SearchBox nodes={nodes} onPick={onLocate} />
         <div className="absolute right-4 top-4 z-20">
@@ -966,50 +1079,6 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
         </div>
       </div>
     </CanvasContext.Provider>
-  );
-}
-
-/**
- * The bands' names, right-aligned just left of the first frame and pinned to the left edge of the
- * view while the canvas pans under them; clicking one collapses or expands that layer.
- */
-function BandLabels({ bands, collapsed }: { bands: Band[]; collapsed: Set<Layer> }) {
-  const { t } = useTranslation('topology');
-  const { onToggleLayer } = useContext(CanvasContext);
-  const { x, y, zoom } = useViewport();
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [widths, setWidths] = useState<number[]>([]);
-  useLayoutEffect(() => {
-    const measured = refs.current.slice(0, bands.length).map(element => element?.offsetWidth ?? 0);
-    if (measured.some((width, index) => width !== widths[index])) setWidths(measured);
-  });
-  const anchor = x - 10;
-  return (
-    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-      {bands.map((band, index) => {
-        const name = t(`layer.${band.layer}`);
-        const folded = collapsed.has(band.layer);
-        const left = Math.max(12, anchor - (widths[index] ?? 0));
-        // A band too thin on screen for its name (far zoomed out) goes without: the names would pile up.
-        const fits = band.height * zoom >= 26;
-        return (
-          <button
-            key={index}
-            ref={element => { refs.current[index] = element; }}
-            type="button"
-            aria-expanded={!folded}
-            title={t(folded ? 'group.expand' : 'group.collapse', { layer: name })}
-            onClick={() => onToggleLayer(band.layer)}
-            style={{ transform: `translate(${Math.round(left)}px, ${Math.round(band.y * zoom + y + 8)}px)`, visibility: widths[index] && fits ? undefined : 'hidden' }}
-            className={`topo-band-label motion-fast pointer-events-auto absolute left-0 top-0 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs leading-5 transition-colors ${layerAccent[band.layer]}`}
-          >
-            <span aria-hidden className="size-1.5 rounded-full bg-[var(--topo-accent)]" />
-            <span className={folded ? 'text-dim line-through decoration-dim' : 'text-muted'}>{name}</span>
-            <span className="tabular-nums text-dim">{band.count}</span>
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -1111,17 +1180,17 @@ function HoverLayer({ store, active, drawn, links, members, byId, hosts, contain
           className="topo-tip pointer-events-none absolute z-30 w-max max-w-[440px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-lg"
           style={{ left: Math.min(hover.x + 14, Math.max(8, width - 452)), top: hover.y + 14 }}
         >
-          <p className="mb-1 flex items-baseline justify-between gap-4 text-[12px] font-medium text-fg">
+          <p className="mb-1.5 flex items-baseline justify-between gap-4 text-[13px] font-medium text-fg">
             <span className="truncate">{tip.title}</span>
             <span className="shrink-0 tabular-nums text-dim">{t('host.links', { count: tip.rows.length })}</span>
           </p>
           <ul className="flex flex-col gap-0.5">
             {tip.rows.slice(0, maxRows).map(row => (
-              <li key={row.key} className="flex min-w-0 items-baseline gap-1.5 text-[12px] leading-[18px]">
+              <li key={row.key} className="flex min-w-0 items-baseline gap-1.5 text-[13px] leading-5">
                 <span className="truncate text-muted">{row.from}</span>
                 <span aria-hidden className="shrink-0 text-dim">→</span>
                 <span className="truncate text-muted">{row.to}</span>
-                <span className="ml-auto shrink-0 pl-3 text-[11px] text-dim">{row.relation}</span>
+                <span className="ml-auto shrink-0 pl-3 text-xs text-dim">{row.relation}</span>
               </li>
             ))}
           </ul>
@@ -1222,7 +1291,7 @@ const zoomButton = 'motion-fast grid h-[30px] w-8 place-items-center text-base t
 
 function ZoomButtons() {
   const { t } = useTranslation('topology');
-  const flow = useReactFlow();
+  const flow = useReactFlow<FlowNode, Edge>();
   return (
     <div className="flex overflow-hidden rounded-lg border border-line-strong bg-panel">
       <Tooltip content={t('canvas.zoomOut')} side="top">
@@ -1232,7 +1301,7 @@ function ZoomButtons() {
         <button type="button" aria-label={t('canvas.zoomIn')} data-topo-zoom="in" className={`${zoomButton} border-r border-line`} onClick={() => void flow.zoomIn(viewMotion())}>+</button>
       </Tooltip>
       <Tooltip content={t('canvas.fit')} side="top">
-        <button type="button" aria-label={t('canvas.fit')} data-topo-zoom="fit" className={zoomButton} onClick={() => void flow.fitView({ ...fitOptions, ...viewMotion('slow') })}>
+        <button type="button" aria-label={t('canvas.fit')} data-topo-zoom="fit" className={zoomButton} onClick={() => fitDrawing(flow, document.querySelector<HTMLElement>('.picus-topo'), viewMotion('slow'))}>
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
         </button>
       </Tooltip>
