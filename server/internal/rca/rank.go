@@ -1910,7 +1910,8 @@ func (item *rankItem) observe(at time.Time) {
 	}
 }
 
-// rankSymptom preserves independent causal and primary trace evidence, since sharing a downstream symptom does not disprove a local change, terminal failure, or self-time increase.
+// rankSymptom compares all plausible downstream causes, so the decision is independent of name order.
+// Exclusion requires a downstream terminal error and no independent evidence on the object.
 func rankSymptom(item *rankItem, items []*rankItem, edges []CallEdge, fault Window) (string, bool) {
 	ownOnset := rankSymptomOnset(item.object, fault)
 	if item.candidate.Kind == KindHost || item.candidate.Kind == KindEdge || ownOnset == nil {
@@ -1919,9 +1920,20 @@ func rankSymptom(item *rankItem, items []*rankItem, edges []CallEdge, fault Wind
 	root := item.candidate.Object
 	dependencies := rankClosure(root, edges, false)
 	delete(dependencies, root)
+	type downstreamSymptom struct {
+		name      string
+		explained bool
+		terminal  bool
+		start     time.Time
+	}
+	hasTerminal := func(stat ErrorStat) bool { return rankErrorContrast(stat) > 0 }
+	var candidates []downstreamSymptom
 	for _, other := range items {
+		if !dependencies[other.candidate.Object] {
+			continue
+		}
 		belowOnset := rankSymptomOnset(other.object, fault)
-		if !dependencies[other.candidate.Object] || belowOnset == nil {
+		if belowOnset == nil {
 			continue
 		}
 		// Mutual reachability establishes no propagation direction inside a call cycle.
@@ -1949,22 +1961,44 @@ func rankSymptom(item *rankItem, items []*rankItem, edges []CallEdge, fault Wind
 		if !possible {
 			continue
 		}
-		// Only a corroborating terminal failure and absence of independent evidence allow pruning.
-		independent := item.causal || item.alertCausal || item.traceLayer || item.independentLog
-		for _, stat := range item.object.Errors {
-			independent = independent || rankErrorContrast(stat) > 0
-		}
-		if independent || !explained {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Text: "下游 " + other.candidate.Object + " 可能解释部分症状，但本对象还有独立证据，不能仅凭依赖关系后排"})
-			return "", false
-		}
-		terminal := false
-		for _, stat := range other.object.Errors {
-			terminal = terminal || rankErrorContrast(stat) > 0
-		}
-		return other.candidate.Object, terminal && item.object.Errors != nil && !slices.Contains(item.object.Missing, "traces")
+		candidates = append(candidates, downstreamSymptom{
+			name:      other.candidate.Object,
+			explained: explained,
+			terminal:  slices.ContainsFunc(other.object.Errors, hasTerminal),
+			start:     belowOnset.Start,
+		})
 	}
-	return "", false
+	if len(candidates) == 0 {
+		return "", false
+	}
+	best := slices.MinFunc(candidates, func(a, b downstreamSymptom) int {
+		if a.explained != b.explained {
+			if a.explained {
+				return -1
+			}
+			return 1
+		}
+		if a.terminal != b.terminal {
+			if a.terminal {
+				return -1
+			}
+			return 1
+		}
+		if order := a.start.Compare(b.start); order != 0 {
+			return order
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	if item.causal || item.alertCausal || item.traceLayer || item.independentLog || slices.ContainsFunc(item.object.Errors, hasTerminal) {
+		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Text: "下游 " + best.name + " 可能解释部分症状，但本对象还有独立证据，不能仅凭依赖关系后排"})
+		return "", false
+	}
+	if !best.explained {
+		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Text: "下游 " + best.name + " 只能解释部分症状，不能仅凭依赖关系后排"})
+		return "", false
+	}
+	certain := best.terminal && item.object.Errors != nil && !slices.Contains(item.object.Missing, "traces")
+	return best.name, certain
 }
 
 func rankSignalsTogether(items []*rankItem) {
