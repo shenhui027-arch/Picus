@@ -118,8 +118,8 @@ export interface IncidentAlert {
 
 /** How an alert Picus detected itself went through Alertmanager; null for every other incident. */
 export interface AlertRoute {
-  state: 'pending' | 'routed' | 'direct' | 'suppressed' | 'dropped';
-  /** For `direct`: not_configured, push_failed or not_routed_back. */
+  state: 'pending' | 'routed' | 'direct' | 'suppressed' | 'muted' | 'dropped';
+  /** For `direct`: not_configured, push_failed, not_routed_back, no_picus_route or status_unknown. */
   reason: string;
   suppressed_by: string[];
   routed_at: string | null;

@@ -86,7 +86,8 @@ function RouteBadge({ route }: { route: AlertRoute }) {
   const tone: Tone = route.state === 'direct' ? 'warn' : 'neutral';
   const tip = route.state === 'direct'
     ? t(`detail.timeline.direct.${route.reason}`, { defaultValue: route.reason })
-    : route.state === 'suppressed' ? t('detail.route.suppressedTip', { count: route.suppressed_by.length }) : t('detail.route.pendingTip');
+    : route.state === 'suppressed' ? t('detail.route.suppressedTip', { count: route.suppressed_by.length })
+      : route.state === 'muted' ? t('detail.route.mutedTip', { intervals: route.suppressed_by.join(', ') }) : t('detail.route.pendingTip');
   return (
     <Tooltip content={route.push_error ? `${tip} · ${route.push_error}` : tip}>
       <span tabIndex={0} className="inline-flex rounded-full outline-offset-2"><StatusPill tone={tone}>{t(`detail.route.${route.state}`)}</StatusPill></span>

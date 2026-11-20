@@ -91,7 +91,9 @@
       "suppressed": "Alertmanager 静默中",
       "direct": "未经 Alertmanager",
       "pendingTip": "已推给 Alertmanager，送回后才通知和调查",
-      "suppressedTip": "被 {{count}} 条静默或抑制挡住，结束后才通知和调查"
+      "suppressedTip": "被 {{count}} 条静默或抑制挡住，结束后才通知和调查",
+      "muted": "维护时段内",
+      "mutedTip": "Alertmanager 的维护时段（{{intervals}}）内，结束后才通知和调查"
     },
     "timeline": {
       "title": "时间线",
@@ -123,12 +125,15 @@
         "inspection_result": "巡检任务「{{task}}」：{{device}} {{check}} {{status}}",
         "alert_routed": "经 Alertmanager 路由送达",
         "alert_direct": "未经 Alertmanager，直接生成（{{reason}}）",
-        "alert_suppressed": "被 Alertmanager 静默或抑制，暂不通知、不调查"
+        "alert_suppressed": "被 Alertmanager 静默或抑制，暂不通知、不调查",
+        "alert_muted": "处在 Alertmanager 的维护时段（{{intervals}}），暂不通知、不调查"
       },
       "direct": {
         "not_configured": "没有配置 Alertmanager",
         "push_failed": "推送 Alertmanager 失败",
-        "not_routed_back": "Alertmanager 没有在时限内送回"
+        "not_routed_back": "Alertmanager 没有在时限内送回",
+        "no_picus_route": "Alertmanager 的路由不会送到 Picus",
+        "status_unknown": "长时间读不到 Alertmanager 的状态"
       },
       "restart": {
         "cause": {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,7 +21,7 @@ import (
 // label picus_key, the incident's group key; when it comes back through the webhook (routeBack) the
 // held-back changes are released. When it does not come back in time, Alertmanager was never
 // configured, or posting fails, ReleaseLocal raises the incident directly; one Alertmanager
-// silences or inhibits stays held (SuppressLocal) until it comes back. Releasing happens at most
+// silences, inhibits or mutes stays held until it comes back. Releasing happens at most
 // once per alert: a later webhook delivery of the same alert, or the one Alertmanager makes after it
 // recovers from an outage, finds the alert released and changes nothing.
 //
@@ -44,7 +45,10 @@ const (
 	RouteRouted     = "routed"
 	RouteDirect     = "direct"
 	RouteSuppressed = "suppressed"
-	RouteDropped    = "dropped"
+	// RouteMuted: a time interval mutes the alert's route in Alertmanager right now (a maintenance
+	// window); suppressed_by holds the interval names.
+	RouteMuted   = "muted"
+	RouteDropped = "dropped"
 )
 
 // Reasons a local alert was raised directly (local_alerts.route_reason, the alert_direct timeline line's {reason}).
@@ -52,6 +56,8 @@ const (
 	DirectNotConfigured = "not_configured"
 	DirectPushFailed    = "push_failed"
 	DirectNotRoutedBack = "not_routed_back"
+	DirectNoPicusRoute  = "no_picus_route" // Alertmanager's configuration routes it to no Picus receiver
+	DirectStatusUnknown = "status_unknown" // its state could not be read for too long
 )
 
 // Timeline lines of a local alert's route.
@@ -59,6 +65,7 @@ const (
 	TimelineAlertRouted     = "alert_routed"     // system: Alertmanager routed it back
 	TimelineAlertDirect     = "alert_direct"     // system {reason}: raised without Alertmanager
 	TimelineAlertSuppressed = "alert_suppressed" // system {silences, inhibitions}: counts; held until it comes back
+	TimelineAlertMuted      = "alert_muted"      // system {intervals}: the time intervals' names, comma separated; held until they end
 )
 
 // AlertRoute is a local alert's route, as the incident detail shows it (field "alert_route").
@@ -191,7 +198,7 @@ func (s *Service) release(ctx context.Context, tx pgx.Tx, incidentID, alertID in
 }
 
 // routeBack handles the local alerts of one webhook body (the alerts carrying LabelPicusKey; ingest
-// has taken them out of the body). For each firing one Picus holds pending or suppressed, it
+// has taken them out of the body). For each firing one Picus holds pending, suppressed or muted, it
 // releases the incident as routed, one transaction per alert: look the alert up by fingerprint,
 // lockIncident, then lock and re-check the alert row (FOR UPDATE), then release. Anything else
 // (resolved notifications, alerts already released, unknown fingerprints) changes nothing.
@@ -203,7 +210,7 @@ func (s *Service) routeBack(ctx context.Context, alerts []webhookAlert) error {
 		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			var id, incidentID int64
 			err := tx.QueryRow(ctx, `SELECT id, incident_id FROM local_alerts
-				WHERE fingerprint = $1 AND route_state IN ('pending', 'suppressed')`, alert.Fingerprint).Scan(&id, &incidentID)
+				WHERE fingerprint = $1 AND route_state IN ('pending', 'suppressed', 'muted')`, alert.Fingerprint).Scan(&id, &incidentID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -221,7 +228,7 @@ func (s *Service) routeBack(ctx context.Context, alerts []webhookAlert) error {
 			if err != nil {
 				return fmt.Errorf("lock local alert: %w", err)
 			}
-			if state != RoutePending && state != RouteSuppressed {
+			if state != RoutePending && state != RouteSuppressed && state != RouteMuted {
 				return nil
 			}
 			return s.release(ctx, tx, incidentID, id, RouteRouted, "")
@@ -233,7 +240,7 @@ func (s *Service) routeBack(ctx context.Context, alerts []webhookAlert) error {
 }
 
 // ReleaseLocal raises the incident of local alert alertID directly, with reason (a Direct* reason),
-// when the alert is still pending or suppressed; otherwise it changes nothing. alertpush calls it.
+// when the alert is still pending, suppressed or muted; otherwise it changes nothing. alertpush calls it.
 func (s *Service) ReleaseLocal(ctx context.Context, alertID int64, reason string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var incidentID int64
@@ -254,7 +261,7 @@ func (s *Service) ReleaseLocal(ctx context.Context, alertID int64, reason string
 		if err := tx.QueryRow(ctx, `SELECT route_state FROM local_alerts WHERE id = $1 FOR UPDATE`, alertID).Scan(&state); err != nil {
 			return fmt.Errorf("lock local alert: %w", err)
 		}
-		if state != RoutePending && state != RouteSuppressed {
+		if state != RoutePending && state != RouteSuppressed && state != RouteMuted {
 			return nil
 		}
 		return s.release(ctx, tx, incidentID, alertID, RouteDirect, reason)
@@ -262,8 +269,8 @@ func (s *Service) ReleaseLocal(ctx context.Context, alertID int64, reason string
 }
 
 // SuppressLocal records that Alertmanager silences or inhibits local alert alertID (by: silence ids and
-// inhibiting alert fingerprints; silences: how many of by are silences) while it is pending or
-// suppressed. The first time (pending → suppressed) it writes TimelineAlertSuppressed.
+// inhibiting alert fingerprints; silences: how many of by are silences) while it is pending,
+// suppressed or muted. When it becomes suppressed it writes TimelineAlertSuppressed.
 func (s *Service) SuppressLocal(ctx context.Context, alertID int64, by []string, silences int) error {
 	if by == nil {
 		by = []string{}
@@ -287,15 +294,15 @@ func (s *Service) SuppressLocal(ctx context.Context, alertID int64, by []string,
 		if err := tx.QueryRow(ctx, `SELECT route_state FROM local_alerts WHERE id = $1 FOR UPDATE`, alertID).Scan(&state); err != nil {
 			return fmt.Errorf("lock local alert: %w", err)
 		}
-		if state != RoutePending && state != RouteSuppressed {
+		if state != RoutePending && state != RouteSuppressed && state != RouteMuted {
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `UPDATE local_alerts SET route_state = 'suppressed',
-			suppressed_by = $2, state_at = CASE WHEN route_state = 'pending' THEN now() ELSE state_at END
+			suppressed_by = $2, state_at = CASE WHEN route_state <> 'suppressed' THEN now() ELSE state_at END
 			WHERE id = $1`, alertID, by); err != nil {
 			return fmt.Errorf("suppress local alert: %w", err)
 		}
-		if state == RoutePending {
+		if state != RouteSuppressed {
 			return addTimeline(ctx, tx, incidentID, "system", "", TimelineAlertSuppressed,
 				map[string]any{"silences": silences, "inhibitions": len(by) - silences}, "")
 		}
@@ -303,15 +310,58 @@ func (s *Service) SuppressLocal(ctx context.Context, alertID int64, by []string,
 	})
 }
 
+// MuteLocal records that time intervals mute local alert alertID's route in Alertmanager right now
+// (intervals: their names) while it is pending, suppressed or muted: the row becomes muted with
+// suppressed_by = intervals. The first time it becomes muted it writes TimelineAlertMuted. Same locking
+// as SuppressLocal.
+func (s *Service) MuteLocal(ctx context.Context, alertID int64, intervals []string) error {
+	if intervals == nil {
+		intervals = []string{}
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var incidentID int64
+		err := tx.QueryRow(ctx, `SELECT incident_id FROM local_alerts WHERE id = $1`, alertID).Scan(&incidentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("find local alert: %w", err)
+		}
+		if _, err := lockIncident(ctx, tx, incidentID); err != nil {
+			if errors.Is(err, errNotFound) {
+				return nil
+			}
+			return err
+		}
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT route_state FROM local_alerts WHERE id = $1 FOR UPDATE`, alertID).Scan(&state); err != nil {
+			return fmt.Errorf("lock local alert: %w", err)
+		}
+		if state != RoutePending && state != RouteSuppressed && state != RouteMuted {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE local_alerts SET route_state = 'muted',
+			suppressed_by = $2, state_at = CASE WHEN route_state <> 'muted' THEN now() ELSE state_at END
+			WHERE id = $1`, alertID, intervals); err != nil {
+			return fmt.Errorf("mute local alert: %w", err)
+		}
+		if state != RouteMuted {
+			return addTimeline(ctx, tx, incidentID, "system", "", TimelineAlertMuted,
+				map[string]any{"intervals": strings.Join(intervals, ",")}, "")
+		}
+		return nil
+	})
+}
+
 // endLocalAlerts ends the incident's local alerts still firing (ends_at now), inside tx, then calls
 // amKick when set (it is non-blocking; a wake-up before the commit only means one more round).
-// dropped also marks the ones still pending or suppressed dropped: a person ended the incident, so it
+// dropped also marks the ones still pending, suppressed or muted dropped: a person ended the incident, so it
 // is never raised. ResolveSystem passes false, a person's resolve or close true.
 func (s *Service) endLocalAlerts(ctx context.Context, tx pgx.Tx, incidentID int64, dropped bool) error {
 	tag, err := tx.Exec(ctx, `UPDATE local_alerts SET ends_at = COALESCE(ends_at, now()),
-		route_state = CASE WHEN $2 AND route_state IN ('pending', 'suppressed') THEN 'dropped' ELSE route_state END,
-		state_at = CASE WHEN $2 AND route_state IN ('pending', 'suppressed') THEN now() ELSE state_at END
-		WHERE incident_id = $1 AND (ends_at IS NULL OR ($2 AND route_state IN ('pending', 'suppressed')))`,
+		route_state = CASE WHEN $2 AND route_state IN ('pending', 'suppressed', 'muted') THEN 'dropped' ELSE route_state END,
+		state_at = CASE WHEN $2 AND route_state IN ('pending', 'suppressed', 'muted') THEN now() ELSE state_at END
+		WHERE incident_id = $1 AND (ends_at IS NULL OR ($2 AND route_state IN ('pending', 'suppressed', 'muted')))`,
 		incidentID, dropped)
 	if err != nil {
 		return fmt.Errorf("end local alerts: %w", err)
