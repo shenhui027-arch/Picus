@@ -222,6 +222,25 @@ body {
   .ui-swap { animation: ui-swap var(--motion-base) var(--ease-smooth) both; }
 }
 
+/* The sidebar (web/src/app/AppShell.tsx) and its folded rail of icons. The width eases while the
+   words fade: out at once when folding, back in after the room has opened when unfolding. Every
+   icon keeps its place in both states, so only the width moves. */
+.sidebar { width: 232px; transition: width var(--motion-slow) var(--ease-smooth); }
+.sidebar[data-folded] { width: 60px; }
+.sidebar .side-fade { transition: opacity var(--motion-base) var(--ease-smooth) 90ms; }
+.sidebar[data-folded] .side-fade { opacity: 0; pointer-events: none; transition-duration: var(--motion-fast); transition-delay: 0ms; }
+.sidebar[data-folded] .side-scroll { scrollbar-width: none; }
+/* The fold button: its close icon at the end of the open sidebar's head; on the rail it lies over the
+   mark, which steps aside for the open icon while it is hovered or focused. */
+.side-mark,
+.side-fold-close,
+.side-fold-open { transition: opacity var(--motion-fast) var(--ease-smooth); }
+.side-fold-open,
+.sidebar[data-folded] .side-fold-close { opacity: 0; }
+.sidebar[data-folded] .side-head:has(.side-fold:hover, .side-fold:focus-visible) .side-mark { opacity: 0; }
+.sidebar[data-folded] .side-fold:is(:hover, :focus-visible) .side-fold-open { opacity: 1; }
+.sidebar[data-folded] .side-fold:not(:hover, :focus-visible) { background: transparent; }
+
 /* Menu and listbox rows show focus by their highlighted background, and a field inside a framed
    box by the frame; the global ring would double it. */
 .ui-item:focus-visible,

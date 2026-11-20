@@ -11,13 +11,8 @@
   "nav": {
     "label": "主导航",
     "open": "打开导航",
-    "groups": {
-      "observability": "可观测",
-      "resources": "资源",
-      "agents": "智能体",
-      "knowledge": "知识",
-      "daily": "日常"
-    },
+    "collapse": "收起侧边栏",
+    "expand": "展开侧边栏",
     "items": {
       "home": {
         "label": "首页"

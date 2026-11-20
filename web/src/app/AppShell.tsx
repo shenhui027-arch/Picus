@@ -1,31 +1,35 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { ChevronsUpDown, Menu, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ChevronsUpDown, Menu, PanelLeftClose, PanelLeftOpen, TriangleAlert } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
 import { RecentConversations } from '../pages/assistant/RecentConversations';
 import { useAssistantDock } from '../lib/assistantDock';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, Tooltip } from '../ui';
 import { AssistantDrawer, AssistantEntry } from './AssistantDrawer';
 import { ErrorBoundary } from './ErrorBoundary';
-import { navGroups, settingsItem, type NavItem } from './nav';
+import { navItems, settingsItem, type NavItem } from './nav';
 import { PicusMark } from './PicusMark';
+import { foldShortcut, isMac, sidebarFold, useFoldShortcut, useSidebarFolded } from './sidebarFold';
 
-function NavEntry({ item }: { item: NavItem }) {
+/** A section in the sidebar. On the folded rail only its icon shows, and a tooltip names it. */
+function NavEntry({ item, folded }: { item: NavItem; folded: boolean }) {
   const { t } = useTranslation();
+  const label = t(`nav.items.${item.key}.label`);
   return (
-    <NavLink
-      to={item.path}
-      end={item.path === '/'}
-      className={({ isActive }) =>
-        `flex min-h-[29px] items-center gap-2.5 rounded-lg px-2.5 text-sm motion-fast transition-colors ${isActive ? 'bg-bubble font-medium text-fg' : 'text-muted hover:bg-panel hover:text-fg'}`
-      }
-    >
-      <item.icon size={16} strokeWidth={1.8} aria-hidden />
-      <span className="flex-1">{t(`nav.items.${item.key}.label`)}</span>
-    </NavLink>
+    <Tooltip side="right" sideOffset={14} disabled={!folded} content={label}>
+      <NavLink
+        to={item.path}
+        end={item.path === '/'}
+        // A plain string, not NavLink's function: the tooltip's trigger merges class names as strings.
+        className="group/entry flex min-h-[29px] shrink-0 items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-lg px-2.5 text-sm text-muted motion-fast transition-colors aria-[current=page]:bg-bubble aria-[current=page]:font-medium aria-[current=page]:text-fg [&:not([aria-current])]:hover:bg-panel [&:not([aria-current])]:hover:text-fg"
+      >
+        <item.icon size={16} strokeWidth={1.8} aria-hidden className="shrink-0 group-aria-[current=page]/entry:text-accent-fg" />
+        <span className="side-fade min-w-0 flex-1 overflow-hidden">{label}</span>
+      </NavLink>
+    </Tooltip>
   );
 }
 
@@ -38,18 +42,47 @@ function subscribeNarrow(onChange: () => void) {
 }
 const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => window.matchMedia(narrowQuery).matches);
 
-const sidebarClass = 'flex w-[232px] shrink-0 flex-col overflow-hidden border-r border-panel-2 bg-sidebar px-3 py-2.5';
+const sidebarClass = 'sidebar flex shrink-0 flex-col overflow-hidden border-r border-panel-2 bg-sidebar px-3 py-2.5';
 
-/** What the sidebar holds: the product, the user menu, the assistant's entry, the sections and recent conversations. */
-function SidebarContent({ user }: { user: User }) {
+/** The product's mark and name; in the window's sidebar, the button that folds it (on the rail it takes the mark's place). */
+function SidebarHead({ foldable, folded }: { foldable: boolean; folded: boolean }) {
+  const { t } = useTranslation();
+  const label = folded ? t('nav.expand') : t('nav.collapse');
+  return (
+    <div className="side-head relative flex h-8 items-center gap-2.5 px-1.5">
+      <PicusMark size={24} className="side-mark shrink-0" />
+      <span className="side-fade whitespace-nowrap text-base font-semibold text-fg">Picus</span>
+      {foldable && (
+        <Tooltip side="right" sideOffset={folded ? 14 : 10} content={<span className="flex items-center gap-2">{label}<span className="font-mono text-dim">{isMac ? '⌘' : 'Ctrl'} B</span></span>}>
+          <button
+            type="button"
+            aria-label={label}
+            aria-expanded={!folded}
+            aria-keyshortcuts={foldShortcut}
+            onClick={sidebarFold.toggle}
+            className="side-fold motion-fast absolute inset-y-0 right-0 grid w-9 place-items-center rounded-lg text-dim transition-[background-color,color,scale] hover:bg-panel hover:text-fg active:scale-95"
+          >
+            <PanelLeftClose size={16} strokeWidth={1.8} aria-hidden className="side-fold-close [grid-area:1/1]" />
+            <PanelLeftOpen size={16} strokeWidth={1.8} aria-hidden className="side-fold-open [grid-area:1/1]" />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+/** What the sidebar holds: the product, the user menu, the assistant's entry, the sections (recent conversations under the assistant's) and settings. */
+function SidebarContent({ user, foldable = false }: { user: User; foldable?: boolean }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const info = useSystemInfo();
   const logout = useLogout();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const folded = useSidebarFolded() && foldable;
   const site = info.data?.site.name;
   const subtitle = site || t(`roles.${user.role}`);
+  const name = user.display_name || user.username;
 
   useEffect(() => {
     scrollRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
@@ -58,23 +91,21 @@ function SidebarContent({ user }: { user: User }) {
   return (
     <>
       <div className="flex shrink-0 flex-col gap-1.5 pb-2">
-        <div className="flex items-center gap-2.5 px-2 py-0.5">
-          <PicusMark size={24} />
-          <span className="text-base font-semibold text-fg">Picus</span>
-          {info.data && <span className="ml-auto font-mono text-[11px] text-dim">{info.data.version}</span>}
-        </div>
+        <SidebarHead foldable={foldable} folded={folded} />
         <DropdownMenu>
-          <DropdownMenuTrigger aria-label={t('userMenu.label')} className="motion-fast flex items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-panel data-[state=open]:bg-panel">
-            <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-line text-[11px] font-semibold">
-              {user.username.slice(0, 2).toUpperCase()}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col leading-4">
-              <span className="truncate text-[13px] font-semibold">{user.display_name || user.username}</span>
-              <span className="truncate text-xs text-dim">{subtitle}</span>
-            </span>
-            <ChevronsUpDown size={14} aria-hidden className="shrink-0 text-dim" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-[208px]">
+          <Tooltip side="right" sideOffset={14} disabled={!folded} content={name}>
+            <DropdownMenuTrigger aria-label={t('userMenu.label')} className="motion-fast flex items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-lg p-1 text-left transition-colors hover:bg-panel data-[state=open]:bg-panel">
+              <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-line text-[11px] font-semibold">
+                {user.username.slice(0, 2).toUpperCase()}
+              </span>
+              <span className="side-fade flex min-w-0 flex-1 flex-col leading-4">
+                <span className="truncate text-[13px] font-semibold">{name}</span>
+                <span className="truncate text-xs text-dim">{subtitle}</span>
+              </span>
+              <ChevronsUpDown size={14} aria-hidden className="side-fade shrink-0 text-dim" />
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent align="start" side={folded ? 'right' : 'bottom'} sideOffset={folded ? 14 : 4} className="w-[208px]">
             <DropdownMenuItem onSelect={() => navigate('/settings/account')}>{t('userMenu.account')}</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>{t('userMenu.language')}</DropdownMenuLabel>
@@ -83,23 +114,25 @@ function SidebarContent({ user }: { user: User }) {
             </DropdownMenuRadioGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => logout.mutate()}>{t('logout')}</DropdownMenuItem>
+            {info.data && <DropdownMenuLabel className="pb-1 pt-1.5 font-mono text-[11px]">Picus {info.data.version}</DropdownMenuLabel>}
           </DropdownMenuContent>
         </DropdownMenu>
-        <AssistantEntry />
+        <AssistantEntry folded={folded} />
       </div>
-      <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto py-0.5">
-        <div className="flex flex-col gap-px">
-          {navGroups.map(group => (
-            <div key={group.key ?? 'top'} className="flex flex-col gap-px">
-              {group.key && <span className="px-2 pb-0.5 pt-2 text-[13px] font-semibold leading-[18px]">{t(`nav.groups.${group.key}`)}</span>}
-              {group.items.filter(item => !item.operatorOnly || user.role !== 'viewer').map(item => <NavEntry key={item.path} item={item} />)}
-            </div>
-          ))}
-        </div>
-        <RecentConversations />
+      <div ref={scrollRef} className="side-scroll -mx-1 flex min-h-0 flex-1 flex-col gap-px overflow-y-auto overflow-x-hidden px-1 py-0.5">
+        {navItems.filter(item => !item.operatorOnly || user.role !== 'viewer').map(item => (
+          <Fragment key={item.path}>
+            <NavEntry item={item} folded={folded} />
+            {item.key === 'assistant' && (
+              <div inert={folded} className={`motion-slow grid shrink-0 transition-[grid-template-rows] ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}>
+                <div className="side-fade min-h-0 overflow-hidden"><RecentConversations /></div>
+              </div>
+            )}
+          </Fragment>
+        ))}
       </div>
       <div className="shrink-0 border-t border-panel-2 pt-1.5">
-        <NavEntry item={settingsItem} />
+        <NavEntry item={settingsItem} folded={folded} />
       </div>
     </>
   );
@@ -166,18 +199,20 @@ function NarrowBar({ user }: { user: User }) {
   );
 }
 
-/** The console frame: the grouped sidebar on the left, the current page in the middle, the assistant drawer on the right when open. */
+/** The console frame: the sidebar (or its folded rail) on the left, the current page in the middle, the assistant drawer on the right when open. */
 export function AppShell({ user }: { user: User }) {
   const { t } = useTranslation();
   const narrow = useNarrow();
+  const folded = useSidebarFolded();
+  useFoldShortcut(!narrow);
   const { pathname } = useLocation();
   // Moving between sections replays the page transition; moving inside one (a tab, a detail) does not.
   const section = pathname.split('/')[1];
   return (
     <div className="shell-enter flex h-full">
       {!narrow && (
-        <nav aria-label={t('nav.label')} className={sidebarClass}>
-          <SidebarContent user={user} />
+        <nav aria-label={t('nav.label')} data-folded={folded || undefined} className={sidebarClass}>
+          <SidebarContent user={user} foldable />
         </nav>
       )}
       <div className="flex min-w-0 flex-1 flex-col">

@@ -3,6 +3,7 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import { assistantDock, useAssistantDock } from '../lib/assistantDock';
+import { Tooltip } from '../ui';
 import { DrawerShellHeader, ErrorBoundary, lazyRetry } from './ErrorBoundary';
 
 // The conversation view loads with the first opening, not with the shell.
@@ -16,40 +17,47 @@ function onAssistantPage(pathname: string) {
   return pathname === '/assistant' || pathname.startsWith('/assistant/');
 }
 
-/** The sidebar's way in: a quiet input-like bar with the shortcut on its right. Stays mounted on `/assistant` so the sidebar never jumps. */
-export function AssistantEntry() {
+/**
+ * The sidebar's way in: a quiet input-like bar with the shortcut on its right; on the folded rail only
+ * its icon shows, named by a tooltip. Stays mounted on `/assistant` so the sidebar never jumps.
+ */
+export function AssistantEntry({ folded = false }: { folded?: boolean }) {
   const { t } = useTranslation();
   const { open } = useAssistantDock();
   const { pathname } = useLocation();
   const onPage = onAssistantPage(pathname);
   const active = open || onPage;
+  const keys = `${isMac ? '⌘' : 'Ctrl'} I`;
   return (
-    <button
-      type="button"
-      data-assistant-trigger
-      aria-expanded={onPage ? undefined : open}
-      aria-keyshortcuts={shortcut}
-      onClick={() => {
-        if (onPage) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
-        else assistantDock.toggle();
-      }}
-      className={`group flex h-8 shrink-0 items-center gap-2 rounded-lg border pl-2.5 pr-1.5 text-left text-[13px] motion-fast transition-colors ${
-        active
-          ? 'border-accent-fg/30 bg-accent-soft text-accent-text'
-          : 'border-line bg-panel/50 text-dim hover:border-line-strong hover:bg-panel hover:text-muted'
-      }`}
-    >
-      <Sparkles size={14} aria-hidden className="shrink-0 text-accent-fg" />
-      <span className="min-w-0 flex-1 truncate">{t('assistantDock.entry')}</span>
-      <kbd
-        aria-hidden
-        className={`rounded border bg-bg/60 px-1 font-mono text-[10.5px] leading-4 motion-fast transition-colors ${
-          active ? 'border-accent-fg/25 text-accent-text' : 'border-line text-dim'
+    <Tooltip side="right" sideOffset={14} disabled={!folded} content={<span className="flex items-center gap-2">{t('assistantDock.entry')}<span className="font-mono text-dim">{keys}</span></span>}>
+      <button
+        type="button"
+        data-assistant-trigger
+        aria-label={folded ? t('assistantDock.entry') : undefined}
+        aria-expanded={onPage ? undefined : open}
+        aria-keyshortcuts={shortcut}
+        onClick={() => {
+          if (onPage) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
+          else assistantDock.toggle();
+        }}
+        className={`group flex h-8 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-lg border pl-[10px] pr-1.5 text-left text-[13px] motion-fast transition-colors ${
+          active
+            ? 'border-accent-fg/30 bg-accent-soft text-accent-text'
+            : 'border-line bg-panel/50 text-dim hover:border-line-strong hover:bg-panel hover:text-muted'
         }`}
       >
-        {isMac ? '⌘' : 'Ctrl'} I
-      </kbd>
-    </button>
+        <Sparkles size={14} aria-hidden className="shrink-0 text-accent-fg" />
+        <span className="side-fade min-w-0 flex-1 truncate">{t('assistantDock.entry')}</span>
+        <kbd
+          aria-hidden
+          className={`side-fade rounded border bg-bg/60 px-1 font-mono text-[10.5px] leading-4 motion-fast transition-colors ${
+            active ? 'border-accent-fg/25 text-accent-text' : 'border-line text-dim'
+          }`}
+        >
+          {keys}
+        </kbd>
+      </button>
+    </Tooltip>
   );
 }
 
