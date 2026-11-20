@@ -12,6 +12,7 @@
 # Usage: sh install.sh <command> [options]       (sh install.sh help lists the options)
 #   install    install into the install directory (default /opt/picus), or re-align an existing one
 #   apply      apply a changed application.yaml and restart the platform
+#   catalog-check  check catalog.d (the site supplement directory) without restarting
 #   upgrade    move an installation to this package's newer version, backing up the database first
 #   rollback   undo the last upgrade: restore its backup and the previous version's files
 #   backup     save the database, the platform data volume and application.yaml (--keep N prunes older backups)
