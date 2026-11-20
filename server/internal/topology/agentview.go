@@ -83,8 +83,9 @@ type reached struct {
 }
 
 // walk is the nodes reached from start within hops, nearest first (ties by name, then id), each with
-// how it was reached. Upstream skips edges excluded from impact. Dormant edges and unrequested
-// monitoring edges are skipped in all directions. Each node is reported once, at its fewest hops.
+// how it was reached. Upstream skips edges excluded from impact. Dormant edges without a manual
+// declaration and unrequested monitoring edges are skipped in all directions. Each node is
+// reported once, at its fewest hops.
 func (g *graph) walk(start int64, direction string, relations map[string]bool, hops int) []reached {
 	out := []reached{{id: start}}
 	if direction == "upstream" {
@@ -100,7 +101,7 @@ func (g *graph) walk(start int64, direction string, relations map[string]bool, h
 			break
 		}
 		for _, e := range g.adj[x.id] {
-			if e.presence.State == presenceDormant ||
+			if (e.presence.State == presenceDormant && !e.Manual) ||
 				(len(relations) == 0 && e.Relation == relationMonitors) ||
 				(len(relations) > 0 && !relations[e.Relation]) {
 				continue
@@ -170,7 +171,7 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 	var candidates []*gedge
 	for id := range kept {
 		for _, e := range g.adj[id] {
-			if e.From != id || e.presence.State == presenceDormant ||
+			if e.From != id || (e.presence.State == presenceDormant && !e.Manual) ||
 				(len(relations) == 0 && e.Relation == relationMonitors) ||
 				(len(relations) > 0 && !relations[e.Relation]) {
 				continue
