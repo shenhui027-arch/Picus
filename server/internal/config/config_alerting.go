@@ -16,13 +16,14 @@ type Alerting struct {
 	// ResendInterval is how often a firing alert is posted again. Each post says the alert ends
 	// four intervals later unless posted again, so Alertmanager's resolve_timeout does not matter.
 	ResendInterval time.Duration `yaml:"resend_interval"`
-	// RouteTimeout is how long an alert may take to come back through the webhook. One that has
-	// not by then, and is not silenced or inhibited there, is raised directly.
+	// RouteTimeout is how long an alert may take to come back through the webhook when Alertmanager's
+	// running configuration cannot be read; otherwise the wait follows the route's group_wait and
+	// group_interval (alertpush.routeCheck). Conservative: Alertmanager's default group_interval is 5m.
 	RouteTimeout time.Duration `yaml:"route_timeout"`
 }
 
 func defaultAlerting() Alerting {
-	return Alerting{ResendInterval: time.Minute, RouteTimeout: 2 * time.Minute}
+	return Alerting{ResendInterval: time.Minute, RouteTimeout: 6 * time.Minute}
 }
 
 func (a *Alerting) check(bad func(string, ...any)) {

@@ -25,13 +25,15 @@ import (
 type Incidents interface {
 	ReleaseLocal(ctx context.Context, alertID int64, reason string) error
 	SuppressLocal(ctx context.Context, alertID int64, by []string, silences int) error
+	MuteLocal(ctx context.Context, alertID int64, intervals []string) error
 }
 
 // Alertmanager is the part of alertmanager.Client the pusher calls.
 type Alertmanager interface {
 	Configured() bool
 	PostAlerts(ctx context.Context, alerts []alertmanager.Alert) error
-	Alerts(ctx context.Context, matchers []alertmanager.Matcher) ([]alertmanager.AlertState, error)
+	Groups(ctx context.Context, matchers []alertmanager.Matcher) ([]alertmanager.Group, error)
+	Routing(ctx context.Context) (*alertmanager.Routing, error)
 }
 
 const (
@@ -44,7 +46,169 @@ const (
 	giveUpAfter = time.Hour
 	// horizon: each post says the alert ends this many resend intervals later unless posted again.
 	horizon = 4
+	// routeMargin is added to a Picus route's group_wait + group_interval: the webhook call and this
+	// round's own lag.
+	routeMargin = 30 * time.Second
 )
+
+// routeCheck works out, for every local alert Alertmanager has not routed back yet, which of four
+// things is going on, and acts only on a definite failure:
+//
+//  1. Accepted and waiting: Alertmanager holds it and its Picus route has not flushed yet. A new group
+//     waits group_wait; an alert joining a group already notified waits up to group_interval (5m by
+//     default). Nothing is done until the wait is over.
+//  2. Held on purpose: a silence or an inhibition (SuppressLocal), or a time interval that mutes its
+//     route right now — mute_time_intervals, or outside active_time_intervals (MuteLocal, read from
+//     the group's mutedBy). Held for as long as that lasts, past any wait; when it ends the row goes
+//     back to pending with state_at = now, so the webhook gets a full wait to bring it, and is
+//     released once when it does.
+//  3. Definite failure: never accepted by any member for a whole wait (DirectPushFailed); the running
+//     configuration routes it to no Picus receiver (DirectNoPicusRoute, at once once accepted); a wait
+//     over and no member holds it in a Picus group (DirectNotRoutedBack); or a member holds it active
+//     in a Picus group, unmuted, for two whole waits (DirectNotRoutedBack: the webhook is not getting through).
+//  4. Unknown: the status calls fail, or the group shows no flag either way. Never taken for a routing
+//     failure on its own: the row waits until two whole waits are over, then DirectStatusUnknown.
+//
+// The wait of an alert is, when the running configuration can be read (Routing), the largest
+// group_wait + group_interval of the Picus routes its labels match, plus routeMargin; otherwise
+// alerting.route_timeout. Its clock starts at state_at.
+//
+// The configuration is read once per round. Groups are asked per row with the matcher
+// picus_incident = its incident, across every member (any member that mutes or suppresses it wins).
+// A group counts as a Picus group when its receiver is a Picus receiver of the configuration; with
+// no configuration at hand, any group counts.
+//
+// Rows checked: pending ones (whatever their state_at: a row still within its wait is still asked
+// about, so a muted or silenced one is shown as such at once), and suppressed or muted ones still firing
+// (one that ended stays as it is: its end is posted, and nobody is told).
+func (m *Module) routeCheck(ctx context.Context, now time.Time) error {
+	rows, err := m.pool.Query(ctx, `SELECT id, incident_id, labels, route_state, state_at, accepted_at, ends_at
+		FROM local_alerts
+		WHERE route_state = 'pending' OR (route_state IN ('suppressed', 'muted') AND ends_at IS NULL)
+		ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("list local alert routes to check: %w", err)
+	}
+	routes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		ID, IncidentID int64
+		Labels         map[string]string
+		RouteState     string
+		StateAt        time.Time
+		AcceptedAt     *time.Time
+		EndsAt         *time.Time
+	}])
+	if err != nil {
+		return fmt.Errorf("read local alert routes to check: %w", err)
+	}
+	if len(routes) == 0 {
+		return nil
+	}
+
+	routing, err := m.am.Routing(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		routing = nil
+	}
+	for _, alert := range routes {
+		var picusWait time.Duration
+		if routing != nil {
+			for _, hit := range routing.Match(alert.Labels) {
+				if hit.Picus {
+					picusWait = max(picusWait, hit.GroupWait+hit.GroupInterval+routeMargin)
+				}
+			}
+		}
+		wait := m.cfg.RouteTimeout
+		if picusWait > 0 {
+			wait = picusWait
+		}
+		elapsed := now.Sub(alert.StateAt)
+		if alert.AcceptedAt == nil {
+			if elapsed >= wait {
+				if err := m.incidents.ReleaseLocal(ctx, alert.ID, incidents.DirectPushFailed); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if routing != nil && picusWait == 0 {
+			if err := m.incidents.ReleaseLocal(ctx, alert.ID, incidents.DirectNoPicusRoute); err != nil {
+				return err
+			}
+			continue
+		}
+
+		groups, groupErr := m.am.Groups(ctx, []alertmanager.Matcher{
+			{Name: incidents.LabelPicusIncident, Value: strconv.FormatInt(alert.IncidentID, 10), IsEqual: true},
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var present, active, suppressed bool
+		var silencedBy, inhibitedBy, mutedBy []string
+		for _, group := range groups {
+			if routing != nil {
+				if _, picus := routing.PicusReceivers[group.Receiver]; !picus {
+					continue
+				}
+			}
+			for _, status := range group.Alerts {
+				present = true
+				active = active || status.State == "active"
+				suppressed = suppressed || status.State == "suppressed"
+				for _, id := range status.SilencedBy {
+					if !slices.Contains(silencedBy, id) {
+						silencedBy = append(silencedBy, id)
+					}
+				}
+				for _, id := range status.InhibitedBy {
+					if !slices.Contains(inhibitedBy, id) {
+						inhibitedBy = append(inhibitedBy, id)
+					}
+				}
+				for _, name := range status.MutedBy {
+					if !slices.Contains(mutedBy, name) {
+						mutedBy = append(mutedBy, name)
+					}
+				}
+			}
+		}
+
+		var reason string
+		switch {
+		case len(mutedBy) > 0:
+			if err := m.incidents.MuteLocal(ctx, alert.ID, mutedBy); err != nil {
+				return err
+			}
+		case suppressed:
+			by := slices.Concat(silencedBy, inhibitedBy)
+			if err := m.incidents.SuppressLocal(ctx, alert.ID, by, len(silencedBy)); err != nil {
+				return err
+			}
+		case groupErr != nil && alert.RouteState != incidents.RoutePending:
+			// Held on purpose last time it was seen: one failed look does not end that.
+		case groupErr != nil || (present && !active):
+			if elapsed >= 2*wait {
+				reason = incidents.DirectStatusUnknown
+			}
+		case alert.RouteState != incidents.RoutePending:
+			if _, err := m.pool.Exec(ctx, `UPDATE local_alerts SET route_state = 'pending', state_at = $2
+				WHERE id = $1 AND route_state IN ('suppressed','muted')`, alert.ID, now); err != nil {
+				return fmt.Errorf("wait for local alert to be routed again: %w", err)
+			}
+		case !present && elapsed >= wait, active && elapsed >= 2*wait:
+			reason = incidents.DirectNotRoutedBack
+		}
+		if reason != "" {
+			if err := m.incidents.ReleaseLocal(ctx, alert.ID, reason); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 type Module struct {
 	pool      *pgxpool.Pool
@@ -97,7 +261,7 @@ func (m *Module) Run(ctx context.Context) {
 
 // Round posts every local alert not done and checks the route of the pending ones. Exported for tests.
 //
-//   - Alertmanager not configured: every pending or suppressed alert is released directly
+//   - Alertmanager not configured: every pending, suppressed or muted alert is released directly
 //     (incidents.DirectNotConfigured); every ended alert is marked done (there is nobody to tell);
 //     nothing is posted.
 //   - Posting: rows not done, by id, in batches of batchSize. An alert's endsAt is its ends_at when it
@@ -107,15 +271,7 @@ func (m *Module) Run(ctx context.Context) {
 //     is set. After each batch: when at least one address accepted, accepted_at = now; push_error = the
 //     joined error text ("" on full success); ended alerts whose end every address accepted, or that
 //     ended more than giveUpAfter ago and some address accepted, become done.
-//   - Route check: pending alerts whose state_at is more than route_timeout ago. Never accepted:
-//     ReleaseLocal (DirectPushFailed). Otherwise ask Alertmanager for the alert (matcher picus_incident =
-//     its incident): when it holds it suppressed, SuppressLocal with silencedBy then inhibitedBy (silences =
-//     len(silencedBy)); when it holds it otherwise or not at all, ReleaseLocal (DirectNotRoutedBack);
-//     when asking fails, ReleaseLocal (DirectPushFailed). Suppressed alerts still firing are asked about each round
-//     (one that ended stays suppressed: its end is posted, and nobody is told):
-//     still suppressed refreshes the list (SuppressLocal); no longer suppressed puts the row back to
-//     pending with state_at = now (UPDATE … WHERE route_state = 'suppressed'), so the webhook has
-//     route_timeout to bring it, as for a new one. Asking fails: left as it is.
+//   - Route check (routeCheck): see there.
 func (m *Module) Round(ctx context.Context) error {
 	now := m.now()
 	configured := m.am.Configured()
@@ -124,7 +280,7 @@ func (m *Module) Round(ctx context.Context) error {
 		rows, err := m.pool.Query(ctx, `SELECT id, incident_id, labels, annotations, starts_at, ends_at,
 			route_state, state_at, accepted_at, done FROM local_alerts
 			WHERE id > $1 AND ((NOT done AND ($3 OR ends_at IS NOT NULL))
-				OR (NOT $3 AND route_state IN ('pending', 'suppressed')))
+				OR (NOT $3 AND route_state IN ('pending', 'suppressed', 'muted')))
 			ORDER BY id LIMIT $2`, after, batchSize, configured)
 		if err != nil {
 			return fmt.Errorf("list local alerts to push: %w", err)
@@ -150,7 +306,7 @@ func (m *Module) Round(ctx context.Context) error {
 		if !configured {
 			var ended []int64
 			for _, alert := range batch {
-				if alert.RouteState == incidents.RoutePending || alert.RouteState == incidents.RouteSuppressed {
+				if alert.RouteState == incidents.RoutePending || alert.RouteState == incidents.RouteSuppressed || alert.RouteState == incidents.RouteMuted {
 					if err := m.incidents.ReleaseLocal(ctx, alert.ID, incidents.DirectNotConfigured); err != nil {
 						return err
 					}
@@ -215,63 +371,5 @@ func (m *Module) Round(ctx context.Context) error {
 	if !configured {
 		return nil
 	}
-
-	rows, err := m.pool.Query(ctx, `SELECT id, labels, route_state, accepted_at FROM local_alerts
-		WHERE (route_state = 'suppressed' AND ends_at IS NULL) OR (route_state = 'pending' AND state_at < $1)
-		ORDER BY id`, now.Add(-m.cfg.RouteTimeout))
-	if err != nil {
-		return fmt.Errorf("list local alert routes to check: %w", err)
-	}
-	routes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-		ID         int64
-		Labels     map[string]string
-		RouteState string
-		AcceptedAt *time.Time
-	}])
-	if err != nil {
-		return fmt.Errorf("read local alert routes to check: %w", err)
-	}
-	for _, alert := range routes {
-		pending := alert.RouteState == incidents.RoutePending
-		if pending && alert.AcceptedAt == nil {
-			if err := m.incidents.ReleaseLocal(ctx, alert.ID, incidents.DirectPushFailed); err != nil {
-				return err
-			}
-			continue
-		}
-
-		states, err := m.am.Alerts(ctx, []alertmanager.Matcher{
-			{Name: incidents.LabelPicusIncident, Value: alert.Labels[incidents.LabelPicusIncident], IsEqual: true},
-		})
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			if pending {
-				if err := m.incidents.ReleaseLocal(ctx, alert.ID, incidents.DirectPushFailed); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-
-		i := slices.IndexFunc(states, func(state alertmanager.AlertState) bool { return state.State == "suppressed" })
-		if i >= 0 {
-			state := states[i]
-			by := slices.Concat(state.SilencedBy, state.InhibitedBy)
-			if err := m.incidents.SuppressLocal(ctx, alert.ID, by, len(state.SilencedBy)); err != nil {
-				return err
-			}
-		} else if pending {
-			if err := m.incidents.ReleaseLocal(ctx, alert.ID, incidents.DirectNotRoutedBack); err != nil {
-				return err
-			}
-		} else {
-			if _, err := m.pool.Exec(ctx, `UPDATE local_alerts SET route_state = 'pending', state_at = now()
-				WHERE id = $1 AND route_state = 'suppressed'`, alert.ID); err != nil {
-				return fmt.Errorf("wait for local alert to be routed again: %w", err)
-			}
-		}
-	}
-	return nil
+	return m.routeCheck(ctx, now)
 }

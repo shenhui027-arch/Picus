@@ -107,8 +107,9 @@ alerting:
   alertmanager_peers: []
   # 告警持续期间多久重推一次；每次推送声明 4 个间隔后结束，不依赖 Alertmanager 的 resolve_timeout。
   resend_interval: 1m
-  # 推送后等 webhook 送回的时限；超时且没被静默或抑制的，直接生成事件。
-  route_timeout: 2m
+  # 推送后等 webhook 送回的时限，只在读不到 Alertmanager 正在用的配置时使用；读得到时按命中的 picus 路由的
+  # group_wait + group_interval 再加 30 秒计算。被静默、抑制或处在维护时段（mute/active_time_intervals）的不算超时。
+  route_timeout: 6m
 
 investigation:
   # 调查结束后过程步骤保留多少天（报告和依据、候选指向的调用保留）。

@@ -169,18 +169,7 @@ func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, 
 	query := url.Values{
 		"active": {"true"}, "silenced": {"true"}, "inhibited": {"true"}, "unprocessed": {"true"},
 	}
-	for _, matcher := range matchers {
-		op := "="
-		switch {
-		case matcher.IsRegex && matcher.IsEqual:
-			op = "=~"
-		case matcher.IsRegex:
-			op = "!~"
-		case !matcher.IsEqual:
-			op = "!="
-		}
-		query.Add("filter", matcher.Name+op+strconv.Quote(matcher.Value))
-	}
+	addMatcherFilters(query, matchers)
 	endpoint := "/api/v2/alerts?" + query.Encode()
 
 	responses := make([][]struct {
@@ -238,6 +227,21 @@ func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, 
 		}
 	}
 	return alerts, nil
+}
+
+func addMatcherFilters(query url.Values, matchers []Matcher) {
+	for _, matcher := range matchers {
+		op := "="
+		switch {
+		case matcher.IsRegex && matcher.IsEqual:
+			op = "=~"
+		case matcher.IsRegex:
+			op = "!~"
+		case !matcher.IsEqual:
+			op = "!="
+		}
+		query.Add("filter", matcher.Name+op+strconv.Quote(matcher.Value))
+	}
 }
 
 // request returns the response status, or zero if the member did not answer.

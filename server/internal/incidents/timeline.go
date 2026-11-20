@@ -34,7 +34,7 @@ var builtinTimelineCodes = [...]string{
 	TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
 	TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineClosed,
 	TimelineGroupRemoved, TimelineGroupMoved, TimelineGroupPrimary, TimelineGroupAttached,
-	TimelineAlertRouted, TimelineAlertDirect, TimelineAlertSuppressed,
+	TimelineAlertRouted, TimelineAlertDirect, TimelineAlertSuppressed, TimelineAlertMuted,
 }
 
 var (
@@ -99,10 +99,16 @@ func (e TimelineEntry) Line() string {
 			reason = "推送 Alertmanager 失败"
 		case DirectNotRoutedBack:
 			reason = "Alertmanager 没有在时限内送回"
+		case DirectNoPicusRoute:
+			reason = "Alertmanager 的路由不会送到 Picus"
+		case DirectStatusUnknown:
+			reason = "长时间读不到 Alertmanager 的状态"
 		}
 		return "未经 Alertmanager，直接生成（" + reason + "）"
 	case TimelineAlertSuppressed:
 		return "被 Alertmanager 静默或抑制，暂不通知、不调查"
+	case TimelineAlertMuted:
+		return "处在 Alertmanager 的维护时段（" + ParamText(e.Params["intervals"]) + "），暂不通知、不调查"
 	case TimelineReopened:
 		return "告警再次触发，事件重开"
 	case TimelineAutoResolved:

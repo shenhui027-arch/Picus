@@ -91,7 +91,9 @@
       "suppressed": "Silenced in Alertmanager",
       "direct": "Not via Alertmanager",
       "pendingTip": "Posted to Alertmanager; notified and investigated once it is routed back",
-      "suppressedTip": "Held by {{count}} silence(s) or inhibition(s); notified and investigated once they end"
+      "suppressedTip": "Held by {{count}} silence(s) or inhibition(s); notified and investigated once they end",
+      "muted": "Maintenance window",
+      "mutedTip": "In an Alertmanager maintenance window ({{intervals}}); notified and investigated once it ends"
     },
     "timeline": {
       "title": "Timeline",
@@ -124,12 +126,15 @@
         "inspection_result": "Inspection task \"{{task}}\": {{device}} {{check}} {{status}}",
         "alert_routed": "Routed back by Alertmanager",
         "alert_direct": "Raised without Alertmanager ({{reason}})",
-        "alert_suppressed": "Silenced or inhibited in Alertmanager: no notification or investigation for now"
+        "alert_suppressed": "Silenced or inhibited in Alertmanager: no notification or investigation for now",
+        "alert_muted": "In an Alertmanager maintenance window ({{intervals}}): no notification or investigation for now"
       },
       "direct": {
         "not_configured": "no Alertmanager is configured",
         "push_failed": "posting to Alertmanager failed",
-        "not_routed_back": "Alertmanager did not route it back in time"
+        "not_routed_back": "Alertmanager did not route it back in time",
+        "no_picus_route": "Alertmanager's routes do not send it to Picus",
+        "status_unknown": "Alertmanager's state could not be read for too long"
       },
       "restart": {
         "cause": {

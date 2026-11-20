@@ -1,6 +1,7 @@
 package alertpush
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -73,10 +74,13 @@ type fakeAM struct {
 	posts      int
 	failPosts  bool
 	suppressed map[string][]string // fingerprint → silence ids
+	muted      map[string][]string // fingerprint → time intervals muting its group
+	config     string              // served at /api/v2/status; empty answers 500
+	receiver   string              // the receiver of every group; "" means "picus"
 }
 
 func newFakeAM(t *testing.T) *fakeAM {
-	f := &fakeAM{alerts: map[string]alertmanager.Alert{}, suppressed: map[string][]string{}}
+	f := &fakeAM{alerts: map[string]alertmanager.Alert{}, suppressed: map[string][]string{}, muted: map[string][]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -109,6 +113,28 @@ func newFakeAM(t *testing.T) *fakeAM {
 					"status": map[string]any{"state": state, "silencedBy": silenced, "inhibitedBy": []string{}}})
 			}
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/alerts/groups":
+			receiver := cmp.Or(f.receiver, "picus")
+			var out []map[string]any
+			for fp, a := range f.alerts {
+				if !matches(r.URL.Query()["filter"], a.Labels) {
+					continue
+				}
+				state, silenced, muted := "active", f.suppressed[fp], f.muted[fp]
+				if len(silenced) > 0 || len(muted) > 0 {
+					state = "suppressed"
+				}
+				out = append(out, map[string]any{"receiver": map[string]string{"name": receiver}, "labels": map[string]string{"alertname": a.Labels["alertname"]},
+					"alerts": []map[string]any{{"fingerprint": fp, "labels": a.Labels, "startsAt": a.StartsAt, "endsAt": a.EndsAt,
+						"status": map[string]any{"state": state, "silencedBy": silenced, "inhibitedBy": []string{}, "mutedBy": muted}}}})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/status":
+			if f.config == "" {
+				http.Error(w, "no", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"config": map[string]string{"original": f.config}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -487,5 +513,165 @@ func TestClosedFirstIsNeverRaised(t *testing.T) {
 	e.round()
 	if len(e.am.held()) != 2 {
 		t.Fatalf("the second incident's alert shares the first one's fingerprint: %d held", len(e.am.held()))
+	}
+}
+
+// age moves every local alert's wait clock back by d.
+func (e *env) age(d time.Duration) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE local_alerts SET state_at = now() - make_interval(secs => $1)`, d.Seconds()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) heldFingerprint() string {
+	e.t.Helper()
+	held := e.am.held()
+	if len(held) != 1 {
+		e.t.Fatalf("Alertmanager holds %d alerts", len(held))
+	}
+	return incidents.Fingerprint(held[0].Labels)
+}
+
+// The Picus route waits 15s for a new group and 5m (Alertmanager's default) before a group already
+// notified sends again, and is muted on Sunday nights: wait = 15s + 5m + 30s.
+const fullModeConfig = `
+route:
+  receiver: picus
+  group_by: [alertname]
+  group_wait: 15s
+  group_interval: 5m
+  routes:
+    - receiver: picus
+      mute_time_intervals: [sunday-maintenance]
+receivers:
+  - name: picus
+    webhook_configs: [{url: "http://picus:8080/api/v1/incidents/alertmanager"}]
+time_intervals:
+  - name: sunday-maintenance
+    time_intervals: [{weekdays: [sunday], times: [{start_time: "02:00", end_time: "04:00"}]}]
+`
+
+const conclusionsModeConfig = `
+global:
+  smtp_smarthost: smtp.example.com:587
+  smtp_from: alertmanager@example.com
+route:
+  receiver: ops-email
+  group_by: [alertname]
+  routes:
+    - receiver: picus
+      continue: true
+      group_wait: 15s
+      group_interval: 5m
+      mute_time_intervals: [sunday-maintenance]
+    - matchers: [severity="critical"]
+      receiver: ops-oncall-im
+    - receiver: ops-email
+receivers:
+  - name: picus
+    webhook_configs: [{url: "http://picus:8080/api/v1/incidents/alertmanager"}]
+  - name: ops-email
+    email_configs: [{to: ops@example.com}]
+  - name: ops-oncall-im
+    webhook_configs: [{url: "https://im.example.com/hook"}]
+time_intervals:
+  - name: sunday-maintenance
+    time_intervals: [{weekdays: [sunday], times: [{start_time: "02:00", end_time: "04:00"}]}]
+`
+
+// #246: a maintenance window and a group's legitimate wait are waits, not routing failures; only a
+// definite failure raises the incident directly. Both notification modes route the same way to Picus.
+func TestRouteWaitFollowsAlertmanager(t *testing.T) {
+	for mode, cfg := range map[string]string{"full": fullModeConfig, "conclusions_only": conclusionsModeConfig} {
+		setup := func(t *testing.T) *env {
+			e := newEnv(t)
+			e.am.config, e.peer.config = cfg, cfg
+			return e
+		}
+
+		t.Run(mode+"/maintenance window", func(t *testing.T) {
+			e := setup(t)
+			inc := e.open("hostsec:7:ssh_root_login")
+			e.round()
+			fp := e.heldFingerprint()
+			e.peer.mu.Lock()
+			e.peer.alerts[fp] = e.am.held()[0]
+			e.peer.muted[fp] = []string{"sunday-maintenance"} // one member says muted: muted
+			e.peer.mu.Unlock()
+			e.age(time.Hour)
+			e.round()
+			e.round()
+			e.wantCounts(0, 0)
+			r := e.route(inc.ID)
+			if r.State != incidents.RouteMuted || len(r.SuppressedBy) != 1 || r.SuppressedBy[0] != "sunday-maintenance" {
+				t.Fatalf("route = %+v", r)
+			}
+
+			e.peer.mu.Lock()
+			e.peer.muted = map[string][]string{}
+			e.peer.mu.Unlock()
+			e.round()
+			if r := e.route(inc.ID); r.State != incidents.RoutePending {
+				t.Fatalf("after the window: route = %+v", r)
+			}
+			e.round() // the group flushes within its wait: still nothing raised
+			e.wantCounts(0, 0)
+			e.deliver(e.am, "firing")
+			e.deliver(e.peer, "firing")
+			e.wantCounts(1, 1)
+		})
+
+		t.Run(mode+"/group interval wait", func(t *testing.T) {
+			e := setup(t)
+			inc := e.open("hostsec:7:ssh_root_login")
+			e.round()
+			e.age(4 * time.Minute) // a group already notified: waits up to group_interval
+			e.round()
+			e.wantCounts(0, 0)
+			e.age(8 * time.Minute) // past one wait, still in a Picus group: not yet a failure
+			e.round()
+			e.wantCounts(0, 0)
+			if r := e.route(inc.ID); r.State != incidents.RoutePending || r.PushError != "" {
+				t.Fatalf("route = %+v", r)
+			}
+			e.deliver(e.am, "firing")
+			e.wantCounts(1, 1)
+		})
+
+		t.Run(mode+"/delivery failure", func(t *testing.T) {
+			e := setup(t)
+			e.am.failPosts, e.peer.failPosts = true, true
+			inc := e.open("hostsec:7:ssh_root_login")
+			e.round()
+			e.age(4 * time.Minute)
+			e.round()
+			e.wantCounts(0, 0)
+			e.age(10 * time.Minute)
+			e.round()
+			e.wantCounts(1, 1)
+			if r := e.route(inc.ID); r.State != incidents.RouteDirect || r.Reason != incidents.DirectPushFailed {
+				t.Fatalf("route = %+v", r)
+			}
+		})
+	}
+}
+
+// A configuration that never sends the alert to Picus is a definite failure as soon as it is accepted.
+func TestNoPicusRouteRaisesAtOnce(t *testing.T) {
+	e := newEnv(t)
+	e.am.config = `
+route:
+  receiver: ops-im
+receivers:
+  - name: ops-im
+    webhook_configs: [{url: "https://im.example.com/hook"}]
+`
+	e.peer.config = e.am.config
+	inc := e.open("hostsec:7:ssh_root_login")
+	e.round()
+	e.wantCounts(1, 1)
+	if r := e.route(inc.ID); r.State != incidents.RouteDirect || r.Reason != incidents.DirectNoPicusRoute {
+		t.Fatalf("route = %+v", r)
 	}
 }

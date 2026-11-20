@@ -44,6 +44,7 @@
       "alert_direct",
       "alert_fired",
       "alert_fired_created",
+      "alert_muted",
       "alert_recovered",
       "alert_routed",
       "alert_suppressed",
