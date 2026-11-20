@@ -571,13 +571,17 @@ groups:
           summary: 'ZooKeeper {{ $labels.instance }} 发生 leader 选举'
           description: '{{ $labels.instance }} 最近 5 分钟参与了 leader 选举，选举期间集群没有 leader，不处理请求。'
 
+      # avg_latency averages over the process lifetime, so a fault of minutes hardly moves it: the
+      # mean of the last 5 minutes' reads and writes comes from the two latency summaries (ms).
       - alert: ZookeeperLatencyHigh
-        expr: avg_latency > 100
+        expr: |
+          (rate(readlatency_sum[5m]) + rate(updatelatency_sum[5m]))
+            / (rate(readlatency_count[5m]) + rate(updatelatency_count[5m])) > 100
         for: 5m
         labels: {severity: warning, service: zookeeper}
         annotations:
           summary: 'ZooKeeper {{ $labels.instance }} 请求延迟过高'
-          description: '{{ $labels.instance }} 的平均请求延迟为 {{ $value | printf "%.0f" }} 毫秒，已持续 5 分钟超过 100 毫秒。'
+          description: '{{ $labels.instance }} 最近 5 分钟的平均请求延迟为 {{ $value | printf "%.0f" }} 毫秒，已持续 5 分钟超过 100 毫秒。'
 
       - alert: ZookeeperOutstandingRequestsHigh
         expr: outstanding_requests > 10

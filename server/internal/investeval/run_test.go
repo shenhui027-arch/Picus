@@ -160,13 +160,22 @@ func TestExportRedactsAndRewinds(t *testing.T) {
 		ReasonParams: map[string]any{"detail": "password=hunter2", "api_token": "zzz-secret", "n": 3},
 		Evidence: []investigate.Evidence{{Ref: "E3", Finding: "手册", Source: &investigate.EvidenceSource{
 			Title: "连接串 password=hunter2", Heading: "secret: zzz-secret", Link: "https://ops:pw123@wiki.example/x"}}}}
-	out := Export(investigate.Record{Report: report, Incident: inc, Timeline: timeline}, nil)
+	alerts := []incidents.Alert{
+		{
+			Fingerprint: "local-fingerprint", StartsAt: before,
+			Name: "DBAlert password=alert-name-secret", Summary: "摘要 password=alert-summary-secret",
+			Description: "描述 password=alert-description-secret", RunbookURL: "https://wiki.example/runbooks/db?token=alert-url-secret",
+		},
+		{Name: "LaterAlert", StartsAt: after},
+	}
+	out := Export(investigate.Record{Report: report, Incident: inc, Timeline: timeline, Alerts: alerts}, nil)
 
 	raw, _ := json.Marshal(struct {
 		S Scenario
 		O *investigate.Report
 	}{out, out.Original})
-	for _, leak := range []string{"hunter2", "zzz-secret", "pw123", "abc123", "张三", "李四", "zhangsan", "连接池"} {
+	for _, leak := range []string{"hunter2", "zzz-secret", "pw123", "abc123", "张三", "李四", "zhangsan", "连接池",
+		"local-fingerprint", "alert-name-secret", "alert-summary-secret", "alert-description-secret", "alert-url-secret", "LaterAlert"} {
 		if strings.Contains(string(raw), leak) {
 			t.Errorf("the export holds %q:\n%s", leak, raw)
 		}
@@ -183,6 +192,21 @@ func TestExportRedactsAndRewinds(t *testing.T) {
 	}
 	if out.Incident.Status != incidents.StatusAcknowledged || out.Incident.ResolvedAt != nil || out.Incident.LastSeenAt.After(started) || out.Incident.AlertCount != 1 {
 		t.Errorf("incident: %+v", out.Incident)
+	}
+	if len(out.Alerts) != 1 {
+		t.Fatalf("exported alerts: %+v", out.Alerts)
+	}
+	a := out.Alerts[0]
+	if a.Fingerprint != "" || !a.StartsAt.Equal(before) || !strings.Contains(a.RunbookURL, "/runbooks/db") {
+		t.Errorf("exported alert: %+v", a)
+	}
+	for _, field := range []string{a.Name, a.Summary, a.Description, a.RunbookURL} {
+		if !strings.Contains(field, redact.Placeholder) {
+			t.Errorf("alert field is not redacted: %q", field)
+		}
+	}
+	if alerts[0].Fingerprint != "local-fingerprint" || alerts[0].Name != "DBAlert password=alert-name-secret" {
+		t.Errorf("original alert changed: %+v", alerts[0])
 	}
 	if inc.Labels["db_password"] != "hunter2" || report.Evidence[0].Source.Title != "连接串 password=hunter2" {
 		t.Error("the record itself was changed")

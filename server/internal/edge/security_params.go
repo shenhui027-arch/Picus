@@ -34,7 +34,7 @@ var secParamSpecs = map[string]map[string]secParamSpec{
 		"total_min":      {50, 1, 1000000},
 	},
 	hostrules.LocalCertExpiring:     {"days_max": {30, 1, 365}},
-	hostrules.SSHBruteForce:         {"failed_min": {5, 1, 10000}},
+	hostrules.SSHBruteForce:         {"failed_min": {20, 1, 10000}},
 	hostrules.SSHLoginAfterFailures: {"failed_min": {5, 1, 10000}},
 	hostrules.MinerProcess: {
 		"cpu_seconds_min": {480, 60, 86400},

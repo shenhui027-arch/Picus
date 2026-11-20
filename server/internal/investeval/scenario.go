@@ -54,6 +54,9 @@ type Scenario struct {
 	Kind     string                    `json:"kind"` // what it exercises, one sentence
 	Incident incidents.Incident        `json:"incident"`
 	Timeline []incidents.TimelineEntry `json:"timeline"`
+	// Alerts are the incident's alerts (summary, description, runbook) used to build the
+	// investigation message. Older recordings omit them.
+	Alerts []incidents.Alert `json:"alerts,omitempty"`
 	// Now is when the investigation runs: the clock of the tools and of the prompt.
 	Now       time.Time `json:"now"`
 	Timezone  string    `json:"timezone"`

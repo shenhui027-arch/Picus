@@ -269,10 +269,26 @@ tests:
         values: '1x5 2x15'
       - series: 'election_time_count{instance="zk-3:7000"}'
         values: '1x20'
-      - series: 'avg_latency{instance="zk-2:7000"}'
-        values: '250x20'
+      # zk-2 answers reads and writes in 250 ms from 3m on; zk-3 in 2 ms, though its lifetime
+      # average (avg_latency) stays high from an old spike.
+      - series: 'readlatency_count{instance="zk-2:7000"}'
+        values: '0+100x20'
+      - series: 'readlatency_sum{instance="zk-2:7000"}'
+        values: '0+200x3 25600+25000x16'
+      - series: 'updatelatency_count{instance="zk-2:7000"}'
+        values: '0+10x20'
+      - series: 'updatelatency_sum{instance="zk-2:7000"}'
+        values: '0+20x3 2560+2500x16'
+      - series: 'readlatency_count{instance="zk-3:7000"}'
+        values: '0+100x20'
+      - series: 'readlatency_sum{instance="zk-3:7000"}'
+        values: '0+200x20'
+      - series: 'updatelatency_count{instance="zk-3:7000"}'
+        values: '0+10x20'
+      - series: 'updatelatency_sum{instance="zk-3:7000"}'
+        values: '0+20x20'
       - series: 'avg_latency{instance="zk-3:7000"}'
-        values: '2x20'
+        values: '400x20'
       - series: 'outstanding_requests{instance="zk-2:7000"}'
         values: '40x20'
       - series: 'outstanding_requests{instance="zk-3:7000"}'
@@ -303,13 +319,16 @@ tests:
             exp_annotations:
               summary: 'ZooKeeper zk-2:7000 发生 leader 选举'
               description: 'zk-2:7000 最近 5 分钟参与了 leader 选举，选举期间集群没有 leader，不处理请求。'
-      - eval_time: 8m
+      - eval_time: 5m
+        alertname: ZookeeperLatencyHigh
+        exp_alerts: []
+      - eval_time: 14m
         alertname: ZookeeperLatencyHigh
         exp_alerts:
           - exp_labels: {service: zookeeper, severity: warning, instance: 'zk-2:7000'}
             exp_annotations:
               summary: 'ZooKeeper zk-2:7000 请求延迟过高'
-              description: 'zk-2:7000 的平均请求延迟为 250 毫秒，已持续 5 分钟超过 100 毫秒。'
+              description: 'zk-2:7000 最近 5 分钟的平均请求延迟为 250 毫秒，已持续 5 分钟超过 100 毫秒。'
       - eval_time: 8m
         alertname: ZookeeperOutstandingRequestsHigh
         exp_alerts:

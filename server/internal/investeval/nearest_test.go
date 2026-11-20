@@ -46,6 +46,23 @@ func TestNearestRecordedCall(t *testing.T) {
 	}
 }
 
+func TestNearestRecordedCallWithFractionalNow(t *testing.T) {
+	now := time.Date(2026, 11, 19, 10, 10, 0, 530911000, time.UTC)
+	args := json.RawMessage(`{"lookback_minutes":60}`)
+	for _, tc := range []struct {
+		end  string
+		want bool
+	}{
+		{"2026-11-19T10:10:00Z", true},
+		{"2026-11-19T10:09:57Z", false},
+	} {
+		call := Call{Args: json.RawMessage(`{"start":"2026-11-19T09:10:00Z","end":"` + tc.end + `"}`)}
+		if _, ok := nearest([]Call{call}, args, now); ok != tc.want {
+			t.Errorf("end %s: matched %t, want %t", tc.end, ok, tc.want)
+		}
+	}
+}
+
 // One metric asked alone is answered from a recorded query that asked for it among others.
 func TestSeriesOfACombinedQuery(t *testing.T) {
 	recorded := []Call{{Tool: "query_promql", Args: json.RawMessage(`{"lookback_minutes":90,"query":"a_errno{instance=\"db:9104\"} or b_errno{instance=\"db:9104\"}"}`),

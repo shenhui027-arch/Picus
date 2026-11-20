@@ -66,3 +66,21 @@ func TestAsOf(t *testing.T) {
 		})
 	}
 }
+
+func TestAlertsAsOf(t *testing.T) {
+	at := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
+	alerts := []incidents.Alert{
+		{Name: "before", StartsAt: at.Add(-time.Second)},
+		{Name: "after", StartsAt: at.Add(time.Second)},
+		{Name: "at", StartsAt: at},
+	}
+
+	kept := AlertsAsOf(alerts, at)
+	if len(kept) != 2 || kept[0].Name != "before" || kept[1].Name != "at" {
+		t.Fatalf("kept alerts: %+v", kept)
+	}
+	kept[0].Name = "changed"
+	if alerts[0].Name != "before" || alerts[1].Name != "after" || alerts[2].Name != "at" {
+		t.Fatalf("alerts changed: %+v", alerts)
+	}
+}
