@@ -247,7 +247,8 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	edges := []edgeView{}
 	for _, e := range g.edges {
-		if e.Relation != relationMonitors && (keep == nil || (keep[e.From] && keep[e.To])) {
+		// What collects what is shown only when asked for (?monitors=1): it would cover the map.
+		if (e.Relation != relationMonitors || q.Get("monitors") == "1") && (keep == nil || (keep[e.From] && keep[e.To])) {
 			edges = append(edges, presentEdge(e))
 		}
 	}

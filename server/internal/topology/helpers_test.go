@@ -70,6 +70,8 @@ type fakeTelemetry struct {
 	handoffQueries []string
 	hosts          []telemetry.ServiceHost
 	active         []telemetry.ServiceID
+	relations      []telemetry.ExporterRelation
+	targets        []telemetry.ScrapeTarget
 	windows        []time.Duration // the service graph windows asked for
 	err            error
 }
@@ -81,6 +83,18 @@ func (f *fakeTelemetry) Services(context.Context) ([]telemetry.ServiceState, err
 		return nil, f.err
 	}
 	return f.services, nil
+}
+
+func (f *fakeTelemetry) ExporterRelations(context.Context) ([]telemetry.ExporterRelation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.relations, f.err
+}
+
+func (f *fakeTelemetry) ScrapeTargets(context.Context) ([]telemetry.ScrapeTarget, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.targets, f.err
 }
 
 func (f *fakeTelemetry) ActiveServices(context.Context, time.Duration) ([]telemetry.ServiceID, error) {

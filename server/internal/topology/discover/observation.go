@@ -4,7 +4,7 @@
 //
 // One file per source: traces.go (the Tempo service graph), devices.go (machines running an Edge),
 // host.go (what an Edge sees of its own network), snmp.go (network devices walked over SNMP),
-// kube.go (the nodes and workloads of a Kubernetes cluster).
+// kube.go (the nodes and workloads of a Kubernetes cluster), metrics.go (exporter and scrape relations).
 package discover
 
 // Kind is what a node is.
@@ -52,6 +52,7 @@ const (
 	SourceSNMP    Source = "snmp"    // SNMP：接口表、LLDP / CDP 邻居、桥转发表
 	SourceKube    Source = "kube"    // Kubernetes 集群：节点与工作负载
 	SourceManual  Source = "manual"  // 手工录入
+	SourceMetrics Source = "metrics" // Prometheus 指标：exporter 报告的主从、哨兵、集群成员，以及抓取目标
 )
 
 // AliasType names an identity a machine can be recognized by across sources.
@@ -136,6 +137,7 @@ type Observation struct {
 //	section_truncated     section, dropped
 //	public_peers_skipped  count
 //	links_ambiguous       count
+//	metrics_unmatched     count
 //	neighbor_unidentified protocol (lldp, cdp), count, device (SNMP only: the device's name)
 //	table_missing         device, table (interfaces, addresses, lldp, cdp, bridge, fdb, arp), detail
 //	table_truncated       device, table

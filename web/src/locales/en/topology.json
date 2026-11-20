@@ -30,7 +30,8 @@
     "incidentTitle": "Incident #{{id}}: {{title}}",
     "interfaces": "Interfaces",
     "containers": "Containers",
-    "showOffline": "Show disconnected"
+    "showOffline": "Show disconnected",
+    "monitors": "Collection"
   },
   "chip": {
     "app": "Apps",
@@ -123,7 +124,9 @@
     "statefulset": "StatefulSet",
     "daemonset": "DaemonSet",
     "job": "Job",
-    "cronjob": "CronJob"
+    "cronjob": "CronJob",
+    "kafka-cluster": "Kafka cluster",
+    "prometheus": "Prometheus"
   },
   "node": {
     "subtitle": "{{type}} · {{reason}}",
@@ -248,7 +251,13 @@
     "edge_links": "The Edges' TCP connections",
     "traces_proxy": "Traces (through a proxy)",
     "traces_trace_parent": "Traces (parent span)",
-    "traces_messaging": "Traces (messaging)"
+    "traces_messaging": "Traces (messaging)",
+    "metrics": "Prometheus metrics",
+    "metrics_replication": "Prometheus metrics (replication)",
+    "metrics_sentinel": "Prometheus metrics (sentinel)",
+    "metrics_membership": "Prometheus metrics (cluster members)",
+    "metrics_scrape": "Prometheus scrape targets",
+    "metrics_exporter": "Prometheus metrics (exporter)"
   },
   "panel": {
     "label": "Selected node",
@@ -378,7 +387,8 @@
     "failed": "Failed {{age}}",
     "ok": "OK {{age}} · nodes {{nodes}}, relations {{edges}}",
     "sourceKube": "Kubernetes clusters",
-    "retryLater": "Retrying next round"
+    "retryLater": "Retrying next round",
+    "sourceMetrics": "Prometheus metrics"
   },
   "runError": {
     "edge_outdated": "Edge is too old to collect topology",
@@ -432,7 +442,9 @@
     "retry_later": "Edge busy, retrying next round",
     "trace_links_unavailable": "Trace link search paused; retried in {{skip_rounds}} rounds",
     "links_ambiguous_one": "{{count}} connection had more than one possible peer and was not linked",
-    "links_ambiguous_other": "{{count}} connections had more than one possible peer and were not linked"
+    "links_ambiguous_other": "{{count}} connections had more than one possible peer and were not linked",
+    "metrics_unmatched_one": "{{count}} relation in the metrics matched no host or instance",
+    "metrics_unmatched_other": "{{count}} relations in the metrics matched no host or instance"
   },
   "skipReason": {
     "edge_busy": "Edge busy",

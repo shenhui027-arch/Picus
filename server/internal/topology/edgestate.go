@@ -8,8 +8,8 @@ import (
 	"picus/internal/topology/discover"
 )
 
-// trafficRelations are the relations that carry traffic: their state follows the two ends and
-// when traffic last passed (last_traffic_at), not the freshness of the source that saw them.
+// trafficRelations can carry traffic. Rows with last_traffic_at follow their endpoints and
+// when traffic last passed.
 var trafficRelations = []string{relationCalls, relationDependsOn, relationTalksTo, relationMonitors}
 
 func trafficRelation(relation string) bool {
@@ -236,13 +236,10 @@ func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (s
 	var latest *edgeRow
 	for _, s := range e.Sources {
 		row := s.row
-		if row == nil || row.Source == string(discover.SourceManual) {
+		if row == nil || row.LastTraffic == nil || row.Source == string(discover.SourceManual) {
 			continue
 		}
 		at := row.LastTraffic
-		if at == nil {
-			at = &row.LastSeen
-		}
 		if lastTraffic == nil || at.After(*lastTraffic) {
 			latest, lastTraffic = row, at
 		}
@@ -275,6 +272,7 @@ func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (s
 
 // excluded leaves monitoring and dormant or disconnected traffic out of impact and fault fusion.
 func (e *gedge) excluded() bool {
+	// present sets LastTraffic only for edges that used the traffic state machine.
 	return e.Relation == relationMonitors ||
-		(trafficRelation(e.Relation) && (e.presence.State == presenceDormant || e.presence.State == presenceDisconnected))
+		(e.LastTraffic != nil && (e.presence.State == presenceDormant || e.presence.State == presenceDisconnected))
 }

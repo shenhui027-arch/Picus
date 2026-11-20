@@ -139,7 +139,7 @@ export function impactSentence(impact: Impact): string {
 
 /** A discovery source's display name. */
 export function sourceName(source: string): string {
-  const key = { traces: 'sourceTraces', devices: 'sourceDevices', edge: 'sourceEdge', snmp: 'sourceSnmp', kube: 'sourceKube' }[source];
+  const key = { traces: 'sourceTraces', devices: 'sourceDevices', edge: 'sourceEdge', snmp: 'sourceSnmp', kube: 'sourceKube', metrics: 'sourceMetrics' }[source];
   return key ? tt(`discovery.${key}`) : source;
 }
 

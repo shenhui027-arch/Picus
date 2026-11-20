@@ -23,7 +23,7 @@ import (
 const (
 	edgeConcurrency          = 8 // Edges asked at once
 	edgeConcurrencyPerDevice = 4 // leaves room in the Edge's eight slots
-	// sourceTimeout bounds one run of the traces or devices source.
+	// sourceTimeout bounds one run of the traces, devices or metrics source.
 	sourceTimeout = 2 * time.Minute
 	recordTimeout = 5 * time.Second
 	pruneAfter    = 7 * 24 * time.Hour
@@ -37,7 +37,7 @@ const (
 
 // sources are the automatic sources, in the order the discovery page lists them.
 var sources = []string{string(discover.SourceTraces), string(discover.SourceDevices), string(discover.SourceEdge), string(discover.SourceSNMP),
-	string(discover.SourceKube)}
+	string(discover.SourceKube), string(discover.SourceMetrics)}
 
 // failure is why a run failed: a stable code the console words, the raw error text, and parameters
 // for the console. cluster_unreachable carries package kube's reason as params: "reason" (its
@@ -140,6 +140,7 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 		start(&wg, func(ctx context.Context) {
 			containers.Wait()
 			m.runTraces(ctx)
+			m.runMetrics(ctx)
 		})
 	}
 	if snmp {
@@ -328,6 +329,36 @@ func (m *Module) runTraces(ctx context.Context) {
 		}
 		m.traceCursor = now
 		return result, nil
+	})
+}
+
+func (m *Module) runMetrics(ctx context.Context) {
+	m.record(ctx, string(discover.SourceMetrics), "", "", func(ctx context.Context) (outcome, error) {
+		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+		defer cancel()
+		relations, err := m.telemetry.ExporterRelations(ctx)
+		if err != nil {
+			return outcome{}, fail("upstream_unreachable", err.Error())
+		}
+		targets, err := m.telemetry.ScrapeTargets(ctx)
+		if err != nil {
+			return outcome{}, fail("upstream_unreachable", err.Error())
+		}
+		hosts, err := m.store.metricsHosts(ctx)
+		if err != nil {
+			return outcome{}, err
+		}
+		in := discover.MetricsInput{Hosts: hosts, Prometheus: m.prometheusAddr,
+			Relations: make([]discover.ExporterRelationIn, 0, len(relations)),
+			Targets:   make([]discover.ScrapeTargetIn, 0, len(targets))}
+		for _, relation := range relations {
+			in.Relations = append(in.Relations, discover.ExporterRelationIn(relation))
+		}
+		for _, target := range targets {
+			in.Targets = append(in.Targets, discover.ScrapeTargetIn(target))
+		}
+		result, _, err := m.applyObservation(ctx, discover.FromMetrics(in))
+		return result, err
 	})
 }
 

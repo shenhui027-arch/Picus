@@ -224,6 +224,7 @@ func TestDiscoveryRound(t *testing.T) {
 		code string
 	}{
 		"traces/":  {false, "upstream_unreachable"},
+		"metrics/": {false, "upstream_unreachable"},
 		"devices/": {true, ""},
 		"edge/1":   {false, "edge_outdated"},
 		"edge/2":   {false, "device_offline"},

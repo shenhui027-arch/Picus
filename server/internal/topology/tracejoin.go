@@ -19,17 +19,6 @@ type traceJoin struct {
 // proxySubtypes are the middleware that pass calls on to others: a call to one of their ports is a call through them.
 var proxySubtypes = []string{"haproxy", "nginx", "envoy", "traefik", "pgbouncer"}
 
-// subtypeFamily maps a subtype to the family calls name it by: Redis forks speak one protocol and
-// a client reports any of them as redis.
-func subtypeFamily(subtype string) string {
-	switch subtype {
-	case "redis", "valkey", "keydb":
-		return "redis"
-	default:
-		return subtype
-	}
-}
-
 // traceJoins matches a fresh trace-only middleware peer to a unique fresh listener on a host.
 // All of the peer's endpoints must identify the same host and port. A listener of the peer's
 // family takes precedence. When that family is absent, a unique reachable proxy can stand in.
@@ -124,13 +113,13 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 			continue
 		}
 		subtype, _ := n.Attrs[discover.AttrSubtype].(string)
-		family := subtypeFamily(subtype)
+		family := discover.SubtypeFamily(subtype)
 		var matches, proxies []int64
 		hasFamily := false
 		for _, candidate := range listening[target] {
 			subtype, _ := candidate.Attrs[discover.AttrSubtype].(string)
 			switch {
-			case subtypeFamily(subtype) == family:
+			case discover.SubtypeFamily(subtype) == family:
 				hasFamily = true
 				if reachable(hosts[target.host], target.port, subtype, peers) {
 					matches = append(matches, candidate.ID)

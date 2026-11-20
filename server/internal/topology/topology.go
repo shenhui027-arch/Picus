@@ -1,10 +1,10 @@
 // Package topology keeps the graph of what runs where and what talks to what: applications,
 // services, workloads, middleware, clusters, hosts, network devices and the links between them.
 //
-// Five sources feed it on a schedule (sources.go): the Tempo service graph, the device list, what
-// each Edge sees of its own network, SNMP walks done through an Edge, and the Kubernetes clusters. Package discover turns
-// each report into an Observation; apply.go stores it, merging what several sources saw of the
-// same machine into one node. Rows keep their last sighting and go stale with time (graph.go);
+// Sources feed it on a schedule (sources.go): the Tempo service graph, the device list, what
+// each Edge sees of its own network, SNMP walks, Kubernetes clusters and Prometheus metrics.
+// Package discover turns each report into an Observation. apply.go stores it, merging what several
+// sources saw of the same machine into one node. Rows keep their last sighting and go stale with time (graph.go);
 // old discovered machines and automatic edges are pruned. The console reads the graph,
 // a node's neighbourhood and its blast radius through http.go.
 package topology
@@ -13,6 +13,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
+	"net/url"
 	"sync"
 	"time"
 
@@ -43,6 +45,8 @@ type Telemetry interface {
 	TraceChildren(ctx context.Context, service string) ([]string, error)
 	ServiceHosts(ctx context.Context) ([]telemetry.ServiceHost, error)
 	ServiceWorkloads(ctx context.Context) ([]telemetry.ServiceWorkload, error)
+	ExporterRelations(ctx context.Context) ([]telemetry.ExporterRelation, error)
+	ScrapeTargets(ctx context.Context) ([]telemetry.ScrapeTarget, error)
 }
 
 // Kube is what the topology needs from package kube: what each configured cluster holds.
@@ -69,6 +73,8 @@ type Module struct {
 	incidents Incidents
 	kube      Kube // nil: no cluster source; guarded by mu
 	log       *slog.Logger
+
+	prometheusAddr string
 
 	interval      time.Duration // traces, devices, edge; 0: no background discovery
 	snmpInterval  time.Duration
@@ -118,6 +124,20 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		freshness: cfg.Topology.Freshness.BySource(), freshnessFactor: cfg.Topology.FreshnessFactor,
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
+	}
+	if u, err := url.Parse(cfg.Datasources.Prometheus.URL); err == nil && u.Hostname() != "" {
+		port := u.Port()
+		if port == "" {
+			switch u.Scheme {
+			case "http":
+				port = "80"
+			case "https":
+				port = "443"
+			}
+		}
+		if port != "" {
+			m.prometheusAddr = net.JoinHostPort(u.Hostname(), port)
+		}
 	}
 	if m.interval > 0 {
 		m.wg.Add(1)
