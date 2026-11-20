@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 
 	"picus/internal/config"
@@ -167,6 +168,25 @@ func (m *Module) capabilityProblem(err error) (code string, params map[string]an
 	return code, params
 }
 
+func (m *Module) presentMetrics(ctx context.Context, prom v1.API, directory *dialectCatalog, now time.Time) (map[string]bool, error) {
+	query := `count by (__name__) ({__name__=~"` + strings.Join(directory.names, "|") + `"})`
+	queryCtx, stop := context.WithTimeout(ctx, m.timeout)
+	value, warnings, err := prom.Query(queryCtx, query, now)
+	stop()
+	if err != nil {
+		return nil, err
+	}
+	vector, ok := value.(model.Vector)
+	if !ok || len(warnings) > 0 {
+		return nil, &badResponseError{errors.New("指标清单查询未返回完整的瞬时向量")}
+	}
+	present := make(map[string]bool)
+	for _, sample := range vector {
+		present[string(sample.Metric[model.MetricNameLabel])] = true
+	}
+	return present, nil
+}
+
 func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	state := m.capabilities
 	sourceKey := func(base config.Component) string {
@@ -207,21 +227,9 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	probeModule.source = func(string) config.Component { return base }
 	prom, _, err := probeModule.promAPI()
 
-	present := make(map[string]bool)
+	var present map[string]bool
 	if err == nil {
-		query := `count by (__name__) ({__name__=~"` + strings.Join(directory.names, "|") + `"})`
-		queryCtx, stop := context.WithTimeout(ctx, m.timeout)
-		value, warnings, queryErr := prom.Query(queryCtx, query, now)
-		stop()
-		if vector, ok := value.(model.Vector); queryErr == nil && ok && len(warnings) == 0 {
-			for _, sample := range vector {
-				present[string(sample.Metric[model.MetricNameLabel])] = true
-			}
-		} else if queryErr != nil {
-			err = queryErr
-		} else {
-			err = &badResponseError{errors.New("指标清单查询未返回完整的瞬时向量")}
-		}
+		present, err = m.presentMetrics(ctx, prom, directory, now)
 	}
 	if err != nil {
 		out.ErrorCode, out.ErrorParams = m.capabilityProblem(err)

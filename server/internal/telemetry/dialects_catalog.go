@@ -86,7 +86,7 @@ func init() {
 	activate()
 	key := catalog.KeyField("dialect")
 	catalog.Register(catalog.Domain{
-		Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects, Key: key, Apply: catalog.Hot,
+		Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects, Key: key, Apply: catalog.Hot, Try: tryDialect,
 		Fields: []catalog.FieldRule{
 			{Path: "metric_prefix", Merge: "replace", Note: "填写非空值可覆盖指标名前缀。"},
 			{Path: "series", Merge: "append", Note: "只能追加新指标，指标名重复会报错。"},

@@ -73,6 +73,13 @@ export interface HostBinding {
 export interface ObjectStatus {
   object: MetricObject;
   status: 'available' | 'absent' | 'failed';
+  /** The dialects in use, joined by "+". */
+  schema?: string;
+  /** Every series the dialects of this object know, by its name in the source, and whether it is there. */
+  series?: { name: string; schema: string; present: boolean }[];
+  /** The label each role resolved to; per dialect when more than one is in use. */
+  labels?: Record<string, string>;
+  labels_by_schema?: Record<string, Record<string, string>>;
 }
 
 export interface Coverage {

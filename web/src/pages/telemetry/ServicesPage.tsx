@@ -13,6 +13,7 @@ import { fetchServices, type ServiceDependency, type ServiceStatus, type Service
 import { componentsAnchor, ServiceComponents } from './ServiceComponents';
 import { useServiceEntries } from '../devices/api';
 import { ServiceDetail } from '../devices/ServiceDetail';
+import { ServiceScopeButton } from './scope/ScopeDrawer';
 
 /** /services (the overview) and /services/:id (one service, by its topology node). */
 export function ServicesRoutes() {
@@ -203,6 +204,7 @@ function ServicesPage() {
           actions={
             <>
               <TimeRangePicker seconds={seconds} onChange={changeRange} />
+              <ServiceScopeButton services={(data?.items ?? []).map(item => item.name)} />
               <GrafanaLink source="prometheus" query={grafanaQuery} range={range} />
               <Button onClick={manualRefresh}>
                 <RefreshCw size={14} aria-hidden className={services.isFetching ? 'animate-spin' : ''} />

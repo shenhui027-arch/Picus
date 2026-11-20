@@ -45,7 +45,7 @@ func init() {
 	single := func(map[string]yaml.Node) (string, error) { return serviceScopeKey, nil }
 	appendOnly := "列表只追加，服务器文件或内置里已有的名字删不掉"
 	catalog.Register(catalog.Domain{
-		Name: "服务作用域", Dir: serviceScopeDir, Build: buildServiceScope, Key: single, Apply: catalog.Hot,
+		Name: "服务作用域", Dir: serviceScopeDir, Build: buildServiceScope, Key: single, Apply: catalog.Hot, Try: tryServiceScope,
 		Builtin: func() ([]catalog.Doc, error) {
 			return catalog.BuiltinDocs(builtinServiceScope, "servicescope.yaml", single)
 		},
