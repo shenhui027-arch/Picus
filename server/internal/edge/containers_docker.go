@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,7 +21,12 @@ import (
 //
 //	GET /version                 which engine this is ("docker", or "podman" when a component says so)
 //	GET /containers/json?all=1   names, image, state, published ports, labels
-//	GET /containers/{id}/json    State.StartedAt; a container whose inspect fails keeps StartedAt nil
+//	GET /containers/{id}/json    State.StartedAt, HostConfig.NetworkMode, NetworkSettings.Networks;
+//	                             a container whose inspect fails keeps them unset
+//
+// Of the list's labels only the picus.* ones are kept (picusLabels). A network's aliases are its
+// Aliases and, from API 1.44 on, DNSNames, without duplicates and without the ones that are a
+// prefix of the container's id (the short id every container gets); networks are sorted by name.
 //
 // Every response body is read through a size limit.
 
@@ -96,6 +102,7 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 		list = append(list, edgeproto.Container{
 			ID: item.ID, Name: name, Image: item.Image, Runtime: runtimeName, State: state,
 			Ports: ports, Pod: item.Labels["io.kubernetes.pod.name"], Namespace: item.Labels["io.kubernetes.pod.namespace"],
+			Labels: picusLabels(item.Labels),
 		})
 	}
 	if err == nil {
@@ -123,6 +130,17 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 			Config struct {
 				Hostname string `json:"Hostname"`
 			} `json:"Config"`
+			HostConfig struct {
+				NetworkMode string `json:"NetworkMode"`
+			} `json:"HostConfig"`
+			NetworkSettings struct {
+				Networks map[string]struct {
+					IPAddress         string   `json:"IPAddress"`
+					GlobalIPv6Address string   `json:"GlobalIPv6Address"`
+					Aliases           []string `json:"Aliases"`
+					DNSNames          []string `json:"DNSNames"`
+				} `json:"Networks"`
+			} `json:"NetworkSettings"`
 		}
 		if err := dockerGet(ctx, client, "/containers/"+url.PathEscape(list[i].ID)+"/json", &detail); err != nil {
 			continue
@@ -131,6 +149,29 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 			list[i].StartedAt = &startedAt
 		}
 		list[i].Hostname = ownHostname(detail.Config.Hostname, list[i].ID, self)
+		list[i].NetworkMode = detail.HostConfig.NetworkMode
+		networks := detail.NetworkSettings.Networks
+		names := make([]string, 0, len(networks))
+		for name := range networks {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		id := strings.ToLower(list[i].ID)
+		for _, name := range names {
+			network := networks[name]
+			entry := edgeproto.ContainerNetwork{Name: name, IP: network.IPAddress, IPv6: network.GlobalIPv6Address}
+			seen := map[string]bool{}
+			for _, aliases := range [][]string{network.Aliases, network.DNSNames} {
+				for _, alias := range aliases {
+					if alias == "" || seen[alias] || strings.HasPrefix(id, strings.ToLower(alias)) {
+						continue
+					}
+					seen[alias] = true
+					entry.Aliases = append(entry.Aliases, alias)
+				}
+			}
+			list[i].Networks = append(list[i].Networks, entry)
+		}
 	}
 	return list, nil
 }
