@@ -1,0 +1,58 @@
+dialect: process_exporter
+display: process-exporter
+object: process
+priority: 10
+series:
+  - {name: namedprocess_namegroup_cpu_seconds_total, meaning: '进程组累计 CPU 时间'}
+  - {name: namedprocess_namegroup_memory_bytes, meaning: '进程组内存用量'}
+  - {name: namedprocess_namegroup_num_procs, meaning: '进程组进程数'}
+  - {name: namedprocess_namegroup_num_threads, meaning: '进程组线程数'}
+  - {name: namedprocess_namegroup_open_filedesc, meaning: '进程组打开的文件描述符数'}
+  - {name: namedprocess_namegroup_worst_fd_ratio, meaning: '组内最高文件描述符使用率'}
+  - {name: namedprocess_namegroup_read_bytes_total, meaning: '进程组累计读取字节数'}
+  - {name: namedprocess_namegroup_oldest_start_time_seconds, meaning: '组内最早启动进程的时间'}
+labels:
+  group: {candidates: [groupname]}
+  host: {candidates: [instance]}
+targets: {metric: namedprocess_namegroup_cpu_seconds_total, group_by: [instance]}
+capabilities:
+  - id: cpu
+    title: 'CPU 核数'
+    unit: number
+    legend: '{{groupname}}'
+    requires: [namedprocess_namegroup_cpu_seconds_total]
+    query: 'topk(10, sum by (groupname) (rate(namedprocess_namegroup_cpu_seconds_total{$sel}[$__rate_interval])))'
+  - id: memory
+    title: '常驻内存'
+    unit: bytes
+    legend: '{{groupname}}'
+    requires: [namedprocess_namegroup_memory_bytes]
+    query: 'sum by (groupname) (namedprocess_namegroup_memory_bytes{memtype="resident",$sel})'
+  - id: fd_ratio
+    title: '文件描述符使用率'
+    unit: percent
+    legend: '{{groupname}}'
+    requires: [namedprocess_namegroup_worst_fd_ratio]
+    query: '100 * max by (groupname) (namedprocess_namegroup_worst_fd_ratio{$sel})'
+  - id: threads
+    title: '线程数'
+    unit: number
+    legend: '{{groupname}}'
+    requires: [namedprocess_namegroup_num_threads]
+    query: 'namedprocess_namegroup_num_threads{$sel}'
+samples:
+  - present: [namedprocess_namegroup_cpu_seconds_total, namedprocess_namegroup_memory_bytes]
+    labels:
+      namedprocess_namegroup_cpu_seconds_total: [instance, groupname]
+      namedprocess_namegroup_memory_bytes: [groupname]
+    expect:
+      schema: process_exporter
+      labels: {group: groupname, host: instance}
+      capabilities: [cpu, memory]
+  - present: [namedprocess_namegroup_cpu_seconds_total]
+    labels:
+      namedprocess_namegroup_cpu_seconds_total: [instance]
+    expect:
+      schema: process_exporter
+      labels: {host: instance}
+      capabilities: [cpu]

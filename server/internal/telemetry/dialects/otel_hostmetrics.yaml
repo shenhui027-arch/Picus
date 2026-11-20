@@ -1,0 +1,87 @@
+dialect: otel_hostmetrics
+display: 'OTel hostmetrics'
+object: host
+priority: 20
+series:
+  - {name: system_cpu_time_seconds_total, meaning: '各状态累计 CPU 时间'}
+  - {name: system_memory_usage_bytes, meaning: '各状态的内存用量'}
+  - {name: system_cpu_load_average_1m, meaning: '主机一分钟平均负载'}
+  - {name: system_filesystem_usage_bytes, meaning: '文件系统各状态空间用量'}
+  - {name: system_disk_io_bytes_total, meaning: '磁盘累计读写字节数'}
+  - {name: system_network_io_bytes_total, meaning: '网卡累计收发字节数'}
+labels:
+  host: {default: host_name}
+inventory: {label_values: host_name}
+scrape: {metric: system_cpu_time_seconds_total, source_label: host_name}
+selector: {role: host, metric: system_cpu_time_seconds_total}
+capabilities:
+  - id: cpu
+    title: 'CPU 使用率'
+    unit: percent
+    legend: '{{$host}}'
+    requires: [system_cpu_time_seconds_total]
+    query: '100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle",host_name!="",service_name="",$sel}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name!="",service_name="",$sel}[$__rate_interval])))'
+  - id: memory
+    title: '内存使用率'
+    unit: percent
+    legend: '{{$host}}'
+    requires: [system_memory_usage_bytes]
+    query: '100 * sum by (host_name) (system_memory_usage_bytes{state="used",host_name!="",service_name="",$sel}) / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached",host_name!="",service_name="",$sel})'
+  - id: load
+    title: '系统负载（1 分钟）'
+    unit: number
+    legend: '{{$host}}'
+    requires: [system_cpu_load_average_1m]
+    query: 'system_cpu_load_average_1m{host_name!="",service_name="",$sel}'
+  - id: disk_usage
+    title: '磁盘使用率'
+    unit: percent
+    legend: '{{$host}} {{mountpoint}}'
+    requires: [system_filesystem_usage_bytes]
+    query: '100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used",host_name!="",service_name="",$sel}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free",host_name!="",service_name="",$sel})'
+  - id: disk_io
+    title: '磁盘读写'
+    unit: bytes_per_second
+    legend: '{{$host}} {{direction}}'
+    requires: [system_disk_io_bytes_total]
+    query: 'sum by (host_name, direction) (rate(system_disk_io_bytes_total{host_name!="",service_name="",$sel}[$__rate_interval]))'
+  - id: network
+    title: '网络吞吐'
+    unit: bytes_per_second
+    legend: '{{$host}} {{direction}}'
+    requires: [system_network_io_bytes_total]
+    query: 'sum by (host_name, direction) (rate(system_network_io_bytes_total{device!="lo",host_name!="",service_name="",$sel}[$__rate_interval]))'
+  - id: cpu_used
+    use: rca
+    query: 'sum by (host_name) (rate(system_cpu_time_seconds_total{state!="idle"}[$window]))'
+  - id: cpu_total
+    use: rca
+    query: 'sum by (host_name) (rate(system_cpu_time_seconds_total[$window]))'
+  - id: memory_used
+    use: rca
+    query: 'sum by (host_name) (system_memory_usage_bytes{state="used"})'
+  - id: memory_total
+    use: rca
+    query: 'sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})'
+  - id: filesystem_used
+    use: rca
+    query: 'sum by (host_name) (system_filesystem_usage_bytes{state="used"})'
+  - id: filesystem_total
+    use: rca
+    query: 'sum by (host_name) (system_filesystem_usage_bytes{state=~"used|free"})'
+samples:
+  - present: [system_cpu_time_seconds_total, system_memory_usage_bytes]
+    labels:
+      system_cpu_time_seconds_total: [host_name, state]
+      system_memory_usage_bytes: [host_name, state]
+    expect:
+      schema: otel_hostmetrics
+      labels: {host: host_name}
+      capabilities: [cpu, memory]
+  - present: [system_cpu_time_seconds_total]
+    labels:
+      system_cpu_time_seconds_total: [state]
+    expect:
+      schema: otel_hostmetrics
+      labels: {host: host_name}
+      capabilities: [cpu]

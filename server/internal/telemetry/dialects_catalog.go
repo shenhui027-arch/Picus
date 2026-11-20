@@ -1,0 +1,320 @@
+package telemetry
+
+import (
+	"cmp"
+	"embed"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"picus/internal/catalog"
+)
+
+const dialectPattern = "dialects/*.yaml"
+const dialectSiteDir = "metric-dialects"
+
+//go:embed dialects/*.yaml
+var builtinDialects embed.FS
+
+var objectKinds = []string{ObjectHost, ObjectContainer, ObjectPod, ObjectProcess}
+var activeDialects atomic.Pointer[dialectCatalog]
+
+type dialectMetric struct {
+	owner  *Dialect
+	series DialectSeries
+	actual string
+}
+
+type dialectCatalog struct {
+	byName   map[string]*Dialect
+	byObject map[string][]*Dialect
+	metrics  map[string]dialectMetric
+	ordered  []dialectMetric
+	names    []string
+	prefixes map[string]string // canonical metric name -> its owner's prefix
+}
+
+type dialectLocation struct {
+	file string
+	item *catalog.Item[Dialect]
+	path string
+}
+
+func (l dialectLocation) problem(path, message string) catalog.FieldError {
+	if l.path != "" {
+		path = l.path + path
+	}
+	if l.item != nil {
+		return l.item.Error(path, "%s", message)
+	}
+	return catalog.FieldError{File: l.file, Path: path, Message: message}
+}
+
+type dialectDocument struct {
+	value   Dialect
+	origin  dialectLocation
+	changes map[string]dialectLocation
+}
+
+func (d dialectDocument) location(path string) (dialectLocation, string) {
+	for key := path; key != ""; {
+		if location, ok := d.changes[key]; ok {
+			return location, strings.TrimPrefix(path, key)
+		}
+		end := strings.LastIndexAny(key, ".[")
+		if end < 0 {
+			break
+		}
+		key = key[:end]
+	}
+	return d.origin, path
+}
+
+func (d dialectDocument) problem(path, message string) catalog.FieldError {
+	location, suffix := d.location(path)
+	return location.problem(suffix, message)
+}
+
+func init() {
+	activate, err := buildDialects("")
+	if err != nil {
+		panic(err)
+	}
+	activate()
+	catalog.Register(catalog.Domain{Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects})
+}
+
+func buildDialects(root string) (func(), error) {
+	files, err := catalog.Load[Dialect](builtinDialects, dialectPattern)
+	if err != nil {
+		return nil, err
+	}
+	documents := make([]dialectDocument, 0, len(files))
+	for _, file := range files {
+		documents = append(documents, dialectDocument{value: file.Value, origin: dialectLocation{file: file.Name}})
+	}
+	if root != "" {
+		items, err := catalog.LoadSite[Dialect](root, dialectSiteDir)
+		if err != nil {
+			return nil, err
+		}
+		additions := make([]dialectDocument, 0, len(items))
+		for i := range items {
+			additions = append(additions, dialectDocument{value: items[i].Value, origin: dialectLocation{item: &items[i]}})
+		}
+		documents, err = catalog.Merge(documents, additions,
+			func(d dialectDocument) string { return d.value.Dialect },
+			func(current, addition dialectDocument, exists bool, _ int) (dialectDocument, error) {
+				if !exists {
+					return addition, nil
+				}
+				return mergeDialect(current, addition)
+			})
+		if err != nil {
+			return nil, err
+		}
+	}
+	directory, err := compileDialects(documents)
+	if err != nil {
+		return nil, err
+	}
+	return func() { activeDialects.Store(directory) }, nil
+}
+
+func mergeDialect(current, patch dialectDocument) (dialectDocument, error) {
+	var issues catalog.Errors
+	change := patch.origin
+	current.changes = maps.Clone(current.changes)
+	if current.changes == nil {
+		current.changes = make(map[string]dialectLocation)
+	}
+	record := func(key, path string) {
+		location := change
+		location.path = path
+		current.changes[key] = location
+	}
+	p := patch.value
+	for _, field := range []struct {
+		name string
+		set  bool
+	}{
+		{"display", p.Display != ""}, {"object", p.Object != ""}, {"priority", p.Priority != 0},
+		{"labels", p.Labels != nil}, {"borrow", p.Borrow != nil}, {"available_when", p.AvailableWhen != nil},
+		{"inventory", p.Inventory != nil}, {"targets", p.Targets != nil}, {"scrape", p.Scrape != nil},
+		{"selector", p.Selector != nil}, {"panels_require", p.PanelsRequire != nil}, {"vars", p.Vars != nil},
+		{"samples", p.Samples != nil},
+	} {
+		if field.set {
+			issues.Add(patch.problem(field.name, "已有口径不允许覆盖此字段"))
+		}
+	}
+	if p.MetricPrefix != "" {
+		current.value.MetricPrefix = p.MetricPrefix
+		record("metric_prefix", "metric_prefix")
+	}
+	seen := make(map[string]bool)
+	for _, series := range current.value.Series {
+		seen[series.Name] = true
+	}
+	for i, series := range patch.value.Series {
+		path := fmt.Sprintf("series[%d]", i)
+		if seen[series.Name] {
+			issues.Add(patch.problem(path+".name", "指标名已存在："+series.Name))
+		}
+		seen[series.Name] = true
+		record(fmt.Sprintf("series[%d]", len(current.value.Series)+i), path)
+	}
+	current.value.Series = catalog.AppendUnique(current.value.Series, patch.value.Series, func(s DialectSeries) string { return s.Name })
+
+	current.value.Capabilities = slices.Clone(current.value.Capabilities)
+	seen = make(map[string]bool)
+	for i, capability := range patch.value.Capabilities {
+		path := fmt.Sprintf("capabilities[%d]", i)
+		n := slices.IndexFunc(current.value.Capabilities, func(c Capability) bool { return c.ID == capability.ID })
+		if n == -1 {
+			issues.Add(patch.problem(path+".id", "未知能力："+capability.ID))
+		} else if seen[capability.ID] {
+			issues.Add(patch.problem(path+".id", "能力重复："+capability.ID))
+		}
+		seen[capability.ID] = true
+		for _, field := range []struct {
+			name string
+			set  bool
+		}{
+			{"use", capability.Use != ""}, {"title", capability.Title != ""}, {"unit", capability.Unit != ""},
+			{"legend", capability.Legend != ""}, {"group_by", capability.GroupBy != nil},
+			{"group_by_if_present", capability.GroupByIfPresent != nil}, {"group_by_if_role", capability.GroupByIfRole != nil},
+		} {
+			if field.set {
+				issues.Add(patch.problem(path+"."+field.name, "已有能力只允许覆盖 query 或 requires"))
+			}
+		}
+		if n == -1 {
+			continue
+		}
+		if capability.Query != "" {
+			current.value.Capabilities[n].Query = capability.Query
+			record(fmt.Sprintf("capabilities[%d].query", n), path+".query")
+		}
+		if capability.Requires != nil {
+			current.value.Capabilities[n].Requires = capability.Requires
+			record(fmt.Sprintf("capabilities[%d].requires", n), path+".requires")
+		}
+	}
+	return current, issues.Err()
+}
+
+// DialectDisplays lists the configured names for an object in probe order.
+func DialectDisplays(object string) []string {
+	var displays []string
+	for _, d := range activeDialects.Load().byObject[object] {
+		displays = append(displays, d.Display)
+	}
+	return displays
+}
+
+// HostSeriesPatterns describes each host dialect's actual metric names.
+func HostSeriesPatterns() []string {
+	directory := activeDialects.Load()
+	var patterns []string
+	for _, d := range directory.byObject[ObjectHost] {
+		prefix := directory.metrics[d.Series[0].Name].actual
+		for _, s := range d.Series[1:] {
+			name := directory.metrics[s.Name].actual
+			n := 0
+			for n < len(prefix) && n < len(name) && prefix[n] == name[n] {
+				n++
+			}
+			prefix = prefix[:n]
+		}
+		patterns = append(patterns, prefix[:strings.LastIndexByte(prefix, '_')+1]+"*")
+	}
+	return patterns
+}
+
+func compileDialects(documents []dialectDocument) (*dialectCatalog, error) {
+	out := &dialectCatalog{
+		byName: make(map[string]*Dialect), byObject: make(map[string][]*Dialect),
+		metrics: make(map[string]dialectMetric), prefixes: make(map[string]string),
+	}
+	var issues catalog.Errors
+	if len(documents) == 0 {
+		issues.Add(catalog.FieldError{Path: dialectPattern, Message: "指标口径目录为空"})
+	}
+	type seriesSource struct {
+		doc  dialectDocument
+		path string
+	}
+	canonical, actual := make(map[string]seriesSource), make(map[string]seriesSource)
+	duplicate := func(seen map[string]seriesSource, name string, doc dialectDocument, path, message string) {
+		if previous, exists := seen[name]; exists {
+			loc, _ := doc.location(path)
+			prevLoc, _ := previous.doc.location(previous.path)
+			if loc.item == nil && prevLoc.item != nil {
+				issues.Add(previous.doc.problem(previous.path, message+name))
+			} else {
+				issues.Add(doc.problem(path, message+name))
+			}
+		} else {
+			seen[name] = seriesSource{doc, path}
+		}
+	}
+	sources := make(map[string]bool)
+	for _, doc := range documents {
+		d := doc.value
+		if _, exists := out.byName[d.Dialect]; exists {
+			issues.Add(doc.problem("dialect", "口径名重复："+d.Dialect))
+		}
+		out.byName[d.Dialect] = &d
+		out.byObject[d.Object] = append(out.byObject[d.Object], &d)
+		for i, series := range d.Series {
+			path := fmt.Sprintf("series[%d].name", i)
+			name := d.MetricPrefix + series.Name
+			if _, exists := canonical[series.Name]; !exists {
+				location := path
+				if d.MetricPrefix != "" {
+					location = "metric_prefix"
+				}
+				duplicate(actual, name, doc, location, "加前缀后指标名重复：")
+			}
+			duplicate(canonical, series.Name, doc, path, "指标名重复：")
+			out.metrics[series.Name] = dialectMetric{owner: &d, series: series, actual: name}
+			if d.MetricPrefix != "" {
+				out.prefixes[series.Name] = d.MetricPrefix
+			}
+		}
+		if d.Scrape != nil && d.Scrape.SourceLabel != "" {
+			label := d.Scrape.SourceLabel
+			if sources[label] {
+				issues.Add(doc.problem("scrape.source_label", "采样源标签重复："+label))
+			}
+			sources[label] = true
+		}
+	}
+	testPrefixes := make(map[string]string, len(out.metrics))
+	for name := range out.metrics {
+		testPrefixes[name] = "test_"
+	}
+	for _, doc := range documents {
+		issues.Add(out.validate(doc, testPrefixes))
+	}
+	if err := issues.Err(); err != nil {
+		return nil, err
+	}
+	for _, object := range objectKinds {
+		group := out.byObject[object]
+		slices.SortFunc(group, func(a, b *Dialect) int {
+			return cmp.Or(cmp.Compare(a.Priority, b.Priority), strings.Compare(a.Dialect, b.Dialect))
+		})
+		for _, d := range group {
+			for _, series := range d.Series {
+				metric := out.metrics[series.Name]
+				out.ordered = append(out.ordered, metric)
+				out.names = append(out.names, metric.actual)
+			}
+		}
+	}
+	return out, nil
+}

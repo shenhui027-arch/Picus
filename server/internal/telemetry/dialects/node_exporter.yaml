@@ -1,0 +1,114 @@
+dialect: node_exporter
+display: node_exporter
+object: host
+priority: 10
+series:
+  - {name: node_uname_info, meaning: '主机名与内核信息'}
+  - {name: node_cpu_seconds_total, meaning: '各模式累计 CPU 时间'}
+  - {name: node_load1, meaning: '主机一分钟平均负载'}
+  - {name: node_memory_MemAvailable_bytes, meaning: '主机可用内存'}
+  - {name: node_memory_MemTotal_bytes, meaning: '主机内存总量'}
+  - {name: node_memory_SwapFree_bytes, meaning: '主机空闲交换空间'}
+  - {name: node_vmstat_oom_kill, meaning: '主机 OOM 终止次数'}
+  - {name: node_filesystem_avail_bytes, meaning: '文件系统可用空间'}
+  - {name: node_filesystem_size_bytes, meaning: '文件系统总空间'}
+  - {name: node_filesystem_files_free, meaning: '文件系统空闲 inode 数'}
+  - {name: node_filesystem_readonly, meaning: '文件系统是否只读'}
+  - {name: node_disk_io_time_seconds_total, meaning: '磁盘 I/O 累计忙碌时间'}
+  - {name: node_disk_read_bytes_total, meaning: '磁盘累计读取字节数'}
+  - {name: node_disk_written_bytes_total, meaning: '磁盘累计写入字节数'}
+  - {name: node_network_receive_bytes_total, meaning: '网卡累计接收字节数'}
+  - {name: node_network_transmit_bytes_total, meaning: '网卡累计发送字节数'}
+  - {name: node_network_receive_errs_total, meaning: '网卡接收错误次数'}
+  - {name: node_netstat_Tcp_RetransSegs, meaning: 'TCP 重传报文段数'}
+  - {name: node_nf_conntrack_entries, meaning: '连接追踪表项数'}
+  - {name: node_filefd_allocated, meaning: '已分配文件描述符数'}
+  - {name: node_timex_offset_seconds, meaning: '系统时钟偏差秒数'}
+  - {name: node_pressure_cpu_waiting_seconds_total, meaning: '任务等待 CPU 的累计时间'}
+  - {name: node_systemd_unit_state, meaning: 'systemd 单元状态'}
+labels:
+  host: {from: node_cpu_seconds_total, candidates: [host_name, instance, nodename], default: instance}
+  unit: {from: node_systemd_unit_state, candidates: [name]}
+inventory: {query: node_uname_info, label_role: host, aliases: [host_name, nodename, instance]}
+scrape: {metric: node_cpu_seconds_total, source_label: instance}
+selector: {role: host, metric: node_uname_info}
+panels_require: [host]
+vars: {fs: 'fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"'}
+capabilities:
+  - id: cpu
+    title: 'CPU 使用率'
+    unit: percent
+    legend: '{{$host}}'
+    requires: [node_cpu_seconds_total]
+    query: '100 * (1 - avg by ($host) (rate(node_cpu_seconds_total{mode="idle",$sel}[$__rate_interval])))'
+  - id: memory
+    title: '内存使用率'
+    unit: percent
+    legend: '{{$host}}'
+    requires: [node_memory_MemAvailable_bytes, node_memory_MemTotal_bytes]
+    query: '100 * (1 - sum by ($host) (node_memory_MemAvailable_bytes{$sel}) / sum by ($host) (node_memory_MemTotal_bytes{$sel}))'
+  - id: load
+    title: '系统负载（1 分钟）'
+    unit: number
+    legend: '{{$host}}'
+    requires: [node_load1]
+    query: 'node_load1{$sel}'
+  - id: disk_usage
+    title: '磁盘使用率'
+    unit: percent
+    legend: '{{$host}} {{mountpoint}}'
+    requires: [node_filesystem_avail_bytes, node_filesystem_size_bytes]
+    query: '100 * (1 - node_filesystem_avail_bytes{$fs,$sel} / node_filesystem_size_bytes{$fs,$sel})'
+  - id: disk_io
+    title: '磁盘读写'
+    unit: bytes_per_second
+    legend: '{{$host}} {{direction}}'
+    requires: [node_disk_read_bytes_total, node_disk_written_bytes_total]
+    query: 'sum by ($host, direction) (label_replace(rate(node_disk_read_bytes_total{$sel}[$__rate_interval]), "direction", "read", "__name__", ".*") or label_replace(rate(node_disk_written_bytes_total{$sel}[$__rate_interval]), "direction", "write", "__name__", ".*"))'
+  - id: network
+    title: '网络吞吐'
+    unit: bytes_per_second
+    legend: '{{$host}} {{direction}}'
+    requires: [node_network_receive_bytes_total, node_network_transmit_bytes_total]
+    query: 'sum by ($host, direction) (label_replace(rate(node_network_receive_bytes_total{device!~"lo|veth.*|docker.*|br-.*|cali.*|flannel.*|cni.*",$sel}[$__rate_interval]), "direction", "receive", "__name__", ".*") or label_replace(rate(node_network_transmit_bytes_total{device!~"lo|veth.*|docker.*|br-.*|cali.*|flannel.*|cni.*",$sel}[$__rate_interval]), "direction", "transmit", "__name__", ".*"))'
+  - id: units_failed
+    title: '失败单元'
+    unit: number
+    legend: '{{name}}'
+    requires: [node_systemd_unit_state]
+    query: 'node_systemd_unit_state{state="failed",$sel} == 1'
+  - id: cpu_used
+    use: rca
+    query: 'sum by (host_name) (label_replace((rate(node_cpu_seconds_total{mode!="idle"}[$window])) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))'
+  - id: cpu_total
+    use: rca
+    query: 'sum by (host_name) (label_replace((rate(node_cpu_seconds_total[$window])) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))'
+  - id: memory_used
+    use: rca
+    query: 'sum by (host_name) (label_replace((node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))'
+  - id: memory_total
+    use: rca
+    query: 'sum by (host_name) (label_replace((node_memory_MemTotal_bytes) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))'
+  - id: filesystem_used
+    use: rca
+    query: 'sum by (host_name) (label_replace((node_filesystem_size_bytes{$fs} - node_filesystem_avail_bytes{$fs}) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))'
+  - id: filesystem_total
+    use: rca
+    query: 'sum by (host_name) (label_replace((node_filesystem_size_bytes{$fs}) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!="",nodename!=""}), "host_name", "$1", "nodename", "(.*)"))'
+samples:
+  - present: [node_cpu_seconds_total, node_systemd_unit_state]
+    labels:
+      node_cpu_seconds_total: [host_name, instance]
+      node_systemd_unit_state: [name]
+    expect:
+      schema: node_exporter
+      labels: {host: host_name, unit: name}
+      capabilities: [cpu, units_failed]
+  - present: [node_cpu_seconds_total, node_systemd_unit_state]
+    labels:
+      node_cpu_seconds_total: [cpu]
+      node_systemd_unit_state: [name]
+    expect:
+      schema: node_exporter
+      labels: {unit: name}
+      capabilities: []

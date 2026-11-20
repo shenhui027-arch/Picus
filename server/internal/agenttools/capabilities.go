@@ -15,8 +15,10 @@ import (
 func (t *toolset) getMetricCapabilities() agent.Tool {
 	return tool("get_metric_capabilities",
 		brief("写 PromQL 前查看指标口径、标签名和设备选择器，确认主机、容器、Pod、进程有哪些指标。"),
-		"查看当前指标数据源的探测结果。主机看 node_exporter 和 OTel hostmetrics，容器看 cAdvisor 或 kubelet，"+
-			"Pod 与工作负载看 kube-state-metrics，进程看 process-exporter 和 systemd 单元指标。"+
+		"查看当前指标数据源的探测结果。主机看 "+strings.Join(telemetry.DialectDisplays(telemetry.ObjectHost), " 和 ")+
+			"，容器看 "+strings.Join(telemetry.DialectDisplays(telemetry.ObjectContainer), " 和 ")+" 或 kubelet，"+
+			"Pod 与工作负载看 "+strings.Join(telemetry.DialectDisplays(telemetry.ObjectPod), " 和 ")+
+			"，进程看 "+strings.Join(telemetry.DialectDisplays(telemetry.ObjectProcess), " 和 ")+" 和 systemd 单元指标。"+
 			"写 PromQL 前先调用本工具获取实际可用的指标名和标签名。给出 device（设备名或设备 ID 字符串）时，也会返回设备绑定和示例选择器。",
 		`{
   "type": "object",
@@ -107,7 +109,7 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 					switch out.Binding.State {
 					case "bound":
 						out.Selector = "{" + out.Binding.Label + "=" + strconv.Quote(out.Binding.Value) + "}"
-						out.Conclusions = append(out.Conclusions, "这个选择器适用于主机类序列（node_* 或 system_*）；容器、进程等其他导出器的 instance 端口不同，不要直接套用")
+						out.Conclusions = append(out.Conclusions, "这个选择器适用于主机类序列（"+strings.Join(telemetry.HostSeriesPatterns(), " 或 ")+"）；容器、进程等其他导出器的 instance 端口不同，不要直接套用")
 					case "unmatched":
 						out.Conclusions = append(out.Conclusions, "数据源里有主机指标，但对不上这台设备（主机名和 IP 都没匹配到）")
 					case "ambiguous":

@@ -1,0 +1,83 @@
+dialect: kube_state_metrics
+display: kube-state-metrics
+object: pod
+priority: 10
+series:
+  - {name: kube_pod_info, meaning: 'Pod 基本信息'}
+  - {name: kube_pod_status_phase, meaning: 'Pod 所处阶段'}
+  - {name: kube_pod_container_status_restarts_total, meaning: 'Pod 容器重启次数'}
+  - {name: kube_pod_container_status_last_terminated_reason, meaning: '容器上次终止原因'}
+  - {name: kube_pod_container_resource_requests, meaning: 'Pod 容器资源请求量'}
+  - {name: kube_pod_container_resource_limits, meaning: 'Pod 容器资源上限'}
+  - {name: kube_deployment_status_replicas_available, meaning: 'Deployment 可用副本数'}
+borrow:
+  - from: cadvisor
+    series: [container_cpu_usage_seconds_total, container_cpu_cfs_throttled_periods_total, container_cpu_cfs_periods_total, container_memory_working_set_bytes]
+    require_label: pod
+    unknown: {code: 'telemetry.capabilities_pod_labels_unavailable', message: '标签查询失败，无法判断是否有 Pod 维度'}
+available_when: {any: [kube_pod_info, kube_pod_status_phase, kube_pod_container_status_restarts_total, kube_pod_container_status_last_terminated_reason, kube_pod_container_resource_requests, kube_pod_container_resource_limits]}
+labels:
+  namespace: {candidates: [namespace]}
+  pod: {candidates: [pod]}
+  node: {candidates: [node]}
+  container: {candidates: [container]}
+  cluster: {candidates: [cluster]}
+vars: {ctr: 'container!="",container!="POD"'}
+capabilities:
+  - id: cpu
+    title: 'CPU 核数'
+    unit: number
+    legend: '{{container}}'
+    requires: [container_cpu_usage_seconds_total]
+    query: 'sum by (container) (rate(container_cpu_usage_seconds_total{$ctr,$sel}[$__rate_interval]))'
+  - id: memory
+    title: '内存工作集'
+    unit: bytes
+    legend: '{{container}}'
+    requires: [container_memory_working_set_bytes]
+    query: 'sum by (container) (container_memory_working_set_bytes{$ctr,$sel})'
+  - id: memory_limit
+    title: '内存占上限'
+    unit: percent
+    legend: '{{container}}'
+    requires: [container_memory_working_set_bytes, kube_pod_container_resource_limits]
+    group_by: [namespace, pod, container]
+    group_by_if_role: [cluster]
+    query: '100 * sum by ($by) (container_memory_working_set_bytes{$ctr,$sel}) / on ($by) (max by ($by) (kube_pod_container_resource_limits{resource="memory",$sel}) > 0)'
+  - id: throttling
+    title: 'CPU 限流率'
+    unit: percent
+    legend: '{{container}}'
+    requires: [container_cpu_cfs_throttled_periods_total, container_cpu_cfs_periods_total]
+    query: '100 * sum by (container) (rate(container_cpu_cfs_throttled_periods_total{$ctr,$sel}[$__rate_interval])) / (sum by (container) (rate(container_cpu_cfs_periods_total{$ctr,$sel}[$__rate_interval])) > 0)'
+  - id: restarts
+    title: '重启次数'
+    unit: number
+    legend: '{{container}}'
+    requires: [kube_pod_container_status_restarts_total]
+    query: 'increase(kube_pod_container_status_restarts_total{$sel}[$__rate_interval])'
+samples:
+  - present: [container_cpu_usage_seconds_total, container_memory_working_set_bytes, kube_pod_container_resource_limits]
+    labels:
+      container_cpu_usage_seconds_total: [container, namespace, pod]
+      container_memory_working_set_bytes: [container, pod]
+      kube_pod_container_resource_limits: [cluster, namespace, pod, container]
+    expect:
+      schema: 'cadvisor+kube_state_metrics'
+      labels: {namespace: namespace, pod: pod, container: container, cluster: cluster}
+      capabilities: [cpu, memory, memory_limit]
+  - present: [kube_deployment_status_replicas_available]
+    labels:
+      kube_deployment_status_replicas_available: [namespace]
+    expect:
+      status: absent
+      schema: kube_state_metrics
+      labels: {namespace: namespace}
+      capabilities: []
+  - present: [container_cpu_usage_seconds_total]
+    labels:
+      container_cpu_usage_seconds_total: [pod]
+    expect:
+      schema: cadvisor
+      labels: {pod: pod}
+      capabilities: [cpu]

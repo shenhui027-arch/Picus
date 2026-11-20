@@ -9,16 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
-	"golang.org/x/sync/errgroup"
 
 	"picus/internal/config"
 	"picus/internal/devices"
@@ -89,73 +86,6 @@ type HostBinding struct {
 // DeviceLister is the devices module, as far as the probe needs it.
 type DeviceLister interface {
 	Devices(ctx context.Context) ([]devices.Device, error)
-}
-
-// probeSeries is the fixed catalogue of metric names and their meanings.
-var probeSeries = []struct{ object, schema, name, meaning string }{
-	{ObjectHost, "node_exporter", "node_uname_info", "主机名与内核信息"},
-	{ObjectHost, "node_exporter", "node_cpu_seconds_total", "各模式累计 CPU 时间"},
-	{ObjectHost, "node_exporter", "node_load1", "主机一分钟平均负载"},
-	{ObjectHost, "node_exporter", "node_memory_MemAvailable_bytes", "主机可用内存"},
-	{ObjectHost, "node_exporter", "node_memory_MemTotal_bytes", "主机内存总量"},
-	{ObjectHost, "node_exporter", "node_memory_SwapFree_bytes", "主机空闲交换空间"},
-	{ObjectHost, "node_exporter", "node_vmstat_oom_kill", "主机 OOM 终止次数"},
-	{ObjectHost, "node_exporter", "node_filesystem_avail_bytes", "文件系统可用空间"},
-	{ObjectHost, "node_exporter", "node_filesystem_size_bytes", "文件系统总空间"},
-	{ObjectHost, "node_exporter", "node_filesystem_files_free", "文件系统空闲 inode 数"},
-	{ObjectHost, "node_exporter", "node_filesystem_readonly", "文件系统是否只读"},
-	{ObjectHost, "node_exporter", "node_disk_io_time_seconds_total", "磁盘 I/O 累计忙碌时间"},
-	{ObjectHost, "node_exporter", "node_disk_read_bytes_total", "磁盘累计读取字节数"},
-	{ObjectHost, "node_exporter", "node_disk_written_bytes_total", "磁盘累计写入字节数"},
-	{ObjectHost, "node_exporter", "node_network_receive_bytes_total", "网卡累计接收字节数"},
-	{ObjectHost, "node_exporter", "node_network_transmit_bytes_total", "网卡累计发送字节数"},
-	{ObjectHost, "node_exporter", "node_network_receive_errs_total", "网卡接收错误次数"},
-	{ObjectHost, "node_exporter", "node_netstat_Tcp_RetransSegs", "TCP 重传报文段数"},
-	{ObjectHost, "node_exporter", "node_nf_conntrack_entries", "连接追踪表项数"},
-	{ObjectHost, "node_exporter", "node_filefd_allocated", "已分配文件描述符数"},
-	{ObjectHost, "node_exporter", "node_timex_offset_seconds", "系统时钟偏差秒数"},
-	{ObjectHost, "node_exporter", "node_pressure_cpu_waiting_seconds_total", "任务等待 CPU 的累计时间"},
-	{ObjectHost, "node_exporter", "node_systemd_unit_state", "systemd 单元状态"},
-	{ObjectHost, "otel_hostmetrics", "system_cpu_time_seconds_total", "各状态累计 CPU 时间"},
-	{ObjectHost, "otel_hostmetrics", "system_memory_usage_bytes", "各状态的内存用量"},
-	{ObjectHost, "otel_hostmetrics", "system_cpu_load_average_1m", "主机一分钟平均负载"},
-	{ObjectHost, "otel_hostmetrics", "system_filesystem_usage_bytes", "文件系统各状态空间用量"},
-	{ObjectHost, "otel_hostmetrics", "system_disk_io_bytes_total", "磁盘累计读写字节数"},
-	{ObjectHost, "otel_hostmetrics", "system_network_io_bytes_total", "网卡累计收发字节数"},
-
-	{ObjectContainer, "cadvisor", "container_cpu_usage_seconds_total", "容器累计 CPU 时间"},
-	{ObjectContainer, "cadvisor", "container_cpu_cfs_throttled_periods_total", "容器 CPU 被限流的周期数"},
-	{ObjectContainer, "cadvisor", "container_cpu_cfs_throttled_seconds_total", "容器 CPU 被限流的累计时间"},
-	{ObjectContainer, "cadvisor", "container_cpu_cfs_periods_total", "容器 CPU 调度周期数"},
-	{ObjectContainer, "cadvisor", "container_memory_working_set_bytes", "容器内存工作集大小"},
-	{ObjectContainer, "cadvisor", "container_memory_rss", "容器常驻内存大小"},
-	{ObjectContainer, "cadvisor", "container_spec_memory_limit_bytes", "容器内存上限"},
-	{ObjectContainer, "cadvisor", "container_memory_failcnt", "容器内存触及限制的次数"},
-	{ObjectContainer, "cadvisor", "container_oom_events_total", "容器 OOM 事件数"},
-	{ObjectContainer, "cadvisor", "container_fs_usage_bytes", "容器文件系统用量"},
-	{ObjectContainer, "cadvisor", "container_fs_writes_bytes_total", "容器累计写入字节数"},
-	{ObjectContainer, "cadvisor", "container_network_receive_bytes_total", "容器累计接收字节数"},
-	{ObjectContainer, "cadvisor", "container_network_receive_errors_total", "容器网络接收错误次数"},
-	{ObjectContainer, "cadvisor", "container_processes", "容器进程数"},
-	{ObjectContainer, "cadvisor", "container_file_descriptors", "容器打开的文件描述符数"},
-	{ObjectContainer, "cadvisor", "container_last_seen", "容器最后观测时间"},
-
-	{ObjectPod, "kube_state_metrics", "kube_pod_info", "Pod 基本信息"},
-	{ObjectPod, "kube_state_metrics", "kube_pod_status_phase", "Pod 所处阶段"},
-	{ObjectPod, "kube_state_metrics", "kube_pod_container_status_restarts_total", "Pod 容器重启次数"},
-	{ObjectPod, "kube_state_metrics", "kube_pod_container_status_last_terminated_reason", "容器上次终止原因"},
-	{ObjectPod, "kube_state_metrics", "kube_pod_container_resource_requests", "Pod 容器资源请求量"},
-	{ObjectPod, "kube_state_metrics", "kube_pod_container_resource_limits", "Pod 容器资源上限"},
-	{ObjectPod, "kube_state_metrics", "kube_deployment_status_replicas_available", "Deployment 可用副本数"},
-
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_cpu_seconds_total", "进程组累计 CPU 时间"},
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_memory_bytes", "进程组内存用量"},
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_num_procs", "进程组进程数"},
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_num_threads", "进程组线程数"},
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_open_filedesc", "进程组打开的文件描述符数"},
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_worst_fd_ratio", "组内最高文件描述符使用率"},
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_read_bytes_total", "进程组累计读取字节数"},
-	{ObjectProcess, "process_exporter", "namedprocess_namegroup_oldest_start_time_seconds", "组内最早启动进程的时间"},
 }
 
 // capabilityState is the last probe, the lock that keeps probes from overlapping, and the request
@@ -284,16 +214,11 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	probeModule := *m
 	probeModule.source = func(string) config.Component { return base }
 	prom, _, err := probeModule.promAPI()
-	series := make([]SeriesCaps, len(probeSeries))
-	names := make([]string, len(probeSeries))
-	for i, entry := range probeSeries {
-		names[i] = entry.name
-		series[i] = SeriesCaps{Name: entry.name, Schema: entry.schema, Meaning: entry.meaning, MeaningKey: entry.name}
-	}
+	directory := activeDialects.Load()
 
 	present := make(map[string]bool)
 	if err == nil {
-		query := `count by (__name__) ({__name__=~"` + strings.Join(names, "|") + `"})`
+		query := `count by (__name__) ({__name__=~"` + strings.Join(directory.names, "|") + `"})`
 		queryCtx, stop := context.WithTimeout(ctx, m.timeout)
 		value, warnings, queryErr := prom.Query(queryCtx, query, now)
 		stop()
@@ -311,232 +236,23 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		out.ErrorCode, out.Error, out.ErrorParams = m.capabilityProblem(err)
 	}
 
-	labelErrors := make([]error, len(series))
-	var nodeHosts model.Vector
-	var otelHosts []string
-	var nodeErr, otelErr error
-	var containerTargets, processTargets model.Vector
+	var observed map[string]*seriesObservation
+	var hosts []hostInventory
+	var targets []bindingTarget
+	var inventoryErrors []error
 	if err == nil {
-		var probes errgroup.Group
-		probes.SetLimit(4)
-
-		start, end := now.Add(-15*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)
-		labelValues := func(label string, metrics []string) ([]string, error) {
-			params := url.Values{"match[]": metrics, "start": {start}, "end": {end}}
-			var response struct {
-				Status string   `json:"status"`
-				Data   []string `json:"data"`
-			}
-			if err := m.getJSON(ctx, base, "/api/v1/label/"+label+"/values", params, &response); err != nil {
-				return nil, err
-			}
-			if response.Status != "success" {
-				return nil, &badResponseError{errors.New("标签值查询未成功")}
-			}
-			return response.Data, nil
-		}
-		nodeAvailable := false
-		var otelSeries []string
-		for _, entry := range probeSeries {
-			if entry.object == ObjectHost && present[entry.name] {
-				switch entry.schema {
-				case "node_exporter":
-					nodeAvailable = true
-				case "otel_hostmetrics":
-					otelSeries = append(otelSeries, entry.name)
-				}
-			}
-		}
-		if len(devs) > 0 && nodeAvailable {
-			probes.Go(func() error {
-				const hostLimit = 5000
-				value, warnings, err := prom.Query(ctx, "node_uname_info", now, v1.WithLimit(hostLimit))
-				if err != nil {
-					nodeErr = err
-					return nil
-				}
-				vector, ok := value.(model.Vector)
-				if !ok || len(warnings) > 0 || len(vector) >= hostLimit {
-					nodeErr = &badResponseError{errors.New("主机清单查询未返回完整的瞬时向量")}
-				}
-				nodeHosts = vector[:min(len(vector), hostLimit)]
-				return nil
-			})
-		}
-		// A device may report only through OTel while others run node_exporter: both are looked at.
-		if len(devs) > 0 && len(otelSeries) > 0 {
-			probes.Go(func() error {
-				otelHosts, otelErr = labelValues("host_name", otelSeries)
-				return nil
-			})
-		}
-
-		for i, entry := range probeSeries {
-			if !present[entry.name] {
-				continue
-			}
-			series[i].Present = true
-			probes.Go(func() error {
-				params := url.Values{"match[]": {entry.name}, "start": {start}, "end": {end}}
-				var response struct {
-					Status string   `json:"status"`
-					Data   []string `json:"data"`
-				}
-				labelErrors[i] = m.getJSON(ctx, base, "/api/v1/labels", params, &response)
-				if labelErrors[i] == nil {
-					if response.Status == "success" {
-						labels := slices.DeleteFunc(response.Data, func(label string) bool { return label == "__name__" })
-						slices.Sort(labels)
-						series[i].Labels = labels
-					} else {
-						labelErrors[i] = &badResponseError{errors.New("标签查询未成功")}
-					}
-				}
-				if len(devs) == 0 {
-					return nil
-				}
-				grouping := "instance"
-				var target *model.Vector
-				switch entry.name {
-				case "container_cpu_usage_seconds_total":
-					if labelErrors[i] != nil {
-						return nil
-					}
-					target = &containerTargets
-					if slices.Contains(series[i].Labels, "node") {
-						grouping += ", node"
-					}
-				case "namedprocess_namegroup_cpu_seconds_total":
-					target = &processTargets
-				default:
-					return nil
-				}
-				value, warnings, err := prom.Query(ctx, "count by ("+grouping+") ("+entry.name+")", now)
-				if vector, ok := value.(model.Vector); err == nil && ok && len(warnings) == 0 {
-					*target = vector
-				}
-				return nil
-			})
-		}
-		_ = probes.Wait()
+		observed, hosts, targets, inventoryErrors = m.probeDialectSeries(ctx, base, prom, now, directory, present, len(devs) > 0)
 	}
-
-	nodeLabel := "instance"
-	for i, s := range series {
-		if s.Name != "node_cpu_seconds_total" {
-			continue
-		}
-		if labelErrors[i] != nil {
-			nodeLabel = ""
-			nodeHosts = nil
-			if nodeErr == nil {
-				nodeErr = labelErrors[i]
-			}
-		} else if s.Present {
-			nodeLabel = ""
-			for _, label := range []string{"host_name", "instance", "nodename"} {
-				if slices.Contains(s.Labels, label) {
-					nodeLabel = label
-					break
-				}
-			}
-		}
-		break
-	}
-
-	for _, kind := range []string{ObjectHost, ObjectContainer, ObjectPod, ObjectProcess} {
-		obj := ObjectCaps{Object: kind, Status: "absent", Labels: map[string]string{}}
-		if out.Error != "" {
-			obj.Status = "failed"
+	for _, kind := range objectKinds {
+		obj, reason := directory.deriveObjectCaps(kind, observed, err != nil, inventoryErrors)
+		if err != nil {
 			obj.ReasonCode, obj.Reason, obj.ReasonParams = out.ErrorCode, out.Error, out.ErrorParams
-		}
-		var schemas []string
-		seenLabels := map[string]bool{}
-		podLabelsFailed := false
-		for i, entry := range probeSeries {
-			s := series[i]
-			podUsage := kind == ObjectPod && s.Present && (s.Name == "container_cpu_usage_seconds_total" ||
-				s.Name == "container_memory_working_set_bytes" || s.Name == "container_cpu_cfs_throttled_periods_total" ||
-				s.Name == "container_cpu_cfs_periods_total")
-			if podUsage {
-				podLabelsFailed = podLabelsFailed || labelErrors[i] != nil
-				podUsage = slices.Contains(s.Labels, "pod")
-			}
-			if entry.object != kind && !podUsage {
-				continue
-			}
-			obj.Series = append(obj.Series, s)
-			if !s.Present {
-				continue
-			}
-			if kind != ObjectPod || podUsage || strings.HasPrefix(s.Name, "kube_pod_") {
-				obj.Status = "available"
-			}
-			if !slices.Contains(schemas, s.Schema) {
-				schemas = append(schemas, s.Schema)
-			}
-			if labelErrors[i] != nil && obj.Reason == "" {
-				obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(labelErrors[i])
-			}
-			for _, label := range s.Labels {
-				seenLabels[label] = true
-			}
-			if s.Name == "node_systemd_unit_state" && slices.Contains(s.Labels, "name") {
-				obj.Labels["unit"] = "name"
-			}
-		}
-		obj.Schema = strings.Join(schemas, "+")
-		setLabel := func(role, label string) {
-			if seenLabels[label] {
-				obj.Labels[role] = label
-			}
-		}
-		switch kind {
-		case ObjectHost:
-			if len(schemas) > 0 {
-				if schemas[0] == "otel_hostmetrics" {
-					obj.Labels["host"] = "host_name"
-				} else if nodeLabel != "" {
-					obj.Labels["host"] = nodeLabel
-				}
-			}
-			if obj.Reason == "" {
-				if nodeErr != nil {
-					obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(nodeErr)
-				} else if otelErr != nil {
-					obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(otelErr)
-				}
-			}
-		case ObjectContainer:
-			setLabel("container_id", "id")
-			if seenLabels["container"] {
-				setLabel("container", "container")
-			} else {
-				setLabel("container", "name")
-			}
-			for _, label := range []string{"image", "pod", "namespace", "node"} {
-				setLabel(label, label)
-			}
-			if !seenLabels["node"] {
-				setLabel("host", "instance")
-			}
-		case ObjectPod:
-			if obj.Status == "absent" && podLabelsFailed {
-				obj.Status = "failed"
-				obj.Reason = "标签查询失败，无法判断是否有 Pod 维度"
-				obj.ReasonCode, obj.ReasonParams = "telemetry.capabilities_pod_labels_unavailable", nil
-			}
-			for _, label := range []string{"namespace", "pod", "node", "container", "cluster"} {
-				setLabel(label, label)
-			}
-		case ObjectProcess:
-			setLabel("group", "groupname")
-			setLabel("host", "instance")
+		} else if reason != nil {
+			obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(reason)
 		}
 		out.Objects = append(out.Objects, obj)
 	}
-	out.Hosts = bindHosts(devs, nodeHosts, otelHosts, nodeLabel, err != nil || nodeErr != nil || otelErr != nil,
-		containerTargets, processTargets)
+	out.Hosts = bindHosts(devs, hosts, targets, err != nil || len(inventoryErrors) > 0)
 	current := m.source(prometheusSource.name)
 	currentKey := sourceKey(current)
 	complete := ctx.Err() == nil
@@ -566,7 +282,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	return out, complete
 }
 
-func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string, nodeLabel string, lookupFailed bool, containerTargets, processTargets model.Vector) []HostBinding {
+func bindHosts(devs []devices.Device, hosts []hostInventory, targets []bindingTarget, lookupFailed bool) []HostBinding {
 	const (
 		shortMatch = 1
 		exactMatch = 2
@@ -575,18 +291,29 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 		short, _, _ := strings.Cut(name, ".")
 		return short
 	}
-	// A shared scrape endpoint cannot narrow a container query to one node.
-	nodesByInstance := map[model.LabelValue]model.LabelValue{}
-	sharedInstances := map[model.LabelValue]bool{}
-	for _, sample := range containerTargets {
-		instance, node := sample.Metric["instance"], sample.Metric["node"]
-		if instance == "" || node == "" {
+	// A shared scrape endpoint cannot narrow a query to one node.
+	type endpoint struct {
+		kind, label string
+		value       model.LabelValue
+	}
+	nodesByEndpoint := map[endpoint]model.LabelValue{}
+	sharedEndpoints := map[endpoint]bool{}
+	for _, target := range targets {
+		if target.nodeLabel == "" {
 			continue
 		}
-		if previous := nodesByInstance[instance]; previous != "" && previous != node {
-			sharedInstances[instance] = true
+		for _, sample := range target.samples {
+			instance := sample.Metric[model.LabelName(target.endpointLabel)]
+			node := sample.Metric[model.LabelName(target.nodeLabel)]
+			if instance == "" || node == "" {
+				continue
+			}
+			key := endpoint{target.kind, target.endpointLabel, instance}
+			if previous := nodesByEndpoint[key]; previous != "" && previous != node {
+				sharedEndpoints[key] = true
+			}
+			nodesByEndpoint[key] = node
 		}
-		nodesByInstance[instance] = node
 	}
 	// Reject a short-name fallback when the prefix belongs to multiple devices.
 	shortNameOwner := map[string]int{}
@@ -670,17 +397,10 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 				ambiguous = true
 			}
 		}
-		for _, sample := range nodeHosts {
-			instance := string(sample.Metric["instance"])
-			host := instance
-			if h, _, err := net.SplitHostPort(instance); err == nil {
-				host = h
+		for _, inventory := range hosts {
+			for _, entry := range inventory.entries {
+				consider(inventory.schema, inventory.label, entry.value, entry.aliases...)
 			}
-			consider("node_exporter", nodeLabel, string(sample.Metric[model.LabelName(nodeLabel)]),
-				string(sample.Metric["host_name"]), string(sample.Metric["nodename"]), host)
-		}
-		for _, hostName := range otelHosts {
-			consider("otel_hostmetrics", "host_name", hostName, hostName)
 		}
 
 		switch {
@@ -694,43 +414,52 @@ func bindHosts(devs []devices.Device, nodeHosts model.Vector, otelHosts []string
 		default:
 			binding.State = "unmatched"
 		}
-		selectFor := func(targets model.Vector, shared map[model.LabelValue]bool) *Selector {
+		selectFor := func(kind string) *Selector {
 			var best *Selector
 			bestLevel := 0
-			for _, sample := range targets {
-				for _, label := range []string{"instance", "node"} {
-					value := sample.Metric[model.LabelName(label)]
-					if value == "" || label == "instance" && shared[value] {
-						continue
-					}
-					alias := string(value)
-					if label == "instance" {
-						if host, _, err := net.SplitHostPort(alias); err == nil {
-							alias = host
+			for _, target := range targets {
+				if target.kind != kind {
+					continue
+				}
+				for _, sample := range target.samples {
+					for _, label := range []string{target.endpointLabel, target.nodeLabel} {
+						if label == "" {
+							continue
 						}
-					}
-					level, matchedBy := match(alias)
-					if label == "node" && matchedBy == "ip" {
-						continue
-					}
-					if level == shortMatch && shortNameOwner[shortHost(strings.ToLower(alias))] != i {
-						continue
-					}
-					if level == exactMatch && label == "instance" {
-						level++
-					}
-					candidate := Selector{Label: label, Value: string(value)}
-					if level > bestLevel {
-						best, bestLevel = &candidate, level
-					} else if best != nil && level == bestLevel && *best != candidate {
-						best = nil
+						isEndpoint := label == target.endpointLabel
+						value := sample.Metric[model.LabelName(label)]
+						if value == "" || isEndpoint && sharedEndpoints[endpoint{kind, label, value}] {
+							continue
+						}
+						alias := string(value)
+						if isEndpoint {
+							if host, _, err := net.SplitHostPort(alias); err == nil {
+								alias = host
+							}
+						}
+						level, matchedBy := match(alias)
+						if !isEndpoint && matchedBy == "ip" {
+							continue
+						}
+						if level == shortMatch && shortNameOwner[shortHost(strings.ToLower(alias))] != i {
+							continue
+						}
+						if level == exactMatch && isEndpoint {
+							level++
+						}
+						candidate := Selector{Label: label, Value: string(value)}
+						if level > bestLevel {
+							best, bestLevel = &candidate, level
+						} else if best != nil && level == bestLevel && *best != candidate {
+							best = nil
+						}
 					}
 				}
 			}
 			return best
 		}
-		binding.Container = selectFor(containerTargets, sharedInstances)
-		binding.Process = selectFor(processTargets, nil)
+		binding.Container = selectFor(ObjectContainer)
+		binding.Process = selectFor(ObjectProcess)
 		bindings = append(bindings, binding)
 	}
 	slices.SortFunc(bindings, func(a, b HostBinding) int { return cmp.Compare(a.DeviceID, b.DeviceID) })
