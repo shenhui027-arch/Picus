@@ -120,7 +120,9 @@ type Call struct {
 	Content    string `json:"content"`
 	Summary    string `json:"summary,omitempty"`
 	Conclusion string `json:"conclusion,omitempty"`
-	Failed     bool   `json:"failed,omitempty"`
+	// Observation is agent.Step.Observation as recorded.
+	Observation string `json:"observation,omitempty"`
+	Failed      bool   `json:"failed,omitempty"`
 	// Prefetch marks a call the system made itself before the model's first turn. Its arguments
 	// carry the time the investigation ran, to the second, so a replay serves it by tool name.
 	Prefetch bool `json:"prefetch,omitempty"`

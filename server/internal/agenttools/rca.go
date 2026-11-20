@@ -588,7 +588,9 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		out.Normal = []string{}
 		out.Missing = rcaCompactBlindSpots(out.Missing)
 		out.Note = rcaScopeNote(conflicts) + " " + rcaNote
-		return result(out, rcaAmbiguousSummary)
+		res, err := result(out, rcaAmbiguousSummary)
+		res.Observation = agent.ObservationAmbiguousScope
+		return res, err
 	}
 	alertRecurring := false
 	for _, obj := range resp.Services {
@@ -1019,7 +1021,9 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		out.AmbiguousScope = conflicts
 		out.Locations, out.SideBranches = []rcaErrorOutput{}, []rcaErrorOutput{}
 		out.Note = rcaScopeNote(conflicts) + " " + rcaNote
-		return result(out, rcaAmbiguousSummary)
+		res, err := result(out, rcaAmbiguousSummary)
+		res.Observation = agent.ObservationAmbiguousScope
+		return res, err
 	}
 	out.Locations, out.SideBranches = rcaErrorRows(resp.Errors), rcaErrorRows(resp.Sides)
 	for _, row := range resp.Slows {
@@ -1232,7 +1236,9 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		if err := out.fit(); err != nil {
 			return agent.ToolResult{}, err
 		}
-		return result(out, rcaAmbiguousSummary+"，未给出根因候选")
+		res, err := result(out, rcaAmbiguousSummary+"，未给出根因候选")
+		res.Observation = agent.ObservationAmbiguousScope
+		return res, err
 	}
 	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, AlertHistory: -1,
 		Location: t.location(), Fault: rca.Window{Start: fault.start, End: fault.end}}

@@ -130,6 +130,9 @@ func TestRCAToolsReportAmbiguousScope(t *testing.T) {
 			if result.Summary != tc.summary || result.Conclusion != "" {
 				t.Errorf("unexpected summary or conclusion: %+v", result)
 			}
+			if result.Observation != agent.ObservationAmbiguousScope {
+				t.Errorf("observation = %q, want %q", result.Observation, agent.ObservationAmbiguousScope)
+			}
 			var conflicts []telemetry.RCAScopeConflict
 			if err := json.Unmarshal(values["ambiguous_scope"], &conflicts); err != nil || !reflect.DeepEqual(conflicts, want) {
 				t.Errorf("ambiguous_scope = %s, want %+v (%v)", values["ambiguous_scope"], want, err)
@@ -162,7 +165,10 @@ func TestRCAToolsSingleScopeUnchanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tools, raw, _ := scopeTools(t, tc.env)
 			for _, name := range []string{"get_rca_candidates", "service_anomalies", "trace_error_summary"} {
-				_, values := callScopeTool(t, tools[name], raw)
+				result, values := callScopeTool(t, tools[name], raw)
+				if result.Observation != "" {
+					t.Errorf("%s observation = %q, want empty", name, result.Observation)
+				}
 				if _, present := values["ambiguous_scope"]; present {
 					t.Errorf("%s unexpectedly included ambiguous_scope: %s", name, values["ambiguous_scope"])
 				}
@@ -206,6 +212,9 @@ func TestTraceErrorSummaryReportsAmbiguousScope(t *testing.T) {
 			continue
 		}
 		result, values := callScopeTool(t, tool, json.RawMessage(`{"service":"payments"}`))
+		if result.Observation != agent.ObservationAmbiguousScope {
+			t.Errorf("observation = %q, want %q", result.Observation, agent.ObservationAmbiguousScope)
+		}
 		for _, key := range []string{"locations", "side_branches", "slow"} {
 			if string(values[key]) != "[]" {
 				t.Errorf("%s = %s, want []", key, values[key])

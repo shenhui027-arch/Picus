@@ -925,7 +925,8 @@ func namesIn(text string, names []string) bool {
 // it investigates (investigated): the first of refs that cites a successful call of the run which, traced
 // to the call that produced it (origin), observed the system (observes) and names both incidents' objects
 // in its arguments or result (only other's, when investigated names none). Nil when there is none: the
-// judgment is then the model's word alone and stays a suggestion.
+// judgment is then the model's word alone and stays a suggestion. A result that only bounds coverage
+// does not corroborate the relationship.
 func observedEvidence(refs []string, byRef map[string]agent.Step, other, investigated incidents.Incident) *incidents.Reason {
 	otherNames := incidents.ObjectNames(other.Labels, other.Object)
 	if len(otherNames) == 0 {

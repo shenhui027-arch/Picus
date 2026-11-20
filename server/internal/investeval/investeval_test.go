@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,6 +193,10 @@ func TestExportRoundTrip(t *testing.T) {
 	report.ID, report.Status, report.Language, report.ReviewNote = 42, investigate.StatusConfirmed, "zh-CN", "确认，连接串 password=hunter2 已轮换"
 	started := replayAt
 	report.StartedAt = &started
+	scopeArgs := json.RawMessage(`{"service":"api-gw"}`)
+	steps = append(steps, agent.Step{Kind: agent.StepTool, Name: "service_anomalies", Status: agent.StepOK,
+		Arguments: scopeArgs, Result: `{"ambiguous_scope":[{"service":"api-gw"}]}`,
+		Observation: agent.ObservationAmbiguousScope})
 	rec := investigate.Record{Report: report, Incident: s.Incident, Steps: steps}
 
 	out := Export(rec, nil)
@@ -213,7 +219,7 @@ func TestExportRoundTrip(t *testing.T) {
 	if c := byQuery[`query_promql {"query":"rate(errors[5m])"}`]; !c.Failed || !strings.HasPrefix(c.Content, MsgUnrecorded) {
 		t.Fatalf("failed call: %+v", c)
 	}
-	if len(out.Calls) != 6 || !out.Calls[0].Prefetch || !out.Calls[2].Prefetch || out.Calls[3].Prefetch {
+	if len(out.Calls) != 7 || !out.Calls[0].Prefetch || !out.Calls[2].Prefetch || out.Calls[3].Prefetch {
 		t.Fatalf("calls: %+v", out.Calls)
 	}
 
@@ -224,6 +230,15 @@ func TestExportRoundTrip(t *testing.T) {
 	loaded, err := LoadAll(filepath.Dir(dir))
 	if err != nil || len(loaded) != 1 {
 		t.Fatalf("load: %v %d", err, len(loaded))
+	}
+	env := replayEnvironment(loaded[0], func() time.Time { return replayAt }, agenttools.Verdicts{}, new(atomic.Bool))
+	i := slices.IndexFunc(env.tools, func(tool agent.Tool) bool { return tool.Name == "service_anomalies" })
+	if i < 0 {
+		t.Fatal("service_anomalies is missing from the replay")
+	}
+	scope, err := env.tools[i].Run(context.Background(), auth.User{}, scopeArgs)
+	if err != nil || scope.Observation != agent.ObservationAmbiguousScope {
+		t.Fatalf("replayed scope observation = %q, err = %v", scope.Observation, err)
 	}
 	again := RunOne(context.Background(), loaded[0], Options{Model: investigator(), ModelName: "scripted"})
 	if again.Error != "" || again.Score.Verdict != VerdictHit || again.Usage.Unrecorded != 0 {
