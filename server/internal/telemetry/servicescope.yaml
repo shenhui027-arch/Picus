@@ -1,0 +1,8 @@
+# 服务作用域：服务名加 namespace 和部署环境，才能分清同名服务。
+# labels 是 Prometheus 里 span 指标的标签名，attributes 是调用链的资源属性名；都按顺序取第一个有值的。
+namespace:
+  labels: [service_namespace]
+  attributes: [service.namespace]
+environment:
+  labels: [deployment_environment, deployment_environment_name]
+  attributes: [deployment.environment.name, deployment.environment]

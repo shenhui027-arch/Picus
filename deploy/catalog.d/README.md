@@ -8,6 +8,7 @@ Picus 把会随生态增长的产品知识做成内置目录，打包在程序�
 |---|---|---|
 | `components/` | 拓扑组件识别：新组件族，或给已有族、角色追加进程名、镜像、端口 | `family`，角色按 `role` |
 | `metric-dialects/` | 指标口径：指标名前缀 `metric_prefix`、追加指标、覆盖单项查询、新增口径。现场写的指标含义 `meaning` 在界面上原样显示，不随界面语言翻译 | `dialect`，能力按 `id` |
+| `service-scope/` | 服务作用域：区分同名服务用的 namespace、部署环境的 Prometheus 标签名（`labels`）和调用链资源属性名（`attributes`），按顺序取第一个有值的；列表只追加 | 无（单项） |
 | `snmp-profiles/` | SNMP 厂商档案：新增档案，或覆盖某张表的 OID | `name` |
 | `host-checks/` | 主机检查：可调阈值、改级别、停用。停用或放宽安全类、恶意软件类检查后，入侵、挖矿、后门这类问题可能漏报 | `id` |
 | `os-eol/` | 操作系统停止支持日期 | 发行版 + 版本 |

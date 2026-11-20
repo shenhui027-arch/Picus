@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"picus/internal/agenttools"
 	"picus/internal/alertrules"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
@@ -48,6 +49,7 @@ func codes() map[string]map[string][]string {
 			"detail.timeline.code": incidents.TimelineCodes(),
 		},
 		"investigate": {
+			"rca.reason":          agenttools.RCAReasonCodes(),
 			"reason.skipped":      report[investigate.StatusSkipped],
 			"reason.failed":       report[investigate.StatusFailed],
 			"reason.inconclusive": report[investigate.StatusInconclusive],

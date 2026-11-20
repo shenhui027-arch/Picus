@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -39,7 +41,11 @@ const (
 	rcaRecurringEarlierLimit = 3
 	rcaAlertRecurringNote    = "告警对象此前也出现过同样的异常，说明这个现象不是这次才开始的；根因仍要以本次的工具结果为准。"
 	rcaNote                  = "分数只用于排序，不是概率；这是起点不是结论，需要结合证据由人确认。"
+	rcaAmbiguousSummary      = "证据不足：同名服务落在多个作用域"
 )
+
+// RCAReasonCodes lists the RCA verdict codes that have console text.
+func RCAReasonCodes() []string { return []string{rca.VerdictAmbiguousScope} }
 
 const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
     "service":{"type":"string","description":"告警服务，可省；给出时沿服务图检查上下游依赖。"},
@@ -180,6 +186,8 @@ type rcaAnomaliesOutput struct {
 	Incomplete      []string            `json:"incomplete"`
 	Note            string              `json:"note"`
 	alert           string
+
+	AmbiguousScope []telemetry.RCAScopeConflict `json:"ambiguous_scope,omitempty"`
 }
 
 func (t *toolset) rcaTime(at time.Time) any {
@@ -263,6 +271,72 @@ func rcaHasRecurring(metrics []rcaMetricOutput) bool {
 		}
 	}
 	return false
+}
+
+func rcaServiceNames(services []telemetry.RCAObject) []string {
+	names := make([]string, 0, len(services))
+	for _, service := range services {
+		names = append(names, service.Name)
+	}
+	return names
+}
+
+func rcaAmbiguity(alert string, names []string, lists ...[]telemetry.RCAScopeConflict) []telemetry.RCAScopeConflict {
+	inScope := map[string]bool{alert: true}
+	for _, name := range names {
+		inScope[name] = true
+	}
+	byName := map[string][]telemetry.RCAScope{}
+	for _, list := range lists {
+		for _, conflict := range list {
+			if len(names) == 0 || inScope[conflict.Service] {
+				byName[conflict.Service] = append(byName[conflict.Service], conflict.Scopes...)
+			}
+		}
+	}
+	var conflicts []telemetry.RCAScopeConflict
+	for name, scopes := range byName {
+		slices.SortFunc(scopes, telemetry.RCAScope.Compare)
+		conflicts = append(conflicts, telemetry.RCAScopeConflict{Service: name, Scopes: slices.Compact(scopes)})
+	}
+	slices.SortFunc(conflicts, func(a, b telemetry.RCAScopeConflict) int { return cmp.Compare(a.Service, b.Service) })
+	return conflicts
+}
+
+func rcaScopeNote(conflicts []telemetry.RCAScopeConflict) string {
+	const intro = "同名服务作用域混在一起："
+	const explanation = "。指标和调用链按服务名汇总，不能当作目标服务的证据，也不据此给出根因候选。"
+	var services []string
+	for _, conflict := range conflicts[:min(5, len(conflicts))] {
+		var scopes []string
+		for _, scope := range conflict.Scopes {
+			var parts []string
+			if scope.Namespace != "" {
+				parts = append(parts, "namespace="+scope.Namespace)
+			}
+			if scope.Environment != "" {
+				parts = append(parts, "环境="+scope.Environment)
+			}
+			scopes = append(scopes, strings.Join(parts, "，"))
+		}
+		services = append(services, conflict.Service+"（"+strings.Join(scopes, "、")+"）")
+	}
+	suffix := ""
+	if len(conflicts) > 5 {
+		suffix = fmt.Sprintf("等 %d 个", len(conflicts))
+	}
+	namespace, environment, attribute := telemetry.RCAScopeQueryFields()
+	advice := []rune(fmt.Sprintf("可用 query_promql 按 %s、%s 标签分开查，或用 query_traces 按资源属性 %s 过滤。", namespace, environment, attribute))
+	// Keep the explanation and follow-up guidance even when the scope values are long.
+	budget := 299 - utf8.RuneCountInString(intro+suffix+explanation+rcaNote)
+	if len(advice) >= budget {
+		advice = append(advice[:budget-2], '…')
+	}
+	details := []rune(strings.Join(services, "；"))
+	if limit := budget - len(advice); len(details) > limit {
+		details = append(details[:limit-1], '…')
+	}
+	return intro + string(details) + suffix + explanation + string(advice)
 }
 
 // Merge trace-observed calls before choosing the scope: a missing graph edge must not hide metrics.
@@ -507,6 +581,20 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	if !hostResourcesKnown {
 		out.Missing = append(out.Missing, "主机资源指标整体缺失")
 	}
+	for _, obj := range resp.Services {
+		for _, missing := range obj.Missing {
+			if missing != "metrics" {
+				out.Missing = append(out.Missing, obj.Name+" 的调用链数据缺失")
+			}
+		}
+	}
+	if conflicts := rcaAmbiguity(a.Service, rcaServiceNames(resp.Services), resp.Ambiguous, traces.Ambiguous); len(conflicts) > 0 {
+		out.AmbiguousScope = conflicts
+		out.Normal = []string{}
+		out.Missing = rcaCompactBlindSpots(out.Missing)
+		out.Note = rcaScopeNote(conflicts) + " " + rcaNote
+		return result(out, rcaAmbiguousSummary)
+	}
 	alertRecurring := false
 	for _, obj := range resp.Services {
 		status, metrics := t.rcaMetrics(obj.Metrics)
@@ -531,11 +619,6 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 			}
 		} else if slices.Contains(obj.Missing, "metrics") && status != rca.StatusAnomalous {
 			status = rca.StatusMissing
-		}
-		for _, missing := range obj.Missing {
-			if missing != "metrics" {
-				out.Missing = append(out.Missing, obj.Name+" 的调用链数据缺失")
-			}
 		}
 		if len(obj.Changes) > 0 {
 			status = rca.StatusAnomalous
@@ -897,6 +980,8 @@ type rcaTracesOutput struct {
 	Incomplete   []string         `json:"incomplete"`
 	Missing      []string         `json:"missing"`
 	Note         string           `json:"note"`
+
+	AmbiguousScope []telemetry.RCAScopeConflict `json:"ambiguous_scope,omitempty"`
 }
 
 func rcaExampleIDs(ids []string) []string {
@@ -932,9 +1017,16 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		Sampling: map[string]any{"rule": s.Rule, "slow_rule": s.SlowRule, "slow_threshold_ms": numberPtr(s.SlowThresholdMS),
 			"slices": s.Slices, "searches": s.Searches, "fetched": s.Fetched, "bytes_read": s.BytesRead, "limits": s.Limits,
 			"failed": resp.Failed, "slow": resp.Slow, "normal": resp.Normal},
-		Locations: rcaErrorRows(resp.Errors), SideBranches: rcaErrorRows(resp.Sides), Slow: []rcaSlowOutput{},
+		Slow:       []rcaSlowOutput{},
 		Incomplete: append([]string{}, resp.Incomplete...), Missing: append([]string{}, resp.Missing...), Note: rcaNote,
 	}
+	if conflicts := rcaAmbiguity(a.Service, nil, resp.Ambiguous); len(conflicts) > 0 {
+		out.AmbiguousScope = conflicts
+		out.Locations, out.SideBranches = []rcaErrorOutput{}, []rcaErrorOutput{}
+		out.Note = rcaScopeNote(conflicts) + " " + rcaNote
+		return result(out, rcaAmbiguousSummary)
+	}
+	out.Locations, out.SideBranches = rcaErrorRows(resp.Errors), rcaErrorRows(resp.Sides)
 	for _, row := range resp.Slows {
 		var normal any
 		if row.NormalKnown {
@@ -1118,6 +1210,8 @@ type rcaCandidatesOutput struct {
 	BlindSpots              []string             `json:"blind_spots"`
 	Note                    string               `json:"note"`
 	Elevated                []rcaElevatedOutput  `json:"elevated,omitempty"`
+
+	AmbiguousScope []telemetry.RCAScopeConflict `json:"ambiguous_scope,omitempty"`
 }
 
 func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -1126,7 +1220,28 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		return agent.ToolResult{}, err
 	}
 	metrics, traces, metricErr, traceErr := t.rcaObservations(ctx, user, fault, q)
+	if metricErr != nil {
+		metrics = telemetry.RCAAnomaliesResponse{}
+	}
 	rcaMergeTraceScope(&metrics, traces, a.Service)
+	if conflicts := rcaAmbiguity(a.Service, rcaServiceNames(metrics.Services), metrics.Ambiguous, traces.Ambiguous); len(conflicts) > 0 {
+		out := rcaCandidatesOutput{
+			Verdict:        rca.VerdictAmbiguousScope,
+			AlertService:   a.Service,
+			AlertAt:        t.formatTime(a.alertAt),
+			Window:         windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
+			Candidates:     []rcaCandidateOutput{},
+			Affected:       []string{},
+			Excluded:       []rcaExcludedOutput{},
+			BlindSpots:     []string{},
+			AmbiguousScope: conflicts,
+			Note:           rcaScopeNote(conflicts) + " " + rcaNote,
+		}
+		if err := out.fit(); err != nil {
+			return agent.ToolResult{}, err
+		}
+		return result(out, rcaAmbiguousSummary+"，未给出根因候选")
+	}
 	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, AlertHistory: -1,
 		Location: t.location(), Fault: rca.Window{Start: fault.start, End: fault.end}}
 	index := map[string]int{}
@@ -1688,6 +1803,17 @@ func rcaCompactBlindSpots(notes []string) []string {
 
 // Retain recurrence and elevated-baseline metadata while trimming secondary evidence.
 func (out *rcaCandidatesOutput) fit() error {
+	if out.Verdict == rca.VerdictAmbiguousScope {
+		// There is no secondary evidence to trim, and every scope belongs to the diagnosis.
+		size, err := logJSONSize(out)
+		if err != nil {
+			return err
+		}
+		if size > rcaCandidatesLimit {
+			return userError("%s，作用域明细超过 %d 字节，请缩小服务或时间范围后重试", rcaAmbiguousSummary, rcaCandidatesLimit)
+		}
+		return nil
+	}
 	baseNote := out.Note
 	elevatedNote := rcaElevatedNote(out.Elevated)
 	if elevatedNote != "" {

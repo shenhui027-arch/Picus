@@ -744,6 +744,7 @@
     "/api/v1/query query=max by (service_name) (timestamp({__name__=~\"db_client_connections_usage|process_memory_usage_bytes\"}))[600s:5s] time=1790003300",
     "/api/v1/query_range end=1790003600 query=group by (service, host_name) (traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\",host_name!=\"\"}) start=1789999700 step=15",
     "/api/v1/query_range end=1790003600 query=group by (service, service_instance_id) (traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\",service_instance_id!=\"\"}) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=group by (service, service_namespace, deployment_environment, deployment_environment_name) (traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}) start=1789999700 step=15",
     "/api/v1/query_range end=1790003600 query=histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_client_seconds_bucket[60s]))) start=1789999700 step=15",
     "/api/v1/query_range end=1790003600 query=histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_server_seconds_bucket[60s]))) start=1789999700 step=15",
     "/api/v1/query_range end=1790003600 query=histogram_quantile(0.99, sum by (server, le) (rate(traces_service_graph_request_client_seconds_bucket[60s]))) start=1789999700 step=15",

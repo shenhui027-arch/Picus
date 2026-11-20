@@ -29,8 +29,12 @@ interface Candidate {
   against?: (Support | string)[];
 }
 
+/** A service name that stands for services in more than one scope: what is summed by that name is mixed. */
+interface ScopeConflict { service?: string; scopes?: { namespace?: string; environment?: string }[] }
+
 interface CandidatesData {
   verdict?: string;
+  ambiguous_scope?: ScopeConflict[];
   alert_service?: string;
   baseline_minutes?: number; // set with verdict insufficient_baseline: how much history there was
   elevated?: { object?: string; kind?: string; metric?: string; baseline?: number }[]; // with no_anomaly: error rates that are high all along
@@ -56,6 +60,7 @@ interface AnomaliesData {
   services?: { service?: string; kind?: string; metrics?: AnomalyMetric[] }[];
   edges?: { edge?: string; metrics?: AnomalyMetric[] }[];
   missing?: unknown[];
+  ambiguous_scope?: ScopeConflict[];
 }
 
 interface Place { service?: string; operation?: string; peer?: string }
@@ -65,6 +70,7 @@ interface TracesData {
   slow?: (Place & { slow_median_ms?: number; normal_median_ms?: number; share?: number; trace_ids?: string[] })[];
   missing?: unknown[];
   incomplete?: unknown[];
+  ambiguous_scope?: ScopeConflict[];
 }
 
 type Translate = TFunction<'investigate', 'rca'>;
@@ -95,6 +101,28 @@ function useSiteTimes() {
 
 function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-xs text-code-fg">{children}</span>;
+}
+
+/** Which scopes were mixed under one name; shown instead of evidence the tools would not give. */
+function ScopeConflicts({ items }: { items: ScopeConflict[] | undefined }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  if (!items?.length) return null;
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <p className="m-0 text-warn">{t('reason.ambiguous_scope')}</p>
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+        {items.map(item => (
+          <li key={item.service} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <Mono>{item.service ?? t('unknown')}</Mono>
+            {(item.scopes ?? []).map(scope => {
+              const text = [scope.namespace, scope.environment].filter(Boolean).join(' / ');
+              return <Badge key={text}>{text}</Badge>;
+            })}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** Each id opens the trace page on that trace. */
@@ -273,13 +301,15 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
   const ruledOutIndex = new Map((report.ruled_out ?? []).map((item, i) => [item.candidate, i]));
-  const none = data.verdict === 'no_anomaly' || candidates.length === 0;
+  const ambiguous = (data.ambiguous_scope?.length ?? 0) > 0;
+  const none = !ambiguous && (data.verdict === 'no_anomaly' || candidates.length === 0);
   // Without enough history nothing can be told apart from the usual: these are leads, not candidates.
   const leads = data.verdict === 'insufficient_baseline';
   return (
     <div className="flex flex-col gap-2">
       <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}<Truncated report={report} field="ruled_out" /></h3>
       {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
+      <ScopeConflicts items={data.ambiguous_scope} />
       {none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
       ) : null}
@@ -289,7 +319,7 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
           {data.elevated?.map(item => <span key={item.object}><Mono>{item.object ?? t('unknown')}</Mono> {typeof item.baseline === 'number' ? formatNumber(item.baseline, { style: 'percent', maximumFractionDigits: 1 }) : t('missing')}</span>)}
         </p>
       ) : null}
-      {none ? null : (
+      {none || candidates.length === 0 ? null : (
         <ol className="@container m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
           {candidates.map((candidate, index) => (
             <CandidateRow
@@ -346,6 +376,7 @@ function Anomalies({ data }: { data: AnomaliesData }) {
   const missing = (data.missing ?? []).map(line);
   return (
     <div className="flex flex-col gap-1.5">
+      <ScopeConflicts items={data.ambiguous_scope} />
       {rows.length > 0 && <ul className="m-0 flex list-none flex-col gap-0.5 p-0">{rows.map((row, i) => <MetricRow key={i} name={row.name} metric={row.metric} />)}</ul>}
       {normal > 0 && <p className="m-0 text-xs text-dim">{t('normalCount', { count: normal })}</p>}
       {missing.length > 0 && <Lines items={missing} />}
@@ -359,6 +390,7 @@ function Traces({ data }: { data: TracesData }) {
   const notes = [...(data.missing ?? []), ...(data.incomplete ?? [])].map(line);
   return (
     <div className="flex flex-col gap-1.5">
+      <ScopeConflicts items={data.ambiguous_scope} />
       <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">
         {(data.locations ?? []).map((item, i) => (
           <li key={`l${i}`} className="flex flex-wrap items-start gap-x-2 gap-y-0.5">
@@ -385,6 +417,7 @@ function Traces({ data }: { data: TracesData }) {
 function CandidateSummary({ data }: { data: CandidatesData }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const candidates = data.candidates ?? [];
+  if ((data.ambiguous_scope?.length ?? 0) > 0) return <ScopeConflicts items={data.ambiguous_scope} />;
   if (data.verdict === 'no_anomaly' || candidates.length === 0) return <p className="m-0 text-xs text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>;
   return (
     <ol className="@container m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">

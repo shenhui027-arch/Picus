@@ -57,6 +57,8 @@ type RCATracesResponse struct {
 	Sampling     RCASampling     `json:"sampling"`
 	Incomplete   []string        `json:"incomplete"`
 	Missing      []string        `json:"missing"`
+
+	Ambiguous []RCAScopeConflict `json:"ambiguous,omitempty"`
 }
 
 // RCATraceCall is an observed dependency, including peers without their own spans.
@@ -427,6 +429,37 @@ func classifyRCATrace(view traceView) rcaTraceClass {
 	return rcaTraceUnknown
 }
 
+func rcaTraceScopes(raw otlpTrace, scope *ServiceScope, into map[string][]RCAScope) {
+	batches := raw.Trace.ResourceSpans
+	if len(batches) == 0 {
+		batches = raw.Batches
+	}
+	for _, batch := range batches {
+		attrs := make(map[string]string, len(batch.Resource.Attributes))
+		for _, attr := range batch.Resource.Attributes {
+			if value := attr.Value.text(); value != "" {
+				attrs[attr.Key] = value
+			}
+		}
+		service := attrs["service.name"]
+		if service == "" {
+			continue
+		}
+		first := func(keys []string) string {
+			for _, key := range keys {
+				if value := attrs[key]; value != "" {
+					return value
+				}
+			}
+			return ""
+		}
+		observed := RCAScope{Namespace: first(scope.Namespace.Attributes), Environment: first(scope.Environment.Attributes)}
+		if observed != (RCAScope{}) {
+			into[service] = append(into[service], observed)
+		}
+	}
+}
+
 func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	requestModule := *m
 	requestModule.timeout = rcaTraceTimeout
@@ -512,6 +545,8 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	read := map[string]bool{}
 	samples := map[string]rcaTraceSample{}
+	scope := activeServiceScope()
+	scopes := map[string][]RCAScope{}
 	fetchGroup := func(group string, refs []rca.TraceRef, want rcaTraceClass) []rca.Trace {
 		traces := make([]rca.Trace, 0, len(refs))
 		for _, ref := range refs {
@@ -531,6 +566,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 					body.failure(ctx, m, group, err)
 					continue
 				}
+				rcaTraceScopes(raw, scope, scopes)
 				view := buildTraceView(ref.ID, raw)
 				if len(view.Spans) == 0 {
 					rcaTraceNote(&body.Incomplete, group+"中部分调用链没有可读取的 span")
@@ -673,5 +709,6 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	if ctx.Err() != nil {
 		body.failure(ctx, m, "调用链", ctx.Err())
 	}
+	body.Ambiguous = rcaScopeConflicts(scopes)
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
