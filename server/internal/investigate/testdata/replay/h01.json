@@ -2,6 +2,14 @@
   "name": "H-01 Web 代理停止，VIP 切换与回切（0.1.7）",
   "topology": [
     {
+      "kind": "host",
+      "from": "node-1"
+    },
+    {
+      "kind": "host",
+      "from": "node-2"
+    },
+    {
       "kind": "network",
       "from": "node-1",
       "to": "node-2"
@@ -11,6 +19,22 @@
       "from": "web-app",
       "to": "node-2",
       "toward": 1
+    },
+    {
+      "kind": "calls",
+      "from": "web-proxy",
+      "to": "web-app",
+      "toward": 1
+    },
+    {
+      "kind": "runs_on",
+      "from": "feature-flags",
+      "to": "node-1",
+      "toward": 1
+    },
+    {
+      "kind": "entry",
+      "from": "feature-flags"
     }
   ],
   "pushes": [
@@ -699,6 +723,21 @@
       ]
     },
     {
+      "at": "13m8s",
+      "alerts": [
+        {
+          "id": "feature-flags-errors",
+          "status": "firing",
+          "starts": "13m3s",
+          "labels": {
+            "alertname": "ServiceHighErrorRate",
+            "service": "feature-flags",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
       "at": "13m47s",
       "alerts": [
         {
@@ -716,6 +755,22 @@
             "job": "vip-manager",
             "severity": "warning",
             "vrid": "51"
+          }
+        }
+      ]
+    },
+    {
+      "at": "24m5s",
+      "alerts": [
+        {
+          "id": "feature-flags-errors",
+          "status": "resolved",
+          "starts": "13m3s",
+          "ends": "24m1s",
+          "labels": {
+            "alertname": "ServiceHighErrorRate",
+            "service": "feature-flags",
+            "severity": "critical"
           }
         }
       ]
@@ -752,17 +807,20 @@
     "groups": [
       {
         "members": [
-          "web-proxy-down",
           "vip-failover",
           "vip-failback",
+          "web-proxy-latency",
           "web-app-latency"
         ],
         "primary": "web-proxy-down"
+      },
+      {
+        "members": [],
+        "primary": "feature-flags-errors"
       }
     ],
-    "auto": 1,
+    "auto": 2,
     "skipped": [
-      "severity_off",
       "severity_off"
     ]
   }

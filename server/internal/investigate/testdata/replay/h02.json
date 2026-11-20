@@ -2,6 +2,18 @@
   "name": "H-02 缓存主节点停止与主从切换（0.1.7）",
   "topology": [
     {
+      "kind": "host",
+      "from": "node-1"
+    },
+    {
+      "kind": "host",
+      "from": "node-2"
+    },
+    {
+      "kind": "host",
+      "from": "node-3"
+    },
+    {
       "kind": "network",
       "from": "node-1",
       "to": "node-2"
@@ -15,6 +27,16 @@
       "kind": "network",
       "from": "node-2",
       "to": "node-3"
+    },
+    {
+      "kind": "runs_on",
+      "from": "feature-flags",
+      "to": "node-1",
+      "toward": 1
+    },
+    {
+      "kind": "entry",
+      "from": "feature-flags"
     }
   ],
   "pushes": [
@@ -1065,6 +1087,68 @@
       ]
     },
     {
+      "at": "14m35s",
+      "alerts": [
+        {
+          "id": "feature-flags-errors",
+          "status": "firing",
+          "starts": "14m30s",
+          "labels": {
+            "alertname": "ServiceHighErrorRate",
+            "service": "feature-flags",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "17m15s",
+      "alerts": [
+        {
+          "id": "feature-flags-latency",
+          "status": "firing",
+          "starts": "17m10s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "feature-flags",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "at": "17m16s",
+      "alerts": [
+        {
+          "id": "feature-flags-errors",
+          "status": "resolved",
+          "starts": "14m30s",
+          "ends": "15m40s",
+          "labels": {
+            "alertname": "ServiceHighErrorRate",
+            "service": "feature-flags",
+            "severity": "critical"
+          }
+        }
+      ]
+    },
+    {
+      "at": "18m25s",
+      "alerts": [
+        {
+          "id": "feature-flags-latency",
+          "status": "resolved",
+          "starts": "17m10s",
+          "ends": "18m20s",
+          "labels": {
+            "alertname": "ServiceHighLatency",
+            "service": "feature-flags",
+            "severity": "warning"
+          }
+        }
+      ]
+    },
+    {
       "at": "19m32s",
       "alerts": [
         {
@@ -1195,10 +1279,18 @@
           "proxy-node-2-backend-2",
           "cache-restarted"
         ],
-        "primary": "cache-down"
+        "primary": "cache-down",
+        "impact": ""
+      },
+      {
+        "members": [
+          "feature-flags-latency"
+        ],
+        "primary": "feature-flags-errors",
+        "impact": "feature-flags-errors"
       }
     ],
-    "auto": 1,
+    "auto": 2,
     "skipped": [
       "severity_off",
       "severity_off",

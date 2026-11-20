@@ -30,7 +30,7 @@ type replayFixture struct {
 		Alerts []replayAlert `json:"alerts"`
 	} `json:"pushes"`
 	// Topology are the relations fusion relied on in the field, between the objects the alerts name;
-	// kind "entry" marks From as an entry service (one users call directly).
+	// Kind "entry" marks an entry service and "host" marks a host node.
 	Topology []struct {
 		Kind   string `json:"kind"`
 		From   string `json:"from"`
@@ -41,6 +41,7 @@ type replayFixture struct {
 		Groups []struct {
 			Members []string `json:"members"`
 			Primary string   `json:"primary"`
+			Impact  *string  `json:"impact"` // empty requires SQL NULL; otherwise a member alias
 		} `json:"groups"`
 		Auto    int      `json:"auto"`
 		Skipped []string `json:"skipped"`
@@ -87,13 +88,16 @@ func TestDrillReplay(t *testing.T) {
 
 func replay(t *testing.T, name string, f replayFixture) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("replay") }))
-	topo := replayTopology{links: map[[2]string]incidents.Link{}, entries: map[string]bool{}}
+	topo := replayTopology{links: map[[2]string]incidents.Link{}, entries: map[string]bool{}, kinds: map[string]string{}}
 	for _, l := range f.Topology {
-		if l.Kind == "entry" {
+		switch l.Kind {
+		case "entry":
 			topo.entries[l.From] = true
-			continue
+		case "host":
+			topo.kinds[l.From] = incidents.ObjectHost
+		default:
+			topo.links[[2]string{l.From, l.To}] = incidents.Link{Kind: l.Kind, Hops: 1, Toward: l.Toward, Path: []string{l.From, l.To}}
 		}
-		topo.links[[2]string{l.From, l.To}] = incidents.Link{Kind: l.Kind, Hops: 1, Toward: l.Toward, Path: []string{l.From, l.To}}
 	}
 	testIncidents.UseTopology(topo)
 	t.Cleanup(func() { testIncidents.UseTopology(nil) })
@@ -223,6 +227,26 @@ func replay(t *testing.T, name string, f replayFixture) {
 				t.Errorf("%s is in the group of %s", alias, g.Primary)
 			}
 		}
+		if g.Impact != nil {
+			var raw []byte
+			if err := testPool.QueryRow(ctx, `SELECT impact FROM fault_groups WHERE id = $1`, want).Scan(&raw); err != nil {
+				t.Fatalf("impact of the group of %s: %v", g.Primary, err)
+			}
+			if *g.Impact == "" {
+				if raw != nil {
+					t.Errorf("impact of the group of %s is %s, want NULL", g.Primary, raw)
+				}
+				continue
+			}
+			id, ok := incidentOf[*g.Impact]
+			if !ok || !expected[id] {
+				t.Fatalf("impact alias %s is not a member of the group of %s", *g.Impact, g.Primary)
+			}
+			var impact incidents.Impact
+			if err := json.Unmarshal(raw, &impact); err != nil || impact.Member != id {
+				t.Errorf("impact of the group of %s is %s, want member %s (#%d)", g.Primary, raw, *g.Impact, id)
+			}
+		}
 	}
 	var auto int
 	var skipped []string
@@ -324,6 +348,7 @@ func waitForInvestigations(t *testing.T) {
 type replayTopology struct {
 	links   map[[2]string]incidents.Link
 	entries map[string]bool
+	kinds   map[string]string
 }
 
 func (r replayTopology) FusionView(context.Context) (incidents.TopologyView, error) { return r, nil }
@@ -347,6 +372,9 @@ func (r replayTopology) names() []string {
 	for n := range r.entries {
 		add(n)
 	}
+	for n := range r.kinds {
+		add(n)
+	}
 	sort.Strings(names)
 	return names
 }
@@ -368,7 +396,7 @@ func (r replayTopology) Link(a, b []int64, _ int) incidents.Link {
 	names := r.names()
 	an, bn := names[a[0]-1], names[b[0]-1]
 	if an == bn {
-		return incidents.Link{Kind: incidents.LinkSameNode, Path: []string{an}}
+		return incidents.Link{Kind: incidents.LinkSameNode, NodeKind: r.kinds[an], Path: []string{an}}
 	}
 	if l, ok := r.links[[2]string{an, bn}]; ok {
 		return l

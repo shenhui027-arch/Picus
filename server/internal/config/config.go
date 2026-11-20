@@ -259,8 +259,11 @@ type Fusion struct {
 	// namespace and cluster (both labels equal or both absent), are members of one group.
 	PeerLabels []string `yaml:"peer_labels"`
 	// SharedLabels only add a little each: they say the two are near each other, not that they are one fault.
-	SharedLabels []string      `yaml:"shared_labels"`
-	Weights      FusionWeights `yaml:"weights"`
+	SharedLabels []string `yaml:"shared_labels"`
+	// HostRules are rule name globs for faults of the host itself, which can group with services
+	// running there. Otherwise, sharing a host alone is weak evidence.
+	HostRules []string      `yaml:"host_rules"`
+	Weights   FusionWeights `yaml:"weights"`
 	// An incident is flapping if at least FlappingCount episodes of its rule and object started within
 	// FlappingLookback and recovered by alert in less than FlappingDuration each.
 	FlappingLookback time.Duration `yaml:"flapping_lookback"`
@@ -277,7 +280,7 @@ type FusionWeights struct {
 	Calls       int `yaml:"calls"`        // one calls or depends on the other
 	CoLocated   int `yaml:"co_located"`   // both run on one host
 	Network     int `yaml:"network"`      // linked over the network (a host and its switch)
-	SameService int `yaml:"same_service"` // a service-wide incident naming no object and an incident of that service
+	SameService int `yaml:"same_service"` // service-wide and component incidents of the same service
 	PeerLabel   int `yaml:"peer_label"`   // members of one group by a peer label
 	SharedLabel int `yaml:"shared_label"` // per shared label
 	SharedMax   int `yaml:"shared_max"`   // at most, over all shared labels
@@ -463,6 +466,7 @@ func Defaults() Config {
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			PeerLabels:   []string{"replicaset", "replica_set", "statefulset", "deployment"},
 			SharedLabels: []string{"instance", "job", "namespace", "cluster", "env", "environment"},
+			HostRules:    []string{"Host*", "Node*"},
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 2 * time.Minute},
@@ -732,6 +736,11 @@ func (c *Config) finish() error {
 		"fusion.flapping_lookback": c.Fusion.FlappingLookback, "fusion.flapping_duration": c.Fusion.FlappingDuration} {
 		if value <= 0 {
 			bad("%s 应大于 0：%s", key, value)
+		}
+	}
+	for _, pattern := range c.Fusion.HostRules {
+		if _, err := path.Match(pattern, ""); pattern == "" || err == path.ErrBadPattern {
+			bad("fusion.host_rules 里的 %q 不是合法的通配模式", pattern)
 		}
 	}
 	if c.Investigation.ConvergenceWait < 0 || c.Investigation.ConvergenceWaitP1 < 0 {
