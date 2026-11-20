@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
+	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -67,15 +68,20 @@ func runTests(m *testing.M) int {
 
 // edge stands in for one Edge: answer is what security.scan returns; err, when set, is the call's failure.
 type edge struct {
-	device devices.Device
-	answer []edgeproto.SecurityCheck
-	err    error
-	asked  []edgeproto.SecurityScanParams
-	at     time.Time // the Edge's clock in its answer; zero is now
+	device   devices.Device
+	features []string
+	answer   []edgeproto.SecurityCheck
+	err      error
+	asked    []edgeproto.SecurityScanParams
+	at       time.Time // the Edge's clock in its answer; zero is now
 }
 
 func (e *edge) Devices(context.Context) ([]devices.Device, error) {
 	return []devices.Device{e.device}, nil
+}
+
+func (e *edge) Link(deviceID int64) (devices.Link, bool) {
+	return devices.Link{Features: e.features}, deviceID == e.device.ID
 }
 
 func (e *edge) Call(_ context.Context, _ int64, method string, params any) (json.RawMessage, error) {
@@ -125,7 +131,7 @@ func setup(t *testing.T) env {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := config.Defaults()
 	incs := incidents.New(testPool, auth.NewService(testPool), cfg, log)
-	e := &edge{device: devices.Device{ID: id, Name: "web-01", Status: "online"}}
+	e := &edge{device: devices.Device{ID: id, Name: "web-01", Status: "online"}, features: slices.Clone(edgeproto.Features)}
 	m := New(testPool, jobs.New(testPool, log), e, incs, noTopology{}, Options{Config: cfg.HostSecurity}, log)
 	return env{m: m, edge: e, incs: incs, api: httpapi.ReadOnly(m)}
 }
@@ -134,11 +140,16 @@ func setup(t *testing.T) env {
 // returns the run's id. rules empty is every enabled rule.
 func (e env) scan(t *testing.T, checks ...edgeproto.SecurityCheck) int64 {
 	t.Helper()
+	return e.scanRules(t, nil, checks...)
+}
+
+func (e env) scanRules(t *testing.T, rules []string, checks ...edgeproto.SecurityCheck) int64 {
+	t.Helper()
 	ctx := context.Background()
 	e.edge.answer = checks
 	var runID int64
 	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
-		id, ok, err := e.m.createRun(ctx, tx, nil, "", "manual", "test", []int64{e.edge.device.ID}, nil)
+		id, ok, err := e.m.createRun(ctx, tx, nil, "", "manual", "test", []int64{e.edge.device.ID}, rules)
 		if !ok && err == nil {
 			err = fmt.Errorf("run not created")
 		}
@@ -569,5 +580,133 @@ func TestUnknownFingerprintIsNoChange(t *testing.T) {
 	e.scan(t, keys(edgeproto.SecurityOK, k))
 	if got := e.findings(t, "all"); len(got) != 0 {
 		t.Fatalf("an unknown fingerprint was reported as a change: %+v", got)
+	}
+}
+
+func useSiteChecks(t *testing.T, check hostrules.Check) {
+	t.Helper()
+	c, err := hostrules.Build([]catalog.Item[hostrules.Check]{{File: "host-checks/test.yaml", Index: -1, Value: check}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := hostrules.Use(c)
+	t.Cleanup(func() { hostrules.Use(previous) })
+}
+
+func TestScanCheckParams(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		tuned, legacy                bool
+		edgeDetail, wantDeviceDetail string
+	}{
+		{name: "built-in threshold", legacy: true},
+		{name: "tuned threshold on old Edge", tuned: true, legacy: true, wantDeviceDetail: "builtin_params"},
+		{name: "Edge detail takes precedence", tuned: true, legacy: true, edgeDetail: "edge_note", wantDeviceDetail: "builtin_params"},
+		{name: "tuned threshold on new Edge", tuned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			if tc.legacy {
+				e.edge.features = slices.DeleteFunc(e.edge.features, func(feature string) bool {
+					return feature == edgeproto.FeatureSecurityParams
+				})
+			}
+			zombie := hostrules.ZombieProcesses
+			want := 10.0
+			if tc.tuned {
+				want = 20
+				useSiteChecks(t, hostrules.Check{ID: zombie, Params: map[string]hostrules.Param{"per_parent_min": {Value: want}}})
+			}
+			runID := e.scanRules(t, []string{zombie, hostrules.SSHEmptyPasswords},
+				edgeproto.SecurityCheck{ID: zombie, State: edgeproto.SecurityOK, Detail: tc.edgeDetail, Items: []edgeproto.SecurityItem{}},
+				edgeproto.SecurityCheck{ID: hostrules.SSHEmptyPasswords, State: edgeproto.SecurityOK, Items: []edgeproto.SecurityItem{}})
+			if len(e.edge.asked) != 1 {
+				t.Fatalf("scan requests: %+v", e.edge.asked)
+			}
+			asked := e.edge.asked[0]
+			params := asked.CheckParams[zombie]
+			if len(asked.Checks) != 2 || !slices.Contains(asked.Checks, zombie) || !slices.Contains(asked.Checks, hostrules.SSHEmptyPasswords) ||
+				len(asked.CheckParams) != 1 || len(params) != 2 || params["per_parent_min"] != want || params["total_min"] != 50 {
+				t.Fatalf("scoped request: %+v, want the zombie thresholds %g and 50", asked, want)
+			}
+
+			var run runDetails
+			e.get(t, fmt.Sprintf("/api/v1/host-security/runs/%d", runID), &run)
+			if len(run.Devices) != 1 || run.Devices[0].Status != "ok" || run.Devices[0].Detail != tc.wantDeviceDetail {
+				t.Fatalf("run devices: %+v", run.Devices)
+			}
+			var coverage struct {
+				deviceScan
+				Rules []ruleStatus `json:"rules"`
+			}
+			e.get(t, fmt.Sprintf("/api/v1/host-security/devices/%d", e.edge.device.ID), &coverage)
+			if coverage.Status != "ok" || coverage.Detail != tc.wantDeviceDetail {
+				t.Fatalf("device coverage: %+v", coverage.deviceScan)
+			}
+			wantCheckDetail := tc.edgeDetail
+			if wantCheckDetail == "" {
+				wantCheckDetail = tc.wantDeviceDetail
+			}
+			i := slices.IndexFunc(coverage.Rules, func(r ruleStatus) bool { return r.ID == zombie })
+			if i < 0 || coverage.Rules[i].State != edgeproto.SecurityOK || coverage.Rules[i].Detail != wantCheckDetail {
+				t.Fatalf("zombie coverage needs ok and detail %q", wantCheckDetail)
+			}
+			i = slices.IndexFunc(coverage.Rules, func(r ruleStatus) bool { return r.ID == hostrules.SSHEmptyPasswords })
+			if i < 0 || coverage.Rules[i].State != edgeproto.SecurityOK || coverage.Rules[i].Detail != "" {
+				t.Fatal("unmodified check should be ok with an empty detail")
+			}
+		})
+	}
+}
+
+func TestSiteDisabledRule(t *testing.T) {
+	e := setup(t)
+	if code := e.act(t, e.m.putRules, 0, `{"ids":["log_dir_large"],"enabled":true}`); code != http.StatusNoContent {
+		t.Fatalf("original console override: %d", code)
+	}
+	off := false
+	useSiteChecks(t, hostrules.Check{ID: hostrules.LogDirLarge, Enabled: &off})
+	runID := e.scanRules(t, []string{hostrules.LogDirLarge, hostrules.ZombieProcesses},
+		edgeproto.SecurityCheck{ID: hostrules.ZombieProcesses, State: edgeproto.SecurityOK, Items: []edgeproto.SecurityItem{}})
+	var planned []string
+	if err := testPool.QueryRow(context.Background(), "SELECT rule_ids FROM host_security_runs WHERE id = $1", runID).Scan(&planned); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(planned, []string{hostrules.ZombieProcesses}) {
+		t.Fatalf("planned checks: %v", planned)
+	}
+
+	var rules struct {
+		Items []ruleEntry `json:"items"`
+	}
+	e.get(t, "/api/v1/host-security/rules", &rules)
+	index := slices.IndexFunc(rules.Items, func(r ruleEntry) bool { return r.ID == hostrules.LogDirLarge })
+	if index < 0 {
+		t.Fatal("missing log_dir_large")
+	}
+	r := rules.Items[index]
+	if !r.SiteDisabled || r.Enabled || r.DefaultEnabled || r.Levels != nil || !slices.Equal(r.Params, []ruleParamEntry{
+		{Name: "file_gib_min", Value: 2, Default: 2},
+		{Name: "total_gib_min", Value: 10, Default: 10},
+	}) {
+		t.Fatalf("site-disabled entry: %+v", r)
+	}
+	index = slices.IndexFunc(rules.Items, func(r ruleEntry) bool { return r.ID == hostrules.SSHEmptyPasswords })
+	if index < 0 || rules.Items[index].Params == nil || len(rules.Items[index].Params) != 0 {
+		t.Fatal("checks without params should return an empty list")
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/host-security/rules", strings.NewReader(`{"ids":["log_dir_large"],"enabled":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.m.putRules(rec, req, operator)
+	var response map[string]string
+	err := json.Unmarshal(rec.Body.Bytes(), &response)
+	if rec.Code != http.StatusBadRequest || err != nil || response["code"] != "host_security.site_disabled" ||
+		response["error"] != "现场目录已停用该检查，不能在界面开启" {
+		t.Fatalf("enable site-disabled rule: %d %s", rec.Code, rec.Body)
+	}
+	if code := e.act(t, e.m.putRules, 0, `{"ids":["log_dir_large"],"enabled":false}`); code != http.StatusNoContent {
+		t.Fatalf("disable site-disabled rule: %d", code)
 	}
 }

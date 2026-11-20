@@ -1,0 +1,9 @@
+id: disk_smart_failing
+category: fault
+kind: detect
+source: command
+requires: [linux, smartctl]
+cost_ms: 1200
+level: high
+samples:
+  - {expect: high}

@@ -1,0 +1,9 @@
+id: fstab_not_mounted
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 30
+level: medium
+samples:
+  - {expect: medium}

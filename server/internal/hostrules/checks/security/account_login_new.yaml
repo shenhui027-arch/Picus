@@ -1,0 +1,9 @@
+id: account_login_new
+category: security
+kind: inventory
+source: file
+requires: [linux]
+cost_ms: 20
+level: medium
+samples:
+  - {expect: medium}

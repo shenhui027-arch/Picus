@@ -1,0 +1,9 @@
+id: aslr_disabled
+category: security
+kind: detect
+source: proc
+requires: [linux]
+cost_ms: 20
+level: low
+samples:
+  - {expect: low}

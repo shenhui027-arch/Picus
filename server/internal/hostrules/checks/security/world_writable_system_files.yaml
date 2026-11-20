@@ -1,0 +1,9 @@
+id: world_writable_system_files
+category: security
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 1500
+level: high
+samples:
+  - {expect: high}

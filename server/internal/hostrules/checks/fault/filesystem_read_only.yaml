@@ -1,0 +1,9 @@
+id: filesystem_read_only
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 30
+level: critical
+samples:
+  - {expect: critical}

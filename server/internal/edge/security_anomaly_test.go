@@ -192,11 +192,10 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 	}
 	// held makes a really unlinked inode of size bytes on disk (written, not sparse), kept open by
 	// this test: the fd link names it with " (deleted)", as the kernel does, and following the link
-	// (through /proc/self/fd) reaches the open file, whose link count is 0. The threshold is lowered
-	// to 1 MiB so the files stay small.
-	old := secDeletedHoldingMin
-	secDeletedHoldingMin = 1 << 20
-	t.Cleanup(func() { secDeletedHoldingMin = old })
+	// (through /proc/self/fd) reaches the open file, whose link count is 0.
+	// Use the smallest supported threshold so the files stay small.
+	id := hostrules.DeletedFilesHoldingSpace
+	params := edgeproto.CheckParams{id: {"size_gib_min": 0.001}}
 	held := func(t *testing.T, env *secEnv, name string, size int64) string {
 		f, err := os.CreateTemp(t.TempDir(), "held")
 		if err != nil {
@@ -230,7 +229,7 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 		faLink(t, env, "socket:[123]", "/proc/2001/fd/6")
 		faLink(t, env, "/dev/null", "/proc/2001/fd/7")
 		faLink(t, env, big, "/proc/2002/fd/3")
-		got := secRun(t, env, hostrules.DeletedFilesHoldingSpace)
+		got := secRunWithParams(t, env, id, params)
 		key := strings.TrimSuffix(big, " (deleted)")
 		faExpect(t, got, edgeproto.SecurityOK, "", key)
 		if a := got.Items[0].Attrs; a["size"] != fmt.Sprint(2<<20) || a["process"] != "java" || a["count"] != "2" {
@@ -243,7 +242,7 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 	t.Run("only small deleted files", func(t *testing.T) {
 		env := secSample(t, procFiles(map[int]string{2001: "java"}))
 		faLink(t, env, held(t, env, "small.log", 10<<10), "/proc/2001/fd/3")
-		faExpect(t, secRun(t, env, hostrules.DeletedFilesHoldingSpace), edgeproto.SecurityOK, "")
+		faExpect(t, secRunWithParams(t, env, id, params), edgeproto.SecurityOK, "")
 	})
 	t.Run("unreadable fd directory", func(t *testing.T) {
 		files := procFiles(map[int]string{2001: "java"})
@@ -251,7 +250,7 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 		files["/proc/2003/fd"] = "not a directory\n"
 		env := secSample(t, files)
 		faLink(t, env, held(t, env, "app.log", 2<<20), "/proc/2001/fd/3")
-		got := secRun(t, env, hostrules.DeletedFilesHoldingSpace)
+		got := secRunWithParams(t, env, id, params)
 		// The readable processes still count; the scan says it is partial.
 		if got.State != edgeproto.SecurityDegraded || got.Detail != "/proc/2003/fd" || len(got.Items) != 1 {
 			t.Fatalf("%+v", got)
@@ -267,11 +266,11 @@ func TestAnomalyRulesDeletedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.Chmod(faHost(env, "/proc/2001/fd"), 0o755) })
-		got := secRun(t, env, hostrules.DeletedFilesHoldingSpace)
+		got := secRunWithParams(t, env, id, params)
 		faExpect(t, got, edgeproto.SecurityDegraded, "permission_denied: /proc/2001/fd")
 	})
 	t.Run("no proc", func(t *testing.T) {
-		got := secRun(t, secSample(t, map[string]string{"/etc/hostname": "web\n"}), hostrules.DeletedFilesHoldingSpace)
+		got := secRunWithParams(t, secSample(t, map[string]string{"/etc/hostname": "web\n"}), id, params)
 		faExpect(t, got, edgeproto.SecurityFailed, "not_found: /proc")
 	})
 }

@@ -1,0 +1,11 @@
+id: pid_usage_high
+category: anomaly
+kind: detect
+source: proc
+requires: [linux]
+cost_ms: 200
+level: medium
+params:
+  percent_min: {value: 80, range: [1, 100]}
+samples:
+  - {expect: medium}

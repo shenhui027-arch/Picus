@@ -1,0 +1,9 @@
+id: dns_resolver_missing
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 20
+level: low
+samples:
+  - {expect: low}

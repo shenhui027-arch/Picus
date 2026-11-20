@@ -1,0 +1,12 @@
+id: cpu_runaway_process
+category: anomaly
+kind: detect
+source: proc
+requires: [linux]
+cost_ms: 100
+level: medium
+params:
+  cpu_percent_min: {value: 90, range: [1, 6400]}
+  runtime_minutes_min: {value: 30, range: [1, 10080]}
+samples:
+  - {expect: medium}

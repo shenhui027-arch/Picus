@@ -1,0 +1,9 @@
+id: network_errors
+category: fault
+kind: detect
+source: alert
+requires: [metrics]
+level: medium
+covered_by: HostNetworkErrors
+samples:
+  - {expect: medium}

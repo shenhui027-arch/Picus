@@ -123,13 +123,6 @@ func faItem(t *testing.T, c edgeproto.SecurityCheck, key string) edgeproto.Secur
 	return edgeproto.SecurityItem{}
 }
 
-// faStat is a /proc/<pid>/stat line; the fields the scan reads are state, ppid, utime, stime and
-// starttime (fields 3, 4, 14, 15 and 22).
-func faStat(pid int, comm string, state byte, ppid int, utime, stime, start uint64) string {
-	return fmt.Sprintf("%d (%s) %c %d %d %d 0 -1 4194304 0 0 0 0 %d %d 0 0 20 0 1 0 %d 0 0 0\n",
-		pid, comm, state, ppid, pid, pid, utime, stime, start)
-}
-
 // The journal command the kernel log rules run: the window starts 24 hours before the scan.
 const faJournalArgv = "journalctl --no-pager -o short-iso _TRANSPORT=kernel --since 2026-11-18 10:30:00"
 

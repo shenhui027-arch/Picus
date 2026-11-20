@@ -1,0 +1,10 @@
+id: listen_ports_new
+category: security
+kind: inventory
+source: network
+requires: [linux]
+cost_ms: 100
+level: medium
+samples:
+  - {change: new, expect: medium}
+  - {change: changed, expect: low}

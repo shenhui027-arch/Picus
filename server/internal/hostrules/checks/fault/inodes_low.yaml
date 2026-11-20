@@ -1,0 +1,9 @@
+id: inodes_low
+category: fault
+kind: detect
+source: alert
+requires: [metrics]
+level: medium
+covered_by: HostInodesLow
+samples:
+  - {expect: medium}

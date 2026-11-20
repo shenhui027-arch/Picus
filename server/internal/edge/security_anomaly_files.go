@@ -13,13 +13,10 @@ import (
 	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/hostrules"
 )
 
 const secAnomalyGiB = 1 << 30
-
-// secDeletedHoldingMin is how much disk a deleted-but-open file must hold to be reported; a
-// variable so tests can stay small.
-var secDeletedHoldingMin uint64 = secAnomalyGiB
 
 func secAnomalyWalkFiles(ctx context.Context, env *secEnv, roots []string, maxDepth int, visit func(string, fs.FileInfo)) edgeproto.SecurityCheck {
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: strings.Join(roots, ", ")}
@@ -126,34 +123,37 @@ func secAnomalySizeItem(filename string, size uint64) edgeproto.SecurityItem {
 	}
 }
 
-func secLogDirLarge(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secLogDirLarge(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const root = "/var/log"
+	fileMin := secParam(p, hostrules.LogDirLarge, "file_gib_min") * secAnomalyGiB
+	totalMin := secParam(p, hostrules.LogDirLarge, "total_gib_min") * secAnomalyGiB
 	var total uint64
 	var items []edgeproto.SecurityItem
 	out := secAnomalyWalkFiles(ctx, env, []string{root}, 4, func(filename string, info fs.FileInfo) {
 		size := uint64(info.Size())
 		total += min(size, ^uint64(0)-total)
-		if size >= 2*secAnomalyGiB {
+		if float64(size) >= fileMin {
 			items = append(items, secAnomalySizeItem(filename, size))
 		}
 	})
-	if total >= 10*secAnomalyGiB {
+	if float64(total) >= totalMin {
 		items = append(items, secAnomalySizeItem(root, total))
 	}
 	out.Items = items
 	return out
 }
 
-func secLargeFileGrowing(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secLargeFileGrowing(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	now := time.Now()
 	if env.now != nil {
 		now = env.now()
 	}
-	cutoff := now.Add(-time.Hour)
+	sizeMin := secParam(p, hostrules.LargeFileGrowing, "size_gib_min") * secAnomalyGiB
+	cutoff := now.Add(-time.Duration(secParam(p, hostrules.LargeFileGrowing, "modified_minutes_max") * float64(time.Minute)))
 	var items []edgeproto.SecurityItem
 	out := secAnomalyWalkFiles(ctx, env, []string{"/var/log", "/tmp", "/var/tmp", "/home"}, 3, func(filename string, info fs.FileInfo) {
 		mtime := info.ModTime()
-		if info.Size() < secAnomalyGiB || mtime.Before(cutoff) || mtime.After(now) {
+		if float64(info.Size()) < sizeMin || mtime.Before(cutoff) || mtime.After(now) {
 			return
 		}
 		item := secAnomalySizeItem(filename, uint64(info.Size()))

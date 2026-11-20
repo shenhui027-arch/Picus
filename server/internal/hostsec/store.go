@@ -21,17 +21,36 @@ type ruleStat struct {
 }
 
 type ruleEntry struct {
-	ID             string   `json:"id"`
-	Category       string   `json:"category"`
-	Kind           string   `json:"kind"`
-	Level          string   `json:"level"`
-	Source         string   `json:"source"`
-	CostMS         int      `json:"cost_ms"`
-	Requires       []string `json:"requires"`
-	CoveredBy      string   `json:"covered_by"`
-	Enabled        bool     `json:"enabled"`
-	DefaultEnabled bool     `json:"default_enabled"`
+	ID             string            `json:"id"`
+	Category       string            `json:"category"`
+	Kind           string            `json:"kind"`
+	Level          string            `json:"level"`
+	Source         string            `json:"source"`
+	CostMS         int               `json:"cost_ms"`
+	Requires       []string          `json:"requires"`
+	CoveredBy      string            `json:"covered_by"`
+	Enabled        bool              `json:"enabled"`
+	DefaultEnabled bool              `json:"default_enabled"`
+	SiteDisabled   bool              `json:"site_disabled"`
+	Params         []ruleParamEntry  `json:"params"`
+	Levels         *hostrules.Levels `json:"levels"`
 	ruleStat
+}
+
+type ruleParamEntry struct {
+	Name    string  `json:"name"`
+	Value   float64 `json:"value"`
+	Default float64 `json:"default"`
+}
+
+func ruleEnabled(rule hostrules.Rule, override *bool) bool {
+	if rule.SiteDisabled {
+		return false
+	}
+	if override != nil {
+		return *override
+	}
+	return rule.Enabled
 }
 
 func (m *Module) ruleStats(ctx context.Context) (map[string]ruleStat, error) {
@@ -68,16 +87,19 @@ func (m *Module) rules(ctx context.Context) ([]ruleEntry, error) {
 	items := make([]ruleEntry, 0, len(all))
 	for _, r := range all {
 		s := stats[r.ID]
-		enabled := !r.Off
+		enabled := ruleEnabled(r, s.enabled)
 		if r.CoveredBy != "" {
-			enabled, s = true, ruleStat{}
-		} else if s.enabled != nil {
-			enabled = *s.enabled
+			s = ruleStat{}
+		}
+		params := make([]ruleParamEntry, 0, len(r.Params))
+		for _, param := range r.Params {
+			params = append(params, ruleParamEntry{Name: param.Name, Value: param.Value, Default: param.Default})
 		}
 		items = append(items, ruleEntry{
 			ID: r.ID, Category: r.Category, Kind: r.Kind, Level: r.Level, Source: r.Source,
 			CostMS: r.CostMS, Requires: append([]string{}, r.Requires...), CoveredBy: r.CoveredBy,
-			Enabled: enabled, DefaultEnabled: !r.Off, ruleStat: s,
+			Enabled: enabled, DefaultEnabled: r.Enabled, SiteDisabled: r.SiteDisabled,
+			Params: params, Levels: r.Levels, ruleStat: s,
 		})
 	}
 	return items, nil
@@ -87,16 +109,17 @@ type queryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
-func (m *Module) ruleOverrides(ctx context.Context, db queryer) (map[string]bool, error) {
+func (m *Module) ruleOverrides(ctx context.Context, db queryer) (map[string]*bool, error) {
 	rows, err := db.Query(ctx, `SELECT rule_id, enabled FROM host_security_rules`)
 	if err != nil {
 		return nil, err
 	}
-	overrides := map[string]bool{}
+	overrides := map[string]*bool{}
 	var id string
 	var enabled bool
 	_, err = pgx.ForEachRow(rows, []any{&id, &enabled}, func() error {
-		overrides[id] = enabled
+		value := enabled
+		overrides[id] = &value
 		return nil
 	})
 	return overrides, err
@@ -311,7 +334,7 @@ func (m *Module) findings(ctx context.Context, q findingQuery) (items []finding,
 			'ignored', count(*) FILTER (WHERE status = 'ignored'),
 			'fixed', count(*) FILTER (WHERE status = 'fixed')) FROM filtered)
 	FROM (SELECT * FROM matching ORDER BY level_order, last_seen_at DESC, id DESC LIMIT $6 OFFSET $7) page`,
-		q.deviceID, q.status, q.level, q.rule, q.q, q.limit, q.offset, hostrules.Levels, categoryIDs).Scan(&items, &total, &counts)
+		q.deviceID, q.status, q.level, q.rule, q.q, q.limit, q.offset, hostrules.LevelOrder, categoryIDs).Scan(&items, &total, &counts)
 	for i := range items {
 		if r, ok := hostrules.Lookup(items[i].RuleID); ok {
 			items[i].Category = r.Category
@@ -358,7 +381,7 @@ type ruleStatus struct {
 func (m *Module) scanStatus(ctx context.Context, deviceID int64) (deviceScan, []ruleStatus, error) {
 	var scan deviceScan
 	var recorded []ruleStatus
-	var overrides map[string]bool
+	var overrides map[string]*bool
 	err := m.pool.QueryRow(ctx, `SELECT COALESCE(s.status, 'pending'), COALESCE(s.detail, ''), COALESCE(s.root, ''),
 		s.scanned_at, s.attempted_at,
 		EXISTS (SELECT 1 FROM host_security_runs r WHERE r.status IN ('queued', 'running')
@@ -385,13 +408,7 @@ func (m *Module) scanStatus(ctx context.Context, deviceID int64) (deviceScan, []
 			c.State = "pending"
 		}
 		c.ID, c.Category, c.Kind, c.CoveredBy = r.ID, r.Category, r.Kind, r.CoveredBy
-		c.Enabled, ok = overrides[r.ID]
-		if !ok {
-			c.Enabled = !r.Off
-		}
-		if r.CoveredBy != "" {
-			c.Enabled = true
-		}
+		c.Enabled = ruleEnabled(r, overrides[r.ID])
 		if !c.Enabled {
 			c.State = "disabled"
 		}

@@ -1,0 +1,22 @@
+id: load_exceeds_cores
+category: anomaly
+kind: detect
+source: proc
+requires: [linux]
+cost_ms: 30
+level: medium
+params:
+  ratio_min: {value: 2, range: [0.5, 100]}
+levels:
+  attr: ratio
+  steps:
+    - {min: 4, level: high}
+    - {min: 2, level: medium}
+samples:
+  - {attrs: {ratio: "4"}, expect: high}
+  - {attrs: {ratio: "6.25"}, expect: high}
+  - {attrs: {ratio: "3.99"}, expect: medium}
+  - {attrs: {ratio: "2"}, expect: medium}
+  - {attrs: {ratio: "1.99"}, expect: none}
+  - {attrs: {ratio: ""}, expect: none}
+  - {attrs: {ratio: "invalid"}, expect: none}

@@ -75,6 +75,10 @@ func (m *Module) putRules(w http.ResponseWriter, r *http.Request, user auth.User
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_rule", "规则不存在或由告警规则覆盖")
 			return
 		}
+		if *in.Enabled && rule.SiteDisabled {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.site_disabled", "现场目录已停用该检查，不能在界面开启")
+			return
+		}
 	}
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
@@ -365,8 +369,7 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			covered++
 			continue
 		}
-		on, overridden := overrides[rule.ID]
-		if (overridden && on) || (!overridden && !rule.Off) {
+		if ruleEnabled(rule, overrides[rule.ID]) {
 			enabled++
 		}
 	}
@@ -397,7 +400,7 @@ func (m *Module) listFindings(w http.ResponseWriter, r *http.Request, _ auth.Use
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_query", "无效的隐患状态")
 		return
 	}
-	if q.Has("level") && !slices.Contains(hostrules.Levels, in.level) {
+	if q.Has("level") && !slices.Contains(hostrules.LevelOrder, in.level) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_query", "无效的隐患级别")
 		return
 	}

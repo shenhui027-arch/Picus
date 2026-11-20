@@ -1,0 +1,10 @@
+id: ssh_authorized_keys
+category: security
+kind: inventory
+source: file
+requires: [linux]
+cost_ms: 200
+level: high
+samples:
+  - {change: new, expect: high}
+  - {change: changed, expect: medium}

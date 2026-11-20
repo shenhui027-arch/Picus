@@ -1,0 +1,11 @@
+id: time_wait_exhaustion
+category: anomaly
+kind: detect
+source: network
+requires: [linux]
+cost_ms: 150
+level: medium
+params:
+  port_percent_min: {value: 60, range: [1, 100]}
+samples:
+  - {expect: medium}

@@ -1,0 +1,10 @@
+id: cron_entries_new
+category: security
+kind: inventory
+source: file
+requires: [linux]
+cost_ms: 1000
+level: high
+samples:
+  - {change: new, expect: high}
+  - {change: changed, expect: medium}

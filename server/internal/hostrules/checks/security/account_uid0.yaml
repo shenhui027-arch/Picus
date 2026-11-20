@@ -1,0 +1,9 @@
+id: account_uid0
+category: security
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 20
+level: critical
+samples:
+  - {expect: critical}

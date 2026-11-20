@@ -1,0 +1,12 @@
+id: large_file_growing
+category: anomaly
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 900
+level: medium
+params:
+  modified_minutes_max: {value: 60, range: [1, 10080]}
+  size_gib_min: {value: 1, range: [0.001, 10240]}
+samples:
+  - {expect: medium}

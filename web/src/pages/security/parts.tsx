@@ -101,6 +101,20 @@ export function useRuleText(): (id: string, category?: Category) => RuleText {
   );
 }
 
+/** Words one reporting threshold of a rule ("Usage ≥ 80%"); falls back to "name value". */
+export function useRuleParamText(): (id: string, category: Category, name: string, value: number) => string {
+  const { t, i18n } = useTranslation(allRuleNamespaces);
+  return useCallback(
+    (id: string, category: Category, name: string, value: number): string => {
+      const ns = ruleNamespaces[category];
+      const shown = formatNumber(value, { maximumFractionDigits: 3 });
+      const key = `${id}.params.${name}`;
+      return i18n.exists(key, { ns }) ? t(key, { ns, value: shown }) : `${name} ${shown}`;
+    },
+    [t, i18n],
+  );
+}
+
 export function CategoryLabel({ category, className }: { category: Category; className?: string }) {
   const { t } = useTranslation('security');
   const Icon = categoryIcons[category];

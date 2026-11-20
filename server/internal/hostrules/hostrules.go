@@ -1,18 +1,11 @@
-// Package hostrules is the catalog of host scan rules, shared by the Edge (which implements each
-// rule's reading, keyed by its ID) and the platform (which shows the catalog, keeps each rule's on
-// or off, and judges what a rule's sightings are worth). A rule's ID is stable: it is the key of
-// its findings, its baseline and its on/off state, so a rule is renamed only by adding a new one.
-//
-// Each category has a file of its own (security.go, fault.go, anomaly.go, malware.go), so rules of
-// different categories can be added in parallel. The console words every rule from the locale
-// files web/src/locales/<lang>/hostRules<Category>.json, keyed by ID; Title and Fix here are the
-// platform's own wording (incident texts, the AI tool) and must equal the zh-CN title and fix
-// there (TestCatalogMatchesLocales).
+// Package hostrules defines the host check catalog shared by the Edge and the platform.
+// A rule's ID is the stable key of its findings, baseline and on/off state.
 package hostrules
 
 import (
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"picus/internal/edgeproto"
@@ -37,8 +30,8 @@ const (
 	Low      = "low"
 )
 
-// Levels in order, most severe first.
-var Levels = []string{Critical, High, Medium, Low}
+// LevelOrder lists finding levels, most severe first.
+var LevelOrder = []string{Critical, High, Medium, Low}
 
 // Kinds. A detect rule reports every sighting outside the baseline; an inventory rule records its
 // first complete look as the baseline and reports only what is new or changed after it.
@@ -78,33 +71,29 @@ const (
 	NeedsTimeSync = "time_sync" // chronyd, ntpd or systemd-timesyncd
 )
 
-// Rule is one detection.
+// Rule is a built-in check with the site overrides applied.
 type Rule struct {
-	ID       string
-	Category string
-	Kind     string
-	// Level is the level of a finding when Judge is nil.
-	Level  string
-	Source string
-	// CostMS is the expected time of one run on a typical host, shown as the rule's estimated cost.
-	CostMS int
-	// Requires are the conditions the rule applies under (Needs*).
-	Requires []string
-	// Off is true for a rule that starts disabled: noisy on some hosts, or slow.
-	Off bool
-	// CoveredBy names the alert rule (deploy/config/rules) that already detects this. Such a rule
-	// has no implementation here or in the Edge: the catalog lists it so the coverage is complete,
-	// and points to the alert rule instead of doing the work twice.
-	CoveredBy string
-	// Title and Fix are the platform's zh-CN wording: a short name and what to do about a finding.
-	Title string
-	Fix   string
-	// Judge decides whether a sighting is a finding and how severe; nil means every sighting is a
-	// finding at Level. change is one of Change*.
-	Judge func(change string, item edgeproto.SecurityItem) (level string, ok bool)
-	// Facts is set for a rule the platform evaluates itself from the facts an Edge reports
-	// (SourceFacts); the Edge is never asked for it. It returns the sightings and the check state.
-	Facts func(facts edgeproto.HostFacts, now time.Time) (items []edgeproto.SecurityItem, state string)
+	ID, Category, Kind, Level, Source string
+	CostMS                            int
+	Requires                          []string
+	// Enabled is the default after applying the site catalog.
+	Enabled bool
+	// SiteDisabled means the console cannot enable the check.
+	SiteDisabled bool
+	CoveredBy    string
+	Params       []RuleParam // Sorted by name.
+	Levels       *Levels
+	// Title and Fix are generated from the zh-CN web locales.
+	Title, Fix string
+	Judge      func(change string, item edgeproto.SecurityItem) (level string, ok bool)
+	Facts      func(facts edgeproto.HostFacts, now time.Time) (items []edgeproto.SecurityItem, state string)
+}
+
+type RuleParam struct {
+	Name    string
+	Value   float64
+	Default float64
+	Range   [2]float64
 }
 
 // Scanned says whether the Edge is asked for the rule.
@@ -112,29 +101,123 @@ func (r Rule) Scanned() bool { return r.CoveredBy == "" && r.Facts == nil }
 
 // Judged is the rule's verdict on one sighting.
 func (r Rule) Judged(change string, item edgeproto.SecurityItem) (string, bool) {
-	if r.Judge == nil {
+	if r.Judge != nil {
+		return r.Judge(change, item)
+	}
+	if r.Levels == nil {
 		return r.Level, true
 	}
-	return r.Judge(change, item)
-}
-
-// All is every rule, by category in display order, then as each category file lists them.
-func All() []Rule {
-	return slices.Concat(securityRules, faultRules, anomalyRules, malwareRules)
-}
-
-var byID = func() map[string]Rule {
-	m := map[string]Rule{}
-	for _, r := range All() {
-		m[r.ID] = r
+	levels := r.Levels
+	if value, err := strconv.ParseFloat(item.Attrs[levels.Attr], 64); err == nil {
+		for _, step := range levels.Steps {
+			if (step.Min != nil && value >= *step.Min) || (step.Max != nil && value <= *step.Max) {
+				return step.Level, true
+			}
+		}
 	}
-	return m
-}()
+	return levels.Otherwise, levels.Otherwise != ""
+}
 
-// Lookup finds a rule by ID.
+// CheckParams returns the reporting thresholds to send to the Edge.
+func (r Rule) CheckParams() map[string]float64 {
+	if len(r.Params) == 0 {
+		return nil
+	}
+	out := make(map[string]float64, len(r.Params))
+	for _, param := range r.Params {
+		out[param.Name] = param.Value
+	}
+	return out
+}
+
+// Tuned reports whether any reporting threshold differs from the built-in value.
+func (r Rule) Tuned() bool {
+	for _, param := range r.Params {
+		if param.Value != param.Default {
+			return true
+		}
+	}
+	return false
+}
+
+// Catalog is a validated snapshot of the host checks and OS release dates.
+type Catalog struct {
+	rules []Rule
+	byID  map[string]Rule
+	eol   eolCatalog
+}
+
+// The checks and the release dates in effect are two catalog domains (host-checks, os-eol), each
+// activated on its own; nil is the built-in one.
+var (
+	activeChecks atomic.Pointer[Catalog]
+	activeEOL    atomic.Pointer[eolCatalog]
+)
+
+// Use makes c's checks and release dates the ones in effect and returns the previous checks; nil
+// goes back to the built-in catalog. Tests use it; the platform activates through package catalog.
+func Use(c *Catalog) *Catalog {
+	if c == nil {
+		activeEOL.Store(nil)
+	} else {
+		activeEOL.Store(&c.eol)
+	}
+	return activeChecks.Swap(c)
+}
+
+func current() *Catalog {
+	if c := activeChecks.Load(); c != nil {
+		return c
+	}
+	return builtinCatalog()
+}
+
+func currentEOL() *eolCatalog {
+	if e := activeEOL.Load(); e != nil {
+		return e
+	}
+	return &builtinCatalog().eol
+}
+
+// All returns the current catalog in category order, then by ID.
+func All() []Rule { return copyRules(current().rules) }
+
+// Builtin returns the built-in catalog in the same order as All.
+func Builtin() []Rule { return copyRules(builtinCatalog().rules) }
+
+// Lookup finds a rule in the current catalog by ID.
 func Lookup(id string) (Rule, bool) {
-	r, ok := byID[id]
-	return r, ok
+	r, ok := current().byID[id]
+	return copyRule(r), ok
+}
+
+func copyRules(rules []Rule) []Rule {
+	out := make([]Rule, len(rules))
+	for i, r := range rules {
+		out[i] = copyRule(r)
+	}
+	return out
+}
+
+func copyRule(r Rule) Rule {
+	r.Requires = slices.Clone(r.Requires)
+	r.Params = slices.Clone(r.Params)
+	if r.Levels != nil {
+		levels := *r.Levels
+		levels.Steps = slices.Clone(levels.Steps)
+		for i, step := range levels.Steps {
+			if step.Min != nil {
+				minimum := *step.Min
+				levels.Steps[i].Min = &minimum
+			}
+			if step.Max != nil {
+				maximum := *step.Max
+				levels.Steps[i].Max = &maximum
+			}
+		}
+		r.Levels = &levels
+	}
+	return r
 }
 
 // Attr reads a figure an Edge put in Attrs; a missing or unreadable one is 0.

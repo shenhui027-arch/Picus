@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"picus/internal/edgeproto"
+	"picus/internal/hostrules"
 )
 
 func secAnomalyProcEnv(env *secEnv) *secEnv {
@@ -80,7 +81,7 @@ func secAnomalyProcessMatches(ctx context.Context, env *secEnv, match func(secPr
 	return out
 }
 
-func secCPURunawayProcess(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secCPURunawayProcess(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const uptimeFile = "/proc/uptime"
 	uptime := secUptime(secAnomalyProcEnv(env))
 	if uptime <= 0 || math.IsNaN(uptime) || math.IsInf(uptime, 0) {
@@ -98,16 +99,18 @@ func secCPURunawayProcess(ctx context.Context, env *secEnv, _ edgeproto.Security
 			return secAnomalyIncomplete(uptimeFile, false, errSecAnomalyValue)
 		}
 	}
-	if uptime < 30*60 {
+	runtimeMin := secParam(p, hostrules.CPURunawayProcess, "runtime_minutes_min") * 60
+	if uptime < runtimeMin {
 		return edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: uptimeFile}
 	}
+	cpuPercentMin := secParam(p, hostrules.CPURunawayProcess, "cpu_percent_min")
 	return secAnomalyProcessMatches(ctx, env, func(p secProc) (float64, map[string]string) {
 		runtime := uptime - float64(p.StartTick)/secClockTicks
-		if runtime < 30*60 {
+		if runtime < runtimeMin {
 			return 0, nil
 		}
 		percent := 100 * float64(p.CPUTicks) / secClockTicks / runtime
-		if percent < 90 {
+		if percent < cpuPercentMin {
 			return 0, nil
 		}
 		return percent, map[string]string{
@@ -116,7 +119,7 @@ func secCPURunawayProcess(ctx context.Context, env *secEnv, _ edgeproto.Security
 	})
 }
 
-func secMemoryHogProcess(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secMemoryHogProcess(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const filename = "/proc/meminfo"
 	var memTotal uint64
 	var valueErr error
@@ -133,9 +136,10 @@ func secMemoryHogProcess(ctx context.Context, env *secEnv, _ edgeproto.SecurityS
 	if valueErr != nil || memTotal == 0 {
 		return secAnomalyIncomplete(filename, false, errSecAnomalyValue)
 	}
+	rssPercentMin := secParam(p, hostrules.MemoryHogProcess, "rss_percent_min")
 	return secAnomalyProcessMatches(ctx, env, func(p secProc) (float64, map[string]string) {
 		percent := 100 * float64(p.RSSKiB) / float64(memTotal)
-		if percent < 60 {
+		if percent < rssPercentMin {
 			return 0, nil
 		}
 		return percent, map[string]string{"rss_percent": secAnomalyDecimal(percent)}
@@ -187,7 +191,7 @@ func secAnomalyWalkProcDirs(ctx context.Context, env *secEnv, visit func(int, st
 	return out
 }
 
-func secPIDUsageHigh(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secPIDUsageHigh(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	var maximum uint64
 	var evidence []string
 	for _, filename := range [...]string{"/proc/sys/kernel/pid_max", "/proc/sys/kernel/threads-max"} {
@@ -238,7 +242,8 @@ func secPIDUsageHigh(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanP
 	if used == 0 && out.State == edgeproto.SecurityDegraded && !out.Truncated {
 		out.State = edgeproto.SecurityFailed
 	}
-	if out.State != edgeproto.SecurityFailed && float64(used)/float64(maximum) >= 0.8 {
+	percentMin := secParam(p, hostrules.PIDUsageHigh, "percent_min")
+	if out.State != edgeproto.SecurityFailed && float64(used)*100 >= percentMin*float64(maximum) {
 		item := secAnomalyUsageItem("pids", used, maximum)
 		item.Evidence = evidence
 		out.Items = []edgeproto.SecurityItem{item}
@@ -341,7 +346,7 @@ func secAnomalyScanDeletedFDs(ctx context.Context, env *secEnv, pid int, dir str
 	return true
 }
 
-func secDeletedFilesHoldingSpace(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secDeletedFilesHoldingSpace(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	groups := make(map[string]*secAnomalyDeletedFile)
 	remaining := 200000
 	out := secAnomalyWalkProcDirs(ctx, env, func(pid int, dir string, out *edgeproto.SecurityCheck) bool {
@@ -350,8 +355,9 @@ func secDeletedFilesHoldingSpace(ctx context.Context, env *secEnv, _ edgeproto.S
 
 	var snapshot map[int]secProc
 	procEnv := secAnomalyProcEnv(env)
+	sizeMin := secParam(p, hostrules.DeletedFilesHoldingSpace, "size_gib_min") * secAnomalyGiB
 	for filename, g := range groups {
-		if g.size < secDeletedHoldingMin {
+		if float64(g.size) < sizeMin {
 			continue
 		}
 		if snapshot == nil && ctx.Err() == nil {

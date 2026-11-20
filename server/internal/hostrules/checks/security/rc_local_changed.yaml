@@ -1,0 +1,9 @@
+id: rc_local_changed
+category: security
+kind: inventory
+source: file
+requires: [linux]
+cost_ms: 20
+level: high
+samples:
+  - {expect: high}

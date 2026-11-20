@@ -1,0 +1,11 @@
+id: memory_hog_process
+category: anomaly
+kind: detect
+source: proc
+requires: [linux]
+cost_ms: 100
+level: medium
+params:
+  rss_percent_min: {value: 60, range: [1, 100]}
+samples:
+  - {expect: medium}

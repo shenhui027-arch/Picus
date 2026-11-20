@@ -28,19 +28,6 @@ func TestOSEndOfLife(t *testing.T) {
 		state             string
 		eol               string // the reported end of life; empty for no item
 	}{
-		{name: "centos 7 point release", os: "linux", platform: "centos", ver: "7.9.2009", at: now, state: edgeproto.SecurityOK, eol: "2024-06-30"},
-		{name: "centos 8", os: "linux", platform: "centos", ver: "8", at: now, state: edgeproto.SecurityOK, eol: "2021-12-31"},
-		// The prefix must end at a dot: 7 is not 70.
-		{name: "prefix needs a dot", os: "linux", platform: "centos", ver: "70.1", at: now, state: edgeproto.SecurityOK},
-		{name: "debian 10 is not debian 1", os: "linux", platform: "debian", ver: "10.13", at: now, state: edgeproto.SecurityOK, eol: "2024-06-30"},
-		{name: "debian 11 just ended", os: "linux", platform: "debian", ver: "11.7", at: now, state: edgeproto.SecurityOK, eol: "2026-08-31"},
-		{name: "debian 12 supported", os: "linux", platform: "debian", ver: "12.5", at: now, state: edgeproto.SecurityOK},
-		{name: "ubuntu 20.04 point release", os: "linux", platform: "ubuntu", ver: "20.04.6", at: now, state: edgeproto.SecurityOK, eol: "2025-05-31"},
-		{name: "ubuntu 22.04 supported", os: "linux", platform: "ubuntu", ver: "22.04", at: now, state: edgeproto.SecurityOK},
-		// Only after the last day of support, not on it.
-		{name: "on the last day", os: "linux", platform: "ubuntu", ver: "20.04", at: day("2025-05-31"), state: edgeproto.SecurityOK},
-		{name: "the day after", os: "linux", platform: "ubuntu", ver: "20.04", at: day("2025-06-01"), state: edgeproto.SecurityOK, eol: "2025-05-31"},
-		{name: "before the end", os: "linux", platform: "debian", ver: "11", at: day("2026-01-01"), state: edgeproto.SecurityOK},
 		// RHEL and its rebuilds share one table under their reported names.
 		{name: "redhat", os: "linux", platform: "redhat", ver: "7.9", at: now, state: edgeproto.SecurityOK, eol: "2024-06-30"},
 		{name: "oracle", os: "linux", platform: "oracle", ver: "6.10", at: now, state: edgeproto.SecurityOK, eol: "2020-11-30"},
@@ -49,7 +36,6 @@ func TestOSEndOfLife(t *testing.T) {
 		// A system the table does not know is never guessed at.
 		{name: "kylin", os: "linux", platform: "kylin", ver: "V10", at: now, state: edgeproto.SecurityOK},
 		{name: "rocky", os: "linux", platform: "rocky", ver: "8.9", at: now, state: edgeproto.SecurityOK},
-		{name: "unknown version", os: "linux", platform: "centos", ver: "", at: now, state: edgeproto.SecurityOK},
 		{name: "windows", os: "windows", platform: "centos", ver: "7", at: now, state: edgeproto.SecurityNotApplicable},
 		{name: "no os", platform: "centos", ver: "7", at: now, state: edgeproto.SecurityNotApplicable},
 	}

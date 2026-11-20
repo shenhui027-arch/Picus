@@ -39,6 +39,8 @@ type SecurityScanParams struct {
 	Checks []string `json:"checks"`
 	// AuthWindowSeconds is how far back the login checks read the auth log; 0 means 30 minutes.
 	AuthWindowSeconds int `json:"auth_window_seconds,omitempty"`
+	// CheckParams are the checks' reporting thresholds; see CheckParams. Empty means built-in values.
+	CheckParams CheckParams `json:"check_params,omitempty"`
 }
 
 // SecurityItem is one thing a check saw. Key names it within its check on this machine and stays

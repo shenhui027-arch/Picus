@@ -1,0 +1,9 @@
+id: disk_fill_in_24h
+category: anomaly
+kind: detect
+source: alert
+requires: [metrics]
+level: high
+covered_by: HostDiskWillFillIn24h
+samples:
+  - {expect: high}

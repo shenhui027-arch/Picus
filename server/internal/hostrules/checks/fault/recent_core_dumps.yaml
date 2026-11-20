@@ -1,0 +1,9 @@
+id: recent_core_dumps
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 150
+level: medium
+samples:
+  - {expect: medium}

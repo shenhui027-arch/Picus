@@ -1,0 +1,9 @@
+id: systemd_units_failed
+category: fault
+kind: detect
+source: command
+requires: [linux]
+cost_ms: 300
+level: high
+samples:
+  - {expect: high}

@@ -22,12 +22,18 @@
   "ssh_bruteforce": {
     "title": "SSH brute-force attempts",
     "desc": "Detects bursts of failed SSH logins from the same source address in authentication logs.",
-    "fix": "Block the source address in the firewall or fail2ban, restrict SSH to trusted networks, and disable password authentication."
+    "fix": "Block the source address in the firewall or fail2ban, restrict SSH to trusted networks, and disable password authentication.",
+    "params": {
+      "failed_min": "≥ {{value}} failures from one source"
+    }
   },
   "ssh_login_after_failures": {
     "title": "SSH login succeeded after repeated failures",
     "desc": "Detects a successful SSH login following repeated failures from the same address, indicating a password guess may have succeeded.",
-    "fix": "Verify immediately whether this login was legitimate; if not, rotate the password, check authorized keys and cron jobs, and investigate lateral movement."
+    "fix": "Verify immediately whether this login was legitimate; if not, rotate the password, check authorized keys and cron jobs, and investigate lateral movement.",
+    "params": {
+      "failed_min": "After ≥ {{value}} failures"
+    }
   },
   "account_uid0": {
     "title": "Non-root account with UID 0",

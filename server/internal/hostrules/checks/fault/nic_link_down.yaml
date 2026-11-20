@@ -1,0 +1,9 @@
+id: nic_link_down
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 50
+level: medium
+samples:
+  - {expect: medium}

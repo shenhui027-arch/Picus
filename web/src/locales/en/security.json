@@ -54,7 +54,8 @@
     "bad_answer": "Unreadable Edge response",
     "no_answer": "No answer from the Edge",
     "match_blocks": "A Match block names other key sources; inventory incomplete",
-    "keys_command": "Keys come from a command; inventory incomplete"
+    "keys_command": "Keys come from a command; inventory incomplete",
+    "builtin_params": "Older Edge: site thresholds not applied"
   },
   "skip": {
     "not_applicable": "N/A",
@@ -158,7 +159,16 @@
       "docker": "Container runtime",
       "smartctl": "smartctl",
       "time_sync": "Time sync"
-    }
+    },
+    "thresholdsLabel": "Reports at",
+    "levelsLabel": "Levels",
+    "otherwiseLabel": "Otherwise",
+    "paramDefault": "Built-in: {{value}}",
+    "siteDisabled": "Off by site config",
+    "siteDisabledTip": "Turned off in the site catalog; cannot be turned on here",
+    "riskTitle": "Turn off security checks?",
+    "riskText": "Intrusions, miners and backdoors may then go unreported.",
+    "riskConfirm": "Turn off"
   },
   "tasks": {
     "title": "Scan tasks",

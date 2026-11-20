@@ -1,0 +1,12 @@
+id: ssh_root_login
+category: security
+kind: detect
+source: file
+requires: [linux, sshd]
+cost_ms: 20
+level: medium
+samples:
+  - {attrs: {value: "yes", password_auth: "yes"}, expect: medium}
+  - {attrs: {value: "yes", password_auth: "no"}, expect: low}
+  - {attrs: {value: "prohibit-password", password_auth: "yes"}, expect: low}
+  - {expect: low}

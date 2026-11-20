@@ -1,0 +1,9 @@
+id: os_end_of_life
+category: security
+kind: detect
+source: facts
+requires: [linux]
+cost_ms: 1
+level: medium
+samples:
+  - {expect: medium}

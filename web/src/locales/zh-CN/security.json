@@ -54,7 +54,8 @@
     "bad_answer": "Edge 应答无法解析",
     "no_answer": "Edge 没有回答这条规则",
     "match_blocks": "Match 块另指了公钥来源，清点不完整",
-    "keys_command": "公钥由外部程序提供，清点不完整"
+    "keys_command": "公钥由外部程序提供，清点不完整",
+    "builtin_params": "Edge 版本较旧，现场调整的门槛未生效"
   },
   "skip": {
     "not_applicable": "不适用",
@@ -153,7 +154,16 @@
       "docker": "容器运行时",
       "smartctl": "smartctl",
       "time_sync": "时间同步"
-    }
+    },
+    "thresholdsLabel": "上报门槛",
+    "levelsLabel": "定级",
+    "otherwiseLabel": "其余",
+    "paramDefault": "内置：{{value}}",
+    "siteDisabled": "现场配置停用",
+    "siteDisabledTip": "现场目录已停用，界面不能开启",
+    "riskTitle": "停用安全检查？",
+    "riskText": "关闭后入侵、挖矿、后门这类问题可能漏报。",
+    "riskConfirm": "停用"
   },
   "tasks": {
     "title": "扫描任务",

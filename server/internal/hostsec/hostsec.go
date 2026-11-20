@@ -26,6 +26,7 @@ import (
 // Devices is what the module needs from package devices.
 type Devices interface {
 	Devices(ctx context.Context) ([]devices.Device, error)
+	Link(deviceID int64) (devices.Link, bool)
 	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
 }
 
@@ -50,6 +51,7 @@ const (
 	runAttempts     = 2
 	recordDeadline  = 5 * time.Second
 	authWindowSlack = 10 * time.Minute
+	builtinParams   = "builtin_params"
 )
 
 // Module serves /api/v1/host-security and queues scans.
@@ -292,12 +294,7 @@ func (m *Module) plan(ctx context.Context, runID int64) error {
 		}
 		plannedRules := make([]string, 0)
 		for _, rule := range hostrules.All() {
-			enabled, ok := overrides[rule.ID]
-			if !ok {
-				enabled = !rule.Off
-			}
-			scannable := rule.Scanned() || (rule.Facts != nil && rule.CoveredBy == "")
-			if enabled && scannable && (len(ruleIDs) == 0 || slices.Contains(ruleIDs, rule.ID)) {
+			if ruleEnabled(rule, overrides[rule.ID]) && rule.CoveredBy == "" && (len(ruleIDs) == 0 || slices.Contains(ruleIDs, rule.ID)) {
 				plannedRules = append(plannedRules, rule.ID)
 			}
 		}
@@ -351,15 +348,40 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 	var result edgeproto.SecurityScanResult
 	var root *string
 	params := edgeproto.SecurityScanParams{AuthWindowSeconds: authWindowSeconds}
+	var factsRules []hostrules.Rule
+	tuned := make(map[string]bool)
+	wanted := ruleIDs[:0]
 	for _, id := range ruleIDs {
-		if rule, ok := hostrules.Lookup(id); ok && rule.Scanned() {
-			params.Checks = append(params.Checks, id)
+		rule, ok := hostrules.Lookup(id)
+		if !ok || rule.SiteDisabled || rule.CoveredBy != "" {
+			continue
+		}
+		wanted = append(wanted, id)
+		if rule.Facts != nil {
+			factsRules = append(factsRules, rule)
+			continue
+		}
+		params.Checks = append(params.Checks, id)
+		if values := rule.CheckParams(); values != nil {
+			if params.CheckParams == nil {
+				params.CheckParams = make(edgeproto.CheckParams)
+			}
+			params.CheckParams[id] = values
+			if rule.Tuned() {
+				tuned[id] = true
+			}
 		}
 	}
+	ruleIDs = wanted
 	if d.Status != "online" {
 		status = "offline"
 	} else {
 		if len(params.Checks) > 0 {
+			usingBuiltinParams := false
+			if len(tuned) > 0 {
+				link, ok := m.devs.Link(d.ID)
+				usingBuiltinParams = !ok || !slices.Contains(link.Features, edgeproto.FeatureSecurityParams)
+			}
 			callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 			raw, err := m.devs.Call(callCtx, d.ID, edgeproto.MethodSecurityScan, params)
 			cancel()
@@ -393,24 +415,25 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 						unansweredDetail = c.Detail
 					} else {
 						answered = true
+						if usingBuiltinParams && tuned[id] && c.State == edgeproto.SecurityOK && c.Detail == "" {
+							c.Detail = builtinParams
+						}
 					}
 					result.Checks = append(result.Checks, c)
 				}
 				if !answered {
 					status, detail = "failed", unansweredDetail
+				} else if usingBuiltinParams {
+					detail = builtinParams
 				}
 			}
 		}
 		if status == "ok" || status == "edge_outdated" || root != nil {
-			for _, id := range ruleIDs {
-				rule, ok := hostrules.Lookup(id)
-				if !ok || rule.Facts == nil {
-					continue
-				}
+			for _, rule := range factsRules {
 				at := time.Now()
 				items, state := rule.Facts(d.Facts, at)
 				result.Checks = append(result.Checks, edgeproto.SecurityCheck{
-					ID: id, State: state, Source: hostrules.SourceFacts, Items: items, DurationMS: time.Since(at).Milliseconds(),
+					ID: rule.ID, State: state, Source: hostrules.SourceFacts, Items: items, DurationMS: time.Since(at).Milliseconds(),
 				})
 			}
 		}

@@ -1,0 +1,9 @@
+id: clock_unsynchronized
+category: fault
+kind: detect
+source: command
+requires: [linux]
+cost_ms: 100
+level: medium
+samples:
+  - {expect: medium}

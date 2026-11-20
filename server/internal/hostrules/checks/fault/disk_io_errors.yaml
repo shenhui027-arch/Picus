@@ -1,0 +1,9 @@
+id: disk_io_errors
+category: fault
+kind: detect
+source: log
+requires: [linux]
+cost_ms: 800
+level: high
+samples:
+  - {expect: high}

@@ -1,0 +1,10 @@
+id: selinux_disabled
+category: security
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 20
+enabled: false
+level: low
+samples:
+  - {expect: low}

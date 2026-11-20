@@ -37,7 +37,11 @@
   "zombie_processes": {
     "title": "Too many zombie processes",
     "desc": "Detects zombie processes accumulating under a parent or across the host and consuming available PIDs.",
-    "fix": "Identify parents that do not reap children, fix their exit handling, and schedule a parent service restart if needed."
+    "fix": "Identify parents that do not reap children, fix their exit handling, and schedule a parent service restart if needed.",
+    "params": {
+      "per_parent_min": "≥ {{value}} under one parent",
+      "total_min": "≥ {{value}} on the host"
+    }
   },
   "disk_smart_failing": {
     "title": "Disk SMART failure",
@@ -61,8 +65,11 @@
   },
   "local_cert_expiring": {
     "title": "Local certificate expiring",
-    "desc": "Detects expired local service certificates and those expiring within 30 days, which can cause clients to reject connections.",
-    "fix": "Renew the certificate, reload the service, and confirm it is serving the new certificate."
+    "desc": "Detects expired or soon-to-expire local service certificates, which can cause clients to reject connections.",
+    "fix": "Renew the certificate, reload the service, and confirm it is serving the new certificate.",
+    "params": {
+      "days_max": "Expires within {{value}} days"
+    }
   },
   "fstab_not_mounted": {
     "title": "Configured filesystem not mounted",
