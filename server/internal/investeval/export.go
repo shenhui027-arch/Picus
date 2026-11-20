@@ -87,7 +87,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	r := rec.Report
 	s := Scenario{
 		Name: fmt.Sprintf("report-%d", r.ID), Source: SourceRecorded, Kind: "录制的调查：" + redact(rec.Incident.Title),
-		Incident: rec.Incident, Timeline: slices.Clone(rec.Timeline), Language: r.Language,
+		Incident: rec.Incident, Timeline: slices.Clone(rec.Timeline), Alerts: slices.Clone(rec.Alerts), Language: r.Language,
 	}
 	s.SiteNotes = redact(rec.SiteNotes)
 	s.Incomplete = append(s.Incomplete, "环境说明取自导出时，不一定是调查当时的")
@@ -96,6 +96,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		s.Timezone = r.StartedAt.Location().String()
 		// The incident as the investigation read it (ReadRecord does it already; once more is harmless).
 		s.Incident, s.Timeline = investigate.AsOf(s.Incident, s.Timeline, *r.StartedAt)
+		s.Alerts = investigate.AlertsAsOf(s.Alerts, *r.StartedAt)
 	}
 	inc := &s.Incident
 	inc.Title, inc.Description, inc.GroupKey = redact(inc.Title), redact(inc.Description), redact(inc.GroupKey)
@@ -121,6 +122,13 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 			}
 			e.Params = params
 		}
+	}
+
+	for i := range s.Alerts {
+		a := &s.Alerts[i]
+		a.Name, a.Summary = redact(a.Name), redact(a.Summary)
+		a.Description, a.RunbookURL = redact(a.Description), redact(a.RunbookURL)
+		a.Fingerprint = ""
 	}
 
 	switch r.Status {

@@ -22,6 +22,7 @@ type Record struct {
 	Report    Report
 	Incident  incidents.Incident
 	Timeline  []incidents.TimelineEntry
+	Alerts    []incidents.Alert
 	Steps     []agent.Step
 	SiteNotes string // the site notes when the record is exported, not necessarily those the run had
 }
@@ -80,13 +81,25 @@ func ReadRecord(ctx context.Context, db llm.Querier, api http.Handler, steps Ste
 		}
 		list[i].FullResult = whole.FullResult
 	}
-	rec := Record{Report: report, Incident: detail.Incident, Timeline: detail.Timeline, Steps: list}
+	rec := Record{Report: report, Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Steps: list}
 	if report.StartedAt != nil {
 		// The incident as the investigation read it, not as it is now: what people wrote after it
 		// (often the very root cause) and a later reopening must not reach a replay.
 		rec.Incident, rec.Timeline = AsOf(rec.Incident, rec.Timeline, *report.StartedAt)
+		rec.Alerts = AlertsAsOf(rec.Alerts, *report.StartedAt)
 	}
 	return rec, nil
+}
+
+// AlertsAsOf returns a copy of the alerts that had started by the given time.
+func AlertsAsOf(alerts []incidents.Alert, at time.Time) []incidents.Alert {
+	var kept []incidents.Alert
+	for _, a := range alerts {
+		if !a.StartsAt.After(at) {
+			kept = append(kept, a)
+		}
+	}
+	return kept
 }
 
 // AsOf is an incident and its timeline (newest first, as the incidents API lists it) as they stood

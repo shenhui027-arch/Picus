@@ -39,8 +39,10 @@ var windowArgs = []string{"start", "end", "lookback_minutes", "limit", "step"}
 // (every non-window argument equal, strings up to surrounding spaces). It picks the shortest recorded
 // window that covers the requested one, from the hour before the investigation began (the requested
 // start when later) to its end, and returns false if none does: a recording made around the fault
-// answers a longer look back, never a window it does not reach.
+// answers a longer look back, never a window it does not reach. Comparisons allow one second
+// of slack because recorded timestamps are in whole seconds.
 func nearest(recorded []Call, args json.RawMessage, now time.Time) (Call, bool) {
+	const slack = time.Second
 	objects := func(raw json.RawMessage) (map[string]string, time.Time, time.Time, bool) {
 		var m map[string]json.RawMessage
 		if json.Unmarshal(raw, &m) != nil || m == nil {
@@ -117,7 +119,7 @@ func nearest(recorded []Call, args json.RawMessage, now time.Time) (Call, bool) 
 	for _, c := range recorded {
 		have, start, end, ok := objects(c.Args)
 		// A recording that runs on well past the requested end would show what came after it.
-		if !ok || start.After(need) || end.Before(wantEnd) || end.After(wantEnd.Add(2*time.Minute)) || !maps.Equal(want, have) {
+		if !ok || start.After(need.Add(slack)) || end.Before(wantEnd.Add(-slack)) || end.After(wantEnd.Add(2*time.Minute)) || !maps.Equal(want, have) {
 			continue
 		}
 		window := end.Sub(start)
