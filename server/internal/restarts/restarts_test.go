@@ -259,7 +259,11 @@ func TestCrashLoopAndGiveUpEscalate(t *testing.T) {
 func TestCoverageTellsQuietFromBlind(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	observers := observedAll
+	observers := []edgeproto.RestartObserver{
+		{Form: edgeproto.FormContainer, Observable: true},
+		{Form: edgeproto.FormProcess, Observable: true},
+		{Form: edgeproto.FormSystemd, Observable: true, Mode: "properties"},
+	}
 	var answerErr error
 	f := e.online(func(edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
 		return edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Observers: observers}, answerErr
@@ -278,14 +282,34 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 		}
 		return c
 	}
+	assertSystemdMode := func(want string) {
+		t.Helper()
+		items, err := e.m.Observers(ctx, deviceHost(e.deviceID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range items {
+			if o.Form == edgeproto.FormSystemd {
+				if o.Mode != want {
+					t.Fatalf("systemd observer mode = %q, want %q", o.Mode, want)
+				}
+				return
+			}
+		}
+		t.Fatal("missing systemd observer")
+	}
 	// Watched from before the window: back-date the first observation.
 	coverage()
+	assertSystemdMode("properties")
 	if _, err := testPool.Exec(ctx, `UPDATE restart_observers SET first_observed_at = now() - interval '2 hours'`); err != nil {
 		t.Fatal(err)
 	}
+	// An older Edge omits the mode while still reporting its observers.
+	observers = observedAll
 	if c := coverage(); c.State != CoverageObserved {
 		t.Fatalf("watched host: %+v", c)
 	}
+	assertSystemdMode("")
 	// The Edge may not read the journal: its services are not watched, its processes are.
 	observers = []edgeproto.RestartObserver{{Form: edgeproto.FormContainer, Reason: edgeproto.ObserverNotApplicable},
 		{Form: edgeproto.FormProcess, Observable: true}, {Form: edgeproto.FormSystemd, Reason: edgeproto.ObserverJournalDenied}}

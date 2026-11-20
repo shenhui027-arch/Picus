@@ -4,7 +4,8 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApiError } from '../../lib/api';
 import { formatNumber, formatRecent } from '../../lib/format';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner, Switch, Table, TBody, Td, Tr, type Tone } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner, Switch, Table, TBody, Td, Tooltip, Tr, type Tone } from '../../ui';
+import { unreadableConnections, useDevices } from '../devices/api';
 import { useTimezone } from '../incidents/time';
 import { Expand } from '../mcp/parts';
 import { useSkillToolRuns, useSkillToolToggle, type Skill, type SkillTool, type SkillToolParam, type SkillToolRun } from './api';
@@ -377,6 +378,31 @@ function ToolRow({
   );
 }
 
+/**
+ * Hosts that granted skill tools but whose Edge could not load its connections file: every host tool
+ * there is refused until the owner fixes it, so this says so before a run fails.
+ */
+function ConnectionsHint() {
+  const { t } = useTranslation('skills', { keyPrefix: 'tools' });
+  const hosts = unreadableConnections(useDevices().data?.items ?? []);
+  if (hosts.length === 0) return null;
+  return (
+    <Tooltip
+      content={
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+          {hosts.map(h => (
+            <li key={h.id}><span className="font-medium">{h.name}</span> · {h.error}</li>
+          ))}
+        </ul>
+      }
+    >
+      <span tabIndex={0} className="ui-reveal inline-flex rounded-sm outline-offset-2">
+        <Badge tone="warn">{t('connectionsUnreadable', { count: hosts.length })}</Badge>
+      </span>
+    </Tooltip>
+  );
+}
+
 /** Tools declared in a skill's `tools.yaml`, each auditable and toggleable on its own. */
 export function SkillTools({ skill, isAdmin }: { skill: Skill; isAdmin: boolean }) {
   const { t } = useTranslation('skills', { keyPrefix: 'tools' });
@@ -386,6 +412,8 @@ export function SkillTools({ skill, isAdmin }: { skill: Skill; isAdmin: boolean 
   if (skill.skill_tools.length === 0) return null;
 
   const enabledCount = skill.skill_tools.filter(tool => tool.enabled && !tool.blocked).length;
+  // Only a tool run on the host itself reads the connections file; one in a container uses the container's defaults.
+  const onHost = skill.skill_tools.some(tool => !tool.runtimes?.length || tool.runtimes.includes('process'));
 
   function toggleExpand(name: string) {
     setExpanded(current => {
@@ -409,8 +437,11 @@ export function SkillTools({ skill, isAdmin }: { skill: Skill; isAdmin: boolean 
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-dim">{t('heading')}</h3>
-        <span className="text-xs tabular-nums text-dim">
-          {formatNumber(enabledCount)} / {formatNumber(skill.skill_tools.length)}
+        <span className="flex items-center gap-2">
+          {onHost && <ConnectionsHint />}
+          <span className="text-xs tabular-nums text-dim">
+            {formatNumber(enabledCount)} / {formatNumber(skill.skill_tools.length)}
+          </span>
         </span>
       </div>
       <div className="flex flex-col divide-y divide-panel-2 rounded-lg border border-line bg-bg/40">

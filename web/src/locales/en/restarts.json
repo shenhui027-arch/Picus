@@ -120,6 +120,10 @@
   "observers": {
     "on": "watched",
     "reduced": "unit properties only",
+    "mode": {
+      "journal": "journal",
+      "properties": "unit polling"
+    },
     "off": "not watched",
     "none": "Not reported yet",
     "notApplicable": "None applicable",

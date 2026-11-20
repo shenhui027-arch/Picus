@@ -166,6 +166,13 @@
     "paramDefault": "Built-in: {{value}}",
     "siteDisabled": "Off by site config",
     "siteDisabledTip": "Turned off in the site catalog; cannot be turned on here",
+    "changed": "Changed",
+    "changedTipOn": "On by default",
+    "changedTipOff": "Off by default",
+    "reset": "Restore default",
+    "resetAll": "Restore all defaults {{count}}",
+    "resetDone_one": "Restored {{count}} rule to default",
+    "resetDone_other": "Restored {{count}} rules to defaults",
     "riskTitle": "Turn off security checks?",
     "riskText": "Intrusions, miners and backdoors may then go unreported.",
     "riskConfirm": "Turn off"

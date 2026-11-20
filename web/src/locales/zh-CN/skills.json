@@ -75,6 +75,7 @@
   },
   "tools": {
     "heading": "自带工具",
+    "connectionsUnreadable": "{{count}} 台主机的连接文件读不了",
     "kind": {
       "command": "命令",
       "script": "脚本",

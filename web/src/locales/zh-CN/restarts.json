@@ -120,6 +120,10 @@
   "observers": {
     "on": "可观察",
     "reduced": "仅单元属性",
+    "mode": {
+      "journal": "journal 订阅",
+      "properties": "单元属性轮询"
+    },
     "off": "不可观察",
     "none": "还没上报",
     "notApplicable": "无适用对象",

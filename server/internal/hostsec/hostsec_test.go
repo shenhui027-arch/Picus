@@ -451,6 +451,50 @@ func TestRulesOnOffAndSkipped(t *testing.T) {
 	}
 }
 
+func TestResetRules(t *testing.T) {
+	e := setup(t)
+	if code := e.act(t, e.m.putRules, 0, `{"ids":["ssh_bruteforce"],"enabled":false}`); code != http.StatusNoContent {
+		t.Fatalf("put rules: %d", code)
+	}
+	assertEnabled := func(want bool) {
+		t.Helper()
+		var rules struct {
+			Items []ruleEntry `json:"items"`
+		}
+		e.get(t, "/api/v1/host-security/rules", &rules)
+		i := slices.IndexFunc(rules.Items, func(r ruleEntry) bool { return r.ID == hostrules.SSHBruteForce })
+		if i < 0 {
+			t.Fatal("missing ssh_bruteforce")
+		}
+		rule := rules.Items[i]
+		if rule.Enabled != want || !rule.DefaultEnabled {
+			t.Fatalf("enabled = %t, default_enabled = %t, want %t and true", rule.Enabled, rule.DefaultEnabled, want)
+		}
+	}
+	assertEnabled(false)
+	if code := e.act(t, e.m.resetRules, 0, `{"ids":["ssh_bruteforce"]}`); code != http.StatusNoContent {
+		t.Fatalf("reset rules: %d", code)
+	}
+	assertEnabled(true)
+
+	ctx := context.Background()
+	var hasOverride, hasAudit bool
+	if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM host_security_rules WHERE rule_id = $1)`,
+		hostrules.SSHBruteForce).Scan(&hasOverride); err != nil || hasOverride {
+		t.Fatalf("rule override exists = %t (%v), want false", hasOverride, err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
+		WHERE actor = $1 AND action = 'host_security.rules_reset' AND target = $2)`,
+		operator.Username, "host_security_rule:"+hostrules.SSHBruteForce).Scan(&hasAudit); err != nil || !hasAudit {
+		t.Fatalf("reset audit exists = %t (%v), want true", hasAudit, err)
+	}
+	for _, body := range []string{`{}`, `{"ids":[]}`, `{"ids":["no_such_rule"]}`, `{"ids":["inodes_low"]}`} {
+		if code := e.act(t, e.m.resetRules, 0, body); code != http.StatusBadRequest {
+			t.Errorf("reset rules with %s: %d, want 400", body, code)
+		}
+	}
+}
+
 // An Edge too old for security.scan, an offline device or a failed call says so without
 // touching what is known.
 func TestUnreachableEdgeKeepsFindings(t *testing.T) {

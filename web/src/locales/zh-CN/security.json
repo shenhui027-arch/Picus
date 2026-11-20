@@ -161,6 +161,12 @@
     "paramDefault": "内置：{{value}}",
     "siteDisabled": "现场配置停用",
     "siteDisabledTip": "现场目录已停用，界面不能开启",
+    "changed": "已改默认",
+    "changedTipOn": "默认开启",
+    "changedTipOff": "默认关闭",
+    "reset": "恢复默认",
+    "resetAll": "全部恢复默认 {{count}}",
+    "resetDone": "已恢复 {{count}} 条规则的默认设置",
     "riskTitle": "停用安全检查？",
     "riskText": "关闭后入侵、挖矿、后门这类问题可能漏报。",
     "riskConfirm": "停用"

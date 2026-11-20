@@ -208,7 +208,7 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 	for host := range hostSet {
 		hosts = append(hosts, host)
 	}
-	rows, err := m.pool.Query(ctx, `SELECT o.host, o.form, o.observable, o.reason, o.detail, o.hooks,
+	rows, err := m.pool.Query(ctx, `SELECT o.host, o.form, o.observable, o.reason, o.detail, o.hooks, o.mode,
 		o.first_observed_at, o.checked_at FROM restart_observers o WHERE o.host = ANY($1::text[])`, hosts)
 	if err != nil {
 		return out, err
@@ -216,7 +216,7 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 	observers := map[[2]string]Observer{}
 	for rows.Next() {
 		var o Observer
-		if err := rows.Scan(&o.Host, &o.Form, &o.Observable, &o.Reason, &o.Detail, &o.Hooks, &o.FirstObservedAt, &o.CheckedAt); err != nil {
+		if err := rows.Scan(&o.Host, &o.Form, &o.Observable, &o.Reason, &o.Detail, &o.Hooks, &o.Mode, &o.FirstObservedAt, &o.CheckedAt); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -379,7 +379,7 @@ func (m *Module) Summarize(ctx context.Context, from, to time.Time) (Summary, er
 func (m *Module) Observers(ctx context.Context, host string) ([]Observer, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	rows, err := m.pool.Query(ctx, `SELECT host, form, observable, reason, detail, hooks, first_observed_at, checked_at
+	rows, err := m.pool.Query(ctx, `SELECT host, form, observable, reason, detail, hooks, mode, first_observed_at, checked_at
 		FROM restart_observers WHERE host = $1 ORDER BY form`, host)
 	if err != nil {
 		return nil, err
@@ -388,7 +388,7 @@ func (m *Module) Observers(ctx context.Context, host string) ([]Observer, error)
 	out := []Observer{}
 	for rows.Next() {
 		var o Observer
-		if err := rows.Scan(&o.Host, &o.Form, &o.Observable, &o.Reason, &o.Detail, &o.Hooks, &o.FirstObservedAt, &o.CheckedAt); err != nil {
+		if err := rows.Scan(&o.Host, &o.Form, &o.Observable, &o.Reason, &o.Detail, &o.Hooks, &o.Mode, &o.FirstObservedAt, &o.CheckedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, o)

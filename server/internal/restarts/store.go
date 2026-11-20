@@ -218,12 +218,12 @@ func lastLoopIncident(ctx context.Context, q db, objectKey string) (int64, error
 func saveObservers(ctx context.Context, tx pgx.Tx, host string, list []edgeproto.RestartObserver) error {
 	for _, o := range list {
 		if _, err := tx.Exec(ctx, `INSERT INTO restart_observers
-			(host, form, observable, reason, detail, hooks, first_observed_at)
-			VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $3 THEN now() END)
+			(host, form, observable, reason, detail, hooks, mode, first_observed_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $3 THEN now() END)
 			ON CONFLICT (host, form) DO UPDATE SET observable = EXCLUDED.observable, reason = EXCLUDED.reason,
-			detail = EXCLUDED.detail, hooks = EXCLUDED.hooks, checked_at = now(),
+			detail = EXCLUDED.detail, hooks = EXCLUDED.hooks, mode = EXCLUDED.mode, checked_at = now(),
 			first_observed_at = COALESCE(restart_observers.first_observed_at, EXCLUDED.first_observed_at)`,
-			host, o.Form, o.Observable, o.Reason, o.Detail, o.Hooks); err != nil {
+			host, o.Form, o.Observable, o.Reason, o.Detail, o.Hooks, o.Mode); err != nil {
 			return err
 		}
 	}
