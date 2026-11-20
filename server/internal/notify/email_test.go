@@ -207,10 +207,12 @@ func TestEmailRecipientCapAndDigest(t *testing.T) {
 		return held == 2
 	})
 
-	var heldTitle string
+	// Which alert a recipient's cap holds depends on the order its deliveries finish in, so each
+	// recipient's summary is checked against the alert held for that recipient.
+	heldTitle := map[string]string{}
 	for _, d := range allDeliveries(t) {
 		if d.Status == "held" {
-			heldTitle = d.Title
+			heldTitle[d.Recipient] = d.Title
 		}
 	}
 	flushEmail(t) // the hour is still full
@@ -221,8 +223,8 @@ func TestEmailRecipientCapAndDigest(t *testing.T) {
 	flushEmail(t)
 	mails := waitMails(t, smtp, 6)
 	for _, m := range mails[4:] {
-		if !strings.Contains(m.Text, heldTitle) {
-			t.Fatalf("summary does not list the held alert:\n%s", m.Text)
+		if len(m.To) != 1 || heldTitle[m.To[0]] == "" || !strings.Contains(m.Text, heldTitle[m.To[0]]) {
+			t.Fatalf("summary to %v does not list the alert held for it (%v):\n%s", m.To, heldTitle, m.Text)
 		}
 	}
 	for _, d := range allDeliveries(t) {
