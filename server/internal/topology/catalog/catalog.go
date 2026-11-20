@@ -110,7 +110,7 @@ func init() {
 	active.Store(c)
 	filecatalog.Register(filecatalog.Domain{
 		Name: "拓扑组件", Dir: SiteDir, Build: build, Key: filecatalog.KeyField("family"),
-		Builtin: builtinDocs, Effective: effectiveDocs, Apply: filecatalog.Hot,
+		Builtin: builtinDocs, Effective: effectiveDocs, Apply: filecatalog.Hot, Try: trySite,
 		Fields: []filecatalog.FieldRule{
 			{Path: "traits", Merge: "append", Note: "特征列表只追加，不能删除下层特征。"},
 			{Path: "aliases", Merge: "append", Note: "别名只追加，按大小写不敏感的名称去重。"},
@@ -118,6 +118,7 @@ func init() {
 			{Path: "ports", Merge: "append", Note: "按端口号追加，已有端口保留下层定义。"},
 			{Path: "samples", Merge: "append", Note: "识别样例只追加。"},
 			{Path: "roles", Merge: "append", Note: "可以新增角色，已有角色按名称合并，不能删除。"},
+			{Path: "roles[*].role", Merge: "fixed", Note: "已有角色的名称不能修改。"},
 			{Path: "roles[*].display", Merge: "replace", Note: "可以覆盖已有角色的显示名。"},
 			{Path: "roles[*].match", Merge: "append", Note: "已有角色的各匹配列表只追加。"},
 			{Path: "roles[*].ports", Merge: "append", Note: "按端口号追加，已有端口保留下层定义。"},
@@ -138,14 +139,15 @@ func init() {
 // build reads the site additions under root/components onto the built-in catalog; activating it
 // makes the result the one discovery and the API use.
 func build(root string) (func(), error) {
-	c, err := buildCatalog(root)
+	c, err := BuildSite(root)
 	if err != nil {
 		return nil, err
 	}
 	return func() { Use(c) }, nil
 }
 
-func buildCatalog(root string) (*Catalog, error) {
+// BuildSite loads the built-in and site definitions without activating them.
+func BuildSite(root string) (*Catalog, error) {
 	c, err := Builtin()
 	if err != nil {
 		return nil, err
@@ -181,7 +183,7 @@ func builtinDocs() ([]filecatalog.Doc, error) {
 }
 
 func effectiveDocs(root string) ([]filecatalog.Doc, error) {
-	c, err := buildCatalog(root)
+	c, err := BuildSite(root)
 	if err != nil {
 		return nil, err
 	}

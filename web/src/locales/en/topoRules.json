@@ -1,0 +1,352 @@
+{
+  "entry": "Component recognition",
+  "title": "Component recognition",
+  "retry": "Retry",
+  "locked": "From the system defaults or a server file; cannot be removed here",
+  "list": {
+    "search": "Search components",
+    "new": "New component",
+    "newShort": "New",
+    "empty": "No matching components",
+    "back": "Back to the list",
+    "count_one": "{{count}} component",
+    "count_other": "{{count}} components",
+    "roles_one": "{{count}} role",
+    "roles_other": "{{count}} roles"
+  },
+  "kind": {
+    "middleware": "Middleware",
+    "collector": "Collector",
+    "tool": "Tool",
+    "infra_daemon": "Host daemon",
+    "unknown": "Other"
+  },
+  "icon": {
+    "pick": "Icon: {{icon}}, click to change",
+    "database": "Database",
+    "cache": "Cache",
+    "document-db": "Document store",
+    "queue": "Message queue",
+    "coordination": "Coordination",
+    "proxy": "Proxy",
+    "search": "Search",
+    "storage": "Storage",
+    "workflow": "Workflow",
+    "monitoring": "Monitoring",
+    "sentinel": "Sentinel",
+    "generic": "Generic"
+  },
+  "section": {
+    "features": "How it is recognized",
+    "behaviour": "Behavior"
+  },
+  "field": {
+    "display": "Display name",
+    "icon": "Icon",
+    "kind": "Type",
+    "family": "Component ID",
+    "familyHint": "Lower-case letters, digits and hyphens; cannot change after saving",
+    "protocolFamily": "Calls recognized as {{family}}",
+    "traits": "Behavior",
+    "ports": "Ports",
+    "roles": "Roles",
+    "requiredPort": "Telling port",
+    "portUse": "Use of port {{port}}",
+    "roleOf": "{{role}} · {{field}}",
+    "labels": "Container label",
+    "labelsTip": "A container with this label is recognized by it directly, whatever its process and image.",
+    "match": {
+      "process": "Process name",
+      "weak_process": "Process name (needs support)",
+      "process_with_suffix": "Process name (version suffix allowed)",
+      "main_class": "Java main class or jar",
+      "image": "Image"
+    }
+  },
+  "placeholder": {
+    "process": "Enter to add; a trailing * is a prefix",
+    "main_class": "Enter to add",
+    "image": "Enter to add; a trailing * is a prefix",
+    "add": "Enter to add"
+  },
+  "chips": {
+    "remove": "Remove {{word}}",
+    "none": "None",
+    "weak_process": "needs support",
+    "process_with_suffix": "suffix allowed"
+  },
+  "ports": {
+    "new": "New port",
+    "newUse": "Use of the new port",
+    "placeholder": "Port",
+    "add": "Add port",
+    "remove": "Remove port {{port}}",
+    "useOf": "Use of port {{port}}"
+  },
+  "use": {
+    "none": "Not set",
+    "client": "Client",
+    "http": "HTTP",
+    "https": "HTTPS",
+    "rpc": "RPC",
+    "sql": "SQL",
+    "query": "Query",
+    "management": "Management",
+    "admin": "Admin console",
+    "api": "API",
+    "rest": "REST",
+    "heartbeat": "Heartbeat",
+    "raft": "Cluster replication",
+    "interserver": "Between nodes",
+    "broker": "Broker",
+    "data": "Data",
+    "scheduler": "Scheduler",
+    "shuffle": "Shuffle",
+    "brpc": "bRPC",
+    "edit_log": "Edit log",
+    "mysql": "MySQL protocol",
+    "postgresql": "PostgreSQL protocol"
+  },
+  "roles": {
+    "display": "Display name of role {{role}}",
+    "key": "Role ID",
+    "requiredPort": "Telling port {{port}}",
+    "requiredPortTip": "When one program runs as several roles, the one listening on this port is this role.",
+    "newKey": "New role ID",
+    "newPort": "Telling port (optional)",
+    "add": "Add role",
+    "remove": "Remove role {{role}}"
+  },
+  "trait": {
+    "proxy": "Proxy",
+    "proxyTip": "Calls pass through it: calling its port is calling the service behind it.",
+    "service_entry": "Service entry",
+    "service_entryTip": "Inside a container it can stand for the application process itself, such as a gateway built into the app."
+  },
+  "footer": {
+    "changes_one": "{{count}} change",
+    "changes_other": "{{count}} changes",
+    "discard": "Discard changes",
+    "save": "Save",
+    "create": "Create"
+  },
+  "try": {
+    "title": "Try it",
+    "process": "Process name",
+    "mainClass": "Java main class or jar",
+    "image": "Image",
+    "ports": "Ports",
+    "none": "Not recognized as anything",
+    "unknownFamily": "a component",
+    "matched": "matched",
+    "needKey": "Fill in the component ID first.",
+    "needName": "Fill in the profile name first.",
+    "other": "{{family}} ({{hit}})",
+    "separator": ", ",
+    "as": {
+      "collector": "A collector for {{family}}",
+      "tool": "A tool for {{family}}",
+      "unidentified": "Looks like {{family}}, not enough evidence"
+    }
+  },
+  "identity": {
+    "label": "By container label",
+    "process": "By process",
+    "image": "By image",
+    "exporter": "By collector"
+  },
+  "hit": {
+    "process": "Process",
+    "weak_process": "Process",
+    "process_with_suffix": "Process",
+    "main_class": "Main class",
+    "image": "Image",
+    "port": "Port",
+    "alias": "Alias",
+    "label": "Container label"
+  },
+  "ambiguous": {
+    "family": "Other components match too; the result may not hold",
+    "role": "Cannot tell which role of {{family}} it is",
+    "label_role": "The role in the container label does not exist"
+  },
+  "node": {
+    "why": "Why recognized as this",
+    "createShort": "New rule",
+    "createFor": "New component rule for {{process}}"
+  },
+  "profiles": {
+    "title": "Vendor profiles",
+    "drawerTitle": "Vendor profile",
+    "new": "New profile",
+    "search": "Search vendor, sysObjectID or keyword",
+    "failed": "Could not read the vendor profiles",
+    "empty": "No matching profiles",
+    "colVendor": "Vendor",
+    "colType": "Device type",
+    "colMatch": "Matches",
+    "colSource": "Source",
+    "noMatch": "Parent profile only",
+    "fallbackRow": "Used when nothing else matches",
+    "extendsShort": "Extends {{name}}"
+  },
+  "profile": {
+    "name": "Profile name",
+    "nameHint": "Lower-case letters, digits and hyphens; cannot change after saving",
+    "nameTaken": "A profile with this name exists",
+    "extends": "Extends",
+    "match": "Matches",
+    "genericMatch": "The generic profile matches nothing itself: devices no other profile matches use it.",
+    "oid": "sysObjectID prefixes",
+    "descr": "sysDescr keywords",
+    "device": "Device type",
+    "kind": "Kind",
+    "defaultSubtype": "Default type",
+    "subtypeRules": "By description",
+    "keywordsOf": "Keywords for {{subtype}}",
+    "addRule": "Add a type",
+    "add": "Add",
+    "tables": "Tables read",
+    "columns_one": "{{count}} column",
+    "columns_other": "{{count}} columns",
+    "changedCount_one": "{{count}} change",
+    "changedCount_other": "{{count}} changes",
+    "collect": "Read {{table}}",
+    "offBelow": "Turned off in a server file; cannot be turned on here",
+    "tableOnShort": "Read",
+    "tableOffShort": "Off",
+    "tableOff": "Stopped reading {{table}}",
+    "tableOn": "Reading {{table}} again",
+    "colMeaning": "Meaning",
+    "colConvert": "Conversion",
+    "oidOf": "OID of {{column}}",
+    "was": "Was {{oid}}, click to restore",
+    "enumHere": "Values mapped by {{name}}",
+    "enumTitle": "Values of {{name}}",
+    "enumValue": "Device value",
+    "enumMeaning": "Meaning",
+    "enumOf": "{{table}} · {{name}} value {{value}}"
+  },
+  "profileTry": {
+    "fallback": "No profile matches",
+    "byBridge": "Decided by bridge tables",
+    "oid": "Matched prefix",
+    "descr": "Matched keyword",
+    "subtypeBy": "Type from",
+    "by": {
+      "keyword": "“{{word}}” in the description",
+      "default": "The profile's default type",
+      "fallback": "“{{word}}” in the description, left to the bridge tables"
+    },
+    "alsoMatched": "Also matches {{names}}; the one above wins by precedence"
+  },
+  "deviceKind": {
+    "network": "Network device",
+    "host": "Host"
+  },
+  "subtype": {
+    "none": "Not set",
+    "byBridge": "Decided by bridge tables",
+    "fallback": "Left to bridge tables",
+    "firewall": "Firewall",
+    "ap": "Wireless access point",
+    "switch": "Switch",
+    "l3-switch": "Layer 3 switch",
+    "router": "Router"
+  },
+  "table": {
+    "interfaces": {
+      "name": "Interfaces",
+      "columns": {
+        "descr": "Description",
+        "type": "Type",
+        "speed": "Speed",
+        "phys_address": "MAC address",
+        "oper_status": "Operational status",
+        "name": "Name",
+        "high_speed": "High speed",
+        "alias": "Alias"
+      },
+      "enums": {
+        "oper_status": "Operational status",
+        "up": "Up"
+      }
+    },
+    "addresses": {
+      "name": "IP addresses",
+      "columns": {
+        "if_index": "Interface"
+      }
+    },
+    "lldp": {
+      "name": "LLDP neighbors",
+      "columns": {
+        "loc_chassis_id_subtype": "Local ID type",
+        "loc_chassis_id": "Local ID",
+        "loc_port_id_subtype": "Local port ID type",
+        "loc_port_id": "Local port ID",
+        "loc_port_desc": "Local port description",
+        "rem_chassis_id_subtype": "Neighbor ID type",
+        "rem_chassis_id": "Neighbor ID",
+        "rem_port_id_subtype": "Neighbor port ID type",
+        "rem_port_id": "Neighbor port ID",
+        "rem_port_desc": "Neighbor port description",
+        "rem_sys_name": "Neighbor name",
+        "rem_sys_desc": "Neighbor description",
+        "rem_man_addr_if_subtype": "Neighbor management address"
+      },
+      "enums": {
+        "chassis_id_subtype": "Device ID type",
+        "port_id_subtype": "Port ID type",
+        "chassis": "Chassis",
+        "ifalias": "Interface alias",
+        "port": "Port",
+        "mac": "MAC address",
+        "ip": "IP address",
+        "ifname": "Interface name",
+        "local": "Local number",
+        "agent": "Agent number"
+      }
+    },
+    "cdp": {
+      "name": "CDP neighbors",
+      "columns": {
+        "device_id": "Neighbor name",
+        "device_port": "Neighbor port",
+        "platform": "Neighbor model",
+        "address_type": "Address type",
+        "address": "Neighbor address"
+      },
+      "enums": {
+        "address_type": "Address type",
+        "ipv4": "IPv4",
+        "ipv6": "IPv6"
+      }
+    },
+    "bridge": {
+      "name": "Bridge ports",
+      "columns": {
+        "port_if_index": "Interface of the port"
+      }
+    },
+    "fdb": {
+      "name": "MAC forwarding table",
+      "columns": {
+        "dot1q_port": "Port (per VLAN)",
+        "dot1q_status": "Status (per VLAN)",
+        "dot1d_port": "Port",
+        "dot1d_status": "Status"
+      },
+      "enums": {
+        "status": "Entry status",
+        "learned": "Learned host"
+      }
+    },
+    "arp": {
+      "name": "ARP table",
+      "columns": {
+        "phys_address": "MAC address"
+      }
+    }
+  }
+}

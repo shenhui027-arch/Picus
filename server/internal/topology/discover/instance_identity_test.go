@@ -134,6 +134,7 @@ func TestListenerPortUsesAndInstanceDisambiguation(t *testing.T) {
 	uses := fe.Attrs[AttrPortUses].(map[string]string)
 	want := map[string]string{"8030": "http", "9030": "query"}
 	if !maps.Equal(uses, want) || fe.Attrs[AttrPort] != 8030 || fe.Attrs[AttrIdentity] != "image" ||
+		fe.Attrs[AttrProcess] != "java" || fe.Attrs[AttrImage] != c.Image ||
 		fe.Attrs[AttrScope] != ScopeHost || !slices.Equal(fe.Attrs[AttrListenPorts].([]int), []int{19030}) {
 		t.Errorf("FE attributes = %+v", fe.Attrs)
 	}
@@ -143,7 +144,9 @@ func TestListenerPortUsesAndInstanceDisambiguation(t *testing.T) {
 }
 
 func TestUnrecognizedListenerSummary(t *testing.T) {
-	seen := edgeproto.HostObservation{Listeners: []edgeproto.Listener{
+	c := bridged("ct", "app", "netns:1", "test", "172.18.0.4")
+	c.Image = "registry.test/app:1"
+	seen := edgeproto.HostObservation{Containers: []edgeproto.Container{c}, Listeners: []edgeproto.Listener{
 		listen(22, 100, "sshd"), listen(9104, 101, "mysqld_exporter"),
 		listen(8080, 102, "kafka-ui"), listen(8443, 103, "picus-edge"),
 		listen(EphemeralPortFloor, 104, "temporary"), listen(4000, 105, "beam.smp"),
@@ -159,17 +162,17 @@ func TestUnrecognizedListenerSummary(t *testing.T) {
 	if len(list) != 50 || host.Attrs[AttrUnrecognizedDropped] != 3 {
 		t.Fatalf("list size = %d, dropped = %v, want 50 and 3", len(list), host.Attrs[AttrUnrecognizedDropped])
 	}
-	if first := list[0]; first["process"] != "aaa" || first["container"] != "ct" ||
+	if first := list[0]; first["process"] != "aaa" || first["container"] != "ct" || first["image"] != c.Image ||
 		!slices.Equal(first["ports"].([]int), []int{12000, 40000}) {
 		t.Errorf("first group = %+v", first)
 	}
 	for i, group := range list[1:] {
-		if group["process"] != fmt.Sprintf("app-%02d", i) {
+		if group["process"] != fmt.Sprintf("app-%02d", i) || group["image"] != nil {
 			t.Errorf("group %d = %+v", i+1, group)
 		}
 	}
 	notes := notesWithCode(o, "unrecognized_listeners")
-	if len(notes) != 1 || notes[0].Params["count"] != 53 || len(o.Nodes) != 1 {
+	if len(notes) != 1 || notes[0].Params["count"] != 53 || len(o.Nodes) != 2 {
 		t.Errorf("notes = %+v, nodes = %+v", o.Notes, o.Nodes)
 	}
 }

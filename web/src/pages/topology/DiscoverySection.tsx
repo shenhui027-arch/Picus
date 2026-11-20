@@ -10,6 +10,7 @@ import { useTimezone } from '../incidents/time';
 import { useDeleteSnmpProfile, useDiscovery, useSaveSnmpProfile, useSnmpProfiles, type SnmpProfile, type SnmpProfileInput, type SnmpVersion } from './api';
 import { DiscoveryStatus, RunResult } from './DiscoveryStatus';
 import { motionMs } from './motion';
+import { VendorProfiles } from './rules/VendorProfiles';
 import './topology.css';
 
 const authProtocols = ['MD5', 'SHA', 'SHA224', 'SHA256', 'SHA384', 'SHA512'];
@@ -274,6 +275,8 @@ export function DiscoverySection() {
       </Panel>
 
       {editing && <ProfileForm key={editing === 'new' ? 'new' : editing.id} profile={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />}
+
+      <VendorProfiles />
 
       <Panel title={t('settings.status')}>
         <div className="px-4 py-3.5">

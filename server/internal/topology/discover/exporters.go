@@ -85,9 +85,9 @@ func recognizeExportedProcesses(groups []listenerGroup, connections []edgeproto.
 		rec, found := byProcess[listenerProcess{conn.Container, conn.PID}]
 		if !found {
 			container := containers[conn.Container]
-			rec, _ = declaredComponent(container.Labels)
+			rec, _ = declaredComponent(c, container.Labels)
 			if rec.Role == "" {
-				rec = recognizeProcess(conn.Process, container.Image, nil)
+				rec = recognizeProcess(c, conn.Process, container.Image, nil)
 			}
 		}
 		family := c.RoleFamily(rec.Monitors)

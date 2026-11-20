@@ -153,7 +153,7 @@ func build(builtin []catalog.File[snmpprofile.Profile], site []catalog.Item[snmp
 		var rules []subtypeRule
 		for _, st := range p.Device.Subtypes {
 			if re := snmpprofile.Keywords(st.SysDescr); re != nil {
-				rules = append(rules, subtypeRule{subtype: st.Subtype, re: re})
+				rules = append(rules, subtypeRule{subtype: st.Subtype, re: re, words: st.SysDescr})
 			}
 		}
 		c.byName[name] = len(c.profiles)

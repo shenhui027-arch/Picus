@@ -44,6 +44,7 @@ type Catalog struct {
 type subtypeRule struct {
 	subtype string
 	re      *regexp.Regexp
+	words   []string
 }
 
 // Match is what the catalog says of one device.
@@ -58,6 +59,15 @@ type Match struct {
 // Wire is every profile as snmp.walk_profile sends it. The slice is shared: do not modify it.
 func (c *Catalog) Wire() []edgeproto.SNMPProfile { return c.wire }
 
+// Profiles returns detached copies of the resolved profiles in catalog order.
+func (c *Catalog) Profiles() []snmpprofile.Profile {
+	out := make([]snmpprofile.Profile, 0, len(c.profiles))
+	for _, p := range c.profiles {
+		out = append(out, mergeProfile(snmpprofile.Profile{}, p))
+	}
+	return out
+}
+
 // Match picks the profile of a device from its system group (generic when nothing matches) and
 // applies that profile's subtype rules to sysDescr.
 func (c *Catalog) Match(sysObjectID, sysDescr string) Match {
@@ -65,7 +75,8 @@ func (c *Catalog) Match(sysObjectID, sysDescr string) Match {
 	if i < 0 {
 		i = c.byName[snmpprofile.Generic]
 	}
-	return c.match(i, sysDescr)
+	m, _ := c.match(i, sysDescr)
+	return m
 }
 
 // Named is Match for a device the Edge already matched to profile name; ok is false when the
@@ -75,24 +86,21 @@ func (c *Catalog) Named(name, sysDescr string) (m Match, ok bool) {
 	if !ok {
 		return Match{}, false
 	}
-	return c.match(i, sysDescr), true
+	m, _ = c.match(i, sysDescr)
+	return m, true
 }
 
-func (c *Catalog) match(i int, sysDescr string) Match {
+func (c *Catalog) match(i int, sysDescr string) (Match, *subtypeRule) {
 	m := Match{Profile: c.profiles[i].Name, Host: c.wire[i].Host}
-	for _, rule := range c.subtypes[i] {
+	for j := range c.subtypes[i] {
+		rule := &c.subtypes[i][j]
 		if rule.re.MatchString(sysDescr) {
-			if rule.subtype == "" {
-				return m // a fallback rule: the bridge tables and sysServices decide, not the default
-			}
 			m.Subtype = rule.subtype
-			break
+			return m, rule
 		}
 	}
-	if m.Subtype == "" {
-		m.Subtype = c.profiles[i].Device.DefaultSubtype
-	}
-	return m
+	m.Subtype = c.profiles[i].Device.DefaultSubtype
+	return m, nil
 }
 
 // Builtin is the built-in profile files: generic first, then this directory's in file-name order.
@@ -129,7 +137,7 @@ func init() {
 	current.Store(c)
 	key := catalog.KeyField("name")
 	catalog.Register(catalog.Domain{
-		Name: "SNMP 厂商档案", Dir: Dir, Key: key, Apply: catalog.NextWalk,
+		Name: "SNMP 厂商档案", Dir: Dir, Key: key, Apply: catalog.NextWalk, Try: trySite,
 		Fields: []catalog.FieldRule{
 			{Path: "name", Merge: "fixed", Note: "已有档案的键不能修改。"},
 			{Path: "extends", Merge: "replace", Note: "可填写另一份父档案，通用档案没有父档案。"},
@@ -138,6 +146,7 @@ func init() {
 			{Path: "device.kind", Merge: "replace", Note: "填写非空值可覆盖设备种类。"},
 			{Path: "device.default_subtype", Merge: "replace", Note: "填写非空值可覆盖设备的默认子类。"},
 			{Path: "device.subtypes", Merge: "patch", Note: "按子类合并，已有子类的关键词只追加。"},
+			{Path: "device.subtypes[*].sys_descr", Merge: "append", Note: "已有子类的关键词只追加。"},
 			{Path: "tables", Merge: "patch", Note: "按表名、列名及枚举值合并，可停用已有表，不能重新启用下层已停用的表。"},
 		},
 		Build: func(root string) (func(), error) {

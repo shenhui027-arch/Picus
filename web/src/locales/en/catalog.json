@@ -110,6 +110,8 @@
     "internal": "Something went wrong; try again later",
     "forbidden": "You are not allowed to change these settings",
     "rollback_file_layer": "Only changes made in the console can be rolled back",
-    "compare_layers": "Only versions from the same source can be compared"
+    "compare_layers": "Only versions from the same source can be compared",
+    "try_input": "The try input is not valid",
+    "try_timeout": "The try took too long; try again"
   }
 }

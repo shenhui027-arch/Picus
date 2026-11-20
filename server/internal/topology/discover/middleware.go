@@ -49,12 +49,11 @@ type Recognition struct {
 }
 
 // declaredComponent uses only labels from the process's container.
-func declaredComponent(labels map[string]string) (Recognition, bool) {
+func declaredComponent(c *catalog.Catalog, labels map[string]string) (Recognition, bool) {
 	component := strings.TrimSpace(labels["picus.component"])
 	if component == "" {
 		return Recognition{}, false
 	}
-	c := catalog.Active()
 	family := c.ComponentFamily(strings.ToLower(component))
 	rec := Recognition{Role: RoleMiddleware, Identity: "label", Score: recognizedAt}
 	if family == "" {
@@ -81,19 +80,16 @@ func declaredComponent(labels map[string]string) (Recognition, bool) {
 // middleware (collectors, tools) are told apart first, by the words in their names: their names
 // also carry the middleware's ("kafka_exporter", "kafka-ui") and must not count for it.
 func RecognizeListener(s ListenerSignals) Recognition {
-	return recognizeProcess(s.Process, s.Image, []int{s.Port})
+	return recognizeProcess(catalog.Active(), s.Process, s.Image, []int{s.Port})
 }
 
-func recognizeProcess(process, image string, ports []int) Recognition {
-	c := catalog.Active()
+func recognizeProcess(c *catalog.Catalog, process, image string, ports []int) Recognition {
 	p := normProcess(process)
-	fullRepository := imageRepository(image)
-	repository := imageName(fullRepository)
-	img := path.Base(repository)
+	repository, fullRepository, img, tag := catalog.ImageParts(image)
 	if img == "." || img == "/" {
 		img = ""
 	}
-	declaredImage, imageSubtype := c.Image(repository, fullRepository, img, imageTag(image))
+	declaredImage, imageSubtype := c.Image(repository, fullRepository, img, tag)
 	imageFamily, explicitImage := declaredImage, c.Kind(declaredImage) == catalog.Middleware
 	if !explicitImage {
 		imageFamily = subtypeIn(c, catalog.SplitWords(img))
@@ -168,16 +164,15 @@ func hasDefaultPort(c *catalog.Catalog, subtype string, ports []int) bool {
 // CollectorProcess recognizes product names that can identify a collector without a listener.
 func CollectorProcess(process, image string) bool {
 	c := catalog.Active()
-	p, fullRepository := normProcess(process), imageRepository(image)
-	repository := imageName(fullRepository)
-	img := path.Base(repository)
+	p := normProcess(process)
+	repository, fullRepository, img, tag := catalog.ImageParts(image)
 	if c.CollectorProduct(p, img) {
 		return true
 	}
 	if family, strong := c.ProcessFamily(p, nil); strong && c.Kind(family) == catalog.Collector {
 		return true
 	}
-	family, _ := c.Image(repository, fullRepository, img, imageTag(image))
+	family, _ := c.Image(repository, fullRepository, img, tag)
 	return c.Kind(family) == catalog.Collector
 }
 
@@ -232,7 +227,7 @@ func nameSignal(c *catalog.Catalog, p string) (subtype string, strong, ok bool) 
 	if _, subtype := c.ProcessRole(p, nil); subtype != "" {
 		return subtype, true, true
 	}
-	family, strong := c.ProcessFamily(p, func(tail string) bool { return ownTail(c, tail) })
+	family, strong := c.ProcessFamily(p, c.OwnTail)
 	if c.Kind(family) == catalog.Middleware {
 		return family, strong, true
 	}
@@ -240,23 +235,6 @@ func nameSignal(c *catalog.Catalog, p string) (subtype string, strong, ok bool) 
 		return family, false, true
 	}
 	return "", false, false
-}
-
-// ownTail recognizes a version, instance number or role suffix on a middleware executable.
-func ownTail(c *catalog.Catalog, rest string) bool {
-	words := catalog.SplitWords(rest)
-	if len(words) == 0 {
-		return strings.Trim(rest, "-_.@:0123456789") == ""
-	}
-	if !c.RoleWord(words[0]) && strings.Trim(words[0], "0123456789") != "" {
-		return false
-	}
-	for _, w := range words {
-		if c.ToolWord(w) || c.CollectorWord(w) || c.CollectorWordSuffix(w) {
-			return false
-		}
-	}
-	return true
 }
 
 // subtypeIn is the middleware named by the words, or empty when none matches.
@@ -268,34 +246,6 @@ func subtypeIn(c *catalog.Catalog, words []string) string {
 		if family := c.Alias(words[i:]); family != "" {
 			return family
 		}
-	}
-	return ""
-}
-
-// imageRepository removes the digest and tag while keeping an explicit registry.
-func imageRepository(ref string) string {
-	ref, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(ref)), "@")
-	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
-		return ref[:i]
-	}
-	return ref
-}
-
-// imageName removes the registry so standard image features still match their mirrors.
-func imageName(ref string) string {
-	if first, rest, ok := strings.Cut(ref, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
-		ref = rest
-	}
-	if strings.HasPrefix(ref, "sha256") {
-		return ""
-	}
-	return ref
-}
-
-func imageTag(ref string) string {
-	ref, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(ref)), "@")
-	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
-		return ref[i+1:]
 	}
 	return ""
 }

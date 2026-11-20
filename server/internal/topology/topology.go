@@ -190,6 +190,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/topology/presence/changes", "viewer", m.changesHandler)
 	r.Handle("POST /api/v1/topology/discovery/run", "operator", m.runHandler)
 	r.Handle("GET /api/v1/topology/snmp-profiles", "admin", m.listProfilesHandler)
+	r.Handle("GET /api/v1/topology/vendor-profiles", "viewer", m.vendorProfilesHandler)
 	r.Handle("POST /api/v1/topology/snmp-profiles", "admin", m.createProfileHandler)
 	r.Handle("PUT /api/v1/topology/snmp-profiles/{id}", "admin", m.updateProfileHandler)
 	r.Handle("DELETE /api/v1/topology/snmp-profiles/{id}", "admin", m.deleteProfileHandler)

@@ -2,6 +2,7 @@ package snmpprofile
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"picus/internal/edgeproto"
@@ -77,17 +78,41 @@ func TestSelectRanksCandidates(t *testing.T) {
 		{"", "Cisco router", "cisco"},
 	} {
 		got := ""
-		if i := m.Select(c.oid, c.descr); i >= 0 {
+		i := m.Select(c.oid, c.descr)
+		if i >= 0 {
 			got = profiles[i].Name
 		}
 		if got != c.want {
 			t.Errorf("Select(%q, %q) = %q, want %q", c.oid, c.descr, got, c.want)
+		}
+		found := m.Candidates(c.oid, c.descr)
+		if (i < 0 && len(found) != 0) || (i >= 0 && (len(found) == 0 || found[0].Index != i)) {
+			t.Errorf("Candidates(%q, %q) = %+v, Select = %d", c.oid, c.descr, found, i)
 		}
 	}
 	// 5: the name breaks a tie.
 	tie := NewMatcher([]edgeproto.SNMPProfile{p("b", 1, false, nil, "box"), p("a", 1, false, nil, "box")})
 	if i := tie.Select("", "box"); i != 1 {
 		t.Errorf("tie = %d, want a", i)
+	}
+}
+
+func TestCandidatesExplainMatchingFeaturesInOrder(t *testing.T) {
+	m := NewMatcher([]edgeproto.SNMPProfile{
+		{Name: "host", Depth: 3, Host: true, Match: edgeproto.SNMPProfileMatch{SysDescr: []string{"Linux"}}},
+		{Name: "vendor", Depth: 1, Match: edgeproto.SNMPProfileMatch{
+			SysObjectID: []string{"1.3.6.1.4.1.2011", ".1.3.6.1.4.1.2011.2"},
+			SysDescr:    []string{"ap", "Huawei", " Router "},
+		}},
+		{Name: "other", Depth: 1, Match: edgeproto.SNMPProfileMatch{SysDescr: []string{"router"}}},
+	})
+	want := []Candidate{
+		{Index: 1, OIDPrefix: ".1.3.6.1.4.1.2011.2", DescrKeyword: " Router "},
+		{Index: 2, DescrKeyword: "router"},
+		{Index: 0, DescrKeyword: "Linux"},
+	}
+	if got := m.Candidates("1.3.6.1.4.1.2011.2.10", "Linux apache ROUTER HUAWEI"); !slices.Equal(got, want) {
+		t.Errorf("candidates = %+v, want %+v", got, want)
 	}
 }
 

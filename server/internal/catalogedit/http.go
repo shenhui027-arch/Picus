@@ -489,5 +489,18 @@ func (s *Service) try(w http.ResponseWriter, r *http.Request, user auth.User) {
 	}
 	defer os.RemoveAll(tmp)
 	result, err := d.Try(tmp, in.Input)
+	var input *catalog.TryInputError
+	var issues catalog.Errors
+	_, field := catalogField(err)
+	switch {
+	case field || errors.As(err, &issues):
+		if problems, warnings := catalog.SplitIssues(err); len(problems) > 0 {
+			err = invalid(tmp, problems, warnings)
+		}
+	case errors.As(err, &input):
+		err = refusal(http.StatusBadRequest, "try_input", input.Message, map[string]any{"field": input.Field})
+	case errors.Is(err, catalog.ErrTryTimeout):
+		err = refusal(http.StatusGatewayTimeout, "try_timeout", "试运行超时", nil)
+	}
 	s.answer(w, r, map[string]any{"result": result}, err)
 }

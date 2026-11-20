@@ -1,0 +1,352 @@
+{
+  "entry": "组件识别",
+  "title": "组件识别",
+  "retry": "重试",
+  "locked": "来自系统默认或服务器文件，不能在界面中删除",
+  "list": {
+    "search": "搜索组件",
+    "new": "新建组件",
+    "newShort": "新建",
+    "empty": "没有匹配的组件",
+    "back": "返回列表",
+    "count_one": "{{count}} 个组件",
+    "count_other": "{{count}} 个组件",
+    "roles_one": "{{count}} 个角色",
+    "roles_other": "{{count}} 个角色"
+  },
+  "kind": {
+    "middleware": "中间件",
+    "collector": "采集器",
+    "tool": "工具",
+    "infra_daemon": "主机守护进程",
+    "unknown": "其他"
+  },
+  "icon": {
+    "pick": "图标：{{icon}}，点击更换",
+    "database": "数据库",
+    "cache": "缓存",
+    "document-db": "文档库",
+    "queue": "消息队列",
+    "coordination": "协调服务",
+    "proxy": "代理",
+    "search": "搜索",
+    "storage": "存储",
+    "workflow": "工作流",
+    "monitoring": "监控",
+    "sentinel": "哨兵",
+    "generic": "通用"
+  },
+  "section": {
+    "features": "识别特征",
+    "behaviour": "特性"
+  },
+  "field": {
+    "display": "显示名",
+    "icon": "图标",
+    "kind": "类型",
+    "family": "组件标识",
+    "familyHint": "小写字母、数字和连字符，保存后不能修改",
+    "protocolFamily": "按 {{family}} 协议识别调用",
+    "traits": "特性",
+    "ports": "端口",
+    "roles": "角色",
+    "requiredPort": "识别端口",
+    "portUse": "端口 {{port}} 的用途",
+    "roleOf": "{{role}} · {{field}}",
+    "labels": "容器标签",
+    "labelsTip": "给容器打上这个标签，就直接按它识别，不再看进程名和镜像。",
+    "match": {
+      "process": "进程名",
+      "weak_process": "进程名（需佐证）",
+      "process_with_suffix": "进程名（可带版本后缀）",
+      "main_class": "Java 主类或 jar",
+      "image": "镜像"
+    }
+  },
+  "placeholder": {
+    "process": "回车添加，末尾 * 表示前缀",
+    "main_class": "回车添加",
+    "image": "回车添加，末尾 * 表示前缀",
+    "add": "回车添加"
+  },
+  "chips": {
+    "remove": "移除 {{word}}",
+    "none": "无",
+    "weak_process": "需佐证",
+    "process_with_suffix": "可带后缀"
+  },
+  "ports": {
+    "new": "新端口",
+    "newUse": "新端口的用途",
+    "placeholder": "端口",
+    "add": "添加端口",
+    "remove": "移除端口 {{port}}",
+    "useOf": "端口 {{port}} 的用途"
+  },
+  "use": {
+    "none": "未指定",
+    "client": "客户端",
+    "http": "HTTP",
+    "https": "HTTPS",
+    "rpc": "RPC",
+    "sql": "SQL",
+    "query": "查询",
+    "management": "管理",
+    "admin": "管理后台",
+    "api": "API",
+    "rest": "REST",
+    "heartbeat": "心跳",
+    "raft": "集群复制",
+    "interserver": "节点间通信",
+    "broker": "消息代理",
+    "data": "数据",
+    "scheduler": "调度",
+    "shuffle": "数据交换",
+    "brpc": "bRPC",
+    "edit_log": "编辑日志",
+    "mysql": "MySQL 协议",
+    "postgresql": "PostgreSQL 协议"
+  },
+  "roles": {
+    "display": "角色 {{role}} 的显示名",
+    "key": "角色标识",
+    "requiredPort": "识别端口 {{port}}",
+    "requiredPortTip": "同一个程序跑多种角色时，监听这个端口的才算这个角色。",
+    "newKey": "新角色标识",
+    "newPort": "识别端口（可选）",
+    "add": "添加角色",
+    "remove": "移除角色 {{role}}"
+  },
+  "trait": {
+    "proxy": "代理",
+    "proxyTip": "调用经过它转发：调用它的端口，等于调用它后面的服务。",
+    "service_entry": "服务入口",
+    "service_entryTip": "在容器里可以代表应用进程本身，比如应用自带的网关。"
+  },
+  "footer": {
+    "discard": "放弃修改",
+    "save": "保存",
+    "create": "创建",
+    "changes_one": "{{count}} 处修改",
+    "changes_other": "{{count}} 处修改"
+  },
+  "try": {
+    "title": "试一下",
+    "process": "进程名",
+    "mainClass": "Java 主类或 jar",
+    "image": "镜像",
+    "ports": "端口",
+    "none": "识别不出是什么",
+    "unknownFamily": "某个组件",
+    "matched": "命中",
+    "needKey": "先填好组件标识再试。",
+    "needName": "先填好档案名称再试。",
+    "other": "{{family}}（{{hit}}）",
+    "separator": "、",
+    "as": {
+      "collector": "{{family}} 的采集器",
+      "tool": "{{family}} 的工具",
+      "unidentified": "像是 {{family}}，证据还不够"
+    }
+  },
+  "identity": {
+    "label": "按容器标签",
+    "process": "按进程",
+    "image": "按镜像",
+    "exporter": "按采集器"
+  },
+  "hit": {
+    "process": "进程名",
+    "weak_process": "进程名",
+    "process_with_suffix": "进程名",
+    "main_class": "主类",
+    "image": "镜像",
+    "port": "端口",
+    "alias": "别名",
+    "label": "容器标签"
+  },
+  "ambiguous": {
+    "family": "还有别的组件也命中了特征，识别结果可能不稳",
+    "role": "判断不出是 {{family}} 的哪个角色",
+    "label_role": "容器标签里写的角色不存在"
+  },
+  "node": {
+    "why": "为什么识别成这个",
+    "createShort": "新建规则",
+    "createFor": "为 {{process}} 新建组件规则"
+  },
+  "profiles": {
+    "title": "厂商档案",
+    "drawerTitle": "厂商档案",
+    "new": "新建档案",
+    "search": "搜索厂商、sysObjectID 或关键字",
+    "failed": "厂商档案读取失败",
+    "empty": "没有匹配的档案",
+    "colVendor": "厂商",
+    "colType": "设备类型",
+    "colMatch": "匹配条件",
+    "colSource": "来源",
+    "noMatch": "只作为父档案",
+    "fallbackRow": "都没匹配上时使用",
+    "extendsShort": "继承 {{name}}"
+  },
+  "profile": {
+    "name": "档案名称",
+    "nameHint": "小写字母、数字和连字符，保存后不能修改",
+    "nameTaken": "已经有同名的档案",
+    "extends": "继承自",
+    "match": "匹配条件",
+    "genericMatch": "通用档案不设匹配条件，其他档案都没匹配上的设备用它。",
+    "oid": "sysObjectID 前缀",
+    "descr": "sysDescr 关键字",
+    "device": "设备类型",
+    "kind": "设备种类",
+    "defaultSubtype": "默认类型",
+    "subtypeRules": "按描述判断",
+    "keywordsOf": "判为{{subtype}}的关键字",
+    "addRule": "添加类型",
+    "add": "添加",
+    "tables": "采集的表",
+    "collect": "采集{{table}}",
+    "offBelow": "服务器文件里已停用，不能在界面中重新启用",
+    "tableOnShort": "采集中",
+    "tableOffShort": "已停用",
+    "tableOff": "停用了{{table}}",
+    "tableOn": "重新采集{{table}}",
+    "colMeaning": "含义",
+    "colConvert": "换算",
+    "oidOf": "{{column}}的 OID",
+    "was": "原为 {{oid}}，点击还原",
+    "enumHere": "按{{name}}取值映射",
+    "enumTitle": "{{name}}取值映射",
+    "enumValue": "设备返回值",
+    "enumMeaning": "含义",
+    "enumOf": "{{table}} · {{name}} 取值 {{value}}",
+    "columns_one": "{{count}} 列",
+    "columns_other": "{{count}} 列",
+    "changedCount_one": "改了 {{count}} 处",
+    "changedCount_other": "改了 {{count}} 处"
+  },
+  "profileTry": {
+    "fallback": "没有档案匹配",
+    "byBridge": "按桥接表判断",
+    "oid": "命中前缀",
+    "descr": "命中关键字",
+    "subtypeBy": "类型依据",
+    "by": {
+      "keyword": "描述里有「{{word}}」",
+      "default": "档案的默认类型",
+      "fallback": "描述里有「{{word}}」，交给桥接表判断"
+    },
+    "alsoMatched": "也匹配：{{names}}，按优先顺序选了上面这份"
+  },
+  "deviceKind": {
+    "network": "网络设备",
+    "host": "主机"
+  },
+  "subtype": {
+    "none": "未指定",
+    "byBridge": "按桥接表判断",
+    "fallback": "交给桥接表判断",
+    "firewall": "防火墙",
+    "ap": "无线接入点",
+    "switch": "交换机",
+    "l3-switch": "三层交换机",
+    "router": "路由器"
+  },
+  "table": {
+    "interfaces": {
+      "name": "接口表",
+      "columns": {
+        "descr": "接口描述",
+        "type": "接口类型",
+        "speed": "速率",
+        "phys_address": "MAC 地址",
+        "oper_status": "运行状态",
+        "name": "接口名",
+        "high_speed": "高速速率",
+        "alias": "接口别名"
+      },
+      "enums": {
+        "oper_status": "运行状态",
+        "up": "已连通"
+      }
+    },
+    "addresses": {
+      "name": "IP 地址表",
+      "columns": {
+        "if_index": "所在接口"
+      }
+    },
+    "lldp": {
+      "name": "LLDP 邻居",
+      "columns": {
+        "loc_chassis_id_subtype": "本机标识类型",
+        "loc_chassis_id": "本机标识",
+        "loc_port_id_subtype": "本端口标识类型",
+        "loc_port_id": "本端口标识",
+        "loc_port_desc": "本端口描述",
+        "rem_chassis_id_subtype": "邻居标识类型",
+        "rem_chassis_id": "邻居标识",
+        "rem_port_id_subtype": "邻居端口标识类型",
+        "rem_port_id": "邻居端口标识",
+        "rem_port_desc": "邻居端口描述",
+        "rem_sys_name": "邻居名称",
+        "rem_sys_desc": "邻居描述",
+        "rem_man_addr_if_subtype": "邻居管理地址"
+      },
+      "enums": {
+        "chassis_id_subtype": "设备标识类型",
+        "port_id_subtype": "端口标识类型",
+        "chassis": "机箱",
+        "ifalias": "接口别名",
+        "port": "端口",
+        "mac": "MAC 地址",
+        "ip": "IP 地址",
+        "ifname": "接口名",
+        "local": "本地编号",
+        "agent": "代理编号"
+      }
+    },
+    "cdp": {
+      "name": "CDP 邻居",
+      "columns": {
+        "device_id": "邻居名称",
+        "device_port": "邻居端口",
+        "platform": "邻居型号",
+        "address_type": "地址类型",
+        "address": "邻居地址"
+      },
+      "enums": {
+        "address_type": "地址类型",
+        "ipv4": "IPv4",
+        "ipv6": "IPv6"
+      }
+    },
+    "bridge": {
+      "name": "桥接端口",
+      "columns": {
+        "port_if_index": "端口对应接口"
+      }
+    },
+    "fdb": {
+      "name": "MAC 转发表",
+      "columns": {
+        "dot1q_port": "端口（分 VLAN）",
+        "dot1q_status": "状态（分 VLAN）",
+        "dot1d_port": "端口",
+        "dot1d_status": "状态"
+      },
+      "enums": {
+        "status": "条目状态",
+        "learned": "学习到的主机"
+      }
+    },
+    "arp": {
+      "name": "ARP 表",
+      "columns": {
+        "phys_address": "MAC 地址"
+      }
+    }
+  }
+}
