@@ -7,6 +7,9 @@ database:
 security:
   # 与同目录 compose.env 的 ALERT_WEBHOOK_TOKEN 一致。
   alert_webhook_token: picus-dev-webhook
+# 开发环境的目录写入现有数据卷。
+catalog:
+  dir: /data/catalog.d
 datasources:
   grafana:
     public_url: http://127.0.0.1:5281

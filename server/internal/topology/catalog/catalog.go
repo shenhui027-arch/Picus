@@ -108,12 +108,23 @@ func init() {
 		panic(err)
 	}
 	active.Store(c)
-	filecatalog.Register(filecatalog.Domain{Name: "拓扑组件", Dir: SiteDir, Build: build})
+	filecatalog.Register(filecatalog.Domain{
+		Name: "拓扑组件", Dir: SiteDir, Build: build, Key: filecatalog.KeyField("family"),
+		Builtin: builtinDocs, Effective: effectiveDocs, Apply: filecatalog.Hot,
+	})
 }
 
 // build reads the site additions under root/components onto the built-in catalog; activating it
 // makes the result the one discovery and the API use.
 func build(root string) (func(), error) {
+	c, err := buildCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	return func() { Use(c) }, nil
+}
+
+func buildCatalog(root string) (*Catalog, error) {
 	c, err := Builtin()
 	if err != nil {
 		return nil, err
@@ -137,8 +148,26 @@ func build(root string) (func(), error) {
 			return nil, err
 		}
 	}
-	return func() { Use(c) }, nil
+	return c, nil
 }
+
+func builtinDocs() ([]filecatalog.Doc, error) {
+	files, err := BuiltinFiles()
+	if err != nil {
+		return nil, err
+	}
+	return filecatalog.FileDocs(files, familyKey)
+}
+
+func effectiveDocs(root string) ([]filecatalog.Doc, error) {
+	c, err := buildCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	return filecatalog.ValueDocs(c.families, familyKey)
+}
+
+func familyKey(f Family) string { return f.Family }
 
 // Active returns the catalog in use: the built-in one, with the site additions once activated.
 func Active() *Catalog {
@@ -200,7 +229,7 @@ func Merge(base *Catalog, items []filecatalog.Item[Family]) (*Catalog, error) {
 	for _, f := range base.families {
 		owners = append(owners, familyClaims(f, nil, location{})...)
 	}
-	families, err := filecatalog.Merge(base.families, site, func(f Family) string { return f.Family },
+	families, err := filecatalog.Merge(base.families, site, familyKey,
 		func(current, add Family, exists bool, i int) (Family, error) {
 			at := siteLocation(i)
 			if add.Relations != nil {

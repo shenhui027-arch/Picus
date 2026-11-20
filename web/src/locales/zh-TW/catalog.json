@@ -1,0 +1,111 @@
+{
+  "source": {
+    "builtin": "系統預設",
+    "file": "伺服器檔案",
+    "ui": "介面修改",
+    "builtinHint": "使用系統預設設定",
+    "fileHint": "來自伺服器上的配置檔案",
+    "uiHint": "你在介面中修改過"
+  },
+  "applied": {
+    "hot": "已生效",
+    "next_dispatch": "下次檢查時生效",
+    "next_walk": "下次發現時生效",
+    "restart": "重啟平台後生效"
+  },
+  "saved": "已儲存",
+  "cancel": "取消",
+  "note": {
+    "label": "變更說明",
+    "placeholder": "變更說明（可選）"
+  },
+  "save": {
+    "title": "儲存修改",
+    "confirm": "儲存"
+  },
+  "restore": {
+    "title": {
+      "file": "恢復為伺服器檔案中的設定",
+      "builtin": "恢復預設",
+      "none": "刪除"
+    },
+    "confirm": {
+      "file": "恢復",
+      "builtin": "恢復預設",
+      "none": "刪除"
+    },
+    "done": {
+      "file": "已恢復為伺服器檔案中的設定",
+      "builtin": "已恢復預設",
+      "none": "已刪除"
+    },
+    "deleteConsequence": "這一項只在介面中存在，刪除後不再生效；可在版本歷史裡找回。"
+  },
+  "rollback": {
+    "action": "回滾到此版本",
+    "title": "回滾到 v{{version}}",
+    "confirm": "回滾",
+    "done": "已回滾到 v{{version}}"
+  },
+  "history": {
+    "title": "版本歷史",
+    "empty": "還沒有修改記錄",
+    "current": "當前",
+    "compare": "v{{from}} 與 v{{to}} 的差別",
+    "clear": "取消對比",
+    "pick": "選擇 v{{version}} 對比"
+  },
+  "op": {
+    "create": "新建",
+    "update": "修改",
+    "delete": "刪除",
+    "restore": "恢復",
+    "rollback": "回滾",
+    "file_change": "檔案變更",
+    "import": "升級匯入"
+  },
+  "actor": {
+    "file": "伺服器檔案",
+    "upgrade": "升級匯入",
+    "system": "系統"
+  },
+  "change": {
+    "none": "沒有變化",
+    "more": "還有 {{count}} 項",
+    "added": "新增",
+    "removed": "移除",
+    "to": "改為"
+  },
+  "value": {
+    "none": "無",
+    "on": "開",
+    "off": "關",
+    "separator": "、",
+    "inherited": "預設"
+  },
+  "file": {
+    "title": "檢視配置檔案",
+    "effective": "當前生效"
+  },
+  "menu": {
+    "more": "更多"
+  },
+  "try": {
+    "title": "試一下",
+    "run": "執行"
+  },
+  "errors": {
+    "invalid": "有設定不正確，請檢查標出的項",
+    "conflict": "已有人修改過這一項，請重新整理後再改",
+    "not_editable": "這一類設定不能在介面中修改",
+    "key_mismatch": "名稱與要修改的項不一致",
+    "nothing_to_restore": "這一項沒有介面中的修改，無需恢復",
+    "try_unsupported": "這一類設定還不支援試一下",
+    "not_found": "沒有找到這一項",
+    "entry_not_found": "沒有找到這一項",
+    "version_not_found": "沒有找到這個版本",
+    "invalid_input": "提交的內容不完整",
+    "publish_failed": "儲存後沒能生效，已撤回",
+    "internal": "處理失敗，請稍後重試"
+  }
+}

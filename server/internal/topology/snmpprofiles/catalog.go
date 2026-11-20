@@ -127,21 +127,50 @@ func init() {
 		panic("snmpprofiles: " + err.Error())
 	}
 	current.Store(c)
-	catalog.Register(catalog.Domain{Name: "SNMP 厂商档案", Dir: Dir, Build: func(root string) (func(), error) {
-		files, err := Builtin()
-		if err != nil {
-			return nil, err
-		}
-		var site []catalog.Item[snmpprofile.Profile]
-		if root != "" {
-			if site, err = catalog.LoadSite[snmpprofile.Profile](root, Dir); err != nil {
+	key := catalog.KeyField("name")
+	catalog.Register(catalog.Domain{
+		Name: "SNMP 厂商档案", Dir: Dir, Key: key, Apply: catalog.NextWalk,
+		Build: func(root string) (func(), error) {
+			c, err := buildSite(root)
+			if err != nil {
 				return nil, err
 			}
-		}
-		c, err := Build(files, site)
-		if err != nil {
+			return func() { current.Store(c) }, nil
+		},
+		Builtin: func() ([]catalog.Doc, error) {
+			files, err := catalog.BuiltinDocs(builtinFS, "*.yaml", key)
+			if err != nil {
+				return nil, err
+			}
+			generic, err := catalog.ValueDocs([]snmpprofile.Profile{snmpprofile.GenericProfile()}, profileKey)
+			if err != nil {
+				return nil, err
+			}
+			generic[0].File = snmpprofile.GenericName
+			return append(generic, files...), nil
+		},
+		Effective: func(root string) ([]catalog.Doc, error) {
+			c, err := buildSite(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs(c.profiles, profileKey)
+		},
+	})
+}
+
+func profileKey(p snmpprofile.Profile) string { return p.Name }
+
+func buildSite(root string) (*Catalog, error) {
+	files, err := Builtin()
+	if err != nil {
+		return nil, err
+	}
+	var site []catalog.Item[snmpprofile.Profile]
+	if root != "" {
+		if site, err = catalog.LoadSite[snmpprofile.Profile](root, Dir); err != nil {
 			return nil, err
 		}
-		return func() { current.Store(c) }, nil
-	}})
+	}
+	return Build(files, site)
 }

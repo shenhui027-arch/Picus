@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"picus/internal/catalog"
 )
 
@@ -12,17 +14,18 @@ import (
 // are off. There is no built-in file: the built-in rules are code above, on unless the site says.
 
 const siteDir = "redaction"
+const settingsKey = "_settings"
 
 // SiteEntry is one entry of catalog.d/redaction/: a pattern of one's own (Name and Pattern, with
 // optional Samples), or a setting of the built-in rules (Builtin, Disable), never both.
 type SiteEntry struct {
-	Name    string       `yaml:"name"`
-	Pattern string       `yaml:"pattern"`
-	Samples []SiteSample `yaml:"samples"`
+	Name    string       `yaml:"name,omitempty"`
+	Pattern string       `yaml:"pattern,omitempty"`
+	Samples []SiteSample `yaml:"samples,omitempty"`
 	// Builtin false turns every built-in rule off; the last file that sets it decides.
-	Builtin *bool `yaml:"builtin"`
+	Builtin *bool `yaml:"builtin,omitempty"`
 	// Disable turns these built-in rules off; the lists of every file add up.
-	Disable []string `yaml:"disable"`
+	Disable []string `yaml:"disable,omitempty"`
 }
 
 // SiteSample is a text and what the configured redactor must make of it.
@@ -32,24 +35,62 @@ type SiteSample struct {
 }
 
 func init() {
-	catalog.Register(catalog.Domain{Name: "脱敏规则", Dir: siteDir, Build: buildSite})
+	catalog.Register(catalog.Domain{
+		Name: "脱敏规则", Dir: siteDir, Build: buildSite, Key: siteKey, Apply: catalog.Hot,
+		Builtin: func() ([]catalog.Doc, error) {
+			enabled := true
+			return catalog.ValueDocs([]SiteEntry{{Builtin: &enabled}}, siteEntryKey)
+		},
+		Effective: func(root string) ([]catalog.Doc, error) {
+			_, entries, err := resolveSite(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs(entries, siteEntryKey)
+		},
+	})
+}
+
+func siteKey(entry map[string]yaml.Node) (string, error) {
+	_, hasName := entry["name"]
+	_, hasPattern := entry["pattern"]
+	_, hasBuiltin := entry["builtin"]
+	_, hasDisable := entry["disable"]
+	if !hasName && !hasPattern && (hasBuiltin || hasDisable) {
+		return settingsKey, nil
+	}
+	key, err := catalog.KeyField("name")(entry)
+	if key == settingsKey {
+		return "", catalog.FieldError{Path: "$.name", Message: "_settings 是内置规则设置的保留名"}
+	}
+	return key, err
+}
+
+func siteEntryKey(e SiteEntry) string {
+	if e.Name == "" {
+		return settingsKey
+	}
+	return e.Name
 }
 
 func buildSite(root string) (func(), error) {
-	items, err := catalog.LoadSite[SiteEntry](root, siteDir)
-	if err != nil {
-		return nil, err
-	}
-	r, err := siteRedactor(items)
+	r, _, err := resolveSite(root)
 	if err != nil {
 		return nil, err
 	}
 	return func() { SetDefault(r) }, nil
 }
 
-// siteRedactor builds the redactor the site entries describe, in file order: a pattern overrides
-// an earlier one of the same name, and the samples are checked with the redactor built.
-func siteRedactor(items []catalog.Item[SiteEntry]) (*Redactor, error) {
+func resolveSite(root string) (*Redactor, []SiteEntry, error) {
+	items, err := catalog.LoadSite[SiteEntry](root, siteDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return resolveRedactor(items)
+}
+
+// resolveRedactor applies site entries in file order and checks samples against the result.
+func resolveRedactor(items []catalog.Item[SiteEntry]) (*Redactor, []SiteEntry, error) {
 	var issues catalog.Errors
 	known := BuiltinRules()
 	cfg := Config{Builtin: true}
@@ -84,6 +125,9 @@ func siteRedactor(items []catalog.Item[SiteEntry]) (*Redactor, error) {
 		if strings.TrimSpace(e.Name) == "" {
 			issues.Add(item.Error("name", "不能为空"))
 			ok = false
+		} else if e.Name == settingsKey {
+			issues.Add(item.Error("name", "_settings 是内置规则设置的保留名"))
+			ok = false
 		} else if slices.Contains(known, e.Name) {
 			issues.Add(item.Error("name", "%q 是内置规则的名字；要替换内置规则，先在 disable 里停用它，再起个别的名字", e.Name))
 			ok = false
@@ -103,7 +147,7 @@ func siteRedactor(items []catalog.Item[SiteEntry]) (*Redactor, error) {
 		}
 	}
 	if err := issues.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A later pattern of the same name takes the place of the earlier one.
 	patterns, _ = catalog.Merge(nil, patterns, func(i catalog.Item[SiteEntry]) string { return i.Value.Name },
@@ -116,7 +160,7 @@ func siteRedactor(items []catalog.Item[SiteEntry]) (*Redactor, error) {
 	}
 	r, err := New(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, p := range patterns {
 		for i, s := range p.Value.Samples {
@@ -126,7 +170,7 @@ func siteRedactor(items []catalog.Item[SiteEntry]) (*Redactor, error) {
 		}
 	}
 	if err := issues.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return r, nil
+	return r, append([]SiteEntry{{Builtin: &cfg.Builtin, Disable: cfg.Disabled}}, catalog.Values(patterns)...), nil
 }

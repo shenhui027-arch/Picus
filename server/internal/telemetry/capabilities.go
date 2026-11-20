@@ -97,10 +97,11 @@ type capabilityState struct {
 	kick chan struct{}
 }
 
-// keyedCapabilities is a probe result with the identity of the source it was probed from.
+// keyedCapabilities is a probe result for a specific source and dialect catalog.
 type keyedCapabilities struct {
-	key  string
-	caps Capabilities
+	key       string
+	directory *dialectCatalog
+	caps      Capabilities
 }
 
 // UseDevices supplies the devices to bind. Call it before starting the probe.
@@ -172,7 +173,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		sum := sha256.Sum256([]byte(base.URL + "\x00" + base.AuthHeader))
 		return hex.EncodeToString(sum[:])
 	}
-	if last := state.last.Load(); !refresh && last != nil && last.key == sourceKey(m.source(prometheusSource.name)) {
+	if last := state.last.Load(); !refresh && last != nil && last.key == sourceKey(m.source(prometheusSource.name)) && last.directory == activeDialects.Load() {
 		return last.caps, true
 	}
 	state.mu.Lock()
@@ -180,8 +181,9 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 
 	base := m.source(prometheusSource.name)
 	key := sourceKey(base)
+	directory := activeDialects.Load()
 	last := state.last.Load()
-	sameSource := last != nil && last.key == key
+	sameSource := last != nil && last.key == key && last.directory == directory
 	if !refresh && sameSource {
 		return last.caps, ctx.Err() == nil
 	}
@@ -204,7 +206,6 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	probeModule := *m
 	probeModule.source = func(string) config.Component { return base }
 	prom, _, err := probeModule.promAPI()
-	directory := activeDialects.Load()
 
 	present := make(map[string]bool)
 	if err == nil {
@@ -247,8 +248,9 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	current := m.source(prometheusSource.name)
 	currentKey := sourceKey(current)
 	complete := ctx.Err() == nil
-	if currentKey != key {
-		if latest := state.last.Load(); latest != nil && latest.key == currentKey {
+	currentDirectory := activeDialects.Load()
+	if currentKey != key || currentDirectory != directory {
+		if latest := state.last.Load(); latest != nil && latest.key == currentKey && latest.directory == currentDirectory {
 			return latest.caps, complete
 		}
 		out = Capabilities{
@@ -270,7 +272,7 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 			return out, false
 		}
 	}
-	state.last.Store(&keyedCapabilities{key: key, caps: out})
+	state.last.Store(&keyedCapabilities{key: key, directory: directory, caps: out})
 	return out, complete
 }
 

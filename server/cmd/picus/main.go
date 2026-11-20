@@ -25,6 +25,7 @@ import (
 	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/catalog"
+	"picus/internal/catalogedit"
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/devices"
@@ -99,7 +100,6 @@ func run(log *slog.Logger, path string) error {
 	for _, w := range warnings {
 		log.Warn("site catalog", "warning", w.Error())
 	}
-	log.Info("redaction rules", "rules", redact.Default().Rules())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -108,6 +108,33 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	defer pool.Close()
+
+	catalogModule := catalogedit.New(pool, cfg.Catalog.Dir, log)
+	for _, d := range catalog.Domains() {
+		rebuilt := 0
+		if d.Key != nil {
+			count, err := catalogModule.Heal(ctx, d.Dir)
+			rebuilt = count
+			if err != nil {
+				log.Warn("catalog self-heal failed", "category", d.Dir, "error", err)
+			}
+			if _, err := catalogModule.Scan(ctx, d.Dir); err != nil {
+				log.Warn("catalog scan failed", "category", d.Dir, "error", err)
+			}
+		}
+		if rebuilt > 0 {
+			warnings, err := catalog.Reload(cfg.Catalog.Dir, d.Dir)
+			for _, w := range warnings {
+				log.Warn("site catalog", "category", d.Dir, "warning", w.Error())
+			}
+			if err != nil {
+				log.Warn("catalog reload failed after self-heal", "category", d.Dir, "error", err)
+			}
+		} else if err := d.PublishActive(ctx); err != nil {
+			log.Warn("catalog publish at startup failed", "category", d.Dir, "error", err)
+		}
+	}
+	log.Info("redaction rules", "rules", redact.Default().Rules())
 
 	authService := auth.NewService(pool)
 	if err := authService.Bootstrap(ctx, cfg.Security.InitialAdminPassword); err != nil {
@@ -346,6 +373,7 @@ func run(log *slog.Logger, path string) error {
 		homeModule,
 		assets.New(topologyModule, incidentService, homeModule, log),
 		alertRulesModule,
+		catalogModule,
 		restartsModule,
 		hostsecModule,
 	}

@@ -4,33 +4,90 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"picus/internal/catalog"
 )
 
 func init() {
-	catalog.Register(catalog.Domain{Name: "主机检查", Dir: "host-checks", Build: func(root string) (func(), error) {
-		items, err := catalog.LoadSite[Check](root, "host-checks")
-		if err != nil {
-			return nil, err
+	checkKey := catalog.KeyField("id")
+	catalog.Register(catalog.Domain{
+		Name: "主机检查", Dir: "host-checks", Key: checkKey, Apply: catalog.NextDispatch,
+		Builtin:   func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(embedFS, checksPattern, checkKey) },
+		Effective: effectiveChecks,
+		Build: func(root string) (func(), error) {
+			c, err := buildChecks(root)
+			if err != nil {
+				return nil, err
+			}
+			return func() { activeChecks.Store(c) }, c.warnings.Err()
+		},
+	})
+	key := catalog.KeyField("platform")
+	catalog.Register(catalog.Domain{
+		Name: "操作系统停止支持日期", Dir: "os-eol", Apply: catalog.Hot,
+		Key: func(entry map[string]yaml.Node) (string, error) {
+			id, err := key(entry)
+			return strings.ToLower(id), err
+		},
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(embedFS, "os_eol.yaml", key) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			c, err := buildEOL(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs(c.eol.platforms, func(p EOLPlatform) string { return p.Platform })
+		},
+		Build: func(root string) (func(), error) {
+			c, err := buildEOL(root)
+			if err != nil {
+				return nil, err
+			}
+			return func() { activeEOL.Store(&c.eol) }, nil
+		},
+	})
+}
+
+func buildChecks(root string) (*Catalog, error) {
+	items, err := catalog.LoadSite[Check](root, "host-checks")
+	if err != nil {
+		return nil, err
+	}
+	return Build(items, nil)
+}
+
+func buildEOL(root string) (*Catalog, error) {
+	items, err := catalog.LoadSite[EOLPlatform](root, "os-eol")
+	if err != nil {
+		return nil, err
+	}
+	return Build(nil, items)
+}
+
+func effectiveChecks(root string) ([]catalog.Doc, error) {
+	c, err := buildChecks(root)
+	if err != nil {
+		return nil, err
+	}
+	files, err := catalog.Load[Check](embedFS, checksPattern)
+	if err != nil {
+		return nil, err
+	}
+	values := make([]Check, 0, len(files))
+	for _, file := range files {
+		e := file.Value
+		r := c.byID[e.ID]
+		e.Enabled, e.Level, e.Levels = &r.Enabled, r.Level, r.Levels
+		for _, param := range r.Params {
+			p := e.Params[param.Name]
+			p.Value = param.Value
+			e.Params[param.Name] = p
 		}
-		c, err := Build(items, nil)
-		if err != nil {
-			return nil, err
-		}
-		return func() { activeChecks.Store(c) }, c.warnings.Err()
-	}})
-	catalog.Register(catalog.Domain{Name: "操作系统停止支持日期", Dir: "os-eol", Build: func(root string) (func(), error) {
-		items, err := catalog.LoadSite[EOLPlatform](root, "os-eol")
-		if err != nil {
-			return nil, err
-		}
-		c, err := Build(nil, items)
-		if err != nil {
-			return nil, err
-		}
-		return func() { activeEOL.Store(&c.eol) }, nil
-	}})
+		values = append(values, e)
+	}
+	return catalog.ValueDocs(values, func(c Check) string { return c.ID })
 }
 
 // Build applies site overrides in order, with later entries taking precedence field by field.

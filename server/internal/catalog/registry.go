@@ -1,11 +1,14 @@
 package catalog
 
 import (
-	"errors"
+	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
+
+	"gopkg.in/yaml.v3"
 )
 
 // DefaultDir is where the platform container finds the site catalog directory (catalog.d).
@@ -21,7 +24,23 @@ type Domain struct {
 	// Build may return an activate function with a Warning or Errors containing only warnings.
 	// Any other error prevents activation.
 	Build func(root string) (activate func(), err error)
+
+	Key       func(entry map[string]yaml.Node) (string, error)
+	Builtin   func() ([]Doc, error)
+	Effective func(root string) ([]Doc, error)
+	Apply     ApplyMode
+	Publish   func(ctx context.Context) error
+	Try       func(root string, input json.RawMessage) (any, error)
 }
+
+type ApplyMode string
+
+const (
+	Hot          ApplyMode = "hot"
+	NextDispatch ApplyMode = "next_dispatch"
+	NextWalk     ApplyMode = "next_walk"
+	Restart      ApplyMode = "restart"
+)
 
 var (
 	registryMu sync.Mutex
@@ -32,7 +51,7 @@ var (
 func Register(d Domain) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
-	if d.Name == "" || d.Dir == "" || d.Build == nil || strings.ContainsAny(d.Dir, `/\`) {
+	if d.Name == "" || d.Dir == "" || d.Build == nil || d.Dir == "." || d.Dir == ".." || strings.ContainsAny(d.Dir, `/\`) {
 		panic(fmt.Sprintf("catalog: invalid domain %+v", d))
 	}
 	for _, r := range registry {
@@ -52,6 +71,18 @@ func Domains() []Domain {
 	return out
 }
 
+// Lookup finds a registered domain by its directory.
+func Lookup(dir string) (Domain, bool) {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	for _, d := range registry {
+		if d.Dir == dir {
+			return d, true
+		}
+	}
+	return Domain{}, false
+}
+
 // Check builds every domain against the site root and returns every error found, each prefixed
 // with its domain. Nothing is activated.
 func Check(root string) error {
@@ -61,7 +92,7 @@ func Check(root string) error {
 
 // CheckWithWarnings is Check that also returns the warnings, which do not make the directory invalid.
 func CheckWithWarnings(root string) (warnings Errors, err error) {
-	_, warnings, err = build(root)
+	_, warnings, err = build(root, Domains())
 	return warnings, err
 }
 
@@ -73,46 +104,47 @@ func Activate(root string) error {
 
 // ActivateWithWarnings is Activate that also returns the warnings found while building the catalogs.
 func ActivateWithWarnings(root string) (warnings Errors, err error) {
-	activates, warnings, err := build(root)
+	domains := Domains()
+	for _, d := range domains {
+		unlock := Lock(d.Dir)
+		defer unlock()
+	}
+	activations, warnings, err := build(root, domains)
 	if err != nil {
 		return warnings, err
 	}
-	for _, activate := range activates {
-		activate()
+	for _, a := range activations {
+		if a.activate != nil {
+			a.activate()
+		}
+	}
+	for _, a := range activations {
+		Activated(a.dir, a.activate, a.warnings)
 	}
 	return warnings, nil
 }
 
-func build(root string) (activates []func(), warnings Errors, err error) {
+type activation struct {
+	dir      string
+	activate func()
+	warnings Errors
+}
+
+func build(root string, domains []Domain) (activations []activation, warnings Errors, err error) {
 	var issues Errors
-	for _, d := range Domains() {
+	for _, d := range domains {
 		activate, err := d.Build(root)
-		if err != nil {
-			// One line per problem, each naming its domain.
-			var list Errors
-			if _, warned := err.(Warning); warned || !errors.As(err, &list) {
-				list = Errors{err}
-			}
-			before := len(issues)
-			for _, e := range list {
-				prefixed := fmt.Errorf("%s（%s/）：%w", d.Name, d.Dir, e)
-				var w Warning
-				if errors.As(e, &w) {
-					warnings.Add(prefixed)
-				} else {
-					issues.Add(prefixed)
-				}
-			}
-			if len(issues) != before {
-				continue
-			}
+		problems, notices := SplitIssues(err)
+		for _, notice := range notices {
+			warnings.Add(fmt.Errorf("%s（%s/）：%w", d.Name, d.Dir, notice))
 		}
-		if activate != nil {
-			activates = append(activates, activate)
+		for _, problem := range problems {
+			issues.Add(fmt.Errorf("%s（%s/）：%w", d.Name, d.Dir, problem))
 		}
+		activations = append(activations, activation{dir: d.Dir, activate: activate, warnings: notices})
 	}
 	if err := issues.Err(); err != nil {
 		return nil, warnings, err
 	}
-	return activates, warnings, nil
+	return activations, warnings, nil
 }

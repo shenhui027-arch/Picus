@@ -18,6 +18,7 @@ services:
     volumes:
       # The directory holding application.yaml; install.sh mounts a private copy here instead (compose.release.yaml).
       - ./config/dev:/etc/picus:ro
+      # The development catalog also lives here (catalog.dir in config/dev/application.yaml).
       - picus-data:/data
       # Custom alert rules: written into the shared volume, then Prometheus is asked to reload.
       - prometheus-rules:/rules

@@ -1,0 +1,111 @@
+{
+  "source": {
+    "builtin": "Default",
+    "file": "Server file",
+    "ui": "Edited here",
+    "builtinHint": "The system default",
+    "fileHint": "From a configuration file on the server",
+    "uiHint": "Changed in the console"
+  },
+  "applied": {
+    "hot": "In effect now",
+    "next_dispatch": "Takes effect at the next check",
+    "next_walk": "Takes effect at the next discovery",
+    "restart": "Takes effect after a platform restart"
+  },
+  "saved": "Saved",
+  "cancel": "Cancel",
+  "note": {
+    "label": "Change note",
+    "placeholder": "Change note (optional)"
+  },
+  "save": {
+    "title": "Save changes",
+    "confirm": "Save"
+  },
+  "restore": {
+    "title": {
+      "file": "Restore the server file's setting",
+      "builtin": "Restore default",
+      "none": "Delete"
+    },
+    "confirm": {
+      "file": "Restore",
+      "builtin": "Restore default",
+      "none": "Delete"
+    },
+    "done": {
+      "file": "Restored to the server file's setting",
+      "builtin": "Restored to default",
+      "none": "Deleted"
+    },
+    "deleteConsequence": "This item exists only in the console. Once deleted it no longer applies; the version history keeps it."
+  },
+  "rollback": {
+    "action": "Roll back to this version",
+    "title": "Roll back to v{{version}}",
+    "confirm": "Roll back",
+    "done": "Rolled back to v{{version}}"
+  },
+  "history": {
+    "title": "Version history",
+    "empty": "No changes yet",
+    "current": "Current",
+    "compare": "v{{from}} vs v{{to}}",
+    "clear": "Stop comparing",
+    "pick": "Pick v{{version}} to compare"
+  },
+  "op": {
+    "create": "Created",
+    "update": "Changed",
+    "delete": "Deleted",
+    "restore": "Restored",
+    "rollback": "Rolled back",
+    "file_change": "File changed",
+    "import": "Imported"
+  },
+  "actor": {
+    "file": "Server file",
+    "upgrade": "Upgrade import",
+    "system": "System"
+  },
+  "change": {
+    "none": "No changes",
+    "more": "{{count}} more",
+    "added": "Added",
+    "removed": "Removed",
+    "to": "to"
+  },
+  "value": {
+    "none": "None",
+    "on": "On",
+    "off": "Off",
+    "separator": ", ",
+    "inherited": "default"
+  },
+  "file": {
+    "title": "View config file",
+    "effective": "In effect"
+  },
+  "menu": {
+    "more": "More"
+  },
+  "try": {
+    "title": "Try it",
+    "run": "Run"
+  },
+  "errors": {
+    "invalid": "Some settings are not valid; check the marked fields",
+    "conflict": "Someone changed this in the meantime; refresh and try again",
+    "not_editable": "These settings cannot be changed in the console",
+    "key_mismatch": "The name does not match the item being changed",
+    "nothing_to_restore": "Nothing was changed in the console; there is nothing to restore",
+    "try_unsupported": "Try it is not available for these settings yet",
+    "not_found": "Item not found",
+    "entry_not_found": "Item not found",
+    "version_not_found": "Version not found",
+    "invalid_input": "The request is incomplete",
+    "publish_failed": "Saved settings could not take effect and were reverted",
+    "internal": "Something went wrong; try again later"
+  }
+}

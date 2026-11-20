@@ -79,7 +79,18 @@ func init() {
 		panic(err)
 	}
 	active.Store(s)
-	catalog.Register(catalog.Domain{Name: "调查常驻工具", Dir: SiteDir, Build: build})
+	key := catalog.KeyField("id")
+	catalog.Register(catalog.Domain{
+		Name: "调查常驻工具", Dir: SiteDir, Build: build, Key: key, Apply: catalog.Hot,
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtins, "*.yaml", key) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			s, err := buildSet(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs(s.rules, func(r Rule) string { return r.ID })
+		},
+	})
 }
 
 // Active returns the catalog in use: the built-in one, with the site additions once activated.
@@ -99,12 +110,20 @@ func BuiltinFiles() ([]catalog.File[Rule], error) {
 // build reads the site additions under root/toolsets onto the built-in catalog; activating it
 // makes the result the one investigations use. root "" is the built-in catalog alone.
 func build(root string) (func(), error) {
+	s, err := buildSet(root)
+	if err != nil {
+		return nil, err
+	}
+	return func() { Use(s) }, nil
+}
+
+func buildSet(root string) (*Set, error) {
 	s, err := Builtin()
 	if err != nil {
 		return nil, err
 	}
 	if root == "" {
-		return func() { Use(s) }, nil
+		return s, nil
 	}
 	items, err := catalog.LoadSite[Rule](root, SiteDir)
 	if err != nil {
@@ -144,7 +163,7 @@ func build(root string) (func(), error) {
 	if err := issues.Err(); err != nil {
 		return nil, err
 	}
-	return func() { Use(s) }, nil
+	return s, nil
 }
 
 // loadBuiltin reads, validates and resolves the built-in files; their samples are checked by the tests.

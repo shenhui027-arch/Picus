@@ -84,13 +84,37 @@ func init() {
 		panic(err)
 	}
 	activate()
-	catalog.Register(catalog.Domain{Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects})
+	key := catalog.KeyField("dialect")
+	catalog.Register(catalog.Domain{
+		Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects, Key: key, Apply: catalog.Hot,
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtinDialects, dialectPattern, key) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			c, _, err := resolveDialects(root)
+			if err != nil {
+				return nil, err
+			}
+			values := make([]*Dialect, 0, len(c.byName))
+			for _, name := range slices.Sorted(maps.Keys(c.byName)) {
+				values = append(values, c.byName[name])
+			}
+			return catalog.ValueDocs(values, func(d *Dialect) string { return d.Dialect })
+		},
+	})
 }
 
 func buildDialects(root string) (func(), error) {
-	files, err := catalog.Load[Dialect](builtinDialects, dialectPattern)
+	directory, warnings, err := resolveDialects(root)
 	if err != nil {
 		return nil, err
+	}
+	return func() { activeDialects.Store(directory) }, warnings.Err()
+}
+
+// resolveDialects merges the built-in and site dialects; warnings do not stop it.
+func resolveDialects(root string) (*dialectCatalog, catalog.Errors, error) {
+	files, err := catalog.Load[Dialect](builtinDialects, dialectPattern)
+	if err != nil {
+		return nil, nil, err
 	}
 	documents := make([]dialectDocument, 0, len(files))
 	builtin := make(map[string]bool)
@@ -104,7 +128,7 @@ func buildDialects(root string) (func(), error) {
 	if root != "" {
 		items, err := catalog.LoadSite[Dialect](root, dialectSiteDir)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		additions := make([]dialectDocument, 0, len(items))
 		for i := range items {
@@ -127,15 +151,15 @@ func buildDialects(root string) (func(), error) {
 				return mergeDialect(current, addition)
 			})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	directory, err := compileDialects(documents)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	directory.builtin = builtin
-	return func() { activeDialects.Store(directory) }, warnings.Err()
+	return directory, warnings, nil
 }
 
 func mergeDialect(current, patch dialectDocument) (dialectDocument, error) {

@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -18,6 +17,7 @@ import (
 type Item[T any] struct {
 	File  string // path of the file, as given to LoadSite joined with the file name
 	Index int    // position in a sequence file; -1 for a file that holds a single mapping
+	Layer string // "file" or "ui"
 	Value T
 }
 
@@ -50,37 +50,65 @@ func Values[T any](items []Item[T]) []T {
 	return out
 }
 
-// LoadSite reads the site additions under root/dir: every *.yaml and *.yml file, in file-name order,
-// so a later file overrides an earlier one when the caller merges them in order. A missing directory
-// and a file holding only comments are empty. Parsing is strict like Load: an unknown field is an
-// error carrying the file name and line, and every file's problems are reported together.
-func LoadSite[T any](root, dir string) ([]Item[T], error) {
-	base := filepath.Join(root, dir)
-	entries, err := os.ReadDir(base)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("读取现场目录 %s：%w", base, err)
-	}
-	var names []string
-	for _, e := range entries {
-		name := e.Name()
-		ext := strings.ToLower(filepath.Ext(name))
-		if e.IsDir() || strings.HasPrefix(name, ".") || (ext != ".yaml" && ext != ".yml") {
+// SiteFile is a YAML file path relative to its category.
+type SiteFile struct {
+	Path  string
+	Layer string
+}
+
+// SiteFiles lists site YAML in merge order: top-level files followed by UI files.
+func SiteFiles(root, dir string) ([]SiteFile, error) {
+	var files []SiteFile
+	for _, layer := range []string{"file", "ui"} {
+		sub := ""
+		if layer == "ui" {
+			sub = "ui"
+		}
+		base := filepath.Join(root, dir, sub)
+		entries, err := os.ReadDir(base)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		names = append(names, name)
+		if err != nil {
+			return nil, FieldError{File: base, Path: "$", Message: fmt.Sprintf("读取现场目录：%v", err)}
+		}
+		for _, e := range entries {
+			name := e.Name()
+			ext := strings.ToLower(filepath.Ext(name))
+			if e.IsDir() || strings.HasPrefix(name, ".") || (ext != ".yaml" && ext != ".yml") {
+				continue
+			}
+			files = append(files, SiteFile{Path: filepath.ToSlash(filepath.Join(sub, name)), Layer: layer})
+		}
 	}
-	slices.Sort(names)
+	return files, nil
+}
+
+// LoadSite strictly decodes the site's mappings and lists in merge order.
+func LoadSite[T any](root, dir string) ([]Item[T], error) {
+	files, err := SiteFiles(root, dir)
+	if err != nil {
+		return nil, err
+	}
 	var items []Item[T]
 	var issues Errors
-	for _, name := range names {
-		file := filepath.Join(base, name)
+	d, _ := Lookup(dir)
+	for _, source := range files {
+		file := filepath.Join(root, dir, source.Path)
 		data, err := os.ReadFile(file)
 		if err != nil {
-			issues.Add(fmt.Errorf("%s：%w", file, err))
+			issues.Add(FieldError{File: file, Path: "$", Message: err.Error()})
 			continue
+		}
+		if source.Layer == "ui" {
+			if d.Key == nil {
+				issues.Add(FieldError{File: file, Path: "$", Message: "此类别不支持界面层文件"})
+				continue
+			}
+			if _, err := SiteDocs(d, file, source.Layer, data); err != nil {
+				issues.Add(err)
+				continue
+			}
 		}
 		values, list, err := decodeSite[T](data)
 		if err != nil {
@@ -92,7 +120,7 @@ func LoadSite[T any](root, dir string) ([]Item[T], error) {
 			if list {
 				index = i
 			}
-			items = append(items, Item[T]{File: file, Index: index, Value: v})
+			items = append(items, Item[T]{File: file, Index: index, Layer: source.Layer, Value: v})
 		}
 	}
 	if err := issues.Err(); err != nil {
@@ -101,8 +129,8 @@ func LoadSite[T any](root, dir string) ([]Item[T], error) {
 	return items, nil
 }
 
-// decodeSite decodes one document that is either a mapping (one entry) or a sequence of entries.
-func decodeSite[T any](data []byte) (values []T, list bool, err error) {
+// siteNodes reads one mapping or a sequence, allowing empty top-level site files.
+func siteNodes(data []byte) (nodes []*yaml.Node, list bool, err error) {
 	var node yaml.Node
 	probe := yaml.NewDecoder(bytes.NewReader(data))
 	if err := probe.Decode(&node); err != nil {
@@ -120,24 +148,35 @@ func decodeSite[T any](data []byte) (values []T, list bool, err error) {
 	if len(node.Content) == 0 {
 		return nil, false, nil
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	switch node.Content[0].Kind {
+	value := node.Content[0]
+	switch value.Kind {
 	case yaml.SequenceNode:
-		if err := dec.Decode(&values); err != nil {
-			return nil, true, err
-		}
-		return values, true, nil
+		return value.Content, true, nil
 	case yaml.MappingNode:
-		var value T
-		if err := dec.Decode(&value); err != nil {
-			return nil, false, err
-		}
-		return []T{value}, false, nil
+		return []*yaml.Node{value}, false, nil
 	case yaml.ScalarNode:
-		if node.Content[0].Tag == "!!null" {
+		if value.Tag == "!!null" {
 			return nil, false, nil
 		}
 	}
-	return nil, false, fmt.Errorf("第 %d 行：应为一项（映射）或多项（列表）", node.Content[0].Line)
+	return nil, false, fmt.Errorf("第 %d 行：应为一项（映射）或多项（列表）", value.Line)
+}
+
+// decodeSite decodes one document that is either a mapping or a sequence of entries.
+func decodeSite[T any](data []byte) (values []T, list bool, err error) {
+	nodes, list, err := siteNodes(data)
+	if err != nil || len(nodes) == 0 {
+		return nil, list, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if list {
+		err := dec.Decode(&values)
+		return values, true, err
+	}
+	var value T
+	if err := dec.Decode(&value); err != nil {
+		return nil, false, err
+	}
+	return []T{value}, false, nil
 }
