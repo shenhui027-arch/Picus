@@ -3,6 +3,7 @@ package redact
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,32 +47,43 @@ func TestSiteMissingKeepsBuiltinRules(t *testing.T) {
 // Patterns are added in file order, a later one of the same name taking the earlier's place; the
 // samples are checked with the redactor built; built-in rules can be turned off one by one or all.
 func TestSitePatternsAndSettings(t *testing.T) {
-	root := writeSite(t, map[string]string{
+	files := map[string]string{
 		"10-ids.yaml": `
-- name: employee-id
-  pattern: 'emp-(\d{4})'
+name: employee-id
+pattern: 'emp-(\d{4})'
+`,
+		"20-override.yaml": `
 - name: ticket
   pattern: 'TCK-[A-Z]{3}'
   samples:
     - {input: "TCK-ABC", expect: "[REDACTED]"}
+- name: employee-id
+  pattern: 'emp-(\d{6})'
+  samples:
+    - {input: "emp-123456 emp-1234", expect: "emp-[REDACTED] emp-1234"}
 `,
-		"20-override.yaml": `
-name: employee-id
-pattern: 'emp-(\d{6})'
-samples:
-  - {input: "emp-123456 emp-1234", expect: "emp-[REDACTED] emp-1234"}
-`,
-		"30-off.yaml": `
+	}
+	if err := activateSite(t, writeSite(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := Default().Rules(), append(BuiltinRules(), "employee-id", "ticket"); !slices.Equal(got, want) {
+		t.Fatalf("rules: got %q, want %q", got, want)
+	}
+
+	files["30-off.yaml"] = `
 - disable: [url_password]
 - disable: [url_password, jwt]
-`,
-	})
+`
+	root := writeSite(t, files)
 	if err := activateSite(t, root); err != nil {
 		t.Fatal(err)
 	}
 	got, n := String("emp-123456 TCK-XYZ https://u:p@h/ password=x")
 	if got != "emp-[REDACTED] [REDACTED] https://u:p@h/ password=[REDACTED]" || n != 3 {
 		t.Fatalf("%q %d", got, n)
+	}
+	if got, want := Default().Rules(), []string{RuleKeyValue, RuleBearer, RulePrivateKey, RuleCloudKey, "employee-id", "ticket"}; !slices.Equal(got, want) {
+		t.Fatalf("rules with some off: got %q, want %q", got, want)
 	}
 
 	root = writeSite(t, map[string]string{
@@ -80,6 +92,9 @@ samples:
 	})
 	if err := activateSite(t, root); err != nil {
 		t.Fatal(err)
+	}
+	if got, want := Default().Rules(), []string{"emp"}; !slices.Equal(got, want) {
+		t.Fatalf("builtin off rules: got %q, want %q", got, want)
 	}
 	if got, _ := String("password=x emp-123456"); got != "password=x emp-[REDACTED]" {
 		t.Fatalf("builtin off: %q", got)

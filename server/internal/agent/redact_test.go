@@ -50,8 +50,9 @@ func TestToolResultsAreRedacted(t *testing.T) {
 	if counts["read_config"] != 2 || counts["login"] != 2 {
 		t.Fatalf("redacted counts %v", counts)
 	}
-	// A redactor of its own: nothing built in, so nothing masked.
-	e.SetRedactor(&redact.Redactor{})
+	// The process redactor is what the engine uses: one with nothing built in masks nothing.
+	redact.SetDefault(&redact.Redactor{})
+	t.Cleanup(func() { redact.SetDefault(nil) })
 	plain := script(use("", call("read_config", `{}`)), say("好了"))
 	mustRun(t, e, context.Background(), Request{Model: plain, Tools: []Tool{leaky}})
 	if second := plain.request(t, 1); !strings.Contains(second.Messages[len(second.Messages)-1].Text, "hunter2") {

@@ -39,10 +39,12 @@ const quotedPlaceholder = `"` + Placeholder + `"`
 // Config chooses the rules: the built-in ones (Builtin, less those named in Disabled) and Patterns
 // of one's own. A pattern replaces its first group when it has one, else all it matches; groups
 // named s are replaced instead, as the built-in rules do.
+// Names gives each pattern's name at the same index. Missing or blank names default to pattern_N.
 type Config struct {
 	Builtin  bool
 	Disabled []string
 	Patterns []string
+	Names    []string
 }
 
 // Rule names of the built-in rules, as Config.Disabled takes them.
@@ -228,13 +230,38 @@ func New(cfg Config) (*Redactor, error) {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
+		var name string
+		if i < len(cfg.Names) && strings.TrimSpace(cfg.Names[i]) != "" {
+			name = cfg.Names[i]
+		}
 		re, err := compilePattern(p)
 		if err != nil {
+			if name != "" {
+				return nil, fmt.Errorf("redaction: pattern %q: %w", name, err)
+			}
 			return nil, fmt.Errorf("redaction: pattern %d: %w", i+1, err)
 		}
-		r.rules = append(r.rules, groups(rule{name: fmt.Sprintf("pattern_%d", i+1), re: re}, true))
+		if name == "" {
+			name = fmt.Sprintf("pattern_%d", i+1)
+		}
+		r.rules = append(r.rules, groups(rule{name: name, re: re}, true))
 	}
 	return r, nil
+}
+
+// Rules lists the names of the rules r applies, built-in ones once each, in order.
+func (r *Redactor) Rules() []string {
+	if r == nil {
+		return nil
+	}
+	var names []string
+	for _, ru := range r.rules {
+		if ru.triggers != nil && slices.Contains(names, ru.name) {
+			continue
+		}
+		names = append(names, ru.name)
+	}
+	return names
 }
 
 // compilePattern compiles a pattern of one's own.
