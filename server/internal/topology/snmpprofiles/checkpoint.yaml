@@ -1,0 +1,13 @@
+# Check Point（企业号 2620）。
+name: checkpoint
+match:
+  sys_object_id: [1.3.6.1.4.1.2620]
+  sys_descr: [check point, checkpoint]
+device:
+  kind: network
+  default_subtype: firewall          # 描述里没有关键字时也按防火墙
+  subtypes:
+    - {subtype: firewall, sys_descr: [check point, checkpoint]}
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.2620.1.6.123.1.49, sys_descr: "Check Point Gaia R81", want: checkpoint}
+  - {sys_object_id: 1.3.6.1.4.1.2620.1.6.123.1.49, sys_descr: "", want: checkpoint, subtype: firewall}

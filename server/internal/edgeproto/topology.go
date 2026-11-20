@@ -7,7 +7,8 @@ import "time"
 //
 //	topology.observe   no params          -> HostObservation   what this machine sees of its own network
 //	snmp.probe         SNMPProbeParams    -> SNMPProbeResult   which of the given addresses answer SNMP
-//	snmp.walk          SNMPWalkParams     -> SNMPDevice        the tables of one SNMP device
+//	snmp.walk          SNMPWalkParams     -> SNMPDevice        the tables of one SNMP device, generic profile
+//	snmp.walk_profile  see snmpprofile.go
 //
 // SNMP credentials travel in the request and are used for that call only: the Edge never stores
 // or logs them. Every answer is capped so that one frame stays well under the tunnel's read limit;
@@ -276,7 +277,8 @@ type SNMPWalkParams struct {
 
 // SNMPDevice is the raw tables of one device, already decoded but not interpreted: turning them
 // into nodes and links is the server's job. A table the device does not implement is an empty
-// list; a table that failed (timeout, error) is nil and named in Missing.
+// list; a table that failed (timeout, error) is nil and named in Missing; a table the profile does
+// not read is nil and not named.
 // Every table has a row cap, device strings are limited to MaxSNMPStringBytes without splitting
 // UTF-8, and the encoded answer fits within MaxSNMPResponseBytes.
 type SNMPDevice struct {
@@ -285,6 +287,8 @@ type SNMPDevice struct {
 	SysDescr    string `json:"sys_descr"`
 	SysObjectID string `json:"sys_object_id"`
 	SysServices *int   `json:"sys_services"` // nil when the device does not report it
+	// Profile is the vendor profile snmp.walk_profile read the device with; empty from snmp.walk.
+	Profile string `json:"profile,omitempty"`
 
 	Interfaces []SNMPInterface `json:"interfaces"` // ifTable + ifXTable
 	Addresses  []SNMPAddress   `json:"addresses"`  // ipAddrTable

@@ -1,0 +1,9 @@
+# Netgear（企业号 4526）。
+name: netgear
+match:
+  sys_object_id: [1.3.6.1.4.1.4526]
+  sys_descr: [netgear]
+device:
+  kind: network
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.4526.100.4.30, sys_descr: "NETGEAR M4300", want: netgear}

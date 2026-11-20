@@ -1,0 +1,13 @@
+# Sophos（Sophos Plc，企业号 2604）。
+name: sophos
+match:
+  sys_object_id: [1.3.6.1.4.1.2604]
+  sys_descr: [sophos]
+device:
+  kind: network
+  default_subtype: firewall          # 描述里没有关键字时也按防火墙
+  subtypes:
+    - {subtype: firewall, sys_descr: [sophos]}
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.2604.5, sys_descr: "Sophos XG 330", want: sophos}
+  - {sys_object_id: 1.3.6.1.4.1.2604.5, sys_descr: "", want: sophos, subtype: firewall}

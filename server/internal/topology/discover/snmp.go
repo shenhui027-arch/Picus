@@ -1,12 +1,12 @@
 package discover
 
 import (
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"picus/internal/edgeproto"
+	"picus/internal/topology/snmpprofiles"
 )
 
 // FromSNMP derives network devices, their interfaces and the links between them and their
@@ -159,48 +159,41 @@ func ifLabel(it *edgeproto.SNMPInterface) string {
 	return it.Descr
 }
 
-var (
-	reFirewall  = regexp.MustCompile(`(?i)\b(firewall|fortigate|fortios|pan-os|palo alto|asa|adaptive security appliance|sonicwall|sophos|check ?point|srx)\b`)
-	reAP        = regexp.MustCompile(`(?i)\b(wireless|access point|aironet|wlan|ap)\b`)
-	reNetVendor = regexp.MustCompile(`(?i)\b(cisco|juniper|junos|huawei|h3c|comware|arista|aruba|procurve|extreme|mikrotik|routeros|ruijie|zte|fortinet|netgear|tp-link|ubiquiti|edgeos|vyos|nx-os|vrp|switch|switching|router|routing)\b`)
-	reHostOS    = regexp.MustCompile(`(?i)\b(linux|windows)\b`)
-)
-
-// classify decides kind and subtype of a walked device from sysServices, its bridge tables and
-// sysDescr. Servers routinely set the layer-3 bit of sysServices (Windows reports 76), so a
-// Linux / Windows sysDescr without bridge tables or a network vendor's mark is a host whatever
-// the layer-3 bit says. Anything else SNMP answers for is taken to be a network device.
-func classify(d *edgeproto.SNMPDevice) (Kind, string) {
+// classify uses the profile catalog for device kind and subtype, then looks at bridge tables
+// and sysServices for the remaining network devices.
+func classify(d *edgeproto.SNMPDevice) (Kind, string, string) {
+	c := snmpprofiles.Current()
+	m, ok := c.Named(d.Profile, d.SysDescr)
+	if !ok {
+		m = c.Match(d.SysObjectID, d.SysDescr)
+	}
 	var l2, l3 bool
 	if d.SysServices != nil {
 		l2, l3 = *d.SysServices&2 != 0, *d.SysServices&4 != 0
 	}
 	bridge := len(d.BridgePorts) > 0 || len(d.FDB) > 0
-	desc := d.SysDescr
-	fw, ap := reFirewall.MatchString(desc), reAP.MatchString(desc)
-	vendor := fw || ap || reNetVendor.MatchString(desc)
-	if reHostOS.MatchString(desc) && !bridge && !vendor && !l2 {
-		return KindHost, ""
+	if m.Host && m.Subtype == "" && !bridge && !l2 {
+		return KindHost, "", m.Profile
 	}
-	sub := ""
-	switch {
-	case fw:
-		sub = "firewall"
-	case ap:
-		sub = "ap"
-	case bridge && l3:
-		sub = "l3-switch"
-	case bridge:
-		sub = "switch"
-	case l3:
-		sub = "router"
+	sub := m.Subtype
+	if sub == "" {
+		switch {
+		case bridge && l3:
+			sub = "l3-switch"
+		case bridge:
+			sub = "switch"
+		case l3:
+			sub = "router"
+		}
 	}
-	return KindNetworkDevice, sub
+	return KindNetworkDevice, sub, m.Profile
 }
 
 // neighborKind guesses what an announced neighbor outside the scan is from its description.
 func neighborKind(descr string) Kind {
-	if reHostOS.MatchString(descr) && !reNetVendor.MatchString(descr) && !reFirewall.MatchString(descr) {
+	m := snmpprofiles.Current().Match("", descr)
+	// Hosts often have wireless adapters, so wireless keywords alone do not make a network device.
+	if m.Host && (m.Subtype == "" || m.Subtype == "ap") {
 		return KindHost
 	}
 	return KindNetworkDevice
@@ -209,7 +202,7 @@ func neighborKind(descr string) Kind {
 func (s *snmpScan) deviceNodes() {
 	for _, v := range s.devs {
 		d := v.d
-		kind, sub := classify(d)
+		kind, sub, profile := classify(d)
 		n := Node{Ref: v.ref, Kind: kind, Name: v.name}
 		for mac := range v.macs {
 			n.Aliases = append(n.Aliases, Alias{AliasMAC, mac})
@@ -229,6 +222,9 @@ func (s *snmpScan) deviceNodes() {
 		}
 		if d.SysObjectID != "" {
 			n.Attrs["sys_object_id"] = d.SysObjectID
+		}
+		if profile != "" {
+			n.Attrs["snmp_profile"] = profile
 		}
 		if d.Interfaces != nil {
 			n.Attrs["interface_count"] = len(d.Interfaces)

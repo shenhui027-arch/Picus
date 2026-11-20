@@ -1,0 +1,10 @@
+# Ubiquiti（企业号 41112）。
+name: ubiquiti
+match:
+  sys_object_id: [1.3.6.1.4.1.41112]
+  sys_descr: [ubiquiti, edgeos]
+device:
+  kind: network
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.41112.1.5, sys_descr: "EdgeOS v2.0.9", want: ubiquiti}
+  - {sys_descr: "Ubiquiti UniFi Switch", want: ubiquiti}

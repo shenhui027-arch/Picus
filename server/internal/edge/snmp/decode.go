@@ -87,27 +87,11 @@ func printable(b []byte) bool {
 	return true
 }
 
-// LLDP identifier subtypes. The two id kinds number their subtypes differently (IEEE 802.1AB
-// LldpChassisIdSubtype and LldpPortIdSubtype), and both map onto one set of names.
-type idKind int
-
-const (
-	chassisID idKind = iota
-	portID
-)
-
-var chassisSubtypes = map[int]string{1: "chassis", 2: "ifalias", 3: "port", 4: "mac", 5: "ip", 6: "ifname", 7: "local"}
-var portSubtypes = map[int]string{1: "ifalias", 2: "port", 3: "mac", 4: "ip", 5: "ifname", 6: "agent", 7: "local"}
-
 // decodeLLDPID names the subtype and renders the id as text: a MAC as lower case colon-separated
 // hex, a network address as an IP, everything else as the string it is when printable and as plain
 // hex when it is not. An unknown subtype gets the empty name and the same text rules.
-func decodeLLDPID(kind idKind, subtype int, raw []byte) (name, value string) {
-	if kind == chassisID {
-		name = chassisSubtypes[subtype]
-	} else {
-		name = portSubtypes[subtype]
-	}
+func decodeLLDPID(names map[int]string, subtype int, raw []byte) (name, value string) {
+	name = names[subtype]
 	switch name {
 	case "mac":
 		if m := macText(raw); m != "" {

@@ -1,0 +1,9 @@
+# Windows 主机（Microsoft，企业号 311）。
+name: windows
+match:
+  sys_object_id: [1.3.6.1.4.1.311]
+  sys_descr: [windows]
+device:
+  kind: host
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.311.1.1.3.1.2, sys_descr: "Hardware: Intel64 Family 6 - Software: Windows Version 6.3", want: windows}

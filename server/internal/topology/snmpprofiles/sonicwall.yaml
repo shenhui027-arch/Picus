@@ -1,0 +1,13 @@
+# SonicWall（企业号 8741）。
+name: sonicwall
+match:
+  sys_object_id: [1.3.6.1.4.1.8741]
+  sys_descr: [sonicwall]
+device:
+  kind: network
+  default_subtype: firewall          # 描述里没有关键字时也按防火墙
+  subtypes:
+    - {subtype: firewall, sys_descr: [sonicwall]}
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.8741.1, sys_descr: "SonicWALL TZ 370", want: sonicwall}
+  - {sys_object_id: 1.3.6.1.4.1.8741.1, sys_descr: "", want: sonicwall, subtype: firewall}

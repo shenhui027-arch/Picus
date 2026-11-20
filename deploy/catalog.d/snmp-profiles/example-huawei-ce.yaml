@@ -1,0 +1,29 @@
+# SNMP 厂商档案的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。
+# 格式与内置档案相同（server/internal/topology/snmpprofiles/*.yaml、通用档案 generic.yaml）：
+#   name     档案名，小写字母、数字和连字符；与已有档案同名就是在它上面补充或覆盖
+#   extends  继承哪份档案，省略为 generic
+#   match    sys_object_id 写 OID 前缀（按段比较），sys_descr 写关键字（不区分大小写，按词边界）
+#   device   kind: network | host；subtypes 按 sysDescr 关键字定子类型（firewall、ap、switch、l3-switch、router），
+#            或写 fallback: true 交回按桥接表和 sysServices 判断
+#            default_subtype：关键字都没命中时用的子类型（例如只做防火墙的厂商写 firewall）
+#   tables   按表、按列覆盖 OID；disabled: true 关掉一张表
+#   samples  这份档案应当认出的设备（want 档案名，可选 subtype），平台启动和 picus catalog check 时会逐条核对
+#
+# - name: huawei-ce                 # 新增：华为 CloudEngine 系列
+#   extends: huawei
+#   match:
+#     sys_object_id: [1.3.6.1.4.1.2011.2.239]
+#   samples:
+#     - {sys_object_id: 1.3.6.1.4.1.2011.2.239.12, sys_descr: "Huawei CE6881", want: huawei-ce}
+#
+# - name: huawei                    # 补充：给内置的华为档案加一个关键字，并且不读 CDP
+#   match:
+#     sys_descr: [cloudengine]
+#   tables:
+#     cdp: {disabled: true}
+#
+# - name: generic                   # 覆盖：某批设备把端口描述放在私有 OID 上（下面是文档用的示例 OID）
+#   tables:
+#     interfaces:
+#       columns:
+#         alias: 1.3.6.1.4.1.32473.9.18

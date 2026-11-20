@@ -16,6 +16,7 @@ import (
 	"github.com/gosnmp/gosnmp"
 
 	"picus/internal/edgeproto"
+	"picus/internal/edgeproto/snmpprofile"
 )
 
 const (
@@ -28,18 +29,40 @@ const (
 // Walk reads the tables of one device. The system group must be readable or the device counts as
 // unreachable and Walk returns an error. After that every table stands alone: a table the device
 // does not implement is an empty list, and one that failed (timeout, error) is nil and named in
-// Missing, so the caller can tell "nothing there" from "could not read".
+// Missing, so the caller can tell "nothing there" from "could not read". Walk is snmp.walk: it reads
+// the tables of the built-in generic profile and leaves Profile empty, as Edges before 1.0.5 did.
 func Walk(ctx context.Context, p edgeproto.SNMPWalkParams) (edgeproto.SNMPDevice, error) {
-	dev := edgeproto.SNMPDevice{Address: p.Address}
-	host, port, err := splitHostPort(p.Address)
+	dev, err := walk(ctx, p.Address, p.Credential, p.TimeoutMillis, []edgeproto.SNMPProfile{snmpprofile.GenericWire()})
+	dev.Profile = ""
+	if err == nil {
+		fit(&dev)
+	}
+	return dev, err
+}
+
+// WalkProfile reads the system group and walks the tables of the matching profile.
+func WalkProfile(ctx context.Context, p edgeproto.SNMPWalkProfileParams) (edgeproto.SNMPDevice, error) {
+	if err := snmpprofile.CheckWire(p.Profiles); err != nil {
+		return edgeproto.SNMPDevice{}, fmt.Errorf("档案格式不对：%w", err)
+	}
+	dev, err := walk(ctx, p.Address, p.Credential, p.TimeoutMillis, p.Profiles)
+	if err == nil {
+		fit(&dev)
+	}
+	return dev, err
+}
+
+func walk(ctx context.Context, address string, credential edgeproto.SNMPCredential, timeoutMillis int, profiles []edgeproto.SNMPProfile) (edgeproto.SNMPDevice, error) {
+	dev := edgeproto.SNMPDevice{Address: address}
+	host, port, err := splitHostPort(address)
 	if err != nil {
 		return dev, err
 	}
 	timeout := defaultWalkWait
-	if p.TimeoutMillis > 0 {
-		timeout = time.Duration(p.TimeoutMillis) * time.Millisecond
+	if timeoutMillis > 0 {
+		timeout = time.Duration(timeoutMillis) * time.Millisecond
 	}
-	c, err := dial(ctx, host, port, p.Credential, timeout, walkRetries)
+	c, err := dial(ctx, host, port, credential, timeout, walkRetries)
 	if err != nil {
 		return dev, err
 	}
@@ -50,35 +73,50 @@ func Walk(ctx context.Context, p edgeproto.SNMPWalkParams) (edgeproto.SNMPDevice
 		return dev, err
 	}
 
-	// Each table is read into its own result and stored only when it succeeded.
-	tables := []struct {
-		name string
-		read func() error
-	}{
-		{"interfaces", func() (err error) { dev.Interfaces, err = w.interfaces(); return }},
-		{"addresses", func() (err error) { dev.Addresses, err = w.addresses(); return }},
-		{"lldp", func() error { return w.lldp(&dev) }},
-		{"cdp", func() (err error) { dev.CDPNeighbors, err = w.cdp(); return }},
-		{"bridge", func() (err error) { dev.BridgePorts, err = w.bridgePorts(); return }},
-		{"fdb", func() (err error) { dev.FDB, err = w.fdb(); return }},
-		{"arp", func() (err error) { dev.ARP, err = w.arp(); return }},
+	// No profile matches: the platform's generic (it may carry site overrides), else the built-in one.
+	picked := snmpprofile.GenericWire()
+	if i := snmpprofile.NewMatcher(profiles).Select(dev.SysObjectID, dev.SysDescr); i >= 0 {
+		picked = profiles[i]
+	} else if j := slices.IndexFunc(profiles, func(p edgeproto.SNMPProfile) bool { return p.Name == snmpprofile.Generic }); j >= 0 {
+		picked = profiles[j]
 	}
-	for _, t := range tables {
+	dev.Profile = picked.Name
+
+	for _, name := range edgeproto.SNMPTables {
+		table, ok := picked.Tables[name]
+		if !ok {
+			continue
+		}
 		w.truncated = false
-		if err := t.read(); err != nil {
+		switch name {
+		case edgeproto.SNMPTableInterfaces:
+			dev.Interfaces, err = w.interfaces(table)
+		case edgeproto.SNMPTableAddresses:
+			dev.Addresses, err = w.addresses(table)
+		case edgeproto.SNMPTableLLDP:
+			err = w.lldp(&dev, table)
+		case edgeproto.SNMPTableCDP:
+			dev.CDPNeighbors, err = w.cdp(table)
+		case edgeproto.SNMPTableBridge:
+			dev.BridgePorts, err = w.bridgePorts(table)
+		case edgeproto.SNMPTableFDB:
+			dev.FDB, err = w.fdb(table)
+		case edgeproto.SNMPTableARP:
+			dev.ARP, err = w.arp(table)
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return dev, ctx.Err()
 			}
 			if dev.Missing == nil {
 				dev.Missing = map[string]string{}
 			}
-			dev.Missing[t.name] = limitString(err.Error())
+			dev.Missing[name] = limitString(err.Error())
 		}
 		if w.truncated {
-			dev.Truncated = append(dev.Truncated, t.name)
+			dev.Truncated = append(dev.Truncated, name)
 		}
 	}
-	fit(&dev)
 	return dev, nil
 }
 
@@ -146,6 +184,7 @@ var errStop = errors.New("stop")
 
 // each walks one column with GETBULK and calls fn for every cell, in OID order.
 func (w *walker) each(root string, limit int, fn func(row) error) error {
+	root = dottedOID(root)
 	n := 0
 	err := w.g.BulkWalk(root, func(p gosnmp.SnmpPDU) error {
 		if n >= limit {
@@ -163,6 +202,9 @@ func (w *walker) each(root string, limit int, fn func(row) error) error {
 	}
 	return w.fail(w.ctx, err)
 }
+
+// dottedOID matches the leading dot in gosnmp response OIDs.
+func dottedOID(oid string) string { return "." + strings.TrimPrefix(oid, ".") }
 
 // column bounds input before decoding, so malformed rows cannot make a walk unbounded.
 func (w *walker) column(root string, limit int) ([]row, error) {
@@ -228,8 +270,10 @@ func (w *walker) system(dev *edgeproto.SNMPDevice) error {
 
 // ---- interfaces ----
 
-func (w *walker) interfaces() ([]edgeproto.SNMPInterface, error) {
-	order, cols, err := w.columns(edgeproto.MaxSNMPInterfaces, oidIfDescr, oidIfType, oidIfPhysAddress, oidIfOperStatus, oidIfSpeed, oidIfName, oidIfAlias, oidIfHighSpeed)
+func (w *walker) interfaces(table edgeproto.SNMPProfileTable) ([]edgeproto.SNMPInterface, error) {
+	order, cols, err := w.columns(edgeproto.MaxSNMPInterfaces, table.Columns["descr"], table.Columns["type"],
+		table.Columns["phys_address"], table.Columns["oper_status"], table.Columns["speed"], table.Columns["name"],
+		table.Columns["alias"], table.Columns["high_speed"])
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +292,7 @@ func (w *walker) interfaces() ([]edgeproto.SNMPInterface, error) {
 			it.Type = int(v)
 		}
 		if v, ok := integer(oper[idx]); ok {
-			up := v == 1
+			up := table.Enums["oper_status"][int(v)] == "up"
 			it.OperUp = &up
 		}
 		it.SpeedMbps = speedMbps(high[idx], speed[idx])
@@ -271,8 +315,8 @@ func speedMbps(high, low gosnmp.SnmpPDU) *int64 {
 	return nil
 }
 
-func (w *walker) addresses() ([]edgeproto.SNMPAddress, error) {
-	rows, err := w.column(oidIpAdEntIfIndex, edgeproto.MaxSNMPAddresses)
+func (w *walker) addresses(table edgeproto.SNMPProfileTable) ([]edgeproto.SNMPAddress, error) {
+	rows, err := w.column(table.Columns["if_index"], edgeproto.MaxSNMPAddresses)
 	if err != nil {
 		return nil, err
 	}
@@ -288,9 +332,9 @@ func (w *walker) addresses() ([]edgeproto.SNMPAddress, error) {
 	return out, nil
 }
 
-func (w *walker) arp() ([]edgeproto.SNMPARPEntry, error) {
+func (w *walker) arp(table edgeproto.SNMPProfileTable) ([]edgeproto.SNMPARPEntry, error) {
 	out := []edgeproto.SNMPARPEntry{}
-	err := w.each(oidIpNetToMediaPhysAddress, edgeproto.MaxSNMPARPEntries, func(r row) error {
+	err := w.each(table.Columns["phys_address"], edgeproto.MaxSNMPARPEntries, func(r row) error {
 		// Index: ifIndex . a . b . c . d
 		ifi, rest, ok := strings.Cut(r.Index, ".")
 		ip, ok2 := ipv4FromIndex(rest)
@@ -316,22 +360,26 @@ func (w *walker) arp() ([]edgeproto.SNMPARPEntry, error) {
 
 // ---- LLDP / CDP ----
 
-func (w *walker) lldp(dev *edgeproto.SNMPDevice) error {
+func (w *walker) lldp(dev *edgeproto.SNMPDevice, table edgeproto.SNMPProfileTable) error {
+	chassisTypes, portTypes := table.Enums["chassis_id_subtype"], table.Enums["port_id_subtype"]
 	// Local chassis id: a plain GET of two scalars. A device without LLDP answers noSuchObject.
 	chassis := ""
-	pkt, err := w.g.Get([]string{oidLldpLocChassisIDSubtype, oidLldpLocChassisID})
+	pkt, err := w.g.Get([]string{
+		dottedOID(table.Columns["loc_chassis_id_subtype"]) + ".0",
+		dottedOID(table.Columns["loc_chassis_id"]) + ".0",
+	})
 	if err != nil {
 		return w.fail(w.ctx, err)
 	}
 	if len(pkt.Variables) == 2 {
 		if sub, ok := integer(pkt.Variables[0]); ok {
 			if raw := octets(pkt.Variables[1]); raw != nil {
-				_, chassis = decodeLLDPID(chassisID, int(sub), raw)
+				_, chassis = decodeLLDPID(chassisTypes, int(sub), raw)
 			}
 		}
 	}
 
-	_, lp, err := w.columns(edgeproto.MaxSNMPInterfaces, oidLldpLocPortIDSubtype, oidLldpLocPortID, oidLldpLocPortDesc)
+	_, lp, err := w.columns(edgeproto.MaxSNMPInterfaces, table.Columns["loc_port_id_subtype"], table.Columns["loc_port_id"], table.Columns["loc_port_desc"])
 	if err != nil {
 		return err
 	}
@@ -342,17 +390,17 @@ func (w *walker) lldp(dev *edgeproto.SNMPDevice) error {
 			continue
 		}
 		st, _ := integer(sub)
-		typ, id := decodeLLDPID(portID, int(st), octets(lp[1][idx]))
+		typ, id := decodeLLDPID(portTypes, int(st), octets(lp[1][idx]))
 		ports = append(ports, edgeproto.SNMPLLDPPort{PortNum: n, PortID: limitString(id), PortIDType: typ, PortDescr: limitString(text(lp[2][idx]))})
 	}
 	sort.Slice(ports, func(i, j int) bool { return ports[i].PortNum < ports[j].PortNum })
 
-	order, rem, err := w.columns(edgeproto.MaxSNMPNeighbors, oidLldpRemChassisID, oidLldpRemChassisIDSubtype, oidLldpRemPortIDSubtype,
-		oidLldpRemPortID, oidLldpRemPortDesc, oidLldpRemSysName, oidLldpRemSysDesc)
+	order, rem, err := w.columns(edgeproto.MaxSNMPNeighbors, table.Columns["rem_chassis_id"], table.Columns["rem_chassis_id_subtype"], table.Columns["rem_port_id_subtype"],
+		table.Columns["rem_port_id"], table.Columns["rem_port_desc"], table.Columns["rem_sys_name"], table.Columns["rem_sys_desc"])
 	if err != nil {
 		return err
 	}
-	mgmt, err := w.mgmtAddresses()
+	mgmt, err := w.mgmtAddresses(table.Columns["rem_man_addr_if_subtype"])
 	if err != nil {
 		return err
 	}
@@ -373,8 +421,8 @@ func (w *walker) lldp(dev *edgeproto.SNMPDevice) error {
 			LocalPortNum: local, PortDescr: limitString(text(rem[4][idx])), SysName: limitString(text(rem[5][idx])), SysDescr: limitString(text(rem[6][idx])),
 			ManagementAddresses: []string{},
 		}
-		n.ChassisIDType, n.ChassisID = decodeLLDPID(chassisID, int(cs), octets(rem[0][idx]))
-		n.PortIDType, n.PortID = decodeLLDPID(portID, int(ps), octets(rem[3][idx]))
+		n.ChassisIDType, n.ChassisID = decodeLLDPID(chassisTypes, int(cs), octets(rem[0][idx]))
+		n.PortIDType, n.PortID = decodeLLDPID(portTypes, int(ps), octets(rem[3][idx]))
 		n.ChassisID, n.PortID = limitString(n.ChassisID), limitString(n.PortID)
 		if a := mgmt[idx]; len(a) > 0 {
 			n.ManagementAddresses = a
@@ -394,9 +442,9 @@ func (w *walker) lldp(dev *edgeproto.SNMPDevice) error {
 // mgmtAddresses reads lldpRemManAddrTable. The address lives in the row index:
 // timeMark . localPort . remIndex . addrSubtype . length . address bytes. Only IPv4 (1) and IPv6 (2)
 // addresses are kept. The result is keyed by the neighbor's "timeMark.localPort.remIndex".
-func (w *walker) mgmtAddresses() (map[string][]string, error) {
+func (w *walker) mgmtAddresses(root string) (map[string][]string, error) {
 	out := map[string][]string{}
-	err := w.each(oidLldpRemManAddrIfSubtype, edgeproto.MaxSNMPNeighbors, func(r row) error {
+	err := w.each(root, edgeproto.MaxSNMPNeighbors, func(r row) error {
 		parts := strings.Split(r.Index, ".")
 		if len(parts) < 5 {
 			return nil
@@ -425,8 +473,9 @@ func (w *walker) mgmtAddresses() (map[string][]string, error) {
 	return out, err
 }
 
-func (w *walker) cdp() ([]edgeproto.SNMPCDPNeighbor, error) {
-	order, c, err := w.columns(edgeproto.MaxSNMPNeighbors, oidCdpCacheDeviceID, oidCdpCacheDevicePort, oidCdpCachePlatform, oidCdpCacheAddressType, oidCdpCacheAddress)
+func (w *walker) cdp(table edgeproto.SNMPProfileTable) ([]edgeproto.SNMPCDPNeighbor, error) {
+	order, c, err := w.columns(edgeproto.MaxSNMPNeighbors, table.Columns["device_id"], table.Columns["device_port"],
+		table.Columns["platform"], table.Columns["address_type"], table.Columns["address"])
 	if err != nil {
 		return nil, err
 	}
@@ -440,18 +489,22 @@ func (w *walker) cdp() ([]edgeproto.SNMPCDPNeighbor, error) {
 		}
 		out = append(out, edgeproto.SNMPCDPNeighbor{
 			IfIndex: n, DeviceID: limitString(text(c[0][idx])), DevicePort: limitString(text(c[1][idx])), Platform: limitString(text(c[2][idx])),
-			Address: cdpAddress(c[3][idx], c[4][idx]),
+			Address: cdpAddress(table.Enums["address_type"], c[3][idx], c[4][idx]),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].IfIndex < out[j].IfIndex })
 	return out, nil
 }
 
-// cdpAddress decodes cdpCacheAddress by its type: 1 (ip) is 4 bytes, 20 (ipv6) is 16 bytes.
-func cdpAddress(typ, addr gosnmp.SnmpPDU) string {
-	t, _ := integer(typ)
+// cdpAddress decodes IPv4 and IPv6 addresses of the advertised type and length.
+func cdpAddress(names map[int]string, typ, addr gosnmp.SnmpPDU) string {
+	t, ok := integer(typ)
+	if !ok {
+		return ""
+	}
+	kind := names[int(t)]
 	b := octets(addr)
-	if (t == 1 && len(b) == 4) || (t == 20 && len(b) == 16) {
+	if (kind == "ipv4" && len(b) == 4) || (kind == "ipv6" && len(b) == 16) {
 		if ip, ok := netip.AddrFromSlice(b); ok {
 			return ip.String()
 		}
@@ -461,8 +514,8 @@ func cdpAddress(typ, addr gosnmp.SnmpPDU) string {
 
 // ---- bridge ----
 
-func (w *walker) bridgePorts() ([]edgeproto.SNMPBridgePort, error) {
-	rows, err := w.column(oidDot1dBasePortIfIndex, edgeproto.MaxSNMPBridgePorts)
+func (w *walker) bridgePorts(table edgeproto.SNMPProfileTable) ([]edgeproto.SNMPBridgePort, error) {
+	rows, err := w.column(table.Columns["port_if_index"], edgeproto.MaxSNMPBridgePorts)
 	if err != nil {
 		return nil, err
 	}
@@ -481,15 +534,16 @@ func (w *walker) bridgePorts() ([]edgeproto.SNMPBridgePort, error) {
 // fdb reads the forwarding table: the VLAN-aware Q-BRIDGE table first, the VLAN-unaware BRIDGE one
 // when that is empty. Only learned entries count; when the status column cannot be read every
 // entry is taken. More than MaxFDBEntries are cut and flagged.
-func (w *walker) fdb() ([]edgeproto.SNMPFDBEntry, error) {
-	out, err := w.fdbTable(oidDot1qTpFdbPort, oidDot1qTpFdbStatus, true)
+func (w *walker) fdb(table edgeproto.SNMPProfileTable) ([]edgeproto.SNMPFDBEntry, error) {
+	status := table.Enums["status"]
+	out, err := w.fdbTable(table.Columns["dot1q_port"], table.Columns["dot1q_status"], status, true)
 	if err != nil || len(out) > 0 {
 		return out, err
 	}
-	return w.fdbTable(oidDot1dTpFdbPort, oidDot1dTpFdbStatus, false)
+	return w.fdbTable(table.Columns["dot1d_port"], table.Columns["dot1d_status"], status, false)
 }
 
-func (w *walker) fdbTable(portRoot, statusRoot string, withVLAN bool) ([]edgeproto.SNMPFDBEntry, error) {
+func (w *walker) fdbTable(portRoot, statusRoot string, names map[int]string, withVLAN bool) ([]edgeproto.SNMPFDBEntry, error) {
 	// The status column is a filter only; failing to read it is not a reason to give up the table.
 	status := map[string]int64{}
 	if err := w.each(statusRoot, edgeproto.MaxFDBEntries, func(r row) error {
@@ -506,7 +560,7 @@ func (w *walker) fdbTable(portRoot, statusRoot string, withVLAN bool) ([]edgepro
 
 	out := []edgeproto.SNMPFDBEntry{}
 	err := w.each(portRoot, edgeproto.MaxFDBEntries, func(r row) error {
-		if st, ok := status[r.Index]; ok && st != fdbLearned {
+		if st, ok := status[r.Index]; ok && names[int(st)] != "learned" {
 			return nil
 		}
 		port, ok := integer(r.PDU)

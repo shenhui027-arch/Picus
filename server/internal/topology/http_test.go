@@ -484,9 +484,9 @@ func TestSNMPRun(t *testing.T) {
 			}
 			result.Probed = 4
 			return json.Marshal(result)
-		case edgeproto.MethodSNMPWalk:
+		case edgeproto.MethodSNMPWalkProfile:
 			walks.Add(1)
-			address := params.(edgeproto.SNMPWalkParams).Address
+			address := params.(edgeproto.SNMPWalkProfileParams).Address
 			if address == busy {
 				return nil, &devices.EdgeError{Message: "busy", Code: edgeproto.CodeBusy}
 			}

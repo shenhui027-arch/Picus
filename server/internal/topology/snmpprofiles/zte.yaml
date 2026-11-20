@@ -1,0 +1,9 @@
+# 中兴（企业号 3902）。
+name: zte
+match:
+  sys_object_id: [1.3.6.1.4.1.3902]
+  sys_descr: [zte]
+device:
+  kind: network
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.3902.3.100.1, sys_descr: "ZTE ZXR10 5960", want: zte}
