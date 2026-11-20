@@ -229,3 +229,51 @@ func TestActiveSince(t *testing.T) {
 		}
 	}
 }
+
+func TestTrafficUsesEarliestCutAcrossJoinedRows(t *testing.T) {
+	f := joinFixture()
+	f.attr(5, discover.AttrPeerEndpoints, []any{map[string]any{"address": "10.0.0.1", "port": float64(6380)}})
+	f.attr(10, discover.AttrLastSpanAt, testNow.Add(-2*time.Hour).Format(time.RFC3339))
+	f.snap.runs = []run{{Source: "traces", FinishedAt: &testNow, OK: true}}
+	first, second := edgeObject(10, 4, relationDependsOn), edgeObject(10, 5, relationDependsOn)
+	cut := testNow.Add(-10 * time.Minute)
+	f.snap.states = map[string]presenceRow{second: {State: presenceKnownOffline, Since: cut}}
+	for i := range f.snap.edges {
+		at := testNow.Add(-time.Duration(i+1) * time.Minute)
+		f.snap.edges[i].LastTraffic = &at
+	}
+
+	check := func() {
+		t.Helper()
+		g := judgeEdges(f)
+		if len(g.edges) != 1 {
+			t.Fatalf("edges = %v, want one visible dependency", g.edges)
+		}
+		e := g.edges[0]
+		if len(e.objects) != 2 || e.presence.State != presenceDisconnected ||
+			e.LastTraffic == nil || !e.LastTraffic.Equal(cut) {
+			t.Fatalf("edge = %+v, want both raw objects and last traffic at %s", e, cut)
+		}
+	}
+	check()
+	f.snap.states[first] = presenceRow{State: presenceDisconnected, Since: testNow.Add(-5 * time.Minute)}
+	check()
+}
+
+func TestTrafficCutAllowsPostRestartTraffic(t *testing.T) {
+	f := stateFixture()
+	cut := testNow.Add(-10 * time.Minute)
+	f.snap.states = map[string]presenceRow{edgeObject(1, 2, relationCalls): {State: presenceDisconnected, Since: cut}}
+	f.attr(2, discover.AttrActiveSince, testNow.Add(-5*time.Minute).Format(time.RFC3339))
+	f.call(10, 1, 2, 8*time.Minute)
+	g := judgeEdges(f)
+	if e := g.edges[0]; e.presence.State != presencePending || e.LastTraffic == nil || !e.LastTraffic.Equal(cut) {
+		t.Fatalf("edge before new traffic = %+v, want pending at the disconnect cut", e)
+	}
+	at := testNow.Add(-time.Minute)
+	f.snap.edges[0].LastTraffic = &at
+	g = judgeEdges(f)
+	if e := g.edges[0]; e.presence.State != presenceOnline || e.LastTraffic == nil || !e.LastTraffic.Equal(at) {
+		t.Fatalf("edge after new traffic = %+v, want online with the new traffic time", e)
+	}
+}

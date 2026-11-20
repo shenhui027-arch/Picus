@@ -136,3 +136,96 @@ func TestFromMetricsOneExporterManyTargets(t *testing.T) {
 		t.Fatalf("links = %v", got)
 	}
 }
+
+func TestFromMetricsUsesHostVisibleRedisAndExporterConnections(t *testing.T) {
+	in := MetricsInput{Hosts: metricsHosts(), Relations: []ExporterRelationIn{
+		{Rule: "redis_replica", Job: "redis", Instance: "192.168.10.103:9121", PeerHost: "192.168.10.102", PeerPort: 6379},
+	}}
+	for _, i := range []int{1, 2} {
+		in.Hosts[i].Instances = append(in.Hosts[i].Instances, MetricsInstance{
+			Key: "tcp/6379/cache", Name: "valkey@valkey-cart:6379", Subtype: "valkey",
+			Ports: []int{6379}, ContainerID: "cache", Inside: true,
+		})
+	}
+	in.Prometheus = "192.168.10.101:9090"
+	in.Targets = []ScrapeTargetIn{
+		{Job: "direct", ScrapeURL: "http://192.168.10.102:6379/metrics"},
+	}
+	const replication = "redis@hadoop103:6379 -depends_on-> redis@hadoop102:6379"
+	const scrape = "prometheus@hadoop101:9090 -monitors-> redis@hadoop102:6379"
+	check := func(wantReplication bool, wantUnmatched int) {
+		t.Helper()
+		o := derive(t, func() Observation { return FromMetrics(in) })
+		links := metricsLinks(o)
+		if _, ok := links[replication]; ok != wantReplication {
+			t.Errorf("replication present = %v, want %v; links = %+v", ok, wantReplication, links)
+		}
+		if _, ok := links[scrape]; !ok {
+			t.Errorf("host socket was not scraped: %+v", links)
+		}
+		var unmatched int
+		for _, note := range notesWithCode(o, "metrics_unmatched") {
+			unmatched += note.Params["count"].(int)
+		}
+		if unmatched != wantUnmatched {
+			t.Errorf("unmatched = %d, want %d", unmatched, wantUnmatched)
+		}
+	}
+	check(true, 0)
+
+	replica := &in.Hosts[2]
+	replica.Instances = append(replica.Instances, MetricsInstance{
+		Key: "tcp/6381", Name: "redis@hadoop103:6381", Subtype: "redis", Ports: []int{6381},
+	})
+	check(false, 1)
+	replica.Watches = map[string][]string{"redis_exporter": {"tcp/6379", "tcp/6379/cache"}}
+	check(true, 0)
+	replica.Watches["redis_exporter"] = append(replica.Watches["redis_exporter"], "tcp/6381")
+	check(false, 1)
+}
+
+func TestFromMetricsResolvesScrapesFromPrometheusContainer(t *testing.T) {
+	in := MetricsInput{
+		Prometheus: "192.168.10.101:9090",
+		Hosts: []MetricsHost{{
+			DeviceID: 101, Name: "hadoop101", Aliases: []string{"192.168.10.101"},
+			Listeners: []MetricsListener{{Port: 9090, Process: "prometheus", Container: "prom"}},
+			Containers: []MetricsContainer{
+				{ID: "prom", Name: "prometheus", Networks: []string{"telemetry"}},
+				{ID: "tempo", Name: "tempo-1", Aliases: []string{"tempo"}, Networks: []string{"telemetry"}},
+				{ID: "other-tempo", Name: "tempo", Networks: []string{"other"}},
+				{ID: "graf", Name: "grafana", Networks: []string{"telemetry"}},
+			},
+			Instances: []MetricsInstance{
+				{Key: "tcp/13200", Name: "tempo@hadoop101:13200", Subtype: "tempo", ContainerID: "tempo",
+					Ports: []int{13200}, ContainerPorts: []int{3200}},
+				{Key: "tcp/3200/other-tempo", Name: "tempo@other", Subtype: "tempo", ContainerID: "other-tempo",
+					Ports: []int{3200}, Inside: true},
+			},
+		}},
+		Targets: []ScrapeTargetIn{
+			{Job: "tempo", ScrapeURL: "http://tempo:3200/metrics", Health: "up"},
+			{Job: "prometheus", ScrapeURL: "http://localhost:9090/metrics", Health: "up"},
+			{Job: "prometheus", ScrapeURL: "http://[::1]:9090/metrics", Health: "up"},
+			{Job: "grafana", ScrapeURL: "http://grafana:3000/metrics", Health: "up"},
+		},
+	}
+	o := derive(t, func() Observation { return FromMetrics(in) })
+	got := metricsLinks(o)
+	for _, want := range []string{
+		"prometheus@hadoop101:9090 -monitors-> tempo@hadoop101:13200",
+		"prometheus@hadoop101:9090 -monitors-> grafana",
+	} {
+		if e, ok := got[want]; !ok || e.Detail["via"] != "scrape" {
+			t.Errorf("missing scrape %s: %+v", want, got)
+		}
+	}
+	if len(got) != 2 || len(o.Notes) != 0 {
+		t.Fatalf("scrapes = %+v, notes = %+v; self-scrapes should leave neither", got, o.Notes)
+	}
+	grafana := byKey(t, o, KindContainer, "graf")
+	host := byKey(t, o, KindHost, DeviceKey(101))
+	if !grafana.Weak || grafana.Owner != host.Ref {
+		t.Errorf("Grafana target = %+v, want a weak reference to the container on the Prometheus host", grafana)
+	}
+}

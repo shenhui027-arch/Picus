@@ -10,21 +10,29 @@ import (
 
 // MetricsHost is a managed host as the metrics source matches labels against it.
 type MetricsHost struct {
-	DeviceID  int64
-	Name      string
-	Aliases   []string // its IPs and host names, lower case
-	Listeners []MetricsListener
-	Instances []MetricsInstance
+	DeviceID   int64
+	Name       string
+	Aliases    []string // its IPs and host names, lower case
+	Listeners  []MetricsListener
+	Instances  []MetricsInstance
+	Containers []MetricsContainer
+	Watches    map[string][]string // source process name to observed instance keys on this host
+}
+
+type MetricsContainer struct {
+	ID, Name          string
+	Aliases, Networks []string
 }
 
 type MetricsListener struct {
-	Port                             int
-	Role, Subtype, Monitors, Process string
+	Port, ContainerPort                         int
+	Role, Subtype, Monitors, Process, Container string
 }
 
 type MetricsInstance struct {
-	Key, Name, Subtype string
-	Ports              []int
+	Key, Name, Subtype, ContainerID string
+	Ports, ContainerPorts           []int
+	Inside                          bool
 }
 
 // MetricsInput is what the metrics source reads in one run.
@@ -82,16 +90,20 @@ func FromMetrics(in MetricsInput) Observation {
 			}
 		}
 	}
-	endpoint := func(address string) (*MetricsHost, int) {
+	splitEndpoint := func(address string) (string, int) {
 		name, rawPort, err := net.SplitHostPort(address)
 		if err != nil {
-			return nil, 0
+			return "", 0
 		}
 		port, err := strconv.ParseUint(rawPort, 10, 16)
 		if err != nil || port == 0 {
-			return nil, 0
+			return "", 0
 		}
-		return byAlias[normalize(name)], int(port)
+		return name, int(port)
+	}
+	endpoint := func(address string) (*MetricsHost, int) {
+		name, port := splitEndpoint(address)
+		return byAlias[normalize(name)], port
 	}
 
 	targetAddresses := make([]string, len(in.Targets))
@@ -107,7 +119,11 @@ func FromMetrics(in MetricsInput) Observation {
 					port = "443"
 				}
 			}
-			targetAddresses[i] = net.JoinHostPort(normalize(u.Hostname()), port)
+			name := normalize(u.Hostname())
+			if name == "" {
+				name = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+			}
+			targetAddresses[i] = net.JoinHostPort(name, port)
 		}
 		key := [2]string{target.Job, target.Instance}
 		if prior, found := byTarget[key]; found && prior != targetAddresses[i] {
@@ -117,14 +133,39 @@ func FromMetrics(in MetricsInput) Observation {
 		}
 	}
 
-	instancesAt := func(host *MetricsHost, family string, port int) []*MetricsInstance {
+	instancesAt := func(host *MetricsHost, container, family string, port int) []*MetricsInstance {
 		var matches []*MetricsInstance
 		for i := range host.Instances {
 			instance := &host.Instances[i]
+			ports := instance.Ports
+			if container == "" {
+				// A host address reaches only sockets visible in the host namespace.
+				if instance.Inside {
+					continue
+				}
+			} else {
+				if instance.ContainerID != container {
+					continue
+				}
+				if len(instance.ContainerPorts) > 0 {
+					ports = instance.ContainerPorts
+				}
+			}
 			if (family == "" || SubtypeFamily(instance.Subtype) == family) &&
-				(port == 0 || slices.Contains(instance.Ports, port)) {
+				(port == 0 || slices.Contains(ports, port)) {
 				matches = append(matches, instance)
 			}
+		}
+		return matches
+	}
+	watchedInstances := func(host *MetricsHost, process, family string) []*MetricsInstance {
+		matches := instancesAt(host, "", family, 0)
+		if len(matches) > 1 {
+			// The exporter may share a host with several instances of the same family.
+			watches := host.Watches[process]
+			matches = slices.DeleteFunc(matches, func(instance *MetricsInstance) bool {
+				return !slices.Contains(watches, instance.Key)
+			})
 		}
 		return matches
 	}
@@ -150,10 +191,10 @@ func FromMetrics(in MetricsInput) Observation {
 					family = "redis-sentinel"
 				}
 				if family != "" {
-					matches = instancesAt(host, family, 0)
+					matches = watchedInstances(host, listener.Process, family)
 				}
 			case RoleMiddleware:
-				matches = instancesAt(host, "", port)
+				matches = instancesAt(host, "", "", port)
 			}
 			if len(matches) > 1 {
 				return nil, nil
@@ -179,7 +220,7 @@ func FromMetrics(in MetricsInput) Observation {
 			}
 			port = ports[0]
 		}
-		matches := instancesAt(host, family, port)
+		matches := instancesAt(host, "", family, port)
 		if len(matches) != 1 {
 			return nil, nil
 		}
@@ -198,12 +239,86 @@ func FromMetrics(in MetricsInput) Observation {
 		return ref
 	}
 
-	var prometheus string
-	if host, port := endpoint(in.Prometheus); host != nil &&
-		slices.ContainsFunc(host.Listeners, func(l MetricsListener) bool { return l.Port == port }) {
-		portText := strconv.Itoa(port)
-		prometheus = instanceNode(host, "tcp/"+portText, "prometheus@"+net.JoinHostPort(host.Name, portText),
-			map[string]any{AttrSubtype: "prometheus"})
+	scrapeNode := func(host *MetricsHost, container string, port int, job string) (ref string, ambiguous bool) {
+		switch matches := instancesAt(host, container, "", port); len(matches) {
+		case 0:
+		case 1:
+			m := matches[0]
+			return instanceNode(host, m.Key, m.Name, nil), false
+		default:
+			return "", true
+		}
+		var found *MetricsListener
+		for i := range host.Listeners {
+			l := &host.Listeners[i]
+			if l.Process == "" || container != "" && l.Container != container ||
+				(l.Role != RoleCollector && l.Role != RoleTool) {
+				continue
+			}
+			listenPort := l.Port
+			if container != "" && l.ContainerPort > 0 {
+				listenPort = l.ContainerPort
+			}
+			if listenPort != port {
+				continue
+			}
+			if found != nil && (found.Process != l.Process || found.Role != l.Role) {
+				return "", true
+			}
+			found = l
+		}
+		if found == nil {
+			return "", false
+		}
+		owner := hostNode(host)
+		process := found.Process
+		ref = "proc:" + strings.TrimPrefix(owner, "host:") + ":" + process
+		b.node(Node{Ref: ref, Kind: KindProcess, Owner: owner, Key: "proc/" + process, Name: process + "@" + host.Name,
+			Attrs: map[string]any{AttrProcess: process, AttrRole: found.Role}})
+		if family := SubtypeFamily(found.Monitors); found.Role == RoleCollector && family != "" {
+			if watched := watchedInstances(host, process, family); len(watched) == 1 {
+				b.edge(ref, instanceNode(host, watched[0].Key, watched[0].Name, nil), Monitors, map[string]any{"via": "exporter", "job": job})
+			}
+		}
+		return ref, false
+	}
+
+	promHost, promPort := endpoint(in.Prometheus)
+	var prometheus, promContainer string
+	var promSelfPort int
+	var promNetworks []string
+	if promHost != nil {
+		var found bool
+		for _, listener := range promHost.Listeners {
+			if listener.Port != promPort {
+				continue
+			}
+			if found && listener.Container != promContainer {
+				promContainer, promSelfPort = "", 0
+				break
+			}
+			ownPort := listener.Port
+			if listener.ContainerPort > 0 {
+				ownPort = listener.ContainerPort
+			}
+			if !found {
+				promSelfPort = ownPort
+			} else if promSelfPort != ownPort {
+				promSelfPort = 0
+			}
+			found, promContainer = true, listener.Container
+		}
+		if found {
+			portText := strconv.Itoa(promPort)
+			prometheus = instanceNode(promHost, "tcp/"+portText, "prometheus@"+net.JoinHostPort(promHost.Name, portText),
+				map[string]any{AttrSubtype: "prometheus"})
+		}
+		for _, c := range promHost.Containers {
+			if c.ID == promContainer {
+				promNetworks = c.Networks
+				break
+			}
+		}
 	}
 
 	unmatched := 0
@@ -260,39 +375,49 @@ func FromMetrics(in MetricsInput) Observation {
 
 	if prometheus != "" {
 		for i, target := range in.Targets {
-			host, port := endpoint(targetAddresses[i])
-			if host == nil {
+			name, port := splitEndpoint(targetAddresses[i])
+			if port == 0 {
 				unmatched++
 				continue
 			}
+			ip, isIP := parseIP(name)
+			hostname := normalize(name)
 			var to string
-			switch matches := instancesAt(host, "", port); len(matches) {
-			case 1:
-				instance := matches[0]
-				to = instanceNode(host, instance.Key, instance.Name, nil)
-			case 0:
-				var process, role, monitors string
-				for _, listener := range host.Listeners {
-					if listener.Port != port || listener.Process == "" ||
-						(listener.Role != RoleCollector && listener.Role != RoleTool) {
+			if name == "localhost" || isIP && ip.IsLoopback() {
+				if port == promSelfPort {
+					continue
+				}
+				var ambiguous bool
+				if promContainer != "" {
+					to, ambiguous = scrapeNode(promHost, promContainer, port, target.Job)
+				}
+				if to == "" && !ambiguous {
+					to, _ = scrapeNode(promHost, "", port, target.Job)
+				}
+			} else if host, known := byAlias[hostname]; known {
+				if host != nil {
+					to, _ = scrapeNode(host, "", port, target.Job)
+				}
+			} else if hostname != "" && !isIP && !strings.ContainsAny(hostname, ".:/") {
+				var matches []MetricsContainer
+				for _, c := range promHost.Containers {
+					if !strings.EqualFold(c.Name, hostname) && !slices.Contains(c.Aliases, hostname) {
 						continue
 					}
-					if process != "" && (process != listener.Process || role != listener.Role) {
-						process = ""
-						break
+					if promContainer != "" && !slices.ContainsFunc(c.Networks, func(network string) bool {
+						return network != "" && slices.Contains(promNetworks, network)
+					}) {
+						continue
 					}
-					process, role, monitors = listener.Process, listener.Role, listener.Monitors
+					matches = append(matches, c)
 				}
-				if process != "" {
-					owner := hostNode(host)
-					to = "proc:" + strings.TrimPrefix(owner, "host:") + ":" + process
-					b.node(Node{Ref: to, Kind: KindProcess, Owner: owner, Key: "proc/" + process, Name: process + "@" + host.Name,
-						Attrs: map[string]any{AttrProcess: process, AttrRole: role}})
-					// An exporter watches the one instance of its middleware on its machine.
-					if family := SubtypeFamily(monitors); role == RoleCollector && family != "" {
-						if watched := instancesAt(host, family, 0); len(watched) == 1 {
-							b.edge(to, instanceNode(host, watched[0].Key, watched[0].Name, nil), Monitors, map[string]any{"via": "exporter", "job": target.Job})
-						}
+				if len(matches) == 1 {
+					c := matches[0]
+					to, _ = scrapeNode(promHost, c.ID, port, target.Job)
+					if to == "" {
+						owner := hostNode(promHost)
+						to = "ct:" + strings.TrimPrefix(owner, "host:") + ":" + c.ID
+						b.node(Node{Ref: to, Kind: KindContainer, Owner: owner, Key: c.ID, Name: c.Name, Weak: true})
 					}
 				}
 			}

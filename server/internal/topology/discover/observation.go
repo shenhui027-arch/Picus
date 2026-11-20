@@ -138,6 +138,7 @@ type Observation struct {
 //	public_peers_skipped  count
 //	links_ambiguous       count
 //	metrics_unmatched     count
+//	placement_ambiguous  count
 //	neighbor_unidentified protocol (lldp, cdp), count, device (SNMP only: the device's name)
 //	table_missing         device, table (interfaces, addresses, lldp, cdp, bridge, fdb, arp), detail
 //	table_truncated       device, table
@@ -208,6 +209,7 @@ const (
 	AttrContainerState    = "state"      // running, created, exited, paused, restarting, dead, unknown
 	AttrRuntime           = "runtime"    // docker, podman, containerd, cri-o, ...
 	AttrStartedAt         = "started_at" // RFC 3339; absent when the container never started or the runtime did not say
+	AttrNetworks          = "networks"   // network name, addresses and aliases as reported by the runtime.
 	AttrPorts             = "ports"      // published ports; absent when the runtime does not expose them
 	AttrPod               = "pod"        // the Kubernetes pod, "" outside Kubernetes
 	AttrContainerHostname = "hostname"   // the host name the runtime gave a container when it is its own (edgeproto.Container.Hostname)

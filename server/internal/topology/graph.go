@@ -94,27 +94,40 @@ type graph struct {
 	edges []*gedge
 	adj   map[int64][]*gedge // every edge touching a node, either end
 	// folded maps a folded interface to the node it was folded into.
-	folded     map[int64]int64
-	joins      map[int64]traceJoin
-	joinedRows map[int64][]*nodeRow // by instance, with each list sorted by id
+	folded       map[int64]int64
+	joins        map[int64]traceJoin
+	addressJoins map[int64]traceJoin  // address joins before their targets are folded into services
+	joinedRows   map[int64][]*nodeRow // by instance, with each list sorted by id
 }
 
 // build assembles the graph. Unless containers is set, a container disappears into its host: a
 // graph of every container of every host shows nothing else. With fold, interfaces disappear into their owners: an edge ending at
 // an interface ends at the owner instead and carries the port name, and the interface's
 // belongs_to edge goes away. A trace-only middleware peer goes into the Edge-found instance it
-// matches uniquely (see tracejoin.go).
+// matches uniquely, and a container entry process can go into its service (see tracejoin.go).
 func build(snap snapshot, staleAfter func(source string) time.Duration, fold, containers bool) *graph {
-	joins := traceJoins(snap, staleAfter)
+	joins := containerJoins(snap, staleAfter)
+	addressJoins := map[int64]traceJoin{}
+	for id, join := range traceJoins(snap, staleAfter) {
+		if join.address {
+			addressJoins[id] = join
+		}
+		if service, ok := joins[join.into]; ok {
+			join.into, join.service = service.into, true
+		}
+		joins[id] = join
+	}
 	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{},
-		joins: joins, joinedRows: map[int64][]*nodeRow{}}
+		joins: joins, addressJoins: addressJoins, joinedRows: map[int64][]*nodeRow{}}
 	isStale := func(source string, at time.Time) bool {
 		return source != string(discover.SourceManual) && at.Before(snap.now.Add(-staleAfter(source)))
 	}
 	for i := range snap.nodes {
 		row := &snap.nodes[i]
 		if join, ok := joins[row.ID]; ok {
-			g.joinedRows[join.into] = append(g.joinedRows[join.into], row)
+			if !join.service {
+				g.joinedRows[join.into] = append(g.joinedRows[join.into], row)
+			}
 			continue
 		}
 		n := &gnode{row: row, sources: []string{}, stale: !row.Manual}

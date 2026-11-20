@@ -58,6 +58,21 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		if c.Ports != nil {
 			attrs[AttrPorts] = c.Ports
 		}
+		if len(c.Networks) > 0 {
+			networks := make([]map[string]any, 0, len(c.Networks))
+			for _, network := range c.Networks {
+				aliases := map[string]bool{}
+				for _, alias := range network.Aliases {
+					if alias = strings.ToLower(strings.TrimSpace(alias)); alias != "" {
+						aliases[alias] = true
+					}
+				}
+				networks = append(networks, map[string]any{
+					"name": network.Name, "ip": network.IP, "ipv6": network.IPv6, "aliases": sortedSet(aliases),
+				})
+			}
+			attrs[AttrNetworks] = networks
+		}
 		name := c.Name
 		if name == "" {
 			name = c.ID[:min(len(c.ID), containerIDPrefix)]
@@ -110,7 +125,7 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation) {
 	hostServices := map[string]bool{}
 	for _, l := range seen.Listeners {
-		if l.Container != "" || l.Service == nil || l.Service.Name == "" {
+		if l.Container != "" || l.Service == nil || l.Service.Name == "" || InfrastructureProcess(l.Process) {
 			continue
 		}
 		name, ns, env := l.Service.Name, l.Service.Namespace, l.Service.Environment

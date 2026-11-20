@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -338,6 +339,23 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 				}
 			}
 		}
+		if n.kind() == string(discover.KindService) {
+			end := l.of(id)
+			if end.basis == basisContainer || end.basis == basisKube {
+				// A confirmed stop takes precedence over trace sightings.
+				switch end.state {
+				case lifeDown:
+					p.State, p.Reason = presenceDisconnected, ""
+				case lifeUnknown:
+					// Fresh traces still prove the service is present when instances cannot be checked.
+					if p.State != presenceOnline || !slices.Contains(p.Sources, string(discover.SourceTraces)) {
+						p.State, p.Reason = presenceUnknown, end.reason
+					}
+				case lifeUp:
+					p.State, p.Reason = presenceOnline, ""
+				}
+			}
+		}
 		object := nodeObject(id)
 		if (p.State == presenceDisconnected || p.State == presenceUnknown) && acked(snap.acks, object, p.LastSeen) {
 			p.State = presenceKnownOffline
@@ -363,6 +381,7 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 				}
 			}
 		}
+		e.objects = objects
 		e.LastTraffic = nil
 		switch {
 		case trafficRelation(e.Relation) && !e.Manual && hasTraffic:
@@ -416,7 +435,6 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 			p.Since = since(snap.states[objects[0]], p.State)
 		}
 		e.presence = p
-		e.objects = objects
 	}
 }
 

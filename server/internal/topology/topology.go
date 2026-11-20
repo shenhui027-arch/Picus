@@ -100,6 +100,9 @@ type Module struct {
 
 	handoffs handoffCache
 
+	traceJoinsMu sync.Mutex
+	prevJoins    map[int64]traceJoin // immutable after publication by recordPresence
+
 	// pods are the pod names (lower case) of each cluster as the kube source last read them, for
 	// the traces source to tell pods from machines without asking the clusters itself.
 	podsMu sync.Mutex
@@ -128,6 +131,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
 	}
+	m.store.previousTraceJoins = m.previousTraceJoins
 	if u, err := url.Parse(cfg.Datasources.Prometheus.URL); err == nil && u.Hostname() != "" {
 		port := u.Port()
 		if port == "" {
@@ -147,6 +151,13 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		go m.loop()
 	}
 	return m
+}
+
+// previousTraceJoins returns the last completed discovery round's address joins.
+func (m *Module) previousTraceJoins() map[int64]traceJoin {
+	m.traceJoinsMu.Lock()
+	defer m.traceJoinsMu.Unlock()
+	return m.prevJoins
 }
 
 // UseKube adds the Kubernetes clusters as a source. Call it before the first discovery round.

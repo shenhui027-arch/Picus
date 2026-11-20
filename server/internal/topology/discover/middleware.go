@@ -234,6 +234,22 @@ func normProcess(process string) string {
 	return p
 }
 
+var infrastructureProcesses = map[string]bool{
+	"dockerd": true, "containerd": true, "docker-proxy": true, "podman": true,
+	"conmon": true, "crio": true, "kubelet": true, "kube-proxy": true, "kubelite": true,
+	"sshd": true, "crond": true, "cron": true, "rsyslogd": true, "chronyd": true,
+	"dbus-daemon": true, "networkmanager": true, "firewalld": true, "polkitd": true,
+	"snapd": true, "auditd": true, "multipathd": true, "tuned": true, "picus-edge": true,
+}
+
+// InfrastructureProcess recognizes host daemons that may inherit telemetry identity without
+// being application services. Prefixes also match Linux comm names truncated to 15 bytes.
+func InfrastructureProcess(process string) bool {
+	p := normProcess(process)
+	return infrastructureProcesses[p] || strings.HasPrefix(p, "containerd-shim") ||
+		strings.HasPrefix(p, "systemd") || strings.HasPrefix(p, "rke2") || strings.HasPrefix(p, "k3s")
+}
+
 // nameSignal matches a normalized process name against middlewareTable: an exact name is strong
 // unless the entry is weak. A prefix entry also takes a longer name (Linux truncates comm to 15
 // bytes) when what follows is a version, an instance number or a role word ("kafka-server-st"),

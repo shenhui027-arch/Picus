@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
+	"picus/internal/edgeproto"
 	"picus/internal/topology/discover"
 )
 
@@ -24,8 +26,9 @@ var (
 )
 
 type store struct {
-	pool     *pgxpool.Pool
-	interval time.Duration // Edge discovery period, used to recognize short-lived instances.
+	pool               *pgxpool.Pool
+	interval           time.Duration // Edge discovery period, used to recognize short-lived instances.
+	previousTraceJoins func() map[int64]traceJoin
 }
 
 // nodeRow is a stored node with when each source last saw it.
@@ -67,10 +70,11 @@ type aliasRow struct {
 
 // snapshot is the whole graph as stored at one moment, with the database time it was read at.
 type snapshot struct {
-	nodes   []nodeRow
-	edges   []edgeRow
-	aliases []aliasRow // aliases of host nodes
-	now     time.Time
+	nodes     []nodeRow
+	edges     []edgeRow
+	aliases   []aliasRow // aliases of host nodes
+	now       time.Time
+	prevJoins map[int64]traceJoin
 	// What presence is judged from (presence.go): the sources' runs, people's decisions to keep
 	// disconnected objects, the states last recorded, and what people removed.
 	runs      []run
@@ -86,7 +90,7 @@ func (s *store) load(ctx context.Context) (snapshot, error) {
 	var snap snapshot
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		snap, err = loadIn(ctx, tx)
+		snap, err = s.loadIn(ctx, tx)
 		return err
 	})
 	if err != nil {
@@ -95,8 +99,11 @@ func (s *store) load(ctx context.Context) (snapshot, error) {
 	return snap, nil
 }
 
-func loadIn(ctx context.Context, tx pgx.Tx) (snapshot, error) {
+func (s *store) loadIn(ctx context.Context, tx pgx.Tx) (snapshot, error) {
 	var snap snapshot
+	if s.previousTraceJoins != nil {
+		snap.prevJoins = s.previousTraceJoins()
+	}
 	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&snap.now); err != nil {
 		return snap, err
 	}
@@ -244,13 +251,164 @@ func (s *store) metricsHosts(ctx context.Context) ([]discover.MetricsHost, error
 		              WHERE a.node_id = n.id AND a.type IN ('ip', 'hostname') ORDER BY a.type, a.value),
 		       COALESCE(n.attrs->'listeners', '[]'::jsonb),
 		       COALESCE((SELECT jsonb_agg(jsonb_build_object('key', m.key, 'name', m.name,
-		              'subtype', m.attrs->>'subtype', 'ports', m.attrs->'listen_ports') ORDER BY m.id)
-		                   FROM topology_nodes m WHERE m.owner_id = n.id AND m.kind = 'middleware'), '[]'::jsonb)
+		              'subtype', m.attrs->>'subtype', 'ports', m.attrs->'listen_ports',
+		              'containerID', m.attrs->>'container_id', 'containerPorts', m.attrs->'container_ports',
+		              'inside', length(m.key) - length(replace(m.key, '/', '')) >= 2) ORDER BY m.id)
+		                   FROM topology_nodes m WHERE m.owner_id = n.id AND m.kind = 'middleware'), '[]'::jsonb),
+		       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', c.key, 'name', c.name,
+		              'attrs', jsonb_build_object('networks', c.attrs->'networks'), 'ports', c.attrs->'ports') ORDER BY c.id)
+		                   FROM topology_nodes c WHERE c.owner_id = n.id AND c.kind = 'container'), '[]'::jsonb),
+		       COALESCE((SELECT jsonb_object_agg(w.process, w.instances) FROM (
+		                     SELECT substring(p.key FROM 6) AS process, array_agg(DISTINCT m.key) AS instances
+		                       FROM topology_edges e
+		                       JOIN topology_nodes p ON p.id = e.from_id
+		                       JOIN topology_nodes m ON m.id = e.to_id
+		                      WHERE e.source = 'edge' AND e.relation IN ('monitors', 'talks_to')
+		                        AND p.owner_id = n.id AND p.kind = 'process' AND p.key LIKE 'proc/%'
+		                        AND m.owner_id = n.id AND m.kind = 'middleware'
+		                      GROUP BY p.key
+		                   ) w), '{}'::jsonb)
 		  FROM topology_nodes n WHERE n.kind = 'host' AND n.attrs ? 'device_id' ORDER BY n.id`)
 	if err != nil {
 		return nil, fmt.Errorf("load metrics hosts: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[discover.MetricsHost])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (discover.MetricsHost, error) {
+		var host discover.MetricsHost
+		var listeners []struct {
+			discover.MetricsListener
+			Protocol, Address string
+		}
+		var containers []struct {
+			ID, Name string
+			Attrs    map[string]any
+			Ports    []edgeproto.ContainerPort
+		}
+		if err := row.Scan(&host.DeviceID, &host.Name, &host.Aliases, &listeners, &host.Instances, &containers, &host.Watches); err != nil {
+			return host, err
+		}
+		published := make(map[string][]edgeproto.ContainerPort, len(containers))
+		for _, c := range containers {
+			aliases, networks := containerNetworkNames(c.Attrs)
+			host.Containers = append(host.Containers, discover.MetricsContainer{ID: c.ID, Name: c.Name, Aliases: aliases, Networks: networks})
+			published[c.ID] = c.Ports
+		}
+		for _, l := range listeners {
+			// A listener in host attrs reports the published port. Container-local targets use
+			// the port on the other side of that binding.
+			for _, binding := range published[l.Container] {
+				address := binding.HostIP
+				if address == "" {
+					address = "0.0.0.0"
+				}
+				if int(binding.HostPort) == l.Port && binding.Protocol == l.Protocol && address == l.Address {
+					l.ContainerPort = int(binding.ContainerPort)
+					break
+				}
+			}
+			host.Listeners = append(host.Listeners, l.MetricsListener)
+		}
+		return host, nil
+	})
+}
+
+// unplacedServices excludes both edges from the name fallback so a successful guess stays
+// eligible for re-evaluation. Other placement evidence takes precedence.
+func (s *store) unplacedServices(ctx context.Context) ([]discover.UnplacedService, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT n.name, COALESCE(n.attrs->>'namespace', ''), COALESCE(n.attrs->>'environment', '')
+		  FROM topology_nodes n
+		 WHERE n.kind = 'service'
+		   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces')
+		   AND NOT EXISTS (
+		       SELECT 1 FROM topology_edges e
+		        WHERE e.from_id = n.id AND e.relation = 'runs_on'
+		          AND e.detail->>'via' IS DISTINCT FROM 'container_name'
+		          AND NOT (e.source = 'edge' AND e.detail->>'via' IS NOT DISTINCT FROM 'container'
+		                   AND e.detail->>'reporter' IS NOT DISTINCT FROM $1::text))
+		 ORDER BY n.id`, discover.PlacementReporter)
+	if err != nil {
+		return nil, fmt.Errorf("load unplaced services: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[discover.UnplacedService])
+}
+
+// knownContainers includes containers from unavailable Edges because their names are still ambiguous.
+func (s *store) knownContainers(ctx context.Context) ([]discover.KnownContainer, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE((h.attrs->>'device_id')::bigint, 0), c.key, c.name, jsonb_build_object('networks', c.attrs->'networks')
+		  FROM topology_nodes c
+		  LEFT JOIN topology_nodes h ON h.id = c.owner_id AND h.kind = 'host'
+		 WHERE c.kind = 'container'`)
+	if err != nil {
+		return nil, fmt.Errorf("load known containers: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (discover.KnownContainer, error) {
+		var c discover.KnownContainer
+		var attrs map[string]any
+		err := row.Scan(&c.DeviceID, &c.ID, &c.Name, &attrs)
+		c.Aliases, _ = containerNetworkNames(attrs)
+		return c, err
+	})
+}
+
+// removeInfrastructureServices checks for work before locking, then rechecks placement and
+// provenance under the same lock as discovery so a service that gained evidence stays in the graph.
+func (s *store) removeInfrastructureServices(ctx context.Context) error {
+	type candidate struct {
+		ID        int64
+		Name      string
+		Processes []string
+	}
+	load := func(query func(context.Context, string, ...any) (pgx.Rows, error), ids []int64) ([]candidate, error) {
+		rows, err := query(ctx, `
+			SELECT n.id, n.name, ARRAY(
+			       SELECT CASE WHEN e.detail->>'via' = 'otel' THEN COALESCE(e.detail->>'process', '') ELSE '' END
+			         FROM topology_edges e WHERE e.from_id = n.id AND e.relation = 'runs_on')
+			  FROM topology_nodes n
+			 WHERE ($1::bigint[] IS NULL OR n.id = ANY($1))
+			   AND n.kind = 'service' AND NOT n.manual
+			   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'edge')
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'edge')
+			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.object = 'node:' || n.id)
+			   AND NOT EXISTS (SELECT 1 FROM topology_edges e WHERE e.source = 'manual'
+			       AND (e.from_id = n.id OR e.to_id = n.id))`, ids)
+		if err != nil {
+			return nil, err
+		}
+		candidates, err := pgx.CollectRows(rows, pgx.RowToStructByPos[candidate])
+		if err != nil {
+			return nil, err
+		}
+		return slices.DeleteFunc(candidates, func(c candidate) bool {
+			return len(c.Processes) == 0 || slices.ContainsFunc(c.Processes, func(process string) bool {
+				return !discover.InfrastructureProcess(process)
+			})
+		}), nil
+	}
+	candidates, err := load(s.pool.Query, nil)
+	if err != nil || len(candidates) == 0 {
+		return err
+	}
+	ids := make([]int64, 0, len(candidates))
+	for _, c := range candidates {
+		ids = append(ids, c.ID)
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		candidates, err := load(tx.Query, ids)
+		if err != nil {
+			return err
+		}
+		for _, c := range candidates {
+			if _, err := tx.Exec(ctx, `DELETE FROM topology_nodes WHERE id = $1`, c.ID); err != nil {
+				return err
+			}
+			if err := auth.AuditIn(ctx, tx, "system", "topology.node.delete",
+				fmt.Sprintf("topology_node/%d service %s", c.ID, c.Name)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // createNode adds a node a person entered; it never goes stale.
