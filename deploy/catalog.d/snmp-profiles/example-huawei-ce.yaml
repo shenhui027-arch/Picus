@@ -1,5 +1,5 @@
 # SNMP 厂商档案的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。
-# 格式与内置档案相同（server/internal/topology/snmpprofiles/*.yaml、通用档案 generic.yaml）：
+# 格式与内置档案相同（server/internal/topology/snmpprofiles/*.yaml；通用档案 generic 由代码生成，不是文件）：
 #   name     档案名，小写字母、数字和连字符；与已有档案同名就是在它上面补充或覆盖
 #   extends  继承哪份档案，省略为 generic
 #   match    sys_object_id 写 OID 前缀（按段比较），sys_descr 写关键字（不区分大小写，按词边界）

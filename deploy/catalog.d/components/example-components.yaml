@@ -1,4 +1,5 @@
-# 组件目录的现场补充：格式与内置目录 server/internal/topology/catalog/components/*.yaml 相同，
+# 组件目录的现场补充：格式与内置目录 server/internal/topology/catalog/components/<族>/component.yaml 相同，
+# 关系规则（relations）只能写在内置目录里，现场补充不支持。
 # 一个文件可以写一项（映射）或多项（序列），按文件名排序加载，后加载的覆盖先加载的。
 # 新族直接追加；已有族的 match、ports、角色追加去重，display、icon 可覆盖；
 # kind、protocol_family 和角色的识别端口不能改。现场补充不需要写 samples。
