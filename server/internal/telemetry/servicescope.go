@@ -46,7 +46,9 @@ func init() {
 	appendOnly := "列表只追加，服务器文件或内置里已有的名字删不掉"
 	catalog.Register(catalog.Domain{
 		Name: "服务作用域", Dir: serviceScopeDir, Build: buildServiceScope, Key: single, Apply: catalog.Hot,
-		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtinServiceScope, "servicescope.yaml", single) },
+		Builtin: func() ([]catalog.Doc, error) {
+			return catalog.BuiltinDocs(builtinServiceScope, "servicescope.yaml", single)
+		},
 		Effective: func(root string) ([]catalog.Doc, error) {
 			scope, err := resolveServiceScope(root)
 			if err != nil {
