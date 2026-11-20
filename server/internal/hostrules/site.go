@@ -18,7 +18,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return func() { activeChecks.Store(c) }, nil
+		return func() { activeChecks.Store(c) }, c.warnings.Err()
 	}})
 	catalog.Register(catalog.Domain{Name: "操作系统停止支持日期", Dir: "os-eol", Build: func(root string) (func(), error) {
 		items, err := catalog.LoadSite[EOLPlatform](root, "os-eol")
@@ -38,7 +38,8 @@ func Build(checks []catalog.Item[Check], eol []catalog.Item[EOLPlatform]) (*Cata
 	var issues catalog.Errors
 	builtin := builtinCatalog()
 	byID := maps.Clone(builtin.byID)
-	for _, file := range checks {
+	lastTuned := make(map[string]int)
+	for i, file := range checks {
 		c := file.Value
 		d := itemDiagnostics(file)
 		base, exists := builtin.byID[c.ID]
@@ -53,6 +54,9 @@ func Build(checks []catalog.Item[Check], eol []catalog.Item[EOLPlatform]) (*Cata
 			r := overrideRule(&d, base, byID[c.ID], c)
 			if len(d.issues) == 0 {
 				byID[c.ID] = r
+				if len(c.Params) != 0 || c.Levels != nil {
+					lastTuned[c.ID] = i
+				}
 			}
 		}
 		issues.Add(d.issues.Err())
@@ -75,12 +79,50 @@ func Build(checks []catalog.Item[Check], eol []catalog.Item[EOLPlatform]) (*Cata
 	if err := issues.Err(); err != nil {
 		return nil, err
 	}
+	var warnings catalog.Errors
+	for i, file := range checks {
+		c := file.Value
+		if last, ok := lastTuned[c.ID]; !ok || last != i {
+			continue
+		}
+		r := byID[c.ID]
+		levels := r.Levels
+		if levels == nil || levels.Otherwise != "" || len(levels.Steps) == 0 {
+			continue
+		}
+		d := itemDiagnostics(file)
+		last := levels.Steps[len(levels.Steps)-1]
+		for _, p := range r.Params {
+			if p.Attr == "" {
+				continue
+			}
+			var message string
+			switch {
+			case last.Min != nil && p.Value < *last.Min:
+				message = fmt.Sprintf("Edge 上报门槛 %s=%g 低于定级阶梯最低一档（min %g），%s 介于 %g 到 %g 之间的上报会被平台丢弃；如需保留，请同时调低 levels 的最低档或设置 levels.otherwise",
+					p.Name, p.Value, *last.Min, p.Attr, p.Value, *last.Min)
+			case last.Max != nil && p.Value > *last.Max:
+				message = fmt.Sprintf("Edge 上报门槛 %s=%g 高于定级阶梯最宽一档（max %g），%s 介于 %g 到 %g 之间的上报会被平台丢弃；如需保留，请同时调高 levels 的最宽档或设置 levels.otherwise",
+					p.Name, p.Value, *last.Max, p.Attr, *last.Max, p.Value)
+			default:
+				continue
+			}
+			path := "levels.steps"
+			if _, written := c.Params[p.Name]; written {
+				path = "params." + p.Name
+			}
+			warnings.Add(catalog.Warn(d.at(path, message)))
+		}
+	}
 	rules := make([]Rule, len(builtin.rules))
 	for i, r := range builtin.rules {
 		rules[i] = byID[r.ID]
 	}
-	return &Catalog{rules: rules, byID: byID, eol: dates}, nil
+	return &Catalog{rules: rules, byID: byID, eol: dates, warnings: warnings}, nil
 }
+
+// Warnings returns a copy of the warnings found while building the catalog.
+func (c *Catalog) Warnings() []error { return slices.Clone(c.warnings) }
 
 func overrideRule(d *diagnostics, base, effective Rule, c Check) Rule {
 	for _, field := range []struct {
@@ -120,6 +162,9 @@ func overrideRule(d *diagnostics, base, effective Rule, c Check) Rule {
 		field := "params." + name
 		if param.rangeSet || param.Range != nil {
 			d.add(field+".range", "现场只能填写参数值，不能修改参数范围")
+		}
+		if param.attrSet || param.Attr != "" {
+			d.add(field+".attr", "现场只能填写参数值，不能修改参数对应的属性")
 		}
 		i := slices.IndexFunc(base.Params, func(p RuleParam) bool { return p.Name == name })
 		if i < 0 {

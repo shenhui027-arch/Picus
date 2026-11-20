@@ -22,6 +22,22 @@ func (e FieldError) Error() string {
 	}
 }
 
+// Warning marks a site problem that is accepted as written but worth telling the site about,
+// such as a threshold that makes the platform drop what the Edge reports. It never stops a check
+// or a start.
+type Warning struct{ Err error }
+
+func (w Warning) Error() string { return w.Err.Error() }
+func (w Warning) Unwrap() error { return w.Err }
+
+// Warn wraps err as a Warning; nil stays nil.
+func Warn(err error) error {
+	if err == nil {
+		return nil
+	}
+	return Warning{Err: err}
+}
+
 // Errors collects independent catalog problems in encounter order.
 type Errors []error
 

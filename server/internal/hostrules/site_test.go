@@ -147,8 +147,11 @@ samples: [{attrs: {days: "14"}, expect: high}, {attrs: {days: "15"}, expect: med
 		{"explicit zero cost", "id: ssh_bruteforce\ncost_ms: 0", "cost_ms", "现场不能修改"},
 		{"explicit empty covered-by", "id: ssh_bruteforce\ncovered_by: ''", "covered_by", "现场不能修改"},
 		{"param range", "id: ssh_bruteforce\nparams: {failed_min: {value: 3, range: []}}", "params.failed_min.range", "不能修改参数范围"},
+		{"param attr", "id: ssh_bruteforce\nparams: {failed_min: {value: 3, attr: failed}}", "params.failed_min.attr", "不能修改参数对应的属性"},
+		{"explicit empty param attr", "id: ssh_bruteforce\nparams: {failed_min: {value: 3, attr: ''}}", "params.failed_min.attr", "不能修改参数对应的属性"},
 		{"covered", "id: disk_space_low\nenabled: true", "id", "由告警规则 HostDiskSpaceLow 覆盖"},
 		{"attr", "id: ssh_bruteforce\nlevels: {attr: ratio, steps: [{min: 100, level: high}, {min: 20, level: medium}]}", "levels.attr", `内置 "failed"`},
+		{"explicit empty steps", "id: local_cert_expiring\nlevels: {steps: [], otherwise: ''}", "levels.steps", "至少需要一档"},
 		{"mixed directions", "id: load_exceeds_cores\nlevels: {steps: [{min: 3, level: high}, {max: 2, level: medium}]}", "levels.steps[1]", "统一使用"},
 		{"one bound only", "id: load_exceeds_cores\nlevels: {steps: [{min: 3, max: 4, level: high}]}", "levels.steps[0]", "必须且只能填写"},
 		{"strict order", "id: load_exceeds_cores\nlevels: {steps: [{min: 3, level: high}, {min: 3, level: medium}]}", "levels.steps[1].min", "严格递减"},
@@ -206,6 +209,76 @@ samples: [{attrs: {days: "14"}, expect: high}, {attrs: {days: "15"}, expect: med
 		requireItemError(t, err, files[1], "id", "missing")
 		requireItemError(t, err, eol[0], "aliases[0]", "已由")
 	})
+}
+
+func TestSiteThresholdWarnings(t *testing.T) {
+	const load = "id: load_exceeds_cores\nparams: {ratio_min: 1}"
+	const cert = "id: local_cert_expiring\nparams: {days_max: 40}"
+	for _, tc := range []struct {
+		name      string
+		docs      []string
+		warnPath  string
+		warnIndex int
+		ratioMin  float64
+	}{
+		{
+			name: "below minimum", docs: []string{load},
+			warnPath: "params.ratio_min", ratioMin: 1,
+		},
+		{
+			name: "equal to minimum", docs: []string{load + "\nlevels: {steps: [{min: 4, level: high}, {min: 1, level: medium}]}"},
+		},
+		{
+			name: "levels only", docs: []string{"id: ssh_bruteforce\nlevels: {steps: [{min: 100, level: high}, {min: 50, level: medium}]}"},
+			warnPath: "levels.steps",
+		},
+		{
+			name: "otherwise covers maximum", docs: []string{cert},
+		},
+		{
+			name: "above maximum after clearing otherwise", docs: []string{cert + "\nlevels: {steps: [{max: 7, level: high}], otherwise: ''}"},
+			warnPath: "params.days_max",
+		},
+		{
+			name: "disable only", docs: []string{"id: ssh_bruteforce\nenabled: false"},
+		},
+		{
+			name: "last threshold or levels entry", docs: []string{
+				load,
+				"id: load_exceeds_cores\nlevels: {steps: [{min: 3, level: high}]}",
+				"id: load_exceeds_cores\nenabled: true",
+			},
+			warnPath: "levels.steps", warnIndex: 1, ratioMin: 1,
+		},
+		{
+			name: "later entry closes the gap", docs: []string{load, "id: load_exceeds_cores\nparams: {ratio_min: 2}"},
+			ratioMin: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := siteChecks(t, tc.docs...)
+			c, err := Build(items, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.ratioMin != 0 {
+				if got := c.byID[LoadExceedsCores].CheckParams()["ratio_min"]; got != tc.ratioMin {
+					t.Errorf("ratio_min 实际为 %g，期望 %g", got, tc.ratioMin)
+				}
+			}
+			warnings := c.Warnings()
+			if tc.warnPath == "" {
+				if len(warnings) != 0 {
+					t.Fatalf("期望无警告，实际为 %v", warnings)
+				}
+				return
+			}
+			if len(warnings) != 1 {
+				t.Fatalf("期望一条警告，实际为 %v", warnings)
+			}
+			requireItemError(t, catalog.Errors(warnings), items[tc.warnIndex], tc.warnPath, "会被平台丢弃")
+		})
+	}
 }
 
 // requireItemError wants a FieldError at path inside the item: its file and "$[i].path".
@@ -291,8 +364,19 @@ func TestSiteDomains(t *testing.T) {
 		t.Fatalf("site release date not active: %+v", items)
 	}
 
+	write("host-checks/30-warn.yaml", "- id: load_exceeds_cores\n  params: {ratio_min: 1}\n")
+	warnings, err := catalog.CheckWithWarnings(root)
+	warnFile := filepath.Join(root, "host-checks", "30-warn.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireFieldError(t, warnings, warnFile, "$[0].params.ratio_min", "会被平台丢弃")
+	if err := catalog.Check(root); err != nil {
+		t.Fatal(err)
+	}
+
 	write("host-checks/20-bad.yaml", "- id: zombie_processes\n- id: zombie_processes\n  params: {per_parent_min: 0}\n")
-	err := catalog.Check(root)
+	err = catalog.Check(root)
 	file := filepath.Join(root, "host-checks", "20-bad.yaml")
 	if err == nil || !strings.Contains(err.Error(), file+":$[1].params.per_parent_min") {
 		t.Fatalf("want the file and field of the bad entry, got %v", err)
