@@ -521,14 +521,14 @@ type logRouteOverview struct {
 		Singles       []logRouteSample `json:"singles"`
 	} `json:"unmerged"`
 	Scan struct {
-		Queries                int         `json:"queries"`
-		LinesRead              int         `json:"lines_read"`
-		SevereComplete         bool        `json:"severe_complete"`
-		OtherSampled           bool        `json:"other_sampled"`
-		BaselineSevereComplete bool        `json:"baseline_severe_complete"`
-		BaselineOtherSampled   bool        `json:"baseline_other_sampled"`
-		Peeled                 []logPeeled `json:"peeled"`
-		LimitsHit              []string    `json:"limits_hit"`
+		Queries                int              `json:"queries"`
+		LinesRead              int              `json:"lines_read"`
+		SevereComplete         bool             `json:"severe_complete"`
+		OtherSampled           bool             `json:"other_sampled"`
+		BaselineSevereComplete bool             `json:"baseline_severe_complete"`
+		BaselineOtherSampled   bool             `json:"baseline_other_sampled"`
+		Peeled                 []logRoutePeeled `json:"peeled"`
+		LimitsHit              []string         `json:"limits_hit"`
 		Failed                 []struct {
 			Query string `json:"query"`
 			Error string `json:"error"`
@@ -549,11 +549,24 @@ type logClassCounts struct {
 	Other  int64 `json:"other"`
 }
 
+type logRoutePeeled struct {
+	Window   string `json:"window"`
+	Service  string `json:"service"`
+	Anchor   string `json:"anchor"`
+	Lines    int64  `json:"lines"`
+	Unshaped int64  `json:"unshaped"`
+	Content  string `json:"content"`
+	Query    string `json:"query"`
+}
+
 type logPeeled struct {
-	Window  string `json:"window"`
-	Service string `json:"service"`
-	Anchor  string `json:"anchor"`
-	Lines   int64  `json:"lines"`
+	Window   string `json:"window"`
+	Service  string `json:"service"`
+	Anchor   string `json:"anchor"`
+	Lines    int64  `json:"lines"`
+	Unshaped int64  `json:"unshaped,omitempty"`
+	Content  string `json:"content,omitempty"` // only "partial" is shown; complete stays quiet
+	LogQL    string `json:"logql,omitempty"`
 }
 
 type logOverviewTemplate struct {
@@ -878,7 +891,21 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	out.Scan.LokiQueries, out.Scan.LinesRead = resp.Scan.Queries, resp.Scan.LinesRead
 	out.Scan.WarnPlus, out.Scan.OtherLevels = "complete", "exact"
 	out.Scan.BaselineWarnPlus, out.Scan.BaselineOtherLevels = "complete", "exact"
-	out.Scan.Peeled, out.Scan.LimitsHit = resp.Scan.Peeled, resp.Scan.LimitsHit
+	out.Scan.LimitsHit = resp.Scan.LimitsHit
+	var peeledPartial bool
+	peeledComplete := len(resp.Scan.Peeled) > 0
+	for _, item := range resp.Scan.Peeled {
+		peeled := logPeeled{
+			Window: item.Window, Service: item.Service, Anchor: item.Anchor, Lines: item.Lines,
+			Unshaped: item.Unshaped,
+		}
+		peeledComplete = peeledComplete && item.Content == "complete"
+		if item.Content == "partial" {
+			peeledPartial = true
+			peeled.Content, peeled.LogQL = item.Content, item.Query
+		}
+		out.Scan.Peeled = append(out.Scan.Peeled, peeled)
+	}
 	out.Scan.FailedQueries = len(resp.Scan.Failed)
 	out.BlindSpots = append(out.BlindSpots, "只看了日志；指标、调用链、变更记录没有包含在这份概览里。")
 	if resp.Scan.OtherSampled {
@@ -920,7 +947,12 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if resp.Scan.OtherSampled || resp.Scan.BaselineOtherSampled {
 		out.BlindSpots = append(out.BlindSpots, "info 及以下级别是抽样估算（故障窗或基线），行数少的模板可能没有采到；这类模板在基线里没采到时标成 unseen 而不是 new。")
 	}
-	if len(resp.Scan.Peeled) > 0 {
+	switch {
+	case peeledPartial:
+		out.BlindSpots = append(out.BlindSpots, "刷屏模板的内容没有读全：scan.peeled 里 content 为 partial 的，含同一短语但和已采样模板结构不同的行（unshaped）只抽样或没有读，可用它的 logql 经 query_logql 补查。")
+	case peeledComplete:
+		out.BlindSpots = append(out.BlindSpots, "刷屏的模板是先在它所在的服务里用行过滤排除、再由 Loki 单独计数的（见 scan.peeled）；含同一短语但结构不同的行已另外逐行读出。")
+	case len(resp.Scan.Peeled) > 0:
 		out.BlindSpots = append(out.BlindSpots, "刷屏的模板是先在它所在的服务里用行过滤排除、再由 Loki 单独计数的（见 scan.peeled）；同一个服务里含有同一短语的其他日志也会被一起排除，可以用 query_logql 按该短语查。")
 	}
 	out.Coverage = t.overviewCoverage(resp, fault, baseline)
