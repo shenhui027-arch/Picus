@@ -77,23 +77,44 @@ func init() {
 		panic(err)
 	}
 	activeFusion.Store(rules)
-	catalog.Register(catalog.Domain{Name: "告警融合", Dir: fusionDir, Build: buildFusion})
+	key := catalog.KeyField("name")
+	catalog.Register(catalog.Domain{
+		Name: "告警融合", Dir: fusionDir, Build: buildFusion, Key: key, Apply: catalog.Hot,
+		Fields: []catalog.FieldRule{
+			{Path: "name", Merge: "fixed", Note: "已有告警融合条目的键不能修改。"},
+			{Path: "host_rules", Merge: "append", Note: "主机故障规则只追加，不能删除下层规则。"},
+			{Path: "peer_labels", Merge: "append", Note: "同组标签只追加，不能删除下层标签。"},
+			{Path: "shared_labels", Merge: "append", Note: "辅助标签只追加，不能删除下层标签。"},
+		},
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(fusionBuiltin, "fusioncatalog/*.yaml", key) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			_, entries, err := resolveFusionSite(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs(entries, func(e fusionEntry) string { return e.Name })
+		},
+	})
 }
 
 func buildFusion(root string) (func(), error) {
-	base, err := loadFusionBuiltin()
-	if err != nil {
-		return nil, err
-	}
-	site, err := catalog.LoadSite[fusionEntry](root, fusionDir)
-	if err != nil {
-		return nil, err
-	}
-	rules, err := mergeFusion(base, site)
+	rules, _, err := resolveFusionSite(root)
 	if err != nil {
 		return nil, err
 	}
 	return func() { activeFusion.Store(rules) }, nil
+}
+
+func resolveFusionSite(root string) (*fusionRules, []fusionEntry, error) {
+	base, err := loadFusionBuiltin()
+	if err != nil {
+		return nil, nil, err
+	}
+	site, err := catalog.LoadSite[fusionEntry](root, fusionDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return resolveFusion(base, site)
 }
 
 // loadFusionBuiltin reads and checks the built-in entries.
@@ -120,12 +141,17 @@ func loadFusionBuiltin() ([]catalog.File[fusionEntry], error) {
 // mergeFusion adds the site entries to the built-in ones by name, each list keeping its order and
 // taking new values at its end, and checks the samples of the site entries against the result.
 func mergeFusion(base []catalog.File[fusionEntry], site []catalog.Item[fusionEntry]) (*fusionRules, error) {
+	rules, _, err := resolveFusion(base, site)
+	return rules, err
+}
+
+func resolveFusion(base []catalog.File[fusionEntry], site []catalog.Item[fusionEntry]) (*fusionRules, []fusionEntry, error) {
 	var issues catalog.Errors
 	for _, item := range site {
 		checkFusionEntry(item.Value, func(p, format string, args ...any) { issues.Add(item.Error(p, format, args...)) })
 	}
 	if err := issues.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	entries := make([]fusionEntry, 0, len(base))
 	for _, f := range base {
@@ -143,7 +169,7 @@ func mergeFusion(base []catalog.File[fusionEntry], site []catalog.Item[fusionEnt
 			return current, nil
 		})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rules := &fusionRules{}
 	for _, e := range entries {
@@ -160,9 +186,9 @@ func mergeFusion(base []catalog.File[fusionEntry], site []catalog.Item[fusionEnt
 		}
 	}
 	if err := issues.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return rules, nil
+	return rules, entries, nil
 }
 
 // checkFusionEntry reports what is wrong with one entry, by field path.

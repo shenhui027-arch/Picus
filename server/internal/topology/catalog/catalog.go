@@ -108,12 +108,44 @@ func init() {
 		panic(err)
 	}
 	active.Store(c)
-	filecatalog.Register(filecatalog.Domain{Name: "拓扑组件", Dir: SiteDir, Build: build})
+	filecatalog.Register(filecatalog.Domain{
+		Name: "拓扑组件", Dir: SiteDir, Build: build, Key: filecatalog.KeyField("family"),
+		Builtin: builtinDocs, Effective: effectiveDocs, Apply: filecatalog.Hot,
+		Fields: []filecatalog.FieldRule{
+			{Path: "traits", Merge: "append", Note: "特征列表只追加，不能删除下层特征。"},
+			{Path: "aliases", Merge: "append", Note: "别名只追加，按大小写不敏感的名称去重。"},
+			{Path: "match", Merge: "append", Note: "各匹配列表只追加，不能删除下层匹配项。"},
+			{Path: "ports", Merge: "append", Note: "按端口号追加，已有端口保留下层定义。"},
+			{Path: "samples", Merge: "append", Note: "识别样例只追加。"},
+			{Path: "roles", Merge: "append", Note: "可以新增角色，已有角色按名称合并，不能删除。"},
+			{Path: "roles[*].display", Merge: "replace", Note: "可以覆盖已有角色的显示名。"},
+			{Path: "roles[*].match", Merge: "append", Note: "已有角色的各匹配列表只追加。"},
+			{Path: "roles[*].ports", Merge: "append", Note: "按端口号追加，已有端口保留下层定义。"},
+			{Path: "roles[*].required_port", Merge: "fixed", Note: "已有角色的识别端口不能修改。"},
+			{Path: "skills", Merge: "append", Note: "按技能名追加，不能删除下层技能。"},
+			{Path: "metrics", Merge: "patch", Note: "按指标 ID 合并，同一 ID 会整条替换。"},
+			{Path: "metrics[*]", Merge: "replace", Note: "同一指标 ID 的定义整条替换。"},
+			{Path: "display", Merge: "replace", Note: "填写非空值可覆盖显示名。"},
+			{Path: "icon", Merge: "replace", Note: "填写非空值可覆盖图标。"},
+			{Path: "family", Merge: "fixed", Note: "已有组件族的键不能修改。"},
+			{Path: "kind", Merge: "fixed", Note: "已有组件族的类型不能修改。"},
+			{Path: "protocol_family", Merge: "fixed", Note: "已有组件族的协议归并不能修改。"},
+			{Path: "relations", Merge: "fixed", Note: "关系定义只在内置目录里。"},
+		},
+	})
 }
 
 // build reads the site additions under root/components onto the built-in catalog; activating it
 // makes the result the one discovery and the API use.
 func build(root string) (func(), error) {
+	c, err := buildCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	return func() { Use(c) }, nil
+}
+
+func buildCatalog(root string) (*Catalog, error) {
 	c, err := Builtin()
 	if err != nil {
 		return nil, err
@@ -137,8 +169,26 @@ func build(root string) (func(), error) {
 			return nil, err
 		}
 	}
-	return func() { Use(c) }, nil
+	return c, nil
 }
+
+func builtinDocs() ([]filecatalog.Doc, error) {
+	files, err := BuiltinFiles()
+	if err != nil {
+		return nil, err
+	}
+	return filecatalog.FileDocs(files, familyKey)
+}
+
+func effectiveDocs(root string) ([]filecatalog.Doc, error) {
+	c, err := buildCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	return filecatalog.ValueDocs(c.families, familyKey)
+}
+
+func familyKey(f Family) string { return f.Family }
 
 // Active returns the catalog in use: the built-in one, with the site additions once activated.
 func Active() *Catalog {
@@ -200,7 +250,7 @@ func Merge(base *Catalog, items []filecatalog.Item[Family]) (*Catalog, error) {
 	for _, f := range base.families {
 		owners = append(owners, familyClaims(f, nil, location{})...)
 	}
-	families, err := filecatalog.Merge(base.families, site, func(f Family) string { return f.Family },
+	families, err := filecatalog.Merge(base.families, site, familyKey,
 		func(current, add Family, exists bool, i int) (Family, error) {
 			at := siteLocation(i)
 			if add.Relations != nil {

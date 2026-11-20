@@ -4,33 +4,112 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"picus/internal/catalog"
 )
 
 func init() {
-	catalog.Register(catalog.Domain{Name: "主机检查", Dir: "host-checks", Build: func(root string) (func(), error) {
-		items, err := catalog.LoadSite[Check](root, "host-checks")
-		if err != nil {
-			return nil, err
+	checkKey := catalog.KeyField("id")
+	catalog.Register(catalog.Domain{
+		Name: "主机检查", Dir: "host-checks", Key: checkKey, Apply: catalog.NextDispatch,
+		WriteRole: "admin",
+		Fields: []catalog.FieldRule{
+			{Path: "id", Merge: "fixed", Note: "只支持内置检查，已有检查的 ID 不能修改。"},
+			{Path: "enabled", Merge: "replace", Note: "可覆盖已有检查的启停状态，由告警规则覆盖的检查须到告警规则里调整。"},
+			{Path: "level", Merge: "replace", Note: "只允许修改固定级别的检查，由代码或定级阶梯定级的检查不能改。"},
+			{Path: "params.*", Merge: "replace", Note: "按已声明的参数名调整参数值。"},
+			{Path: "params.*.range", Merge: "fixed", Note: "参数范围由内置目录定义。"},
+			{Path: "params.*.attr", Merge: "fixed", Note: "参数对应的属性由内置目录定义。"},
+			{Path: "levels", Merge: "replace", Note: "可替换已有定级阶梯，未填写 otherwise 时沿用下层值。由代码定级或没有阶梯的检查不能设置。"},
+			{Path: "levels.attr", Merge: "fixed", Note: "定级属性必须与内置检查一致。"},
+			{Path: "category", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "kind", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "source", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "requires", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "cost_ms", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "covered_by", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+		},
+		Builtin:   func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(embedFS, checksPattern, checkKey) },
+		Effective: effectiveChecks,
+		Build: func(root string) (func(), error) {
+			c, err := buildChecks(root)
+			if err != nil {
+				return nil, err
+			}
+			return func() { activeChecks.Store(c) }, c.warnings.Err()
+		},
+	})
+	key := catalog.KeyField("platform")
+	catalog.Register(catalog.Domain{
+		Name: "操作系统停止支持日期", Dir: "os-eol", Apply: catalog.Hot,
+		Fields: []catalog.FieldRule{
+			{Path: "platform", Merge: "fixed", Note: "已有平台的键不能修改，匹配时不区分大小写。"},
+			{Path: "aliases", Merge: "append", Note: "别名只追加，同一别名不能归属多个平台。"},
+			{Path: "releases", Merge: "patch", Note: "按版本前缀合并，可覆盖该前缀对应的停止支持日期。"},
+		},
+		Key: func(entry map[string]yaml.Node) (string, error) {
+			id, err := key(entry)
+			return strings.ToLower(id), err
+		},
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(embedFS, "os_eol.yaml", key) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			c, err := buildEOL(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs(c.eol.platforms, func(p EOLPlatform) string { return p.Platform })
+		},
+		Build: func(root string) (func(), error) {
+			c, err := buildEOL(root)
+			if err != nil {
+				return nil, err
+			}
+			return func() { activeEOL.Store(&c.eol) }, nil
+		},
+	})
+}
+
+func buildChecks(root string) (*Catalog, error) {
+	items, err := catalog.LoadSite[Check](root, "host-checks")
+	if err != nil {
+		return nil, err
+	}
+	return Build(items, nil)
+}
+
+func buildEOL(root string) (*Catalog, error) {
+	items, err := catalog.LoadSite[EOLPlatform](root, "os-eol")
+	if err != nil {
+		return nil, err
+	}
+	return Build(nil, items)
+}
+
+func effectiveChecks(root string) ([]catalog.Doc, error) {
+	c, err := buildChecks(root)
+	if err != nil {
+		return nil, err
+	}
+	files, err := catalog.Load[Check](embedFS, checksPattern)
+	if err != nil {
+		return nil, err
+	}
+	values := make([]Check, 0, len(files))
+	for _, file := range files {
+		e := file.Value
+		r := c.byID[e.ID]
+		e.Enabled, e.Level, e.Levels = &r.Enabled, r.Level, r.Levels
+		for _, param := range r.Params {
+			p := e.Params[param.Name]
+			p.Value = param.Value
+			e.Params[param.Name] = p
 		}
-		c, err := Build(items, nil)
-		if err != nil {
-			return nil, err
-		}
-		return func() { activeChecks.Store(c) }, c.warnings.Err()
-	}})
-	catalog.Register(catalog.Domain{Name: "操作系统停止支持日期", Dir: "os-eol", Build: func(root string) (func(), error) {
-		items, err := catalog.LoadSite[EOLPlatform](root, "os-eol")
-		if err != nil {
-			return nil, err
-		}
-		c, err := Build(nil, items)
-		if err != nil {
-			return nil, err
-		}
-		return func() { activeEOL.Store(&c.eol) }, nil
-	}})
+		values = append(values, e)
+	}
+	return catalog.ValueDocs(values, func(c Check) string { return c.ID })
 }
 
 // Build applies site overrides in order, with later entries taking precedence field by field.

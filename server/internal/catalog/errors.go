@@ -1,6 +1,9 @@
 package catalog
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // FieldError locates a problem in a file, a configuration path, or both.
 type FieldError struct {
@@ -20,6 +23,25 @@ func (e FieldError) Error() string {
 	default:
 		return e.Message
 	}
+}
+
+// PublishError is a refusal from Publish that the API passes on as it is.
+type PublishError struct {
+	Status        int
+	Code, Message string
+	Params        map[string]any
+}
+
+func (e *PublishError) Error() string { return e.Message }
+
+type publishFailure struct{ error }
+
+func (e publishFailure) Unwrap() error { return e.error }
+
+// IsPublishFailure reports whether publishing the active catalog failed.
+func IsPublishFailure(err error) bool {
+	var failure publishFailure
+	return errors.As(err, &failure)
 }
 
 // Warning marks a site problem that is accepted as written but worth telling the site about,
@@ -68,3 +90,28 @@ func (e Errors) Error() string {
 }
 
 func (e Errors) Unwrap() []error { return []error(e) }
+
+// SplitIssues separates warnings from errors without losing individual locations.
+func SplitIssues(err error) (problems, warnings Errors) {
+	var visit func(error)
+	visit = func(err error) {
+		if err == nil {
+			return
+		}
+		for current := err; current != nil; current = errors.Unwrap(current) {
+			switch cause := current.(type) {
+			case Warning, *Warning:
+				warnings.Add(err)
+				return
+			case interface{ Unwrap() []error }:
+				for _, issue := range cause.Unwrap() {
+					visit(issue)
+				}
+				return
+			}
+		}
+		problems.Add(err)
+	}
+	visit(err)
+	return problems, warnings
+}

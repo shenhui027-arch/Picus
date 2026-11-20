@@ -1,0 +1,115 @@
+{
+  "source": {
+    "builtin": "系统默认",
+    "file": "服务器文件",
+    "ui": "界面修改",
+    "builtinHint": "使用系统默认设置",
+    "fileHint": "来自服务器上的配置文件",
+    "uiHint": "你在界面中修改过"
+  },
+  "applied": {
+    "hot": "已生效",
+    "next_dispatch": "下次检查时生效",
+    "next_walk": "下次发现时生效",
+    "restart": "重启平台后生效"
+  },
+  "saved": "已保存",
+  "cancel": "取消",
+  "note": {
+    "label": "变更说明",
+    "placeholder": "变更说明（可选）"
+  },
+  "save": {
+    "title": "保存修改",
+    "confirm": "保存"
+  },
+  "restore": {
+    "title": {
+      "file": "恢复为服务器文件中的设置",
+      "builtin": "恢复默认",
+      "none": "删除"
+    },
+    "confirm": {
+      "file": "恢复",
+      "builtin": "恢复默认",
+      "none": "删除"
+    },
+    "done": {
+      "file": "已恢复为服务器文件中的设置",
+      "builtin": "已恢复默认",
+      "none": "已删除"
+    },
+    "deleteConsequence": "这一项只在界面中存在，删除后不再生效；可在版本历史里找回。"
+  },
+  "rollback": {
+    "action": "回滚到此版本",
+    "title": "回滚到 v{{version}}",
+    "confirm": "回滚",
+    "done": "已回滚到 v{{version}}"
+  },
+  "history": {
+    "title": "版本历史",
+    "empty": "还没有修改记录",
+    "current": "当前",
+    "compare": "v{{from}} 与 v{{to}} 的差别",
+    "clear": "取消对比",
+    "pick": "选择 v{{version}} 对比",
+    "otherLayer": "只能对比同一来源的版本"
+  },
+  "op": {
+    "create": "新建",
+    "update": "修改",
+    "delete": "删除",
+    "restore": "恢复",
+    "rollback": "回滚",
+    "file_change": "文件变更",
+    "import": "升级导入"
+  },
+  "actor": {
+    "file": "服务器文件",
+    "upgrade": "升级导入",
+    "system": "系统"
+  },
+  "change": {
+    "none": "没有变化",
+    "more": "还有 {{count}} 项",
+    "added": "新增",
+    "removed": "移除",
+    "to": "改为"
+  },
+  "value": {
+    "none": "无",
+    "on": "开",
+    "off": "关",
+    "separator": "、",
+    "inherited": "默认"
+  },
+  "file": {
+    "title": "查看配置文件",
+    "effective": "当前生效"
+  },
+  "menu": {
+    "more": "更多"
+  },
+  "try": {
+    "title": "试一下",
+    "run": "运行"
+  },
+  "errors": {
+    "invalid": "有设置不正确，请检查标出的项",
+    "conflict": "已有人修改过这一项，请刷新后再改",
+    "not_editable": "这一类设置不能在界面中修改",
+    "key_mismatch": "名称与要修改的项不一致",
+    "nothing_to_restore": "这一项没有界面中的修改，无需恢复",
+    "try_unsupported": "这一类设置还不支持试一下",
+    "not_found": "没有找到这一项",
+    "entry_not_found": "没有找到这一项",
+    "version_not_found": "没有找到这个版本",
+    "invalid_input": "提交的内容不完整",
+    "publish_failed": "保存后没能生效，已撤回",
+    "internal": "处理失败，请稍后重试",
+    "forbidden": "你没有修改这类设置的权限",
+    "rollback_file_layer": "只能回滚在界面中做的修改",
+    "compare_layers": "只能对比同一来源的版本"
+  }
+}

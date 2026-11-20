@@ -203,7 +203,16 @@
     "topology_rekey": "拓撲節點更換標識",
     "topology_supersede": "拓撲節點併入同進程例項",
     "topology_reclassified": "拓撲節點不再識別為該元件",
-    "topology_transient": "拓撲移除短暫程序"
+    "topology_transient": "拓撲移除短暫程序",
+    "catalog_create": "新建配置項",
+    "catalog_update": "修改配置項",
+    "catalog_delete": "刪除配置項",
+    "catalog_restore": "恢復配置項",
+    "catalog_rollback": "回滾配置項",
+    "catalog_reload": "重新讀取配置檔案",
+    "catalog_self_heal": "按版本重建配置檔案",
+    "catalog_import": "匯入升級前的設定",
+    "catalog_import_skipped": "跳過無效的升級匯入"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"

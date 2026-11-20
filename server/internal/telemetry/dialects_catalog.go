@@ -84,13 +84,66 @@ func init() {
 		panic(err)
 	}
 	activate()
-	catalog.Register(catalog.Domain{Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects})
+	key := catalog.KeyField("dialect")
+	catalog.Register(catalog.Domain{
+		Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects, Key: key, Apply: catalog.Hot,
+		Fields: []catalog.FieldRule{
+			{Path: "metric_prefix", Merge: "replace", Note: "填写非空值可覆盖指标名前缀。"},
+			{Path: "series", Merge: "append", Note: "只能追加新指标，指标名重复会报错。"},
+			{Path: "capabilities", Merge: "patch", Note: "按能力 ID 合并，只能修改已有能力的 query 和 requires。"},
+			{Path: "capabilities[*].query", Merge: "replace", Note: "只能覆盖已有能力的查询，空值不覆盖。"},
+			{Path: "capabilities[*].requires", Merge: "replace", Note: "只能覆盖已有能力的依赖指标列表。"},
+			{Path: "dialect", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "display", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "object", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "priority", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "labels", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "borrow", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "available_when", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "inventory", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "targets", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "scrape", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "selector", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "panels_require", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "vars", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "samples", Merge: "fixed", Note: "已有口径的该字段不能修改。"},
+			{Path: "capabilities[*].id", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+			{Path: "capabilities[*].use", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+			{Path: "capabilities[*].title", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+			{Path: "capabilities[*].unit", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+			{Path: "capabilities[*].legend", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+			{Path: "capabilities[*].group_by", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+			{Path: "capabilities[*].group_by_if_present", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+			{Path: "capabilities[*].group_by_if_role", Merge: "fixed", Note: "已有能力的该字段不能修改。"},
+		},
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtinDialects, dialectPattern, key) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			c, _, err := resolveDialects(root)
+			if err != nil {
+				return nil, err
+			}
+			values := make([]*Dialect, 0, len(c.byName))
+			for _, name := range slices.Sorted(maps.Keys(c.byName)) {
+				values = append(values, c.byName[name])
+			}
+			return catalog.ValueDocs(values, func(d *Dialect) string { return d.Dialect })
+		},
+	})
 }
 
 func buildDialects(root string) (func(), error) {
-	files, err := catalog.Load[Dialect](builtinDialects, dialectPattern)
+	directory, warnings, err := resolveDialects(root)
 	if err != nil {
 		return nil, err
+	}
+	return func() { activeDialects.Store(directory) }, warnings.Err()
+}
+
+// resolveDialects merges the built-in and site dialects; warnings do not stop it.
+func resolveDialects(root string) (*dialectCatalog, catalog.Errors, error) {
+	files, err := catalog.Load[Dialect](builtinDialects, dialectPattern)
+	if err != nil {
+		return nil, nil, err
 	}
 	documents := make([]dialectDocument, 0, len(files))
 	builtin := make(map[string]bool)
@@ -104,7 +157,7 @@ func buildDialects(root string) (func(), error) {
 	if root != "" {
 		items, err := catalog.LoadSite[Dialect](root, dialectSiteDir)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		additions := make([]dialectDocument, 0, len(items))
 		for i := range items {
@@ -127,15 +180,15 @@ func buildDialects(root string) (func(), error) {
 				return mergeDialect(current, addition)
 			})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	directory, err := compileDialects(documents)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	directory.builtin = builtin
-	return func() { activeDialects.Store(directory) }, warnings.Err()
+	return directory, warnings, nil
 }
 
 func mergeDialect(current, patch dialectDocument) (dialectDocument, error) {

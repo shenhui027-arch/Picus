@@ -109,11 +109,12 @@ installed_version() { head -n 1 "$DIR/VERSION" 2> /dev/null | tr -d ' \r\n'; }
 # picus_cli <version> <application.yaml> <arguments...>: the platform binary of that version, reading the
 # file. It runs as root in the container only to read a file private to whoever installed Picus.
 # CATALOG_SRC, when set, is the catalog.d to mount instead of the installation's (a backup's, before restoring it).
+# The shared bind label (:z) applies before validation as well as at Compose startup, using the Docker daemon.
 picus_cli() {
   v=$1 f=$2 cat=${CATALOG_SRC:-$DIR/catalog.d}
   shift 2
   if [ -d "$cat" ]; then
-    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" -v "$cat:/etc/picus/catalog.d:ro" \
+    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" -v "$cat:/etc/picus/catalog.d:ro,z" \
       "picus/picus:$v" "$@"
   else
     docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "picus/picus:$v" "$@"
@@ -369,8 +370,8 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
 # already there, and refreshes only the README files.
 copy_catalog() {
   [ -d "$PKG/catalog.d" ] || return 0
-  (cd "$PKG/catalog.d" && find . -type d) | while IFS= read -r d; do mkdir -p "$DIR/catalog.d/$d"; done
-  (cd "$PKG/catalog.d" && find . -type f) | while IFS= read -r f; do
+  (cd "$PKG/catalog.d" && find . -type d -name ui -prune -o -type d -print) | while IFS= read -r d; do mkdir -p "$DIR/catalog.d/$d"; done
+  (cd "$PKG/catalog.d" && find . -type d -name ui -prune -o -type f -print) | while IFS= read -r f; do
     case ${f##*/} in
       README.md) put_file "$PKG/catalog.d/$f" "$DIR/catalog.d/$f" ;;
       *) [ -e "$DIR/catalog.d/$f" ] || cp "$PKG/catalog.d/$f" "$DIR/catalog.d/$f" ;;
@@ -540,12 +541,15 @@ replace_data() {
 replace_catalog() {
   [ -d "$1/catalog.d" ] || return 0
   rm -rf "$DIR/catalog.d.tmp"
-  cp -pR "$1/catalog.d" "$DIR/catalog.d.tmp"
-  if [ -d "$DIR/catalog.d" ] && ! diff -r "$1/catalog.d" "$DIR/catalog.d" > /dev/null 2>&1; then
+  cp -R "$1/catalog.d" "$DIR/catalog.d.tmp"
+  if [ -d "$DIR/catalog.d" ]; then
+    if diff -r "$1/catalog.d" "$DIR/catalog.d" > /dev/null 2>&1; then
+      rm -rf "$DIR/catalog.d.tmp"
+      return 0
+    fi
     CATALOG_KEPT=$DIR/catalog.d.bak-$(date +%Y%m%d-%H%M%S)
     mv "$DIR/catalog.d" "$CATALOG_KEPT"
   fi
-  rm -rf "$DIR/catalog.d"
   mv "$DIR/catalog.d.tmp" "$DIR/catalog.d"
 }
 
@@ -1029,6 +1033,21 @@ cmd_status() {
   say "访问地址：$(access_url)"
 }
 
+# A docker-group installer can read the catalog but only picus can remove files inside ui/.
+# Transfer that subtree back to the installer only during the confirmed purge.
+release_catalog_ui_for_purge() {
+  [ "$(id -u)" -ne 0 ] || return 0
+  for tree in "$DIR/catalog.d" "$DIR"/catalog.d.bak-*; do
+    [ -d "$tree" ] && [ ! -L "$tree" ] || continue
+    docker run --rm --pull never --network none --user 0 -v "$tree:/catalog:z" --entrypoint sh \
+      "picus/picus:$(installed_version)" -ec '
+        for category in /catalog/*/; do
+          [ ! -L "${category%/}" ] && [ -d "${category}ui" ] && [ ! -L "${category}ui" ] || continue
+          chown -hR "$1" "${category}ui"
+        done' sh "$(id -u):$(id -g)" || die "无法收回 $tree 下界面目录的属主，未删除安装文件。"
+  done
+}
+
 cmd_uninstall() {
   need_install
   project=$(env_get COMPOSE_PROJECT_NAME)
@@ -1048,6 +1067,7 @@ cmd_uninstall() {
         rm -rf "${root:?}/$v" || warn "删不掉 $root/$v，请用 sudo 手工删除。"
       done
     fi
+    release_catalog_ui_for_purge
     rm -rf "$DIR/application.yaml" "$DIR/catalog.d" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
       "$DIR"/config.bak-* "$DIR"/catalog.d.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"

@@ -6,6 +6,7 @@ import {
   Panel, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Switch, Table, TBody, Td, Th, THead,
   Tabs, TabsContent, TabsList, TabsTrigger, toast, Toaster, Tooltip, TooltipProvider, Tr, WarningBanner, type Tone,
 } from '.';
+import { CatalogDemo } from './catalog/Demo';
 
 const tones: Tone[] = ['ok', 'warn', 'bad', 'info', 'accent', 'neutral'];
 const variants = ['primary', 'secondary', 'ghost', 'success', 'danger'] as const;
@@ -128,6 +129,10 @@ export function Gallery() {
           </label>
           <label className="flex items-center gap-2 text-[13px]"><Switch disabled />已停用</label>
           <label className="flex items-center gap-2 text-[13px]"><Switch disabled defaultChecked />锁定开启</label>
+        </Section>
+
+        <Section title="知识目录编辑（catalog）">
+          <CatalogDemo />
         </Section>
 
         <Section title="Tabs">
