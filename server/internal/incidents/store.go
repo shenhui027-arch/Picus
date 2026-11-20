@@ -200,20 +200,20 @@ const (
 // classifyFiring treats only a later startsAt as a new firing. The same startsAt on an alert
 // already resolved, or an earlier one, is a late delivery (retries reorder them) and must change
 // nothing, or it would reopen a recovered incident. startsAt is compared in SQL so both sides
-// share the database's microsecond precision.
-func classifyFiring(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (firingKind, error) {
-	var kind firingKind
-	err := tx.QueryRow(ctx,
-		`SELECT CASE WHEN $3 > starts_at THEN $4::int WHEN $3 = starts_at AND status = 'firing' THEN $5::int ELSE $6::int END
+// share the database's microsecond precision. supersedes reports whether the older alert is still firing.
+func classifyFiring(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (kind firingKind, supersedes bool, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT CASE WHEN $3 > starts_at THEN $4::int WHEN $3 = starts_at AND status = 'firing' THEN $5::int ELSE $6::int END,
+		        $3 > starts_at AND status = 'firing'
 		   FROM incident_alerts WHERE incident_id = $1 AND fingerprint = $2`,
-		incidentID, alert.Fingerprint, alert.StartsAt, firingNew, firingRepeat, firingStale).Scan(&kind)
+		incidentID, alert.Fingerprint, alert.StartsAt, firingNew, firingRepeat, firingStale).Scan(&kind, &supersedes)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return firingNew, nil
+		return firingNew, false, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("load alert: %w", err)
+		return 0, false, fmt.Errorf("load alert: %w", err)
 	}
-	return kind, nil
+	return kind, supersedes, nil
 }
 
 func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) error {
@@ -318,4 +318,87 @@ func openByAlertName(ctx context.Context, q db) (map[string][]IncidentRef, error
 		out[name] = append(out[name], ref)
 	}
 	return out, rows.Err()
+}
+
+// Generations: every firing of an alert an incident took in (incident_alert_generations). Their
+// times are the alerts' own and decide what came first; when Picus received them is kept apart.
+
+// addGeneration records that the incident took in this firing of the alert, in its round going on
+// now (the episode not ended), received now. A generation already recorded is left as it is.
+func addGeneration(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) error {
+	_, err := tx.Exec(ctx, `INSERT INTO incident_alert_generations (incident_id, fingerprint, starts_at, episode_id)
+		VALUES ($1, $2, $3, (SELECT e.id FROM incident_episodes e
+			WHERE e.incident_id = $1 AND e.ended_at IS NULL ORDER BY e.id DESC LIMIT 1))
+		ON CONFLICT DO NOTHING`, incidentID, alert.Fingerprint, alert.StartsAt)
+	if err != nil {
+		return fmt.Errorf("add alert generation: %w", err)
+	}
+	return nil
+}
+
+// supersedeGenerations records that the alert fired again at at: each older generation of it not
+// seen to recover ended by then at the latest.
+func supersedeGenerations(ctx context.Context, tx pgx.Tx, incidentID int64, fingerprint string, startsAt, at time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE incident_alert_generations SET superseded_at = $4
+		WHERE incident_id = $1 AND fingerprint = $2 AND starts_at < $3
+		  AND ends_at IS NULL AND superseded_at IS NULL`, incidentID, fingerprint, startsAt, at)
+	if err != nil {
+		return fmt.Errorf("supersede alert generations: %w", err)
+	}
+	return nil
+}
+
+// endGeneration records the recovery of this generation of the alert: the end it reported (an end
+// already known is kept) and when Picus received it. known is false when the incident does not hold
+// the generation; ended says the end was not known before; episodeID is the round that took it in.
+func endGeneration(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert, received time.Time) (known, ended bool, episodeID *int64, err error) {
+	err = tx.QueryRow(ctx, `WITH previous AS (
+			SELECT ends_at IS NULL AS end_pending FROM incident_alert_generations
+			WHERE incident_id = $1 AND fingerprint = $2 AND starts_at = $3 FOR UPDATE
+		)
+		UPDATE incident_alert_generations g
+		SET ends_at = COALESCE(g.ends_at, $4), resolved_received_at = COALESCE(g.resolved_received_at, $5)
+		FROM previous
+		WHERE g.incident_id = $1 AND g.fingerprint = $2 AND g.starts_at = $3
+		RETURNING previous.end_pending, g.episode_id`,
+		incidentID, alert.Fingerprint, alert.StartsAt, alert.endedAt(received), received).Scan(&ended, &episodeID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil, nil
+	}
+	if err != nil {
+		return false, false, nil, fmt.Errorf("end alert generation: %w", err)
+	}
+	return true, ended, episodeID, nil
+}
+
+// endEpisodeByAlerts ends the incident's round because its alerts all recovered: at the latest end of
+// the generations it took in (an end not known is bounded by the next firing's start), else at
+// fallback; never before the round started.
+func endEpisodeByAlerts(ctx context.Context, tx pgx.Tx, incidentID int64, fallback time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE incident_episodes e
+		SET ended_at = GREATEST(e.started_at, COALESCE((
+			SELECT max(COALESCE(g.ends_at, g.superseded_at)) FROM incident_alert_generations g
+			WHERE g.episode_id = e.id
+		), $2)), ended_by = $3
+		WHERE e.incident_id = $1 AND e.ended_at IS NULL`, incidentID, fallback, endedByAlert)
+	if err != nil {
+		return fmt.Errorf("end episode by alerts: %w", err)
+	}
+	return nil
+}
+
+// refreshEpisodeEnd moves the end of a round its alerts ended to the latest end of its generations,
+// once a recovery that arrived late made one of them known. A round a person ended is left alone.
+func refreshEpisodeEnd(ctx context.Context, tx pgx.Tx, episodeID int64) error {
+	_, err := tx.Exec(ctx, `UPDATE incident_episodes e
+		SET ended_at = GREATEST(e.started_at, alerts.ended_at)
+		FROM (
+			SELECT max(COALESCE(g.ends_at, g.superseded_at)) AS ended_at FROM incident_alert_generations g
+			WHERE g.episode_id = $1
+		) alerts
+		WHERE e.id = $1 AND e.ended_by = $2 AND e.ended_at IS NOT NULL AND alerts.ended_at IS NOT NULL`, episodeID, endedByAlert)
+	if err != nil {
+		return fmt.Errorf("refresh episode end: %w", err)
+	}
+	return nil
 }

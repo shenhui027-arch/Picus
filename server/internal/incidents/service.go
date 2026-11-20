@@ -55,16 +55,13 @@ func (e conflictError) Error() string { return e.text }
 // ingest applies one Alertmanager notification. Each group key commits on its own, so a failure
 // leaves earlier groups applied; Alertmanager retries the whole body and the repeats are no-ops.
 func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
-	// The topology is read before any transaction: reading it borrows another connection, which must
-	// not happen while this one holds the fault groups' lock.
-	// A body of recoveries only opens nothing and needs no topology.
-	f := fuser{cfg: s.fusion}
-	for _, alert := range payload.Alerts {
-		if alert.Status != "resolved" {
-			f = s.fuser(ctx)
-			break
-		}
+	if len(payload.Alerts) == 0 {
+		return nil
 	}
+	// The topology is read before any transaction: reading it borrows another connection, which must
+	// not happen while this one holds the fault groups' lock. Even a body of recoveries only may open
+	// an incident (a recovery that overtook its firing), so it is always read.
+	f := s.fuser(ctx)
 	for _, group := range payload.groups() {
 		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			return s.ingestGroup(ctx, tx, f, payload, group)
@@ -75,6 +72,28 @@ func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
 	return nil
 }
 
+// ingestRun is one group key of a notification being applied, inside its transaction.
+//
+// Which notification came first is decided by the alerts' own times (startsAt, endsAt), never by
+// the order they arrive in: every firing of an alert (a generation: fingerprint and startsAt) is kept
+// in incident_alert_generations with when it ended, so a late or repeated delivery changes nothing
+// and a round ends at the latest end of every generation it took in.
+type ingestRun struct {
+	s       *Service
+	tx      pgx.Tx
+	payload webhookPayload
+	group   alertGroup
+
+	inc      Incident // the group key's incident that is not closed, once found
+	found    bool
+	received time.Time
+
+	changes     []Change   // changes made while the alerts were applied (a round ended on the way)
+	changeKind  ChangeKind // ChangeCreated or ChangeReopened, when the incident was opened or reopened
+	newTriggers int        // firings taken in, for the alert cycle
+	recovered   bool       // a firing alert of the incident recovered
+}
+
 func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload webhookPayload, group alertGroup) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, group.key); err != nil {
 		return fmt.Errorf("lock group key: %w", err)
@@ -83,33 +102,9 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 	if err != nil {
 		return err
 	}
-	var changes []Change
-	var changeKind ChangeKind
 	before := inc
-	newTriggers := 0
-	recovered := false
-	var recoveredAt time.Time // the latest end a recovering alert reported
+	r := &ingestRun{s: s, tx: tx, payload: payload, group: group, inc: inc, found: found, received: time.Now()}
 	for _, alert := range group.alerts {
-		if alert.Status == "resolved" {
-			if !found {
-				continue
-			}
-			wasFiring, err := resolveAlert(ctx, tx, inc.ID, alert)
-			if err != nil {
-				return err
-			}
-			if wasFiring {
-				recovered = true
-				if alert.EndsAt.After(recoveredAt) {
-					recoveredAt = alert.EndsAt
-				}
-				if err := addTimeline(ctx, tx, inc.ID, "alert", "", TimelineAlertRecovered, map[string]any{"alert": alert.name()}, ""); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-
 		// A closed incident already handled this firing, even if another incident is open.
 		closed, err := closedHasAlert(ctx, tx, alert.Fingerprint, alert.StartsAt)
 		if err != nil {
@@ -118,106 +113,224 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 		if closed {
 			continue
 		}
-		if !found {
-			id, err := createIncident(ctx, tx, Incident{
-				GroupKey: group.key, Title: payload.title(group, alert), Description: payload.description(group, alert),
-				Severity: alert.severity(), Service: alert.service(), Labels: payload.labels(group), StartedAt: alert.startedAt(time.Now()),
-				Rule: group.rule, ObjectKind: group.object.Kind, Object: group.object.Name,
-			})
+		if alert.Status == "resolved" {
+			err = r.recover(ctx, alert)
+		} else {
+			_, err = r.fire(ctx, alert)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	if r.changeKind != "" {
+		if err := s.fuse(ctx, tx, f, r.inc.ID, r.changeKind == ChangeReopened); err != nil {
+			return err
+		}
+		if r.inc, err = getIncident(ctx, tx, r.inc.ID); err != nil {
+			return err
+		}
+		r.changes = append(r.changes, Change{Kind: r.changeKind, Incident: r.inc})
+	}
+
+	if r.newTriggers > 0 {
+		r.changes, err = s.recordCycleTriggers(ctx, tx, r.inc.ID, before, r.newTriggers, false, r.changes)
+		if err != nil {
+			return err
+		}
+	}
+
+	if r.found && r.recovered {
+		if err := r.endRoundIfRecovered(ctx); err != nil {
+			return err
+		}
+	}
+	return s.emit(ctx, tx, r.changes)
+}
+
+// fire takes in a firing of the alert (alert.Status is not read) and reports whether it was a new
+// generation. A repeated firing only refreshes last_seen_at.
+func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) {
+	tx, payload, group := r.tx, r.payload, r.group
+	startedAt := alert.startedAt(r.received)
+	if !r.found {
+		id, err := createIncident(ctx, tx, Incident{
+			GroupKey: group.key, Title: payload.title(group, alert), Description: payload.description(group, alert),
+			Severity: alert.severity(), Service: alert.service(), Labels: payload.labels(group), StartedAt: startedAt,
+			Rule: group.rule, ObjectKind: group.object.Kind, Object: group.object.Name,
+		})
+		if err != nil {
+			return false, err
+		}
+		if err := upsertFiringAlert(ctx, tx, id, alert); err != nil {
+			return false, err
+		}
+		if err := addGeneration(ctx, tx, id, alert); err != nil {
+			return false, err
+		}
+		if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertCreated, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
+			return false, err
+		}
+		r.inc = Incident{ID: id, Status: StatusFiring}
+		r.found = true
+		r.changeKind = ChangeCreated
+		r.newTriggers++
+		return true, nil
+	}
+
+	id := r.inc.ID
+	kind, supersedes, err := classifyFiring(ctx, tx, id, alert)
+	if err != nil {
+		return false, err
+	}
+	switch kind {
+	case firingStale:
+		return false, nil
+	case firingRepeat:
+		return false, touchIncident(ctx, tx, id)
+	}
+
+	params := map[string]any{"alert": alert.name()}
+	if supersedes {
+		// The old generation ended by the new start. Close its round first if it was the last firing.
+		if err := supersedeGenerations(ctx, tx, id, alert.Fingerprint, alert.StartsAt, startedAt); err != nil {
+			return false, err
+		}
+		if _, err := resolveAlert(ctx, tx, id, alert); err != nil {
+			return false, err
+		}
+		if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertRecovered, params, ""); err != nil {
+			return false, err
+		}
+		if err := r.endRoundIfRecovered(ctx); err != nil {
+			return false, err
+		}
+	}
+
+	if err := upsertFiringAlert(ctx, tx, id, alert); err != nil {
+		return false, err
+	}
+	if err := countFiring(ctx, tx, id, alert.severity(), payload.title(group, alert), payload.description(group, alert)); err != nil {
+		return false, err
+	}
+	if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertFired, params, alert.Annotations["summary"]); err != nil {
+		return false, err
+	}
+	if r.inc.Status == StatusResolved {
+		if err := addTimeline(ctx, tx, id, "system", "", TimelineReopened, nil, ""); err != nil {
+			return false, err
+		}
+		if err := startEpisode(ctx, tx, id, startedAt); err != nil {
+			return false, err
+		}
+		r.inc.Status = StatusFiring
+		r.changeKind = ChangeReopened
+	}
+	if err := addGeneration(ctx, tx, id, alert); err != nil {
+		return false, err
+	}
+	r.newTriggers++
+	return true, nil
+}
+
+// recover takes in a recovery of the alert. A recovery of a generation the incident does not hold
+// yet, newer than the one it holds, is a recovery that overtook its firing: the firing is taken in
+// first, then the recovery, so the outcome is that of the two arriving in order. A recovery of an
+// older generation than the one held, which the incident never took in, is history and changes nothing.
+func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
+	var (
+		known, ended bool
+		episodeID    *int64
+		err          error
+	)
+	if r.found {
+		known, ended, episodeID, err = endGeneration(ctx, r.tx, r.inc.ID, alert, r.received)
+		if err != nil {
+			return err
+		}
+	}
+	if !known {
+		if r.found {
+			kind, _, err := classifyFiring(ctx, r.tx, r.inc.ID, alert)
 			if err != nil {
 				return err
 			}
-			if err := upsertFiringAlert(ctx, tx, id, alert); err != nil {
-				return err
+			switch kind {
+			case firingStale:
+				return nil
+			case firingRepeat:
+				// The incident holds this firing without its generation (taken in by an older
+				// version): record it, then recover it as usual.
+				if err := addGeneration(ctx, r.tx, r.inc.ID, alert); err != nil {
+					return err
+				}
+			default:
+				if _, err := r.fire(ctx, alert); err != nil {
+					return err
+				}
 			}
-			if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertCreated, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
-				return err
-			}
-			inc = Incident{ID: id, Status: StatusFiring}
-			found = true
-			changeKind = ChangeCreated
-			newTriggers++
-			continue
-		}
-
-		kind, err := classifyFiring(ctx, tx, inc.ID, alert)
-		if err != nil {
+		} else if _, err := r.fire(ctx, alert); err != nil {
 			return err
 		}
-		if kind == firingStale {
-			continue
-		}
-		if err := upsertFiringAlert(ctx, tx, inc.ID, alert); err != nil {
-			return err
-		}
-		// A repeat never reopens: after someone marks the incident resolved, Alertmanager keeps
-		// sending the same still-firing alert, and that must not pull the incident back.
-		if kind == firingRepeat {
-			if err := touchIncident(ctx, tx, inc.ID); err != nil {
-				return err
-			}
-			continue
-		}
-		newTriggers++
-		if err := countFiring(ctx, tx, inc.ID, alert.severity(), payload.title(group, alert), payload.description(group, alert)); err != nil {
-			return err
-		}
-		if err := addTimeline(ctx, tx, inc.ID, "alert", "", TimelineAlertFired, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
-			return err
-		}
-		if inc.Status == StatusResolved {
-			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineReopened, nil, ""); err != nil {
-				return err
-			}
-			if err := startEpisode(ctx, tx, inc.ID, alert.startedAt(time.Now())); err != nil {
-				return err
-			}
-			inc.Status = StatusFiring
-			changeKind = ChangeReopened
-		}
-	}
-
-	if changeKind != "" {
-		if err := s.fuse(ctx, tx, f, inc.ID, changeKind == ChangeReopened); err != nil {
-			return err
-		}
-		if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
-			return err
-		}
-		changes = append(changes, Change{Kind: changeKind, Incident: inc})
-	}
-
-	if newTriggers > 0 {
-		changes, err = s.recordCycleTriggers(ctx, tx, inc.ID, before, newTriggers, false, changes)
+		_, ended, episodeID, err = endGeneration(ctx, r.tx, r.inc.ID, alert, r.received)
 		if err != nil {
 			return err
 		}
 	}
 
-	if found && recovered {
-		if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
+	wasFiring, err := resolveAlert(ctx, r.tx, r.inc.ID, alert)
+	if err != nil {
+		return err
+	}
+	if wasFiring {
+		if err := addTimeline(ctx, r.tx, r.inc.ID, "alert", "", TimelineAlertRecovered, map[string]any{"alert": alert.name()}, ""); err != nil {
 			return err
 		}
-		if (inc.Status == StatusFiring || inc.Status == StatusAcknowledged) && inc.FiringCount == 0 {
-			if err := endEpisode(ctx, tx, inc.ID, recoveredAt, endedByAlert); err != nil {
-				return err
-			}
-			if err := setStatus(ctx, tx, inc.ID, StatusResolved); err != nil {
-				return err
-			}
-			if err := s.startCycleResolution(ctx, tx, inc.ID, false); err != nil {
-				return err
-			}
-			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineAutoResolved, nil, ""); err != nil {
-				return err
-			}
-			if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
-				return err
-			}
-			changes = append(changes, Change{Kind: ChangeResolved, Incident: inc})
-		}
+		r.recovered = true
 	}
-	return s.emit(ctx, tx, changes)
+	if ended && episodeID != nil {
+		return refreshEpisodeEnd(ctx, r.tx, *episodeID)
+	}
+	return nil
+}
+
+// endRoundIfRecovered ends the incident's round when no alert of it fires any more and it is still
+// firing or acknowledged (a person who resolved it ended the round already).
+func (r *ingestRun) endRoundIfRecovered(ctx context.Context) error {
+	inc, err := getIncident(ctx, r.tx, r.inc.ID)
+	if err != nil {
+		return err
+	}
+	r.inc = inc
+	if (inc.Status != StatusFiring && inc.Status != StatusAcknowledged) || inc.FiringCount != 0 {
+		return nil
+	}
+	return r.endRound(ctx)
+}
+
+// endRound resolves the incident because its alerts all recovered: the round ends at the latest end
+// of the generations it took in.
+func (r *ingestRun) endRound(ctx context.Context) error {
+	tx := r.tx
+	if err := endEpisodeByAlerts(ctx, tx, r.inc.ID, r.received); err != nil {
+		return err
+	}
+	if err := setStatus(ctx, tx, r.inc.ID, StatusResolved); err != nil {
+		return err
+	}
+	if err := r.s.startCycleResolution(ctx, tx, r.inc.ID, false); err != nil {
+		return err
+	}
+	if err := addTimeline(ctx, tx, r.inc.ID, "system", "", TimelineAutoResolved, nil, ""); err != nil {
+		return err
+	}
+	inc, err := getIncident(ctx, tx, r.inc.ID)
+	if err != nil {
+		return err
+	}
+	r.inc = inc
+	r.changes = append(r.changes, Change{Kind: ChangeResolved, Incident: inc})
+	return nil
 }
 
 func (s *Service) emit(ctx context.Context, tx pgx.Tx, changes []Change) error {
