@@ -48,8 +48,12 @@ type Device struct {
 	DefaultSubtype string `yaml:"default_subtype,omitempty"`
 }
 
+// Subtype is one keyword rule: it gives Subtype, or with Fallback (instead of a subtype) it leaves
+// the device to the bridge tables and sysServices, skipping DefaultSubtype — for a vendor that is
+// mostly one kind of device but also makes switches.
 type Subtype struct {
-	Subtype  string   `yaml:"subtype"`
+	Subtype  string   `yaml:"subtype,omitempty"`
+	Fallback bool     `yaml:"fallback,omitempty"`
 	SysDescr []string `yaml:"sys_descr"`
 }
 

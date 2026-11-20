@@ -180,3 +180,26 @@ func TestFromSNMPClassifiesNeighborsBaseline(t *testing.T) {
 		})
 	}
 }
+
+// A vendor profile can hand a product line back to the tables: a FortiSwitch is not the Fortinet
+// default (firewall), and with the layer-3 bit it is an L3 switch.
+func TestFromSNMPFallbackRuleLeavesItToTheTables(t *testing.T) {
+	for _, c := range []struct {
+		descr    string
+		services int
+		subtype  string
+	}{
+		{"FortiSwitch-448E v7.4", 6, "l3-switch"},
+		{"FortiSwitch-148F v7.4", 2, "switch"},
+		{"FortiAP-231F", 2, "ap"},
+		{"", 6, "firewall"},
+	} {
+		d := edgeproto.SNMPDevice{Address: "10.0.9.1:161", SysName: "dev", SysDescr: c.descr, SysObjectID: "1.3.6.1.4.1.12356.106.1",
+			SysServices: ptr(c.services), Interfaces: []edgeproto.SNMPInterface{{Index: 1, Name: "p1"}},
+			BridgePorts: []edgeproto.SNMPBridgePort{{Port: 1, IfIndex: 1}}}
+		o := derive(t, func() Observation { return FromSNMP("", []edgeproto.SNMPDevice{d}) })
+		if n := byAlias(t, o, AliasHostname, "dev"); n.Attrs[AttrSubtype] != c.subtype || n.Attrs["snmp_profile"] != "fortinet" {
+			t.Errorf("%q = %v / %v, want %s", c.descr, n.Attrs[AttrSubtype], n.Attrs["snmp_profile"], c.subtype)
+		}
+	}
+}

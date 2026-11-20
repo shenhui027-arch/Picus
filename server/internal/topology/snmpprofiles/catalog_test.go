@@ -70,7 +70,8 @@ func TestBuiltinCatalogExpands(t *testing.T) {
 		{"1.3.6.1.4.1.2620.1.6", "", "checkpoint", "firewall"},
 		{"1.3.6.1.4.1.2604.5", "", "sophos", "firewall"},
 		{"1.3.6.1.4.1.12356.101.1", "", "fortinet", "firewall"},
-		{"1.3.6.1.4.1.12356.106.1", "FortiSwitch-448E", "fortinet", "switch"},
+		{"1.3.6.1.4.1.12356.106.1", "FortiSwitch-448E", "fortinet", ""}, // fallback: the tables decide
+		{"1.3.6.1.4.1.12356.120.1", "FortiAP-231F", "fortinet", "ap"},
 		{"1.3.6.1.4.1.2011.2.23", "", "huawei", ""},
 	} {
 		if m := c.Match(x.oid, x.descr); m.Profile != x.profile || m.Subtype != x.subtype {
@@ -176,6 +177,7 @@ func TestSiteFilesAreValidatedWithPaths(t *testing.T) {
 		"bad oid":         {"name: x\nmatch: {sys_object_id: [1.3.6.1.4.1.x]}\n", "$.match.sys_object_id[0]"},
 		"empty keyword":   {"name: x\nmatch: {sys_descr: [\"\"]}\n", "$.match.sys_descr[0]"},
 		"bad kind":        {"name: x\ndevice: {kind: server}\n", "$.device.kind"},
+		"both":            {"name: x\ndevice: {subtypes: [{subtype: ap, fallback: true, sys_descr: [x]}]}\n", "$.device.subtypes[0]"},
 		"bad default":     {"name: x\ndevice: {default_subtype: nas}\n", "$.device.default_subtype"},
 		"wrong subtype":   {"name: x\nmatch: {sys_descr: [xbox]}\nsamples: [{sys_descr: xbox, want: x, subtype: router}]\n", "$.samples[0].subtype"},
 		"bad subtype":     {"name: x\ndevice: {subtypes: [{subtype: nas, sys_descr: [nas]}]}\n", "$.device.subtypes[0].subtype"},

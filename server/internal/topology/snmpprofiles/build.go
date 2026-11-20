@@ -233,11 +233,14 @@ func validateProfile(item catalog.Item[snmpprofile.Profile], issues *catalog.Err
 	seen := make(map[string]bool, len(p.Device.Subtypes))
 	for i, st := range p.Device.Subtypes {
 		field := fmt.Sprintf("device.subtypes[%d]", i)
-		if !slices.Contains(Subtypes, st.Subtype) {
+		switch {
+		case st.Fallback && st.Subtype != "":
+			issues.Add(item.Error(field, "subtype 与 fallback 只能二选一"))
+		case !st.Fallback && !slices.Contains(Subtypes, st.Subtype):
 			issues.Add(item.Error(field+".subtype", "未知的设备子类型 %q", st.Subtype))
 		}
 		if seen[st.Subtype] {
-			issues.Add(item.Error(field+".subtype", "设备子类型重复"))
+			issues.Add(item.Error(field, "同一子类型（或 fallback）只能写一条"))
 		}
 		seen[st.Subtype] = true
 		if len(st.SysDescr) == 0 {

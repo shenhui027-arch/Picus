@@ -51,7 +51,7 @@ type Match struct {
 	Profile string
 	Host    bool // the profile is a host operating system's
 	// Subtype is from the first subtype rule of the profile that hits sysDescr, else the profile's
-	// default subtype; "" when neither gives one.
+	// default subtype; "" when neither gives one or the rule that hits is a fallback rule.
 	Subtype string
 }
 
@@ -82,6 +82,9 @@ func (c *Catalog) match(i int, sysDescr string) Match {
 	m := Match{Profile: c.profiles[i].Name, Host: c.wire[i].Host}
 	for _, rule := range c.subtypes[i] {
 		if rule.re.MatchString(sysDescr) {
+			if rule.subtype == "" {
+				return m // a fallback rule: the bridge tables and sysServices decide, not the default
+			}
 			m.Subtype = rule.subtype
 			break
 		}
