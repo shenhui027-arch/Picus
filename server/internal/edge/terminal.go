@@ -21,10 +21,9 @@ import (
 // TerminalConfig is the owner's terminal switch (--allow-terminal and friends) after ResolveTerminal
 // checked it against this machine. The zero value is "off".
 type TerminalConfig struct {
-	Enabled   bool
-	User      string
-	Shell     string
-	AllowRoot bool
+	Enabled bool
+	User    string
+	Shell   string
 	// File transfer, each direction a separate switch of the owner; both need Enabled.
 	AllowUpload, AllowDownload bool
 	MaxFileBytes               int64 // one file
@@ -241,7 +240,7 @@ func resolveTerminalScope(user, shell string, allowRoot bool, passwd, shells, gr
 		return TerminalConfig{}, fmt.Errorf("shell %s 不在 /etc/shells 里，不能用作登录 shell", shell)
 	}
 	return TerminalConfig{
-		Enabled: true, User: user, Shell: shell, AllowRoot: allowRoot,
+		Enabled: true, User: user, Shell: shell,
 		uid: entry.uid, gid: entry.gid, groups: gids, home: entry.home,
 		privileged: entry.uid == 0 || len(privilegedIn) > 0,
 	}, nil
