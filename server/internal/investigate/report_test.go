@@ -17,10 +17,14 @@ import (
 var runSteps = []agent.Step{
 	{ID: 10, Kind: agent.StepModel, Status: agent.StepOK},
 	{ID: 11, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%",
-		Arguments: json.RawMessage(`{"query":"cpu{service=\"api\"}"}`)},
+		Arguments: json.RawMessage(`{"query":"cpu{service=\"api\"}"}`), Targets: serviceTargetsForTest("api")},
 	{ID: 12, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepError},
 	{ID: 13, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E2",
-		Arguments: json.RawMessage(`{"query":"{service=\"api\"}"}`)},
+		Arguments: json.RawMessage(`{"query":"{service=\"api\"}"}`), Targets: serviceTargetsForTest("api")},
+}
+
+func serviceTargetsForTest(name string) []agent.Target {
+	return []agent.Target{{Labels: map[string]string{"service": name}}}
 }
 
 func args(over map[string]any) json.RawMessage {
@@ -167,6 +171,7 @@ func TestObjectComesFromTheCandidate(t *testing.T) {
 		Result: candidatesResult("order-api", "mysql-orders")},
 		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_restarts", Status: agent.StepOK, Ref: "E4", Result: `{"items":[{"name":"mysql-orders","attrs":{"host":"node-3"}}]}`})
 	steps[1].Arguments = json.RawMessage(`{"query":"error_rate{service=\"order-api\"}"}`)
+	steps[1].Targets = serviceTargetsForTest("order-api")
 	// An instance this run never saw is a guess: sent back.
 	unseen := args(map[string]any{"candidate": "C2", "object": "mysql-orders@node-99:3306", "refutation": "查过调用链，没有推翻",
 		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}}})
@@ -799,6 +804,7 @@ func TestAgreementWithTheCandidates(t *testing.T) {
 		Result: candidatesResult("order-api", "mysql-orders")})
 	steps[1].Arguments = json.RawMessage(`{"query":"error_rate{service=\"order-api\"}"}`)
 	steps[3].Arguments = json.RawMessage(`{"query":"{service=\"order-api\"}"}`)
+	steps[1].Targets, steps[3].Targets = serviceTargetsForTest("order-api"), serviceTargetsForTest("order-api")
 	// Called again, the tool found nothing: the report is still compared with the earlier candidates.
 	again := append(slices.Clone(steps), agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4",
 		Result: strings.Replace(candidatesResult(), `"verdict":"candidates"`, `"verdict":"no_anomaly"`, 1)})
@@ -839,6 +845,7 @@ func TestCandidatesGoneOnTheLastCall(t *testing.T) {
 		agent.Step{ID: 23, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepError, Ref: "", Result: "超时"},
 	)
 	steps[3].Arguments = json.RawMessage(`{"query":"{service=\"payment-db\"}"}`)
+	steps[3].Targets = serviceTargetsForTest("payment-db")
 	other := func(over map[string]any) map[string]any { over["object"] = "api"; return over }
 	for _, c := range []struct {
 		name      string
@@ -883,8 +890,8 @@ func TestCandidatesGoneOnTheLastCall(t *testing.T) {
 // A ref counts only standing on its own: TYPE1, STAGE2, CODE3 or PE12 name no call.
 func TestRefutesDelimitedRefs(t *testing.T) {
 	byRef, _ := citable(append(slices.Clone(runSteps),
-		agent.Step{ID: 14, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3", Result: `{"service":"api"}`},
-		agent.Step{ID: 15, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E12", Result: `{"service":"api"}`}))
+		agent.Step{ID: 14, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3", Targets: serviceTargetsForTest("api")},
+		agent.Step{ID: 15, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E12", Targets: serviceTargetsForTest("api")}))
 	for text, want := range map[string]bool{
 		"[E1]":                true,
 		"见 E2 的日志":            true,

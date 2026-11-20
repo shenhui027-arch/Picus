@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -53,6 +54,19 @@ const (
 
 // scopeLabels scope an object's name: the same name in another of any of them is another object.
 var scopeLabels = []string{"cluster", "namespace", "service_namespace", "deployment_environment"}
+
+// IsObjectLabel reports whether label names an object included in ObjectNames.
+func IsObjectLabel(label string) bool {
+	for _, k := range objectLabels {
+		if k.kind != ObjectDevice && slices.Contains(k.labels, label) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsScopeLabel reports whether label scopes an object name.
+func IsScopeLabel(label string) bool { return slices.Contains(scopeLabels, label) }
 
 // Scope is where an object lives, from the scope labels an alert carries ("" when it carries none).
 type Scope struct {
@@ -123,13 +137,24 @@ func objectParts(labels map[string]string) []objectPart {
 // result names the object: the first value of each kind of object label (device excepted: its names,
 // like sda or eth0, recur on every machine), the host of an instance given as host:port, and the
 // segments of object (the display name, "host/name" for a host-scoped object). Names shorter than
-// three characters are left out; lower case, each once, in that order.
+// three characters are left out, as a short name is found by chance in text; lower case, each once,
+// in that order.
 func ObjectNames(labels map[string]string, object string) []string {
+	return objectNames(labels, object, 3)
+}
+
+// ExactObjectNames is ObjectNames with short names kept (db, ab), for comparing names one to one
+// rather than finding them in text.
+func ExactObjectNames(labels map[string]string, object string) []string {
+	return objectNames(labels, object, 1)
+}
+
+func objectNames(labels map[string]string, object string, minRunes int) []string {
 	var names []string
 	seen := map[string]bool{}
 	add := func(name string) {
 		name = strings.ToLower(strings.TrimSpace(name))
-		if utf8.RuneCountInString(name) >= 3 && !seen[name] {
+		if utf8.RuneCountInString(name) >= minRunes && !seen[name] {
 			names = append(names, name)
 			seen[name] = true
 		}

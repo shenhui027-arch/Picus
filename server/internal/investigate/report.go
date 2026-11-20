@@ -14,6 +14,7 @@ import (
 	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
+	"picus/internal/incidents"
 )
 
 // Report statuses. A report that reached a conclusion is awaiting review: the conclusion is a
@@ -1399,9 +1400,25 @@ func agreementOf(conclusion, candidate string, candidates []string) string {
 // standing on its own, so TYPE1 or PE12 is no reference.
 var refMention = regexp.MustCompile(`E[0-9]+`)
 
-// refutes reports whether text cites an observation of the candidate object. It follows reused
-// steps and result pages to the original call. If the candidate has a fault window, only a
-// recorded range that overlaps it qualifies; an unknown span or an instant cannot refute it.
+// observedNames lists the object names recorded by the tool, including short names used for exact
+// matches. For calls with unknown targets it returns nil.
+func observedNames(source agent.Step) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, target := range source.Targets {
+		for _, name := range incidents.ExactObjectNames(target.Labels, "") {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// refutes reports whether text cites a call that recorded observing the candidate object. It
+// follows reused steps and result pages to the original call. If the candidate has a fault window,
+// only a recorded range that overlaps it qualifies; an unknown span or an instant cannot refute it.
 func refutes(text string, object string, window *[2]time.Time, byRef map[string]agent.Step) bool {
 	object = strings.ToLower(strings.TrimSpace(object))
 	if object == "" {
@@ -1422,12 +1439,7 @@ func refutes(text string, object string, window *[2]time.Time, byRef map[string]
 		if !traced || !observes(source) {
 			continue
 		}
-		// observes rejects ambiguous scope. A unique candidate name identifies a single scope.
-		call := string(source.Arguments) + "\n" + source.Result + "\n" + source.FullResult
-		if step.Ref != source.Ref {
-			call += "\n" + string(step.Arguments) + "\n" + step.Result
-		}
-		if !namesIn(strings.ToLower(call), names) {
+		if !slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) }) {
 			continue
 		}
 		if window == nil {

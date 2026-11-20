@@ -119,7 +119,12 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 		Note      string    `json:"note,omitempty"`
 		ErrorOnes int       `json:"traces_with_error"`
 	}{Source: resp.Source, Window: win.out(), TraceQL: resp.Query, Limit: limit, Returned: len(resp.Items), Traces: []trace{}}
+	var targets []agent.Target
 	for _, item := range resp.Items {
+		targets = appendTarget(targets, map[string]string{"service_name": item.RootService})
+		for _, name := range item.Services {
+			targets = appendTarget(targets, map[string]string{"service_name": name})
+		}
 		if item.ErrorCount > 0 {
 			out.ErrorOnes++
 		}
@@ -155,10 +160,11 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if out.ErrorOnes > 0 {
 		summary += fmt.Sprintf("，其中 %d 条含错误", out.ErrorOnes)
 	}
+	finish := win.withTargets(targets)
 	// Traces asked for by duration or as the ok ones are the answer itself, not a sample to judge; nor
 	// are the newest traces up to the limit, which say nothing of the others.
 	if t.verdicts.Off || out.ErrorOnes > t.verdicts.TraceErrors || a.MinDurationMS != nil || a.Status == "ok" || len(resp.Items) >= limit {
-		return win.withSpan(result(out, summary))
+		return finish(result(out, summary))
 	}
 	lo, hi := resp.Items[0].DurationMs, resp.Items[0].DurationMs
 	for _, item := range resp.Items {
@@ -168,7 +174,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if out.ErrorOnes > 0 {
 		found = fmt.Sprintf("这段时间符合条件的全部 %d 条调用链里含错误的只有 %d 条，未超过阈值 %d 条，耗时 %s ms（没有和平时的耗时对比）", len(resp.Items), out.ErrorOnes, t.verdicts.TraceErrors, rangeText(lo, hi))
 	}
-	return win.withSpan(concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"), found)))
+	return finish(concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"), found)))
 }
 
 const traceSchema = `{

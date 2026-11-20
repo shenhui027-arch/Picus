@@ -164,6 +164,13 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		c.Approval = step.Approval
 		c.Observation = step.Observation
 		c.Span = step.Span
+		for _, target := range step.Targets {
+			labels := make(map[string]string, len(target.Labels))
+			for k, v := range target.Labels {
+				labels[k] = redactValue(redact, k, v)
+			}
+			c.Targets = append(c.Targets, agent.Target{Labels: labels})
+		}
 		// The calls the system made itself come first, under no delegate step, numbered prefetch_<n>.
 		if step.ParentStepID == nil && prefetched < len(prefetchTools) && slices.Contains(prefetchTools, step.Name) && step.Seq == prefetched+1 {
 			c.Prefetch = true

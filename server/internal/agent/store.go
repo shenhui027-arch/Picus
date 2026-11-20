@@ -114,16 +114,24 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 	if s.Span != nil {
 		spanStart, spanEnd = &s.Span.Start, &s.Span.End
 	}
+	var targets any
+	if s.Targets != nil {
+		encoded, err := json.Marshal(s.Targets)
+		if err != nil {
+			return fmt.Errorf("marshal agent step targets: %w", err)
+		}
+		targets = encoded
+	}
 	args := append([]any{s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS,
 		clean(s.FullResult), reasoningText, reasoningState}, append(usageParams(s.Usage),
-		s.Retries, s.Concluded, s.Approval, s.Redacted, s.Origin, s.Observation, spanStart, spanEnd)...)
+		s.Retries, s.Concluded, s.Approval, s.Redacted, s.Origin, s.Observation, spanStart, spanEnd, targets)...)
 	_, err := e.pool.Exec(ctx,
 		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
 		        ref = $8, duration_ms = $9, full_result = NULLIF($10, ''), reasoning_text = $11, reasoning_state = $12,
 		        stop_reason = $13, stop_reason_raw = $14, input_tokens = $15, output_tokens = $16, cache_read_tokens = $17,
 		        cache_write_tokens = $18, thinking_tokens = $19, context_parts = $20::jsonb,
 		        retries = $21, concluded = $22, approval = $23, redacted = $24, origin = $25, observation = $26,
-		        span_start = $27, span_end = $28
+		        span_start = $27, span_end = $28, targets = $29::jsonb
 		  WHERE id = $1`, args...)
 	if err != nil {
 		return fmt.Errorf("update agent step: %w", err)
@@ -178,7 +186,7 @@ func (e *Engine) listSteps(ctx context.Context, detail bool, where string, args 
 	}
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
-		        status, error, ref, origin, observation, span_start, span_end, started_at, duration_ms,
+		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
 		        `+full+`, `+stepUsageColumns+`, NULL::text, NULL::bytea,
 		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps `+where, args...)
@@ -273,7 +281,7 @@ func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) 
 	}
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated, concluded, approval,
-		        status, error, ref, origin, observation, span_start, span_end, started_at, duration_ms,
+		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
 		        '', `+stepUsageColumns+`, NULL::text, NULL::bytea,
 		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
@@ -299,7 +307,7 @@ func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 	}
 	s, err := scanStep(e.pool.QueryRow(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
-		        status, error, ref, origin, observation, span_start, span_end, started_at, duration_ms,
+		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
 		        COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state,
 		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps WHERE id = $1`, id))
@@ -321,11 +329,11 @@ func scanStep(row pgx.Row) (Step, error) {
 	var s Step
 	var args, reasoningText *string
 	var spanStart, spanEnd *time.Time
-	var contextParts, reasoningState []byte
+	var contextParts, reasoningState, targets []byte
 	var u StepUsage
 	err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
 		&s.Result, &s.Truncated, &s.Concluded, &s.Approval, &s.Status, &s.Error, &s.Ref, &s.Origin, &s.Observation,
-		&spanStart, &spanEnd, &s.StartedAt, &s.DurationMS, &s.FullResult,
+		&spanStart, &spanEnd, &targets, &s.StartedAt, &s.DurationMS, &s.FullResult,
 		&u.StopReason, &u.StopReasonRaw, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ThinkingTokens,
 		&contextParts, &s.Retries, &s.Redacted, &reasoningText, &reasoningState, &s.Thought)
 	if err != nil {
@@ -342,6 +350,11 @@ func scanStep(row pgx.Row) (Step, error) {
 	}
 	if spanStart != nil && spanEnd != nil {
 		s.Span = &Span{Start: *spanStart, End: *spanEnd}
+	}
+	if targets != nil {
+		if err := json.Unmarshal(targets, &s.Targets); err != nil {
+			return s, err
+		}
 	}
 	if s.Kind == StepModel {
 		s.Usage = &u

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/prometheus/promql/parser"
+
 	"picus/internal/agent"
 	"picus/internal/auth"
 )
@@ -233,7 +235,9 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 			"没有返回任何序列", "可能是指标名或标签不对、这段时间没有采集到，或过滤过严，需要换条件再查。")))
 	}
 	var latestMax *float64
+	var targets []agent.Target
 	for i, item := range resp.Items {
+		targets = appendTarget(targets, item.Labels)
 		view := t.describeSeries(item.Labels, item.Points, resp.Step)
 		if view.lastValue != nil && (latestMax == nil || *view.lastValue > *latestMax) {
 			latestMax = view.lastValue
@@ -253,10 +257,30 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	default:
 		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
 	}
+	finish := win.withTargets(promQLTargets(query, targets))
 	if found, ok := t.steadyRange(query, win, resp.Step, resp.Items, resp.Warnings); ok {
-		return win.withSpan(concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"), found)))
+		return finish(concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"), found)))
 	}
-	return win.withSpan(result(out, summary))
+	return finish(result(out, summary))
+}
+
+// promQLTargets falls back to the query's vector selectors only when the nonempty response
+// carries no object labels.
+func promQLTargets(query string, targets []agent.Target) []agent.Target {
+	if len(targets) != 0 {
+		return targets
+	}
+	expr, err := parser.ParseExpr(query)
+	if err != nil {
+		return nil
+	}
+	parser.Inspect(expr, func(node parser.Node, _ []parser.Node) error {
+		if selector, ok := node.(*parser.VectorSelector); ok {
+			targets = append(targets, selectorTargets(selector.LabelMatchers)...)
+		}
+		return nil
+	})
+	return targets
 }
 
 // steadyRange judges the series of a range query: no sudden change when every series covers the
@@ -474,7 +498,9 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00"), cmp.Or(singleLine(resp.Source), "Prometheus"))))
 	}
 	var latestMax *float64
+	var targets []agent.Target
 	for i, it := range resp.Items {
+		targets = appendTarget(targets, it.Labels)
 		if it.Value != nil && (latestMax == nil || *it.Value > *latestMax) {
 			latestMax = it.Value
 		}
@@ -492,7 +518,7 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	if latestMax != nil {
 		summary += "，最大值 " + fmt.Sprint(number(*latestMax))
 	}
-	return win.withSpan(result(out, summary))
+	return win.withTargets(promQLTargets(query, targets))(result(out, summary))
 }
 
 // rising reports a series that never goes down and ends higher than it starts: shaped like a

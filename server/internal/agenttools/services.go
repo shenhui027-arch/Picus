@@ -188,11 +188,15 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 
 	want := strings.TrimSpace(a.Service)
 	var names []string
+	var targets []agent.Target
 	for _, item := range resp.Items {
 		names = append(names, item.Name)
 		if want != "" && !strings.EqualFold(item.Name, want) {
 			continue
 		}
+		targets = appendTarget(targets, map[string]string{
+			"service_name": item.Name, "service_namespace": item.Namespace, "deployment_environment": item.Environment,
+		})
 		s := service{
 			Name: item.Name, Status: item.Status, Reason: telemetry.ReasonText(item.ReasonCode, item.ReasonParams),
 			RPS: numberPtr(item.RPS), ErrorRate: numberPtr(item.ErrorRate),
@@ -247,6 +251,7 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	}
 
 	var summary string
+	finish := win.withTargets(targets)
 	if out.Total > 0 || want == "" {
 		summary = fmt.Sprintf("%d 个服务", out.Total)
 		var parts []string
@@ -327,10 +332,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			}
 			now += "，截至 " + win.end.In(t.location()).Format("2006-01-02 15:04:05 -07:00") + "）"
 			blind = append(blind, fmt.Sprintf("只反映当前状态，不说明 %s 这段时间里一直正常；这段时间只用来发现服务", t.span(win)))
-			return win.withSpan(concluded(out, summary, normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...)))
+			return finish(concluded(out, summary, normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...)))
 		}
 	}
-	return win.withSpan(result(out, summary))
+	return finish(result(out, summary))
 }
 
 func moreSuffix(total, shown int) string {

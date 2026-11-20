@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -186,6 +187,8 @@ func TestExportRoundTrip(t *testing.T) {
 	var res agent.Result
 	var steps []agent.Step
 	s := recorded()
+	targets := []agent.Target{{Labels: map[string]string{"service": "db-main", "namespace": "shop"}}}
+	s.Calls[3].Targets = targets
 	RunOne(context.Background(), s, Options{Model: investigator(), ModelName: "scripted", onSteps: func(r agent.Result, st []agent.Step) {
 		res, steps = r, st
 	}})
@@ -214,7 +217,8 @@ func TestExportRoundTrip(t *testing.T) {
 	if c := byQuery[`query_promql {"query":"sum(rate(x[5m]))"}`]; c.Conclusion != "查询在 Prometheus 上没有发现异常" || c.Content != `{"series":[{"labels":{},"last":1}]}` {
 		t.Fatalf("concluded call: %+v", c)
 	}
-	if c := byQuery[`query_promql {"query":"up"}`]; c.Content != `{"series":[{"labels":{"service":"db-main"},"last":0}]}` || c.Summary != "1 条序列" {
+	if c := byQuery[`query_promql {"query":"up"}`]; c.Content != `{"series":[{"labels":{"service":"db-main"},"last":0}]}` ||
+		c.Summary != "1 条序列" || !reflect.DeepEqual(c.Targets, targets) {
 		t.Fatalf("plain call: %+v", c)
 	}
 	if c := byQuery[`query_promql {"query":"rate(errors[5m])"}`]; !c.Failed || !strings.HasPrefix(c.Content, MsgUnrecorded) {
@@ -244,9 +248,16 @@ func TestExportRoundTrip(t *testing.T) {
 	if scope.Span == nil || !scope.Span.Start.Equal(span.Start) || !scope.Span.End.Equal(span.End) {
 		t.Errorf("replayed scope span = %+v, want %+v", scope.Span, span)
 	}
-	again := RunOne(context.Background(), loaded[0], Options{Model: investigator(), ModelName: "scripted"})
+	var replayed []agent.Step
+	again := RunOne(context.Background(), loaded[0], Options{Model: investigator(), ModelName: "scripted",
+		onSteps: func(_ agent.Result, st []agent.Step) { replayed = st }})
 	if again.Error != "" || again.Score.Verdict != VerdictHit || again.Usage.Unrecorded != 0 {
 		t.Fatalf("replay of the export: %s %+v %+v", again.Error, again.Score, again.Usage)
+	}
+	if !slices.ContainsFunc(replayed, func(step agent.Step) bool {
+		return step.Name == "query_promql" && string(step.Arguments) == `{"query":"up"}` && reflect.DeepEqual(step.Targets, targets)
+	}) {
+		t.Errorf("replayed metric query did not record targets %+v", targets)
 	}
 	if again.Report.Object != "db-main" || loaded[0].Original == nil || loaded[0].Original.ID != 42 {
 		t.Fatalf("report: %+v", again.Report)
