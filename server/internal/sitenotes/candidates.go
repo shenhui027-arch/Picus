@@ -155,8 +155,7 @@ func handle(ctx context.Context, tx pgx.Tx, user auth.User, id int64, status str
 	if was != CandidatePending {
 		return "", errCandidateHandled
 	}
-	if _, err := tx.Exec(ctx, `UPDATE site_note_candidates SET status = $2, handled_by = $3, handled_at = now() WHERE id = $1`,
-		id, status, user.Username); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE site_note_candidates SET status = $2 WHERE id = $1`, id, status); err != nil {
 		return "", fmt.Errorf("handle site note candidate: %w", err)
 	}
 	action := map[string]string{CandidateMerged: "site_notes.candidate.merge", CandidateDismissed: "site_notes.candidate.dismiss"}[status]

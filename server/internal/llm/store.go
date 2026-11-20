@@ -201,7 +201,7 @@ func (s *Service) updateProvider(ctx context.Context, actor string, id int64, in
 	reset := moved || in.ClearKey || in.APIKey != ""
 	_, err = tx.Exec(ctx,
 		`UPDATE llm_providers
-		    SET kind = $2, name = $3, base_url = $4, api_key = $5, enabled = COALESCE($6::boolean, enabled), updated_at = now(),
+		    SET kind = $2, name = $3, base_url = $4, api_key = $5, enabled = COALESCE($6::boolean, enabled),
 		        tested_at = CASE WHEN $7 THEN NULL ELSE tested_at END,
 		        test_ok = CASE WHEN $7 THEN FALSE ELSE test_ok END,
 		        test_detail = CASE WHEN $7 THEN '' ELSE test_detail END,
@@ -277,8 +277,7 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, p mod
 		`UPDATE llm_models
 		    SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), context_window = COALESCE($4, context_window),
 		        reasoning = COALESCE($5, reasoning), max_output = COALESCE($6, max_output),
-		        prefix_check = CASE WHEN $7::text IS NULL THEN prefix_check WHEN $7 = 'catalog' THEN NULL ELSE $7 = 'on' END,
-		        updated_at = now()
+		        prefix_check = CASE WHEN $7::text IS NULL THEN prefix_check WHEN $7 = 'catalog' THEN NULL ELSE $7 = 'on' END
 		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning, p.MaxOutput, p.PrefixCheck)
 	if err != nil {
 		return err
@@ -364,7 +363,7 @@ func (s *Service) setEmbedding(ctx context.Context, actor string, in embeddingRe
 		_, err = tx.Exec(ctx, `DELETE FROM llm_defaults WHERE purpose = 'embedding'`)
 	} else {
 		_, err = tx.Exec(ctx, `UPDATE llm_models SET dimensions = $2, max_input_tokens = $3,
-			query_prefix = $4, document_prefix = $5, input_limit_source = $6, updated_at = now() WHERE id = $1`,
+			query_prefix = $4, document_prefix = $5, input_limit_source = $6 WHERE id = $1`,
 			*in.ModelID, in.Dimensions, in.MaxInputTokens, in.QueryPrefix, in.DocumentPrefix, in.inputLimitSource)
 		if err == nil {
 			_, err = tx.Exec(ctx, `INSERT INTO llm_defaults (purpose, model_id, confirmed_host, batch_model_id, batch_confirmed_host)

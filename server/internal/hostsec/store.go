@@ -133,22 +133,18 @@ type task struct {
 	DeviceIDs       []int64    `json:"device_ids"`
 	RuleIDs         []string   `json:"rule_ids"`
 	NextRunAt       *time.Time `json:"next_run_at"`
-	CreatedBy       string     `json:"created_by"`
 	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
 	LastRun         *run       `json:"last_run"`
 }
 
 type run struct {
 	ID            int64        `json:"id"`
-	TaskID        *int64       `json:"task_id"`
 	TaskName      string       `json:"task_name"`
 	Trigger       string       `json:"trigger"`
 	TriggeredBy   string       `json:"triggered_by"`
 	Status        string       `json:"status"`
 	CreatedAt     time.Time    `json:"created_at"`
 	StartedAt     *time.Time   `json:"started_at"`
-	FinishedAt    *time.Time   `json:"finished_at"`
 	DurationMS    int64        `json:"duration_ms"`
 	DeviceTotal   int          `json:"device_total"`
 	DeviceDone    int          `json:"device_done"`
@@ -165,8 +161,8 @@ type runSkipped struct {
 }
 
 // runColumns projects only the fields public to the list, task history, and run detail.
-const runColumns = `r.id, r.task_id, r.task_name, r.trigger, r.triggered_by, r.status,
-	r.created_at, r.started_at, r.finished_at,
+const runColumns = `r.id, r.task_name, r.trigger, r.triggered_by, r.status,
+	r.created_at, r.started_at,
 	GREATEST((extract(epoch FROM COALESCE(r.finished_at, now()) - r.started_at) * 1000)::bigint, 0) AS duration_ms,
 	r.device_total, progress.device_done, COALESCE(cardinality(r.rule_ids), 0) AS rule_total,
 	r.new_count, r.open_count, progress.failed_devices,

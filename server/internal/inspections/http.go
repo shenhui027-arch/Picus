@@ -196,7 +196,7 @@ func (m *Module) updateTask(w http.ResponseWriter, r *http.Request, user auth.Us
 		}
 		_, err = tx.Exec(ctx,
 			`UPDATE inspection_tasks
-			    SET name = $2, checks = $3, device_ids = $4, interval_minutes = $5, enabled = $6, updated_at = now(),
+			    SET name = $2, checks = $3, device_ids = $4, interval_minutes = $5, enabled = $6,
 			        next_run_at = CASE WHEN $6 AND (next_run_at IS NULL OR next_run_at < now())
 			                           THEN now() + make_interval(mins => $5) ELSE next_run_at END
 			  WHERE id = $1`,

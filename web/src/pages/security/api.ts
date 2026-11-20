@@ -83,14 +83,12 @@ export interface SkippedRuleSummary {
 
 export interface Run {
   id: number;
-  task_id: number | null;
   task_name: string;
   trigger: RunTrigger;
   triggered_by: string;
   status: RunStatus;
   created_at: string;
   started_at: string | null;
-  finished_at: string | null;
   duration_ms: number;
   device_total: number;
   device_done: number;
@@ -128,9 +126,7 @@ export interface Task {
   device_ids: number[];
   rule_ids: string[];
   next_run_at: string | null;
-  created_by: string;
   created_at: string;
-  updated_at: string;
   last_run: Run | null;
 }
 

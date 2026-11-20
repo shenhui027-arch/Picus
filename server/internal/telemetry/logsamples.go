@@ -32,16 +32,15 @@ type logSampleItem struct {
 }
 
 type logSamplesBody struct {
-	Items     []logSampleItem `json:"items"`
-	Total     int             `json:"total"`
-	Query     string          `json:"query"`
-	Start     int64           `json:"start"`
-	End       int64           `json:"end"`
-	Read      int             `json:"read"`
-	Dropped   int             `json:"dropped"`
-	Matched   int             `json:"matched"`
-	Continued int             `json:"continued"`
-	More      bool            `json:"more"`
+	Items   []logSampleItem `json:"items"`
+	Total   int             `json:"total"`
+	Query   string          `json:"query"`
+	Start   int64           `json:"start"`
+	End     int64           `json:"end"`
+	Read    int             `json:"read"`
+	Dropped int             `json:"dropped"`
+	Matched int             `json:"matched"`
+	More    bool            `json:"more"`
 }
 
 func sampleTraceID(line lokiLine) string {
@@ -99,15 +98,14 @@ func logSampleStreamMatches(head, line lokiLine) bool {
 	return true
 }
 
-func logSampleContinuations(ctx context.Context, m *Module, query string, heads []lokiLine) int {
+func logSampleContinuations(ctx context.Context, m *Module, query string, heads []lokiLine) {
 	selector := logSampleSelector(query)
 	if selector == "" {
-		return 0
+		return
 	}
-	attached := make([]bool, min(5, len(heads)))
 	var reads errgroup.Group
 	reads.SetLimit(4)
-	for i := range attached {
+	for i := range min(5, len(heads)) {
 		if strings.Contains(heads[i].line, "\n") {
 			continue
 		}
@@ -137,19 +135,11 @@ func logSampleContinuations(ctx context.Context, m *Module, query string, heads 
 					break
 				}
 				heads[i].line += "\n" + line.line
-				attached[i] = true
 			}
 			return nil
 		})
 	}
 	_ = reads.Wait()
-	continued := 0
-	for _, ok := range attached {
-		if ok {
-			continued++
-		}
-	}
-	return continued
 }
 
 func (m *Module) logPeakSpan(ctx context.Context, query string, tr timeRange) (timeRange, error) {
@@ -277,7 +267,7 @@ func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, _ auth.User)
 		}
 		selected = append(selected, line)
 	}
-	body.Continued = logSampleContinuations(ctx, m, query, selected)
+	logSampleContinuations(ctx, m, query, selected)
 	for _, line := range selected {
 		body.Items = append(body.Items, logSampleItem{
 			NS: strconv.FormatInt(line.ns, 10), Time: nsToMs(line.ns), Line: truncateLogLine(line.line, 4000),

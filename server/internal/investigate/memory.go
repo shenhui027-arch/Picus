@@ -202,7 +202,7 @@ func (m *Module) reopen(ctx context.Context, user auth.User, id int64) (Report, 
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
 	report, err := scanReport(tx.QueryRow(ctx,
 		`UPDATE investigation_reports
-		    SET status = 'awaiting_review', reviewed_by = '', reviewed_by_name = '', reviewed_at = NULL, review_note = ''
+		    SET status = 'awaiting_review', reviewed_by_name = '', reviewed_at = NULL, review_note = ''
 		  WHERE id = $1 AND status IN ('confirmed', 'rejected') RETURNING `+reportColumns, id))
 	if errors.Is(err, errNotFound) {
 		if _, err := getReport(ctx, tx, id); err != nil {

@@ -259,14 +259,14 @@ func loadCursor(ctx context.Context, q db, scope string, into any) (pulledAt tim
 // saveCursor upserts a scope's cursor with pulled_at = now().
 func saveCursor(ctx context.Context, tx pgx.Tx, scope string, state any) error {
 	_, err := tx.Exec(ctx, `INSERT INTO restart_cursors (scope, state) VALUES ($1,$2)
-		ON CONFLICT (scope) DO UPDATE SET state = EXCLUDED.state, pulled_at = now(), updated_at = now()`, scope, state)
+		ON CONFLICT (scope) DO UPDATE SET state = EXCLUDED.state, pulled_at = now()`, scope, state)
 	return err
 }
 
 // touchCursor sets pulled_at = now() of a scope, creating it with an empty state ('{}') when absent.
 func touchCursor(ctx context.Context, tx pgx.Tx, scope string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO restart_cursors (scope, state) VALUES ($1,'{}'::jsonb)
-		ON CONFLICT (scope) DO UPDATE SET pulled_at = now(), updated_at = now()`, scope)
+		ON CONFLICT (scope) DO UPDATE SET pulled_at = now()`, scope)
 	return err
 }
 

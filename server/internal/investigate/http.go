@@ -397,9 +397,9 @@ func (m *Module) setReview(ctx context.Context, user auth.User, id int64, status
 	// The row lock makes a second review wait and then find the report no longer awaiting review.
 	report, err := scanReport(tx.QueryRow(ctx,
 		`UPDATE investigation_reports
-		    SET status = $2, reviewed_by = $3, reviewed_by_name = $4, reviewed_at = now(), review_note = $5
+		    SET status = $2, reviewed_by_name = $3, reviewed_at = now(), review_note = $4
 		  WHERE id = $1 AND status = 'awaiting_review' RETURNING `+reportColumns,
-		id, status, user.Username, user.DisplayName, note))
+		id, status, user.DisplayName, note))
 	if errors.Is(err, errNotFound) {
 		if _, err := getReport(ctx, tx, id); err != nil {
 			return Report{}, err
@@ -475,7 +475,7 @@ func (m *Module) putSettings(w http.ResponseWriter, r *http.Request, user auth.U
 		}
 		if _, err := tx.Exec(r.Context(),
 			`UPDATE investigation_settings SET enabled = $1, severities = $2, max_concurrent = $3,
-			 use_mcp = $4, max_per_hour = $5, allow_propose = $6, updated_at = now() WHERE id = 1`,
+			 use_mcp = $4, max_per_hour = $5, allow_propose = $6 WHERE id = 1`,
 			settings.Enabled, settings.Severities, settings.MaxConcurrent, settings.UseMCP, settings.MaxPerHour, settings.AllowPropose); err != nil {
 			return err
 		}

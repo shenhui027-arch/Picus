@@ -15,7 +15,8 @@ func cleanupMigration(t *testing.T) string {
 		t.Fatal(err)
 	}
 	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-	return up
+	// The test schema is the latest one, where 20261221210000 dropped topology_nodes.updated_at.
+	return strings.ReplaceAll(up, ", updated_at = now()", "")
 }
 
 // Rows written by older discovery rules are merged into, moved onto or removed in favor of what

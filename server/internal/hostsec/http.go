@@ -83,10 +83,9 @@ func (m *Module) putRules(w http.ResponseWriter, r *http.Request, user auth.User
 	}
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO host_security_rules (rule_id, enabled, updated_by)
-			SELECT DISTINCT rule_id, $2::boolean, $3::text FROM unnest($1::text[]) AS ids(rule_id) ORDER BY rule_id
-			ON CONFLICT (rule_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by,
-			updated_at = now()`, in.IDs, *in.Enabled, user.Username); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO host_security_rules (rule_id, enabled)
+			SELECT DISTINCT rule_id, $2::boolean FROM unnest($1::text[]) AS ids(rule_id) ORDER BY rule_id
+			ON CONFLICT (rule_id) DO UPDATE SET enabled = EXCLUDED.enabled`, in.IDs, *in.Enabled); err != nil {
 			return err
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "host_security.rules", "host_security_rule:"+strings.Join(in.IDs, ","))

@@ -100,7 +100,7 @@ func (s *store) saveProfile(ctx context.Context, actor string, p profile) (int64
 			tag, err := tx.Exec(ctx,
 				`UPDATE topology_snmp_profiles
 				    SET name = $2, edge_device_id = $3, targets = $4, version = $5, username = $6, auth_protocol = $7, priv_protocol = $8,
-				        has_secret = $9, secret = $10, enabled = $11, probed_at = NULL, updated_at = now()
+				        has_secret = $9, secret = $10, enabled = $11, probed_at = NULL
 				  WHERE id = $1`,
 				id, p.Name, p.EdgeDeviceID, p.Targets, p.Version, p.Username, p.AuthProtocol, p.PrivProtocol, p.HasSecret, p.secret, p.Enabled)
 			if err != nil {
