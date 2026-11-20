@@ -175,25 +175,6 @@ func (c *Catalog) Families() []Family {
 	return families
 }
 
-// Metrics returns the family metrics applicable to subtype, with detached role lists.
-func (c *Catalog) Metrics(subtype string) []Metric {
-	role := c.byRole[subtype].role.Role
-	var metrics []Metric
-	for _, metric := range c.byFamily[c.RoleFamily(subtype)].Metrics {
-		if len(metric.Roles) == 0 || (role != "" && slices.ContainsFunc(metric.Roles, func(name string) bool {
-			return strings.EqualFold(name, role)
-		})) {
-			metrics = append(metrics, cloneMetric(metric))
-		}
-	}
-	return metrics
-}
-
-// Skills returns a detached list of skill names from the subtype's family.
-func (c *Catalog) Skills(subtype string) []string {
-	return slices.Clone(c.byFamily[c.RoleFamily(subtype)].Skills)
-}
-
 // Relations returns the rules in catalog file and declaration order.
 func (c *Catalog) Relations() []RelationRule { return slices.Clone(c.relations) }
 
@@ -204,11 +185,6 @@ func (c *Catalog) RelationRule(name string) (RelationRule, bool) {
 }
 
 func (c *Catalog) Kind(family string) string { return c.byFamily[family].Kind }
-
-func (c *Catalog) IsRoleFamily(family string) bool {
-	f := c.byFamily[family]
-	return f.Kind == Middleware && len(f.Roles) > 0
-}
 
 // ProcessFamily finds an exact match, or the longest matching prefix.
 func (c *Catalog) ProcessFamily(process string, ownSuffix func(string) bool) (family string, strong bool) {
@@ -382,16 +358,6 @@ func (c *Catalog) ProtocolFamily(subtype string) string {
 func (c *Catalog) RoleFamily(subtype string) string {
 	if role, ok := c.byRole[subtype]; ok {
 		return role.family
-	}
-	return subtype
-}
-
-func (c *Catalog) Label(subtype string) string {
-	if role, ok := c.byRole[subtype]; ok {
-		return c.Label(role.family) + " " + role.role.Label()
-	}
-	if f := c.byFamily[subtype]; f.Kind == Middleware && f.Display != "" {
-		return f.Display
 	}
 	return subtype
 }

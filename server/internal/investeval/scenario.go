@@ -186,15 +186,6 @@ func Save(dir string, s Scenario) error {
 	return nil
 }
 
-// Load reads a scenario directory written by Save.
-func Load(dir string) (Scenario, error) {
-	s, err := loadScenario(os.DirFS(filepath.Clean(dir)), ".", filepath.Base(dir))
-	if err != nil {
-		return s, fmt.Errorf("%s: %w", dir, err)
-	}
-	return s, nil
-}
-
 func loadScenario(fsys fs.FS, dir, name string) (Scenario, error) {
 	var s Scenario
 	raw, err := fs.ReadFile(fsys, path.Join(dir, scenarioFile))

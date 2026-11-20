@@ -153,9 +153,6 @@ func (h *hist) observe(k int, v float64) {
 	}
 }
 
-// counts returns the delta count of bin k.
-func (h *hist) count(k int) float64 { return h.data[k*h.width+len(h.bounds)] }
-
 type counter struct {
 	data        []float64
 	first, last int

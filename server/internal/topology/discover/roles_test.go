@@ -6,20 +6,6 @@ import (
 	"picus/internal/edgeproto"
 )
 
-func TestComponentRoleLabels(t *testing.T) {
-	for subtype, want := range map[string]string{
-		"starrocks":               "StarRocks",
-		"starrocks_fe":            "StarRocks FE",
-		"hdfs_namenode":           "HDFS NameNode",
-		"dolphinscheduler_worker": "DolphinScheduler worker",
-		"kafka":                   "Kafka",
-	} {
-		if got := MiddlewareLabel(subtype); got != want {
-			t.Errorf("MiddlewareLabel(%q) = %q, want %q", subtype, got, want)
-		}
-	}
-}
-
 func TestComponentRolesBeforePortPublication(t *testing.T) {
 	cn, be := ctID('a'), ctID('b')
 	seen := edgeproto.HostObservation{

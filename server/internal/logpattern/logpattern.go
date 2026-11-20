@@ -191,16 +191,7 @@ type Ranked struct {
 	Score float64
 }
 
-// Rank judges every template against a fully read baseline, prioritizing severe new or surging
-// patterns, then the few new lines from normally silent services, then other changes, then steady
-// patterns. Within each tier Score is highest first (ties: the earlier FirstNS first). seconds is
-// the length of each window. Templates with no line in either window are left out. See compare.go
-// for the rules.
-func Rank(templates []*Template, seconds [2]float64) []Ranked {
-	return RankWith(templates, seconds, RankOptions{})
-}
-
-// RankOptions tells Rank what it cannot know from the templates.
+// RankOptions tells RankWith what it cannot know from the templates.
 type RankOptions struct {
 	// BaselineUnread prevents claiming novelty when a class was sampled or not fully read:
 	// index 0 is not SevereLike, index 1 is SevereLike.
@@ -210,7 +201,11 @@ type RankOptions struct {
 	FaultUnread [2]bool
 }
 
-// RankWith accounts for unread baseline lines so absence is not mistaken for novelty.
+// RankWith judges every template against its baseline, prioritizing severe new or surging
+// patterns, then the few new lines from normally silent services, then other changes, then steady
+// patterns. Within each tier Score is highest first (ties: the earlier FirstNS first). seconds is
+// the length of each window. Templates with no line in either window are left out. See compare.go
+// for the rules. It accounts for unread baseline lines so absence is not mistaken for novelty.
 func RankWith(templates []*Template, seconds [2]float64, opts RankOptions) []Ranked {
 	return rankWith(templates, seconds, opts)
 }

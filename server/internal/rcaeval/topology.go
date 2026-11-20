@@ -457,22 +457,6 @@ func (t *topo) ancestors(n *node) map[*node]bool {
 	return seen
 }
 
-// descendants lists every node n reaches through calls.
-func (t *topo) descendants(n *node) map[*node]bool {
-	seen := map[*node]bool{}
-	var walk func(*node)
-	walk = func(x *node) {
-		for _, e := range x.calls {
-			if !seen[e.to] {
-				seen[e.to] = true
-				walk(e.to)
-			}
-		}
-	}
-	walk(n)
-	return seen
-}
-
 // distance is the number of call hops from a down to b, or a large number.
 func (t *topo) distance(a, b *node) int {
 	dist := map[*node]int{a: 0}
@@ -502,18 +486,6 @@ func (t *topo) onHost(host string) []*node {
 				out = append(out, n)
 				break
 			}
-		}
-	}
-	return out
-}
-
-// mainServices lists the services of the main graph (reached from the main entry), entry first.
-func (t *topo) mainServices() []*node {
-	out := []*node{t.entry}
-	d := t.descendants(t.entry)
-	for _, n := range t.nodes {
-		if d[n] && !n.store {
-			out = append(out, n)
 		}
 	}
 	return out
