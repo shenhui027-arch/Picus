@@ -41,10 +41,13 @@ interface PanelSet {
   items: MetricPanel[];
 }
 
-/** The panels of one kind of object, shared by every page that draws them. */
-export const panelsQuery = (object: MetricObject) => ({
-  queryKey: ['telemetry', 'metrics', 'panels', object],
-  queryFn: () => api<PanelSet>(`/telemetry/metrics/panels?object=${object}`),
+/**
+ * The panels of one kind of object, shared by every page that draws them. `schema` asks for the panels
+ * of that dialect, the one a device's selector was written for; without it the source's main one.
+ */
+export const panelsQuery = (object: MetricObject, schema?: string) => ({
+  queryKey: schema ? ['telemetry', 'metrics', 'panels', object, schema] : ['telemetry', 'metrics', 'panels', object],
+  queryFn: () => api<PanelSet>(`/telemetry/metrics/panels?${new URLSearchParams(schema ? { object, schema } : { object })}`),
   staleTime: 30_000,
   retry: false,
 });
@@ -59,6 +62,8 @@ export interface HostBinding {
   device_id: number;
   device: string;
   state: 'bound' | 'unmatched' | 'ambiguous' | 'unknown';
+  /** The dialect whose series `label` names the host in; its panels are the ones the selector fits. */
+  schema?: string;
   label?: string;
   value?: string;
   container?: Selector;
@@ -83,15 +88,18 @@ export interface Coverage {
 /** Why a device's object cannot be shown: the source lacks the kind, the probe failed, or the device is not found in it as the binding state says. */
 export type Unshown = 'absent' | 'failed' | 'unmatched' | 'ambiguous' | 'unknown' | 'notOnHost';
 
+/** Where one object is in the metrics: `sel` picks it, for the panels of `schema` when given. */
+export type Target = { sel: string; schema?: string } | { unshown: Unshown };
+
 /** The `$sel` that picks one device's host, containers or processes in the metrics, or why there is none. */
-export function deviceSelector(coverage: Coverage, deviceId: number, object: 'host' | 'container' | 'process'): { sel: string } | { unshown: Unshown } {
+export function deviceSelector(coverage: Coverage, deviceId: number, object: 'host' | 'container' | 'process'): Target {
   // A probe that did not finish lists no objects: that is a failure, not a source without the kind.
   const status = coverage.objects.find(item => item.object === object)?.status ?? (coverage.error ? 'failed' : 'absent');
   if (status !== 'available') return { unshown: status };
   if (coverage.devices_error_code) return { unshown: 'failed' };
   const binding = coverage.hosts.find(host => host.device_id === deviceId);
   if (object === 'host') {
-    if (binding?.state === 'bound' && binding.label && binding.value !== undefined) return { sel: exactly(binding.label, binding.value) };
+    if (binding?.state === 'bound' && binding.label && binding.value !== undefined) return { sel: exactly(binding.label, binding.value), schema: binding.schema };
     // A bound device without a label never comes from the server; it would read as not found.
     return { unshown: !binding || binding.state === 'bound' ? 'unmatched' : binding.state };
   }

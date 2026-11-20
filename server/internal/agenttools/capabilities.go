@@ -3,6 +3,7 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -72,6 +73,12 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 					"object": obj.Object, "status": obj.Status, "schema": obj.Schema, "labels": labels,
 					"series": series, "unavailable_count": len(obj.Series) - len(series),
 				}
+				for _, schemaLabels := range obj.LabelsBySchema {
+					if !maps.Equal(schemaLabels, labels) {
+						item["labels_by_schema"] = obj.LabelsBySchema
+						break
+					}
+				}
 				if obj.ReasonCode != "" {
 					item["reason"] = telemetry.CapabilityText(obj.ReasonCode, obj.ReasonParams)
 				}
@@ -110,7 +117,11 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 					switch out.Binding.State {
 					case "bound":
 						out.Selector = "{" + out.Binding.Label + "=" + strconv.Quote(out.Binding.Value) + "}"
-						out.Conclusions = append(out.Conclusions, "这个选择器适用于主机类序列（"+strings.Join(telemetry.HostSeriesPatterns(), " 或 ")+"）；容器、进程等其他导出器的 instance 端口不同，不要直接套用")
+						pattern := telemetry.HostSeriesPattern(out.Binding.Schema)
+						if pattern == "" {
+							pattern = strings.Join(telemetry.HostSeriesPatterns(), " 或 ")
+						}
+						out.Conclusions = append(out.Conclusions, "这个选择器适用于主机类序列（"+pattern+"）；容器、进程等其他导出器的 instance 端口不同，不要直接套用")
 					case "unmatched":
 						out.Conclusions = append(out.Conclusions, "数据源里有主机指标，但对不上这台设备（主机名和 IP 都没匹配到）")
 					case "ambiguous":

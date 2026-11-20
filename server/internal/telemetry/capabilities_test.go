@@ -122,3 +122,22 @@ func TestHostsSharingAShortNameAreAmbiguous(t *testing.T) {
 		t.Fatalf("binding: %+v", got)
 	}
 }
+
+func TestBindHostsPrefersAddressableMatch(t *testing.T) {
+	devs := []devices.Device{{ID: 1, Name: "web", Facts: edgeproto.HostFacts{Hostname: "web.example.com"}}}
+	hosts := []hostInventory{
+		{schema: "node_exporter", entries: []inventoryEntry{{aliases: []string{"web.example.com"}}}},
+		{schema: "otel_hostmetrics", label: "host_name", entries: []inventoryEntry{
+			{value: "web.example.com", aliases: []string{"web.example.com"}},
+		}},
+	}
+	want := HostBinding{DeviceID: 1, Device: "web", State: "bound", Schema: "otel_hostmetrics",
+		Label: "host_name", Value: "web.example.com", MatchedBy: "hostname"}
+	if got := bindHosts(devs, hosts, nil, false); len(got) != 1 || got[0] != want {
+		t.Fatalf("binding with OTel: %+v, want %+v", got, want)
+	}
+	want = HostBinding{DeviceID: 1, Device: "web", State: "unknown"}
+	if got := bindHosts(devs, hosts[:1], nil, false); len(got) != 1 || got[0] != want {
+		t.Errorf("binding with node only: %+v, want %+v", got, want)
+	}
+}

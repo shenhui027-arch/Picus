@@ -65,6 +65,10 @@ type panelSet struct {
 
 // The console substitutes $sel with the matchers for the selected object.
 func panelsFor(object string, caps Capabilities) panelSet {
+	return panelsForSchema(object, "", caps)
+}
+
+func panelsForSchema(object, schema string, caps Capabilities) panelSet {
 	out := panelSet{Object: object, Items: []panel{}}
 	var obj ObjectCaps
 	for _, candidate := range caps.Objects {
@@ -79,32 +83,46 @@ func panelsFor(object string, caps Capabilities) panelSet {
 
 	dir := activeDialects.Load()
 	schemas := strings.Split(obj.Schema, "+")
-	for _, owner := range dir.byObject[object] {
-		supports := func(schema string) bool {
-			return schema == owner.Dialect || slices.ContainsFunc(owner.Borrow, func(b Borrow) bool { return schema == b.From })
+	owners := dir.byObject[object]
+	supports := func(owner *Dialect, schema string) bool {
+		return schema == owner.Dialect || slices.ContainsFunc(owner.Borrow, func(b Borrow) bool { return schema == b.From })
+	}
+	if schema != "" && (!slices.Contains(schemas, schema) || !slices.ContainsFunc(owners, func(owner *Dialect) bool {
+		return supports(owner, schema)
+	})) {
+		schema = ""
+	}
+	probed := make(map[string]SeriesCaps, len(obj.Series))
+	for _, series := range obj.Series {
+		probed[series.Name] = series
+	}
+	for _, owner := range owners {
+		if schema != "" && !supports(owner, schema) {
+			continue
 		}
 		var matched []string
-		for _, schema := range schemas {
-			if supports(schema) {
-				matched = append(matched, schema)
+		for _, name := range schemas {
+			if supports(owner, name) {
+				matched = append(matched, name)
 			}
 		}
 		if len(matched) == 0 {
 			continue
 		}
-		out.Schema = strings.Join(matched, "+")
+		labels, ok := obj.LabelsBySchema[owner.Dialect]
+		if !ok {
+			labels = obj.Labels
+		}
+		set := panelSet{Object: object, Schema: strings.Join(matched, "+"), Items: []panel{}}
 		if selector := owner.Selector; selector != nil {
-			out.HostLabel = obj.Labels[selector.Role]
-			out.HostMetric = dir.metrics[selector.Metric].actual
+			set.HostLabel = labels[selector.Role]
+			set.HostMetric = dir.metrics[selector.Metric].actual
 		}
-		for _, role := range owner.PanelsRequire {
-			if obj.Labels[role] == "" {
-				return out
-			}
+		if out.Schema == "" {
+			out = set
 		}
-		probed := make(map[string]SeriesCaps, len(obj.Series))
-		for _, series := range obj.Series {
-			probed[series.Name] = series
+		if slices.ContainsFunc(owner.PanelsRequire, func(role string) bool { return labels[role] == "" }) {
+			continue
 		}
 		for _, capability := range owner.Capabilities {
 			if capability.Use != "" || slices.ContainsFunc(capability.Requires, func(name string) bool {
@@ -112,22 +130,25 @@ func panelsFor(object string, caps Capabilities) panelSet {
 			}) {
 				continue
 			}
-			query, legend, err := dir.renderCapability(owner, capability, obj.Labels, probed, "")
+			query, legend, err := dir.renderCapability(owner, capability, labels, probed, "")
 			if err == nil {
-				out.Items = append(out.Items, panel{capability.ID, capability.Title, query, capability.Unit, legend})
+				set.Items = append(set.Items, panel{capability.ID, capability.Title, query, capability.Unit, legend})
 			}
 		}
-		return out
+		if len(set.Items) > 0 {
+			return set
+		}
 	}
 	return out
 }
 
 func (m *Module) metricPanels(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	object := r.URL.Query().Get("object")
+	params := r.URL.Query()
+	object := params.Get("object")
 	if object == "" {
 		object = ObjectHost
 	}
-	httpapi.WriteJSON(w, http.StatusOK, panelsFor(object, m.Capabilities(r.Context())))
+	httpapi.WriteJSON(w, http.StatusOK, panelsForSchema(object, params.Get("schema"), m.Capabilities(r.Context())))
 }
 
 // promAPI builds a client and returns the source setting it used.

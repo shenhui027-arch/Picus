@@ -51,6 +51,10 @@ type ObjectCaps struct {
 	Labels       map[string]string `json:"labels,omitempty"` // observed label name by role
 	ReasonCode   string            `json:"reason_code,omitempty"`
 	ReasonParams map[string]any    `json:"reason_params,omitempty"`
+
+	// LabelsBySchema is each dialect's own role labels, set when more than one dialect of the object is in use:
+	// a panel or selector written for one dialect must use that dialect's labels, not the object's merged ones.
+	LabelsBySchema map[string]map[string]string `json:"labels_by_schema,omitempty"`
 }
 
 type SeriesCaps struct {
@@ -392,10 +396,10 @@ func bindHosts(devs []devices.Device, hosts []hostInventory, targets []bindingTa
 		}
 
 		switch {
-		case bestLevel > missingLevel && !ambiguous && (bestLevel == exactMatch || !lookupFailed):
+		case bestLevel > 0 && bestLevel >= missingLevel && !ambiguous && (bestLevel == exactMatch || !lookupFailed):
 			binding = best
 			binding.State = "bound"
-		case lookupFailed || missingLevel > 0 && missingLevel >= bestLevel:
+		case lookupFailed || missingLevel > bestLevel:
 			binding.State = "unknown"
 		case ambiguous:
 			binding.State = "ambiguous"

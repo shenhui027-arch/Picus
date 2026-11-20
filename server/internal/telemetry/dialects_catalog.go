@@ -240,18 +240,32 @@ func HostSeriesPatterns() []string {
 	directory := activeDialects.Load()
 	var patterns []string
 	for _, d := range directory.byObject[ObjectHost] {
-		prefix := directory.metrics[d.Series[0].Name].actual
-		for _, s := range d.Series[1:] {
-			name := directory.metrics[s.Name].actual
-			n := 0
-			for n < len(prefix) && n < len(name) && prefix[n] == name[n] {
-				n++
-			}
-			prefix = prefix[:n]
-		}
-		patterns = append(patterns, prefix[:strings.LastIndexByte(prefix, '_')+1]+"*")
+		patterns = append(patterns, directory.hostSeriesPattern(d))
 	}
 	return patterns
+}
+
+// HostSeriesPattern describes the actual metric names for a host dialect.
+func HostSeriesPattern(schema string) string {
+	directory := activeDialects.Load()
+	d := directory.byName[schema]
+	if d == nil || d.Object != ObjectHost {
+		return ""
+	}
+	return directory.hostSeriesPattern(d)
+}
+
+func (directory *dialectCatalog) hostSeriesPattern(d *Dialect) string {
+	prefix := directory.metrics[d.Series[0].Name].actual
+	for _, s := range d.Series[1:] {
+		name := directory.metrics[s.Name].actual
+		n := 0
+		for n < len(prefix) && n < len(name) && prefix[n] == name[n] {
+			n++
+		}
+		prefix = prefix[:n]
+	}
+	return prefix[:strings.LastIndexByte(prefix, '_')+1] + "*"
 }
 
 func compileDialects(documents []dialectDocument) (*dialectCatalog, error) {

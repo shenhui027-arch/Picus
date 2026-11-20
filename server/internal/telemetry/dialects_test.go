@@ -82,6 +82,40 @@ func TestDialectSamples(t *testing.T) {
 	})
 }
 
+func TestPanelsFollowSchema(t *testing.T) {
+	caps := Capabilities{Objects: []ObjectCaps{{
+		Object: ObjectHost, Status: "available", Schema: "node_exporter+otel_hostmetrics",
+		Labels: map[string]string{"host": "host_name"},
+		LabelsBySchema: map[string]map[string]string{
+			"node_exporter":    {},
+			"otel_hostmetrics": {"host": "host_name"},
+		},
+		Series: []SeriesCaps{
+			{Name: "node_cpu_seconds_total", Present: true},
+			{Name: "system_cpu_time_seconds_total", Present: true},
+		},
+	}}}
+	checkOTel := func(set panelSet) {
+		t.Helper()
+		if set.Schema != "otel_hostmetrics" || set.HostLabel != "host_name" ||
+			set.HostMetric != "system_cpu_time_seconds_total" || len(set.Items) == 0 {
+			t.Errorf("OTel panels: %+v", set)
+		}
+	}
+	checkOTel(panelsFor(ObjectHost, caps))
+	if set := panelsForSchema(ObjectHost, "node_exporter", caps); set.Schema != "node_exporter" ||
+		set.HostLabel != "" || set.HostMetric != "node_uname_info" || len(set.Items) != 0 {
+		t.Errorf("node panels without a host label: %+v", set)
+	}
+
+	caps.Objects[0].LabelsBySchema["node_exporter"] = map[string]string{"host": "instance"}
+	if set := panelsFor(ObjectHost, caps); set.Schema != "node_exporter" || set.HostLabel != "instance" ||
+		len(set.Items) != 1 || !strings.Contains(set.Items[0].Query, "by (instance)") {
+		t.Errorf("node panels with a host label: %+v", set)
+	}
+	checkOTel(panelsForSchema(ObjectHost, "otel_hostmetrics", caps))
+}
+
 func TestInvalidDialects(t *testing.T) {
 	cases := []struct {
 		name, dialect, path, message string
