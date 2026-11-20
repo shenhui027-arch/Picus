@@ -33,6 +33,40 @@ func TestBuiltinCatalog(t *testing.T) {
 	}
 }
 
+func TestBuiltinTraitsMatchTheFormerTables(t *testing.T) {
+	c, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		subtype             string
+		proxy, serviceEntry bool
+	}{
+		{"haproxy", true, true},
+		{"nginx", true, true},
+		{"envoy", true, true},
+		{"traefik", true, true},
+		{"pgbouncer", true, false},
+		{"apache", false, true},
+		{"mysql", false, false},
+		{"redis", false, false},
+		{"kafka", false, false},
+		{"nope", false, false},
+	} {
+		for _, check := range []struct {
+			trait string
+			want  bool
+		}{
+			{TraitProxy, tc.proxy},
+			{TraitServiceEntry, tc.serviceEntry},
+		} {
+			if got := c.HasTrait(tc.subtype, check.trait); got != check.want {
+				t.Errorf("subtype %q trait %q = %t, want %t", tc.subtype, check.trait, got, check.want)
+			}
+		}
+	}
+}
+
 func requireFamily(t *testing.T, families []Family, name string) Family {
 	t.Helper()
 	for _, f := range families {
@@ -266,9 +300,60 @@ ports: [{port: 3307, use: query}]
 	}
 }
 
+func TestSiteComponentTraitsMerge(t *testing.T) {
+	root := writeSite(t, map[string]string{"site.yaml": `
+- {family: mysql, traits: [proxy]}
+- {family: nginx, traits: [proxy]}
+- family: acme-gw
+  kind: middleware
+  match: {process: [acme-gw]}
+  traits: [service_entry]
+  roles: [{role: frontend}]
+`})
+	before := Active()
+	activate, err := build(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activate()
+	t.Cleanup(func() { Use(before) })
+
+	c := Active()
+	if !c.HasTrait("mysql", TraitProxy) {
+		t.Error("site MySQL is missing the proxy trait")
+	}
+	if got := requireFamily(t, c.Families(), "nginx").Traits; !slices.Equal(got, []string{TraitProxy, TraitServiceEntry}) {
+		t.Errorf("merged Nginx traits = %v, want [proxy service_entry]", got)
+	}
+	for _, subtype := range []string{"acme-gw", "acme-gw_frontend"} {
+		if !c.HasTrait(subtype, TraitServiceEntry) {
+			t.Errorf("%q is missing the service_entry trait", subtype)
+		}
+	}
+	builtin, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if builtin.HasTrait("mysql", TraitProxy) {
+		t.Error("site traits changed the built-in MySQL")
+	}
+}
+
+func TestExampleComponentCatalogBuilds(t *testing.T) {
+	example, err := filepath.Abs("../../../../deploy/catalog.d/components")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := build(filepath.Dir(example)); err != nil {
+		t.Errorf("example: %v", err)
+	}
+}
+
 func TestInvalidSiteFilesNameTheirPaths(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{"family: site-db\nkind: service\n", "site.yaml:$.kind 不是有效的组件类型"},
+		{"- {family: nginx, traits: [gateway]}\n", "site.yaml:$[0].traits[0] 不是有效的组件特性"},
+		{"- {family: acme-gw, kind: middleware, traits: [proxy, proxy]}\n", "site.yaml:$[0].traits[1] 重复"},
 		{"- {family: starrocks, roles: [{role: FE, ports: [{port: 0}]}]}\n", "site.yaml:$[0].roles[0].ports[0].port 应在 1–65535 之间"},
 		{"- {family: starrocks, roles: [{role: FE}, {role: fe}]}\n", "site.yaml:$[0].roles[1].role 重复"},
 		{"- {family: starrocks, samples: [{expect: starrocks_unknown}]}\n", "site.yaml:$[0].samples[0].expect 指向不存在的子类型"},

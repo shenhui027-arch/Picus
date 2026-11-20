@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"picus/internal/topology/catalog"
 	"picus/internal/topology/discover"
 )
 
@@ -16,12 +17,6 @@ type traceJoin struct {
 	service bool // The surviving node is a service.
 	address bool // The peer was resolved using a host address.
 }
-
-// proxySubtypes are the middleware that pass calls on to others: a call to one of their ports is a call through them.
-var proxySubtypes = []string{"haproxy", "nginx", "envoy", "traefik", "pgbouncer"}
-
-// serviceEntrySubtypes can represent the application process itself inside its container.
-var serviceEntrySubtypes = []string{"haproxy", "nginx", "envoy", "traefik", "apache"}
 
 // freshEdge requires a recent Edge sighting because other sources can retain an old instance.
 func freshEdge(n *nodeRow, cutoff time.Time) bool {
@@ -35,6 +30,7 @@ func freshEdge(n *nodeRow, cutoff time.Time) bool {
 // survives until a fresh report from its host drops the address and a new target is available.
 // A single-label peer can match a fresh instance in the caller's own host and network scope.
 func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map[int64]traceJoin {
+	components := catalog.Active()
 	cutoff := snap.now.Add(-staleAfter(string(discover.SourceEdge)))
 	hosts := map[int64]*nodeRow{}
 	services := map[int64]bool{}
@@ -221,7 +217,7 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 					if reachable(host, target.port, subtype, peers) {
 						matches = append(matches, candidate.ID)
 					}
-				case slices.Contains(proxySubtypes, subtype):
+				case components.HasTrait(subtype, catalog.TraitProxy):
 					if reachable(host, target.port, subtype, peers) {
 						proxies = append(proxies, candidate.ID)
 					}
@@ -265,6 +261,7 @@ func reportsPeerIP(host *nodeRow, peers []netip.Addr) bool {
 // containerJoins merges an entry process into the service placed on its container when that
 // placement is current and names exactly one service. Stateful middleware keeps its own identity.
 func containerJoins(snap snapshot, staleAfter func(source string) time.Duration) map[int64]traceJoin {
+	components := catalog.Active()
 	type containerKey struct {
 		host int64
 		key  string
@@ -302,7 +299,7 @@ func containerJoins(snap snapshot, staleAfter func(source string) time.Duration)
 		}
 		subtype, _ := n.Attrs[discover.AttrSubtype].(string)
 		container, _ := n.Attrs[discover.AttrContainerID].(string)
-		if container == "" || !slices.Contains(serviceEntrySubtypes, subtype) {
+		if container == "" || !components.HasTrait(subtype, catalog.TraitServiceEntry) {
 			continue
 		}
 		if matches := placed[containers[containerKey{n.OwnerID, container}]]; len(matches) == 1 {

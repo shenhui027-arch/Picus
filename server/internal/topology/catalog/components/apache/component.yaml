@@ -2,6 +2,7 @@ family: apache
 display: "Apache HTTP Server"
 kind: middleware
 icon: proxy
+traits: [service_entry]
 match:
   process: ["httpd", "apache2"]
 ports:

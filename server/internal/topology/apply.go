@@ -919,12 +919,33 @@ func (a *applier) strictMachine(ctx context.Context, n discover.Node, keyID int6
 	return survivor.id, a.refresh(ctx, survivor, n)
 }
 
-// refresh applies a non-weak observation to the machine it resolved to. A weak one changes nothing
-// but the times it was seen. A source ranking at least as high as the stored node renames it and
-// may change its kind; a node only heard of before becomes a managed one.
+// refresh updates the machine an observation resolved to. A weak one changes nothing but the
+// times it was seen, except that it fills in a description or classification a machine known
+// only from its neighbors lacks. A source ranking at least as high as the stored node can rename
+// it and change its kind; a direct observation takes over a machine previously known only from
+// its neighbors.
 func (a *applier) refresh(ctx context.Context, stored machine, n discover.Node) error {
 	if n.Weak {
-		return nil
+		if !stored.discovered {
+			return nil
+		}
+		// An existing LLDP neighbor may gain a description after an Edge upgrade. Fill only
+		// missing description and classification attributes; the stored values take priority.
+		attrs := attrsOf(n)
+		for k := range attrs {
+			switch k {
+			case discover.AttrDescription, discover.AttrSubtype, "snmp_profile":
+			default:
+				delete(attrs, k)
+			}
+		}
+		if len(attrs) == 0 {
+			return nil
+		}
+		_, err := a.tx.Exec(ctx,
+			`UPDATE topology_nodes SET attrs = $2::jsonb || attrs, updated_at = now()
+			  WHERE id = $1 AND ($2::jsonb || attrs) <> attrs`, stored.id, attrs)
+		return err
 	}
 	observed := machine{key: n.Key, snmp: a.obs.Source == discover.SourceSNMP}
 	takeOver := observed.rank() >= stored.rank()

@@ -189,6 +189,36 @@ func TestFromHost(t *testing.T) {
 	}
 }
 
+func TestFromHostLLDPSystemDescription(t *testing.T) {
+	const huawei = "Huawei Versatile Routing Platform Software, VRP (R) software, Version 8.180 (S5735 V200R021C00)"
+	const linux = "Linux web01 5.15.0-91-generic #101-Ubuntu SMP x86_64"
+	seen := edgeproto.HostObservation{LLDP: []edgeproto.LLDPNeighbor{
+		{LocalInterface: "eth0", SystemName: "old-sw"},
+		{LocalInterface: "eth1", SystemName: "huawei-sw", SystemDescription: huawei},
+		{LocalInterface: "eth2", SystemName: "web01", SystemDescription: linux},
+	}}
+	o := derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
+
+	old := byAlias(t, o, AliasHostname, "old-sw")
+	if old.Kind != KindNetworkDevice || old.Attrs != nil {
+		t.Errorf("neighbor without a description = %+v", old)
+	}
+	sw := byAlias(t, o, AliasHostname, "huawei-sw")
+	if sw.Kind != KindNetworkDevice || sw.Attrs[AttrDescription] != huawei || sw.Attrs["snmp_profile"] != "huawei" {
+		t.Errorf("Huawei neighbor = %+v", sw)
+	}
+	if _, ok := sw.Attrs[AttrSubtype]; ok {
+		t.Errorf("Huawei profile defines no subtype, attrs = %v", sw.Attrs)
+	}
+	host := byAlias(t, o, AliasHostname, "web01")
+	if host.Kind != KindHost || host.Attrs[AttrDescription] != linux {
+		t.Errorf("Linux neighbor = %+v", host)
+	}
+	if _, ok := host.Attrs[AttrSubtype]; ok {
+		t.Errorf("Linux neighbor has a subtype: %v", host.Attrs)
+	}
+}
+
 func TestFromHostContainers(t *testing.T) {
 	started := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 	seen := edgeproto.HostObservation{

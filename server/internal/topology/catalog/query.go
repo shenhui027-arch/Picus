@@ -354,6 +354,12 @@ func (c *Catalog) ProtocolFamily(subtype string) string {
 	return family
 }
 
+// HasTrait reports whether the family of a component subtype declares trait; a role subtype has its family's traits.
+func (c *Catalog) HasTrait(subtype, trait string) bool {
+	family := c.RoleFamily(subtype)
+	return slices.Contains(c.byFamily[family].Traits, trait)
+}
+
 // RoleFamily removes the role suffix of a known component subtype.
 func (c *Catalog) RoleFamily(subtype string) string {
 	if role, ok := c.byRole[subtype]; ok {

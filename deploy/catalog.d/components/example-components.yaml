@@ -1,7 +1,7 @@
 # 组件目录的现场补充：格式与内置目录 server/internal/topology/catalog/components/<族>/component.yaml 相同，
 # 关系规则（relations）只能写在内置目录里，现场补充不支持。
 # 一个文件可以写一项（映射）或多项（序列），按文件名排序加载，后加载的覆盖先加载的。
-# 新族直接追加；已有族的 match、ports、角色追加去重，display、icon 可覆盖；
+# 新族直接追加；已有族的 match、ports、traits、角色追加去重，display、icon 可覆盖；
 # kind、protocol_family 和角色的识别端口不能改。现场补充不需要写 samples。
 #
 # MySQL 从 3306 改到 3307 不需要补：能认出进程名 mysqld，拓扑就用 Edge 上报的真实端口。
@@ -16,6 +16,18 @@
 #     - role: FE
 #       match:
 #         image: [registry.local/bigdata/sr-fe*]
+#
+# 现场自研的网关：traits 标出组件特性，proxy 表示它转发调用（打到它端口上的调用算作经过它），
+# service_entry 表示它在自己的容器里可以代表应用本身（容器上只放了一个服务时并进那个服务）：
+# - family: acme-gateway
+#   display: Acme Gateway
+#   kind: middleware
+#   icon: proxy
+#   match:
+#     process: [acme-gw]
+#   ports:
+#     - {port: 8080, use: http}
+#   traits: [proxy, service_entry]
 #
 # 给已有组件追加节点面板上的关键指标和排查技能（同 id 的指标整项覆盖）。$sel 换成这个实例的
 # job、instance 标签；技能名对应技能页里的技能：

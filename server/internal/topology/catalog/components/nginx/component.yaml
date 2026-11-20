@@ -2,6 +2,7 @@ family: nginx
 display: "Nginx"
 kind: middleware
 icon: proxy
+traits: [proxy, service_entry]
 match:
   process: ["nginx"]
 ports:

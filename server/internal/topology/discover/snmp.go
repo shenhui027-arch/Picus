@@ -189,9 +189,8 @@ func classify(d *edgeproto.SNMPDevice) (Kind, string, string) {
 	return KindNetworkDevice, sub, m.Profile
 }
 
-// neighborKind guesses what an announced neighbor outside the scan is from its description.
-func neighborKind(descr string) Kind {
-	m := snmpprofiles.Current().Match("", descr)
+// neighborKind classifies an announced neighbor using the profile matched from its description.
+func neighborKind(m snmpprofiles.Match) Kind {
 	// Hosts often have wireless adapters, so wireless keywords alone do not make a network device.
 	if m.Host && (m.Subtype == "" || m.Subtype == "ap") {
 		return KindHost
@@ -406,7 +405,7 @@ func (s *snmpScan) neighbors() {
 			if j := s.scanned(macs, l.hosts, l.ips); j >= 0 {
 				l.b = linkEnd{dev: j, ifIndex: s.devs[j].resolvePort(n.PortID, n.PortDescr), port: toPort}
 			} else {
-				nb, ok := lldpNeighborNode(neighborKind(n.SysDescr), n.ChassisID, n.ChassisIDType, n.SysName, n.ManagementAddresses)
+				nb, ok := lldpNeighborNode(n.ChassisID, n.ChassisIDType, n.SysName, n.SysDescr, n.ManagementAddresses)
 				if !ok {
 					anonLLDP++
 					continue
@@ -438,7 +437,7 @@ func (s *snmpScan) neighbors() {
 			if j := s.scanned(nil, l.hosts, l.ips); j >= 0 {
 				l.b = linkEnd{dev: j, ifIndex: s.devs[j].resolvePort(n.DevicePort), port: n.DevicePort}
 			} else {
-				nb := Node{Kind: neighborKind(n.Platform), Weak: true, Name: strings.TrimSpace(id)}
+				nb := Node{Kind: neighborKind(snmpprofiles.Current().Match("", n.Platform)), Weak: true, Name: strings.TrimSpace(id)}
 				for _, h := range l.hosts {
 					nb.Aliases = append(nb.Aliases, Alias{AliasHostname, h})
 					nb.Ref = "nb:hostname:" + h

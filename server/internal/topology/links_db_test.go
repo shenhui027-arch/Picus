@@ -61,6 +61,42 @@ func TestRoundLinksInstancesAcrossEdges(t *testing.T) {
 	}
 }
 
+func TestEdgeLLDPBackfillsDiscoveredNeighborDescription(t *testing.T) {
+	e := setup(t)
+	host := discover.ManagedHost{DeviceID: 1, Name: "reporter"}
+	const mac = "00:e0:fc:00:02:00"
+	const description = "Huawei Versatile Routing Platform Software"
+	seen := edgeproto.HostObservation{LLDP: []edgeproto.LLDPNeighbor{{
+		LocalInterface: "eth0", ChassisID: mac, ChassisIDType: "mac", SystemName: "neighbor",
+	}}}
+
+	e.apply(discover.FromHost(host, seen, nil))
+	id := e.aliasNode("mac", mac)
+	before := e.node(id)
+	if !before.Discovered || before.Kind != string(discover.KindNetworkDevice) ||
+		e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1 AND attrs ? 'description'`, id) != 0 {
+		t.Fatalf("expected a discovered neighbor without a description, got %+v", before)
+	}
+
+	seen.LLDP[0].SystemDescription = description
+	e.apply(discover.FromHost(host, seen, nil))
+	const withDescription = `SELECT count(*) FROM topology_nodes WHERE id = $1
+		AND attrs->>'description' = $2 AND attrs->>'snmp_profile' = 'huawei'`
+	if e.count(withDescription, id, description) != 1 {
+		t.Fatal("the existing neighbor is missing its LLDP description or profile")
+	}
+
+	seen.LLDP[0].SystemDescription = "Linux neighbor 5.15.0-91-generic"
+	seen.LLDP[0].SystemName = "renamed-neighbor"
+	e.apply(discover.FromHost(host, seen, nil))
+	if got := e.node(e.aliasNode("mac", mac)); got != before {
+		t.Errorf("weak LLDP observation changed the node from %+v to %+v", before, got)
+	}
+	if e.count(withDescription, id, description) != 1 {
+		t.Error("the weak LLDP observation overwrote the stored description or profile")
+	}
+}
+
 func TestRunEdgesRefreshesNamePlacementAndRemovesLegacyDaemons(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()

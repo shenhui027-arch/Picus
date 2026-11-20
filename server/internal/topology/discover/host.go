@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"picus/internal/edgeproto"
+	"picus/internal/edgeproto/snmpprofile"
 	"picus/internal/topology/catalog"
+	"picus/internal/topology/snmpprofiles"
 )
 
 // splitReason splits an Edge's "code" or "code: detail" into its two parts.
@@ -122,7 +124,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 	})
 	anonymous := 0
 	for _, n := range lldp {
-		nb, ok := lldpNeighborNode(KindNetworkDevice, n.ChassisID, n.ChassisIDType, n.SystemName, n.ManagementAddresses)
+		nb, ok := lldpNeighborNode(n.ChassisID, n.ChassisIDType, n.SystemName, n.SystemDescription, n.ManagementAddresses)
 		if !ok {
 			anonymous++
 			continue
@@ -496,8 +498,8 @@ func hostListenerSockets(c edgeproto.Container, l edgeproto.Listener) []edgeprot
 
 // lldpNeighborNode is the weak node of a device known only from its LLDP announcement, with the
 // aliases it can be recognized by. ok is false when the announcement identifies nothing.
-func lldpNeighborNode(kind Kind, chassisID, chassisType, sysName string, mgmt []string) (Node, bool) {
-	n := Node{Kind: kind, Weak: true}
+func lldpNeighborNode(chassisID, chassisType, sysName, sysDescr string, mgmt []string) (Node, bool) {
+	n := Node{Kind: KindNetworkDevice, Weak: true}
 	if chassisType == "mac" {
 		if mac, ok := normMAC(chassisID); ok {
 			n.Aliases = append(n.Aliases, Alias{AliasMAC, mac})
@@ -530,6 +532,17 @@ func lldpNeighborNode(kind Kind, chassisID, chassisType, sysName string, mgmt []
 	n.Name = strings.TrimSpace(sysName)
 	if n.Name == "" {
 		n.Name = strings.TrimSpace(chassisID)
+	}
+	if descr := strings.TrimSpace(sysDescr); descr != "" {
+		m := snmpprofiles.Current().Match("", descr)
+		n.Kind = neighborKind(m)
+		n.Attrs = map[string]any{AttrDescription: descr}
+		if n.Kind == KindNetworkDevice && m.Subtype != "" {
+			n.Attrs[AttrSubtype] = m.Subtype
+		}
+		if m.Profile != snmpprofile.Generic {
+			n.Attrs["snmp_profile"] = m.Profile
+		}
 	}
 	return n, true
 }
