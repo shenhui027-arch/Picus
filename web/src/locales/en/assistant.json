@@ -4,7 +4,6 @@
     "field": "Conversation title",
     "save": "Save title",
     "cancel": "Cancel rename",
-    "rename": "Rename conversation",
     "delete": "Delete conversation",
     "confirmLabel": "Confirm deleting the conversation",
     "confirm": "Delete this conversation and all its messages? This cannot be undone.",
@@ -13,6 +12,19 @@
     "renameFailed": "Rename failed: {{error}}",
     "deleteFailed": "Delete failed: {{error}}",
     "more": "More actions"
+  },
+  "pane": {
+    "label": "Conversations",
+    "collapse": "Collapse conversations",
+    "expand": "Show conversations",
+    "rename": "Rename",
+    "delete": "Delete",
+    "actions": "Actions for {{title}}",
+    "groups": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "earlier": "Earlier"
+    }
   },
   "welcome": {
     "title": "What would you like to look into?",

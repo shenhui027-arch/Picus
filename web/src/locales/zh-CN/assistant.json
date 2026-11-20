@@ -4,7 +4,6 @@
     "field": "会话标题",
     "save": "保存标题",
     "cancel": "取消改名",
-    "rename": "重命名会话",
     "delete": "删除会话",
     "confirmLabel": "确认删除会话",
     "confirm": "删除这个会话和它的全部消息？删除后无法恢复。",
@@ -13,6 +12,19 @@
     "renameFailed": "改名失败：{{error}}",
     "deleteFailed": "删除失败：{{error}}",
     "more": "更多操作"
+  },
+  "pane": {
+    "label": "会话列表",
+    "collapse": "收起会话栏",
+    "expand": "展开会话栏",
+    "rename": "重命名",
+    "delete": "删除",
+    "actions": "{{title}} 的操作",
+    "groups": {
+      "today": "今天",
+      "yesterday": "昨天",
+      "earlier": "更早"
+    }
   },
   "welcome": {
     "title": "有什么想查的？",
