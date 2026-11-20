@@ -195,6 +195,15 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 			"from": g.nodes[e.From].row.Name, "to": g.nodes[e.To].row.Name,
 			"relation": e.Relation, "state": e.presence.State,
 		}
+		if e.Manual {
+			item["manual"] = true
+		}
+		switch e.presence.State {
+		case presenceDisconnected, presencePending, presenceDormant:
+			if e.LastTraffic != nil {
+				item["last_traffic_at"] = e.LastTraffic
+			}
+		}
 		if q.Detail {
 			sources := make([]agentSource, 0, len(e.Sources))
 			for _, s := range e.Sources {

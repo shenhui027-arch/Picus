@@ -76,6 +76,8 @@ export interface TopoEdge {
   relation: Relation;
   stale: boolean;
   manual: boolean;
+  /** The hand-made rows it stands for, which a person may delete; absent when none is. */
+  manual_ids?: number[] | null;
   last_seen_at: string | null;
   /** When traffic last passed, for a relation that carries it. */
   last_traffic_at?: string | null;
@@ -140,6 +142,10 @@ export interface NodeDetail {
     to_port: string;
     stale: boolean;
     manual: boolean;
+    /** The hand-made rows among edge_ids; absent when none is. */
+    manual_ids?: number[] | null;
+    /** When traffic last passed, for a relation that carries it. */
+    last_traffic_at?: string | null;
     edge_ids: number[] | null;
     sources: EdgeSource[] | null;
     presence: Presence;
@@ -319,6 +325,32 @@ export function useCreateNode() {
     mutationKey: createNodeKey,
     mutationFn: (input: { kind: NodeKind; name: string; subtype?: string; description?: string }) => api<TopoNode>('/topology/nodes', { method: 'POST', body: input }),
     onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
+  });
+}
+
+/** Declares a relation the sources cannot see (a short-lived connection, say); it never expires. */
+export function useCreateRelation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { from: number; to: number; relation: Relation }) => api<TopoEdge>('/topology/edges', { method: 'POST', body: input }),
+    onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
+  });
+}
+
+/** Removes the hand-made rows of a relation; what a source saw stays. One already gone counts as removed. */
+export function useDeleteManualRelation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (ids: number[]) => {
+      for (const id of ids) {
+        try {
+          await api<void>(`/topology/edges/${id}`, { method: 'DELETE' });
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+      }
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: topologyKey }),
   });
 }
 

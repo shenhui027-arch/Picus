@@ -380,7 +380,8 @@
     "deploy": "部署于",
     "link": "网络连接",
     "watch": "采集",
-    "status": "故障 · 告警"
+    "status": "故障 · 告警",
+    "manual": "手工添加"
   },
   "newNode": {
     "title": "新建节点",
@@ -408,7 +409,9 @@
     "ok": "成功，{{age}} · {{nodes}} 个节点、{{edges}} 条关系",
     "sourceKube": "Kubernetes 集群",
     "retryLater": "下一轮重试",
-    "sourceMetrics": "Prometheus 指标"
+    "sourceMetrics": "Prometheus 指标",
+    "overdue": "已过期",
+    "overdueHint": "超过一轮没有运行（每 {{minutes}} 分钟一轮）"
   },
   "runError": {
     "edge_outdated": "Edge 版本过旧，不支持拓扑采集",
@@ -590,7 +593,8 @@
     "invalid_action": "只能移除或保留为已知下线",
     "invalid_state": "只能查看待确认或已知下线",
     "invalid_after": "变化位置不正确",
-    "invalid_limit": "一次读取 1 到 500 条变化"
+    "invalid_limit": "一次读取 1 到 500 条变化",
+    "relation_not_manual": "自动发现的关系不能删除"
   },
   "presence": {
     "state": {
@@ -746,5 +750,27 @@
       "outstanding": "排队请求数",
       "followers": "已同步的 Follower 数"
     }
+  },
+  "manual": {
+    "badge": "手工添加",
+    "add": "添加依赖",
+    "needOperator": "需要运维员或管理员权限",
+    "addTitle": "添加依赖",
+    "pickTarget": "选择节点",
+    "swap": "调换方向",
+    "relation": "关系",
+    "target": "目标节点",
+    "searchPlaceholder": "按名称或类型搜索",
+    "adding": "正在添加",
+    "confirmAdd": "添加",
+    "added": "已添加依赖",
+    "delete": "删除手工依赖",
+    "deleteTitle": "删除这条手工依赖？",
+    "confirmDelete": "删除",
+    "deleted": "已删除手工依赖",
+    "deleteFailed": "删除手工依赖失败"
+  },
+  "traffic": {
+    "last": "最后一次流量"
   }
 }

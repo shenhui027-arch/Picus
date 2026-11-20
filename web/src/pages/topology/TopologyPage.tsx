@@ -5,7 +5,7 @@ import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
+import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind, type TopoNode } from './api';
 import { homes } from './hosts';
 import { TopologyCanvas } from './Canvas';
 import { codeText, formatAge, siteTime, warningDetail } from './format';
@@ -21,6 +21,7 @@ const chipOn = `${chipBase} border-accent bg-accent-soft text-accent-text`;
 const chipOff = `${chipBase} border-line-strong text-muted hover:text-fg`;
 const allApps = 'all';
 const allHosts = 'all';
+const noNodes: TopoNode[] = [];
 
 function ViewSwitch({ value, onChange, label, options }: { value: ViewMode; onChange: (value: ViewMode) => void; label: string; options: { value: ViewMode; label: string }[] }) {
   return (
@@ -488,7 +489,7 @@ export function TopologyPage() {
             )}
           </div>
         </section>
-        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} onSelect={select} onLocate={locateNode} onScopeHost={mode === 'infra' ? scopeHost : undefined} scopedHost={hostScope} />
+        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} candidates={data?.nodes ?? noNodes} onSelect={select} onLocate={locateNode} onScopeHost={mode === 'infra' ? scopeHost : undefined} scopedHost={hostScope} />
       </div>
 
       <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => locateNode(node.id, { kind: node.kind })} />

@@ -114,6 +114,8 @@
       "unmatched": "{{name}}（對不上）",
       "ambiguous": "{{name}}（有多個相近的主機）",
       "unknown": "{{name}}（這次沒查全）"
-    }
+    },
+    "matchedBy": "按主機名對上 {{hostname}} 台 · 按 IP 對上 {{ip}} 台",
+    "matchedByIp": "按 IP：{{names}}"
   }
 }

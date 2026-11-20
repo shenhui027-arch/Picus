@@ -109,6 +109,7 @@ func presentNode(n *gnode) nodeView {
 type edgeView struct {
 	ID            string       `json:"id"`
 	IDs           []int64      `json:"ids"`
+	ManualIDs     []int64      `json:"manual_ids,omitempty"`
 	From          int64        `json:"from"`
 	To            int64        `json:"to"`
 	Relation      string       `json:"relation"`
@@ -125,7 +126,7 @@ type edgeView struct {
 }
 
 func presentEdge(e *gedge) edgeView {
-	return edgeView{ID: e.ID, IDs: e.IDs, From: e.From, To: e.To, Relation: e.Relation, Stale: e.Stale, Manual: e.Manual,
+	return edgeView{ID: e.ID, IDs: e.IDs, ManualIDs: e.ManualIDs, From: e.From, To: e.To, Relation: e.Relation, Stale: e.Stale, Manual: e.Manual,
 		LastSeenAt: e.LastSeen, LastTrafficAt: e.LastTraffic, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects}
 }
 
@@ -355,16 +356,18 @@ func (g *graph) visible(id int64) int64 {
 }
 
 type relationView struct {
-	Relation  string       `json:"relation"`
-	Direction string       `json:"direction"`
-	Peer      peerView     `json:"peer"`
-	FromPort  string       `json:"from_port"`
-	ToPort    string       `json:"to_port"`
-	Stale     bool         `json:"stale"`
-	Manual    bool         `json:"manual"`
-	EdgeIDs   []int64      `json:"edge_ids"`
-	Sources   []edgeSource `json:"sources"`
-	Presence  presenceView `json:"presence"`
+	Relation      string       `json:"relation"`
+	Direction     string       `json:"direction"`
+	Peer          peerView     `json:"peer"`
+	FromPort      string       `json:"from_port"`
+	ToPort        string       `json:"to_port"`
+	Stale         bool         `json:"stale"`
+	Manual        bool         `json:"manual"`
+	EdgeIDs       []int64      `json:"edge_ids"`
+	ManualIDs     []int64      `json:"manual_ids,omitempty"`
+	LastTrafficAt *time.Time   `json:"last_traffic_at,omitempty"`
+	Sources       []edgeSource `json:"sources"`
+	Presence      presenceView `json:"presence"`
 }
 
 type peerView struct {
@@ -439,7 +442,8 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 		relations = append(relations, relationView{
 			Relation: e.Relation, Direction: direction, Peer: peerOf(peer), FromPort: e.FromPort, ToPort: e.ToPort,
-			Stale: e.Stale, Manual: e.Manual, EdgeIDs: e.IDs, Sources: e.Sources, Presence: e.presence,
+			Stale: e.Stale, Manual: e.Manual, EdgeIDs: e.IDs, ManualIDs: e.ManualIDs, LastTrafficAt: e.LastTraffic,
+			Sources: e.Sources, Presence: e.presence,
 		})
 	}
 	links := map[string]any{}
@@ -772,7 +776,7 @@ func (m *Module) createEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 	}
 	httpapi.WriteJSON(w, http.StatusCreated, presentEdge(&gedge{
 		ID: "e" + strconv.FormatInt(e.ID, 10), IDs: []int64{e.ID}, From: e.From, To: e.To, Relation: e.Relation, Manual: true,
-		Sources: []edgeSource{{Source: e.Source, Via: "manual"}},
+		ManualIDs: []int64{e.ID}, Sources: []edgeSource{{Source: e.Source, Via: "manual"}},
 	}))
 }
 
@@ -783,6 +787,9 @@ func (m *Module) deleteEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 	}
 	if err := m.store.deleteEdge(r.Context(), user.Username, id); errors.Is(err, errNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.relation_not_found", "关系不存在，可能已被删除")
+		return
+	} else if errors.Is(err, errEdgeNotManual) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "topology.relation_not_manual", "自动发现的关系不能删除")
 		return
 	} else if err != nil {
 		httpapi.Fail(m.log, w, r, err)

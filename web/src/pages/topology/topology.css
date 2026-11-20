@@ -371,6 +371,26 @@
   opacity: 0.7;
 }
 
+/* Added by hand: dash-dotted, so it never reads as traffic a source saw. */
+.picus-topo .react-flow__edge.topo-manual .react-flow__edge-path {
+  stroke-dasharray: 7 3 1.5 3;
+}
+
+/* The pin of a relation a person added: a small disc on the line, eased in where it first shows. */
+.picus-topo .topo-pin { pointer-events: none; }
+.picus-topo .topo-pin-mark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: topo-pop-in var(--motion-base) var(--ease-smooth) both;
+}
+.picus-topo .topo-pin circle {
+  fill: var(--color-panel);
+  stroke: var(--color-accent-fg);
+  stroke-width: 1px;
+  transition: opacity var(--motion-base) var(--ease-smooth);
+}
+.picus-topo .topo-pin svg { color: var(--color-accent-fg); }
+
 /* A bundle's count: a small pill on the line, framed in the line's color. */
 /* Its body keeps a readable size on screen (`--topo-inv`); scaled about the line it sits on. */
 .picus-topo .topo-count-body { transform: scale(var(--topo-inv, 1)); }
@@ -390,7 +410,8 @@
 .picus-topo .topo-deploy .topo-count rect { stroke: var(--color-topo-deploy); }
 
 /* A bundle answers the pointer (its relations show in a tooltip) along a wide invisible stroke. */
-.picus-topo .react-flow__edge.topo-bundle { pointer-events: visibleStroke; }
+.picus-topo .react-flow__edge.topo-bundle,
+.picus-topo .react-flow__edge.topo-tipped { pointer-events: visibleStroke; }
 .picus-topo .topo-hit { stroke: transparent; stroke-width: 16px; pointer-events: stroke; }
 
 /* The legend's samples, drawn by the same rules. */
@@ -405,6 +426,11 @@
 .topo-swatch-deploy path { stroke: var(--color-topo-deploy); stroke-width: 1.2px; stroke-dasharray: 4 4; }
 .topo-swatch-link path { stroke: var(--color-topo-link); stroke-dasharray: 2 4; }
 .topo-swatch-watch path { stroke: var(--color-dim); stroke-width: 1px; stroke-dasharray: 1 4; }
+.topo-swatch-manual path { stroke-dasharray: 7 3 1.5 3; }
+
+/* The add-relation dialog's arrow between the two ends, drawn like a hand-made line. */
+.topo-manual-arrow path:first-child { fill: none; stroke: var(--color-accent-fg); stroke-width: 1.4px; stroke-dasharray: 7 3 1.5 3; stroke-linecap: round; }
+.topo-manual-arrow path:last-child { fill: var(--color-accent-fg); }
 
 /* Hiding what is gone fades it where it stands (Canvas hiddenCss). */
 .picus-topo .react-flow__node,

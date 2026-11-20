@@ -66,6 +66,7 @@ type edgeSource struct {
 type gedge struct {
 	ID          string
 	IDs         []int64
+	ManualIDs   []int64
 	From        int64
 	To          int64
 	Relation    string
@@ -239,6 +240,7 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 		source.Reporter, _ = row.Detail["reporter"].(string)
 		if row.Source == string(discover.SourceManual) {
 			e.Manual = true
+			e.ManualIDs = append(e.ManualIDs, row.ID)
 		} else {
 			at := row.LastSeen
 			source.LastSeen = &at

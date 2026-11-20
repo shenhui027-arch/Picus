@@ -114,6 +114,8 @@
       "unmatched": "{{name}}（对不上）",
       "ambiguous": "{{name}}（有多个相近的主机）",
       "unknown": "{{name}}（这次没查全）"
-    }
+    },
+    "matchedBy": "按主机名对上 {{hostname}} 台 · 按 IP 对上 {{ip}} 台",
+    "matchedByIp": "按 IP：{{names}}"
   }
 }

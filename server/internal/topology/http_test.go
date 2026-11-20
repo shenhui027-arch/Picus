@@ -383,16 +383,50 @@ func TestManualNodesAndEdges(t *testing.T) {
 		t.Fatalf("bad kind: %d", status)
 	}
 	var created struct {
-		IDs []int64 `json:"ids"`
+		IDs       []int64 `json:"ids"`
+		ManualIDs []int64 `json:"manual_ids"`
 	}
 	if status := e.do("POST", "/api/v1/topology/edges", "operator", map[string]any{"from": b.ID, "to": a.ID, "relation": "depends_on"}, &created); status != http.StatusCreated {
 		t.Fatalf("create edge: %d", status)
 	}
+	if len(created.IDs) != 1 || !slices.Equal(created.ManualIDs, created.IDs) {
+		t.Fatalf("created edge IDs: %+v", created)
+	}
 	if status := e.do("POST", "/api/v1/topology/edges", "operator", map[string]any{"from": b.ID, "to": a.ID, "relation": "depends_on"}, nil); status != http.StatusConflict {
 		t.Fatalf("duplicate edge: %d", status)
 	}
-	if status := e.do("DELETE", "/api/v1/topology/edges/"+strconv.FormatInt(created.IDs[0], 10), "operator", nil, nil); status != http.StatusNoContent {
+	var automaticID int64
+	if err := e.pool.QueryRow(context.Background(),
+		`INSERT INTO topology_edges (from_id, to_id, relation, source) VALUES ($1, $2, 'depends_on', 'traces') RETURNING id`,
+		b.ID, a.ID).Scan(&automaticID); err != nil {
+		t.Fatal(err)
+	}
+	var detail struct {
+		Relations []struct {
+			Manual    bool    `json:"manual"`
+			EdgeIDs   []int64 `json:"edge_ids"`
+			ManualIDs []int64 `json:"manual_ids"`
+		} `json:"relations"`
+	}
+	if status := e.do("GET", fmt.Sprintf("/api/v1/topology/nodes/%d", b.ID), "viewer", nil, &detail); status != http.StatusOK {
+		t.Fatalf("node detail: %d", status)
+	}
+	if len(detail.Relations) != 1 || !detail.Relations[0].Manual ||
+		!slices.Contains(detail.Relations[0].EdgeIDs, automaticID) || !slices.Equal(detail.Relations[0].ManualIDs, created.IDs) {
+		t.Fatalf("node relations: %+v", detail.Relations)
+	}
+	if status := e.do("DELETE", fmt.Sprintf("/api/v1/topology/edges/%d", automaticID), "operator", nil, nil); status != http.StatusConflict {
+		t.Fatalf("delete automatic edge: %d", status)
+	}
+	if e.count(`SELECT count(*) FROM topology_edges WHERE id = $1`, automaticID) != 1 {
+		t.Fatal("automatic edge was deleted")
+	}
+	manualPath := fmt.Sprintf("/api/v1/topology/edges/%d", created.IDs[0])
+	if status := e.do("DELETE", manualPath, "operator", nil, nil); status != http.StatusNoContent {
 		t.Fatalf("delete edge: %d", status)
+	}
+	if status := e.do("DELETE", manualPath, "operator", nil, nil); status != http.StatusNotFound {
+		t.Fatalf("delete missing edge: %d", status)
 	}
 	if status := e.do("DELETE", "/api/v1/topology/nodes/"+strconv.FormatInt(a.ID, 10), "operator", nil, nil); status != http.StatusNoContent {
 		t.Fatalf("delete node: %d", status)

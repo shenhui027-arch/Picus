@@ -380,7 +380,8 @@
     "deploy": "部署於",
     "link": "網路連線",
     "watch": "採集",
-    "status": "故障 · 告警"
+    "status": "故障 · 告警",
+    "manual": "手工新增"
   },
   "newNode": {
     "title": "新增節點",
@@ -408,7 +409,9 @@
     "ok": "成功，{{age}} · {{nodes}} 個節點、{{edges}} 條關係",
     "sourceKube": "Kubernetes 叢集",
     "retryLater": "下一輪重試",
-    "sourceMetrics": "Prometheus 指標"
+    "sourceMetrics": "Prometheus 指標",
+    "overdue": "已過期",
+    "overdueHint": "超過一輪沒有執行（每 {{minutes}} 分鐘一輪）"
   },
   "runError": {
     "edge_outdated": "Edge 版本過舊，不支援拓撲採集",
@@ -590,7 +593,8 @@
     "invalid_action": "只能移除或保留為已知下線",
     "invalid_state": "只能檢視待確認或已知下線",
     "invalid_after": "變化位置不正確",
-    "invalid_limit": "一次讀取 1 到 500 條變化"
+    "invalid_limit": "一次讀取 1 到 500 條變化",
+    "relation_not_manual": "自動發現的關係不能刪除"
   },
   "presence": {
     "state": {
@@ -746,5 +750,27 @@
       "outstanding": "排隊請求數",
       "followers": "已同步的 Follower 數"
     }
+  },
+  "manual": {
+    "badge": "手工新增",
+    "add": "新增依賴",
+    "needOperator": "需要維運員或管理員權限",
+    "addTitle": "新增依賴",
+    "pickTarget": "選擇節點",
+    "swap": "調換方向",
+    "relation": "關係",
+    "target": "目標節點",
+    "searchPlaceholder": "按名稱或類型搜尋",
+    "adding": "正在新增",
+    "confirmAdd": "新增",
+    "added": "已新增依賴",
+    "delete": "刪除手工依賴",
+    "deleteTitle": "刪除這條手工依賴？",
+    "confirmDelete": "刪除",
+    "deleted": "已刪除手工依賴",
+    "deleteFailed": "刪除手工依賴失敗"
+  },
+  "traffic": {
+    "last": "最後一次流量"
   }
 }
