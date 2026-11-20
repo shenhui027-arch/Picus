@@ -1,0 +1,12 @@
+family: kafka
+display: "Kafka"
+kind: middleware
+icon: queue
+match:
+  process_with_suffix: ["kafka"]
+  main_class: ["kafka.kafka"]
+ports:
+  - {port: 9092, use: client}
+  - {port: 9093, use: client}
+samples:
+  - {image: "kafka", expect: "kafka", expect_role: "unidentified"}

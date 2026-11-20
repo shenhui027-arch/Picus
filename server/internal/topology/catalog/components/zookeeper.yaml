@@ -1,0 +1,11 @@
+family: zookeeper
+display: "ZooKeeper"
+kind: middleware
+icon: coordination
+match:
+  process_with_suffix: ["zookeeper"]
+  main_class: ["org.apache.zookeeper.server.quorum.quorumpeermain", "org.apache.zookeeper.server.zookeeperservermain"]
+ports:
+  - {port: 2181, use: client}
+samples:
+  - {process: "zookeeper", ports: [2181], expect: "zookeeper"}

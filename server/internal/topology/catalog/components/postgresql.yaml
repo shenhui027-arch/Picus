@@ -1,0 +1,10 @@
+family: postgresql
+display: "PostgreSQL"
+kind: middleware
+icon: database
+match:
+  process: ["postgres", "postmaster"]
+ports:
+  - {port: 5432, use: sql}
+samples:
+  - {process: "postgres", ports: [5432], expect: "postgresql"}

@@ -1,0 +1,10 @@
+family: nats
+display: "NATS"
+kind: middleware
+icon: queue
+match:
+  process_with_suffix: ["nats-server"]
+ports:
+  - {port: 4222, use: client}
+samples:
+  - {process: "nats-server", ports: [4222], expect: "nats"}

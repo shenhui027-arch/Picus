@@ -1,0 +1,6 @@
+family: alloy
+display: "Grafana Alloy"
+kind: collector
+icon: monitoring
+samples:
+  - {process: "alloy", expect_role: "collector"}

@@ -15,6 +15,7 @@ import { api } from '../../lib/api';
 import type { Impact, Layer, NodeDetail, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
 import { formatAge, listText, subtitleOf, typeName } from './format';
 import { buildHostView, type BundleMember, type HostBox } from './hosts';
+import { useCatalog } from './catalog';
 import { iconOf, layerAccent } from './icons';
 import { goneState, layerOrder, severity } from './labels';
 import { columnsFor, LANE_TOP, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, PEER_W, routePath, SHARED, type Band, type HostLink, type Layout, type Placed } from './layout';
@@ -123,6 +124,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
   const { t } = useTranslation('topology');
   const { node, now } = data;
   const { onSelect } = useContext(CanvasContext);
+  useCatalog(); // draws again with the component's icon once the catalog has arrived
   // Presence (gone, unknown) speaks louder than an older server's stale flag; health comes on top of either.
   const state = node.presence?.state ?? (node.stale ? 'disconnected' : 'online');
   const rest = node.status === 'offline' ? 'topo-rest-offline' : '';

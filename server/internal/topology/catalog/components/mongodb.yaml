@@ -1,0 +1,45 @@
+family: mongodb
+display: "MongoDB"
+kind: middleware
+icon: document-db
+match:
+  process: ["mongodb"]
+  image: ["mongodb"]
+ports:
+  - {port: 27017, use: client}
+  - {port: 27018, use: client}
+  - {port: 27019, use: client}
+roles:
+  - role: "mongod"
+    match:
+      process: ["mongod"]
+      image: ["mongo"]
+    ports:
+      - {port: 27017, use: client}
+  - role: "configsvr"
+    match:
+      process: ["mongod"]
+    ports:
+      - {port: 27019, use: client}
+    required_port: 27019
+  - role: "shardsvr"
+    match:
+      process: ["mongod"]
+    ports:
+      - {port: 27018, use: client}
+    required_port: 27018
+  - role: "mongos"
+    match:
+      process: ["mongos"]
+    ports:
+      - {port: 27017, use: client}
+samples:
+  - {process: "mongod", ports: [27017], expect: "mongodb_mongod"}
+  - {process: "mongod", ports: [27019], expect: "mongodb_configsvr"}
+  - {process: "mongod", ports: [27018], expect: "mongodb_shardsvr"}
+  - {process: "mongos", ports: [27017], expect: "mongodb_mongos"}
+  - {process: "entrypoint", image: "docker.io/library/mongo:8", ports: [27017], expect: "mongodb_mongod"}
+  - {image: "mongodb", expect: "mongodb", expect_role: "unidentified"}
+  - {process: "mongod", image: "mongo:8", ports: [27017, 27019], expect: "mongodb_configsvr"}
+  - {process: "mongod", ports: [27017, 27018], expect: "mongodb_shardsvr"}
+  - {process: "mongod", ports: [27017, 27018, 27019], expect: "mongodb"}

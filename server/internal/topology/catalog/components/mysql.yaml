@@ -1,0 +1,10 @@
+family: mysql
+display: "MySQL"
+kind: middleware
+icon: database
+match:
+  process: ["mysqld"]
+ports:
+  - {port: 3306, use: sql}
+samples:
+  - {process: "mysqld", ports: [3306], expect: "mysql"}

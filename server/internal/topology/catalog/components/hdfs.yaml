@@ -1,0 +1,43 @@
+family: hdfs
+display: "HDFS"
+kind: middleware
+icon: storage
+match:
+  process: ["hdfs"]
+  image: ["hdfs"]
+roles:
+  - role: "NameNode"
+    match:
+      main_class: ["org.apache.hadoop.hdfs.server.namenode.namenode"]
+    ports:
+      - {port: 8020, use: rpc}
+      - {port: 9870, use: http}
+      - {port: 9871, use: https}
+  - role: "SecondaryNameNode"
+    match:
+      main_class: ["org.apache.hadoop.hdfs.server.namenode.secondarynamenode"]
+    ports:
+      - {port: 9868, use: http}
+  - role: "DataNode"
+    match:
+      main_class: ["org.apache.hadoop.hdfs.server.datanode.datanode"]
+    ports:
+      - {port: 9866, use: data}
+      - {port: 9864, use: http}
+      - {port: 9865, use: https}
+      - {port: 9867, use: rpc}
+  - role: "JournalNode"
+    match:
+      main_class: ["org.apache.hadoop.hdfs.qjournal.server.journalnode"]
+    ports:
+      - {port: 8485, use: rpc}
+      - {port: 8480, use: http}
+      - {port: 8481, use: https}
+samples:
+  - {main_class: "org.apache.hadoop.hdfs.server.namenode.NameNode", ports: [40000], expect: "hdfs_namenode"}
+  - {main_class: "org.apache.hadoop.hdfs.server.namenode.SecondaryNameNode", ports: [40000], expect: "hdfs_secondarynamenode"}
+  - {main_class: "org.apache.hadoop.hdfs.server.datanode.DataNode", ports: [40000], expect: "hdfs_datanode"}
+  - {main_class: "org.apache.hadoop.hdfs.qjournal.server.JournalNode", ports: [40000], expect: "hdfs_journalnode"}
+  - {image: "hdfs", expect: "hdfs", expect_role: "unidentified"}
+  - {process: "hdfs", ports: [9868, 9866, 9864], expect: "hdfs_datanode"}
+  - {process: "hdfs", ports: [9868], expect: "hdfs_secondarynamenode"}

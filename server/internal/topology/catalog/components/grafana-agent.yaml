@@ -1,0 +1,6 @@
+family: grafana-agent
+display: "Grafana Agent"
+kind: collector
+icon: monitoring
+samples:
+  - {process: "grafana-agent", expect_role: "collector"}

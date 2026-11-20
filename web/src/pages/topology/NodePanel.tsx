@@ -11,6 +11,7 @@ import { useTimezone } from '../incidents/time';
 import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
+import { useCatalog } from './catalog';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { goneState, impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
@@ -173,6 +174,7 @@ function useHostCpuQuery(deviceId: number | undefined): string {
 function Detail({ detail, impact, canOperate, onSelect, onLocate, onScopeHost, scopedHost }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
+  useCatalog(); // the type chip reads as the catalog says once it has arrived
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
   usePageSubject(subject);
   const hostCpu = useHostCpuQuery(detail.links.device_id);

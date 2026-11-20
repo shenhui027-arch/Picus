@@ -1,0 +1,39 @@
+family: pulsar
+display: "Apache Pulsar"
+kind: middleware
+icon: queue
+match:
+  process_with_suffix: ["pulsar"]
+  image: ["pulsar"]
+ports:
+  - {port: 6650, use: client}
+roles:
+  - role: "broker"
+    match:
+      main_class: ["org.apache.pulsar.pulsarbrokerstarter"]
+    ports:
+      - {port: 6650, use: client}
+      - {port: 8080, use: http}
+  - role: "bookie"
+    match:
+      main_class: ["org.apache.bookkeeper.server.main"]
+    ports:
+      - {port: 3181, use: client}
+  - role: "proxy"
+    match:
+      main_class: ["org.apache.pulsar.proxy.server.proxyservicestarter"]
+    ports:
+      - {port: 6650, use: client}
+      - {port: 8080, use: http}
+  - role: "standalone"
+    match:
+      main_class: ["org.apache.pulsar.pulsarstandalonestarter"]
+    ports:
+      - {port: 6650, use: client}
+      - {port: 8080, use: http}
+samples:
+  - {main_class: "org.apache.pulsar.PulsarBrokerStarter", ports: [40000], expect: "pulsar_broker"}
+  - {main_class: "org.apache.bookkeeper.server.Main", ports: [40000], expect: "pulsar_bookie"}
+  - {main_class: "org.apache.pulsar.proxy.server.ProxyServiceStarter", ports: [40000], expect: "pulsar_proxy"}
+  - {main_class: "org.apache.pulsar.PulsarStandaloneStarter", ports: [40000], expect: "pulsar_standalone"}
+  - {image: "pulsar", expect: "pulsar", expect_role: "unidentified"}

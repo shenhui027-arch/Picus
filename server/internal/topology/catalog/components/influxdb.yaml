@@ -1,0 +1,10 @@
+family: influxdb
+display: "InfluxDB"
+kind: middleware
+icon: generic
+match:
+  process: ["influxd"]
+ports:
+  - {port: 8086, use: http}
+samples:
+  - {process: "influxd", ports: [8086], expect: "influxdb"}

@@ -1,0 +1,27 @@
+family: hbase
+display: "HBase"
+kind: middleware
+icon: generic
+match:
+  process: ["hbase"]
+  image: ["hbase"]
+ports:
+  - {port: 16000, use: rpc}
+  - {port: 16020, use: rpc}
+roles:
+  - role: "HMaster"
+    match:
+      main_class: ["org.apache.hadoop.hbase.master.hmaster"]
+    ports:
+      - {port: 16000, use: rpc}
+      - {port: 16010, use: http}
+  - role: "RegionServer"
+    match:
+      main_class: ["org.apache.hadoop.hbase.regionserver.hregionserver"]
+    ports:
+      - {port: 16020, use: rpc}
+      - {port: 16030, use: http}
+samples:
+  - {main_class: "org.apache.hadoop.hbase.master.HMaster", ports: [40000], expect: "hbase_hmaster"}
+  - {main_class: "org.apache.hadoop.hbase.regionserver.HRegionServer", ports: [40000], expect: "hbase_regionserver"}
+  - {image: "hbase", expect: "hbase", expect_role: "unidentified"}

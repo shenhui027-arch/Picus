@@ -1,0 +1,56 @@
+family: starrocks
+display: "StarRocks"
+kind: middleware
+icon: database
+match:
+  process: ["starrocks"]
+  image: ["starrocks", "starrocks/allin1", "starrocks/allin1-*"]
+ports:
+  - {port: 9030, use: query}
+  - {port: 8030, use: http}
+roles:
+  - role: "FE"
+    match:
+      main_class: ["com.starrocks.starrocksfe"]
+      image: ["starrocks/fe-*"]
+    ports:
+      - {port: 8030, use: http}
+      - {port: 9030, use: query}
+      - {port: 9020, use: rpc}
+      - {port: 9010, use: edit_log}
+  - role: "BE"
+    match:
+      process: ["starrocks_be"]
+      image: ["starrocks/be-*"]
+    ports:
+      - {port: 8040, use: http}
+      - {port: 9060, use: rpc}
+      - {port: 9050, use: heartbeat}
+      - {port: 8060, use: brpc}
+  - role: "CN"
+    match:
+      process: ["starrocks_be"]
+      image: ["starrocks/cn-*"]
+    ports:
+      - {port: 8040, use: http}
+      - {port: 9060, use: rpc}
+      - {port: 9050, use: heartbeat}
+      - {port: 8060, use: brpc}
+      - {port: 9070, use: starlet}
+    required_port: 9070
+samples:
+  - {main_class: "com.starrocks.StarRocksFE", ports: [40000], expect: "starrocks_fe"}
+  - {process: "/opt/starrocks/STARROCKS_BE", ports: [8040], expect: "starrocks_be"}
+  - {process: "starrocks_be", ports: [9070], expect: "starrocks_cn"}
+  - {process: "entrypoint", image: "starrocks/fe-ubuntu:3.3", ports: [8030], expect: "starrocks_fe"}
+  - {process: "entrypoint", image: "starrocks/be-ubuntu:3.3", ports: [8040], expect: "starrocks_be"}
+  - {process: "entrypoint", image: "starrocks/cn-ubuntu:3.3", ports: [8040], expect: "starrocks_cn"}
+  - {image: "starrocks", expect: "starrocks", expect_role: "unidentified"}
+  - {image: "starrocks/be-exporter:latest", ports: [8040], expect_role: "collector", expect_monitors: "starrocks"}
+  - {process: "java", image: "starrocks/allin1-ubuntu:3.3", ports: [8030, 9030], expect: "starrocks_fe"}
+  - {process: "java", image: "starrocks/allin1-ubuntu:3.3", ports: [18030, 19030], expect: "starrocks"}
+  - {process: "starrocks", ports: [8030, 8030, 8040], expect: "starrocks"}
+  - {process: "starrocks", ports: [8030], expect: "starrocks"}
+  - {process: "starrocks", ports: [18030, 19030], expect: "starrocks"}
+  - {process: "java", ports: [8030, 9030], expect_role: ""}
+  - {process: "starrocks_be", image: "starrocks/cn-ubuntu:3.3", ports: [8040, 9060], expect: "starrocks_be"}

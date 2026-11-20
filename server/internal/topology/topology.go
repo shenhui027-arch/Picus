@@ -176,6 +176,7 @@ func (m *Module) kubeSource() Kube {
 
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/topology/graph", "viewer", m.graphHandler)
+	r.Handle("GET /api/v1/topology/catalog", "viewer", m.catalogHandler)
 	r.Handle("GET /api/v1/topology/nodes/{id}", "viewer", m.nodeHandler)
 	r.Handle("GET /api/v1/topology/nodes/{id}/impact", "viewer", m.impactHandler)
 	r.Handle("POST /api/v1/topology/nodes", "operator", m.createNodeHandler)

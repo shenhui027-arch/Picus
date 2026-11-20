@@ -1,0 +1,10 @@
+family: activemq
+display: "ActiveMQ"
+kind: middleware
+icon: generic
+match:
+  main_class: ["activemq.jar"]
+ports:
+  - {port: 61616, use: client}
+samples:
+  - {main_class: "activemq.jar", ports: [61616], expect: "activemq"}

@@ -1,0 +1,10 @@
+family: etcd
+display: "etcd"
+kind: middleware
+icon: coordination
+match:
+  process: ["etcd"]
+ports:
+  - {port: 2379, use: client}
+samples:
+  - {process: "etcd", ports: [2379], expect: "etcd"}

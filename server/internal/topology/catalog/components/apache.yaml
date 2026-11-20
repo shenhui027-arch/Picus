@@ -1,0 +1,11 @@
+family: apache
+display: "Apache HTTP Server"
+kind: middleware
+icon: proxy
+match:
+  process: ["httpd", "apache2"]
+ports:
+  - {port: 80, use: http}
+  - {port: 443, use: https}
+samples:
+  - {process: "httpd", ports: [80], expect: "apache"}

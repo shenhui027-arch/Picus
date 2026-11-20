@@ -1,0 +1,10 @@
+family: redis
+display: "Redis"
+kind: middleware
+icon: cache
+match:
+  process_with_suffix: ["redis-server"]
+ports:
+  - {port: 6379, use: client}
+samples:
+  - {process: "redis-server", ports: [6379], expect: "redis"}

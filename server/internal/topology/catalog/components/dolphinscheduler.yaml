@@ -1,0 +1,57 @@
+family: dolphinscheduler
+display: "DolphinScheduler"
+kind: middleware
+icon: workflow
+match:
+  process: ["dolphinscheduler"]
+  image: ["dolphinscheduler"]
+roles:
+  - role: "master"
+    match:
+      main_class: ["org.apache.dolphinscheduler.server.master.masterserver"]
+      image: ["dolphinscheduler-master"]
+    ports:
+      - {port: 5678, use: rpc}
+      - {port: 5679, use: management}
+  - role: "worker"
+    match:
+      main_class: ["org.apache.dolphinscheduler.server.worker.workerserver"]
+      image: ["dolphinscheduler-worker"]
+    ports:
+      - {port: 1234, use: rpc}
+      - {port: 1235, use: management}
+  - role: "api"
+    match:
+      main_class: ["org.apache.dolphinscheduler.api.apiapplicationserver"]
+      image: ["dolphinscheduler-api"]
+    ports:
+      - {port: 12345, use: http}
+  - role: "alert"
+    match:
+      main_class: ["org.apache.dolphinscheduler.alert.alertserver"]
+      image: ["dolphinscheduler-alert-server"]
+    ports:
+      - {port: 50052, use: rpc}
+      - {port: 50053, use: management}
+  - role: "standalone"
+    match:
+      main_class: ["org.apache.dolphinscheduler.standaloneserver", "org.apache.dolphinscheduler.server.standaloneserver"]
+      image: ["dolphinscheduler-standalone-server"]
+    ports:
+      - {port: 12345, use: http}
+      - {port: 5678, use: rpc}
+      - {port: 1234, use: rpc}
+      - {port: 50052, use: rpc}
+samples:
+  - {main_class: "org.apache.dolphinscheduler.server.master.MasterServer", ports: [40000], expect: "dolphinscheduler_master"}
+  - {main_class: "org.apache.dolphinscheduler.server.worker.WorkerServer", ports: [40000], expect: "dolphinscheduler_worker"}
+  - {main_class: "org.apache.dolphinscheduler.api.ApiApplicationServer", ports: [40000], expect: "dolphinscheduler_api"}
+  - {main_class: "org.apache.dolphinscheduler.alert.AlertServer", ports: [40000], expect: "dolphinscheduler_alert"}
+  - {main_class: "org.apache.dolphinscheduler.StandaloneServer", ports: [40000], expect: "dolphinscheduler_standalone"}
+  - {main_class: "org.apache.dolphinscheduler.server.StandaloneServer", ports: [40000], expect: "dolphinscheduler_standalone"}
+  - {process: "entrypoint", image: "apache/dolphinscheduler-master:3.2", ports: [5678], expect: "dolphinscheduler_master"}
+  - {process: "entrypoint", image: "apache/dolphinscheduler-worker:3.2", ports: [1234], expect: "dolphinscheduler_worker"}
+  - {process: "entrypoint", image: "apache/dolphinscheduler-api:3.2", ports: [12345], expect: "dolphinscheduler_api"}
+  - {process: "entrypoint", image: "apache/dolphinscheduler-alert-server:3.2", ports: [50052], expect: "dolphinscheduler_alert"}
+  - {process: "entrypoint", image: "apache/dolphinscheduler-standalone-server:3.2", ports: [12345], expect: "dolphinscheduler_standalone"}
+  - {image: "dolphinscheduler", expect: "dolphinscheduler", expect_role: "unidentified"}

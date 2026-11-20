@@ -1,0 +1,10 @@
+family: cassandra
+display: "Cassandra"
+kind: middleware
+icon: generic
+match:
+  main_class: ["org.apache.cassandra.service.cassandradaemon"]
+ports:
+  - {port: 9042, use: client}
+samples:
+  - {main_class: "org.apache.cassandra.service.cassandradaemon", ports: [9042], expect: "cassandra"}

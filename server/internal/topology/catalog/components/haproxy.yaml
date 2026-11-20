@@ -1,0 +1,11 @@
+family: haproxy
+display: "HAProxy"
+kind: middleware
+icon: proxy
+match:
+  process: ["haproxy"]
+ports:
+  - {port: 80, use: http}
+  - {port: 443, use: https}
+samples:
+  - {process: "haproxy", ports: [80], expect: "haproxy"}

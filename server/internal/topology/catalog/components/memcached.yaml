@@ -1,0 +1,10 @@
+family: memcached
+display: "Memcached"
+kind: middleware
+icon: cache
+match:
+  process: ["memcached"]
+ports:
+  - {port: 11211, use: client}
+samples:
+  - {process: "memcached", ports: [11211], expect: "memcached"}

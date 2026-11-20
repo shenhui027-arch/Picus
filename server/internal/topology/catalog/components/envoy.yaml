@@ -1,0 +1,8 @@
+family: envoy
+display: "Envoy"
+kind: middleware
+icon: proxy
+match:
+  process: ["envoy"]
+samples:
+  - {process: "envoy", ports: [40000], expect: "envoy"}

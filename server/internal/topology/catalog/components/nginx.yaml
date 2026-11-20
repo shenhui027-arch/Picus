@@ -1,0 +1,11 @@
+family: nginx
+display: "Nginx"
+kind: middleware
+icon: proxy
+match:
+  process: ["nginx"]
+ports:
+  - {port: 80, use: http}
+  - {port: 443, use: https}
+samples:
+  - {process: "nginx", ports: [80], expect: "nginx"}
