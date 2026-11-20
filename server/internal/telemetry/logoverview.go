@@ -59,6 +59,7 @@ const (
 	peelResidualSlices     = 4
 	peelResidualSliceLines = 25
 	maxPeelShapes          = 8
+	maxPeelTails           = 3
 	maxPeelShapeBytes      = 8192
 )
 
@@ -148,13 +149,14 @@ type overviewGap struct {
 }
 
 type overviewPeeled struct {
-	Window   string `json:"window"`
-	Service  string `json:"service"`
-	Anchor   string `json:"anchor"`
-	Lines    int64  `json:"lines"`           // count coverage: lines holding the anchor, counted by Loki
-	Unshaped int64  `json:"unshaped"`        // lines holding the anchor that match no sampled shape
-	Content  string `json:"content"`         // "complete" or "partial": whether those lines were all read
-	Query    string `json:"query,omitempty"` // when partial: LogQL for the lines not read
+	Window   string           `json:"window"`
+	Service  string           `json:"service"`
+	Anchor   string           `json:"anchor"`
+	Lines    int64            `json:"lines"`           // count coverage: lines holding the anchor, counted by Loki
+	Unshaped int64            `json:"unshaped"`        // lines holding the anchor that match no sampled shape
+	Content  string           `json:"content"`         // "complete" or "partial": whether those lines were all read
+	Query    string           `json:"query,omitempty"` // when partial: LogQL for the lines not read
+	Tails    []overviewSample `json:"tails,omitempty"` // lines that match the flood's first MaxTokens tokens but not its tail
 }
 
 type overviewFailed struct {
@@ -656,36 +658,80 @@ func overviewFilters(selector, query string, anchors []string, include string) s
 	return selector + filters.String() + strings.TrimPrefix(query, selector)
 }
 
-func overviewPeelShape(owners []*logpattern.Template, indices []int, firstLines []string) *regexp.Regexp {
+func overviewFirstLine(line string) string {
+	if end := strings.IndexAny(line, "\r\n"); end >= 0 {
+		return line[:end]
+	}
+	return line
+}
+
+// overviewTailSample keeps the end of a long line, since that is where it differs from the flood.
+func overviewTailSample(line lokiLine) overviewSample {
+	runes := []rune(line.line)
+	if len(runes) <= 2000 {
+		return overviewSample{strconv.FormatInt(line.ns, 10), line.line}
+	}
+	return overviewSample{strconv.FormatInt(line.ns, 10), string(runes[:499]) + "…" + string(runes[len(runes)-1500:])}
+}
+
+func overviewPeelShape(owners []*logpattern.Template, indices []int, firstLines []string) (shape *regexp.Regexp, tails *regexp.Regexp) {
+	ownerLines := make(map[*logpattern.Template][]string)
+	for j, i := range indices {
+		if owner := owners[i]; owner != nil && len(owner.Tokens) >= logpattern.MaxTokens {
+			ownerLines[owner] = append(ownerLines[owner], firstLines[j])
+		}
+	}
 	seen := make(map[*logpattern.Template]bool)
-	var patterns []string
-	size := 0
+	var patterns, prefixes []string
+	size, prefixSize := 0, 0
 	for _, i := range indices {
 		owner := owners[i]
 		if owner == nil || seen[owner] {
 			continue
 		}
 		seen[owner] = true
-		shape := logpattern.ShapePattern(owner.Tokens)
-		wrapped := "(?:" + shape + ")"
-		if shape == "" || size+len(wrapped)+len(patterns) > maxPeelShapeBytes {
-			continue
+		prefix := logpattern.ShapePattern(owner.Tokens)
+		if len(owner.Tokens) >= logpattern.MaxTokens {
+			// A truncated prefix identifies residual evidence but cannot prove coverage.
+			wrapped := "(?:" + prefix + ")"
+			if prefixSize+len(wrapped)+len(prefixes) <= maxPeelShapeBytes {
+				if _, err := regexp.Compile(prefix); err == nil {
+					prefixes = append(prefixes, wrapped)
+					prefixSize += len(wrapped)
+				}
+			}
 		}
-		// Parsing can remove parts of the raw line, so only trust shapes that match a sample.
-		re, err := regexp.Compile(shape)
-		if err != nil || !slices.ContainsFunc(firstLines, re.MatchString) {
-			continue
-		}
-		patterns = append(patterns, wrapped)
-		size += len(wrapped)
 		if len(patterns) == maxPeelShapes {
-			break
+			continue
+		}
+		candidates, examples := []string{prefix}, firstLines
+		if lines := ownerLines[owner]; len(lines) > 0 {
+			candidates, examples = logpattern.TailShapes(owner.Tokens, lines), lines
+		}
+		for _, pattern := range candidates {
+			wrapped := "(?:" + pattern + ")"
+			if pattern == "" || size+len(wrapped)+len(patterns) > maxPeelShapeBytes {
+				continue
+			}
+			// Parsing can remove parts of the raw line, so only trust shapes that match a sample.
+			re, err := regexp.Compile(pattern)
+			if err != nil || !slices.ContainsFunc(examples, re.MatchString) {
+				continue
+			}
+			patterns = append(patterns, wrapped)
+			size += len(wrapped)
+			if len(patterns) == maxPeelShapes {
+				break
+			}
 		}
 	}
-	if len(patterns) == 0 {
-		return nil
+	if len(patterns) > 0 {
+		shape = regexp.MustCompile(strings.Join(patterns, "|"))
 	}
-	return regexp.MustCompile(strings.Join(patterns, "|"))
+	if len(prefixes) > 0 {
+		tails = regexp.MustCompile(strings.Join(prefixes, "|"))
+	}
+	return shape, tails
 }
 
 func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector string, job overviewJob) overviewFetch {
@@ -846,14 +892,11 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 			}
 			firstLines := make([]string, len(matched))
 			for j, line := range matched {
-				firstLines[j] = line.line
-				if end := strings.IndexAny(line.line, "\r\n"); end >= 0 {
-					firstLines[j] = line.line[:end]
-				}
+				firstLines[j] = overviewFirstLine(line.line)
 			}
 			peeled.Unshaped, peeled.Content, peeled.Query = count, "partial", query
 			weighted, weightCount := matched, count
-			if shape := overviewPeelShape(owners, indices, firstLines); shape != nil {
+			if shape, tails := overviewPeelShape(owners, indices, firstLines); shape != nil {
 				residualQuery := query + " !~ " + strconv.Quote(shape.String())
 				peeled.Query = residualQuery
 				residual, err := b.count(ctx, m, residualQuery, job.span)
@@ -868,12 +911,14 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 						}
 					}
 					weighted, weightCount = conforming, count-residual
+					var residualLines []lokiLine
 					switch {
 					case residual == 0:
 						peeled.Content = "complete"
 					case residual <= peelResidualCap:
 						// One line of headroom: a read that stops at its cap cannot prove it reached the end.
 						lines, all, err := b.all(ctx, m, residualQuery, job.span, peelResidualCap+1)
+						residualLines = lines
 						result.entries = append(result.entries, overviewEntries(lines, job.window, 1)...)
 						if all && err == nil {
 							peeled.Content = "complete"
@@ -884,9 +929,21 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 						if len(lines) == 0 {
 							lines, physical = nonconforming, len(nonconforming)
 						}
+						residualLines = lines
 						if physical > 0 {
 							weight := float64(residual) / float64(physical)
 							result.entries = append(result.entries, overviewEntries(lines, job.window, weight)...)
+						}
+					}
+					if tails != nil {
+						// These lines can still merge into the flood template, so keep their raw evidence.
+						for _, line := range residualLines {
+							if tails.MatchString(overviewFirstLine(line.line)) {
+								peeled.Tails = append(peeled.Tails, overviewTailSample(line))
+								if len(peeled.Tails) == maxPeelTails {
+									break
+								}
+							}
 						}
 					}
 				}

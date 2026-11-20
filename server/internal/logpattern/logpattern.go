@@ -50,6 +50,8 @@ const (
 const (
 	// MaxTokens is how many tokens of a line take part in its template; the rest is ignored.
 	MaxTokens = 48
+	// MaxLineTokens bounds how far TailShapes reads a line past MaxTokens.
+	MaxLineTokens = 512
 	// SimilarityThreshold is the share of constant words a line must have in common with a
 	// template of its bucket to join it.
 	SimilarityThreshold = 0.6
@@ -253,7 +255,20 @@ func Display(tokens []Token) string { return display(tokens) }
 // collapse that way). It describes plain text: JSON message extraction, logfmt key removal and SQL
 // masking change what the tokens stand for, so a caller checks the pattern against lines of the
 // template before relying on it. "" for the empty-line sentinel.
-func ShapePattern(tokens []Token) string { return shapePattern(tokens) }
+func ShapePattern(tokens []Token) string {
+	return shapePatternOf(tokens, len(tokens) >= MaxTokens)
+}
+
+// TailShapes extends a template that reached MaxTokens with what its lines hold after the cut, so
+// two lines that agree on the first MaxTokens tokens but not on the rest can be told apart. Each
+// raw line (its first physical line) is parsed like Parse but up to MaxLineTokens tokens; lines are
+// grouped by the tokens past MaxTokens the way the miner joins lines (same count, codes agree, at
+// least SimilarityThreshold of the constant words in common, or both without constant words and
+// otherwise equal), differing positions becoming wildcards. Each group's pattern is ShapePattern of
+// the first MaxTokens tokens of template followed by the joined tail, anchored at the end of the
+// line. A line that still has MaxLineTokens tokens yields no group. Patterns come in first-seen
+// order of their groups.
+func TailShapes(template []Token, raws []string) []string { return tailShapes(template, raws) }
 
 // ParseTemplate is the inverse of Display for the tokens of a template: for every template t,
 // ParseTemplate(Display(t.Tokens)) equals t.Tokens.

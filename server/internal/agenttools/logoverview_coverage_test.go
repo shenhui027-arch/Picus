@@ -73,6 +73,50 @@ func TestLogOverviewCoverage(t *testing.T) {
 	}
 }
 
+func TestLogOverviewPeeledTails(t *testing.T) {
+	const route = "GET /api/v1/telemetry/logs/overview"
+	const args = `{"services":["checkout"],"start":"2026-11-13T09:30:00+08:00","end":"2026-11-13T10:00:00+08:00","baseline_start":"2026-11-13T08:30:00+08:00","baseline_end":"2026-11-13T09:30:00+08:00"}`
+	const firstLine = "retry stopped"
+	const lastWords = "lease owner changed blocked"
+	at := testNow.Add(-15 * time.Minute)
+	longLine := "worker " + strings.Repeat("队列重试 ", 100) + "\n" + lastWords
+	body := fmt.Sprintf(`{"lines":{"fault":{"severe":30000}},"scan":{"severe_complete":true,"fault_severe_complete":true,"baseline_severe_complete":true,
+		"peeled":[{"window":"fault","service":"checkout","anchor":"worker","lines":30000,"content":"complete",
+		"tails":[{"ns":"%d","line":%q},{"ns":"%d","line":%q}]}]}}`,
+		at.UnixNano(), firstLine, at.Add(time.Second).UnixNano(), longLine)
+	res, err := runWith(t, newFake(map[string]reply{route: ok(body)}), Verdicts{}, "log_overview", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out logOverviewOutput
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Scan.Peeled) != 1 || len(out.Scan.Peeled[0].Tails) != 2 {
+		t.Fatalf("peeled = %+v, want one bucket with two tails", out.Scan.Peeled)
+	}
+	tails := out.Scan.Peeled[0].Tails
+	for i, tail := range tails {
+		stamp, _, _ := strings.Cut(tail, " ")
+		want := at.Add(time.Duration(i) * time.Second)
+		if got, err := time.Parse(time.RFC3339, stamp); err != nil || !got.Equal(want) {
+			t.Errorf("tail timestamp = %q, want %v", stamp, want)
+		}
+	}
+	if !strings.HasSuffix(tails[0], " "+firstLine) {
+		t.Errorf("first tail = %q, want %q", tails[0], firstLine)
+	}
+	_, clipped, _ := strings.Cut(tails[1], " ")
+	head, end, cut := strings.Cut(clipped, " … ")
+	if !cut || len([]rune(head)) != 80 || len([]rune(end)) != 300 ||
+		!strings.HasPrefix(head, "worker ") || !strings.HasSuffix(end, lastWords) || strings.Contains(clipped, "\n") {
+		t.Errorf("long tail = %q, want a bounded single line with its head and unique ending", clipped)
+	}
+	if !strings.Contains(strings.Join(out.BlindSpots, "\n"), "只有结尾不同的原文") {
+		t.Errorf("missing tails blind spot: %v", out.BlindSpots)
+	}
+}
+
 func TestLogOverviewPeeledContentCoverage(t *testing.T) {
 	const route = "GET /api/v1/telemetry/logs/overview"
 	const args = `{"services":["checkout"],"start":"2026-11-13T09:30:00+08:00","end":"2026-11-13T10:00:00+08:00","baseline_start":"2026-11-13T08:30:00+08:00","baseline_end":"2026-11-13T09:30:00+08:00"}`

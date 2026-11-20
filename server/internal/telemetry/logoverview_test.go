@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"picus/internal/logeval"
+	"picus/internal/logpattern"
 )
 
 // The baseline holds twenty lines of one error; the read of the fault window fails. Not having
@@ -225,6 +226,117 @@ func TestLogOverviewPeelKeepsUnsampledContent(t *testing.T) {
 				}
 			}
 			t.Errorf("no independent template for %q in %+v", tc.message, body.Templates)
+		})
+	}
+}
+
+func TestLogOverviewPeelKeepsTruncatedTail(t *testing.T) {
+	const normalLines = 30_000
+	const blocked = "lease owner changed blocked"
+	const prefix = "worker recovering queued requests while the scheduler waits for capacity and checks pending work across healthy nodes in the active region before dispatching the next batch to available background workers " +
+		"zone=west region=coast shard=green pool=jobs cluster=main queue=tasks "
+	const millisecondTime = "2006-01-02T15:04:05.000Z07:00"
+	fault := timeRange{time.Unix(1790000000, 0), time.Unix(1790001800, 0)}
+	baseline := time.Unix(1789990000, 0)
+	slice := overviewSlice(fault, 6, maxPeelSlices)
+	middle := slice.start.Add(slice.end.Sub(slice.start) / 2)
+
+	for _, tc := range []struct {
+		name     string
+		residual int
+		complete bool
+	}{
+		{name: "rare tail is read in full", residual: 1, complete: true},
+		{name: "large residual is sampled", residual: 2_500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := make([]logeval.Line, 0, normalLines+tc.residual+200)
+			add := func(at time.Time, tail string) logeval.Line {
+				raw := at.UTC().Format(millisecondTime) + " WARN " + prefix + tail
+				line := logeval.Line{NS: at.UnixNano(), Service: "worker", Level: "warn", Text: raw}
+				lines = append(lines, line)
+				return line
+			}
+			var before, after int
+			for i := range normalLines {
+				at := fault.start.Add(fault.end.Sub(fault.start) * time.Duration(i+1) / (normalLines + 1))
+				add(at, fmt.Sprintf("q-%d retry scheduled", i))
+				if !at.Before(slice.start) && at.Before(middle) {
+					before++
+				}
+				if at.After(middle) && at.Before(slice.end) {
+					after++
+				}
+			}
+			if before <= peelSliceLines || after <= peelSliceLines {
+				t.Fatalf("rare line can enter the peel sample: before=%d, after=%d", before, after)
+			}
+			for i := range 200 {
+				add(baseline.Add(time.Duration(i+1)*time.Second), fmt.Sprintf("q-%d retry scheduled", i))
+			}
+			var rare logeval.Line
+			if tc.complete {
+				rare = add(middle, blocked)
+			} else {
+				// Keep each cluster away from either edge of its peel sample.
+				for i := range tc.residual {
+					at := fault.start.Add(time.Duration(i%maxPeelSlices)*time.Minute + 30*time.Second + time.Duration(i/maxPeelSlices)*time.Millisecond)
+					line := add(at, blocked)
+					if at.Equal(middle) {
+						rare = line
+					}
+				}
+			}
+			normal := logpattern.Parse(lines[0].Text)
+			if len(normal) != logpattern.MaxTokens || !slices.Equal(normal, logpattern.Parse(rare.Text)) {
+				t.Fatalf("normal and rare lines must share the same %d-token prefix", logpattern.MaxTokens)
+			}
+
+			loki := httptest.NewServer(logeval.NewLoki(lines, nil))
+			defer loki.Close()
+			m := newModule(closedServerURL(), loki.URL, closedServerURL())
+			rec := call(m.logOverview, "/x?query="+url.QueryEscape(`{service_name="worker"}`)+
+				fmt.Sprintf("&start=%d&end=%d&baseline=%d-%d", fault.start.Unix(), fault.end.Unix(), baseline.Unix(), baseline.Add(time.Hour).Unix()))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			var body logOverview
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Scan.FaultSevereComplete != tc.complete || len(body.Scan.Peeled) != 1 {
+				t.Fatalf("scan = %+v, want one peeled bucket and fault_severe_complete = %t", body.Scan, tc.complete)
+			}
+			peeled := body.Scan.Peeled[0]
+			total := int64(normalLines + tc.residual)
+			if peeled.Window != "fault" || peeled.Service != "worker" || peeled.Lines != total || peeled.Unshaped != int64(tc.residual) {
+				t.Fatalf("peeled = %+v, want fault worker with %d lines and %d unshaped", peeled, total, tc.residual)
+			}
+			if len(body.Templates) != 1 || body.Templates[0].Count != total {
+				t.Fatalf("templates = %+v, want one template with %d lines", body.Templates, total)
+			}
+			if tc.complete {
+				want := overviewSample{NS: strconv.FormatInt(rare.NS, 10), Line: rare.Text}
+				if peeled.Content != "complete" || peeled.Query != "" || !slices.Contains(peeled.Tails, want) {
+					t.Fatalf("peeled = %+v, want complete with the rare tail", peeled)
+				}
+				return
+			}
+
+			if peeled.Content != "partial" || peeled.Query == "" || len(peeled.Tails) != maxPeelTails {
+				t.Fatalf("peeled = %+v, want partial with %d tails and a follow-up query", peeled, maxPeelTails)
+			}
+			if !slices.IsSortedFunc(peeled.Tails, func(a, b overviewSample) int { return strings.Compare(a.NS, b.NS) }) {
+				t.Errorf("tails are not in time order: %+v", peeled.Tails)
+			}
+			at := time.Unix(0, rare.NS)
+			found, err := readLokiLines(t.Context(), m, peeled.Query, timeRange{at, at.Add(time.Millisecond)}, 10, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(found, func(line lokiLine) bool { return line.ns == rare.NS && line.line == rare.Text }) {
+				t.Errorf("follow-up query %q did not find %q", peeled.Query, rare.Text)
+			}
 		})
 	}
 }

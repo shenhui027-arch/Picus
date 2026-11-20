@@ -3,6 +3,7 @@ package logpattern
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -10,6 +11,10 @@ import (
 )
 
 func parse(raw string) []Token {
+	return parseLimit(raw, MaxTokens)
+}
+
+func parseLimit(raw string, limit int) []Token {
 	text := strings.TrimSpace(raw)
 	if i := strings.IndexAny(text, "\r\n"); i >= 0 {
 		text = text[:i]
@@ -20,7 +25,7 @@ func parse(raw string) []Token {
 		text = stripLogfmt(text)
 	}
 	start, verb := sqlStart(text)
-	c := collapsed{tokens: make([]Token, 0, MaxTokens+1)}
+	c := collapsed{tokens: make([]Token, 0, min(limit, MaxTokens)+1), limit: limit}
 	if start >= 0 {
 		end := sqlEnd(text, start)
 		tokenize(text[:start]+verb, false, c.add)
@@ -38,8 +43,8 @@ func parse(raw string) []Token {
 		tokenize(text, false, c.add)
 	}
 	tokens := c.tokens
-	if len(tokens) > MaxTokens {
-		tokens = tokens[:MaxTokens]
+	if len(tokens) > limit {
+		tokens = tokens[:limit]
 	}
 	if len(tokens) == 0 {
 		return []Token{{Text: "<empty>"}}
@@ -440,11 +445,14 @@ func variableWord(word string) bool {
 	return hex
 }
 
-type collapsed struct{ tokens []Token }
+type collapsed struct {
+	tokens []Token
+	limit  int
+}
 
 func (c *collapsed) add(token Token) bool {
-	// Only the last token can be removed, so MaxTokens+1 fixes the first MaxTokens.
-	if len(c.tokens) > MaxTokens {
+	// Only the last token can be removed, so one extra token fixes the prefix.
+	if len(c.tokens) > c.limit {
 		return false
 	}
 	if token.Wild && len(c.tokens) > 0 {
@@ -461,7 +469,7 @@ func (c *collapsed) add(token Token) bool {
 		}
 	}
 	c.tokens = append(c.tokens, token)
-	return len(c.tokens) <= MaxTokens
+	return len(c.tokens) <= c.limit
 }
 
 func content(token Token) bool {
@@ -497,7 +505,7 @@ func display(tokens []Token) string {
 	return text.String()
 }
 
-func shapePattern(tokens []Token) string {
+func shapePatternOf(tokens []Token, truncated bool) string {
 	if len(tokens) == 1 && tokens[0].Text == "<empty>" && !tokens[0].Wild {
 		return ""
 	}
@@ -517,12 +525,83 @@ func shapePattern(tokens []Token) string {
 			pattern.WriteString(regexp.QuoteMeta(text))
 		}
 	}
-	if len(tokens) >= MaxTokens {
+	if truncated {
 		pattern.WriteString(`.*$`)
 	} else {
 		pattern.WriteString(`\s*$`)
 	}
 	return pattern.String()
+}
+
+func tailShapes(template []Token, raws []string) []string {
+	if len(template) < MaxTokens {
+		return nil
+	}
+	var groups []Template
+	for _, raw := range raws {
+		if end := strings.IndexAny(raw, "\r\n"); end >= 0 {
+			raw = raw[:end]
+		}
+		full := parseLimit(raw, MaxLineTokens)
+		if len(full) >= MaxLineTokens {
+			continue
+		}
+		tail := full[min(len(full), MaxTokens):]
+		lineContent := 0
+		for _, token := range tail {
+			if content(token) {
+				lineContent++
+			}
+		}
+		best, bestSimilarity := -1, -1.0
+		for i := range groups {
+			similarity := tailSimilarity(groups[i].Tokens, tail, lineContent)
+			if similarity > bestSimilarity {
+				best, bestSimilarity = i, similarity
+			}
+			if similarity == 1 {
+				break
+			}
+		}
+		if bestSimilarity >= SimilarityThreshold {
+			joinTokens(&groups[best], tail)
+		} else {
+			groups = append(groups, Template{Tokens: tail})
+		}
+	}
+	var patterns []string
+	for _, group := range groups {
+		tokens := slices.Concat(template[:MaxTokens], group.Tokens)
+		patterns = append(patterns, shapePatternOf(tokens, false))
+	}
+	return patterns
+}
+
+func tailSimilarity(template, tokens []Token, lineContent int) float64 {
+	if len(template) != len(tokens) {
+		return -1
+	}
+	equal, templateContent := 0, 0
+	for i, token := range template {
+		if (numericConstant(token) || numericConstant(tokens[i])) &&
+			(token.Wild != tokens[i].Wild || token.Text != tokens[i].Text) {
+			return -1
+		}
+		if content(token) {
+			templateContent++
+			if content(tokens[i]) && token.Text == tokens[i].Text {
+				equal++
+			}
+		}
+	}
+	denominator := max(lineContent, templateContent)
+	if denominator == 0 {
+		if slices.Equal(template, tokens) {
+			return 1
+		}
+		return -1
+	}
+	return float64(equal) / float64(denominator)
 }
 
 func parseTemplate(text string) []Token {
