@@ -21,11 +21,43 @@ export type ChatVariant = 'page' | 'panel';
 
 const exampleKeys = ['errors', 'incidents', 'offline', 'runbook'] as const;
 
-function Welcome({ onPick, missing, isAdmin, variant }: { onPick: (question: string) => void; missing: boolean; isAdmin: boolean; variant: ChatVariant }) {
+// The curve of the console's transitions (--ease-smooth), for animations started from script.
+const easeSmooth = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The questions a blank conversation offers to start from; a pick lands in the input. */
+function Examples({ onPick, className = '' }: { onPick: (question: string) => void; className?: string }) {
+  const { t } = useTranslation('assistant');
+  return (
+    // Two columns only where a question still fits on two lines; the drawer stacks them.
+    <div className={`grid gap-2 @min-[560px]:grid-cols-2 ${className}`}>
+      {exampleKeys.map(key => {
+        const question = t(`welcome.examples.${key}`);
+        return (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onPick(question)}
+            className="group flex items-center gap-2 rounded-xl border border-line bg-panel px-3.5 py-2.5 text-left text-[13px] leading-5 text-muted motion-fast transition-colors hover:border-line-strong hover:bg-panel-2 hover:text-fg"
+          >
+            <span className="min-w-0 flex-1">{question}</span>
+            <ArrowUpRight size={14} aria-hidden className="shrink-0 text-dim opacity-0 motion-fast transition-[opacity,transform] group-hover:translate-x-0.5 group-hover:opacity-100" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The blank conversation's opening. `centered` is the page's, where it sits in the middle above the
+ * input and the examples go under the input; elsewhere the examples follow the title.
+ */
+function Welcome({ onPick, missing, isAdmin, variant, centered = false }: { onPick: (question: string) => void; missing: boolean; isAdmin: boolean; variant: ChatVariant; centered?: boolean }) {
   const { t } = useTranslation('assistant');
   if (missing) {
     return (
-      <div role="status" className={`flex flex-1 flex-col items-center justify-center gap-3 text-center ${variant === 'panel' ? 'pb-6' : 'pb-10'}`}>
+      <div role="status" className={`flex flex-1 flex-col items-center justify-center gap-3 text-center ${variant === 'panel' ? 'pb-6' : centered ? 'pb-2' : 'pb-10'}`}>
         <h2 className="m-0 text-base font-semibold leading-6 text-fg">{t(isAdmin ? 'composer.noModel' : 'composer.askAdmin')}</h2>
         {isAdmin && (
           <Link to="/settings/models" className={buttonClass({ variant: 'primary' })}>
@@ -35,26 +67,17 @@ function Welcome({ onPick, missing, isAdmin, variant }: { onPick: (question: str
       </div>
     );
   }
+  if (centered) {
+    return (
+      <div className="flex flex-1 flex-col justify-end pb-2">
+        <h2 className="m-0 text-center text-2xl font-semibold leading-8 tracking-tight">{t('welcome.title')}</h2>
+      </div>
+    );
+  }
   return (
     <div className={`flex flex-1 flex-col justify-center ${variant === 'panel' ? 'gap-4 pb-6' : 'gap-5 pb-10'}`}>
       <h2 className={`m-0 font-semibold ${variant === 'panel' ? 'text-lg leading-6' : 'text-xl leading-7'}`}>{t('welcome.title')}</h2>
-      {/* Two columns only where a question still fits on two lines; the drawer stacks them. */}
-      <div className="grid gap-2 @min-[560px]:grid-cols-2">
-        {exampleKeys.map(key => {
-          const question = t(`welcome.examples.${key}`);
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => onPick(question)}
-              className="group flex items-center gap-2 rounded-xl border border-line bg-panel px-3.5 py-2.5 text-left text-[13px] leading-5 text-muted motion-fast transition-colors hover:border-line-strong hover:bg-panel-2 hover:text-fg"
-            >
-              <span className="min-w-0 flex-1">{question}</span>
-              <ArrowUpRight size={14} aria-hidden className="shrink-0 text-dim opacity-0 motion-fast transition-[opacity,transform] group-hover:translate-x-0.5 group-hover:opacity-100" />
-            </button>
-          );
-        })}
-      </div>
+      <Examples onPick={onPick} />
     </div>
   );
 }
@@ -467,14 +490,49 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     setSendError(null);
     onOpen(undefined);
   };
+  // The page's blank conversation: the welcome and the input sit together in the middle, until the first message.
+  // Not while a send is under way: between the conversation being created and the view moving to it there
+  // can be a render with nothing to show, and the input must not bounce back to the middle for it.
+  const centered = !panel && !busy && messages.length === 0 && (id === undefined || (!detail.isPending && !detail.isError));
+
+  // Another conversation's content settles in; a conversation that a send has just created is already on screen.
+  const revealedRef = useRef<string | null>(null);
+  const ready = id === undefined || detail.data !== undefined || detail.isError;
+  useLayoutEffect(() => {
+    const key = id ?? '';
+    if (!ready || revealedRef.current === key) return;
+    const first = revealedRef.current === null;
+    revealedRef.current = key;
+    if (first || sendingRef.current === id || reducedMotion()) return;
+    contentRef.current?.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: easeSmooth });
+  }, [id, ready]);
+
+  // The input glides between the middle of a blank conversation and the bottom, rather than jumping.
+  const composerRef = useRef<HTMLDivElement>(null);
+  const placeRef = useRef<{ centered: boolean; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = composerRef.current;
+    const previous = placeRef.current;
+    if (!element || (!centered && !previous?.centered)) {
+      placeRef.current = null;
+      return;
+    }
+    const top = element.getBoundingClientRect().top;
+    placeRef.current = { centered, top };
+    if (previous && previous.centered !== centered && previous.top !== top && !reducedMotion()) {
+      element.animate([{ transform: `translateY(${previous.top - top}px)` }, { transform: 'none' }], { duration: 320, easing: easeSmooth });
+    }
+  });
+
   let body;
   if (id !== undefined && messages.length === 0) {
     if (detail.isPending) body = <p role="status" className="m-0 pt-10 text-[13px] text-dim">{t('page.loading')}</p>;
     else if (notFound) body = <EmptyState title={t('page.notFound')} action={<Button onClick={startNew}>{t('newConversation')}</Button>} />;
     else if (detail.isError) body = <EmptyState tone="bad" title={t('page.loadFailed', { error: detail.error.message })} action={<Button onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} />;
-    else body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} />;
+    else body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} centered={!panel} />;
   } else if (id === undefined && messages.length === 0) {
-    body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} />;
+    // The same moment as above: the welcome does not flash back while the first message is being set up.
+    body = busy ? null : <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} centered={!panel} />;
   } else {
     body = (
       <MessageList
@@ -494,18 +552,25 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     );
   }
 
-  const note = `m-0 mx-auto w-full max-w-[840px] ${panel ? 'px-5' : 'px-7'}`;
+  // On the page the messages and the input share one reading width (800px of text), centered in the room there is.
+  const note = `m-0 mx-auto w-full ${panel ? 'max-w-[840px] px-5' : 'max-w-[848px] px-6'}`;
   return (
     // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
     <div className="@container flex h-full flex-col">
       {header({ id, title, busy: working, canNew, onNew: startNew, onBeforeDelete: () => working && stop() })}
-      <div className="relative min-h-0 flex-1">
+      {centered && <div aria-hidden className="min-h-0 flex-1" />}
+      <div
+        className={`relative min-h-0 ${centered ? 'flex-initial' : 'flex-1'} ${
+          // Messages fade under the header and into the input instead of being cut at a line.
+          panel ? '' : 'before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-4 before:bg-linear-to-b before:from-bg before:to-transparent after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-6 after:bg-linear-to-t after:from-bg after:to-transparent'
+        }`}
+      >
         <div
           ref={scrollRef}
           onScroll={follow.onScroll}
           className={`h-full overflow-y-auto ${panel ? 'overscroll-contain [scrollbar-color:var(--color-line-strong)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]' : '[scrollbar-gutter:stable_both-edges]'}`}
         >
-          <div ref={contentRef} className={`mx-auto flex min-h-full w-full max-w-[840px] flex-col ${panel ? 'px-4 pb-6 pt-5' : 'px-6 pb-8 pt-6'}`}>
+          <div ref={contentRef} className={`mx-auto flex min-h-full w-full flex-col ${panel ? 'max-w-[840px] px-4 pb-6 pt-5' : `max-w-[848px] px-6 ${centered ? 'pb-6 pt-6' : 'pb-8 pt-4'}`}`}>
             {body}
           </div>
         </div>
@@ -525,45 +590,50 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
           </button>
         </Tooltip>
       </div>
-      {detail.data?.conversation.role_cap === 'viewer' && (
-        <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>
-          <Info size={13} aria-hidden className="shrink-0" />
-          {t('page.viewerCap')}
-        </p>
-      )}
-      {sendError && (
-        <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
-          {sendError}
-        </p>
-      )}
-      <Composer
-        variant={variant}
-        models={enabled}
-        defaultId={defaultId}
-        modelsLoading={models.isPending}
-        modelsError={models.error?.message}
-        missing={missing}
-        empty={messages.length === 0}
-        onRetryModels={() => void models.refetch()}
-        isAdmin={isAdmin}
-        busy={working}
-        draft={draft}
-        onDraft={setDraft}
-        inputRef={inputRef}
-        settings={{ modelId: model?.id ?? null, reasoning, useKnowledge }}
-        onSettings={next => {
-          if (next.modelId !== undefined) setPicked(next.modelId);
-          if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
-          if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
-        }}
-        subject={subject}
-        onDismissSubject={onDismissSubject}
-        usage={detail.data?.usage}
-        replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
-        onSend={() => void reply(draft.trim())}
-        onStop={stop}
-        onSteer={busy ? steer : undefined}
-      />
+      {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
+      <div ref={composerRef} className={`shrink-0 ${panel ? '' : 'overflow-hidden [scrollbar-gutter:stable_both-edges]'}`}>
+        {detail.data?.conversation.role_cap === 'viewer' && (
+          <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>
+            <Info size={13} aria-hidden className="shrink-0" />
+            {t('page.viewerCap')}
+          </p>
+        )}
+        {sendError && (
+          <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
+            {sendError}
+          </p>
+        )}
+        <Composer
+          variant={variant}
+          models={enabled}
+          defaultId={defaultId}
+          modelsLoading={models.isPending}
+          modelsError={models.error?.message}
+          missing={missing}
+          empty={messages.length === 0}
+          onRetryModels={() => void models.refetch()}
+          isAdmin={isAdmin}
+          busy={working}
+          draft={draft}
+          onDraft={setDraft}
+          inputRef={inputRef}
+          settings={{ modelId: model?.id ?? null, reasoning, useKnowledge }}
+          onSettings={next => {
+            if (next.modelId !== undefined) setPicked(next.modelId);
+            if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
+            if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
+          }}
+          subject={subject}
+          onDismissSubject={onDismissSubject}
+          usage={detail.data?.usage}
+          replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
+          onSend={() => void reply(draft.trim())}
+          onStop={stop}
+          onSteer={busy ? steer : undefined}
+        />
+        {centered && !missing && <Examples onPick={pick} className="ui-reveal mx-auto w-full max-w-[848px] px-6 pb-2 pt-5" />}
+      </div>
+      {centered && <div aria-hidden className="min-h-0 flex-[1.4]" />}
     </div>
   );
 }

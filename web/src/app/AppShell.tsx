@@ -1,10 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronsUpDown, Menu, PanelLeftClose, PanelLeftOpen, TriangleAlert } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
-import { RecentConversations } from '../pages/assistant/RecentConversations';
 import { useAssistantDock } from '../lib/assistantDock';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, Tooltip } from '../ui';
@@ -71,7 +70,7 @@ function SidebarHead({ foldable, folded }: { foldable: boolean; folded: boolean 
   );
 }
 
-/** What the sidebar holds: the product, the user menu, the assistant's entry, the sections (recent conversations under the assistant's) and settings. */
+/** What the sidebar holds: the product, the user menu, the assistant's entry, the sections and settings. */
 function SidebarContent({ user, foldable = false }: { user: User; foldable?: boolean }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -120,16 +119,7 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
         <AssistantEntry folded={folded} />
       </div>
       <div ref={scrollRef} className="side-scroll -mx-1 flex min-h-0 flex-1 flex-col gap-px overflow-y-auto overflow-x-hidden px-1 py-0.5">
-        {navItems.filter(item => !item.operatorOnly || user.role !== 'viewer').map(item => (
-          <Fragment key={item.path}>
-            <NavEntry item={item} folded={folded} />
-            {item.key === 'assistant' && (
-              <div inert={folded} className={`motion-slow grid shrink-0 transition-[grid-template-rows] ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}>
-                <div className="side-fade min-h-0 overflow-hidden"><RecentConversations /></div>
-              </div>
-            )}
-          </Fragment>
-        ))}
+        {navItems.filter(item => !item.operatorOnly || user.role !== 'viewer').map(item => <NavEntry key={item.path} item={item} folded={folded} />)}
       </div>
       <div className="shrink-0 border-t border-panel-2 pt-1.5">
         <NavEntry item={settingsItem} folded={folded} />

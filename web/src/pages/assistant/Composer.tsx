@@ -289,7 +289,8 @@ export function Composer({
 
   return (
     <div className={`relative shrink-0 ${variant === 'panel' ? 'px-3 pb-2' : 'px-6 pb-3'} pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-bg before:to-transparent`}>
-      <div className="mx-auto flex w-full max-w-[840px] flex-col">
+      {/* On the page as wide as the messages' text above it, so the two line up. */}
+      <div className={`mx-auto flex w-full flex-col ${variant === 'panel' ? 'max-w-[840px]' : 'max-w-[800px]'}`}>
         <div
           className={`flex flex-col rounded-2xl border bg-panel motion-base transition-[border-color,box-shadow] ${
             missing ? 'border-line' : 'border-line-strong focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]'
