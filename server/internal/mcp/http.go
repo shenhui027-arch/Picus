@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,6 +20,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
+	"picus/internal/store"
 )
 
 // Server is a server as the API shows it: credentials are reduced to a flag.
@@ -93,12 +93,7 @@ func (m *Module) Register(r *httpapi.Router) {
 }
 
 func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, name, "mcp.not_found", "记录不存在")
 }
 
 // stateOf shows a stdio server as unusable while the deployment switch is off.
@@ -268,7 +263,7 @@ func (m *Module) createServer(w http.ResponseWriter, r *http.Request, user auth.
 		`INSERT INTO mcp_servers (name, transport, url, command, args, credentials, has_credentials, enabled)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::boolean, TRUE)) RETURNING id`,
 		b.Name, b.Transport, b.URL, b.Command, b.Args, sealed, has, b.Enabled).Scan(&id)
-	err = nameTaken(err)
+	err = store.UniqueViolation(err, errNameTaken)
 	if err == nil {
 		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.create", fmt.Sprintf("mcp_server:%d transport:%s command:%q", id, b.Transport, b.Command))
 	}
@@ -351,7 +346,7 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 			`UPDATE mcp_servers SET name = $2, transport = $3, url = $4, command = $5, args = $6, credentials = $7, has_credentials = $8,
 			        enabled = COALESCE($9::boolean, enabled), status = 'unknown', last_error = '', last_checked_at = NULL, updated_at = now()
 			  WHERE id = $1`, id, b.Name, b.Transport, b.URL, b.Command, b.Args, sealed, has, b.Enabled)
-		err = nameTaken(err)
+		err = store.UniqueViolation(err, errNameTaken)
 	}
 	var toolsDisabled int64
 	if err == nil && (oldTransport != b.Transport || oldURL != b.URL || oldCommand != b.Command || !slices.Equal(oldArgs, b.Args) ||
@@ -457,14 +452,6 @@ func (m *Module) seal(c credentials) (sealed []byte, has bool, err error) {
 	}
 	sealed, err = m.box.Seal(secretPurpose, plain)
 	return sealed, true, err
-}
-
-func nameTaken(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return errNameTaken
-	}
-	return err
 }
 
 func (m *Module) listTools(w http.ResponseWriter, r *http.Request, _ auth.User) {

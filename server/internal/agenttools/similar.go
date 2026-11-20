@@ -12,6 +12,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/textutil"
 )
 
 // SimilarIncidentsName is the tool an investigation prefetches to find what people concluded about
@@ -102,7 +103,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		Searched   string        `json:"searched"`
 		Cases      []similarCase `json:"cases"`
 		Note       string        `json:"note"`
-	}{IncidentID: inc.ID, Searched: clipRunes(strings.Join(terms, " "), 200), Cases: []similarCase{},
+	}{IncidentID: inc.ID, Searched: textutil.ClipRunes(strings.Join(terms, " "), 200), Cases: []similarCase{},
 		Note: "历史案例只是参考线索：可以作为假设来源，根因依据必须有本次的工具结果。rejected 表示上次那样判断被人否定了。"}
 	nothing := func() (agent.ToolResult, error) {
 		return concluded(out, "没有相似的历史案例",
@@ -184,12 +185,12 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		}
 		c.Matched = c.Matched[:min(len(c.Matched), 6)]
 		for i := range c.Matched {
-			c.Matched[i] = clipRunes(c.Matched[i], 120)
+			c.Matched[i] = textutil.ClipRunes(c.Matched[i], 120)
 		}
 		if c.Kind == "rejected" {
-			c.Lesson = clipRunes(rejectionLesson(fields), similarLessonRune)
+			c.Lesson = textutil.ClipRunes(rejectionLesson(fields), similarLessonRune)
 		}
-		c.Content = clipRunes(caseDigest(doc.Body), similarContentRune)
+		c.Content = textutil.ClipRunes(caseDigest(doc.Body), similarContentRune)
 		out.Cases = append(out.Cases, c)
 	}
 	if len(out.Cases) == 0 {
@@ -208,7 +209,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 	}
 	if raw, _ := json.Marshal(out); len(raw) > similarResultBytes {
 		c := &out.Cases[0]
-		c.Content, c.Lesson = clipRunes(c.Content, 200), clipRunes(c.Lesson, 150)
+		c.Content, c.Lesson = textutil.ClipRunes(c.Content, 200), textutil.ClipRunes(c.Lesson, 150)
 		if raw, _ := json.Marshal(out); len(raw) > similarResultBytes {
 			c.Content = ""
 		}
@@ -344,12 +345,5 @@ func rejectionLesson(fields map[string]string) string {
 	if said == "" {
 		return ""
 	}
-	return fmt.Sprintf("上次判断「%s」被人否定了，原因是：%s", clipRunes(said, 120), clipRunes(why, 160))
-}
-
-func clipRunes(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
+	return fmt.Sprintf("上次判断「%s」被人否定了，原因是：%s", textutil.ClipRunes(said, 120), textutil.ClipRunes(why, 160))
 }

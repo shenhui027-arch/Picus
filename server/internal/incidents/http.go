@@ -48,12 +48,12 @@ func (s *Service) groups(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.severity_invalid", "severity 取值不正确")
 		return
 	}
-	page, ok := positiveInt(query.Get("page"), 1)
+	page, ok := httpapi.PositiveInt(query.Get("page"), 1)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_invalid", "page 必须是正整数")
 		return
 	}
-	pageSize, ok := positiveInt(query.Get("page_size"), 20)
+	pageSize, ok := httpapi.PositiveInt(query.Get("page_size"), 20)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_size_invalid", "page_size 必须是正整数")
 		return
@@ -157,12 +157,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.severity_invalid", "severity 取值不正确")
 		return
 	}
-	page, ok := positiveInt(query.Get("page"), 1)
+	page, ok := httpapi.PositiveInt(query.Get("page"), 1)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_invalid", "page 必须是正整数")
 		return
 	}
-	pageSize, ok := positiveInt(query.Get("page_size"), 20)
+	pageSize, ok := httpapi.PositiveInt(query.Get("page_size"), 20)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_size_invalid", "page_size 必须是正整数")
 		return
@@ -201,14 +201,6 @@ func splitAllowed(raw string, allowed ...string) ([]string, bool) {
 		}
 	}
 	return values, true
-}
-
-func positiveInt(raw string, fallback int) (int, bool) {
-	if raw == "" {
-		return fallback, true
-	}
-	n, err := strconv.Atoi(raw)
-	return n, err == nil && n > 0
 }
 
 func (s *Service) detail(w http.ResponseWriter, r *http.Request, _ auth.User) {

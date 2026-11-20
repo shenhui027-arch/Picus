@@ -439,7 +439,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			}
 		}
 	}
-	downstream := rcaClosure(alert, graph, false)
+	downstream := RCAClosure(alert, graph, false)
 	priority := func(stream *model.SampleStream) int {
 		level := 2
 		for _, label := range []model.LabelName{"service", "client", "server", "service_name"} {
@@ -663,7 +663,8 @@ func rcaRatio(a, b rca.Series) rca.Series {
 	return out
 }
 
-func rcaClosure(alert string, edges []RCAEdge, reverse bool) map[string]bool {
+// RCAClosure is alert and every service reachable from it along edges (against them when reverse).
+func RCAClosure(alert string, edges []RCAEdge, reverse bool) map[string]bool {
 	out := map[string]bool{alert: true}
 	queue := []string{alert}
 	for len(queue) > 0 {
@@ -785,7 +786,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 	})
 	inScope := names
 	if alert != "" {
-		down, up := rcaClosure(alert, allEdges, false), rcaClosure(alert, allEdges, true)
+		down, up := RCAClosure(alert, allEdges, false), RCAClosure(alert, allEdges, true)
 		inScope = map[string]bool{}
 		for name := range down {
 			inScope[name] = true

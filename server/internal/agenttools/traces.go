@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -147,7 +148,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 		if t.verdicts.Off {
 			return result(out, summaryNoTraces)
 		}
-		return concluded(out, summaryNoTraces, noDataConclusion("query_traces", subject, t.span(win), firstNonEmpty(singleLine(resp.Source), "Tempo"),
+		return concluded(out, summaryNoTraces, noDataConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"),
 			"没有符合条件的调用链", "可能是这段时间没有这样的请求，或服务没有上报调用链。"))
 	}
 	summary := fmt.Sprintf("%d 条调用链", len(resp.Items))
@@ -167,7 +168,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if out.ErrorOnes > 0 {
 		found = fmt.Sprintf("这段时间符合条件的全部 %d 条调用链里含错误的只有 %d 条，未超过阈值 %d 条，耗时 %s ms（没有和平时的耗时对比）", len(resp.Items), out.ErrorOnes, t.verdicts.TraceErrors, rangeText(lo, hi))
 	}
-	return concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), firstNonEmpty(singleLine(resp.Source), "Tempo"), found))
+	return concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"), found))
 }
 
 const traceSchema = `{

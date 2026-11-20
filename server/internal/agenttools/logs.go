@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -219,7 +220,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		if t.verdicts.Off {
 			return result(out, summaryNoLogs)
 		}
-		return concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Loki"),
+		return concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"),
 			"没有匹配的日志", noLogsCaveat))
 	}
 	out.CommonLabels = map[string]string{}
@@ -260,7 +261,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		if len(labels) == 0 {
 			labels = nil
 		}
-		traceID := firstNonEmpty(item.Labels["trace_id"], item.Labels["traceid"], item.Labels["traceID"], item.Labels["TraceId"])
+		traceID := cmp.Or(item.Labels["trace_id"], item.Labels["traceid"], item.Labels["traceID"], item.Labels["TraceId"])
 		out.Lines = append(out.Lines, logqlLine{t.formatMillis(item.Time), item.Level, item.Service, traceID, labels, text})
 	}
 	summary := fmt.Sprintf("%d 行日志", len(resp.Items))
@@ -289,7 +290,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			if suspect > 0 {
 				found = fmt.Sprintf("匹配的全部 %d 行里 warn 及以上或像报错的只有 %d 行，未超过阈值 %d 行", len(resp.Items), suspect, t.verdicts.LogWarnLines)
 			}
-			return concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Loki"), found))
+			return concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"), found))
 		}
 	}
 	return result(out, summary)

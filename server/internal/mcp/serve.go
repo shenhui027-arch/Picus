@@ -20,6 +20,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/redact"
+	"picus/internal/store"
 )
 
 const (
@@ -235,7 +236,7 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 	err = tx.QueryRow(r.Context(),
 		`INSERT INTO mcp_tokens (name, token_hash, created_by) VALUES ($1, $2, $3) RETURNING id, created_at`,
 		name, hash[:], user.Username).Scan(&id, &createdAt)
-	if err = nameTaken(err); errors.Is(err, errNameTaken) {
+	if err = store.UniqueViolation(err, errNameTaken); errors.Is(err, errNameTaken) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.name_taken", "已有同名的访问令牌")
 		return
 	}

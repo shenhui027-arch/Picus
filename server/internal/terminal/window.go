@@ -259,12 +259,12 @@ func (m *Module) listWindowsHTTP(w http.ResponseWriter, r *http.Request, user au
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.status_invalid", "status 取值不正确")
 		return
 	}
-	page, ok := positiveInt(query.Get("page"), 1)
+	page, ok := httpapi.PositiveInt(query.Get("page"), 1)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.page_invalid", "page 必须是正整数")
 		return
 	}
-	pageSize, ok := positiveInt(query.Get("page_size"), 20)
+	pageSize, ok := httpapi.PositiveInt(query.Get("page_size"), 20)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.page_size_invalid", "page_size 必须是正整数")
 		return

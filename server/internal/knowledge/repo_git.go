@@ -21,6 +21,7 @@ import (
 	"github.com/go-git/go-git/v5/storage/memory"
 
 	"picus/internal/gitfetch"
+	"picus/internal/textutil"
 )
 
 // Git is spoken read-only: this file lists references and fetches one or two commits, nothing else.
@@ -49,7 +50,7 @@ func (t repoTarget) fail(ctx context.Context, e *gitfetch.Egress, err error) err
 	if t.token != "" {
 		detail = strings.ReplaceAll(detail, t.token, "***")
 	}
-	detail = truncateRunes(detail, repoErrorMaxRunes)
+	detail = textutil.CutRunes(detail, repoErrorMaxRunes)
 	code := "knowledge.repo_unreachable"
 	switch {
 	case e.Redirected():

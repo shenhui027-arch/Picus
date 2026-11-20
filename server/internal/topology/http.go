@@ -937,12 +937,7 @@ func (m *Module) runHandler(w http.ResponseWriter, r *http.Request, user auth.Us
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.not_found", "记录不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "topology.not_found", "记录不存在")
 }
 
 func optionalID(w http.ResponseWriter, raw, what string) (int64, bool) {

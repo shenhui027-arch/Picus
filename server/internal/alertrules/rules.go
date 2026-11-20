@@ -13,6 +13,8 @@ import (
 	"github.com/prometheus/prometheus/model/rulefmt"
 	"github.com/prometheus/prometheus/promql/parser"
 	"gopkg.in/yaml.v3"
+
+	"picus/internal/textutil"
 )
 
 // The severities a custom rule can have, in order, each raising the incident severity beside it.
@@ -100,7 +102,7 @@ func validate(in Input) (Stored, error) {
 		return out, refuse(http.StatusBadRequest, "expr_too_long", fmt.Sprintf("表达式不能超过 %d 字节", maxExprBytes), map[string]any{"max": maxExprBytes})
 	}
 	if _, err := parser.ParseExpr(out.Expr); err != nil {
-		detail := truncate(err.Error(), 300)
+		detail := textutil.ClipRunes(err.Error(), 300)
 		return out, refuse(http.StatusBadRequest, "expr_invalid", "表达式有误："+detail, map[string]any{"detail": detail})
 	}
 	if text := strings.TrimSpace(in.For); text != "" {
@@ -184,16 +186,8 @@ func render(rules []Stored) ([]byte, error) {
 		return nil, fmt.Errorf("render rule file: %w", err)
 	}
 	if _, errs := rulefmt.Parse(content, false); len(errs) > 0 {
-		detail := truncate(errors.Join(errs...).Error(), 300)
+		detail := textutil.ClipRunes(errors.Join(errs...).Error(), 300)
 		return nil, refuse(http.StatusBadRequest, "rule_invalid", "规则无法被 Prometheus 加载："+detail, map[string]any{"detail": detail})
 	}
 	return content, nil
-}
-
-func truncate(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max]) + "…"
 }

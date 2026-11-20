@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -120,7 +121,7 @@ func (t *toolset) runIncidents(ctx context.Context, user auth.User, raw json.Raw
 	for _, inc := range resp.Items {
 		out.Items = append(out.Items, item{
 			ID: inc.ID, Title: inc.Title, Severity: inc.Severity, Status: inc.Status, Service: inc.Service,
-			Assignee: firstNonEmpty(inc.AssigneeName, inc.Assignee), StartedAt: t.formatTime(inc.StartedAt),
+			Assignee: cmp.Or(inc.AssigneeName, inc.Assignee), StartedAt: t.formatTime(inc.StartedAt),
 			LastSeenAt: t.formatTime(inc.LastSeenAt), ResolvedAt: t.formatTimePtr(inc.ResolvedAt),
 			AlertCount: inc.AlertCount, FiringCount: inc.FiringCount,
 		})
@@ -153,15 +154,6 @@ type incidentView struct {
 	LastSeenAt   time.Time         `json:"last_seen_at"`
 	ResolvedAt   *time.Time        `json:"resolved_at"`
 	ClosedAt     *time.Time        `json:"closed_at"`
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) (agent.ToolResult, error) {
@@ -200,7 +192,7 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 		Timeline        []entry           `json:"timeline"`
 	}{
 		ID: inc.ID, Title: inc.Title, Description: clip(inc.Description, maxDescriptionRunes), Severity: inc.Severity, Status: inc.Status,
-		Service: inc.Service, Assignee: firstNonEmpty(inc.AssigneeName, inc.Assignee), GroupKey: inc.GroupKey, Labels: inc.Labels,
+		Service: inc.Service, Assignee: cmp.Or(inc.AssigneeName, inc.Assignee), GroupKey: inc.GroupKey, Labels: inc.Labels,
 		AlertCount: inc.AlertCount, FiringCount: inc.FiringCount, StartedAt: t.formatTime(inc.StartedAt),
 		LastSeenAt: t.formatTime(inc.LastSeenAt), ResolvedAt: t.formatTimePtr(inc.ResolvedAt), ClosedAt: t.formatTimePtr(inc.ClosedAt),
 		TimelineTotal: len(resp.Timeline), Timeline: []entry{},

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/auth"
+	"picus/internal/store"
 )
 
 // Channel is a channel as the API shows it: the address is reduced to a hint and the secret to a flag.
@@ -167,7 +167,7 @@ func (s *Service) createChannel(ctx context.Context, in channelInput, actor stri
 		`INSERT INTO notify_channels (name, kind, enabled, target_hint, has_secret, credentials)
 		 VALUES ($1, $2, COALESCE($3::boolean, TRUE), $4, $5, $6) RETURNING id`,
 		in.Name, in.Kind, in.Enabled, targetHint(in.URL), in.Secret != "", sealed).Scan(&id)
-	if err := nameTaken(err); err != nil {
+	if err := store.UniqueViolation(err, errNameTaken); err != nil {
 		return 0, err
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.create", fmt.Sprintf("notify_channel:%d", id)); err != nil {
@@ -213,7 +213,7 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 		`UPDATE notify_channels
 		    SET name = $2, enabled = COALESCE($3::boolean, enabled), target_hint = $4, has_secret = $5, credentials = $6, updated_at = now()
 		  WHERE id = $1`, id, in.Name, in.Enabled, targetHint(c.URL), c.Secret != "", sealed)
-	if err := nameTaken(err); err != nil {
+	if err := store.UniqueViolation(err, errNameTaken); err != nil {
 		return err
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.update", fmt.Sprintf("notify_channel:%d", id)); err != nil {
@@ -266,14 +266,6 @@ func (s *Service) deliveries(ctx context.Context, id int64, limit, offset int) (
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Delivery])
 	return items, total, err
-}
-
-func nameTaken(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return errNameTaken
-	}
-	return err
 }
 
 // targetHint is the part of an address that is safe to show: the scheme, the host and at most the

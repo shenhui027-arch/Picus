@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/auth"
+	"picus/internal/store"
 )
 
 // providerInput is a create or update request. On update an empty APIKey keeps the stored key
@@ -161,7 +162,7 @@ func (s *Service) createProvider(ctx context.Context, actor string, in providerI
 		`INSERT INTO llm_providers (kind, name, base_url, api_key, enabled) VALUES ($1, $2, $3, $4, COALESCE($5::boolean, TRUE)) RETURNING id`,
 		in.Kind, in.Name, in.BaseURL, sealed, in.Enabled).Scan(&id)
 	if err != nil {
-		return 0, nameTaken(err)
+		return 0, store.UniqueViolation(err, errNameTaken)
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "llm.provider.create", providerTarget(id)); err != nil {
 		return 0, err
@@ -208,7 +209,7 @@ func (s *Service) updateProvider(ctx context.Context, actor string, id int64, in
 		  WHERE id = $1`,
 		id, in.Kind, in.Name, in.BaseURL, sealed, in.Enabled, reset)
 	if err != nil {
-		return nameTaken(err)
+		return store.UniqueViolation(err, errNameTaken)
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "llm.provider.update", providerTarget(id)); err != nil {
 		return err
@@ -481,11 +482,3 @@ func (s *Service) connect(ctx context.Context, id int64) (connection, error) {
 
 func providerTarget(id int64) string { return fmt.Sprintf("llm_provider:%d", id) }
 func modelTarget(id int64) string    { return fmt.Sprintf("llm_model:%d", id) }
-
-func nameTaken(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return errNameTaken
-	}
-	return err
-}

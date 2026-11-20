@@ -11,6 +11,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"picus/internal/textutil"
 )
 
 // This file turns API objects into what the cache keeps: the views of views.go plus the few facts
@@ -22,18 +24,6 @@ const (
 	maxContainerMessage = 500
 	maxEventMessage     = 1000
 )
-
-// truncateText shortens s to at most n characters.
-func truncateText(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
-}
 
 func timePtr(t metav1.Time) *time.Time {
 	if t.IsZero() {
@@ -67,7 +57,7 @@ func selectorLabels(s *metav1.LabelSelector) map[string]string {
 
 // condition builds one Condition; the API's condition types differ per resource but share these fields.
 func condition(typ, status, reason, message string, since metav1.Time) Condition {
-	return Condition{Type: typ, Status: status, Reason: reason, Message: truncateText(message, maxContainerMessage), Since: timePtr(since)}
+	return Condition{Type: typ, Status: status, Reason: reason, Message: textutil.CutRunes(message, maxContainerMessage), Since: timePtr(since)}
 }
 
 // controllerOf returns the controller owner reference as kind and name; nil when there is none.
@@ -285,19 +275,19 @@ func containerView(name, image string, init bool, st *corev1.ContainerStatus) Co
 	case st.State.Waiting != nil:
 		c.State = "waiting"
 		c.Reason = st.State.Waiting.Reason
-		c.Message = truncateText(st.State.Waiting.Message, maxContainerMessage)
+		c.Message = textutil.CutRunes(st.State.Waiting.Message, maxContainerMessage)
 	case st.State.Terminated != nil:
 		t := st.State.Terminated
 		c.State = "terminated"
 		c.Reason = t.Reason
-		c.Message = truncateText(t.Message, maxContainerMessage)
+		c.Message = textutil.CutRunes(t.Message, maxContainerMessage)
 		code := t.ExitCode
 		c.ExitCode = &code
 		c.StartedAt = timePtr(t.StartedAt)
 	}
 	if t := st.LastTerminationState.Terminated; t != nil {
 		c.LastTermination = &Termination{Reason: t.Reason, ExitCode: t.ExitCode, Signal: t.Signal,
-			Message: truncateText(t.Message, maxContainerMessage), FinishedAt: timePtr(t.FinishedAt)}
+			Message: textutil.CutRunes(t.Message, maxContainerMessage), FinishedAt: timePtr(t.FinishedAt)}
 	}
 	return c
 }
@@ -737,7 +727,7 @@ func eventView(e *corev1.Event) Event {
 	if e.Series != nil && !e.Series.LastObservedTime.IsZero() {
 		last = e.Series.LastObservedTime.Time
 	}
-	return Event{Namespace: e.Namespace, Type: e.Type, Reason: e.Reason, Message: truncateText(e.Message, maxEventMessage),
+	return Event{Namespace: e.Namespace, Type: e.Type, Reason: e.Reason, Message: textutil.CutRunes(e.Message, maxEventMessage),
 		Object: EventObject{Kind: e.InvolvedObject.Kind, Name: e.InvolvedObject.Name}, Count: count, Source: source,
 		FirstSeen: zeroNil(first), LastSeen: zeroNil(last)}
 }

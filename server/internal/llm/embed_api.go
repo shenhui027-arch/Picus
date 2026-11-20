@@ -205,7 +205,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	embedder := NewOpenAIEmbedder(baseURL, model, key, body.Dimensions)
 	vectors, _, err := embedder.Embed(ctx, probes)
 	if err != nil {
-		embeddingProbeFailed(w, err)
+		probeFailed(w, err, "向量模型", "llm.embedding_probe_failed")
 		return
 	}
 	detected := len(vectors[0])
@@ -222,7 +222,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		batchEmbedder = NewOpenAIEmbedder(batchURL, batchModel, batchKey, body.Dimensions)
 		batchVectors, _, err := batchEmbedder.Embed(ctx, probes)
 		if err != nil {
-			embeddingProbeFailed(w, err)
+			probeFailed(w, err, "向量模型", "llm.embedding_probe_failed")
 			return
 		}
 		minCosine := 1.0
@@ -240,7 +240,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	maxInputTokens, measured, source, err := embeddingInputLimit(ctx, embedder, limit)
 	if err != nil {
-		embeddingProbeFailed(w, err)
+		probeFailed(w, err, "向量模型", "llm.embedding_probe_failed")
 		return
 	}
 	body.MaxInputTokens = maxInputTokens
@@ -248,7 +248,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	if batchEmbedder != nil {
 		batchLimit, batchMeasured, batchSource, err := embeddingInputLimit(ctx, batchEmbedder, limit)
 		if err != nil {
-			embeddingProbeFailed(w, err)
+			probeFailed(w, err, "向量模型", "llm.embedding_probe_failed")
 			return
 		}
 		if batchLimit < body.MaxInputTokens {
@@ -357,23 +357,24 @@ func embeddingCosine(a, b []float32) float64 {
 	return dot / math.Sqrt(normA*normB)
 }
 
-func embeddingProbeFailed(w http.ResponseWriter, err error) {
+// probeFailed answers 502 for a probe of the model noun names ("向量模型", "重排模型") that failed, under code.
+func probeFailed(w http.ResponseWriter, err error, noun, code string) {
 	failure := &EmbedError{Kind: EmbedMalformed}
 	if !errors.As(err, &failure) {
 		failure = &EmbedError{Kind: EmbedTimeout}
 	}
-	message := "向量模型返回的数据格式不正确"
+	message := noun + "返回的数据格式不正确"
 	switch failure.Kind {
 	case EmbedUnreachable:
-		message = "连不上向量模型服务，请检查地址和网络"
+		message = "连不上" + noun + "服务，请检查地址和网络"
 	case EmbedTimeout:
-		message = "向量模型试算超时，请稍后重试"
+		message = noun + "试算超时，请稍后重试"
 	case EmbedServer:
-		message = "向量模型服务出错，请稍后重试"
+		message = noun + "服务出错，请稍后重试"
 	case EmbedRateLimited:
-		message = "向量模型服务限流，请稍后重试"
+		message = noun + "服务限流，请稍后重试"
 	case EmbedRejected:
-		message = "向量模型服务拒绝了试算请求，请检查模型名和参数"
+		message = noun + "服务拒绝了试算请求，请检查模型名和参数"
 	}
 	params := map[string]any{"reason": failure.Kind.String(), "status": failure.Status}
 	if failure.Detail != "" {
@@ -382,5 +383,5 @@ func embeddingProbeFailed(w http.ResponseWriter, err error) {
 			params["detail"] = failure.Detail
 		}
 	}
-	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.embedding_probe_failed", message, params)
+	httpapi.WriteErrorParams(w, http.StatusBadGateway, code, message, params)
 }

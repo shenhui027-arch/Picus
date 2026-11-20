@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -228,7 +229,7 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 		if t.verdicts.Off {
 			return result(out, summaryNoData)
 		}
-		return concluded(out, summaryNoData, noDataConclusion("query_promql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Prometheus"),
+		return concluded(out, summaryNoData, noDataConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"),
 			"没有返回任何序列", "可能是指标名或标签不对、这段时间没有采集到，或过滤过严，需要换条件再查。"))
 	}
 	var latestMax *float64
@@ -253,7 +254,7 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
 	}
 	if found, ok := t.steadyRange(query, win, resp.Step, resp.Items, resp.Warnings); ok {
-		return concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), firstNonEmpty(singleLine(resp.Source), "Prometheus"), found))
+		return concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"), found))
 	}
 	return result(out, summary)
 }
@@ -469,7 +470,7 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 			return result(out, summaryNoData)
 		}
 		return concluded(out, summaryNoData, fmt.Sprintf("query_promql：%s 在 %s（%s，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
-			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00"), firstNonEmpty(singleLine(resp.Source), "Prometheus")))
+			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00"), cmp.Or(singleLine(resp.Source), "Prometheus")))
 	}
 	var latestMax *float64
 	for i, it := range resp.Items {

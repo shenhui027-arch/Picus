@@ -86,12 +86,12 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.scope_invalid", "scope 取值不正确")
 		return
 	}
-	page, ok := positiveInt(query.Get("page"), 1)
+	page, ok := httpapi.PositiveInt(query.Get("page"), 1)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.page_invalid", "page 必须是正整数")
 		return
 	}
-	pageSize, ok := positiveInt(query.Get("page_size"), 20)
+	pageSize, ok := httpapi.PositiveInt(query.Get("page_size"), 20)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.page_size_invalid", "page_size 必须是正整数")
 		return
@@ -192,18 +192,5 @@ func (m *Module) writeError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "actions.not_found", "审批单不存在")
-		return 0, false
-	}
-	return id, true
-}
-
-func positiveInt(raw string, fallback int) (int, bool) {
-	if raw == "" {
-		return fallback, true
-	}
-	n, err := strconv.Atoi(raw)
-	return n, err == nil && n > 0
+	return httpapi.PathID(w, r, "id", "actions.not_found", "审批单不存在")
 }

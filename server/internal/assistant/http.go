@@ -22,12 +22,7 @@ const maxTitleLength = 100
 func target(id int64) string { return "assistant_conversation:" + strconv.FormatInt(id, 10) }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.not_found", "会话不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "assistant.not_found", "会话不存在")
 }
 
 // failed answers for err and reports whether there was one.

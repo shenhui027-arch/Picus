@@ -200,12 +200,7 @@ func (s *Service) writeDelivery(w http.ResponseWriter, r *http.Request, status i
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "notify.not_found", "记录不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "notify.not_found", "记录不存在")
 }
 
 // pageParams reads page (default 1) and page_size (default 20, at most 100).

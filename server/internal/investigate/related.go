@@ -19,6 +19,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/textutil"
 )
 
 // Fusion analysis: an investigation is shown every alert that fired around its fault (concurrent
@@ -820,7 +821,7 @@ func fitView(v *concurrentView, scores map[int64]int) {
 }
 
 func alertViewOf(it incidents.ConcurrentItem, loc *time.Location) alertView {
-	a := alertView{ID: it.ID, Title: clip(it.Title, 80), Severity: it.Severity, Status: it.Status,
+	a := alertView{ID: it.ID, Title: textutil.ClipRunes(it.Title, 80), Severity: it.Severity, Status: it.Status,
 		StartedAt: it.EpisodeStart.In(loc).Format(time.RFC3339), Primary: it.Primary,
 		item: it}
 	a.item.EpisodeStart = it.EpisodeStart.In(loc)
@@ -954,7 +955,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		var sourceGroup int64
 		incidentID := e.IncidentID
 		refs, _ := json.Marshal(orEmpty(e.Refs))
-		reason := clip(e.Reason, maxText)
+		reason := textutil.ClipRunes(e.Reason, maxText)
 		switch {
 		case view.GroupID == 0:
 		case inGroup[e.IncidentID] && e.Relation == RelationUnrelated:
@@ -1136,7 +1137,7 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 		}
 		if _, err := tx.Exec(ctx, `UPDATE investigation_related SET decision = $3, decided_by = $4, decided_by_name = $5, decided_at = now()
 			WHERE report_id = $1 AND incident_id = $2`,
-			id, incidentID, decision, user.Username, firstNonEmpty(user.DisplayName, user.Username)); err != nil {
+			id, incidentID, decision, user.Username, cmp.Or(user.DisplayName, user.Username)); err != nil {
 			return err
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "investigation.related_"+action, fmt.Sprintf("investigation:%d incident:%d", id, incidentID))
@@ -1162,15 +1163,6 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // delegateBrief is what each specialist an investigation delegates to is told about the fault group:
 // the members, their objects and how they relate; the judging is left to the coordinator.
 func delegateBrief(d incidentDetail) string {
@@ -1193,7 +1185,7 @@ func delegateBrief(d incidentDetail) string {
 		for _, r := range gm.Reasons {
 			why = append(why, incidents.ReasonText(r))
 		}
-		fmt.Fprintf(&b, "  #%d %s（%s）%s\n", gm.ID, clip(gm.Title, 80), object, strings.Join(why, "；"))
+		fmt.Fprintf(&b, "  #%d %s（%s）%s\n", gm.ID, textutil.ClipRunes(gm.Title, 80), object, strings.Join(why, "；"))
 	}
 	b.WriteString("只需完成委派给你的子任务，不必判断这些事件之间的关系。")
 	return b.String()

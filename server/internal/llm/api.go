@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -592,10 +591,5 @@ func (s *Service) writeProvider(w http.ResponseWriter, r *http.Request, status i
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "llm.not_found", "提供方或模型不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "llm.not_found", "提供方或模型不存在")
 }

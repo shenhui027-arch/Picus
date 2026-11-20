@@ -29,6 +29,7 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/telemetry"
+	"picus/internal/textutil"
 )
 
 const reloadTimeout = 15 * time.Second
@@ -169,7 +170,7 @@ func (s *Service) restore(ctx context.Context, path string, previous []byte, exi
 
 // restoreFailed reports a change that was not saved and could not be fully undone.
 func restoreFailed(cause error, code, text string) error {
-	detail := truncate(cause.Error(), 300)
+	detail := textutil.ClipRunes(cause.Error(), 300)
 	return refuse(http.StatusInternalServerError, code, "规则没有保存（"+detail+"）。"+text, map[string]any{"detail": detail})
 }
 
@@ -205,7 +206,7 @@ func (s *Service) Sync(ctx context.Context) {
 }
 
 func writeFailed(err error) error {
-	detail := truncate(err.Error(), 300)
+	detail := textutil.ClipRunes(err.Error(), 300)
 	return refuse(http.StatusInternalServerError, "write_failed", "写入规则文件失败："+detail, map[string]any{"detail": detail})
 }
 
@@ -293,7 +294,7 @@ func (s *Service) confirmLoaded(ctx context.Context, want int) error {
 }
 
 func reloadFailed(detail string) error {
-	detail = truncate(detail, 300)
+	detail = textutil.ClipRunes(detail, 300)
 	return refuse(http.StatusBadGateway, "reload_failed", "Prometheus 没能加载新的规则："+detail, map[string]any{"detail": detail})
 }
 

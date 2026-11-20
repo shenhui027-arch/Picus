@@ -3,6 +3,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,6 +23,7 @@ import (
 	"picus/internal/gitfetch"
 	"picus/internal/jobs"
 	"picus/internal/secrets"
+	"picus/internal/textutil"
 )
 
 const (
@@ -136,9 +138,9 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	file.Verified, _ = m.attrVerified(file.Verified)
 	sum := sha256.Sum256(data)
 	doc := newDocument{
-		title:  truncateRunes(firstNonEmpty(file.Title, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))), maxTitleRunes),
+		title:  textutil.CutRunes(cmp.Or(file.Title, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))), maxTitleRunes),
 		format: format, path: filePath, body: file.Body, original: data, sha256: hex.EncodeToString(sum[:]),
-		source: defaults.source, owner: firstNonEmpty(file.Owner, defaults.owner),
+		source: defaults.source, owner: cmp.Or(file.Owner, defaults.owner),
 		service: file.Service, environment: file.Environment,
 		importedBy: importedBy, updatedAt: m.now(),
 	}
@@ -175,15 +177,6 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	doc.chunks = finishChunks(doc.title, doc.chunks)
 	doc.links = documentLinks(filePath, file.Links)
 	return doc, nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // importResult is one file's outcome in an import response.

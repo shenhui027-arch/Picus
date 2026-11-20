@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -317,4 +318,23 @@ func WriteErrorParams(w http.ResponseWriter, status int, code, message string, p
 // translates it; the message is the fallback shown as is.
 func WriteErrorCode(w http.ResponseWriter, status int, code, message string) {
 	WriteJSON(w, status, map[string]string{"error": message, "code": code})
+}
+
+// PathID reads the path value name as a positive id; anything else names nothing and answers 404 with code and message.
+func PathID(w http.ResponseWriter, r *http.Request, name, code, message string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err != nil || id <= 0 {
+		WriteErrorCode(w, http.StatusNotFound, code, message)
+		return 0, false
+	}
+	return id, true
+}
+
+// PositiveInt parses a query value that must be a positive integer; empty means fallback.
+func PositiveInt(raw string, fallback int) (int, bool) {
+	if raw == "" {
+		return fallback, true
+	}
+	n, err := strconv.Atoi(raw)
+	return n, err == nil && n > 0
 }

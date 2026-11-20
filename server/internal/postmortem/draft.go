@@ -17,6 +17,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/investigate"
 	"picus/internal/llm"
+	"picus/internal/textutil"
 )
 
 const (
@@ -53,7 +54,7 @@ const draftSchema = `{
 // the tags and cannot run past the line.
 func plain(s string, limit int) string {
 	s = strings.NewReplacer("<材料>", "", "</材料>", "").Replace(strings.Join(strings.Fields(s), " "))
-	return clip(s, limit)
+	return textutil.CutRunes(s, limit)
 }
 
 // draftMessage is the user message of a draft: the incident as the system knows it, all of it data.
@@ -165,9 +166,9 @@ func (m *Module) ask(ctx context.Context, message string) (draftResult, llm.Mode
 			break
 		}
 		out := draftResult{
-			Summary:   clip(strings.TrimSpace(args.Summary), maxSummaryRunes),
-			RootCause: clip(strings.TrimSpace(args.RootCause), maxLongRunes),
-			Lessons:   clip(strings.TrimSpace(args.Lessons), maxLongRunes),
+			Summary:   textutil.CutRunes(strings.TrimSpace(args.Summary), maxSummaryRunes),
+			RootCause: textutil.CutRunes(strings.TrimSpace(args.RootCause), maxLongRunes),
+			Lessons:   textutil.CutRunes(strings.TrimSpace(args.Lessons), maxLongRunes),
 		}
 		if out.Summary != "" || out.RootCause != "" || out.Lessons != "" {
 			return out, model, nil

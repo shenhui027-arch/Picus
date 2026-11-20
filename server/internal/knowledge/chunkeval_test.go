@@ -16,6 +16,7 @@ package knowledge
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -33,6 +34,8 @@ import (
 	"github.com/yuin/goldmark/ast"
 	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
+
+	"picus/internal/textutil"
 )
 
 const (
@@ -134,7 +137,7 @@ func TestChunkIntegrity(t *testing.T) {
 		for i, c := range parsed.Chunks {
 			chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
 		}
-		title := firstNonEmpty(parsed.Title, filepath.Base(file))
+		title := cmp.Or(parsed.Title, filepath.Base(file))
 		// As an import stores them: heading paths set, empty parent headings dropped.
 		chunks = finishChunks(title, chunks)
 		measureChunks(g, title, chunks, tokenizer)
@@ -707,7 +710,7 @@ func markdownSections(body string) []ceSection {
 		if h, ok := n.(*ast.Heading); ok {
 			flush()
 			idx++
-			cur, parts = ceSection{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, idx: idx}, nil
+			cur, parts = ceSection{heading: textutil.CutRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, idx: idx}, nil
 			continue
 		}
 		if t := strings.TrimSpace(blockText(n, src)); t != "" {
