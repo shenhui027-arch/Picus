@@ -266,3 +266,124 @@ func TestCutOffBatchRunsNothing(t *testing.T) {
 		t.Fatal("a call of a cut-off turn ran")
 	}
 }
+
+func TestTurnStateSetsRunBeforeNeeds(t *testing.T) {
+	e := newEngine(t)
+	e.SetToolConcurrency(4)
+	const used = "技能已调用"
+	check := func(t *testing.T, names ...string) {
+		t.Helper()
+		var mu sync.Mutex
+		var loaded bool
+		load := Tool{
+			Name: "load", Description: "load state", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer",
+			ReadOnly: true, TurnState: TurnStateSets,
+			Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+				time.Sleep(30 * time.Millisecond)
+				mu.Lock()
+				loaded = true
+				mu.Unlock()
+				return ToolResult{Content: "已加载"}, nil
+			},
+		}
+		useSkill := Tool{
+			Name: "use", Description: "use loaded state", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer",
+			ReadOnly: true, TurnState: TurnStateNeeds,
+			Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if !loaded {
+					return ToolResult{}, &UserError{Message: "先加载"}
+				}
+				return ToolResult{Content: used}, nil
+			},
+		}
+		calls := callsOf(names...)
+		model := script(use("", calls...), say("好"))
+		res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{load, useSkill}})
+		if res.Status != StatusCompleted {
+			t.Fatalf("calls %v: status %s", names, res.Status)
+		}
+		uses := 0
+		for _, s := range steps(t, e, res.RunID) {
+			if s.Kind == StepTool && s.Name == "use" {
+				uses++
+				if s.Status != StepOK {
+					t.Fatalf("calls %v: step %s: %s %q", names, s.Ref, s.Status, s.Error)
+				}
+			}
+		}
+		if uses != len(calls)-1 {
+			t.Fatalf("calls %v: got %d use steps, want %d", names, uses, len(calls)-1)
+		}
+		replies := toolMessages(model.request(t, 1))
+		if len(replies) != len(calls) {
+			t.Fatalf("calls %v: replies %+v", names, replies)
+		}
+		for i, call := range calls {
+			reply := replies[i]
+			if call.Name == "use" && (reply.ToolCallID != call.ID || reply.IsError || !strings.Contains(reply.Text, used)) {
+				t.Fatalf("calls %v: reply %d: %+v", names, i, reply)
+			}
+		}
+	}
+	// The delayed load must still finish before use, including under -race and repeated -count runs.
+	for range 50 {
+		check(t, "load", "use")
+	}
+	check(t, "use", "load")
+
+	t.Run("waiting needs leave slots available", func(t *testing.T) {
+		e.SetToolConcurrency(2)
+		check(t, "use", "use", "use", "load")
+	})
+}
+
+func TestIndependentReadersDoNotWaitForSets(t *testing.T) {
+	e := newEngine(t)
+	e.SetToolConcurrency(4)
+	var g gauge
+	var mu sync.Mutex
+	var loadEnded, useStarted time.Time
+	const used = "技能已调用"
+	load := reader("load", &g, 200*time.Millisecond, "已加载")
+	load.TurnState = TurnStateSets
+	runLoad := load.Run
+	load.Run = func(ctx context.Context, user auth.User, args json.RawMessage) (ToolResult, error) {
+		result, err := runLoad(ctx, user, args)
+		mu.Lock()
+		loadEnded = time.Now()
+		mu.Unlock()
+		return result, err
+	}
+	useSkill := Tool{
+		Name: "use", Description: "use loaded state", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer",
+		ReadOnly: true, TurnState: TurnStateNeeds,
+		Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+			started := time.Now()
+			mu.Lock()
+			useStarted = started
+			mu.Unlock()
+			return ToolResult{Content: used}, nil
+		},
+	}
+	model := script(use("", callsOf("load", "r1", "r2", "use")...), say("好"))
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{
+		load, reader("r1", &g, 100*time.Millisecond, "1"), reader("r2", &g, 100*time.Millisecond, "2"), useSkill,
+	}})
+	if res.Status != StatusCompleted {
+		t.Fatalf("status %s", res.Status)
+	}
+	if most := g.most.Load(); most < 3 {
+		t.Fatalf("%d calls at once, want load and both readers", most)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if loadEnded.IsZero() || !loadEnded.Before(useStarted) {
+		t.Fatalf("load ended at %v, use started at %v", loadEnded, useStarted)
+	}
+	replies := toolMessages(model.request(t, 1))
+	if len(replies) != 4 || replies[3].IsError || !strings.Contains(replies[3].Text, used) {
+		t.Fatalf("replies %+v", replies)
+	}
+}

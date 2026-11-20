@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -797,6 +798,7 @@ func (r *run) concurrent(l *loop, calls []llm.ToolCall) bool {
 // concurrent, and each step is closed (and announced) as its call finishes. A call that fails, times
 // out or panics fails alone; when the run is cancelled or out of time every call still running is
 // told through its context. stop is the first, in the order of the calls, that ends the run.
+// Calls that need turn state wait for every call that sets it before taking a slot.
 func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, dones []*result, stop *outcome) {
 	replies, dones = make([]llm.Message, len(calls)), make([]*result, len(calls))
 	var ready []*pending
@@ -818,6 +820,27 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 		ready = append(ready, p)
 	}
 
+	var setCount int
+	var hasNeeds bool
+	for _, p := range ready {
+		switch p.tool.TurnState {
+		case TurnStateSets:
+			setCount++
+		case TurnStateNeeds:
+			hasNeeds = true
+		}
+	}
+	var setsDone chan struct{}
+	var sets sync.WaitGroup
+	if setCount > 0 && hasNeeds {
+		setsDone = make(chan struct{})
+		sets.Add(setCount)
+		go func() {
+			sets.Wait()
+			close(setsDone)
+		}()
+	}
+
 	type ran struct {
 		p               *pending
 		res             ToolResult
@@ -830,6 +853,14 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 	slots := make(chan struct{}, r.e.concurrency)
 	for _, p := range ready {
 		go func() {
+			if setsDone != nil {
+				switch p.tool.TurnState {
+				case TurnStateSets:
+					defer sets.Done()
+				case TurnStateNeeds:
+					<-setsDone
+				}
+			}
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			started := time.Now()
