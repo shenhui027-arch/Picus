@@ -40,8 +40,11 @@ type Dialect struct {
 }
 
 type DialectSeries struct {
-	Name    string `yaml:"name"`    // 规范指标名（不含现场前缀）
-	Meaning string `yaml:"meaning"` // 中文含义
+	Name string `yaml:"name"` // 规范指标名（不含现场前缀）
+
+	// Meaning 是供模型和日志使用的中文含义。内置项的界面文案来自
+	// web/src/locales/<语言>/telemetry.json 中的 meaning.<规范指标名>，现场补充项直接显示此处的文字。
+	Meaning string `yaml:"meaning"`
 }
 
 // LabelRole 解析一个角色：

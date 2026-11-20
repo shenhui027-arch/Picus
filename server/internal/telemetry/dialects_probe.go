@@ -307,7 +307,10 @@ func (d *dialectCatalog) deriveObjectCaps(kind string, observed map[string]*seri
 		if !own && !borrowed {
 			continue
 		}
-		series := SeriesCaps{Name: metric.actual, Schema: schema, Meaning: metric.series.Meaning, MeaningKey: name}
+		series := SeriesCaps{Name: metric.actual, Schema: schema, Meaning: metric.series.Meaning}
+		if d.builtin[name] {
+			series.MeaningKey = name
+		}
 		if observation != nil {
 			series.Present, series.Labels = true, observation.labels
 			when := metric.owner.AvailableWhen

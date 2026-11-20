@@ -154,7 +154,21 @@
     "server_stopped": "平台停止服务，请稍后再试",
     "not_requester": "只有申请人本人能使用这个时间窗",
     "recording_damaged": "录制文件不完整，无法回放",
-    "recording_incomplete": "回放没有读完整，请重试"
+    "recording_incomplete": "回放没有读完整，请重试",
+    "transfer_disabled": "这台机器没有开放文件传输",
+    "transfer_not_approved": "这个时间窗没有批准这个方向的传输",
+    "transfer_length_required": "上传必须带文件大小",
+    "transfer_cancelled": "传输已取消",
+    "transfer_request_not_sent_timeout": "文件请求未发送，等待超时",
+    "transfer_request_not_sent_cancelled": "文件请求未发送，操作已取消",
+    "transfer_corrupt": "校验不一致，文件可能已损坏",
+    "transfer_uncertain": "没等到机器的结果，文件可能已写入",
+    "transfer_device_offline": "设备离线",
+    "transfer_edge_disconnected": "传输中设备连接中断",
+    "transfer_no_answer": "设备没有响应",
+    "transfer_edge_error": "文件传输未完成，设备侧出错",
+    "transfer_edge_outdated": "Edge 版本过旧，不支持文件操作",
+    "transfer_server_outdated": "平台版本过旧"
   },
   "actions": {
     "terminal_not_requester": "只有申请人本人能打开这个终端"

@@ -154,7 +154,21 @@
     "server_stopped": "Picus stopped; try again shortly",
     "not_requester": "Only the requester can use this window",
     "recording_damaged": "The recording is incomplete and cannot be played",
-    "recording_incomplete": "The replay was cut short; try again"
+    "recording_incomplete": "The replay was cut short; try again",
+    "transfer_disabled": "This machine has not enabled file transfer",
+    "transfer_not_approved": "This window was not approved for this direction of transfer",
+    "transfer_length_required": "An upload must carry its file size",
+    "transfer_cancelled": "The transfer was canceled",
+    "transfer_request_not_sent_timeout": "The file request was not sent; waiting timed out",
+    "transfer_request_not_sent_cancelled": "The file request was not sent; the operation was canceled",
+    "transfer_corrupt": "Checksum mismatch; the file may be damaged",
+    "transfer_uncertain": "No result from the machine; the file may have been written",
+    "transfer_device_offline": "The device is offline",
+    "transfer_edge_disconnected": "The device disconnected during the transfer",
+    "transfer_no_answer": "The device did not answer",
+    "transfer_edge_error": "The transfer did not finish because of an error on the device side",
+    "transfer_edge_outdated": "The Edge is too old for file operations",
+    "transfer_server_outdated": "The platform is too old"
   },
   "actions": {
     "terminal_not_requester": "Only the requester can open this terminal"

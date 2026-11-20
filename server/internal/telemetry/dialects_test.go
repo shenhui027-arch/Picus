@@ -23,6 +23,21 @@ func readBuiltinDialects(t *testing.T) []catalog.File[Dialect] {
 	return files
 }
 
+func TestMeaningKeys(t *testing.T) {
+	keys := MeaningKeys()
+	if len(keys) == 0 || !slices.IsSorted(keys) || !slices.Contains(keys, "node_load1") {
+		t.Fatalf("expected sorted meaning keys including node_load1, got %v", keys)
+	}
+	for i, key := range keys {
+		if strings.ContainsAny(key, ".:") {
+			t.Errorf("meaning key %q contains an i18next separator", key)
+		}
+		if i > 0 && key == keys[i-1] {
+			t.Errorf("duplicate meaning key %q", key)
+		}
+	}
+}
+
 func TestDialectSamples(t *testing.T) {
 	type sampleCase struct {
 		kind string
@@ -159,6 +174,8 @@ func TestSiteDialects(t *testing.T) {
 `,
 		"20-local.yaml": `- dialect: node_exporter
   metric_prefix: site_
+  series:
+    - {name: node_site_cpu_usage, meaning: Site CPU usage}
 - dialect: cadvisor
   capabilities:
     - id: cpu
@@ -174,6 +191,7 @@ func TestSiteDialects(t *testing.T) {
 `,
 	})
 	builtin := activeDialects.Load()
+	builtinKeys := MeaningKeys()
 	activate, err := buildDialects(root)
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +202,9 @@ func TestSiteDialects(t *testing.T) {
 	t.Cleanup(func() { activeDialects.Store(builtin) })
 	activate()
 	dir := activeDialects.Load()
+	if got := MeaningKeys(); !slices.Equal(got, builtinKeys) {
+		t.Errorf("site catalog changed meaning keys: %v", got)
+	}
 
 	scenario := probeScenario{
 		present: []string{"site_node_cpu_seconds_total", "system_cpu_time_seconds_total", "container_cpu_usage_seconds_total", "categraf_cpu_usage"},
@@ -211,9 +232,11 @@ func TestSiteDialects(t *testing.T) {
 	if !slices.ContainsFunc(host.Series, func(s SeriesCaps) bool {
 		return s.Present && s.Name == "site_node_cpu_seconds_total" && s.MeaningKey == "node_cpu_seconds_total"
 	}) || !slices.ContainsFunc(host.Series, func(s SeriesCaps) bool {
-		return s.Present && s.Name == "categraf_cpu_usage" && s.Schema == "categraf_host"
+		return s.Present && s.Name == "categraf_cpu_usage" && s.Schema == "categraf_host" && s.MeaningKey == "" && s.Meaning != ""
+	}) || !slices.ContainsFunc(host.Series, func(s SeriesCaps) bool {
+		return s.Name == "site_node_site_cpu_usage" && s.MeaningKey == "" && s.Meaning == "Site CPU usage"
 	}) {
-		t.Fatalf("missing prefixed or new series: %+v", host.Series)
+		t.Fatalf("unexpected prefixed or site series: %+v", host.Series)
 	}
 	if !slices.Equal(HostSeriesPatterns(), []string{"site_node_*", "system_*", "categraf_cpu_*"}) {
 		t.Errorf("host series patterns = %v", HostSeriesPatterns())

@@ -2,9 +2,12 @@
 # 一个文件可以写一项（映射）或多项（序列）。按文件名排序加载，后加载的覆盖先加载的。
 # 已有口径只能设置 metric_prefix、追加 series、按 id 覆盖已有能力的 query 或 requires。
 # 查询写规范指标名，程序会自动加上所属口径的前缀。
+# 追加的 series 要写 meaning，界面原样显示；内置指标的含义按界面语言显示，现场追加的不翻译。
 #
 # - dialect: node_exporter
 #   metric_prefix: "site_"
+#   series:
+#     - {name: node_hwmon_temp_celsius, meaning: '硬件传感器温度'}
 # - dialect: cadvisor
 #   capabilities:
 #     - id: cpu

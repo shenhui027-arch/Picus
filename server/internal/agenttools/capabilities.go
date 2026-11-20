@@ -49,8 +49,8 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 			if caps.Error != "" {
 				out.Conclusions = append(out.Conclusions, "指标能力探测失败："+caps.Error)
 			}
-			if caps.DevicesError != "" {
-				out.Conclusions = append(out.Conclusions, caps.DevicesError)
+			if caps.DevicesErrorCode != "" {
+				out.Conclusions = append(out.Conclusions, telemetry.CapabilityText(caps.DevicesErrorCode, nil))
 			}
 			objectNames := map[string]string{
 				telemetry.ObjectHost: "主机", telemetry.ObjectContainer: "容器",
@@ -80,7 +80,7 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 				}
 			}
 
-			if device := strings.TrimSpace(args.Device); device != "" && caps.DevicesError == "" {
+			if device := strings.TrimSpace(args.Device); device != "" && caps.DevicesErrorCode == "" {
 				id, idErr := strconv.ParseInt(device, 10, 64)
 				var byName *telemetry.HostBinding
 				nameMatches := 0

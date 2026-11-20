@@ -10,3 +10,13 @@ func TestMetricCapabilitiesDescription(t *testing.T) {
 		t.Errorf("description = %q\nwant %q", got, want)
 	}
 }
+
+func TestMetricCapabilitiesReportsUnavailableDevices(t *testing.T) {
+	f := newFake(map[string]reply{
+		"GET /api/v1/telemetry/capabilities": ok(`{"source":"prom","devices_error_code":"telemetry.capabilities_devices_unavailable","objects":[],"hosts":[]}`),
+	})
+	_, out := mustRun(t, f, "get_metric_capabilities", `{"device":"web-1"}`)
+	if got := asList(t, out["conclusions"]); len(got) != 1 || got[0] != "读取设备列表失败" {
+		t.Errorf("conclusions = %v, want [读取设备列表失败]", got)
+	}
+}

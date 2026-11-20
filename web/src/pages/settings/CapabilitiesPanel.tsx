@@ -5,6 +5,7 @@ import { formatRecent } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Badge, Button, EmptyState, IconButton, Panel, Spinner, StatusPill, toast, Tooltip, type Tone } from '../../ui';
 import { useCapabilities, useRefreshCapabilities, useSources, type Capabilities, type ObjectCaps } from './api';
+import { seriesMeaning } from './meaning';
 
 const statusTone: Record<ObjectCaps['status'], Tone> = { available: 'ok', absent: 'neutral', failed: 'bad' };
 
@@ -13,7 +14,8 @@ const namedDevices = 10;
 
 /** Settings → data sources: which hosts, containers, pods and processes the metrics source can show. */
 export function CapabilitiesPanel() {
-  const { t } = useTranslation('datasources');
+  // telemetry too: the probe's errors are its codes, worded in its namespace.
+  const { t } = useTranslation(['datasources', 'telemetry']);
   const system = useSystemInfo();
   // Only a Prometheus or Grafana change makes the server probe again.
   const changedAt = useSources().data?.items
@@ -49,8 +51,8 @@ export function CapabilitiesPanel() {
       )}
       {data && (
         <div key={data.probed_at} className="page-enter flex flex-col gap-3 p-4">
-          {data.error && <p role="alert" className="text-[13px] text-bad-text">{data.error}</p>}
-          {data.devices_error && <p className="text-[13px] text-warn">{data.devices_error}</p>}
+          {data.error && <p role="alert" className="text-[13px] text-bad-text">{errorText(data.error_code, data.error_params, data.error)}</p>}
+          {data.devices_error_code && <p className="text-[13px] text-warn">{errorText(data.devices_error_code, null, data.devices_error_code)}</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             {data.objects.map(object => <ObjectCard key={object.object} object={object} caps={data} />)}
           </div>
@@ -63,6 +65,7 @@ export function CapabilitiesPanel() {
 function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }) {
   // telemetry too: a reason is one of its error codes, worded in its namespace.
   const { t } = useTranslation(['datasources', 'telemetry']);
+  const { t: tTelemetry } = useTranslation('telemetry');
   const present = object.series.filter(series => series.present);
   const missing = object.series.filter(series => !series.present);
   const bound = caps.hosts.filter(host => host.state === 'bound');
@@ -88,14 +91,14 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
       {present.length > 0 && (
         <ul className="flex flex-wrap gap-1">
           {present.map(series => (
-            <li key={series.name} title={series.meaning} className="min-w-0 max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11px] leading-5 text-code-fg">
+            <li key={series.name} title={seriesMeaning(series, tTelemetry)} className="min-w-0 max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11px] leading-5 text-code-fg">
               {series.name}
             </li>
           ))}
         </ul>
       )}
       {missing.length > 0 && (
-        <Tooltip content={<ul className="flex flex-col gap-0.5">{missing.map(series => <li key={series.name}><span className="font-mono">{series.name}</span> {series.meaning}</li>)}</ul>}>
+        <Tooltip content={<ul className="flex flex-col gap-0.5">{missing.map(series => <li key={series.name}><span className="font-mono">{series.name}</span> {seriesMeaning(series, tTelemetry)}</li>)}</ul>}>
           <span tabIndex={0} className="w-fit text-xs text-dim">{t(present.length ? 'caps.missing' : 'caps.checked', { count: missing.length })}</span>
         </Tooltip>
       )}
