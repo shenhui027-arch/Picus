@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { CatalogAction } from '../actions/api';
+import type { Coded } from '../../lib/coded';
 
 export type TriggerType = 'manual' | 'incident' | 'schedule';
 export type IncidentEvent = 'created' | 'reopened' | 'resolved';
@@ -135,7 +136,9 @@ export interface Schema {
 
 export interface Tool { name: string; description: string; schema: Schema }
 export interface Channel { id: number; name: string; kind: string; enabled: boolean }
-export interface Catalog { tools: Tool[]; actions: CatalogAction[]; channels: Channel[] }
+/** What a skill asks for that a workflow step cannot give it (skills.Gap), worded from "skillGap.<code>". */
+export type SkillGap = Coded;
+export interface Catalog { tools: Tool[]; actions: CatalogAction[]; channels: Channel[]; skill_gaps?: Record<string, SkillGap[]> }
 
 /** One thing wrong with a definition; `step` '' is the trigger or the graph as a whole. */
 export interface Issue { step: string; field?: string; code: string }

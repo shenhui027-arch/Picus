@@ -187,27 +187,7 @@ func loadSkill(ctx context.Context, c catalog, states map[string]state, readTool
 		return agent.ToolResult{}, notAvailable(c, states, strings.TrimSpace(args.Name), folded, found)
 	}
 	if args.File != nil {
-		file := path.Clean(*args.File)
-		if len(e.Files) == 0 {
-			return agent.ToolResult{}, &agent.UserError{Message: "这个技能没有附带文件。"}
-		}
-		if !slices.Contains(e.Files, file) {
-			return agent.ToolResult{}, &agent.UserError{Message: "找不到这个附带文件。可用文件有：" + strings.Join(e.Files, "、") + "。"}
-		}
-		content, err := readAttachment(e.path, file, maxReadBytes)
-		if err != nil {
-			return agent.ToolResult{}, err
-		}
-		if len(content) > maxReadBytes {
-			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("技能附带文件不能超过 %d KB。", maxReadBytes>>10)}
-		}
-		if !utf8.Valid(content) {
-			return agent.ToolResult{}, &agent.UserError{Message: "技能附带文件不是 UTF-8 文本。"}
-		}
-		return agent.ToolResult{
-			Content: fmt.Sprintf("技能：%s\n文件：%s\n\n%s", name, file, content),
-			Summary: "读取技能文件：" + file,
-		}, nil
+		return readSkillFile(e, *args.File)
 	}
 	var enabledTools []declaredTool
 	if showTools && len(e.Tools) != 0 {
@@ -232,7 +212,46 @@ func loadSkill(ctx context.Context, c catalog, states map[string]state, readTool
 	return agent.ToolResult{Content: renderForModel(e, enabledTools), Summary: "加载技能：" + name}, nil
 }
 
+func readSkillFile(e entry, file string) (agent.ToolResult, error) {
+	file = path.Clean(file)
+	if len(e.Files) == 0 {
+		return agent.ToolResult{}, &agent.UserError{Message: "这个技能没有附带文件。"}
+	}
+	if !slices.Contains(e.Files, file) {
+		return agent.ToolResult{}, &agent.UserError{Message: "找不到这个附带文件。可用文件有：" + strings.Join(e.Files, "、") + "。"}
+	}
+	content, err := readAttachment(e.path, file, maxReadBytes)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	if len(content) > maxReadBytes {
+		return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("技能附带文件不能超过 %d KB。", maxReadBytes>>10)}
+	}
+	if !utf8.Valid(content) {
+		return agent.ToolResult{}, &agent.UserError{Message: "技能附带文件不是 UTF-8 文本。"}
+	}
+	return agent.ToolResult{
+		Content: fmt.Sprintf("技能：%s\n文件：%s\n\n%s", e.Meta.Name, file, content),
+		Summary: "读取技能文件：" + file,
+	}, nil
+}
+
 func renderForModel(e entry, tools []declaredTool) string {
+	return renderSkillForModel(e, skillRenderOptions{
+		suggestedTools: e.Meta.Tools(),
+		attachmentHint: "需要时用 load_skill 的 file 参数读取",
+		ownTools:       tools,
+	})
+}
+
+type skillRenderOptions struct {
+	suggestedTools []string
+	attachmentHint string
+	ownTools       []declaredTool
+	downgrade      string
+}
+
+func renderSkillForModel(e entry, options skillRenderOptions) string {
 	var out strings.Builder
 	name := e.Meta.Name
 	fmt.Fprintf(&out, "技能：%s", name)
@@ -240,17 +259,20 @@ func renderForModel(e entry, tools []declaredTool) string {
 		fmt.Fprintf(&out, "（%s）", title)
 	}
 	fmt.Fprintf(&out, "\n说明：%s\n", e.Meta.Description)
-	if tools := e.Meta.Tools(); len(tools) > 0 {
+	if tools := options.suggestedTools; len(tools) > 0 {
 		fmt.Fprintf(&out, "建议使用的工具：%s（只是建议，实际可用的工具以本次运行的工具表为准）\n", strings.Join(tools, "、"))
 	}
 	if len(e.Files) > 0 {
-		fmt.Fprintf(&out, "附带文件：%s（需要时用 load_skill 的 file 参数读取）\n", strings.Join(e.Files, "、"))
+		fmt.Fprintf(&out, "附带文件：%s（%s）\n", strings.Join(e.Files, "、"), options.attachmentHint)
 	}
-	if len(tools) > 0 {
+	if tools := options.ownTools; len(tools) > 0 {
 		out.WriteString("自带工具（只读，在目标主机上执行；用 run_skill_tool 调用，skill 填本技能名）：\n")
 		for _, t := range tools {
 			fmt.Fprintf(&out, "- %s：%s\n  %s\n", t.Name, oneLine(t.Description), toolParamLine(t.Params))
 		}
+	}
+	if options.downgrade != "" {
+		out.WriteString(options.downgrade + "\n")
 	}
 	out.WriteString("\n")
 	out.WriteString(e.Body)

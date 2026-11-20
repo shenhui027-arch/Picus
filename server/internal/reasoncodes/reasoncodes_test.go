@@ -13,6 +13,7 @@ import (
 	"picus/internal/alertrules"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
+	"picus/internal/skills"
 	"picus/internal/telemetry"
 
 	// Modules that register lines of their own on the incident timeline.
@@ -60,6 +61,7 @@ func codes() map[string]map[string][]string {
 			"errors":            capabilities,
 			"meaning":           telemetry.MeaningKeys(),
 		},
+		"workflows": {"skillGap": skills.WorkflowGapCodes()},
 	}
 }
 

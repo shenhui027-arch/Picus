@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +27,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/jobs"
 	"picus/internal/llm"
+	"picus/internal/skills"
 )
 
 // Tests for the security review revision: who may approve, enabling, size limits, cancelling,
@@ -592,6 +595,20 @@ func (f *fakeRunner) Run(_ context.Context, req agent.Request) (agent.Result, er
 	return agent.Result{RunID: 1, Status: agent.StatusCompleted, Text: "done"}, nil
 }
 
+type fakeSkills struct {
+	skill skills.WorkflowSkill
+	gaps  map[string][]skills.Gap
+	err   error
+}
+
+func (f fakeSkills) ForWorkflow(context.Context, string, func(string) bool) (skills.WorkflowSkill, error) {
+	return f.skill, f.err
+}
+
+func (f fakeSkills) WorkflowGaps(context.Context, func(string) bool) (map[string][]skills.Gap, error) {
+	return f.gaps, f.err
+}
+
 func TestAIPromptWrapsReferencesAsData(t *testing.T) {
 	aiStep := func(timeout int) Definition {
 		return Definition{
@@ -638,11 +655,10 @@ func TestAIPromptWrapsReferencesAsData(t *testing.T) {
 // The text of the skill an AI step loads is masked before it joins the instructions.
 func TestAISkillTextIsRedacted(t *testing.T) {
 	runner := &fakeRunner{}
-	loadSkill := agent.Tool{Name: "load_skill", MinRole: "viewer", Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
-		return agent.ToolResult{Content: "connect with password=hunter2"}, nil
-	}}
 	e := newEnvWith(t, func(_ *env, d *Deps) {
-		d.Models, d.Runner, d.Skills = fakeModels{}, runner, agent.Static{loadSkill}
+		d.Models, d.Runner, d.Skills = fakeModels{}, runner, fakeSkills{
+			skill: skills.WorkflowSkill{Text: "connect with password=hunter2"},
+		}
 	})
 	w := e.create(Definition{
 		Trigger: Trigger{Type: TriggerManual},
@@ -676,5 +692,68 @@ func TestSaveRefusesAStaleBase(t *testing.T) {
 	}
 	if _, err := e.m.save(ctx, adminUser, w.ID, "mine", "", def, nil, 0, nil); requestCode(err) != "edit_revision_required" {
 		t.Fatalf("no base: %v", err)
+	}
+}
+
+func TestAISkillToolsAndGaps(t *testing.T) {
+	const name = "db"
+	gaps := []skills.Gap{
+		{Code: skills.GapSkillTools, Params: map[string]any{"skill": name, "tools": []string{"info"}}},
+	}
+	source := fakeSkills{
+		skill: skills.WorkflowSkill{
+			Text:  "技能正文",
+			Tools: []agent.Tool{{Name: "read_skill_file", MinRole: "viewer", ReadOnly: true}},
+			Gaps:  gaps,
+		},
+		gaps: map[string][]skills.Gap{name: gaps},
+	}
+	runner := &fakeRunner{}
+	builtin := []agent.Tool{{Name: "get_stat", MinRole: "viewer"}, {Name: "admin_only", MinRole: "admin"}, {Name: "spare"}}
+	m := &Module{deps: Deps{Models: fakeModels{}, Runner: runner, Skills: source, Tools: builtin[:2]}}
+	if !m.callable("get_stat") || m.callable("admin_only") || m.callable("missing") {
+		t.Fatal("callable does not match the workflow viewer's built-in tools")
+	}
+	ctx := context.Background()
+	cfg := AIConfig{Prompt: "x", Skill: name}
+	o := m.runAI(ctx, cfg, time.Minute)
+	if o.status != StepSucceeded || len(runner.reqs) != 1 {
+		t.Fatalf("outcome = %+v, agent runs = %d", o, len(runner.reqs))
+	}
+	var names []string
+	for _, tool := range runner.reqs[0].Tools {
+		names = append(names, tool.Name)
+	}
+	if want := []string{"get_stat", "admin_only", "read_skill_file"}; !slices.Equal(names, want) {
+		t.Errorf("agent tools = %v, want %v", names, want)
+	}
+	if builtin[2].Name != "spare" {
+		t.Errorf("agent tools overwrote the built-in tools' backing array: %+v", builtin)
+	}
+	if got := o.output.(map[string]any)["skill_gaps"]; !reflect.DeepEqual(got, gaps) {
+		t.Errorf("step skill_gaps = %+v, want %+v", got, gaps)
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/workflows/catalog", nil)
+	m.catalogHTTP(rec, req, workflowUser)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("catalog status = %d: %s", rec.Code, rec.Body)
+	}
+	var catalog struct {
+		SkillGaps json.RawMessage `json:"skill_gaps"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(source.gaps)
+	if string(catalog.SkillGaps) != string(want) {
+		t.Errorf("catalog skill_gaps = %s, want %s", catalog.SkillGaps, want)
+	}
+
+	m.deps.Skills = fakeSkills{err: skills.ErrUnavailable}
+	o = m.runAI(ctx, cfg, time.Minute)
+	if o.status != StepFailed || o.reasonCode != "skill_unavailable" || o.reasonParams["skill"] != name || len(runner.reqs) != 1 {
+		t.Errorf("unavailable skill outcome = %+v, agent runs = %d", o, len(runner.reqs))
 	}
 }
