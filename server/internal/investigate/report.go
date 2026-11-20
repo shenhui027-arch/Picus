@@ -1399,7 +1399,9 @@ func agreementOf(conclusion, candidate string, candidates []string) string {
 // standing on its own, so TYPE1 or PE12 is no reference.
 var refMention = regexp.MustCompile(`E[0-9]+`)
 
-// refutes reports whether text cites an observation of the candidate object in its fault window.
+// refutes reports whether text cites an observation of the candidate object. It follows reused
+// steps and result pages to the original call. If the candidate has a fault window, only a
+// recorded range that overlaps it qualifies; an unknown span or an instant cannot refute it.
 func refutes(text string, object string, window *[2]time.Time, byRef map[string]agent.Step) bool {
 	object = strings.ToLower(strings.TrimSpace(object))
 	if object == "" {
@@ -1431,29 +1433,11 @@ func refutes(text string, object string, window *[2]time.Time, byRef map[string]
 		if window == nil {
 			return true
 		}
-		var args struct {
-			Start           string `json:"start"`
-			End             string `json:"end"`
-			LookbackMinutes *int   `json:"lookback_minutes"`
+		span := source.Span
+		if span == nil || span.Instant() || span.End.Before(span.Start) {
+			continue
 		}
-		_ = json.Unmarshal(source.Arguments, &args)
-		start, end := windowTime(args.Start), windowTime(args.End)
-		if args.End == "" && !source.StartedAt.IsZero() {
-			end = &source.StartedAt
-		}
-		if start == nil || end == nil {
-			if source.StartedAt.IsZero() {
-				return true
-			}
-			// A 60-minute lookback is a conservative estimate for the query tools' defaults.
-			minutes := 60
-			if args.LookbackMinutes != nil {
-				minutes = *args.LookbackMinutes
-			}
-			from := source.StartedAt.Add(-time.Duration(minutes) * time.Minute)
-			start, end = &from, &source.StartedAt
-		}
-		if !end.Before(*start) && !start.After(window[1]) && !end.Before(window[0]) {
+		if !span.Start.After(window[1]) && !span.End.Before(window[0]) {
 			return true
 		}
 	}

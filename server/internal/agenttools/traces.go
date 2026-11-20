@@ -146,10 +146,10 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内没有符合条件的调用链。可能是这段时间没有这样的请求，或服务没有上报调用链；这里无法区分。"
 		if t.verdicts.Off {
-			return result(out, summaryNoTraces)
+			return win.withSpan(result(out, summaryNoTraces))
 		}
-		return concluded(out, summaryNoTraces, noDataConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"),
-			"没有符合条件的调用链", "可能是这段时间没有这样的请求，或服务没有上报调用链。"))
+		return win.withSpan(concluded(out, summaryNoTraces, noDataConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"),
+			"没有符合条件的调用链", "可能是这段时间没有这样的请求，或服务没有上报调用链。")))
 	}
 	summary := fmt.Sprintf("%d 条调用链", len(resp.Items))
 	if out.ErrorOnes > 0 {
@@ -158,7 +158,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	// Traces asked for by duration or as the ok ones are the answer itself, not a sample to judge; nor
 	// are the newest traces up to the limit, which say nothing of the others.
 	if t.verdicts.Off || out.ErrorOnes > t.verdicts.TraceErrors || a.MinDurationMS != nil || a.Status == "ok" || len(resp.Items) >= limit {
-		return result(out, summary)
+		return win.withSpan(result(out, summary))
 	}
 	lo, hi := resp.Items[0].DurationMs, resp.Items[0].DurationMs
 	for _, item := range resp.Items {
@@ -168,7 +168,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if out.ErrorOnes > 0 {
 		found = fmt.Sprintf("这段时间符合条件的全部 %d 条调用链里含错误的只有 %d 条，未超过阈值 %d 条，耗时 %s ms（没有和平时的耗时对比）", len(resp.Items), out.ErrorOnes, t.verdicts.TraceErrors, rangeText(lo, hi))
 	}
-	return concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"), found))
+	return win.withSpan(concluded(out, summary, normalConclusion("query_traces", subject, t.span(win), cmp.Or(singleLine(resp.Source), "Tempo"), found)))
 }
 
 const traceSchema = `{

@@ -240,10 +240,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	if out.Total == 0 && comps.Total == 0 {
 		out.Note = "没有发现任何服务：还没有服务上报调用链或日志，或数据源没有数据。"
 		if t.verdicts.Off {
-			return result(out, summaryNoServices)
+			return win.withSpan(result(out, summaryNoServices))
 		}
-		return concluded(out, summaryNoServices, noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
-			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", out.Warnings...))
+		return win.withSpan(concluded(out, summaryNoServices, noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
+			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", out.Warnings...)))
 	}
 
 	var summary string
@@ -327,10 +327,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			}
 			now += "，截至 " + win.end.In(t.location()).Format("2006-01-02 15:04:05 -07:00") + "）"
 			blind = append(blind, fmt.Sprintf("只反映当前状态，不说明 %s 这段时间里一直正常；这段时间只用来发现服务", t.span(win)))
-			return concluded(out, summary, normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...))
+			return win.withSpan(concluded(out, summary, normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...)))
 		}
 	}
-	return result(out, summary)
+	return win.withSpan(result(out, summary))
 }
 
 func moreSuffix(total, shown int) string {

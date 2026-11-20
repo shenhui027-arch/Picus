@@ -235,10 +235,10 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 		summary = summaryNoLogs
 	}
 	if t.verdicts.Off {
-		return result(out, summary)
+		return w.withSpan(result(out, summary))
 	}
 	if resp.Total == 0 {
-		return concluded(out, summary, noDataConclusion("log_stats", quoted(selector), t.span(w), "Loki", "没有日志", noLogsCaveat))
+		return w.withSpan(concluded(out, summary, noDataConclusion("log_stats", quoted(selector), t.span(w), "Loki", "没有日志", noLogsCaveat)))
 	}
 	var warnPlus, unknown int64
 	for _, level := range resp.Levels {
@@ -261,7 +261,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	}
 	// A stream that falls silent may be the fault itself, so a gap in the timeline is never normal.
 	if warnPlus > t.verdicts.LogWarnLines || gaps > 0 || len(resp.Points) == 0 {
-		return result(out, summary)
+		return w.withSpan(result(out, summary))
 	}
 	found := fmt.Sprintf("共 %d 行、%d 个服务，没有 warn 及以上级别的日志，%d 个时间桶（全部服务合计）都有日志、没有中断", resp.Total, k, len(resp.Points))
 	if warnPlus > 0 {
@@ -278,7 +278,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	} else {
 		blind = append(blind, "只检查了该服务全部实例合计的日志有没有中断，没有逐个实例检查；服务有多个实例时某个实例停止输出日志会被合计掩盖")
 	}
-	return concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), "Loki", found, blind...))
+	return w.withSpan(concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), "Loki", found, blind...)))
 }
 
 func logJSONSize(v any) (int, error) {
@@ -1006,9 +1006,9 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		summary = fmt.Sprintf("%s：已读部分未见新出现、突增或消失的模板，其余未知（%s）；故障窗已读 %d 行", summaryPartial, strings.Join(reasons, "、"), lines)
 	}
 	if verdict != "" {
-		return concluded(out, summary, verdict)
+		return fault.withSpan(concluded(out, summary, verdict))
 	}
-	return result(out, summary)
+	return fault.withSpan(result(out, summary))
 }
 
 func logUnmergedHasSignal(streams []logUnmerged) bool {
@@ -1429,7 +1429,11 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		}
 		out.Note = appendLogNote(strings.TrimSpace(out.Note), fmt.Sprintf("输出大小受限，省略了 %d 行原文。", omitted))
 	}
-	return result(out, fmt.Sprintf("模板 %s 的 %d 行原文", id, out.Returned))
+	res, err := result(out, fmt.Sprintf("模板 %s 的 %d 行原文", id, out.Returned))
+	if a.Window == "fault" {
+		return entry.fault.withSpan(res, err)
+	}
+	return res, err
 }
 
 func appendLogNote(note, extra string) string {

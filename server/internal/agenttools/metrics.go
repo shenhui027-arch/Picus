@@ -227,10 +227,10 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内该查询没有返回序列。可能是指标名或标签不存在、这个时间段没有采集到数据，或标签过滤过严；这里无法区分，需要换条件再查。"
 		if t.verdicts.Off {
-			return result(out, summaryNoData)
+			return win.withSpan(result(out, summaryNoData))
 		}
-		return concluded(out, summaryNoData, noDataConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"),
-			"没有返回任何序列", "可能是指标名或标签不对、这段时间没有采集到，或过滤过严，需要换条件再查。"))
+		return win.withSpan(concluded(out, summaryNoData, noDataConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"),
+			"没有返回任何序列", "可能是指标名或标签不对、这段时间没有采集到，或过滤过严，需要换条件再查。")))
 	}
 	var latestMax *float64
 	for i, item := range resp.Items {
@@ -254,9 +254,9 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
 	}
 	if found, ok := t.steadyRange(query, win, resp.Step, resp.Items, resp.Warnings); ok {
-		return concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"), found))
+		return win.withSpan(concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"), found)))
 	}
-	return result(out, summary)
+	return win.withSpan(result(out, summary))
 }
 
 // steadyRange judges the series of a range query: no sudden change when every series covers the
@@ -453,6 +453,7 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	if err := t.get(ctx, user, "/api/v1/telemetry/metrics/query", q, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
+	win := window{start: at, end: at}
 	total, shown := len(resp.Items), 0
 	out := promqlOut{
 		Source:   resp.Source,
@@ -467,10 +468,10 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	if len(resp.Items) == 0 {
 		out.Note = "这个时刻该查询没有返回数据。可能是指标名或标签不存在、该时刻附近没有采集到数据，或标签过滤过严；这里无法区分。"
 		if t.verdicts.Off {
-			return result(out, summaryNoData)
+			return win.withSpan(result(out, summaryNoData))
 		}
-		return concluded(out, summaryNoData, fmt.Sprintf("query_promql：%s 在 %s（%s，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
-			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00"), cmp.Or(singleLine(resp.Source), "Prometheus")))
+		return win.withSpan(concluded(out, summaryNoData, fmt.Sprintf("query_promql：%s 在 %s（%s，即时查询）无数据：没有返回任何结果。没有数据不等于没有问题：可能是指标名或标签不对、该时刻附近没有采集到，或过滤过严，需要换条件再查。",
+			quoted(query), at.In(t.location()).Format("2006-01-02 15:04:05 -07:00"), cmp.Or(singleLine(resp.Source), "Prometheus"))))
 	}
 	var latestMax *float64
 	for i, it := range resp.Items {
@@ -491,7 +492,7 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	if latestMax != nil {
 		summary += "，最大值 " + fmt.Sprint(number(*latestMax))
 	}
-	return result(out, summary)
+	return win.withSpan(result(out, summary))
 }
 
 // rising reports a series that never goes down and ends higher than it starts: shaped like a

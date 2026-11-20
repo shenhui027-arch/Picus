@@ -163,6 +163,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		c := Call{Tool: step.Name, Args: json.RawMessage(canonical(json.RawMessage(scrub(redact, canonical(step.Arguments))))), Summary: scrub(redact, step.Summary)}
 		c.Approval = step.Approval
 		c.Observation = step.Observation
+		c.Span = step.Span
 		// The calls the system made itself come first, under no delegate step, numbered prefetch_<n>.
 		if step.ParentStepID == nil && prefetched < len(prefetchTools) && slices.Contains(prefetchTools, step.Name) && step.Seq == prefetched+1 {
 			c.Prefetch = true

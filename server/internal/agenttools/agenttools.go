@@ -286,6 +286,16 @@ type timeArgs struct {
 // exactly what the route was asked.
 type window struct{ start, end time.Time }
 
+func (w window) span() *agent.Span { return &agent.Span{Start: w.start, End: w.end} }
+
+// withSpan records the window alongside a successful result.
+func (w window) withSpan(res agent.ToolResult, err error) (agent.ToolResult, error) {
+	if err == nil {
+		res.Span = w.span()
+	}
+	return res, err
+}
+
 func (w window) values(q url.Values) {
 	q.Set("start", strconv.FormatInt(w.start.Unix(), 10))
 	q.Set("end", strconv.FormatInt(w.end.Unix(), 10))

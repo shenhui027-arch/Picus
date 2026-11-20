@@ -159,7 +159,7 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 		"total": response.Total, "truncated": response.Total > len(response.Items), "coverage": response.Coverage}
 	summary := fmt.Sprintf("%s %s：%d 条重启记录", t.span(w), subject, response.Total)
 	if len(response.Items) != 0 || t.verdicts.Off {
-		return result(out, summary)
+		return w.withSpan(result(out, summary))
 	}
 	conclusion := t.span(w) + " " + subject + " 确认没有重启记录（已在观察中）"
 	if kubeStr(response.Coverage, "state") != "observed" {
@@ -193,5 +193,5 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 	} else if !through.IsZero() && w.end.After(through) {
 		conclusion = t.span(w) + " " + subject + " 截至 " + t.formatTime(through) + " 确认没有重启记录，之后的记录还没取到"
 	}
-	return concluded(out, summary, conclusion)
+	return w.withSpan(concluded(out, summary, conclusion))
 }

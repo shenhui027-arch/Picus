@@ -590,7 +590,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		out.Note = rcaScopeNote(conflicts) + " " + rcaNote
 		res, err := result(out, rcaAmbiguousSummary)
 		res.Observation = agent.ObservationAmbiguousScope
-		return res, err
+		return fault.withSpan(res, err)
 	}
 	alertRecurring := false
 	for _, obj := range resp.Services {
@@ -731,9 +731,9 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	}
 	summary := fmt.Sprintf("%d 个服务的指标起点与状态变化", len(resp.Services))
 	if verdict != "" {
-		return concluded(out, summary, verdict)
+		return fault.withSpan(concluded(out, summary, verdict))
 	}
-	return result(out, summary)
+	return fault.withSpan(result(out, summary))
 }
 
 // anomaliesVerdict is the conclusion of a comparison that found no object, edge or resource with an
@@ -1023,7 +1023,7 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		out.Note = rcaScopeNote(conflicts) + " " + rcaNote
 		res, err := result(out, rcaAmbiguousSummary)
 		res.Observation = agent.ObservationAmbiguousScope
-		return res, err
+		return fault.withSpan(res, err)
 	}
 	out.Locations, out.SideBranches = rcaErrorRows(resp.Errors), rcaErrorRows(resp.Sides)
 	for _, row := range resp.Slows {
@@ -1042,9 +1042,9 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		summary = summaryNoTraces // no trace at all: not an observation a report may lean on (NoData)
 	}
 	if verdict != "" {
-		return concluded(out, summary, verdict)
+		return fault.withSpan(concluded(out, summary, verdict))
 	}
-	return result(out, summary)
+	return fault.withSpan(result(out, summary))
 }
 
 // rcaSubject names what an RCA tool looked at, for a conclusion.
@@ -1238,7 +1238,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		}
 		res, err := result(out, rcaAmbiguousSummary+"，未给出根因候选")
 		res.Observation = agent.ObservationAmbiguousScope
-		return res, err
+		return fault.withSpan(res, err)
 	}
 	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, AlertHistory: -1,
 		Location: t.location(), Fault: rca.Window{Start: fault.start, End: fault.end}}
@@ -1489,7 +1489,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		// The summary must describe the same clues as the detailed output.
 		label = "线索"
 	}
-	return result(out, fmt.Sprintf("%d 个%s，%d 项盲区；排序是调查起点", len(out.Candidates), label, len(out.BlindSpots)))
+	return fault.withSpan(result(out, fmt.Sprintf("%d 个%s，%d 项盲区；排序是调查起点", len(out.Candidates), label, len(out.BlindSpots))))
 }
 
 // The longest history retains the most complete recurrence evidence; recurrence is context, not proof of cause.

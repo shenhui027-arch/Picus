@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"picus/internal/agent"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
 )
@@ -122,7 +123,9 @@ type Call struct {
 	Conclusion string `json:"conclusion,omitempty"`
 	// Observation is agent.Step.Observation as recorded.
 	Observation string `json:"observation,omitempty"`
-	Failed      bool   `json:"failed,omitempty"`
+	// Span is agent.Step.Span as recorded.
+	Span   *agent.Span `json:"span,omitempty"`
+	Failed bool        `json:"failed,omitempty"`
 	// Prefetch marks a call the system made itself before the model's first turn. Its arguments
 	// carry the time the investigation ran, to the second, so a replay serves it by tool name.
 	Prefetch bool `json:"prefetch,omitempty"`

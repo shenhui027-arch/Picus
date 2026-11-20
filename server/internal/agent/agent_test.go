@@ -546,9 +546,11 @@ func TestToolTimeout(t *testing.T) {
 func TestToolObservationIsStored(t *testing.T) {
 	e := newEngine(t)
 	ctx := context.Background()
+	end := e.now()
+	span := Span{Start: end.Add(-15 * time.Minute), End: end}
 	ambiguous := tool("service_anomalies", "viewer", nil, "")
 	ambiguous.Run = func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
-		return ToolResult{Content: "x", Summary: "y", Observation: ObservationAmbiguousScope}, nil
+		return ToolResult{Content: "x", Summary: "y", Observation: ObservationAmbiguousScope, Span: &span}, nil
 	}
 	regular := tool("query_promql", "viewer", nil, "up 1")
 	model := script(use("", call(ambiguous.Name, `{}`), call(regular.Name, `{}`)), say("好。"))
@@ -557,16 +559,22 @@ func TestToolObservationIsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]string{}
+	got := map[string]Step{}
 	for _, step := range steps {
 		if step.Kind == StepTool && step.Status == StepOK {
-			got[step.Name] = step.Observation
+			got[step.Name] = step
 		}
 	}
 	for name, want := range map[string]string{ambiguous.Name: ObservationAmbiguousScope, regular.Name: ""} {
-		if observation, ok := got[name]; !ok || observation != want {
-			t.Errorf("%s observation = %q, present = %t, want %q", name, observation, ok, want)
+		if step, ok := got[name]; !ok || step.Observation != want {
+			t.Errorf("%s observation = %q, present = %t, want %q", name, step.Observation, ok, want)
 		}
+	}
+	if gotSpan := got[ambiguous.Name].Span; gotSpan == nil || !gotSpan.Start.Equal(span.Start) || !gotSpan.End.Equal(span.End) {
+		t.Errorf("%s span = %+v, want %+v", ambiguous.Name, gotSpan, span)
+	}
+	if gotSpan := got[regular.Name].Span; gotSpan != nil {
+		t.Errorf("%s span = %+v, want nil", regular.Name, gotSpan)
 	}
 }
 

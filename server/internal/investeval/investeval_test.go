@@ -193,10 +193,11 @@ func TestExportRoundTrip(t *testing.T) {
 	report.ID, report.Status, report.Language, report.ReviewNote = 42, investigate.StatusConfirmed, "zh-CN", "确认，连接串 password=hunter2 已轮换"
 	started := replayAt
 	report.StartedAt = &started
+	span := agent.Span{Start: started.Add(-30 * time.Minute), End: started}
 	scopeArgs := json.RawMessage(`{"service":"api-gw"}`)
 	steps = append(steps, agent.Step{Kind: agent.StepTool, Name: "service_anomalies", Status: agent.StepOK,
 		Arguments: scopeArgs, Result: `{"ambiguous_scope":[{"service":"api-gw"}]}`,
-		Observation: agent.ObservationAmbiguousScope})
+		Observation: agent.ObservationAmbiguousScope, Span: &span})
 	rec := investigate.Record{Report: report, Incident: s.Incident, Steps: steps}
 
 	out := Export(rec, nil)
@@ -239,6 +240,9 @@ func TestExportRoundTrip(t *testing.T) {
 	scope, err := env.tools[i].Run(context.Background(), auth.User{}, scopeArgs)
 	if err != nil || scope.Observation != agent.ObservationAmbiguousScope {
 		t.Fatalf("replayed scope observation = %q, err = %v", scope.Observation, err)
+	}
+	if scope.Span == nil || !scope.Span.Start.Equal(span.Start) || !scope.Span.End.Equal(span.End) {
+		t.Errorf("replayed scope span = %+v, want %+v", scope.Span, span)
 	}
 	again := RunOne(context.Background(), loaded[0], Options{Model: investigator(), ModelName: "scripted"})
 	if again.Error != "" || again.Score.Verdict != VerdictHit || again.Usage.Unrecorded != 0 {
