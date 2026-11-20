@@ -211,7 +211,7 @@
     "not_regular": "不是普通檔案",
     "invalid_path": "路徑無效",
     "too_many": "同時進行的傳輸過多",
-    "transfer_disabled": "這個方向的傳輸未獲批准",
+    "transfer_disabled": "這台機器沒有開放檔案傳輸",
     "no_space": "裝置磁碟空間不足",
     "size_mismatch": "檔案大小在傳輸中發生變化",
     "io_error": "裝置讀寫出錯",

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { formatAgo } from '../../lib/format';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useDevices, useRemoveDevice, type Device, type DeviceCapability } from './api';
+import { coveredCaps, skillToolsBlocked } from './grantCaps';
 import { RestartObservers } from '../restarts/Observers';
 import { ScopeBadges } from '../terminal/parts';
 import { formatAt, formatBytes } from './format';
@@ -205,17 +206,14 @@ function newerRelease(a: string, b: string) {
   return false;
 }
 
-/** Shown by the grant rows above, with their own state: not repeated here. */
-const grantRowCaps = new Set(['terminal', 'file.upload', 'file.download', 'action', 'containers']);
-
 /**
  * What the machine lets the Edge do beyond the grant rows: what works in one quiet line, what does not with why.
  * Not granted and not applicable are left out: the grant rows and the host line already say so.
  */
-function Capabilities({ items }: { items: DeviceCapability[] }) {
+function Capabilities({ items, covered }: { items: DeviceCapability[]; covered: Set<string> }) {
   const { t } = useTranslation('devices', { keyPrefix: 'grants' });
   const name = (c: DeviceCapability) => t(`cap.${c.name}`, { defaultValue: c.name });
-  const shown = items.filter((c) => !grantRowCaps.has(c.name) && c.reason !== 'not_granted' && c.reason !== 'not_applicable');
+  const shown = items.filter((c) => !covered.has(c.name) && c.reason !== 'not_granted' && c.reason !== 'not_applicable');
   const working = shown.filter((c) => c.state === 'ok');
   return (
     <>
@@ -252,6 +250,7 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
     host.apparmor ? 'AppArmor' : '',
   ].filter(Boolean).join(' · ');
   const list = (items: string[] | null | undefined) => (items ?? []).join(', ');
+  const toolsBlocked = skillToolsBlocked(skillTools, capabilities);
   const rows: [key: string, grant: Grant][] = [
     ['actions', !scope ? { state: 'unknown' } : {
       state: scope.actions ? 'on' : 'off',
@@ -278,6 +277,7 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
     ['skillTools', !skillTools ? { state: 'unknown' } : {
       state: skillTools.enabled ? 'on' : 'off',
       detail: skillTools.enabled ? list(skillTools.connections?.map((c) => c.name)) || undefined : undefined,
+      unavailable: toolsBlocked && (toolsBlocked.detail || (toolsBlocked.reason ? t(`reason.${toolsBlocked.reason}`) : t('unavailable'))),
       // Granted, but every host tool would be refused until the owner fixes the file: said here, before a run fails.
       extra: skillTools.enabled && (
         <>
@@ -336,7 +336,7 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
         {capabilities && capabilities.length > 0 && (
           <>
             <dt className="text-muted">{t('capabilities')}</dt>
-            <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><Capabilities items={capabilities} /></dd>
+            <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><Capabilities items={capabilities} covered={coveredCaps(skillTools)} /></dd>
           </>
         )}
         <dt className="text-muted">{t('restarts')}</dt>

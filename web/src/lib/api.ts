@@ -25,7 +25,15 @@ export class ApiError extends Error {
 
 /** An error in the user's language, from its code and values; `fallback` (the server's own sentence) when the code has no translation. For errors that arrive inside a response rather than as one. */
 export function errorText(code: string | undefined, details: Record<string, unknown> | null | undefined, fallback: string): string {
-  return translate(code, details ?? {}) ?? fallback;
+  return translate(code, withCause(details ?? {})) ?? fallback;
+}
+
+/** An error that wraps another one (`cause_code`, `cause_params`) has that one, in the reader's language, as its `detail`; the server's words stay when it has no translation. */
+function withCause(details: Record<string, unknown>): Record<string, unknown> {
+  if (typeof details.cause_code !== 'string') return details;
+  const params = details.cause_params && typeof details.cause_params === 'object' ? (details.cause_params as Record<string, unknown>) : {};
+  const cause = translate(details.cause_code, withCause(params));
+  return cause === undefined ? details : { ...details, detail: cause };
 }
 
 /**

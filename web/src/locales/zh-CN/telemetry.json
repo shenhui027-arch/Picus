@@ -331,7 +331,9 @@
     "bad_response": "{{source}} 返回了无法解析的内容：{{detail}}",
     "capabilities_auth_rejected": "Prometheus 或 Grafana 拒绝了认证",
     "capabilities_pod_labels_unavailable": "标签查询失败，无法判断是否有 Pod 维度",
-    "capabilities_devices_unavailable": "读取设备列表失败"
+    "capabilities_devices_unavailable": "读取设备列表失败",
+    "capabilities_source_changed": "探测期间指标数据源已切换，请重试",
+    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})"
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "容器 CPU 调度周期数",
@@ -394,5 +396,7 @@
     "system_filesystem_usage_bytes": "文件系统各状态空间用量",
     "system_memory_usage_bytes": "各状态的内存用量",
     "system_network_io_bytes_total": "网卡累计收发字节数"
-  }
+  },
+  "probeTimeout": "本次探测超时",
+  "probeTimeout_true": "本次探测超时，显示的是上一次的结果"
 }

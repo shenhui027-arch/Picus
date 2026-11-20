@@ -19,6 +19,37 @@ func GapCodes() []string {
 	return []string{"tools_missing", "related_incomplete", "group_unaccounted", "outside_unaccounted", "version_trace", "draft_rejected", "late_clues"}
 }
 
+// DraftProblemCodes lists the codes of the problems that can send a report draft back.
+func DraftProblemCodes() []string {
+	return []string{
+		"args_not_object",
+		"root_cause_empty",
+		"root_cause_no_evidence",
+		"object_unseen",
+		"no_fault_empty",
+		"no_fault_with_candidate",
+		"no_fault_no_evidence",
+		"no_fault_elevated",
+		"conclusion_invalid",
+		"candidate_unknown",
+		"refutation_required",
+		"baseline_needs_evidence",
+		"ruled_out_unknown",
+		"evidence_id_unseen",
+		"no_fault_unobserved",
+		"root_cause_references_only",
+		"baseline_unobserved",
+		"no_tool_calls",
+		"evidence_ref_unknown",
+		"action_request_unknown",
+		"earlier_top_no_fault",
+		"earlier_top_root_cause",
+		"top_not_ruled_out_no_fault",
+		"top_not_ruled_out",
+		"ruled_out_uncited",
+	}
+}
+
 // JudgmentReasonCodes lists the reason codes of judgments the platform writes for missing alerts.
 func JudgmentReasonCodes() []string {
 	return []string{"not_accounted", "not_assessed"}

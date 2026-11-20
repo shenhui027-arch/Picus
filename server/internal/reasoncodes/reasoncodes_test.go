@@ -49,6 +49,7 @@ func codes() map[string]map[string][]string {
 			"reason.failed":       report[investigate.StatusFailed],
 			"reason.inconclusive": report[investigate.StatusInconclusive],
 			"systemGaps":          investigate.GapCodes(),
+			"draftProblems":       investigate.DraftProblemCodes(),
 			"related.reasonCode":  investigate.JudgmentReasonCodes(),
 		},
 		"telemetry": {

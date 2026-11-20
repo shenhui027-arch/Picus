@@ -211,7 +211,7 @@
     "not_regular": "Not a regular file",
     "invalid_path": "Invalid path",
     "too_many": "Too many transfers at once",
-    "transfer_disabled": "This direction was not approved",
+    "transfer_disabled": "This machine has not enabled file transfer",
     "no_space": "The device is out of disk space",
     "size_mismatch": "The file changed size during the transfer",
     "io_error": "Read or write error on the device",

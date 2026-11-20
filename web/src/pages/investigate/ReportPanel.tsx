@@ -22,6 +22,7 @@ import {
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
 import { PastCases } from './PastCases';
+import { draftRejectedDetail } from './draftProblems';
 import { pastCasesOf } from './pastCaseData';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
 import { RelatedAlerts } from './Related';
@@ -51,7 +52,8 @@ function useReason() {
 function systemGapText(gap: Coded, t: TFunction<'investigate'>): string {
   const params = gap.params ?? {};
   const clues = Array.isArray(params.clues) ? params.clues.join(t('systemGaps.clueSeparator')) : undefined;
-  return t(`systemGaps.${gap.code}`, { ...params, clues, defaultValue: gap.code });
+  const detail = gap.code === 'draft_rejected' ? draftRejectedDetail(params, t) : params.detail;
+  return t(`systemGaps.${gap.code}`, { ...params, clues, detail, defaultValue: gap.code });
 }
 
 /** What a running investigation is doing: waiting to send its model call again, or gathering evidence. */
