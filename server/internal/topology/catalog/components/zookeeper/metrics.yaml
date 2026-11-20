@@ -1,10 +1,12 @@
 # 节点面板的关键指标（ZooKeeper 自己暴露的指标）。$sel 换成这个实例的 job、instance 标签。
 metrics:
+  # avg_latency averages over the process lifetime and hardly moves in a fault of minutes: the mean
+  # of each interval's reads and writes comes from the two latency summaries.
   - id: latency
     title: '平均延迟（毫秒）'
     unit: number
     legend: '{{instance}}'
-    query: 'avg_latency{$sel}'
+    query: '(rate(readlatency_sum{$sel}[$__rate_interval]) + rate(updatelatency_sum{$sel}[$__rate_interval])) / (rate(readlatency_count{$sel}[$__rate_interval]) + rate(updatelatency_count{$sel}[$__rate_interval]))'
   - id: outstanding
     title: '排队请求数'
     unit: count

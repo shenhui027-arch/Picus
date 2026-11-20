@@ -713,7 +713,8 @@ func secSSHLoginAfterFailures(ctx context.Context, env *secEnv, p edgeproto.Secu
 		if ctx.Err() != nil {
 			break
 		}
-		if float64(stat.failed) < failedMin || stat.acceptedAfter == 0 {
+		// Match the platform severity attribute by counting failures before login.
+		if stat.acceptedAfter <= 0 || float64(stat.failedBefore) < failedMin {
 			continue
 		}
 		acceptedUsers := make([]string, 0, len(stat.acceptedUsers))
