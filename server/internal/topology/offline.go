@@ -52,7 +52,15 @@ func rawObjects(g *graph) []presenceObject {
 		if from == nil || to == nil {
 			continue
 		}
-		out = append(out, presenceObject{object: e.objects[0], from: e.From, to: e.To, relation: e.Relation,
+		// The ends as stored: a traced peer joined to an instance is drawn at the instance.
+		rawFrom, rawTo := e.From, e.To
+		for _, s := range e.Sources {
+			if s.row != nil {
+				rawFrom, rawTo = s.row.From, s.row.To
+				break
+			}
+		}
+		out = append(out, presenceObject{object: e.objects[0], from: rawFrom, to: rawTo, relation: e.Relation,
 			name: from.row.Name + " → " + to.row.Name, state: e.presence.State, reason: e.presence.Reason, lastSeen: e.presence.LastSeen})
 	}
 	return out

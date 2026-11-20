@@ -23,7 +23,7 @@ func TestTraceHandoffsRoundRobin(t *testing.T) {
 	}
 	for _, want := range [][]string{{"a", "b"}, {"c", "d"}, {"e", "a"}, {"b", "c"}} {
 		fake.handoffQueries = nil
-		m.addTraceHandoffs(context.Background(), services, nil, func() time.Time { return now })
+		_, _ = m.addTraceHandoffs(context.Background(), services, nil, nil, func() time.Time { return now })
 		if !slices.Equal(fake.handoffQueries, want) {
 			t.Fatalf("queried %v, want %v", fake.handoffQueries, want)
 		}
@@ -39,11 +39,11 @@ func TestTraceHandoffsCache(t *testing.T) {
 	round := func(now time.Time, wantQueries []string, child string) {
 		t.Helper()
 		fake.handoffQueries = nil
-		calls := m.addTraceHandoffs(context.Background(), services, nil, func() time.Time { return now })
+		calls, _ := m.addTraceHandoffs(context.Background(), services, nil, nil, func() time.Time { return now })
 		if !slices.Equal(fake.handoffQueries, wantQueries) {
 			t.Fatalf("queried %v, want %v", fake.handoffQueries, wantQueries)
 		}
-		if want := []telemetry.GraphEdge{{Client: "a", Server: child, Traffic: slices.Contains(wantQueries, "a")}}; !slices.Equal(calls, want) {
+		if want := []telemetry.GraphEdge{{Client: "a", Server: child, Traffic: slices.Contains(wantQueries, "a"), Via: "trace_parent"}}; !slices.Equal(calls, want) {
 			t.Fatalf("calls = %+v, want %+v", calls, want)
 		}
 	}
@@ -66,12 +66,12 @@ func TestTraceHandoffsKeepsOtherResultsOnFailure(t *testing.T) {
 	m.handoffs.record("b", []string{"other"}, start)
 	services := []telemetry.ServiceState{{Name: "a", Source: "traces"}, {Name: "b", Source: "traces"}}
 
-	fresh := m.addTraceHandoffs(context.Background(), services, nil, func() time.Time { return start.Add(time.Minute) })
-	want := []telemetry.GraphEdge{{Client: "a", Server: "old"}, {Client: "b", Server: "new", Traffic: true}}
+	fresh, _ := m.addTraceHandoffs(context.Background(), services, nil, nil, func() time.Time { return start.Add(time.Minute) })
+	want := []telemetry.GraphEdge{{Client: "a", Server: "old", Via: "trace_parent"}, {Client: "b", Server: "new", Traffic: true, Via: "trace_parent"}}
 	if !slices.Equal(fake.handoffQueries, []string{"a", "b"}) || !slices.Equal(fresh, want) {
 		t.Fatalf("queried %v, calls = %+v, want [a b] and %+v", fake.handoffQueries, fresh, want)
 	}
-	expired := m.addTraceHandoffs(context.Background(), services, nil, func() time.Time { return start.Add(handoffTTL) })
+	expired, _ := m.addTraceHandoffs(context.Background(), services, nil, nil, func() time.Time { return start.Add(handoffTTL) })
 	if !slices.Equal(expired, want[1:]) { // b was due again: read anew
 		t.Fatalf("calls after expiration = %+v, want %+v", expired, want[1:])
 	}
@@ -86,7 +86,7 @@ func TestTraceHandoffsBackoff(t *testing.T) {
 	m.handoffs.record("proxy", []string{"backend"}, now)
 	round := func(wantQueries int) []telemetry.GraphEdge {
 		t.Helper()
-		calls := m.addTraceHandoffs(context.Background(), services, nil, func() time.Time { return now })
+		calls, _ := m.addTraceHandoffs(context.Background(), services, nil, nil, func() time.Time { return now })
 		now = now.Add(time.Minute)
 		if got := len(fake.handoffQueries); got != wantQueries {
 			t.Fatalf("queries = %d, want %d", got, wantQueries)
@@ -99,7 +99,7 @@ func TestTraceHandoffsBackoff(t *testing.T) {
 		round(wantQueries)
 		for range skipped {
 			calls := round(wantQueries)
-			if skipped == 1 && !slices.Equal(calls, []telemetry.GraphEdge{{Client: "proxy", Server: "backend"}}) {
+			if skipped == 1 && !slices.Equal(calls, []telemetry.GraphEdge{{Client: "proxy", Server: "backend", Via: "trace_parent"}}) {
 				t.Fatalf("calls during backoff = %+v", calls)
 			}
 		}
@@ -128,8 +128,8 @@ func TestTraceHandoffsBacksOffWithMixedResults(t *testing.T) {
 	now := time.Unix(1790000000, 0)
 	services := []telemetry.ServiceState{{Name: "a", Source: "traces"}, {Name: "b", Source: "traces"}}
 	for i := range 2 {
-		want := []telemetry.GraphEdge{{Client: "b", Server: "backend", Traffic: i == 0}} // the second round is backed off
-		calls := m.addTraceHandoffs(context.Background(), services, nil, func() time.Time { return now.Add(time.Duration(i) * time.Minute) })
+		want := []telemetry.GraphEdge{{Client: "b", Server: "backend", Traffic: i == 0, Via: "trace_parent"}} // the second round is backed off
+		calls, _ := m.addTraceHandoffs(context.Background(), services, nil, nil, func() time.Time { return now.Add(time.Duration(i) * time.Minute) })
 		if !slices.Equal(fake.handoffQueries, []string{"a", "b"}) || !slices.Equal(calls, want) {
 			t.Fatalf("round %d queried %v, calls = %+v, want [a b] and %+v", i, fake.handoffQueries, calls, want)
 		}
@@ -145,16 +145,16 @@ func TestTraceHandoffsSkipsClients(t *testing.T) {
 		{Name: "proxy", Source: "traces"}, {Name: "app", Source: "traces"},
 		{Name: "backend", Source: "traces"}, {Name: "logs", Source: "logs"},
 	}
-	calls := m.addTraceHandoffs(context.Background(), services,
-		[]telemetry.GraphEdge{{Client: "app", Server: "backend", Rate: 1}},
+	calls, _ := m.addTraceHandoffs(context.Background(), services,
+		[]telemetry.GraphEdge{{Client: "app", Server: "backend", Rate: 1}}, nil,
 		func() time.Time { return now })
 	if !slices.Equal(fake.handoffQueries, []string{"backend", "proxy"}) {
 		t.Fatalf("queried %v, want [backend proxy]", fake.handoffQueries)
 	}
 	want := []telemetry.GraphEdge{
 		{Client: "app", Server: "backend", Rate: 1},
-		{Client: "app", Server: "other", Traffic: true}, // recorded this very round
-		{Client: "proxy", Server: "app", Traffic: true},
+		{Client: "app", Server: "other", Traffic: true, Via: "trace_parent"}, // recorded this very round
+		{Client: "proxy", Server: "app", Traffic: true, Via: "trace_parent"},
 	}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("calls = %+v, want %+v", calls, want)

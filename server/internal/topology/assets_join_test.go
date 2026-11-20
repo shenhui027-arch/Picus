@@ -152,6 +152,7 @@ func TestTracedInstanceJoin(t *testing.T) {
 				f.edge(int64(200+i), ids[e.From], ids[e.To], string(e.Relation), e.Detail, 0)
 			}
 
+			f.snap.aliases = aliases // as loadIn reads them
 			a := newAssets(build(f.snap, staleAfter, true, false), aliases, func(string, int) (string, string) { return "ok", "" }, statusData{})
 			var got []string
 			for _, m := range a.Middleware() {

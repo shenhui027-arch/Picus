@@ -245,7 +245,10 @@
     "kube": "Cluster {{reporter}}",
     "kube_k8s_attributes": "Cluster {{reporter}} (k8s attributes of traces)",
     "kube_pod_name": "Cluster {{reporter}} (pod name)",
-    "edge_links": "The Edges' TCP connections"
+    "edge_links": "The Edges' TCP connections",
+    "traces_proxy": "Traces (through a proxy)",
+    "traces_trace_parent": "Traces (parent span)",
+    "traces_messaging": "Traces (messaging)"
   },
   "panel": {
     "label": "Selected node",
@@ -426,7 +429,10 @@
     "kube_truncated": "The cluster holds too many objects; only part was read",
     "kube_orphan_pods_one": "{{count}} pod belongs to no workload and is not drawn",
     "kube_orphan_pods_other": "{{count}} pods belong to no workload and are not drawn",
-    "retry_later": "Edge busy, retrying next round"
+    "retry_later": "Edge busy, retrying next round",
+    "trace_links_unavailable": "Trace link search paused; retried in {{skip_rounds}} rounds",
+    "links_ambiguous_one": "{{count}} connection had more than one possible peer and was not linked",
+    "links_ambiguous_other": "{{count}} connections had more than one possible peer and were not linked"
   },
   "skipReason": {
     "edge_busy": "Edge busy",

@@ -67,9 +67,10 @@ type aliasRow struct {
 
 // snapshot is the whole graph as stored at one moment, with the database time it was read at.
 type snapshot struct {
-	nodes []nodeRow
-	edges []edgeRow
-	now   time.Time
+	nodes   []nodeRow
+	edges   []edgeRow
+	aliases []aliasRow // aliases of host nodes
+	now     time.Time
 	// What presence is judged from (presence.go): the sources' runs, people's decisions to keep
 	// disconnected objects, the states last recorded, and what people removed.
 	runs      []run
@@ -80,8 +81,7 @@ type snapshot struct {
 	aliasKeys map[int64][]string // node -> alias removal keys for recently created nodes
 }
 
-// load reads every node, source sighting and edge in one consistent snapshot. A few thousand
-// nodes fit in memory easily, and three queries beat one per node.
+// load reads the nodes, source sightings, edges, host aliases and presence in one consistent snapshot.
 func (s *store) load(ctx context.Context) (snapshot, error) {
 	var snap snapshot
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -137,6 +137,13 @@ func loadIn(ctx context.Context, tx pgx.Tx) (snapshot, error) {
 	if snap.edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edgeRow]); err != nil {
 		return snap, err
 	}
+	rows, err = tx.Query(ctx, `SELECT a.node_id, a.type, a.value FROM topology_aliases a JOIN topology_nodes n ON n.id = a.node_id WHERE n.kind = 'host'`)
+	if err != nil {
+		return snap, err
+	}
+	if snap.aliases, err = pgx.CollectRows(rows, pgx.RowToStructByPos[aliasRow]); err != nil {
+		return snap, err
+	}
 	if err := loadPresence(ctx, tx, &snap); err != nil {
 		return snap, err
 	}
@@ -167,6 +174,19 @@ func (s *store) hasTrafficEdges(ctx context.Context, source string) (bool, error
 	var has bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM topology_edges WHERE source = $1 AND last_traffic_at IS NOT NULL)`, source).Scan(&has)
 	return has, err
+}
+
+// pendingCallEnds returns the names of services at either end of a pending call.
+func (s *store) pendingCallEnds(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT n.name
+		FROM topology_presence p
+		JOIN topology_nodes n ON n.id IN (p.from_id, p.to_id)
+		WHERE p.state = 'pending' AND p.relation = 'calls' AND n.kind = 'service'
+		ORDER BY n.name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // aliases returns the aliases of the given nodes, or of every node when ids is nil.
