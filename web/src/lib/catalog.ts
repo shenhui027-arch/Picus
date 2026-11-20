@@ -355,3 +355,17 @@ export function diffValues(before: unknown, after: unknown, path = ''): FieldCha
   if (none(after)) return [{ path, kind: 'removed', before }];
   return [{ path, kind: 'changed', before, after }];
 }
+
+/**
+ * The console layer to write for a form's whole value: only the fields that differ from what is
+ * below (`below_value`), plus the key field. Null when nothing differs: restore instead of saving,
+ * so the console does not pin values the server file may change later.
+ */
+export function patchOver<T extends Record<string, unknown>>(below: Partial<T> | null | undefined, value: T, keyField: keyof T & string): Partial<T> | null {
+  if (!below) return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (k === keyField || !same(below[k], v)) out[k] = v;
+  }
+  return Object.keys(out).some(k => k !== keyField) ? (out as Partial<T>) : null;
+}

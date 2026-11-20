@@ -31,7 +31,7 @@ type Domain struct {
 	Apply     ApplyMode
 	WriteRole string // Empty defaults to operator for catalog edits.
 	Fields    []FieldRule
-	Publish   func(ctx context.Context) error
+	Publish   func(ctx context.Context) error // Restores the previous external value on failure.
 	Try       func(root string, input json.RawMessage) (any, error)
 }
 

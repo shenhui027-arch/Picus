@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/catalog"
+	"picus/internal/catalogedit"
 	"picus/internal/config"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -120,7 +122,7 @@ func setup(t *testing.T) env {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	if _, err := testPool.Exec(ctx, `TRUNCATE host_security_rules, host_security_runs, host_security_run_devices, host_security_devices,
+	if _, err := testPool.Exec(ctx, `TRUNCATE catalog_versions, catalog_files, host_security_runs, host_security_run_devices, host_security_devices,
 		host_security_checks, host_security_baseline, host_security_findings, incidents, devices, jobs CASCADE`); err != nil {
 		t.Fatal(err)
 	}
@@ -411,12 +413,8 @@ func TestLoginRulesAreGraded(t *testing.T) {
 // and the run records it as skipped.
 func TestRulesOnOffAndSkipped(t *testing.T) {
 	e := setup(t)
-	if code := e.act(t, e.m.putRules, 0, `{"ids":["ssh_bruteforce"],"enabled":false}`); code != http.StatusNoContent {
-		t.Fatalf("put rules: %d", code)
-	}
-	if code := e.act(t, e.m.putRules, 0, `{"ids":["inodes_low"],"enabled":false}`); code != http.StatusBadRequest {
-		t.Fatalf("a covered rule was switched: %d", code)
-	}
+	off := false
+	useSiteChecks(t, hostrules.Check{ID: hostrules.SSHBruteForce, Enabled: &off})
 	runID := e.scan(t,
 		brute(login("198.51.100.1", map[string]string{"failed": "500"})),
 		edgeproto.SecurityCheck{ID: hostrules.SSHRootLogin, State: edgeproto.SecurityUnsupported, Items: []edgeproto.SecurityItem{}},
@@ -424,6 +422,27 @@ func TestRulesOnOffAndSkipped(t *testing.T) {
 	asked := e.edge.asked[len(e.edge.asked)-1]
 	if slices.Contains(asked.Checks, hostrules.SSHBruteForce) || slices.Contains(asked.Checks, hostrules.InodesLow) || !slices.Contains(asked.Checks, hostrules.SSHRootLogin) {
 		t.Fatalf("asked for %v", asked.Checks)
+	}
+	var planned []string
+	if err := testPool.QueryRow(t.Context(), "SELECT rule_ids FROM host_security_runs WHERE id = $1", runID).Scan(&planned); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(planned, hostrules.SSHBruteForce) {
+		t.Fatalf("disabled check in the plan: %v", planned)
+	}
+	// An answer in flight may still contain a rule that has just been turned off.
+	raw := edgeproto.SecurityScanResult{Checks: []edgeproto.SecurityCheck{
+		brute(login("198.51.100.1", map[string]string{"failed": "500"})),
+	}}
+	if err := pgx.BeginFunc(t.Context(), testPool, func(tx pgx.Tx) error {
+		return e.m.ingest(t.Context(), tx, runID, e.edge.device, raw, map[string]string{})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var recorded int
+	if err := testPool.QueryRow(t.Context(), "SELECT count(*) FROM host_security_checks WHERE rule_id = $1",
+		hostrules.SSHBruteForce).Scan(&recorded); err != nil || recorded != 0 {
+		t.Fatalf("disabled check coverage count = %d, error = %v", recorded, err)
 	}
 	if got := e.findings(t, "all"); len(got) != 0 {
 		t.Fatalf("a disabled rule was stored: %+v", got)
@@ -447,50 +466,6 @@ func TestRulesOnOffAndSkipped(t *testing.T) {
 	for _, r := range rules.Items {
 		if r.ID == hostrules.SSHBruteForce && r.Enabled {
 			t.Fatal("rule list says the disabled rule is on")
-		}
-	}
-}
-
-func TestResetRules(t *testing.T) {
-	e := setup(t)
-	if code := e.act(t, e.m.putRules, 0, `{"ids":["ssh_bruteforce"],"enabled":false}`); code != http.StatusNoContent {
-		t.Fatalf("put rules: %d", code)
-	}
-	assertEnabled := func(want bool) {
-		t.Helper()
-		var rules struct {
-			Items []ruleEntry `json:"items"`
-		}
-		e.get(t, "/api/v1/host-security/rules", &rules)
-		i := slices.IndexFunc(rules.Items, func(r ruleEntry) bool { return r.ID == hostrules.SSHBruteForce })
-		if i < 0 {
-			t.Fatal("missing ssh_bruteforce")
-		}
-		rule := rules.Items[i]
-		if rule.Enabled != want || !rule.DefaultEnabled {
-			t.Fatalf("enabled = %t, default_enabled = %t, want %t and true", rule.Enabled, rule.DefaultEnabled, want)
-		}
-	}
-	assertEnabled(false)
-	if code := e.act(t, e.m.resetRules, 0, `{"ids":["ssh_bruteforce"]}`); code != http.StatusNoContent {
-		t.Fatalf("reset rules: %d", code)
-	}
-	assertEnabled(true)
-
-	ctx := context.Background()
-	var hasOverride, hasAudit bool
-	if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM host_security_rules WHERE rule_id = $1)`,
-		hostrules.SSHBruteForce).Scan(&hasOverride); err != nil || hasOverride {
-		t.Fatalf("rule override exists = %t (%v), want false", hasOverride, err)
-	}
-	if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
-		WHERE actor = $1 AND action = 'host_security.rules_reset' AND target = $2)`,
-		operator.Username, "host_security_rule:"+hostrules.SSHBruteForce).Scan(&hasAudit); err != nil || !hasAudit {
-		t.Fatalf("reset audit exists = %t (%v), want true", hasAudit, err)
-	}
-	for _, body := range []string{`{}`, `{"ids":[]}`, `{"ids":["no_such_rule"]}`, `{"ids":["inodes_low"]}`} {
-		if code := e.act(t, e.m.resetRules, 0, body); code != http.StatusBadRequest {
-			t.Errorf("reset rules with %s: %d, want 400", body, code)
 		}
 	}
 }
@@ -703,54 +678,98 @@ func TestScanCheckParams(t *testing.T) {
 	}
 }
 
-func TestSiteDisabledRule(t *testing.T) {
-	e := setup(t)
-	if code := e.act(t, e.m.putRules, 0, `{"ids":["log_dir_large"],"enabled":true}`); code != http.StatusNoContent {
-		t.Fatalf("original console override: %d", code)
+func TestRulesShowCatalogSourceAndDefaultsBelowUI(t *testing.T) {
+	d, _ := catalog.Lookup("host-checks")
+	if d.WriteRole != "admin" {
+		t.Fatalf("host-checks write role: %q", d.WriteRole)
 	}
-	off := false
-	useSiteChecks(t, hostrules.Check{ID: hostrules.LogDirLarge, Enabled: &off})
-	runID := e.scanRules(t, []string{hostrules.LogDirLarge, hostrules.ZombieProcesses},
-		edgeproto.SecurityCheck{ID: hostrules.ZombieProcesses, State: edgeproto.SecurityOK, Items: []edgeproto.SecurityItem{}})
-	var planned []string
-	if err := testPool.QueryRow(context.Background(), "SELECT rule_ids FROM host_security_runs WHERE id = $1", runID).Scan(&planned); err != nil {
+	e := setup(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "host-checks")
+	if err := os.MkdirAll(filepath.Join(dir, "ui"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(planned, []string{hostrules.ZombieProcesses}) {
-		t.Fatalf("planned checks: %v", planned)
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("site.yaml", "id: log_dir_large\nenabled: false\nlevel: low\nparams: {file_gib_min: 3}\n")
+	previous := hostrules.Use(nil)
+	t.Cleanup(func() { hostrules.Use(previous) })
+	reload := func() {
+		t.Helper()
+		if _, err := catalog.Reload(root, "host-checks"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload()
+
+	read := func() map[string]ruleEntry {
+		t.Helper()
+		var rules struct {
+			Items []ruleEntry `json:"items"`
+		}
+		e.get(t, "/api/v1/host-security/rules", &rules)
+		items := make(map[string]ruleEntry, len(rules.Items))
+		for _, r := range rules.Items {
+			items[r.ID] = r
+		}
+		return items
+	}
+	site := read()[hostrules.LogDirLarge]
+	if site.Enabled || site.DefaultEnabled || site.CatalogSource != "file" || site.Version != 0 || site.UIValue != nil ||
+		!slices.Equal(site.CatalogLayers, []string{"builtin", "file"}) || site.DefaultLevel != "low" ||
+		site.DefaultLevels != nil || !site.LevelEditable {
+		t.Fatalf("site entry: %+v", site)
 	}
 
-	var rules struct {
-		Items []ruleEntry `json:"items"`
+	write("ui/"+catalog.FileName(hostrules.LogDirLarge)+".yaml", "id: log_dir_large\nenabled: true\nlevel: high\nparams: {file_gib_min: 4}\n")
+	write("ui/"+catalog.FileName(hostrules.LocalCertExpiring)+".yaml", "id: local_cert_expiring\nlevels: {steps: [{max: 3, level: high}]}\n")
+	if _, err := catalogedit.New(testPool, root, e.m.log).Scan(t.Context(), "host-checks"); err != nil {
+		t.Fatal(err)
 	}
-	e.get(t, "/api/v1/host-security/rules", &rules)
-	index := slices.IndexFunc(rules.Items, func(r ruleEntry) bool { return r.ID == hostrules.LogDirLarge })
+	reload()
+	items := read()
+	ui := items[hostrules.LogDirLarge]
+	raw, err := json.Marshal(ui.UIValue)
+	if !ui.Enabled || ui.DefaultEnabled || ui.CatalogSource != "ui" || ui.Version != 2 ||
+		!slices.Equal(ui.CatalogLayers, []string{"builtin", "file", "ui"}) ||
+		ui.Level != "high" || ui.DefaultLevel != "low" || ui.DefaultLevels != nil || !ui.LevelEditable ||
+		err != nil || string(raw) != `{"enabled":true,"id":"log_dir_large","level":"high","params":{"file_gib_min":4}}` {
+		t.Fatalf("UI entry: %+v, raw=%s, error=%v", ui, raw, err)
+	}
+	index := slices.IndexFunc(ui.Params, func(p ruleParamEntry) bool { return p.Name == "file_gib_min" })
 	if index < 0 {
-		t.Fatal("missing log_dir_large")
+		t.Fatal("file_gib_min is missing")
 	}
-	r := rules.Items[index]
-	if !r.SiteDisabled || r.Enabled || r.DefaultEnabled || r.Levels != nil || !slices.Equal(r.Params, []ruleParamEntry{
-		{Name: "file_gib_min", Value: 2, Default: 2},
-		{Name: "total_gib_min", Value: 10, Default: 10},
-	}) {
-		t.Fatalf("site-disabled entry: %+v", r)
+	param := ui.Params[index]
+	if param.Value != 4 || param.Default != 3 || param.Range == nil || *param.Range != [2]float64{0.001, 10240} || param.Attr != "" {
+		t.Fatalf("file_gib_min: %+v", param)
 	}
-	index = slices.IndexFunc(rules.Items, func(r ruleEntry) bool { return r.ID == hostrules.SSHEmptyPasswords })
-	if index < 0 || rules.Items[index].Params == nil || len(rules.Items[index].Params) != 0 {
-		t.Fatal("checks without params should return an empty list")
+	ladder := items[hostrules.LocalCertExpiring]
+	raw, err = json.Marshal(ladder.UIValue)
+	if err != nil || string(raw) != `{"id":"local_cert_expiring","levels":{"steps":[{"level":"high","max":3}]}}` ||
+		ladder.LevelEditable || !slices.Equal(ladder.CatalogLayers, []string{"builtin", "ui"}) ||
+		ladder.Levels == nil || *ladder.Levels.Steps[0].Max != 3 ||
+		ladder.DefaultLevels == nil || *ladder.DefaultLevels.Steps[0].Max != 7 ||
+		len(ladder.Params) != 1 || ladder.Params[0].Attr != "days" {
+		t.Fatalf("ladder entry: %+v, raw=%s, error=%v", ladder, raw, err)
+	}
+	if items[hostrules.SSHRootLogin].LevelEditable || items[hostrules.InodesLow].LevelEditable {
+		t.Fatal("code-judged and alert-covered checks must not offer manual levels")
+	}
+	if builtin := items[hostrules.SSHEmptyPasswords]; builtin.CatalogSource != "builtin" || builtin.Version != 0 ||
+		builtin.Params == nil || len(builtin.Params) != 0 || builtin.UIValue != nil ||
+		!slices.Equal(builtin.CatalogLayers, []string{"builtin"}) {
+		t.Fatalf("built-in entry: %+v", builtin)
 	}
 
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/host-security/rules", strings.NewReader(`{"ids":["log_dir_large"],"enabled":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	e.m.putRules(rec, req, operator)
-	var response map[string]string
-	err := json.Unmarshal(rec.Body.Bytes(), &response)
-	if rec.Code != http.StatusBadRequest || err != nil || response["code"] != "host_security.site_disabled" ||
-		response["error"] != "现场目录已停用该检查，不能在界面开启" {
-		t.Fatalf("enable site-disabled rule: %d %s", rec.Code, rec.Body)
-	}
-	if code := e.act(t, e.m.putRules, 0, `{"ids":["log_dir_large"],"enabled":false}`); code != http.StatusNoContent {
-		t.Fatalf("disable site-disabled rule: %d", code)
+	e.scanRules(t, []string{hostrules.LogDirLarge},
+		edgeproto.SecurityCheck{ID: hostrules.LogDirLarge, State: edgeproto.SecurityOK, Items: []edgeproto.SecurityItem{}})
+	if len(e.edge.asked) != 1 || !slices.Equal(e.edge.asked[0].Checks, []string{hostrules.LogDirLarge}) ||
+		e.edge.asked[0].CheckParams[hostrules.LogDirLarge]["file_gib_min"] != 4 {
+		t.Fatalf("scan with enabled UI override: %+v", e.edge.asked)
 	}
 }

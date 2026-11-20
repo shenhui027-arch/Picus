@@ -1,20 +1,18 @@
 package alertrules
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 
 	"picus/internal/auth"
+	"picus/internal/catalog"
+	"picus/internal/catalogedit"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/telemetry"
@@ -24,16 +22,15 @@ const apiPrefix = "/api/v1/alert-rules"
 
 func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET "+apiPrefix, "viewer", s.list)
-	r.Handle("POST "+apiPrefix, "admin", s.create)
-	r.Handle("PUT "+apiPrefix+"/{id}", "admin", s.update)
-	r.Handle("DELETE "+apiPrefix+"/{id}", "admin", s.remove)
 }
 
 // Rule is one alert rule as the console lists it.
 type Rule struct {
 	Key              string                  `json:"key"`
-	ID               *int64                  `json:"id"`
 	Source           string                  `json:"source"` // "builtin", "custom" or "external"
+	CatalogSource    string                  `json:"catalog_source,omitempty"`
+	CatalogLayers    []string                `json:"catalog_layers"`
+	Version          int                     `json:"version"`
 	Name             string                  `json:"name"`
 	Expr             string                  `json:"expr"`
 	For              string                  `json:"for"`
@@ -52,7 +49,7 @@ type Rule struct {
 	LastEvaluation   *time.Time              `json:"last_evaluation"`
 	Incidents        []incidents.IncidentRef `json:"incidents"`
 	UpdatedAt        *time.Time              `json:"updated_at"`
-	UpdatedBy        string                  `json:"updated_by"`
+	UpdatedBy        *string                 `json:"updated_by"`
 }
 
 type loadError struct {
@@ -64,7 +61,10 @@ type loadError struct {
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx := r.Context()
 	editable, reason := s.mode()
-	stored, err := listRules(ctx, s.pool, false)
+	unlock := catalog.Lock(Dir)
+	value := activeRules.Load()
+	versions, err := catalogedit.LatestVersions(ctx, s.pool, Dir)
+	unlock()
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -84,7 +84,11 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}
 		failed = &loadError{Code: f.Code, Message: f.Message, Params: f.Params}
 	}
-	items := merge(groups, stored, reason, firing)
+	var rules []customRule
+	if value != nil {
+		rules = value.rules
+	}
+	items := merge(groups, rules, versions, reason, firing)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items), "editable": editable, "readonly_reason": reason,
 		"severities": severities, "load_error": failed,
@@ -92,9 +96,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 }
 
 // merge lists Prometheus' alerting rules, then the custom rules it has not loaded.
-func merge(groups []v1.RuleGroup, stored []Stored, reason string, firing map[string][]incidents.IncidentRef) []Rule {
-	byName := map[string]Stored{}
-	for _, r := range stored {
+func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalogedit.VersionInfo, reason string, firing map[string][]incidents.IncidentRef) []Rule {
+	byName := make(map[string]customRule, len(rules))
+	for _, r := range rules {
 		byName[r.Name] = r
 	}
 	loaded := map[string]bool{}
@@ -106,8 +110,12 @@ func merge(groups []v1.RuleGroup, stored []Stored, reason string, firing map[str
 			if !ok {
 				continue
 			}
+			row := byName[ar.Name]
+			if custom && !row.Enabled {
+				continue
+			}
 			item := Rule{
-				Key: fmt.Sprintf("%s#%s#%d", g.File, g.Name, i), Source: "builtin", Name: ar.Name, Expr: ar.Query,
+				Key: fmt.Sprintf("%s#%s#%d", g.File, g.Name, i), Source: "builtin", CatalogLayers: []string{}, Name: ar.Name, Expr: ar.Query,
 				Severity: string(ar.Labels["severity"]), Labels: map[string]string{}, Annotations: map[string]string{},
 				Group: g.Name, File: g.File, Enabled: true, State: ar.State, Health: string(ar.Health), LastError: ar.LastError,
 			}
@@ -140,14 +148,12 @@ func merge(groups []v1.RuleGroup, stored []Stored, reason string, firing map[str
 			if custom {
 				item.Source, item.Key = "custom", "custom:"+ar.Name
 				loaded[ar.Name] = true
-				if row, ok := byName[ar.Name]; ok {
-					fillStored(&item, row)
-				}
+				fillCustom(&item, row, versions[row.Name])
 			}
 			items = append(items, item)
 		}
 	}
-	for _, row := range stored {
+	for _, row := range rules {
 		if loaded[row.Name] {
 			continue
 		}
@@ -155,7 +161,7 @@ func merge(groups []v1.RuleGroup, stored []Stored, reason string, firing map[str
 			Key: "custom:" + row.Name, Source: "custom", Name: row.Name, Group: groupName,
 			State: "unknown", Health: "unknown",
 		}
-		fillStored(&item, row)
+		fillCustom(&item, row, versions[row.Name])
 		if !row.Enabled {
 			item.State = "disabled"
 		}
@@ -190,11 +196,13 @@ func merge(groups []v1.RuleGroup, stored []Stored, reason string, firing map[str
 	return items
 }
 
-// Prometheus rewrites expressions, so the database supplies the custom rule's content.
-func fillStored(item *Rule, row Stored) {
+// Prometheus rewrites expressions, so the catalog supplies the custom rule's content.
+func fillCustom(item *Rule, row customRule, version catalogedit.VersionInfo) {
 	item.Expr, item.For, item.Severity = row.Expr, row.For, row.Severity
 	item.Labels, item.Enabled = row.Labels, row.Enabled
-	item.ID, item.UpdatedAt, item.UpdatedBy = &row.ID, &row.UpdatedAt, row.UpdatedBy
+	item.CatalogLayers = row.layers
+	item.CatalogSource, item.Version = row.layers[len(row.layers)-1], version.Version
+	item.UpdatedAt, item.UpdatedBy = version.UpdatedAt, version.UpdatedBy
 	item.Annotations = map[string]string{}
 	if row.Summary != "" {
 		item.Annotations["summary"] = row.Summary
@@ -202,121 +210,4 @@ func fillStored(item *Rule, row Stored) {
 	if row.Description != "" {
 		item.Annotations["description"] = row.Description
 	}
-}
-
-func (s *Service) create(w http.ResponseWriter, r *http.Request, user auth.User) {
-	var in Input
-	if !httpapi.ReadJSON(w, r, &in) {
-		return
-	}
-	rule, err := validate(in)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if err := s.nameInUse(r.Context(), rule.Name); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	var saved Stored
-	err = s.apply(r.Context(), func(tx pgx.Tx) error {
-		count, err := countRules(r.Context(), tx)
-		if err != nil {
-			return err
-		}
-		if count >= maxRules {
-			return refuse(http.StatusConflict, "too_many_rules", "自定义规则最多 500 条", map[string]any{"max": maxRules})
-		}
-		if saved, err = insertRule(r.Context(), tx, rule, user.Username); err != nil {
-			return err
-		}
-		return auth.AuditDetailIn(r.Context(), tx, user.Username, "alertrule.create", target(saved.ID), map[string]any{"name": saved.Name, "enabled": saved.Enabled})
-	})
-	s.answer(w, r, http.StatusCreated, saved, err)
-}
-
-func (s *Service) update(w http.ResponseWriter, r *http.Request, user auth.User) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	var in Input
-	if !httpapi.ReadJSON(w, r, &in) {
-		return
-	}
-	rule, err := validate(in)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	previous, err := getRule(r.Context(), s.pool, id)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if rule.Name != previous.Name {
-		if err := s.nameInUse(r.Context(), rule.Name); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-	}
-	var saved Stored
-	err = s.apply(r.Context(), func(tx pgx.Tx) error {
-		if saved, err = updateRule(r.Context(), tx, id, rule, user.Username); err != nil {
-			return err
-		}
-		return auth.AuditDetailIn(r.Context(), tx, user.Username, "alertrule.update", target(id), map[string]any{"name": saved.Name, "enabled": saved.Enabled})
-	})
-	s.answer(w, r, http.StatusOK, saved, err)
-}
-
-func (s *Service) remove(w http.ResponseWriter, r *http.Request, user auth.User) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	err := s.apply(r.Context(), func(tx pgx.Tx) error {
-		removed, err := deleteRule(r.Context(), tx, id)
-		if err != nil {
-			return err
-		}
-		return auth.AuditDetailIn(r.Context(), tx, user.Username, "alertrule.delete", target(id), map[string]any{"name": removed.Name})
-	})
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Service) answer(w http.ResponseWriter, r *http.Request, status int, saved Stored, err error) {
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	httpapi.WriteJSON(w, status, saved)
-}
-
-func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
-	var refusal *apiError
-	failure, upstream := telemetry.FailureOf(err)
-	switch {
-	case errors.As(err, &refusal) && refusal.params != nil:
-		httpapi.WriteErrorParams(w, refusal.status, refusal.code, refusal.message, refusal.params)
-	case refusal != nil:
-		httpapi.WriteErrorCode(w, refusal.status, refusal.code, refusal.message)
-	case upstream && failure.Params != nil:
-		httpapi.WriteErrorParams(w, failure.Status, failure.Code, failure.Message, failure.Params)
-	case upstream:
-		httpapi.WriteErrorCode(w, failure.Status, failure.Code, failure.Message)
-	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
-	default:
-		httpapi.Fail(s.log, w, r, err)
-	}
-}
-
-func target(id int64) string { return "alert_rule:" + strconv.FormatInt(id, 10) }
-
-func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	return httpapi.PathID(w, r, "id", "alertrules.not_found", "规则不存在或已被删除")
 }

@@ -195,7 +195,7 @@ func TestCatalogIsWellFormed(t *testing.T) {
 		if r.Title == "" || r.Fix == "" || len(r.Requires) == 0 {
 			t.Errorf("%s: needs a title, a fix and its requirements", r.ID)
 		}
-		if r.Judge != nil && r.Levels != nil || r.SiteDisabled || r.Tuned() {
+		if r.Judge != nil && r.Levels != nil || r.CatalogSource != "builtin" || r.Tuned() {
 			t.Errorf("%s: invalid built-in severity or site state", r.ID)
 		}
 		switch {

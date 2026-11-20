@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Badge, StatusPill, Tooltip, type Tone } from '../../ui';
 import { SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
+import type { FieldSpec } from '../../ui/catalog';
 import { isUnsaved, type Rule, type RuleState } from './api';
 
 const stateTone: Record<RuleState, Tone> = { firing: 'bad', pending: 'warn', inactive: 'ok', disabled: 'neutral', unknown: 'neutral' };
@@ -32,7 +33,7 @@ export function LevelLabel({ rule }: { rule: Pick<Rule, 'severity' | 'incident_s
   );
 }
 
-export function SourceLabel({ rule }: { rule: Pick<Rule, 'source' | 'id'> }) {
+export function SourceLabel({ rule }: { rule: Pick<Rule, 'source' | 'catalog_source'> }) {
   const { t } = useTranslation('alertrules');
   const badge = <Badge tone={rule.source === 'custom' ? 'accent' : 'neutral'}>{t(`source.${rule.source}`)}</Badge>;
   if (!isUnsaved(rule)) return badge;
@@ -57,4 +58,20 @@ export function EvalError({ error }: { error: string }) {
 /** The expression in a tooltip: long ones wrap instead of running off the screen. */
 export function ExprTip({ expr }: { expr: string }) {
   return <span className="block max-h-56 overflow-y-auto whitespace-pre-wrap break-all font-mono">{expr}</span>;
+}
+
+/** The rule's fields as the history and the save confirmation name them. */
+export function useRuleFields(): FieldSpec[] {
+  const { t } = useTranslation('alertrules');
+  return [
+    { path: 'name', label: t('editor.name') },
+    { path: 'expr', label: t('editor.expr') },
+    { path: 'for', label: t('editor.for'), format: v => (v ? String(v) : t('editor.forNow')) },
+    { path: 'severity', label: t('editor.severity') },
+    { path: 'labels.*', label: ([name]) => t('fields.label', { name }) },
+    { path: 'labels', label: t('editor.labels') },
+    { path: 'summary', label: t('editor.summary') },
+    { path: 'description', label: t('editor.description') },
+    { path: 'enabled', label: t('editor.enabled'), format: v => t(v === false ? 'fields.off' : 'fields.on') },
+  ];
 }

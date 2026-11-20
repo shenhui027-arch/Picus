@@ -3,10 +3,13 @@ import { Info, Plus, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
+import { diffValues, issueAt, useCatalogBatch, useCatalogEntry, useCatalogRestore, useCatalogSave, type CatalogIssue, type FieldChange } from '../../lib/catalog';
+import { SaveDialog } from '../../ui/catalog';
 import { formatNumber } from '../../lib/format';
 import { Button, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, toast, ToggleChips } from '../../ui';
 import { fetchInstant } from '../telemetry/metricsApi';
-import { toInput, useSaveRule, type Rule, type RuleInput, type SeverityLevel } from './api';
+import { layerFor, rulesDir, toInput, toValue, useRulesRefresh, type Rule, type RuleInput, type RuleValue, type SeverityLevel } from './api';
+import { useRuleFields } from './parts';
 
 /** How the editor was opened: a new rule, a rule of its own, or a copy of a built-in one. */
 export type EditorTarget = { mode: 'create' } | { mode: 'edit'; rule: Rule } | { mode: 'copy'; rule: Rule };
@@ -57,7 +60,24 @@ function Refusable({ error, attempt, children }: { error: boolean; attempt: numb
 export function RuleEditor({ open, target, severities, onClose }: { open: boolean; target: EditorTarget; severities: SeverityLevel[]; onClose: () => void }) {
   const { t } = useTranslation(['alertrules', 'telemetry']);
   const editing = target.mode === 'edit' ? target.rule : null;
-  const save = useSaveRule(editing?.id ?? null);
+  const fields = useRuleFields();
+  const refresh = useRulesRefresh();
+  const entry = useCatalogEntry<RuleValue>(rulesDir, editing?.name ?? null);
+  const done = () => {
+    refresh();
+    toast({ title: t(editing ? 'editor.saved' : 'editor.created', { name: name.trim() }), tone: 'ok' });
+    setConfirm(null);
+    onClose();
+  };
+  const put = useCatalogSave(rulesDir, done);
+  const batch = useCatalogBatch(rulesDir, done);
+  const restore = useCatalogRestore(rulesDir, done);
+  const save = put.isError ? put : batch.isError ? batch : restore;
+  const pending = put.isPending || batch.isPending || restore.isPending;
+  const issues: CatalogIssue[] = [...put.issues, ...batch.issues, ...restore.issues];
+  const [confirm, setConfirm] = useState<{ changes: FieldChange[]; run: (note: string) => void } | null>(null);
+  // A rule a server file also defines keeps its name: the console can only override it.
+  const nameLocked = !!editing && (entry.data?.layers.file.length ?? 0) > 0;
   const trial = useMutation({ mutationFn: fetchInstant });
   const formID = useId();
   const enabledID = useId();
@@ -84,9 +104,11 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
   const [attempt, setAttempt] = useState(0);
 
   const error = save.error instanceof ApiError ? save.error : null;
-  const field = error?.code ? fieldOf[error.code] : undefined;
-  const foot = save.isError && !field ? save.error.message : null;
-  const errorFor = (which: NonNullable<typeof field>) => (field === which ? error?.message : undefined);
+  const field = (error?.code ? fieldOf[error.code] : undefined) ?? (['name', 'expr', 'for', 'severity', 'labels'] as const).find(f => issueAt(issues, f));
+  const claimed = ['name', 'expr', 'for', 'severity', 'labels'];
+  const unclaimed = issues.filter(i => !claimed.some(f => issueAt([i], f)));
+  const foot = save.isError && !field ? (unclaimed[0]?.message ?? save.error?.message ?? null) : null;
+  const errorFor = (which: NonNullable<typeof field>) => issueAt(issues, which) ?? (field === which && !issues.length ? error?.message : undefined);
   const missing = { name: !name.trim(), expr: !expr.trim() };
   const duplicateKey = (() => {
     const seen = new Set<string>();
@@ -101,7 +123,7 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
   const labelsError = (tried && duplicateKey ? t('editor.duplicateLabel', { name: duplicateKey }) : undefined) ?? errorFor('labels');
 
   // A refusal belongs to the values just sent; editing starts a clean attempt.
-  const touch = () => { if (save.isError) save.reset(); };
+  const touch = () => { if (save.isError) { put.reset(); batch.reset(); restore.reset(); } };
   // The message at the foot of a long form may be below the fold.
   useEffect(() => {
     if (!foot) return;
@@ -120,13 +142,32 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
       name: name.trim(), expr: expr.trim(), for: duration.trim(), severity,
       labels, summary: summary.trim(), description: description.trim(), enabled,
     };
-    save.mutate(body, {
-      onSuccess: () => {
-        toast({ title: t(editing ? 'editor.saved' : 'editor.created', { name: body.name }), tone: 'ok' });
-        onClose();
-      },
+    const value = toValue(body);
+    const current = editing ? (entry.data?.effective ?? toValue(toInput(editing))) : null;
+    const changes = diffValues(current, value);
+    if (!editing) {
+      setConfirm({ changes, run: note => put.mutate({ key: value.name, value, note, base_version: 0 }) });
+      return;
+    }
+    const base = entry.data?.version ?? editing.version;
+    if (value.name !== editing.name) {
+      setConfirm({
+        changes,
+        run: note => batch.mutate({ items: [{ key: value.name, value }, { key: editing.name, restore: true }], note, base_versions: { [value.name]: 0, [editing.name]: base } }),
+      });
+      return;
+    }
+    const layer = layerFor(entry.data, value);
+    setConfirm({
+      changes,
+      run: note => (layer === null
+        ? restore.mutate({ key: editing.name, note, base_version: base })
+        : put.mutate({ key: editing.name, value: layer, note, base_version: base })),
     });
   }
+
+  // A refusal lands on the form (beside its field, or at the foot), not in the confirmation.
+  useEffect(() => { if (save.isError) setConfirm(null); }, [save.isError]);
 
   const tested = trial.variables === expr.trim() && !trial.isIdle;
   const sample = trial.data?.items.slice(0, shownSeries) ?? [];
@@ -141,8 +182,8 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
         <>
           <span className="flex-1" />
           <Button onClick={onClose}>{t('editor.cancel')}</Button>
-          <Button type="submit" form={formID} variant="primary" disabled={save.isPending}>
-            {save.isPending && <Spinner />}
+          <Button type="submit" form={formID} variant="primary" disabled={pending || (!!editing && entry.isPending)}>
+            {pending && <Spinner />}
             {t('editor.save')}
           </Button>
         </>
@@ -157,7 +198,7 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
         )}
         <Refusable error={field === 'name' || (tried && missing.name)} attempt={attempt}>
           <Field label={t('editor.name')} error={(tried && missing.name ? t('editor.required') : undefined) ?? errorFor('name')}>
-            {control => <Input {...control} data-autofocus autoFocus className="font-mono" value={name} spellCheck={false} onChange={event => { setName(event.target.value); touch(); }} />}
+            {control => <Input {...control} data-autofocus autoFocus className="font-mono" value={name} spellCheck={false} disabled={nameLocked} title={nameLocked ? t('editor.nameLocked') : undefined} onChange={event => { setName(event.target.value); touch(); }} />}
           </Field>
         </Refusable>
 
@@ -252,11 +293,11 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
           </fieldset>
         </Refusable>
 
-        <Field label={t('editor.summary')}>
-          {control => <Input {...control} value={summary} onChange={event => setSummary(event.target.value)} />}
+        <Field label={t('editor.summary')} error={issueAt(issues, 'summary')}>
+          {control => <Input {...control} value={summary} onChange={event => { setSummary(event.target.value); touch(); }} />}
         </Field>
-        <Field label={t('editor.description')}>
-          {control => <Textarea {...control} rows={3} value={description} onChange={event => setDescription(event.target.value)} />}
+        <Field label={t('editor.description')} error={issueAt(issues, 'description')}>
+          {control => <Textarea {...control} rows={3} value={description} onChange={event => { setDescription(event.target.value); touch(); }} />}
         </Field>
 
         <div className="flex h-8 items-center gap-2">
@@ -268,6 +309,11 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
           {foot && <p role="alert" className="ui-reveal m-0 break-words rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] leading-5 text-bad-text">{foot}</p>}
         </div>
       </form>
+      <SaveDialog
+        open={confirm != null} onOpenChange={next => { if (!next) setConfirm(null); }} changes={confirm?.changes ?? []} fields={fields}
+        pending={pending}
+        onConfirm={note => confirm?.run(note)}
+      />
     </Drawer>
   );
 }

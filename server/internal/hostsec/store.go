@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/catalog"
+	"picus/internal/catalogedit"
 	"picus/internal/devices"
 	"picus/internal/hostrules"
 )
@@ -17,7 +19,6 @@ type ruleStat struct {
 	DeviceCount        int   `json:"device_count"`
 	NotApplicableCount int   `json:"not_applicable_count"`
 	AvgDurationMS      int64 `json:"avg_duration_ms"`
-	enabled            *bool
 }
 
 type ruleEntry struct {
@@ -31,26 +32,24 @@ type ruleEntry struct {
 	CoveredBy      string            `json:"covered_by"`
 	Enabled        bool              `json:"enabled"`
 	DefaultEnabled bool              `json:"default_enabled"`
-	SiteDisabled   bool              `json:"site_disabled"`
+	CatalogSource  string            `json:"catalog_source"`
+	CatalogLayers  []string          `json:"catalog_layers"`
+	UIValue        any               `json:"ui_value"`
+	DefaultLevel   string            `json:"default_level"`
+	DefaultLevels  *hostrules.Levels `json:"default_levels"`
+	LevelEditable  bool              `json:"level_editable"`
+	Version        int               `json:"version"`
 	Params         []ruleParamEntry  `json:"params"`
 	Levels         *hostrules.Levels `json:"levels"`
 	ruleStat
 }
 
 type ruleParamEntry struct {
-	Name    string  `json:"name"`
-	Value   float64 `json:"value"`
-	Default float64 `json:"default"`
-}
-
-func ruleEnabled(rule hostrules.Rule, override *bool) bool {
-	if rule.SiteDisabled {
-		return false
-	}
-	if override != nil {
-		return *override
-	}
-	return rule.Enabled
+	Name    string      `json:"name"`
+	Value   float64     `json:"value"`
+	Default float64     `json:"default"`
+	Range   *[2]float64 `json:"range"`
+	Attr    string      `json:"attr"`
 }
 
 func (m *Module) ruleStats(ctx context.Context) (map[string]ruleStat, error) {
@@ -63,15 +62,15 @@ func (m *Module) ruleStats(ctx context.Context) (map[string]ruleStat, error) {
 		SELECT rule_id, count(*) AS open_count FROM host_security_findings WHERE status = 'open' GROUP BY rule_id
 	)
 	SELECT rule_id, COALESCE(f.open_count, 0), COALESCE(c.device_count, 0),
-		COALESCE(c.not_applicable_count, 0), COALESCE(c.avg_duration_ms, 0), o.enabled
-	FROM coverage c FULL JOIN findings f USING (rule_id) FULL JOIN host_security_rules o USING (rule_id)`)
+		COALESCE(c.not_applicable_count, 0), COALESCE(c.avg_duration_ms, 0)
+	FROM coverage c FULL JOIN findings f USING (rule_id)`)
 	if err != nil {
 		return nil, err
 	}
 	stats := map[string]ruleStat{}
 	var id string
 	var s ruleStat
-	_, err = pgx.ForEachRow(rows, []any{&id, &s.OpenCount, &s.DeviceCount, &s.NotApplicableCount, &s.AvgDurationMS, &s.enabled}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &s.OpenCount, &s.DeviceCount, &s.NotApplicableCount, &s.AvgDurationMS}, func() error {
 		stats[id] = s
 		return nil
 	})
@@ -83,23 +82,46 @@ func (m *Module) rules(ctx context.Context) ([]ruleEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	unlock := catalog.Lock("host-checks")
+	defer unlock()
+	versions, err := catalogedit.LatestVersions(ctx, m.pool, "host-checks")
+	if err != nil {
+		return nil, err
+	}
 	all := hostrules.All()
 	items := make([]ruleEntry, 0, len(all))
 	for _, r := range all {
 		s := stats[r.ID]
-		enabled := ruleEnabled(r, s.enabled)
+		below, _ := hostrules.BelowUI(r.ID)
+		layers := []string{"builtin"}
+		if below.CatalogSource == "file" {
+			layers = append(layers, "file")
+		}
+		var uiValue any
+		if r.CatalogSource == "ui" {
+			layers = append(layers, "ui")
+			value, err := catalogedit.YAMLValue([]byte(r.UIYAML))
+			if err != nil {
+				return nil, err
+			}
+			uiValue = value
+		}
 		if r.CoveredBy != "" {
 			s = ruleStat{}
 		}
 		params := make([]ruleParamEntry, 0, len(r.Params))
-		for _, param := range r.Params {
-			params = append(params, ruleParamEntry{Name: param.Name, Value: param.Value, Default: param.Default})
+		for i, param := range r.Params {
+			params = append(params, ruleParamEntry{
+				Name: param.Name, Value: param.Value, Default: below.Params[i].Value, Range: &param.Range, Attr: param.Attr,
+			})
 		}
 		items = append(items, ruleEntry{
 			ID: r.ID, Category: r.Category, Kind: r.Kind, Level: r.Level, Source: r.Source,
 			CostMS: r.CostMS, Requires: append([]string{}, r.Requires...), CoveredBy: r.CoveredBy,
-			Enabled: enabled, DefaultEnabled: r.Enabled, SiteDisabled: r.SiteDisabled,
-			Params: params, Levels: r.Levels, ruleStat: s,
+			Enabled: r.Enabled, DefaultEnabled: below.Enabled, CatalogSource: r.CatalogSource, Version: versions[r.ID].Version,
+			CatalogLayers: layers, UIValue: uiValue, DefaultLevel: below.Level, DefaultLevels: below.Levels,
+			LevelEditable: r.CoveredBy == "" && r.Judge == nil && r.Levels == nil,
+			Params:        params, Levels: r.Levels, ruleStat: s,
 		})
 	}
 	return items, nil
@@ -107,22 +129,6 @@ func (m *Module) rules(ctx context.Context) ([]ruleEntry, error) {
 
 type queryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
-}
-
-func (m *Module) ruleOverrides(ctx context.Context, db queryer) (map[string]*bool, error) {
-	rows, err := db.Query(ctx, `SELECT rule_id, enabled FROM host_security_rules`)
-	if err != nil {
-		return nil, err
-	}
-	overrides := map[string]*bool{}
-	var id string
-	var enabled bool
-	_, err = pgx.ForEachRow(rows, []any{&id, &enabled}, func() error {
-		value := enabled
-		overrides[id] = &value
-		return nil
-	})
-	return overrides, err
 }
 
 type task struct {
@@ -377,7 +383,6 @@ type ruleStatus struct {
 func (m *Module) scanStatus(ctx context.Context, deviceID int64) (deviceScan, []ruleStatus, error) {
 	var scan deviceScan
 	var recorded []ruleStatus
-	var overrides map[string]*bool
 	err := m.pool.QueryRow(ctx, `SELECT COALESCE(s.status, 'pending'), COALESCE(s.detail, ''), COALESCE(s.root, ''),
 		s.scanned_at, s.attempted_at,
 		EXISTS (SELECT 1 FROM host_security_runs r WHERE r.status IN ('queued', 'running')
@@ -386,9 +391,9 @@ func (m *Module) scanStatus(ctx context.Context, deviceID int64) (deviceScan, []
 			SELECT jsonb_agg(to_jsonb(c) || jsonb_build_object('id', c.rule_id, 'baseline_count', (
 				SELECT count(*) FROM host_security_baseline b WHERE b.device_id = c.device_id AND b.rule_id = c.rule_id
 			))) FROM host_security_checks c WHERE c.device_id = d.id
-		), '[]'::jsonb), COALESCE((SELECT jsonb_object_agg(rule_id, enabled) FROM host_security_rules), '{}'::jsonb)
+		), '[]'::jsonb)
 		FROM (SELECT $1::bigint AS id) d LEFT JOIN host_security_devices s ON s.device_id = d.id`, deviceID).
-		Scan(&scan.Status, &scan.Detail, &scan.Root, &scan.ScannedAt, &scan.AttemptedAt, &scan.Scanning, &recorded, &overrides)
+		Scan(&scan.Status, &scan.Detail, &scan.Root, &scan.ScannedAt, &scan.AttemptedAt, &scan.Scanning, &recorded)
 	if err != nil {
 		return deviceScan{}, nil, err
 	}
@@ -404,7 +409,7 @@ func (m *Module) scanStatus(ctx context.Context, deviceID int64) (deviceScan, []
 			c.State = "pending"
 		}
 		c.ID, c.Category, c.Kind, c.CoveredBy = r.ID, r.Category, r.Kind, r.CoveredBy
-		c.Enabled = ruleEnabled(r, overrides[r.ID])
+		c.Enabled = r.Enabled
 		if !c.Enabled {
 			c.State = "disabled"
 		}

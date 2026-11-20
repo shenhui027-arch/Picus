@@ -57,7 +57,7 @@ func TestSiteMayRelaxEveryCategory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := c.byID[SSHEmptyPasswords]; r.Enabled || !r.SiteDisabled {
+	if r := c.byID[SSHEmptyPasswords]; r.Enabled || r.CatalogSource != "file" {
 		t.Fatalf("security check not turned off: %+v", r)
 	}
 	// A release date can move either way.
@@ -118,8 +118,8 @@ samples: [{attrs: {days: "14"}, expect: high}, {attrs: {days: "15"}, expect: med
 				t.Fatal(err)
 			}
 			r := c.byID[tc.id]
-			if r.Enabled != tc.enabled || r.SiteDisabled == tc.enabled || r.Level != tc.level {
-				t.Fatalf("enabled %v site_disabled %v level %s, want %v/%v/%s", r.Enabled, r.SiteDisabled, r.Level, tc.enabled, !tc.enabled, tc.level)
+			if r.Enabled != tc.enabled || r.Level != tc.level {
+				t.Fatalf("enabled %v level %s, want %v/%s", r.Enabled, r.Level, tc.enabled, tc.level)
 			}
 			if tc.value != nil {
 				got := r.CheckParams()
@@ -356,7 +356,7 @@ func TestSiteDomains(t *testing.T) {
 	if r.CheckParams()["failed_min"] != 3 {
 		t.Fatalf("site threshold not active: %+v", r.Params)
 	}
-	if r, _ := Lookup(LogDirLarge); !r.SiteDisabled {
+	if r, _ := Lookup(LogDirLarge); r.Enabled || r.CatalogSource != "file" {
 		t.Fatal("site switch not active")
 	}
 	eol, _ := Lookup(OSEndOfLife)

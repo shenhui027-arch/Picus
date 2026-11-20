@@ -34,6 +34,7 @@ type Check struct {
 	Levels    *Levels          `yaml:"levels"`
 	Samples   []Sample         `yaml:"samples"`
 
+	rawYAML           string
 	fields            map[string]yaml.Node
 	levelAttrSet      bool
 	levelOtherwiseSet bool
@@ -84,6 +85,7 @@ func (c *Check) UnmarshalYAML(node *yaml.Node) error {
 		return err
 	}
 	*c = Check(decoded)
+	c.rawYAML = string(data)
 	c.fields = fields
 	if c.Levels != nil {
 		var levelFields map[string]yaml.Node
@@ -267,7 +269,7 @@ func builtinRule(d *diagnostics, c Check, text wording) Rule {
 	r := Rule{
 		ID: c.ID, Category: c.Category, Kind: c.Kind, Level: c.Level, Source: c.Source,
 		CostMS: c.CostMS, Requires: c.Requires, Enabled: c.Enabled == nil || *c.Enabled,
-		CoveredBy: c.CoveredBy, Levels: c.Levels, Title: text.Title, Fix: text.Fix,
+		CatalogSource: "builtin", CoveredBy: c.CoveredBy, Levels: c.Levels, Title: text.Title, Fix: text.Fix,
 		Judge: judges[c.ID], Facts: factChecks[c.ID],
 	}
 	if !ruleID.MatchString(c.ID) {

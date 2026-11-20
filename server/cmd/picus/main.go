@@ -111,7 +111,7 @@ func run(log *slog.Logger, path string) error {
 	defer pool.Close()
 
 	catalogModule := catalogedit.New(pool, cfg.Catalog.Dir, log)
-	for _, d := range catalog.Domains() {
+	loadCatalog := func(d catalog.Domain) {
 		rebuilt := 0
 		if d.Key != nil {
 			count, err := catalogModule.Heal(ctx, d.Dir)
@@ -133,6 +133,11 @@ func run(log *slog.Logger, path string) error {
 			}
 		} else if err := d.PublishActive(ctx); err != nil {
 			log.Warn("catalog publish at startup failed", "category", d.Dir, "error", err)
+		}
+	}
+	for _, d := range catalog.Domains() {
+		if d.Dir != alertrules.Dir {
+			loadCatalog(d)
 		}
 	}
 	log.Info("redaction rules", "rules", redact.Default().Rules())
@@ -170,7 +175,10 @@ func run(log *slog.Logger, path string) error {
 	telemetryModule.UseSources(sources)
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
-	alertRulesModule.Sync(ctx)
+	// Healing alert rules also publishes them, so start it after wiring the Prometheus source.
+	if d, ok := catalog.Lookup(alertrules.Dir); ok {
+		loadCatalog(d)
+	}
 	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.Server.PublicURL, edgeImage(cfg), log, version)
 	telemetryModule.UseDevices(devicesModule)
 	sources.OnChange(telemetryModule.ProbeSoon)
