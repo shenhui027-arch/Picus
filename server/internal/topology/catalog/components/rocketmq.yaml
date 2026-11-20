@@ -1,0 +1,35 @@
+family: rocketmq
+display: "RocketMQ"
+kind: middleware
+icon: queue
+match:
+  process: ["rocketmq"]
+  image: ["rocketmq"]
+ports:
+  - {port: 9876, use: client}
+  - {port: 10911, use: client}
+roles:
+  - role: "NameServer"
+    match:
+      main_class: ["org.apache.rocketmq.namesrv.namesrvstartup"]
+    ports:
+      - {port: 9876, use: client}
+  - role: "Broker"
+    match:
+      main_class: ["org.apache.rocketmq.broker.brokerstartup"]
+    ports:
+      - {port: 10911, use: client}
+      - {port: 10909, use: client}
+      - {port: 10912, use: client}
+  - role: "Controller"
+    match:
+      main_class: ["org.apache.rocketmq.controller.controllerstartup"]
+  - role: "Proxy"
+    match:
+      main_class: ["org.apache.rocketmq.proxy.proxystartup"]
+samples:
+  - {main_class: "org.apache.rocketmq.namesrv.NamesrvStartup", ports: [40000], expect: "rocketmq_nameserver"}
+  - {main_class: "org.apache.rocketmq.broker.BrokerStartup", ports: [40000], expect: "rocketmq_broker"}
+  - {main_class: "org.apache.rocketmq.controller.ControllerStartup", ports: [40000], expect: "rocketmq_controller"}
+  - {main_class: "org.apache.rocketmq.proxy.ProxyStartup", ports: [40000], expect: "rocketmq_proxy"}
+  - {image: "rocketmq", expect: "rocketmq", expect_role: "unidentified"}

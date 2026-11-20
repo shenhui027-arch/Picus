@@ -1,0 +1,11 @@
+family: elasticsearch
+display: "Elasticsearch"
+kind: middleware
+icon: search
+match:
+  process_with_suffix: ["elasticsearch"]
+  main_class: ["org.elasticsearch.bootstrap.elasticsearch"]
+ports:
+  - {port: 9200, use: http}
+samples:
+  - {process: "elasticsearch", ports: [9200], expect: "elasticsearch"}

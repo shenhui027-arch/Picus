@@ -1,0 +1,34 @@
+family: flink
+display: "Flink"
+kind: middleware
+icon: workflow
+match:
+  process: ["flink"]
+  image: ["flink"]
+roles:
+  - role: "JobManager"
+    match:
+      main_class: ["org.apache.flink.runtime.entrypoint.standalonesessionclusterentrypoint", "org.apache.flink.container.entrypoint.standaloneapplicationclusterentrypoint", "org.apache.flink.kubernetes.entrypoint.kubernetessessionclusterentrypoint", "org.apache.flink.kubernetes.entrypoint.kubernetesapplicationclusterentrypoint", "org.apache.flink.yarn.entrypoint.yarnsessionclusterentrypoint", "org.apache.flink.yarn.entrypoint.yarnapplicationclusterentrypoint"]
+    ports:
+      - {port: 6123, use: rpc}
+      - {port: 8081, use: http}
+  - role: "TaskManager"
+    match:
+      main_class: ["org.apache.flink.runtime.taskexecutor.taskmanagerrunner", "org.apache.flink.kubernetes.taskmanager.kubernetestaskexecutorrunner", "org.apache.flink.yarn.yarntaskexecutorrunner"]
+  - role: "HistoryServer"
+    match:
+      main_class: ["org.apache.flink.runtime.webmonitor.history.historyserver"]
+    ports:
+      - {port: 8082, use: http}
+samples:
+  - {main_class: "org.apache.flink.runtime.entrypoint.StandaloneSessionClusterEntrypoint", ports: [40000], expect: "flink_jobmanager"}
+  - {main_class: "org.apache.flink.container.entrypoint.StandaloneApplicationClusterEntryPoint", ports: [40000], expect: "flink_jobmanager"}
+  - {main_class: "org.apache.flink.kubernetes.entrypoint.KubernetesSessionClusterEntrypoint", ports: [40000], expect: "flink_jobmanager"}
+  - {main_class: "org.apache.flink.kubernetes.entrypoint.KubernetesApplicationClusterEntrypoint", ports: [40000], expect: "flink_jobmanager"}
+  - {main_class: "org.apache.flink.yarn.entrypoint.YarnSessionClusterEntrypoint", ports: [40000], expect: "flink_jobmanager"}
+  - {main_class: "org.apache.flink.yarn.entrypoint.YarnApplicationClusterEntryPoint", ports: [40000], expect: "flink_jobmanager"}
+  - {main_class: "org.apache.flink.runtime.taskexecutor.TaskManagerRunner", ports: [40000], expect: "flink_taskmanager"}
+  - {main_class: "org.apache.flink.kubernetes.taskmanager.KubernetesTaskExecutorRunner", ports: [40000], expect: "flink_taskmanager"}
+  - {main_class: "org.apache.flink.yarn.YarnTaskExecutorRunner", ports: [40000], expect: "flink_taskmanager"}
+  - {main_class: "org.apache.flink.runtime.webmonitor.history.HistoryServer", ports: [40000], expect: "flink_historyserver"}
+  - {image: "flink", expect: "flink", expect_role: "unidentified"}

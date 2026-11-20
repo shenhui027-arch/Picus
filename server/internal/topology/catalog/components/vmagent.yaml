@@ -1,0 +1,6 @@
+family: vmagent
+display: "vmagent"
+kind: collector
+icon: monitoring
+samples:
+  - {process: "vmagent", expect_role: "collector"}

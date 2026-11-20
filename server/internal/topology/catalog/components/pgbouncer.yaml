@@ -1,0 +1,10 @@
+family: pgbouncer
+display: "PgBouncer"
+kind: middleware
+icon: generic
+match:
+  process: ["pgbouncer"]
+ports:
+  - {port: 6432, use: sql}
+samples:
+  - {process: "pgbouncer", ports: [6432], expect: "pgbouncer"}

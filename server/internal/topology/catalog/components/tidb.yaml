@@ -1,0 +1,10 @@
+family: tidb
+display: "TiDB"
+kind: middleware
+icon: generic
+match:
+  process: ["tidb-server"]
+ports:
+  - {port: 4000, use: sql}
+samples:
+  - {process: "tidb-server", ports: [4000], expect: "tidb"}

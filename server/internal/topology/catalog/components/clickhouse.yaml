@@ -1,0 +1,37 @@
+family: clickhouse
+display: "ClickHouse"
+kind: middleware
+icon: database
+match:
+  process_with_suffix: ["clickhouse"]
+  image: ["clickhouse"]
+ports:
+  - {port: 9000, use: client}
+  - {port: 8123, use: http}
+roles:
+  - role: "server"
+    match:
+      process: ["clickhouse-server"]
+      image: ["clickhouse-server"]
+    ports:
+      - {port: 9000, use: client}
+      - {port: 8123, use: http}
+      - {port: 9009, use: interserver}
+      - {port: 9004, use: mysql}
+      - {port: 9005, use: postgresql}
+  - role: "keeper"
+    match:
+      process: ["clickhouse-keeper"]
+      image: ["clickhouse-keeper"]
+    ports:
+      - {port: 9181, use: client}
+      - {port: 9234, use: raft}
+samples:
+  - {process: "clickhouse-server", ports: [40000], expect: "clickhouse_server"}
+  - {process: "clickhouse-serv", ports: [40000], expect: "clickhouse_server"}
+  - {process: "clickhouse-keeper", ports: [40000], expect: "clickhouse_keeper"}
+  - {process: "clickhouse-keep", ports: [40000], expect: "clickhouse_keeper"}
+  - {process: "entrypoint", image: "clickhouse/clickhouse-server:latest", ports: [9000], expect: "clickhouse_server"}
+  - {process: "entrypoint", image: "clickhouse/clickhouse-keeper:latest", ports: [9181], expect: "clickhouse_keeper"}
+  - {process: "entrypoint", image: "registry.example.com/mirror/clickhouse-keeper:latest", ports: [9181], expect: "clickhouse_keeper"}
+  - {image: "clickhouse", expect: "clickhouse", expect_role: "unidentified"}

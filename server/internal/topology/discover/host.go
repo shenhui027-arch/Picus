@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"picus/internal/edgeproto"
+	"picus/internal/topology/catalog"
 )
 
 // splitReason splits an Edge's "code" or "code: detail" into its two parts.
@@ -300,7 +301,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			continue
 		}
 		key := main.Protocol + "/" + strconv.Itoa(int(main.Port))
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", middlewareInstanceLabel(main.rec.Subtype), host.Name, main.Port), group, originals[main.Listener], names)
+		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", catalog.Active().InstanceLabel(main.rec.Subtype), host.Name, main.Port), group, originals[main.Listener], names)
 	}
 	for _, group := range insideInstances {
 		main := group[0]
@@ -312,7 +313,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			where = name
 		}
 		key := main.Protocol + "/" + strconv.Itoa(int(main.Port)) + "/" + main.Container
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", middlewareInstanceLabel(main.rec.Subtype), where, main.Port), group, group, names)
+		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", catalog.Active().InstanceLabel(main.rec.Subtype), where, main.Port), group, group, names)
 	}
 }
 
@@ -347,17 +348,7 @@ func instances(ls []recognized) [][]recognized {
 	for _, key := range order {
 		g := groups[key]
 		subtype := g[0].rec.Subtype
-		family, ports, primary := subtype, defaultPorts[subtype], 0
-		role, hasRole := componentRoles[subtype]
-		if hasRole {
-			family = role.family
-		}
-		if legacy, ok := legacyDefaultPorts[family]; ok {
-			// Keep the existing key: the supersession merge requires identical subtypes.
-			ports = legacy
-		} else if hasRole && len(ports) > 0 {
-			primary = ports[0]
-		}
+		ports, primary := catalog.Active().InstancePorts(subtype)
 		priority := func(port int) int {
 			switch {
 			case primary != 0 && port == primary:

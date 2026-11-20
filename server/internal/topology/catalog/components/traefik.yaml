@@ -1,0 +1,11 @@
+family: traefik
+display: "Traefik"
+kind: middleware
+icon: proxy
+match:
+  process: ["traefik"]
+ports:
+  - {port: 80, use: http}
+  - {port: 443, use: https}
+samples:
+  - {process: "traefik", ports: [80], expect: "traefik"}

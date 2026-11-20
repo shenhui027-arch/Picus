@@ -1,0 +1,11 @@
+family: opensearch
+display: "OpenSearch"
+kind: middleware
+icon: search
+match:
+  process_with_suffix: ["opensearch"]
+  main_class: ["org.opensearch.bootstrap.opensearch"]
+ports:
+  - {port: 9200, use: http}
+samples:
+  - {process: "opensearch", ports: [9200], expect: "opensearch"}

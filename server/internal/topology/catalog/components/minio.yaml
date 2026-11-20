@@ -1,0 +1,10 @@
+family: minio
+display: "MinIO"
+kind: middleware
+icon: storage
+match:
+  process: ["minio"]
+ports:
+  - {port: 9000, use: api}
+samples:
+  - {process: "minio", ports: [9000], expect: "minio"}

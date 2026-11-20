@@ -1,0 +1,29 @@
+family: yarn
+display: "YARN"
+kind: middleware
+icon: workflow
+match:
+  process: ["yarn"]
+  image: ["yarn"]
+roles:
+  - role: "ResourceManager"
+    match:
+      main_class: ["org.apache.hadoop.yarn.server.resourcemanager.resourcemanager"]
+    ports:
+      - {port: 8032, use: rpc}
+      - {port: 8088, use: http}
+      - {port: 8030, use: scheduler}
+      - {port: 8031, use: resource_tracker}
+      - {port: 8033, use: admin}
+      - {port: 8090, use: https}
+  - role: "NodeManager"
+    match:
+      main_class: ["org.apache.hadoop.yarn.server.nodemanager.nodemanager"]
+    ports:
+      - {port: 8042, use: http}
+      - {port: 8040, use: localizer}
+      - {port: 8048, use: shuffle}
+samples:
+  - {main_class: "org.apache.hadoop.yarn.server.resourcemanager.ResourceManager", ports: [40000], expect: "yarn_resourcemanager"}
+  - {main_class: "org.apache.hadoop.yarn.server.nodemanager.NodeManager", ports: [40000], expect: "yarn_nodemanager"}
+  - {image: "yarn", expect: "yarn", expect_role: "unidentified"}

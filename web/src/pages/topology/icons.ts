@@ -3,18 +3,18 @@ import {
   MessagesSquare, Orbit, Router, Search, Server, ShieldCheck, Split, Workflow, type LucideIcon,
 } from 'lucide-react';
 import type { Layer, NodeKind } from './api';
+import { catalogEntry } from './catalog';
 
-/** What a node is, at a glance: by the source's subtype where it says more than the kind. */
+/** The server catalog's icon keys: a component family names one, the console draws it. */
+const byIconKey: Record<string, LucideIcon> = {
+  database: Database, cache: DatabaseZap, 'document-db': Leaf, queue: MessagesSquare, coordination: Orbit, proxy: Split,
+  search: Search, storage: HardDrive, workflow: Workflow, monitoring: Activity, sentinel: ShieldCheck,
+};
+
+/** Subtypes that are no component of the catalog: device classes, and what a trace or the server itself calls a peer. */
 const bySubtype: Record<string, LucideIcon> = {
-  mysql: Database, mariadb: Database, postgresql: Database, clickhouse: Database, starrocks: Database, doris: Database, database: Database, mongodb: Leaf,
-  hdfs: HardDrive, dolphinscheduler: Workflow, flink: Workflow, spark: Workflow, yarn: Workflow,
-  redis: DatabaseZap, valkey: DatabaseZap, memcached: DatabaseZap, 'redis-sentinel': ShieldCheck,
-  kafka: MessagesSquare, 'kafka-cluster': MessagesSquare, rabbitmq: MessagesSquare, nats: MessagesSquare, messaging: MessagesSquare,
-  zookeeper: Orbit, etcd: Orbit,
-  nginx: Split, haproxy: Split, envoy: Split,
-  prometheus: Activity, elasticsearch: Search, minio: HardDrive,
   switch: Router, router: Router, 'l3-switch': Router, firewall: ShieldCheck, ap: Router,
-  kubernetes: Boxes,
+  kubernetes: Boxes, database: Database, messaging: MessagesSquare, 'kafka-cluster': MessagesSquare,
 };
 
 const byKind: Record<NodeKind, LucideIcon> = {
@@ -22,9 +22,10 @@ const byKind: Record<NodeKind, LucideIcon> = {
   network_device: Router, interface: EthernetPort, workload: Layers, cluster: Boxes,
 };
 
-/** By subtype, else by its family (`doris` of `doris_be`: a component's roles share an icon), else by kind. */
+/** By the catalog's icon for the subtype (a role shares its family's), else the few non-component subtypes, else by kind. */
 export function iconOf(kind: NodeKind | '', subtype = ''): LucideIcon {
-  return bySubtype[subtype] ?? bySubtype[subtype.split('_')[0]] ?? (kind ? byKind[kind] : undefined) ?? Hexagon;
+  const key = subtype ? catalogEntry(subtype)?.family.icon : undefined;
+  return (key ? byIconKey[key] : undefined) ?? bySubtype[subtype] ?? (kind ? byKind[kind] : undefined) ?? Hexagon;
 }
 
 /** A layer's accent: the thin bar and the icon of its nodes, the dot of its band. Literal class names so Tailwind can see them. */

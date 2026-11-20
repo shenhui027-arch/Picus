@@ -1,0 +1,10 @@
+family: nacos
+display: "Nacos"
+kind: middleware
+icon: generic
+match:
+  main_class: ["nacos-server.jar"]
+ports:
+  - {port: 8848, use: http}
+samples:
+  - {main_class: "nacos-server.jar", ports: [8848], expect: "nacos"}

@@ -1,0 +1,12 @@
+family: rabbitmq
+display: "RabbitMQ"
+kind: middleware
+icon: queue
+match:
+  process_with_suffix: ["rabbitmq-server"]
+  weak_process: ["beam.smp"]
+ports:
+  - {port: 5672, use: client}
+  - {port: 5671, use: client}
+samples:
+  - {process: "rabbitmq-server", ports: [5672], expect: "rabbitmq"}

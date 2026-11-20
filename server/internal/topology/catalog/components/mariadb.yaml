@@ -1,0 +1,10 @@
+family: mariadb
+display: "MariaDB"
+kind: middleware
+icon: database
+match:
+  process: ["mariadbd"]
+ports:
+  - {port: 3306, use: sql}
+samples:
+  - {process: "mariadbd", ports: [3306], expect: "mariadb"}

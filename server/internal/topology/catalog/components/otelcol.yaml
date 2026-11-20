@@ -1,0 +1,8 @@
+family: otelcol
+display: "OpenTelemetry Collector"
+kind: collector
+icon: monitoring
+aliases: ["opentelemetry-collector"]
+samples:
+  - {process: "otelcol", expect_role: "collector"}
+  - {process: "opentelemetry-collector", expect_role: "collector"}

@@ -19,10 +19,59 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/telemetry"
+	"picus/internal/topology/catalog"
 	"picus/internal/topology/discover"
 )
 
 const maxNodeName = 120
+
+type catalogRoleView struct {
+	Role    string         `json:"role"`
+	Display string         `json:"display"`
+	Subtype string         `json:"subtype"`
+	Ports   []catalog.Port `json:"ports"`
+}
+
+type catalogFamilyView struct {
+	Family  string            `json:"family"`
+	Display string            `json:"display"`
+	Kind    string            `json:"kind"`
+	Icon    string            `json:"icon"`
+	Aliases []string          `json:"aliases"`
+	Subtype string            `json:"subtype"`
+	Ports   []catalog.Port    `json:"ports"`
+	Roles   []catalogRoleView `json:"roles"`
+}
+
+func (m *Module) catalogHandler(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+	families := catalog.Active().Families()
+	result := make([]catalogFamilyView, 0, len(families))
+	for _, f := range families {
+		if f.Kind == catalog.InfraDaemon {
+			continue
+		}
+		view := catalogFamilyView{
+			Family: f.Family, Display: f.Display, Kind: f.Kind, Icon: f.Icon, Subtype: f.Family,
+			Aliases: append([]string{}, f.Aliases...), Ports: append([]catalog.Port{}, f.Ports...),
+			Roles: make([]catalogRoleView, 0, len(f.Roles)),
+		}
+		if view.Display == "" {
+			view.Display = f.Family
+		}
+		if view.Icon == "" {
+			view.Icon = "generic"
+		}
+		for _, role := range f.Roles {
+			view.Roles = append(view.Roles, catalogRoleView{
+				Role: role.Role, Display: role.Label(), Subtype: role.Subtype(f.Family),
+				Ports: append([]catalog.Port{}, role.Ports...),
+			})
+		}
+		result = append(result, view)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Family < result[j].Family })
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"families": result})
+}
 
 // nodeView is a node as the graph shows it. Nothing in it is worded: the console turns kinds,
 // subtypes, statuses and reason codes into text in the viewer's language.

@@ -1,0 +1,6 @@
+family: telegraf
+display: "Telegraf"
+kind: collector
+icon: monitoring
+samples:
+  - {process: "telegraf", expect_role: "collector"}

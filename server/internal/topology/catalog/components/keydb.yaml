@@ -1,0 +1,11 @@
+family: keydb
+display: "KeyDB"
+kind: middleware
+icon: generic
+protocol_family: redis
+match:
+  process_with_suffix: ["keydb-server"]
+ports:
+  - {port: 6379, use: client}
+samples:
+  - {process: "keydb-server", ports: [6379], expect: "keydb"}

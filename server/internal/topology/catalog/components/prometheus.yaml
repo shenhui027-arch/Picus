@@ -1,0 +1,6 @@
+family: prometheus
+display: "Prometheus"
+kind: collector
+icon: monitoring
+samples:
+  - {process: "prometheus", expect_role: "collector"}

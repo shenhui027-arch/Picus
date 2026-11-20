@@ -1,0 +1,31 @@
+family: spark
+display: "Spark"
+kind: middleware
+icon: workflow
+match:
+  process: ["spark"]
+  image: ["spark"]
+roles:
+  - role: "Master"
+    match:
+      main_class: ["org.apache.spark.deploy.master.master"]
+    ports:
+      - {port: 7077, use: rpc}
+      - {port: 8080, use: http}
+      - {port: 6066, use: rest}
+  - role: "Worker"
+    match:
+      main_class: ["org.apache.spark.deploy.worker.worker"]
+    ports:
+      - {port: 8081, use: http}
+  - role: "HistoryServer"
+    match:
+      main_class: ["org.apache.spark.deploy.history.historyserver"]
+    ports:
+      - {port: 18080, use: http}
+samples:
+  - {main_class: "org.apache.spark.deploy.master.Master", ports: [40000], expect: "spark_master"}
+  - {main_class: "org.apache.spark.deploy.worker.Worker", ports: [40000], expect: "spark_worker"}
+  - {main_class: "org.apache.spark.deploy.history.HistoryServer", ports: [40000], expect: "spark_historyserver"}
+  - {image: "spark", expect: "spark", expect_role: "unidentified"}
+  - {process: "spark", ports: [8080], expect: "spark"}

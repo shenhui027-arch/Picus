@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"picus/internal/topology/catalog"
 )
 
 // MetricsHost is a managed host as the metrics source matches labels against it.
@@ -53,17 +55,9 @@ type ScrapeTargetIn struct {
 	Job, Instance, ScrapeURL, Health string
 }
 
-// SubtypeFamily groups component roles and Redis forks by their middleware family.
+// SubtypeFamily groups component roles and compatible protocols.
 func SubtypeFamily(subtype string) string {
-	if role, ok := componentRoles[subtype]; ok {
-		return role.family
-	}
-	switch subtype {
-	case "redis", "valkey", "keydb":
-		return "redis"
-	default:
-		return subtype
-	}
+	return catalog.Active().ProtocolFamily(subtype)
 }
 
 // FromMetrics links endpoints that the exporter labels and managed host inventory identify.
@@ -217,7 +211,7 @@ func FromMetrics(in MetricsInput) Observation {
 			return nil, nil
 		}
 		if port == 0 {
-			ports := defaultPorts[family]
+			ports := catalog.Active().DefaultPorts(family)
 			if len(ports) != 1 {
 				return nil, nil
 			}

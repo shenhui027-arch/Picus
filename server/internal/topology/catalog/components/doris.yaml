@@ -1,0 +1,49 @@
+family: doris
+display: "Apache Doris"
+kind: middleware
+icon: database
+match:
+  process: ["doris"]
+  image: ["doris"]
+ports:
+  - {port: 9030, use: query}
+  - {port: 8030, use: http}
+roles:
+  - role: "FE"
+    match:
+      main_class: ["org.apache.doris.dorisfe"]
+      image: ["apache/doris:fe-*"]
+    ports:
+      - {port: 8030, use: http}
+      - {port: 9030, use: query}
+      - {port: 9020, use: rpc}
+      - {port: 9010, use: edit_log}
+      - {port: 8070, use: http}
+  - role: "BE"
+    match:
+      process: ["doris_be"]
+      image: ["apache/doris:be-*"]
+    ports:
+      - {port: 8040, use: http}
+      - {port: 9060, use: rpc}
+      - {port: 9050, use: heartbeat}
+      - {port: 8060, use: brpc}
+  - role: "Broker"
+    match:
+      main_class: ["org.apache.doris.broker.hdfs.brokerbootstrap"]
+      image: ["apache/doris:broker-*"]
+    ports:
+      - {port: 8000, use: broker}
+samples:
+  - {main_class: "org.apache.doris.DorisFE", ports: [40000], expect: "doris_fe"}
+  - {process: "doris_be", ports: [40000], expect: "doris_be"}
+  - {main_class: "org.apache.doris.broker.hdfs.BrokerBootstrap", ports: [40000], expect: "doris_broker"}
+  - {process: "entrypoint", image: "registry.example.com:5000/apache/doris:fe-3.0@sha256:abcd", ports: [8030], expect: "doris_fe"}
+  - {process: "entrypoint", image: "apache/doris:be-3.0", ports: [8040], expect: "doris_be"}
+  - {process: "entrypoint", image: "apache/doris:broker-3.0", ports: [8000], expect: "doris_broker"}
+  - {process: "entrypoint", image: "apache/doris:broker-3.0", ports: [18000], expect: "doris_broker"}
+  - {process: "entrypoint", image: "apache/doris:latest", ports: [8030], expect: "doris"}
+  - {image: "doris", expect: "doris", expect_role: "unidentified"}
+  - {image: "registry.example.com:5000/other:fe-3.0", ports: [8030], expect_role: ""}
+  - {process: "doris", image: "apache/doris:be-3.0", ports: [8030, 9030], expect: "doris_be"}
+  - {main_class: "org.apache.doris.DorisFE", image: "apache/doris:be-3.0", ports: [8040, 9060], expect: "doris_fe"}

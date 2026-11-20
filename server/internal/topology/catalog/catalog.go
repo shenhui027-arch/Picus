@@ -1,0 +1,295 @@
+// Package catalog loads the definitions used to recognize topology components.
+package catalog
+
+import (
+	"embed"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"unicode"
+
+	filecatalog "picus/internal/catalog"
+)
+
+const (
+	Middleware  = "middleware"
+	Collector   = "collector"
+	Tool        = "tool"
+	InfraDaemon = "infra_daemon"
+	commLimit   = 15
+)
+
+type Family struct {
+	Family         string   `yaml:"family"`
+	Display        string   `yaml:"display"`
+	Kind           string   `yaml:"kind"`
+	Icon           string   `yaml:"icon"`
+	ProtocolFamily string   `yaml:"protocol_family"`
+	Aliases        []string `yaml:"aliases"`
+	Match          Match    `yaml:"match"`
+	Ports          []Port   `yaml:"ports"`
+	Roles          []Role   `yaml:"roles"`
+	Samples        []Sample `yaml:"samples"`
+}
+
+type Match struct {
+	Process           []string `yaml:"process"`
+	WeakProcess       []string `yaml:"weak_process"`
+	MainClass         []string `yaml:"main_class"`
+	Image             []string `yaml:"image"`
+	ProcessWithSuffix []string `yaml:"process_with_suffix"` // strong exact match, weak match with a recognized suffix
+}
+
+type Port struct {
+	Port int    `yaml:"port" json:"port"`
+	Use  string `yaml:"use" json:"use"`
+}
+
+type Role struct {
+	Role         string `yaml:"role"`
+	Display      string `yaml:"display"`
+	Match        Match  `yaml:"match"`
+	Ports        []Port `yaml:"ports"`
+	RequiredPort int    `yaml:"required_port"`
+}
+
+func (r Role) Subtype(family string) string {
+	return family + "_" + strings.ToLower(r.Role)
+}
+
+type Sample struct {
+	Process        string `yaml:"process"`
+	MainClass      string `yaml:"main_class"`
+	Image          string `yaml:"image"`
+	Ports          []int  `yaml:"ports"`
+	Expect         string `yaml:"expect"`
+	ExpectRole     string `yaml:"expect_role"`
+	ExpectMonitors string `yaml:"expect_monitors"`
+}
+
+type naming struct {
+	CollectorWords         []string `yaml:"collector_words"`
+	ToolWords              []string `yaml:"tool_words"`
+	RoleWords              []string `yaml:"role_words"`
+	CollectorProducts      []string `yaml:"collector_products"`
+	CollectorProductSuffix string   `yaml:"collector_product_suffix"`
+	CollectorWordSuffix    string   `yaml:"collector_word_suffix"`
+}
+
+//go:embed components/*.yaml naming.yaml
+var builtins embed.FS
+
+// SiteDir is the sub-directory of the site catalog root (catalog.d) holding the site's component additions.
+const SiteDir = "components"
+
+var builtin = sync.OnceValues(loadBuiltin)
+
+var active atomic.Pointer[Catalog]
+
+// The built-in catalog is active until startup activates the one with the site additions.
+func init() {
+	c, err := Builtin()
+	if err != nil {
+		panic(err)
+	}
+	active.Store(c)
+	filecatalog.Register(filecatalog.Domain{Name: "拓扑组件", Dir: SiteDir, Build: build})
+}
+
+// build reads the site additions under root/components onto the built-in catalog; activating it
+// makes the result the one discovery and the API use.
+func build(root string) (func(), error) {
+	c, err := Builtin()
+	if err != nil {
+		return nil, err
+	}
+	if root != "" {
+		items, err := filecatalog.LoadSite[Family](root, SiteDir)
+		if err != nil {
+			return nil, err
+		}
+		if c, err = Merge(c, items); err != nil {
+			return nil, err
+		}
+	}
+	return func() { Use(c) }, nil
+}
+
+// Active returns the catalog in use: the built-in one, with the site additions once activated.
+func Active() *Catalog {
+	return active.Load()
+}
+
+// Use makes c the active catalog; startup does it through the catalog registry, tests directly.
+func Use(c *Catalog) {
+	active.Store(c)
+}
+
+// Builtin returns the shared, immutable catalog shipped with the server.
+func Builtin() (*Catalog, error) {
+	return builtin()
+}
+
+// BuiltinFiles reads the component definitions with their embedded file names.
+func BuiltinFiles() ([]filecatalog.File[Family], error) {
+	return filecatalog.Load[Family](builtins, "components/*.yaml")
+}
+
+func loadBuiltin() (*Catalog, error) {
+	words, err := filecatalog.Load[naming](builtins, "naming.yaml")
+	if err != nil {
+		return nil, err
+	}
+	files, err := BuiltinFiles()
+	if err != nil {
+		return nil, err
+	}
+	families := make([]Family, 0, len(files))
+	at := func(i int) location { return location{file: files[i].Name} }
+	var issues filecatalog.Errors
+	for i, file := range files {
+		f := file.Value
+		if len(f.Samples) == 0 {
+			issues.Add(at(i).child("samples").errorf("至少需要一个样例"))
+		}
+		families = append(families, f)
+	}
+	issues.Add(validateFamilies(families, at))
+	if err := issues.Err(); err != nil {
+		return nil, err
+	}
+	return index(families, words[0].Value), nil
+}
+
+// Merge applies additive site definitions, in order, without modifying the input catalog.
+func Merge(base *Catalog, items []filecatalog.Item[Family]) (*Catalog, error) {
+	if len(items) == 0 {
+		return base, nil
+	}
+	site := filecatalog.Values(items)
+	siteLocation := func(i int) location {
+		e := items[i].Error("", "")
+		return location{file: e.File, path: e.Path}
+	}
+	var owners []claim
+	for _, f := range base.families {
+		owners = append(owners, familyClaims(f, nil, location{})...)
+	}
+	families, err := filecatalog.Merge(base.families, site, func(f Family) string { return f.Family },
+		func(current, add Family, exists bool, i int) (Family, error) {
+			at := siteLocation(i)
+			if err := validateFamily(add, at, exists); err != nil {
+				return Family{}, err
+			}
+			add = cloneFamily(add)
+			merged := add
+			if exists {
+				var err error
+				merged, err = mergeFamily(current, add, at)
+				if err != nil {
+					return Family{}, err
+				}
+			}
+			if err := addClaims(&owners, familyClaims(add, current.Roles, at)); err != nil {
+				return Family{}, err
+			}
+			return merged, nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	if err := validateReferences(site, families, siteLocation); err != nil {
+		return nil, err
+	}
+	return index(families, base.words), nil
+}
+
+func mergeFamily(f, add Family, at location) (Family, error) {
+	if add.Kind != "" && add.Kind != f.Kind {
+		return Family{}, at.child("kind").errorf("不能改动已有类型 %q", f.Kind)
+	}
+	if add.ProtocolFamily != "" && add.ProtocolFamily != f.ProtocolFamily {
+		return Family{}, at.child("protocol_family").errorf("不能改动已有族的协议归并")
+	}
+	roles, err := filecatalog.Merge(f.Roles, add.Roles, roleKey,
+		func(current, incoming Role, exists bool, i int) (Role, error) {
+			if !exists {
+				return incoming, nil
+			}
+			if incoming.RequiredPort != 0 && incoming.RequiredPort != current.RequiredPort {
+				portAt := at.child(fmt.Sprintf("roles[%d].required_port", i))
+				return Role{}, portAt.errorf("不能改动已有角色的识别端口")
+			}
+			if incoming.Display != "" {
+				current.Display = incoming.Display
+			}
+			current.Match = mergeMatch(current.Match, incoming.Match)
+			current.Ports = filecatalog.AppendUnique(current.Ports, incoming.Ports, portNumber)
+			return current, nil
+		})
+	if err != nil {
+		return Family{}, err
+	}
+	if add.Display != "" {
+		f.Display = add.Display
+	}
+	if add.Icon != "" {
+		f.Icon = add.Icon
+	}
+	f.Aliases = filecatalog.AppendUnique(f.Aliases, add.Aliases, strings.ToLower)
+	f.Match = mergeMatch(f.Match, add.Match)
+	f.Ports = filecatalog.AppendUnique(f.Ports, add.Ports, portNumber)
+	f.Samples = filecatalog.AppendUnique(f.Samples, add.Samples, sampleKey)
+	f.Roles = roles
+	return f, nil
+}
+
+func roleKey(r Role) string {
+	return strings.Map(func(ch rune) rune {
+		// Use the same Unicode equivalence classes as strings.EqualFold.
+		key := ch
+		for folded := unicode.SimpleFold(ch); folded != ch; folded = unicode.SimpleFold(folded) {
+			key = min(key, folded)
+		}
+		return key
+	}, r.Role)
+}
+
+func portNumber(p Port) int { return p.Port }
+
+func sampleKey(s Sample) string {
+	return fmt.Sprintf("%q %q %q %v %q %q %q",
+		s.Process, s.MainClass, s.Image, s.Ports, s.Expect, s.ExpectRole, s.ExpectMonitors)
+}
+
+func mergeMatch(m, add Match) Match {
+	m.Process = filecatalog.AppendUnique(m.Process, add.Process, strings.ToLower)
+	m.WeakProcess = filecatalog.AppendUnique(m.WeakProcess, add.WeakProcess, strings.ToLower)
+	m.MainClass = filecatalog.AppendUnique(m.MainClass, add.MainClass, strings.ToLower)
+	m.Image = filecatalog.AppendUnique(m.Image, add.Image, strings.ToLower)
+	m.ProcessWithSuffix = filecatalog.AppendUnique(m.ProcessWithSuffix, add.ProcessWithSuffix, strings.ToLower)
+	return m
+}
+
+func cloneMatch(m Match) Match {
+	return Match{slices.Clone(m.Process), slices.Clone(m.WeakProcess), slices.Clone(m.MainClass),
+		slices.Clone(m.Image), slices.Clone(m.ProcessWithSuffix)}
+}
+
+func cloneFamily(f Family) Family {
+	f.Match = cloneMatch(f.Match)
+	f.Ports = slices.Clone(f.Ports)
+	f.Aliases = slices.Clone(f.Aliases)
+	f.Roles = slices.Clone(f.Roles)
+	for i := range f.Roles {
+		r := &f.Roles[i]
+		r.Match, r.Ports = cloneMatch(r.Match), slices.Clone(r.Ports)
+	}
+	f.Samples = slices.Clone(f.Samples)
+	for i := range f.Samples {
+		f.Samples[i].Ports = slices.Clone(f.Samples[i].Ports)
+	}
+	return f
+}

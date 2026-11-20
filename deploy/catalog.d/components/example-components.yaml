@@ -1,0 +1,17 @@
+# 组件目录的现场补充：格式与内置目录 server/internal/topology/catalog/components/*.yaml 相同，
+# 一个文件可以写一项（映射）或多项（序列），按文件名排序加载，后加载的覆盖先加载的。
+# 新族直接追加；已有族的 match、ports、角色追加去重，display、icon 可覆盖；
+# kind、protocol_family 和角色的识别端口不能改。现场补充不需要写 samples。
+#
+# MySQL 从 3306 改到 3307 不需要补：能认出进程名 mysqld，拓扑就用 Edge 上报的真实端口。
+# 只有进程名特殊时才补：
+# - family: mysql
+#   match:
+#     process: [company-mysqld]
+#
+# 给 StarRocks FE 补充私有镜像：
+# - family: starrocks
+#   roles:
+#     - role: FE
+#       match:
+#         image: [registry.local/bigdata/sr-fe*]

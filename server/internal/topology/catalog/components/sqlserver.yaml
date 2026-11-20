@@ -1,0 +1,10 @@
+family: sqlserver
+display: "SQL Server"
+kind: middleware
+icon: generic
+match:
+  process: ["sqlservr"]
+ports:
+  - {port: 1433, use: sql}
+samples:
+  - {process: "sqlservr", ports: [1433], expect: "sqlserver"}

@@ -42,6 +42,46 @@ type graphBody struct {
 	Warnings []reason `json:"warnings"`
 }
 
+func TestCatalogViewer(t *testing.T) {
+	e := setup(t)
+	var body struct {
+		Families []catalogFamilyView `json:"families"`
+	}
+	if status := e.do("GET", "/api/v1/topology/catalog", "viewer", nil, &body); status != http.StatusOK {
+		t.Fatalf("catalog: %d", status)
+	}
+	found := false
+	for i, f := range body.Families {
+		if i > 0 && body.Families[i-1].Family >= f.Family {
+			t.Errorf("catalog is not sorted at %s", f.Family)
+		}
+		if f.Kind == "infra_daemon" {
+			t.Errorf("catalog exposed infrastructure family %s", f.Family)
+		}
+		if f.Family != "starrocks" {
+			continue
+		}
+		found = true
+		if f.Display != "StarRocks" || f.Kind != "middleware" || f.Icon != "database" ||
+			f.Subtype != "starrocks" || f.Aliases == nil || len(f.Ports) != 2 || f.Ports[0].Port != 9030 {
+			t.Errorf("StarRocks family = %+v", f)
+		}
+		roles := make([]string, 0, len(f.Roles))
+		for _, role := range f.Roles {
+			roles = append(roles, role.Subtype)
+			if role.Display != role.Role || len(role.Ports) == 0 {
+				t.Errorf("StarRocks role = %+v", role)
+			}
+		}
+		if !slices.Equal(roles, []string{"starrocks_fe", "starrocks_be", "starrocks_cn"}) {
+			t.Errorf("StarRocks roles = %v", roles)
+		}
+	}
+	if !found {
+		t.Fatal("StarRocks is missing")
+	}
+}
+
 func TestGraphStaleNodesStayAndStatuses(t *testing.T) {
 	e := setup(t)
 	svc := func(ref, name string) discover.Node {

@@ -2,6 +2,7 @@ import { i18n } from '../../i18n';
 import { errorText } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import type { Coded, EdgeSource, Impact, NodeKind, Relation, RunError, SummaryItem, TopoNode } from './api';
+import { catalogEntry } from './catalog';
 
 /**
  * Words and numbers for what the topology API sends as codes. These run during render inside
@@ -83,16 +84,23 @@ export function reasonText(reason: Coded): string {
   }
 }
 
-/** The display name of a node's type: its subtype when it has one, otherwise its kind. */
 /**
- * A node's type in words. A component's role (`starrocks_fe`, `doris_be`, `dolphinscheduler_worker`)
- * reads as its family when the role itself has no words of its own: the name already says the role.
+ * A node's type in words: its subtype when it has one, otherwise its kind. A component's role
+ * (`starrocks_fe`, `doris_be`) reads as its family when the role itself has no words of its own:
+ * the name already says the role. A component the console has no words for reads as the catalog says.
  */
 export function typeName(kind: NodeKind, subtype: string): string {
   if (!subtype) return codeText('kind', kind);
+  if (i18n.exists(`subtype.${subtype}`, { ns })) return codeText('subtype', subtype);
+  // The server's catalog knows every component, including those added on site; a role reads as its family.
+  const entry = catalogEntry(subtype);
+  if (entry) {
+    const family = entry.family.family;
+    return i18n.exists(`subtype.${family}`, { ns }) ? codeText('subtype', family) : entry.family.display;
+  }
+  // Until the catalog arrives: a role subtype is `<family>_<role>`.
   const family = subtype.split('_')[0];
-  if (family !== subtype && !i18n.exists(`subtype.${subtype}`, { ns })) return codeText('subtype', family);
-  return codeText('subtype', subtype);
+  return codeText('subtype', i18n.exists(`subtype.${family}`, { ns }) ? family : subtype);
 }
 
 /** The second line of a node: its type (and port, when its name no longer shows it), and why it has its status when there is a reason. */

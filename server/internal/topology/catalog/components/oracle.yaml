@@ -1,0 +1,10 @@
+family: oracle
+display: "Oracle"
+kind: middleware
+icon: generic
+match:
+  process: ["tnslsnr"]
+ports:
+  - {port: 1521, use: sql}
+samples:
+  - {process: "tnslsnr", ports: [1521], expect: "oracle"}
