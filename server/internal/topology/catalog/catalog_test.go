@@ -20,9 +20,6 @@ func TestBuiltinCatalog(t *testing.T) {
 	if len(families) == 0 {
 		t.Fatal("empty built-in catalog")
 	}
-	if err := Validate(families); err != nil {
-		t.Fatal(err)
-	}
 	for _, f := range families {
 		if len(f.Samples) == 0 {
 			t.Errorf("%s has no samples", f.Family)
@@ -36,38 +33,86 @@ func TestBuiltinCatalog(t *testing.T) {
 	}
 }
 
+func requireFamily(t *testing.T, families []Family, name string) Family {
+	t.Helper()
+	for _, f := range families {
+		if f.Family == name {
+			return f
+		}
+	}
+	t.Fatalf("missing family %q", name)
+	return Family{}
+}
+
+func componentLabel(families []Family, subtype string) string {
+	label := subtype
+	for _, f := range families {
+		display := f.Family
+		if f.Kind == Middleware && f.Display != "" {
+			display = f.Display
+		}
+		for _, role := range f.Roles {
+			if role.Subtype(f.Family) == subtype {
+				return display + " " + role.Label()
+			}
+		}
+		if f.Family == subtype {
+			label = display
+		}
+	}
+	return label
+}
+
+func TestComponentRoleLabels(t *testing.T) {
+	c, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	families := c.Families()
+	for subtype, want := range map[string]string{
+		"starrocks":               "StarRocks",
+		"starrocks_fe":            "StarRocks FE",
+		"hdfs_namenode":           "HDFS NameNode",
+		"dolphinscheduler_worker": "DolphinScheduler worker",
+		"kafka":                   "Kafka",
+	} {
+		if got := componentLabel(families, subtype); got != want {
+			t.Errorf("componentLabel(%q) = %q, want %q", subtype, got, want)
+		}
+	}
+}
+
+func metricAppliesToRole(metric Metric, role string) bool {
+	return len(metric.Roles) == 0 || slices.ContainsFunc(metric.Roles, func(name string) bool {
+		return strings.EqualFold(name, role)
+	})
+}
+
 func TestComponentPackQueries(t *testing.T) {
 	c, err := Builtin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	fe := c.Metrics("starrocks_fe")
-	if len(fe) == 0 || len(fe[0].Roles) == 0 {
-		t.Fatalf("missing StarRocks FE metrics: %+v", fe)
+	starrocks := requireFamily(t, c.Families(), "starrocks")
+	fe := slices.IndexFunc(starrocks.Metrics, func(metric Metric) bool {
+		return metricAppliesToRole(metric, "FE")
+	})
+	if fe == -1 || len(starrocks.Metrics[fe].Roles) == 0 {
+		t.Fatalf("missing StarRocks FE metrics: %+v", starrocks.Metrics)
 	}
-	for _, metric := range fe {
-		if len(metric.Roles) > 0 && !slices.ContainsFunc(metric.Roles, func(role string) bool {
-			return strings.EqualFold(role, "FE")
-		}) {
-			t.Errorf("StarRocks FE includes a metric for %v: %s", metric.Roles, metric.ID)
-		}
+	wantSkills := []string{"starrocks-troubleshooting"}
+	if !slices.Equal(starrocks.Skills, wantSkills) {
+		t.Fatalf("StarRocks FE skills = %v", starrocks.Skills)
 	}
-	for _, metric := range c.Metrics("starrocks") {
-		if len(metric.Roles) > 0 {
-			t.Errorf("StarRocks family includes a role-specific metric: %+v", metric)
-		}
+	wantRoles := slices.Clone(starrocks.Metrics[fe].Roles)
+	starrocks.Metrics[fe].Roles[0] = "changed"
+	starrocks.Skills[0] = "changed"
+	fresh := requireFamily(t, c.Families(), "starrocks")
+	if len(fresh.Metrics) != len(starrocks.Metrics) || !slices.Equal(fresh.Metrics[fe].Roles, wantRoles) {
+		t.Fatalf("returned metrics changed the catalog: %+v", fresh.Metrics)
 	}
-	fe[0].Roles[0] = "changed"
-	if got := c.Metrics("starrocks_fe"); len(got) != len(fe) || got[0].Roles[0] == "changed" {
-		t.Fatalf("returned metrics changed the catalog: %+v", got)
-	}
-	skills := c.Skills("starrocks_fe")
-	if !slices.Equal(skills, []string{"starrocks-troubleshooting"}) {
-		t.Fatalf("StarRocks FE skills = %v", skills)
-	}
-	skills[0] = "changed"
-	if got := c.Skills("starrocks"); !slices.Equal(got, []string{"starrocks-troubleshooting"}) {
-		t.Fatalf("returned skills changed the catalog: %v", got)
+	if !slices.Equal(fresh.Skills, wantSkills) {
+		t.Fatalf("returned skills changed the catalog: %v", fresh.Skills)
 	}
 	type relationOwner struct{ family, peer string }
 	want := map[string]relationOwner{
@@ -138,10 +183,10 @@ func TestMergeAddsRoleEvidenceWithoutChangingTheBuiltin(t *testing.T) {
 		t.Fatal(err)
 	}
 	site[0].Roles[0].Match.Process[0] = "mutated"
-	if got := merged.Label("starrocks_fe"); got != "Site StarRocks Frontend" {
+	if got := componentLabel(merged.Families(), "starrocks_fe"); got != "Site StarRocks Frontend" {
 		t.Errorf("merged label = %q", got)
 	}
-	if got := base.Label("starrocks_fe"); got != "StarRocks FE" {
+	if got := componentLabel(base.Families(), "starrocks_fe"); got != "StarRocks FE" {
 		t.Errorf("built-in label = %q", got)
 	}
 	ports := merged.DefaultPorts("starrocks_fe")
@@ -213,7 +258,7 @@ ports: [{port: 3307, use: query}]
 	if _, subtype := c.Image("bigdata/sr-fe", "registry.local/bigdata/sr-fe", "sr-fe", "3.3"); subtype != "starrocks_fe" {
 		t.Errorf("site image subtype = %q", subtype)
 	}
-	if got := c.Label("starrocks_fe"); got != "Site StarRocks FE" {
+	if got := componentLabel(c.Families(), "starrocks_fe"); got != "Site StarRocks FE" {
 		t.Errorf("a later file's display = %q", got)
 	}
 	if activate, err := build(""); err != nil || activate == nil {
@@ -272,15 +317,25 @@ metrics:
 	activate()
 	t.Cleanup(func() { Use(before) })
 	c := Active()
-	builtin, got := before.Metrics("mysql"), c.Metrics("mysql")
+	beforeFamilies, families := before.Families(), c.Families()
+	beforeMySQL := requireFamily(t, beforeFamilies, "mysql")
+	mysql := requireFamily(t, families, "mysql")
+	builtin, got := beforeMySQL.Metrics, mysql.Metrics
 	if len(got) != len(builtin)+1 || got[0].ID != "connections" || got[0].Title != "Final" ||
 		got[0].Unit != "percent" || got[0].Legend != "" || got[0].Query != "final{$sel}" || got[len(builtin)].ID != "queue_size" {
 		t.Fatalf("merged MySQL metrics = %+v, original = %+v", got, builtin)
 	}
-	if skills := c.Skills("mysql"); !slices.Equal(skills, append(before.Skills("mysql"), "site-check", "site-follow-up")) {
+	if skills := mysql.Skills; !slices.Equal(skills, append(beforeMySQL.Skills, "site-check", "site-follow-up")) {
 		t.Errorf("merged MySQL skills = %v", skills)
 	}
-	if metrics := c.Metrics("starrocks_gateway"); len(metrics) != 1 || metrics[0].ID != "gateway_load" {
-		t.Errorf("Gateway metrics = %+v", metrics)
+	starrocks := requireFamily(t, families, "starrocks")
+	var gateway []Metric
+	for _, metric := range starrocks.Metrics {
+		if metricAppliesToRole(metric, "Gateway") {
+			gateway = append(gateway, metric)
+		}
+	}
+	if len(gateway) != 1 || gateway[0].ID != "gateway_load" {
+		t.Errorf("Gateway metrics = %+v", gateway)
 	}
 }

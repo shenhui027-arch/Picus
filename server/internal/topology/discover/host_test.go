@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/topology/catalog"
 )
 
 var dbHost = ManagedHost{
@@ -359,7 +360,11 @@ func TestMiddlewareForJavaPrograms(t *testing.T) {
 		"com.starrocks.StarRocksFE": "starrocks_fe", "starrocks_be": "starrocks_be", "org.elasticsearch.bootstrap.Elasticsearch": "elasticsearch",
 		"java": "", "com.example.OrderService": "", "app.jar": "",
 	} {
-		if got, _, _ := MiddlewareForProcess(process); got != want {
+		got, strong, ok := nameSignal(catalog.Active(), normProcess(process))
+		if !strong || !ok {
+			got = ""
+		}
+		if got != want {
 			t.Errorf("%s: %q, want %q", process, got, want)
 		}
 	}

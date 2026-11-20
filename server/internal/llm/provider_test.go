@@ -516,7 +516,8 @@ func TestProviderFailuresCarryStatusAndMessage(t *testing.T) {
 				t.Errorf("%s %d: err %v", name, status, err)
 				continue
 			}
-			if strings.Contains(err.Error(), "sk-secret-value") || strings.Contains(Describe(err), "sk-secret-value") {
+			_, text := Explain(err)
+			if strings.Contains(err.Error(), "sk-secret-value") || strings.Contains(text, "sk-secret-value") {
 				t.Errorf("%s %d: the key leaked into the error", name, status)
 			}
 		}

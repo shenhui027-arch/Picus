@@ -15,10 +15,6 @@ type location struct {
 	file, path string
 }
 
-func indexLocation(i int) location {
-	return location{path: fmt.Sprintf("[%d]", i)}
-}
-
 func (l location) child(field string) location {
 	if l.path != "" {
 		field = l.path + "." + field
@@ -28,14 +24,6 @@ func (l location) child(field string) location {
 
 func (l location) errorf(format string, args ...any) error {
 	return filecatalog.FieldError{File: l.file, Path: l.path, Message: fmt.Sprintf(format, args...)}
-}
-
-// Validate checks complete definitions, including shared process ownership and sample references.
-func Validate(families []Family) error {
-	var issues filecatalog.Errors
-	issues.Add(validateFamilies(families, indexLocation))
-	issues.Add(validatePacks(families, func(i int, _ string) location { return indexLocation(i) }))
-	return issues.Err()
 }
 
 func validateFamilies(families []Family, source func(int) location) error {

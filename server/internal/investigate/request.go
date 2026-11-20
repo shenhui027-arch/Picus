@@ -87,12 +87,6 @@ func Settle(res agent.Result, steps []agent.Step) Report {
 	return r
 }
 
-// Candidates reads the root cause candidates of a run as submit_report checks them: the candidate
-// IDs of its last successful get_rca_candidates in order, the object of each, and its verdict.
-func Candidates(steps []agent.Step) (ids []string, objects map[string]string, verdict string) {
-	return candidatesOf(steps)
-}
-
 // ComparedCandidates is the first candidate object and the verdict of the candidates a report of the
 // run is compared with (see compareWithCandidates): the latest successful get_rca_candidates that
 // found any; when none did, top is "" and verdict is that of the last successful call.

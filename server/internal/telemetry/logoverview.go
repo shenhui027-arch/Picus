@@ -362,11 +362,6 @@ func (b *lokiBudget) fetch(ctx context.Context, m *Module, logq string, tr timeR
 	return lines, allowed, err
 }
 
-func (b *lokiBudget) lines(ctx context.Context, m *Module, logq string, tr timeRange, limit int, forward bool) ([]lokiLine, error) {
-	lines, _, err := b.fetch(ctx, m, logq, tr, limit, forward)
-	return mergeLokiLines(lines), err
-}
-
 func (b *lokiBudget) all(ctx context.Context, m *Module, logq string, tr timeRange, cap int) ([]lokiLine, bool, error) {
 	return b.pages(ctx, m, logq, tr, cap, false)
 }

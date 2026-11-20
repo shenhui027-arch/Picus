@@ -209,18 +209,6 @@ func namedRole(c *catalog.Catalog, process, image, imageFamily string) Recogniti
 	return Recognition{}
 }
 
-// MiddlewareForProcess says which middleware a process is by its name alone: a specific executable
-// or main class (case does not matter; a path and a ".exe" suffix are ignored). A weak name says
-// nothing on its own. ok is false for a process it does not recognize.
-func MiddlewareForProcess(process string) (subtype, label string, ok bool) {
-	c := catalog.Active()
-	subtype, strong, ok := nameSignal(c, normProcess(process))
-	if !ok || !strong {
-		return "", "", false
-	}
-	return subtype, c.Label(subtype), true
-}
-
 func normProcess(process string) string {
 	p := strings.ToLower(strings.TrimSpace(process))
 	p = path.Base(strings.ReplaceAll(p, `\`, "/"))
@@ -310,9 +298,4 @@ func imageTag(ref string) string {
 		return ref[i+1:]
 	}
 	return ""
-}
-
-// MiddlewareLabel is the display name of a known middleware subtype.
-func MiddlewareLabel(subtype string) string {
-	return catalog.Active().Label(subtype)
 }

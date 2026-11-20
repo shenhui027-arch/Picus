@@ -27,13 +27,13 @@ const (
 
 // presenceObject is one node or relation as the presence timeline records it.
 type presenceObject struct {
-	object           string
-	nodeID           int64
-	from, to         int64
-	relation, name   string
-	state, reason    string
-	lastSeen         *time.Time
-	managed, removed bool
+	object         string
+	nodeID         int64
+	from, to       int64
+	relation, name string
+	state, reason  string
+	lastSeen       *time.Time
+	managed        bool
 }
 
 // rawObjects are every node and relation of the unfolded graph, with their presence.

@@ -149,10 +149,6 @@ func messages(ctx context.Context, q db, conversationID int64) ([]Message, error
 	return items, rows.Err()
 }
 
-func message(ctx context.Context, q db, id int64) (Message, error) {
-	return scanMessage(q.QueryRow(ctx, `SELECT `+messageColumns+` FROM assistant_messages WHERE id = $1`, id))
-}
-
 // runIDs lists the runs behind the replies of a conversation.
 func runIDs(ctx context.Context, q db, conversationID int64) ([]int64, error) {
 	rows, err := q.Query(ctx, `SELECT run_id FROM assistant_messages WHERE conversation_id = $1 AND run_id IS NOT NULL`, conversationID)

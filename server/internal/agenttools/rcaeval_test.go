@@ -168,9 +168,6 @@ func TestRCAEval(t *testing.T) {
 	}
 }
 
-// rcaCall runs one tool. A failure the tool explains to the model counts as what the model gets.
-type rcaCall func(name string, args map[string]any) (string, error)
-
 // buildRCAScenario reports a scenario the generator could not draw for this seed (no alert fired
 // after the fault in any attempt) instead of crashing the run. Only the generator is guarded: a
 // panic in the tools or the algorithm still fails the test. The algorithm never saw an undrawn

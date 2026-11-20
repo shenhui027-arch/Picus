@@ -174,7 +174,7 @@ func TestRankSeparatesNewSurgeGoneAndSteady(t *testing.T) {
 		tpl("info", "heartbeat ok", 600, 0),        // stopped
 		tpl("warn", "seen once before", 1, 3),      // too few lines to call a surge
 	}
-	ranked := Rank(templates, [2]float64{1200, 600})
+	ranked := RankWith(templates, [2]float64{1200, 600}, RankOptions{})
 	got := map[string]string{}
 	var order []string
 	for _, r := range ranked {
@@ -223,7 +223,7 @@ func TestRankPutsWhatAQuietServiceSaysAfterSevereChanges(t *testing.T) {
 		tpl("batch", "info", "job started", 0, 2),
 		tpl("batch", "info", "job finished", 0, 2), // four lines in all: busier than a quiet service
 	}
-	ranked := Rank(templates, [2]float64{1200, 600})
+	ranked := RankWith(templates, [2]float64{1200, 600}, RankOptions{})
 	var order []string
 	quiet := map[string]bool{}
 	for _, r := range ranked {

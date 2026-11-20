@@ -33,16 +33,15 @@ const capabilityInterval = time.Hour
 
 // Capabilities is what the metrics source holds for each kind of object, as last probed.
 type Capabilities struct {
-	ProbedAt           time.Time      `json:"probed_at"`
-	Source             string         `json:"source"`
-	Error              string         `json:"error,omitempty"`
-	ErrorCode          string         `json:"error_code,omitempty"`
-	ErrorParams        map[string]any `json:"error_params,omitempty"`
-	DevicesError       string         `json:"devices_error,omitempty"`
-	DevicesErrorCode   string         `json:"devices_error_code,omitempty"`
-	DevicesErrorParams map[string]any `json:"devices_error_params,omitempty"`
-	Objects            []ObjectCaps   `json:"objects"`
-	Hosts              []HostBinding  `json:"hosts"`
+	ProbedAt         time.Time      `json:"probed_at"`
+	Source           string         `json:"source"`
+	Error            string         `json:"error,omitempty"`
+	ErrorCode        string         `json:"error_code,omitempty"`
+	ErrorParams      map[string]any `json:"error_params,omitempty"`
+	DevicesError     string         `json:"devices_error,omitempty"`
+	DevicesErrorCode string         `json:"devices_error_code,omitempty"`
+	Objects          []ObjectCaps   `json:"objects"`
+	Hosts            []HostBinding  `json:"hosts"`
 }
 
 type ObjectCaps struct {

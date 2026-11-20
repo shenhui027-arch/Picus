@@ -343,13 +343,6 @@ type Reason struct {
 	Params map[string]any `json:"params,omitempty"`
 }
 
-// Describe explains a model failure to a person, in Chinese, with the likely cause. It is meant for
-// the screen; the full error stays in the logs.
-func Describe(err error) string {
-	_, text := Explain(err)
-	return text
-}
-
 // Explain decides what a model failure is: the code the console translates, and the Chinese sentence.
 func Explain(err error) (Reason, string) {
 	var apiErr *Error

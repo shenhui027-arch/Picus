@@ -154,8 +154,6 @@ var connectionPhrases = map[string]string{
 	"refused": "连接被拒绝", "dns": "域名解析失败", "timeout": "连接超时", "reset": "连接被重置", "unreachable": "网络不可达", "network": "网络错误",
 }
 
-func connectionReason(err error) string { return connectionPhrases[connectionCause(err)] }
-
 // connectionCause boils a transport error down to one of a few fixed causes. The raw text carries
 // internal addresses (dial tcp 172.x.x.x:3100), so it is never shown; fail logs it server-side instead.
 func connectionCause(err error) string {
