@@ -536,21 +536,29 @@ replace_data() {
     rmdir .picus-restore' < "$1/picus-data.tar"
 }
 
-# replace_catalog <backup dir>: catalog.d becomes the backup's as a whole; a different current one is kept
-# aside as catalog.d.bak-<time>. A backup without catalog.d leaves the current one alone.
-replace_catalog() {
-  [ -d "$1/catalog.d" ] || return 0
-  rm -rf "$DIR/catalog.d.tmp"
-  cp -R "$1/catalog.d" "$DIR/catalog.d.tmp"
+# put_catalog <directory>|"": catalog.d becomes exactly that directory, or absent when none is given. A
+# different current one is kept aside as catalog.d.bak-<time> (renamed in place, so the UI files the
+# platform owns inside it move along even when the installer may not delete them).
+put_catalog() {
+  if [ -n "$1" ]; then
+    rm -rf "$DIR/catalog.d.tmp"
+    cp -R "$1" "$DIR/catalog.d.tmp"
+  fi
   if [ -d "$DIR/catalog.d" ]; then
-    if diff -r "$1/catalog.d" "$DIR/catalog.d" > /dev/null 2>&1; then
+    if [ -n "$1" ] && diff -r "$1" "$DIR/catalog.d" > /dev/null 2>&1; then
       rm -rf "$DIR/catalog.d.tmp"
       return 0
     fi
     CATALOG_KEPT=$DIR/catalog.d.bak-$(date +%Y%m%d-%H%M%S)
     mv "$DIR/catalog.d" "$CATALOG_KEPT"
   fi
-  mv "$DIR/catalog.d.tmp" "$DIR/catalog.d"
+  [ -z "$1" ] || mv "$DIR/catalog.d.tmp" "$DIR/catalog.d"
+}
+
+# replace_catalog <backup dir>: catalog.d becomes the backup's as a whole. A backup without catalog.d leaves
+# the current one alone: it may come from a version without the directory.
+replace_catalog() {
+  [ ! -d "$1/catalog.d" ] || put_catalog "$1/catalog.d"
 }
 
 # backup_skills <backup dir>: how many skill directories (with a SKILL.md) the backup has in /data/skills.
@@ -892,6 +900,12 @@ cmd_upgrade() {
   for f in "$DIR/install.sh" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$DIR/EDGE_VERSION" "$ENVF"; do
     [ ! -e "$f" ] || cp -pR "$f" "$DIR/previous.tmp/"
   done
+  # catalog.d exactly as it is, or the record that there is none: rollback puts back either state.
+  if [ -d "$DIR/catalog.d" ]; then
+    cp -R "$DIR/catalog.d" "$DIR/previous.tmp/catalog.d"
+  else
+    : > "$DIR/previous.tmp/NO_CATALOG"
+  fi
   printf '%s\n' "$from" > "$DIR/previous.tmp/VERSION"
   printf '%s\n' "$BACKUP_PATH" > "$DIR/previous.tmp/BACKUP"
   rm -rf "$DIR/previous"
@@ -922,7 +936,7 @@ cmd_rollback() {
   bk=$(head -n 1 "$prev/BACKUP")
   to=$(head -n 1 "$prev/VERSION" | tr -d ' \r\n')
   [ -f "$bk/db.dump" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 db.dump。"
-  say "将把 Picus 从 $(installed_version) 回退到 $to：用 $bk 恢复数据库，换回旧版本的文件和升级前的 application.yaml。"
+  say "将把 Picus 从 $(installed_version) 回退到 $to：用 $bk 恢复数据库，换回旧版本的文件、升级前的 application.yaml 和 catalog.d。"
   say "升级之后写入的数据会丢失。"
   [ -n "$YES" ] || confirm "确定吗？" rollback
 
@@ -941,6 +955,18 @@ cmd_rollback() {
     [ ! -e "$f" ] || put_file "$f" "$DIR/${f##*/}"
   done
   [ ! -d "$prev/config" ] || replace_config "$prev/config"
+  # catalog.d of before the upgrade, absent if it was: what was saved after the upgrade (from the console
+  # too) must not stay on disk for the old version, nor be picked up again by the next upgrade.
+  if [ -d "$prev/catalog.d" ]; then
+    put_catalog "$prev/catalog.d"
+  elif [ -f "$prev/NO_CATALOG" ]; then
+    put_catalog ""
+  elif [ -d "$bk/catalog.d" ]; then
+    # An upgrade by an older script saved catalog.d only in its backup.
+    put_catalog "$bk/catalog.d"
+  else
+    warn "升级快照里没有记录升级前的 catalog.d，保留现有的 $DIR/catalog.d。"
+  fi
   # The application.yaml of before the upgrade: the old version may not know keys added since.
   (umask 077 && put_file "$prev/application.yaml" "$DIR/application.yaml")
   put_file "$prev/.compose.env" "$ENVF"
@@ -953,6 +979,7 @@ cmd_rollback() {
   rm -rf "$prev"
   say ""
   say "已回退到 Picus $to。访问地址：$(access_url)"
+  [ -z "$CATALOG_KEPT" ] || say "升级后的 catalog.d 已另存为 $CATALOG_KEPT，不会再被加载；其中需要保留的修改请对照它重新做。"
   config_notice
 }
 
