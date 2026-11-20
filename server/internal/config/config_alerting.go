@@ -1,6 +1,7 @@
 package config
 
 import (
+	"regexp"
 	"strings"
 	"time"
 )
@@ -19,11 +20,26 @@ type Alerting struct {
 	// RouteTimeout is how long an alert may take to come back through the webhook when Alertmanager's
 	// running configuration cannot be read; otherwise the wait follows the route's group_wait and
 	// group_interval (alertpush.routeCheck). Conservative: Alertmanager's default group_interval is 5m.
-	RouteTimeout time.Duration `yaml:"route_timeout"`
+	RouteTimeout time.Duration     `yaml:"route_timeout"`
+	Rules        AlertRuleDelivery `yaml:"rules"`
 }
 
+type AlertRuleDelivery struct {
+	// RulerURL 是配置接口的根地址，下发时 POST <RulerURL>/<namespace>。
+	// 留空时，探测到 Mimir 就用 <数据源地址>/config/v1/rules，其余外接数据源用规则文件。
+	RulerURL  string `yaml:"ruler_url"`
+	Namespace string `yaml:"namespace"` // 默认 picus
+	Tenant    string `yaml:"tenant"`    // 多租户时的 X-Scope-OrgID，空则不带
+}
+
+var ruleNamespace = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
 func defaultAlerting() Alerting {
-	return Alerting{ResendInterval: time.Minute, RouteTimeout: 6 * time.Minute}
+	return Alerting{
+		ResendInterval: time.Minute,
+		RouteTimeout:   6 * time.Minute,
+		Rules:          AlertRuleDelivery{Namespace: "picus"},
+	}
 }
 
 func (a *Alerting) check(bad func(string, ...any)) {
@@ -38,5 +54,12 @@ func (a *Alerting) check(bad func(string, ...any)) {
 	}
 	if a.RouteTimeout <= 0 {
 		bad("alerting.route_timeout 应大于 0：%s", a.RouteTimeout)
+	}
+	a.Rules.RulerURL = strings.TrimSpace(a.Rules.RulerURL)
+	if !httpURL(a.Rules.RulerURL) {
+		bad("alerting.rules.ruler_url 应为空或为完整的 HTTP(S) 地址")
+	}
+	if !ruleNamespace.MatchString(a.Rules.Namespace) {
+		bad("alerting.rules.namespace 应为非空，只能包含字母、数字、短横线、下划线和点")
 	}
 }

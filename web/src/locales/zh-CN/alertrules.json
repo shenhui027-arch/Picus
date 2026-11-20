@@ -25,8 +25,9 @@
     "default": "没有 severity 标签，默认归为 {{level}}"
   },
   "stateHint": {
-    "external": "数据源指向外部实例，无法确认这条规则是否仍在平台自带的 Prometheus 里生效",
-    "unloaded": "已保存，但 Prometheus 尚未加载"
+    "unloaded": "已保存，但 Prometheus 尚未加载",
+    "file": "已保存；下载规则文件部署到 Prometheus 并重载后生效",
+    "ruler": "已下发，ruler 加载需要一点时间"
   },
   "unsaved": {
     "label": "未入库",
@@ -40,7 +41,6 @@
   "readonly": {
     "label": "只读",
     "not_configured": "没有配置规则目录和重载地址，规则只能查看",
-    "external_source": "Prometheus 数据源指向外部实例，规则由它自己管理",
     "default": "规则只能查看"
   },
   "filters": {
@@ -142,5 +142,21 @@
     "label": "标签 {{name}}",
     "on": "启用",
     "off": "停用"
+  },
+  "delivery": {
+    "title": "规则下发",
+    "mode": {
+      "ruler": "规则下发到 ruler（命名空间 {{namespace}}）",
+      "file": "外接 Prometheus：部署规则文件后生效"
+    },
+    "hint": {
+      "ruler": "保存即下发；ruler 加载后在这里显示为已生效",
+      "file": "下载 picus-custom.yml，放进它的 rule_files 并重载；Thanos Ruler、vmalert 同理"
+    },
+    "inSync": "已一致",
+    "drifted_one": "{{count}} 处不一致",
+    "drifted_other": "{{count}} 处不一致",
+    "unreadable": "读不到已加载的规则",
+    "download": "下载规则文件"
   }
 }

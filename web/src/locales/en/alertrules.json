@@ -25,8 +25,9 @@
     "default": "No severity label; defaults to {{level}}"
   },
   "stateHint": {
-    "external": "The data source points to an external instance, so it cannot be confirmed whether this rule is still active in the platform's own Prometheus",
-    "unloaded": "Saved, but Prometheus has not loaded it yet"
+    "unloaded": "Saved, but Prometheus has not loaded it yet",
+    "file": "Saved; takes effect once the rule file is deployed to Prometheus and reloaded",
+    "ruler": "Pushed; the ruler takes a moment to load it"
   },
   "unsaved": {
     "label": "Not saved",
@@ -40,7 +41,6 @@
   "readonly": {
     "label": "Read-only",
     "not_configured": "No rules directory or reload address is configured, so rules can only be viewed",
-    "external_source": "The Prometheus data source points to an external instance, which manages its own rules",
     "default": "Rules can only be viewed"
   },
   "filters": {
@@ -142,5 +142,21 @@
     "label": "Label {{name}}",
     "on": "Enabled",
     "off": "Disabled"
+  },
+  "delivery": {
+    "title": "Rule delivery",
+    "mode": {
+      "ruler": "Pushed to the ruler (namespace {{namespace}})",
+      "file": "External Prometheus: takes effect once the rule file is deployed"
+    },
+    "hint": {
+      "ruler": "Saving pushes the rules; they show as active once the ruler loads them",
+      "file": "Download picus-custom.yml, add it to rule_files and reload; the same for Thanos Ruler and vmalert"
+    },
+    "inSync": "In sync",
+    "drifted_one": "{{count}} difference",
+    "drifted_other": "{{count}} differences",
+    "unreadable": "Cannot read the loaded rules",
+    "download": "Download rule file"
   }
 }

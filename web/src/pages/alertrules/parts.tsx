@@ -1,21 +1,23 @@
-import { TriangleAlert } from 'lucide-react';
+import { Download, FileDown, TriangleAlert, UploadCloud } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Badge, buttonClass, StatusPill, Tooltip, type Tone } from '../../ui';
+import { cx } from '../../ui/cx';
 import { SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
 import type { FieldSpec } from '../../ui/catalog';
-import { isUnsaved, type Rule, type RuleState } from './api';
+import { isUnsaved, ruleFileURL, type Rule, type RuleDelivery, type RuleState } from './api';
 
 const stateTone: Record<RuleState, Tone> = { firing: 'bad', pending: 'warn', inactive: 'ok', disabled: 'neutral', unknown: 'neutral' };
 
 /** Where a rule is now. A firing rule says how many alerts it has; a state that could not be read says so rather than passing for "not firing". */
-export function StatePill({ rule, readonlyReason }: { rule: Pick<Rule, 'state' | 'firing_count' | 'source'>; readonlyReason?: string }) {
+export function StatePill({ rule, delivery }: { rule: Pick<Rule, 'state' | 'firing_count' | 'source'>; delivery?: RuleDelivery['mode'] }) {
   const { t } = useTranslation('alertrules');
   const label = t(`state.${rule.state}`);
   const pill = <StatusPill tone={stateTone[rule.state]}>{rule.state === 'firing' && rule.firing_count > 0 ? `${label} · ${rule.firing_count}` : label}</StatusPill>;
   if (rule.state !== 'unknown' || rule.source !== 'custom') return pill;
-  // A saved rule that is not loaded yet, or one whose state cannot be known because the data source is another instance.
-  const hint = t(readonlyReason === 'external_source' ? 'stateHint.external' : 'stateHint.unloaded');
+  // A saved rule not loaded yet: the bundled Prometheus reloads at once, a ruler takes a moment, a file waits for whoever deploys it.
+  const hint = t(delivery === 'file' ? 'stateHint.file' : delivery === 'ruler' ? 'stateHint.ruler' : 'stateHint.unloaded');
   return <Tooltip content={hint}><span tabIndex={0} className="inline-flex rounded-sm">{pill}</span></Tooltip>;
 }
 
@@ -74,4 +76,49 @@ export function useRuleFields(): FieldSpec[] {
     { path: 'description', label: t('editor.description') },
     { path: 'enabled', label: t('editor.enabled'), format: v => t(v === false ? 'fields.off' : 'fields.on') },
   ];
+}
+
+/**
+ * Where the saved rules go when the Prometheus is not the bundled one: pushed to a ruler, or a file
+ * to deploy; and whether what runs there still matches.
+ */
+export function DeliveryBar({ delivery }: { delivery: RuleDelivery }) {
+  const { t } = useTranslation('alertrules');
+  const [open, setOpen] = useState(false);
+  const drift = delivery.drift;
+  const differences = drift?.state === 'drifted' ? drift.differences ?? [] : [];
+  const tone: Tone = !drift ? 'neutral' : drift.state === 'in_sync' ? 'ok' : 'warn';
+  const state = !drift ? '' : drift.state === 'drifted' ? t('delivery.drifted', { count: differences.length }) : t(`delivery.${drift.state === 'in_sync' ? 'inSync' : 'unreadable'}`);
+  return (
+    <section aria-label={t('delivery.title')} className="ui-reveal rounded-xl border border-line bg-panel/40">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel-2 text-muted">
+          {delivery.mode === 'ruler' ? <UploadCloud size={15} aria-hidden /> : <FileDown size={15} aria-hidden />}
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
+            {t(`delivery.mode.${delivery.mode}`, { namespace: delivery.namespace })}
+            {drift && (
+              <button type="button" disabled={differences.length === 0 && !drift.message} onClick={() => setOpen(o => !o)} aria-expanded={open}
+                className="motion-fast inline-flex rounded outline-offset-2 transition-opacity enabled:hover:opacity-80">
+                <Badge tone={tone}>{state}</Badge>
+              </button>
+            )}
+          </span>
+          <span className="text-xs text-dim">{t(`delivery.hint.${delivery.mode}`)}</span>
+        </div>
+        <a href={ruleFileURL} download className={buttonClass({ size: 'sm', variant: delivery.mode === 'file' ? 'secondary' : 'ghost' })}>
+          <Download size={14} aria-hidden />{t('delivery.download')}
+        </a>
+      </div>
+      <div className={cx('motion-base grid transition-[grid-template-rows,opacity]', open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')} aria-hidden={!open}>
+        <div className="overflow-hidden">
+          <div className="flex flex-col gap-1 border-t border-line px-3.5 py-2.5 text-xs">
+            {drift?.message && <p className="m-0 text-muted">{drift.message}</p>}
+            {differences.map((d, i) => <p key={i} className="m-0 flex gap-2 text-muted"><span className="text-warn" aria-hidden>•</span>{d}</p>)}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
 }

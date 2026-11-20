@@ -143,11 +143,16 @@ func incidentSeverity(severity string) string {
 // render writes the enabled rules as one rule file, a single group with the rules ordered by name,
 // and checks it the way Prometheus will when it loads it.
 func render(rules []ruleSpec) ([]byte, error) {
+	content, _, err := renderRules(rules)
+	return content, err
+}
+
+func renderRules(rules []ruleSpec) ([]byte, rulefmt.RuleGroup, error) {
 	groups := rulefmt.RuleGroups{Groups: []rulefmt.RuleGroup{}}
+	group := rulefmt.RuleGroup{Name: groupName}
 	if len(rules) > 0 {
 		sorted := append([]ruleSpec(nil), rules...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-		group := rulefmt.RuleGroup{Name: groupName}
 		for _, r := range sorted {
 			labels := map[string]string{"severity": r.Severity}
 			for name, value := range r.Labels {
@@ -164,7 +169,7 @@ func render(rules []ruleSpec) ([]byte, error) {
 			if r.For != "" {
 				d, err := model.ParseDuration(r.For)
 				if err != nil {
-					return nil, fmt.Errorf("rule %s: duration %q: %w", r.Name, r.For, err)
+					return nil, group, fmt.Errorf("rule %s: duration %q: %w", r.Name, r.For, err)
 				}
 				forDuration = d
 			}
@@ -174,11 +179,11 @@ func render(rules []ruleSpec) ([]byte, error) {
 	}
 	content, err := yaml.Marshal(groups)
 	if err != nil {
-		return nil, fmt.Errorf("render rule file: %w", err)
+		return nil, group, fmt.Errorf("render rule file: %w", err)
 	}
 	if _, errs := rulefmt.Parse(content, false); len(errs) > 0 {
 		detail := textutil.ClipRunes(errors.Join(errs...).Error(), 300)
-		return nil, refuse(http.StatusBadRequest, "rule_invalid", "规则无法被 Prometheus 加载："+detail, map[string]any{"detail": detail})
+		return nil, group, refuse(http.StatusBadRequest, "rule_invalid", "规则无法被 Prometheus 加载："+detail, map[string]any{"detail": detail})
 	}
-	return content, nil
+	return content, group, nil
 }

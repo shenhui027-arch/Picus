@@ -12,7 +12,7 @@ import {
 } from '../../ui';
 import { SkeletonRows } from '../mcp/parts';
 import { deletable, isUnsaved, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleSource } from './api';
-import { EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
+import { DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { RuleEditor, type EditorTarget } from './RuleEditor';
 
@@ -147,6 +147,8 @@ export function AlertRulesPage() {
         }
       />
 
+      {data && (data.delivery.mode === 'ruler' || data.delivery.mode === 'file') && <DeliveryBar delivery={data.delivery} />}
+
       {loadError && (
         <div className="ui-reveal">
           <WarningBanner
@@ -237,7 +239,7 @@ export function AlertRulesPage() {
                       onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); select(); } }}
                       data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
-                      <Td className="whitespace-nowrap"><StatePill rule={rule} readonlyReason={data?.readonly_reason} /></Td>
+                      <Td className="whitespace-nowrap"><StatePill rule={rule} delivery={data?.delivery.mode} /></Td>
                       <Td className="max-w-[260px]">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate font-medium text-fg">{rule.name}</span>
@@ -266,7 +268,7 @@ export function AlertRulesPage() {
       </div>
 
       <RuleDetail
-        open={!!open} rule={open ?? kept} canWrite={canWrite} readonlyReason={data?.readonly_reason ?? ''} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
+        open={!!open} rule={open ?? kept} canWrite={canWrite} delivery={data?.delivery.mode} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
         onEdit={rule => edit({ mode: 'edit', rule })} onCopy={rule => edit({ mode: 'copy', rule })} onToggle={setEnabled} onDelete={setDeleting}
       />
       {editing && (
