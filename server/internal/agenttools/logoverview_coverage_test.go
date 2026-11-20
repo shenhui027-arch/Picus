@@ -82,7 +82,7 @@ func TestLogOverviewPeeledTails(t *testing.T) {
 	longLine := "worker " + strings.Repeat("队列重试 ", 100) + "\n" + lastWords
 	body := fmt.Sprintf(`{"lines":{"fault":{"severe":30000}},"scan":{"severe_complete":true,"fault_severe_complete":true,"baseline_severe_complete":true,
 		"peeled":[{"window":"fault","service":"checkout","anchor":"worker","lines":30000,"content":"complete",
-		"tails":[{"ns":"%d","line":%q},{"ns":"%d","line":%q}]}]}}`,
+		"tails":[{"ns":"%d","line":%q,"baseline":0},{"ns":"%d","line":%q,"baseline":null}]}]}}`,
 		at.UnixNano(), firstLine, at.Add(time.Second).UnixNano(), longLine)
 	res, err := runWith(t, newFake(map[string]reply{route: ok(body)}), Verdicts{}, "log_overview", args)
 	if err != nil {
@@ -107,7 +107,7 @@ func TestLogOverviewPeeledTails(t *testing.T) {
 		t.Errorf("first tail = %q, want %q", tails[0], firstLine)
 	}
 	_, clipped, _ := strings.Cut(tails[1], " ")
-	clipped, marked := strings.CutPrefix(clipped, "基线未见：")
+	clipped, marked := strings.CutPrefix(clipped, "基线未知：")
 	head, end, cut := strings.Cut(clipped, " … ")
 	if !marked || !cut || len([]rune(head)) != 80 || len([]rune(end)) != 300 ||
 		!strings.HasPrefix(head, "worker ") || !strings.HasSuffix(end, lastWords) || strings.Contains(clipped, "\n") {
@@ -124,21 +124,27 @@ func TestLogOverviewTailsVerdict(t *testing.T) {
 	const query = `{service_name="checkout"} |= "worker" !~ "retry scheduled$"`
 	const line = "worker lease owner changed blocked"
 	at := testNow.Add(-15 * time.Minute)
+	var zero int64
+	existing := int64(4)
 	for _, tc := range []struct {
-		name      string
-		window    string
-		samples   int
-		baseline  int64
-		tailLines int
-		newTails  int
-		partial   bool
+		name        string
+		window      string
+		baselines   []*int64
+		tailLines   int
+		tailSummary string
+		partial     bool
+		wantPartial bool
 	}{
-		{name: "new tail", window: "fault", samples: 1, tailLines: 1, newTails: 1},
-		{name: "existing tail", window: "fault", samples: 1, baseline: 4, tailLines: 1},
+		{name: "new tail", window: "fault", baselines: []*int64{&zero}, tailLines: 1, tailSummary: "基线未见 1 条"},
+		{name: "unknown tail", window: "fault", baselines: []*int64{nil}, tailLines: 1, tailSummary: "基线未知 1 条"},
+		{name: "existing tail", window: "fault", baselines: []*int64{&existing}, tailLines: 1},
 		{name: "no tails", window: "fault"},
-		{name: "unshown tails", window: "fault", samples: 3, baseline: 4, tailLines: 7, newTails: 1},
-		{name: "baseline window tail", window: "baseline", samples: 1, tailLines: 1},
-		{name: "new tail with partial coverage", window: "fault", samples: 1, tailLines: 1, newTails: 1, partial: true},
+		{name: "unshown tails", window: "fault", baselines: []*int64{&existing, &existing, &existing}, tailLines: 7, tailSummary: "未展示待查 4 行"},
+		{name: "mixed tails", window: "fault", baselines: []*int64{nil, &zero, nil}, tailLines: 8, tailSummary: "基线未见 1 条，基线未知 2 条，未展示待查 5 行"},
+		{name: "baseline window tail", window: "baseline", baselines: []*int64{nil}, tailLines: 3},
+		{name: "new tail with partial coverage", window: "fault", baselines: []*int64{&zero}, tailLines: 1, tailSummary: "基线未见 1 条", partial: true},
+		{name: "unknown and unshown tails with partial coverage", window: "fault", baselines: []*int64{nil}, tailLines: 3,
+			tailSummary: "基线未知 1 条，未展示待查 2 行", partial: true, wantPartial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var resp logRouteOverview
@@ -153,12 +159,12 @@ func TestLogOverviewTailsVerdict(t *testing.T) {
 				Window: tc.window, Service: "checkout", Anchor: "worker", Content: "complete", Lines: 30000,
 				TailLines: int64(tc.tailLines),
 			}
-			if tc.samples > 0 {
+			if len(tc.baselines) > 0 {
 				bucket.TailQuery = query
 			}
-			for i := range tc.samples {
+			for i, baseline := range tc.baselines {
 				bucket.Tails = append(bucket.Tails, logRouteSample{
-					NS: fmt.Sprint(at.Add(time.Duration(i) * time.Second).UnixNano()), Line: line, Baseline: &tc.baseline,
+					NS: fmt.Sprint(at.Add(time.Duration(i) * time.Second).UnixNano()), Line: line, Baseline: baseline,
 				})
 			}
 			resp.Scan.Peeled = []logRoutePeeled{bucket}
@@ -170,37 +176,44 @@ func TestLogOverviewTailsVerdict(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.newTails > 0 {
-				wantSummary := fmt.Sprintf("%d 条只有结尾不同、基线未见", tc.newTails)
-				if res.Conclusion != "" || !strings.Contains(res.Summary, wantSummary) || PartialScan(res.Summary) {
-					t.Errorf("conclusion = %q, summary = %q, want tail evidence without a conclusion", res.Conclusion, res.Summary)
+			if tc.tailSummary != "" {
+				wantSuffix := "；刷屏尾部：" + tc.tailSummary + "（scan.peeled）"
+				if res.Conclusion != "" || !strings.HasSuffix(res.Summary, wantSuffix) {
+					t.Errorf("conclusion = %q, summary = %q, want no conclusion and summary suffix %q", res.Conclusion, res.Summary, wantSuffix)
 				}
-			} else if !strings.Contains(res.Conclusion, "无异常") || strings.Contains(res.Summary, "只有结尾不同、基线未见") {
+			} else if !strings.Contains(res.Conclusion, "无异常") || strings.Contains(res.Summary, "刷屏尾部") {
 				t.Errorf("conclusion = %q, summary = %q, want a steady conclusion", res.Conclusion, res.Summary)
+			}
+			if partial := PartialScan(res.Summary); partial != tc.wantPartial {
+				t.Errorf("PartialScan(%q) = %t, want %t", res.Summary, partial, tc.wantPartial)
 			}
 			var out logOverviewOutput
 			if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
 				t.Fatal(err)
 			}
-			if len(out.Scan.Peeled) != 1 || len(out.Scan.Peeled[0].Tails) != tc.samples {
-				t.Fatalf("peeled = %+v, want one bucket with %d tails", out.Scan.Peeled, tc.samples)
+			if len(out.Scan.Peeled) != 1 || len(out.Scan.Peeled[0].Tails) != len(tc.baselines) {
+				t.Fatalf("peeled = %+v, want one bucket with %d tails", out.Scan.Peeled, len(tc.baselines))
 			}
 			got := out.Scan.Peeled[0]
-			if tc.tailLines > tc.samples {
+			if tc.tailLines > len(tc.baselines) {
 				if got.TailLines != tc.tailLines || got.TailLogQL != query {
 					t.Errorf("follow-up fields = %+v, want %d tails and %q", got, tc.tailLines, query)
 				}
 			} else if got.TailLines != 0 || got.TailLogQL != "" {
 				t.Errorf("unexpected follow-up fields: %+v", got)
 			}
-			if tc.samples > 0 {
+			for i, baseline := range tc.baselines {
 				wantLine := line
-				if tc.baseline == 0 {
+				switch {
+				case baseline == nil:
+					wantLine = "基线未知：" + line
+				case *baseline == 0:
 					wantLine = "基线未见：" + line
 				}
-				stamp, text, _ := strings.Cut(got.Tails[0], " ")
-				if ts, err := time.Parse(time.RFC3339, stamp); err != nil || !ts.Equal(at) || text != wantLine {
-					t.Errorf("tail = %q, want timestamp %v and %q", got.Tails[0], at, wantLine)
+				wantTime := at.Add(time.Duration(i) * time.Second)
+				stamp, text, _ := strings.Cut(got.Tails[i], " ")
+				if ts, err := time.Parse(time.RFC3339, stamp); err != nil || !ts.Equal(wantTime) || text != wantLine {
+					t.Errorf("tail = %q, want timestamp %v and %q", got.Tails[i], wantTime, wantLine)
 				}
 			}
 		})
@@ -236,9 +249,10 @@ func TestLogOverviewTailsFit(t *testing.T) {
 				bucket.TailLines = 7
 				bucket.TailQuery += ` != "` + strings.Repeat("x", 1600) + `"`
 			}
-			for i := range 3 {
+			var zero int64
+			for i, baseline := range []*int64{&zero, nil, &zero} {
 				at := testNow.Add(-15*time.Minute + time.Duration(i)*time.Second)
-				bucket.Tails = append(bucket.Tails, logRouteSample{NS: fmt.Sprint(at.UnixNano()), Line: line})
+				bucket.Tails = append(bucket.Tails, logRouteSample{NS: fmt.Sprint(at.UnixNano()), Line: line, Baseline: baseline})
 			}
 			for range tc.buckets {
 				resp.Scan.Peeled = append(resp.Scan.Peeled, bucket)
@@ -265,9 +279,13 @@ func TestLogOverviewTailsFit(t *testing.T) {
 				if got.TailsOmitted != tc.omitted || len(got.Tails) != 3-tc.omitted {
 					t.Errorf("got %d tails and %d omitted, want %d omitted", len(got.Tails), got.TailsOmitted, tc.omitted)
 				}
-				for _, tail := range got.Tails {
+				for j, tail := range got.Tails {
 					_, text, _ := strings.Cut(tail, " ")
-					if text != "基线未见：…"+lastRunes {
+					prefix := "基线未见："
+					if j == 1 {
+						prefix = "基线未知："
+					}
+					if text != prefix+"…"+lastRunes {
 						t.Errorf("shortened tail = %q", tail)
 					}
 				}
@@ -285,6 +303,9 @@ func TestLogOverviewTailsFit(t *testing.T) {
 			}
 			if tc.longQuery && !strings.Contains(blind, "tail_logql 过长已省略") {
 				t.Errorf("missing oversized query note: %s", blind)
+			}
+			if tc.longQuery && !strings.Contains(res.Summary, "未展示待查 24 行") {
+				t.Errorf("summary = %q, want 24 unshown lines across six buckets", res.Summary)
 			}
 		})
 	}

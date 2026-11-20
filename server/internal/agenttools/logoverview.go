@@ -581,6 +581,7 @@ type logPeeled struct {
 
 const peeledTailsBlindSpot = "scan.peeled 的 tails 是和刷屏模板前面部分相同、只有结尾不同的原文，模板和计数里看不出来，要单独看。"
 const logTailBaselineUnseen = "基线未见："
+const logTailBaselineUnknown = "基线未知："
 
 type logOverviewTemplate struct {
 	ID            string `json:"id"`
@@ -647,10 +648,12 @@ type logOverviewOutput struct {
 		LimitsHit           []string    `json:"limits_hit,omitempty"`
 		FailedQueries       int         `json:"failed_queries"`
 	} `json:"scan"`
-	Coverage   logCoverage `json:"coverage"`
-	BlindSpots []string    `json:"blind_spots"`
-	Next       string      `json:"next"`
-	newTails   int
+	Coverage     logCoverage `json:"coverage"`
+	BlindSpots   []string    `json:"blind_spots"`
+	Next         string      `json:"next"`
+	tailsUnseen  int
+	tailsUnknown int
+	tailsUnshown int
 }
 
 // logCoverage says how much of the two windows the overview read, each on its own, and which spans
@@ -918,10 +921,11 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			peeledPartial = true
 			peeled.Content, peeled.LogQL = item.Content, item.Query
 		}
+		isFault := item.Window == "fault"
 		if item.TailLines > int64(len(item.Tails)) {
 			peeled.TailLines, peeled.TailLogQL = int(item.TailLines), item.TailQuery
-			if item.Window == "fault" {
-				out.newTails++
+			if isFault {
+				out.tailsUnshown += peeled.TailLines - len(item.Tails)
 			}
 		}
 		for _, sample := range item.Tails {
@@ -931,10 +935,16 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			}
 			line := singleLine(sample.Line)
 			prefix := t.formatTime(time.Unix(0, ns)) + " "
-			if sample.Baseline == nil || *sample.Baseline == 0 {
+			switch {
+			case sample.Baseline == nil:
+				prefix += logTailBaselineUnknown
+				if isFault {
+					out.tailsUnknown++
+				}
+			case *sample.Baseline == 0:
 				prefix += logTailBaselineUnseen
-				if item.Window == "fault" {
-					out.newTails++
+				if isFault {
+					out.tailsUnseen++
 				}
 			}
 			peeled.rawTails = append(peeled.rawTails, prefix+line)
@@ -998,6 +1008,9 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if hasPeeledTails {
 		out.BlindSpots = append(out.BlindSpots, peeledTailsBlindSpot)
 	}
+	if out.tailsUnknown > 0 {
+		out.BlindSpots = append(out.BlindSpots, "部分刷屏尾部的基线计数没有完成（标「基线未知」），不能判断是否新出现，可用 scan.peeled 的服务和 anchor 在基线时段补查。")
+	}
 	out.Coverage = t.overviewCoverage(resp, fault, baseline)
 	lines := resp.Lines.Fault.Severe + resp.Lines.Fault.Other
 	if lines == 0 && out.Coverage.Fault == "complete" {
@@ -1006,7 +1019,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	verdict := t.overviewVerdict(out, resp, changes, fault)
 	changed := changes["new"] + changes["surge"] + changes["gone"]
 	// Check the unmerged streams before fitting, since a trimmed stream may hold a signal.
-	partialWithoutSignal := out.Coverage.Status != "complete" && changed == 0 && out.newTails == 0 && !logUnmergedHasSignal(out.Unmerged)
+	partialWithoutSignal := out.Coverage.Status != "complete" && changed == 0 && out.tailsUnseen == 0 && !logUnmergedHasSignal(out.Unmerged)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -1024,9 +1037,6 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	}
 	if singles > 0 {
 		summary += fmt.Sprintf("；不可归并的流里有 %d 条只出现一次的原文", singles)
-	}
-	if out.newTails > 0 {
-		summary += fmt.Sprintf("；刷屏模板里有 %d 条只有结尾不同、基线未见的原文（scan.peeled 的 tails）", out.newTails)
 	}
 	if lines == 0 && out.Coverage.Fault == "complete" {
 		// Nothing logged in the fault window: a report cannot lean on it as an observation (NoData).
@@ -1050,6 +1060,19 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			reasons = append(reasons, "有查询失败")
 		}
 		summary = fmt.Sprintf("%s：已读部分未见新出现、突增或消失的模板，其余未知（%s）；故障窗已读 %d 行", summaryPartial, strings.Join(reasons, "、"), lines)
+	}
+	var tailSummary []string
+	if out.tailsUnseen > 0 {
+		tailSummary = append(tailSummary, fmt.Sprintf("基线未见 %d 条", out.tailsUnseen))
+	}
+	if out.tailsUnknown > 0 {
+		tailSummary = append(tailSummary, fmt.Sprintf("基线未知 %d 条", out.tailsUnknown))
+	}
+	if out.tailsUnshown > 0 {
+		tailSummary = append(tailSummary, fmt.Sprintf("未展示待查 %d 行", out.tailsUnshown))
+	}
+	if len(tailSummary) > 0 && summary != summaryNoLogs {
+		summary += "；刷屏尾部：" + strings.Join(tailSummary, "，") + "（scan.peeled）"
 	}
 	if verdict != "" {
 		return fault.withSpan(concluded(out, summary, verdict))
@@ -1106,7 +1129,7 @@ func (t *toolset) overviewVerdict(out logOverviewOutput, resp logRouteOverview, 
 	if changes["new"]+changes["surge"]+changes["gone"]+changes["unseen"]+changes["unread"] > 0 || len(out.BaselineWindows) == 0 {
 		return ""
 	}
-	if out.newTails > 0 {
+	if out.tailsUnseen+out.tailsUnknown+out.tailsUnshown > 0 {
 		return ""
 	}
 	if logUnmergedHasSignal(out.Unmerged) || out.Coverage.Status != "complete" {
@@ -1217,8 +1240,11 @@ func (out *logOverviewOutput) fit() error {
 					}
 					stamp, line, _ := strings.Cut(raw, " ")
 					prefix := stamp + " "
-					if strings.HasPrefix(line, logTailBaselineUnseen) {
+					switch {
+					case strings.HasPrefix(line, logTailBaselineUnseen):
 						prefix += logTailBaselineUnseen
+					case strings.HasPrefix(line, logTailBaselineUnknown):
+						prefix += logTailBaselineUnknown
 					}
 					bucket.Tails[j] = prefix + "…" + string(runes[len(runes)-160:])
 				}
