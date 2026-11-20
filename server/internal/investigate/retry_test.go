@@ -111,6 +111,37 @@ func TestInconclusiveIsNotRetried(t *testing.T) {
 	}
 }
 
+func TestRemainingBudgetCountsModelRetriesAfterRecovery(t *testing.T) {
+	empty := llmtest.Step{Response: llm.Response{StopReason: llm.StopEnd, Usage: llm.Usage{InputTokens: 100}}}
+	final := submit(conclusionInconclusive, "")
+	final.Response.Usage = llm.Usage{InputTokens: 200}
+	setup(t, llmtest.NewScripted(empty, final))
+	previous := testModule.limits.MaxInputTokens
+	testModule.SetTokenBudget(10000)
+	t.Cleanup(func() { testModule.SetTokenBudget(previous) })
+
+	ctx := context.Background()
+	report := settled(t, fire(t, "critical"))
+	if report.Status != StatusInconclusive || report.RunID == nil || report.InputTokens != 300 {
+		t.Fatalf("report %+v", report)
+	}
+	if got := testModule.remainingBudget(ctx, report.ID); got != 10000-300 {
+		t.Fatalf("remaining budget before recovery = %d, want 9700", got)
+	}
+
+	// Simulate startup recovery with only the steps carrying usage.
+	if _, err := testPool.Exec(ctx, `UPDATE agent_runs SET status = 'running', input_tokens = 0,
+		output_tokens = 0, cache_read_tokens = NULL, ended_at = NULL WHERE id = $1`, *report.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testRunner.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := testModule.remainingBudget(ctx, report.ID); got != 10000-300 {
+		t.Fatalf("remaining budget after recovery = %d, want 9700", got)
+	}
+}
+
 // Every automatic investigation counts once against the hourly budget, retried or failed, except
 // those skipped and those that failed before the model was asked: a storm of retries cannot lift it.
 func TestHourlyBudgetCountsRetriedAndFailedOnce(t *testing.T) {

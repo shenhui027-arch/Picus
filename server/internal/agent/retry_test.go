@@ -133,6 +133,126 @@ func TestEmptyAnswerRetried(t *testing.T) {
 	}
 }
 
+func TestModelStepRecordsUsageAcrossRetries(t *testing.T) {
+	e := newEngine(t)
+	noWait(e)
+	ctx := context.Background()
+	model := script(
+		func(llm.Request) (llm.Response, error) {
+			return llm.Response{StopReason: llm.StopEnd, StopReasonRaw: "end_turn",
+				Usage: llm.Usage{InputTokens: 100, CacheRead: intPtr(40)}}, nil
+		},
+		func(llm.Request) (llm.Response, error) {
+			return llm.Response{Text: "有内容了。", StopReason: llm.StopEnd, StopReasonRaw: "stop_sequence",
+				Usage: llm.Usage{InputTokens: 200, OutputTokens: 10, CacheRead: intPtr(150)}}, nil
+		},
+	)
+	res := mustRun(t, e, ctx, Request{Model: model})
+	if res.Status != StatusCompleted || res.Usage.InputTokens != 300 || res.Usage.CacheRead == nil || *res.Usage.CacheRead != 190 || res.ContextTokens != 200 {
+		t.Fatalf("result %+v", res)
+	}
+	var in, cache int
+	if err := testPool.QueryRow(ctx,
+		`SELECT input_tokens, cache_read_tokens FROM agent_runs WHERE id = $1`, res.RunID).Scan(&in, &cache); err != nil {
+		t.Fatal(err)
+	}
+	if in != 300 || cache != 190 {
+		t.Fatalf("run input tokens %d, cached %d", in, cache)
+	}
+	got := steps(t, e, res.RunID)
+	if len(got) != 1 || got[0].Kind != StepModel || got[0].Status != StepOK || got[0].Retries != 1 {
+		t.Fatalf("steps %+v", got)
+	}
+	u := got[0].Usage
+	if u == nil || u.InputTokens == nil || *u.InputTokens != 300 || u.OutputTokens == nil || *u.OutputTokens != 10 ||
+		u.CacheReadTokens == nil || *u.CacheReadTokens != 190 || u.StopReason == nil || *u.StopReason != llm.StopEnd ||
+		u.StopReasonRaw == nil || *u.StopReasonRaw != "stop_sequence" {
+		t.Fatalf("step usage %+v", u)
+	}
+	var total int
+	if err := testPool.QueryRow(ctx,
+		`SELECT sum(input_tokens) FROM agent_steps WHERE run_id = $1`, res.RunID).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	if total != 300 {
+		t.Fatalf("steps sum to %d input tokens, want 300", total)
+	}
+}
+
+func TestMarkInterruptedRecoversUsageAcrossRetries(t *testing.T) {
+	e := newEngine(t)
+	noWait(e)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	var runID int64
+	blocked := make(chan struct{})
+	model := script(
+		func(llm.Request) (llm.Response, error) {
+			return llm.Response{StopReason: llm.StopEnd, Usage: llm.Usage{InputTokens: 100}}, nil
+		},
+		func(llm.Request) (llm.Response, error) {
+			return llm.Response{ToolCalls: []llm.ToolCall{call("query_devices", `{}`)}, StopReason: llm.StopToolUse,
+				Usage: llm.Usage{InputTokens: 200}}, nil
+		},
+		func(llm.Request) (llm.Response, error) {
+			close(blocked)
+			<-runCtx.Done()
+			return llm.Response{}, runCtx.Err()
+		},
+	)
+	req := Request{Kind: KindChat, User: viewer, History: history("看看主机状态"), Model: model, ModelName: "fake",
+		Tools:   []Tool{tool("query_devices", "viewer", nil, `{"hosts":3}`)},
+		OnStart: func(id int64) { runID = id }}
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		_, runErr = e.Run(runCtx, req)
+	}()
+	defer func() {
+		cancelRun()
+		<-done
+	}()
+	select {
+	case <-blocked:
+	case <-done:
+		t.Fatalf("run returned before the third model call: %v", runErr)
+	case <-ctx.Done():
+		t.Fatal("third model call did not start")
+	}
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var saved bool
+		if err := testPool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM agent_steps WHERE run_id = $1 AND seq = 1 AND kind = 'model' AND status = 'ok')`, runID).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		if saved {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("first model step was not recorded")
+		case <-ticker.C:
+		}
+	}
+	// Read the startup recovery result while the third call is still blocked.
+	if err := e.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var in int
+	var status, stop string
+	if err := testPool.QueryRow(ctx,
+		`SELECT input_tokens, status, stop_reason FROM agent_runs WHERE id = $1`, runID).Scan(&in, &status, &stop); err != nil {
+		t.Fatal(err)
+	}
+	if in != 300 || status != StatusFailed || stop != StopInterrupted {
+		t.Fatalf("interrupted run input tokens %d, status %s, stop reason %s", in, status, stop)
+	}
+}
+
 // A duration is joined to the Chinese word after it without a space, whichever unit it ends in.
 func TestHumanDurationJoinsWithoutSpace(t *testing.T) {
 	for d, want := range map[time.Duration]string{2 * time.Minute: "2 分钟后", 30 * time.Second: "30 秒后", 500 * time.Millisecond: "500 毫秒后", 90 * time.Second: "90 秒后"} {

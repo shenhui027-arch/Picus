@@ -69,17 +69,36 @@ func TestStorableReasoning(t *testing.T) {
 	}
 }
 
+func TestAddUsagePreservesUnknown(t *testing.T) {
+	var spent llm.Usage
+	addUsage(&spent, llm.Usage{InputTokens: 10})
+	if spent.InputTokens != 10 || spent.OutputTokens != 0 || spent.CacheRead != nil || spent.CacheWrite != nil || spent.Thinking != nil {
+		t.Fatalf("usage without optional counts: %+v", spent)
+	}
+	addUsage(&spent, llm.Usage{InputTokens: 20, OutputTokens: 1, CacheRead: intPtr(3), CacheWrite: intPtr(4), Thinking: intPtr(6)})
+	addUsage(&spent, llm.Usage{})
+	if spent.CacheRead == nil || *spent.CacheRead != 3 || spent.CacheWrite == nil || *spent.CacheWrite != 4 || spent.Thinking == nil || *spent.Thinking != 6 {
+		t.Fatalf("usage after one reported value: %+v", spent)
+	}
+	addUsage(&spent, llm.Usage{InputTokens: 30, OutputTokens: 2, CacheRead: intPtr(12), CacheWrite: intPtr(5), Thinking: intPtr(7)})
+	if spent.InputTokens != 60 || spent.OutputTokens != 3 || spent.CacheRead == nil || *spent.CacheRead != 15 ||
+		spent.CacheWrite == nil || *spent.CacheWrite != 9 || spent.Thinking == nil || *spent.Thinking != 13 {
+		t.Fatalf("usage after two reported values: %+v", spent)
+	}
+}
+
 func TestModelUsageTellsUnknownFromZero(t *testing.T) {
-	u := modelUsage(llm.Response{StopReason: llm.StopEnd}, nil)
+	u := modelUsage(llm.Response{StopReason: llm.StopEnd}, llm.Usage{}, nil)
 	if u.StopReason == nil || *u.StopReason != llm.StopEnd || u.StopReasonRaw != nil || u.InputTokens != nil || u.OutputTokens != nil ||
 		u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ThinkingTokens != nil {
 		t.Fatalf("usage the service did not report: %+v", u)
 	}
-	u = modelUsage(llm.Response{StopReason: llm.StopToolUse, Usage: llm.Usage{InputTokens: 100, CacheRead: intPtr(0)}}, nil)
+	u = modelUsage(llm.Response{StopReason: llm.StopToolUse}, llm.Usage{InputTokens: 100, CacheRead: intPtr(0)}, nil)
 	if *u.InputTokens != 100 || u.OutputTokens == nil || *u.OutputTokens != 0 || u.CacheReadTokens == nil || *u.CacheReadTokens != 0 || u.CacheWriteTokens != nil {
 		t.Fatalf("reported usage: %+v", u)
 	}
-	if u := modelUsage(llm.Response{StopReason: llm.StopEnd, StopReasonRaw: "end_turn"}, errors.New("down")); u.StopReason != nil || u.StopReasonRaw != nil || u.InputTokens != nil {
+	if u := modelUsage(llm.Response{StopReason: llm.StopEnd, StopReasonRaw: "end_turn"}, llm.Usage{InputTokens: 30}, errors.New("down")); u.StopReason != nil || u.StopReasonRaw != nil ||
+		u.InputTokens == nil || *u.InputTokens != 30 {
 		t.Fatalf("a failed call: %+v", u)
 	}
 }

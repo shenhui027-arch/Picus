@@ -523,6 +523,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	started := time.Now()
 	var (
 		resp            llm.Response
+		spent           llm.Usage
 		partial         strings.Builder
 		retries         int
 		unanswered      int // retries sent because the model came back with nothing
@@ -537,15 +538,8 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 				partial.WriteString(delta)
 				r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})
 			})
-		r.usage.InputTokens += resp.Usage.InputTokens
-		r.usage.OutputTokens += resp.Usage.OutputTokens
-		if n := resp.Usage.CacheRead; n != nil {
-			sum := *n
-			if r.usage.CacheRead != nil {
-				sum += *r.usage.CacheRead
-			}
-			r.usage.CacheRead = &sum
-		}
+		addUsage(&spent, resp.Usage)
+		addUsage(&r.usage, resp.Usage)
 		empty := err == nil && emptyAnswer(resp, partial.Len())
 		if err == nil && !empty {
 			break
@@ -590,7 +584,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	}
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
-	step.Usage, step.Reasoning = modelUsage(resp, err), StorableReasoning(resp.Reasoning)
+	step.Usage, step.Reasoning = modelUsage(resp, spent, err), StorableReasoning(resp.Reasoning)
 	step.Usage.ContextParts = &parts
 	step.Retries = retries
 	if err != nil {
