@@ -34,6 +34,9 @@ type Setup struct {
 	RuleWait time.Duration
 	Location *time.Location // the site's time zone, in which times are written for the model
 	Limits   agent.Limits
+	// Followup, for a light follow-up, is the report it starts from. The run prefetches only
+	// the concurrent alerts.
+	Followup *followupBase
 }
 
 // NewRequest is the run of an investigation: the instructions, the incident as the user message,
@@ -43,7 +46,10 @@ func NewRequest(b Setup) agent.Request {
 	if loc == nil {
 		loc = time.Local
 	}
-	prefetch := opening(b.Incident, anchor(b.Incident, b.Timeline), b.RuleWait, b.Tools, b.Started, loc)
+	var prefetch []agent.Prefetch
+	if b.Followup == nil {
+		prefetch = opening(b.Incident, anchor(b.Incident, b.Timeline), b.RuleWait, b.Tools, b.Started, loc)
+	}
 	// The concurrent alerts, when the run has the tool: the model starts from the whole fault (related.go).
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
 		prefetch = append(prefetch, agent.Prefetch{Name: concurrentTool, Arguments: json.RawMessage(`{}`)})
