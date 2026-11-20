@@ -34,6 +34,9 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
     );
   }
   const items = impact.data.items ?? [];
+  // Past what this list shows, and past what the server sent at all (neither is lit on the canvas).
+  const omitted = Object.values(impact.data.omitted ?? {}).reduce((sum, count) => sum + (count ?? 0), 0);
+  const unlisted = Math.max(0, items.length - maxImpactItems) + omitted;
   return (
     <>
       <p className="text-[13px] text-muted">{impactSentence(impact.data)}</p>
@@ -55,7 +58,7 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
           })}
         </ul>
       )}
-      {items.length > maxImpactItems && <p className="text-xs text-dim">{t('panel.more', { count: items.length - maxImpactItems })}</p>}
+      {unlisted > 0 && <p className="text-xs text-dim">{t('panel.more', { count: unlisted })}</p>}
     </>
   );
 }
@@ -166,7 +169,7 @@ function useHostCpuQuery(deviceId: number | undefined): string {
   return cpu && target && 'sel' in target ? withSelector(cpu.query, target.sel) : '';
 }
 
-function Detail({ detail, impact, canOperate, onSelect, onLocate }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void; onLocate: Locate }) {
+function Detail({ detail, impact, canOperate, onSelect, onLocate, onScopeHost, scopedHost }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
@@ -213,6 +216,11 @@ function Detail({ detail, impact, canOperate, onSelect, onLocate }: { detail: No
           <AskAssistant subject={subject} />
         </div>
         <p className="text-[13px] leading-5 text-muted">{line}</p>
+        {node.kind === 'host' && onScopeHost && (
+          <span>
+            <Button size="sm" onClick={() => onScopeHost(scopedHost === node.id ? null : node.id)}>{t(scopedHost === node.id ? 'host.all' : 'host.only')}</Button>
+          </span>
+        )}
         {description && <p className="whitespace-pre-line break-words text-[13px] leading-5 text-muted">{description}</p>}
         {node.presence && node.presence.state !== 'online' && <PresenceLine node={node} />}
       </div>
@@ -332,10 +340,13 @@ interface PanelProps {
   isAdmin: boolean;
   onSelect: (id: number | null) => void;
   onLocate: Locate;
+  /** The layered view: look at one machine alone (null: all again). */
+  onScopeHost?: (id: number | null) => void;
+  scopedHost?: number | null;
 }
 
 /** The right-hand panel: the selected node, a box selection, or an overview. */
-export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, isAdmin, onSelect, onLocate }: PanelProps) {
+export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, isAdmin, onSelect, onLocate, onScopeHost, scopedHost = null }: PanelProps) {
   const { t } = useTranslation('topology');
   const detail = useNodeDetail(selectedId);
   // The content fades in whenever the panel switches between overview, a node and a box selection.
@@ -357,7 +368,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
             {detail.error.message}
           </EmptyState>
         ))}
-        {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} onLocate={onLocate} />}
+        {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} />}
       </div>
     </aside>
   );

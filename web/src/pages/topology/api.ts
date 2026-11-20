@@ -162,7 +162,12 @@ export interface Impact {
   node_id: number;
   counts: Partial<Record<NodeKind, number>> & { total: number };
   items: ImpactItem[] | null;
+  /** Only the relations of the items kept. */
   edge_ids: string[] | null;
+  /** How many items the server keeps at most; older servers leave it out. */
+  limit?: number;
+  /** What was left out past the limit, by kind; absent when nothing was. */
+  omitted?: Partial<Record<NodeKind, number>> | null;
 }
 
 /** Why a run failed; cluster_unreachable carries the cluster's reason code as params.reason, with its parameters. */
@@ -273,7 +278,8 @@ export function useNodeDetail(id: number | null) {
 export function useImpact(id: number | null) {
   return useQuery({
     queryKey: [...topologyKey, 'impact', id],
-    queryFn: () => api<Impact>(`/topology/nodes/${id}/impact`),
+    // The most the server lists: the canvas lights up the whole impact it can.
+    queryFn: () => api<Impact>(`/topology/nodes/${id}/impact?limit=100`),
     enabled: id !== null,
     retry: retryUnlessRefused,
     refetchInterval: 30_000,

@@ -18,7 +18,15 @@
   "view": {
     "label": "檢視",
     "flow": "呼叫鏈",
-    "infra": "部署"
+    "infra": "分層"
+  },
+  "host": {
+    "label": "主機",
+    "only": "只看這台主機",
+    "all": "看全部主機",
+    "shared": "不在單台主機上",
+    "links_one": "{{count}} 條連線",
+    "links_other": "{{count}} 條連線"
   },
   "filter": {
     "application": "業務系統",
@@ -352,15 +360,19 @@
     "unmanaged": "被別的裝置看到（如 LLDP 鄰居、ARP 表），但還沒裝 Edge、也沒有 SNMP 輪詢的機器。"
   },
   "legend": {
-    "fault": "故障傳播",
+    "title": "圖例",
+    "flow": "呼叫流量",
+    "bundle": "跨主機連線（數字為條數）",
+    "pending": "待確認",
     "impact": "受影響",
-    "flow": "呼叫與依賴",
-    "deploy": "部署於",
-    "link": "網路連線",
+    "fault": "故障傳播",
+    "dormant": "長期無流量",
     "offline": "已斷開",
     "unknown": "無法確認",
-    "pending": "待確認",
-    "dormant": "長期無流量"
+    "deploy": "部署於",
+    "link": "網路連線",
+    "watch": "採集",
+    "status": "故障 · 告警"
   },
   "newNode": {
     "title": "新增節點",

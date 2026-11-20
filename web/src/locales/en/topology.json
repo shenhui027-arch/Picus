@@ -18,7 +18,15 @@
   "view": {
     "label": "View",
     "flow": "Call flow",
-    "infra": "Deployment"
+    "infra": "Layers"
+  },
+  "host": {
+    "label": "Host",
+    "only": "Only this host",
+    "all": "All hosts",
+    "shared": "Not on a single host",
+    "links_one": "{{count}} connection",
+    "links_other": "{{count}} connections"
   },
   "filter": {
     "application": "Application",
@@ -352,15 +360,19 @@
     "unmanaged": "A machine other devices can see (an LLDP neighbor, an ARP entry) that runs no Edge and isn't polled over SNMP."
   },
   "legend": {
-    "fault": "Failure path",
+    "title": "Legend",
+    "flow": "Traffic",
+    "bundle": "Between hosts (number = count)",
+    "pending": "Awaiting traffic",
     "impact": "Affected",
-    "flow": "Calls & dependencies",
-    "deploy": "Runs on",
-    "link": "Network link",
+    "fault": "Failure path",
+    "dormant": "Idle for long",
     "offline": "Disconnected",
     "unknown": "Unverifiable",
-    "pending": "Awaiting traffic",
-    "dormant": "Idle for long"
+    "deploy": "Runs on",
+    "link": "Network link",
+    "watch": "Collects",
+    "status": "Failing · Warning"
   },
   "newNode": {
     "title": "New node",

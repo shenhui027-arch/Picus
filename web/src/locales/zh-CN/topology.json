@@ -18,7 +18,15 @@
   "view": {
     "label": "视图",
     "flow": "调用链",
-    "infra": "部署"
+    "infra": "分层"
+  },
+  "host": {
+    "label": "主机",
+    "only": "只看这台主机",
+    "all": "看全部主机",
+    "shared": "不在单台主机上",
+    "links_one": "{{count}} 条连接",
+    "links_other": "{{count}} 条连接"
   },
   "filter": {
     "application": "业务系统",
@@ -352,15 +360,19 @@
     "unmanaged": "被别的设备看到（如 LLDP 邻居、ARP 表），但还没装 Edge、也没有 SNMP 轮询的机器。"
   },
   "legend": {
-    "fault": "故障传播",
+    "title": "图例",
+    "flow": "调用流量",
+    "bundle": "跨主机连线（数字为条数）",
+    "pending": "待确认",
     "impact": "受影响",
-    "flow": "调用与依赖",
-    "deploy": "部署于",
-    "link": "网络连接",
+    "fault": "故障传播",
+    "dormant": "长期无流量",
     "offline": "已断开",
     "unknown": "无法确认",
-    "pending": "待确认",
-    "dormant": "长期无流量"
+    "deploy": "部署于",
+    "link": "网络连接",
+    "watch": "采集",
+    "status": "故障 · 告警"
   },
   "newNode": {
     "title": "新建节点",

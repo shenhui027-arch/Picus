@@ -6,6 +6,7 @@ import { useMe } from '../../lib/session';
 import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
+import { homes } from './hosts';
 import { TopologyCanvas } from './Canvas';
 import { codeText, formatAge, siteTime, warningDetail } from './format';
 import { goneState, kindLayer, layerOrder, typeChips, type TypeChip } from './labels';
@@ -19,6 +20,7 @@ const chipBase = 'motion-fast inline-flex h-8 items-center whitespace-nowrap rou
 const chipOn = `${chipBase} border-accent bg-accent-soft text-accent-text`;
 const chipOff = `${chipBase} border-line-strong text-muted hover:text-fg`;
 const allApps = 'all';
+const allHosts = 'all';
 
 function ViewSwitch({ value, onChange, label, options }: { value: ViewMode; onChange: (value: ViewMode) => void; label: string; options: { value: ViewMode; label: string }[] }) {
   return (
@@ -67,8 +69,10 @@ function FilterSwitch({ label, checked, onChange, title }: { label: string; chec
 
 /**
  * The topology page. Every filter lives in the URL so a reload or a shared link shows the same view:
- * ?view=infra (the deployment view; the call flow otherwise), ?app=<application id>, ?type=<chip>, ?unmanaged=only, ?interfaces=1, ?containers=1, ?incident=<id> (with
- * ?scope=all to look past it), ?collapsed=<layer,layer> and ?node=<selected node id>.
+ * ?view=flow (the call flow; the layered view by machine otherwise), ?host=<host id> (the layered view
+ * of one machine), ?app=<application id>, ?type=<chip>, ?unmanaged=only, ?interfaces=1, ?containers=1,
+ * ?monitors=1, ?incident=<id> (with ?scope=all to look past it), ?collapsed=<layer,layer> and
+ * ?node=<selected node id>.
  */
 export function TopologyPage() {
   const { t } = useTranslation(['topology', 'telemetry']);
@@ -87,6 +91,7 @@ export function TopologyPage() {
   const incident = positiveInt(params.get('incident'));
   const incidentScope = incident !== undefined && params.get('scope') !== 'all';
   const selectedId = positiveInt(params.get('node')) ?? null;
+  const hostParam = positiveInt(params.get('host')) ?? null;
   const collapsedParam = params.get('collapsed') ?? '';
   const collapsed = useMemo(() => new Set(layerOrder.filter(layer => collapsedParam.split(',').includes(layer))), [collapsedParam]);
 
@@ -121,8 +126,9 @@ export function TopologyPage() {
     incident: incidentScope ? incident : undefined,
     interfaces,
     containers,
-    monitors,
-  }), [type, app, incidentScope, incident, interfaces, containers, monitors]);
+    // Always asked for: the switch decides whether those lines are drawn, and the nodes linked by them alone go with them.
+    monitors: true,
+  }), [type, app, incidentScope, incident, interfaces, containers]);
   const graph = useGraph(query);
   const impact = useImpact(selectedId);
   const data = graph.data;
@@ -134,27 +140,28 @@ export function TopologyPage() {
   const knownOffline = data?.offline.known_offline ?? 0;
   const anyGone = (data?.nodes ?? []).some(node => goneState(node.presence?.state)) || (data?.edges ?? []).some(edge => goneState(edge.presence?.state));
 
-  // The view a person picked. Without one: the call flow, unless the URL points at what only the deployment
-  // view shows (a machine selected from elsewhere, a machine filter), or the call flow would have nothing to show.
+  // The view a person picked. Without one: the layered view by machine; the call flow only when asked
+  // for, and only while it has something to show.
   const viewParam = params.get('view');
   const shown = useMemo(() => {
     const allNodes = data?.nodes ?? [];
     const nodes = onlyUnmanaged ? allNodes.filter(node => node.discovered) : allNodes;
-    const selectedKind = nodes.find(node => node.id === selectedId)?.kind;
-    const flow = viewGraph('flow', nodes, data?.edges ?? []);
-    const infra = viewParam === 'infra' || (viewParam !== 'flow' && (containers || interfaces || onlyUnmanaged || (type !== null && !flowChips.some(chip => chip.key === type))
-      || (selectedKind !== undefined && !viewShows('flow', selectedKind)) || (flow.nodes.length === 0 && nodes.length > 0)));
-    return infra ? { mode: 'infra' as ViewMode, visible: viewGraph('infra', nodes, data?.edges ?? []) } : { mode: 'flow' as ViewMode, visible: flow };
-  }, [data, onlyUnmanaged, viewParam, containers, interfaces, type, selectedId]);
+    const flow = viewParam === 'flow' ? viewGraph('flow', nodes, data?.edges ?? [], monitors) : null;
+    if (flow && (flow.nodes.length > 0 || nodes.length === 0)) return { mode: 'flow' as ViewMode, visible: flow };
+    return { mode: 'infra' as ViewMode, visible: viewGraph('infra', nodes, data?.edges ?? [], monitors) };
+  }, [data, onlyUnmanaged, viewParam, monitors]);
   const { mode, visible } = shown;
-  const fitKey = JSON.stringify([mode, query, onlyUnmanaged, collapsedParam]);
+  // The machines to look at one by one, and the one looked at (a machine no longer in the graph lets go).
+  const hosts = useMemo(() => visible.nodes.filter(node => node.kind === 'host').sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id)), [visible.nodes]);
+  const hostScope = mode === 'infra' && hosts.some(host => host.id === hostParam) ? hostParam : null;
+  const fitKey = JSON.stringify([mode, query, onlyUnmanaged, collapsedParam, monitors, hostScope]);
   const boxSet = useMemo(() => new Set(boxIds), [boxIds]);
   const boxNodes = useMemo(() => visible.nodes.filter(node => boxSet.has(node.id)), [visible.nodes, boxSet]);
   const shownCount = hideOffline ? visible.nodes.filter(node => !goneState(node.presence?.state)).length : visible.nodes.length;
 
-  // The deployment view stays once on screen: dropping what led to it (a selected machine, a machine filter) does not switch back.
+  // The call flow stays once on screen: it is left only by picking the other view.
   const keepView = useCallback((next: URLSearchParams) => {
-    if (mode === 'infra' && !next.has('view')) next.set('view', 'infra');
+    if (mode === 'flow' && !next.has('view')) next.set('view', 'flow');
   }, [mode]);
   const select = useCallback((id: number | null) => {
     setBoxIds([]);
@@ -191,8 +198,11 @@ export function TopologyPage() {
         if (kind === 'container') next.set('containers', '1');
         if (kind === 'interface') next.set('interfaces', '1');
       }
-      if (kind && !viewShows('flow', kind)) next.set('view', 'infra');
+      if (kind && !viewShows('flow', kind)) next.delete('view');
       else keepView(next);
+      // Looking at one machine, a node of another one (or of none) brings back all of them.
+      const scoped = positiveInt(next.get('host'));
+      if (scoped !== undefined && data && id !== scoped && homes(data.nodes ?? [], data.edges ?? []).get(id) !== scoped) next.delete('host');
       const layer = target?.layer ?? (kind && kindLayer[kind]);
       const layers = new Set(layerOrder.filter(item => (next.get('collapsed') ?? '').split(',').includes(item)));
       if (layer && layers.delete(layer)) writeCollapsed(next, layers);
@@ -237,12 +247,12 @@ export function TopologyPage() {
 
   const [creating, setCreating] = useState(false);
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
-  const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); next.set('view', 'infra'); });
+  const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); next.delete('view'); });
   const setMode = (value: ViewMode) => update(next => {
-    if (value === 'infra') return next.set('view', 'infra');
+    if (value === 'infra') return next.delete('view');
     next.set('view', 'flow');
-    // What only the deployment view shows goes with it.
-    for (const key of ['unmanaged', 'containers', 'interfaces', 'monitors']) next.delete(key);
+    // What only the layered view shows goes with it.
+    for (const key of ['unmanaged', 'containers', 'interfaces', 'host']) next.delete(key);
     if (!flowChips.some(chip => chip.key === next.get('type'))) next.delete('type');
     const selectedKind = data?.nodes?.find(node => node.id === selectedId)?.kind;
     if (selectedKind && !viewShows('flow', selectedKind)) next.delete('node');
@@ -255,10 +265,19 @@ export function TopologyPage() {
   });
   // Showing everything also lets go of an empty call flow picked by hand.
   const clearFilters = () => update(next => {
-    for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers', 'monitors']) next.delete(key);
+    for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers', 'monitors', 'host']) next.delete(key);
     if (next.get('view') === 'flow') next.delete('view');
     if (incident !== undefined) next.set('scope', 'all');
   });
+  // Looking at one machine, or at all of them again.
+  const scopeHost = useCallback((id: number | null) => {
+    setBoxIds([]);
+    update(next => {
+      if (id === null) next.delete('host');
+      else next.set('host', String(id));
+      next.delete('view');
+    });
+  }, [update]);
   // Hiding what is gone lets go of a selection that would vanish with it.
   const setHideOffline = (hide: boolean) => {
     if (!hide) return setFilter('offline', null);
@@ -330,10 +349,24 @@ export function TopologyPage() {
         <div className="flex flex-wrap items-center gap-2">
           <ViewSwitch
             label={t('view.label')}
-            options={[{ value: 'flow', label: t('view.flow') }, { value: 'infra', label: t('view.infra') }]}
+            options={[{ value: 'infra', label: t('view.infra') }, { value: 'flow', label: t('view.flow') }]}
             value={mode}
             onChange={setMode}
           />
+          {mode === 'infra' && hosts.length > 0 && (
+            <Select value={hostScope ? String(hostScope) : allHosts} onValueChange={value => scopeHost(value === allHosts ? null : Number(value))}>
+              <SelectTrigger aria-label={t('host.label')} className="w-auto! max-w-[240px] border-line bg-panel">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-dim">{t('host.label')}</span>
+                  <span className="truncate"><SelectValue /></span>
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={allHosts}>{t('filter.all')}</SelectItem>
+                {hosts.map(host => <SelectItem key={host.id} value={String(host.id)}>{host.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
           <Select value={app ? String(app) : allApps} onValueChange={value => setFilter('app', value === allApps ? null : value)}>
             <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
               <span className="flex min-w-0 items-center gap-2">
@@ -368,9 +401,9 @@ export function TopologyPage() {
               <>
                 <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
                 <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
-                <FilterSwitch label={t('filter.monitors')} checked={monitors} onChange={checked => setFilter('monitors', checked ? '1' : null)} />
               </>
             )}
+            <FilterSwitch label={t('filter.monitors')} checked={monitors} onChange={checked => setFilter('monitors', checked ? '1' : null)} />
           </span>
         </div>
       </header>
@@ -439,13 +472,15 @@ export function TopologyPage() {
                     onLocate={locateNode}
                     fitKey={fitKey}
                     hideOffline={hideOffline}
+                    hostScope={hostScope}
+                    onScopeHost={scopeHost}
                   />
                 </RestartMarks>
               </div>
             )}
           </div>
         </section>
-        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} isAdmin={isAdmin} onSelect={select} onLocate={locateNode} />
+        <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} isAdmin={isAdmin} onSelect={select} onLocate={locateNode} onScopeHost={mode === 'infra' ? scopeHost : undefined} scopedHost={hostScope} />
       </div>
 
       <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => locateNode(node.id, { kind: node.kind })} />

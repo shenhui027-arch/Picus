@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TopoNode } from './api';
-import { layoutBands, layoutFlow, NODE_H, NODE_W, routePath, type FlowLink, type Layout, type LayoutItem, type Placed } from './layout';
+import { buildHostView, homes } from './hosts';
+import { layerOrder } from './labels';
+import { layoutFlow, layoutHosts, NODE_H, NODE_W, orderRegions, placeRow, routePath, splitRows, type FlowLink, type Layout, type LayoutItem, type Placed } from './layout';
 import { sampleGraph } from './testdata';
 import { buildView, viewGraph } from './view';
 
@@ -11,6 +13,7 @@ const at = (layout: Layout, key: string): Placed => {
   if (!place) throw new Error(`${key} not placed`);
   return place;
 };
+const at_ = at;
 
 /** The sample estate's call flow, keyed by node name. */
 function sampleFlow(cols = 10, shuffle = false) {
@@ -18,7 +21,7 @@ function sampleFlow(cols = 10, shuffle = false) {
   const shown = viewGraph('flow', graph.nodes, graph.edges);
   const nodes = shuffle ? [...shown.nodes].reverse() : shown.nodes;
   const edges = shuffle ? [...shown.edges].reverse() : shown.edges;
-  const view = buildView('flow', nodes, edges, new Set());
+  const view = buildView(nodes, edges, new Set());
   const layout = layoutFlow(view.items, view.drawn, cols);
   const byName = new Map(graph.nodes.map(node => [node.name, String(node.id)]));
   const place = (name: string) => at(layout, byName.get(name) ?? name);
@@ -125,7 +128,8 @@ describe('views', () => {
     expect(flow.edges.some(edge => edge.relation === 'runs_on' || edge.relation === 'connects')).toBe(false);
     const infra = viewGraph('infra', graph.nodes, graph.edges);
     expect(infra.nodes).toHaveLength(graph.nodes.length);
-    expect(infra.edges.some(edge => edge.relation === 'calls')).toBe(false);
+    // The layered view draws the calls too, between the machines they run on.
+    expect(infra.edges.some(edge => edge.relation === 'calls')).toBe(true);
   });
 
   it('points an application at the services it is entered by', () => {
@@ -139,7 +143,7 @@ describe('views', () => {
   it('folds a collapsed layer into one box that keeps its edges', () => {
     const graph = sampleGraph();
     const shown = viewGraph('flow', graph.nodes, graph.edges);
-    const view = buildView('flow', shown.nodes, shown.edges, new Set(['middleware']));
+    const view = buildView(shown.nodes, shown.edges, new Set(['middleware']));
     const layout = layoutFlow(view.items, view.drawn, 10);
     expect(layout.positions.has('group-middleware')).toBe(true);
     expect(view.drawn.some(edge => edge.target === 'group-middleware')).toBe(true);
@@ -147,13 +151,165 @@ describe('views', () => {
   });
 });
 
-describe('layoutBands', () => {
-  it('keeps the deployment view in its bands without overlaps', () => {
+/** The sample estate's layered view (optionally of one machine), keyed by node name. */
+function sampleHosts(scope: string | null = null, shuffle = false) {
+  const graph = sampleGraph();
+  const shown = viewGraph('infra', graph.nodes, graph.edges);
+  const nodes = shuffle ? [...shown.nodes].reverse() : shown.nodes;
+  const edges = shuffle ? [...shown.edges].reverse() : shown.edges;
+  const byName = new Map(graph.nodes.map(node => [node.name, node.id]));
+  const view = buildHostView(nodes, edges, new Set(), scope === null ? null : byName.get(scope) ?? null);
+  const layout = layoutHosts(view.items, view.links, view.boxes.map(box => box.key), view.peers.map(box => box.key), 10);
+  return { graph, view, layout, byName };
+}
+
+describe('homes', () => {
+  it('puts a node on the one machine it runs on, through its container too', () => {
     const graph = sampleGraph();
-    const view = buildView('infra', graph.nodes, graph.edges, new Set());
-    const layout = layoutBands(view.items, view.drawn.map(edge => [edge.source, edge.target]), 8);
+    const home = homes(graph.nodes, graph.edges);
+    const id = (name: string) => graph.nodes.find(node => node.name === name)!.id;
+    expect(home.get(id('web-gateway'))).toBe(id('host-b'));
+    expect(home.get(id('ct-kafka-1'))).toBe(id('host-d'));
+    expect(home.get(id('host-a'))).toBe(id('host-a'));
+    // An application whose services run on several machines, an external system and a switch run on none.
+    for (const name of ['shop', 'payment-gateway', 'core-switch', 'k8s-main', 'legacy-cron']) expect(home.get(id(name))).toBeNull();
+  });
+
+  it('reads an instance’s machine from its name, and a group’s from where all its members are', () => {
+    const graph = sampleGraph();
+    const host = graph.nodes.find(node => node.name === 'host-c')!;
+    const extra = { ...graph.nodes[0], kind: 'process' as const, layer: 'service' as const };
+    graph.nodes.push({ ...extra, id: 900, name: 'node_exporter@host-c' }, { ...extra, id: 901, kind: 'middleware', layer: 'middleware', name: 'kafka-cluster' });
+    graph.edges.push({ ...graph.edges[0], id: 'x1', from: 902, to: 901, relation: 'belongs_to' });
+    graph.nodes.push({ ...extra, id: 902, kind: 'middleware', layer: 'middleware', name: 'broker' });
+    graph.edges.push({ ...graph.edges[0], id: 'x2', from: 902, to: host.id, relation: 'runs_on' });
+    const home = homes(graph.nodes, graph.edges);
+    expect(home.get(900)).toBe(host.id);
+    expect(home.get(901)).toBe(host.id);
+  });
+});
+
+describe('layoutHosts', () => {
+  it('draws every machine as a frame holding its nodes, and the rest beside them, without overlaps', () => {
+    const { view, layout } = sampleHosts();
     expect(overlaps(layout.positions)).toEqual([]);
-    expect(layout.labels.map(label => label.layer)).toEqual(['application', 'service', 'workload', 'middleware', 'device', 'network']);
+    const frames = new Map((layout.frames ?? []).map(frame => [frame.key, frame]));
+    for (const item of view.items) {
+      const frame = frames.get(item.region)!;
+      const at = at_(layout, item.key);
+      expect(at.x).toBeGreaterThanOrEqual(frame.x);
+      expect(at.x + NODE_W).toBeLessThanOrEqual(frame.x + frame.width);
+      expect(at.y).toBeGreaterThanOrEqual(frame.y);
+      expect(at.y + NODE_H).toBeLessThanOrEqual(frame.y + frame.height);
+    }
+    // Frames do not overlap either.
+    const list = layout.frames ?? [];
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const [a, b] = [list[i], list[j]];
+        expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+      }
+    }
+  });
+
+  it('lines a layer up across the frames of a row, in layer order', () => {
+    const { layout } = sampleHosts();
+    const bands = layout.bands ?? [];
+    for (let i = 1; i < bands.length; i += 1) {
+      const [a, b] = [bands[i - 1], bands[i]];
+      if (a.y + a.height <= b.y) expect(layerOrder.indexOf(a.layer) < layerOrder.indexOf(b.layer) || b.y > a.y + a.height + 40).toBe(true);
+    }
+    expect(new Set(bands.map(band => band.layer))).toEqual(new Set(layerOrder));
+  });
+
+  it('sends calls inside a frame downwards', () => {
+    const { view, layout } = sampleHosts();
+    const inside = view.drawn.filter(edge => edge.family === 'flow' && edge.kind === 'call' && layout.positions.has(edge.source) && layout.positions.has(edge.target));
+    const down = inside.filter(edge => at_(layout, edge.target).y > at_(layout, edge.source).y);
+    expect(inside.length).toBeGreaterThan(0);
+    expect(down.length / inside.length).toBeGreaterThan(0.6);
+  });
+
+  it('merges the lines between two frames into one bundle that keeps every relation', () => {
+    const { view } = sampleHosts();
+    const bundles = view.drawn.filter(edge => edge.family === 'bundle');
+    expect(bundles.length).toBeGreaterThan(0);
+    expect(new Set(bundles.map(edge => edge.id)).size).toBe(bundles.length);
+    for (const edge of bundles) expect(view.members.get(edge.id)?.length).toBeGreaterThan(0);
+    const between = view.drawn.filter(edge => edge.source.startsWith('box-') && edge.target.startsWith('box-'));
+    expect(between.every(edge => edge.family === 'bundle')).toBe(true);
+  });
+
+  it('gives every line a path', () => {
+    const { view, layout } = sampleHosts();
+    for (const edge of view.drawn) expect(layout.paths?.get(edge.id)?.line).toMatch(/^M/);
+  });
+
+  it('draws the same graph the same way, whatever order it arrives in', () => {
+    const first = sampleHosts();
+    const again = sampleHosts(null, true);
+    expect([...again.layout.positions].sort()).toEqual([...first.layout.positions].sort());
+    expect(again.layout.frames).toEqual(first.layout.frames);
+  });
+
+  it('looking at one machine opens its frame alone and folds the others it talks to into chips', () => {
+    const { view, layout, byName } = sampleHosts('host-b');
+    expect(view.boxes.map(box => box.host.name)).toEqual(['host-b']);
+    expect(view.peers.length).toBeGreaterThan(0);
+    for (const peer of view.peers) expect(layout.positions.has(peer.key)).toBe(true);
+    // Every bundle touches the machine looked at.
+    for (const edge of view.drawn.filter(item => item.family === 'bundle')) expect([edge.source, edge.target].some(key => key === `box-${byName.get('host-b')}` || !key.startsWith('peer-'))).toBe(true);
+    expect(overlaps(layout.positions)).toEqual([]);
+  });
+});
+
+describe('orderRegions', () => {
+  it('puts the machines that talk most side by side', () => {
+    const weights = new Map([
+      ['a', new Map([['d', 9]])],
+      ['d', new Map([['a', 9], ['b', 1]])],
+      ['b', new Map([['d', 1], ['c', 5]])],
+      ['c', new Map([['b', 5]])],
+    ]);
+    const order = orderRegions(['a', 'b', 'c', 'd'], weights);
+    expect(Math.abs(order.indexOf('a') - order.indexOf('d'))).toBe(1);
+    expect(Math.abs(order.indexOf('b') - order.indexOf('c'))).toBe(1);
+    expect(orderRegions(['a', 'b', 'c', 'd'], weights)).toEqual(order);
+  });
+});
+
+describe('placeRow', () => {
+  it('keeps the gap and stays as close as it can to where each item wants to be', () => {
+    expect(placeRow([0, 0, 0], 10)).toEqual([-10, 0, 10]);
+    expect(placeRow([0, 100], 10)).toEqual([0, 100]);
+  });
+});
+
+describe('splitRows', () => {
+  it('splits in order, the widest row as narrow as it can be', () => {
+    expect(splitRows([100, 100, 100, 100], 2, 0)).toEqual([[0, 1], [2, 3]]);
+    expect(splitRows([300, 100, 100, 100], 2, 0)).toEqual([[0], [1, 2, 3]]);
+    expect(splitRows([5, 5], 1, 0)).toEqual([[0, 1]]);
+  });
+});
+
+describe('monitors', () => {
+  it('without what collects what, leaves out the nodes linked by that alone', () => {
+    const graph = sampleGraph();
+    const base = { ...graph.nodes[0], kind: 'process' as const, layer: 'service' as const };
+    graph.nodes.push({ ...base, id: 800, name: 'collector' }, { ...base, id: 801, name: 'exporter' });
+    const watch = { ...graph.edges[0], relation: 'monitors' as const };
+    graph.edges.push({ ...watch, id: 'm1', from: 800, to: 801 }, { ...watch, id: 'm2', from: 801, to: graph.nodes.find(node => node.name === 'mysql-primary')!.id });
+    for (const mode of ['flow', 'infra'] as const) {
+      const hidden = viewGraph(mode, graph.nodes, graph.edges);
+      expect(hidden.nodes.some(node => node.id === 800 || node.id === 801)).toBe(false);
+      expect(hidden.edges.some(edge => edge.relation === 'monitors')).toBe(false);
+      // A node with no line at all stays.
+      expect(hidden.nodes.some(node => node.name === 'legacy-cron')).toBe(true);
+      const shown = viewGraph(mode, graph.nodes, graph.edges, true);
+      expect(shown.nodes.some(node => node.id === 800)).toBe(true);
+      expect(shown.edges.filter(edge => edge.relation === 'monitors')).toHaveLength(2);
+    }
   });
 });
 
@@ -172,7 +328,7 @@ describe('presence', () => {
     for (const node of graph.nodes.filter((_, index) => index % 3 === 0)) node.presence = { ...node.presence, state: 'disconnected', last_seen_at: '2026-11-01T00:00:00Z' };
     for (const edge of graph.edges.filter((_, index) => index % 4 === 0)) edge.presence = { ...edge.presence, state: 'unknown', reason: 'edge_offline' };
     const shown = viewGraph('flow', graph.nodes, graph.edges);
-    const view = buildView('flow', shown.nodes, shown.edges, new Set());
+    const view = buildView(shown.nodes, shown.edges, new Set());
     const after = layoutFlow(view.items, view.drawn, 10);
     expect([...after.positions]).toEqual([...before.layout.positions]);
   });

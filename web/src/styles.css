@@ -94,8 +94,18 @@
   --color-topo-net-bg: #27272a;
   --color-topo-net-line: #71717a;
   --color-topo-net-fg: #e4e4e7;
-  /* An ordinary relation line on the topology canvas and in its legend. */
-  --color-topo-edge: #4b4b5a;
+  /* The canvas itself: a node's card and its border, a layer's band, a machine's dashed frame. */
+  --color-topo-card: #15151c;
+  --color-topo-card-line: #2a2a35;
+  --color-topo-band: #0f0f15;
+  --color-topo-box-line: #3a3a4a;
+  /* Lines: traffic (cool, a step brighter than the canvas) and the dots that drift along it while
+     it is live; what runs where (background); a network cable. Waiting, affected and broken use
+     warn and bad. */
+  --color-topo-flow: #5d7898;
+  --color-topo-flow-dot: #a9cdf5;
+  --color-topo-deploy: #3d3d4c;
+  --color-topo-link: #6a6a7a;
 }
 
 /* Workflow steps (web/src/pages/workflows): one color per node type, for the dot on a node card, the
