@@ -479,8 +479,9 @@ func (t *toolset) logOverview() agent.Tool {
 }
 
 type logRouteSample struct {
-	NS   string `json:"ns"`
-	Line string `json:"line"`
+	NS       string `json:"ns"`
+	Line     string `json:"line"`
+	Baseline *int64 `json:"baseline"`
 }
 
 type logRouteTemplate struct {
@@ -550,28 +551,36 @@ type logClassCounts struct {
 }
 
 type logRoutePeeled struct {
-	Window   string           `json:"window"`
-	Service  string           `json:"service"`
-	Anchor   string           `json:"anchor"`
-	Lines    int64            `json:"lines"`
-	Unshaped int64            `json:"unshaped"`
-	Content  string           `json:"content"`
-	Query    string           `json:"query"`
-	Tails    []logRouteSample `json:"tails"`
+	Window    string           `json:"window"`
+	Service   string           `json:"service"`
+	Anchor    string           `json:"anchor"`
+	Lines     int64            `json:"lines"`
+	Unshaped  int64            `json:"unshaped"`
+	Content   string           `json:"content"`
+	Query     string           `json:"query"`
+	Tails     []logRouteSample `json:"tails"`
+	TailLines int64            `json:"tail_lines"`
+	TailQuery string           `json:"tail_query"`
 }
 
 type logPeeled struct {
-	Window   string   `json:"window"`
-	Service  string   `json:"service"`
-	Anchor   string   `json:"anchor"`
-	Lines    int64    `json:"lines"`
-	Unshaped int64    `json:"unshaped,omitempty"`
-	Content  string   `json:"content,omitempty"` // only "partial" is shown; complete stays quiet
-	LogQL    string   `json:"logql,omitempty"`
-	Tails    []string `json:"tails,omitempty"`
+	Window       string   `json:"window"`
+	Service      string   `json:"service"`
+	Anchor       string   `json:"anchor"`
+	Lines        int64    `json:"lines"`
+	Unshaped     int64    `json:"unshaped,omitempty"`
+	Content      string   `json:"content,omitempty"` // only "partial" is shown; complete stays quiet
+	LogQL        string   `json:"logql,omitempty"`
+	Tails        []string `json:"tails,omitempty"`
+	TailLines    int      `json:"tail_lines,omitempty"`    // route count when more tails exist than were shown
+	TailLogQL    string   `json:"tail_logql,omitempty"`    // lookup when some tails are omitted
+	TailsOmitted int      `json:"tails_omitted,omitempty"` // tails dropped to fit the output
+	rawTails     []string
+	rawTailLogQL string
 }
 
 const peeledTailsBlindSpot = "scan.peeled 的 tails 是和刷屏模板前面部分相同、只有结尾不同的原文，模板和计数里看不出来，要单独看。"
+const logTailBaselineUnseen = "基线未见："
 
 type logOverviewTemplate struct {
 	ID            string `json:"id"`
@@ -641,6 +650,7 @@ type logOverviewOutput struct {
 	Coverage   logCoverage `json:"coverage"`
 	BlindSpots []string    `json:"blind_spots"`
 	Next       string      `json:"next"`
+	newTails   int
 }
 
 // logCoverage says how much of the two windows the overview read, each on its own, and which spans
@@ -901,12 +911,18 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	for _, item := range resp.Scan.Peeled {
 		peeled := logPeeled{
 			Window: item.Window, Service: item.Service, Anchor: item.Anchor, Lines: item.Lines,
-			Unshaped: item.Unshaped,
+			Unshaped: item.Unshaped, rawTailLogQL: item.TailQuery,
 		}
 		peeledComplete = peeledComplete && item.Content == "complete"
 		if item.Content == "partial" {
 			peeledPartial = true
 			peeled.Content, peeled.LogQL = item.Content, item.Query
+		}
+		if item.TailLines > int64(len(item.Tails)) {
+			peeled.TailLines, peeled.TailLogQL = int(item.TailLines), item.TailQuery
+			if item.Window == "fault" {
+				out.newTails++
+			}
 		}
 		for _, sample := range item.Tails {
 			ns, err := strconv.ParseInt(sample.NS, 10, 64)
@@ -914,10 +930,18 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 				return agent.ToolResult{}, fmt.Errorf("剥离桶尾部原文的时间无效：%w", err)
 			}
 			line := singleLine(sample.Line)
+			prefix := t.formatTime(time.Unix(0, ns)) + " "
+			if sample.Baseline == nil || *sample.Baseline == 0 {
+				prefix += logTailBaselineUnseen
+				if item.Window == "fault" {
+					out.newTails++
+				}
+			}
+			peeled.rawTails = append(peeled.rawTails, prefix+line)
 			if runes := []rune(line); len(runes) > 400 {
 				line = string(runes[:80]) + " … " + string(runes[len(runes)-300:])
 			}
-			peeled.Tails = append(peeled.Tails, t.formatTime(time.Unix(0, ns))+" "+line)
+			peeled.Tails = append(peeled.Tails, prefix+line)
 		}
 		hasPeeledTails = hasPeeledTails || len(peeled.Tails) > 0
 		out.Scan.Peeled = append(out.Scan.Peeled, peeled)
@@ -982,7 +1006,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	verdict := t.overviewVerdict(out, resp, changes, fault)
 	changed := changes["new"] + changes["surge"] + changes["gone"]
 	// Check the unmerged streams before fitting, since a trimmed stream may hold a signal.
-	partialWithoutSignal := out.Coverage.Status != "complete" && changed == 0 && !logUnmergedHasSignal(out.Unmerged)
+	partialWithoutSignal := out.Coverage.Status != "complete" && changed == 0 && out.newTails == 0 && !logUnmergedHasSignal(out.Unmerged)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -1000,6 +1024,9 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	}
 	if singles > 0 {
 		summary += fmt.Sprintf("；不可归并的流里有 %d 条只出现一次的原文", singles)
+	}
+	if out.newTails > 0 {
+		summary += fmt.Sprintf("；刷屏模板里有 %d 条只有结尾不同、基线未见的原文（scan.peeled 的 tails）", out.newTails)
 	}
 	if lines == 0 && out.Coverage.Fault == "complete" {
 		// Nothing logged in the fault window: a report cannot lean on it as an observation (NoData).
@@ -1042,7 +1069,8 @@ func logUnmergedHasSignal(streams []logUnmerged) bool {
 // overviewVerdict is the conclusion of a log overview that read what it was asked (coverage
 // complete) and found no change: no template new, surged, gone or unreadable against the baseline,
 // and no stream that could not be merged showing anything at warn or worse that the baseline did
-// not, or a line seen only once. A fault window read through with no line in it is no data. "" when
+// not, or a line seen only once. Fault tails without a confirmed baseline match also block it.
+// A fault window read through with no line in it is no data. "" when
 // there is something to read, or when part of either window was not read: what was read showing
 // nothing says nothing of the rest, so it is no shortcut. The blind spots of the overview go with
 // it, all but the one every overview has.
@@ -1076,6 +1104,9 @@ func (t *toolset) overviewVerdict(out logOverviewOutput, resp logRouteOverview, 
 			"可能是选择器不对、日志没有采集，或服务已经不再输出日志。", blind...)
 	}
 	if changes["new"]+changes["surge"]+changes["gone"]+changes["unseen"]+changes["unread"] > 0 || len(out.BaselineWindows) == 0 {
+		return ""
+	}
+	if out.newTails > 0 {
 		return ""
 	}
 	if logUnmergedHasSignal(out.Unmerged) || out.Coverage.Status != "complete" {
@@ -1178,10 +1209,45 @@ func (out *logOverviewOutput) fit() error {
 			}
 		case 10:
 			for i := range out.Scan.Peeled {
-				out.Scan.Peeled[i].Tails = nil
+				bucket := &out.Scan.Peeled[i]
+				for j, raw := range bucket.rawTails {
+					runes := []rune(raw)
+					if len(runes) <= 200 {
+						continue
+					}
+					stamp, line, _ := strings.Cut(raw, " ")
+					prefix := stamp + " "
+					if strings.HasPrefix(line, logTailBaselineUnseen) {
+						prefix += logTailBaselineUnseen
+					}
+					bucket.Tails[j] = prefix + "…" + string(runes[len(runes)-160:])
+				}
+			}
+		case 11:
+			for i := range out.Scan.Peeled {
+				bucket := &out.Scan.Peeled[i]
+				if len(bucket.Tails) == 0 {
+					continue
+				}
+				bucket.TailsOmitted = len(bucket.Tails)
+				bucket.Tails = nil
+				if bucket.rawTailLogQL != "" {
+					bucket.TailLogQL = bucket.rawTailLogQL
+				}
 			}
 			if i := slices.Index(out.BlindSpots, peeledTailsBlindSpot); i >= 0 {
-				out.BlindSpots[i] = "输出大小受限，省略了 scan.peeled 的 tails。"
+				out.BlindSpots[i] = "输出大小受限，scan.peeled 省略了 tails（tails_omitted 条），可用 tail_logql 经 query_logql 取原文。"
+			}
+		case 12:
+			omitted := false
+			for i := range out.Scan.Peeled {
+				if len(out.Scan.Peeled[i].TailLogQL) > 1500 {
+					out.Scan.Peeled[i].TailLogQL = ""
+					omitted = true
+				}
+			}
+			if omitted {
+				out.BlindSpots = append(out.BlindSpots, "tail_logql 过长已省略，可按 scan.peeled 的服务和 anchor 用 query_logql 在故障窗内补查。")
 			}
 		default:
 			return userError("日志概览按规则缩减后仍超过 8000 字节，请缩小服务范围或简化 selector 后重试")

@@ -316,14 +316,16 @@ func TestLogOverviewPeelKeepsTruncatedTail(t *testing.T) {
 				t.Fatalf("templates = %+v, want one template with %d lines", body.Templates, total)
 			}
 			if tc.complete {
-				want := overviewSample{NS: strconv.FormatInt(rare.NS, 10), Line: rare.Text}
-				if peeled.Content != "complete" || peeled.Query != "" || !slices.Contains(peeled.Tails, want) {
+				found := slices.ContainsFunc(peeled.Tails, func(sample overviewSample) bool {
+					return sample.NS == strconv.FormatInt(rare.NS, 10) && sample.Line == rare.Text
+				})
+				if peeled.Content != "complete" || peeled.Query != "" || !found {
 					t.Fatalf("peeled = %+v, want complete with the rare tail", peeled)
 				}
 				return
 			}
 
-			if peeled.Content != "partial" || peeled.Query == "" || len(peeled.Tails) != maxPeelTails {
+			if peeled.Content != "partial" || peeled.Query == "" || len(peeled.Tails) != maxPeelTails || peeled.TailLines != int64(tc.residual) {
 				t.Fatalf("peeled = %+v, want partial with %d tails and a follow-up query", peeled, maxPeelTails)
 			}
 			if !slices.IsSortedFunc(peeled.Tails, func(a, b overviewSample) int { return strings.Compare(a.NS, b.NS) }) {
@@ -336,6 +338,87 @@ func TestLogOverviewPeelKeepsTruncatedTail(t *testing.T) {
 			}
 			if !slices.ContainsFunc(found, func(line lokiLine) bool { return line.ns == rare.NS && line.line == rare.Text }) {
 				t.Errorf("follow-up query %q did not find %q", peeled.Query, rare.Text)
+			}
+		})
+	}
+}
+
+func TestLogOverviewTailsCheckedAgainstBaseline(t *testing.T) {
+	const normalLines = 30_000
+	const prefix = "worker recovering queued requests while the scheduler waits for capacity and checks pending work across healthy nodes in the active region before dispatching the next batch to available background workers " +
+		"zone=west region=coast shard=green pool=jobs cluster=main queue=tasks "
+	const blocked = "lease owner changed blocked"
+	const millisecondTime = "2006-01-02T15:04:05.000Z07:00"
+	fault := timeRange{time.Unix(1790000000, 0), time.Unix(1790001800, 0)}
+	baseline := timeRange{fault.start.Add(-time.Hour), fault.start.Add(-30 * time.Minute)}
+	for _, tc := range []struct {
+		name         string
+		faultTails   int
+		baselineHits int64
+	}{
+		{name: "new tail", faultTails: 1},
+		{name: "existing tail", faultTails: 1, baselineHits: 1},
+		{name: "more than three tails", faultTails: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lines []logeval.Line
+			add := func(at time.Time, tail string) logeval.Line {
+				line := logeval.Line{
+					NS: at.UnixNano(), Service: "worker", Level: "warn",
+					Text: at.UTC().Format(millisecondTime) + " WARN " + prefix + tail,
+				}
+				lines = append(lines, line)
+				return line
+			}
+			for _, span := range []timeRange{fault, baseline} {
+				for i := range normalLines {
+					at := span.start.Add(span.end.Sub(span.start) * time.Duration(i+1) / (normalLines + 1))
+					add(at, fmt.Sprintf("q-%d retry scheduled", i))
+				}
+			}
+			// Mid-minute tails stay outside the first and last sampling edges.
+			var rare []logeval.Line
+			for i := range tc.faultTails {
+				at := fault.start.Add(time.Duration(i+6)*time.Minute + 30*time.Second)
+				rare = append(rare, add(at, blocked))
+			}
+			if tc.baselineHits > 0 {
+				add(baseline.start.Add(6*time.Minute+30*time.Second), blocked)
+			}
+			loki := httptest.NewServer(logeval.NewLoki(lines, nil))
+			defer loki.Close()
+			m := newModule(closedServerURL(), loki.URL, closedServerURL())
+			rec := call(m.logOverview, "/x?query="+url.QueryEscape(`{service_name="worker"}`)+
+				fmt.Sprintf("&start=%d&end=%d&baseline=%d-%d", fault.start.Unix(), fault.end.Unix(), baseline.start.Unix(), baseline.end.Unix()))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			var body logOverview
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			index := slices.IndexFunc(body.Scan.Peeled, func(bucket overviewPeeled) bool { return bucket.Window == "fault" })
+			if index < 0 {
+				t.Fatalf("missing fault bucket: %+v", body.Scan)
+			}
+			bucket := body.Scan.Peeled[index]
+			if bucket.Content != "complete" || bucket.Query != "" || bucket.TailQuery == "" ||
+				bucket.TailLines != int64(tc.faultTails) || len(bucket.Tails) != min(tc.faultTails, maxPeelTails) {
+				t.Fatalf("unexpected fault bucket: %+v", bucket)
+			}
+			for i, sample := range bucket.Tails {
+				if sample.Line != rare[i].Text || sample.NS != strconv.FormatInt(rare[i].NS, 10) ||
+					sample.Baseline == nil || *sample.Baseline != tc.baselineHits {
+					t.Errorf("tail %d = %+v, want %q and baseline count %d", i, sample, rare[i].Text, tc.baselineHits)
+				}
+			}
+			last := rare[len(rare)-1]
+			found, err := readLokiLines(t.Context(), m, bucket.TailQuery, fault, 10, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(found, func(line lokiLine) bool { return line.ns == last.NS && line.line == last.Text }) {
+				t.Errorf("tail query did not find %q", last.Text)
 			}
 		})
 	}

@@ -107,8 +107,9 @@ type overviewTemplate struct {
 }
 
 type overviewSample struct {
-	NS   string `json:"ns"`
-	Line string `json:"line"`
+	NS       string `json:"ns"`
+	Line     string `json:"line"`
+	Baseline *int64 `json:"baseline,omitempty"` // tails only: same full shape in the baseline; nil when unchecked
 }
 
 type overviewRest struct {
@@ -149,14 +150,18 @@ type overviewGap struct {
 }
 
 type overviewPeeled struct {
-	Window   string           `json:"window"`
-	Service  string           `json:"service"`
-	Anchor   string           `json:"anchor"`
-	Lines    int64            `json:"lines"`           // count coverage: lines holding the anchor, counted by Loki
-	Unshaped int64            `json:"unshaped"`        // lines holding the anchor that match no sampled shape
-	Content  string           `json:"content"`         // "complete" or "partial": whether those lines were all read
-	Query    string           `json:"query,omitempty"` // when partial: LogQL for the lines not read
-	Tails    []overviewSample `json:"tails,omitempty"` // lines that match the flood's first MaxTokens tokens but not its tail
+	Window    string           `json:"window"`
+	Service   string           `json:"service"`
+	Anchor    string           `json:"anchor"`
+	Lines     int64            `json:"lines"`                // count coverage: lines holding the anchor, counted by Loki
+	Unshaped  int64            `json:"unshaped"`             // lines holding the anchor that match no sampled shape
+	Content   string           `json:"content"`              // "complete" or "partial": whether those lines were all read
+	Query     string           `json:"query,omitempty"`      // when partial: LogQL for the lines not read
+	Tails     []overviewSample `json:"tails,omitempty"`      // lines that match the flood's first MaxTokens tokens but not its tail
+	TailLines int64            `json:"tail_lines,omitempty"` // lines sharing the flood prefix with a different tail
+	TailQuery string           `json:"tail_query,omitempty"` // LogQL for tails and any other unshaped lines
+	tailBase  string           // bucket query for the baseline check
+	tailRaw   []string         // untruncated first physical lines of Tails
 }
 
 type overviewFailed struct {
@@ -669,9 +674,9 @@ func overviewFirstLine(line string) string {
 func overviewTailSample(line lokiLine) overviewSample {
 	runes := []rune(line.line)
 	if len(runes) <= 2000 {
-		return overviewSample{strconv.FormatInt(line.ns, 10), line.line}
+		return overviewSample{NS: strconv.FormatInt(line.ns, 10), Line: line.line}
 	}
-	return overviewSample{strconv.FormatInt(line.ns, 10), string(runes[:499]) + "…" + string(runes[len(runes)-1500:])}
+	return overviewSample{NS: strconv.FormatInt(line.ns, 10), Line: string(runes[:499]) + "…" + string(runes[len(runes)-1500:])}
 }
 
 func overviewPeelShape(owners []*logpattern.Template, indices []int, firstLines []string) (shape *regexp.Regexp, tails *regexp.Regexp) {
@@ -937,11 +942,24 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 					}
 					if tails != nil {
 						// These lines can still merge into the flood template, so keep their raw evidence.
+						var matchedTails int64
 						for _, line := range residualLines {
-							if tails.MatchString(overviewFirstLine(line.line)) {
+							firstLine := overviewFirstLine(line.line)
+							if !tails.MatchString(firstLine) {
+								continue
+							}
+							matchedTails++
+							if len(peeled.Tails) < maxPeelTails {
 								peeled.Tails = append(peeled.Tails, overviewTailSample(line))
-								if len(peeled.Tails) == maxPeelTails {
-									break
+								peeled.tailRaw = append(peeled.tailRaw, firstLine)
+							}
+						}
+						if matchedTails > 0 {
+							peeled.TailQuery, peeled.tailBase = residualQuery, query
+							peeled.TailLines = matchedTails
+							if peeled.Content != "complete" {
+								if total, err := b.count(ctx, m, residualQuery+" |~ "+strconv.Quote(tails.String()), job.span); err == nil {
+									peeled.TailLines = total
 								}
 							}
 						}
@@ -1045,7 +1063,7 @@ func overviewTemplateQuery(selector, service, anchor string, levels map[string]b
 }
 
 func overviewOutputSample(sample logpattern.Sample) overviewSample {
-	return overviewSample{strconv.FormatInt(sample.NS, 10), truncateLogLine(sample.Raw, 2000)}
+	return overviewSample{NS: strconv.FormatInt(sample.NS, 10), Line: truncateLogLine(sample.Raw, 2000)}
 }
 
 func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -1196,6 +1214,40 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 		for _, span := range merged {
 			gaps = append(gaps, overviewGap{Window: window, Levels: levels, Start: span.start.Unix(), End: span.end.Unix(), Reason: reason})
+		}
+	}
+	if len(baseline) > 0 {
+		for i := range peeled {
+			bucket := &peeled[i]
+			if bucket.Window != "fault" {
+				continue
+			}
+			for k, raw := range bucket.tailRaw {
+				shape := logpattern.LineShape(raw)
+				if shape == "" {
+					continue
+				}
+				re, err := regexp.Compile(shape)
+				if err != nil || !re.MatchString(raw) {
+					continue
+				}
+				query := bucket.tailBase + " |~ " + strconv.Quote(shape)
+				var total int64
+				for _, span := range baseline {
+					var count int64
+					count, err = b.count(ctx, m, query, span)
+					if err != nil {
+						break
+					}
+					total += count
+					if total > 0 {
+						break
+					}
+				}
+				if err == nil {
+					bucket.Tails[k].Baseline = &total
+				}
+			}
 		}
 	}
 	sort.SliceStable(gaps, func(i, j int) bool {

@@ -147,6 +147,31 @@ func TestShapePattern(t *testing.T) {
 	}
 }
 
+func TestLineShape(t *testing.T) {
+	prefix := strings.Repeat("worker ", MaxTokens)
+	raw := prefix + "q-17 lease owner changed blocked"
+	shape := LineShape(raw + "\r\nextra detail")
+	if shape == "" {
+		t.Fatal("missing line shape")
+	}
+	re := regexp.MustCompile(shape)
+	for _, line := range []string{raw, prefix + "q-24 lease owner changed blocked"} {
+		if !re.MatchString(line) {
+			t.Errorf("line shape does not match %q", line)
+		}
+	}
+	for _, line := range []string{prefix + "q-24 lease owner changed recovered", raw + " again"} {
+		if re.MatchString(line) {
+			t.Errorf("line shape matches a different tail: %q", line)
+		}
+	}
+	for _, line := range []string{" \nworker", strings.Repeat("worker ", MaxLineTokens)} {
+		if LineShape(line) != "" {
+			t.Error("empty first line or token limit produced a shape")
+		}
+	}
+}
+
 func TestTailShapes(t *testing.T) {
 	prefix := strings.Repeat("worker ", MaxTokens)
 	raws := []string{prefix + "q-17 retry scheduled", prefix + "q-24 retry scheduled"}
