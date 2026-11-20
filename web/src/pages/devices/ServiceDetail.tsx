@@ -7,6 +7,7 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo, formatNumber } from '../../lib/format';
 import { AskAssistant, Badge, Button, buttonClass, EmptyState, Page, Panel, Tooltip } from '../../ui';
 import { ChangesPanel } from '../home/ChangesPanel';
+import { SilenceButton } from '../silences/SilenceButton';
 import { HomePanel } from '../home/parts';
 import { useTimezone } from '../incidents/time';
 import { formatDuration, formatPercent } from '../telemetry/common';
@@ -221,7 +222,10 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
             <NodeStatus status={service.status} />
             <AskAssistant subject={subject} />
           </div>
-          <Jumps service={service} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Jumps service={service} />
+            <SilenceButton seed={{ labels: { service: service.name }, picked: ['service'] }} subject={service.name} />
+          </div>
         </header>
       </div>
 

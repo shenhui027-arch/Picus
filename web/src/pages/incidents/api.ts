@@ -126,6 +126,8 @@ export interface AlertRoute {
   accepted_at: string | null;
   push_error: string;
   fingerprint: string;
+  /** The alert's labels as Alertmanager holds them; absent from a server older than this field. */
+  labels?: Record<string, string>;
 }
 
 interface IncidentDetail {

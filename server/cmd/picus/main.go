@@ -46,6 +46,7 @@ import (
 	"picus/internal/redact"
 	"picus/internal/restarts"
 	"picus/internal/secrets"
+	"picus/internal/silences"
 	"picus/internal/sitenotes"
 	"picus/internal/skills"
 	"picus/internal/store"
@@ -136,6 +137,7 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	amClient := alertmanager.New(sources, cfg.Alerting.Peers)
+	silencesModule := silences.New(pool, amClient, log)
 	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
 	telemetryModule.UseSources(sources)
@@ -324,6 +326,7 @@ func run(log *slog.Logger, path string) error {
 		telemetryModule,
 		devicesModule,
 		incidentService,
+		silencesModule,
 		notifyService,
 		knowledgeModule,
 		llmService,

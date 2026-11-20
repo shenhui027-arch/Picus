@@ -12,7 +12,9 @@ import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type A
 import { FlappingBadge, groupDuration, GroupMembers } from './group';
 import { assigneeName, IncidentStatusPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
+import { SilencesView } from '../silences/SilencesView';
 
+const views = ['incidents', 'alerts', 'silences'] as const;
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
 const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: '' };
@@ -33,12 +35,13 @@ export function IncidentListPage() {
   const { t } = useTranslation('incidents');
   const timezone = useTimezone();
   const [params, setParams] = useSearchParams();
-  const isAlerts = params.get('view') === 'alerts';
+  const view = views.find(value => value === params.get('view')) ?? 'incidents';
+  const isAlerts = view === 'alerts';
   const status = statusOptions.find(value => value === params.get('status')) ?? defaultStatus;
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
-  const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, !isAlerts);
-  const postmortems = usePostmortemStatuses(!isAlerts ? (groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []);
+  const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, view === 'incidents');
+  const postmortems = usePostmortemStatuses(view === 'incidents' ? (groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []);
   const alerts = useQuery({
     queryKey: ['incidents', 'alerts', { severity, page }],
     queryFn: () => fetchActiveAlerts({ page, severity }),
@@ -225,12 +228,12 @@ export function IncidentListPage() {
   );
 
   return (
-    <Tabs className="flex min-h-0 flex-col md:h-full" value={isAlerts ? 'alerts' : 'incidents'} onValueChange={value => update({ view: value, page: '' })}>
+    <Tabs className="flex min-h-0 flex-col md:h-full" value={view} onValueChange={value => update({ view: value, page: '' })}>
       <PinnedPage
         scroll="card"
         fill
-        scrollKey={`${isAlerts ? 'alerts' : 'incidents'}:${page}`}
-        footer={isAlerts ? alertsFooter : groupsFooter}
+        scrollKey={`${view}:${page}`}
+        footer={isAlerts ? alertsFooter : view === 'incidents' ? groupsFooter : undefined}
         header={(
           <>
             <PageHeader title={t('title')} />
@@ -242,8 +245,9 @@ export function IncidentListPage() {
             <TabsList aria-label={t('title')}>
               <TabsTrigger value="incidents">{t('views.incidents')}</TabsTrigger>
               <TabsTrigger value="alerts">{t('views.alerts')}</TabsTrigger>
+              <TabsTrigger value="silences">{t('views.silences')}</TabsTrigger>
             </TabsList>
-            {isAlerts ? (
+            {view === 'silences' ? null : isAlerts ? (
               <div className="flex flex-wrap gap-2">{severityFilter}</div>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -332,6 +336,9 @@ export function IncidentListPage() {
               </Table>
             )}
           </>
+        </TabsContent>
+        <TabsContent value="silences" className="page-enter pt-0">
+          {view === 'silences' && <SilencesView />}
         </TabsContent>
       </PinnedPage>
     </Tabs>

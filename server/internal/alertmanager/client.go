@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,7 +158,9 @@ type Matcher struct {
 }
 
 // Alerts lists the alerts Alertmanager holds (active, silenced and inhibited) that match every
-// matcher, asking the addresses in order until one answers.
+// matcher. It queries all members concurrently and merges by fingerprint in address order. An
+// alert is suppressed if any member reports it suppressed, and its suppressing IDs are combined.
+// It returns a joined error only when every member fails.
 func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, error) {
 	addresses := c.Addresses()
 	if len(addresses) == 0 {
@@ -180,57 +183,104 @@ func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, 
 	}
 	endpoint := "/api/v2/alerts?" + query.Encode()
 
-	get := func(address Address) ([]AlertState, error) {
-		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address.URL+endpoint, nil)
-		if err != nil {
-			return nil, err
-		}
-		if address.AuthHeader != "" {
-			req.Header.Set("Authorization", address.AuthHeader)
-		}
-		resp, err := c.http.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-		}
-		var body []struct {
-			AlertState
-			Status struct {
-				State       string   `json:"state"`
-				SilencedBy  []string `json:"silencedBy"`
-				InhibitedBy []string `json:"inhibitedBy"`
-			} `json:"status"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			return nil, err
-		}
-		alerts := make([]AlertState, 0, len(body))
-		for _, item := range body {
-			alert := item.AlertState
-			alert.State, alert.SilencedBy, alert.InhibitedBy = item.Status.State, item.Status.SilencedBy, item.Status.InhibitedBy
-			alerts = append(alerts, alert)
-		}
-		return alerts, nil
+	responses := make([][]struct {
+		AlertState
+		Status struct {
+			State       string   `json:"state"`
+			SilencedBy  []string `json:"silencedBy"`
+			InhibitedBy []string `json:"inhibitedBy"`
+		} `json:"status"`
+	}, len(addresses))
+	errs := make([]error, len(addresses))
+	var wg sync.WaitGroup
+	for i, address := range addresses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = c.request(ctx, address, http.MethodGet, endpoint, nil, &responses[i])
+		}()
 	}
+	wg.Wait()
 
-	var errs []error
-	for _, address := range addresses {
-		alerts, err := get(address)
-		if err == nil {
-			return alerts, nil
+	if !slices.Contains(errs, nil) {
+		return nil, errors.Join(errs...)
+	}
+	alerts := make([]AlertState, 0)
+	positions := make(map[string]int)
+	for i, response := range responses {
+		if errs[i] != nil {
+			continue
 		}
+		for _, item := range response {
+			position, exists := positions[item.Fingerprint]
+			if !exists {
+				position = len(alerts)
+				positions[item.Fingerprint] = position
+				alert := item.AlertState
+				alert.State = item.Status.State
+				alert.SilencedBy, alert.InhibitedBy = []string{}, []string{}
+				alerts = append(alerts, alert)
+			}
+			alert := &alerts[position]
+			if item.Status.State == "suppressed" {
+				alert.State = "suppressed"
+			}
+			for _, id := range item.Status.SilencedBy {
+				if !slices.Contains(alert.SilencedBy, id) {
+					alert.SilencedBy = append(alert.SilencedBy, id)
+				}
+			}
+			for _, id := range item.Status.InhibitedBy {
+				if !slices.Contains(alert.InhibitedBy, id) {
+					alert.InhibitedBy = append(alert.InhibitedBy, id)
+				}
+			}
+		}
+	}
+	return alerts, nil
+}
+
+// request returns the response status, or zero if the member did not answer.
+func (c *Client) request(ctx context.Context, address Address, method, endpoint string, body []byte, result any) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	addressError := func(err error) error {
 		if urlErr, ok := err.(*url.Error); ok {
 			err = urlErr.Err
 		}
-		errs = append(errs, fmt.Errorf("%s: %w", redactURL(address.URL), err))
+		return fmt.Errorf("%s: %w", redactURL(address.URL), err)
 	}
-	return nil, errors.Join(errs...)
+	req, err := http.NewRequestWithContext(ctx, method, address.URL+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, addressError(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if address.AuthHeader != "" {
+		req.Header.Set("Authorization", address.AuthHeader)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, addressError(err)
+	}
+	defer resp.Body.Close()
+	status := resp.StatusCode
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		detail := strings.TrimSpace(string(body))
+		if method == http.MethodPost && status == http.StatusBadRequest {
+			detail = strings.ToValidUTF8(detail[:min(len(detail), 300)], "")
+			return status, fmt.Errorf("%w: %s", ErrRejected, detail)
+		}
+		return status, addressError(fmt.Errorf("HTTP %d: %s", status, detail))
+	}
+	if result != nil {
+		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+			return status, addressError(err)
+		}
+	}
+	return status, nil
 }
 
 func redactURL(raw string) string {

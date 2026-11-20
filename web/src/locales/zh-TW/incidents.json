@@ -2,7 +2,8 @@
   "title": "告警與事件",
   "views": {
     "incidents": "事件",
-    "alerts": "活動告警"
+    "alerts": "活動告警",
+    "silences": "靜默"
   },
   "alerts": {
     "triggered_one": "已觸發 {{count}} 次",

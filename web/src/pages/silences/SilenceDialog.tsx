@@ -1,0 +1,261 @@
+import { Plus, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, StatusPill, Textarea, ToggleChips } from '../../ui';
+import { cx } from '../../ui/cx';
+import { formatDateTime } from '../../lib/format';
+import { useCreateSilence, useSilenceLabels, useSilencePreview, type Matcher } from './api';
+
+/** What a silence starts from: the labels of the object it is opened on, and which of them are ticked. */
+export interface SilenceSeed {
+  labels: Record<string, string>;
+  picked: string[];
+}
+
+interface Condition {
+  key: string;
+  name: string;
+  value: string;
+  is_equal: boolean;
+  on: boolean;
+  /** Seeded from the object: its name and value stay; added ones can be edited. */
+  fixed: boolean;
+}
+
+const durations = ['1h', '2h', '4h', '1d', '3d', '7d', 'custom'] as const;
+type Duration = (typeof durations)[number];
+const hours: Record<Exclude<Duration, 'custom'>, number> = { '1h': 1, '2h': 2, '4h': 4, '1d': 24, '3d': 72, '7d': 168 };
+const labelName = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+/** Labels that identify one alert rather than a kind of them; a silence on them would outlive nothing useful. */
+const hidden = new Set(['picus_key', 'picus_incident']);
+
+function seedConditions(seed: SilenceSeed | undefined): Condition[] {
+  if (!seed) return [];
+  return Object.entries(seed.labels)
+    .filter(([name, value]) => value !== '' && !hidden.has(name) && !name.startsWith('__'))
+    .sort(([a], [b]) => Number(seed.picked.includes(b)) - Number(seed.picked.includes(a)) || a.localeCompare(b))
+    .map(([name, value]) => ({ key: `seed:${name}`, name, value, is_equal: true, on: seed.picked.includes(name), fixed: true }));
+}
+
+/** A value for an `<input type="datetime-local">`, in the browser's zone. */
+function localInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** The preview waits for typing to settle. */
+function useSettled<T>(value: T, ms = 350): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/**
+ * Silences alerts in Alertmanager: conditions picked from the object's labels (never a matcher typed
+ * by hand), how long, and why; the current alerts it would hit are shown as the conditions change.
+ */
+export function SilenceDialog({ open, onOpenChange, seed, subject }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  seed?: SilenceSeed;
+  /** What it was opened on, for the title ("web-01"). */
+  subject?: string;
+}) {
+  const { t } = useTranslation('silences');
+  const [conditions, setConditions] = useState<Condition[]>(() => seedConditions(seed));
+  const [duration, setDuration] = useState<Duration>('2h');
+  const [customEnd, setCustomEnd] = useState(() => localInput(new Date(Date.now() + 2 * 3600_000)));
+  const [comment, setComment] = useState('');
+  const [tried, setTried] = useState(false);
+  const create = useCreateSilence();
+  const labels = useSilenceLabels(open);
+  const listId = useId();
+
+  // Opening again starts from the object afresh.
+  useEffect(() => {
+    if (!open) return;
+    setConditions(seedConditions(seed));
+    setDuration('2h');
+    setComment('');
+    setTried(false);
+    create.reset();
+  }, [open]);
+
+  const matchers = useMemo<Matcher[]>(() => conditions
+    .filter(c => (c.on || !c.fixed) && labelName.test(c.name) && c.value.trim() !== '')
+    .map(c => ({ name: c.name, value: c.value.trim(), is_equal: c.is_equal, is_regex: false })), [conditions]);
+  const settled = useSettled(matchers);
+  const preview = useSilencePreview(settled, open);
+  const noPositive = matchers.length > 0 && !matchers.some(m => m.is_equal);
+  const badRow = conditions.some(c => !c.fixed && (!labelName.test(c.name) || c.value.trim() === ''));
+
+  const endsAt = duration === 'custom' ? new Date(customEnd) : new Date(Date.now() + hours[duration] * 3600_000);
+  const endInvalid = Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= Date.now();
+  const commentMissing = comment.trim() === '';
+  const blocked = matchers.length === 0 || noPositive || badRow || endInvalid || commentMissing;
+
+  const shown = conditions.filter(c => c.on || !c.fixed);
+  const offered = conditions.filter(c => !c.on && c.fixed);
+  const update = (key: string, change: Partial<Condition>) => setConditions(prev => prev.map(c => (c.key === key ? { ...c, ...change } : c)));
+  const remove = (key: string) => setConditions(prev => prev.filter(c => c.key !== key));
+  const add = () => setConditions(prev => [...prev, { key: `new:${Date.now()}`, name: '', value: '', is_equal: true, on: true, fixed: false }]);
+
+  const knownNames = useMemo(() => {
+    const names = new Set(Object.keys(labels.data?.labels ?? {}));
+    for (const c of conditions) if (c.name) names.add(c.name);
+    return [...names].filter(name => !hidden.has(name)).sort();
+  }, [labels.data, conditions]);
+
+  const submit = () => {
+    setTried(true);
+    if (blocked) return;
+    create.mutate({ matchers, ends_at: endsAt.toISOString(), comment: comment.trim() }, { onSuccess: () => onOpenChange(false) });
+  };
+
+  const conditionError = matchers.length === 0 ? t('dialog.error.noCondition') : noPositive ? t('dialog.error.allNegative') : badRow ? t('dialog.error.badRow') : null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" align="top" title={subject ? t('dialog.titleFor', { subject }) : t('dialog.title')}>
+        <section aria-labelledby={`${listId}-cond`} className="flex flex-col gap-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 id={`${listId}-cond`} className="text-[13px] font-medium">{t('dialog.conditions')}</h3>
+            <span className="text-xs text-dim">{t('dialog.conditionsHint')}</span>
+          </div>
+          <ul className="flex flex-col overflow-hidden rounded-lg border border-line">
+            {shown.length === 0 && <li className="px-3 py-2.5 text-[13px] text-muted">{t('dialog.noConditions')}</li>}
+            {shown.map(c => (
+              <li key={c.key} className="ui-reveal flex items-center gap-2 border-t border-panel-2 py-1.5 pl-3 pr-1.5 first:border-t-0">
+                {c.fixed ? (
+                  <span className="w-[110px] shrink-0 truncate font-mono text-[12.5px] text-code-fg sm:w-[150px]" title={c.name}>{c.name}</span>
+                ) : (
+                  <div className="w-[110px] shrink-0 sm:w-[150px]">
+                    <Select value={c.name || undefined} onValueChange={name => update(c.key, { name })}>
+                      <SelectTrigger aria-label={t('dialog.label')} aria-invalid={tried && !labelName.test(c.name) ? true : undefined} className="h-7 font-mono text-[12.5px]"><SelectValue placeholder={t('dialog.pickLabel')} /></SelectTrigger>
+                      <SelectContent>
+                        {knownNames.map(name => <SelectItem key={name} value={name}><span className="font-mono">{name}</span></SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                <ToggleChips
+                  single aria-label={t('dialog.operator')} value={[c.is_equal ? 'eq' : 'ne']}
+                  onChange={([op]) => update(c.key, { is_equal: op === 'eq' })}
+                  options={[{ value: 'eq', label: t('dialog.is') }, { value: 'ne', label: t('dialog.isNot') }]}
+                  className="shrink-0 [&>button]:h-6 [&>button]:px-2 [&>button]:text-xs"
+                />
+                {c.fixed ? (
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]" title={c.value}>{c.value}</span>
+                ) : (
+                  <>
+                    <Input
+                      value={c.value} onChange={event => update(c.key, { value: event.target.value })} list={`${listId}-${c.key}`}
+                      placeholder={t('dialog.value')} aria-label={t('dialog.value')} aria-invalid={tried && c.value.trim() === '' ? true : undefined}
+                      className="h-7 min-w-[120px] flex-1 font-mono text-[12.5px]"
+                    />
+                    <datalist id={`${listId}-${c.key}`}>
+                      {(labels.data?.labels[c.name] ?? []).map(value => <option key={value} value={value} />)}
+                    </datalist>
+                  </>
+                )}
+                <button type="button" onClick={() => (c.fixed ? update(c.key, { on: false }) : remove(c.key))} aria-label={t('dialog.remove')} className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+                  <X size={14} aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {offered.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-dim">{t('dialog.alsoMatch')}</span>
+              {offered.map(c => (
+                <button key={c.key} type="button" onClick={() => update(c.key, { on: true })} title={`${c.name}=${c.value}`}
+                  className="motion-fast inline-flex max-w-[260px] items-center gap-1 truncate rounded-md border border-dashed border-line-strong px-1.5 font-mono text-[11.5px] leading-5 text-muted transition-colors hover:border-accent-fg hover:text-fg active:scale-[0.97]">
+                  <Plus size={11} aria-hidden className="shrink-0" />{c.name}<span className="text-dim">=</span><span className="truncate">{c.value}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-3">
+            <Button size="sm" variant="ghost" onClick={add}><Plus size={14} aria-hidden />{t('dialog.add')}</Button>
+            {tried && conditionError && <p role="alert" className="text-xs text-bad">{conditionError}</p>}
+          </div>
+        </section>
+
+        <Preview matchers={settled} state={preview} />
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-medium" id={`${listId}-dur`}>{t('dialog.duration')}</span>
+          <ToggleChips single aria-labelledby={`${listId}-dur`} value={[duration]} onChange={([value]) => setDuration(value)}
+            options={durations.map(value => ({ value, label: t(`dialog.durations.${value}`) }))} />
+          {duration === 'custom' && (
+            <Input type="datetime-local" value={customEnd} onChange={event => setCustomEnd(event.target.value)} aria-label={t('dialog.endsAt')}
+              aria-invalid={endInvalid ? true : undefined} className="ui-reveal w-[220px]" />
+          )}
+          <p className={cx('text-xs', endInvalid ? 'text-bad' : 'text-dim')}>
+            {endInvalid ? t('dialog.error.end') : t('dialog.until', { time: formatDateTime(endsAt, undefined, { dateStyle: 'medium', timeStyle: 'short' }) })}
+          </p>
+        </div>
+
+        <Field label={t('dialog.comment')} error={tried && commentMissing ? t('dialog.error.comment') : undefined}>
+          {control => <Textarea {...control} rows={2} maxLength={500} value={comment} onChange={event => setComment(event.target.value)} placeholder={t('dialog.commentPlaceholder')} />}
+        </Field>
+
+        {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
+          <Button variant="primary" disabled={create.isPending || (tried && blocked)} onClick={submit}>
+            {create.isPending && <Spinner />}{t('dialog.create')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Labels that say which alert a preview row is, in the order people look for them. */
+const identifying = ['host', 'instance', 'service', 'pod', 'namespace', 'job'];
+
+function Preview({ matchers, state }: { matchers: Matcher[]; state: ReturnType<typeof useSilencePreview> }) {
+  const { t } = useTranslation('silences');
+  if (matchers.length === 0) return null;
+  const data = state.data;
+  return (
+    <section aria-live="polite" className="flex flex-col overflow-hidden rounded-lg border border-line bg-bg/40">
+      <header className="flex items-center gap-2 border-b border-panel-2 px-3 py-2 text-[13px]">
+        {state.isFetching && <Spinner />}
+        {state.isError ? <span className="text-bad">{state.error.message}</span>
+          : data ? (data.total > 0 ? <span><span className="font-semibold tabular-nums">{data.total}</span> {t('dialog.preview.hits', { count: data.total })}</span>
+            : <span className="text-muted">{t('dialog.preview.none')}</span>)
+          : <span className="text-muted">{t('dialog.preview.loading')}</span>}
+      </header>
+      {data && data.alerts.length > 0 && (
+        <ul className="max-h-44 overflow-y-auto">
+          {data.alerts.map(alert => (
+            <li key={alert.fingerprint} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-panel-2 px-3 py-1.5 text-[12.5px] first:border-t-0">
+              <span className="font-medium">{alert.labels.alertname || '—'}</span>
+              {identifying.filter(name => alert.labels[name]).slice(0, 3).map(name => (
+                <span key={name} className="rounded bg-panel-2 px-1.5 font-mono text-[11.5px] leading-5 text-code-fg">{name}<span className="text-dim">=</span>{alert.labels[name]}</span>
+              ))}
+              {alert.state === 'suppressed' && <StatusPill tone="neutral">{t('dialog.preview.alreadySilenced')}</StatusPill>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Labels that name what an alert is about, most specific first; a silence opened on an alert ticks the first one it carries. */
+const objectLabels = ['pod', 'deployment', 'statefulset', 'daemonset', 'container', 'service', 'groupname', 'unit', 'host', 'hostname', 'nodename', 'node', 'instance', 'device'];
+
+/** The seed of a silence on an alert or incident: its rule and its object ticked, with their scope; the other labels offered unticked. */
+export function alertSeed(labels: Record<string, string>): SilenceSeed {
+  const picked = ['alertname'];
+  const object = objectLabels.find(name => labels[name]);
+  if (object) picked.push(object);
+  for (const scope of ['namespace', 'cluster']) if (object && labels[scope]) picked.push(scope);
+  return { labels, picked: picked.filter(name => labels[name]) };
+}

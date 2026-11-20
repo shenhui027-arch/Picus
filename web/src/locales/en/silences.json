@@ -1,0 +1,103 @@
+{
+  "button": {
+    "label": "Silence",
+    "notConfigured": "No Alertmanager is configured: silences run in Alertmanager. Configure it in Settings → Data sources first"
+  },
+  "forbidden": "Only operators and admins can create or end silences",
+  "notConfigured": {
+    "title": "No Alertmanager configured",
+    "body": "Silences run in Alertmanager. Once it is configured in Settings → Data sources, you can create, view and end silences here.",
+    "action": "Configure data sources"
+  },
+  "status": {
+    "active": "Active",
+    "pending": "Scheduled",
+    "expired": "Ended"
+  },
+  "list": {
+    "loading": "Loading silences",
+    "failed": "Could not read silences from Alertmanager",
+    "retry": "Retry",
+    "show": "Show",
+    "live": "Active",
+    "expired": "Ended",
+    "create": "New silence",
+    "createHint": "Pick conditions, duration and reason",
+    "emptyLive": "No active silences",
+    "emptyLiveHint": "Use \"Silence\" on an incident, host or service page; the conditions are filled in from it.",
+    "emptyExpired": "No ended silences",
+    "end": "End now",
+    "endHint": "End it now; alerts it held back are notified again",
+    "startsIn": "Starts {{at}}",
+    "endsAt": "Until {{at}}",
+    "endedAt": "Ended {{at}}",
+    "columns": {
+      "conditions": "Conditions",
+      "status": "Status",
+      "time": "Time",
+      "comment": "Reason"
+    }
+  },
+  "end": {
+    "title": "End this silence now?",
+    "body": "Alerts matching these conditions that are still firing will be notified and investigated again.",
+    "confirm": "End silence"
+  },
+  "dialog": {
+    "title": "New silence",
+    "titleFor": "Silence {{subject}}",
+    "conditions": "Conditions",
+    "conditionsHint": "Alerts matching all of them are silenced",
+    "noConditions": "No conditions yet",
+    "label": "Label",
+    "pickLabel": "Pick a label",
+    "operator": "Comparison",
+    "is": "is",
+    "isNot": "is not",
+    "value": "Value",
+    "remove": "Remove condition",
+    "add": "Add condition",
+    "duration": "Duration",
+    "durations": {
+      "1h": "1 hour",
+      "2h": "2 hours",
+      "4h": "4 hours",
+      "1d": "1 day",
+      "3d": "3 days",
+      "7d": "7 days",
+      "custom": "Custom"
+    },
+    "endsAt": "Ends at",
+    "until": "Until {{time}}",
+    "comment": "Reason",
+    "commentPlaceholder": "For example: planned maintenance, change CHG-1024",
+    "cancel": "Cancel",
+    "create": "Silence",
+    "error": {
+      "noCondition": "Pick at least one condition",
+      "allNegative": "At least one condition must be \"is\", or every alert would be silenced",
+      "badRow": "An added condition needs a label and a value",
+      "end": "The end must be in the future",
+      "comment": "Say why, so others know"
+    },
+    "preview": {
+      "hits_one": "current alert will be silenced",
+      "hits_other": "current alerts will be silenced",
+      "none": "No current alert matches; matching alerts that fire later will be silenced",
+      "loading": "Looking for matching alerts",
+      "alreadySilenced": "Already silenced"
+    },
+    "alsoMatch": "Also match"
+  },
+  "errors": {
+    "not_configured": "No Alertmanager is configured",
+    "unreachable": "Cannot reach Alertmanager; try again later",
+    "matchers_required": "Pick between 1 and 10 conditions",
+    "matcher_invalid": "Condition {{index}} is not valid",
+    "matchers_all_negative": "At least one condition must be \"is\"",
+    "time_invalid": "The end must be after now and the start, and within 90 days",
+    "comment_required": "Give a reason, at most 500 characters",
+    "rejected": "Alertmanager refused this silence: {{detail}}",
+    "not_found": "This silence no longer exists"
+  }
+}

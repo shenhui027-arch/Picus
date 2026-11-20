@@ -1,0 +1,103 @@
+{
+  "button": {
+    "label": "静默",
+    "notConfigured": "没有配置 Alertmanager：静默由 Alertmanager 执行，请先在「设置 → 数据源」里配置"
+  },
+  "forbidden": "只有 operator 和 admin 能创建或结束静默",
+  "notConfigured": {
+    "title": "没有配置 Alertmanager",
+    "body": "静默由 Alertmanager 执行。在「设置 → 数据源」里配置 Alertmanager 后，就能在这里创建、查看和提前结束静默。",
+    "action": "配置数据源"
+  },
+  "status": {
+    "active": "生效中",
+    "pending": "待生效",
+    "expired": "已结束"
+  },
+  "list": {
+    "loading": "正在读取静默",
+    "failed": "读不到 Alertmanager 的静默",
+    "retry": "重试",
+    "show": "显示",
+    "live": "生效中",
+    "expired": "已结束",
+    "create": "新建静默",
+    "createHint": "选择条件、时长和原因",
+    "emptyLive": "没有生效中的静默",
+    "emptyLiveHint": "在事件、主机或服务页点「静默」，条件会按那个对象预先填好。",
+    "emptyExpired": "没有已结束的静默",
+    "end": "提前结束",
+    "endHint": "现在结束，被它挡住的告警会重新通知",
+    "startsIn": "{{at}} 开始",
+    "endsAt": "到 {{at}}",
+    "endedAt": "{{at}} 结束",
+    "columns": {
+      "conditions": "条件",
+      "status": "状态",
+      "time": "时间",
+      "comment": "说明"
+    }
+  },
+  "end": {
+    "title": "提前结束静默？",
+    "body": "结束后，匹配这些条件、仍在触发的告警会重新通知和调查。",
+    "confirm": "结束静默"
+  },
+  "dialog": {
+    "title": "新建静默",
+    "titleFor": "静默 {{subject}}",
+    "conditions": "条件",
+    "conditionsHint": "全部满足的告警会被静默",
+    "noConditions": "还没有条件",
+    "label": "标签",
+    "pickLabel": "选标签",
+    "operator": "比较方式",
+    "is": "是",
+    "isNot": "不是",
+    "value": "值",
+    "remove": "删除条件",
+    "add": "添加条件",
+    "duration": "时长",
+    "durations": {
+      "1h": "1 小时",
+      "2h": "2 小时",
+      "4h": "4 小时",
+      "1d": "1 天",
+      "3d": "3 天",
+      "7d": "7 天",
+      "custom": "自定义"
+    },
+    "endsAt": "结束时间",
+    "until": "到 {{time}} 结束",
+    "comment": "原因",
+    "commentPlaceholder": "比如：计划内维护，变更单 CHG-1024",
+    "cancel": "取消",
+    "create": "静默",
+    "error": {
+      "noCondition": "至少选一个条件",
+      "allNegative": "至少要有一个「是」的条件，否则会静默所有告警",
+      "badRow": "新加的条件要选标签并填值",
+      "end": "结束时间要晚于现在",
+      "comment": "写一句原因，方便别人知道为什么静默"
+    },
+    "preview": {
+      "hits_one": "条当前告警会被静默",
+      "hits_other": "条当前告警会被静默",
+      "none": "现在没有命中的告警，之后出现的同类告警会被静默",
+      "loading": "正在查找命中的告警",
+      "alreadySilenced": "已被静默"
+    },
+    "alsoMatch": "也匹配"
+  },
+  "errors": {
+    "not_configured": "没有配置 Alertmanager",
+    "unreachable": "连不上 Alertmanager，请稍后再试",
+    "matchers_required": "至少选一个条件，最多 10 个",
+    "matcher_invalid": "第 {{index}} 个条件不正确",
+    "matchers_all_negative": "至少要有一个「是」的条件",
+    "time_invalid": "结束时间要晚于现在和开始时间，且不超过 90 天",
+    "comment_required": "写一句原因，最多 500 字",
+    "rejected": "Alertmanager 拒绝了这个静默：{{detail}}",
+    "not_found": "这个静默已经不存在"
+  }
+}

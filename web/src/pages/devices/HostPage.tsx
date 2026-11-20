@@ -10,6 +10,7 @@ import { AskAssistant, Button, buttonClass, EmptyState, IconButton, Page, Panel 
 import { cx } from '../../ui/cx';
 import { useCanOperate } from '../actions/parts';
 import { ChangesPanel } from '../home/ChangesPanel';
+import { SilenceButton } from '../silences/SilenceButton';
 import { rangeToIso, TimeRangePicker, useTimeRange } from '../telemetry/common';
 import { coverageQuery, type Coverage } from '../telemetry/metricsApi';
 import { RequestTerminal } from '../terminal/RequestDialog';
@@ -129,6 +130,7 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
             <IconButton label={t('host.refresh')} onClick={() => void handleRefresh()} className="size-8 border border-line bg-panel">
               <RotateCw size={15} aria-hidden className={cx(refreshing && 'animate-spin text-accent-fg')} />
             </IconButton>
+            <SilenceButton seed={{ labels: { host: device.name }, picked: ['host'] }} subject={device.name} />
             {canOperate && <RequestTerminal device={device} />}
           </div>
         </header>
