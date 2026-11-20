@@ -1,0 +1,23 @@
+# 调查常驻工具的现场补充示例（全部注释，不生效）。
+#
+# 调查开始时，常驻工具的完整说明进系统提示；按需工具只声明一行，模型需要时再加载。
+# 内置规则有三条：default（代码仓库工具和所有 MCP 工具默认按需）、kubernetes（K8s 上的告警常驻 query_kube）、
+# host_security（主机安全告警常驻 get_host_security）。不在任何 on_demand 里的工具都常驻。
+#
+# 每项按 id 合并：新 id 追加一条规则；已有 id 的 resident、on_demand、match 里的列表追加，
+# match.labels 同名键以后加载的文件为准。match 下的条件任一成立即命中。
+# 工具写工具名；mcp:<服务名> 表示该 MCP 服务的全部工具，mcp:* 表示所有 MCP 服务。
+#
+# 一个文件可以写一项（映射）或多项（列表）。
+
+# - id: kubernetes                 # 给内置规则追加：本现场 K8s 告警带的是 kubernetes_pod_name 标签
+#   match:
+#     has_labels: [kubernetes_pod_name]
+#
+# - id: tickets_on_database        # 新规则：数据库类告警常驻工单系统的 MCP 工具
+#   match:
+#     labels: {category: database}
+#   resident: ["mcp:tickets"]
+#   samples:                       # 可选；启动和 catalog-check 时校验
+#     - labels: {category: database}
+#       resident: ["mcp:tickets"]

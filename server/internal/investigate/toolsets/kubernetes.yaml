@@ -1,0 +1,24 @@
+# Kubernetes：query_kube 平时按需，告警对象在 Kubernetes 上时常驻。
+# match 下各条件任一成立即命中：对象种类是 pod 或 workload，或者带有其中任一非空标签。
+id: kubernetes
+match:
+  object_kinds: [pod, workload]
+  has_labels: [pod, pod_name, deployment, statefulset, daemonset, namespace]
+resident: [query_kube]
+on_demand: [query_kube]
+samples:
+  - object_kind: pod
+    resident: [query_kube]
+    on_demand: [read_code]
+  - object_kind: workload
+    labels: {deployment: checkout}
+    resident: [query_kube]
+  - object_kind: service
+    labels: {namespace: shop}
+    resident: [query_kube]
+  - object_kind: host
+    labels: {host: node-1}
+    on_demand: [query_kube]
+  - object_kind: service
+    labels: {namespace: "  "}
+    on_demand: [query_kube]

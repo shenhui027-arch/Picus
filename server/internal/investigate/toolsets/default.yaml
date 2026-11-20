@@ -1,0 +1,27 @@
+# 默认按需：大多数调查用不到的工具，一开始只在系统提示里各声明一行，模型需要时用 load_tools 加载。
+# 不在任何一项 on_demand 里的工具都从第一轮起常驻，以后新加的工具也默认常驻。
+id: default
+on_demand:
+  # 代码仓库与版本历史：怀疑代码缺陷时才用
+  - find_definition
+  - find_references
+  - read_code
+  - search_code
+  - code_calls
+  - code_imports
+  - compare_versions
+  - repo_versions
+  - version_commits
+  - commit_detail
+  - trace_versions
+  # 各现场自己接入的 MCP 服务的全部工具
+  - mcp:*
+samples:
+  - object_kind: host
+    labels: {host: node-1}
+    resident: [query_promql, get_topology]
+    on_demand: [read_code, search_code, trace_versions, mcp:tickets]
+  - object_kind: service
+    labels: {service: payment}
+    resident: [query_logql]
+    on_demand: [find_definition, commit_detail, mcp:tickets]
