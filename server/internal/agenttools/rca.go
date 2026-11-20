@@ -11,12 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/rca"
 	"picus/internal/telemetry"
+	"picus/internal/textutil"
 )
 
 const (
@@ -42,6 +42,8 @@ const (
 	rcaAlertRecurringNote    = "告警对象此前也出现过同样的异常，说明这个现象不是这次才开始的；根因仍要以本次的工具结果为准。"
 	rcaNote                  = "分数只用于排序，不是概率；这是起点不是结论，需要结合证据由人确认。"
 	rcaAmbiguousSummary      = "证据不足：同名服务落在多个作用域"
+	// The scope list in the note stays short; the full list is in ambiguous_scope.
+	rcaScopeDetailRunes = 160
 )
 
 // RCAReasonCodes lists the RCA verdict codes that have console text.
@@ -326,17 +328,10 @@ func rcaScopeNote(conflicts []telemetry.RCAScopeConflict) string {
 		suffix = fmt.Sprintf("等 %d 个", len(conflicts))
 	}
 	namespace, environment, attribute := telemetry.RCAScopeQueryFields()
-	advice := []rune(fmt.Sprintf("可用 query_promql 按 %s、%s 标签分开查，或用 query_traces 按资源属性 %s 过滤。", namespace, environment, attribute))
-	// Keep the explanation and follow-up guidance even when the scope values are long.
-	budget := 299 - utf8.RuneCountInString(intro+suffix+explanation+rcaNote)
-	if len(advice) >= budget {
-		advice = append(advice[:budget-2], '…')
-	}
-	details := []rune(strings.Join(services, "；"))
-	if limit := budget - len(advice); len(details) > limit {
-		details = append(details[:limit-1], '…')
-	}
-	return intro + string(details) + suffix + explanation + string(advice)
+	advice := fmt.Sprintf("可用 query_promql 按 %s、%s 标签分开查，或用 query_traces 按资源属性 %s 过滤。", namespace, environment, attribute)
+	// Only the scope list is clipped: the explanation and the follow-up guidance always stay whole.
+	details := textutil.ClipRunes(strings.Join(services, "；"), rcaScopeDetailRunes)
+	return intro + details + suffix + explanation + advice
 }
 
 // Merge trace-observed calls before choosing the scope: a missing graph edge must not hide metrics.
@@ -1220,9 +1215,6 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		return agent.ToolResult{}, err
 	}
 	metrics, traces, metricErr, traceErr := t.rcaObservations(ctx, user, fault, q)
-	if metricErr != nil {
-		metrics = telemetry.RCAAnomaliesResponse{}
-	}
 	rcaMergeTraceScope(&metrics, traces, a.Service)
 	if conflicts := rcaAmbiguity(a.Service, rcaServiceNames(metrics.Services), metrics.Ambiguous, traces.Ambiguous); len(conflicts) > 0 {
 		out := rcaCandidatesOutput{

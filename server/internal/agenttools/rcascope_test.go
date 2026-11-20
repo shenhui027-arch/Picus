@@ -3,6 +3,7 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/config"
@@ -22,6 +24,12 @@ import (
 )
 
 func scopeTools(t *testing.T, environments ...string) (map[string]agent.Tool, json.RawMessage, *atomic.Int32) {
+	t.Helper()
+	return scopeToolsWith(t, false, environments...)
+}
+
+// scopeToolsWith serves the fixture; rejectScopes makes Prometheus fail the scope detection query only.
+func scopeToolsWith(t *testing.T, rejectScopes bool, environments ...string) (map[string]agent.Tool, json.RawMessage, *atomic.Int32) {
 	t.Helper()
 	now := time.Unix(1790003600, 0)
 	start := now.Add(-10 * time.Minute)
@@ -53,7 +61,14 @@ func scopeTools(t *testing.T, environments ...string) (map[string]agent.Tool, js
 			rcaeval.Samples{Labels: edge, Times: times, Values: traffic},
 		)
 	}
-	prom := httptest.NewServer(rcaeval.PrometheusOf(data...))
+	evaluator := rcaeval.PrometheusOf(data...)
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectScopes && r.URL.Path == "/api/v1/query_range" && strings.Contains(r.FormValue("query"), "group by (service, service_namespace,") {
+			http.Error(w, "scope query rejected", http.StatusServiceUnavailable)
+			return
+		}
+		evaluator.ServeHTTP(w, r)
+	}))
 	t.Cleanup(prom.Close)
 	tempo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/search" {
@@ -228,5 +243,52 @@ func TestRCAAmbiguityMergesInScope(t *testing.T) {
 	want = append(want, metrics[1])
 	if got := rcaAmbiguity("payments", nil, metrics, traces); !reflect.DeepEqual(got, want) {
 		t.Fatalf("all conflicts = %+v, want %+v", got, want)
+	}
+}
+
+// A failed scope detection query only means the mix cannot be seen: the metrics already read are
+// still the evidence, as before scope detection existed.
+func TestRCAToolsScopeQueryFailureKeepsMetrics(t *testing.T) {
+	tools, raw, _ := scopeToolsWith(t, true, "prod", "staging")
+	_, values := callScopeTool(t, tools["get_rca_candidates"], raw)
+	if _, present := values["ambiguous_scope"]; present {
+		t.Errorf("ambiguity reported without the scope query: %s", values["ambiguous_scope"])
+	}
+	if string(values["verdict"]) != `"candidates"` || !strings.Contains(string(values["candidates"]), "payments") {
+		t.Errorf("metrics lost when the scope query failed: verdict %s, candidates %s", values["verdict"], values["candidates"])
+	}
+	_, values = callScopeTool(t, tools["service_anomalies"], raw)
+	if !strings.Contains(string(values["services"]), `"payments"`) {
+		t.Errorf("anomalies lost when the scope query failed: %s", values["services"])
+	}
+}
+
+// The note keeps its explanation and query guidance whole however many and however long the
+// scopes are; only the scope list is clipped.
+func TestRCAScopeNoteBounded(t *testing.T) {
+	long := strings.Repeat("长", 300)
+	var conflicts []telemetry.RCAScopeConflict
+	for i := 0; i < 8; i++ {
+		var scopes []telemetry.RCAScope
+		for j := 0; j < 20; j++ {
+			scopes = append(scopes, telemetry.RCAScope{Namespace: long, Environment: fmt.Sprintf("env-%d-%s", j, long)})
+		}
+		conflicts = append(conflicts, telemetry.RCAScopeConflict{Service: fmt.Sprintf("svc-%d-%s", i, long), Scopes: scopes})
+	}
+	short := rcaScopeNote(conflicts[:1])
+	for _, note := range []string{rcaScopeNote(conflicts), short} {
+		if !strings.HasSuffix(note, "过滤。") || !strings.Contains(note, "不据此给出根因候选") || !strings.Contains(note, "deployment_environment") {
+			t.Errorf("explanation or guidance cut: %s", note)
+		}
+		if n := utf8.RuneCountInString(note); n > 400 {
+			t.Errorf("note has %d runes", n)
+		}
+	}
+	if !strings.Contains(rcaScopeNote(conflicts), "等 8 个") {
+		t.Errorf("count of services missing: %s", rcaScopeNote(conflicts))
+	}
+	plain := rcaScopeNote([]telemetry.RCAScopeConflict{{Service: "payments", Scopes: []telemetry.RCAScope{{Environment: "prod"}, {Environment: "staging"}}}})
+	if !strings.Contains(plain, "payments（环境=prod、环境=staging）") || strings.Contains(plain, "…") {
+		t.Errorf("short note clipped or misworded: %s", plain)
 	}
 }
