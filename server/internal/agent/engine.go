@@ -137,7 +137,9 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	last := &coordinator.messages[len(coordinator.messages)-1]
 	if len(texts) > 0 {
-		last.Text += "\n\n" + prefetchIntro + "\n\n" + strings.Join(texts, "\n\n")
+		section := "\n\n" + prefetchIntro + "\n\n" + strings.Join(texts, "\n\n")
+		last.Text += section
+		coordinator.prefetch = len(section)
 	}
 	last.Text += "\n\n" + promptNow(started)
 	var out outcome
@@ -215,6 +217,7 @@ type loop struct {
 
 	blankCuts int // turns in a row cut off at the output limit with neither text nor a call
 
+	prefetch  int      // bytes of the prefetched results in the first user message; coordinator only
 	results   []result // results of tool calls carried out, in messages, oldest first
 	lastInput int      // input tokens the provider counted for the last turn; 0 when not reported
 	lastBytes int      // size of the request of that turn
@@ -528,6 +531,13 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			})
 		r.usage.InputTokens += resp.Usage.InputTokens
 		r.usage.OutputTokens += resp.Usage.OutputTokens
+		if n := resp.Usage.CacheRead; n != nil {
+			sum := *n
+			if r.usage.CacheRead != nil {
+				sum += *r.usage.CacheRead
+			}
+			r.usage.CacheRead = &sum
+		}
 		empty := err == nil && emptyAnswer(resp, partial.Len())
 		if err == nil && !empty {
 			break
@@ -573,6 +583,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
 	step.Usage, step.Reasoning = modelUsage(resp, err), StorableReasoning(resp.Reasoning)
+	step.Usage.ContextParts = &parts
 	step.Retries = retries
 	if err != nil {
 		step.Text = partial.String()

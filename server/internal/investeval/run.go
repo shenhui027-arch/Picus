@@ -97,6 +97,14 @@ type Metrics struct {
 	DurationMS      int64   `json:"duration_ms"`
 	StopReason      string  `json:"stop_reason,omitempty"`
 	RunStatus       string  `json:"run_status"`
+
+	// CacheMissTokens is the input the service read afresh: InputTokens less CacheReadTokens.
+	CacheMissTokens int `json:"cache_miss_tokens"`
+	// Parts adds up what the model turns sent (StepUsage.ContextParts), in bytes, over every turn.
+	Parts agent.ContextParts `json:"context_parts"`
+	// PerTurn is every model turn in the order taken, the specialists' included: what the service
+	// counted (the step's own usage, nil where it said nothing) and what the request was made of.
+	PerTurn []*agent.StepUsage `json:"per_turn,omitempty"`
 }
 
 // CallTrace is one tool call of a run, for the detail.
@@ -304,9 +312,19 @@ func metrics(res agent.Result, steps []agent.Step, prefetch int) Metrics {
 		switch s.Kind {
 		case agent.StepModel:
 			m.ModelRetries += s.Retries
+			m.PerTurn = append(m.PerTurn, s.Usage)
 			if s.Usage != nil && s.Usage.CacheReadTokens != nil {
 				m.CacheReadTokens += *s.Usage.CacheReadTokens
 				m.CacheReported = true
+			}
+			if s.Usage != nil && s.Usage.ContextParts != nil {
+				p := s.Usage.ContextParts
+				m.Parts.System += p.System
+				m.Parts.Tools += p.Tools
+				m.Parts.Prefetch += p.Prefetch
+				m.Parts.ToolResults += p.ToolResults
+				m.Parts.Thinking += p.Thinking
+				m.Parts.History += p.History
 			}
 		case agent.StepTool:
 			if s.Name == investigate.SubmitName {
@@ -332,6 +350,7 @@ func metrics(res agent.Result, steps []agent.Step, prefetch int) Metrics {
 	if m.InputTokens > 0 {
 		m.CacheHitRate = float64(m.CacheReadTokens) / float64(m.InputTokens)
 	}
+	m.CacheMissTokens = m.InputTokens - m.CacheReadTokens
 	return m
 }
 

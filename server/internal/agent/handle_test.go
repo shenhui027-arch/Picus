@@ -128,6 +128,11 @@ func TestPrefetchPutsEvidenceInTheFirstMessage(t *testing.T) {
 	if got[0].Kind != StepTool || got[0].Ref != "E1" || got[0].Name != "log_overview" || got[0].Status != StepOK {
 		t.Fatalf("prefetch step %+v", got[0])
 	}
+	// The turn records what its request was made of: the prefetch apart from the rest of the message.
+	if u := got[1].Usage; got[1].Kind != StepModel || u == nil || u.ContextParts == nil || u.ContextParts.Prefetch == 0 ||
+		u.ContextParts.Prefetch+u.ContextParts.History != len(first[0].Text) {
+		t.Fatalf("model step usage %+v", got[1].Usage)
+	}
 }
 
 // A result that is one long line (compact JSON with no array to page over) used to be readable

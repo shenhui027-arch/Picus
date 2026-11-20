@@ -55,5 +55,5 @@ func (e *Engine) Prefix(req *Request) (system string, specs []llm.ToolSpec) {
 // EstimateTokens is the expected input of a request, estimated from its size the way a run does
 // before the provider has counted any of its turns.
 func EstimateTokens(system string, specs []llm.ToolSpec, messages []llm.Message) int {
-	return measure(system, specs, messages).total() / BytesPerToken
+	return measure(system, specs, messages, 0).total() / BytesPerToken
 }

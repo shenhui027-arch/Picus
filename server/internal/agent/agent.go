@@ -233,15 +233,21 @@ type Result struct {
 	Reasoning *llm.Reasoning
 }
 
-// ContextParts is the size in bytes of each part of a model request.
+// ContextParts is the size in bytes of each part of a model request. The parts do not overlap: they
+// add up to the whole request. Prefetch is what the system looked up itself before the first turn
+// (Request.Prefetch): it opens the run in the first user message, and so goes with every turn.
 type ContextParts struct {
-	System      int `json:"system"` // the system prompt, the list of skills included
-	Tools       int `json:"tools"`  // the tool definitions
-	History     int `json:"history"`
-	ToolResults int `json:"tool_results"`
+	System      int `json:"system"`       // the system prompt, the list of skills included
+	Tools       int `json:"tools"`        // the tool definitions
+	Prefetch    int `json:"prefetch"`     // the results of Request.Prefetch
+	History     int `json:"history"`      // the rest of the messages: questions, answers, call arguments
+	ToolResults int `json:"tool_results"` // the replies to tool calls
+	Thinking    int `json:"thinking"`     // the thinking of earlier turns the history carries
 }
 
-func (p ContextParts) total() int { return p.System + p.Tools + p.History + p.ToolResults }
+func (p ContextParts) total() int {
+	return p.System + p.Tools + p.Prefetch + p.History + p.ToolResults + p.Thinking
+}
 
 // Usage is the token use of a set of runs: the totals, and the context of the latest finished one.
 type Usage struct {

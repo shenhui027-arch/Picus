@@ -38,7 +38,7 @@ func TestPrefixIsWhatTheRunSends(t *testing.T) {
 			t.Fatal("prefix offers a tool the role does not allow")
 		}
 	}
-	if EstimateTokens(system, specs, sent.Messages) != measure(system, specs, sent.Messages).total()/BytesPerToken {
+	if EstimateTokens(system, specs, sent.Messages) != measure(system, specs, sent.Messages, 0).total()/BytesPerToken {
 		t.Fatal("estimate differs from the run's own")
 	}
 }

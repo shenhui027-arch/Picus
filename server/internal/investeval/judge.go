@@ -17,6 +17,24 @@ type Judgement struct {
 	Score   int    `json:"score"` // 1 (unfounded or misleading) to 5 (sound and clearly argued); 0 when the judge failed
 	Comment string `json:"comment"`
 	Error   string `json:"error,omitempty"`
+	// Usage is what the call of the judge cost, as the service reported it; nil when it failed
+	// before answering.
+	Usage *Cost `json:"usage,omitempty"`
+}
+
+// Cost is the token use of one model call.
+type Cost struct {
+	InputTokens     int `json:"input_tokens"` // cached input included
+	OutputTokens    int `json:"output_tokens"`
+	CacheReadTokens int `json:"cache_read_tokens"`
+}
+
+func cost(resp llm.Response) *Cost {
+	c := &Cost{InputTokens: resp.Usage.InputTokens, OutputTokens: resp.Usage.OutputTokens}
+	if resp.Usage.CacheRead != nil {
+		c.CacheReadTokens = *resp.Usage.CacheRead
+	}
+	return c
 }
 
 const judgePrompt = `你是事件调查报告的评审。给你一个故障场景的真值和一份调查报告，评价报告文字的合理性：结论是否与真值一致、推理是否连贯、依据是否支撑结论、有没有把症状当根因、缺口写得是否诚实。
@@ -66,7 +84,7 @@ func judge(ctx context.Context, model llm.Client, s Scenario, r investigate.Repo
 		Timeline string `json:"timeline"`
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil || out.Score < 1 || out.Score > 5 {
-		return &Judgement{Error: "评审模型的回答不是要求的 JSON：" + firstLine(resp.Text, 200)}
+		return &Judgement{Error: "评审模型的回答不是要求的 JSON：" + firstLine(resp.Text, 200), Usage: cost(resp)}
 	}
 	// A judgment the judge left out or garbled counts as unknown, so that a run is not the better for it.
 	judged := func(v string) string {
@@ -81,5 +99,6 @@ func judge(ctx context.Context, model llm.Client, s Scenario, r investigate.Repo
 	if hasTimeline {
 		sc.Timeline = judged(out.Timeline)
 	}
+	out.Usage = cost(resp)
 	return &out.Judgement
 }
