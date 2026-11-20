@@ -112,6 +112,7 @@ func siteRedactor(items []catalog.Item[SiteEntry]) (*Redactor, error) {
 		})
 	for _, p := range patterns {
 		cfg.Patterns = append(cfg.Patterns, p.Value.Pattern)
+		cfg.Names = append(cfg.Names, p.Value.Name)
 	}
 	r, err := New(cfg)
 	if err != nil {

@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,25 @@ func TestConfiguredRules(t *testing.T) {
 	defer SetDefault(nil)
 	if got, _ := String("https://u:p@h/"); got != "https://u:p@h/" {
 		t.Fatalf("String did not use the default: %q", got)
+	}
+}
+
+func TestRuleNames(t *testing.T) {
+	r, err := New(Config{Patterns: []string{"a+", "b+", "c+"}, Names: []string{"alpha", "  "}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.Rules(), []string{"alpha", "pattern_2", "pattern_3"}; !slices.Equal(got, want) {
+		t.Errorf("rules: got %q, want %q", got, want)
+	}
+	if _, err := New(Config{Patterns: []string{"("}, Names: []string{"bad-one"}}); err == nil || !strings.Contains(err.Error(), `pattern "bad-one"`) {
+		t.Errorf("bad named pattern: %v", err)
+	}
+	if got := (*Redactor)(nil).Rules(); got != nil {
+		t.Errorf("nil redactor rules: got %q, want nil", got)
+	}
+	if got := (&Redactor{}).Rules(); got != nil {
+		t.Errorf("zero redactor rules: got %q, want nil", got)
 	}
 }
 

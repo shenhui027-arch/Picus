@@ -90,6 +90,7 @@ func run(log *slog.Logger, path string) error {
 	if err := catalog.Activate(cfg.Catalog.Dir); err != nil {
 		return fmt.Errorf("现场补充目录 %s 有误（可先用 picus catalog check 校验）：%w", cfg.Catalog.Dir, err)
 	}
+	log.Info("redaction rules", "rules", redact.Default().Rules())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

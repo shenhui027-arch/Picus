@@ -32,8 +32,6 @@ type Engine struct {
 	concurrency int
 	// mem, when set, keeps the record of runs in memory instead of pool (NewMemory).
 	mem *memoryRecord
-	// redactor masks credentials in what tools return; nil: the process default (redact.Default).
-	redactor *redact.Redactor
 }
 
 // DefaultToolConcurrency is how many read-only calls of one turn run at once unless set otherwise.
@@ -50,17 +48,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 // turn. Call it before the first Run.
 func (e *Engine) SetToolConcurrency(n int) { e.concurrency = max(n, 1) }
 
-// SetRedactor sets the redactor of what tools return. Call it before the first Run; without it the
-// process default applies, which catalog.Activate builds from catalog.d/redaction/.
-func (e *Engine) SetRedactor(r *redact.Redactor) { e.redactor = r }
-
 // redact masks the credentials in s, adding how many to n.
 func (e *Engine) redact(s string, n *int) string {
-	r := e.redactor
-	if r == nil {
-		r = redact.Default()
-	}
-	out, k := r.Redact(s)
+	out, k := redact.Default().Redact(s)
 	*n += k
 	return out
 }
