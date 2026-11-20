@@ -1,0 +1,9 @@
+id: sudoers_nopasswd
+category: security
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 100
+level: medium
+samples:
+  - {expect: medium}

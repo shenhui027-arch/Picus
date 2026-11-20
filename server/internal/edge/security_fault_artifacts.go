@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/hostrules"
 )
 
 var secFaultABRTSuffix = regexp.MustCompile("-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?-[0-9]+$")
@@ -172,11 +173,12 @@ func secRecentCoreDumps(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 	return out
 }
 
-func secLocalCertExpiring(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secLocalCertExpiring(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const let = "/etc/letsencrypt/live"
 	const ssl = "/etc/ssl/certs"
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: "/etc"}
 	now := secFaultNow(env)
+	cutoff := now.Add(time.Duration(secParam(p, hostrules.LocalCertExpiring, "days_max") * float64(24*time.Hour)))
 	files, entries, readRoots := 500, 10000, 0
 	readCert := func(filename string) {
 		if files == 0 {
@@ -217,7 +219,7 @@ func secLocalCertExpiring(ctx context.Context, env *secEnv, _ edgeproto.Security
 				secFaultIssue(&out, filename, false)
 				return
 			}
-			if !cert.IsCA && !cert.NotAfter.After(now.Add(30*24*time.Hour)) {
+			if !cert.IsCA && !cert.NotAfter.After(cutoff) {
 				days := strconv.FormatFloat(cert.NotAfter.Sub(now).Hours()/24, 'f', -1, 64)
 				notAfter := cert.NotAfter.UTC().Format(time.RFC3339)
 				subject := secText(secRedact(cert.Subject.String()), edgeproto.MaxSecurityText)

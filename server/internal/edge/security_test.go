@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,11 +61,25 @@ func secSample(t *testing.T, files map[string]string) *secEnv {
 
 func secRun(t *testing.T, env *secEnv, id string) edgeproto.SecurityCheck {
 	t.Helper()
-	res := runSecurityScan(context.Background(), env, edgeproto.SecurityScanParams{Checks: []string{id}, AuthWindowSeconds: 1800})
+	return secRunWithParams(t, env, id, nil)
+}
+
+func secRunWithParams(t *testing.T, env *secEnv, id string, params edgeproto.CheckParams) edgeproto.SecurityCheck {
+	t.Helper()
+	res := runSecurityScan(context.Background(), env, edgeproto.SecurityScanParams{
+		Checks: []string{id}, AuthWindowSeconds: 1800, CheckParams: params,
+	})
 	if len(res.Checks) != 1 || res.Checks[0].ID != id {
 		t.Fatalf("checks = %+v", res.Checks)
 	}
 	return res.Checks[0]
+}
+
+// faStat is a /proc/<pid>/stat line; the fields the scan reads are state, ppid, utime, stime and
+// starttime (fields 3, 4, 14, 15 and 22).
+func faStat(pid int, comm string, state byte, ppid int, utime, stime, start uint64) string {
+	return fmt.Sprintf("%d (%s) %c %d %d %d 0 -1 4194304 0 0 0 0 %d %d 0 0 20 0 1 0 %d 0 0 0\n",
+		pid, comm, state, ppid, pid, pid, utime, stime, start)
 }
 
 func secKeys(c edgeproto.SecurityCheck) []string {

@@ -1,0 +1,9 @@
+id: memory_usage_high
+category: anomaly
+kind: detect
+source: alert
+requires: [metrics]
+level: medium
+covered_by: HostHighMemoryUsage
+samples:
+  - {expect: medium}

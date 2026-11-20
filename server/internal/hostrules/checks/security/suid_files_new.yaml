@@ -1,0 +1,11 @@
+id: suid_files_new
+category: security
+kind: inventory
+source: file
+requires: [linux]
+cost_ms: 5000
+level: high
+samples:
+  - {change: new, attrs: {temp: "true"}, expect: critical}
+  - {change: new, attrs: {temp: "false"}, expect: high}
+  - {change: changed, attrs: {temp: "true"}, expect: medium}

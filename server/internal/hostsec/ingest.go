@@ -41,11 +41,7 @@ func (m *Module) ingest(ctx context.Context, tx pgx.Tx, runID int64, d devices.D
 		if !ok || rule.CoveredBy != "" || seen[c.ID] {
 			continue
 		}
-		enabled, overridden := overrides[c.ID]
-		if !overridden {
-			enabled = !rule.Off
-		}
-		if !enabled {
+		if !ruleEnabled(rule, overrides[c.ID]) {
 			continue
 		}
 		seen[c.ID] = true
@@ -195,7 +191,7 @@ func (m *Module) applyCheck(ctx context.Context, tx pgx.Tx, runID int64, d devic
 					THEN EXCLUDED.level ELSE host_security_findings.level END,
 				summary = EXCLUDED.summary, evidence = EXCLUDED.evidence, attrs = EXCLUDED.attrs,
 				last_seen_at = EXCLUDED.last_seen_at`,
-			d.ID, d.Name, c.ID, item.Key, item.Fingerprint, change, lvl, item.Summary, item.Evidence, item.Attrs, now, runID, hostrules.Levels); err != nil {
+			d.ID, d.Name, c.ID, item.Key, item.Fingerprint, change, lvl, item.Summary, item.Evidence, item.Attrs, now, runID, hostrules.LevelOrder); err != nil {
 			return false, err
 		}
 	}
@@ -231,7 +227,7 @@ func (m *Module) syncIncident(ctx context.Context, tx pgx.Tx, d devices.Device, 
 	}
 	rows, err := tx.Query(ctx, `SELECT id, level, item_key, incident_id FROM host_security_findings
 		WHERE device_id = $1 AND rule_id = $2 AND status = 'open'
-		ORDER BY array_position($3::text[], level), id`, d.ID, rule.ID, hostrules.Levels)
+		ORDER BY array_position($3::text[], level), id`, d.ID, rule.ID, hostrules.LevelOrder)
 	if err != nil {
 		return err
 	}

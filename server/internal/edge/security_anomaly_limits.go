@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"picus/internal/edgeproto"
+	"picus/internal/hostrules"
 )
 
 const secAnomalyProcValueLimit = 64 << 10
@@ -90,7 +91,7 @@ func secAnomalyUsageItem(key string, used, max uint64) edgeproto.SecurityItem {
 	}
 }
 
-func secFileDescriptorsHigh(_ context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secFileDescriptorsHigh(_ context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const filename = "/proc/sys/fs/file-nr"
 	data, truncated, err := secAnomalyReadProc(env, filename)
 	if err != nil || truncated {
@@ -103,7 +104,7 @@ func secFileDescriptorsHigh(_ context.Context, env *secEnv, _ edgeproto.Security
 	}
 
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: filename}
-	if percent := 100 * float64(used) / float64(maximum); percent >= 80 {
+	if percent := 100 * float64(used) / float64(maximum); percent >= secParam(p, hostrules.FileDescriptorsHigh, "percent_min") {
 		item := secAnomalyUsageItem("file-nr", used, maximum)
 		item.Attrs["percent"] = secAnomalyDecimal(percent)
 		item.Evidence = []string{secFaultEvidence(filename, 1, strings.TrimRight(string(data), "\r"))}
@@ -112,7 +113,7 @@ func secFileDescriptorsHigh(_ context.Context, env *secEnv, _ edgeproto.Security
 	return out
 }
 
-func secConntrackHigh(_ context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secConntrackHigh(_ context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const (
 		countFile = "/proc/sys/net/netfilter/nf_conntrack_count"
 		maxFile   = "/proc/sys/net/netfilter/nf_conntrack_max"
@@ -138,7 +139,7 @@ func secConntrackHigh(_ context.Context, env *secEnv, _ edgeproto.SecurityScanPa
 	}
 
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: countFile}
-	if percent := 100 * float64(values[0]) / float64(values[1]); percent >= 80 {
+	if percent := 100 * float64(values[0]) / float64(values[1]); percent >= secParam(p, hostrules.ConntrackHigh, "percent_min") {
 		item := secAnomalyUsageItem("conntrack", values[0], values[1])
 		item.Attrs["percent"], item.Evidence = secAnomalyDecimal(percent), evidence
 		out.Items = append(out.Items, item)
@@ -146,7 +147,7 @@ func secConntrackHigh(_ context.Context, env *secEnv, _ edgeproto.SecurityScanPa
 	return out
 }
 
-func secLoadExceedsCores(_ context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secLoadExceedsCores(_ context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const filename = "/proc/loadavg"
 	proc := cmp.Or(env.proc, env.path("/proc"))
 	value := ""
@@ -181,7 +182,7 @@ func secLoadExceedsCores(_ context.Context, env *secEnv, _ edgeproto.SecuritySca
 
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: filename}
 	ratio := math.Round(load/float64(cores)*100) / 100
-	if ratio >= 2 {
+	if ratio >= secParam(p, hostrules.LoadExceedsCores, "ratio_min") {
 		out.Items = []edgeproto.SecurityItem{{
 			Key: "load", Summary: fmt.Sprintf("load1 %.2f / %d cores", load, cores),
 			Attrs: map[string]string{"ratio": strconv.FormatFloat(ratio, 'f', -1, 64)},
@@ -190,7 +191,7 @@ func secLoadExceedsCores(_ context.Context, env *secEnv, _ edgeproto.SecuritySca
 	return out
 }
 
-func secTimeWaitExhaustion(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secTimeWaitExhaustion(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const portsFile = "/proc/sys/net/ipv4/ip_local_port_range"
 	if !secSameNetNS(env) {
 		return edgeproto.SecurityCheck{State: edgeproto.SecurityNotApplicable, Detail: "other_netns", Source: portsFile}
@@ -210,7 +211,8 @@ func secTimeWaitExhaustion(ctx context.Context, env *secEnv, _ edgeproto.Securit
 		count, out, _ = secAnomalyTimeWaitTables(ctx, env, "/proc/net")
 	}
 	width := high - low + 1
-	if out.State != edgeproto.SecurityFailed && uint64(count)*5 >= width*3 {
+	percentMin := secParam(p, hostrules.TimeWaitExhaustion, "port_percent_min")
+	if out.State != edgeproto.SecurityFailed && float64(count)*100 >= percentMin*float64(width) {
 		portRange := fmt.Sprintf("%d-%d", low, high)
 		out.Items = []edgeproto.SecurityItem{{
 			Key: "time_wait", Summary: fmt.Sprintf("%d/%d TIME_WAIT (%s)", count, width, portRange),

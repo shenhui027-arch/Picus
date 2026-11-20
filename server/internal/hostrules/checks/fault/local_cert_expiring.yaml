@@ -1,0 +1,21 @@
+id: local_cert_expiring
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 250
+level: medium
+params:
+  days_max: {value: 30, range: [1, 365]}
+levels:
+  attr: days
+  steps:
+    - {max: 7, level: high}
+  otherwise: medium
+samples:
+  - {attrs: {days: "3"}, expect: high}
+  - {attrs: {days: "7"}, expect: high}
+  - {attrs: {days: "-2"}, expect: high}
+  - {attrs: {days: "7.5"}, expect: medium}
+  - {attrs: {days: "20"}, expect: medium}
+  - {attrs: {days: ""}, expect: medium}

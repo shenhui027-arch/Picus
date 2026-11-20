@@ -1,0 +1,16 @@
+id: systemd_units_new
+category: security
+kind: inventory
+source: file
+requires: [linux]
+cost_ms: 1000
+level: medium
+samples:
+  - {change: new, attrs: {exec: "-/tmp/start"}, expect: high}
+  - {change: new, attrs: {exec: "@\"/var/tmp/run\" arg"}, expect: high}
+  - {change: new, attrs: {exec: "+/dev/shm/run"}, expect: high}
+  - {change: new, attrs: {exec: "/tmp/../usr/bin/run"}, expect: medium}
+  - {change: new, attrs: {exec: "/usr/bin/run /tmp/a"}, expect: medium}
+  - {change: new, attrs: {exec: "/tmp"}, expect: medium}
+  - {change: new, attrs: {exec: ""}, expect: medium}
+  - {change: changed, attrs: {exec: "/tmp/start"}, expect: medium}

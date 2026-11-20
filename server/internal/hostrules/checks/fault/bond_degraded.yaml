@@ -1,0 +1,9 @@
+id: bond_degraded
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 50
+level: high
+samples:
+  - {expect: high}

@@ -1,0 +1,9 @@
+id: reboot_required
+category: fault
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 50
+level: low
+samples:
+  - {expect: low}

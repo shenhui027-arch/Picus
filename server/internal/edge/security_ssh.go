@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"picus/internal/edgeproto"
+	"picus/internal/hostrules"
 )
 
 const secSSHDConfigPath = "/etc/ssh/sshd_config"
@@ -666,9 +667,10 @@ func secRecentLine(lines []string, line string, limit int) []string {
 
 func secSSHBruteForce(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	out, addresses := env.readSecAuth(ctx, p.AuthWindowSeconds)
+	failedMin := secParam(p, hostrules.SSHBruteForce, "failed_min")
 	var candidates []netip.Addr
 	for address, stat := range addresses {
-		if stat.failed >= 5 {
+		if float64(stat.failed) >= failedMin {
 			candidates = append(candidates, address)
 		}
 	}
@@ -705,12 +707,13 @@ func secSSHBruteForce(ctx context.Context, env *secEnv, p edgeproto.SecurityScan
 
 func secSSHLoginAfterFailures(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	out, addresses := env.readSecAuth(ctx, p.AuthWindowSeconds)
+	failedMin := secParam(p, hostrules.SSHLoginAfterFailures, "failed_min")
 	window := strconv.Itoa(p.AuthWindowSeconds)
 	for address, stat := range addresses {
 		if ctx.Err() != nil {
 			break
 		}
-		if stat.failed < 5 || stat.acceptedAfter == 0 {
+		if float64(stat.failed) < failedMin || stat.acceptedAfter == 0 {
 			continue
 		}
 		acceptedUsers := make([]string, 0, len(stat.acceptedUsers))

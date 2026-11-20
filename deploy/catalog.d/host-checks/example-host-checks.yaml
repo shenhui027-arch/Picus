@@ -1,0 +1,20 @@
+# 主机检查的现场补充：格式同内置目录 server/internal/hostrules/checks/<类别>/<id>.yaml，
+# 只能写 id、enabled、level、params（只给值，须在内置的取值范围内）、levels（steps、otherwise）、samples。
+# 一个文件可放一项（映射）或多项（序列），按文件名排序加载，后加载的覆盖先加载的。
+# 各类别都可以停用、放宽或收紧门槛、改级别。
+# 风险：停用或放宽安全类（security）、恶意软件类（malware）检查后，入侵、挖矿、后门这类问题可能漏报。
+# 现场停用的检查在主机安全页显示「现场配置停用」，不能在界面上开启。
+# 改完用 `sh install.sh catalog-check` 校验，`sh install.sh apply` 重启平台生效。
+#
+# - id: ssh_bruteforce            # 同一来源失败 3 次就上报（内置 5 次）
+#   params:
+#     failed_min: 3
+#   levels:                       # 50 次以上为高、10 次以上为中（内置 100 / 20）
+#     steps:
+#       - {min: 50, level: high}
+#       - {min: 10, level: medium}
+# - id: zombie_processes          # 放宽门槛并降级
+#   params: {per_parent_min: 20, total_min: 100}
+#   level: low
+# - id: log_dir_large             # 停用
+#   enabled: false

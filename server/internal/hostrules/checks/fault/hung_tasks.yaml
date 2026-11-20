@@ -1,0 +1,9 @@
+id: hung_tasks
+category: fault
+kind: detect
+source: log
+requires: [linux]
+cost_ms: 800
+level: medium
+samples:
+  - {expect: medium}

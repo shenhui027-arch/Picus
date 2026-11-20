@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, Button, EmptyState, IconButton, Input, PinnedPage, Switch, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th,
+  Badge, Button, ConfirmDialog, EmptyState, IconButton, Input, PinnedPage, Switch, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th,
   THead, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -12,11 +12,14 @@ import { useCanOperate } from '../actions/parts';
 import { Expand, SkeletonRows } from '../mcp/parts';
 import { categories, useRules, useSetRules, type Category, type RuleItem } from './api';
 import {
-  CategoryLabel, formatActualMs, formatCostMs, LevelBadge, SourceLabel, useRuleText, type RuleText,
+  CategoryLabel, formatActualMs, formatCostMs, LevelBadge, SourceLabel, useRuleParamText, useRuleText, type RuleText,
 } from './parts';
 
 const categorySegments: ('all' | Category)[] = ['all', ...categories];
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+const toggleable = (item: RuleItem) => !item.covered_by && !item.site_disabled;
+/** Turning these off can hide an intrusion; the console asks first. */
+const riskyCategories = new Set<Category>(['security', 'malware']);
 
 function CheckBox({
   checked,
@@ -97,6 +100,7 @@ function RuleDetailPane({ rule, text }: { rule: RuleItem; text: RuleText }) {
   return (
     <div className="flex flex-col gap-2.5 px-4 py-3.5 pl-11 text-[13px] leading-5">
       {text.desc && <p className="m-0 text-fg">{text.desc}</p>}
+      <RuleThresholds rule={rule} />
       {text.fix && (
         <div className="flex flex-col gap-0.5">
           <span className="text-xs font-semibold text-muted">{t('rules.fix')}</span>
@@ -128,6 +132,57 @@ function RuleDetailPane({ rule, text }: { rule: RuleItem; text: RuleText }) {
   );
 }
 
+function RuleThresholds({ rule }: { rule: RuleItem }) {
+  const { t } = useTranslation('security');
+  const paramText = useRuleParamText();
+  const params = rule.params ?? [];
+  const levels = rule.levels;
+  if (params.length === 0 && !levels) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+      {params.length > 0 && (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span className="text-dim">{t('rules.thresholdsLabel')}</span>
+          {params.map(param => {
+            const label = paramText(rule.id, rule.category, param.name, param.value);
+            if (param.value === param.default) return <Badge key={param.name} tone="neutral">{label}</Badge>;
+            return (
+              <Tooltip
+                key={param.name}
+                content={t('rules.paramDefault', { value: paramText(rule.id, rule.category, param.name, param.default) })}
+              >
+                <span tabIndex={0} className="inline-flex cursor-help rounded outline-offset-2">
+                  <Badge tone="accent">{label}</Badge>
+                </span>
+              </Tooltip>
+            );
+          })}
+        </span>
+      )}
+      {levels && levels.steps.length > 0 && (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span className="text-dim">{t('rules.levelsLabel')}</span>
+          {levels.steps.map(step => {
+            const bound = step.min !== undefined ? `≥ ${formatNumber(step.min)}` : `≤ ${formatNumber(step.max ?? 0)}`;
+            return (
+              <span key={`${bound}:${step.level}`} className="inline-flex items-center gap-1">
+                <span className="tabular-nums text-muted">{bound}</span>
+                <LevelBadge level={step.level} />
+              </span>
+            );
+          })}
+          {levels.otherwise && (
+            <span className="inline-flex items-center gap-1">
+              <span className="text-muted">{t('rules.otherwiseLabel')}</span>
+              <LevelBadge level={levels.otherwise} />
+            </span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function RuleRow({
   rule,
   text,
@@ -152,12 +207,14 @@ function RuleRow({
   const { t } = useTranslation('security');
   const panelId = useId();
   const isCovered = Boolean(rule.covered_by);
+  const siteDisabled = !isCovered && rule.site_disabled;
   const dimmed = !isCovered && !rule.enabled;
+  const locked = !canOperate || siteDisabled;
 
   const switchEl = (
     <Switch
       checked={rule.enabled}
-      disabled={!canOperate}
+      disabled={locked}
       aria-label={t('rules.toggleLabel', { name: text.title })}
       onClick={stop}
       onKeyDown={stop}
@@ -190,7 +247,7 @@ function RuleRow({
         className={cx('motion-fast transition-[background-color,opacity]', dimmed && 'opacity-60', expanded && 'bg-panel-2/40')}
       >
         <Td className="w-[1%] pr-1">
-          {!isCovered && (
+          {!isCovered && !siteDisabled && (
             <CheckBox
               checked={checked}
               disabled={!canOperate}
@@ -213,10 +270,10 @@ function RuleRow({
                 <ArrowUpRight size={11} aria-hidden />
               </Link>
             </Tooltip>
-          ) : canOperate ? (
+          ) : !locked ? (
             switchEl
           ) : (
-            <Tooltip content={t('readOnly')}>
+            <Tooltip content={siteDisabled ? t('rules.siteDisabledTip') : t('readOnly')}>
               <span tabIndex={0} onClick={stop} onKeyDown={stop} className="inline-flex rounded-full [&>button]:pointer-events-none">
                 {switchEl}
               </span>
@@ -230,6 +287,7 @@ function RuleRow({
           <span className="flex items-center gap-1.5">
             <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', expanded && 'rotate-90')} />
             <span className="truncate font-medium text-fg">{text.title}</span>
+            {siteDisabled && <Badge tone="neutral">{t('rules.siteDisabled')}</Badge>}
           </span>
           {text.desc && <span className="block truncate pl-5 text-xs text-muted">{text.desc}</span>}
         </Td>
@@ -292,6 +350,7 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [turningOff, setTurningOff] = useState<{ ids: string[]; clearAfter: boolean } | null>(null);
 
   const items = useMemo(() => rules.data?.items ?? [], [rules.data]);
   const scannableEnabled = useMemo(
@@ -337,9 +396,9 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
     });
   }, [items, category, search, ruleText]);
 
-  const toggleableIds = useMemo(() => new Set(items.filter(item => !item.covered_by).map(item => item.id)), [items]);
+  const toggleableIds = useMemo(() => new Set(items.filter(toggleable).map(item => item.id)), [items]);
   const activeSelectedIds = useMemo(() => [...selected].filter(id => toggleableIds.has(id)), [selected, toggleableIds]);
-  const visibleToggleable = useMemo(() => shown.filter(item => !item.covered_by), [shown]);
+  const visibleToggleable = useMemo(() => shown.filter(toggleable), [shown]);
   const allVisibleSelected = visibleToggleable.length > 0 && visibleToggleable.every(item => selected.has(item.id));
   const someVisibleSelected = !allVisibleSelected && visibleToggleable.some(item => selected.has(item.id));
 
@@ -363,8 +422,12 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
     });
   };
 
-  const applyEnabled = (ids: string[], enabled: boolean, clearAfter = false) => {
+  const applyEnabled = (ids: string[], enabled: boolean, clearAfter = false, confirmed = false) => {
     if (ids.length === 0) return;
+    if (!enabled && !confirmed && ids.some(id => riskyCategories.has(items.find(item => item.id === id)?.category ?? 'fault'))) {
+      setTurningOff({ ids, clearAfter });
+      return;
+    }
     if (clearAfter) setSelected(new Set());
     setRules.mutate(
       { ids, enabled },
@@ -523,6 +586,18 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
           </>
         )}
       </TabsContent>
+      <ConfirmDialog
+        open={turningOff !== null}
+        onOpenChange={next => { if (!next) setTurningOff(null); }}
+        title={t('rules.riskTitle')}
+        confirm={t('rules.riskConfirm')}
+        onConfirm={() => {
+          if (turningOff) applyEnabled(turningOff.ids, false, turningOff.clearAfter, true);
+          setTurningOff(null);
+        }}
+      >
+        {t('rules.riskText')}
+      </ConfirmDialog>
     </PinnedPage>
   );
 }

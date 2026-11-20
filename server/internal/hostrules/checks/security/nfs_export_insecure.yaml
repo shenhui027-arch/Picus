@@ -1,0 +1,9 @@
+id: nfs_export_insecure
+category: security
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 100
+level: high
+samples:
+  - {expect: high}

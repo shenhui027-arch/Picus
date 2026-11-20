@@ -54,7 +54,8 @@
     "bad_answer": "Edge 應答無法解析",
     "no_answer": "Edge 沒有回答這條規則",
     "match_blocks": "Match 塊另指了公鑰來源，清點不完整",
-    "keys_command": "公鑰由外部程式提供，清點不完整"
+    "keys_command": "公鑰由外部程式提供，清點不完整",
+    "builtin_params": "Edge 版本較舊，現場調整的門檻未生效"
   },
   "skip": {
     "not_applicable": "不適用",
@@ -153,7 +154,16 @@
       "docker": "容器執行時",
       "smartctl": "smartctl",
       "time_sync": "時間同步"
-    }
+    },
+    "thresholdsLabel": "上報門檻",
+    "levelsLabel": "定級",
+    "otherwiseLabel": "其餘",
+    "paramDefault": "內建：{{value}}",
+    "siteDisabled": "現場配置停用",
+    "siteDisabledTip": "現場目錄已停用，介面不能開啟",
+    "riskTitle": "停用安全檢查？",
+    "riskText": "關閉後入侵、挖礦、後門這類問題可能漏報。",
+    "riskConfirm": "停用"
   },
   "tasks": {
     "title": "掃描任務",

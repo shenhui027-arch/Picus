@@ -1,0 +1,11 @@
+id: deleted_files_holding_space
+category: anomaly
+kind: detect
+source: proc
+requires: [linux]
+cost_ms: 1000
+level: medium
+params:
+  size_gib_min: {value: 1, range: [0.001, 10240]}
+samples:
+  - {expect: medium}

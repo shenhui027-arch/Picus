@@ -1,0 +1,17 @@
+id: ssh_login_after_failures
+category: security
+kind: detect
+source: log
+requires: [linux, auth_log]
+cost_ms: 800
+level: critical
+params:
+  failed_min: {value: 5, range: [1, 10000]}
+levels:
+  attr: failed_before
+  steps:
+    - {min: 10, level: critical}
+samples:
+  - {attrs: {failed_before: "10"}, expect: critical}
+  - {attrs: {failed_before: "9"}, expect: none}
+  - {attrs: {failed_before: ""}, expect: none}

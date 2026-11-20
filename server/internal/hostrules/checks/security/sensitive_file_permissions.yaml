@@ -1,0 +1,9 @@
+id: sensitive_file_permissions
+category: security
+kind: detect
+source: file
+requires: [linux]
+cost_ms: 20
+level: high
+samples:
+  - {expect: high}

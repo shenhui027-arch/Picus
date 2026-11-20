@@ -15,9 +15,10 @@ import (
 	"strings"
 
 	"picus/internal/edgeproto"
+	"picus/internal/hostrules"
 )
 
-func secZombieProcesses(ctx context.Context, env *secEnv, _ edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
+func secZombieProcesses(ctx context.Context, env *secEnv, p edgeproto.SecurityScanParams) edgeproto.SecurityCheck {
 	const source = "/proc"
 	out := edgeproto.SecurityCheck{State: edgeproto.SecurityOK, Source: source}
 	procEnv := env
@@ -85,6 +86,8 @@ func secZombieProcesses(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 		trigger bool
 	}
 	groups := make(map[string]*report)
+	perParentMin := secParam(p, hostrules.ZombieProcesses, "per_parent_min")
+	totalMin := secParam(p, hostrules.ZombieProcesses, "total_min")
 	for _, pid := range slices.Sorted(maps.Keys(parents)) {
 		group := parents[pid]
 		parent := byPID[pid]
@@ -96,11 +99,11 @@ func secZombieProcesses(ctx context.Context, env *secEnv, _ edgeproto.SecuritySc
 			groups[key] = merged
 		}
 		merged.count += group.count
-		merged.trigger = merged.trigger || group.count >= 10
+		merged.trigger = merged.trigger || float64(group.count) >= perParentMin
 		merged.evidence = append(merged.evidence, group.evidence[:min(len(group.evidence), edgeproto.MaxSecurityEvidenceLines-len(merged.evidence))]...)
 	}
 	for key, group := range groups {
-		if all < 50 && !group.trigger {
+		if float64(all) < totalMin && !group.trigger {
 			continue
 		}
 		count := strconv.Itoa(group.count)

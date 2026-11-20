@@ -1,0 +1,46 @@
+- platform: centos
+  releases:
+    "6": "2020-11-30"
+    "7": "2024-06-30"
+    "8": "2021-12-31"
+  samples:
+    - {version: "7.9.2009", today: "2026-11-19", expect: "2024-06-30"}
+    - {version: "8", today: "2026-11-19", expect: "2021-12-31"}
+    - {version: "70.1", today: "2026-11-19", expect: ""}
+    - {version: "", today: "2026-11-19", expect: ""}
+
+- platform: rhel
+  aliases: [redhat, oracle, ol]
+  releases:
+    "6": "2020-11-30"
+    "7": "2024-06-30"
+  samples:
+    - {version: "7.9", today: "2026-11-19", expect: "2024-06-30"}
+    - {version: "6.10", today: "2026-11-19", expect: "2020-11-30"}
+    - {version: "7", today: "2026-11-19", expect: "2024-06-30"}
+    - {version: "70.1", today: "2026-11-19", expect: ""}
+
+- platform: ubuntu
+  releases:
+    "14.04": "2019-04-30"
+    "16.04": "2021-04-30"
+    "18.04": "2023-05-31"
+    "20.04": "2025-05-31"
+  samples:
+    - {version: "20.04.6", today: "2026-11-19", expect: "2025-05-31"}
+    - {version: "22.04", today: "2026-11-19", expect: ""}
+    - {version: "20.04", today: "2025-05-31", expect: ""}
+    - {version: "20.04", today: "2025-06-01", expect: "2025-05-31"}
+    - {version: "18.04", today: "2026-11-19", expect: "2023-05-31"}
+
+- platform: debian
+  releases:
+    "8": "2020-06-30"
+    "9": "2022-06-30"
+    "10": "2024-06-30"
+    "11": "2026-08-31"
+  samples:
+    - {version: "10.13", today: "2026-11-19", expect: "2024-06-30"}
+    - {version: "11.7", today: "2026-11-19", expect: "2026-08-31"}
+    - {version: "12.5", today: "2026-11-19", expect: ""}
+    - {version: "11", today: "2026-01-01", expect: ""}

@@ -1,0 +1,9 @@
+id: disk_space_low
+category: fault
+kind: detect
+source: alert
+requires: [metrics]
+level: high
+covered_by: HostDiskSpaceLow
+samples:
+  - {expect: high}

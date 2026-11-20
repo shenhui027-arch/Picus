@@ -41,10 +41,34 @@ export interface RuleItem {
   covered_by: string;
   enabled: boolean;
   default_enabled: boolean;
+  /** Turned off by a site catalog file; the console cannot turn it on. */
+  site_disabled: boolean;
+  /** Reporting thresholds the Edge applies, as in effect; default is the built-in value. */
+  params: RuleParam[];
+  /** Level ladder over one attribute, null for a rule judged by its level or by code. */
+  levels: RuleLevels | null;
   open_count: number;
   device_count: number;
   not_applicable_count: number;
   avg_duration_ms: number;
+}
+
+export interface RuleParam {
+  name: string;
+  value: number;
+  default: number;
+}
+
+export interface RuleLevelStep {
+  min?: number;
+  max?: number;
+  level: Level;
+}
+
+export interface RuleLevels {
+  attr: string;
+  steps: RuleLevelStep[];
+  otherwise: Level | '';
 }
 
 export interface RulesResponse {
@@ -265,7 +289,7 @@ export function useSetRules() {
 
       if (beforeRules) {
         const nextItems = beforeRules.items.map(item =>
-          idSet.has(item.id) && !item.covered_by ? { ...item, enabled } : item,
+          idSet.has(item.id) && !item.covered_by && !(enabled && item.site_disabled) ? { ...item, enabled } : item,
         );
         client.setQueryData<RulesResponse>(rulesKey, { ...beforeRules, items: nextItems });
         if (beforeOverview) {

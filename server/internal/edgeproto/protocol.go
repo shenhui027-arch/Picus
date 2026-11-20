@@ -53,7 +53,7 @@ var BaselineFeatures = []string{FeatureTopology, FeatureSNMP, FeatureKube, Featu
 
 // Features is every feature of this build: the baseline and the ones added since. A negotiating
 // Edge names the ones it implements in its hello.
-var Features = append(append([]string{}, BaselineFeatures...), FeatureSecurity, FeatureSkillTool)
+var Features = append(append([]string{}, BaselineFeatures...), FeatureSecurity, FeatureSkillTool, FeatureSecurityParams)
 
 // FeatureOf maps each request method and each stream-opening frame type to its feature. "ping"
 // belongs to none: every Edge answers it. A method or stream type missing here cannot be sent.

@@ -1,0 +1,9 @@
+id: risky_service_exposed
+category: security
+kind: detect
+source: network
+requires: [linux]
+cost_ms: 100
+level: medium
+samples:
+  - {expect: medium}

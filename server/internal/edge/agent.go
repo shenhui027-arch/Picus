@@ -468,11 +468,11 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 }
 
 // helloFeatures are the features whose every method is in methods; the terminal and file streams
-// are built into every Edge.
+// are built into every Edge. security.params has no method: it refines security.scan.
 func helloFeatures(methods map[string]Method) []string {
 	var features []string
 	for _, feature := range edgeproto.Features {
-		implemented := true
+		implemented := feature != edgeproto.FeatureSecurityParams || methods[edgeproto.MethodSecurityScan] != nil
 		for method, group := range edgeproto.FeatureOf {
 			stream := method == edgeproto.TypeTermOpen || method == edgeproto.TypeFileOpen
 			if group == feature && !stream && methods[method] == nil {

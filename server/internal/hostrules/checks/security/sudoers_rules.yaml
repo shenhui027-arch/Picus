@@ -1,0 +1,9 @@
+id: sudoers_rules
+category: security
+kind: inventory
+source: file
+requires: [linux]
+cost_ms: 100
+level: high
+samples:
+  - {expect: high}

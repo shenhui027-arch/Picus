@@ -1,0 +1,21 @@
+id: ssh_bruteforce
+category: security
+kind: detect
+source: log
+requires: [linux, auth_log]
+cost_ms: 800
+level: medium
+params:
+  failed_min: {value: 5, range: [1, 10000]}
+levels:
+  attr: failed
+  steps:
+    - {min: 100, level: high}
+    - {min: 20, level: medium}
+samples:
+  - {attrs: {failed: "150"}, expect: high}
+  - {attrs: {failed: "100"}, expect: high}
+  - {attrs: {failed: "99"}, expect: medium}
+  - {attrs: {failed: "20"}, expect: medium}
+  - {attrs: {failed: "19"}, expect: none}
+  - {attrs: {failed: ""}, expect: none}
