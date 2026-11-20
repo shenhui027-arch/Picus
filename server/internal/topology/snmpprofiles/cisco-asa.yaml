@@ -1,0 +1,11 @@
+# 思科 ASA 防火墙。
+name: cisco-asa
+extends: cisco
+match:
+  sys_descr: [asa, adaptive security appliance]
+device:
+  subtypes:
+    - {subtype: firewall, sys_descr: [asa, adaptive security appliance]}
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.9.1.2114, sys_descr: "Cisco Adaptive Security Appliance Version 9.16(4)", want: cisco-asa}
+  - {sys_descr: "Cisco ASA 5516-X", want: cisco-asa}

@@ -28,8 +28,9 @@ func DefaultMethods() map[string]Method {
 		edgeproto.MethodTopologyObserve: func(ctx context.Context, _ json.RawMessage) (any, error) {
 			return collectTopology(ctx, ContainerConfig{}, nil), nil
 		},
-		edgeproto.MethodSNMPProbe: snmpProbe,
-		edgeproto.MethodSNMPWalk:  snmpWalk,
+		edgeproto.MethodSNMPProbe:       snmpProbe,
+		edgeproto.MethodSNMPWalk:        snmpWalk,
+		edgeproto.MethodSNMPWalkProfile: snmpWalkProfile,
 		// security.scan reads fixed places only: the server chooses which checks, nothing else.
 		edgeproto.MethodSecurityScan: securityScan,
 	}
@@ -68,6 +69,20 @@ func snmpWalk(ctx context.Context, raw json.RawMessage) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, walkDeadline)
 	defer cancel()
 	dev, err := snmp.Walk(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("SNMP 读取失败：%w", err)
+	}
+	return dev, nil
+}
+
+func snmpWalkProfile(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p edgeproto.SNMPWalkProfileParams
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, walkDeadline)
+	defer cancel()
+	dev, err := snmp.WalkProfile(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("SNMP 读取失败：%w", err)
 	}

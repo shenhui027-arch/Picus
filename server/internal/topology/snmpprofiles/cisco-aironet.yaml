@@ -1,0 +1,10 @@
+# 思科 Aironet 无线接入点。
+name: cisco-aironet
+extends: cisco
+match:
+  sys_descr: [aironet]
+device:
+  subtypes:
+    - {subtype: ap, sys_descr: [aironet]}
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.9.1.2240, sys_descr: "Cisco Aironet 2800 Series", want: cisco-aironet}

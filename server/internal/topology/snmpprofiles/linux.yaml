@@ -1,0 +1,9 @@
+# Linux 主机。net-snmp 的企业号 8072 不只用在 Linux 上，不按它匹配。
+name: linux
+match:
+  sys_descr: [linux]
+device:
+  kind: host
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.8072.3.2.10, sys_descr: "Linux files-01 6.1.0-18-amd64 #1 SMP", want: linux}
+  - {sys_descr: "Debian GNU/Linux 12", want: linux}

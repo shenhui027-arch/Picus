@@ -1,0 +1,11 @@
+# Palo Alto Networks（企业号 25461）。
+name: paloalto
+match:
+  sys_object_id: [1.3.6.1.4.1.25461]
+  sys_descr: [palo alto, pan-os]
+device:
+  kind: network
+  subtypes:
+    - {subtype: firewall, sys_descr: [palo alto, pan-os]}
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.25461.2.3.18, sys_descr: "Palo Alto Networks PA-3220 series firewall", want: paloalto}

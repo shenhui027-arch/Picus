@@ -1,0 +1,9 @@
+# 瞻博（Juniper Networks，企业号 2636）。
+name: juniper
+match:
+  sys_object_id: [1.3.6.1.4.1.2636]
+  sys_descr: [juniper, junos]
+device:
+  kind: network
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.2636.1.1.1.2.31, sys_descr: "Juniper Networks, Inc. ex4300-48t Ethernet Switch, kernel JUNOS 21.4R3", want: juniper}

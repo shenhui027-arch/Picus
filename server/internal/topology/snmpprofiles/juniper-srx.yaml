@@ -1,0 +1,10 @@
+# 瞻博 SRX 防火墙。
+name: juniper-srx
+extends: juniper
+match:
+  sys_descr: [srx]
+device:
+  subtypes:
+    - {subtype: firewall, sys_descr: [srx]}
+samples:
+  - {sys_descr: "Juniper Networks, Inc. srx 345 internet router", want: juniper-srx}

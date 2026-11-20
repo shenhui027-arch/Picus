@@ -1,0 +1,9 @@
+# MikroTik（企业号 14988）。
+name: mikrotik
+match:
+  sys_object_id: [1.3.6.1.4.1.14988]
+  sys_descr: [mikrotik, routeros]
+device:
+  kind: network
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.14988.1, sys_descr: "RouterOS CCR2004", want: mikrotik}

@@ -1,0 +1,9 @@
+# Extreme Networks（企业号 1916）。
+name: extreme
+match:
+  sys_object_id: [1.3.6.1.4.1.1916]
+  sys_descr: [extreme]
+device:
+  kind: network
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.1916.2.1, sys_descr: "Extreme Networks X440-G2", want: extreme}

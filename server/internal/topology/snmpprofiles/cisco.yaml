@@ -1,0 +1,10 @@
+# 思科（ciscoSystems，企业号 9）。CDP 在通用档案里，对所有设备都读。
+name: cisco
+match:
+  sys_object_id: [1.3.6.1.4.1.9]
+  sys_descr: [cisco, nx-os]
+device:
+  kind: network
+samples:
+  - {sys_object_id: 1.3.6.1.4.1.9.1.2494, sys_descr: "Cisco IOS Software, C9300 Software", want: cisco}
+  - {sys_descr: "Cisco NX-OS(tm) n9000", want: cisco}
