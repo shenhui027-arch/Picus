@@ -249,7 +249,7 @@ func (s *Service) reload(ctx context.Context) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.reloadURL, nil)
 	if err != nil {
-		return reloadFailed("地址不合法")
+		return refuse(http.StatusBadGateway, "reload_url_invalid", "Prometheus 没能加载新的规则：地址不合法", nil)
 	}
 	if source := s.source("Prometheus"); source.AuthHeader != "" {
 		if base, err := url.Parse(source.URL); err == nil && base.Host == req.URL.Host {
@@ -276,11 +276,7 @@ func (s *Service) reload(ctx context.Context) error {
 func (s *Service) confirmLoaded(ctx context.Context, want int) error {
 	groups, err := s.rules.AlertRules(ctx)
 	if err != nil {
-		detail := "读不到已加载的规则"
-		if failure, ok := telemetry.FailureOf(err); ok && failure.Message != "" {
-			detail = failure.Message
-		}
-		return reloadFailed(detail)
+		return rulesUnreadable(err)
 	}
 	got := 0
 	for _, g := range groups {
@@ -299,6 +295,28 @@ func (s *Service) confirmLoaded(ctx context.Context, want int) error {
 	return nil
 }
 
+// rulesUnreadable reports that the rules Prometheus loaded could not be read back after a reload. The
+// store's own failure is passed on as its code and params, so the console words it; the text is the fallback.
+func rulesUnreadable(err error) error {
+	message := "读不到已加载的规则"
+	detail := err.Error()
+	params := map[string]any{}
+	if failure, ok := telemetry.FailureOf(err); ok {
+		if failure.Message != "" {
+			message = failure.Message
+		}
+		if failure.Code != "" {
+			detail = failure.Message
+			params["cause_code"] = failure.Code
+			if failure.Params != nil {
+				params["cause_params"] = failure.Params
+			}
+		}
+	}
+	params["detail"] = textutil.ClipRunes(detail, 300)
+	return refuse(http.StatusBadGateway, "rules_unreadable", "Prometheus 没能加载新的规则："+textutil.ClipRunes(message, 300), params)
+}
+
 func reloadFailed(detail string) error {
 	detail = textutil.ClipRunes(detail, 300)
 	return refuse(http.StatusBadGateway, "reload_failed", "Prometheus 没能加载新的规则："+detail, map[string]any{"detail": detail})
@@ -313,4 +331,36 @@ func reloadUnreachable(err error) error {
 		return refuse(http.StatusBadGateway, "reload_timeout", fmt.Sprintf("Prometheus 没能加载新的规则：%d 秒内没有响应", secs), map[string]any{"seconds": secs})
 	}
 	return refuse(http.StatusBadGateway, "reload_unreachable", "Prometheus 没能加载新的规则：连不上 Prometheus（"+telemetry.ConnectionPhrase(cause)+"）", map[string]any{"reason": cause})
+}
+
+// ErrorCodes returns the rule errors the console needs to translate.
+func ErrorCodes() []string {
+	return []string{
+		"annotation_too_long",
+		"expr_invalid",
+		"expr_required",
+		"expr_too_long",
+		"for_invalid",
+		"label_invalid",
+		"label_value_too_long",
+		"name_conflict",
+		"name_invalid",
+		"name_required",
+		"name_taken",
+		"not_found",
+		"not_loaded",
+		"readonly",
+		"reload_failed",
+		"reload_timeout",
+		"reload_unreachable",
+		"reload_url_invalid",
+		"restore_failed",
+		"restore_reload_failed",
+		"rule_invalid",
+		"rules_unreadable",
+		"severity_invalid",
+		"too_many_labels",
+		"too_many_rules",
+		"write_failed",
+	}
 }

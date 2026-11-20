@@ -206,6 +206,8 @@
     "reload_failed": "规则没有生效，已回到上一份：{{detail}}",
     "reload_timeout": "规则没有生效，已回到上一份：Prometheus {{seconds}} 秒内没有响应",
     "reload_unreachable": "规则没有生效，已回到上一份：连不上 Prometheus（$t(errors:connection.{{reason}})）",
+    "reload_url_invalid": "规则没有生效，已回到上一份：Prometheus 的重载地址不合法",
+    "rules_unreadable": "规则没有生效，已回到上一份：读不到 Prometheus 已加载的规则（{{detail}}）",
     "name_conflict": "与内置规则同名，请换一个名称",
     "not_loaded": "Prometheus 已重载，但没有加载平台写入的规则文件（应有 {{expected}} 条，实际 {{loaded}} 条）；请检查它的 rule_files 是否包含规则目录",
     "restore_failed": "规则没有保存（{{detail}}）。没能把规则文件恢复成上一份，它与已保存的规则不一致",

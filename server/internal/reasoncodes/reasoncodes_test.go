@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"picus/internal/alertrules"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
 	"picus/internal/telemetry"
@@ -38,6 +39,7 @@ func codes() map[string]map[string][]string {
 	}
 	return map[string]map[string][]string{
 		"errors": {
+			"alertrules": alertrules.ErrorCodes(),
 			"connection": telemetry.ConnectionCauses(),
 		},
 		"incidents": {
