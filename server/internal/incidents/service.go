@@ -102,7 +102,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 				if alert.EndsAt.After(recoveredAt) {
 					recoveredAt = alert.EndsAt
 				}
-				if err := addTimeline(ctx, tx, inc.ID, "alert", "", alert.name()+TimelineRecoveredSuffix); err != nil {
+				if err := addTimeline(ctx, tx, inc.ID, "alert", "", TimelineAlertRecovered, map[string]any{"alert": alert.name()}, ""); err != nil {
 					return err
 				}
 			}
@@ -129,7 +129,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			if err := upsertFiringAlert(ctx, tx, id, alert); err != nil {
 				return err
 			}
-			if err := addTimeline(ctx, tx, id, "alert", "", alert.firedText()+"，事件创建"); err != nil {
+			if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertCreated, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
 				return err
 			}
 			inc = Incident{ID: id, Status: StatusFiring}
@@ -161,11 +161,11 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 		if err := countFiring(ctx, tx, inc.ID, alert.severity(), payload.title(group, alert), payload.description(group, alert)); err != nil {
 			return err
 		}
-		if err := addTimeline(ctx, tx, inc.ID, "alert", "", alert.firedText()); err != nil {
+		if err := addTimeline(ctx, tx, inc.ID, "alert", "", TimelineAlertFired, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
 			return err
 		}
 		if inc.Status == StatusResolved {
-			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineReopened); err != nil {
+			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineReopened, nil, ""); err != nil {
 				return err
 			}
 			if err := startEpisode(ctx, tx, inc.ID, alert.startedAt(time.Now())); err != nil {
@@ -207,7 +207,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			if err := s.startCycleResolution(ctx, tx, inc.ID, false); err != nil {
 				return err
 			}
-			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineAutoResolved); err != nil {
+			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineAutoResolved, nil, ""); err != nil {
 				return err
 			}
 			if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
@@ -249,14 +249,15 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				return errNotFound
 			}
 		}
-		var text string
+		var code string
+		var params map[string]any
 		var changes []Change
 		switch action {
 		case "acknowledge":
 			if inc.Status == StatusClosed {
 				return conflictError{"closed_cannot_acknowledge", "事件已关闭，不能认领"}
 			}
-			text = TimelineAcknowledged
+			code = TimelineAcknowledged
 			switch inc.Assignee {
 			case "":
 			case user.Username:
@@ -271,7 +272,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				if !takeover {
 					return conflictError{"assigned_to_other", "事件已由 " + previous + " 认领，要接手请确认"}
 				}
-				text = "从 " + previous + " " + TimelineTakenOver
+				code, params = TimelineTakenOver, map[string]any{"previous": previous}
 				audit = "incident.takeover"
 			}
 			status := inc.Status
@@ -297,7 +298,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := s.startCycleResolution(ctx, tx, id, false); err != nil {
 				return err
 			}
-			text = TimelineMarkedResolved
+			code = TimelineMarkedResolved
 		case "close":
 			if inc.Status == StatusClosed {
 				return conflictError{"already_closed", "事件已经关闭"}
@@ -311,14 +312,11 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := closeCycle(ctx, tx, id); err != nil {
 				return err
 			}
-			text = TimelineClosed
+			code = TimelineClosed
 		default:
 			return fmt.Errorf("unknown action %q", action)
 		}
-		if note != "" {
-			text += "：" + note
-		}
-		if err := addTimeline(ctx, tx, id, "human", actor, text); err != nil {
+		if err := addTimeline(ctx, tx, id, "human", actor, code, params, note); err != nil {
 			return err
 		}
 		if err := auth.AuditIn(ctx, tx, user.Username, audit, fmt.Sprintf("incident:%d", id)); err != nil {

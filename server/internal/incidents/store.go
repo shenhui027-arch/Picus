@@ -93,11 +93,18 @@ func listIncidents(ctx context.Context, q db, f listFilter) ([]Incident, int, er
 
 func listTimeline(ctx context.Context, q db, incidentID int64) ([]TimelineEntry, error) {
 	rows, err := q.Query(ctx,
-		`SELECT id, at, kind, actor, text FROM incident_timeline WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
+		`SELECT id, at, kind, actor, code, params, text FROM incident_timeline WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
 	if err != nil {
 		return nil, fmt.Errorf("list timeline: %w", err)
 	}
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[TimelineEntry])
+	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (TimelineEntry, error) {
+		var e TimelineEntry
+		err := row.Scan(&e.ID, &e.At, &e.Kind, &e.Actor, &e.Code, &e.Params, &e.Text)
+		if len(e.Params) == 0 {
+			e.Params = nil
+		}
+		return e, err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list timeline: %w", err)
 	}
@@ -107,9 +114,14 @@ func listTimeline(ctx context.Context, q db, incidentID int64) ([]TimelineEntry,
 	return entries, nil
 }
 
-func addTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, text string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO incident_timeline (incident_id, kind, actor, text) VALUES ($1, $2, $3, $4)`,
-		incidentID, kind, actor, text)
+// addTimeline writes a line the platform words: code is one of the Timeline* constants, params its
+// parameters (nil for none), text what a person or monitoring wrote with it ("" for nothing).
+func addTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, code string, params map[string]any, text string) error {
+	if params == nil {
+		params = map[string]any{}
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO incident_timeline (incident_id, kind, actor, code, params, text) VALUES ($1, $2, $3, $4, $5, $6)`,
+		incidentID, kind, actor, code, params, text)
 	if err != nil {
 		return fmt.Errorf("add timeline entry: %w", err)
 	}

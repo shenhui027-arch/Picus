@@ -146,14 +146,6 @@ func (p webhookPayload) labels(g alertGroup) map[string]string {
 	return p.CommonLabels
 }
 
-// firedText is the timeline line for an alert that starts firing.
-func (a webhookAlert) firedText() string {
-	if summary := a.Annotations["summary"]; summary != "" {
-		return a.name() + " 触发：" + summary
-	}
-	return a.name() + " 触发"
-}
-
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if v != "" {

@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import type { Coded } from '../../lib/coded';
 
 export type Severity = 'P1' | 'P2' | 'P3' | 'P4';
 export type IncidentStatus = 'firing' | 'acknowledged' | 'resolved' | 'closed';
@@ -93,7 +94,10 @@ export interface IncidentGroup {
   log?: GroupLog[];
 }
 
-export interface TimelineEntry {
+/** One line of an incident's history. A line the platform wrote has a code and its params, which the
+ * console words (detail.timeline.code); text is then only what a person or monitoring wrote with it.
+ * A line without a code (older, or worded by another module) is its text. */
+export interface TimelineEntry extends Partial<Coded> {
   id: number;
   at: string;
   kind: 'alert' | 'human' | 'system' | 'ai';

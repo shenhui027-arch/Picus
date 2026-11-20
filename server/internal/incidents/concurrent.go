@@ -329,7 +329,7 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 		if err := s.leftBehind(ctx, tx, f, self.GroupID, incidentID, "", nil); err != nil {
 			return err
 		}
-		if err := addTimeline(ctx, tx, incidentID, "ai", "", fmt.Sprintf("调查报告 #%d 判断它与故障组 #%d 相关，已并入（可移出）", reportID, groupID)); err != nil {
+		if err := addTimeline(ctx, tx, incidentID, "ai", "", TimelineGroupAttached, map[string]any{"report": reportID, "group": groupID}, ""); err != nil {
 			return err
 		}
 		attached = true

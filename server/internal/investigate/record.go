@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -114,29 +113,30 @@ func AsOf(inc incidents.Incident, timeline []incidents.TimelineEntry, at time.Ti
 		when := e.At
 		switch e.Kind {
 		case "alert":
-			if strings.HasSuffix(e.Text, incidents.TimelineRecoveredSuffix) {
+			if e.Code == incidents.TimelineAlertRecovered {
 				firing = max(firing-1, 0)
 			} else {
 				fired++
 				firing++
 			}
 		case "system":
-			switch e.Text {
+			switch e.Code {
 			case incidents.TimelineReopened:
 				status, resolved = incidents.StatusFiring, nil
 			case incidents.TimelineAutoResolved:
 				status, resolved, firing = incidents.StatusResolved, &when, 0
 			}
 		case "human":
-			action, _, _ := strings.Cut(e.Text, "：")
-			switch {
-			case action == incidents.TimelineAcknowledged || strings.HasSuffix(action, incidents.TimelineTakenOver):
+			switch e.Code {
+			case incidents.TimelineAcknowledged, incidents.TimelineTakenOver:
 				if status == incidents.StatusFiring {
 					status = incidents.StatusAcknowledged
 				}
-			case action == incidents.TimelineMarkedResolved && status != incidents.StatusClosed:
-				status, resolved = incidents.StatusResolved, &when
-			case action == incidents.TimelineClosed:
+			case incidents.TimelineMarkedResolved:
+				if status != incidents.StatusClosed {
+					status, resolved = incidents.StatusResolved, &when
+				}
+			case incidents.TimelineClosed:
 				status, closed = incidents.StatusClosed, &when
 			}
 		}

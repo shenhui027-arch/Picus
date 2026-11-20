@@ -1,0 +1,27 @@
+import i18next from 'i18next';
+import { beforeAll, describe, expect, it } from 'vitest';
+import en from '../../locales/en/incidents.json?raw';
+import zh from '../../locales/zh-CN/incidents.json?raw';
+import type { TimelineEntry } from './api';
+import { timelineLine } from './timeline';
+
+const i18n = i18next.createInstance();
+beforeAll(() => i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { incidents: JSON.parse(zh) }, en: { incidents: JSON.parse(en) } }, interpolation: { escapeValue: false } }));
+
+const entry = (fields: Partial<TimelineEntry>): TimelineEntry => ({ id: 1, at: '2026-11-20T00:00:00Z', kind: 'system', actor: '', text: '', ...fields });
+
+describe('timelineLine', () => {
+  it('words a coded line and adds what was written with it', () => {
+    const t = i18n.getFixedT('zh-CN', 'incidents');
+    expect(timelineLine(entry({ kind: 'alert', code: 'alert_fired_created', params: { alert: 'TargetDown' }, text: '目标宕机' }), t)).toBe('TargetDown 触发，事件创建：目标宕机');
+    expect(timelineLine(entry({ kind: 'human', code: 'taken_over', params: { previous: 'alice' } }), t)).toBe('从 alice 接手了事件');
+    expect(timelineLine(entry({ kind: 'ai', code: 'group_attached', params: { report: 31, group: 4 } }), i18n.getFixedT('en', 'incidents')))
+      .toBe('Investigation report #31 judged it related to fault group #4 and added it (can be taken out)');
+  });
+
+  it('shows a line without a known code as its text', () => {
+    const t = i18n.getFixedT('en', 'incidents');
+    expect(timelineLine(entry({ text: '告警再次触发，事件重开' }), t)).toBe('告警再次触发，事件重开');
+    expect(timelineLine(entry({ code: 'from_a_newer_server', text: 'as written' }), t)).toBe('as written');
+  });
+});

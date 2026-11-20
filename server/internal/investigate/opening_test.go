@@ -64,12 +64,12 @@ func TestOpeningFollowsTheLatestReopening(t *testing.T) {
 	at := func(h, m int) time.Time { return time.Date(2026, 11, 13, h, m, 0, 0, loc) }
 	inc := incidents.Incident{Service: "order-api", StartedAt: at(10, 0)}
 	timeline := []incidents.TimelineEntry{
-		{Kind: "alert", At: at(10, 0), Text: "ServiceHighErrorRate 触发，事件创建"},
-		{Kind: "system", At: at(10, 5), Text: "全部告警已恢复，事件自动恢复"},
-		{Kind: "system", At: at(11, 0), Text: incidents.TimelineReopened},
-		{Kind: "system", At: at(11, 10), Text: "全部告警已恢复，事件自动恢复"},
-		{Kind: "system", At: at(12, 0), Text: incidents.TimelineReopened},
-		{Kind: "human", At: at(12, 30), Text: incidents.TimelineReopened}, // a person's note, not the platform's line
+		{Kind: "alert", At: at(10, 0), Code: incidents.TimelineAlertCreated, Params: map[string]any{"alert": "ServiceHighErrorRate"}},
+		{Kind: "system", At: at(10, 5), Code: incidents.TimelineAutoResolved},
+		{Kind: "system", At: at(11, 0), Code: incidents.TimelineReopened},
+		{Kind: "system", At: at(11, 10), Code: incidents.TimelineAutoResolved},
+		{Kind: "system", At: at(12, 0), Code: incidents.TimelineReopened},
+		{Kind: "human", At: at(12, 30), Text: "告警再次触发，事件重开"}, // a person's note, not the platform's line
 	}
 	if got := anchor(inc, timeline); !got.Equal(at(12, 0)) {
 		t.Fatalf("anchor = %v", got)

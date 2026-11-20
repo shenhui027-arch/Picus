@@ -270,7 +270,7 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 	timeline := make([]TimelineItem, 0, len(entries))
 	// The history comes newest first; a postmortem reads oldest first.
 	for _, e := range slices.Backward(entries) {
-		text := strings.TrimSpace(e.Text)
+		text := strings.TrimSpace(e.Line())
 		if text == "" {
 			continue
 		}

@@ -38,7 +38,8 @@ type NewIncident struct {
 }
 
 // Open creates the incident and its alert cycle inside tx and runs the change hooks. When an incident with
-// the same group key is still open, that one is returned instead and TimelineText is added to its timeline.
+// the same group key is still open, that one is returned instead. Either way the timeline gets TimelineText
+// if the caller supplied it, or a TimelineCreated entry otherwise.
 func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident, error) {
 	// The caller already holds a connection: leave topology relations unknown.
 	f := fuser{cfg: s.fusion}
@@ -46,13 +47,16 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, in.GroupKey); err != nil {
 		return Incident{}, fmt.Errorf("lock group key: %w", err)
 	}
-	text := firstNonEmpty(in.TimelineText, "事件创建")
+	var code string
+	if in.TimelineText == "" {
+		code = TimelineCreated
+	}
 	inc, found, err := lockOpenIncident(ctx, tx, in.GroupKey)
 	if err != nil {
 		return Incident{}, err
 	}
 	if found {
-		if err := addTimeline(ctx, tx, inc.ID, "system", "", text); err != nil {
+		if err := addTimeline(ctx, tx, inc.ID, "system", "", code, nil, in.TimelineText); err != nil {
 			return Incident{}, err
 		}
 		return inc, nil
@@ -64,7 +68,7 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if err != nil {
 		return Incident{}, err
 	}
-	if err := addTimeline(ctx, tx, id, "system", "", text); err != nil {
+	if err := addTimeline(ctx, tx, id, "system", "", code, nil, in.TimelineText); err != nil {
 		return Incident{}, err
 	}
 	if err := s.fuse(ctx, tx, f, id, false); err != nil {
@@ -102,7 +106,7 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text s
 	if err := s.startCycleResolution(ctx, tx, id, quiet); err != nil {
 		return err
 	}
-	if err := addTimeline(ctx, tx, id, "system", "", text); err != nil {
+	if err := addTimeline(ctx, tx, id, "system", "", "", nil, text); err != nil {
 		return err
 	}
 	inc, err = getIncident(ctx, tx, id)

@@ -116,7 +116,7 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 			if e.Actor != "" {
 				who += " " + e.Actor
 			}
-			fmt.Fprintf(&b, "  %s [%s] %s\n", at(e.At), who, clip(e.Text, maxTimelineText))
+			fmt.Fprintf(&b, "  %s [%s] %s\n", at(e.At), who, clip(e.Line(), maxTimelineText))
 		}
 	}
 	// Alerts carry what monitoring wrote (descriptions, labels), which may hold a credential: masked
@@ -142,7 +142,7 @@ const (
 func anchor(inc incidents.Incident, timeline []incidents.TimelineEntry) time.Time {
 	at := inc.StartedAt
 	for _, entry := range timeline {
-		if entry.Kind == "system" && entry.Text == incidents.TimelineReopened && entry.At.After(at) {
+		if entry.Kind == "system" && entry.Code == incidents.TimelineReopened && entry.At.After(at) {
 			at = entry.At
 		}
 	}

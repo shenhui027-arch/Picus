@@ -293,7 +293,7 @@ func TestWebhookMergesAlertsOfAGroup(t *testing.T) {
 	if inc.Labels == nil {
 		t.Fatal("labels is nil")
 	}
-	if tl := e.timeline(inc.ID); len(tl) != 1 || tl[0].Kind != "alert" || tl[0].Text != "TargetDown 触发：TargetDown 摘要，事件创建" {
+	if tl := e.timeline(inc.ID); len(tl) != 1 || tl[0].Kind != "alert" || tl[0].Code != TimelineAlertCreated || tl[0].Text != "TargetDown 摘要" || tl[0].Line() != "TargetDown 触发：TargetDown 摘要，事件创建" {
 		t.Fatalf("timeline: %+v", tl)
 	}
 
@@ -343,7 +343,7 @@ func TestAlertsRecoveringResolveAndReopen(t *testing.T) {
 	if got := e.changes.kinds(); !equalKinds(got, ChangeCreated, ChangeResolved) || e.changes.last().Incident.Status != StatusResolved {
 		t.Fatalf("changes: %v", got)
 	}
-	if tl := e.timeline(inc.ID); tl[0].Kind != "system" || tl[0].Text != "全部告警已恢复，事件自动恢复" || tl[1].Text != "CPU 恢复" {
+	if tl := e.timeline(inc.ID); tl[0].Kind != "system" || tl[0].Code != TimelineAutoResolved || tl[0].Line() != "全部告警已恢复，事件自动恢复" || tl[1].Line() != "CPU 恢复" {
 		t.Fatalf("timeline: %+v", tl)
 	}
 
@@ -363,7 +363,7 @@ func TestAlertsRecoveringResolveAndReopen(t *testing.T) {
 	if got := e.changes.kinds(); !equalKinds(got, ChangeCreated, ChangeResolved, ChangeReopened) || last.Incident.Status != StatusFiring {
 		t.Fatalf("changes: %v %+v", got, last)
 	}
-	if tl := e.timeline(inc.ID); tl[0].Text != "告警再次触发，事件重开" {
+	if tl := e.timeline(inc.ID); tl[0].Code != TimelineReopened || tl[0].Line() != "告警再次触发，事件重开" {
 		t.Fatalf("timeline: %+v", tl)
 	}
 }
@@ -488,7 +488,7 @@ func TestActions(t *testing.T) {
 	if detail.Incident.Status != StatusAcknowledged || detail.Incident.Assignee != "ops" || detail.Incident.AssigneeName != "显示-ops" {
 		t.Fatalf("acknowledged: %+v", detail.Incident)
 	}
-	if tl := detail.Timeline[0]; tl.Kind != "human" || tl.Actor != "显示-ops" || tl.Text != "认领了事件：我来看" {
+	if tl := detail.Timeline[0]; tl.Kind != "human" || tl.Actor != "显示-ops" || tl.Code != TimelineAcknowledged || tl.Text != "我来看" || tl.Line() != "认领了事件：我来看" {
 		t.Fatalf("timeline: %+v", tl)
 	}
 
@@ -568,7 +568,7 @@ func TestAcknowledgeTakeover(t *testing.T) {
 	if code != 200 || d.Incident.Assignee != "bob" || d.Incident.AssigneeName != "显示-bob" || d.Incident.Status != StatusAcknowledged {
 		t.Fatalf("takeover: %d %s", code, body)
 	}
-	if tl := d.Timeline[0]; tl.Actor != "显示-bob" || tl.Text != "从 显示-alice 接手了事件：我来" {
+	if tl := d.Timeline[0]; tl.Actor != "显示-bob" || tl.Code != TimelineTakenOver || tl.Line() != "从 显示-alice 接手了事件：我来" {
 		t.Fatalf("takeover timeline: %+v", tl)
 	}
 	var takeovers int
@@ -586,7 +586,7 @@ func TestAcknowledgeTakeover(t *testing.T) {
 	if inc := e.only(); inc.Status != StatusFiring || inc.Assignee != "bob" {
 		t.Fatalf("reopened: %+v", inc)
 	}
-	if code, d, body := ack(`{}`, bob); code != 200 || d.Incident.Status != StatusAcknowledged || d.Timeline[0].Text != "认领了事件" {
+	if code, d, body := ack(`{}`, bob); code != 200 || d.Incident.Status != StatusAcknowledged || d.Timeline[0].Line() != "认领了事件" {
 		t.Fatalf("acknowledge reopened: %d %s", code, body)
 	}
 }
@@ -758,7 +758,7 @@ func TestListAndDetail(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || rec.Code != 200 {
 		t.Fatalf("detail: %d %s", rec.Code, rec.Body)
 	}
-	if detail.Incident.Status != StatusClosed || detail.Incident.ClosedAt == nil || len(detail.Timeline) != 2 || detail.Timeline[0].Text != "关闭了事件" {
+	if detail.Incident.Status != StatusClosed || detail.Incident.ClosedAt == nil || len(detail.Timeline) != 2 || detail.Timeline[0].Line() != "关闭了事件" {
 		t.Fatalf("detail: %+v", detail)
 	}
 	for _, path := range []string{"/api/v1/incidents/999", "/api/v1/incidents/abc"} {
