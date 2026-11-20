@@ -49,6 +49,10 @@ type TopologyView interface {
 	// name without namespace, and scope the alert's. None when the object is
 	// not in the topology or its kind is not located (a pod): its relations are then unknown.
 	Locate(kind, name string, scope Scope) []int64
+	// Component finds the middleware instance of a component running on one of the hosts,
+	// directly or in a container. The alert instance label can tell several apart.
+	// It returns none when the instance is missing or ambiguous.
+	Component(hosts []int64, component, instance string) []int64
 	// Link is the closest relation between any node of a and any node of b within maxHops.
 	Link(a, b []int64, maxHops int) Link
 	// Entry finds the closest entry service (one users or a traffic source call directly) that is one
@@ -87,8 +91,10 @@ type fusionItem struct {
 	EndedAt   *time.Time // nil while the episode is ongoing
 	Flap      Flapping
 
-	nodes  []int64 // in the topology; nil: not found there
-	onHost bool    // located at a host node
+	nodes     []int64 // in the topology; nil: not found there
+	onHost    bool    // currently located at a host node
+	hostNamed bool    // first located at a host, before looking for a component
+	placed    bool    // placement was resolved for this view
 }
 
 // derive fills in what follows from the incident's object and labels.
@@ -198,9 +204,10 @@ func (f fuser) hostFault(it *fusionItem) bool {
 }
 
 // hostTieOnly reports weak topology evidence between a host and a separate object or between
-// separate objects that meet on a host. Alerts at two host nodes keep their existing scoring.
+// separate objects that meet on a host. Two alerts placed by their hosts keep their existing
+// scoring after refinement to component instances.
 func (f fuser) hostTieOnly(a, b *fusionItem, link Link) bool {
-	if a.onHost && b.onHost {
+	if a.hostNamed && b.hostNamed {
 		return false
 	}
 	hostTie := a.onHost != b.onHost && link.Kind != LinkSameNode ||
@@ -264,8 +271,9 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	if sameService(a.Service, b.Service) && !scopeConflict(a.Labels, b.Labels) {
 		objectless := a.Object.Kind == "" && len(objectParts(a.Labels)) == 0 ||
 			b.Object.Kind == "" && len(objectParts(b.Labels)) == 0
-		serviceAndHost := a.onHost != b.onHost &&
-			(!a.onHost && a.Object.Kind == ObjectService || !b.onHost && b.Object.Kind == ObjectService)
+		// A service can still match its component after the host placement is refined.
+		serviceAndHost := a.hostNamed != b.hostNamed &&
+			(!a.hostNamed && a.Object.Kind == ObjectService || !b.hostNamed && b.Object.Kind == ObjectService)
 		if objectless || serviceAndHost && !a.conflict(b) {
 			consider(weigh(w.SameService), Reason{Code: "same_service"})
 		}

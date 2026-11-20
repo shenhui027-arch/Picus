@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -168,14 +169,17 @@ func (s *Service) fuser(ctx context.Context) fuser {
 	return f
 }
 
-// locate finds each item's object in the topology. An object the topology does not know is placed by
-// the next object its labels name: a component's alert (service: mysql) by the host or instance its
-// target names.
+// locate finds each item's object in the topology, falling back to the next object its labels name.
+// For an alert placed by its host, a known middleware instance gives a more specific location.
 func (f fuser) locate(items []*fusionItem) {
 	if f.view == nil {
 		return
 	}
 	for _, it := range items {
+		if it.placed {
+			continue
+		}
+		it.placed = true
 		if it.nodes == nil && it.Object.Kind != "" {
 			scope := scopeOf(it.Labels)
 			it.nodes = f.view.Locate(it.Object.Kind, bareName(it.Object, it.Labels), scope)
@@ -190,6 +194,12 @@ func (f fuser) locate(items []*fusionItem) {
 		}
 		// Linking a node to itself returns same_node with the node's kind.
 		it.onHost = len(it.nodes) > 0 && f.view.Link(it.nodes, it.nodes, 0).NodeKind == ObjectHost
+		it.hostNamed = it.onHost
+		if it.onHost && strings.TrimSpace(it.Service) != "" && !f.hostFault(it) {
+			if nodes := f.view.Component(it.nodes, it.Service, it.Labels["instance"]); len(nodes) == 1 {
+				it.nodes, it.onHost = nodes, false
+			}
+		}
 	}
 }
 

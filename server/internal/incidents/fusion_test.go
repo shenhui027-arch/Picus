@@ -21,9 +21,10 @@ import (
 // fakeTopology knows nodes by name and the links between them, listed one way and read both ways,
 // and which of them are entry services.
 type fakeTopology struct {
-	links   map[[2]string]Link
-	entries map[string]bool
-	kinds   map[string]string
+	links      map[[2]string]Link
+	entries    map[string]bool
+	kinds      map[string]string
+	components map[[2]string]string
 }
 
 func (f *fakeTopology) FusionView(context.Context) (TopologyView, error) { return f, nil }
@@ -88,6 +89,20 @@ func (f *fakeTopology) Locate(kind, name string, _ Scope) []int64 {
 	return nil
 }
 
+func (f *fakeTopology) Component(hosts []int64, component, _ string) []int64 {
+	component = strings.ToLower(strings.TrimSpace(component))
+	var found []int64
+	for _, h := range hosts {
+		if name := f.components[[2]string{fakeNames[h-1], component}]; name != "" {
+			if found != nil {
+				return nil
+			}
+			found = []int64{nodeID(name)}
+		}
+	}
+	return found
+}
+
 func (f *fakeTopology) Link(a, b []int64, _ int) Link {
 	an, bn := fakeNames[a[0]-1], fakeNames[b[0]-1]
 	if an == bn {
@@ -134,6 +149,14 @@ func (f *fakeTopology) hosts(names ...string) *fakeTopology {
 	for _, name := range names {
 		f.kinds[name] = ObjectHost
 	}
+	return f
+}
+
+func (f *fakeTopology) withComponent(host, component, instance string) *fakeTopology {
+	if f.components == nil {
+		f.components = map[[2]string]string{}
+	}
+	f.components[[2]string{host, strings.ToLower(strings.TrimSpace(component))}] = instance
 	return f
 }
 
@@ -367,6 +390,37 @@ func fusionAlert(id int64, rule string, labels ...string) *fusionItem {
 	}
 	it.derive()
 	return it
+}
+
+func TestHostComponentAlertIsPlacedAtItsInstance(t *testing.T) {
+	topo := topoOf(link(LinkCalls, "web-app", "mysql@node-2")).hosts("node-2").
+		withComponent("node-2", "mysql", "mysql@node-2")
+	f := fuser{cfg: config.Defaults().Fusion, view: topo}
+	locks := fusionAlert(1, "MysqlRowLockWaitsHigh", "host", "node-2", "instance", "192.0.2.2:9104", "job", "mysql")
+	app := fusionAlert(2, "ServiceHighLatency", "service", "web-app")
+	other := fusionAlert(3, "VIPOwnerChanged", "host", "node-2", "job", "keepalived")
+	cpu := fusionAlert(4, "HostHighCpuUsage", "host", "node-2", "job", "mysql")
+	db := fusionAlert(5, "ServiceHighLatency", "service", "mysql")
+	items := []*fusionItem{locks, app, other, cpu, db}
+	f.locate(items)
+	f.locate(items) // Reusing the item must preserve its first placement.
+	if !slices.Equal(locks.nodes, []int64{nodeID("mysql@node-2")}) || locks.onHost || !locks.hostNamed {
+		t.Fatalf("row locks placement: %+v", locks)
+	}
+	if rel := f.pair(app, locks); rel.score < f.cfg.Threshold || len(rel.reasons) == 0 || rel.reasons[0].Code != LinkCalls {
+		t.Fatalf("application and row locks: %+v", rel)
+	}
+	if rel := f.pair(db, locks); rel.score < f.cfg.Threshold || len(rel.reasons) == 0 || rel.reasons[0].Code != "same_service" {
+		t.Fatalf("service and relocated component: %+v", rel)
+	}
+	for _, it := range []*fusionItem{other, cpu} {
+		if !slices.Equal(it.nodes, []int64{nodeID("node-2")}) || !it.onHost || !it.hostNamed {
+			t.Fatalf("host placement: %+v", it)
+		}
+	}
+	if f.hostTieOnly(locks, other, Link{Kind: LinkRunsOn}) {
+		t.Fatal("both alerts were placed by their host before component lookup")
+	}
 }
 
 func TestHostPlacementOnlyScoresForHostFaultsOrTheSameService(t *testing.T) {

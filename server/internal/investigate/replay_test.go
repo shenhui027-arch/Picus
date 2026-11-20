@@ -31,12 +31,13 @@ type replayFixture struct {
 		Alerts []replayAlert `json:"alerts"`
 	} `json:"pushes"`
 	// Topology are the relations fusion relied on in the field, between the objects the alerts name;
-	// Kind "entry" marks an entry service and "host" marks a host node.
+	// Kind "entry" marks an entry service, "host" a host, and "component" a middleware instance on a host.
 	Topology []struct {
-		Kind   string `json:"kind"`
-		From   string `json:"from"`
-		To     string `json:"to"`
-		Toward int    `json:"toward"`
+		Kind    string `json:"kind"`
+		From    string `json:"from"`
+		To      string `json:"to"`
+		Toward  int    `json:"toward"`
+		Subtype string `json:"subtype"`
 	} `json:"topology"`
 	Expect struct {
 		Groups []struct {
@@ -64,7 +65,7 @@ type replayAlert struct {
 }
 
 // replayed are the drills the platform is checked against; a fix adds the drill it makes pass.
-var replayed = []string{"h01", "h02", "h03", "h04", "h05", "f04", "f05", "f06", "f07"}
+var replayed = []string{"h01", "h02", "h03", "h04", "h05", "f04", "f05", "f06", "f06-host", "f07"}
 
 // Each field drill replayed against the platform: its incidents end up in the expected fault groups
 // with the expected primary, the fault is investigated automatically as often as expected, and what
@@ -89,13 +90,20 @@ func TestDrillReplay(t *testing.T) {
 
 func replay(t *testing.T, name string, f replayFixture) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("replay") }))
-	topo := replayTopology{links: map[[2]string]incidents.Link{}, entries: map[string]bool{}, kinds: map[string]string{}}
+	topo := replayTopology{
+		links:      map[[2]string]incidents.Link{},
+		entries:    map[string]bool{},
+		kinds:      map[string]string{},
+		components: map[[2]string]string{},
+	}
 	for _, l := range f.Topology {
 		switch l.Kind {
 		case "entry":
 			topo.entries[l.From] = true
 		case "host":
 			topo.kinds[l.From] = incidents.ObjectHost
+		case "component":
+			topo.components[[2]string{l.From, l.To}] = l.Subtype
 		default:
 			topo.links[[2]string{l.From, l.To}] = incidents.Link{Kind: l.Kind, Hops: 1, Toward: l.Toward, Path: []string{l.From, l.To}}
 		}
@@ -347,9 +355,10 @@ func waitForInvestigations(t *testing.T) {
 // replayTopology knows the objects of a drill by name and the relations between them, listed one way
 // and read both ways, and which of them are entry services; an instance is located at its host.
 type replayTopology struct {
-	links   map[[2]string]incidents.Link
-	entries map[string]bool
-	kinds   map[string]string
+	links      map[[2]string]incidents.Link
+	entries    map[string]bool
+	kinds      map[string]string
+	components map[[2]string]string
 }
 
 func (r replayTopology) FusionView(context.Context) (incidents.TopologyView, error) { return r, nil }
@@ -376,6 +385,10 @@ func (r replayTopology) names() []string {
 	for n := range r.kinds {
 		add(n)
 	}
+	for pair := range r.components {
+		add(pair[0])
+		add(pair[1])
+	}
 	sort.Strings(names)
 	return names
 }
@@ -391,6 +404,20 @@ func (r replayTopology) Locate(kind, name string, _ incidents.Scope) []int64 {
 		return []int64{id}
 	}
 	return nil
+}
+
+func (r replayTopology) Component(hosts []int64, component, _ string) []int64 {
+	component = strings.ToLower(strings.TrimSpace(component))
+	var found []int64
+	for pair, subtype := range r.components {
+		if subtype == component && slices.Contains(hosts, r.node(pair[1])) {
+			if found != nil {
+				return nil
+			}
+			found = []int64{r.node(pair[0])}
+		}
+	}
+	return found
 }
 
 func (r replayTopology) Link(a, b []int64, maxHops int) incidents.Link {
