@@ -358,7 +358,7 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 			              OR (n.kind = 'host' AND (n.key LIKE 'auto:%' OR n.key LIKE 'kube:%')
 			                  AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id)
 			                  AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'kube'))))
-			        OR (n.owner_id IS NOT NULL AND n.kind = 'container'))
+			        OR (n.owner_id IS NOT NULL AND n.kind IN ('container', 'process')))
 			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id
 			       AND s.last_seen_at >= now() - $1::double precision * interval '1 second')`, olderThan.Seconds())
 		if err != nil {

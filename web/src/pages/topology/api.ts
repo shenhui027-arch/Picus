@@ -3,10 +3,11 @@ import { useEffect } from 'react';
 import { api, ApiError } from '../../lib/api';
 
 /** The node kinds the server knows. */
-export type NodeKind = 'application' | 'service' | 'workload' | 'middleware' | 'cluster' | 'external' | 'host' | 'container' | 'network_device' | 'interface';
+export type NodeKind = 'application' | 'service' | 'workload' | 'middleware' | 'cluster' | 'external' | 'host' | 'container' | 'network_device' | 'interface' | 'process';
 export type Layer = 'application' | 'service' | 'workload' | 'middleware' | 'device' | 'network';
 export type NodeStatus = 'ok' | 'warn' | 'bad' | 'offline' | 'idle' | 'unknown';
-export type Relation = 'calls' | 'depends_on' | 'runs_on' | 'belongs_to' | 'connects';
+/** talks_to: an instance's process connects to another's listener (from the Edges' TCP connections). */
+export type Relation = 'calls' | 'depends_on' | 'runs_on' | 'belongs_to' | 'connects' | 'talks_to' | 'monitors';
 
 /** A stable code plus its parameters; the console words it (see text.ts). */
 export interface Coded {

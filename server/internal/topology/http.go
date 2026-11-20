@@ -247,7 +247,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	edges := []edgeView{}
 	for _, e := range g.edges {
-		if keep == nil || (keep[e.From] && keep[e.To]) {
+		if e.Relation != relationMonitors && (keep == nil || (keep[e.From] && keep[e.To])) {
 			edges = append(edges, presentEdge(e))
 		}
 	}

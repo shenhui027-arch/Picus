@@ -91,7 +91,8 @@
     "network_device": "網路裝置",
     "interface": "介面",
     "workload": "工作負載",
-    "cluster": "K8s 叢集"
+    "cluster": "K8s 叢集",
+    "process": "程序"
   },
   "subtype": {
     "mysql": "MySQL",
@@ -217,7 +218,11 @@
     "belongs_to_out": "屬於",
     "belongs_to_in": "包含",
     "connects_out": "網路連線",
-    "connects_in": "網路連線"
+    "connects_in": "網路連線",
+    "talks_to_out": "連線到",
+    "talks_to_in": "被連線",
+    "monitors_out": "採集",
+    "monitors_in": "被採集"
   },
   "source": {
     "manual": "手動新增",
@@ -239,7 +244,8 @@
     "unknown": "來源不明",
     "kube": "叢集 {{reporter}}",
     "kube_k8s_attributes": "叢集 {{reporter}}（呼叫鏈的 k8s 屬性）",
-    "kube_pod_name": "叢集 {{reporter}}（Pod 名）"
+    "kube_pod_name": "叢集 {{reporter}}（Pod 名）",
+    "edge_links": "各台 Edge 的 TCP 連線"
   },
   "panel": {
     "label": "所選節點",

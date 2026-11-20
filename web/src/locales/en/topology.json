@@ -91,7 +91,8 @@
     "network_device": "Network device",
     "interface": "Interface",
     "workload": "Workload",
-    "cluster": "K8s cluster"
+    "cluster": "K8s cluster",
+    "process": "Process"
   },
   "subtype": {
     "mysql": "MySQL",
@@ -217,7 +218,11 @@
     "belongs_to_out": "Part of",
     "belongs_to_in": "Contains",
     "connects_out": "Linked to",
-    "connects_in": "Linked to"
+    "connects_in": "Linked to",
+    "talks_to_out": "Connects to",
+    "talks_to_in": "Connected from",
+    "monitors_out": "Monitors",
+    "monitors_in": "Monitored by"
   },
   "source": {
     "manual": "Added by hand",
@@ -239,7 +244,8 @@
     "unknown": "Unknown source",
     "kube": "Cluster {{reporter}}",
     "kube_k8s_attributes": "Cluster {{reporter}} (k8s attributes of traces)",
-    "kube_pod_name": "Cluster {{reporter}} (pod name)"
+    "kube_pod_name": "Cluster {{reporter}} (pod name)",
+    "edge_links": "The Edges' TCP connections"
   },
   "panel": {
     "label": "Selected node",

@@ -278,7 +278,7 @@ func (v *fusionView) steps(x int64) []step {
 			dir = -1
 		}
 		switch e.Relation {
-		case relationCalls, relationDependsOn, relationRunsOn:
+		case relationCalls, relationDependsOn, relationTalksTo, relationRunsOn:
 		case relationBelongsTo:
 			if xn.kind() == string(discover.KindApplication) || yn.kind() == string(discover.KindApplication) {
 				continue
@@ -543,7 +543,7 @@ func (v *fusionView) describe(p path) incidents.Link {
 		switch rel {
 		case relationConnects:
 			network = true
-		case relationCalls, relationDependsOn:
+		case relationCalls, relationDependsOn, relationTalksTo:
 			calls = true
 		}
 	}

@@ -5,12 +5,12 @@ import type { LayoutItem, LinkKind } from './layout';
 export type ViewMode = 'flow' | 'infra';
 
 /** The kinds the call flow shows; machines, containers, workloads and clusters belong to the deployment view. */
-const flowKinds = new Set<NodeKind>(['application', 'service', 'middleware', 'external']);
+const flowKinds = new Set<NodeKind>(['application', 'service', 'process', 'middleware', 'external']);
 
 /** The relations each view draws. An application's services are drawn in the call flow too: they are its way in. */
 const viewRelations: Record<ViewMode, Set<Relation>> = {
-  flow: new Set(['calls', 'depends_on', 'belongs_to']),
-  infra: new Set(['runs_on', 'belongs_to', 'connects']),
+  flow: new Set(['calls', 'depends_on', 'talks_to', 'belongs_to']),
+  infra: new Set(['runs_on', 'belongs_to', 'connects', 'talks_to']),
 };
 
 /** The part of the graph a view shows. */
@@ -101,12 +101,12 @@ export function buildView(mode: ViewMode, nodes: TopoNode[], edges: TopoEdge[], 
         family = 'member';
         [source, target] = [target, source];
       } else family = 'flow';
-    } else family = edge.relation === 'connects' ? 'link' : 'deploy';
+    } else family = edge.relation === 'connects' ? 'link' : edge.relation === 'talks_to' ? 'flow' : 'deploy';
     if (source === undefined || target === undefined || source === target) continue;
     // Network links have no direction, so A–B and B–A are the same line.
     if (family === 'link' && source > target) [source, target] = [target, source];
     const id = `${source}|${target}|${family}`;
-    const kind: LinkKind = family === 'member' ? 'member' : edge.relation === 'depends_on' ? 'dep' : 'call';
+    const kind: LinkKind = family === 'member' ? 'member' : edge.relation === 'depends_on' || edge.relation === 'talks_to' ? 'dep' : 'call';
     const found = merged.get(id);
     if (found) {
       found.ids.push(edge.id);

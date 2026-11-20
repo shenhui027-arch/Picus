@@ -91,7 +91,8 @@
     "network_device": "网络设备",
     "interface": "接口",
     "workload": "工作负载",
-    "cluster": "K8s 集群"
+    "cluster": "K8s 集群",
+    "process": "进程"
   },
   "subtype": {
     "mysql": "MySQL",
@@ -217,7 +218,11 @@
     "belongs_to_out": "属于",
     "belongs_to_in": "包含",
     "connects_out": "网络连接",
-    "connects_in": "网络连接"
+    "connects_in": "网络连接",
+    "talks_to_out": "连接到",
+    "talks_to_in": "被连接",
+    "monitors_out": "采集",
+    "monitors_in": "被采集"
   },
   "source": {
     "manual": "手工录入",
@@ -239,7 +244,8 @@
     "unknown": "来源不明",
     "kube": "集群 {{reporter}}",
     "kube_k8s_attributes": "集群 {{reporter}}（调用链的 k8s 属性）",
-    "kube_pod_name": "集群 {{reporter}}（Pod 名）"
+    "kube_pod_name": "集群 {{reporter}}（Pod 名）",
+    "edge_links": "各台 Edge 的 TCP 连接"
   },
   "panel": {
     "label": "所选节点",

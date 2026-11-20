@@ -9,7 +9,7 @@ export const layerOrder: Layer[] = ['application', 'service', 'workload', 'middl
 /** The type chips of the filter bar and the kinds each one asks the server for; the words are `chip.<key>`. */
 export const typeChips = [
   { key: 'app', kinds: ['application'] },
-  { key: 'svc', kinds: ['service'] },
+  { key: 'svc', kinds: ['service', 'process'] },
   { key: 'kube', kinds: ['workload', 'cluster'] },
   { key: 'mw', kinds: ['middleware', 'external'] },
   { key: 'dev', kinds: ['host', 'container'] },
@@ -21,7 +21,7 @@ export type TypeChip = (typeof typeChips)[number]['key'];
 /** The layer each kind is drawn in. */
 export const kindLayer: Record<NodeKind, Layer> = {
   application: 'application', service: 'service', workload: 'workload', container: 'device', middleware: 'middleware', external: 'middleware',
-  cluster: 'middleware', host: 'device', network_device: 'network', interface: 'network',
+  cluster: 'middleware', host: 'device', network_device: 'network', interface: 'network', process: 'service',
 };
 
 /** The type chip of a node, coloured by its layer. */

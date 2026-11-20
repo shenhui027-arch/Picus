@@ -10,7 +10,7 @@ import (
 
 // trafficRelations are the relations that carry traffic: their state follows the two ends and
 // when traffic last passed (last_traffic_at), not the freshness of the source that saw them.
-var trafficRelations = []string{relationCalls, relationDependsOn}
+var trafficRelations = []string{relationCalls, relationDependsOn, relationTalksTo, relationMonitors}
 
 func trafficRelation(relation string) bool {
 	return slices.Contains(trafficRelations, relation)
@@ -208,6 +208,11 @@ func (l *lives) of(id int64) life {
 		} else if why := h.unavailable(source, scope, ""); why != "" {
 			value.state, value.reason = lifeUnknown, why
 		}
+	case string(discover.KindProcess):
+		// Seen only through its connections, which a snapshot may miss: it is up while its machine is.
+		if row.OwnerID != 0 {
+			value = l.of(row.OwnerID)
+		}
 	case string(discover.KindHost):
 		value = life{state: lifeDown, basis: basisEdge}
 		for _, s := range row.Sources {
@@ -268,7 +273,8 @@ func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (s
 	return presenceOnline, "", "", lastTraffic
 }
 
-// excluded says whether e is left out of impact and fault fusion: a traffic relation that is dormant or disconnected.
+// excluded leaves monitoring and dormant or disconnected traffic out of impact and fault fusion.
 func (e *gedge) excluded() bool {
-	return trafficRelation(e.Relation) && (e.presence.State == presenceDormant || e.presence.State == presenceDisconnected)
+	return e.Relation == relationMonitors ||
+		(trafficRelation(e.Relation) && (e.presence.State == presenceDormant || e.presence.State == presenceDisconnected))
 }
