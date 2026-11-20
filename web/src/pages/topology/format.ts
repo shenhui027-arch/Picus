@@ -171,6 +171,8 @@ export function noteText(note: Coded): string {
   switch (note.code) {
     case 'section_missing':
       return withDetail(tt('note.section_missing', { section: word('section', 'section'), reason: word('missing', 'reason') }), params.detail);
+    case 'section_incomplete':
+      return withDetail(tt('note.section_incomplete', { section: word('section', 'section'), reason: word('incomplete', 'reason') }), params.detail);
     case 'section_truncated':
       return tt('note.section_truncated', { ...params, section: word('section', 'section') });
     case 'neighbor_unidentified':

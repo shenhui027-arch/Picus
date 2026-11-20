@@ -874,6 +874,27 @@ func capHost(seen *edgeproto.HostObservation) {
 		}
 		return s[:limit]
 	}
+	for i := range seen.Listeners {
+		l := &seen.Listeners[i]
+		l.NetScope = capString(l.NetScope, 128)
+		l.Container = capString(l.Container, 128)
+		if service := l.Service; service != nil {
+			service.Name = capString(service.Name, edgeproto.MaxContainerString)
+			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
+			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+		}
+	}
+	for i := range seen.Connections {
+		c := &seen.Connections[i]
+		c.NetScope = capString(c.NetScope, 128)
+		c.Container = capString(c.Container, 128)
+		c.LocalAddr = capString(c.LocalAddr, 64)
+		if service := c.Service; service != nil {
+			service.Name = capString(service.Name, edgeproto.MaxContainerString)
+			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
+			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+		}
+	}
 	containers := seen.Containers[:0]
 	dropped := 0
 	for _, c := range seen.Containers {
@@ -886,6 +907,42 @@ func capHost(seen *edgeproto.HostObservation) {
 		c.Runtime = capString(c.Runtime, edgeproto.MaxContainerString)
 		c.Pod = capString(c.Pod, edgeproto.MaxContainerString)
 		c.Namespace = capString(c.Namespace, edgeproto.MaxContainerString)
+		c.NetworkMode = capString(c.NetworkMode, edgeproto.MaxContainerString)
+		c.NetScope = capString(c.NetScope, edgeproto.MaxContainerString)
+		c.Networks = c.Networks[:min(len(c.Networks), edgeproto.MaxContainerNetworks)]
+		for i := range c.Networks {
+			n := &c.Networks[i]
+			n.Name = capString(n.Name, edgeproto.MaxContainerString)
+			n.IP = capString(n.IP, 64)
+			n.IPv6 = capString(n.IPv6, 64)
+			n.Aliases = n.Aliases[:min(len(n.Aliases), edgeproto.MaxContainerAliases)]
+			for j := range n.Aliases {
+				n.Aliases[j] = capString(n.Aliases[j], edgeproto.MaxContainerString)
+			}
+		}
+		if len(c.Labels) > 0 {
+			keys := make([]string, 0, len(c.Labels))
+			for key := range c.Labels {
+				if strings.HasPrefix(key, "picus.") {
+					keys = append(keys, key)
+				}
+			}
+			sort.Strings(keys)
+			keys = keys[:min(len(keys), edgeproto.MaxContainerLabels)]
+			labels := make(map[string]string, len(keys))
+			for _, key := range keys {
+				name := capString(key, edgeproto.MaxContainerString)
+				if _, exists := labels[name]; !exists {
+					labels[name] = capString(c.Labels[key], edgeproto.MaxContainerString)
+				}
+			}
+			c.Labels = labels
+		}
+		if service := c.Service; service != nil {
+			service.Name = capString(service.Name, edgeproto.MaxContainerString)
+			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
+			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+		}
 		switch c.State {
 		case "running", "created", "exited", "paused", "restarting", "dead", "unknown":
 		default:

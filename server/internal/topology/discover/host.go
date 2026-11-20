@@ -30,6 +30,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 	const selfRef = "self"
 	self := b.node(ManagedHostNode(selfRef, host))
 	hostContainers(b, self, seen, services)
+	identityRunsOn(b, self, seen)
 
 	own := map[netip.Addr]bool{}
 	var bridged []netip.Prefix
@@ -77,6 +78,11 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 	// Connections, folded per (initiator, acceptor) pair of machines.
 	public := map[netip.Addr]bool{}
 	for _, c := range seen.Connections {
+		// What stays on this machine, and what a container's own namespace sees, names no other
+		// machine by its address: pod and bridge addresses repeat across machines (FromConnections).
+		if c.Local || c.NetScope != edgeproto.NetScopeHost {
+			continue
+		}
 		a, ok := parseIP(c.RemoteAddr)
 		if !ok || !usableIP(a) || own[a] || bridgedIP[a] || behindBridge(a) {
 			continue
@@ -134,6 +140,10 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 			continue // the owner's choice, not a fault
 		}
 		b.note("section_missing", map[string]any{"section": k, "reason": reason, "detail": detail})
+	}
+	for _, k := range sortedKeys(seen.Incomplete) {
+		reason, detail := splitReason(seen.Incomplete[k])
+		b.note("section_incomplete", map[string]any{"section": k, "reason": reason, "detail": detail})
 	}
 	for _, k := range sortedKeys(seen.Truncated) {
 		if seen.Truncated[k] > 0 {

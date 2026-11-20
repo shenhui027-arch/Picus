@@ -90,6 +90,95 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 	}
 }
 
+// identityRunsOn ties services to where they run by what the processes say of themselves, which
+// needs no trace to carry a host name (Edge 1.0.4):
+//
+//   - a container whose processes name an OpenTelemetry identity (Container.Service): its service
+//     svc:<ServiceKey(namespace, environment, name)> runs_on the container (via "otel") and the
+//     host (via "container"); a container of a collected list only;
+//   - a container labelled picus.service=<name> and without an identity: the same with
+//     ServiceKey("", "", name), via "declared". When both are there and the names differ, the
+//     identity wins and a "declared_conflict" note names the container, both names;
+//   - a container labelled picus.depends_on=<a>,<b>: depends_on edges (via "declared") from its
+//     service (else the container) to svc:<ServiceKey(namespace, environment, target)>, namespace
+//     and environment those of its service; at most 16 targets, blank ones skipped;
+//   - a host process holding a listener with an identity (Listener.Service, Listener.Container
+//     empty): its service runs_on the host (via "otel", with the process name in the detail).
+//
+// Service nodes are weak, as hostContainers makes them; declared edges never replace observed
+// ones, they are edges of their own.
+func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation) {
+	hostServices := map[string]bool{}
+	for _, l := range seen.Listeners {
+		if l.Container != "" || l.Service == nil || l.Service.Name == "" {
+			continue
+		}
+		name, ns, env := l.Service.Name, l.Service.Namespace, l.Service.Environment
+		key := ServiceKey(ns, env, name)
+		if hostServices[key] {
+			continue
+		}
+		hostServices[key] = true
+		svc := "svc:" + key
+		b.node(Node{Ref: svc, Kind: KindService, Key: key, Name: name, Weak: true,
+			Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env}})
+		b.edge(svc, self.Ref, RunsOn, map[string]any{"via": "otel", "process": l.Process})
+	}
+
+	if state, _, _ := ContainersState(seen); state != ContainersCollected {
+		return
+	}
+	for _, c := range seen.Containers {
+		ct := "ct:" + c.ID
+		if !b.has(ct) {
+			continue
+		}
+		declared := strings.TrimSpace(c.Labels["picus.service"])
+		name, ns, env, via := declared, "", "", "declared"
+		if identity := c.Service; identity != nil && identity.Name != "" {
+			name, ns, env, via = identity.Name, identity.Namespace, identity.Environment, "otel"
+			if declared != "" && declared != name {
+				container := c.Name
+				if container == "" {
+					container = c.ID[:min(len(c.ID), containerIDPrefix)]
+				}
+				b.note("declared_conflict", map[string]any{"container": container, "declared": declared, "observed": name})
+			}
+		}
+
+		from := ct
+		if name != "" {
+			key := ServiceKey(ns, env, name)
+			from = "svc:" + key
+			b.node(Node{Ref: from, Kind: KindService, Key: key, Name: name, Weak: true,
+				Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env}})
+			b.edge(from, ct, RunsOn, map[string]any{"via": via})
+			b.edge(from, self.Ref, RunsOn, map[string]any{"via": "container"})
+		}
+
+		depends := strings.TrimSpace(c.Labels["picus.depends_on"])
+		if depends == "" {
+			continue
+		}
+		count := 0
+		for _, target := range strings.Split(depends, ",") {
+			target = strings.TrimSpace(target)
+			if target == "" {
+				continue
+			}
+			key := ServiceKey(ns, env, target)
+			to := "svc:" + key
+			b.node(Node{Ref: to, Kind: KindService, Key: key, Name: target, Weak: true,
+				Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env}})
+			b.edge(from, to, DependsOn, map[string]any{"via": "declared"})
+			count++
+			if count == 16 {
+				break
+			}
+		}
+	}
+}
+
 // ContainerNames are the names a process inside a known container may report as its host.name: a
 // container's full id, a prefix of it at least 12 characters long (Docker, containerd, CRI-O and
 // Podman make the 12-character short id a container's host name by default, which the
