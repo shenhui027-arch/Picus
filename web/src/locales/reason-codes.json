@@ -1,5 +1,15 @@
 {
   "$comment": "生成文件，勿手改：由 server/internal/reasoncodes 的测试生成，go test ./internal/reasoncodes -update 刷新。键是 locale 命名空间与键前缀，值是该前缀下要有文案的原因码。",
+  "errors": {
+    "connection": [
+      "dns",
+      "network",
+      "refused",
+      "reset",
+      "timeout",
+      "unreachable"
+    ]
+  },
   "incidents": {
     "detail.timeline.code": [
       "acknowledged",

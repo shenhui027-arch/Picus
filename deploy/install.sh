@@ -1053,7 +1053,7 @@ EDGE_VERSION=$(head -n 1 "$PKG/EDGE_VERSION" 2> /dev/null || true)
 
 if [ -n "$OPT_DIR" ]; then
   DIR=$OPT_DIR
-elif [ -f "$PKG/application.yaml" ] || [ -f "$PKG/.env" ]; then
+elif [ -f "$PKG/application.yaml" ]; then
   DIR=$PKG # run as <install dir>/install.sh
 else
   DIR=/opt/picus

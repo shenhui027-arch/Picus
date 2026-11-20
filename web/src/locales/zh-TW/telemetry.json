@@ -306,7 +306,7 @@
     "prometheus_url_invalid": "Prometheus 的地址不合法",
     "response_too_large": "結果太大，請縮小時間範圍或加篩選條件",
     "query_timeout": "{{source}} 沒有在限定時間內返回結果，可以縮短時間範圍後重試",
-    "source_unreachable": "連不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",
+    "source_unreachable": "連不上 {{source}}：$t(errors:connection.{{reason}})",
     "invalid_time_range": "開始時間必須早於結束時間",
     "range_too_wide": "時間範圍不能超過 31 天",
     "invalid_start": "開始時間的格式不對，需要 Unix 秒",
@@ -325,14 +325,6 @@
     "invalid_min_duration": "min_duration_ms 需要是非負整數",
     "invalid_trace_id": "Trace ID 格式不對",
     "trace_not_found": "找不到這條呼叫鏈，可能已超過保留時間",
-    "connection": {
-      "refused": "連線被拒絕",
-      "dns": "域名解析失敗",
-      "timeout": "連線超時",
-      "reset": "連線被重置",
-      "unreachable": "網路不可達",
-      "network": "網路錯誤"
-    },
     "query_invalid": "查詢語句有誤：{{detail}}",
     "query_rejected": "{{source}} 拒絕了這次查詢：{{detail}}",
     "upstream_error": "{{source}} 返回 {{upstream_status}}：{{detail}}",

@@ -306,7 +306,7 @@
     "prometheus_url_invalid": "The Prometheus URL isn't valid",
     "response_too_large": "The result is too large. Narrow the time range or add filters.",
     "query_timeout": "{{source}} didn't answer in time. Try a shorter time range.",
-    "source_unreachable": "Can't reach {{source}}: $t(telemetry:errors.connection.{{reason}})",
+    "source_unreachable": "Can't reach {{source}}: $t(errors:connection.{{reason}})",
     "invalid_time_range": "The start time must be before the end time",
     "range_too_wide": "The time range can't exceed 31 days",
     "invalid_start": "The start time isn't valid. Use Unix seconds.",
@@ -325,14 +325,6 @@
     "invalid_min_duration": "min_duration_ms must be a non-negative integer",
     "invalid_trace_id": "The trace ID isn't valid",
     "trace_not_found": "Trace not found. It may be past its retention period.",
-    "connection": {
-      "refused": "connection refused",
-      "dns": "DNS lookup failed",
-      "timeout": "connection timed out",
-      "reset": "connection reset",
-      "unreachable": "network unreachable",
-      "network": "network error"
-    },
     "query_invalid": "Invalid query: {{detail}}",
     "query_rejected": "{{source}} rejected the query: {{detail}}",
     "upstream_error": "{{source}} returned {{upstream_status}}: {{detail}}",

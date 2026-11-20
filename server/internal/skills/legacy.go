@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ExportLegacy moves the skills an earlier version kept in the database into the write directory
+// ExportLegacy moves the skills 0.1.7 and earlier kept in the database into the write directory
 // and drops their table. Without the table there is nothing to do. Call it after the first Reload.
 func (m *Module) ExportLegacy(ctx context.Context) error {
 	m.writeMu.Lock()

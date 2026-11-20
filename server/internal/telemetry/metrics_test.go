@@ -300,8 +300,8 @@ func TestConnectionReason(t *testing.T) {
 		"网络不可达":  fmt.Errorf("dial tcp 172.18.0.9:3100: %w", syscall.ENETUNREACH),
 		"网络错误":   errors.New("something 172.18.0.9:3100 odd"),
 	} {
-		if got := connectionPhrases[connectionCause(err)]; got != want {
-			t.Errorf("connectionPhrases[connectionCause(%v)] = %q, want %q", err, got, want)
+		if got := ConnectionPhrase(ConnectionCause(err)); got != want {
+			t.Errorf("ConnectionPhrase(ConnectionCause(%v)) = %q, want %q", err, got, want)
 		}
 	}
 }

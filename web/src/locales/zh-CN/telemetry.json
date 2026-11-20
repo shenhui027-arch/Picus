@@ -306,7 +306,7 @@
     "prometheus_url_invalid": "Prometheus 的地址不合法",
     "response_too_large": "结果太大，请缩小时间范围或加筛选条件",
     "query_timeout": "{{source}} 没有在限定时间内返回结果，可以缩短时间范围后重试",
-    "source_unreachable": "连不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",
+    "source_unreachable": "连不上 {{source}}：$t(errors:connection.{{reason}})",
     "invalid_time_range": "开始时间必须早于结束时间",
     "range_too_wide": "时间范围不能超过 31 天",
     "invalid_start": "开始时间的格式不对，需要 Unix 秒",
@@ -325,14 +325,6 @@
     "invalid_min_duration": "min_duration_ms 需要是非负整数",
     "invalid_trace_id": "Trace ID 格式不对",
     "trace_not_found": "找不到这条调用链，可能已超过保留时间",
-    "connection": {
-      "refused": "连接被拒绝",
-      "dns": "域名解析失败",
-      "timeout": "连接超时",
-      "reset": "连接被重置",
-      "unreachable": "网络不可达",
-      "network": "网络错误"
-    },
     "query_invalid": "查询语句有误：{{detail}}",
     "query_rejected": "{{source}} 拒绝了这次查询：{{detail}}",
     "upstream_error": "{{source}} 返回 {{upstream_status}}：{{detail}}",
