@@ -70,11 +70,13 @@ func rawObjects(g *graph) []presenceObject {
 // state changed, objects new to it, and objects that went (pruned, or gone from a snapshot).
 func (m *Module) recordPresence(ctx context.Context) error {
 	data, _ := m.statusFor(ctx)
-	return m.store.inTx(ctx, func(tx pgx.Tx) error {
+	var joins map[int64]traceJoin
+	err := m.store.inTx(ctx, func(tx pgx.Tx) error {
 		g, snap, err := m.graphIn(ctx, tx, data, false, true)
 		if err != nil {
 			return err
 		}
+		joins = g.addressJoins
 		batch := &pgx.Batch{}
 		current := map[string]bool{}
 		for _, o := range rawObjects(g) {
@@ -104,6 +106,13 @@ func (m *Module) recordPresence(ctx context.Context) error {
 		}
 		return tx.SendBatch(ctx, batch).Close()
 	})
+	if err != nil {
+		return err
+	}
+	m.traceJoinsMu.Lock()
+	m.prevJoins = joins
+	m.traceJoinsMu.Unlock()
+	return nil
 }
 
 // queuePresence records o's state now, and the change from prev ("" when o is new) by actor.

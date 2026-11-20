@@ -389,5 +389,7 @@ func TestServicePresenceFollowsContainerInstances(t *testing.T) {
 	f.attr(9, discover.AttrContainerState, "running")
 	f.edge(21, 2, 9, relationRunsOn, map[string]any{"via": "otel"}, 0)
 	check("online", presenceOnline, "")
+	check("offline", presenceOnline, "")
+	f.snap.nodes[1].Sources[0].LastSeen = testNow.Add(-time.Hour)
 	check("offline", presenceUnknown, unknownEdgeOffline)
 }

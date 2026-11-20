@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -92,22 +93,26 @@ func TestBuildFoldsJoinedPeers(t *testing.T) {
 
 func TestTraceJoinsContainerPeer(t *testing.T) {
 	for _, test := range []struct {
-		name, address string
-		duplicate     bool
-		sameHost      bool
-		caller        bool
-		want          int64
+		name, address, callerNetwork string
+		duplicate, sameHost          bool
+		callerHosts                  []int64
+		want                         int64
 	}{
-		{name: "unique container", address: "valkey-cart", want: 3},
-		{name: "caller host", address: "VALKEY-CART", duplicate: true, caller: true, want: 3},
-		{name: "caller network", address: "valkey-cart", duplicate: true, sameHost: true, caller: true, want: 3},
+		{name: "unique container without caller placement", address: "valkey-cart"},
+		{name: "unique local container", address: "valkey-cart", callerHosts: []int64{1}, want: 3},
+		{name: "unique container on another host", address: "valkey-cart", callerHosts: []int64{4}},
+		{name: "unique container on another network", address: "valkey-cart", callerHosts: []int64{1}, callerNetwork: "other"},
+		{name: "callers on multiple hosts", address: "valkey-cart", callerHosts: []int64{1, 4}},
+		{name: "caller host", address: "VALKEY-CART", duplicate: true, callerHosts: []int64{1}, want: 3},
+		{name: "caller network", address: "valkey-cart", sameHost: true, callerHosts: []int64{1}, want: 3},
 		{name: "ambiguous without caller", address: "valkey-cart", duplicate: true},
-		{name: "unaddressed peer", want: 3},
-		{name: "cluster name retains its scope", address: "valkey-cart.shop.svc.cluster.local"},
+		{name: "unaddressed peer", callerHosts: []int64{1}, want: 3},
+		{name: "cluster name retains its scope", address: "valkey-cart.shop.svc.cluster.local", callerHosts: []int64{1}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newFixture()
 			f.node(1, "host", "host-a", 0)
+			f.node(4, "host", "host-b", 0)
 			addInstance := func(host, container, instance int64, key, name, network string) {
 				f.node(container, "container", name, host)
 				f.snap.nodes[len(f.snap.nodes)-1].Key = key
@@ -125,7 +130,6 @@ func TestTraceJoinsContainerPeer(t *testing.T) {
 			case test.sameHost:
 				addInstance(1, 5, 6, "cache-b", "cache-container", "other")
 			case test.duplicate:
-				f.node(4, "host", "host-b", 0)
 				addInstance(4, 5, 6, "cache-b", "cache-container", "shop")
 			}
 			f.node(7, "middleware", "valkey-cart", 0)
@@ -137,13 +141,18 @@ func TestTraceJoinsContainerPeer(t *testing.T) {
 			}
 			f.node(8, "service", "cart", 0)
 			f.edge(20, 8, 7, relationDependsOn, nil, 0)
-			if test.caller {
-				f.node(9, "container", "cart", 1)
-				f.attr(9, discover.AttrNetworks, []any{map[string]any{"name": "shop"}})
-				f.edge(21, 8, 9, relationRunsOn, map[string]any{"via": "otel"}, 0)
+			network := test.callerNetwork
+			if network == "" {
+				network = "shop"
 			}
-			if got := traceJoins(f.snap, staleAfter)[7]; got.into != test.want || got.proxy {
-				t.Fatalf("join = %+v, want instance %d", got, test.want)
+			for i, host := range test.callerHosts {
+				id := int64(9 + i)
+				f.node(id, "container", "cart", host)
+				f.attr(id, discover.AttrNetworks, []any{map[string]any{"name": network}})
+				f.edge(int64(21+i), 8, id, relationRunsOn, map[string]any{"via": "otel"}, 0)
+			}
+			if got := traceJoins(f.snap, staleAfter)[7]; got.into != test.want || got.proxy || got.address {
+				t.Fatalf("join = %+v, want container instance %d", got, test.want)
 			}
 		})
 	}
@@ -199,6 +208,51 @@ func TestStaleTracePeersFollowVIP(t *testing.T) {
 	}
 }
 
+func TestVIPJoinWaitsForPreviousHolder(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		previous, stale     bool
+		oldHasVIP, noTarget bool
+		want                int64
+	}{
+		{name: "both hosts still report VIP", previous: true, oldHasVIP: true, want: 2},
+		{name: "previous host is stale", previous: true, stale: true, want: 2},
+		{name: "previous host released VIP", previous: true, want: 8},
+		{name: "alias is ambiguous", previous: true, noTarget: true, want: 2},
+		{name: "no previous round", oldHasVIP: true, want: 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := joinFixture()
+			const vip = "10.0.0.100"
+			f.node(7, "host", "host-b", 0)
+			f.attr(7, "listeners", f.snap.nodes[0].Attrs["listeners"])
+			f.attr(7, discover.AttrIPs, []any{vip})
+			f.node(8, "middleware", "haproxy@host-b:3307", 7)
+			f.snap.nodes[len(f.snap.nodes)-1].Key = "tcp/3307"
+			f.attr(8, discover.AttrSubtype, "haproxy")
+			f.attr(8, discover.AttrListenPorts, []any{float64(3307), float64(6380)})
+			f.attr(1, discover.AttrIPs, []any{"10.0.0.1"})
+			if tc.oldHasVIP {
+				f.attr(1, discover.AttrIPs, []any{"10.0.0.1", vip})
+			}
+			if tc.previous {
+				f.snap.prevJoins = build(f.snap, staleAfter, true, true).addressJoins
+			}
+			if tc.stale {
+				f.snap.nodes[0].Sources[0].LastSeen = testNow.Add(-time.Hour)
+			}
+			f.snap.aliases[1].NodeID = 7
+			if tc.noTarget {
+				f.snap.aliases = append(f.snap.aliases, aliasRow{NodeID: 1, Type: "ip", Value: vip})
+			}
+			g := build(f.snap, staleAfter, true, true)
+			if got := g.addressJoins[4]; got.into != tc.want || !got.proxy || g.nodes[4] != nil {
+				t.Fatalf("VIP join = %+v, want hidden peer routed through %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestContainerEntryProcessJoinsService(t *testing.T) {
 	for _, test := range []struct {
 		name, subtype, via string
@@ -211,6 +265,7 @@ func TestContainerEntryProcessJoinsService(t *testing.T) {
 		{name: "two services", subtype: "envoy", via: "declared", placements: 2},
 		{name: "stale placement", subtype: "envoy", via: "trace", placements: 1, age: time.Hour},
 		{name: "database", subtype: "mysql", via: "otel", placements: 1},
+		{name: "database pooler", subtype: "pgbouncer", via: "otel", placements: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newFixture()
@@ -234,6 +289,9 @@ func TestContainerEntryProcessJoinsService(t *testing.T) {
 			}
 			f.edge(22, 3, 2, relationRunsOn, map[string]any{"via": "listen"}, 0)
 			f.edge(23, 3, 5, relationTalksTo, map[string]any{"via": "tcp"}, 0)
+			f.node(7, "container", "caller", 1)
+			f.edge(24, 5, 7, relationRunsOn, nil, 0)
+			f.edge(25, 5, 6, relationDependsOn, nil, 0)
 
 			g := build(f.snap, staleAfter, true, true)
 			if !test.want {
@@ -260,5 +318,38 @@ func TestContainerEntryProcessJoinsService(t *testing.T) {
 				t.Fatal("the absorbed instance is still exposed as middleware")
 			}
 		})
+	}
+}
+
+func TestRecordPresencePublishesVIPJoinForGraphReads(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	const vip = "10.0.0.100"
+	addHost := func(device int64, name string, aliases ...discover.Alias) applied {
+		h := managed("host", device, name, aliases...)
+		h.Attrs[discover.AttrIPs] = []string{vip}
+		h.Attrs["listeners"] = []map[string]any{
+			{"protocol": "tcp", "address": "0.0.0.0", "port": 6380, "role": "middleware", "subtype": "haproxy"},
+		}
+		p := discover.Node{Ref: "proxy", Kind: discover.KindMiddleware, Key: "tcp/6380", Owner: h.Ref, Name: "haproxy@" + name,
+			Attrs: map[string]any{discover.AttrSubtype: "haproxy"}}
+		return e.apply(obs(discover.SourceEdge, []discover.Node{h, p}))
+	}
+	a := addHost(1, "host-a", ip(vip))
+	b := addHost(2, "host-b")
+	peer := discover.Node{Ref: "peer", Kind: discover.KindMiddleware, Key: "redis-at-vip", Name: vip,
+		Attrs: map[string]any{discover.AttrSubtype: "redis", discover.AttrPeerUnaddressed: false,
+			discover.AttrPeerEndpoints: []map[string]any{{"address": vip, "port": 6380}}}}
+	id := e.apply(obs(discover.SourceTraces, []discover.Node{peer})).ids[peer.Ref]
+	if err := e.mod.recordPresence(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE topology_aliases SET node_id = $1 WHERE type = 'ip' AND value = $2`, b.ids["host"], vip)
+	g, snap, _, _, err := e.mod.loadGraph(ctx, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.visible(id) != a.ids["proxy"] || snap.prevJoins[id].into != a.ids["proxy"] {
+		t.Fatalf("graph target = %d, previous join = %+v, want prior holder %d", g.visible(id), snap.prevJoins[id], a.ids["proxy"])
 	}
 }

@@ -236,7 +236,7 @@ func normProcess(process string) string {
 
 var infrastructureProcesses = map[string]bool{
 	"dockerd": true, "containerd": true, "docker-proxy": true, "podman": true,
-	"conmon": true, "crio": true, "kubelet": true, "kube-proxy": true, "k3s": true,
+	"conmon": true, "crio": true, "kubelet": true, "kube-proxy": true, "kubelite": true,
 	"sshd": true, "crond": true, "cron": true, "rsyslogd": true, "chronyd": true,
 	"dbus-daemon": true, "networkmanager": true, "firewalld": true, "polkitd": true,
 	"snapd": true, "auditd": true, "multipathd": true, "tuned": true, "picus-edge": true,
@@ -247,7 +247,7 @@ var infrastructureProcesses = map[string]bool{
 func InfrastructureProcess(process string) bool {
 	p := normProcess(process)
 	return infrastructureProcesses[p] || strings.HasPrefix(p, "containerd-shim") ||
-		strings.HasPrefix(p, "systemd") || strings.HasPrefix(p, "rke2")
+		strings.HasPrefix(p, "systemd") || strings.HasPrefix(p, "rke2") || strings.HasPrefix(p, "k3s")
 }
 
 // nameSignal matches a normalized process name against middlewareTable: an exact name is strong

@@ -17,7 +17,7 @@ func TestFromContainerNamesUsesUniqueUnidentifiedContainer(t *testing.T) {
 		Containers: []edgeproto.Container{container},
 	}}
 	derivePlacement := func(hosts ...HostLinks) Observation {
-		return derive(t, func() Observation { return FromContainerNames(hosts, []UnplacedService{service}) })
+		return derive(t, func() Observation { return FromContainerNames(hosts, nil, []UnplacedService{service}) })
 	}
 	o := derivePlacement(host)
 	if o.Source != SourceEdge || o.Reporter != PlacementReporter {
@@ -41,6 +41,25 @@ func TestFromContainerNamesUsesUniqueUnidentifiedContainer(t *testing.T) {
 	notes := notesWithCode(o, "placement_ambiguous")
 	if len(o.Edges) != 0 || len(notes) != 1 || notes[0].Params["count"] != 1 {
 		t.Fatalf("ambiguous placement = %+v", o)
+	}
+
+	stored := []KnownContainer{{DeviceID: host.Host.DeviceID, ID: container.ID, Name: container.Name,
+		Aliases: []string{service.Name}}}
+	withKnown := func(hosts ...HostLinks) Observation {
+		return derive(t, func() Observation { return FromContainerNames(hosts, stored, []UnplacedService{service}) })
+	}
+	if got := withKnown(host); len(got.Edges) != 2 || len(got.Notes) != 0 {
+		t.Fatalf("stored and observed container should count once: %+v", got)
+	}
+	if got := withKnown(); len(got.Edges) != 0 {
+		t.Fatalf("placement from stored evidence alone: %+v", got)
+	}
+	stored = append(stored, KnownContainer{DeviceID: 12, ID: container.ID, Name: "offline-container",
+		Aliases: []string{"IMAGE-PROVIDER"}})
+	got := withKnown(host)
+	notes = notesWithCode(got, "placement_ambiguous")
+	if len(got.Edges) != 0 || len(notes) != 1 || notes[0].Params["count"] != 1 {
+		t.Fatalf("offline container with the same alias should block placement: %+v", got)
 	}
 
 	for _, ct := range []edgeproto.Container{
@@ -79,6 +98,9 @@ func TestHostIdentitySkipsInfrastructureListeners(t *testing.T) {
 	seen := edgeproto.HostObservation{Listeners: []edgeproto.Listener{
 		{Protocol: "tcp", Port: 2375, Process: "dockerd", Service: &edgeproto.ServiceIdentity{Name: "dockerd"}},
 		{Protocol: "tcp", Port: 2376, Process: "containerd-shim", Service: &edgeproto.ServiceIdentity{Name: "inherited"}},
+		{Protocol: "tcp", Port: 6443, Process: "k3s-server", Service: &edgeproto.ServiceIdentity{Name: "k3s-server"}},
+		{Protocol: "tcp", Port: 6444, Process: "k3s-agent", Service: &edgeproto.ServiceIdentity{Name: "k3s-agent"}},
+		{Protocol: "tcp", Port: 16443, Process: "kubelite", Service: &edgeproto.ServiceIdentity{Name: "kubelite"}},
 		{Protocol: "tcp", Port: 8080, Process: "web-service", Service: &edgeproto.ServiceIdentity{Name: "web"}},
 	}}
 	o := derive(t, func() Observation { return FromHost(ManagedHost{DeviceID: 11, Name: "host-a"}, seen, nil) })

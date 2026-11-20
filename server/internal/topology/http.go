@@ -133,7 +133,7 @@ func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, 
 }
 
 func (m *Module) graphIn(ctx context.Context, tx pgx.Tx, data statusData, fold, containers bool) (*graph, snapshot, error) {
-	snap, err := loadIn(ctx, tx)
+	snap, err := m.store.loadIn(ctx, tx)
 	if err != nil {
 		return nil, snap, err
 	}

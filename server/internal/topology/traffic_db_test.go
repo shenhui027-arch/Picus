@@ -86,32 +86,49 @@ func TestTracesReadIncrementally(t *testing.T) {
 	}
 }
 
-func TestApplyFreezesTrafficWhileDisconnected(t *testing.T) {
+func TestGraphClipsTrafficWhileDisconnected(t *testing.T) {
 	e := setup(t)
 	nodes := []discover.Node{svcNode("a", "a"), svcNode("b", "b")}
+	nodes[1].Attrs = map[string]any{discover.AttrLastSpanAt: "2000-01-01T00:00:00Z"}
 	busy := edge("a", "b", discover.Calls)
 	busy.Traffic = true
 	e.apply(obs(discover.SourceTraces, nodes, busy))
+	e.run("traces", "", "", 0, true)
 	a, b := e.keyNode(discover.ServiceKey("", "", "a")), e.keyNode(discover.ServiceKey("", "", "b"))
 	object := edgeObject(a, b, relationCalls)
-	old := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	e.exec(`UPDATE topology_edges SET last_traffic_at = $1, last_seen_at = $1`, old)
+	var cut time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT date_trunc('second', now()) - interval '1 minute'`).Scan(&cut); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE topology_edges SET last_traffic_at = $1`, cut.Add(-time.Hour))
 	e.exec(`INSERT INTO topology_presence (object, from_id, to_id, relation, state, since)
-		VALUES ($1, $2, $3, 'calls', 'disconnected', now())`, object, a, b)
-	e.apply(obs(discover.SourceTraces, nodes, busy))
-	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'traces'
-		AND last_traffic_at = $1 AND last_seen_at > $1`, old); n != 1 {
-		t.Fatalf("disconnected edge did not keep its last traffic while refreshing its sighting (%d)", n)
-	}
+		VALUES ($1, $2, $3, 'calls', 'disconnected', $4)`, object, a, b, cut)
 
+	e.apply(obs(discover.SourceTraces, nodes, busy))
 	e.apply(obs(discover.SourceEdge, nodes, busy))
-	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'edge' AND last_traffic_at > $1`, old); n != 1 {
-		t.Fatalf("a newly inserted edge did not get a traffic timestamp (%d)", n)
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE last_traffic_at > $1`, cut); n != 2 {
+		t.Fatalf("raw edges with traffic after the disconnect = %d, want 2", n)
 	}
 
-	e.exec(`UPDATE topology_presence SET state = 'pending' WHERE object = $1`, object)
-	e.apply(obs(discover.SourceTraces, nodes, busy))
-	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'traces' AND last_traffic_at > $1`, old); n != 1 {
-		t.Fatalf("pending edge did not advance its last traffic (%d)", n)
+	check := func(want string) {
+		t.Helper()
+		var graph struct{ Edges []edgeView }
+		if code := e.do("GET", "/api/v1/topology/graph", "viewer", nil, &graph); code != 200 {
+			t.Fatalf("graph: %d", code)
+		}
+		if len(graph.Edges) != 1 {
+			t.Fatalf("visible edges = %+v, want one folded call", graph.Edges)
+		}
+		call := graph.Edges[0]
+		if len(call.IDs) != 2 || call.Presence.State != want ||
+			call.LastTrafficAt == nil || !call.LastTrafficAt.Equal(cut) {
+			t.Fatalf("call = %+v, want two raw rows, %s and last traffic at %s", call, want, cut)
+		}
 	}
+	check(presenceDisconnected)
+
+	e.exec(`UPDATE topology_presence SET state = 'known_offline' WHERE object = $1`, object)
+	e.exec(`INSERT INTO topology_offline_acks (object, from_id, to_id, relation, last_seen_at)
+		VALUES ($1, $2, $3, 'calls', now())`, object, a, b)
+	check(presenceKnownOffline)
 }

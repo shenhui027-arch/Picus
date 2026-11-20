@@ -83,7 +83,19 @@ func TestRunEdgesRefreshesNamePlacementAndRemovesLegacyDaemons(t *testing.T) {
 	daemonPlacement.Detail = map[string]any{"via": "otel", "process": "dockerd"}
 	appPlacement := edge("app", "host", discover.RunsOn)
 	appPlacement.Detail = map[string]any{"via": "otel", "process": "web"}
-	legacy := e.apply(obs(discover.SourceEdge, []discover.Node{daemon, application, host}, daemonPlacement, appPlacement))
+	acknowledged := svcNode("ack", "k3s-agent")
+	manualFrom, manualTo := svcNode("from", "kubelite"), svcNode("to", "sshd")
+	placement := func(ref, process string) discover.Edge {
+		e := edge(ref, "host", discover.RunsOn)
+		e.Detail = map[string]any{"via": "otel", "process": process}
+		return e
+	}
+	legacy := e.apply(obs(discover.SourceEdge, []discover.Node{daemon, application, host, acknowledged, manualFrom, manualTo},
+		daemonPlacement, appPlacement, placement("ack", "k3s-agent"), placement("from", "kubelite"), placement("to", "sshd")))
+	ackID := legacy.ids["ack"]
+	e.exec(`INSERT INTO topology_offline_acks (object, node_id) VALUES ($1, $2)`, nodeObject(ackID), ackID)
+	e.exec(`INSERT INTO topology_edges (from_id, to_id, relation, source) VALUES
+		($1, $3, 'calls', 'manual'), ($3, $2, 'calls', 'manual')`, legacy.ids["from"], legacy.ids["to"], legacy.ids["app"])
 
 	e.mod.runEdges(ctx)
 	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'edge' AND detail->>'reporter' = 'placement'
@@ -95,6 +107,21 @@ func TestRunEdgesRefreshesNamePlacementAndRemovesLegacyDaemons(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM topology_edges WHERE detail->>'reporter' = 'placement'
 		AND last_seen_at > now() - interval '1 minute'`); n != 2 {
 		t.Fatalf("refreshed fallback edges = %d, want 2", n)
+	}
+	offline := managed("offline", 2, "host-b")
+	duplicate := discover.Node{Ref: "duplicate", Kind: discover.KindContainer, Key: "image-ct", Owner: offline.Ref,
+		Name: "offline-image", Attrs: map[string]any{discover.AttrNetworks: []map[string]any{
+			{"aliases": []string{"image-provider"}},
+		}}}
+	e.apply(obs(discover.SourceEdge, []discover.Node{offline, duplicate}))
+	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '1 day' WHERE detail->>'reporter' = 'placement'`)
+	e.mod.runEdges(ctx)
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE detail->>'reporter' = 'placement'
+		AND last_seen_at < now() - interval '23 hours'`); n != 2 {
+		t.Fatalf("offline duplicate should block refresh and leave the old edges to age, got %d aged edges", n)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id IN ($1, $2, $3)`, ackID, legacy.ids["from"], legacy.ids["to"]); n != 3 {
+		t.Fatalf("protected services = %d, want the acknowledged service and both manual endpoints", n)
 	}
 	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, legacy.ids["daemon"]); n != 0 {
 		t.Fatal("legacy infrastructure service is still present")

@@ -15,10 +15,14 @@ type traceJoin struct {
 	into    int64
 	proxy   bool // The peer was reached through a proxy.
 	service bool // The surviving node is a service.
+	address bool // The peer was resolved using a host address.
 }
 
 // proxySubtypes are the middleware that pass calls on to others: a call to one of their ports is a call through them.
 var proxySubtypes = []string{"haproxy", "nginx", "envoy", "traefik", "pgbouncer"}
+
+// serviceEntrySubtypes can represent the application process itself inside its container.
+var serviceEntrySubtypes = []string{"haproxy", "nginx", "envoy", "traefik", "apache"}
 
 // freshEdge requires a recent Edge sighting because other sources can retain an old instance.
 func freshEdge(n *nodeRow, cutoff time.Time) bool {
@@ -28,9 +32,9 @@ func freshEdge(n *nodeRow, cutoff time.Time) bool {
 }
 
 // traceJoins resolves trace-only peers from their recorded endpoints and current Edge evidence.
-// A host address must resolve uniquely and have a fresh, reachable listener. The peer's own
-// staleness does not change the address it called, and a VIP follows its current alias owner.
-// Single-label peers can instead match a fresh container and an instance of the same family.
+// A new address join requires a unique host and a fresh, reachable listener. An existing join
+// survives until a fresh report from its host drops the address and a new target is available.
+// A single-label peer can match a fresh instance in the caller's own host and network scope.
 func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map[int64]traceJoin {
 	cutoff := snap.now.Add(-staleAfter(string(discover.SourceEdge)))
 	hosts := map[int64]*nodeRow{}
@@ -60,6 +64,7 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 		port int
 	}
 	listening := map[socket][]*nodeRow{}
+	middleware := map[int64]*nodeRow{}
 	type containerKey struct {
 		host int64
 		key  string
@@ -70,6 +75,9 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 	networks := map[int64][]string{}
 	for i := range snap.nodes {
 		n := &snap.nodes[i]
+		if n.Kind == string(discover.KindMiddleware) {
+			middleware[n.ID] = n
+		}
 		if hosts[n.OwnerID] == nil {
 			continue
 		}
@@ -150,37 +158,35 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 		if len(endpoints) == 1 {
 			endpoint := endpoints[0]
 			if name := containerPeerName(endpoint.Address); name != "" {
-				matches := map[int64]*nodeRow{}
+				callerNetworks := map[int64][]string{}
+				for _, service := range callers[n.ID] {
+					for _, ct := range placements[service] {
+						callerNetworks[ct.OwnerID] = append(callerNetworks[ct.OwnerID], networks[ct.ID]...)
+					}
+				}
+				// Single-label DNS only has meaning from a caller on the same host and network.
+				if len(callerNetworks) != 1 {
+					continue
+				}
+				var matches []int64
 				for _, ct := range byName[name] {
+					callerNames, sameHost := callerNetworks[ct.OwnerID]
+					names := networks[ct.ID]
+					if !sameHost || len(callerNames) > 0 && len(names) > 0 && !slices.ContainsFunc(names, func(name string) bool {
+						return slices.Contains(callerNames, name)
+					}) {
+						continue
+					}
 					for _, candidate := range instances[containerKey{ct.OwnerID, ct.Key}] {
 						subtype, _ := candidate.Attrs[discover.AttrSubtype].(string)
 						if discover.SubtypeFamily(subtype) == family &&
 							(endpoint.Port <= 0 || instanceHasPort(candidate, endpoint.Port)) {
-							matches[candidate.ID] = ct
-						}
-					}
-				}
-				if len(matches) > 1 {
-					// Container names and network names can repeat on other hosts.
-					callerNetworks := map[int64][]string{}
-					for _, service := range callers[n.ID] {
-						for _, ct := range placements[service] {
-							callerNetworks[ct.OwnerID] = append(callerNetworks[ct.OwnerID], networks[ct.ID]...)
-						}
-					}
-					for id, ct := range matches {
-						names, sameHost := callerNetworks[ct.OwnerID]
-						if !sameHost || len(names) > 0 && !slices.ContainsFunc(networks[ct.ID], func(name string) bool {
-							return slices.Contains(names, name)
-						}) {
-							delete(matches, id)
+							matches = append(matches, candidate.ID)
 						}
 					}
 				}
 				if len(matches) == 1 {
-					for id := range matches {
-						joins[n.ID] = traceJoin{into: id}
-					}
+					joins[n.ID] = traceJoin{into: matches[0]}
 				}
 				continue
 			}
@@ -189,51 +195,83 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 			continue
 		}
 		var target socket
-		var peers []netip.Addr // the IPs called; a name says nothing about which address it reached
+		var peers []netip.Addr // A hostname does not identify which address the call reached.
+		addressed, resolves := len(endpoints) > 0, true
 		for _, endpoint := range endpoints {
 			kind, address, ok := peerAlias(endpoint.Address)
-			hostIDs := hostsBy[alias{kind, address}]
-			if !ok || endpoint.Port <= 0 || len(hostIDs) != 1 {
-				target = socket{}
+			if !ok || endpoint.Port <= 0 {
+				addressed = false
 				break
 			}
-			peer := socket{hostIDs[0], endpoint.Port}
-			if target != (socket{}) && target != peer {
-				target = socket{}
-				break
-			}
-			target = peer
 			if ip, err := netip.ParseAddr(address); err == nil {
 				peers = append(peers, ip)
 			}
+			hostIDs := hostsBy[alias{kind, address}]
+			if len(hostIDs) != 1 {
+				resolves = false
+				continue
+			}
+			peer := socket{hostIDs[0], endpoint.Port}
+			if target != (socket{}) && target != peer {
+				resolves = false
+			}
+			target = peer
 		}
-		if target == (socket{}) {
+		if !addressed {
 			continue
 		}
-		var matches, proxies []int64
-		hasFamily := false
-		for _, candidate := range listening[target] {
-			subtype, _ := candidate.Attrs[discover.AttrSubtype].(string)
-			switch {
-			case discover.SubtypeFamily(subtype) == family:
-				hasFamily = true
-				if reachable(hosts[target.host], target.port, subtype, peers) {
-					matches = append(matches, candidate.ID)
+
+		var current traceJoin
+		if host := hosts[target.host]; resolves && host != nil && freshEdge(host, cutoff) {
+			var matches, proxies []int64
+			hasFamily := false
+			for _, candidate := range listening[target] {
+				subtype, _ := candidate.Attrs[discover.AttrSubtype].(string)
+				switch {
+				case discover.SubtypeFamily(subtype) == family:
+					hasFamily = true
+					if reachable(host, target.port, subtype, peers) {
+						matches = append(matches, candidate.ID)
+					}
+				case slices.Contains(proxySubtypes, subtype):
+					if reachable(host, target.port, subtype, peers) {
+						proxies = append(proxies, candidate.ID)
+					}
 				}
-			case slices.Contains(proxySubtypes, subtype):
-				if reachable(hosts[target.host], target.port, subtype, peers) {
-					proxies = append(proxies, candidate.ID)
+			}
+			switch {
+			case len(matches) == 1:
+				current = traceJoin{into: matches[0]}
+			case !hasFamily && len(proxies) == 1:
+				current = traceJoin{into: proxies[0], proxy: true}
+			}
+		}
+
+		if previous := snap.prevJoins[n.ID]; previous.into != current.into {
+			if instance := middleware[previous.into]; instance != nil {
+				host := hosts[instance.OwnerID]
+				// Wait for the last holder to report that it released the address. The alias
+				// may already have moved during split brain or after an out-of-order report.
+				if current.into == 0 || host == nil || !freshEdge(host, cutoff) || reportsPeerIP(host, peers) {
+					current = previous
 				}
 			}
 		}
-		switch {
-		case len(matches) == 1:
-			joins[n.ID] = traceJoin{into: matches[0]}
-		case !hasFamily && len(proxies) == 1:
-			joins[n.ID] = traceJoin{into: proxies[0], proxy: true}
+		if current.into != 0 {
+			current.address = true
+			joins[n.ID] = current
 		}
 	}
 	return joins
+}
+
+func reportsPeerIP(host *nodeRow, peers []netip.Addr) bool {
+	ips, _ := host.Attrs[discover.AttrIPs].([]any)
+	return slices.ContainsFunc(ips, func(item any) bool {
+		address, _ := item.(string)
+		ip, err := netip.ParseAddr(address)
+		return err == nil && slices.Contains(peers, ip.Unmap())
+	})
 }
 
 // containerJoins merges an entry process into the service placed on its container when that
@@ -276,7 +314,7 @@ func containerJoins(snap snapshot, staleAfter func(source string) time.Duration)
 		}
 		subtype, _ := n.Attrs[discover.AttrSubtype].(string)
 		container, _ := n.Attrs[discover.AttrContainerID].(string)
-		if container == "" || subtype != "apache" && !slices.Contains(proxySubtypes, subtype) {
+		if container == "" || !slices.Contains(serviceEntrySubtypes, subtype) {
 			continue
 		}
 		if matches := placed[containers[containerKey{n.OwnerID, container}]]; len(matches) == 1 {

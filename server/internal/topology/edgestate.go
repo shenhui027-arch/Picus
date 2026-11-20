@@ -233,6 +233,15 @@ func (l *lives) of(id int64) life {
 
 // trafficState judges a non-manual traffic edge from its rows (e.Sources[i].row, unfolded ends).
 func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (state, reason, basis string, lastTraffic *time.Time) {
+	var cut time.Time
+	for _, object := range e.objects {
+		p := l.snap.states[object]
+		if (p.State == presenceDisconnected || p.State == presenceKnownOffline) &&
+			!p.Since.IsZero() && (cut.IsZero() || p.Since.Before(cut)) {
+			cut = p.Since
+		}
+	}
+
 	var latest *edgeRow
 	for _, s := range e.Sources {
 		row := s.row
@@ -240,7 +249,16 @@ func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (s
 			continue
 		}
 		at := row.LastTraffic
-		if lastTraffic == nil || at.After(*lastTraffic) {
+		if !cut.IsZero() && at.After(cut) {
+			from, to := l.of(row.From), l.of(row.To)
+			// Window overlap can report traffic during an outage. Only traffic since both
+			// ends came back is evidence of recovery.
+			if from.state != lifeUp || to.state != lifeUp || at.Before(from.since) || at.Before(to.since) {
+				at = &cut
+			}
+		}
+		if lastTraffic == nil || at.After(*lastTraffic) ||
+			at.Equal(*lastTraffic) && row.LastTraffic.After(*latest.LastTraffic) {
 			latest, lastTraffic = row, at
 		}
 	}

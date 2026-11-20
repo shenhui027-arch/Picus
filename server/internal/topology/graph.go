@@ -94,9 +94,10 @@ type graph struct {
 	edges []*gedge
 	adj   map[int64][]*gedge // every edge touching a node, either end
 	// folded maps a folded interface to the node it was folded into.
-	folded     map[int64]int64
-	joins      map[int64]traceJoin
-	joinedRows map[int64][]*nodeRow // by instance, with each list sorted by id
+	folded       map[int64]int64
+	joins        map[int64]traceJoin
+	addressJoins map[int64]traceJoin  // address joins before their targets are folded into services
+	joinedRows   map[int64][]*nodeRow // by instance, with each list sorted by id
 }
 
 // build assembles the graph. Unless containers is set, a container disappears into its host: a
@@ -106,14 +107,18 @@ type graph struct {
 // matches uniquely, and a container entry process can go into its service (see tracejoin.go).
 func build(snap snapshot, staleAfter func(source string) time.Duration, fold, containers bool) *graph {
 	joins := containerJoins(snap, staleAfter)
+	addressJoins := map[int64]traceJoin{}
 	for id, join := range traceJoins(snap, staleAfter) {
+		if join.address {
+			addressJoins[id] = join
+		}
 		if service, ok := joins[join.into]; ok {
 			join.into, join.service = service.into, true
 		}
 		joins[id] = join
 	}
 	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{},
-		joins: joins, joinedRows: map[int64][]*nodeRow{}}
+		joins: joins, addressJoins: addressJoins, joinedRows: map[int64][]*nodeRow{}}
 	isStale := func(source string, at time.Time) bool {
 		return source != string(discover.SourceManual) && at.Before(snap.now.Add(-staleAfter(source)))
 	}
