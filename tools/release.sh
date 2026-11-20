@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Builds the platform release and its recommended Edge release under ${PICUS_EDGE_DIST:-dist}/.
 # --bundle saves platform images and the Edge OCI index as separate offline files.
-# Usage: tools/release.sh <version> [--bundle] [--quick]
+# Usage: tools/release.sh <version> [--bundle]
 set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-usage() { echo "用法：tools/release.sh <版本号，如 1.2.0> [--bundle] [--quick]" >&2; exit 2; }
+usage() { echo "用法：tools/release.sh <版本号，如 1.2.0> [--bundle]" >&2; exit 2; }
 V=${1:-}
 [ -n "$V" ] || usage
 shift
 BUNDLE=""
 for arg in "$@"; do
-  case $arg in --bundle) BUNDLE=1 ;; --quick) ;; *) echo "未知参数：$arg" >&2; usage ;; esac
+  case $arg in --bundle) BUNDLE=1 ;; *) echo "未知参数：$arg" >&2; usage ;; esac
 done
 # A fixed version only: install.sh pins exactly this tag and upgrade compares it.
 [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || { echo "版本号格式不正确（不能用 latest）：$V" >&2; exit 2; }

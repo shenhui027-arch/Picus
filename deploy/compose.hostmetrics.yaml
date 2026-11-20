@@ -6,7 +6,7 @@
 # Trade-off: this mounts the host's whole root filesystem (read-only) into the OTel Collector, and the Collector
 # exposes OTLP ports. Any vulnerability in the Collector therefore becomes read access to every file on the host,
 # including application.yaml and the volumes of other containers. Enable it only if you trust the Collector's exposure
-# surface. Metrics of managed hosts will be reported by Edge in the future; this only covers the platform's own machine.
+# surface. This only covers the platform's own machine.
 services:
   otel-collector:
     # The hostmetrics receiver reports host.name from this, not the container id.
