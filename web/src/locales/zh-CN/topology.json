@@ -340,7 +340,9 @@
     "deploy": "部署于",
     "link": "网络连接",
     "offline": "已断开",
-    "unknown": "无法确认"
+    "unknown": "无法确认",
+    "pending": "待确认",
+    "dormant": "长期无流量"
   },
   "newNode": {
     "title": "新建节点",
@@ -544,7 +546,9 @@
       "online": "在线",
       "disconnected": "已断开",
       "unknown": "无法确认",
-      "known_offline": "已知下线"
+      "known_offline": "已知下线",
+      "pending": "待确认",
+      "dormant": "长期无流量"
     },
     "badge": {
       "disconnected": "已断开",
@@ -576,9 +580,18 @@
       "disconnected": "断开",
       "unknown": "无法确认",
       "known_offline": "确认为已知下线",
-      "removed": "已移除"
+      "removed": "已移除",
+      "pending": "待确认",
+      "dormant": "长期无流量"
     },
-    "relationChange": "{{name}}：{{state}}"
+    "relationChange": "{{name}}：{{state}}",
+    "endpointDown": {
+      "container": "一端的容器已停止",
+      "kube": "一端的工作负载已下线",
+      "edge": "一端的实例已不在",
+      "traces": "一端已下线（仅凭调用链）",
+      "none": "一端已下线"
+    }
   },
   "offline": {
     "entry_one": "{{count}} 个已断开，待确认",

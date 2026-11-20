@@ -28,6 +28,11 @@ const (
 	recordTimeout = 5 * time.Second
 	pruneAfter    = 7 * 24 * time.Hour
 	probeEvery    = time.Hour
+
+	traceBackfill      = 7 * 24 * time.Hour
+	traceWindowMax     = time.Hour
+	traceWindowMin     = 2 * time.Minute
+	traceWindowOverlap = 30 * time.Second
 )
 
 // sources are the automatic sources, in the order the discovery page lists them.
@@ -142,7 +147,7 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 	}
 	wg.Wait()
 	if regular {
-		nodes, edges, err := m.store.prune(ctx, pruneAfter)
+		nodes, edges, err := m.store.prune(ctx, pruneAfter, m.edgeRetention, m.edgeIdleAfter)
 		if err != nil {
 			m.log.Error("prune topology", "error", err)
 		} else if nodes+edges > 0 {
@@ -211,6 +216,29 @@ func (m *Module) applyObservation(ctx context.Context, obs discover.Observation)
 	return outcome{nodes: res.nodes, edges: res.edges, notes: append(obs.Notes, res.notes...)}, res, nil
 }
 
+func traceWindow(cursor, now time.Time, backfill bool) time.Duration {
+	if backfill {
+		return traceBackfill
+	}
+	if cursor.IsZero() {
+		return traceWindowMax
+	}
+	return min(max(now.Sub(cursor)+traceWindowOverlap, traceWindowMin), traceWindowMax)
+}
+
+func activeSince(prev serviceActivity, now time.Time, silence time.Duration) time.Time {
+	if prev.lastSpan.IsZero() {
+		if prev.created.IsZero() {
+			return now
+		}
+		return prev.created
+	}
+	if now.Sub(prev.lastSpan) <= silence && !prev.activeSince.IsZero() {
+		return prev.activeSince
+	}
+	return now
+}
+
 func (m *Module) runTraces(ctx context.Context) {
 	m.record(ctx, string(discover.SourceTraces), "", "", func(ctx context.Context) (outcome, error) {
 		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
@@ -219,27 +247,57 @@ func (m *Module) runTraces(ctx context.Context) {
 		if err != nil {
 			return outcome{}, fail("upstream_unreachable", err.Error())
 		}
-		calls, err := m.telemetry.ServiceGraph(ctx)
+		now := time.Now()
+		var backfill bool
+		if m.traceCursor.IsZero() {
+			has, err := m.store.hasTrafficEdges(ctx, string(discover.SourceTraces))
+			if err != nil {
+				return outcome{}, err
+			}
+			backfill = !has
+		}
+		window := traceWindow(m.traceCursor, now, backfill)
+		calls, err := m.telemetry.ServiceGraph(ctx, window)
 		if err != nil {
 			return outcome{}, fail("upstream_unreachable", err.Error())
+		}
+		// Spans within the window say a service is up now only when the window is no longer than the
+		// silence that would say it is down: a backfill or a first round reads at most that far.
+		active, err := m.telemetry.ActiveServices(ctx, min(window, m.traceSilence))
+		if err != nil {
+			return outcome{}, fail("upstream_unreachable", err.Error())
+		}
+		prev, err := m.store.serviceActivity(ctx)
+		if err != nil {
+			return outcome{}, err
 		}
 		hosts, err := m.telemetry.ServiceHosts(ctx)
 		if err != nil {
 			return outcome{}, fail("upstream_unreachable", err.Error())
 		}
-		var g discover.ServiceGraph
+		byKey := make(map[string]discover.Service, len(services))
 		for _, s := range services {
 			// Services known only from logs or scrape jobs have no place in the call graph.
-			if s.Source == "traces" {
-				g.Services = append(g.Services, discover.Service{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment})
+			if s.Source == string(discover.SourceTraces) {
+				key := discover.ServiceKey(s.Namespace, s.Environment, s.Name)
+				byKey[key] = discover.Service{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment}
 			}
 		}
-		calls = m.addTraceHandoffs(ctx, services, calls, time.Now)
+		for _, s := range active {
+			key := discover.ServiceKey(s.Namespace, s.Environment, s.Name)
+			byKey[key] = discover.Service{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment,
+				LastSpanAt: now, ActiveSince: activeSince(prev[key], now, m.traceSilence)}
+		}
+		var g discover.ServiceGraph
+		for _, s := range byKey {
+			g.Services = append(g.Services, s)
+		}
+		calls = m.addTraceHandoffs(ctx, services, calls, func() time.Time { return now })
 		for _, c := range calls {
 			g.Calls = append(g.Calls, discover.Call{Client: c.Client, ClientNamespace: c.ClientNamespace, ClientEnvironment: c.ClientEnvironment,
 				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
 				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem,
-				ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate})
+				ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate, Traffic: c.Traffic})
 		}
 		containers := m.containerNames(ctx)
 		var inContainers []string
@@ -259,6 +317,7 @@ func (m *Module) runTraces(ctx context.Context) {
 		if err := m.store.forgetTracedHosts(ctx, inContainers); err != nil {
 			return result, err
 		}
+		m.traceCursor = now
 		return result, nil
 	})
 }
@@ -280,11 +339,12 @@ func (m *Module) addTraceHandoffs(ctx context.Context, services []telemetry.Serv
 	sort.Strings(candidates)
 	candidates = slices.Compact(candidates)
 
+	at := now()
 	var overloadedService string
-	for _, service := range m.handoffs.due(candidates, now(), handoffsPerRound) {
+	for _, service := range m.handoffs.due(candidates, at, handoffsPerRound) {
 		children, err := m.telemetry.ServerHandoff(ctx, service)
 		if err == nil {
-			m.handoffs.record(service, children, now())
+			m.handoffs.record(service, children, at)
 		} else if telemetry.Overloaded(err) {
 			overloadedService = service // the others due this round still run: at most handoffsPerRound searches
 		}
@@ -295,9 +355,9 @@ func (m *Module) addTraceHandoffs(ctx context.Context, services []telemetry.Serv
 			m.log.Warn("back off trace handoffs", "service", overloadedService, "skip_rounds", rounds)
 		}
 	}
-	for _, edge := range m.handoffs.edges(now()) {
-		if !seen[edge] {
-			calls = append(calls, telemetry.GraphEdge{Client: edge[0], Server: edge[1]})
+	for _, edge := range m.handoffs.edges(at) {
+		if !seen[[2]string{edge.client, edge.server}] {
+			calls = append(calls, telemetry.GraphEdge{Client: edge.client, Server: edge.server, Traffic: edge.fresh})
 		}
 	}
 	return calls

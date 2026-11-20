@@ -77,6 +77,18 @@ const presenceClass: Partial<Record<PresenceState, string>> = {
   unknown: 'topo-presence-unknown border-dotted',
 };
 
+/**
+ * How a drawn line looks from the relations it stands for: as the liveliest of them. A relation
+ * waiting for traffic after an end came back is dashed; one without traffic for long is faint.
+ */
+function edgeLook(states: (string | undefined)[]): string {
+  if (states.some(state => state === 'online')) return '';
+  if (states.some(state => state === 'pending')) return ' topo-pend';
+  if (states.every(state => state === 'disconnected' || state === 'known_offline')) return ' topo-off';
+  if (states.every(state => state === 'disconnected' || state === 'known_offline' || state === 'dormant')) return ' topo-dorm';
+  return ' topo-unk';
+}
+
 /** The presence of a node in words, for its tooltip: since when it is gone and who last saw it. */
 function presenceLine(node: TopoNode, now: string, t: TFunction<'topology'>): string {
   const p = node.presence;
@@ -453,9 +465,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       if (!from || !to) return [];
       // A drawn line stands for one or more relations: gone when every one is, unknown when none is seen and one cannot be looked at.
       const states = edge.ids.map(id => presenceById.get(id));
-      const off = states.every(state => state === 'disconnected' || state === 'known_offline');
-      const unknown = !off && states.every(state => state !== 'online');
-      const className = `topo-edge topo-${edge.family}${off ? ' topo-off' : unknown ? ' topo-unk' : ''}`;
+      const className = `topo-edge topo-${edge.family}${edgeLook(states)}`;
       const route = layout.routes?.get(edge.id);
       const shape: Edge = route
         ? { id: edge.id, source: edge.source, target: edge.target, type: 'route', className, data: routePath(route) }
@@ -790,10 +800,12 @@ const lines: Record<string, string> = {
   flow: 'border-t-2 border-topo-edge',
   deploy: 'border-t-2 border-dashed border-topo-edge',
   link: 'border-t-2 border-dotted border-topo-edge',
+  pending: 'border-t-2 border-dashed border-topo-edge',
+  dormant: 'border-t-2 border-topo-edge opacity-30',
   offline: 'border-t-2 border-dashed border-dim opacity-60',
   unknown: 'border-t-2 border-dotted border-dim opacity-60',
 };
-const legendLines: Record<ViewMode, string[]> = { flow: ['flow', 'fault', 'impact', 'offline', 'unknown'], infra: ['deploy', 'link', 'fault', 'impact', 'offline', 'unknown'] };
+const legendLines: Record<ViewMode, string[]> = { flow: ['flow', 'pending', 'dormant', 'fault', 'impact', 'offline', 'unknown'], infra: ['deploy', 'link', 'fault', 'impact', 'offline', 'unknown'] };
 
 // Literal class names so Tailwind can see them.
 const legendSwatch: Record<Layer, string> = {

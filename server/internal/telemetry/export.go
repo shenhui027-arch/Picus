@@ -41,7 +41,7 @@ type ServiceState struct {
 	DownDependencies []string
 }
 
-// GraphEdge is one edge of Tempo's service graph that carried calls within the last 5 minutes.
+// GraphEdge is one edge of Tempo's service graph. Rates describe the last 5 minutes.
 // A label the series does not carry is "".
 type GraphEdge struct {
 	Client            string
@@ -59,6 +59,7 @@ type GraphEdge struct {
 	ServerPort    int
 	Rate          float64 // calls per second
 	FailedRate    float64
+	Traffic       bool // the call carried traffic within the window asked for
 }
 
 // ServiceHost says a service had spans from the host with this host.name within the last 5 minutes.
@@ -165,8 +166,8 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 	return out, nil
 }
 
-// ServiceGraph returns the service graph edges with calls in the last 5 minutes.
-func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
+// ServiceGraph returns only the edges whose request counters increased within window.
+func (m *Module) ServiceGraph(ctx context.Context, window time.Duration) ([]GraphEdge, error) {
 	prom, _, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
@@ -184,13 +185,19 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 			l("connection_type"), l("virtual_node"), l("client_db_system"),
 			l("client_server_address"), l("client_server_port")}
 	}
-	const by = `sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment, connection_type, virtual_node, client_db_system, client_server_address, client_server_port) (rate(%s[5m]))`
+	const by = `sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment, connection_type, virtual_node, client_db_system, client_server_address, client_server_port) (%s)`
 	at := m.now()
-	var total, failed model.Vector
+	seconds := window / time.Second
+	if window%time.Second > 0 {
+		seconds++
+	}
+	increase := fmt.Sprintf("increase(traces_service_graph_request_total[%ds])", max(1, seconds))
+	var traffic, total, failed model.Vector
 	group, gctx := errgroup.WithContext(ctx)
 	for query, into := range map[string]*model.Vector{
-		fmt.Sprintf(by, "traces_service_graph_request_total"):        &total,
-		fmt.Sprintf(by, "traces_service_graph_request_failed_total"): &failed,
+		fmt.Sprintf(by, increase) + " > 0":                                     &traffic,
+		fmt.Sprintf(by, "rate(traces_service_graph_request_total[5m])"):        &total,
+		fmt.Sprintf(by, "rate(traces_service_graph_request_failed_total[5m])"): &failed,
 	} {
 		group.Go(func() error {
 			v, _, err := m.instantVector(gctx, prom, query, at)
@@ -201,25 +208,67 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 	if err := group.Wait(); err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
+	rate := map[key]float64{}
+	for _, s := range total {
+		if v := float64(s.Value); !math.IsNaN(v) {
+			rate[keyOf(s)] = v
+		}
+	}
 	failedRate := map[key]float64{}
 	for _, s := range failed {
 		if v := float64(s.Value); !math.IsNaN(v) {
 			failedRate[keyOf(s)] = v
 		}
 	}
-	out := []GraphEdge{}
-	for _, s := range total {
-		rate := float64(s.Value)
-		if math.IsNaN(rate) || rate <= 0 {
-			continue
-		}
+	out := make([]GraphEdge, 0, len(traffic))
+	for _, s := range traffic {
 		k := keyOf(s)
 		port, _ := strconv.Atoi(k.serverPort)
 		out = append(out, GraphEdge{Client: k.client, ClientNamespace: k.clientNamespace, ClientEnvironment: k.clientEnvironment,
 			Server: k.server, ServerNamespace: k.serverNamespace, ServerEnvironment: k.serverEnvironment,
 			ConnectionType: k.connectionType, VirtualNode: k.virtualNode, DBSystem: k.dbSystem,
-			ServerAddress: k.serverAddress, ServerPort: port, Rate: rate, FailedRate: failedRate[k]})
+			ServerAddress: k.serverAddress, ServerPort: port, Rate: rate[k], FailedRate: failedRate[k], Traffic: true})
 	}
+	return out, nil
+}
+
+// ServiceID names a service by its span resource labels.
+type ServiceID struct{ Name, Namespace, Environment string }
+
+// ActiveServices returns the services whose span counters increased within window.
+func (m *Module) ActiveServices(ctx context.Context, window time.Duration) ([]ServiceID, error) {
+	prom, _, err := m.promAPI()
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	seconds := window / time.Second
+	if window%time.Second > 0 {
+		seconds++
+	}
+	query := fmt.Sprintf(`group by (service, service_namespace, deployment_environment) (increase(traces_spanmetrics_calls_total[%ds]) > 0)`, max(1, seconds))
+	vector, _, err := m.instantVector(ctx, prom, query, m.now())
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	out := make([]ServiceID, 0, len(vector))
+	for _, s := range vector {
+		id := identity(s.Metric)
+		if id.name != "" {
+			out = append(out, ServiceID{Name: id.name, Namespace: id.namespace, Environment: id.environment})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		return a.Environment < b.Environment
+	})
 	return out, nil
 }
 

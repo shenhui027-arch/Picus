@@ -1,6 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
@@ -8,7 +9,7 @@ import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, t
 import { useTimezone } from '../incidents/time';
 import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
-import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type PresenceChange, type TopoNode } from './api';
+import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { goneState, impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
@@ -85,7 +86,7 @@ function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: Locate 
                   <button type="button" onClick={() => onSelect(relation.peer.id, { kind: relation.peer.kind })} className="break-all text-left font-mono text-xs text-fg hover:underline">{relation.peer.name}</button>
                   {ports && <span className="ml-1.5 font-mono text-xs text-dim">{ports}</span>}
                   <span className={`block text-xs ${relationTone(relation)}`}>
-                    {relation.presence?.state === 'unknown' && relation.presence.reason ? `${t(`presence.reason.${relation.presence.reason}`)} · ` : ''}{origin}
+                    {relationWhy(relation.presence, t)}{origin}
                   </span>
                 </span>
               );
@@ -378,7 +379,7 @@ function PresenceLine({ node }: { node: TopoNode }) {
 }
 
 const changeTone: Record<string, string> = {
-  online: 'bg-ok', disconnected: 'bg-warn', unknown: 'bg-dim', known_offline: 'bg-dim', removed: 'bg-bad',
+  online: 'bg-ok', pending: 'bg-info', dormant: 'bg-dim', disconnected: 'bg-warn', unknown: 'bg-dim', known_offline: 'bg-dim', removed: 'bg-bad',
 };
 
 /** The node's presence over time, and its relations': the latest few, newest first. */
@@ -407,10 +408,19 @@ function Timeline({ id }: { id: number }) {
   );
 }
 
+/** Why a relation is not live, as a prefix of its evidence line. */
+function relationWhy(p: Presence | undefined, t: TFunction<'topology'>): string {
+  if (!p) return '';
+  if (p.state === 'unknown' && p.reason) return `${t(`presence.reason.${p.reason}`)} · `;
+  if (p.state === 'disconnected' && p.reason === 'endpoint_down') return `${t(`presence.endpointDown.${p.basis || 'none'}`)} · `;
+  if (p.state === 'pending' || p.state === 'dormant') return `${t(`presence.state.${p.state}`)} · `;
+  return '';
+}
+
 /** A relation's evidence line: warn when it is no longer seen, faint when nobody can look. */
 function relationTone(relation: NonNullable<NodeDetail['relations']>[number]): string {
   const state = relation.presence?.state ?? (relation.stale ? 'disconnected' : 'online');
   if (state === 'disconnected' || state === 'known_offline') return 'text-warn';
-  if (state === 'unknown') return 'text-dim';
+  if (state === 'unknown' || state === 'dormant') return 'text-dim';
   return 'text-muted';
 }

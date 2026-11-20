@@ -44,27 +44,19 @@ func collectTopology(ctx context.Context, containers ContainerConfig, results *o
 	ctx, cancel := context.WithTimeout(ctx, observeDeadline)
 	defer cancel()
 	obs := edgeproto.HostObservation{At: time.Now().UTC()}
-	c := &collector{obs: &obs, outcomes: results, proc: hostProc}
-	c.ids = newServiceIdentities(c.proc)
-	c.scan = scanProcesses(ctx, c.proc)
+	c := &collector{obs: &obs, outcomes: results}
 
 	c.sockets(ctx)
 	c.arp()
 	c.lldp(ctx)
 	c.containers(ctx, containers)
-	if c.ids.denied != nil {
-		c.incomplete("services", edgeproto.IncompletePermissionDenied+": "+c.ids.denied.Error())
-	}
 	return obs
 }
 
 type collector struct {
 	obs      *edgeproto.HostObservation
 	outcomes *outcomes
-	// proc, scan and ids are shared by the socket tables and the containers section.
-	proc procReader
-	scan *procScan
-	ids  *serviceIdentities
+	fdDenied error
 }
 
 func (c *collector) missing(section, why string) {
@@ -72,13 +64,6 @@ func (c *collector) missing(section, why string) {
 		c.obs.Missing = map[string]string{}
 	}
 	c.obs.Missing[section] = why
-}
-
-func (c *collector) incomplete(section, why string) {
-	if c.obs.Incomplete == nil {
-		c.obs.Incomplete = map[string]string{}
-	}
-	c.obs.Incomplete[section] = why
 }
 
 func (c *collector) truncated(section string, dropped int) {
@@ -99,8 +84,6 @@ type sock struct {
 	lport, rport   uint16
 	pid            int32
 	hasRemoteEntry bool
-	// scope is the socket's NetScope; container the container of its holder, if any.
-	scope, container string
 }
 
 func (c *collector) sockets(ctx context.Context) {
@@ -118,40 +101,20 @@ func (c *collector) sockets(ctx context.Context) {
 		}
 	}
 	names := newProcessNames(ctx)
-	// A process of a container on the host's network holds host sockets.
-	for i := range socks {
-		socks[i].container = c.scan.containerOf[socks[i].pid]
-	}
 	listeners, hostDropped := buildListeners(socks, names.name, edgeproto.MaxListeners)
 	// The host's own listeners first, then those inside its containers; one cap over both.
-	nsListeners, nsSocks := namespaceSockets(ctx, c.proc, c.scan, names.name)
-	listeners = append(listeners, nsListeners...)
-	if c.scan.denied != nil {
-		c.outcomes.fail(edgeproto.CapTopologyProcesses, edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, c.scan.denied.Error())
+	listeners = append(listeners, c.containerListeners(ctx, names)...)
+	if c.fdDenied != nil {
+		c.outcomes.fail(edgeproto.CapTopologyProcesses, edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, c.fdDenied.Error())
 	} else if ctx.Err() == nil {
 		c.outcomes.ok(edgeproto.CapTopologyProcesses)
 	}
-	for _, section := range []string{"listeners", "connections"} {
-		switch {
-		case c.scan.cut:
-			c.incomplete(section, edgeproto.IncompleteDeadline)
-		case c.scan.denied != nil:
-			c.incomplete(section, edgeproto.IncompletePermissionDenied+": "+c.scan.denied.Error())
-		}
-	}
 	listeners, dropped := capList(listeners, edgeproto.MaxListeners)
-	for i := range listeners {
-		listeners[i].Service = c.ids.of(listeners[i].PID)
-	}
 	c.obs.Listeners = listeners
 	c.truncated("listeners", hostDropped+dropped)
-	conns, dropped := foldConnections(append(socks, nsSocks...), names.name, edgeproto.MaxConnections)
-	for i := range conns {
-		conns[i].Service = c.ids.of(conns[i].PID)
-	}
-	conns, cut := capConnectionBytes(conns, edgeproto.MaxConnectionsBytes)
+	conns, dropped := foldConnections(socks, names.name, edgeproto.MaxConnections)
 	c.obs.Connections = conns
-	c.truncated("connections", dropped+cut)
+	c.truncated("connections", dropped)
 }
 
 func toSock(s psnet.ConnectionStat) (sock, bool) {
@@ -225,27 +188,20 @@ func buildListeners(socks []sock, procName func(pid int32) string, max int) ([]e
 	return capList(out, max)
 }
 
-// foldConnections turns ESTABLISHED TCP sockets, of the host and of the containers' namespaces,
-// into Connection entries. A socket whose local port a TCP socket of the same scope listens on is
-// an inbound connection, folded by scope, local address, listening port and peer address; anything
-// else is outbound, folded by scope, local address, peer address, peer port and process.
-// Loopback-to-loopback connections and connections from an address to itself are kept and marked
-// Local. Each entry carries LocalAddr, NetScope and the Container of the process it names. The
-// busiest entries survive the cut at max.
+// foldConnections turns ESTABLISHED TCP sockets into Connection entries. A socket whose local port
+// is one of this machine's TCP listening ports is an inbound connection, folded by listening port
+// and peer address; anything else is outbound, folded by peer address, peer port and process.
+// Loopback-to-loopback connections and connections from an address to itself say nothing about the
+// network, so they are left out. The busiest entries survive the cut at max.
 func foldConnections(socks []sock, procName func(pid int32) string, max int) ([]edgeproto.Connection, int) {
-	listening := map[string]map[uint16]bool{}
+	listening := map[uint16]bool{}
 	for _, s := range socks {
 		if s.proto == "tcp" && s.status == "LISTEN" {
-			if listening[s.scope] == nil {
-				listening[s.scope] = map[uint16]bool{}
-			}
-			listening[s.scope][s.lport] = true
+			listening[s.lport] = true
 		}
 	}
 	type key struct {
 		inbound bool
-		scope   string
-		local   netip.Addr
 		lport   uint16
 		remote  netip.Addr
 		rport   uint16
@@ -257,8 +213,11 @@ func foldConnections(socks []sock, procName func(pid int32) string, max int) ([]
 		if s.proto != "tcp" || s.status != "ESTABLISHED" || !s.hasRemoteEntry || s.remote.IsUnspecified() {
 			continue
 		}
-		k := key{scope: s.scope, local: s.local, remote: s.remote}
-		if listening[s.scope][s.lport] {
+		if s.local.IsLoopback() && s.remote.IsLoopback() || s.local == s.remote {
+			continue
+		}
+		k := key{remote: s.remote}
+		if listening[s.lport] {
 			k.inbound, k.lport = true, s.lport // the peer's ephemeral port and the worker's PID say nothing
 		} else {
 			k.rport, k.pid = s.rport, s.pid
@@ -267,14 +226,11 @@ func foldConnections(socks []sock, procName func(pid int32) string, max int) ([]
 			out[i].Count++
 			if c := &out[i]; k.inbound && s.pid > 0 && (c.PID == 0 || s.pid < c.PID) {
 				c.PID, c.Process = s.pid, procName(s.pid)
-				c.Container = s.container
 			}
 			continue
 		}
 		c := edgeproto.Connection{
 			Inbound: k.inbound, LocalPort: k.lport, RemoteAddr: s.remote.String(), RemotePort: k.rport, Count: 1,
-			LocalAddr: s.local.String(), NetScope: s.scope, Container: s.container,
-			Local: s.local.IsLoopback() && s.remote.IsLoopback() || s.local == s.remote,
 		}
 		if s.pid > 0 {
 			c.PID, c.Process = s.pid, procName(s.pid)
@@ -295,39 +251,10 @@ func foldConnections(socks []sock, procName func(pid int32) string, max int) ([]
 			return a.RemoteAddr < b.RemoteAddr
 		case a.RemotePort != b.RemotePort:
 			return a.RemotePort < b.RemotePort
-		case a.NetScope != b.NetScope:
-			return a.NetScope < b.NetScope
-		case a.LocalAddr != b.LocalAddr:
-			return a.LocalAddr < b.LocalAddr
 		}
 		return a.PID < b.PID
 	})
 	return capList(out, max)
-}
-
-// capConnectionBytes keeps the longest prefix of list (busiest first) whose JSON encoding fits
-// budget bytes, as capContainers does; dropped is how many entries were cut.
-func capConnectionBytes(list []edgeproto.Connection, budget int) (kept []edgeproto.Connection, dropped int) {
-	if len(list) == 0 {
-		return list, 0
-	}
-	if budget <= 0 {
-		return list[:0], len(list)
-	}
-	if data, _ := json.Marshal(list); len(data) <= budget {
-		return list, 0
-	}
-	low, high := 0, len(list)-1
-	for low < high {
-		mid := (low + high + 1) / 2
-		data, _ := json.Marshal(list[:mid])
-		if len(data) <= budget {
-			low = mid
-		} else {
-			high = mid - 1
-		}
-	}
-	return list[:low], len(list) - low
 }
 
 func capList[T any](list []T, max int) ([]T, int) {

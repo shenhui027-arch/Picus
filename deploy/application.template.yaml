@@ -54,7 +54,11 @@ topology:
   # traces、设备、Edge 三个来源的发现间隔；0 关闭后台发现。
   interval: 1m
   snmp_interval: 5m
-  # 节点和连线超过所属来源的新鲜度窗口没再被看到，就显示为已断开；来源本身看不到（Edge 离线、查询失败）时显示为未知。
+  # 连线的无流量阈值、长期无流量或断开后的保留期、纯调用链服务的静默阈值。
+  edge_idle_after: 168h
+  edge_retention: 720h
+  trace_only_silence: 30m
+  # 节点和其他连线超过所属来源的新鲜度窗口没再被看到，就显示为已断开；来源本身看不到（Edge 离线、查询失败）时显示为未知。
   # 窗口默认是该来源上报间隔的 freshness_factor 倍（Edge、调用链、集群按 interval，SNMP 按 snmp_interval），
   # 可在 freshness 里按来源单独指定（0 表示按倍数）。
   freshness_factor: 3

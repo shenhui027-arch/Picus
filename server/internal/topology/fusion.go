@@ -45,7 +45,9 @@ func (m *Module) FusionView(ctx context.Context) (incidents.TopologyView, error)
 	if err != nil {
 		return nil, err
 	}
-	view = newFusionView(build(snap, m.staleAfterFor, true, true), aliases)
+	g := build(snap, m.staleAfterFor, true, true)
+	g.present(snap, m.health(snap, nil))
+	view = newFusionView(g, aliases)
 	m.fusion.mu.Lock()
 	m.fusion.view, m.fusion.built = view, time.Now()
 	m.fusion.mu.Unlock()
@@ -72,7 +74,7 @@ func newFusionView(g *graph, aliases []aliasRow) *fusionView {
 	seen := map[[2]int64]bool{}
 	for _, id := range g.order {
 		for _, e := range g.adj[id] {
-			if e.To != id || (e.Relation != relationCalls && e.Relation != relationDependsOn) || seen[[2]int64{e.From, e.To}] {
+			if e.To != id || !trafficRelation(e.Relation) || e.excluded() || seen[[2]int64{e.From, e.To}] {
 				continue
 			}
 			seen[[2]int64{e.From, e.To}] = true
@@ -263,6 +265,9 @@ func (v *fusionView) steps(x int64) []step {
 	var out []step
 	xn := v.g.nodes[x]
 	for _, e := range v.g.adj[x] {
+		if e.excluded() {
+			continue
+		}
 		y := e.other(x)
 		yn := v.g.nodes[y]
 		if yn == nil {

@@ -155,6 +155,16 @@
   stroke-dasharray: 2 4;
 }
 
+/* Traffic relations: waiting for traffic since an end came back keeps its color, dashed; none for long, faint. */
+.picus-topo .react-flow__edge.topo-pend .react-flow__edge-path {
+  stroke-dasharray: 7 5;
+}
+
+.picus-topo .react-flow__edge.topo-dorm .react-flow__edge-path,
+.picus-topo .react-flow__edge.topo-dorm .topo-arrow {
+  opacity: 0.28;
+}
+
 /* A relation no longer seen: grey, dashed and faded, whatever its kind; one nobody can look at: dotted. */
 .picus-topo .react-flow__edge.topo-off .react-flow__edge-path {
   stroke: var(--color-dim);

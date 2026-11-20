@@ -340,7 +340,9 @@
     "deploy": "Runs on",
     "link": "Network link",
     "offline": "Disconnected",
-    "unknown": "Unverifiable"
+    "unknown": "Unverifiable",
+    "pending": "Awaiting traffic",
+    "dormant": "Idle for long"
   },
   "newNode": {
     "title": "New node",
@@ -549,7 +551,9 @@
       "online": "Online",
       "disconnected": "Disconnected",
       "unknown": "Unverifiable",
-      "known_offline": "Known offline"
+      "known_offline": "Known offline",
+      "pending": "Awaiting traffic",
+      "dormant": "Idle for long"
     },
     "badge": {
       "disconnected": "Disconnected",
@@ -581,9 +585,18 @@
       "disconnected": "Disconnected",
       "unknown": "Unverifiable",
       "known_offline": "Kept as known offline",
-      "removed": "Removed"
+      "removed": "Removed",
+      "pending": "Awaiting traffic",
+      "dormant": "Idle for long"
     },
-    "relationChange": "{{name}}: {{state}}"
+    "relationChange": "{{name}}: {{state}}",
+    "endpointDown": {
+      "container": "An end's container stopped",
+      "kube": "An end's workload is down",
+      "edge": "An end's instance is gone",
+      "traces": "An end went silent (traces only)",
+      "none": "An end went away"
+    }
   },
   "offline": {
     "entry_one": "{{count}} disconnected, to confirm",

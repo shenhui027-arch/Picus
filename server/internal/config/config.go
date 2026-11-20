@@ -121,13 +121,16 @@ type GrafanaSource struct {
 }
 
 // Topology discovery. Interval paces the traces, devices, Edge and cluster sources; 0 turns background
-// discovery off. A node or relation a source no longer reports is disconnected once that source's
-// freshness window has passed: Freshness[source] when set, else FreshnessFactor runs of the source.
+// discovery off. Nodes and non-traffic relations follow the freshness windows: Freshness[source]
+// when set, else FreshnessFactor runs of the source.
 type Topology struct {
-	Interval        time.Duration `yaml:"interval"`
-	SNMPInterval    time.Duration `yaml:"snmp_interval"`
-	FreshnessFactor int           `yaml:"freshness_factor"`
-	Freshness       Freshness     `yaml:"freshness"`
+	Interval         time.Duration `yaml:"interval"`
+	SNMPInterval     time.Duration `yaml:"snmp_interval"`
+	FreshnessFactor  int           `yaml:"freshness_factor"`
+	Freshness        Freshness     `yaml:"freshness"`
+	EdgeIdleAfter    time.Duration `yaml:"edge_idle_after"`
+	EdgeRetention    time.Duration `yaml:"edge_retention"`
+	TraceOnlySilence time.Duration `yaml:"trace_only_silence"`
 }
 
 // Freshness sets a source's freshness window outright; 0 leaves it at FreshnessFactor runs.
@@ -447,7 +450,8 @@ func Defaults() Config {
 	return Config{
 		Server:   Server{Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
-		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3},
+		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3,
+			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
@@ -688,6 +692,15 @@ func (c *Config) finish() error {
 		"topology.snmp_interval": c.Topology.SNMPInterval} {
 		if value < 0 {
 			bad("%s 不能为负：%s", key, value)
+		}
+	}
+	for key, value := range map[string]time.Duration{
+		"topology.edge_idle_after":    c.Topology.EdgeIdleAfter,
+		"topology.edge_retention":     c.Topology.EdgeRetention,
+		"topology.trace_only_silence": c.Topology.TraceOnlySilence,
+	} {
+		if value <= 0 {
+			bad("%s 应大于 0：%s", key, value)
 		}
 	}
 	if c.Topology.FreshnessFactor < 1 {

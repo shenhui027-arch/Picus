@@ -69,6 +69,8 @@ type fakeTelemetry struct {
 	handoffErrors  map[string]error
 	handoffQueries []string
 	hosts          []telemetry.ServiceHost
+	active         []telemetry.ServiceID
+	windows        []time.Duration // the service graph windows asked for
 	err            error
 }
 
@@ -81,9 +83,16 @@ func (f *fakeTelemetry) Services(context.Context) ([]telemetry.ServiceState, err
 	return f.services, nil
 }
 
-func (f *fakeTelemetry) ServiceGraph(context.Context) ([]telemetry.GraphEdge, error) {
+func (f *fakeTelemetry) ActiveServices(context.Context, time.Duration) ([]telemetry.ServiceID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.active, f.err
+}
+
+func (f *fakeTelemetry) ServiceGraph(_ context.Context, window time.Duration) ([]telemetry.GraphEdge, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.windows = append(f.windows, window)
 	return f.edges, f.err
 }
 
@@ -187,7 +196,8 @@ func setup(t *testing.T) *env {
 	}
 	e := &env{t: t, pool: pool, devices: &fakeDevices{}, telemetry: &fakeTelemetry{}, incidents: fakeIncidents{}, cookies: map[string]string{}}
 	cfg := config.Config{Server: config.Server{SiteName: "测试", Timezone: "Asia/Shanghai"},
-		Topology: config.Topology{Interval: 0, SNMPInterval: 5 * time.Minute}}
+		Topology: config.Topology{Interval: 0, SNMPInterval: 5 * time.Minute,
+			EdgeIdleAfter: 7 * 24 * time.Hour, EdgeRetention: 30 * 24 * time.Hour, TraceOnlySilence: 30 * time.Minute}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	e.mod = New(pool, authService, box, e.devices, e.telemetry, e.incidents, cfg, log)
 	e.mod.interval = time.Minute // as configured in production; New was told 0 so no loop runs

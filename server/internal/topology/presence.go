@@ -25,6 +25,7 @@ import (
 //     having looked and found nothing.
 //   - known_offline: disconnected or unknown, and a person chose to keep it as such. It is no longer asked
 //     about, until a source sees it again.
+//   - pending and dormant are traffic edge states (edgestate.go).
 const (
 	presenceOnline       = "online"
 	presenceDisconnected = "disconnected"
@@ -50,9 +51,10 @@ type presenceView struct {
 	// first round after it changed.
 	Since    *time.Time `json:"since"`
 	LastSeen *time.Time `json:"last_seen_at"`
-	// Sources are the sources that saw it; for a disconnected or unknown object, those whose window passed.
+	// Sources are the sources that saw it. A traffic edge lists all its automatic sources.
 	Sources []string `json:"sources"`
-	Reason  string   `json:"reason,omitempty"` // unknown: one of unknown*
+	Reason  string   `json:"reason,omitempty"` // unknown: one of unknown*; disconnected traffic edge: endpoint_down
+	Basis   string   `json:"basis,omitempty"`  // which endpoint signal decided a traffic edge was disconnected
 	// New marks a node or relation found again after a person removed it.
 	New bool `json:"new,omitempty"`
 }
@@ -159,10 +161,12 @@ func loadPresence(ctx context.Context, tx pgx.Tx, snap *snapshot) error {
 // sourceHealth says whether a source could look at what it reports, from its runs and, for the
 // Edge source, the devices' connection state.
 type sourceHealth struct {
-	now     time.Time
-	window  func(source string) time.Duration
-	runs    map[string][]run // by source
-	devices map[int64]devices.Device
+	now       time.Time
+	window    func(source string) time.Duration
+	runs      map[string][]run // by source
+	devices   map[int64]devices.Device
+	silence   time.Duration
+	idleAfter time.Duration
 }
 
 func newSourceHealth(snap snapshot, window func(string) time.Duration, devs map[int64]devices.Device) *sourceHealth {
@@ -225,10 +229,8 @@ func (h *sourceHealth) unavailable(source, scope, reporter string) string {
 // devices and are unknown while their device is offline unless another source besides Edge sees them.
 // Registration never advances their last sighting or invalidates an offline acknowledgement.
 func (g *graph) present(snap snapshot, h *sourceHealth) {
-	byID := make(map[int64]*nodeRow, len(snap.nodes))
-	for i := range snap.nodes {
-		byID[snap.nodes[i].ID] = &snap.nodes[i]
-	}
+	l := newLives(snap, h)
+	byID := l.byID
 	// edgeScope is the device whose Edge reports a node: its own, or the managed host it sits on.
 	edgeScope := func(row *nodeRow) string {
 		for n, hops := row, 0; n != nil && hops < 8; n, hops = byID[n.OwnerID], hops+1 {
@@ -352,14 +354,25 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 	for _, e := range g.edges {
 		p := presenceView{Sources: []string{}, LastSeen: e.LastSeen}
 		objects := []string{}
+		var automatic bool
 		for _, s := range e.Sources {
 			if s.row != nil {
+				automatic = automatic || s.row.Source != string(discover.SourceManual)
 				if o := edgeObject(s.row.From, s.row.To, s.row.Relation); len(objects) == 0 || objects[len(objects)-1] != o {
 					objects = append(objects, o)
 				}
 			}
 		}
 		switch {
+		case trafficRelation(e.Relation) && !e.Manual && automatic:
+			p.State, p.Reason, p.Basis, e.LastTraffic = trafficState(e, l, snap.now, h.idleAfter)
+			for _, s := range e.Sources {
+				if s.Source != string(discover.SourceManual) {
+					p.Sources = append(p.Sources, s.Source)
+				}
+			}
+			// Unknown keeps the source's own freshness: not being able to look proves nothing either way.
+			e.Stale = p.State == presenceDisconnected || p.State == presenceDormant || (p.State == presenceUnknown && e.Stale)
 		case e.Manual || !e.Stale:
 			p.State = presenceOnline
 			for _, s := range e.Sources {
