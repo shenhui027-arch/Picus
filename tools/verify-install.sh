@@ -174,6 +174,8 @@ in_a "sh $PKG_NEXT/install.sh upgrade --yes"
 in_a "$CTL status" | grep "版本：$NEXT" >/dev/null
 test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = t
 psql_a "update verify_marker set n = 44"
+in_a "cp -R /opt/picus/previous/catalog.d /tmp/catalog.before"
+in_a "printf '%s\n' '- id: zombie_processes' '  enabled: true' > /opt/picus/catalog.d/host-checks/verify-after-upgrade.yaml"
 must_fail in_a "sh $PKG/install.sh upgrade --yes"
 
 say "A: rollback restores the database from before the upgrade, then starts the old version"
@@ -182,6 +184,7 @@ in_a "$CTL rollback --yes"
 in_a "$CTL status" | grep "版本：$VERSION" >/dev/null
 test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = f
 test "$(psql_a 'select n from verify_marker')" = 42
+in_a "diff -r /tmp/catalog.before /opt/picus/catalog.d && ls /opt/picus/catalog.d.bak-*/host-checks/verify-after-upgrade.yaml"
 in_a "test ! -e /opt/picus/previous"
 must_fail in_a "$CTL rollback --yes"
 
