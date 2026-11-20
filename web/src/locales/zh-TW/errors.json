@@ -27,6 +27,14 @@
   "network": {
     "unreachable": "連不上伺服器，請檢查網路後重試"
   },
+  "connection": {
+    "refused": "連線被拒絕",
+    "dns": "域名解析失敗",
+    "timeout": "連線超時",
+    "reset": "連線被重置",
+    "unreachable": "網路不可達",
+    "network": "網路錯誤"
+  },
   "assistant": {
     "busy": "上一條回覆還在生成中",
     "context_invalid": "頁面對象無效，請去掉對象後重試",
@@ -182,6 +190,8 @@
     "readonly": "這裡不能修改規則",
     "write_failed": "規則沒有寫入成功：{{detail}}",
     "reload_failed": "規則沒有生效，已回到上一份：{{detail}}",
+    "reload_timeout": "規則沒有生效，已回到上一份：Prometheus {{seconds}} 秒內沒有響應",
+    "reload_unreachable": "規則沒有生效，已回到上一份：連不上 Prometheus（$t(errors:connection.{{reason}})）",
     "name_conflict": "與內建規則同名，請換一個名稱",
     "not_loaded": "Prometheus 已重新載入，但沒有載入平台寫入的規則檔案（應有 {{expected}} 條，實際 {{loaded}} 條）；請檢查它的 rule_files 是否包含規則目錄",
     "restore_failed": "規則沒有儲存（{{detail}}）。沒能把規則檔案恢復成上一份，它與已儲存的規則不一致",

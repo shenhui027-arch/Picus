@@ -97,8 +97,8 @@ func (m *Module) classify(s source, err error) (int, string, string, map[string]
 		detail := textutil.ClipRunes(bad.Error(), 200)
 		return http.StatusBadGateway, "telemetry.bad_response", fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, detail), map[string]any{"source": s.name, "detail": detail}
 	}
-	reason := connectionCause(err)
-	return http.StatusBadGateway, "telemetry.source_unreachable", fmt.Sprintf("连不上 %s：%s", s.name, connectionPhrases[reason]), map[string]any{"source": s.name, "reason": reason}
+	reason := ConnectionCause(err)
+	return http.StatusBadGateway, "telemetry.source_unreachable", fmt.Sprintf("连不上 %s：%s", s.name, ConnectionPhrase(reason)), map[string]any{"source": s.name, "reason": reason}
 }
 
 func classifyStatus(s source, code int, body string) (int, string, string, map[string]any) {
@@ -150,14 +150,27 @@ func classifyPrometheus(s source, e *v1.Error) (int, string, string, map[string]
 	return http.StatusBadGateway, "telemetry.bad_response", fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, detail), map[string]any{"source": s.name, "detail": detail}
 }
 
-// connectionPhrases words each connectionCause in Chinese.
+// connectionPhrases words each connection cause in Chinese.
 var connectionPhrases = map[string]string{
 	"refused": "连接被拒绝", "dns": "域名解析失败", "timeout": "连接超时", "reset": "连接被重置", "unreachable": "网络不可达", "network": "网络错误",
 }
 
-// connectionCause boils a transport error down to one of a few fixed causes. The raw text carries
-// internal addresses (dial tcp 172.x.x.x:3100), so it is never shown; fail logs it server-side instead.
-func connectionCause(err error) string {
+// ConnectionCauses lists the transport error codes used by the console.
+func ConnectionCauses() []string {
+	return []string{"refused", "dns", "timeout", "reset", "unreachable", "network"}
+}
+
+// ConnectionPhrase words a connection cause in Chinese, with a fallback for unknown causes.
+func ConnectionPhrase(cause string) string {
+	if phrase, ok := connectionPhrases[cause]; ok {
+		return phrase
+	}
+	return connectionPhrases["network"]
+}
+
+// ConnectionCause boils a transport error down to one of a few fixed causes. The raw text can carry
+// internal addresses (dial tcp 172.x.x.x:3100) and is logged server-side.
+func ConnectionCause(err error) string {
 	var dns *net.DNSError
 	var netErr net.Error
 	text := strings.ToLower(err.Error())

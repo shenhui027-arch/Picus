@@ -11,14 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -253,7 +251,7 @@ func (s *Service) reload(ctx context.Context) error {
 	resp, err := s.client.Do(req)
 	if err != nil {
 		s.log.Warn("reload Prometheus", "error", err)
-		return reloadFailed(connectionReason(err))
+		return reloadUnreachable(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 == 2 {
@@ -298,15 +296,13 @@ func reloadFailed(detail string) error {
 	return refuse(http.StatusBadGateway, "reload_failed", "Prometheus 没能加载新的规则："+detail, map[string]any{"detail": detail})
 }
 
-// connectionReason words a transport error without its addresses.
-func connectionReason(err error) string {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Client.Timeout"):
-		return fmt.Sprintf("%d 秒内没有响应", int(reloadTimeout.Seconds()))
-	case errors.Is(err, syscall.ECONNREFUSED):
-		return "连接被拒绝"
-	case errors.As(err, new(*net.DNSError)):
-		return "域名解析失败"
+// reloadUnreachable words a transport error of the reload by its cause, without the addresses it carries;
+// a timeout keeps the seconds the reload waited.
+func reloadUnreachable(err error) error {
+	cause := telemetry.ConnectionCause(err)
+	if cause == "timeout" {
+		secs := int(reloadTimeout.Seconds())
+		return refuse(http.StatusBadGateway, "reload_timeout", fmt.Sprintf("Prometheus 没能加载新的规则：%d 秒内没有响应", secs), map[string]any{"seconds": secs})
 	}
-	return "连接失败"
+	return refuse(http.StatusBadGateway, "reload_unreachable", "Prometheus 没能加载新的规则：连不上 Prometheus（"+telemetry.ConnectionPhrase(cause)+"）", map[string]any{"reason": cause})
 }

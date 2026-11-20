@@ -27,6 +27,14 @@
   "network": {
     "unreachable": "Can't reach the server. Check your network connection and try again."
   },
+  "connection": {
+    "refused": "connection refused",
+    "dns": "DNS lookup failed",
+    "timeout": "connection timed out",
+    "reset": "connection reset",
+    "unreachable": "network unreachable",
+    "network": "network error"
+  },
   "assistant": {
     "busy": "The previous reply is still being written",
     "context_invalid": "The page object is invalid. Remove it and try again.",
@@ -182,6 +190,8 @@
     "readonly": "Rules cannot be changed here",
     "write_failed": "The rule could not be written: {{detail}}",
     "reload_failed": "The rule did not take effect and the previous rules are back in place: {{detail}}",
+    "reload_timeout": "The rule did not take effect and the previous rules are back in place: Prometheus did not answer within {{seconds}} seconds",
+    "reload_unreachable": "The rule did not take effect and the previous rules are back in place: can't reach Prometheus ($t(errors:connection.{{reason}}))",
     "name_conflict": "A built-in rule already has this name; choose another",
     "not_loaded": "Prometheus reloaded but did not load the rules file the platform wrote (expected {{expected}} rules, loaded {{loaded}}); check that its rule_files include the rules directory",
     "restore_failed": "The rule was not saved ({{detail}}). The rules file could not be put back to the previous version, so it no longer matches the saved rules",

@@ -37,6 +37,9 @@ func codes() map[string]map[string][]string {
 		capabilities = append(capabilities, strings.TrimPrefix(code, "telemetry.")) // worded as telemetry's errors
 	}
 	return map[string]map[string][]string{
+		"errors": {
+			"connection": telemetry.ConnectionCauses(),
+		},
 		"incidents": {
 			"group.reason":         incidents.ReasonCodes(),
 			"detail.timeline.code": incidents.TimelineCodes(),
