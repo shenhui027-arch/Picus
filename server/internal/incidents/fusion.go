@@ -573,6 +573,11 @@ func ReasonText(r Reason) string {
 		return "人工归入"
 	case "investigation":
 		return "调查判断相关"
+	case EvidenceObserved:
+		if ref := str(r.Params["ref"]); ref != "" {
+			return "调查观测到关联（" + ref + "）"
+		}
+		return "调查观测到关联"
 	case "bridged":
 		return "经由另一个事件与本组相关，随原来的组并入"
 	case "primary_only":

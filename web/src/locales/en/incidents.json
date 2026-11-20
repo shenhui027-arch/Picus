@@ -221,6 +221,7 @@
       "topology_unknown": "Topology relation unknown",
       "manual": "Placed by hand",
       "investigation": "Judged related by an investigation",
+      "observed": "Link observed by the investigation: {{ref}}",
       "bridged": "Merged in with its group via #{{id}}",
       "primary_only": "Only incident in the group",
       "primary_cause_one": "{{count}} incident in the group depends on it",

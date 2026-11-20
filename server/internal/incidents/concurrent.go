@@ -281,15 +281,19 @@ func ids2(incs []Incident) []int64 {
 	return out
 }
 
-// AttachByInvestigation puts an incident into a group because an investigation judged it related.
-// It is done only while the incident has no group or is alone in an automatic group (taking one out
-// of another fault would break that one) and a person has not taken it out of this group; attached
-// says whether it was.
+// EvidenceObserved is the code of the evidence an investigation observed for an attach: a cited call of
+// its run that observed the system and named the incident's object (checked by the investigation module).
+const EvidenceObserved = "observed"
+
+// AttachByInvestigation puts an incident into a group when an investigation judged it related and
+// fusion finds a structural relation to a member or observed carries EvidenceObserved.
+// The incident must have no group or be alone in an automatic group, and a person must not have
+// taken it out of this group.
 // A person undoes it like any membership: by taking the incident out again.
-// then runs in the same transaction and receives the old group if attached, so what the caller
+// then runs in the same transaction and receives the old group and evidence if attached, so what the caller
 // records of it commits or rolls back together with the move.
 func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string,
-	then func(tx pgx.Tx, attached bool, fromGroup int64) error) (attached bool, err error) {
+	observed *Reason, then func(tx pgx.Tx, attached bool, fromGroup int64, evidence Reason) error) (attached bool, err error) {
 	f := s.fuser(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
@@ -300,11 +304,11 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			return err
 		}
 		if len(selfs) == 0 {
-			return then(tx, false, 0)
+			return then(tx, false, 0, Reason{})
 		}
 		self := selfs[0]
 		if self.GroupID == groupID || self.GroupID != 0 && self.Source != SourceAuto {
-			return then(tx, false, 0)
+			return then(tx, false, 0, Reason{})
 		}
 		var others, excluded int
 		var exists bool
@@ -317,10 +321,30 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			return fmt.Errorf("check fault groups: %w", err)
 		}
 		if others > 0 || excluded > 0 || !exists {
-			return then(tx, false, 0)
+			return then(tx, false, 0, Reason{})
 		}
-		reasons := []Reason{{Code: "investigation", Params: map[string]any{"report": reportID, "relation": relation}}}
-		if err := s.join(ctx, tx, incidentID, groupID, SourceInvestigation, nil, 0, reasons, "", self.StartedAt); err != nil {
+		members, err := loadItems(ctx, tx, `i.id IN (SELECT incident_id FROM fault_group_members WHERE group_id = $1) AND i.id <> $2`, groupID, incidentID)
+		if err != nil {
+			return err
+		}
+		f.locate(append([]*fusionItem{self}, members...))
+		var evidence Reason
+		var relatedTo *int64
+		var score int
+		for _, m := range members {
+			rel := f.pair(self, m)
+			if rel.score > 0 && (relatedTo == nil || rel.score > score || rel.score == score && m.ID < *relatedTo) {
+				evidence, relatedTo, score = rel.reasons[0], &m.ID, rel.score
+			}
+		}
+		if relatedTo == nil {
+			if observed == nil || observed.Code != EvidenceObserved {
+				return then(tx, false, 0, Reason{})
+			}
+			evidence = *observed
+		}
+		reasons := []Reason{evidence, {Code: "investigation", Params: map[string]any{"report": reportID, "relation": relation}}}
+		if err := s.join(ctx, tx, incidentID, groupID, SourceInvestigation, relatedTo, score, reasons, "", self.StartedAt); err != nil {
 			return err
 		}
 		if err := s.refreshPrimary(ctx, tx, f, groupID); err != nil {
@@ -329,11 +353,11 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 		if err := s.leftBehind(ctx, tx, f, self.GroupID, incidentID, "", nil); err != nil {
 			return err
 		}
-		if err := addTimeline(ctx, tx, incidentID, "ai", "", TimelineGroupAttached, map[string]any{"report": reportID, "group": groupID}, ""); err != nil {
+		if err := addTimeline(ctx, tx, incidentID, "ai", "", TimelineGroupAttached, map[string]any{"report": reportID, "group": groupID, "evidence": evidence.Code}, ""); err != nil {
 			return err
 		}
 		attached = true
-		return then(tx, true, self.GroupID)
+		return then(tx, true, self.GroupID, evidence)
 	})
 	return attached, err
 }
