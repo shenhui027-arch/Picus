@@ -98,7 +98,7 @@ func latestReport(t *testing.T, id int64) Report {
 // A report keeps the object of the first candidate it was compared with, so it still names the
 // algorithm's pick once the process is purged; rca_agreement takes only the values it knows.
 func TestReportKeepsTheComparedCandidate(t *testing.T) {
-	setup(t, llmtest.NewScripted(call("query_promql", nil), call(submitName, map[string]any{
+	setup(t, llmtest.NewScripted(call("query_promql", map[string]any{"query": `cpu{service="order-api"}`}), call(submitName, map[string]any{
 		"conclusion": conclusionRootCause, "root_cause": "mysql-orders 连接数打满", "candidate": "C2",
 		"refutation": "查过 order-api 的指标", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "order-api 的 CPU 一直正常 [E2]"}},
 		"evidence": []map[string]string{{"ref": "E2", "finding": "连接数打满"}}, "gaps": []string{}, "actions": []map[string]string{},

@@ -238,7 +238,14 @@ func result(v any, summary string) (agent.ToolResult, error) {
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	return agent.ToolResult{Content: content, Summary: summary}, nil
+	res := agent.ToolResult{Content: content, Summary: summary}
+	switch {
+	case NoData(summary):
+		res.Observation = agent.ObservationNoData
+	case PartialScan(summary):
+		res.Observation = agent.ObservationPartialScan
+	}
+	return res, nil
 }
 
 // digestOf makes an agent.Tool.Digest out of f, which reads the result as the tool wrote it (JSON

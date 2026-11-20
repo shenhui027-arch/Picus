@@ -16,6 +16,31 @@ import (
 
 const logStatsAPI = "GET /api/v1/telemetry/logs/stats"
 
+func TestResultObservation(t *testing.T) {
+	for _, tc := range []struct {
+		summary string
+		want    string
+	}{
+		{summaryNoData, agent.ObservationNoData},
+		{summaryNoLogs, agent.ObservationNoData},
+		{summaryNoServices, agent.ObservationNoData},
+		{summaryNoTraces, agent.ObservationNoData},
+		{"该版本没有匹配", agent.ObservationNoData},
+		{summaryPartial + "：已读部分未见变化", agent.ObservationPartialScan},
+		{"1 条序列，最新值 1", ""},
+	} {
+		t.Run(tc.summary, func(t *testing.T) {
+			res, err := result(nil, tc.summary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Observation != tc.want {
+				t.Errorf("observation = %q, want %q", res.Observation, tc.want)
+			}
+		})
+	}
+}
+
 // flatSeries is a range-query item with n points around value, wobbling by wobble either way.
 func flatSeries(labels string, value, wobble float64, n int) string {
 	start := testNow.Add(-15 * time.Minute).Unix()
@@ -53,6 +78,9 @@ func TestFourOutcomesOfAQuery(t *testing.T) {
 	}
 
 	empty, _ := mustRun(t, newFake(map[string]reply{promRange: ok(`{"items":[],"step":15}`)}), "query_promql", args)
+	if empty.Observation != agent.ObservationNoData {
+		t.Errorf("no-data observation = %q, want %q", empty.Observation, agent.ObservationNoData)
+	}
 	if !strings.Contains(empty.Conclusion, "无数据") || !strings.Contains(empty.Conclusion, "没有数据不等于没有问题") || strings.Contains(empty.Conclusion, "无异常") {
 		t.Errorf("no-data conclusion %q", empty.Conclusion)
 	}

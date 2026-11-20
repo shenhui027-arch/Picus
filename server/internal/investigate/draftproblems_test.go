@@ -163,21 +163,21 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 			args:   `{"conclusion":"no_fault"}`,
 			steps:  []agent.Step{ranked, empty},
 			params: map[string]any{"top_object": "service"},
-			want:   "最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，排第一的是 service：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）",
+			want:   "最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，排第一的是 service：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）",
 		},
 		{
 			code:   "earlier_top_root_cause",
 			args:   `{"conclusion":"root_cause"}`,
 			steps:  []agent.Step{ranked, empty},
 			params: map[string]any{"top_object": "service"},
-			want:   "最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，排第一的是 service：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]；如果根因就是它，把 object 填成 service（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）",
+			want:   "最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，排第一的是 service：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据；如果根因就是它，把 object 填成 service（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）",
 		},
 		{
 			code:   "earlier_top_root_cause",
 			args:   `{"conclusion":"root_cause"}`,
 			steps:  []agent.Step{rankedWithoutObject, empty},
 			params: map[string]any{"top_object": ""},
-			want:   "最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，排第一的候选：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）",
+			want:   "最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，排第一的候选：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）",
 		},
 		{
 			code:   "top_not_ruled_out_no_fault",
@@ -197,8 +197,15 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 			code:   "ruled_out_uncited",
 			args:   `{"conclusion":"root_cause","ruled_out":[{"candidate":"C1","reason":"not the cause"}]}`,
 			steps:  []agent.Step{ranked},
-			params: map[string]any{"top": "C1"},
-			want:   "排除第一候选 C1 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；没有读全、已读部分未见变化的日志概览不能作为排除依据",
+			params: map[string]any{"top": "C1", "top_object": "service"},
+			want:   "排除第一候选 C1 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是 service、时间窗与故障窗重叠、并实际取到了数据，候选列表、没有数据、作用域有歧义、没有读全的日志概览和查别的对象的结果都不算",
+		},
+		{
+			code:   "ruled_out_uncited",
+			args:   `{"conclusion":"root_cause","ruled_out":[{"candidate":"C1","reason":"not the cause"}]}`,
+			steps:  []agent.Step{rankedWithoutObject},
+			params: map[string]any{"top": "C1", "top_object": ""},
+			want:   "排除第一候选 C1 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是 该候选的对象、时间窗与故障窗重叠、并实际取到了数据，候选列表、没有数据、作用域有歧义、没有读全的日志概览和查别的对象的结果都不算",
 		},
 	} {
 		t.Run(tc.code, func(t *testing.T) {

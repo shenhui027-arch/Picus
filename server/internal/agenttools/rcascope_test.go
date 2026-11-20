@@ -166,8 +166,9 @@ func TestRCAToolsSingleScopeUnchanged(t *testing.T) {
 			tools, raw, _ := scopeTools(t, tc.env)
 			for _, name := range []string{"get_rca_candidates", "service_anomalies", "trace_error_summary"} {
 				result, values := callScopeTool(t, tools[name], raw)
-				if result.Observation != "" {
-					t.Errorf("%s observation = %q, want empty", name, result.Observation)
+				// A single scope is never ambiguous; an empty fixture may still be no_data.
+				if result.Observation == agent.ObservationAmbiguousScope {
+					t.Errorf("%s observation = %q, want no ambiguous scope", name, result.Observation)
 				}
 				if _, present := values["ambiguous_scope"]; present {
 					t.Errorf("%s unexpectedly included ambiguous_scope: %s", name, values["ambiguous_scope"])

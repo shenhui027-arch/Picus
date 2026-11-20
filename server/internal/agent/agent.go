@@ -103,7 +103,9 @@ type ToolResult struct {
 	// A tool leaves it empty whenever it found something worth reading, or cannot tell.
 	Conclusion string
 	// Observation is what the call observed of its target, for the checks of a report:
-	// "" when it observed it (or the tool does not say); a code otherwise.
+	// "" when it observed it (or the tool does not say); a code otherwise. A complete negative
+	// result with data from the right scope leaves this empty. A query that returns no data is
+	// ObservationNoData.
 	Observation string
 	// EndRun ends the run after this call, as completed with the text so far: the tool handed the
 	// turn back to the person (ask_user). Only the coordinator ends this way; calls the model asked
@@ -114,6 +116,14 @@ type ToolResult struct {
 // ObservationAmbiguousScope means the call succeeded, but the target's name stands for services in
 // several scopes, so its result bounds what was covered and observes nothing of the target.
 const ObservationAmbiguousScope = "ambiguous_scope"
+
+// ObservationNoData means the call came back empty: nothing was seen, which is not the same as
+// seeing that nothing is wrong.
+const ObservationNoData = "no_data"
+
+// ObservationPartialScan means the call read only part of what it was asked and found nothing in
+// what it read; the rest is unknown.
+const ObservationPartialScan = "partial_scan"
 
 // UserError is a tool failure with a message fit to show to the model and to people.
 type UserError struct{ Message string }

@@ -16,9 +16,11 @@ import (
 
 var runSteps = []agent.Step{
 	{ID: 10, Kind: agent.StepModel, Status: agent.StepOK},
-	{ID: 11, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%"},
+	{ID: 11, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%",
+		Arguments: json.RawMessage(`{"query":"cpu{service=\"api\"}"}`)},
 	{ID: 12, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepError},
-	{ID: 13, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E2"},
+	{ID: 13, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E2",
+		Arguments: json.RawMessage(`{"query":"{service=\"api\"}"}`)},
 }
 
 func args(over map[string]any) json.RawMessage {
@@ -164,15 +166,16 @@ func TestObjectComesFromTheCandidate(t *testing.T) {
 	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3",
 		Result: candidatesResult("order-api", "mysql-orders")},
 		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_restarts", Status: agent.StepOK, Ref: "E4", Result: `{"items":[{"name":"mysql-orders","attrs":{"host":"node-3"}}]}`})
+	steps[1].Arguments = json.RawMessage(`{"query":"error_rate{service=\"order-api\"}"}`)
 	// An instance this run never saw is a guess: sent back.
 	unseen := args(map[string]any{"candidate": "C2", "object": "mysql-orders@node-99:3306", "refutation": "查过调用链，没有推翻",
-		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "调用链正常 [E1]"}}})
+		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}}})
 	if err := check(unseen, steps); err == nil || !strings.Contains(err.Error(), "node-99") {
 		t.Fatalf("unseen instance: %v", err)
 	}
 	// node-3 is seen, node-3 is not node-30.
 	prefix := args(map[string]any{"candidate": "C2", "object": "mysql-orders@node-30:3306", "refutation": "查过调用链，没有推翻",
-		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "调用链正常 [E1]"}}})
+		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}}})
 	if err := check(prefix, steps); err == nil {
 		t.Fatal("an instance on a host only named inside another's name passed")
 	}
@@ -194,7 +197,7 @@ func TestObjectComesFromTheCandidate(t *testing.T) {
 		{map[string]any{"candidate": "C2", "object": "mysql-orders@"}, "mysql-orders"},
 	} {
 		c.over["refutation"] = "查过调用链，没有推翻"
-		c.over["ruled_out"] = []map[string]string{{"candidate": "C1", "reason": "调用链正常 [E1]"}}
+		c.over["ruled_out"] = []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}}
 		raw := args(c.over)
 		if err := check(raw, steps); err != nil {
 			t.Fatalf("%v: %v", c.over, err)
@@ -794,6 +797,8 @@ func TestAgreementWithTheCandidates(t *testing.T) {
 	// What a submission settles to carries it, with the first candidate's object.
 	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3",
 		Result: candidatesResult("order-api", "mysql-orders")})
+	steps[1].Arguments = json.RawMessage(`{"query":"error_rate{service=\"order-api\"}"}`)
+	steps[3].Arguments = json.RawMessage(`{"query":"{service=\"order-api\"}"}`)
 	// Called again, the tool found nothing: the report is still compared with the earlier candidates.
 	again := append(slices.Clone(steps), agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4",
 		Result: strings.Replace(candidatesResult(), `"verdict":"candidates"`, `"verdict":"no_anomaly"`, 1)})
@@ -833,6 +838,7 @@ func TestCandidatesGoneOnTheLastCall(t *testing.T) {
 			Result: strings.Replace(candidatesResult(), `"verdict":"candidates"`, `"verdict":"no_anomaly"`, 1)},
 		agent.Step{ID: 23, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepError, Ref: "", Result: "超时"},
 	)
+	steps[3].Arguments = json.RawMessage(`{"query":"{service=\"payment-db\"}"}`)
 	other := func(over map[string]any) map[string]any { over["object"] = "api"; return over }
 	for _, c := range []struct {
 		name      string
@@ -850,7 +856,7 @@ func TestCandidatesGoneOnTheLastCall(t *testing.T) {
 		{"a refutation without a ref", other(map[string]any{"refutation": "payment-db 看起来正常"}), "引用号", ""},
 		{"a refutation citing an unknown ref", other(map[string]any{"refutation": "E9 显示 payment-db 正常"}), "引用号", ""},
 		{"a refutation whose ref is part of a word", other(map[string]any{"refutation": "TYPE1 与 STAGE2 都正常"}), "引用号", ""},
-		{"a refutation citing a call", other(map[string]any{"refutation": "payment-db 的连接数一直正常 [E2]"}), "", AgreementOutside},
+		{"a refutation citing a call", other(map[string]any{"refutation": "payment-db 的日志未见异常 [E2]"}), "", AgreementOutside},
 		{"ruled_out names the earlier IDs", other(map[string]any{"refutation": "E2 显示 payment-db 正常", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "正常 [E2]"}}}), "ruled_out", ""},
 		{"inconclusive needs none", map[string]any{"conclusion": "inconclusive"}, "", ""},
 	} {
@@ -875,10 +881,10 @@ func TestCandidatesGoneOnTheLastCall(t *testing.T) {
 }
 
 // A ref counts only standing on its own: TYPE1, STAGE2, CODE3 or PE12 name no call.
-func TestCitesCall(t *testing.T) {
+func TestRefutesDelimitedRefs(t *testing.T) {
 	byRef, _ := citable(append(slices.Clone(runSteps),
-		agent.Step{ID: 14, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3"},
-		agent.Step{ID: 15, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E12"}))
+		agent.Step{ID: 14, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3", Result: `{"service":"api"}`},
+		agent.Step{ID: 15, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E12", Result: `{"service":"api"}`}))
 	for text, want := range map[string]bool{
 		"[E1]":                true,
 		"见 E2 的日志":            true,
@@ -893,7 +899,7 @@ func TestCitesCall(t *testing.T) {
 		"E7 显示正常":             false, // not a successful call
 		"type1 与 stage2，无引用号": false,
 	} {
-		if got := citesCall(text, byRef); got != want {
+		if got := refutes(text, "api", nil, byRef); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
 		}
 	}

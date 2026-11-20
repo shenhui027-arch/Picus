@@ -25,6 +25,7 @@ func noFault(over map[string]any) map[string]any {
 func TestCheckNoFault(t *testing.T) {
 	knowledge := append(slices.Clone(runSteps), agent.Step{ID: 30, Kind: agent.StepTool, Name: "search_knowledge", Status: agent.StepOK, Ref: "E5"})
 	ranked := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("db-a", "cache")})
+	ranked[1].Arguments = []byte(`{"query":"latency{service=\"db-a\"}"}`)
 	elevated := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3",
 		Result: `{"verdict":"no_anomaly","candidates":[],"elevated":[{"object":"api","kind":"service","metric":"error_rate","baseline":0.2}]}`})
 	// The last call found nothing, an earlier one ranked db-a first.
@@ -72,6 +73,7 @@ func TestCheckNoFault(t *testing.T) {
 	goodPage := []agent.Step{tool(43, "E9", "query_logql", "error=0", agent.StepOK), tool(44, "E10", "read_result", "error=0", agent.StepOK)}
 	goodPage[1].Arguments = []byte(`{"ref":"E9"}`)
 	partialOverview := tool(45, "E11", "log_overview", `{"coverage":{"status":"partial"}}`, agent.StepOK)
+	partialOverview.Arguments = []byte(`{"service":"db-a"}`)
 	partialOverview.Summary = "日志没有读全：已读部分未见新出现、突增或消失的模板，其余未知"
 	partialPage := tool(46, "E12", "read_result", partialOverview.Result, agent.StepOK)
 	partialPage.Arguments = []byte(`{"ref":"E11"}`)
@@ -274,6 +276,7 @@ func TestCheckIDsInReusedResult(t *testing.T) {
 // still names the first candidate it ruled out.
 func TestSettleNoFault(t *testing.T) {
 	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("db-a", "cache")})
+	steps[1].Arguments = []byte(`{"query":"latency{service=\"db-a\"}"}`)
 	raw := args(noFault(map[string]any{"root_cause": "api 故障", "object": "api", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "延迟正常 [E1]"}}}))
 	if err := check(raw, steps); err != nil {
 		t.Fatal(err)
