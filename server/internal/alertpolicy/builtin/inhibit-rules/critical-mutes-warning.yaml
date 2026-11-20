@@ -1,0 +1,9 @@
+name: critical-mutes-warning
+source: [{label: severity, op: "=", value: critical}]
+target: [{label: severity, op: "=", value: warning}]
+equal: [alertname, instance]
+enabled: false
+samples:
+  - source: {severity: critical, alertname: ExampleAlert, instance: example}
+    target: {severity: warning, alertname: ExampleAlert, instance: example}
+    expect_inhibited: false

@@ -1,0 +1,8 @@
+name: sunday-maintenance
+location: Asia/Shanghai
+times:
+  - weekdays: [sunday]
+    times: [{start_time: "02:00", end_time: "04:00"}]
+samples:
+  - at: "2026-11-22T02:30:00+08:00"
+    expect_active: true

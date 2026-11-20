@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/catalog"
+	_ "picus/internal/alertpolicy"
 	_ "picus/internal/hostrules"
 	"picus/internal/httpapi"
 	_ "picus/internal/incidents"
