@@ -5,9 +5,20 @@ import (
 	"sort"
 )
 
+// quietServiceLines is the most lines a service may write in the fault window, having written none in
+// the baseline, for what it wrote to rank right after severe changes: a component that is normally
+// silent (a configuration or feature-flag service, a coordinator) and speaks up during a fault is
+// usually reporting a change, a reload, a file written, a role taken, in one or two info lines that
+// volume alone would bury under the templates of resumed traffic.
+const quietServiceLines = 3
+
 func rankWith(templates []*Template, seconds [2]float64, opts RankOptions) []Ranked {
 	var fault, baseline [2]float64
+	serviceFault := make(map[string]float64)
+	serviceBaseline := make(map[string]float64)
 	for _, template := range templates {
+		serviceFault[template.Service] += template.Count[Fault]
+		serviceBaseline[template.Service] += template.Count[Baseline]
 		if template.Count[Baseline] > 0 {
 			class := templateClass(template)
 			fault[class] += template.Count[Fault]
@@ -30,6 +41,8 @@ func rankWith(templates []*Template, seconds [2]float64, opts RankOptions) []Ran
 			item.Change, novelty = ChangeNew, 4
 			if opts.BaselineUnread[templateClass(template)] {
 				item.Change, novelty = ChangeUnseen, 1.5
+			} else if serviceBaseline[template.Service] == 0 && serviceFault[template.Service] <= quietServiceLines {
+				item.Quiet = true
 			}
 		case f == 0:
 			if b < 10 {
@@ -94,10 +107,13 @@ func rankTier(item Ranked) int {
 	if item.SevereLike() && (item.Change == ChangeNew || item.Change == ChangeSurge) {
 		return 0
 	}
-	if item.Change == ChangeSteady {
-		return 2
+	if item.Quiet {
+		return 1
 	}
-	return 1
+	if item.Change == ChangeSteady {
+		return 3
+	}
+	return 2
 }
 
 func templateClass(template *Template) int {

@@ -181,6 +181,9 @@ const ChangeUnread = "unread"
 type Ranked struct {
 	*Template
 	Change string
+	// Quiet marks a new template of a service that wrote nothing in the baseline and at most
+	// quietServiceLines lines in the fault window (see compare.go).
+	Quiet bool
 	// RateRatio is lines per second in the fault window over lines per second in the baseline;
 	// 0 when either is zero.
 	RateRatio float64
@@ -189,9 +192,10 @@ type Ranked struct {
 }
 
 // Rank judges every template against a fully read baseline, prioritizing severe new or surging
-// patterns, then other changes, then steady patterns. Within each tier Score is highest first
-// (ties: the earlier FirstNS first). seconds is the length of each window. Templates with
-// no line in either window are left out. See compare.go for the rules.
+// patterns, then the few new lines from normally silent services, then other changes, then steady
+// patterns. Within each tier Score is highest first (ties: the earlier FirstNS first). seconds is
+// the length of each window. Templates with no line in either window are left out. See compare.go
+// for the rules.
 func Rank(templates []*Template, seconds [2]float64) []Ranked {
 	return RankWith(templates, seconds, RankOptions{})
 }

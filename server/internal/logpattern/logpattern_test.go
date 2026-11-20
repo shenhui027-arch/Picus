@@ -206,6 +206,41 @@ func indexOf(list []string, s string) int {
 	return -1
 }
 
+// A service that wrote nothing in the baseline and one line in the fault window (a flag file
+// rewritten) ranks right after the severe changes, ahead of the busy new info of resumed traffic; a
+// service that has a baseline, or writes more than a few lines, gets no such place.
+func TestRankPutsWhatAQuietServiceSaysAfterSevereChanges(t *testing.T) {
+	tpl := func(service, level, text string, base, fault float64) *Template {
+		return &Template{Tokens: Parse(text), Level: level, Service: service, Count: [2]float64{base, fault}, FirstNS: 1}
+	}
+	templates := []*Template{
+		tpl("shop", "info", "GET /api/products ok", 0, 900),
+		tpl("shop", "info", "GET /api/cart ok", 0, 700),
+		tpl("shop", "info", "GET /healthz ok", 120, 40),
+		tpl("cart", "error", "EmptyCart failed: store unavailable", 0, 40),
+		tpl("flags", "info", "configuration file flags.json changed, flags reloaded", 0, 1),
+		tpl("cart", "info", "store connection pool resized", 0, 1), // cart has a baseline: not quiet
+		tpl("batch", "info", "job started", 0, 2),
+		tpl("batch", "info", "job finished", 0, 2), // four lines in all: busier than a quiet service
+	}
+	ranked := Rank(templates, [2]float64{1200, 600})
+	var order []string
+	quiet := map[string]bool{}
+	for _, r := range ranked {
+		order = append(order, r.Text())
+		quiet[r.Text()] = r.Quiet
+	}
+	if order[0] != "EmptyCart failed: store unavailable" || order[1] != "configuration file flags.json changed, flags reloaded" {
+		t.Fatalf("order: %q", order)
+	}
+	for text, want := range map[string]bool{"configuration file flags.json changed, flags reloaded": true,
+		"store connection pool resized": false, "job started": false, "GET /api/products ok": false} {
+		if quiet[text] != want {
+			t.Errorf("%q quiet = %v, want %v", text, quiet[text], want)
+		}
+	}
+}
+
 func TestPlanBaselineSkipsEarlierAlertPeriods(t *testing.T) {
 	at := func(min int) time.Time { return time.Date(2026, 11, 13, 10, min, 0, 0, time.UTC) }
 	fault := at(30)
