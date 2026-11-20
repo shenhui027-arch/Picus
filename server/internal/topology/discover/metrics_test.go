@@ -158,6 +158,115 @@ func TestFromMetricsOneExporterManyTargets(t *testing.T) {
 	}
 }
 
+func metricsProbeHosts() []MetricsHost {
+	return []MetricsHost{
+		{DeviceID: 1, Name: "cache-a", Aliases: []string{"cache-a"},
+			Listeners: []MetricsListener{
+				{Port: 9090, Process: "prometheus"},
+				{Port: 9121, Role: RoleCollector, Monitors: "redis", Process: "redis_exporter"},
+			},
+			Instances: []MetricsInstance{{Key: "redis", Name: "redis-a", Subtype: "redis", Ports: []int{6379}}}},
+		{DeviceID: 2, Name: "cache-b", Aliases: []string{"cache-b", "2001:db8::2"},
+			Instances: []MetricsInstance{{Key: "redis", Name: "redis-b", Subtype: "redis", Ports: []int{6379}}}},
+		{DeviceID: 3, Name: "cache-c", Aliases: []string{"cache-c"},
+			Instances: []MetricsInstance{{Key: "redis", Name: "redis-c", Subtype: "redis", Ports: []int{6379}}}},
+	}
+}
+
+func TestFromMetricsReplicationDisambiguatesExporterSubject(t *testing.T) {
+	for _, tc := range []struct {
+		name, otherSubtype  string
+		otherPort, peerPort int
+		want                string
+	}{
+		{"redis service port", "valkey", 6380, 6379, "redis-a"},
+		{"port before family", "valkey", 6380, 6380, "alternate-a"},
+		{"no matching port or family preference", "redis", 6380, 6381, ""},
+		{"same port, prefer rule family", "valkey", 6379, 6379, "redis-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hosts := metricsProbeHosts()
+			hosts[0].Instances = append(hosts[0].Instances, MetricsInstance{
+				Key: "alternate", Name: "alternate-a", Subtype: tc.otherSubtype, Ports: []int{tc.otherPort},
+			})
+			hosts[1].Instances[0].Ports = []int{tc.peerPort}
+			in := MetricsInput{Hosts: hosts, Relations: []ExporterRelationIn{{
+				Rule: "redis_replica", Job: "redis", Instance: "cache-a:9121", PeerHost: "cache-b", PeerPort: tc.peerPort,
+			}}}
+			o := FromMetrics(in)
+			if tc.want == "" {
+				if notes := notesWithCode(o, "metrics_unmatched"); len(o.Edges) != 0 || len(notes) != 1 || notes[0].Params["count"] != 1 {
+					t.Fatalf("edges = %+v, notes = %+v, want one unmatched relation", o.Edges, o.Notes)
+				}
+				return
+			}
+			link := tc.want + " -depends_on-> redis-b"
+			if got := metricsLinks(o); len(got) != 1 || got[link].Detail["via"] != "replication" || len(o.Notes) != 0 {
+				t.Fatalf("links = %+v, notes = %+v, want %s", got, o.Notes, link)
+			}
+		})
+	}
+}
+
+func TestFromMetricsExporterProbesKeepTargetSelectors(t *testing.T) {
+	in := MetricsInput{Hosts: metricsProbeHosts(), Prometheus: "cache-a:9090",
+		Targets: []ScrapeTargetIn{
+			{Job: "redis", Instance: "cache-b:6379", ScrapeURL: "http://cache-a:9121/scrape?target=redis://cache-b:6379"},
+			{Job: "redis", Instance: "cache-c:6379", ScrapeURL: "http://cache-a:9121/scrape?target=redis://cache-c:6379"},
+		},
+		Relations: []ExporterRelationIn{{
+			Rule: "redis_replica", Job: "redis", Instance: "cache-b:6379", PeerHost: "cache-c", PeerPort: 6379,
+		}},
+	}
+	links := metricsLinks(FromMetrics(in))
+	for i, name := range []string{"redis-b", "redis-c"} {
+		if detail := links["redis_exporter@cache-a -monitors-> "+name].Detail; detail["via"] != "exporter" ||
+			detail["job"] != "redis" || detail["instance"] != in.Targets[i].Instance || detail["metric_labels_ambiguous"] != nil {
+			t.Errorf("%s: detail = %v, want the probe's selector", name, detail)
+		}
+	}
+	if links["redis-b -depends_on-> redis-c"].Detail["via"] != "replication" || len(links) != 4 {
+		t.Fatalf("links = %+v, want both probes and replication from redis-b", links)
+	}
+
+	in.Relations = nil
+	in.Targets[1].Instance = in.Targets[0].Instance
+	links = metricsLinks(FromMetrics(in))
+	for _, name := range []string{"redis-b", "redis-c"} {
+		if detail := links["redis_exporter@cache-a -monitors-> "+name].Detail; detail["metric_labels_ambiguous"] != true {
+			t.Errorf("%s: detail = %v, want an ambiguous selector", name, detail)
+		}
+	}
+}
+
+func TestFromMetricsResolvesExporterProbeAddresses(t *testing.T) {
+	for _, tc := range []struct{ probe, want string }{
+		{"redis://cache-b", "redis-b"},
+		{"user:pass@[2001:db8::2]:6379/db", "redis-b"},
+		{"[2001:db8::2]", "redis-b"},
+		{"redis://[::1]:6379", "redis-a"},
+		{"localhost", "redis-a"},
+		{"unmanaged:6379", ""},
+		{"unix:///tmp/redis.sock", ""},
+	} {
+		t.Run(tc.probe, func(t *testing.T) {
+			in := MetricsInput{Hosts: metricsProbeHosts(), Prometheus: "cache-a:9090", Targets: []ScrapeTargetIn{{
+				Job: "redis", Instance: "cache-label", ScrapeURL: "http://cache-a:9121/scrape?target=" + tc.probe,
+			}}}
+			links := metricsLinks(FromMetrics(in))
+			if tc.want == "" {
+				if len(links) != 1 || links["prometheus@cache-a:9090 -monitors-> redis_exporter@cache-a"].Detail["via"] != "scrape" {
+					t.Fatalf("links = %+v, want only the Prometheus scrape", links)
+				}
+				return
+			}
+			if detail := links["redis_exporter@cache-a -monitors-> "+tc.want].Detail; detail["instance"] != "cache-label" || len(links) != 2 {
+				t.Fatalf("links = %+v, want a probe to %s", links, tc.want)
+			}
+		})
+	}
+}
+
 func TestFromMetricsUsesHostVisibleRedisAndExporterConnections(t *testing.T) {
 	in := MetricsInput{Hosts: metricsHosts(), Relations: []ExporterRelationIn{
 		{Rule: "redis_replica", Job: "redis", Instance: "192.168.10.103:9121", PeerHost: "192.168.10.102", PeerPort: 6379},
@@ -194,6 +303,13 @@ func TestFromMetricsUsesHostVisibleRedisAndExporterConnections(t *testing.T) {
 	}
 	check(true, 0)
 
+	// Use a primary port that cannot break a tie between the replica instances.
+	in.Relations[0].PeerPort = 6382
+	for i := range in.Hosts[1].Instances {
+		if m := &in.Hosts[1].Instances[i]; m.Key == "redis" {
+			m.Ports = append(m.Ports, 6382)
+		}
+	}
 	replica := &in.Hosts[2]
 	for i := range replica.Instances {
 		if replica.Instances[i].Key == "redis" {

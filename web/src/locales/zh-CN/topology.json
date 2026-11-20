@@ -290,6 +290,7 @@
     "manual": "手工录入",
     "ownedBy": "属于 {{name}}",
     "inContainer": "在容器 {{name}} 里",
+    "snmpProfile": "厂商档案 {{name}}",
     "impact": "影响面",
     "impactLoading": "正在计算影响面",
     "impactFailed": "影响面计算失败：{{message}}",
@@ -705,7 +706,8 @@
     "metrics": "关键指标",
     "skills": "排查技能",
     "ask": "按「{{skill}}」排查 {{name}}",
-    "openMetric": "在指标页打开{{metric}}"
+    "openMetric": "在指标页打开{{metric}}",
+    "ambiguous": "多个采集目标共用同一组标签，无法单独取出它的序列"
   },
   "componentMetric": {
     "mysql": {

@@ -18,7 +18,8 @@ interface CatalogRole {
 export interface CatalogMetric {
   id: string;
   title: string;
-  unit: 'percent' | 'bytes' | 'bytes_per_second' | 'seconds' | 'number';
+  /** `count` is a whole number of things (connections, requests waiting) and reads without decimals. */
+  unit: 'percent' | 'bytes' | 'bytes_per_second' | 'seconds' | 'number' | 'count';
   legend: string;
   /** The roles it applies to; empty for the whole family. */
   roles: string[] | null;

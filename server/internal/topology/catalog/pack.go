@@ -167,7 +167,7 @@ func validateMetric(m Metric, roles []Role, at location) error {
 		return at.child("title").errorf("不能为空")
 	}
 	switch m.Unit {
-	case "percent", "bytes", "bytes_per_second", "seconds", "number":
+	case "percent", "bytes", "bytes_per_second", "seconds", "number", "count":
 	default:
 		return at.child("unit").errorf("不是有效的指标单位：%q", m.Unit)
 	}

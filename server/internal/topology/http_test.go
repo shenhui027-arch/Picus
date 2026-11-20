@@ -106,15 +106,19 @@ func TestMiddlewareNodeMetricLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoint := fmt.Sprintf("/api/v1/topology/nodes/%d", id)
-	check := func(want string) {
+	check := func(want string, wantAmbiguous bool) {
 		t.Helper()
 		var body struct {
 			Links struct {
-				MetricLabels map[string]string `json:"metric_labels"`
+				MetricLabels          map[string]string `json:"metric_labels"`
+				MetricLabelsAmbiguous bool              `json:"metric_labels_ambiguous"`
 			} `json:"links"`
 		}
 		if status := e.do(http.MethodGet, endpoint, "viewer", nil, &body); status != http.StatusOK {
 			t.Fatalf("node detail: %d", status)
+		}
+		if body.Links.MetricLabelsAmbiguous != wantAmbiguous {
+			t.Errorf("metric_labels_ambiguous = %t, want %t", body.Links.MetricLabelsAmbiguous, wantAmbiguous)
 		}
 		got := body.Links.MetricLabels
 		if want == "" {
@@ -125,22 +129,25 @@ func TestMiddlewareNodeMetricLabels(t *testing.T) {
 			t.Errorf("metric labels = %v, want job=mysql, instance=%s", got, want)
 		}
 	}
-	check("")
+	check("", false)
 	e.mod.prometheusAddr = "10.0.0.1:9090"
 	e.telemetry.targets = []telemetry.ScrapeTarget{
 		{Job: "mysql", Instance: "db-label", ScrapeURL: "http://10.0.0.1:9104/metrics"},
 		{Job: "mysql", Instance: "other-label", ScrapeURL: "http://10.0.0.1:9104/metrics"},
 	}
 	e.mod.runMetrics(context.Background())
-	check("")
-	e.telemetry.targets[1] = telemetry.ScrapeTarget{
-		Job: "mysql", Instance: "db-label", ScrapeURL: "http://10.0.0.1:3306/metrics",
-	}
+	check("", true)
+	e.telemetry.targets = e.telemetry.targets[:1]
 	e.mod.runMetrics(context.Background())
-	check("db-label")
+	check("db-label", false)
+	e.telemetry.targets = append(e.telemetry.targets, telemetry.ScrapeTarget{
+		Job: "mysql", Instance: "db-label", ScrapeURL: "http://10.0.0.1:3306/metrics",
+	})
+	e.mod.runMetrics(context.Background())
+	check("", true)
 	e.telemetry.targets[1].Instance = "other-label"
 	e.mod.runMetrics(context.Background())
-	check("")
+	check("", true)
 }
 
 func TestGraphStaleNodesStayAndStatuses(t *testing.T) {

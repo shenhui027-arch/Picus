@@ -290,6 +290,7 @@
     "manual": "手動新增",
     "ownedBy": "屬於 {{name}}",
     "inContainer": "在容器 {{name}} 裡",
+    "snmpProfile": "廠商檔案 {{name}}",
     "impact": "影響面",
     "impactLoading": "正在計算影響面",
     "impactFailed": "影響面計算失敗：{{message}}",
@@ -705,7 +706,8 @@
     "metrics": "關鍵指標",
     "skills": "排查技能",
     "ask": "按「{{skill}}」排查 {{name}}",
-    "openMetric": "在指標頁開啟{{metric}}"
+    "openMetric": "在指標頁開啟{{metric}}",
+    "ambiguous": "多個採集目標共用同一組標籤，無法單獨取出它的序列"
   },
   "componentMetric": {
     "mysql": {

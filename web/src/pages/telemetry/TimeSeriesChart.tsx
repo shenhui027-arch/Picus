@@ -29,6 +29,8 @@ function yRange(unit: string, min: number | null, max: number | null): [number, 
   return [lo - pad, hi + pad];
 }
 
+const countSteps = [1, 2, 5].flatMap(step => [1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9].map(scale => step * scale)).sort((a, b) => a - b);
+
 /**
  * uPlot wants one shared x column. Series may be sampled at slightly different instants, so take
  * the union of all timestamps (in seconds, which is what uPlot's time scale expects) and leave
@@ -90,6 +92,8 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150, lege
           ...axisDefaults,
           // Wide enough for the longest label so values like "1023.9 MB/s" are not clipped.
           size: (_u, values) => Math.max(44, ...(values ?? []).map(v => v.length * 7 + 20)),
+          // A count has no fractions: whole-number steps keep two ticks from reading the same.
+          ...(unit === 'count' && { incrs: countSteps }),
           values: (_u, ticks) => ticks.map(tick => formatUnit(tick, unit)),
         },
       ],

@@ -30,12 +30,13 @@
 #   traits: [proxy, service_entry]
 #
 # 给已有组件追加节点面板上的关键指标和排查技能（同 id 的指标整项覆盖）。$sel 换成这个实例的
-# job、instance 标签；技能名对应技能页里的技能：
+# job、instance 标签；unit 取 percent、bytes、bytes_per_second、seconds、number，或 count（计数，按整数显示）；
+# 技能名对应技能页里的技能：
 # - family: mysql
 #   metrics:
 #     - id: threads_running
 #       title: '运行中的线程'
-#       unit: number
+#       unit: count
 #       legend: '{{instance}}'
 #       query: 'mysql_global_status_threads_running{$sel}'
 #   skills: [my-mysql-runbook]
