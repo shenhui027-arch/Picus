@@ -570,7 +570,7 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 		if others == 0 {
 			return conflictError{"group_alone", "事件已经单独成组"}
 		}
-		if err := exclude(ctx, tx, id, self.GroupID, actor); err != nil {
+		if err := exclude(ctx, tx, id, self.GroupID); err != nil {
 			return err
 		}
 		newID, err := s.newGroup(ctx, tx, f, id, SourceManual, actor, self.StartedAt)
@@ -594,7 +594,7 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 			return errGroupNotFound
 		}
 		if others > 0 {
-			if err := exclude(ctx, tx, id, self.GroupID, actor); err != nil {
+			if err := exclude(ctx, tx, id, self.GroupID); err != nil {
 				return err
 			}
 		}
@@ -656,11 +656,11 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 // exclude records that a person took the incident apart from every other member of the group, one
 // pair each (the smaller id first): the rules never put it together with any of them again, in
 // whatever group either ends up.
-func exclude(ctx context.Context, tx pgx.Tx, id, groupID int64, actor string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO fault_group_exclusions (incident_a, incident_b, actor)
-		SELECT LEAST($1, incident_id), GREATEST($1, incident_id), $3 FROM fault_group_members
+func exclude(ctx context.Context, tx pgx.Tx, id, groupID int64) error {
+	_, err := tx.Exec(ctx, `INSERT INTO fault_group_exclusions (incident_a, incident_b)
+		SELECT LEAST($1, incident_id), GREATEST($1, incident_id) FROM fault_group_members
 		 WHERE group_id = $2 AND incident_id <> $1
-		ON CONFLICT DO NOTHING`, id, groupID, actor)
+		ON CONFLICT DO NOTHING`, id, groupID)
 	if err != nil {
 		return fmt.Errorf("record exclusion: %w", err)
 	}

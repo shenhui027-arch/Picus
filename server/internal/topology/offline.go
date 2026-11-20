@@ -440,14 +440,13 @@ func queueKeep(batch *pgx.Batch, o presenceObject, actor string) {
 func queueRemoval(batch *pgx.Batch, g *graph, o presenceObject, actor string) {
 	if o.nodeID != 0 {
 		n := g.nodes[o.nodeID]
-		batch.Queue(`INSERT INTO topology_removals (kind, key, name, removed_by) VALUES ($1, $2, $3, $4)`,
-			n.kind(), nodeRemovalKey(n.row), o.name, actor)
-		batch.Queue(`INSERT INTO topology_removals (kind, key, name, removed_by)
-			SELECT $2, 'alias:' || type || ':' || value, $3, $4 FROM topology_aliases WHERE node_id = $1`,
-			o.nodeID, n.kind(), o.name, actor)
+		batch.Queue(`INSERT INTO topology_removals (kind, key) VALUES ($1, $2)`, n.kind(), nodeRemovalKey(n.row))
+		batch.Queue(`INSERT INTO topology_removals (kind, key)
+			SELECT $2, 'alias:' || type || ':' || value FROM topology_aliases WHERE node_id = $1`,
+			o.nodeID, n.kind())
 		batch.Queue(`DELETE FROM topology_nodes WHERE id = $1 AND NOT manual`, o.nodeID)
 	} else {
-		batch.Queue(`INSERT INTO topology_removals (kind, key, name, removed_by) VALUES ('edge', $1, $2, $3)`, edgeRemovalKey(o.object), o.name, actor)
+		batch.Queue(`INSERT INTO topology_removals (kind, key) VALUES ('edge', $1)`, edgeRemovalKey(o.object))
 		batch.Queue(`DELETE FROM topology_edges WHERE source <> 'manual' AND relation = $3
 			AND ((from_id = $1 AND to_id = $2) OR ($3 = 'connects' AND from_id = $2 AND to_id = $1))`, o.from, o.to, o.relation)
 	}

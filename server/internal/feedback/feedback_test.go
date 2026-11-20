@@ -348,7 +348,7 @@ func TestReplyFeedback(t *testing.T) {
 		t.Fatalf("merge twice: %d %s", status, body)
 	}
 	e.do("owner", http.MethodDelete, path, nil)
-	if n := e.count(`SELECT count(*) FROM site_note_candidates WHERE id = $1 AND status = 'merged' AND handled_by = 'admin' AND feedback_id IS NULL`, id); n != 1 {
+	if n := e.count(`SELECT count(*) FROM site_note_candidates WHERE id = $1 AND status = 'merged' AND feedback_id IS NULL`, id); n != 1 {
 		t.Fatal("the merged candidate went with its feedback")
 	}
 
@@ -446,7 +446,7 @@ func TestCandidatesGoWithTheirReply(t *testing.T) {
 	_, _, handled := e.conversation("owner")
 	give(reply, "会话里的更正")
 	give(handled, "已经忽略的更正")
-	if _, err := e.pool.Exec(ctx, `UPDATE site_note_candidates SET status = 'dismissed', handled_by = 'admin', handled_at = now() WHERE content = '已经忽略的更正'`); err != nil {
+	if _, err := e.pool.Exec(ctx, `UPDATE site_note_candidates SET status = 'dismissed' WHERE content = '已经忽略的更正'`); err != nil {
 		t.Fatal(err)
 	}
 	if status, body := e.do("owner", http.MethodDelete, fmt.Sprintf("/api/v1/assistant/conversations/%d", conv), nil); status != http.StatusNoContent {

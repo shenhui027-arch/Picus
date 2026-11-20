@@ -145,3 +145,62 @@ func TestFactoryPasswordNotForcedAfterUpgrade(t *testing.T) {
 		}
 	}
 }
+
+// 20261221210000 drops columns that were written but never read; both directions run over
+// existing rows, and Down gives the NOT NULL columns back with a value for every row.
+func TestDropUnreadColumnsMigration(t *testing.T) {
+	const version = 20261221210000
+	ctx := context.Background()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, version-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO restart_cursors (scope, state) VALUES ('device:1', '{}');
+		INSERT INTO host_security_rules (rule_id, enabled, updated_by) VALUES ('ssh.root_login', FALSE, 'admin');
+		INSERT INTO topology_removals (kind, key, name, removed_by) VALUES ('service', 'shop/prod/cart', 'cart', 'admin');
+		INSERT INTO site_note_candidates (content, created_by, status, handled_by, handled_at) VALUES ('note', 'admin', 'merged', 'admin', now())`); err != nil {
+		t.Fatal(err)
+	}
+	columns := func() int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND (
+			(table_name = 'restart_cursors' AND column_name = 'updated_at') OR
+			(table_name = 'host_security_rules' AND column_name IN ('updated_by', 'updated_at')) OR
+			(table_name = 'topology_removals' AND column_name IN ('name', 'removed_by')) OR
+			(table_name = 'site_note_candidates' AND column_name IN ('handled_by', 'handled_at')) OR
+			(table_name = 'fault_group_exclusions' AND column_name IN ('actor', 'at')) OR
+			(table_name = 'topology_nodes' AND column_name = 'updated_at') OR
+			(table_name = 'llm_models' AND column_name IN ('created_at', 'updated_at')))`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := columns(); n != 0 {
+		t.Fatalf("up left %d of the dropped columns", n)
+	}
+	if _, err := provider.ApplyVersion(ctx, version, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := columns(); n != 12 {
+		t.Fatalf("down restored %d columns, want 12", n)
+	}
+	var removedBy, handledBy string
+	if err := db.QueryRow(`SELECT removed_by FROM topology_removals WHERE key = 'shop/prod/cart'`).Scan(&removedBy); err != nil || removedBy != "" {
+		t.Fatalf("down: removed_by %q, %v", removedBy, err)
+	}
+	if err := db.QueryRow(`SELECT handled_by FROM site_note_candidates WHERE content = 'note'`).Scan(&handledBy); err != nil || handledBy != "" {
+		t.Fatalf("down: handled_by %q, %v", handledBy, err)
+	}
+	// The restored columns without a default again take no row that leaves them out.
+	if _, err := db.Exec(`INSERT INTO host_security_rules (rule_id, enabled) VALUES ('other', TRUE)`); err == nil {
+		t.Fatal("down: updated_by kept its temporary default")
+	}
+	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}

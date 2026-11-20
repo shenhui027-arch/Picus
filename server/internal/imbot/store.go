@@ -62,7 +62,7 @@ func (m *Module) saveConfig(ctx context.Context, tx pgx.Tx, cfg config, keepCred
 	}
 	if keepCredentials {
 		tag, err := tx.Exec(ctx, `UPDATE imbot_platforms
-			SET enabled = $2, mode = $3, app_id = $4, settings = $5, updated_at = now()
+			SET enabled = $2, mode = $3, app_id = $4, settings = $5
 			WHERE platform = $1`, cfg.Platform, cfg.Enabled, cfg.Mode, cfg.AppID, settingsJSON)
 		if err != nil || tag.RowsAffected() != 0 {
 			return err
@@ -79,7 +79,7 @@ func (m *Module) saveConfig(ctx context.Context, tx pgx.Tx, cfg config, keepCred
 	_, err = tx.Exec(ctx, `INSERT INTO imbot_platforms (platform, enabled, mode, app_id, settings, credentials)
 		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (platform) DO UPDATE
 		SET enabled = EXCLUDED.enabled, mode = EXCLUDED.mode, app_id = EXCLUDED.app_id,
-		settings = EXCLUDED.settings, credentials = EXCLUDED.credentials, updated_at = now()`,
+		settings = EXCLUDED.settings, credentials = EXCLUDED.credentials`,
 		cfg.Platform, cfg.Enabled, cfg.Mode, cfg.AppID, settingsJSON, sealed)
 	return err
 }

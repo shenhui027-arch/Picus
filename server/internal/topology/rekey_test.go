@@ -139,7 +139,7 @@ func TestLegacyMiddlewareRekeysInPlace(t *testing.T) {
 	e.exec(`INSERT INTO topology_edges (from_id, to_id, relation, source) VALUES ($1, $2, 'monitors', 'edge')`, proc, mysql)
 	e.exec(`INSERT INTO topology_edges (from_id, to_id, relation, source) VALUES ($1, $2, 'talks_to', 'edge')`, mysql, redis)
 	e.exec(`INSERT INTO topology_offline_acks (object, node_id) VALUES ($1, $2)`, nodeObject(mysql), mysql)
-	e.exec(`INSERT INTO topology_removals (kind, key, name, removed_by) VALUES ('middleware', $1, 'mysql@db:3306', 'admin')`,
+	e.exec(`INSERT INTO topology_removals (kind, key) VALUES ('middleware', $1)`,
 		removalKey("middleware", owner, "tcp/3306"))
 
 	l := rekeyListener(6379, 2, "redis-server")

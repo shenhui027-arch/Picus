@@ -553,10 +553,9 @@ func (a *applier) keyedBatch(ctx context.Context, nodes []discover.Node) error {
 		  WHERE $8::text <> 'metrics' OR i.kind <> 'middleware' OR NOT i.weak OR EXISTS (
 		    SELECT 1 FROM topology_nodes n WHERE n.owner_id = i.owner_id AND n.kind = i.kind AND n.key = i.key
 		  )
-		 ON CONFLICT ` + conflict + ` DO UPDATE SET (name, attrs, updated_at) = (
+		 ON CONFLICT ` + conflict + ` DO UPDATE SET (name, attrs) = (
 		     SELECT CASE WHEN i.weak THEN topology_nodes.name ELSE COALESCE(NULLIF(i.name, ''), topology_nodes.name) END,
-		            CASE WHEN i.weak THEN topology_nodes.attrs ELSE topology_nodes.attrs || EXCLUDED.attrs END,
-		            CASE WHEN i.weak THEN topology_nodes.updated_at ELSE now() END
+		            CASE WHEN i.weak THEN topology_nodes.attrs ELSE topology_nodes.attrs || EXCLUDED.attrs END
 		       FROM input i WHERE i.kind = EXCLUDED.kind AND i.key = EXCLUDED.key` + ownerMatch + `
 		 ) RETURNING id, COALESCE(owner_id, 0), kind, key`
 	// Weak metrics references are a snapshot of existing instances. A rekey between that
@@ -943,7 +942,7 @@ func (a *applier) refresh(ctx context.Context, stored machine, n discover.Node) 
 			return nil
 		}
 		_, err := a.tx.Exec(ctx,
-			`UPDATE topology_nodes SET attrs = $2::jsonb || attrs, updated_at = now()
+			`UPDATE topology_nodes SET attrs = $2::jsonb || attrs
 			  WHERE id = $1 AND ($2::jsonb || attrs) <> attrs`, stored.id, attrs)
 		return err
 	}
@@ -960,8 +959,7 @@ func (a *applier) refresh(ctx context.Context, stored machine, n discover.Node) 
 		    SET name = CASE WHEN $2 AND $3 <> '' THEN $3 ELSE name END,
 		        kind = CASE WHEN $2 THEN $4 ELSE kind END,
 		        key = $5,
-		        attrs = (attrs || $6) - 'discovered',
-		        updated_at = now()
+		        attrs = (attrs || $6) - 'discovered'
 		  WHERE id = $1`,
 		stored.id, takeOver, n.Name, string(n.Kind), key, attrsOf(n))
 	return err
@@ -1049,8 +1047,7 @@ func (a *applier) merge(ctx context.Context, survivor, loser int64) error {
 		 SET attrs = (l.attrs - 'discovered') || s.attrs ||
 		     CASE WHEN l.attrs ? 'snmp' OR s.attrs ? 'snmp' THEN jsonb_build_object('snmp',
 		         COALESCE(l.attrs->'snmp', '{}'::jsonb) || COALESCE(s.attrs->'snmp', '{}'::jsonb))
-		     ELSE '{}'::jsonb END,
-		     updated_at = now()
+		     ELSE '{}'::jsonb END
 		 FROM topology_nodes l WHERE s.id = $1 AND l.id = $2`,
 		survivor, loser); err != nil {
 		return fmt.Errorf("merge attributes: %w", err)

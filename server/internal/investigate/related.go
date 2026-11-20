@@ -1135,9 +1135,9 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE investigation_related SET decision = $3, decided_by = $4, decided_by_name = $5, decided_at = now()
+		if _, err := tx.Exec(ctx, `UPDATE investigation_related SET decision = $3, decided_by_name = $4, decided_at = now()
 			WHERE report_id = $1 AND incident_id = $2`,
-			id, incidentID, decision, user.Username, cmp.Or(user.DisplayName, user.Username)); err != nil {
+			id, incidentID, decision, cmp.Or(user.DisplayName, user.Username)); err != nil {
 			return err
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "investigation.related_"+action, fmt.Sprintf("investigation:%d incident:%d", id, incidentID))
