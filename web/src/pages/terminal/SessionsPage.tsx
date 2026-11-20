@@ -10,6 +10,7 @@ import { formatBytes } from '../devices/format';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
 import { pageSize, useEndWindow, useTerminate, useWindow, useWindows, windowEnd, type TerminalSession, type TerminalWindow, type WindowFilter } from './api';
+import { Identity } from './ApprovalCard';
 import { clockText, useNow } from './clock';
 import { EndReasonBadge, NotRecorded, ScopeBadges, TransferLine, useEndDetail, WindowEndBadge } from './parts';
 
@@ -114,7 +115,7 @@ function Row({ window, open, onToggle, onEnd }: { window: TerminalWindow; open: 
       </Td>
       <Td className="whitespace-nowrap text-fg">{window.user_display_name || window.username}</Td>
       <Td className="whitespace-nowrap text-muted">{window.approved_by || '—'}</Td>
-      <Td className="whitespace-nowrap font-mono text-xs text-muted">{window.login_user || '—'}</Td>
+      <Td className="whitespace-nowrap">{window.login_user || window.root ? <Identity root={window.root} user={window.login_user} size="sm" /> : <span className="text-dim">—</span>}</Td>
       <Td className="whitespace-nowrap"><ScopeBadges upload={window.upload} download={window.download} />{!window.upload && !window.download && <span className="text-dim">—</span>}</Td>
       <Td className="whitespace-nowrap text-muted">
         <span className="block">{formatRecent(window.starts_at, timezone)} – {formatRecent(windowEnd(window), timezone)}</span>

@@ -175,7 +175,9 @@
     "scope_changed": "This machine's terminal settings changed",
     "input_overflow": "Input arrived faster than the device could take it",
     "protocol": "The device answered unexpectedly",
-    "error": "Device-side error"
+    "error": "Device-side error",
+    "root_unavailable": "Root sessions cannot open on this host",
+    "root_expired": "The root grant has expired"
   },
   "request": {
     "open": "Request terminal",
@@ -193,7 +195,8 @@
     "close": "Close",
     "toApprovals": "Go to Approvals",
     "note": "Another operator must approve; the window starts then.",
-    "unavailable": "Terminals do not work on this machine: {{reason}}"
+    "unavailable": "Terminals do not work on this machine: {{reason}}",
+    "root": "As root"
   },
   "replay": {
     "title": "Session replay",
@@ -225,5 +228,24 @@
   "who": {
     "loginAs": "Logs in as {{user}}",
     "privileged": "Logs in as root or the equivalent, with full control of this machine"
+  },
+  "card": {
+    "requester": "Requester",
+    "requestedAt": "Requested",
+    "duration": "Duration",
+    "recorded": "Recorded",
+    "audited": "Audited",
+    "rootRisk": "Signs in as root: can change system files, services and other users’ data; a mistake affects the whole host.",
+    "rootOff": "Root sessions were not enabled when this host was set up",
+    "rootBroken": "Root sessions are unavailable on this host. Reinstall the Edge with root sessions enabled.",
+    "demoted": "Downgraded",
+    "demotedHint": "Signs in as {{user}}; the requester sees the downgrade",
+    "runAs": "Run as",
+    "asAsked": "As asked · {{duration}}",
+    "files": "Files",
+    "transfers": "Transfers",
+    "unlimited": "Unlimited",
+    "limited": "Limit",
+    "limitInvalid": "A whole number from 1 to 10000"
   }
 }

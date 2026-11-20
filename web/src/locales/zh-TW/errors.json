@@ -168,10 +168,12 @@
     "transfer_no_answer": "裝置沒有響應",
     "transfer_edge_error": "檔案傳輸未完成，裝置側出錯",
     "transfer_edge_outdated": "Edge 版本過舊，不支援檔案操作",
-    "transfer_server_outdated": "平台版本過舊"
+    "transfer_server_outdated": "平台版本過舊",
+    "root_unavailable": "這台主機沒有開放 root 會話"
   },
   "actions": {
-    "terminal_not_requester": "只有申請人本人能開啟這個終端"
+    "terminal_not_requester": "只有申請人本人能開啟這個終端",
+    "root_unavailable": "這台主機沒有開放 root 會話，可降為普通使用者批准"
   },
   "postmortem": {
     "not_found": "這份復盤不存在",

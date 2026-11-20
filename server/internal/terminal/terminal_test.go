@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -290,6 +291,9 @@ type fakeDevices struct {
 	openErr error
 	streams []*memStream
 	opens   []edgeproto.TermOpen
+	// rootShells: the Edge answers a root grant with a root shell; otherwise it opens an
+	// ordinary one, as an Edge that does not know the grant would.
+	rootShells bool
 	// calls counts every OpenTerminal; with gate set each waits for it (or, unless ignoreCtx, for
 	// its context) before answering.
 	calls     int
@@ -378,6 +382,9 @@ func (f *fakeDevices) OpenTerminal(ctx context.Context, deviceID int64, open edg
 	s := newMemStream()
 	f.streams = append(f.streams, s)
 	f.opens = append(f.opens, open)
+	if open.Root != nil && f.rootShells {
+		return s, edgeproto.TermOpened{User: "root", Shell: "/bin/bash", Root: true}, nil
+	}
 	return s, edgeproto.TermOpened{User: "ops", Shell: "/bin/bash"}, nil
 }
 
@@ -915,7 +922,7 @@ func TestApprovalStartsTheWindow(t *testing.T) {
 		got["recorded"] != true || got["sessions"] == nil || got["transfers"] == nil {
 		t.Fatalf("requester's view %v", got)
 	}
-	if got := e.expect(http.StatusOK, "GET", path, ``, bob); got["can_use"] != false || got["can_end"] != false {
+	if got := e.expect(http.StatusOK, "GET", path, ``, bob); got["can_use"] != false || got["can_end"] != true {
 		t.Fatalf("approver's view %v", got)
 	}
 	if got := e.expect(http.StatusOK, "GET", path, ``, root); got["can_use"] != false || got["can_end"] != true {
@@ -945,7 +952,8 @@ func TestApprovalStartsTheWindow(t *testing.T) {
 	// Nobody but the requester uses it, not the approver nor an administrator.
 	e.expectRefused(bob, id, "terminal_not_requester", "")
 	e.expectRefused(root, id, "terminal_not_requester", "")
-	if got := e.expect(http.StatusForbidden, "POST", path+"/end", ``, bob); got["code"] != "terminal.cannot_end" {
+	// Its approver may take it back, as an administrator may.
+	if got := e.expect(http.StatusOK, "POST", path+"/end", ``, bob); got["end_reason"] != windowTerminated || got["ended_by"] != "bob" {
 		t.Fatalf("approver ends: %v", got)
 	}
 	// The sessions list is gone: sessions are read through their window.
@@ -1497,19 +1505,18 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 	}
 }
 
-// The approver may choose not to record a window: its sessions work as usual and keep nothing.
+// Every window is recorded now; one approved while recording was still the approver's choice and
+// turned off works as usual and keeps nothing.
 func TestUnrecordedWindow(t *testing.T) {
 	e := newEnv(t, Options{RecordingMaxBytes: 10})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
 	id := e.requested(alice, "")
-	got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{"record":false}`, bob)
-	if got["record"] != false {
+	e.expect(http.StatusBadRequest, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{"record":false}`, bob)
+	if got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, bob); got["record"] != true {
 		t.Fatalf("approved %v", got)
 	}
-	if rows := e.audit("action.approve"); len(rows) != 1 || rows[0].detail["record"] != false {
-		t.Fatalf("approve audit %+v", rows)
-	}
+	e.exec(`UPDATE terminal_windows SET recorded = FALSE WHERE request_id = $1`, id)
 	// Past the recording limit too: it applies only to what is recorded.
 	s := e.ranSession(alice, id, "secret output longer than ten bytes\r\n")
 	if s.EndReason != reasonClientClosed || s.RecordingBytes != 0 || s.Recorded || len(e.recordingLines(s.ID)) != 0 {
@@ -1623,4 +1630,71 @@ func TestInterruptedSessions(t *testing.T) {
 		t.Fatalf("request %s", status)
 	}
 	e.open(alice, id)
+}
+
+// Root: asked for only where the Edge allows it, granted by the approver, sent with every open of the
+// window and taken only from an Edge that says it started a root shell.
+func TestRootWindow(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+
+	// The device does not allow root (an Edge before 1.0.5 never says it does).
+	if got := e.expect(http.StatusConflict, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"x","root":true}`, alice); got["code"] != "terminal.root_unavailable" {
+		t.Fatalf("root on a host without it: %v", got)
+	}
+	scope := fullScope
+	scope.Root = true
+	e.devs.setScope(&scope)
+	id := e.requested(alice, `"root":true`)
+	// The host stops allowing root before the decision: approving as root fails, as an ordinary user it works.
+	e.devs.setScope(&fullScope)
+	if got := e.expect(http.StatusConflict, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, bob); got["code"] != "actions.root_unavailable" {
+		t.Fatalf("approved root on a host without it: %v", got)
+	}
+	if status, _ := e.requestStatus(id); status != "pending" {
+		t.Fatalf("request %s", status)
+	}
+	e.devs.setScope(&scope)
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, bob)
+	w := e.window(id)
+	if !w.Root || w.LoginUser != "ops" {
+		t.Fatalf("window %+v", w)
+	}
+
+	// An Edge that opens an ordinary shell for a root grant is not taken at its word.
+	e.expectRefused(alice, id, reasonEdgeRefused, edgeproto.TermReasonRootUnavailable)
+	if s := e.devs.stream(t); !s.isClosed() {
+		t.Fatal("the ordinary shell was left running")
+	}
+	e.devs.set(func(f *fakeDevices) { f.rootShells = true })
+	conn, sessionID := e.open(alice, id)
+	open := e.devs.opens[len(e.devs.opens)-1]
+	if open.Root == nil || open.Root.Window != open.Window || open.Root.Session != strconv.FormatInt(sessionID, 10) ||
+		open.Root.Requester != "alice" || open.Root.ExpiresAt != w.ExpiresAt.Unix() {
+		t.Fatalf("grant %+v of %+v", open.Root, open)
+	}
+	if s := e.session(sessionID); s.LoginUser != "root" {
+		t.Fatalf("session %+v", s)
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	e.waitEnded(sessionID)
+
+	// The host takes root back: the window goes, as for any change of scope.
+	e.devs.setScope(&fullScope)
+	eventually(t, func() bool { return !e.window(id).active() })
+	if w := e.window(id); w.EndReason != windowScopeChanged {
+		t.Fatalf("window %+v", w)
+	}
+
+	// An ordinary window of the same host gets no grant; its approver may end it.
+	plain := e.approved(alice, bob)
+	_, sessionID = e.open(alice, plain)
+	if open := e.devs.opens[len(e.devs.opens)-1]; open.Root != nil {
+		t.Fatalf("grant on an ordinary window: %+v", open.Root)
+	}
+	if got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", plain), `{}`, bob); got["status"] != "ended" || got["end_reason"] != windowTerminated {
+		t.Fatalf("ended by its approver %v", got)
+	}
+	e.waitEnded(sessionID)
 }

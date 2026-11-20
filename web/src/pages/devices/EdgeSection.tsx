@@ -61,7 +61,7 @@ function terminalUserProblem(grants: Grants): 'terminalUserReserved' | 'terminal
   if (!user) return null;
   if (user === 'picus-edge') return 'terminalUserReserved';
   if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(user)) return 'terminalUserFormat';
-  if (user === 'root' && !grants.terminalRoot) return 'terminalUserRoot';
+  if (user === 'root') return 'terminalUserRoot';
   return null;
 }
 

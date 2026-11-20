@@ -173,7 +173,9 @@
     "scope_changed": "这台机器的终端设置变了",
     "input_overflow": "输入过快，设备来不及处理",
     "protocol": "设备应答异常",
-    "error": "设备出错"
+    "error": "设备出错",
+    "root_unavailable": "这台主机开不了 root 会话",
+    "root_expired": "root 授权已到期"
   },
   "request": {
     "open": "申请终端",
@@ -191,7 +193,8 @@
     "close": "关闭",
     "toApprovals": "前往审批",
     "note": "需另一位运维批准，批准后开始计时。",
-    "unavailable": "这台主机的终端不可用：{{reason}}"
+    "unavailable": "这台主机的终端不可用：{{reason}}",
+    "root": "以 root 身份"
   },
   "replay": {
     "title": "会话回放",
@@ -223,5 +226,24 @@
   "who": {
     "loginAs": "以 {{user}} 登录",
     "privileged": "以 root 或等同 root 的身份登录，拥有这台机器的完整控制权"
+  },
+  "card": {
+    "requester": "申请人",
+    "requestedAt": "申请时间",
+    "duration": "时长",
+    "recorded": "全程录像",
+    "audited": "审计留痕",
+    "rootRisk": "以 root 登录：可以改动系统文件、服务和其他用户的数据，误操作影响整台主机。",
+    "rootOff": "这台主机安装时没有开放 root 会话",
+    "rootBroken": "这台主机的 root 会话不可用，需要重新安装 Edge 并开启 root 授权",
+    "demoted": "已降为普通用户",
+    "demotedHint": "将以 {{user}} 登录，申请人会看到降级",
+    "runAs": "身份",
+    "asAsked": "按申请 · {{duration}}",
+    "files": "文件",
+    "transfers": "传输次数",
+    "unlimited": "不限",
+    "limited": "限制",
+    "limitInvalid": "填 1 到 10000 的整数"
   }
 }

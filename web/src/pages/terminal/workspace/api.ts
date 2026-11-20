@@ -19,6 +19,8 @@ export interface TerminalWindow {
   login_user: string;
   shell: string;
   privileged: boolean;
+  /** The approver granted root: every shell of the window runs as root. */
+  root: boolean;
   upload: boolean;
   download: boolean;
   /** Whether the shells of this window are recorded (the approver's choice). */

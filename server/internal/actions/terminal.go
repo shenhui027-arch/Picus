@@ -38,11 +38,14 @@ const (
 // TerminalMinuteChoices are the window lengths one may ask for.
 var TerminalMinuteChoices = []int{30, 60, 120, 240, TerminalMaxMinutes}
 
+// TerminalApproveMinutes are the window lengths an approver may choose, at most what was asked for.
+var TerminalApproveMinutes = []int{15, 30, 60, 120, 240, TerminalMaxMinutes}
+
 // reasonWindowElapsed is the error_code of a window that ran its time.
 const reasonWindowElapsed = "window_elapsed"
 
 // TerminalProposal is a terminal window someone asks for. The caller has checked that the device
-// exists, that its owner opened it to terminals and that it allows the directions asked for.
+// exists and that its owner allows terminals, root and file transfer as asked for.
 type TerminalProposal struct {
 	DeviceID   int64
 	DeviceName string
@@ -53,14 +56,15 @@ type TerminalProposal struct {
 	LoginUser  string
 	Shell      string
 	Privileged bool
+	Root       bool // ask for a root shell
 	// Upload and Download ask for file transfer in that direction (params upload, download).
 	Upload   bool
 	Download bool
 	Reason   string
 }
 
-// RequestTerminal files a pending request for a terminal window on behalf of user, who becomes
-// its requester and therefore cannot approve it. A refusal is an *Error.
+// RequestTerminal files a pending request for a terminal window on behalf of user, its requester.
+// A refusal is an *Error.
 func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p TerminalProposal) (Request, error) {
 	reason := strings.TrimSpace(p.Reason)
 	if reason == "" {
@@ -77,7 +81,7 @@ func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p Terminal
 		return Request{}, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 minutes 不合法", Param: "minutes"}
 	}
 	params := map[string]string{"minutes": strconv.Itoa(minutes), "user": p.LoginUser, "shell": p.Shell}
-	for name, set := range map[string]bool{"privileged": p.Privileged, "upload": p.Upload, "download": p.Download} {
+	for name, set := range map[string]bool{"privileged": p.Privileged, "root": p.Root, "upload": p.Upload, "download": p.Download} {
 		if set {
 			params[name] = "true"
 		}
@@ -108,6 +112,11 @@ func TerminalMinutes(r Request) int {
 	return min(n, TerminalMaxMinutes)
 }
 
+// TerminalRootAsked reports whether the requester asked for a root shell.
+func TerminalRootAsked(r Request) bool {
+	return r.Action == ActionTerminal && r.Params["root"] == "true"
+}
+
 // TerminalMaxTransfers is the largest transfer count an approver may set on a window.
 const TerminalMaxTransfers = 10000
 
@@ -116,21 +125,53 @@ var errInvalidMaxTransfers = &Error{Status: http.StatusBadRequest, Code: "invali
 // TerminalChoice is what the approver of a terminal request may choose; nil fields are the
 // defaults. Only the console's approval passes one: no other path can change them.
 type TerminalChoice struct {
-	Record       *bool // default true
+	Root         *bool // nil = as asked; true only when root was asked for
+	Minutes      *int  // nil = as asked; one of TerminalApproveMinutes, at most what was asked
+	Upload       *bool // nil = as asked; true only when it was asked for
+	Download     *bool // nil = as asked; true only when it was asked for
 	MaxTransfers *int  // 0 or nil = unlimited, else 1..TerminalMaxTransfers
 }
 
 // TerminalTerms are the terms a terminal window was approved with.
 type TerminalTerms struct {
-	Record bool
-	// MaxTransfers: at most this many file transfers, uploads and downloads together; nil =
-	// unlimited. Always nil for a window that asked for no file transfer.
-	MaxTransfers *int
+	Record       bool // always true: every session of a window is recorded
+	Root         bool
+	Minutes      int
+	Upload       bool
+	Download     bool
+	MaxTransfers *int // nil = unlimited; always nil for a window without file transfer
 }
 
 // terms checks the choice against the request and returns the window's terms, or the refusal.
 func (c TerminalChoice) terms(req Request) (*TerminalTerms, *Error) {
-	t := &TerminalTerms{Record: c.Record == nil || *c.Record}
+	t := &TerminalTerms{
+		Record: true, Root: TerminalRootAsked(req), Minutes: TerminalMinutes(req),
+		Upload: req.Params["upload"] == "true", Download: req.Params["download"] == "true",
+	}
+	if c.Root != nil {
+		if *c.Root && !t.Root {
+			return nil, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 root 不合法", Param: "root"}
+		}
+		t.Root = *c.Root
+	}
+	if c.Minutes != nil {
+		if *c.Minutes > t.Minutes || !slices.Contains(TerminalApproveMinutes, *c.Minutes) {
+			return nil, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 minutes 不合法", Param: "minutes"}
+		}
+		t.Minutes = *c.Minutes
+	}
+	if c.Upload != nil {
+		if *c.Upload && !t.Upload {
+			return nil, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 upload 不合法", Param: "upload"}
+		}
+		t.Upload = *c.Upload
+	}
+	if c.Download != nil {
+		if *c.Download && !t.Download {
+			return nil, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 download 不合法", Param: "download"}
+		}
+		t.Download = *c.Download
+	}
 	if c.MaxTransfers == nil {
 		return t, nil
 	}
@@ -138,7 +179,7 @@ func (c TerminalChoice) terms(req Request) (*TerminalTerms, *Error) {
 	if n < 0 || n > TerminalMaxTransfers {
 		return nil, errInvalidMaxTransfers
 	}
-	if n > 0 && (req.Params["upload"] == "true" || req.Params["download"] == "true") {
+	if n > 0 && (t.Upload || t.Download) {
 		t.MaxTransfers = &n
 	}
 	return t, nil

@@ -29,6 +29,7 @@ const (
 // Capability names. Each is a feature of protocol.go or a finer part of one.
 const (
 	CapTerminal           = "terminal"
+	CapTerminalRoot       = "terminal.root" // root shells on approval (--terminal-allow-root and its helper)
 	CapFileUpload         = "file.upload"
 	CapFileDownload       = "file.download"
 	CapAction             = "action"

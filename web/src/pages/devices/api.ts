@@ -40,6 +40,10 @@ export interface DeviceFacts {
     upload?: boolean; download?: boolean; max_file_bytes?: number; max_window_bytes?: number;
     /** Why the Edge cannot open a terminal on this machine right now (it checks on every report); empty when it can. */
     unavailable?: string;
+    /** The owner lets approvers grant root sessions here (Edge 1.0.5 and later), and the root shell helper answers. */
+    root?: boolean;
+    /** The owner allowed root, but root shells cannot open now; for people. */
+    root_unavailable?: string;
   } | null;
   /** Whether the owner turned container collection on, the socket in use and the runtime answering there (empty when none); missing from an Edge too old to report it. */
   containers?: { enabled: boolean; socket?: string; runtime?: string } | null;

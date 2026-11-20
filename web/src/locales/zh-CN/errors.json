@@ -168,10 +168,12 @@
     "transfer_no_answer": "设备没有响应",
     "transfer_edge_error": "文件传输未完成，设备侧出错",
     "transfer_edge_outdated": "Edge 版本过旧，不支持文件操作",
-    "transfer_server_outdated": "平台版本过旧"
+    "transfer_server_outdated": "平台版本过旧",
+    "root_unavailable": "这台主机没有开放 root 会话"
   },
   "actions": {
-    "terminal_not_requester": "只有申请人本人能打开这个终端"
+    "terminal_not_requester": "只有申请人本人能打开这个终端",
+    "root_unavailable": "这台主机没有开放 root 会话，可降为普通用户批准"
   },
   "postmortem": {
     "not_found": "这份复盘不存在",

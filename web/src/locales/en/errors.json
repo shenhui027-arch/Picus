@@ -168,10 +168,12 @@
     "transfer_no_answer": "The device did not answer",
     "transfer_edge_error": "The transfer did not finish because of an error on the device side",
     "transfer_edge_outdated": "The Edge is too old for file operations",
-    "transfer_server_outdated": "The platform is too old"
+    "transfer_server_outdated": "The platform is too old",
+    "root_unavailable": "This host does not allow root sessions"
   },
   "actions": {
-    "terminal_not_requester": "Only the requester can open this terminal"
+    "terminal_not_requester": "Only the requester can open this terminal",
+    "root_unavailable": "This host does not allow root sessions; approve as an ordinary user instead"
   },
   "postmortem": {
     "not_found": "This postmortem does not exist",

@@ -98,10 +98,23 @@ export interface ActionRequest {
   can_open: boolean;
   /** Pending, and nobody but its requester could decide it: no other enabled operator or admin. */
   no_approver?: boolean;
-  /** A terminal request once decided: whether its sessions are recorded (the approver's choice). */
+  /** A terminal request once decided: whether its sessions are recorded (always, for windows approved since recording stopped being a choice). */
   record?: boolean;
   /** A decided terminal request: at most this many file transfers in the window; null = unlimited. */
   max_transfers?: number | null;
+  /** A decided terminal request: what the approver granted (root, and each direction of file transfer). */
+  granted_root?: boolean;
+  granted_upload?: boolean;
+  granted_download?: boolean;
+}
+
+/** What the approver of a terminal request chose; a field left out takes what was asked. */
+export interface TerminalChoice {
+  root?: boolean;
+  minutes?: number;
+  upload?: boolean;
+  download?: boolean;
+  max_transfers?: number;
 }
 
 interface ApprovalList {
@@ -186,9 +199,9 @@ function useRequestMutation<Input>(request: (input: Input) => Promise<ActionRequ
 
 export const useCreateRequest = () => useRequestMutation((input: NewRequest) => api<ActionRequest>('/actions/requests', { method: 'POST', body: input }));
 /** `record` is only sent for a terminal request (the approver decides whether it is recorded). */
-export const useApprove = (id: number) => useRequestMutation((input: { note: string; record?: boolean; max_transfers?: number }) => api<ActionRequest>(`/approvals/${id}/approve`, {
+export const useApprove = (id: number) => useRequestMutation((input: { note: string; terminal?: TerminalChoice }) => api<ActionRequest>(`/approvals/${id}/approve`, {
   method: 'POST',
-  body: { ...(input.note ? { note: input.note } : {}), ...(input.record === undefined ? {} : { record: input.record }), ...(input.max_transfers ? { max_transfers: input.max_transfers } : {}) },
+  body: { ...(input.note ? { note: input.note } : {}), ...input.terminal },
 }));
 export const useReject = (id: number) => useRequestMutation((note: string) => api<ActionRequest>(`/approvals/${id}/reject`, { method: 'POST', body: { note } }));
 export const useCancel = (id: number) => useRequestMutation(() => api<ActionRequest>(`/approvals/${id}/cancel`, { method: 'POST', body: {} }));

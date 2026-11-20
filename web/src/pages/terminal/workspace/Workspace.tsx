@@ -415,7 +415,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     confirmPaste: text => new Promise(resolve => setPasteAsk({ text, resolve })),
   };
 
-  const baseTitle = `${win.login_user}@${win.device_name}`;
+  const baseTitle = `${win.root ? 'root' : win.login_user}@${win.device_name}`;
   const title = (tab: Tab) => tab.title ?? (tab.number > 1 ? `${baseTitle} (${tab.number})` : baseTitle);
   const marks = (tab: Tab) => {
     const items = paneIds(tab.layout).map(id => registry.current.get(id)?.getState());

@@ -66,14 +66,20 @@ func TestResolveTerminalScope(t *testing.T) {
 	if cfg, err := resolveTerminalScope("alice", "/bin/sh", false, testPasswd, testShells, testGroup); err != nil || cfg.Shell != "/bin/sh" {
 		t.Errorf("explicit shell: %+v, %v", cfg, err)
 	}
-	// Root, and members of groups that amount to root, need --terminal-allow-root and are
-	// reported as privileged.
-	for _, user := range []string{"root", "carol", "dave", "erin"} {
+	// Root is never the terminal user: root is granted per approval (--terminal-allow-root).
+	for _, allowRoot := range []bool{false, true} {
+		if _, err := resolveTerminalScope("root", "", allowRoot, testPasswd, testShells, testGroup); err == nil {
+			t.Errorf("root accepted as the terminal user (allow-root %v)", allowRoot)
+		}
+	}
+	// Members of groups that amount to root need --terminal-allow-root and are reported as
+	// privileged.
+	for _, user := range []string{"carol", "dave", "erin"} {
 		if _, err := resolveTerminalScope(user, "", false, testPasswd, testShells, testGroup); err == nil {
 			t.Errorf("%s accepted without allow-root", user)
 		}
 		cfg, err := resolveTerminalScope(user, "", true, testPasswd, testShells, testGroup)
-		if err != nil || !cfg.scope().Privileged {
+		if err != nil || !cfg.privileged || !cfg.Root {
 			t.Errorf("%s with allow-root: %+v, %v", user, cfg, err)
 		}
 	}
@@ -655,8 +661,16 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 4 && os.Args[1] == ToolExecCommand && os.Args[2] == "--" {
 		os.Exit(RunToolExec(os.Args[3:]))
 	}
+	// The root shell helper, started by the real-helper test as systemd starts it.
+	if len(os.Args) == 2 && os.Args[1] == RootShellCommand {
+		os.Exit(RunRootShell(os.Stdin))
+	}
+	// As main does before anything runs.
 	if err := ClearInheritableCaps(); err != nil {
 		fmt.Fprintln(os.Stderr, "ClearInheritableCaps:", err)
+	}
+	if err := SetNoNewPrivs(); err != nil {
+		fmt.Fprintln(os.Stderr, "SetNoNewPrivs:", err)
 	}
 	os.Exit(m.Run())
 }

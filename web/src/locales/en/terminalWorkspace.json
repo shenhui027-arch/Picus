@@ -26,7 +26,8 @@
     "shells_other": "{{count}} shells open",
     "shellsHint": "Shells open in this window, at most {{max}}",
     "full": "The limit of {{max}} shells is reached",
-    "end": "End window"
+    "end": "End window",
+    "rootHint": "A root session an approver granted; it ends with the window"
   },
   "cmd": {
     "newTab": "New tab",

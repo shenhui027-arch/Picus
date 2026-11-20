@@ -692,26 +692,36 @@ func TestApprovingATerminalStartsItsWindow(t *testing.T) {
 		req.Params["upload"] != "" || len(req.Steps) != 0 || req.Record != nil {
 		t.Fatalf("request %+v", req)
 	}
-	// The same gate as any request: the requester cannot approve, nor choose the recording.
-	e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{"record":false}`, alice)
+	// The same gate as any request: the requester cannot approve. Recording is no choice at all.
+	e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, alice)
+	e.expect(http.StatusBadRequest, "POST", "/api/v1/approvals/1/approve", `{"record":false}`, carol)
+	// The approver may only take away: a longer window, a direction or root not asked for are refused.
+	for _, body := range []string{`{"minutes":60}`, `{"minutes":45}`, `{"upload":true}`, `{"root":true}`} {
+		if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/approvals/1/approve", body, carol); got["code"] != "actions.invalid_params" {
+			t.Fatalf("%s: %v", body, got)
+		}
+	}
 	// A failing hook fails the approval.
 	hooked.fail = errors.New("no window")
 	if rec := e.do("POST", "/api/v1/approvals/1/approve", `{}`, carol); rec.Code != http.StatusInternalServerError || e.request(1).Status != StatusPending {
 		t.Fatalf("approval despite the hook: %d %+v", rec.Code, e.request(1))
 	}
 	hooked.fail = nil
-	got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{"record":false}`, carol)
-	if got["record"] != false || got["status"] != "approved" {
+	// Shorter, and without the download asked for.
+	got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{"minutes":15,"download":false,"max_transfers":5}`, carol)
+	if got["record"] != true || got["status"] != "approved" || got["granted_download"] != false || got["granted_upload"] != false || got["granted_root"] != false {
 		t.Fatalf("approved %v", got)
 	}
 	approved := e.request(1)
-	if length := approved.ExecuteBy.Sub(*approved.DecidedAt); length != 30*time.Minute {
+	if length := approved.ExecuteBy.Sub(*approved.DecidedAt); length != 15*time.Minute {
 		t.Fatalf("window of %v", length)
 	}
-	if len(hooked.calls) != 1 || hooked.calls[0].ID != 1 || hooked.terms[0].Record || hooked.terms[0].MaxTransfers != nil || hooked.calls[0].DecidedBy != "carol" {
+	// No file transfer left, so no cap on it either.
+	if len(hooked.calls) != 1 || hooked.calls[0].ID != 1 || !hooked.terms[0].Record || hooked.terms[0].Minutes != 15 || hooked.terms[0].Download ||
+		hooked.terms[0].MaxTransfers != nil || hooked.calls[0].DecidedBy != "carol" {
 		t.Fatalf("hook %+v %+v", hooked.calls, hooked.terms)
 	}
-	if detail := e.auditDetailOf("action.approve"); detail["record"] != false || detail["max_transfers"] != nil {
+	if detail := e.auditDetailOf("action.approve"); detail["minutes"] != float64(15) || detail["download"] != false || detail["root"] != false || detail["max_transfers"] != nil {
 		t.Fatalf("approve audit %v", detail)
 	}
 	var queued int
@@ -737,10 +747,11 @@ func TestApprovingATerminalStartsItsWindow(t *testing.T) {
 	if _, err := e.module.TerminalWindow(ctx, 99, aliceUser); !errors.As(err, &refusal) || refusal.Code != "not_found" {
 		t.Fatalf("unknown request: %v", err)
 	}
-	// Recording is on unless the approver turns it off.
+	// Without choices the window is what was asked for, recorded.
 	e.terminalRequest("alice")
-	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol); got["record"] != true || !hooked.terms[1].Record {
-		t.Fatalf("default recording %v %+v", got, hooked.terms)
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol); got["record"] != true || got["granted_download"] != true ||
+		!hooked.terms[1].Record || hooked.terms[1].Minutes != 30 || !hooked.terms[1].Download {
+		t.Fatalf("as asked %v %+v", got, hooked.terms)
 	}
 	if n := e.devs.callCount(); n != 0 {
 		t.Fatalf("the Edge was asked to run %d actions", n)
@@ -1375,5 +1386,65 @@ func TestWorkflowRequestsBelongToTheirStep(t *testing.T) {
 	}
 	if got := e.request(second.ID).Status; got != StatusPending {
 		t.Fatalf("the other step's request is %s", got)
+	}
+}
+
+// A request for root always needs another person, even where people may approve their own; the
+// approver may grant it or turn it into an ordinary window.
+func TestRootTerminalNeedsAnotherPerson(t *testing.T) {
+	e := newEnv(t)
+	e.module.AllowSelfApproval(true)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	var hooked windows
+	e.module.OnTerminalApproved(hooked.hook)
+	ctx := context.Background()
+	aliceUser := auth.User{ID: e.userID("alice"), Username: "alice", Role: "operator"}
+	ask := func() Request {
+		req, err := e.module.RequestTerminal(ctx, aliceUser, TerminalProposal{DeviceID: 3, DeviceName: "edge-demo-01", Minutes: 60, Reason: "改内核参数", Root: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	root := ask()
+	if root.Params["root"] != "true" || !TerminalRootAsked(root) {
+		t.Fatalf("request %+v", root)
+	}
+	plain := e.terminalRequest("alice")
+
+	// Her own ordinary request she may decide here; her root request she may not, nor see it to do.
+	if got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", root.ID), "", alice); got["can_decide"] != false {
+		t.Fatalf("root request as its requester %v", got)
+	}
+	todo := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=todo", "", alice)
+	if items := todo["items"].([]any); todo["total"] != 1.0 || int64(items[0].(map[string]any)["id"].(float64)) != plain.ID {
+		t.Fatalf("todo %v", todo)
+	}
+	if got := e.expect(http.StatusForbidden, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", root.ID), `{"root":false}`, alice); got["code"] != "actions.self_approval" {
+		t.Fatalf("self approval %v", got)
+	}
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", plain.ID), `{}`, alice)
+
+	// Someone else grants it as asked, or as an ordinary user.
+	if got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", root.ID), `{}`, carol); got["granted_root"] != true {
+		t.Fatalf("granted %v", got)
+	}
+	downgraded := ask()
+	if got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", downgraded.ID), `{"root":false,"minutes":15}`, carol); got["granted_root"] != false {
+		t.Fatalf("downgraded %v", got)
+	}
+	if len(hooked.terms) != 3 || !hooked.terms[1].Root || hooked.terms[1].Minutes != 60 || hooked.terms[2].Root || hooked.terms[2].Minutes != 15 {
+		t.Fatalf("terms %+v", hooked.terms)
+	}
+	if detail := e.auditDetailOf("action.approve"); detail["root"] != false || detail["minutes"] != float64(15) {
+		t.Fatalf("approve audit %v", detail)
+	}
+	// The window's keeper may refuse root (the host no longer allows it): the approval does not happen.
+	refused := ask()
+	hooked.fail = &Error{Status: http.StatusConflict, Code: "root_unavailable", Message: "这台主机没有开放 root 会话"}
+	if got := e.expect(http.StatusConflict, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", refused.ID), `{}`, carol); got["code"] != "actions.root_unavailable" ||
+		e.request(refused.ID).Status != StatusPending {
+		t.Fatalf("approved without root: %v", got)
 	}
 }

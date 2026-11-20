@@ -4,6 +4,7 @@ import { formatDuration } from '../../lib/format';
 import { Badge, Tooltip, type Tone } from '../../ui';
 import { formatBytes } from '../devices/format';
 import { CopyButton } from '../mcp/parts';
+import type { ActionRequest } from '../actions/api';
 import type { TerminalTransfer } from './api';
 
 const endTones: Record<string, Tone> = {
@@ -61,16 +62,21 @@ export function WindowEndBadge({ reason }: { reason: string }) {
 
 const windowEndCodes = ['user_revoked', 'terminated', 'ended_by_user', 'device_removed', 'scope_changed'];
 
-/** What a terminal request says about itself on one line: `ops · /bin/sh · 2 小时`, with quiet marks for file directions asked. */
-export function TerminalSummary({ params }: { params: Record<string, string> }) {
+/** What a terminal request says about itself on one line: `ops · /bin/sh · 2 小时` (a red `root` for root), with quiet marks for the file directions; once decided, what was granted. */
+export function TerminalSummary({ request }: { request: Pick<ActionRequest, 'params' | 'granted_root' | 'granted_upload' | 'granted_download'> }) {
   const { t } = useTranslation('terminal', { keyPrefix: 'scope' });
+  const { params } = request;
   const minutes = Number(params.minutes);
-  const parts = [params.user, params.shell, minutes > 0 ? formatDuration(minutes * 60_000) : ''].filter(Boolean);
+  const root = request.granted_root ?? params.root === 'true';
+  const upload = request.granted_upload ?? params.upload === 'true';
+  const download = request.granted_download ?? params.download === 'true';
+  const parts = [root ? '' : params.user, params.shell, minutes > 0 ? formatDuration(minutes * 60_000) : ''].filter(Boolean);
   return (
     <span className="inline-flex max-w-full items-center gap-1.5">
+      {root && <span className="inline-flex shrink-0 items-center gap-0.5 font-mono font-semibold text-bad-text"><ShieldAlert size={11} aria-hidden />root<span aria-hidden className="font-sans font-normal text-dim"> ·</span></span>}
       <span className="truncate">{parts.join(' · ')}</span>
-      {params.upload === 'true' && <ArrowUpFromLine size={11} aria-label={t('upload')} className="shrink-0" />}
-      {params.download === 'true' && <ArrowDownToLine size={11} aria-label={t('download')} className="shrink-0" />}
+      {upload && <ArrowUpFromLine size={11} aria-label={t('upload')} className="shrink-0" />}
+      {download && <ArrowDownToLine size={11} aria-label={t('download')} className="shrink-0" />}
     </span>
   );
 }
@@ -84,21 +90,6 @@ export function ScopeBadges({ upload, download }: { upload?: boolean; download?:
       {upload && <Badge><span className="inline-flex items-center gap-1"><ArrowUpFromLine size={11} aria-hidden />{t('upload')}</span></Badge>}
       {download && <Badge><span className="inline-flex items-center gap-1"><ArrowDownToLine size={11} aria-hidden />{t('download')}</span></Badge>}
     </span>
-  );
-}
-
-/** What a terminal request asks for, from its params (all strings): the length and the file directions. */
-export function TerminalAsk({ params, className = '' }: { params: Record<string, string>; className?: string }) {
-  const { t } = useTranslation('terminal', { keyPrefix: 'scope' });
-  const minutes = Number(params.minutes) || 60;
-  const upload = params.upload === 'true';
-  const download = params.download === 'true';
-  return (
-    <div className={`flex flex-wrap items-center gap-1.5 text-[13px] ${className}`}>
-      <Badge tone="accent">{formatDuration(minutes * 60_000)}</Badge>
-      <ScopeBadges upload={upload} download={download} />
-      {!upload && !download && <span className="text-xs text-dim">{t('noTransfer')}</span>}
-    </div>
   );
 }
 

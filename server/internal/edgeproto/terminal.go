@@ -42,6 +42,19 @@ import "time"
 // window ("window_expired") and refuses new ones. A window holds at most TermMaxPerWindow shells,
 // an Edge at most TermMaxSessions in all and TermMaxWindows windows it keeps track of.
 //
+// Root sessions. A shell runs as the owner's --terminal-user, never as root, unless two people
+// agree: the machine's owner, once (--terminal-allow-root, which also installs the root shell
+// helper; reported as TerminalScope.Root), and the approver, per window (TermOpen.Root). The Edge
+// itself stays an unprivileged, sandboxed service: it asks the helper, a systemd socket only its
+// account may connect to, for a root login shell on a pty, and the helper ends that shell when the
+// Edge hangs up or the grant's time is over. The Edge checks the grant on its own: the host must
+// allow root, the grant must name the window it arrives in, and it must not be over by the Edge's
+// clock. The session's deadline is then the earlier of the grant's and the window's; at it the Edge
+// closes the stream ("root_expired" or "window_expired"). An Edge that cannot honour a grant
+// refuses the open ("root_unavailable", "root_expired"): it never quietly starts an ordinary shell
+// instead. The grant travels in the frame, over the tunnel the device credential authenticates, so
+// like the window it holds back a faulty server, not a compromised one.
+//
 // A terminal dies with its tunnel: when the tunnel drops, the Edge kills the shell and everything
 // in its session. There is no reattaching to a running shell.
 //
@@ -86,6 +99,11 @@ const (
 	TermReasonBadRequest   = "invalid_request"
 	TermReasonSpawnFailed  = "spawn_failed"
 	TermReasonScopeChanged = "scope_changed"
+	// A root grant the Edge cannot honour: the host does not allow root (or its helper is gone), or
+	// the grant does not name this window.
+	TermReasonRootUnavailable = "root_unavailable"
+	// The grant was over on arrival, or ran out while the shell ran (also how such a session ends).
+	TermReasonRootExpired = "root_expired"
 )
 
 // TerminalScope is what the machine's owner allows: reported in HostFacts, enforced by the Edge.
@@ -96,8 +114,10 @@ type TerminalScope struct {
 	// Unavailable is a human-readable reason an enabled terminal cannot open on this machine now;
 	// an empty string means it is available.
 	Unavailable string `json:"unavailable,omitempty"`
-	// Privileged: the user is root, or in a group that amounts to root on the host (docker, lxd,
-	// disk, gid 0 ...). The owner had to say --terminal-allow-root for the Edge to start this way.
+	// Privileged: the user is in a group that amounts to root on the host (docker, lxd, disk,
+	// gid 0 ...); the owner had to say --terminal-allow-root for the Edge to start this way. Since
+	// Edge 1.0.5 the user itself is never root (root is a per-window grant, Root below); an older
+	// Edge also reports Privileged for a --terminal-user root.
 	Privileged bool `json:"privileged,omitempty"`
 	// Upload and Download are separate switches of the owner (--terminal-allow-upload,
 	// --terminal-allow-download), both off by default: a terminal does not imply file transfer.
@@ -108,6 +128,22 @@ type TerminalScope struct {
 	MaxWindowBytes int64 `json:"max_window_bytes,omitempty"` // all transfers of one window, both directions
 	// Edge 认识 PathRaw，非 UTF-8 的路径可以用。
 	RawPaths bool `json:"raw_paths,omitempty"`
+	// Root: an approver may grant root sessions here (see "Root sessions"). The owner said
+	// --terminal-allow-root and the root shell helper answers. An Edge before 1.0.5 never sets it.
+	Root bool `json:"root,omitempty"`
+	// RootUnavailable: the owner allowed root, but the Edge cannot open root shells now (the helper
+	// is not installed or not reachable); for people. Empty when Root is set or root is not allowed.
+	RootUnavailable string `json:"root_unavailable,omitempty"`
+}
+
+// RootGrant is an approver's grant of root for the shells of one window, sent with every term.open
+// of that window. The Edge checks Window and ExpiresAt (see "Root sessions") and writes Session and
+// Requester to its own log with the session.
+type RootGrant struct {
+	Window    string `json:"window"`     // must equal TermOpen.Window
+	Session   string `json:"session"`    // the platform's session id
+	Requester string `json:"requester"`  // the username of the person the shell is for
+	ExpiresAt int64  `json:"expires_at"` // Unix seconds, the window's end
 }
 
 type TermOpen struct {
@@ -121,11 +157,15 @@ type TermOpen struct {
 	// a machine reconfigured between the approval and the opening needs a new approval.
 	User  string `json:"user"`
 	Shell string `json:"shell"`
+	// Root, when set, asks for a root shell instead of User's; nil is an ordinary session.
+	Root *RootGrant `json:"root,omitempty"`
 }
 
+// TermOpened says who the shell runs as. Root is set only for a root shell (User is "root" then).
 type TermOpened struct {
 	User  string `json:"user"`
 	Shell string `json:"shell"`
+	Root  bool   `json:"root,omitempty"`
 }
 
 // TermData carries raw terminal bytes (base64 in JSON), at most TermMaxChunk of them.

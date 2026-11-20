@@ -139,14 +139,17 @@ func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 	}
 	var body struct {
 		Note string `json:"note"`
-		// Record and MaxTransfers: what the approver chooses for a terminal window; ignored otherwise.
-		Record       *bool           `json:"record"`
+		// What the approver chooses for a terminal window; ignored otherwise.
+		Root         *bool           `json:"root"`
+		Minutes      *int            `json:"minutes"`
+		Upload       *bool           `json:"upload"`
+		Download     *bool           `json:"download"`
 		MaxTransfers json.RawMessage `json:"max_transfers"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	choice := &TerminalChoice{Record: body.Record}
+	choice := &TerminalChoice{Root: body.Root, Minutes: body.Minutes, Upload: body.Upload, Download: body.Download}
 	if n := strings.TrimSpace(string(body.MaxTransfers)); n != "" && n != "null" {
 		v, err := strconv.Atoi(n) // a whole number, nothing else
 		if err != nil {

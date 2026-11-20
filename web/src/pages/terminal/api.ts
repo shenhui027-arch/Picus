@@ -64,6 +64,8 @@ export interface TerminalWindow {
   login_user: string;
   shell: string;
   privileged: boolean;
+  /** The approver granted root: every shell of the window runs as root. */
+  root: boolean;
   upload: boolean;
   download: boolean;
   /** The device's current limits; 0 = unknown. */
@@ -104,6 +106,8 @@ export const pageSize = 20;
 
 /** What a person can choose for how long a terminal approval lasts. */
 export const durations = [30, 60, 120, 240, 480] as const;
+/** What an approver can cut a window down to; only those shorter than what was asked are offered, beside "as asked". */
+export const approveDurations = [15, 60, 240] as const;
 export const defaultMinutes = 60;
 
 /** The window's end as a moment: the time it was cut short, or its scheduled end. */
@@ -158,7 +162,7 @@ export function useTerminate() {
 export function useRequestTerminal() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { device_id: number; reason: string; minutes: number; upload: boolean; download: boolean }) => api<ActionRequest>('/terminal/requests', { method: 'POST', body: input }),
+    mutationFn: (input: { device_id: number; reason: string; minutes: number; upload: boolean; download: boolean; root: boolean }) => api<ActionRequest>('/terminal/requests', { method: 'POST', body: input }),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['actions', 'approvals'] }),
   });
 }
