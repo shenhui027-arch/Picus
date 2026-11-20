@@ -63,10 +63,10 @@ interface RuleList {
 /**
  * How the saved rules reach the rule engine: written for the bundled Prometheus, pushed to a ruler
  * (Mimir, Cortex), or a file to download for any other (Prometheus, Thanos Ruler, vmalert), with a
- * check that what runs there matches.
+ * check that what runs there matches. `unknown`: whether it is Mimir could not be told, so saving is refused for now.
  */
 export interface RuleDelivery {
-  mode: 'bundled' | 'ruler' | 'file' | 'none';
+  mode: 'bundled' | 'ruler' | 'file' | 'unknown' | 'none';
   namespace?: string;
   drift: { state: 'in_sync' | 'drifted' | 'unreadable'; differences: string[] | null; message: string } | null;
 }

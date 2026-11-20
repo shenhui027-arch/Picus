@@ -92,8 +92,8 @@ export function DeliveryBar({ delivery }: { delivery: RuleDelivery }) {
   return (
     <section aria-label={t('delivery.title')} className="ui-reveal rounded-xl border border-line bg-panel/40">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel-2 text-muted">
-          {delivery.mode === 'ruler' ? <UploadCloud size={15} aria-hidden /> : <FileDown size={15} aria-hidden />}
+        <span className={cx('grid size-8 shrink-0 place-items-center rounded-lg', delivery.mode === 'unknown' ? 'bg-warn-soft text-warn' : 'bg-panel-2 text-muted')}>
+          {delivery.mode === 'ruler' ? <UploadCloud size={15} aria-hidden /> : delivery.mode === 'unknown' ? <TriangleAlert size={15} aria-hidden /> : <FileDown size={15} aria-hidden />}
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium">

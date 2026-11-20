@@ -147,11 +147,13 @@
     "title": "规则下发",
     "mode": {
       "ruler": "规则下发到 ruler（命名空间 {{namespace}}）",
-      "file": "外接 Prometheus：部署规则文件后生效"
+      "file": "外接 Prometheus：部署规则文件后生效",
+      "unknown": "无法确认外接 Prometheus 是否为 Mimir"
     },
     "hint": {
       "ruler": "保存即下发；ruler 加载后在这里显示为已生效",
-      "file": "下载 picus-custom.yml，放进它的 rule_files 并重载；Thanos Ruler、vmalert 同理"
+      "file": "下载 picus-custom.yml，放进它的 rule_files 并重载；Thanos Ruler、vmalert 同理",
+      "unknown": "确认之前不能保存；在 alerting.rules.ruler_url 填写 Ruler 地址可跳过探测"
     },
     "inSync": "已一致",
     "drifted_one": "{{count}} 处不一致",

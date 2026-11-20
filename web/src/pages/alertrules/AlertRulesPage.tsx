@@ -147,7 +147,7 @@ export function AlertRulesPage() {
         }
       />
 
-      {data && (data.delivery.mode === 'ruler' || data.delivery.mode === 'file') && <DeliveryBar delivery={data.delivery} />}
+      {data && (data.delivery.mode === 'ruler' || data.delivery.mode === 'file' || data.delivery.mode === 'unknown') && <DeliveryBar delivery={data.delivery} />}
 
       {loadError && (
         <div className="ui-reveal">

@@ -147,11 +147,13 @@
     "title": "Rule delivery",
     "mode": {
       "ruler": "Pushed to the ruler (namespace {{namespace}})",
-      "file": "External Prometheus: takes effect once the rule file is deployed"
+      "file": "External Prometheus: takes effect once the rule file is deployed",
+      "unknown": "Cannot tell whether the external Prometheus is Mimir"
     },
     "hint": {
       "ruler": "Saving pushes the rules; they show as active once the ruler loads them",
-      "file": "Download picus-custom.yml, add it to rule_files and reload; the same for Thanos Ruler and vmalert"
+      "file": "Download picus-custom.yml, add it to rule_files and reload; the same for Thanos Ruler and vmalert",
+      "unknown": "Saving is refused until it answers; set alerting.rules.ruler_url to skip the check"
     },
     "inSync": "In sync",
     "drifted_one": "{{count}} difference",

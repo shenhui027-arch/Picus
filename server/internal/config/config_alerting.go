@@ -26,13 +26,16 @@ type Alerting struct {
 
 type AlertRuleDelivery struct {
 	// RulerURL 是配置接口的根地址，下发时 POST <RulerURL>/<namespace>。
-	// 留空时，探测到 Mimir 就用 <数据源地址>/config/v1/rules，其余外接数据源用规则文件。
+	// 留空时，探测到 Mimir 就用 <数据源地址>/config/v1/rules，确认不是 Mimir 才使用规则文件。
 	RulerURL  string `yaml:"ruler_url"`
 	Namespace string `yaml:"namespace"` // 默认 picus
 	Tenant    string `yaml:"tenant"`    // 多租户时的 X-Scope-OrgID，空则不带
 }
 
-var ruleNamespace = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var (
+	ruleNamespace = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	ruleTenant    = regexp.MustCompile(`^[-A-Za-z0-9!_.*'()]{1,150}$`)
+)
 
 func defaultAlerting() Alerting {
 	return Alerting{
@@ -61,5 +64,8 @@ func (a *Alerting) check(bad func(string, ...any)) {
 	}
 	if !ruleNamespace.MatchString(a.Rules.Namespace) {
 		bad("alerting.rules.namespace 应为非空，只能包含字母、数字、短横线、下划线和点")
+	}
+	if tenant := a.Rules.Tenant; tenant != "" && (!ruleTenant.MatchString(tenant) || tenant == "." || tenant == "..") {
+		bad("alerting.rules.tenant 应为空或为 1～150 个字符，只能包含字母、数字和 !-_.*'()，且不能为 . 或 ..")
 	}
 }
