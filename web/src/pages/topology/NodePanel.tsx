@@ -16,6 +16,8 @@ import { ComponentPack } from './ComponentPack';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { goneState, impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
+import { AddRelationButton, DeleteManualRelation, ManualPin } from './ManualRelation';
+import { quietTraffic } from './marks';
 
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
@@ -66,8 +68,9 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
   );
 }
 
-function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: Locate }) {
+function Relations({ detail, onSelect, canOperate }: { detail: NodeDetail; onSelect: Locate; canOperate: boolean }) {
   const { t } = useTranslation('topology');
+  const timezone = useTimezone();
   const relations = detail.relations ?? [];
   if (relations.length === 0) return <p className="text-[13px] text-muted">{t('panel.noRelations')}</p>;
   const groups = new Map<string, typeof relations>();
@@ -87,13 +90,27 @@ function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: Locate 
               const ports = [relation.from_port, relation.to_port].filter(Boolean).join(' → ');
               const sources = relation.sources ?? [];
               const origin = sources.length > 0 ? sources.map(source => describeSource(source, detail.now)).join(t('list.clauses')) : t(relation.manual ? 'source.manual' : 'source.unknown');
+              const traffic = quietTraffic(relation);
+              const manualIds = relation.manual_ids ?? [];
+              const [from, to] = relation.direction === 'out' ? [detail.node.name, relation.peer.name] : [relation.peer.name, detail.node.name];
               return (
-                <span key={`${relation.peer.id}-${(relation.edge_ids ?? []).join(',')}`}>
-                  <button type="button" onClick={() => onSelect(relation.peer.id, { kind: relation.peer.kind })} className="break-all text-left font-mono text-xs text-fg hover:underline">{relation.peer.name}</button>
-                  {ports && <span className="ml-1.5 font-mono text-xs text-dim">{ports}</span>}
-                  <span className={`block text-xs ${relationTone(relation)}`}>
-                    {relationWhy(relation.presence, t)}{origin}
+                <span key={`${relation.peer.id}-${(relation.edge_ids ?? []).join(',')}`} className="flex items-start gap-1">
+                  <span className="min-w-0 flex-1">
+                    <span className="inline-flex max-w-full items-center gap-1 align-top">
+                      <button type="button" onClick={() => onSelect(relation.peer.id, { kind: relation.peer.kind })} className="break-all text-left font-mono text-xs text-fg hover:underline">{relation.peer.name}</button>
+                      {relation.manual && <ManualPin />}
+                    </span>
+                    {ports && <span className="ml-1.5 font-mono text-xs text-dim">{ports}</span>}
+                    <span className={`block text-xs ${relationTone(relation)}`}>
+                      {relationWhy(relation.presence, t)}{origin}
+                    </span>
+                    {traffic && (
+                      <span className="flex items-center gap-1 text-xs text-dim">
+                        {t('traffic.last')}<Ago at={traffic} timezone={timezone} className="tabular-nums text-muted" />
+                      </span>
+                    )}
                   </span>
+                  {manualIds.length > 0 && <DeleteManualRelation ids={manualIds} from={from} to={to} relation={relation.relation} canOperate={canOperate} />}
                 </span>
               );
             })}
@@ -225,7 +242,7 @@ function useHostCpuQuery(deviceId: number | undefined): string {
   return cpu && target && 'sel' in target ? withSelector(cpu.query, target.sel) : '';
 }
 
-function Detail({ detail, impact, canOperate, onSelect, onLocate, onScopeHost, scopedHost }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null }) {
+function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; candidates: TopoNode[]; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
   useCatalog(); // the type chip reads as the catalog says once it has arrived
@@ -315,8 +332,11 @@ function Detail({ detail, impact, canOperate, onSelect, onLocate, onScopeHost, s
       </div>
 
       <div className={section}>
-        <h3 className={heading}>{t('panel.relations')}<InfoTip side="left">{t('help.relations')}</InfoTip></h3>
-        <Relations detail={detail} onSelect={onLocate} />
+        <h3 className={heading}>
+          {t('panel.relations')}<InfoTip side="left">{t('help.relations')}</InfoTip>
+          <AddRelationButton key={node.id} node={node} nodes={candidates} canOperate={canOperate} />
+        </h3>
+        <Relations detail={detail} onSelect={onLocate} canOperate={canOperate} />
       </div>
 
       <Timeline id={node.id} />
@@ -399,6 +419,8 @@ interface PanelProps {
   boxSelected: TopoNode[];
   onClearBox: () => void;
   canOperate: boolean;
+  /** What a hand-made relation can point at: the nodes of the graph. */
+  candidates: TopoNode[];
   onSelect: (id: number | null) => void;
   onLocate: Locate;
   /** The layered view: look at one machine alone (null: all again). */
@@ -411,7 +433,7 @@ interface PanelProps {
  * wide screen it slides in over the canvas's right edge (the canvas keeps its width, so nothing
  * is laid out again), on a narrow one it sits below the canvas.
  */
-export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, onSelect, onLocate, onScopeHost, scopedHost = null }: PanelProps) {
+export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost = null }: PanelProps) {
   const { t } = useTranslation('topology');
   // While the panel slides out, it keeps showing what it showed.
   const [leaving, setLeaving] = useState<{ id: number | null; box: TopoNode[] } | null>(null);
@@ -460,7 +482,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
             {detail.error.message}
           </EmptyState>
         ))}
-        {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} />}
+        {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} />}
       </div>
     </aside>
   );

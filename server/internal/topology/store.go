@@ -19,10 +19,11 @@ import (
 )
 
 var (
-	errNotFound    = errors.New("not found")
-	errExists      = errors.New("already exists")
-	errNameTaken   = errors.New("name taken")
-	errNodeManaged = errors.New("node is managed")
+	errNotFound      = errors.New("not found")
+	errExists        = errors.New("already exists")
+	errNameTaken     = errors.New("name taken")
+	errNodeManaged   = errors.New("node is managed")
+	errEdgeNotManual = errors.New("edge is not manual")
 )
 
 type store struct {
@@ -520,8 +521,17 @@ func (s *store) deleteEdge(ctx context.Context, actor string, id int64) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		var from, to int64
 		var relation string
-		err := tx.QueryRow(ctx, `DELETE FROM topology_edges WHERE id = $1 RETURNING from_id, to_id, relation`, id).Scan(&from, &to, &relation)
+		err := tx.QueryRow(ctx,
+			`DELETE FROM topology_edges WHERE id = $1 AND source = $2 RETURNING from_id, to_id, relation`,
+			id, string(discover.SourceManual)).Scan(&from, &to, &relation)
 		if errors.Is(err, pgx.ErrNoRows) {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM topology_edges WHERE id = $1)`, id).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return errEdgeNotManual
+			}
 			return errNotFound
 		}
 		if err != nil {

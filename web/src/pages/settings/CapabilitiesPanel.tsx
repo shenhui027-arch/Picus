@@ -72,6 +72,15 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
   const notBound = caps.hosts.filter(host => host.state !== 'bound');
   const names = notBound.slice(0, namedDevices).map(host => t(`caps.state.${host.state}`, { name: host.device })).join(t('caps.separator'));
   const more = notBound.length - namedDevices;
+  // Bound by address rather than by name: the one to check when a host shows another machine's figures.
+  const byIp = bound.filter(host => host.matched_by === 'ip');
+  const byName = bound.filter(host => host.matched_by === 'hostname').length;
+  const matched = byIp.length > 0 || byName > 0 ? (
+    <span className="mt-1 block text-dim">
+      {t('caps.matchedBy', { hostname: byName, ip: byIp.length })}
+      {byIp.length > 0 && <span className="block">{t('caps.matchedByIp', { names: byIp.slice(0, namedDevices).map(host => host.device).join(t('caps.separator')) })}{byIp.length > namedDevices ? t('caps.more', { count: byIp.length - namedDevices }) : ''}</span>}
+    </span>
+  ) : null;
   return (
     <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-panel-2 bg-bg/40 p-3">
       <header className="flex items-center gap-2">
@@ -79,7 +88,7 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
         <StatusPill tone={statusTone[object.status]}>{t(`caps.status.${object.status}`)}</StatusPill>
         {object.schema && <span className="truncate font-mono text-xs text-dim">{object.schema}</span>}
         {object.object === 'host' && object.status === 'available' && caps.hosts.length > 0 && (
-          <Tooltip content={notBound.length ? `${names}${more > 0 ? t('caps.more', { count: more }) : ''}` : t('caps.allBound')}>
+          <Tooltip content={<>{notBound.length ? `${names}${more > 0 ? t('caps.more', { count: more }) : ''}` : t('caps.allBound')}{matched}</>}>
             <span tabIndex={0} className="ml-auto inline-flex">
               <Badge tone={notBound.length ? 'warn' : 'ok'}>{t('caps.bound', { bound: bound.length, total: caps.hosts.length })}</Badge>
             </span>

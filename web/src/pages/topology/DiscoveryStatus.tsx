@@ -1,9 +1,20 @@
 import { useTranslation } from 'react-i18next';
 import type { Discovery, DiscoveryRun } from './api';
 import { formatAge, noteText, runErrorText, siteTime, sourceName } from './format';
+import { runOverdue } from './marks';
 
 /** Notes that only report what happened; the rest point at something to fix. */
 const quietNotes = new Set(['probe_summary', 'walk_skipped']);
+
+/** A scope that has missed a round: a small amber tag, the interval on hover. */
+function Overdue({ intervalSeconds }: { intervalSeconds: number }) {
+  const { t } = useTranslation('topology');
+  return (
+    <span title={t('discovery.overdueHint', { minutes: Math.max(1, Math.round(intervalSeconds / 60)) })} className="topo-fade-in inline-flex h-[18px] shrink-0 items-center rounded border border-warn/40 bg-warn-soft px-1.5 text-[11px] font-medium leading-none text-warn">
+      {t('discovery.overdue')}
+    </span>
+  );
+}
 
 /** One run's outcome: when it finished and what it found, or why it failed; plus what the source noted. */
 export function RunResult({ run, now, timezone }: { run: DiscoveryRun; now: string; timezone: string | undefined }) {
@@ -46,9 +57,10 @@ export function DiscoveryStatus({ discovery, timezone }: { discovery: Discovery;
             <span className="font-medium">{sourceName(source.source)}</span>
             {runs.length === 0 && <span className="text-dim">{t('discovery.neverRun')}</span>}
             {runs.map(run => (
-              <span key={run.scope} className="flex flex-wrap gap-x-2">
+              <span key={run.scope} className="flex flex-wrap items-start gap-x-2">
                 {run.label && <span className="font-mono text-xs leading-5 text-fg">{run.label}</span>}
                 <RunResult run={run} now={discovery.now} timezone={timezone} />
+                {runOverdue(run, source.interval_seconds, discovery.now) && <span className="flex h-5 items-center"><Overdue intervalSeconds={source.interval_seconds} /></span>}
               </span>
             ))}
           </li>
@@ -67,12 +79,14 @@ export function DiscoverySummary({ discovery, timezone }: { discovery: Discovery
         const runs = source.runs ?? [];
         const failed = runs.filter(run => run.error);
         const latest = runs.reduce<string | null>((at, run) => (run.finished_at && (!at || run.finished_at > at) ? run.finished_at : at), null);
-        const dot = runs.length === 0 ? 'bg-dim' : failed.length > 0 ? 'bg-bad' : 'bg-ok';
+        const overdue = runs.some(run => runOverdue(run, source.interval_seconds, discovery.now));
+        const dot = runs.length === 0 ? 'bg-dim' : failed.length > 0 ? 'bg-bad' : overdue ? 'bg-warn' : 'bg-ok';
         return (
           <li key={source.source}>
             <span className="flex items-center gap-2">
               <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
               <span className="min-w-0 flex-1 truncate">{sourceName(source.source)}</span>
+              {overdue && <Overdue intervalSeconds={source.interval_seconds} />}
               <span className={`shrink-0 text-xs ${failed.length > 0 ? 'text-bad' : 'text-dim'}`} title={latest ? siteTime(latest, timezone) : undefined}>
                 {runs.length === 0 ? t('discovery.neverRun') : failed.length > 0 ? t('discovery.failedCount', { count: failed.length }) : latest ? formatAge(latest, discovery.now) : discovery.running ? t('discovery.running') : t('discovery.retryLater')}
               </span>

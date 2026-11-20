@@ -380,7 +380,8 @@
     "deploy": "Runs on",
     "link": "Network link",
     "watch": "Collects",
-    "status": "Failing · Warning"
+    "status": "Failing · Warning",
+    "manual": "Added by hand"
   },
   "newNode": {
     "title": "New node",
@@ -408,7 +409,9 @@
     "ok": "OK {{age}} · nodes {{nodes}}, relations {{edges}}",
     "sourceKube": "Kubernetes clusters",
     "retryLater": "Retrying next round",
-    "sourceMetrics": "Prometheus metrics"
+    "sourceMetrics": "Prometheus metrics",
+    "overdue": "Overdue",
+    "overdueHint": "Missed a round (runs every {{minutes}} min)"
   },
   "runError": {
     "edge_outdated": "Edge is too old to collect topology",
@@ -597,7 +600,8 @@
     "invalid_action": "Items can only be removed or kept as known offline",
     "invalid_state": "Only items to confirm or kept as known offline can be listed",
     "invalid_after": "The change position is not valid",
-    "invalid_limit": "Read 1 to 500 changes at a time"
+    "invalid_limit": "Read 1 to 500 changes at a time",
+    "relation_not_manual": "A discovered relation cannot be deleted"
   },
   "presence": {
     "state": {
@@ -753,5 +757,27 @@
       "outstanding": "Outstanding requests",
       "followers": "Synced followers"
     }
+  },
+  "manual": {
+    "badge": "Added by hand",
+    "add": "Add dependency",
+    "needOperator": "Requires the operator or admin role",
+    "addTitle": "Add dependency",
+    "pickTarget": "Pick a node",
+    "swap": "Swap direction",
+    "relation": "Relation",
+    "target": "Target node",
+    "searchPlaceholder": "Search by name or type",
+    "adding": "Adding",
+    "confirmAdd": "Add",
+    "added": "Dependency added",
+    "delete": "Delete manual dependency",
+    "deleteTitle": "Delete this manual dependency?",
+    "confirmDelete": "Delete",
+    "deleted": "Manual dependency deleted",
+    "deleteFailed": "Could not delete the manual dependency"
+  },
+  "traffic": {
+    "last": "Last traffic"
   }
 }

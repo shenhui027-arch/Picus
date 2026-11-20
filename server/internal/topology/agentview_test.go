@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -87,6 +88,44 @@ func TestAgentView(t *testing.T) {
 	}
 	if _, err := e.mod.Query(ctx, auth.User{}, agent.TopologyQuery{}); !errors.As(err, &userErr) {
 		t.Fatalf("no role: %v", err)
+	}
+}
+
+func TestAgentQueryEdgeFields(t *testing.T) {
+	f := newFixture()
+	f.node(1, "service", "web", 0)
+	f.node(2, "service", "api", 0)
+	f.node(3, "service", "db", 0)
+	f.edge(10, 1, 2, relationDependsOn, nil, 0)
+	f.snap.edges[0].Source = string(discover.SourceManual)
+	f.edge(11, 1, 2, relationCalls, nil, 0)
+	f.edge(12, 1, 3, relationCalls, nil, 0)
+	g := build(f.snap, staleAfter, true, true)
+	lastTraffic := testNow.Add(-time.Hour)
+	g.edges[0].presence.State = presenceOnline
+	g.edges[1].presence.State, g.edges[1].LastTraffic = presenceOnline, &lastTraffic
+	g.edges[2].presence.State, g.edges[2].LastTraffic = presencePending, &lastTraffic
+
+	for _, detail := range []bool{false, true} {
+		var result queryResult
+		q := agent.TopologyQuery{Direction: "both", Hops: 1, Detail: detail}
+		roundTrip(t, g.agentQuery(1, q, agentLimits{nodes: 3, edges: 3}, nil), &result)
+		if len(result.Edges) != 2 || len(result.PendingEdges) != 1 {
+			t.Fatalf("detail=%t: edges=%v, pending_edges=%v", detail, result.Edges, result.PendingEdges)
+		}
+		manual, online := result.Edges[0], result.Edges[1]
+		if manual["manual"] != true {
+			t.Errorf("detail=%t: manual edge missing manual=true: %v", detail, manual)
+		}
+		if _, ok := online["manual"]; ok {
+			t.Errorf("detail=%t: automatic edge has manual field: %v", detail, online)
+		}
+		if _, ok := online["last_traffic_at"]; ok {
+			t.Errorf("detail=%t: online edge has last_traffic_at: %v", detail, online)
+		}
+		if got := result.PendingEdges[0]["last_traffic_at"]; got != lastTraffic.Format(time.RFC3339Nano) {
+			t.Errorf("detail=%t: pending edge last_traffic_at = %v, want %v", detail, got, lastTraffic)
+		}
 	}
 }
 

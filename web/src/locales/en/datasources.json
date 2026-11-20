@@ -114,6 +114,8 @@
       "unmatched": "{{name}} (not found)",
       "ambiguous": "{{name}} (several hosts fit)",
       "unknown": "{{name}} (lookup incomplete)"
-    }
+    },
+    "matchedBy": "Matched by hostname {{hostname}} · by IP {{ip}}",
+    "matchedByIp": "By IP: {{names}}"
   }
 }

@@ -217,6 +217,8 @@ export interface HostBinding {
   device: string;
   /** bound: found in the metrics; unmatched: looked everywhere, not there; ambiguous: several hosts fit; unknown: the lookup did not finish. */
   state: 'bound' | 'unmatched' | 'ambiguous' | 'unknown';
+  /** What a bound device was found by: its hostname, or one of its addresses. */
+  matched_by?: 'hostname' | 'ip';
 }
 
 /** What the metrics source holds for each kind of object, as last probed. */
