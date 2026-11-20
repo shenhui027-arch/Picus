@@ -1,0 +1,103 @@
+{
+  "button": {
+    "label": "靜默",
+    "notConfigured": "沒有配置 Alertmanager：靜默由 Alertmanager 執行，請先在「設定 → 資料來源」裡配置"
+  },
+  "forbidden": "只有 operator 和 admin 能建立或結束靜默",
+  "notConfigured": {
+    "title": "沒有配置 Alertmanager",
+    "body": "靜默由 Alertmanager 執行。在「設定 → 資料來源」裡配置 Alertmanager 後，就能在這裡建立、檢視和提前結束靜默。",
+    "action": "配置資料來源"
+  },
+  "status": {
+    "active": "生效中",
+    "pending": "待生效",
+    "expired": "已結束"
+  },
+  "list": {
+    "loading": "正在讀取靜默",
+    "failed": "讀不到 Alertmanager 的靜默",
+    "retry": "重試",
+    "show": "顯示",
+    "live": "生效中",
+    "expired": "已結束",
+    "create": "新建靜默",
+    "createHint": "選擇條件、時長和原因",
+    "emptyLive": "沒有生效中的靜默",
+    "emptyLiveHint": "在事件、主機或服務頁點「靜默」，條件會按那個物件預先填好。",
+    "emptyExpired": "沒有已結束的靜默",
+    "end": "提前結束",
+    "endHint": "現在結束，被它擋住的告警會重新通知",
+    "startsIn": "{{at}} 開始",
+    "endsAt": "到 {{at}}",
+    "endedAt": "{{at}} 結束",
+    "columns": {
+      "conditions": "條件",
+      "status": "狀態",
+      "time": "時間",
+      "comment": "說明"
+    }
+  },
+  "end": {
+    "title": "提前結束靜默？",
+    "body": "結束後，匹配這些條件、仍在觸發的告警會重新通知和調查。",
+    "confirm": "結束靜默"
+  },
+  "dialog": {
+    "title": "新建靜默",
+    "titleFor": "靜默 {{subject}}",
+    "conditions": "條件",
+    "conditionsHint": "全部滿足的告警會被靜默",
+    "noConditions": "還沒有條件",
+    "label": "標籤",
+    "pickLabel": "選標籤",
+    "operator": "比較方式",
+    "is": "是",
+    "isNot": "不是",
+    "value": "值",
+    "remove": "刪除條件",
+    "add": "新增條件",
+    "duration": "時長",
+    "durations": {
+      "1h": "1 小時",
+      "2h": "2 小時",
+      "4h": "4 小時",
+      "1d": "1 天",
+      "3d": "3 天",
+      "7d": "7 天",
+      "custom": "自定義"
+    },
+    "endsAt": "結束時間",
+    "until": "到 {{time}} 結束",
+    "comment": "原因",
+    "commentPlaceholder": "比如：計劃內維護，變更單 CHG-1024",
+    "cancel": "取消",
+    "create": "靜默",
+    "error": {
+      "noCondition": "至少選一個條件",
+      "allNegative": "至少要有一個「是」的條件，否則會靜默所有告警",
+      "badRow": "新加的條件要選標籤並填值",
+      "end": "結束時間要晚於現在",
+      "comment": "寫一句原因，方便別人知道為什麼靜默"
+    },
+    "preview": {
+      "hits_one": "條當前告警會被靜默",
+      "hits_other": "條當前告警會被靜默",
+      "none": "現在沒有命中的告警，之後出現的同類告警會被靜默",
+      "loading": "正在查詢命中的告警",
+      "alreadySilenced": "已被靜默"
+    },
+    "alsoMatch": "也匹配"
+  },
+  "errors": {
+    "not_configured": "沒有配置 Alertmanager",
+    "unreachable": "連不上 Alertmanager，請稍後再試",
+    "matchers_required": "至少選一個條件，最多 10 個",
+    "matcher_invalid": "第 {{index}} 個條件不正確",
+    "matchers_all_negative": "至少要有一個「是」的條件",
+    "time_invalid": "結束時間要晚於現在和開始時間，且不超過 90 天",
+    "comment_required": "寫一句原因，最多 500 字",
+    "rejected": "Alertmanager 拒絕了這個靜默：{{detail}}",
+    "not_found": "這個靜默已經不存在"
+  }
+}

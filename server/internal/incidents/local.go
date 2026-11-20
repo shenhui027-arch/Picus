@@ -70,6 +70,8 @@ type AlertRoute struct {
 	AcceptedAt   *time.Time `json:"accepted_at"` // last post an Alertmanager accepted
 	PushError    string     `json:"push_error"`
 	Fingerprint  string     `json:"fingerprint"`
+	// Labels are the alert's labels as Alertmanager holds them: what a silence of it matches on.
+	Labels map[string]string `json:"labels"`
 }
 
 // UseAlertmanager tells Open whether an Alertmanager is configured right now (alertmanager.Client.Configured)
@@ -323,9 +325,9 @@ func (s *Service) endLocalAlerts(ctx context.Context, tx pgx.Tx, incidentID int6
 // LocalRoute returns the route of the incident's latest local alert; nil when it has none.
 func (s *Service) LocalRoute(ctx context.Context, incidentID int64) (*AlertRoute, error) {
 	var route AlertRoute
-	err := s.pool.QueryRow(ctx, `SELECT route_state, route_reason, suppressed_by, routed_at, accepted_at, push_error, fingerprint
+	err := s.pool.QueryRow(ctx, `SELECT route_state, route_reason, suppressed_by, routed_at, accepted_at, push_error, fingerprint, labels
 		FROM local_alerts WHERE incident_id = $1 ORDER BY id DESC LIMIT 1`, incidentID).
-		Scan(&route.State, &route.Reason, &route.SuppressedBy, &route.RoutedAt, &route.AcceptedAt, &route.PushError, &route.Fingerprint)
+		Scan(&route.State, &route.Reason, &route.SuppressedBy, &route.RoutedAt, &route.AcceptedAt, &route.PushError, &route.Fingerprint, &route.Labels)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

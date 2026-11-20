@@ -12,6 +12,8 @@ import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { AlertsPanel, IncidentBrief } from './AlertList';
+import { SilenceButton } from '../silences/SilenceButton';
+import { alertSeed } from '../silences/SilenceDialog';
 import { useIncident, useIncidentAction, type AlertRoute, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { FlappingBadge, GroupPanel, JoinGroup } from './group';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
@@ -211,6 +213,7 @@ export function IncidentDetailPage() {
           <div className="flex flex-wrap items-start gap-2">
             <Actions key={incident.id} incident={incident} />
             <JoinGroup incident={incident} group={group} />
+            <SilenceButton seed={alertSeed(detail.data.alert_route?.labels ?? incident.labels ?? {})} subject={incidentTitle(incident, t)} />
             {subject && <AskAssistant variant="button" subject={subject} />}
             <Link to={`/topology?incident=${incident.id}`} className={buttonClass({ size: 'sm' })}>
               <Network size={14} aria-hidden />{t('detail.topology')}

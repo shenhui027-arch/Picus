@@ -2,7 +2,8 @@
   "title": "Alerts & incidents",
   "views": {
     "incidents": "Incidents",
-    "alerts": "Active alerts"
+    "alerts": "Active alerts",
+    "silences": "Silences"
   },
   "alerts": {
     "triggered_one": "Triggered {{count}} time",

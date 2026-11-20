@@ -171,6 +171,8 @@
     "assistant_message": "傳送對話訊息",
     "assistant_message_retry": "重新生成回覆",
     "assistant_question_answer": "回答助手提問",
+    "silence_create": "建立靜默",
+    "silence_expire": "提前結束靜默",
     "incident_acknowledge": "認領事件",
     "incident_takeover": "接手事件",
     "incident_resolve": "標記事件已恢復",

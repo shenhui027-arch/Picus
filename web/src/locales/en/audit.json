@@ -171,6 +171,8 @@
     "assistant_message": "Sent message",
     "assistant_message_retry": "Regenerated reply",
     "assistant_question_answer": "Answered assistant question",
+    "silence_create": "Create silence",
+    "silence_expire": "End silence",
     "incident_acknowledge": "Acknowledged incident",
     "incident_takeover": "Took over incident",
     "incident_resolve": "Marked incident resolved",
