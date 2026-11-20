@@ -267,3 +267,32 @@ func (m *Module) snapshot() catalog {
 	defer m.mu.RUnlock()
 	return m.cat
 }
+
+// DirReport counts the effective skills in a directory.
+type DirReport struct {
+	Path, Source string
+	Loaded       int
+}
+
+// Report is the result of scanning all configured skill directories.
+type Report struct {
+	Dirs     []DirReport
+	Problems []string
+}
+
+// Check scans skill directories with the platform's rules, without checking platform tool names.
+func Check(dirs []Dir) (Report, error) {
+	c, err := scan(dirs, Checker{})
+	if err != nil {
+		return Report{}, err
+	}
+	loaded := make(map[string]int)
+	for _, skill := range c.skills {
+		loaded[filepath.Dir(skill.path)]++
+	}
+	report := Report{Dirs: make([]DirReport, len(dirs)), Problems: c.problems}
+	for i, dir := range dirs {
+		report.Dirs[i] = DirReport{Path: dir.Path, Source: dir.Source, Loaded: loaded[filepath.Clean(dir.Path)]}
+	}
+	return report, nil
+}

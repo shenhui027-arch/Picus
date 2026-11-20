@@ -8,6 +8,7 @@
 #     -> backup --keep -> damaged backup
 #     -> upgrade (same version) -> restore -> upgrade to a version with one more migration -> rollback
 #     -> stop/start/logs -> uninstall -> install over kept data -> purge
+#     -> full restore onto the emptied machine (site catalog entry, custom skill, database)
 #   B (no route out): install from the offline bundle, then as an unprivileged member of the docker
 #     group without the bundled observability stack
 # Limits: nested Docker is not a systemd host; no firewall, SELinux or real disks are involved.
@@ -139,6 +140,12 @@ docker exec prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep Ve
 ls -ln /srv/picus-data/prometheus-rules
 EOS
 
+say "A: a site catalog entry and a custom skill, for the full restore at the end"
+in_a "printf '%s\n' '- id: zombie_processes' '  enabled: false' > /opt/picus/catalog.d/host-checks/verify.yaml && $CTL catalog-check"
+in_a "mkdir -p /srv/picus-data/picus/skills/verify-skill && printf '%s\n' '---' 'name: verify-skill' \
+  'description: 服务错误率升高时，确定受影响的接口和起止时间。' '---' '## 步骤' '1. 检查接口错误率' \
+  > /srv/picus-data/picus/skills/verify-skill/SKILL.md && chown -R 10001 /srv/picus-data/picus/skills"
+
 say "A: backup keeps the newest ones only"
 psql_a "create table verify_marker as select 42 as n"
 in_a "$CTL backup --to /srv/backups && sleep 2 && $CTL backup --to /srv/backups --keep 1"
@@ -191,6 +198,14 @@ say "A: deleting data needs its own confirmation"
 must_fail in_a "$CTL uninstall --yes --purge </dev/null"
 in_a "$CTL uninstall --yes --purge --confirm-purge picus"
 in_a "test ! -e /opt/picus/application.yaml && test -z \"\$(ls -A /srv/picus-data 2>/dev/null)\" && test -d /opt/picus/backups && test -z \"\$(docker ps -aq)\""
+
+say "A: full restore onto the emptied machine: the backup's application.yaml, the same version, restore --full"
+in_a "install -m 600 $BACKUP/application.yaml /opt/picus/application.yaml && $INSTALL"
+in_a "test ! -e /opt/picus/catalog.d/host-checks/verify.yaml && test ! -e /srv/picus-data/picus/skills/verify-skill"
+in_a "$CTL restore $BACKUP --full --yes > /tmp/full.out 2>&1 || { cat /tmp/full.out; exit 1; }; cat /tmp/full.out"
+test "$(psql_a 'select n from verify_marker')" = 42
+in_a "test -f /opt/picus/catalog.d/host-checks/verify.yaml && test -f /srv/picus-data/picus/skills/verify-skill/SKILL.md"
+in_a "grep -q '技能：备份里有 1 个自定义技能，平台可用 1 个' /tmp/full.out && grep -q '验证通过' /tmp/full.out"
 
 say "B: no route out"
 docker rm -fv $ID-a $ID-registry >/dev/null

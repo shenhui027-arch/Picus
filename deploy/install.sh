@@ -15,8 +15,8 @@
 #   catalog-check  check catalog.d (the site supplement directory) without restarting
 #   upgrade    move an installation to this package's newer version, backing up the database first
 #   rollback   undo the last upgrade: restore its backup and the previous version's files
-#   backup     save the database, the platform data volume and application.yaml (--keep N prunes older backups)
-#   restore    replace the database with a backup
+#   backup     save the database, the platform data volume, catalog.d and application.yaml (--keep N prunes older backups)
+#   restore    replace the database with a backup; --full also restores the platform data volume and catalog.d
 #   status     version, containers and health
 #   logs       recent service logs
 #   start      start and wait until healthy
@@ -56,7 +56,8 @@ usage() {
   upgrade    [--dir 目录] [--bundle 离线镜像包] [--yes] [--wait-timeout 秒]   从新版本的发布包里运行
   rollback   [--dir 目录] [--yes] [--wait-timeout 秒]        撤销最近一次 upgrade
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
-  restore    <备份目录> [--dir 目录] [--yes] [--no-safety-backup] [--wait-timeout 秒]
+  restore    <备份目录> [--full] [--dir 目录] [--yes] [--no-safety-backup] [--wait-timeout 秒]
+             不加 --full：只恢复数据库（原地回退）；--full：完整换机恢复，数据库、平台数据卷、catalog.d 一起还原并验证
   status     [--dir 目录]
   logs       [--dir 目录] [-f] [服务名]
   start      [--dir 目录] [--wait-timeout 秒]
@@ -107,11 +108,12 @@ installed_version() { head -n 1 "$DIR/VERSION" 2> /dev/null | tr -d ' \r\n'; }
 
 # picus_cli <version> <application.yaml> <arguments...>: the platform binary of that version, reading the
 # file. It runs as root in the container only to read a file private to whoever installed Picus.
+# CATALOG_SRC, when set, is the catalog.d to mount instead of the installation's (a backup's, before restoring it).
 picus_cli() {
-  v=$1 f=$2
+  v=$1 f=$2 cat=${CATALOG_SRC:-$DIR/catalog.d}
   shift 2
-  if [ -d "$DIR/catalog.d" ]; then
-    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" -v "$DIR/catalog.d:/etc/picus/catalog.d:ro" \
+  if [ -d "$cat" ]; then
+    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" -v "$cat:/etc/picus/catalog.d:ro" \
       "picus/picus:$v" "$@"
   else
     docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "picus/picus:$v" "$@"
@@ -121,7 +123,7 @@ picus_cli() {
 # check_catalog <version>: checks catalog.d with that version's binary; a mistake stops here, naming file and
 # field. Versions from before the site catalog do not know catalog.dir and are not asked.
 check_catalog() {
-  [ -d "$DIR/catalog.d" ] || return 0
+  [ -d "${CATALOG_SRC:-$DIR/catalog.d}" ] || return 0
   picus_cli "$1" "$DIR/application.yaml" config get catalog.dir > /dev/null 2>&1 || return 0
   picus_cli "$1" "$DIR/application.yaml" catalog check
 }
@@ -481,8 +483,17 @@ pg_up() {  # restoring needs postgres even when the platform is down
   done
 }
 
-# Restores into a scratch database first, so a bad backup never costs the current one.
-# The caller starts the platform afterwards.
+# Core tables counted in the restored scratch database and again once the platform runs on it: their records
+# must all still be there. A table this version does not have is left out.
+COUNT_SQL="SELECT t, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM public.%I', t), false, true, '')))[1]
+  FROM unnest(ARRAY['goose_db_version', 'users', 'devices', 'incidents']) AS t WHERE to_regclass('public.' || t) IS NOT NULL;"
+
+# db_counts <suffix of the database name>: "table rows" lines for the core tables.
+# shellcheck disable=SC2016 # expanded in the container
+db_counts() { printf '%s\n' "$COUNT_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}'"$1"'" -X -q -At -F " " -v ON_ERROR_STOP=1'; }
+
+# Restores into a scratch database first, so a bad backup never costs the current one. Sets RESTORED_COUNTS.
+# The caller starts the platform afterwards; the platform data volume and catalog.d are the caller's business.
 # shellcheck disable=SC2016 # the database commands expand POSTGRES_USER and POSTGRES_DB in the container
 restore_db() {  # restore_db <backup dir> <FAIL_HINT once the current database is being replaced>
   pg_up || die "postgres 没有就绪，无法恢复（sh $DIR/install.sh logs postgres 查看日志）。"
@@ -495,14 +506,147 @@ restore_db() {  # restore_db <backup dir> <FAIL_HINT once the current database i
     pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"' || true
     die "备份 $1 恢复失败。"
   fi
+  RESTORED_COUNTS=$(db_counts _restore) || RESTORED_COUNTS=""
   FAIL_HINT=$2
   say "用恢复好的数据库替换当前数据库……"
   dc stop picus
   pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --force "$POSTGRES_DB"'
   pg 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"${POSTGRES_DB}_restore\" RENAME TO \"$POSTGRES_DB\""'
-  if [ -f "$1/picus-data.tar" ]; then
-    dc run --rm --no-deps -T --entrypoint tar picus -C /data -xf - < "$1/picus-data.tar"
+}
+
+# overlay_data <backup dir>: unpacks the backup's platform data volume over the current one (rollback).
+overlay_data() {
+  [ ! -f "$1/picus-data.tar" ] || dc run --rm --no-deps -T --entrypoint tar picus -C /data -xf - < "$1/picus-data.tar"
+}
+
+# replace_data <backup dir>: the platform data volume becomes exactly the backup's (custom skills in
+# /data/skills among it). The backup is unpacked beside the current contents first, which are removed only
+# once it has all been written. As root, so files of any owner go and tar keeps the owners it recorded.
+replace_data() {
+  dc run --rm --no-deps -T --user 0 --entrypoint sh picus -c '
+    cd /data && rm -rf .picus-restore && mkdir .picus-restore || exit 1
+    tar -C .picus-restore -xf - || { rm -rf .picus-restore; exit 1; }
+    for f in * .[!.]* ..?*; do
+      if [ "$f" != .picus-restore ] && { [ -e "$f" ] || [ -L "$f" ]; }; then rm -rf "$f" || exit 1; fi
+    done
+    for f in .picus-restore/* .picus-restore/.[!.]* .picus-restore/..?*; do
+      if [ -e "$f" ] || [ -L "$f" ]; then mv "$f" . || exit 1; fi
+    done
+    rmdir .picus-restore' < "$1/picus-data.tar"
+}
+
+# replace_catalog <backup dir>: catalog.d becomes the backup's as a whole; a different current one is kept
+# aside as catalog.d.bak-<time>. A backup without catalog.d leaves the current one alone.
+replace_catalog() {
+  [ -d "$1/catalog.d" ] || return 0
+  rm -rf "$DIR/catalog.d.tmp"
+  cp -pR "$1/catalog.d" "$DIR/catalog.d.tmp"
+  if [ -d "$DIR/catalog.d" ] && ! diff -r "$1/catalog.d" "$DIR/catalog.d" > /dev/null 2>&1; then
+    CATALOG_KEPT=$DIR/catalog.d.bak-$(date +%Y%m%d-%H%M%S)
+    mv "$DIR/catalog.d" "$CATALOG_KEPT"
   fi
+  rm -rf "$DIR/catalog.d"
+  mv "$DIR/catalog.d.tmp" "$DIR/catalog.d"
+}
+
+# backup_skills <backup dir>: how many skill directories (with a SKILL.md) the backup has in /data/skills.
+backup_skills() {
+  # Listed first, so a damaged archive fails here rather than vanishing into the pipe.
+  list=$(tar -tf "$1/picus-data.tar") || return 1
+  printf '%s\n' "$list" | awk '{ sub(/^\.\//, ""); n = split($0, p, "/") }
+    n == 3 && p[1] == "skills" && p[3] == "SKILL.md" && p[2] !~ /^\./ { c++ } END { print c + 0 }'
+}
+
+# check_full_backup <backup dir> <installed version>: a full restore changes nothing unless the backup is
+# complete, of this version, needs no other master key and its catalog.d passes this version's check.
+# Sets EXPECTED_SKILLS.
+check_full_backup() {
+  for f in db.dump picus-data.tar application.yaml VERSION; do
+    [ -f "$1/$f" ] || die "$1 里没有 $f，不是完整备份，不能 --full 恢复（不加 --full 只恢复数据库）。"
+  done
+  b=$(head -n 1 "$1/VERSION" | tr -d ' \r\n')
+  [ "$b" = "$2" ] || die "备份来自 Picus ${b:-未知版本}，当前安装的是 $2：完整恢复要求同一版本。请先用 Picus $b 的发布包安装，恢复后再 upgrade。"
+  [ "$VERSION" = "$2" ] || die "完整恢复请用安装目录里的脚本执行：sh $DIR/install.sh restore $1 --full"
+  EXPECTED_SKILLS=$(backup_skills "$1") || die "备份损坏或不完整：$1/picus-data.tar 无法解析。"
+  theirs=$(picus_cli "$2" "$1/application.yaml" config get security.master_key) ||
+    die "$1/application.yaml 无法读取（见上面）。"
+  ours=$(picus_cli "$2" "$DIR/application.yaml" config get security.master_key)
+  if [ "$theirs" != "$ours" ]; then
+    [ -n "$theirs" ] ||
+      die "备份里没有设 security.master_key（主密钥在平台数据卷里，随数据卷恢复），当前 $DIR/application.yaml 却设了：请把它清空，执行 sh $DIR/install.sh apply 后重新恢复。"
+    die "备份里的 security.master_key 与 $DIR/application.yaml 不同，恢复后解不开备份里加密保存的凭据。请把 $1/application.yaml 里的 security.master_key 写进 $DIR/application.yaml，执行 sh $DIR/install.sh apply 后重新恢复。"
+  fi
+  cmp -s "$1/application.yaml" "$DIR/application.yaml" ||
+    warn "备份里的 application.yaml 与 $DIR/application.yaml 还有别的不同：恢复不改 application.yaml，需要时对照 $1/application.yaml 自行修改后执行 apply。"
+  if [ -d "$1/catalog.d" ]; then
+    CATALOG_SRC=$1/catalog.d
+    check_catalog "$2" > /dev/null || die "备份里的 $1/catalog.d 通不过 Picus $2 的校验（见上面），什么都没有改动。"
+    CATALOG_SRC=""
+  else
+    warn "备份里没有 catalog.d，恢复时保留当前的 $DIR/catalog.d。"
+  fi
+}
+
+# compare_counts <before> <now>: the tables whose records are fewer now, one per line; fails when there are any.
+compare_counts() {
+  printf '%s\n' "$1" | NOW=$2 awk '
+    BEGIN { n = split(ENVIRON["NOW"], l, "\n"); for (i = 1; i <= n; i++) if (split(l[i], f, " ") == 2) c[f[1]] = f[2] }
+    NF == 2 && (!($1 in c) || c[$1] + 0 < $2 + 0) { printf "%s：备份里 %s 条，现在%s\n", $1, $2, ($1 in c) ? " " c[$1] " 条" : "没有这张表"; bad = 1 }
+    END { exit bad }'
+}
+
+# skills_verdict <expected> <output of picus skills check>: "ok <loaded>" or "bad <loaded>". Every skill directory
+# the backup had in /data/skills is either loaded or named as skipped; one the platform cannot read is a failure,
+# one that breaks the skill rules is not (it was skipped on the old machine too).
+skills_verdict() {
+  printf '%s\n' "$2" | awk -v want="$1" -v d="/data/skills（用户）：可用 " '
+    index($0, d) == 1 { s = substr($0, index($0, d) + length(d)); sub(/[^0-9].*/, "", s); loaded = s + 0; seen = 1 }
+    index($0, "  /data/skills/") == 1 {
+      # A skill is named on one line per problem: each directory counts once.
+      s = substr($0, 16); i = index(s, "："); if (i) s = substr(s, 1, i - 1); sub(/\/.*/, "", s)
+      if (!(s in skip)) { skip[s] = 1; skipped++ }
+      if (index($0, "无法")) unreadable = 1
+    }
+    END { print ((seen && !unreadable && loaded + skipped >= want) ? "ok" : "bad"), loaded + 0 }'
+}
+
+# verify_restore: after a full restore, with the platform running. Each failed check is named.
+verify_restore() {
+  say "恢复后验证："
+  failed=""
+  if out=$(check_catalog "$(installed_version)" 2>&1); then
+    say "  [通过] 规则：catalog.d 校验通过，平台已按它启动"
+  else
+    say "  [不通过] 规则：catalog.d 校验不通过"
+    printf '%s\n' "$out" | sed 's/^/           /'
+    failed="$failed 规则"
+  fi
+
+  out=$(dc exec -T picus picus skills check 2>&1) || true
+  # shellcheck disable=SC2046 # two words: the verdict and the count
+  set -- $(skills_verdict "$EXPECTED_SKILLS" "$out")
+  if [ "$1" = ok ]; then
+    say "  [通过] 技能：备份里有 $EXPECTED_SKILLS 个自定义技能，平台可用 $2 个"
+  else
+    say "  [不通过] 技能：备份里有 $EXPECTED_SKILLS 个自定义技能，平台可用 $2 个"
+    failed="$failed 技能"
+  fi
+  # What the check found skipped, and why, is worth reading either way.
+  printf '%s\n' "$out" | grep -v '：可用 [0-9]* 个$' | sed '/^$/d; s/^/           /' || true
+
+  now=$(db_counts "") || now=""
+  if [ -z "$RESTORED_COUNTS" ] || [ -z "$now" ]; then
+    say "  [不通过] 数据库：无法统计核心表的记录数"
+    failed="$failed 数据库"
+  elif lost=$(compare_counts "$RESTORED_COUNTS" "$now"); then
+    say "  [通过] 数据库：$(printf '%s\n' "$RESTORED_COUNTS" | awk 'NF == 2 { s = s (s == "" ? "" : "，") $1 " " $2 " 条" } END { print s }')"
+  else
+    say "  [不通过] 数据库：核心表的记录少了"
+    printf '%s\n' "$lost" | sed 's/^/           /'
+    failed="$failed 数据库"
+  fi
+  VERIFY_FAILED=$failed
+  [ -z "$failed" ]
 }
 
 FAIL_HINT="" CLEANUP=""
@@ -787,6 +931,7 @@ cmd_rollback() {
   # The old platform must not start on the new schema: it comes up only after the restore.
   dc stop picus
   restore_db "$bk" "$hint"
+  overlay_data "$bk"
   put_file "$prev/install.sh" "$DIR/install.sh"
   for f in "$prev"/compose*.yaml; do
     [ ! -e "$f" ] || put_file "$f" "$DIR/${f##*/}"
@@ -813,7 +958,7 @@ cmd_backup() {
   size=$(du -sk "$BACKUP_PATH" | awk '{ printf "%.1f MB", $1 / 1024 }')
   say ""
   say "备份完成：$BACKUP_PATH（$size）"
-  say "包含数据库、平台数据卷和 application.yaml。指标、日志、调用链在 Prometheus / Loki / Tempo 各自的卷里，不在备份范围内：它们体量大、可再生，平台的配置与业务数据都在 PostgreSQL 里。"
+  say "包含整个数据库、平台数据卷（含自定义技能 /data/skills）、catalog.d 和 application.yaml。指标、日志、调用链在 Prometheus / Loki / Tempo 各自的卷里，不在备份和恢复范围内：它们体量大、可再生，平台的配置与业务数据都在 PostgreSQL 里。"
   say "备份里含数据库密码和主密钥，请妥善保管，并拷到别的机器上。"
   [ -z "$KEEP" ] || prune_backups "$(dirname "$BACKUP_PATH")" "$KEEP"
 }
@@ -824,30 +969,56 @@ cmd_restore() {
   [ -f "$POS/db.dump" ] || die "$POS 里没有 db.dump，不是 Picus 的备份目录。"
   src=$(cd "$POS" && pwd -P)
   current=$(installed_version)
-  backup_version=$(cat "$src/VERSION" 2> /dev/null || true)
-  [ "$backup_version" = "$current" ] || warn "备份来自 Picus ${backup_version:-未知版本}，当前是 $current。"
-  if [ -f "$src/application.yaml" ]; then
-    theirs=$(picus_cli "$current" "$src/application.yaml" config get security.master_key 2> /dev/null || true)
-    ours=$(picus_cli "$current" "$DIR/application.yaml" config get security.master_key)
-    [ "$theirs" = "$ours" ] ||
-      warn "备份里的 security.master_key 与当前 application.yaml 不同。恢复后需要把 $src/application.yaml 里的 security.master_key 写进 $DIR/application.yaml 并执行 sh $DIR/install.sh apply，否则解不开备份里加密保存的凭据。"
+  if [ -n "$FULL" ]; then
+    # Everything is checked before anything changes.
+    check_full_backup "$src" "$current"
+    say "将用 $src 完整恢复：数据库、平台数据卷（含自定义技能）和 catalog.d 都换成备份里的。"
+    say "application.yaml 不动；Prometheus / Loki / Tempo 的指标、日志、调用链不在恢复范围内。"
+  else
+    backup_version=$(cat "$src/VERSION" 2> /dev/null || true)
+    [ "$backup_version" = "$current" ] || warn "备份来自 Picus ${backup_version:-未知版本}，当前是 $current。"
+    if [ -f "$src/application.yaml" ]; then
+      theirs=$(picus_cli "$current" "$src/application.yaml" config get security.master_key 2> /dev/null || true)
+      ours=$(picus_cli "$current" "$DIR/application.yaml" config get security.master_key)
+      [ "$theirs" = "$ours" ] ||
+        warn "备份里的 security.master_key 与当前 application.yaml 不同。恢复后需要把 $src/application.yaml 里的 security.master_key 写进 $DIR/application.yaml 并执行 sh $DIR/install.sh apply，否则解不开备份里加密保存的凭据。"
+    fi
+    say "将用 $src 覆盖当前数据库的全部内容（平台数据卷和 catalog.d 不动；换机恢复用 --full）。"
   fi
-  say "将用 $src 覆盖当前数据库的全部内容。"
   [ -n "$YES" ] || confirm "确定吗？" restore
 
   if [ -z "$NO_SAFETY" ]; then
     do_backup "$DIR/backups" || die "恢复前的保险备份失败，已中止（确认不需要时可加 --no-safety-backup）。"
-    undo="恢复前的数据在 $BACKUP_PATH，可用 sh $DIR/install.sh restore $BACKUP_PATH 还原。"
+    undo="恢复前的数据在 $BACKUP_PATH，可用 sh $DIR/install.sh restore $BACKUP_PATH${FULL:+ --full} 还原。"
   else
     undo="处理好问题后重新执行 restore。"
   fi
-  FAIL_HINT="恢复没有完成，当前数据库没有被改动。"
-  restore_db "$src" "恢复没有完成，当前数据库可能是空的或不完整。$undo"
-  FAIL_HINT="数据库已从 $src 恢复，但平台没有就绪。处理好问题后执行 sh $DIR/install.sh start。$undo"
+  if [ -z "$FULL" ]; then
+    FAIL_HINT="恢复没有完成，当前数据库没有被改动。"
+    restore_db "$src" "恢复没有完成，当前数据库可能是空的或不完整。$undo"
+    FAIL_HINT="数据库已从 $src 恢复，但平台没有就绪。处理好问题后执行 sh $DIR/install.sh start。$undo"
+    up
+    wait_healthy || exit 1
+    FAIL_HINT=""
+    say "已从 $src 恢复数据库。"
+    return 0
+  fi
+
+  FAIL_HINT="恢复没有完成，当前数据库、平台数据卷和 catalog.d 都没有被改动。"
+  restore_db "$src" "完整恢复没有完成，数据库、平台数据卷、catalog.d 可能只恢复了一部分。$undo"
+  say "用备份里的平台数据卷替换当前的……"
+  replace_data "$src" || die "平台数据卷没能恢复。"
+  replace_catalog "$src"
+  [ -z "$CATALOG_KEPT" ] || say "原来的 catalog.d 与备份里的不同，已另存为 $CATALOG_KEPT。"
+  FAIL_HINT="数据库、平台数据卷和 catalog.d 已从 $src 恢复，但平台没有就绪。处理好问题后执行 sh $DIR/install.sh start。$undo"
+  refresh_config
   up
   wait_healthy || exit 1
   FAIL_HINT=""
-  say "已从 $src 恢复。"
+  if ! verify_restore; then
+    die "已从 $src 完整恢复，但恢复后验证没有通过：${VERIFY_FAILED# }（见上面）。$undo"
+  fi
+  say "已从 $src 完整恢复，验证通过。访问地址：$(access_url)"
 }
 
 cmd_status() {
@@ -878,7 +1049,7 @@ cmd_uninstall() {
       done
     fi
     rm -rf "$DIR/application.yaml" "$DIR/catalog.d" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
-      "$DIR"/config.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
+      "$DIR"/config.bak-* "$DIR"/catalog.d.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"
   else
     say "将停止并删除 Picus 的容器。数据卷、$DIR/application.yaml 和 $DIR/backups 都会保留。"
@@ -964,7 +1135,7 @@ case $CMD in
   upgrade) ALLOWED="--dir --bundle --yes --wait-timeout" ;;
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
-  restore) ALLOWED="--dir --yes --no-safety-backup --wait-timeout" ;;
+  restore) ALLOWED="--dir --full --yes --no-safety-backup --wait-timeout" ;;
   status | stop | catalog-check) ALLOWED="--dir" ;;
   logs) ALLOWED="--dir -f" ;;
   uninstall) ALLOWED="--dir --yes --purge --confirm-purge" ;;
@@ -975,7 +1146,8 @@ esac
 
 OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT="" NO_OBS="" REGISTRY=""
 BUNDLE="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
-OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300
+OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT=""
+RESTORED_COUNTS="" EXPECTED_SKILLS=0 VERIFY_FAILED=""
 unset PROJECT
 while [ $# -gt 0 ]; do
   case $1 in
@@ -992,6 +1164,7 @@ while [ $# -gt 0 ]; do
     --skip-checks) SKIP_CHECKS=1 ;;
     --yes) YES=1 ;;
     --no-safety-backup) NO_SAFETY=1 ;;
+    --full) FULL=1 ;;
     --purge) PURGE=1 ;;
     -f) FOLLOW=1 ;;
     *)

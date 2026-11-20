@@ -68,6 +68,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "catalog" {
 		os.Exit(catalogCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "skills" {
+		os.Exit(skillsCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		os.Exit(evalCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -181,21 +184,12 @@ func run(log *slog.Logger, path string) error {
 	builtinTools := agenttools.BuiltinWith(readAPI, topologyModule, siteNow, agenttools.Verdicts{
 		Off: !cfg.Agent.Verdicts.Enabled, MetricDeviation: float64(cfg.Agent.Verdicts.MetricDeviationPercent) / 100,
 		LogWarnLines: int64(cfg.Agent.Verdicts.LogWarnLines), TraceErrors: cfg.Agent.Verdicts.TraceErrors})
-	skillPaths := cfg.Skills.Dirs()
-	dirs := make([]skills.Dir, len(skillPaths))
-	for i, dir := range skillPaths {
-		source := skills.SourceUser
-		if i == 0 {
-			source = skills.SourceBuiltin
-		}
-		dirs[i] = skills.Dir{Path: dir, Source: source}
-	}
 	skillToolNames := make([]string, 0, len(builtinTools))
 	for _, tool := range builtinTools {
 		skillToolNames = append(skillToolNames, tool.Name)
 	}
 	skillsModule := skills.New(pool, log, skills.Options{
-		Dirs: dirs, Tools: skillToolNames, Hosts: devicesModule,
+		Dirs: skillDirs(cfg), Tools: skillToolNames, Hosts: devicesModule,
 		ToolsEnabled: cfg.Skills.Tools.Enabled, MaxToolCalls: cfg.Skills.Tools.MaxCallsPerRun,
 	})
 	if err := skillsModule.Reload(); err != nil {
@@ -405,6 +399,19 @@ func run(log *slog.Logger, path string) error {
 		_ = server.Close()
 		return err
 	}
+}
+
+func skillDirs(cfg config.Config) []skills.Dir {
+	skillPaths := cfg.Skills.Dirs()
+	dirs := make([]skills.Dir, len(skillPaths))
+	for i, dir := range skillPaths {
+		source := skills.SourceUser
+		if i == 0 {
+			source = skills.SourceBuiltin
+		}
+		dirs[i] = skills.Dir{Path: dir, Source: source}
+	}
+	return dirs
 }
 
 // wireTrace joins version tracing and the assistant's questions: a trace goes on past a batch only on
