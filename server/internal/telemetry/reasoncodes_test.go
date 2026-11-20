@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,8 +46,30 @@ func TestReasonTextIsTheOldWording(t *testing.T) {
 		}
 	}
 	for _, code := range CapabilityCodes() {
-		if CapabilityText(code, nil) == CapabilityText("telemetry.not_a_code", nil) {
+		if got := CapabilityText(code, nil); got == "" || strings.HasPrefix(got, CapabilityText("", nil)) {
 			t.Errorf("capability code %q has no Chinese text of its own", code)
+		}
+	}
+}
+
+func TestCapabilityTextFallback(t *testing.T) {
+	const prefix = "无法完成指标能力探测（"
+	for _, tc := range []struct {
+		code   string
+		params map[string]any
+		want   string
+	}{
+		{
+			code:   "telemetry.invalid_step",
+			params: map[string]any{"source": "Prometheus", "detail": []string{"x", "y"}},
+			want:   "无法完成指标能力探测（telemetry.invalid_step：detail=[x y], source=Prometheus）",
+		},
+		{code: "telemetry.invalid_step", want: "无法完成指标能力探测（telemetry.invalid_step）"},
+		{want: "无法完成指标能力探测"},
+		{code: strings.Repeat("长", 300), want: prefix + strings.Repeat("长", 299-len([]rune(prefix))) + "…"},
+	} {
+		if got := CapabilityText(tc.code, tc.params); got != tc.want {
+			t.Errorf("CapabilityText(%q, %v) = %q, want %q", tc.code, tc.params, got, tc.want)
 		}
 	}
 }

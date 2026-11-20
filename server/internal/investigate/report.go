@@ -547,23 +547,128 @@ func tidy(in submission, objects map[string]string) (out submission, cut []strin
 // impossible to match to the run; every problem found is listed, so the model can fix them in one
 // go. How the report is written (lengths, counts, times, language) never makes it refused.
 func check(args json.RawMessage, steps []agent.Step) error {
+	ps := draftProblems(args, steps)
+	if len(ps) == 0 {
+		return nil
+	}
+	return errors.New(draftProblemsText(ps))
+}
+
+// draftProblem is one reason a submit_report call was sent back: a code and its params, which the
+// console words (investigate draftProblems.<code>); text words it in Chinese, as the model reads it.
+type draftProblem struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+func (p draftProblem) text() string {
+	param := func(key string) string {
+		value, _ := p.Params[key].(string)
+		return value
+	}
+	available := func() string {
+		ids, _ := p.Params["available"].([]string)
+		if text := strings.Join(ids, "、"); text != "" {
+			return text
+		}
+		return "无"
+	}
+	switch p.Code {
+	case "args_not_object":
+		return "参数不是合法的 JSON 对象"
+	case "root_cause_empty":
+		return "conclusion 为 root_cause 时 root_cause 不能为空"
+	case "root_cause_no_evidence":
+		return "conclusion 为 root_cause 时至少要有一条依据"
+	case "object_unseen":
+		return fmt.Sprintf("object 写的实例 %s 没有出现在本次的工具结果里；写本次查到的实例，或只写候选对象", param("object"))
+	case "no_fault_empty":
+		return "conclusion 为 no_fault 时 no_fault 不能为空，请用一句话说明为什么不是故障"
+	case "no_fault_with_candidate":
+		return "conclusion 为 no_fault 时不选候选，candidate 留空串；如果某个候选就是原因，请把 conclusion 改为 root_cause"
+	case "no_fault_no_evidence":
+		return "conclusion 为 no_fault 时至少要有一条依据，写出本次工具结果里表明没有故障的事实"
+	case "no_fault_elevated":
+		return "根因候选带 elevated：有对象的错误率长期偏高，故障可能已经持续占据了基线，不能判为没有故障，请把 conclusion 设为 inconclusive 并在 gaps 里写明"
+	case "conclusion_invalid":
+		return "conclusion 只能是 root_cause、no_fault 或 inconclusive"
+	case "candidate_unknown":
+		return fmt.Sprintf("candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", param("candidate"), available())
+	case "refutation_required":
+		return "本次运行已有候选，conclusion 为 root_cause 时 refutation 不能为空，请说明为推翻排第一的候选查了什么、有没有推翻"
+	case "baseline_needs_evidence":
+		return "基线历史不足，候选只是线索；要认定根因，必须写明本次其它工具结果里的独立证据"
+	case "ruled_out_unknown":
+		index, _ := p.Params["index"].(int)
+		return fmt.Sprintf("第 %d 条 ruled_out 的 candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", index, param("candidate"), available())
+	case "evidence_id_unseen":
+		index, _ := p.Params["index"].(int)
+		return fmt.Sprintf("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", index, param("id"), param("ref"))
+	case "no_fault_unobserved":
+		return "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive"
+	case "root_cause_references_only":
+		return "根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
+	case "baseline_unobserved":
+		return "基线历史不足时，根因必须有候选结果之外的依据：请引用本次其它工具（指标、日志、调用链等）实际观测到目标状态的结果，或把 conclusion 设为 inconclusive"
+	case "no_tool_calls":
+		return "还没有任何成功的工具调用，不能提交根因，请先取证或把 conclusion 设为 inconclusive"
+	case "evidence_ref_unknown":
+		refs, _ := p.Params["refs"].([]string)
+		quoted := make([]string, len(refs))
+		for i, ref := range refs {
+			quoted[i] = strconv.Quote(ref)
+		}
+		return fmt.Sprintf("依据引用的 %s 不是本次运行里成功工具调用的引用号，可用的引用号：%s", strings.Join(quoted, "、"), available())
+	case "action_request_unknown":
+		index, _ := p.Params["index"].(int)
+		requestID, _ := p.Params["request_id"].(int64)
+		return fmt.Sprintf("第 %d 条建议操作的 request_id %d 不是本次运行里 propose_action 成功返回的审批单号；没有提交就不要填", index, requestID)
+	case "earlier_top_no_fault", "earlier_top_root_cause":
+		top, same := "排第一的候选", ""
+		if object := param("top_object"); object != "" {
+			top, same = fmt.Sprintf("排第一的是 %s", object), fmt.Sprintf("；如果根因就是它，把 object 填成 %s", object)
+		}
+		if p.Code == "earlier_top_no_fault" {
+			return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top)
+		}
+		return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
+	case "top_not_ruled_out_no_fault":
+		top := param("top")
+		return fmt.Sprintf("判为没有故障，但算法排第一的候选是 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么它不是故障；如果它就是原因，请把 conclusion 改为 root_cause 并把 candidate 填成 %s", top, top, top)
+	case "top_not_ruled_out":
+		top := param("top")
+		return fmt.Sprintf("根因不是算法排第一的候选 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么排除它；如果根因就是 %s，把 candidate 填成 %s", top, top, top, top)
+	case "ruled_out_uncited":
+		return fmt.Sprintf("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]", param("top"))
+	}
+	return ""
+}
+
+func draftProblemsText(ps []draftProblem) string {
+	texts := make([]string, len(ps))
+	for i, p := range ps {
+		texts[i] = p.text()
+	}
+	return strings.Join(texts, "；")
+}
+
+func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	raw, ok := decodeSubmission(args)
 	if !ok {
-		return errors.New("参数不是合法的 JSON 对象")
+		return []draftProblem{{Code: "args_not_object"}}
 	}
 	candidates, objects, verdict := candidatesOf(steps)
 	in, _ := tidy(raw, objects)
 
-	var problems []string
-	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
+	var problems []draftProblem
 
 	switch in.Conclusion {
 	case conclusionRootCause:
 		if strings.TrimSpace(in.RootCause) == "" {
-			bad("conclusion 为 root_cause 时 root_cause 不能为空")
+			problems = append(problems, draftProblem{Code: "root_cause_empty"})
 		}
 		if len(in.Evidence) == 0 {
-			bad("conclusion 为 root_cause 时至少要有一条依据")
+			problems = append(problems, draftProblem{Code: "root_cause_no_evidence"})
 		}
 		// An instance of the candidate must be one this run saw, not a guess.
 		if at := instanceOf(in.Object, objects[in.Candidate]); in.Candidate != "" && at != "" {
@@ -573,46 +678,45 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			if !slices.ContainsFunc(steps, func(s agent.Step) bool {
 				return s.Kind == agent.StepTool && s.Status == agent.StepOK && named.MatchString(s.Result+"\n"+s.FullResult)
 			}) {
-				bad("object 写的实例 %s 没有出现在本次的工具结果里；写本次查到的实例，或只写候选对象", in.Object)
+				problems = append(problems, draftProblem{Code: "object_unseen", Params: map[string]any{"object": in.Object}})
 			}
 		}
 	case conclusionNoFault:
 		if strings.TrimSpace(in.NoFault) == "" {
-			bad("conclusion 为 no_fault 时 no_fault 不能为空，请用一句话说明为什么不是故障")
+			problems = append(problems, draftProblem{Code: "no_fault_empty"})
 		}
 		if in.Candidate != "" {
-			bad("conclusion 为 no_fault 时不选候选，candidate 留空串；如果某个候选就是原因，请把 conclusion 改为 root_cause")
+			problems = append(problems, draftProblem{Code: "no_fault_with_candidate"})
 		}
 		if len(in.Evidence) == 0 {
-			bad("conclusion 为 no_fault 时至少要有一条依据，写出本次工具结果里表明没有故障的事实")
+			problems = append(problems, draftProblem{Code: "no_fault_no_evidence"})
 		}
 		if elevatedOf(steps) {
-			bad("根因候选带 elevated：有对象的错误率长期偏高，故障可能已经持续占据了基线，不能判为没有故障，请把 conclusion 设为 inconclusive 并在 gaps 里写明")
+			problems = append(problems, draftProblem{Code: "no_fault_elevated"})
 		}
 	case conclusionInconclusive:
 	default:
-		bad("conclusion 只能是 root_cause、no_fault 或 inconclusive")
+		problems = append(problems, draftProblem{Code: "conclusion_invalid"})
 	}
 
-	available := strings.Join(candidates, "、")
-	if available == "" {
-		available = "无"
+	if candidates == nil {
+		candidates = []string{}
 	}
 	if in.Candidate != "" && !slices.Contains(candidates, in.Candidate) {
-		bad("candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", in.Candidate, available)
+		problems = append(problems, draftProblem{Code: "candidate_unknown", Params: map[string]any{"candidate": in.Candidate, "available": candidates}})
 	}
 	if in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
 		switch verdict {
 		case "candidates":
-			bad("本次运行已有候选，conclusion 为 root_cause 时 refutation 不能为空，请说明为推翻排第一的候选查了什么、有没有推翻")
+			problems = append(problems, draftProblem{Code: "refutation_required"})
 		case "insufficient_baseline":
 			// A short baseline cannot establish novelty, so a root cause needs independent evidence.
-			bad("基线历史不足，候选只是线索；要认定根因，必须写明本次其它工具结果里的独立证据")
+			problems = append(problems, draftProblem{Code: "baseline_needs_evidence"})
 		}
 	}
 	for i, r := range in.RuledOut {
 		if !slices.Contains(candidates, r.Candidate) {
-			bad("第 %d 条 ruled_out 的 candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", i+1, r.Candidate, available)
+			problems = append(problems, draftProblem{Code: "ruled_out_unknown", Params: map[string]any{"index": i + 1, "candidate": r.Candidate, "available": candidates}})
 		}
 	}
 
@@ -623,7 +727,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	for i, e := range in.Evidence {
 		step, ok := byRef[e.Ref]
 		if !ok {
-			unknown = append(unknown, fmt.Sprintf("%q", e.Ref))
+			unknown = append(unknown, e.Ref)
 			onlyReferences = false
 			continue
 		}
@@ -635,30 +739,30 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			observed = true
 		}
 		if id, ok := foreignID(e.Finding, step, steps); !ok {
-			bad("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", i+1, id, e.Ref)
+			problems = append(problems, draftProblem{Code: "evidence_id_unseen", Params: map[string]any{"index": i + 1, "id": id, "ref": e.Ref}})
 		}
 	}
 	if in.Conclusion == conclusionNoFault && len(in.Evidence) > 0 && !observed {
-		bad("判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive")
+		problems = append(problems, draftProblem{Code: "no_fault_unobserved"})
 	}
 	if in.Conclusion == conclusionRootCause && onlyReferences {
-		bad("根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive")
+		problems = append(problems, draftProblem{Code: "root_cause_references_only"})
 	}
 	if in.Conclusion == conclusionRootCause && verdict == "insufficient_baseline" && !observed {
-		bad("基线历史不足时，根因必须有候选结果之外的依据：请引用本次其它工具（指标、日志、调用链等）实际观测到目标状态的结果，或把 conclusion 设为 inconclusive")
+		problems = append(problems, draftProblem{Code: "baseline_unobserved"})
 	}
 	if len(unknown) > 0 {
 		if len(refs) == 0 {
-			bad("还没有任何成功的工具调用，不能提交根因，请先取证或把 conclusion 设为 inconclusive")
+			problems = append(problems, draftProblem{Code: "no_tool_calls"})
 		} else {
-			bad("依据引用的 %s 不是本次运行里成功工具调用的引用号，可用的引用号：%s", strings.Join(unknown, "、"), strings.Join(refs, "、"))
+			problems = append(problems, draftProblem{Code: "evidence_ref_unknown", Params: map[string]any{"refs": unknown, "available": refs}})
 		}
 	}
 	// An action tied to a request names one this run filed.
 	filed := proposedRequests(steps)
 	for i, a := range in.Actions {
 		if a.RequestID != 0 && !slices.Contains(filed, a.RequestID) {
-			bad("第 %d 条建议操作的 request_id %d 不是本次运行里 propose_action 成功返回的审批单号；没有提交就不要填", i+1, a.RequestID)
+			problems = append(problems, draftProblem{Code: "action_request_unknown", Params: map[string]any{"index": i + 1, "request_id": a.RequestID}})
 		}
 	}
 	// A root cause other than the algorithm's first candidate says, with evidence, why that one is not it.
@@ -668,14 +772,10 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	switch cmp := compareWithCandidates(in, steps); {
 	case cmp.earlier:
 		if cmp.agreement == AgreementOutside && !citesCall(in.Refutation, byRef) {
-			top, same := "排第一的候选", ""
-			if cmp.topObject != "" {
-				top, same = fmt.Sprintf("排第一的是 %s", cmp.topObject), fmt.Sprintf("；如果根因就是它，把 object 填成 %s", cmp.topObject)
-			}
 			if in.Conclusion == conclusionNoFault {
-				bad("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top)
+				problems = append(problems, draftProblem{Code: "earlier_top_no_fault", Params: map[string]any{"top_object": cmp.topObject}})
 			} else {
-				bad("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
+				problems = append(problems, draftProblem{Code: "earlier_top_root_cause", Params: map[string]any{"top_object": cmp.topObject}})
 			}
 		}
 	case cmp.agreement == AgreementLower || cmp.agreement == AgreementOutside:
@@ -690,19 +790,16 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		switch {
 		case len(reasons) == 0:
 			if in.Conclusion == conclusionNoFault {
-				bad("判为没有故障，但算法排第一的候选是 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么它不是故障；如果它就是原因，请把 conclusion 改为 root_cause 并把 candidate 填成 %s", top, top, top)
+				problems = append(problems, draftProblem{Code: "top_not_ruled_out_no_fault", Params: map[string]any{"top": top}})
 			} else {
-				bad("根因不是算法排第一的候选 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么排除它；如果根因就是 %s，把 candidate 填成 %s", top, top, top, top)
+				problems = append(problems, draftProblem{Code: "top_not_ruled_out", Params: map[string]any{"top": top}})
 			}
 		case !slices.ContainsFunc(reasons, cites) && !cites(in.Refutation):
-			bad("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]", top)
+			problems = append(problems, draftProblem{Code: "ruled_out_uncited", Params: map[string]any{"top": top}})
 		}
 	}
 
-	if len(problems) > 0 {
-		return errors.New(strings.Join(problems, "；"))
-	}
-	return nil
+	return problems
 }
 
 // foreignID finds a candidate or template ID the finding names that the cited result does not
@@ -866,7 +963,7 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 // gaps, and why it was sent back as one more gap. Lists cut to what a report keeps are named in
 // out.truncated.
 func fromDraft(out *outcome, steps []agent.Step) {
-	draft, hasDraft, rejection := lastDraft(steps)
+	draft, hasDraft, rejection, rejectedAt := lastDraft(steps)
 	byRef, _ := citable(steps)
 	cited := map[string]bool{}
 	if hasDraft {
@@ -904,36 +1001,64 @@ func fromDraft(out *outcome, steps []agent.Step) {
 		if utf8.RuneCountInString(rejection) > 200 {
 			rejection = string([]rune(rejection)[:200])
 		}
-		out.systemGaps = append(out.systemGaps, Gap{Code: "draft_rejected", Params: map[string]any{"detail": rejection}})
+		params := map[string]any{"detail": rejection}
+		if problems := rejectionProblems(steps, rejectedAt); len(problems) > 0 {
+			params["problems"] = problems
+		}
+		out.systemGaps = append(out.systemGaps, Gap{Code: "draft_rejected", Params: params})
 	}
 }
 
 // lastDraft reads back from the record the last submit_report call of the run whose arguments are a
 // JSON object, going past later ones that are not (a draft cut off at the output limit is kept as
 // text), and why it was not accepted. When no call can be read, there is no draft, only why the
-// last one was not accepted.
-func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string) {
+// last one was not accepted. The rejection index identifies the call that supplied the error.
+func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string, rejectedAt int) {
 	seen := false
+	rejectedAt = -1
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := steps[i]
 		if s.Kind != agent.StepTool || s.Name != submitName {
 			continue
 		}
-		why := ""
+		why, whyAt := "", -1
 		if s.Status == agent.StepError {
-			why = s.Error
+			why, whyAt = s.Error, i
 		}
 		if !seen {
-			seen, rejection = true, why
+			seen, rejection, rejectedAt = true, why, whyAt
 		}
 		// Arguments that were refused are kept as the model sent them: convert them as the engine would.
 		if args, _ := agent.CheckArguments(submitSchema, s.Arguments); args != nil {
 			if draft, ok = decodeSubmission(args); ok {
-				return draft, true, why
+				return draft, true, why, whyAt
 			}
 		}
 	}
-	return submission{}, false, rejection
+	return submission{}, false, rejection, rejectedAt
+}
+
+// rejectionProblems recovers the validator codes only when replay gives the recorded wording.
+// Stored arguments can be redacted, and the engine can reject a draft before running check.
+func rejectionProblems(steps []agent.Step, at int) (problems []draftProblem) {
+	if at < 0 || at >= len(steps) {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			problems = nil
+		}
+	}()
+	s := steps[at]
+	args, issues := agent.CheckArguments(submitSchema, s.Arguments)
+	if len(issues) > 0 {
+		return nil
+	}
+	ps := draftProblems(args, steps[:at])
+	if draftProblemsText(ps) != s.Error {
+		return nil
+	}
+	return ps
 }
 
 // evidenceOf is a cited finding as the report shows it, with the document section it came from when

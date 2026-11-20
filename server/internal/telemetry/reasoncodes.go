@@ -2,7 +2,12 @@ package telemetry
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"picus/internal/textutil"
 )
 
 // ReasonCodes lists the reason codes of services, components and page warnings, for checking
@@ -29,6 +34,8 @@ func CapabilityCodes() []string {
 		"telemetry.response_too_large",
 		"telemetry.capabilities_pod_labels_unavailable",
 		"telemetry.capabilities_devices_unavailable",
+		"telemetry.capabilities_source_changed",
+		"telemetry.capabilities_probe_timeout",
 	}
 }
 
@@ -126,6 +133,22 @@ func CapabilityText(code string, params map[string]any) string {
 		}
 		return "本次探测超时"
 	default:
-		return "无法完成指标能力探测"
+		const fallback = "无法完成指标能力探测"
+		if code == "" {
+			return fallback
+		}
+		var fields []string
+		for _, key := range slices.Sorted(maps.Keys(params)) {
+			fields = append(fields, key+"="+fmt.Sprint(params[key]))
+		}
+		if len(fields) > 0 {
+			code += "：" + strings.Join(fields, ", ")
+		}
+		message := fallback + "（" + code + "）"
+		const maxRunes = 300
+		if utf8.RuneCountInString(message) > maxRunes {
+			return textutil.ClipRunes(message, maxRunes-1) // Leave room for the ellipsis.
+		}
+		return message
 	}
 }

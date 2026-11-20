@@ -211,7 +211,7 @@
     "not_regular": "不是普通文件",
     "invalid_path": "路径无效",
     "too_many": "同时进行的传输过多",
-    "transfer_disabled": "这个方向的传输未获批准",
+    "transfer_disabled": "这台机器没有开放文件传输",
     "no_space": "设备磁盘空间不足",
     "size_mismatch": "文件大小在传输中发生变化",
     "io_error": "设备读写出错",

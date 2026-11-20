@@ -169,7 +169,15 @@ func (s *Service) restore(ctx context.Context, path string, previous []byte, exi
 // restoreFailed reports a change that was not saved and could not be fully undone.
 func restoreFailed(cause error, code, text string) error {
 	detail := textutil.ClipRunes(cause.Error(), 300)
-	return refuse(http.StatusInternalServerError, code, "规则没有保存（"+detail+"）。"+text, map[string]any{"detail": detail})
+	params := map[string]any{"detail": detail}
+	var apiErr *apiError
+	if errors.As(cause, &apiErr) {
+		params["cause_code"] = apiErr.code
+		if apiErr.params != nil {
+			params["cause_params"] = apiErr.params
+		}
+	}
+	return refuse(http.StatusInternalServerError, code, "规则没有保存（"+detail+"）。"+text, params)
 }
 
 // Sync writes the rule file from the database when it differs from what is on disk, at startup.

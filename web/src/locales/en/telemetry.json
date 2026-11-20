@@ -331,7 +331,9 @@
     "bad_response": "{{source}} returned something that couldn't be parsed: {{detail}}",
     "capabilities_auth_rejected": "Prometheus or Grafana rejected the credentials",
     "capabilities_pod_labels_unavailable": "The label query failed, so it cannot tell whether there is a Pod dimension",
-    "capabilities_devices_unavailable": "Could not read the device list"
+    "capabilities_devices_unavailable": "Could not read the device list",
+    "capabilities_source_changed": "The metrics data source changed during the probe. Try again.",
+    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})"
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "Container CPU scheduling periods",
@@ -394,5 +396,7 @@
     "system_filesystem_usage_bytes": "Filesystem space by state",
     "system_memory_usage_bytes": "Memory usage by state",
     "system_network_io_bytes_total": "Cumulative network interface bytes received and sent"
-  }
+  },
+  "probeTimeout": "The probe timed out",
+  "probeTimeout_true": "The probe timed out; showing the previous result"
 }
