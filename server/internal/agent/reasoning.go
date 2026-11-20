@@ -48,9 +48,10 @@ func ReasoningFrom(text *string, state []byte) *llm.Reasoning {
 	return r
 }
 
-// StepUsage is how one model turn ended and what it cost, as the service reported it. A nil field
-// is not known (the service did not say, the call failed, or the step is older than this record),
-// which is not the same as 0.
+// StepUsage records how one model turn ended and what it cost. Token counts sum all reported
+// usage, including empty responses and failed attempts, which the service can bill as usual.
+// A nil field means the value is unknown. The stop reasons come from the last response of a
+// successful turn. Step.Retries counts retries after passing failures or empty answers.
 type StepUsage struct {
 	StopReason       *string `json:"stop_reason"`     // one of the llm.Stop… values
 	StopReasonRaw    *string `json:"stop_reason_raw"` // as the service wrote it; StopReason was mapped from it
@@ -60,16 +61,37 @@ type StepUsage struct {
 	CacheWriteTokens *int    `json:"cache_write_tokens"`
 	ThinkingTokens   *int    `json:"thinking_tokens"`
 
-	// ContextParts is what the request of the turn was made of, as the engine measured it before
-	// sending it; InputTokens less CacheReadTokens is the part of it the service read afresh.
+	// ContextParts is what the last request of the turn was made of, as the engine measured it
+	// before sending it. InputTokens less CacheReadTokens is what the service read afresh across
+	// the turn's attempts.
 	ContextParts *ContextParts `json:"context_parts"`
 }
 
-// modelUsage is the record of a model turn that answered resp, or failed with err. Input and output
-// are known when the service counted either: no request has an empty input, so two zeros mean it
-// said nothing.
-func modelUsage(resp llm.Response, err error) *StepUsage {
-	u := &StepUsage{CacheReadTokens: copied(resp.Usage.CacheRead), CacheWriteTokens: copied(resp.Usage.CacheWrite), ThinkingTokens: copied(resp.Usage.Thinking)}
+// addUsage adds the usage of one response to dst. An optional count stays nil until a response
+// reports it.
+func addUsage(dst *llm.Usage, u llm.Usage) {
+	dst.InputTokens += u.InputTokens
+	dst.OutputTokens += u.OutputTokens
+	add := func(total, n *int) *int {
+		if n == nil {
+			return total
+		}
+		sum := *n
+		if total != nil {
+			sum += *total
+		}
+		return &sum
+	}
+	dst.CacheRead = add(dst.CacheRead, u.CacheRead)
+	dst.CacheWrite = add(dst.CacheWrite, u.CacheWrite)
+	dst.Thinking = add(dst.Thinking, u.Thinking)
+}
+
+// modelUsage records the usage spent across the turn and how its last response ended. Input and
+// output are known when the service counted either: no request has an empty input, so two zeros
+// mean it said nothing.
+func modelUsage(resp llm.Response, spent llm.Usage, err error) *StepUsage {
+	u := &StepUsage{CacheReadTokens: copied(spent.CacheRead), CacheWriteTokens: copied(spent.CacheWrite), ThinkingTokens: copied(spent.Thinking)}
 	if err == nil && resp.StopReason != "" {
 		u.StopReason = &resp.StopReason
 		if resp.StopReasonRaw != "" {
@@ -77,8 +99,8 @@ func modelUsage(resp llm.Response, err error) *StepUsage {
 			u.StopReasonRaw = &raw
 		}
 	}
-	if resp.Usage.InputTokens > 0 || resp.Usage.OutputTokens > 0 {
-		in, out := resp.Usage.InputTokens, resp.Usage.OutputTokens
+	if spent.InputTokens > 0 || spent.OutputTokens > 0 {
+		in, out := spent.InputTokens, spent.OutputTokens
 		u.InputTokens, u.OutputTokens = &in, &out
 	}
 	return u
