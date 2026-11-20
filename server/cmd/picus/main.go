@@ -19,6 +19,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/alertmanager"
+	_ "picus/internal/alertpolicy" // registers the notification policy, inhibition and time interval catalogs
 	"picus/internal/alertpush"
 	"picus/internal/alertrules"
 	"picus/internal/assets"

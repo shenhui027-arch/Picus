@@ -1,0 +1,91 @@
+# A real-world style configuration: nested routes, continue, regexes, old and new matchers, time
+# intervals, inhibition and a mix of receivers Picus can and cannot take over.
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: smtp.example.com:587
+  smtp_from: alertmanager@example.com
+  smtp_auth_username: alertmanager@example.com
+  smtp_auth_password: smtp-secret-pw
+  smtp_require_tls: true
+  slack_api_url: https://hooks.slack.com/services/T000/B000/global-slack-secret
+
+route:
+  receiver: ops-email
+  group_by: [alertname, cluster]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [severity="critical"]
+      receiver: oncall-pagerduty
+      continue: true
+      group_wait: 10s
+      routes:
+        - match: {team: db}
+          receiver: dba-dingtalk
+          repeat_interval: 1h
+    - match_re: {service: "(orders|payments)-.*"}
+      receiver: biz-wecom
+      group_by: [alertname, service]
+      mute_time_intervals: [sunday-maintenance]
+      routes:
+        - matchers: [env!="prod"]
+          receiver: dev-slack
+    - matchers: [alertname=~"Host.*"]
+      receiver: infra-email
+      active_time_intervals: [workhours]
+      continue: true
+    - matchers: [alertname=~"Host.*", severity="critical"]
+      receiver: oncall-pagerduty
+      group_by: ["..."]
+    - matchers: [source="picus"]
+      receiver: picus
+
+receivers:
+  - name: ops-email
+    email_configs:
+      - to: "ops@example.com, sre@example.com"
+  - name: oncall-pagerduty
+    pagerduty_configs:
+      - routing_key: pd-secret-routing-key
+  - name: dba-dingtalk
+    webhook_configs:
+      - url: https://oapi.dingtalk.com/robot/send?access_token=ding-secret-token
+  - name: biz-wecom
+    webhook_configs:
+      - url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-secret-key
+      - url: https://hooks.example.com/biz-audit
+  - name: dev-slack
+    slack_configs:
+      - channel: "#dev-alerts"
+  - name: infra-email
+    email_configs:
+      - to: infra@example.com
+        smarthost: smtp.infra.example.com:465
+        auth_password: infra-secret-pw
+  - name: picus
+    webhook_configs:
+      - url: http://picus:8080/api/v1/incidents/alertmanager
+        send_resolved: true
+
+inhibit_rules:
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [alertname, cluster]
+  - source_match: {alertname: HostDown}
+    target_match_re: {alertname: "Service.*"}
+    equal: [host]
+
+time_intervals:
+  - name: sunday-maintenance
+    time_intervals:
+      - weekdays: [sunday]
+        times: [{start_time: "02:00", end_time: "04:00"}]
+  - name: workhours
+    time_intervals:
+      - weekdays: ["monday:friday"]
+        times: [{start_time: "09:00", end_time: "18:00"}]
+        location: Asia/Shanghai
+
+templates:
+  - /etc/alertmanager/templates/*.tmpl
