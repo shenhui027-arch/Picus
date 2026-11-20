@@ -375,9 +375,10 @@ var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools",
 
 // observes reports whether source, the call a finding traces back to, observed the system this
 // time. An empty query or an inconclusive partial scan leaves the target state unobserved.
+// A result that bounds coverage, such as an ambiguous scope, is no observation of the target.
 func observes(source agent.Step) bool {
 	return !reference(source.Name) && !slices.Contains(notObservations, source.Name) &&
-		!agenttools.NoData(source.Summary) && !agenttools.PartialScan(source.Summary)
+		!agenttools.NoData(source.Summary) && !agenttools.PartialScan(source.Summary) && source.Observation == ""
 }
 
 var (
@@ -626,11 +627,13 @@ func (p draftProblem) text() string {
 		index, _ := p.Params["index"].(int)
 		return fmt.Sprintf("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", index, param("id"), param("ref"))
 	case "no_fault_unobserved":
-		return "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive"
+		return "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览、作用域有歧义的结果和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive"
 	case "root_cause_references_only":
 		return "根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
 	case "baseline_unobserved":
 		return "基线历史不足时，根因必须有候选结果之外的依据：请引用本次其它工具（指标、日志、调用链等）实际观测到目标状态的结果，或把 conclusion 设为 inconclusive"
+	case "scope_unobserved":
+		return "同名服务落在多个作用域，作用域有歧义的结果只说明覆盖受限，不能作为根因的依据：请按目标作用域补查（例如给 query_promql 带上命名空间或环境标签）并引用取到数据的结果，或把 conclusion 设为 inconclusive"
 	case "no_tool_calls":
 		return "还没有任何成功的工具调用，不能提交根因，请先取证或把 conclusion 设为 inconclusive"
 	case "evidence_ref_unknown":
@@ -745,6 +748,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	var unknown []string
 	onlyReferences := len(in.Evidence) > 0
 	observed := false
+	scopeLimited := false
 	for i, e := range in.Evidence {
 		step, ok := byRef[e.Ref]
 		if !ok {
@@ -759,6 +763,9 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if !observed && traced && observes(source) {
 			observed = true
 		}
+		if traced && source.Observation == agent.ObservationAmbiguousScope {
+			scopeLimited = true
+		}
 		if id, ok := foreignID(e.Finding, step, steps, byRef); !ok {
 			problems = append(problems, draftProblem{Code: "evidence_id_unseen", Params: map[string]any{"index": i + 1, "id": id, "ref": e.Ref}})
 		}
@@ -771,6 +778,8 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	}
 	if in.Conclusion == conclusionRootCause && verdict == "insufficient_baseline" && !observed {
 		problems = append(problems, draftProblem{Code: "baseline_unobserved"})
+	} else if in.Conclusion == conclusionRootCause && !observed && (verdict == "ambiguous_scope" || scopeLimited) {
+		problems = append(problems, draftProblem{Code: "scope_unobserved"})
 	}
 	if len(unknown) > 0 {
 		if len(refs) == 0 {

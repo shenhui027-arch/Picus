@@ -543,6 +543,33 @@ func TestToolTimeout(t *testing.T) {
 	}
 }
 
+func TestToolObservationIsStored(t *testing.T) {
+	e := newEngine(t)
+	ctx := context.Background()
+	ambiguous := tool("service_anomalies", "viewer", nil, "")
+	ambiguous.Run = func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+		return ToolResult{Content: "x", Summary: "y", Observation: ObservationAmbiguousScope}, nil
+	}
+	regular := tool("query_promql", "viewer", nil, "up 1")
+	model := script(use("", call(ambiguous.Name, `{}`), call(regular.Name, `{}`)), say("好。"))
+	res := mustRun(t, e, ctx, Request{Model: model, Tools: []Tool{ambiguous, regular}})
+	steps, err := e.Steps(ctx, res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, step := range steps {
+		if step.Kind == StepTool && step.Status == StepOK {
+			got[step.Name] = step.Observation
+		}
+	}
+	for name, want := range map[string]string{ambiguous.Name: ObservationAmbiguousScope, regular.Name: ""} {
+		if observation, ok := got[name]; !ok || observation != want {
+			t.Errorf("%s observation = %q, present = %t, want %q", name, observation, ok, want)
+		}
+	}
+}
+
 func TestOversizedResultIsCutAndSaysSo(t *testing.T) {
 	e := newEngine(t)
 	big := strings.Repeat("错误日志行\n", 200) // multi-byte, 3200 bytes

@@ -102,11 +102,18 @@ type ToolResult struct {
 	// detail: kept with the step for people and for read_result, never sent to the model unasked.
 	// A tool leaves it empty whenever it found something worth reading, or cannot tell.
 	Conclusion string
+	// Observation is what the call observed of its target, for the checks of a report:
+	// "" when it observed it (or the tool does not say); a code otherwise.
+	Observation string
 	// EndRun ends the run after this call, as completed with the text so far: the tool handed the
 	// turn back to the person (ask_user). Only the coordinator ends this way; calls the model asked
 	// for in the same turn after this one are not carried out.
 	EndRun bool
 }
+
+// ObservationAmbiguousScope means the call succeeded, but the target's name stands for services in
+// several scopes, so its result bounds what was covered and observes nothing of the target.
+const ObservationAmbiguousScope = "ambiguous_scope"
 
 // UserError is a tool failure with a message fit to show to the model and to people.
 type UserError struct{ Message string }
@@ -331,9 +338,12 @@ type Step struct {
 	// Origin is the ref of the call whose result this step stands for when the step was not carried
 	// out but answered from that earlier call (reuse, closing.go): the same observation, not a new one.
 	// "" for every step that was carried out.
-	Origin     string    `json:"origin,omitempty"`
-	StartedAt  time.Time `json:"started_at"`
-	DurationMS int64     `json:"duration_ms"`
+	Origin string `json:"origin,omitempty"`
+	// Observation comes from ToolResult.Observation on successful tool steps. Reused steps leave
+	// it empty; reports follow Origin to read it from the original step.
+	Observation string    `json:"observation,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	DurationMS  int64     `json:"duration_ms"`
 	// Usage is set on model steps: how the turn ended and what it cost.
 	Usage *StepUsage `json:"usage,omitempty"`
 	// Retries is how many times a model step was sent again after a passing failure or an empty

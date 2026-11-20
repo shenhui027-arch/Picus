@@ -116,6 +116,7 @@
       "root_cause_references_only",
       "ruled_out_uncited",
       "ruled_out_unknown",
+      "scope_unobserved",
       "top_not_ruled_out",
       "top_not_ruled_out_no_fault"
     ],

@@ -143,6 +143,74 @@ func TestCheckNoFaultWithReusedEvidence(t *testing.T) {
 	}
 }
 
+func TestCheckNoFaultWithAmbiguousScope(t *testing.T) {
+	steps := []agent.Step{
+		{Kind: agent.StepTool, Status: agent.StepOK, Name: "service_anomalies", Ref: "E1",
+			Summary: "核对了服务指标", Observation: agent.ObservationAmbiguousScope},
+		{Kind: agent.StepTool, Status: agent.StepOK, Name: "service_anomalies", Ref: "E2", Origin: "E1"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3", Arguments: []byte(`{"ref":"E1"}`)},
+		{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E4", Arguments: []byte(`{"ref":"E2"}`)},
+		{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E5", Summary: "1 条序列",
+			Arguments: []byte(`{"query":"error_rate{namespace=\"shop\",deployment_environment=\"prod\"}"}`),
+			Result:    `{"series":[{"last":0.01}]}`},
+	}
+	for _, summary := range []string{"核对了服务指标", "错误率保持平稳"} {
+		steps[0].Summary = summary
+		for _, ref := range []string{"E1", "E2", "E3", "E4"} {
+			findings := evidence(1, ref, "查看了服务指标的覆盖范围")
+			raw := args(noFault(map[string]any{"evidence": findings}))
+			if problems := draftProblems(raw, steps); len(problems) != 1 || problems[0].Code != "no_fault_unobserved" {
+				t.Errorf("%s, summary %q: problems = %+v, want no_fault_unobserved", ref, summary, problems)
+			}
+
+			findings = append(findings, map[string]string{"ref": "E5", "finding": "prod 的错误率与基线一致"})
+			raw = args(noFault(map[string]any{"evidence": findings}))
+			if problems := draftProblems(raw, steps); len(problems) != 0 {
+				t.Errorf("%s with a scoped query, summary %q: problems = %+v, want none", ref, summary, problems)
+			}
+		}
+	}
+}
+
+func TestCheckRootCauseWithAmbiguousScope(t *testing.T) {
+	ambiguous := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "trace_error_summary", Ref: "E1",
+		Summary: "汇总了调用链", Observation: agent.ObservationAmbiguousScope}
+	reused := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "trace_error_summary", Ref: "E2", Origin: "E1"}
+	candidates := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E3",
+		Result: `{"verdict":"ambiguous_scope","candidates":[]}`}
+	query := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E4", Summary: "1 条序列",
+		Arguments: []byte(`{"query":"error_rate{namespace=\"shop\",deployment_environment=\"prod\"}"}`),
+		Result:    `{"series":[{"last":0.2}]}`}
+	baseline := candidates
+	baseline.Result = `{"verdict":"insufficient_baseline","candidates":[]}`
+	for _, c := range []struct {
+		name  string
+		steps []agent.Step
+		refs  []string
+		want  []string
+	}{
+		{"ambiguous candidates and trace summary", []agent.Step{ambiguous, candidates}, []string{"E1"}, []string{"scope_unobserved"}},
+		{"a scoped query", []agent.Step{ambiguous, candidates, query}, []string{"E1", "E4"}, nil},
+		{"reuse without candidates", []agent.Step{ambiguous, reused}, []string{"E2"}, []string{"scope_unobserved"}},
+		{"insufficient baseline takes precedence", []agent.Step{ambiguous, baseline}, []string{"E1"}, []string{"baseline_unobserved"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var findings []map[string]string
+			for _, ref := range c.refs {
+				findings = append(findings, map[string]string{"ref": ref, "finding": "查看了本次查询的结果"})
+			}
+			raw := args(map[string]any{"root_cause": "prod 的 api 错误率上升", "refutation": "检查了本次查询的结果", "evidence": findings})
+			var codes []string
+			for _, problem := range draftProblems(raw, c.steps) {
+				codes = append(codes, problem.Code)
+			}
+			if !slices.Equal(codes, c.want) {
+				t.Errorf("problem codes = %v, want %v", codes, c.want)
+			}
+		})
+	}
+}
+
 func TestOriginRejectsReuseCycle(t *testing.T) {
 	first := agent.Step{Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Origin: "E2"}
 	second := agent.Step{Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Origin: "E1"}

@@ -16,6 +16,7 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 	rankedWithoutObject := tool("get_rca_candidates", "E1", `{"verdict":"candidates","candidates":[{"id":"C1"}]}`)
 	empty := tool("get_rca_candidates", "E2", `{"verdict":"no_candidates"}`)
 	shortBaseline := tool("get_rca_candidates", "E1", `{"verdict":"insufficient_baseline"}`)
+	ambiguous := tool("get_rca_candidates", "E1", `{"verdict":"ambiguous_scope","candidates":[]}`)
 	elevated := tool("get_rca_candidates", "E1", `{"elevated":[{"object":"service"}]}`)
 	metrics := tool("query_prometheus", "E3", "value 1")
 	knowledge := tool("read_knowledge", "E4", "guide")
@@ -119,7 +120,7 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 			code:  "no_fault_unobserved",
 			args:  `{"conclusion":"no_fault","evidence":[{"ref":"E4","finding":"guide"}]}`,
 			steps: []agent.Step{knowledge},
-			want:  "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive",
+			want:  "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览、作用域有歧义的结果和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive",
 		},
 		{
 			code:  "root_cause_references_only",
@@ -132,6 +133,12 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 			args:  `{"conclusion":"root_cause","refutation":"checked"}`,
 			steps: []agent.Step{shortBaseline},
 			want:  "基线历史不足时，根因必须有候选结果之外的依据：请引用本次其它工具（指标、日志、调用链等）实际观测到目标状态的结果，或把 conclusion 设为 inconclusive",
+		},
+		{
+			code:  "scope_unobserved",
+			args:  `{"conclusion":"root_cause","root_cause":"服务故障","evidence":[{"ref":"E1","finding":"候选结果未给出根因"}]}`,
+			steps: []agent.Step{ambiguous},
+			want:  "同名服务落在多个作用域，作用域有歧义的结果只说明覆盖受限，不能作为根因的依据：请按目标作用域补查（例如给 query_promql 带上命名空间或环境标签）并引用取到数据的结果，或把 conclusion 设为 inconclusive",
 		},
 		{
 			code: "no_tool_calls",
