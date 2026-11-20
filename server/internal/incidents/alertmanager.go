@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -120,9 +121,9 @@ func (a webhookAlert) service() string {
 // title of the incident the alert opens. An incident about one object takes the alert's own
 // summary: the body may hold alerts about other objects too. Whitespace in the title is normalized.
 func (p webhookPayload) title(g alertGroup, alert webhookAlert) string {
-	s := firstNonEmpty(alert.Annotations["summary"], alert.name())
+	s := cmp.Or(alert.Annotations["summary"], alert.name())
 	if g.object.Kind == "" {
-		s = firstNonEmpty(p.CommonAnnotations["summary"], s)
+		s = cmp.Or(p.CommonAnnotations["summary"], s)
 	}
 	s = strings.Join(strings.Fields(s), " ")
 	if s == "" {
@@ -135,7 +136,7 @@ func (p webhookPayload) description(g alertGroup, alert webhookAlert) string {
 	if g.object.Kind != "" {
 		return alert.Annotations["description"]
 	}
-	return firstNonEmpty(p.CommonAnnotations["description"], alert.Annotations["description"])
+	return cmp.Or(p.CommonAnnotations["description"], alert.Annotations["description"])
 }
 
 // labels of the incident are shared by its alerts, or taken from the body for a group without an object.
@@ -144,13 +145,4 @@ func (p webhookPayload) labels(g alertGroup) map[string]string {
 		return commonLabels(g.alerts)
 	}
 	return p.CommonLabels
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

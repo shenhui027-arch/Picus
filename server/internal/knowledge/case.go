@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/auth"
+	"picus/internal/textutil"
 )
 
 const casePathPrefix = "cases/incident-"
@@ -33,7 +34,7 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	if err != nil {
 		return Document{}, fmt.Errorf("prepare case: %w", err)
 	}
-	if title := truncateRunes(in.Title, maxTitleRunes); title != doc.title {
+	if title := textutil.CutRunes(in.Title, maxTitleRunes); title != doc.title {
 		// The confirmed case title must be the one used for both the budget and heading paths.
 		doc.title = title
 		doc.chunks, _, _ = markdownChunks(doc.body, title)

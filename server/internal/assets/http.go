@@ -287,10 +287,5 @@ func (m *Module) middlewareDetail(w http.ResponseWriter, r *http.Request, _ auth
 
 // pathID reads the {id} of the path, answering 404 for anything but a positive integer.
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "assets.not_found", "资源不存在")
 }

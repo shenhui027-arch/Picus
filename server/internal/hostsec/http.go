@@ -738,12 +738,7 @@ func (m *Module) device(ctx context.Context, id int64) (devices.Device, error) {
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "host_security.not_found", "记录不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "host_security.not_found", "记录不存在")
 }
 
 var (

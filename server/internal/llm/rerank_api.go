@@ -113,39 +113,11 @@ func (s *Service) setRerankHandler(w http.ResponseWriter, r *http.Request, user 
 	defer cancel()
 	_, err = NewJinaReranker(baseURL, model, key).Rerank(ctx, "磁盘写满导致服务写入失败", []string{ProbeTexts[0], ProbeTexts[1]})
 	if err != nil {
-		rerankProbeFailed(w, err)
+		probeFailed(w, err, "重排模型", "llm.rerank_probe_failed")
 		return
 	}
 	if s.failed(w, r, s.setRerank(r.Context(), user.Username, body.ModelID, host)) {
 		return
 	}
 	s.getRerankHandler(w, r, user)
-}
-
-func rerankProbeFailed(w http.ResponseWriter, err error) {
-	failure := &EmbedError{Kind: EmbedMalformed}
-	if !errors.As(err, &failure) {
-		failure = &EmbedError{Kind: EmbedTimeout}
-	}
-	message := "重排模型返回的数据格式不正确"
-	switch failure.Kind {
-	case EmbedUnreachable:
-		message = "连不上重排模型服务，请检查地址和网络"
-	case EmbedTimeout:
-		message = "重排模型试算超时，请稍后重试"
-	case EmbedServer:
-		message = "重排模型服务出错，请稍后重试"
-	case EmbedRateLimited:
-		message = "重排模型服务限流，请稍后重试"
-	case EmbedRejected:
-		message = "重排模型服务拒绝了试算请求，请检查模型名和参数"
-	}
-	params := map[string]any{"reason": failure.Kind.String(), "status": failure.Status}
-	if failure.Detail != "" {
-		message += "：" + failure.Detail
-		if failure.Status != 0 {
-			params["detail"] = failure.Detail
-		}
-	}
-	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.rerank_probe_failed", message, params)
 }

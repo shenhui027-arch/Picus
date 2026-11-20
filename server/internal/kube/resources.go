@@ -16,6 +16,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/textutil"
 )
 
 // Error codes of this file (httpapi.WriteErrorCode / WriteErrorParams):
@@ -1055,7 +1056,7 @@ func (m *Module) podLogs(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	case apierrors.IsBadRequest(err):
 		httpapi.WriteErrorParams(w, http.StatusConflict, "kube.log_unavailable", "读不到这个容器的日志",
-			map[string]any{"detail": truncateText(err.Error(), 300)})
+			map[string]any{"detail": textutil.CutRunes(err.Error(), 300)})
 		return
 	case err != nil:
 		m.unavailable(w, r, reasonOf(err, resPods))

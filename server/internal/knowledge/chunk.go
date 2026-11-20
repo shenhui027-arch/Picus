@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"picus/internal/textutil"
 )
 
 const (
@@ -82,7 +85,7 @@ func markdownChunks(body, title string) ([]chunk, string, cutCounts) {
 					startLine++
 				}
 			}
-			sections = append(sections, section{heading: chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n], startLine: startLine}})
+			sections = append(sections, section{heading: chunk{heading: textutil.CutRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n], startLine: startLine}})
 			nextLine = startLine + 1
 			continue
 		}
@@ -90,7 +93,7 @@ func markdownChunks(body, title string) ([]chunk, string, cutCounts) {
 		_, endLine := blockLines(n, src, lines)
 		nextLine = max(nextLine, endLine+1)
 	}
-	title = truncateRunes(firstNonEmpty(title, firstH1), maxTitleRunes)
+	title = textutil.CutRunes(cmp.Or(title, firstH1), maxTitleRunes)
 	headings := make([]chunk, len(sections))
 	for i, s := range sections {
 		headings[i] = s.heading

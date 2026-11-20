@@ -20,6 +20,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
+	"picus/internal/textutil"
 )
 
 // Version tracing: starting at the version in use, walk release intervals one after another,
@@ -520,7 +521,7 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 			}
 			title, _, _ := strings.Cut(c.Message, "\n")
 			hit := TraceHit{
-				Hash: c.Hash, Title: truncateRunes(strings.TrimSuffix(title, "\r"), traceTitleRunes), Author: c.Author, Time: c.When,
+				Hash: c.Hash, Title: textutil.CutRunes(strings.TrimSuffix(title, "\r"), traceTitleRunes), Author: c.Author, Time: c.When,
 				Matched: matched, Files: files[:min(10, len(files))],
 			}
 			hit.Refs, hit.RefsOmitted = traceMessageRefs(c.Message)

@@ -3,6 +3,7 @@ package knowledge
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"picus/internal/textutil"
 )
 
 // Uploaded files are parsed in a child process: a crafted file can drive a parser into a stack
@@ -150,8 +153,8 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 		if err := checkNesting(file.Body); err != nil {
 			return parsedFile{}, err
 		}
-		chunks, file.Title, file.Cuts = markdownChunks(file.Body, truncateRunes(meta.title, maxTitleRunes))
-		file.Title = firstNonEmpty(meta.title, file.Title)
+		chunks, file.Title, file.Cuts = markdownChunks(file.Body, textutil.CutRunes(meta.title, maxTitleRunes))
+		file.Title = cmp.Or(meta.title, file.Title)
 		file.Links = markdownLinks(file.Body)
 	case "docx":
 		body, err := docxToMarkdown(data)
@@ -180,7 +183,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 	}
 	if (format == "markdown" || format == "docx") && file.Title == "" {
 		// A heading-free file still embeds its file name, so that fallback must be budgeted too.
-		file.Title = truncateRunes(strings.TrimSuffix(path.Base(filePath), path.Ext(filePath)), maxTitleRunes)
+		file.Title = textutil.CutRunes(strings.TrimSuffix(path.Base(filePath), path.Ext(filePath)), maxTitleRunes)
 		chunks, _, file.Cuts = markdownChunks(file.Body, file.Title)
 	}
 	if !searchable(chunks) {

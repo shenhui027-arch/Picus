@@ -277,18 +277,5 @@ func writeNotFound(w http.ResponseWriter) {
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeNotFound(w)
-		return 0, false
-	}
-	return id, true
-}
-
-func positiveInt(raw string, fallback int) (int, bool) {
-	if raw == "" {
-		return fallback, true
-	}
-	n, err := strconv.Atoi(raw)
-	return n, err == nil && n > 0
+	return httpapi.PathID(w, r, "id", "terminal.not_found", "不存在")
 }

@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -473,7 +474,7 @@ func (m *Module) graphFor(r *http.Request, id int64, rev string) (graphSnapshot,
 			if line > 0 && line <= len(file.lines) {
 				return file.lines[line-1], ""
 			}
-			return "", firstNonEmpty(file.code, "knowledge.repo_path_not_found")
+			return "", cmp.Or(file.code, "knowledge.repo_path_not_found")
 		}
 	}
 	return snap, nil
@@ -569,7 +570,7 @@ func (m *Module) graphDefinitions(w http.ResponseWriter, r *http.Request, _ auth
 	if snap.source != nil {
 		for i := range defs {
 			text, code := snap.source(defs[i].Path, defs[i].StartLine)
-			defs[i].Signature, sourceError = text, firstNonEmpty(sourceError, code)
+			defs[i].Signature, sourceError = text, cmp.Or(sourceError, code)
 		}
 	}
 	answer := map[string]any{"repo": id, "commit": snap.Commit, "definitions": defs, "truncated": truncated}
@@ -667,7 +668,7 @@ func (m *Module) graphReferences(w http.ResponseWriter, r *http.Request, _ auth.
 			for j := range refs[i].Lines {
 				hit := &refs[i].Lines[j]
 				text, code := snap.source(refs[i].Path, hit.Line)
-				hit.Text, sourceError = text, firstNonEmpty(sourceError, code)
+				hit.Text, sourceError = text, cmp.Or(sourceError, code)
 			}
 		}
 	}
@@ -693,7 +694,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 		return
 	}
 	q := r.URL.Query()
-	name, filePath, direction := q.Get("name"), q.Get("path"), firstNonEmpty(q.Get("direction"), "callees")
+	name, filePath, direction := q.Get("name"), q.Get("path"), cmp.Or(q.Get("direction"), "callees")
 	if name == "" || !validRepoPath(name) || !validRepoPath(filePath) || direction != "callers" && direction != "callees" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.graph_invalid", "请指定有效的符号名、路径和调用方向")
 		return
@@ -965,7 +966,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 			}
 			copy := *d
 			text, code := snap.source(copy.Path, copy.StartLine)
-			copy.Signature, sourceError = text, firstNonEmpty(sourceError, code)
+			copy.Signature, sourceError = text, cmp.Or(sourceError, code)
 			return &copy
 		}
 		root = *signature(&root)
@@ -973,7 +974,7 @@ func (m *Module) graphCalls(w http.ResponseWriter, r *http.Request, _ auth.User)
 			for i := range edges {
 				call := &edges[i].graphCall
 				text, code := snap.source(call.Path, call.Line)
-				call.Text, sourceError = text, firstNonEmpty(sourceError, code)
+				call.Text, sourceError = text, cmp.Or(sourceError, code)
 				call.Caller, call.Target = signature(call.Caller), signature(call.Target)
 				call.Others = slices.Clone(call.Others)
 				for j := range call.Others {
@@ -1001,7 +1002,7 @@ func (m *Module) graphImports(w http.ResponseWriter, r *http.Request, _ auth.Use
 		return
 	}
 	q := r.URL.Query()
-	filePath, direction := q.Get("path"), firstNonEmpty(q.Get("direction"), "imports")
+	filePath, direction := q.Get("path"), cmp.Or(q.Get("direction"), "imports")
 	if filePath == "" || !validRepoPath(filePath) || direction != "imports" && direction != "imported_by" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.graph_invalid", "请指定有效的路径和导入方向")
 		return

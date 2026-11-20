@@ -23,6 +23,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/knowledge"
 	"picus/internal/llm"
+	"picus/internal/textutil"
 	"picus/internal/workflows"
 )
 
@@ -279,7 +280,7 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 			item.Actor = e.Actor
 		}
 		if tooLong(text, maxTimelineText) {
-			item.Text = clip(text, maxTimelineText)
+			item.Text = textutil.CutRunes(text, maxTimelineText)
 			item.Truncated = true
 		}
 		timeline = append(timeline, item)
@@ -316,7 +317,7 @@ func (m *Module) affectedServices(ctx context.Context, user auth.User, inc incid
 	if inc.Service == "" {
 		return services
 	}
-	services = append(services, clip(inc.Service, maxServiceRunes))
+	services = append(services, textutil.CutRunes(inc.Service, maxServiceRunes))
 	raw, err := m.deps.Topology.Impact(ctx, user, inc.Service)
 	if err != nil {
 		m.log.Debug("postmortem: topology impact unavailable", "incident", inc.ID, "error", err)
@@ -331,7 +332,7 @@ func (m *Module) affectedServices(ctx context.Context, user auth.User, inc incid
 	for _, item := range impact.Items {
 		name := strings.TrimSpace(item.Name)
 		if item.Kind == "service" && name != "" && !slices.Contains(services, name) && len(services) < maxServices {
-			services = append(services, clip(name, maxServiceRunes))
+			services = append(services, textutil.CutRunes(name, maxServiceRunes))
 		}
 	}
 	return services
@@ -346,13 +347,6 @@ const (
 	maxActionItems   = 50
 	maxOwnerRunes    = 100
 )
-
-func clip(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
-}
 
 func tooLong(s string, n int) bool { return utf8.RuneCountInString(s) > n }
 

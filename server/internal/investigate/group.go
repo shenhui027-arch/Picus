@@ -19,6 +19,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/jobs"
 	"picus/internal/llm"
+	"picus/internal/textutil"
 )
 
 // One investigation per fault group. Automatic investigations are started for a fault group, not for
@@ -487,7 +488,7 @@ func joinedNote(g *incidents.Group, id int64, kind incidents.ChangeKind, loc *ti
 // memberLine describes one member of a group for the model.
 func memberLine(g *incidents.Group, gm incidents.GroupMember, loc *time.Location) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "#%d %s（%s，%s", gm.ID, clip(gm.Title, maxTimelineText), gm.Severity, gm.Status)
+	fmt.Fprintf(&b, "#%d %s（%s，%s", gm.ID, textutil.ClipRunes(gm.Title, maxTimelineText), gm.Severity, gm.Status)
 	if gm.Rule != "" || gm.Object != "" {
 		fmt.Fprintf(&b, "，%s@%s", gm.Rule, gm.Object)
 	} else if gm.Service != "" {
@@ -546,7 +547,7 @@ func groupMessage(d incidentDetail, previous *Report, why string, loc *time.Loca
 		reason := map[string]string{"primary_changed": "故障组的主事件变了", "joined_after": "故障组在上次调查完成后加入了新成员，上次调查没有看过它"}[why]
 		fmt.Fprintf(&b, "\n这是对故障组的补充调查（%s）。上一份调查报告 #%d（状态 %s）", reason, previous.ID, previous.Status)
 		if conclusion := conclusionText(*previous); conclusion != "" {
-			fmt.Fprintf(&b, "的结论：%s", clip(conclusion, maxDescription))
+			fmt.Fprintf(&b, "的结论：%s", textutil.ClipRunes(conclusion, maxDescription))
 			if previous.Object != "" {
 				fmt.Fprintf(&b, "（对象 %s）", previous.Object)
 			}
@@ -586,7 +587,7 @@ func carriedEvidence(previous Report, loc *time.Location) string {
 	b.WriteString("上一份报告的依据：\n")
 	for _, e := range previous.Evidence[:min(len(previous.Evidence), maxCarriedEvidence)] {
 		line := "- " + e.Tool + "：" + e.Finding
-		fmt.Fprintln(&b, clip(line, 200))
+		fmt.Fprintln(&b, textutil.ClipRunes(line, 200))
 	}
 	if previous.WindowStart != nil && previous.WindowEnd != nil {
 		fmt.Fprintf(&b, "上一份报告的时间窗：%s 至 %s\n",

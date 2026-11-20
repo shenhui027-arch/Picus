@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -187,7 +188,7 @@ func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title
 		starts[i], ends[i] = int32(c.startLine), int32(c.endLine)
 		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
 		// The B weight goes to the whole heading path: a chunk is found by its parents' headings too.
-		vectors[i] = chunkVector(title, firstNonEmpty(c.headingPath, c.heading), c.content, continuation(chunks, i))
+		vectors[i] = chunkVector(title, cmp.Or(c.headingPath, c.heading), c.content, continuation(chunks, i))
 		keys[i] = embedKey(title, c.headingPath, c.content)
 	}
 	_, err = tx.Exec(ctx, `

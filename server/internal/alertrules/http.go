@@ -318,10 +318,5 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
 func target(id int64) string { return "alert_rule:" + strconv.FormatInt(id, 10) }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "alertrules.not_found", "规则不存在或已被删除")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "alertrules.not_found", "规则不存在或已被删除")
 }

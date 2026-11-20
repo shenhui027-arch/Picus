@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/auth"
+	"picus/internal/textutil"
 )
 
 // The kinds of case an investigation leaves, by the source the knowledge base shows them under.
@@ -97,7 +98,7 @@ func (m *Module) SaveInvestigationCase(ctx context.Context, user auth.User, in I
 	if err != nil {
 		return Document{}, fmt.Errorf("prepare investigation case: %w", err)
 	}
-	if title := truncateRunes(in.Title, maxTitleRunes); title != doc.title {
+	if title := textutil.CutRunes(in.Title, maxTitleRunes); title != doc.title {
 		doc.title = title
 		doc.chunks, _, _ = markdownChunks(doc.body, title)
 		doc.chunks = finishChunks(title, doc.chunks)

@@ -335,7 +335,7 @@ func rcaMergeTraceScope(metrics *telemetry.RCAAnomaliesResponse, traces telemetr
 		return
 	}
 	ensure(alert, "")
-	down, up := rcaCallScope(metrics.Edges, alert, false), rcaCallScope(metrics.Edges, alert, true)
+	down, up := telemetry.RCAClosure(alert, metrics.Edges, false), telemetry.RCAClosure(alert, metrics.Edges, true)
 	inScope, hosts := map[string]bool{}, map[string]bool{}
 	for name := range down {
 		inScope[name] = true
@@ -399,35 +399,11 @@ func (t *toolset) rcaObservations(ctx context.Context, user auth.User, fault win
 	return metrics, traces, metricErr, traceErr
 }
 
-func rcaCallScope(edges []telemetry.RCAEdge, alert string, reverse bool) map[string]bool {
-	seen := map[string]bool{}
-	if alert == "" {
-		return seen
-	}
-	seen[alert] = true
-	queue := []string{alert}
-	for len(queue) > 0 {
-		name := queue[0]
-		queue = queue[1:]
-		for _, edge := range edges {
-			from, to := edge.Client, edge.Server
-			if reverse {
-				from, to = to, from
-			}
-			if from == name && !seen[to] {
-				seen[to] = true
-				queue = append(queue, to)
-			}
-		}
-	}
-	return seen
-}
-
 func rcaEarliestOnset(metrics telemetry.RCAAnomaliesResponse, alert string) time.Time {
 	scope := map[string]bool{}
 	if alert != "" {
 		for _, reverse := range []bool{false, true} {
-			for name := range rcaCallScope(metrics.Edges, alert, reverse) {
+			for name := range telemetry.RCAClosure(alert, metrics.Edges, reverse) {
 				scope[name] = true
 			}
 		}

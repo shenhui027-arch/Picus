@@ -288,8 +288,8 @@ func (m *Module) listRuns(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if !ok {
 		return
 	}
-	page, ok1 := positiveInt(r.URL.Query().Get("page"), 1)
-	size, ok2 := positiveInt(r.URL.Query().Get("page_size"), 20)
+	page, ok1 := httpapi.PositiveInt(r.URL.Query().Get("page"), 1)
+	size, ok2 := httpapi.PositiveInt(r.URL.Query().Get("page_size"), 20)
 	if !ok1 || !ok2 {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "inspections.invalid_page", "page 和 page_size 必须是正整数")
 		return
@@ -308,14 +308,6 @@ func (m *Module) listRuns(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": runs, "total": total})
-}
-
-func positiveInt(raw string, fallback int) (int, bool) {
-	if raw == "" {
-		return fallback, true
-	}
-	n, err := strconv.Atoi(raw)
-	return n, err == nil && n > 0
 }
 
 func (m *Module) runDetail(w http.ResponseWriter, r *http.Request, _ auth.User) {

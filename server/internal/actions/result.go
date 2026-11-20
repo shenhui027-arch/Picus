@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -99,7 +100,7 @@ func StatusText(r Request) string {
 // (error text first).
 func OutcomeOf(r Request, maxOutput int) Outcome {
 	o := Outcome{ID: r.ID, Action: r.Action, Device: r.DeviceName, Status: r.Status, StatusText: StatusText(r), ErrorCode: r.ErrorCode,
-		ExitCode: r.ExitCode, DecidedBy: firstNonEmpty(r.DecidedByName, r.DecidedBy), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+		ExitCode: r.ExitCode, DecidedBy: cmp.Or(r.DecidedByName, r.DecidedBy), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 		FinishedAt: r.FinishedAt, IncidentID: r.IncidentID}
 	if r.MCP != nil {
 		o.Action = fmt.Sprintf("%s（外部服务「%s」的工具「%s」）", r.Action, r.MCP.Server, r.MCP.Tool)
@@ -131,15 +132,6 @@ func tail(s string, limit int) (string, bool) {
 		s = s[1:]
 	}
 	return s, true
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // maxNoteOutput bounds the output a note carries.

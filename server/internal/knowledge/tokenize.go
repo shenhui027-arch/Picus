@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/width"
+
+	"picus/internal/textutil"
 )
 
 // Search runs on lexemes cut by the application, not by PostgreSQL's parser: Latin words and
@@ -297,7 +299,7 @@ func parseQuery(input string) (searchQuery, bool) {
 		fields = fields[:maxKeywords]
 	}
 	for _, field := range fields {
-		field = truncateRunes(field, maxKeywordRunes)
+		field = textutil.CutRunes(field, maxKeywordRunes)
 		units := splitUnits(field)
 		if len(units) == 0 {
 			continue

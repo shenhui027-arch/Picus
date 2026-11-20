@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/incidents"
 	"picus/internal/redact"
+	"picus/internal/textutil"
 )
 
 // promptInvestigation frames the task of an investigation. It is added to the system prompt of the
@@ -93,7 +93,7 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 	}
 	fmt.Fprintf(&b, "最近一次触发：%s\n告警次数：%d（当前在触发 %d 条）\n", at(inc.LastSeenAt), inc.AlertCount, inc.FiringCount)
 	if inc.Description != "" {
-		fmt.Fprintf(&b, "描述：%s\n", clip(inc.Description, maxDescription))
+		fmt.Fprintf(&b, "描述：%s\n", textutil.ClipRunes(inc.Description, maxDescription))
 	}
 	if len(inc.Labels) > 0 {
 		names := make([]string, 0, len(inc.Labels))
@@ -116,7 +116,7 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 			if e.Actor != "" {
 				who += " " + e.Actor
 			}
-			fmt.Fprintf(&b, "  %s [%s] %s\n", at(e.At), who, clip(e.Line(), maxTimelineText))
+			fmt.Fprintf(&b, "  %s [%s] %s\n", at(e.At), who, textutil.ClipRunes(e.Line(), maxTimelineText))
 		}
 	}
 	// Alerts carry what monitoring wrote (descriptions, labels), which may hold a credential: masked
@@ -206,13 +206,6 @@ func openingWindow(inc incidents.Incident, began time.Time, ruleWait time.Durati
 		end = least
 	}
 	return start, end
-}
-
-func clip(s string, limit int) string {
-	if utf8.RuneCountInString(s) <= limit {
-		return s
-	}
-	return string([]rune(s)[:limit]) + "…"
 }
 
 func joinNonEmpty(parts ...string) string {

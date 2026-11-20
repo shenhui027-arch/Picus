@@ -5,10 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver used by the migration tool
 	"github.com/pressly/goose/v3"
@@ -67,4 +69,13 @@ func migrate(ctx context.Context, databaseURL string) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
+}
+
+// UniqueViolation returns taken when err is PostgreSQL's unique_violation (23505), and err itself otherwise.
+func UniqueViolation(err, taken error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return taken
+	}
+	return err
 }

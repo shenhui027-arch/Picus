@@ -309,12 +309,7 @@ func (m *Module) audit(r *http.Request, actor, action, target string) {
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.not_found", "设备不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "devices.not_found", "设备不存在")
 }
 
 func remoteHost(r *http.Request) string {

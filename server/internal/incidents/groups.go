@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -539,7 +540,7 @@ func (s *Service) regroup(ctx context.Context, id int64, action string, target, 
 }
 
 func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, action string, target, expected int64, user auth.User) error {
-	actor := firstNonEmpty(user.DisplayName, user.Username)
+	actor := cmp.Or(user.DisplayName, user.Username)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
 		return fmt.Errorf("lock fault groups: %w", err)
 	}

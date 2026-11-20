@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -233,7 +234,7 @@ func (s *Service) emit(ctx context.Context, tx pgx.Tx, changes []Change) error {
 // act runs a person's action ("acknowledge", "resolve" or "close") on an incident. takeover
 // lets an acknowledge replace someone else as the assignee.
 func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string, takeover bool) error {
-	actor := firstNonEmpty(user.DisplayName, user.Username)
+	actor := cmp.Or(user.DisplayName, user.Username)
 	audit := "incident." + action
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		inc, err := lockIncident(ctx, tx, id)
@@ -268,7 +269,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				}
 			default:
 				// Explicit, so two people acknowledging at once cannot silently take it from each other.
-				previous := firstNonEmpty(inc.AssigneeName, inc.Assignee)
+				previous := cmp.Or(inc.AssigneeName, inc.Assignee)
 				if !takeover {
 					return conflictError{"assigned_to_other", "事件已由 " + previous + " 认领，要接手请确认"}
 				}

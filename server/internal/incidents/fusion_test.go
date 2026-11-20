@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -386,7 +387,7 @@ func fusionAlert(id int64, rule string, labels ...string) *fusionItem {
 	alert := firing(rule, "", t0, labels...)
 	it := &fusionItem{
 		ID: id, Object: objectOf(alert.Labels), Labels: alert.Labels, Status: StatusFiring, StartedAt: t0,
-		Service: firstNonEmpty(alert.Labels["service"], alert.Labels["job"]),
+		Service: cmp.Or(alert.Labels["service"], alert.Labels["job"]),
 	}
 	it.derive()
 	return it

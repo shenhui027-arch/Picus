@@ -197,12 +197,7 @@ func (m *Module) dismiss(w http.ResponseWriter, r *http.Request, user auth.User)
 }
 
 func candidateID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.candidate_not_found", "候选条目不存在")
-		return 0, false
-	}
-	return id, true
+	return httpapi.PathID(w, r, "id", "investigate.candidate_not_found", "候选条目不存在")
 }
 
 // candidateFailed answers for err and reports whether there was one.

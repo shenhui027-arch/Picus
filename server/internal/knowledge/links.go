@@ -14,6 +14,8 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"picus/internal/textutil"
 )
 
 const (
@@ -79,7 +81,7 @@ func markdownLinks(body string) []parsedLink {
 				return ast.WalkSkipChildren, nil
 			}
 			seen[key{section, target}] = true
-			label := truncateRunes(strings.Join(strings.Fields(inlineText(node, src)), " "), maxLinkLabelRunes)
+			label := textutil.CutRunes(strings.Join(strings.Fields(inlineText(node, src)), " "), maxLinkLabelRunes)
 			links = append(links, parsedLink{Label: label, Target: target, Section: section})
 			return ast.WalkSkipChildren, nil
 		})
@@ -107,8 +109,8 @@ func documentLinks(docPath string, parsed []parsedLink) []link {
 			!utf8.ValidString(p.Target) || strings.ContainsFunc(p.Target, unicode.IsControl) {
 			continue
 		}
-		anchor = truncateRunes(anchor, maxLinkLabelRunes)
-		out = append(out, link{section: p.Section, label: truncateRunes(p.Label, maxLinkLabelRunes), target: p.Target,
+		anchor = textutil.CutRunes(anchor, maxLinkLabelRunes)
+		out = append(out, link{section: p.Section, label: textutil.CutRunes(p.Label, maxLinkLabelRunes), target: p.Target,
 			targetPath: targetPath, anchor: anchor, external: external})
 		if len(out) == maxDocumentLinks {
 			break

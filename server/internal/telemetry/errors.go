@@ -17,6 +17,7 @@ import (
 
 	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/textutil"
 )
 
 // source names one of the stores, for messages and logs.
@@ -93,7 +94,7 @@ func (m *Module) classify(s source, err error) (int, string, string, map[string]
 	}
 	var bad *badResponseError
 	if errors.As(err, &bad) {
-		detail := truncate(bad.Error(), 200)
+		detail := textutil.ClipRunes(bad.Error(), 200)
 		return http.StatusBadGateway, "telemetry.bad_response", fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, detail), map[string]any{"source": s.name, "detail": detail}
 	}
 	reason := connectionCause(err)
@@ -110,7 +111,7 @@ func classifyStatus(s source, code int, body string) (int, string, string, map[s
 }
 
 func upstreamError(s source, code int, detail string) (int, string, string, map[string]any) {
-	detail = truncate(strings.TrimSpace(detail), 300)
+	detail = textutil.ClipRunes(strings.TrimSpace(detail), 300)
 	return http.StatusBadGateway, "telemetry.upstream_error", fmt.Sprintf("%s 返回 %d：%s", s.name, code, detail), map[string]any{"source": s.name, "upstream_status": code, "detail": detail}
 }
 
@@ -119,7 +120,7 @@ func upstreamError(s source, code int, detail string) (int, string, string, map[
 func rejectedQuery(s source, text string) (string, string, map[string]any) {
 	text = strings.TrimSpace(text)
 	lower := strings.ToLower(text)
-	text = truncate(text, 300)
+	text = textutil.ClipRunes(text, 300)
 	if strings.Contains(lower, "parse error") || strings.Contains(lower, "syntax error") {
 		return "telemetry.query_invalid", "查询语句有误：" + text, map[string]any{"detail": text}
 	}
@@ -145,7 +146,7 @@ func classifyPrometheus(s source, e *v1.Error) (int, string, string, map[string]
 		}
 		return upstreamError(s, code, detail)
 	}
-	detail := truncate(e.Msg, 200)
+	detail := textutil.ClipRunes(e.Msg, 200)
 	return http.StatusBadGateway, "telemetry.bad_response", fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, detail), map[string]any{"source": s.name, "detail": detail}
 }
 
@@ -196,12 +197,4 @@ func (m *Module) fail(w http.ResponseWriter, r *http.Request, s source, err erro
 
 func secondsText(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
-}
-
-func truncate(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max]) + "…"
 }

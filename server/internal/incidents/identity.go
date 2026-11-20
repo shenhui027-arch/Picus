@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -100,7 +101,7 @@ func objectParts(labels map[string]string) []objectPart {
 		for _, label := range k.labels {
 			if value := strings.TrimSpace(labels[label]); value != "" {
 				if k.hostScoped {
-					host := firstNonEmpty(strings.TrimSpace(labels["instance"]), strings.TrimSpace(labels["host_name"]), strings.TrimSpace(labels["node"]))
+					host := cmp.Or(strings.TrimSpace(labels["instance"]), strings.TrimSpace(labels["host_name"]), strings.TrimSpace(labels["node"]))
 					if host != "" {
 						value = url.PathEscape(host) + "/" + value
 					}

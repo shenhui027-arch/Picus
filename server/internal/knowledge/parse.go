@@ -162,10 +162,3 @@ func parseUpdated(value string, loc *time.Location) (time.Time, error) {
 // maxTitleRunes caps titles and headings: the title goes into the index of every chunk, and an
 // unbounded one could push a chunk past PostgreSQL's tsvector size limit.
 const maxTitleRunes = 200
-
-func truncateRunes(s string, n int) string {
-	if rs := []rune(s); len(rs) > n {
-		return string(rs[:n])
-	}
-	return s
-}
