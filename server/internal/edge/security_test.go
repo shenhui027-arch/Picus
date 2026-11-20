@@ -259,7 +259,8 @@ func TestSecurityAuthorizedKeysRefusesLinks(t *testing.T) {
 // A login that worked after a run of failures stays reported when the address keeps failing afterwards.
 func TestSecurityLoginThenMoreFailures(t *testing.T) {
 	log := strings.ReplaceAll(secSyslogAuth, "Nov 19 10:12:00 web sshd[12]: Accepted publickey", "Nov 19 10:11:30 web sshd[12]: Failed password for root from 203.0.113.7 port 40006 ssh2\nNov 19 10:12:00 web sshd[12]: Accepted publickey")
-	got := secRun(t, secSample(t, map[string]string{"/var/log/auth.log": log}), hostrules.SSHLoginAfterFailures)
+	params := edgeproto.CheckParams{hostrules.SSHLoginAfterFailures: {"failed_min": 5}}
+	got := secRunWithParams(t, secSample(t, map[string]string{"/var/log/auth.log": log}), hostrules.SSHLoginAfterFailures, params)
 	if len(got.Items) != 1 {
 		t.Fatalf("items %+v", got.Items)
 	}
@@ -281,7 +282,10 @@ Nov 19 10:13:00 web cron[14]: Failed password for root from 192.0.2.99 port 1 ss
 `
 
 func TestSecurityAuthLog(t *testing.T) {
-	params := edgeproto.CheckParams{hostrules.SSHBruteForce: {"failed_min": 5}}
+	params := edgeproto.CheckParams{
+		hostrules.SSHBruteForce:         {"failed_min": 5},
+		hostrules.SSHLoginAfterFailures: {"failed_min": 5},
+	}
 	check := func(t *testing.T, env *secEnv, source string) {
 		t.Helper()
 		brute := secRunWithParams(t, env, hostrules.SSHBruteForce, params)
@@ -291,7 +295,7 @@ func TestSecurityAuthLog(t *testing.T) {
 		if a := brute.Items[0].Attrs; a["failed"] != "6" || a["users"] == "" || a["window_seconds"] != "1800" {
 			t.Fatalf("bruteforce attrs: %v", a)
 		}
-		after := secRun(t, env, hostrules.SSHLoginAfterFailures)
+		after := secRunWithParams(t, env, hostrules.SSHLoginAfterFailures, params)
 		if after.State != edgeproto.SecurityOK || !slices.Equal(secKeys(after), []string{"203.0.113.7"}) {
 			t.Fatalf("login after failures: %+v", after)
 		}
@@ -346,7 +350,7 @@ func TestSecurityAuthLog(t *testing.T) {
 		if got := secRunWithParams(t, env, hostrules.SSHBruteForce, params); !slices.Equal(secKeys(got), []string{"203.0.113.80"}) {
 			t.Fatalf("bruteforce keys %v", secKeys(got))
 		}
-		if got := secRun(t, env, hostrules.SSHLoginAfterFailures); len(got.Items) != 0 {
+		if got := secRunWithParams(t, env, hostrules.SSHLoginAfterFailures, params); len(got.Items) != 0 {
 			t.Fatalf("forged login reported: %+v", got.Items)
 		}
 		// A repeat notice inside the user name does not multiply one failure.

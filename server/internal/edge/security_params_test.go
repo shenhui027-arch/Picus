@@ -129,6 +129,33 @@ func TestSecParamsSSHBruteForce(t *testing.T) {
 	}
 }
 
+func TestSecParamsSSHLoginAfterFailures(t *testing.T) {
+	const failure = "Nov 19 10:20:00 web sshd[20]: Failed password for root from 203.0.113.7 port 41000 ssh2\n"
+	const accepted = "Nov 19 10:20:00 web sshd[20]: Accepted password for root from 203.0.113.7 port 41001 ssh2\n"
+	const id = hostrules.SSHLoginAfterFailures
+	sample := func(before, after int) *secEnv {
+		log := strings.Repeat(failure, before) + accepted + strings.Repeat(failure, after)
+		return secSample(t, map[string]string{"/var/log/auth.log": log})
+	}
+	if got := secRun(t, sample(9, 0), id); got.State != edgeproto.SecurityOK || len(got.Items) != 0 {
+		t.Fatalf("below default threshold: %+v", got)
+	}
+	if got := secRun(t, sample(10, 0), id); got.State != edgeproto.SecurityOK || !slices.Equal(secKeys(got), []string{"203.0.113.7"}) || got.Items[0].Attrs["failed_before"] != "10" {
+		t.Fatalf("at default threshold: %+v", got)
+	}
+	if got := secRun(t, sample(2, 20), id); got.State != edgeproto.SecurityOK || len(got.Items) != 0 {
+		t.Fatalf("later failures must not count toward the threshold: %+v", got)
+	}
+	params := edgeproto.CheckParams{id: {"failed_min": 2}}
+	got := secRunWithParams(t, sample(2, 20), id, params)
+	if got.State != edgeproto.SecurityOK || !slices.Equal(secKeys(got), []string{"203.0.113.7"}) {
+		t.Fatalf("lowered threshold: %+v", got)
+	}
+	if a := got.Items[0].Attrs; a["failed"] != "22" || a["failed_before"] != "2" {
+		t.Fatalf("attrs: %v", a)
+	}
+}
+
 func TestSecParamsLoadExceedsCores(t *testing.T) {
 	const id = hostrules.LoadExceedsCores
 	cases := []struct {
