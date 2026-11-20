@@ -5,7 +5,8 @@
     "feishu": "飞书",
     "wecom": "企业微信",
     "webhook": "通用 Webhook",
-    "imbot": "IM 机器人"
+    "imbot": "IM 机器人",
+    "email": "邮件"
   },
   "event": {
     "created": "创建",
@@ -13,13 +14,17 @@
     "resolved": "恢复",
     "test": "测试",
     "workflow": "工作流",
-    "conclusion": "分析结论"
+    "conclusion": "分析结论",
+    "updated": "触发次数更新",
+    "digest": "汇总"
   },
   "status": {
     "pending": "等待",
     "retrying": "重试中",
     "sent": "已发送",
-    "failed": "失败"
+    "failed": "失败",
+    "held": "已限流",
+    "digested": "已并入汇总"
   },
   "channels": {
     "add": "添加渠道",
@@ -66,7 +71,8 @@
     "secret": {
       "dingtalk": "加签密钥（可选）",
       "feishu": "签名校验密钥（可选）",
-      "webhook": "Bearer 令牌（可选）"
+      "webhook": "Bearer 令牌（可选）",
+      "email": "SMTP 密码（可选）"
     },
     "secretKeep": "已设置，留空表示不改",
     "clearSecret": "清除已保存的密钥",
@@ -110,10 +116,45 @@
     "name_taken": "已有同名的通知渠道",
     "credentials_lost": "这个渠道的凭据用当前主密钥解不开，请重新填写地址",
     "not_failed": "只有发送失败的记录可以重发",
-    "page_invalid": "分页参数不合法"
+    "page_invalid": "分页参数不合法",
+    "email_host_invalid": "请填写 SMTP 服务器地址（不含协议和路径）",
+    "email_port_invalid": "端口要在 1～65535 之间",
+    "email_security_invalid": "加密方式只能是 STARTTLS、SSL/TLS 或不加密",
+    "email_from_invalid": "发件人不是有效的邮箱地址",
+    "email_recipients_invalid": "收件人要有 1～50 个有效的邮箱地址",
+    "email_language_invalid": "邮件语言不正确",
+    "email_required": "请填写邮件设置"
   },
   "target": {
     "group": "群",
     "bound": "所有已绑定的人"
+  },
+  "email": {
+    "host": "SMTP 服务器",
+    "port": "端口",
+    "security": "加密",
+    "securityOption": {
+      "starttls": "STARTTLS",
+      "tls": "SSL/TLS",
+      "none": "不加密"
+    },
+    "username": "账号（可选）",
+    "usernameHint": "服务器要求登录时填写，一般是发件邮箱",
+    "plainWarning": "不加密时账号和密码会明文传输，只在可信的内网服务器上这样用。",
+    "from": "发件人",
+    "fromHint": "可以带名称，如 Picus <alerts@example.com>",
+    "language": "邮件语言",
+    "languageOption": {
+      "default": "平台默认语言",
+      "zh-CN": "简体中文",
+      "zh-TW": "繁體中文",
+      "en": "English"
+    },
+    "recipients": "收件人",
+    "recipientsHint": "输入邮箱后回车，最多 50 个；每人单独收信",
+    "skipVerify": "跳过证书校验",
+    "skipVerifyWarning": "不校验服务器证书，连接可能被冒充。只在服务器使用自签名证书、又没法配置可信证书时打开。",
+    "recipientCount_one": "{{count}} 位收件人",
+    "recipientCount_other": "{{count}} 位收件人"
   }
 }

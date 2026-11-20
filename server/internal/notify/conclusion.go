@@ -9,20 +9,21 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/config"
+	"picus/internal/incidents"
 	"picus/internal/investigate"
 )
 
-// Conclusion queues the conclusion of an automatic investigation to every enabled channel, in the
-// transaction that stored it, when notifications.mode is conclusions_only: people then hear of alerts
-// from their own Alertmanager receivers and of what Picus found from Picus. In full mode the alert's
-// card already links the analysis, so nothing is sent.
+// Conclusion queues the result in the transaction that stored it. In full mode only email needs a
+// separate message; IM alert cards already link to the analysis.
 func (s *Service) Conclusion(ctx context.Context, tx pgx.Tx, c investigate.Concluded) error {
-	if s.cfg.Notifications.Mode != config.NotifyConclusionsOnly {
-		return nil
-	}
-	var title, severity, service, groupKey string
-	err := tx.QueryRow(ctx, `SELECT id, title, severity, service, group_key FROM incidents WHERE id = $1`, c.IncidentID).
-		Scan(&c.IncidentID, &title, &severity, &service, &groupKey)
+	var title, severity, service, groupKey, status, description string
+	var cycleID int64
+	err := tx.QueryRow(ctx, `SELECT id, title, severity, service, group_key, status, description,
+		COALESCE((SELECT id FROM incident_alert_cycles WHERE incident_id = i.id ORDER BY id DESC LIMIT 1), 0)
+		FROM incidents i WHERE i.id = $1 AND ($2 OR EXISTS (
+			SELECT 1 FROM notify_channels WHERE enabled AND kind = $3))`,
+		c.IncidentID, s.cfg.Notifications.Mode == config.NotifyConclusionsOnly, kindEmail).
+		Scan(&c.IncidentID, &title, &severity, &service, &groupKey, &status, &description, &cycleID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -30,7 +31,20 @@ func (s *Service) Conclusion(ctx context.Context, tx pgx.Tx, c investigate.Concl
 		return fmt.Errorf("read incident for conclusion: %w", err)
 	}
 	msg := buildConclusion(c, title, severity, service, groupKey, s.cfg.Server.PublicURL)
-	return s.enqueue(ctx, tx, &c.IncidentID, msg)
+	msg.Incident.Status, msg.Incident.Description = status, description
+	if cycleID != 0 {
+		inc, err := incidents.CardIncident(ctx, tx, c.IncidentID, cycleID)
+		if err != nil {
+			return err
+		}
+		msg.Incident.Activity, msg.Incident.RelatedFault, msg.Incident.RunbookURL = inc.Activity, inc.RelatedFault, inc.RunbookURL
+		msg.Object, msg.Rule, msg.GroupID = inc.Object, inc.Rule, inc.GroupID
+	}
+	if c.Object != "" {
+		msg.Object = c.Object
+	}
+	_, err = s.enqueue(ctx, tx, &c.IncidentID, msg, 0)
+	return err
 }
 
 // buildConclusion words the conclusion message (Event "conclusion"; Color "green" for a root cause or
@@ -52,8 +66,10 @@ func buildConclusion(c investigate.Concluded, title, severity, service, groupKey
 	switch {
 	case c.RootCause != "":
 		conclusion, msg.Color = c.RootCause, "green"
+		msg.Conclusion, msg.ConclusionKind = c.RootCause, "root_cause"
 	case c.NoFault != "":
 		conclusion, msg.Color = "未发现故障："+c.NoFault, "green"
+		msg.Conclusion, msg.ConclusionKind = c.NoFault, "no_fault"
 	}
 
 	lines := []string{"**级别**：" + severity}

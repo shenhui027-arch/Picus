@@ -5,7 +5,8 @@
     "feishu": "飛書",
     "wecom": "企業微信",
     "webhook": "通用 Webhook",
-    "imbot": "IM 機器人"
+    "imbot": "IM 機器人",
+    "email": "郵件"
   },
   "event": {
     "created": "建立",
@@ -13,13 +14,17 @@
     "resolved": "恢復",
     "test": "測試",
     "workflow": "工作流",
-    "conclusion": "分析結論"
+    "conclusion": "分析結論",
+    "updated": "觸發次數更新",
+    "digest": "彙總"
   },
   "status": {
     "pending": "等待",
     "retrying": "重試中",
     "sent": "已傳送",
-    "failed": "失敗"
+    "failed": "失敗",
+    "held": "已限流",
+    "digested": "已併入彙總"
   },
   "channels": {
     "add": "新增管道",
@@ -66,7 +71,8 @@
     "secret": {
       "dingtalk": "加簽金鑰（可選）",
       "feishu": "簽名校驗金鑰（可選）",
-      "webhook": "Bearer 權杖（可選）"
+      "webhook": "Bearer 權杖（可選）",
+      "email": "SMTP 密碼（可選）"
     },
     "secretKeep": "已設定，留空表示不改",
     "clearSecret": "清除已儲存的金鑰",
@@ -110,10 +116,45 @@
     "name_taken": "已有同名的通知管道",
     "credentials_lost": "這個管道的憑據用當前主金鑰解不開，請重新填寫地址",
     "not_failed": "只有傳送失敗的記錄可以重發",
-    "page_invalid": "分頁引數不合法"
+    "page_invalid": "分頁引數不合法",
+    "email_host_invalid": "請填寫 SMTP 伺服器地址（不含協議和路徑）",
+    "email_port_invalid": "埠要在 1～65535 之間",
+    "email_security_invalid": "加密方式只能是 STARTTLS、SSL/TLS 或不加密",
+    "email_from_invalid": "發件人不是有效的郵箱地址",
+    "email_recipients_invalid": "收件人要有 1～50 個有效的郵箱地址",
+    "email_language_invalid": "郵件語言不正確",
+    "email_required": "請填寫郵件設定"
   },
   "target": {
     "group": "群",
     "bound": "所有已綁定的人"
+  },
+  "email": {
+    "host": "SMTP 伺服器",
+    "port": "埠",
+    "security": "加密",
+    "securityOption": {
+      "starttls": "STARTTLS",
+      "tls": "SSL/TLS",
+      "none": "不加密"
+    },
+    "username": "帳號（可選）",
+    "usernameHint": "伺服器要求登入時填寫，一般是發件郵箱",
+    "plainWarning": "不加密時帳號和密碼會明文傳輸，只在可信的內網伺服器上這樣用。",
+    "from": "發件人",
+    "fromHint": "可以帶名稱，如 Picus <alerts@example.com>",
+    "language": "郵件語言",
+    "languageOption": {
+      "default": "平台預設語言",
+      "zh-CN": "簡體中文",
+      "zh-TW": "繁體中文",
+      "en": "English"
+    },
+    "recipients": "收件人",
+    "recipientsHint": "輸入郵箱後回車，最多 50 個；每人單獨收信",
+    "skipVerify": "跳過證書校驗",
+    "skipVerifyWarning": "不校驗伺服器證書，連線可能被冒充。只在伺服器使用自簽名證書、又沒法配置可信證書時開啟。",
+    "recipientCount_one": "{{count}} 位收件人",
+    "recipientCount_other": "{{count}} 位收件人"
   }
 }

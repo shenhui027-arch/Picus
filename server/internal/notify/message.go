@@ -8,15 +8,21 @@ import (
 	"picus/internal/incidents"
 )
 
-// Message is the content of one notification, stored with its delivery so a retry sends exactly
-// what the first attempt would have, however the incident changed meanwhile.
+// Message is the content stored with a delivery. Threaded email refreshes the cycle at send time.
 type Message struct {
-	Event    string           `json:"event"` // created, resolved, workflow or test
+	Event    string           `json:"event"`
 	Title    string           `json:"title"`
 	Text     string           `json:"text"`     // markdown body
 	Color    string           `json:"color"`    // Feishu card header template
 	Link     string           `json:"link"`     // console address of the incident; empty without a public URL
 	Incident *incidentPayload `json:"incident"` // nil for workflow and test messages
+
+	Object         string    `json:"object,omitempty"`
+	Rule           string    `json:"rule,omitempty"`
+	GroupID        int64     `json:"group_id,omitempty"`
+	Conclusion     string    `json:"conclusion,omitempty"`
+	ConclusionKind string    `json:"conclusion_kind,omitempty"`
+	Digest         []Message `json:"digest,omitempty"`
 }
 
 // incidentPayload is the incident part of the generic webhook body.
@@ -43,10 +49,10 @@ var severityColors = map[string]string{"P1": "red", "P2": "orange", "P3": "yello
 // buildMessage turns the start or end of an alert cycle into a notification.
 func buildMessage(change incidents.Change, loc *time.Location, publicURL string) Message {
 	inc, cycle := change.Incident, change.Cycle
-	msg := Message{Event: "created", Incident: &incidentPayload{
+	msg := Message{Event: "created", Object: inc.Object, Rule: inc.Rule, GroupID: inc.GroupID, Incident: &incidentPayload{
 		ID: inc.ID, Title: inc.Title, Severity: inc.Severity, Status: inc.Status, Service: inc.Service,
 		Description: inc.Description, GroupKey: inc.GroupKey, AlertCount: inc.AlertCount,
-		StartedAt: inc.StartedAt, ResolvedAt: inc.ResolvedAt, Activity: cycle, RelatedFault: inc.RelatedFault,
+		StartedAt: inc.StartedAt, ResolvedAt: inc.ResolvedAt, Activity: cycle, RelatedFault: inc.RelatedFault, RunbookURL: incidents.SafeLink(inc.RunbookURL),
 	}}
 	publicURL = strings.TrimRight(publicURL, "/")
 	if publicURL != "" {
@@ -75,8 +81,7 @@ func buildMessage(change incidents.Change, loc *time.Location, publicURL string)
 	if inc.Description != "" {
 		lines = append(lines, "**描述**："+inc.Description)
 	}
-	if link := incidents.SafeLink(inc.RunbookURL); link != "" {
-		msg.Incident.RunbookURL = link
+	if link := msg.Incident.RunbookURL; link != "" {
 		address := strings.NewReplacer("(", "%28", ")", "%29", "\\", "%5C", "\n", "%0A", "\r", "%0D", " ", "%20").Replace(link)
 		lines = append(lines, "[Runbook]("+address+")")
 	}

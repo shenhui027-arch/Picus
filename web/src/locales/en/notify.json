@@ -5,7 +5,8 @@
     "feishu": "Feishu",
     "wecom": "WeCom",
     "webhook": "Generic webhook",
-    "imbot": "IM bot"
+    "imbot": "IM bot",
+    "email": "Email"
   },
   "event": {
     "created": "Created",
@@ -13,13 +14,17 @@
     "resolved": "Resolved",
     "test": "Test",
     "workflow": "Workflow",
-    "conclusion": "Conclusion"
+    "conclusion": "Conclusion",
+    "updated": "Trigger update",
+    "digest": "Summary"
   },
   "status": {
     "pending": "Pending",
     "retrying": "Retrying",
     "sent": "Sent",
-    "failed": "Failed"
+    "failed": "Failed",
+    "held": "Rate limited",
+    "digested": "In a summary"
   },
   "channels": {
     "add": "Add channel",
@@ -66,7 +71,8 @@
     "secret": {
       "dingtalk": "Signing secret (optional)",
       "feishu": "Signature secret (optional)",
-      "webhook": "Bearer token (optional)"
+      "webhook": "Bearer token (optional)",
+      "email": "SMTP password (optional)"
     },
     "secretKeep": "Already set. Leave empty to keep",
     "clearSecret": "Clear the saved secret",
@@ -110,10 +116,45 @@
     "name_taken": "A notification channel with this name already exists",
     "credentials_lost": "This channel's credentials can't be decrypted with the current secret key. Enter the URL again",
     "not_failed": "Only failed deliveries can be resent",
-    "page_invalid": "Invalid pagination parameters"
+    "page_invalid": "Invalid pagination parameters",
+    "email_host_invalid": "Enter the SMTP server host (no scheme or path)",
+    "email_port_invalid": "The port must be between 1 and 65535",
+    "email_security_invalid": "Encryption must be STARTTLS, SSL/TLS or none",
+    "email_from_invalid": "The sender is not a valid email address",
+    "email_recipients_invalid": "Enter 1 to 50 valid recipient addresses",
+    "email_language_invalid": "The email language is not valid",
+    "email_required": "Fill in the email settings"
   },
   "target": {
     "group": "group",
     "bound": "everyone bound"
+  },
+  "email": {
+    "host": "SMTP server",
+    "port": "Port",
+    "security": "Encryption",
+    "securityOption": {
+      "starttls": "STARTTLS",
+      "tls": "SSL/TLS",
+      "none": "None"
+    },
+    "username": "Username (optional)",
+    "usernameHint": "When the server requires sign-in; usually the sending address",
+    "plainWarning": "Without encryption the username and password travel in clear text. Use it only with a trusted internal server.",
+    "from": "From",
+    "fromHint": "May carry a name, such as Picus <alerts@example.com>",
+    "language": "Email language",
+    "languageOption": {
+      "default": "Platform default",
+      "zh-CN": "简体中文",
+      "zh-TW": "繁體中文",
+      "en": "English"
+    },
+    "recipients": "Recipients",
+    "recipientsHint": "Type an address and press Enter, up to 50; each gets a separate email",
+    "skipVerify": "Skip certificate verification",
+    "skipVerifyWarning": "The server's certificate is not checked, so the connection can be impersonated. Turn it on only for a self-signed certificate you cannot replace.",
+    "recipientCount_one": "{{count}} recipient",
+    "recipientCount_other": "{{count}} recipients"
   }
 }

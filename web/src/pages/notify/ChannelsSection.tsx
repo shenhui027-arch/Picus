@@ -10,11 +10,12 @@ import {
 } from '../../ui';
 import {
   deliveriesPageSize, useChannels, useCreateChannel, useDeleteChannel, useDeliveries, useRetryDelivery, useTestChannel, useUpdateChannel,
-  type Channel, type ChannelKind, type DeliveryStatus,
+  type Channel, type ChannelKind, type DeliveryStatus, type EmailSettings,
 } from './api';
+import { EmailFields, emailReady, emptyEmail } from './EmailFields';
 
-const kinds: ChannelKind[] = ['dingtalk', 'feishu', 'wecom', 'webhook', 'imbot'];
-const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying: 'warn', sent: 'ok', failed: 'bad' };
+const kinds: ChannelKind[] = ['dingtalk', 'feishu', 'wecom', 'webhook', 'imbot', 'email'];
+const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying: 'warn', sent: 'ok', failed: 'bad', held: 'warn', digested: 'neutral' };
 
 /** WeCom and the IM bot have no secret; the other kinds each name it differently. */
 const hasSecret = (kind: ChannelKind): kind is Exclude<ChannelKind, 'wecom' | 'imbot'> => kind !== 'wecom' && kind !== 'imbot';
@@ -101,11 +102,13 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   const [secret, setSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
+  const [email, setEmail] = useState<EmailSettings>(channel?.email ?? emptyEmail);
+  const isEmail = kind === 'email';
   const secretKind = hasSecret(kind) ? kind : null;
   // Undecryptable credentials cannot be kept, so the address (and secret) must be entered again.
   const broken = channel?.credentials_ok === false;
   // A new address does not take the old secret along: it is sent again or dropped.
-  const keepsSecret = !!channel?.has_secret && !broken && !plainUrl.trim();
+  const keepsSecret = !!channel?.has_secret && !broken && (isEmail || !plainUrl.trim());
   const botUrl = botPlatform && botChat ? imbotUrl(botPlatform, botChat) : '';
   // An existing IM bot channel keeps its address unless both selects are set; half a choice is not one.
   const botIncomplete = kind === 'imbot' && (!channel || broken ? !botUrl : !!botPlatform !== !!botChat);
@@ -113,12 +116,31 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const url = kind === 'imbot' ? botUrl : plainUrl;
+    const url = kind === 'imbot' ? botUrl : isEmail ? '' : plainUrl;
     const dropSecret = keepsSecret ? clearSecret : !!channel?.has_secret && !secret;
     const sentSecret = secretKind && !dropSecret ? secret : '';
-    if (channel) update.mutate({ name, url, secret: sentSecret, clear_secret: dropSecret, enabled }, { onSuccess: onDone });
-    else create.mutate({ name, kind, url, secret: sentSecret, enabled }, { onSuccess: onDone });
+    const settings = isEmail ? { email: { ...email, host: email.host.trim(), from: email.from.trim() } } : {};
+    if (channel) update.mutate({ name, url, secret: sentSecret, clear_secret: dropSecret, enabled, ...settings }, { onSuccess: onDone });
+    else create.mutate({ name, kind, url, secret: sentSecret, enabled, ...settings }, { onSuccess: onDone });
   }
+
+  const secretField = secretKind && (
+          <div className={isEmail ? '' : 'sm:col-span-2'}>
+            <Field label={t(`form.secret.${secretKind}`)}>
+              {control => (
+                <Input
+                  {...control} type="password" autoComplete="off" value={secret} disabled={keepsSecret && clearSecret} onChange={event => setSecret(event.target.value)}
+                  placeholder={keepsSecret ? t('form.secretKeep') : ''}
+                />
+              )}
+            </Field>
+            {keepsSecret && (
+              <label className="mt-2 inline-flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={clearSecret} onChange={event => setClearSecret(event.target.checked)} className="accent-accent" />{t('form.clearSecret')}
+              </label>
+            )}
+          </div>
+  );
 
   return (
     <Panel title={channel ? t('form.editTitle', { name: channel.name }) : t('form.addTitle')}>
@@ -132,7 +154,9 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
             </Select>
           )}
         </Field>
-        {kind === 'imbot' ? (
+        {isEmail ? (
+          <EmailFields value={email} onChange={setEmail} password={secretField} />
+        ) : kind === 'imbot' ? (
           <ImbotTarget
             platform={botPlatform} chat={botChat} keep={channel && !broken ? readable(channel.target) ?? channel.target : undefined}
             onPlatform={value => { setBotPlatform(value); setBotChat(''); }} onChat={setBotChat}
@@ -149,30 +173,14 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
             </Field>
           </div>
         )}
-        {secretKind && (
-          <div className="sm:col-span-2">
-            <Field label={t(`form.secret.${secretKind}`)}>
-              {control => (
-                <Input
-                  {...control} type="password" autoComplete="off" value={secret} disabled={keepsSecret && clearSecret} onChange={event => setSecret(event.target.value)}
-                  placeholder={keepsSecret ? t('form.secretKeep') : ''}
-                />
-              )}
-            </Field>
-            {keepsSecret && (
-              <label className="mt-2 inline-flex items-center gap-2 text-[13px]">
-                <input type="checkbox" checked={clearSecret} onChange={event => setClearSecret(event.target.checked)} className="accent-accent" />{t('form.clearSecret')}
-              </label>
-            )}
-          </div>
-        )}
+        {secretKind && !isEmail && secretField}
         <div className="inline-flex items-center gap-2 text-[13px] sm:col-span-2">
           <Switch id={enabledId} checked={enabled} onCheckedChange={setEnabled} />
           <label htmlFor={enabledId}>{t('form.enabled')}</label>
         </div>
         {mutation.isError && <p role="alert" className="text-[13px] text-bad sm:col-span-2">{mutation.error.message}</p>}
         <div className="flex gap-2 sm:col-span-2">
-          <Button type="submit" variant="primary" disabled={mutation.isPending || botIncomplete}>{mutation.isPending ? t('form.saving') : t('form.save')}</Button>
+          <Button type="submit" variant="primary" disabled={mutation.isPending || botIncomplete || (isEmail && !emailReady(email))}>{mutation.isPending ? t('form.saving') : t('form.save')}</Button>
           <Button onClick={onDone}>{t('form.cancel')}</Button>
         </div>
       </form>
@@ -198,7 +206,10 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
     <Tr>
       <Td className={`${td} whitespace-nowrap font-semibold`}>{channel.name}</Td>
       <Td className={`${td} whitespace-nowrap`}>{t(`kind.${channel.kind}`)}</Td>
-      <Td className={imbotText ? `${td} text-[13px]` : `${td} break-all font-mono text-xs leading-5 text-fg`}>{imbotText ?? channel.target}</Td>
+      <Td className={imbotText ? `${td} text-[13px]` : `${td} break-all font-mono text-xs leading-5 text-fg`}>
+        {imbotText ?? channel.target}
+        {channel.email && <span className="mt-0.5 block font-sans text-xs text-muted">{t('email.recipientCount', { count: channel.email.recipients.length })}</span>}
+      </Td>
       <Td className={td}>
         {channel.credentials_ok ? (
           <StatusPill tone={channel.enabled ? 'ok' : 'neutral'}>{channel.enabled ? t('channels.enabled') : t('channels.disabled')}</StatusPill>
@@ -289,7 +300,10 @@ function DeliveriesPanel() {
               {deliveries.data.items.map(delivery => (
                 <Tr key={delivery.id}>
                   <Td className={`${td} whitespace-nowrap`}>{formatTime(delivery.created_at, timezone)}</Td>
-                  <Td className={td}>{delivery.channel_name}</Td>
+                  <Td className={td}>
+                    {delivery.channel_name}
+                    {delivery.recipient && <span className="block font-mono text-xs text-muted">{delivery.recipient}</span>}
+                  </Td>
                   <Td className={td}>{t(`event.${delivery.event}`)}</Td>
                   <Td className={td}>
                     {delivery.incident_id === null ? <span className="text-dim">—</span> : <Link to={`/incidents/${delivery.incident_id}`} className="motion-fast text-accent-fg transition-colors hover:underline">#{delivery.incident_id}</Link>}

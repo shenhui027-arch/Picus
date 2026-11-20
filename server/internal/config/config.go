@@ -250,7 +250,8 @@ type Notifications struct {
 	// Mode is NotifyFull (Picus sends every alert card; Alertmanager routes only to Picus) or
 	// NotifyConclusionsOnly (Alertmanager keeps notifying people itself; Picus sends only the
 	// conclusions of its investigations).
-	Mode string `yaml:"mode"`
+	Mode  string             `yaml:"mode"`
+	Email EmailNotifications `yaml:"email"`
 }
 
 // The notification modes (notifications.mode).
@@ -457,7 +458,7 @@ func Defaults() Config {
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
-		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute, Mode: NotifyFull},
+		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute, Mode: NotifyFull, Email: defaultEmailNotifications()},
 		Alerting:      defaultAlerting(),
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
@@ -623,6 +624,7 @@ func (c *Config) finish() error {
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	c.Catalog.check(bad)
 	c.Alerting.check(bad)
+	c.Notifications.Email.check(bad)
 	if !path.IsAbs(c.Skills.BuiltinDir) {
 		bad("skills.builtin_dir 应为非空的绝对路径：%q", c.Skills.BuiltinDir)
 	}

@@ -98,6 +98,12 @@ notifications:
   # 全部由 Picus 发，一个告警一张卡。conclusions_only：保留 Alertmanager 原有的通知渠道，Picus 不再发告警卡片，
   # 只在调查完成后发结论。两种模式下 Alertmanager 的路由写法见部署文档。
   mode: full
+  # 邮件防骚扰。一个告警的一轮是一个邮件线程：首封、调查结论、已修复立即发；之后的再次触发在窗口内合并成一封回复。
+  email:
+    # 同一线程「触发次数」更新最多多久发一封。
+    update_window: 10m
+    # 单个收件人每小时最多收几封，超出的合并成一封汇总邮件，等额度恢复时发出。
+    per_recipient_hourly: 20
 
 alerting:
   # Picus 自己检测出的告警（主机安全、异常重启）推给 Alertmanager，经同一个 webhook 回到 Picus，
