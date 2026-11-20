@@ -286,8 +286,7 @@ func (m *Module) addTraceHandoffs(ctx context.Context, services []telemetry.Serv
 		if err == nil {
 			m.handoffs.record(service, children, now())
 		} else if telemetry.Overloaded(err) {
-			overloadedService = service
-			break // an overloaded store gets no further search this round
+			overloadedService = service // the others due this round still run: at most handoffsPerRound searches
 		}
 	}
 	// A success resets the step, but any overload this round still pauses the next round.
