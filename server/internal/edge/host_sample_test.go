@@ -48,7 +48,8 @@ func TestHostSamples(t *testing.T) {
 	for _, dir := range dirs {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			h := sampleHost(t, dir)
-			got, _ := json.MarshalIndent(hostSampleResult{Host: h, Journal: h.Journal()}, "", "  ")
+			journal := h.RefreshJournal(context.Background())
+			got, _ := json.MarshalIndent(hostSampleResult{Host: h, Journal: journal}, "", "  ")
 			got = append(got, '\n')
 			want := filepath.Join(dir, "expected.json")
 			if *updateHostSamples {

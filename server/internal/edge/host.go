@@ -46,7 +46,6 @@ type Host struct {
 
 	mu        sync.Mutex
 	container ContainerInfo
-	journal   JournalInfo
 }
 
 type InitInfo struct {
@@ -202,10 +201,9 @@ func probeHost(ctx context.Context, cfg HostConfig, env hostEnv) *Host {
 			}
 		}
 	}
-	// Sample roots exercise the journal and PTY probes alongside static capabilities.
+	// Sample roots exercise the PTY probe alongside static capabilities.
 	if env.root != "" {
 		h.RefreshPTY(cfg.Terminal)
-		h.RefreshJournal(ctx)
 	}
 	return h
 }
@@ -258,22 +256,12 @@ func (h *Host) Container() ContainerInfo {
 	return h.container
 }
 
-// Journal is the restart observer's journal state as of the last RefreshJournal.
-func (h *Host) Journal() JournalInfo {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.journal
-}
-
-// RefreshJournal probes journal access independently of ctx and records it while ctx is active.
+// RefreshJournal probes journal access independently of ctx; a probe that ends after ctx is done reports nothing.
 func (h *Host) RefreshJournal(ctx context.Context) JournalInfo {
 	info := h.systemdObserver()
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if ctx.Err() != nil {
 		return JournalInfo{}
 	}
-	h.journal = info
 	return info
 }
 
