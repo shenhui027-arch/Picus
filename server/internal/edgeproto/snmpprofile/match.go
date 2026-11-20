@@ -13,17 +13,35 @@ import (
 // profile list; it is safe for concurrent use.
 type Matcher struct {
 	profiles []edgeproto.SNMPProfile
-	oids     [][][]string // per profile, the OID prefixes split into arcs
+	oids     [][]oidPrefix
 	words    []*regexp.Regexp
+}
+
+type oidPrefix struct {
+	value string
+	arcs  []string
+}
+
+type matchCandidate struct {
+	index, oidLength int
+	oidPrefix        string
+	keyword          []int
+}
+
+// Candidate identifies a matched profile and the original features that matched.
+type Candidate struct {
+	Index        int
+	OIDPrefix    string
+	DescrKeyword string
 }
 
 func NewMatcher(profiles []edgeproto.SNMPProfile) *Matcher {
 	m := &Matcher{profiles: profiles}
 	for _, p := range profiles {
-		var prefixes [][]string
+		var prefixes []oidPrefix
 		for _, o := range p.Match.SysObjectID {
 			if arcs := splitOID(o); len(arcs) > 0 {
-				prefixes = append(prefixes, arcs)
+				prefixes = append(prefixes, oidPrefix{value: o, arcs: arcs})
 			}
 		}
 		m.oids = append(m.oids, prefixes)
@@ -42,41 +60,58 @@ func NewMatcher(profiles []edgeproto.SNMPProfile) *Matcher {
 //  4. the earlier its keyword appears in sysDescr (none counts last): vendors lead their descriptions;
 //  5. the name.
 func (m *Matcher) Select(sysObjectID, sysDescr string) int {
-	device := splitOID(sysObjectID)
-	type candidate struct {
-		index, oid, at int
-	}
-	var found []candidate
-	for i := range m.profiles {
-		c := candidate{index: i, at: -1}
-		for _, prefix := range m.oids[i] {
-			if len(prefix) <= len(device) && slices.Equal(prefix, device[:len(prefix)]) {
-				c.oid = max(c.oid, len(prefix))
-			}
-		}
-		if re := m.words[i]; re != nil {
-			if loc := re.FindStringIndex(sysDescr); loc != nil {
-				c.at = loc[0]
-			}
-		}
-		if c.oid > 0 || c.at >= 0 {
-			found = append(found, c)
-		}
-	}
+	found := m.matching(sysObjectID, sysDescr)
 	if len(found) == 0 {
 		return -1
 	}
-	best := slices.MinFunc(found, func(a, b candidate) int {
-		pa, pb := m.profiles[a.index], m.profiles[b.index]
-		return cmp.Or(
-			compareBool(pa.Host, pb.Host),
-			cmp.Compare(pb.Depth, pa.Depth),
-			cmp.Compare(b.oid, a.oid),
-			compareAt(a.at, b.at),
-			strings.Compare(pa.Name, pb.Name),
-		)
-	})
-	return best.index
+	return slices.MinFunc(found, m.compare).index
+}
+
+// Candidates returns every match in Select's order, with the features that matched.
+func (m *Matcher) Candidates(sysObjectID, sysDescr string) []Candidate {
+	found := m.matching(sysObjectID, sysDescr)
+	slices.SortStableFunc(found, m.compare)
+	out := make([]Candidate, 0, len(found))
+	for _, c := range found {
+		item := Candidate{Index: c.index, OIDPrefix: c.oidPrefix}
+		if c.keyword != nil {
+			item.DescrKeyword = OriginalKeyword(m.profiles[c.index].Match.SysDescr, sysDescr[c.keyword[0]:c.keyword[1]])
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (m *Matcher) matching(sysObjectID, sysDescr string) []matchCandidate {
+	device := splitOID(sysObjectID)
+	var found []matchCandidate
+	for i := range m.profiles {
+		c := matchCandidate{index: i}
+		for _, prefix := range m.oids[i] {
+			n := len(prefix.arcs)
+			if n > c.oidLength && n <= len(device) && slices.Equal(prefix.arcs, device[:n]) {
+				c.oidLength, c.oidPrefix = n, prefix.value
+			}
+		}
+		if re := m.words[i]; re != nil {
+			c.keyword = re.FindStringIndex(sysDescr)
+		}
+		if c.oidLength > 0 || c.keyword != nil {
+			found = append(found, c)
+		}
+	}
+	return found
+}
+
+func (m *Matcher) compare(a, b matchCandidate) int {
+	pa, pb := m.profiles[a.index], m.profiles[b.index]
+	return cmp.Or(
+		compareBool(pa.Host, pb.Host),
+		cmp.Compare(pb.Depth, pa.Depth),
+		cmp.Compare(b.oidLength, a.oidLength),
+		compareAt(a.keyword, b.keyword),
+		strings.Compare(pa.Name, pb.Name),
+	)
 }
 
 // compareBool orders false before true.
@@ -90,17 +125,17 @@ func compareBool(a, b bool) int {
 	return 1
 }
 
-// compareAt orders keyword positions ascending, with "no keyword" (-1) last.
-func compareAt(a, b int) int {
+// compareAt orders keyword positions ascending, with unmatched keywords last.
+func compareAt(a, b []int) int {
 	switch {
-	case a == b:
+	case a == nil && b == nil:
 		return 0
-	case a < 0:
+	case a == nil:
 		return 1
-	case b < 0:
+	case b == nil:
 		return -1
 	}
-	return cmp.Compare(a, b)
+	return cmp.Compare(a[0], b[0])
 }
 
 func splitOID(s string) []string {
@@ -124,4 +159,16 @@ func Keywords(words []string) *regexp.Regexp {
 		return nil
 	}
 	return regexp.MustCompile(`(?i)\b(?:` + strings.Join(quoted, "|") + `)\b`)
+}
+
+// OriginalKeyword recovers the catalog spelling for a substring matched by Keywords.
+func OriginalKeyword(words []string, match string) string {
+	if match != "" {
+		for _, word := range words {
+			if strings.EqualFold(strings.TrimSpace(word), match) {
+				return word
+			}
+		}
+	}
+	return ""
 }

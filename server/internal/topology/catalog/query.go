@@ -129,38 +129,49 @@ func (c *Catalog) addImages(features []string, family, subtype string) {
 }
 
 func (p *processIndex) add(m Match, family, subtype string) {
-	addExact := func(entry processMatch) {
-		if !slices.Contains(p.exact[entry.name], entry) {
+	processRules(m, func(_, _ string, entry processMatch, prefix bool) {
+		entry.family, entry.subtype = family, subtype
+		if prefix {
+			if !slices.Contains(p.prefixes, entry) {
+				p.prefixes = append(p.prefixes, entry)
+			}
+		} else if !slices.Contains(p.exact[entry.name], entry) {
 			p.exact[entry.name] = append(p.exact[entry.name], entry)
 		}
-	}
+	})
+}
+
+func processRules(m Match, yield func(field, value string, rule processMatch, prefix bool)) {
 	for _, value := range m.MainClass {
-		addExact(processMatch{name: strings.ToLower(value), family: family, subtype: subtype})
+		yield("main_class", value, processMatch{name: strings.ToLower(value)}, false)
 	}
 	for _, group := range []struct {
+		field        string
 		values       []string
 		weak, suffix bool
-	}{{m.Process, false, false}, {m.WeakProcess, true, false}, {m.ProcessWithSuffix, false, true}} {
+	}{
+		{"process", m.Process, false, false},
+		{"weak_process", m.WeakProcess, true, false},
+		{"process_with_suffix", m.ProcessWithSuffix, false, true},
+	} {
 		for _, value := range group.values {
 			name, prefix := strings.ToLower(value), false
 			if !group.suffix {
 				name, prefix = strings.CutSuffix(name, "*")
 			}
-			entry := processMatch{name: name, family: family, subtype: subtype, weak: group.weak}
+			entry := processMatch{name: name, weak: group.weak}
 			if !prefix {
-				addExact(entry)
+				yield(group.field, value, entry, false)
 			}
 			if prefix || group.suffix {
 				rule := entry
 				rule.suffix = group.suffix
 				rule.weak = group.weak || group.suffix
-				if !slices.Contains(p.prefixes, rule) {
-					p.prefixes = append(p.prefixes, rule)
-				}
+				yield(group.field, value, rule, true)
 			}
 			if len(name) > commLimit {
 				entry.name = name[:commLimit]
-				addExact(entry)
+				yield(group.field, value, entry, false)
 			}
 		}
 	}
@@ -198,11 +209,16 @@ func (c *Catalog) ProcessFamily(process string, ownSuffix func(string) bool) (fa
 		return family, false
 	}
 	for _, rule := range c.familyProcesses.prefixes {
-		if tail, ok := strings.CutPrefix(process, rule.name); ok && (!rule.suffix || (ownSuffix != nil && ownSuffix(tail))) {
+		if rule.matchesPrefix(process, ownSuffix) {
 			return rule.family, !rule.weak
 		}
 	}
 	return "", false
+}
+
+func (rule processMatch) matchesPrefix(process string, ownSuffix func(string) bool) bool {
+	tail, ok := strings.CutPrefix(process, rule.name)
+	return ok && (!rule.suffix || (ownSuffix != nil && ownSuffix(tail)))
 }
 
 // ProcessRole applies explicit process evidence and resolves binaries shared by several roles.
@@ -253,19 +269,7 @@ func (c *Catalog) Image(repository, fullRepository, name, tag string) (family, s
 		return "", ""
 	}
 	for _, rule := range c.images {
-		feature := rule.feature
-		value := name
-		if first, _, hasPath := strings.Cut(feature, "/"); hasPath {
-			value = repository
-			if strings.ContainsAny(first, ".:") || first == "localhost" {
-				value = fullRepository
-			}
-		}
-		if strings.Contains(feature[strings.LastIndexByte(feature, '/')+1:], ":") {
-			value += ":" + tag
-		}
-		prefix, wildcard := strings.CutSuffix(feature, "*")
-		if value == feature || (wildcard && strings.HasPrefix(value, prefix)) {
+		if matchesImage(rule.feature, repository, fullRepository, name, tag) {
 			if rule.subtype != rule.family {
 				return rule.family, rule.subtype
 			}
@@ -275,6 +279,21 @@ func (c *Catalog) Image(repository, fullRepository, name, tag string) (family, s
 		}
 	}
 	return family, ""
+}
+
+func matchesImage(feature, repository, fullRepository, name, tag string) bool {
+	value := name
+	if first, _, hasPath := strings.Cut(feature, "/"); hasPath {
+		value = repository
+		if strings.ContainsAny(first, ".:") || first == "localhost" {
+			value = fullRepository
+		}
+	}
+	if strings.Contains(feature[strings.LastIndexByte(feature, '/')+1:], ":") {
+		value += ":" + tag
+	}
+	prefix, wildcard := strings.CutSuffix(feature, "*")
+	return value == feature || (wildcard && strings.HasPrefix(value, prefix))
 }
 
 // ComponentFamily resolves the entire name of a declared family or its alias.
@@ -368,6 +387,14 @@ func (c *Catalog) RoleFamily(subtype string) string {
 	return subtype
 }
 
+// RoleDetails reports the declared role name and whether its family declares roles.
+func (c *Catalog) RoleDetails(subtype string) (name string, hasRoles bool) {
+	if role, ok := c.byRole[subtype]; ok {
+		return role.role.Role, true
+	}
+	return "", len(c.byFamily[subtype].Roles) > 0
+}
+
 func (r Role) Label() string {
 	if r.Display != "" {
 		return r.Display
@@ -423,6 +450,23 @@ func (c *Catalog) RoleWord(word string) bool { return slices.Contains(c.words.Ro
 
 func (c *Catalog) CollectorWordSuffix(word string) bool {
 	return c.words.CollectorWordSuffix != "" && strings.HasSuffix(word, c.words.CollectorWordSuffix)
+}
+
+// OwnTail recognizes a version, instance number or role suffix on a middleware executable.
+func (c *Catalog) OwnTail(rest string) bool {
+	words := SplitWords(rest)
+	if len(words) == 0 {
+		return strings.Trim(rest, "-_.@:0123456789") == ""
+	}
+	if !c.RoleWord(words[0]) && strings.Trim(words[0], "0123456789") != "" {
+		return false
+	}
+	for _, w := range words {
+		if c.ToolWord(w) || c.CollectorWord(w) || c.CollectorWordSuffix(w) {
+			return false
+		}
+	}
+	return true
 }
 
 // CollectorProduct identifies a product without relying on a listening socket.

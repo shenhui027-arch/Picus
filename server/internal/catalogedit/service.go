@@ -66,21 +66,33 @@ func checkRollbackLayer(layer string) error {
 	return nil
 }
 
+func catalogField(err error) (catalog.FieldError, bool) {
+	var field catalog.FieldError
+	if errors.As(err, &field) {
+		return field, true
+	}
+	var pointer *catalog.FieldError
+	if errors.As(err, &pointer) && pointer != nil {
+		return *pointer, true
+	}
+	return field, false
+}
+
 func issuesAt(root string, issues catalog.Errors) []Issue {
 	out := make([]Issue, 0, len(issues))
 	for _, err := range issues {
-		var field catalog.FieldError
-		if errors.As(err, &field) {
-			if field.File != "" {
-				if rel, err := filepath.Rel(root, field.File); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-					field.File = rel
-				}
-				field.File = filepath.ToSlash(field.File)
-			}
-			out = append(out, Issue{File: field.File, Path: field.Path, Message: field.Message})
-		} else {
+		field, ok := catalogField(err)
+		if !ok {
 			out = append(out, Issue{Message: err.Error()})
+			continue
 		}
+		if field.File != "" {
+			if rel, err := filepath.Rel(root, field.File); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				field.File = rel
+			}
+			field.File = filepath.ToSlash(field.File)
+		}
+		out = append(out, Issue{File: field.File, Path: field.Path, Message: field.Message})
 	}
 	return out
 }

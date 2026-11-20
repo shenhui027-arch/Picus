@@ -33,7 +33,7 @@ func TestBuiltinCatalogSamples(t *testing.T) {
 		case wantRole == "" && s.Expect != "":
 			wantRole = RoleMiddleware
 		}
-		got := recognizeProcess(process, s.Image, s.Ports)
+		got := recognizeProcess(catalog.Active(), process, s.Image, s.Ports)
 		if got.Role != wantRole || got.Subtype != s.Expect || got.Monitors != s.ExpectMonitors {
 			return errors.Join(infraErr, fmt.Errorf("%+v: got %+v, want role %q subtype %q monitors %q",
 				s, got, wantRole, s.Expect, s.ExpectMonitors))

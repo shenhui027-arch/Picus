@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"picus/internal/edgeproto"
+	"picus/internal/topology/catalog"
 )
 
 // Conn is one outbound connection as FromConnections reads it. The fields after Count come from
@@ -190,7 +191,7 @@ func FromConnections(hosts []HostLinks) Observation {
 		for _, l := range observedListeners(h.Seen, containers) {
 			pid := l.Container + "/" + strconv.FormatInt(int64(l.PID), 10)
 			container := containers[l.Container]
-			rec, _ := declaredComponent(container.Labels)
+			rec, _ := declaredComponent(catalog.Active(), container.Labels)
 			if rec.Role == "" {
 				rec = RecognizeListener(ListenerSignals{Process: l.Process, Port: int(l.Port), Image: container.Image})
 			}

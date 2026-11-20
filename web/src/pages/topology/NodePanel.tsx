@@ -5,19 +5,20 @@ import type { TFunction } from 'i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
-import { X } from 'lucide-react';
+import { Plus, ScanSearch, X } from 'lucide-react';
 import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, toast } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
-import { useCatalog } from './catalog';
+import { catalogEntry, useCatalog } from './catalog';
 import { ComponentPack } from './ComponentPack';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { goneState, impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
 import { AddRelationButton, DeleteManualRelation, ManualPin } from './ManualRelation';
 import { quietTraffic } from './marks';
+import { familyFromProcess, looksLikeMainClass, openComponents, openProfiles } from './rules/api';
 
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
@@ -182,13 +183,21 @@ function ContainerFacts({ attrs }: { attrs: Record<string, unknown> }) {
 const numbers = (value: unknown): number[] => (Array.isArray(value) ? value.filter((v): v is number => typeof v === 'number') : []);
 
 /** A middleware instance's own ports, each with what it serves when the catalog knows, and what recognized it. */
-function InstanceFacts({ attrs }: { attrs: Record<string, unknown> }) {
-  const { t } = useTranslation('topology');
+function InstanceFacts({ attrs, subtype }: { attrs: Record<string, unknown>; subtype: string }) {
+  const { t } = useTranslation(['topology', 'topoRules']);
   const own = numbers(attrs.container_ports);
   const ports = own.length > 0 ? own : numbers(attrs.listen_ports);
   const uses = attrs.port_uses && typeof attrs.port_uses === 'object' ? (attrs.port_uses as Record<string, unknown>) : {};
   const identity = typeof attrs.identity === 'string' ? attrs.identity : '';
   if (ports.length === 0 && !identity) return null;
+  const family = catalogEntry(subtype)?.family.family ?? subtype;
+  const process = typeof attrs.process === 'string' ? attrs.process : '';
+  const image = typeof attrs.image === 'string' ? attrs.image : '';
+  // Discovery reports a JVM by its main class or jar in place of the process name.
+  const why = () => openComponents({
+    family,
+    probe: { ...(looksLikeMainClass(process) ? { main_class: process } : { process }), image, ports: own.length > 0 ? own : ports },
+  });
   const facts: [string, string][] = [
     [t('instance.ports'), ports.map(port => (typeof uses[port] === 'string' ? `${port} ${uses[port] as string}` : String(port))).join(' · ')],
     [t('instance.identity'), identity ? codeText('identity', identity) : ''],
@@ -203,15 +212,32 @@ function InstanceFacts({ attrs }: { attrs: Record<string, unknown> }) {
           </div>
         ))}
       </dl>
+      <button type="button" onClick={why} className="motion-fast inline-flex items-center gap-1 self-start rounded text-xs text-accent-fg transition-colors hover:underline">
+        <ScanSearch size={13} aria-hidden />{t('topoRules:node.why')}
+      </button>
     </div>
   );
 }
 
-type UnrecognizedAttr = { process?: string; ports?: number[]; container?: string };
+type UnrecognizedAttr = { process?: string; ports?: number[]; container?: string; image?: string };
 
 /** Long-running listeners on a host that no component definition recognizes: candidates for catalog.d. */
-function UnrecognizedListeners({ attrs }: { attrs: Record<string, unknown> }) {
-  const { t } = useTranslation('topology');
+function UnrecognizedListeners({ attrs, canOperate }: { attrs: Record<string, unknown>; canOperate: boolean }) {
+  const { t } = useTranslation(['topology', 'topoRules']);
+  // A rule for it, prefilled from what the socket said: its name, ports, and image when in a container.
+  const create = (l: UnrecognizedAttr) => {
+    const process = l.process ?? '';
+    const javaMain = looksLikeMainClass(process);
+    const ports = numbers(l.ports);
+    openComponents({
+      create: {
+        family: familyFromProcess(process), display: '',
+        match: javaMain ? { main_class: [process] } : { process: [process] },
+        ports: ports.map(port => ({ port, use: '' })),
+      },
+      probe: { ...(javaMain ? { main_class: process } : { process }), image: l.image ?? '', ports },
+    });
+  };
   const list = Array.isArray(attrs.unrecognized_listeners) ? (attrs.unrecognized_listeners as UnrecognizedAttr[]) : [];
   const dropped = typeof attrs.unrecognized_dropped === 'number' ? attrs.unrecognized_dropped : 0;
   if (list.length === 0) return null;
@@ -220,10 +246,16 @@ function UnrecognizedListeners({ attrs }: { attrs: Record<string, unknown> }) {
       <h3 className={heading}>{t('unrecognized.title')}<span className="font-normal tabular-nums text-muted">{list.length + dropped}</span></h3>
       <ul className="flex flex-col gap-0.5 text-[13px] leading-5">
         {list.map(l => (
-          <li key={`${l.container ?? ''}/${l.process ?? ''}/${(l.ports ?? []).join(',')}`} className="flex min-w-0 items-baseline gap-2">
+          <li key={`${l.container ?? ''}/${l.process ?? ''}/${(l.ports ?? []).join(',')}`} className="group flex min-w-0 items-baseline gap-2">
             <span className="min-w-0 truncate font-mono text-xs" title={l.process}>{l.process}</span>
             <span className="shrink-0 font-mono text-xs tabular-nums text-muted">{numbers(l.ports).join(' · ')}</span>
             {l.container && <span className="min-w-0 truncate text-xs text-dim" title={l.container}>{l.container.slice(0, 12)}</span>}
+            {canOperate && (
+              <button type="button" onClick={() => create(l)} aria-label={t('topoRules:node.createFor', { process: l.process })}
+                className="motion-fast ml-auto inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-xs text-accent-fg opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100">
+                <Plus size={12} aria-hidden />{t('topoRules:node.createShort')}
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -255,7 +287,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
   const container = typeof node.attrs?.container_name === 'string' ? node.attrs.container_name : containerId.slice(0, 12);
   // The SNMP vendor profile that classified a device: what a catalog.d override would extend.
   const profile = typeof node.attrs?.snmp_profile === 'string' ? node.attrs.snmp_profile : '';
-  const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', container ? t('panel.inContainer', { name: container }) : '', address, profile ? t('panel.snmpProfile', { name: profile }) : ''].filter(Boolean).join(' · ');
+  const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', container ? t('panel.inContainer', { name: container }) : '', address].filter(Boolean).join(' · ');
+  // The profile that classified a device opens in its editor, with this device's system group to try.
+  const openProfile = () => openProfiles({ profile, probe: { sys_object_id: attr('sys_object_id'), sys_descr: attr('description') } });
   const summary = detail.summary ?? [];
   const deletable = canOperate && (node.manual || node.stale || node.discovered);
   const desired = typeof node.attrs?.desired === 'number' ? node.attrs.desired : null;
@@ -291,7 +325,15 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
           <h2 className="min-w-0 flex-1 break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
           <AskAssistant subject={subject} />
         </div>
-        <p className="text-[13px] leading-5 text-muted">{line}</p>
+        <p className="text-[13px] leading-5 text-muted">
+          {line}
+          {profile && (
+            <>
+              {line && ' · '}
+              <button type="button" onClick={openProfile} className="motion-fast rounded text-accent-fg transition-colors hover:underline">{t('panel.snmpProfile', { name: profile })}</button>
+            </>
+          )}
+        </p>
         {node.kind === 'host' && onScopeHost && (
           <span>
             <Button size="sm" onClick={() => onScopeHost(scopedHost === node.id ? null : node.id)}>{t(scopedHost === node.id ? 'host.all' : 'host.only')}</Button>
@@ -323,10 +365,10 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         </div>
       )}
 
-      {node.kind === 'middleware' && node.attrs && <InstanceFacts attrs={node.attrs} />}
+      {node.kind === 'middleware' && node.attrs && <InstanceFacts attrs={node.attrs} subtype={node.subtype ?? ''} />}
       {node.kind === 'middleware' && node.subtype && <ComponentPack subtype={node.subtype} labels={detail.links.metric_labels} ambiguous={detail.links.metric_labels_ambiguous} subject={subject} />}
 
-      {node.kind === 'host' && node.attrs && <UnrecognizedListeners attrs={node.attrs} />}
+      {node.kind === 'host' && node.attrs && <UnrecognizedListeners attrs={node.attrs} canOperate={canOperate} />}
 
       <div className={section}>
         <h3 className={heading}>{t('panel.impact')}<InfoTip side="left">{t('help.impact')}</InfoTip></h3>

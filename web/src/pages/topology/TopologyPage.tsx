@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
+import { ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
@@ -11,6 +12,9 @@ import { TopologyCanvas } from './Canvas';
 import { codeText, formatAge, siteTime, warningDetail } from './format';
 import { goneState, kindLayer, layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
+import { openComponents } from './rules/api';
+import { ComponentsDrawer } from './rules/ComponentsDrawer';
+import { ProfilesDrawer } from './rules/VendorProfiles';
 import { DiscoveryOverview, NodePanel } from './NodePanel';
 import { OfflinePanel } from './OfflinePanel';
 import { RestartMarks } from '../restarts/RestartMark';
@@ -76,7 +80,7 @@ function FilterSwitch({ label, checked, onChange, title }: { label: string; chec
  * ?node=<selected node id>.
  */
 export function TopologyPage() {
-  const { t } = useTranslation(['topology', 'telemetry']);
+  const { t } = useTranslation(['topology', 'telemetry', 'topoRules']);
   const [params, setParams] = useSearchParams();
   const me = useMe();
   const timezone = useTimezone();
@@ -350,6 +354,7 @@ export function TopologyPage() {
                   {canOperate && <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>}
                 </span>
               )}
+              <Button onClick={() => openComponents()}><ScanSearch size={15} aria-hidden />{t('topoRules:entry')}</Button>
               {canOperate && <Button variant="primary" onClick={() => setCreating(true)}>{t('page.newNode')}</Button>}
             </>
           }
@@ -492,6 +497,8 @@ export function TopologyPage() {
         <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} candidates={data?.nodes ?? noNodes} onSelect={select} onLocate={locateNode} onScopeHost={mode === 'infra' ? scopeHost : undefined} scopedHost={hostScope} />
       </div>
 
+      <ComponentsDrawer />
+      <ProfilesDrawer />
       <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => locateNode(node.id, { kind: node.kind })} />
       <OfflinePanel open={offlineOpen} onClose={() => setOfflineOpen(false)} canOperate={canOperate} defaultTab={waiting === 0 && knownOffline > 0 ? 'known_offline' : 'disconnected'} onSelect={locateNode} />
     </div>

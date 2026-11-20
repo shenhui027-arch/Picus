@@ -201,9 +201,9 @@ const (
 	AttrRole      = "role"
 	AttrMonitors  = "monitors"
 	AttrCandidate = "candidate"
-	AttrProcess   = "process" // name of a process endpoint found through its connections
+	AttrProcess   = "process" // observed process name on a process endpoint or middleware instance
 
-	AttrUnrecognizedListeners = "unrecognized_listeners" // up to 50 process, ports and container records
+	AttrUnrecognizedListeners = "unrecognized_listeners" // up to 50 process, ports, container and optional image records
 	AttrUnrecognizedDropped   = "unrecognized_dropped"   // additional process groups omitted
 
 	AttrListenersMissing   = "listeners_missing"   // bool: this observation could not read the listening sockets
@@ -212,8 +212,11 @@ const (
 	// On a host running an Edge: {"state": Containers*, then "count" and "dropped" when collected,
 	// "reason" and "detail" otherwise}.
 	AttrContainers = "containers"
+
+	// AttrImage is the runtime image on a container or a middleware instance inside it.
+	AttrImage = "image"
+
 	// On a container, as its runtime reports them.
-	AttrImage             = "image"
 	AttrContainerState    = "state"      // running, created, exited, paused, restarting, dead, unknown
 	AttrRuntime           = "runtime"    // docker, podman, containerd, cri-o, ...
 	AttrStartedAt         = "started_at" // RFC 3339; absent when the container never started or the runtime did not say

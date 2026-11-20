@@ -169,7 +169,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 	for i := range groups {
 		g := &groups[i]
 		container := containers[g.sockets[0].Container]
-		rec, unknownRole := declaredComponent(container.Labels)
+		rec, unknownRole := declaredComponent(c, container.Labels)
 		if unknownRole {
 			b.note("component_label_unknown", map[string]any{
 				"component": strings.TrimSpace(container.Labels["picus.component"]),
@@ -177,7 +177,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			})
 		}
 		if rec.Role == "" {
-			rec = recognizeProcess(g.process, container.Image, g.ports)
+			rec = recognizeProcess(c, g.process, container.Image, g.ports)
 		}
 		g.rec = rec
 		for _, l := range g.sockets {
@@ -228,9 +228,13 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 		if (g.rec.Role == "" || g.rec.Role == RoleUnidentified) && g.process != "" &&
 			!InfrastructureProcess(g.process) && normProcess(g.process) != "picus-edge" &&
 			slices.ContainsFunc(g.ports, func(p int) bool { return p < EphemeralPortFloor }) {
-			unrecognized = append(unrecognized, map[string]any{
+			item := map[string]any{
 				"process": g.process, "ports": g.ports, "container": container,
-			})
+			}
+			if image := containers[container].Image; image != "" {
+				item["image"] = image
+			}
+			unrecognized = append(unrecognized, item)
 		}
 		for _, l := range g.visible {
 			ls = append(ls, recognized{Listener: l, rec: g.rec})
@@ -449,6 +453,10 @@ func listenerMiddleware(b *builder, self *Node, host, key string, multiple bool,
 		AttrPort: int(main.Port), AttrScope: scope, AttrPortUses: uses, AttrAddress: addr, AttrListenPorts: ports,
 		AttrContainerID: main.Container, AttrContainerName: container.Name, AttrContainerPorts: containerPorts,
 		AttrNamespace: container.Namespace, AttrPod: container.Pod,
+		AttrProcess: g.process,
+	}
+	if container.Image != "" {
+		attrs[AttrImage] = container.Image
 	}
 	ref := "mw:" + key
 	b.node(Node{Ref: ref, Kind: KindMiddleware, Key: key, Owner: self.Ref,

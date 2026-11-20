@@ -11,6 +11,11 @@ const byIconKey: Record<string, LucideIcon> = {
   search: Search, storage: HardDrive, workflow: Workflow, monitoring: Activity, sentinel: ShieldCheck,
 };
 
+/** The icon of a catalog icon key; the generic mark for one the console does not know. */
+export function iconForKey(key: string | undefined): LucideIcon {
+  return (key ? byIconKey[key] : undefined) ?? Hexagon;
+}
+
 /** Subtypes that are no component of the catalog: device classes, and what a trace or the server itself calls a peer. */
 const bySubtype: Record<string, LucideIcon> = {
   switch: Router, router: Router, 'l3-switch': Router, firewall: ShieldCheck, ap: Router,

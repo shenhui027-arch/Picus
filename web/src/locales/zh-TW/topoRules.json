@@ -1,0 +1,352 @@
+{
+  "entry": "元件識別",
+  "title": "元件識別",
+  "retry": "重試",
+  "locked": "來自系統預設或伺服器檔案，不能在介面中刪除",
+  "list": {
+    "search": "搜尋元件",
+    "new": "新建元件",
+    "newShort": "新建",
+    "empty": "沒有匹配的元件",
+    "back": "返回列表",
+    "count_one": "{{count}} 個元件",
+    "count_other": "{{count}} 個元件",
+    "roles_one": "{{count}} 個角色",
+    "roles_other": "{{count}} 個角色"
+  },
+  "kind": {
+    "middleware": "中介軟體",
+    "collector": "採集器",
+    "tool": "工具",
+    "infra_daemon": "主機守護程序",
+    "unknown": "其他"
+  },
+  "icon": {
+    "pick": "圖示：{{icon}}，點選更換",
+    "database": "資料庫",
+    "cache": "快取",
+    "document-db": "文件庫",
+    "queue": "訊息佇列",
+    "coordination": "協調服務",
+    "proxy": "代理",
+    "search": "搜尋",
+    "storage": "儲存",
+    "workflow": "工作流",
+    "monitoring": "監控",
+    "sentinel": "哨兵",
+    "generic": "通用"
+  },
+  "section": {
+    "features": "識別特徵",
+    "behaviour": "特性"
+  },
+  "field": {
+    "display": "顯示名",
+    "icon": "圖示",
+    "kind": "類型",
+    "family": "元件標識",
+    "familyHint": "小寫字母、數字和連字元，儲存後不能修改",
+    "protocolFamily": "按 {{family}} 協議識別呼叫",
+    "traits": "特性",
+    "ports": "埠",
+    "roles": "角色",
+    "requiredPort": "識別埠",
+    "portUse": "埠 {{port}} 的用途",
+    "roleOf": "{{role}} · {{field}}",
+    "labels": "容器標籤",
+    "labelsTip": "給容器打上這個標籤，就直接按它識別，不再看程序名和映像。",
+    "match": {
+      "process": "程序名",
+      "weak_process": "程序名（需佐證）",
+      "process_with_suffix": "程序名（可帶版本字尾）",
+      "main_class": "Java 主類或 jar",
+      "image": "映像"
+    }
+  },
+  "placeholder": {
+    "process": "回車新增，末尾 * 表示字首",
+    "main_class": "回車新增",
+    "image": "回車新增，末尾 * 表示字首",
+    "add": "回車新增"
+  },
+  "chips": {
+    "remove": "移除 {{word}}",
+    "none": "無",
+    "weak_process": "需佐證",
+    "process_with_suffix": "可帶字尾"
+  },
+  "ports": {
+    "new": "新埠",
+    "newUse": "新埠的用途",
+    "placeholder": "埠",
+    "add": "新增埠",
+    "remove": "移除埠 {{port}}",
+    "useOf": "埠 {{port}} 的用途"
+  },
+  "use": {
+    "none": "未指定",
+    "client": "客戶端",
+    "http": "HTTP",
+    "https": "HTTPS",
+    "rpc": "RPC",
+    "sql": "SQL",
+    "query": "查詢",
+    "management": "管理",
+    "admin": "管理後台",
+    "api": "API",
+    "rest": "REST",
+    "heartbeat": "心跳",
+    "raft": "叢集複製",
+    "interserver": "節點間通訊",
+    "broker": "訊息代理",
+    "data": "資料",
+    "scheduler": "排程",
+    "shuffle": "資料交換",
+    "brpc": "bRPC",
+    "edit_log": "編輯日誌",
+    "mysql": "MySQL 協議",
+    "postgresql": "PostgreSQL 協議"
+  },
+  "roles": {
+    "display": "角色 {{role}} 的顯示名",
+    "key": "角色標識",
+    "requiredPort": "識別埠 {{port}}",
+    "requiredPortTip": "同一個程式跑多種角色時，監聽這個埠的才算這個角色。",
+    "newKey": "新角色標識",
+    "newPort": "識別埠（可選）",
+    "add": "新增角色",
+    "remove": "移除角色 {{role}}"
+  },
+  "trait": {
+    "proxy": "代理",
+    "proxyTip": "呼叫經過它轉發：呼叫它的埠，等於呼叫它後面的服務。",
+    "service_entry": "服務入口",
+    "service_entryTip": "在容器裡可以代表應用程序本身，比如應用自帶的閘道器。"
+  },
+  "footer": {
+    "discard": "放棄修改",
+    "save": "儲存",
+    "create": "建立",
+    "changes_one": "{{count}} 處修改",
+    "changes_other": "{{count}} 處修改"
+  },
+  "try": {
+    "title": "試一下",
+    "process": "程序名",
+    "mainClass": "Java 主類或 jar",
+    "image": "映像",
+    "ports": "埠",
+    "none": "識別不出是什麼",
+    "unknownFamily": "某個元件",
+    "matched": "命中",
+    "needKey": "先填好元件標識再試。",
+    "needName": "先填好檔案名稱再試。",
+    "other": "{{family}}（{{hit}}）",
+    "separator": "、",
+    "as": {
+      "collector": "{{family}} 的採集器",
+      "tool": "{{family}} 的工具",
+      "unidentified": "像是 {{family}}，證據還不夠"
+    }
+  },
+  "identity": {
+    "label": "按容器標籤",
+    "process": "按程序",
+    "image": "按映像",
+    "exporter": "按採集器"
+  },
+  "hit": {
+    "process": "程序名",
+    "weak_process": "程序名",
+    "process_with_suffix": "程序名",
+    "main_class": "主類",
+    "image": "映像",
+    "port": "埠",
+    "alias": "別名",
+    "label": "容器標籤"
+  },
+  "ambiguous": {
+    "family": "還有別的元件也命中了特徵，識別結果可能不穩",
+    "role": "判斷不出是 {{family}} 的哪個角色",
+    "label_role": "容器標籤裡寫的角色不存在"
+  },
+  "node": {
+    "why": "為什麼識別成這個",
+    "createShort": "新建規則",
+    "createFor": "為 {{process}} 新建元件規則"
+  },
+  "profiles": {
+    "title": "廠商檔案",
+    "drawerTitle": "廠商檔案",
+    "new": "新建檔案",
+    "search": "搜尋廠商、sysObjectID 或關鍵字",
+    "failed": "廠商檔案讀取失敗",
+    "empty": "沒有匹配的檔案",
+    "colVendor": "廠商",
+    "colType": "裝置類型",
+    "colMatch": "匹配條件",
+    "colSource": "來源",
+    "noMatch": "只作為父檔案",
+    "fallbackRow": "都沒匹配上時使用",
+    "extendsShort": "繼承 {{name}}"
+  },
+  "profile": {
+    "name": "檔案名稱",
+    "nameHint": "小寫字母、數字和連字元，儲存後不能修改",
+    "nameTaken": "已經有同名的檔案",
+    "extends": "繼承自",
+    "match": "匹配條件",
+    "genericMatch": "通用檔案不設匹配條件，其他檔案都沒匹配上的裝置用它。",
+    "oid": "sysObjectID 字首",
+    "descr": "sysDescr 關鍵字",
+    "device": "裝置類型",
+    "kind": "裝置種類",
+    "defaultSubtype": "預設類型",
+    "subtypeRules": "按描述判斷",
+    "keywordsOf": "判為{{subtype}}的關鍵字",
+    "addRule": "新增類型",
+    "add": "新增",
+    "tables": "採集的表",
+    "collect": "採集{{table}}",
+    "offBelow": "伺服器檔案裡已停用，不能在介面中重新啟用",
+    "tableOnShort": "採集中",
+    "tableOffShort": "已停用",
+    "tableOff": "停用了{{table}}",
+    "tableOn": "重新採集{{table}}",
+    "colMeaning": "含義",
+    "colConvert": "換算",
+    "oidOf": "{{column}}的 OID",
+    "was": "原為 {{oid}}，點選還原",
+    "enumHere": "按{{name}}取值對映",
+    "enumTitle": "{{name}}取值對映",
+    "enumValue": "裝置返回值",
+    "enumMeaning": "含義",
+    "enumOf": "{{table}} · {{name}} 取值 {{value}}",
+    "columns_one": "{{count}} 列",
+    "columns_other": "{{count}} 列",
+    "changedCount_one": "改了 {{count}} 處",
+    "changedCount_other": "改了 {{count}} 處"
+  },
+  "profileTry": {
+    "fallback": "沒有檔案匹配",
+    "byBridge": "按橋接表判斷",
+    "oid": "命中字首",
+    "descr": "命中關鍵字",
+    "subtypeBy": "類型依據",
+    "by": {
+      "keyword": "描述裡有「{{word}}」",
+      "default": "檔案的預設類型",
+      "fallback": "描述裡有「{{word}}」，交給橋接表判斷"
+    },
+    "alsoMatched": "也匹配：{{names}}，按優先順序選了上面這份"
+  },
+  "deviceKind": {
+    "network": "網路裝置",
+    "host": "主機"
+  },
+  "subtype": {
+    "none": "未指定",
+    "byBridge": "按橋接表判斷",
+    "fallback": "交給橋接表判斷",
+    "firewall": "防火牆",
+    "ap": "無線接入點",
+    "switch": "交換機",
+    "l3-switch": "三層交換機",
+    "router": "路由器"
+  },
+  "table": {
+    "interfaces": {
+      "name": "介面表",
+      "columns": {
+        "descr": "介面描述",
+        "type": "介面類型",
+        "speed": "速率",
+        "phys_address": "MAC 地址",
+        "oper_status": "執行狀態",
+        "name": "介面名",
+        "high_speed": "高速速率",
+        "alias": "介面別名"
+      },
+      "enums": {
+        "oper_status": "執行狀態",
+        "up": "已連通"
+      }
+    },
+    "addresses": {
+      "name": "IP 地址表",
+      "columns": {
+        "if_index": "所在介面"
+      }
+    },
+    "lldp": {
+      "name": "LLDP 鄰居",
+      "columns": {
+        "loc_chassis_id_subtype": "本機標識類型",
+        "loc_chassis_id": "本機標識",
+        "loc_port_id_subtype": "本埠標識類型",
+        "loc_port_id": "本埠標識",
+        "loc_port_desc": "本埠描述",
+        "rem_chassis_id_subtype": "鄰居標識類型",
+        "rem_chassis_id": "鄰居標識",
+        "rem_port_id_subtype": "鄰居埠標識類型",
+        "rem_port_id": "鄰居埠標識",
+        "rem_port_desc": "鄰居埠描述",
+        "rem_sys_name": "鄰居名稱",
+        "rem_sys_desc": "鄰居描述",
+        "rem_man_addr_if_subtype": "鄰居管理地址"
+      },
+      "enums": {
+        "chassis_id_subtype": "裝置標識類型",
+        "port_id_subtype": "埠標識類型",
+        "chassis": "機箱",
+        "ifalias": "介面別名",
+        "port": "埠",
+        "mac": "MAC 地址",
+        "ip": "IP 地址",
+        "ifname": "介面名",
+        "local": "本地編號",
+        "agent": "代理編號"
+      }
+    },
+    "cdp": {
+      "name": "CDP 鄰居",
+      "columns": {
+        "device_id": "鄰居名稱",
+        "device_port": "鄰居埠",
+        "platform": "鄰居型號",
+        "address_type": "地址類型",
+        "address": "鄰居地址"
+      },
+      "enums": {
+        "address_type": "地址類型",
+        "ipv4": "IPv4",
+        "ipv6": "IPv6"
+      }
+    },
+    "bridge": {
+      "name": "橋接埠",
+      "columns": {
+        "port_if_index": "埠對應介面"
+      }
+    },
+    "fdb": {
+      "name": "MAC 轉發表",
+      "columns": {
+        "dot1q_port": "埠（分 VLAN）",
+        "dot1q_status": "狀態（分 VLAN）",
+        "dot1d_port": "埠",
+        "dot1d_status": "狀態"
+      },
+      "enums": {
+        "status": "條目狀態",
+        "learned": "學習到的主機"
+      }
+    },
+    "arp": {
+      "name": "ARP 表",
+      "columns": {
+        "phys_address": "MAC 地址"
+      }
+    }
+  }
+}

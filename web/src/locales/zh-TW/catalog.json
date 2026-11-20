@@ -110,6 +110,8 @@
     "internal": "處理失敗，請稍後重試",
     "forbidden": "你沒有修改這類設定的權限",
     "rollback_file_layer": "只能回滾在介面中做的修改",
-    "compare_layers": "只能對比同一來源的版本"
+    "compare_layers": "只能對比同一來源的版本",
+    "try_input": "試一下的輸入不正確",
+    "try_timeout": "試一下超時，請重試"
   }
 }
