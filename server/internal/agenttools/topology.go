@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"picus/internal/agent"
@@ -26,14 +27,43 @@ const topologySchema = `{
   }
 }`
 
+type topologyDigest struct {
+	Node struct {
+		Name     string `json:"name"`
+		Presence string `json:"presence"`
+	} `json:"node"`
+	Direction    string            `json:"direction"`
+	Hops         int               `json:"hops"`
+	Nodes        []json.RawMessage `json:"nodes"`
+	Edges        []json.RawMessage `json:"edges"`
+	PendingEdges []json.RawMessage `json:"pending_edges"`
+	Omitted      json.RawMessage   `json:"omitted"`
+	Warnings     []json.RawMessage `json:"warnings"`
+}
+
 func (t *toolset) getTopology() agent.Tool {
-	return tool("get_topology",
+	out := tool("get_topology",
 		brief("从指定节点按方向、关系、类型和跳数查拓扑，由近到远列出有限结果；省略节点可看概览。"),
 		"从节点按方向和跳数遍历，可筛选关系与节点类型；不给 node 只返回数量、入口服务和异常节点等概览。"+
 			"结果由近到远排列且有上限，省略的节点按类型计数，可用已列节点的 id 作为 node 继续展开。"+
 			"presence 与 state：online 在线，disconnected 断开，unknown 无法确认，pending 待确认（一端重新上线后还没有新流量，单列在 pending_edges）；长期无流量的连线不返回。"+
 			"查不到的依赖关系如实告诉用户，不要凭印象推测。",
 		topologySchema, t.runTopology)
+	out.Digest = digestOf(t.verdicts, func(v *topologyDigest) (any, string) {
+		// Only a walk that reached nothing beyond its start is a no-data result; an overview, a
+		// truncated walk, a node that cannot be confirmed or any warning keeps the full result.
+		if v.Node.Name == "" || v.Node.Presence == "unknown" || v.Hops < 1 || len(v.Nodes) != 1 ||
+			len(v.Edges) != 0 || len(v.PendingEdges) != 0 || len(v.Omitted) != 0 || len(v.Warnings) != 0 {
+			return nil, ""
+		}
+		side := map[string]string{"downstream": "下游", "upstream": "上游"}[v.Direction]
+		if side == "" {
+			side = "上下游"
+		}
+		return nil, noDataConclusion("get_topology", fmt.Sprintf("节点「%s」", v.Node.Name), "本次查询中",
+			fmt.Sprintf("拓扑%s，向外 %d 跳", side, v.Hops), "没有发现符合条件的相连节点", "这里只检查平台当前记录的拓扑关系。")
+	})
+	return out
 }
 
 func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {

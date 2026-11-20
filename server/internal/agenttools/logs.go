@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/logpattern"
 )
 
 const (
@@ -36,13 +39,123 @@ const logqlSchema = `{
   "required": ["query"]
 }`
 
+// logqlOut is the result of query_logql as the tool writes it.
+type logqlOut struct {
+	Source        string            `json:"source"`
+	Query         string            `json:"query"`
+	Window        windowOut         `json:"window"`
+	Limit         int               `json:"limit"`
+	Returned      int               `json:"returned"`
+	HasMore       bool              `json:"has_more"`
+	LevelCounts   map[string]int    `json:"level_counts,omitempty"`
+	LevelCountsOf string            `json:"level_counts_of"`
+	CommonLabels  map[string]string `json:"common_labels,omitempty"`
+	LinesClipped  int               `json:"lines_clipped,omitempty"`
+	Note          string            `json:"note,omitempty"`
+	Lines         []logqlLine       `json:"lines"`
+}
+
+type logqlLine struct {
+	Time    string            `json:"time"`
+	Level   string            `json:"level,omitempty"`
+	Service string            `json:"service,omitempty"`
+	TraceID string            `json:"trace_id,omitempty"`
+	Labels  map[string]string `json:"labels,omitempty"`
+	Line    string            `json:"line"`
+}
+
+// minDigestLines is the least number of lines a digest of query_logql is worth making for;
+// latestLines how many of the newest lines it keeps as they are; maxPatterns how many patterns.
+const (
+	minDigestLines = 10
+	latestLines    = 5
+	maxPatterns    = 15
+)
+
+// digestLogQL is the Digest of query_logql: lines that differ only in their variable parts are one
+// pattern (logpattern.Miner, as log_overview mines them), given as {"pattern", "count", "level",
+// "service", "first", "last", "trace_ids" (at most 3), "sample" (the newest line)}, the most frequent
+// first, at most maxPatterns (how many were left out is said); and the latestLines newest lines as
+// they are. Every other field as it is. Fewer than minDigestLines lines are left as they are (nil).
+func digestLogQL(v *logqlOut) (any, string) {
+	if len(v.Lines) < minDigestLines {
+		return nil, ""
+	}
+	miner := logpattern.NewMiner()
+	members := make(map[*logpattern.Template][]*logqlLine)
+	// The query returns newest first. Feed the miner and collect members oldest first.
+	for i := len(v.Lines) - 1; i >= 0; i-- {
+		line := &v.Lines[i]
+		at, err := time.Parse(time.RFC3339, line.Time)
+		if err != nil {
+			return nil, ""
+		}
+		template := miner.Add(logpattern.Entry{
+			NS:      at.UnixNano(),
+			Raw:     line.Line,
+			Level:   line.Level,
+			Service: line.Service,
+			Window:  logpattern.Fault,
+		})
+		members[template] = append(members[template], line)
+	}
+	// An abandoned stream can discard singleton templates and change earlier assignments.
+	if len(miner.Unmerged()) > 0 {
+		return nil, ""
+	}
+	templates := miner.Templates()
+	sort.SliceStable(templates, func(i, j int) bool {
+		return templates[i].Seen[logpattern.Fault] > templates[j].Seen[logpattern.Fault]
+	})
+	type pattern struct {
+		Pattern  string   `json:"pattern"`
+		Count    int      `json:"count"`
+		Level    string   `json:"level"`
+		Service  string   `json:"service"`
+		First    string   `json:"first"`
+		Last     string   `json:"last"`
+		TraceIDs []string `json:"trace_ids,omitempty"`
+		Sample   string   `json:"sample"`
+	}
+	shown := min(len(templates), maxPatterns)
+	short := struct {
+		logqlOut
+		Patterns        []pattern `json:"patterns"`
+		OmittedPatterns int       `json:"omitted_patterns,omitempty"`
+	}{logqlOut: *v, Patterns: make([]pattern, 0, shown), OmittedPatterns: len(templates) - shown}
+	short.Lines = v.Lines[:latestLines]
+	for _, template := range templates[:shown] {
+		lines := members[template]
+		last := lines[len(lines)-1]
+		view := pattern{
+			Pattern: template.Text(),
+			Count:   template.Seen[logpattern.Fault],
+			Level:   template.Level,
+			Service: template.Service,
+			First:   lines[0].Time,
+			Last:    last.Time,
+			Sample:  last.Line,
+		}
+		const maxTraceIDs = 3
+		for i := len(lines) - 1; i >= 0 && len(view.TraceIDs) < maxTraceIDs; i-- {
+			if id := lines[i].TraceID; id != "" && !slices.Contains(view.TraceIDs, id) {
+				view.TraceIDs = append(view.TraceIDs, id)
+			}
+		}
+		short.Patterns = append(short.Patterns, view)
+	}
+	return short, ""
+}
+
 func (t *toolset) queryLogQL() agent.Tool {
-	return tool("query_logql",
+	out := tool("query_logql",
 		brief("要按关键字、trace_id 或具体条件精确查日志原文时用：执行 LogQL，返回最新的匹配行。"),
 		"按关键字、trace_id 等条件精查日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
 			"匹配行按时间从新到旧，含时间、级别、服务、trace_id（如有）和正文。超过 500 字符的正文会截断，lines_clipped 记截断行数。共用标签在 common_labels。"+
 			"按级别用管道 | detected_level=\"error\"（结构化元数据），|= \"error\" 只匹配正文。has_more=true 表示还有匹配行，缩短时间窗或加过滤条件。",
 		logqlSchema, t.runLogQL)
+	out.Digest = digestOf(t.verdicts, digestLogQL)
+	return out
 }
 
 type logqlArgs struct {
@@ -88,28 +201,15 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		return agent.ToolResult{}, err
 	}
 
-	type line struct {
-		Time    string            `json:"time"`
-		Level   string            `json:"level,omitempty"`
-		Service string            `json:"service,omitempty"`
-		TraceID string            `json:"trace_id,omitempty"`
-		Labels  map[string]string `json:"labels,omitempty"`
-		Line    string            `json:"line"`
+	out := logqlOut{
+		Source:        resp.Source,
+		Query:         query,
+		Window:        win.out(),
+		Limit:         limit,
+		HasMore:       len(resp.Items) > limit,
+		LevelCountsOf: "返回的这些行",
+		Lines:         []logqlLine{},
 	}
-	out := struct {
-		Source        string            `json:"source"`
-		Query         string            `json:"query"`
-		Window        windowOut         `json:"window"`
-		Limit         int               `json:"limit"`
-		Returned      int               `json:"returned"`
-		HasMore       bool              `json:"has_more"`
-		LevelCounts   map[string]int    `json:"level_counts,omitempty"`
-		LevelCountsOf string            `json:"level_counts_of"`
-		CommonLabels  map[string]string `json:"common_labels,omitempty"`
-		LinesClipped  int               `json:"lines_clipped,omitempty"`
-		Note          string            `json:"note,omitempty"`
-		Lines         []line            `json:"lines"`
-	}{Source: resp.Source, Query: query, Window: win.out(), Limit: limit, HasMore: len(resp.Items) > limit, LevelCountsOf: "返回的这些行", Lines: []line{}}
 	if len(resp.Items) > limit {
 		resp.Items = resp.Items[:limit]
 	}
@@ -161,7 +261,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			labels = nil
 		}
 		traceID := firstNonEmpty(item.Labels["trace_id"], item.Labels["traceid"], item.Labels["traceID"], item.Labels["TraceId"])
-		out.Lines = append(out.Lines, line{t.formatMillis(item.Time), item.Level, item.Service, traceID, labels, text})
+		out.Lines = append(out.Lines, logqlLine{t.formatMillis(item.Time), item.Level, item.Service, traceID, labels, text})
 	}
 	summary := fmt.Sprintf("%d 行日志", len(resp.Items))
 	if out.HasMore {

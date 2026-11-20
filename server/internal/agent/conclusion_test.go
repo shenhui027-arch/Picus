@@ -113,3 +113,30 @@ func TestPromptExplainsConclusions(t *testing.T) {
 		t.Fatal("read_result does not say it fetches the detail of a conclusion")
 	}
 }
+
+// A tool that boils its result down (Tool.Digest) has the model read the digest, with the way to
+// page the whole; read_result pages over the whole. A digest that is a conclusion counts as one.
+func TestDigestGoesToModelWholePagesBack(t *testing.T) {
+	e := newEngine(t)
+	whole := `{"items":[` + strings.Repeat(`{"line":"重复的一行"},`, 50) + `{"line":"最后一行"}]}`
+	digested := tool("query_logql", "viewer", nil, whole)
+	digested.Digest = func(content string) (string, string, bool) { return `{"patterns":1}`, "", true }
+	empty := tool("search_knowledge", "viewer", nil, `{"total":0}`)
+	empty.Digest = func(string) (string, string, bool) { return "", "知识库里没有匹配的文档。", true }
+	model := script(
+		use("", call("query_logql", `{}`), call("search_knowledge", `{}`)),
+		use("", call(readResultToolName, `{"ref":"E1","contains":"最后一行"}`)),
+		say("好。"),
+	)
+	mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{digested, empty}})
+	replies := toolMessages(model.request(t, 1))
+	if r := replies[0].Text; !strings.Contains(r, `{"patterns":1}`) || strings.Contains(r, "重复的一行") || !strings.Contains(r, `read_result（ref="E1"`) {
+		t.Fatalf("digested reply %q", r)
+	}
+	if r := replies[1].Text; !strings.Contains(r, "知识库里没有匹配的文档。") || !strings.Contains(r, "的结论") {
+		t.Fatalf("concluded reply %q", r)
+	}
+	if r := toolMessages(model.request(t, 2)); !strings.Contains(r[len(r)-1].Text, "最后一行") {
+		t.Fatalf("read_result answered %q", r[len(r)-1].Text)
+	}
+}

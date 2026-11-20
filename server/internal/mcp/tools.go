@@ -153,6 +153,31 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 			t.Description = fmt.Sprintf("来自外部 MCP 服务「%s」的写工具。调用它不会执行任何东西，只会生成一张待审批单；%s有权限的人在审批页批准后，平台才按这次的参数执行一次。提出之后要告诉用户：尚未执行，正在等待审批。%s", server, approver, description)
 			t.Run = nil
 			t.Brief = agent.BriefOf("写工具（生成待审批单）：" + agent.BriefOf(description))
+		} else {
+			t.Digest = func(content string) (string, string, bool) {
+				if content = strings.TrimSpace(content); content != "" {
+					var compact bytes.Buffer
+					if json.Compact(&compact, []byte(content)) != nil {
+						return "", "", false
+					}
+					switch compact.String() {
+					case "null", "{}", "[]":
+					default:
+						var fields map[string]json.RawMessage
+						if json.Unmarshal(compact.Bytes(), &fields) != nil {
+							return "", "", false
+						}
+						for _, value := range fields {
+							switch string(value) {
+							case "null", `""`, "[]", "{}":
+							default:
+								return "", "", false
+							}
+						}
+					}
+				}
+				return "", fmt.Sprintf("外部 MCP 服务「%s」的工具 %s 这次没有返回内容。", server, name), true
+			}
 		}
 		definitionBytes[kind] += len(t.Name) + len(t.Description) + len(t.Schema)
 		if definitionBytes[kind] > maxToolDefinitionBytes {

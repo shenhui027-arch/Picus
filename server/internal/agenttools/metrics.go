@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,13 +36,147 @@ const promqlSchema = `{
   "required": ["query"]
 }`
 
+// promqlOut is a result of query_promql as the tool writes it, range and instant alike (Mode).
+type promqlOut struct {
+	Source        string       `json:"source"`
+	Mode          string       `json:"mode"`
+	Query         string       `json:"query"`
+	Window        *windowOut   `json:"window,omitempty"`
+	StepSeconds   *int         `json:"step_seconds,omitempty"`
+	SeriesTotal   *int         `json:"series_total,omitempty"`
+	SeriesShown   *int         `json:"series_shown,omitempty"`
+	OmittedSeries int          `json:"omitted_series,omitempty"`
+	Series        []seriesView `json:"series,omitzero"`
+	At            string       `json:"at,omitempty"`
+	Total         *int         `json:"total,omitempty"`
+	Shown         *int         `json:"shown,omitempty"`
+	Omitted       int          `json:"omitted,omitempty"`
+	Items         []promqlItem `json:"items,omitzero"`
+	Warnings      []string     `json:"warnings,omitempty"`
+	Note          string       `json:"note,omitempty"`
+}
+
+type promqlItem struct {
+	Labels map[string]string `json:"labels"`
+	Time   string            `json:"time"`
+	Value  any               `json:"value"`
+}
+
+// maxKeyPoints bounds the points a digested series keeps; maxDigestItems the items of a digested
+// instant result.
+const (
+	maxKeyPoints   = 8
+	maxDigestItems = 10
+)
+
+// digestPromQL is the Digest of query_promql. A range result keeps per series its labels, points,
+// null_points, first, last, min, max, avg and changes as they are, and in place of the even samples
+// at most maxKeyPoints of them, in time order: the first and the last, the lowest and the highest,
+// and the first and last sample that strays from the median of the samples by more than
+// Verdicts.MetricDeviation; those two also go in "deviation": {"start", "end", "peak"} (nil when none
+// strays). An instant result keeps its first maxDigestItems items and says how many it left out.
+// Everything else (source, mode, query, window, step, totals, warnings, note) as it is.
+func (t *toolset) digestPromQL(v *promqlOut) (any, string) {
+	if v.Mode == "instant" && len(v.Items) > maxDigestItems {
+		short := *v
+		shown := maxDigestItems
+		short.Items = v.Items[:shown]
+		short.Shown = &shown
+		short.Omitted += len(v.Items) - shown
+		return short, ""
+	}
+	if v.Mode != "range" || len(v.Series) == 0 {
+		return nil, ""
+	}
+
+	type deviation struct {
+		Start [2]any `json:"start"`
+		End   [2]any `json:"end"`
+		Peak  [2]any `json:"peak"`
+	}
+	type digestedSeries struct {
+		seriesView
+		Deviation *deviation `json:"deviation,omitempty"`
+	}
+	short := struct {
+		*promqlOut
+		Series []digestedSeries `json:"series"`
+	}{promqlOut: v, Series: make([]digestedSeries, len(v.Series))}
+	for i, series := range v.Series {
+		view := &short.Series[i]
+		view.seriesView = series
+		values := make([]float64, 0, len(series.Samples))
+		for _, sample := range series.Samples {
+			if value, ok := sample[1].(float64); ok {
+				values = append(values, value)
+			}
+		}
+		if len(values) == 0 {
+			continue
+		}
+		slices.Sort(values)
+		mid := len(values) / 2
+		median := values[mid]
+		if len(values)%2 == 0 {
+			median = (values[mid-1] + median) / 2
+		}
+		limit := 0.0
+		if median != 0 {
+			limit = math.Abs(median) * t.verdicts.MetricDeviation
+		}
+
+		low, high, start, end, peak := -1, -1, -1, -1, -1
+		var peakDistance float64
+		for j, sample := range series.Samples {
+			value, ok := sample[1].(float64)
+			if !ok {
+				continue
+			}
+			if low < 0 && value == values[0] {
+				low = j
+			}
+			if high < 0 && value == values[len(values)-1] {
+				high = j
+			}
+			if distance := math.Abs(value - median); distance > limit {
+				if start < 0 {
+					start = j
+				}
+				end = j
+				if peak < 0 || distance > peakDistance {
+					peak, peakDistance = j, distance
+				}
+			}
+		}
+		indexes := []int{0, len(series.Samples) - 1, low, high}
+		if start >= 0 {
+			indexes = append(indexes, start, end)
+			view.Deviation = &deviation{
+				Start: series.Samples[start],
+				End:   series.Samples[end],
+				Peak:  series.Samples[peak],
+			}
+		}
+		slices.Sort(indexes)
+		indexes = slices.Compact(indexes)
+		indexes = indexes[:min(len(indexes), maxKeyPoints)]
+		view.Samples = make([][2]any, 0, len(indexes))
+		for _, j := range indexes {
+			view.Samples = append(view.Samples, series.Samples[j])
+		}
+	}
+	return short, ""
+}
+
 func (t *toolset) queryPromQL() agent.Tool {
-	return tool("query_promql",
+	out := tool("query_promql",
 		brief("要看指标随时间怎么变或某一时刻的值时用：执行 PromQL，返回各序列的统计值和抽样点。", agent.RoleAssistant, agent.RoleInvestigation),
 		"查服务或主机的 Prometheus 指标趋势和瞬时值，如 CPU、内存、请求量、错误率、延迟。指标名或标签不明时先用 get_metric_capabilities。count by 等可发现指标，判断取值要查原始序列。"+
 			"范围结果带实际查询窗 window 和序列总数，最多详列 10 条，各含标签、点数、首末值、最小、最大、平均值和最多 30 个带时间的均匀抽样点。"+
 			"状态序列（如 0/1）的 changes 给出每次变化前后的相邻有效点，断开用 null。超 20 处保留首尾各 10 处，「…」标省略数量，需要时缩窗重查。用相邻样本界定状态起止。",
 		promqlSchema, t.runPromQL)
+	out.Digest = digestOf(t.verdicts, t.digestPromQL)
+	return out
 }
 
 type promqlArgs struct {
@@ -75,19 +210,19 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 		return agent.ToolResult{}, err
 	}
 
-	out := struct {
-		Source        string       `json:"source"`
-		Mode          string       `json:"mode"`
-		Query         string       `json:"query"`
-		Window        windowOut    `json:"window"`
-		StepSeconds   int          `json:"step_seconds"`
-		SeriesTotal   int          `json:"series_total"`
-		SeriesShown   int          `json:"series_shown"`
-		OmittedSeries int          `json:"omitted_series,omitempty"`
-		Series        []seriesView `json:"series"`
-		Warnings      []string     `json:"warnings,omitempty"`
-		Note          string       `json:"note,omitempty"`
-	}{Source: resp.Source, Mode: "range", Query: query, Window: win.out(), StepSeconds: resp.Step, SeriesTotal: len(resp.Items), Warnings: resp.Warnings, Series: []seriesView{}}
+	queryWindow := win.out()
+	seriesTotal, seriesShown := len(resp.Items), 0
+	out := promqlOut{
+		Source:      resp.Source,
+		Mode:        "range",
+		Query:       query,
+		Window:      &queryWindow,
+		StepSeconds: &resp.Step,
+		SeriesTotal: &seriesTotal,
+		SeriesShown: &seriesShown,
+		Series:      []seriesView{},
+		Warnings:    resp.Warnings,
+	}
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内该查询没有返回序列。可能是指标名或标签不存在、这个时间段没有采集到数据，或标签过滤过严；这里无法区分，需要换条件再查。"
 		if t.verdicts.Off {
@@ -106,8 +241,8 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 			out.Series = append(out.Series, view.seriesView)
 		}
 	}
-	out.SeriesShown = len(out.Series)
-	out.OmittedSeries = len(resp.Items) - out.SeriesShown
+	seriesShown = len(out.Series)
+	out.OmittedSeries = seriesTotal - seriesShown
 	summary := fmt.Sprintf("%d 条序列", len(resp.Items))
 	switch {
 	case latestMax == nil:
@@ -317,23 +452,17 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 	if err := t.get(ctx, user, "/api/v1/telemetry/metrics/query", q, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
-	type item struct {
-		Labels map[string]string `json:"labels"`
-		Time   string            `json:"time"`
-		Value  any               `json:"value"`
+	total, shown := len(resp.Items), 0
+	out := promqlOut{
+		Source:   resp.Source,
+		Mode:     "instant",
+		Query:    query,
+		At:       at.Format(time.RFC3339),
+		Total:    &total,
+		Shown:    &shown,
+		Items:    []promqlItem{},
+		Warnings: resp.Warnings,
 	}
-	out := struct {
-		Source   string   `json:"source"`
-		Mode     string   `json:"mode"`
-		Query    string   `json:"query"`
-		At       string   `json:"at"`
-		Total    int      `json:"total"`
-		Shown    int      `json:"shown"`
-		Omitted  int      `json:"omitted,omitempty"`
-		Items    []item   `json:"items"`
-		Warnings []string `json:"warnings,omitempty"`
-		Note     string   `json:"note,omitempty"`
-	}{Source: resp.Source, Mode: "instant", Query: query, At: at.Format(time.RFC3339), Total: len(resp.Items), Warnings: resp.Warnings, Items: []item{}}
 	if len(resp.Items) == 0 {
 		out.Note = "这个时刻该查询没有返回数据。可能是指标名或标签不存在、该时刻附近没有采集到数据，或标签过滤过严；这里无法区分。"
 		if t.verdicts.Off {
@@ -352,12 +481,12 @@ func (t *toolset) promInstant(ctx context.Context, user auth.User, query string,
 			if labels == nil {
 				labels = map[string]string{}
 			}
-			out.Items = append(out.Items, item{labels, t.formatMillis(float64(it.Time)), numberPtr(it.Value)})
+			out.Items = append(out.Items, promqlItem{labels, t.formatMillis(float64(it.Time)), numberPtr(it.Value)})
 		}
 	}
-	out.Shown = len(out.Items)
-	out.Omitted = out.Total - out.Shown
-	summary := fmt.Sprintf("%d 条结果", out.Total)
+	shown = len(out.Items)
+	out.Omitted = total - shown
+	summary := fmt.Sprintf("%d 条结果", total)
 	if latestMax != nil {
 		summary += "，最大值 " + fmt.Sprint(number(*latestMax))
 	}

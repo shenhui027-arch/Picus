@@ -349,3 +349,33 @@ func TestReportRejectedForItsJudgmentsKeepsItsConclusion(t *testing.T) {
 		t.Fatalf("judgment of #%d: %+v", x, j)
 	}
 }
+
+// Past the most related few, the outside incidents are read as categories, and a category judged as
+// a whole accounts for each of its members.
+func TestCategoryJudgmentCoversItsMembers(t *testing.T) {
+	v := concurrentView{PrimaryID: 1, Investigated: 1, Window: [2]string{"2026-11-13T09:00:00+08:00", "2026-11-13T10:00:00+08:00"},
+		InGroup: []alertView{{ID: 1, Primary: true, StartedAt: "2026-11-13T09:30:00+08:00"}}}
+	for i := range 12 {
+		a := alertView{ID: int64(100 + i), Object: "DiskFull@node-9", StartedAt: "2026-11-13T09:10:00+08:00",
+			Category: &incidents.Category{Rule: "DiskFull", ObjectKind: "host", Scope: "prod"}}
+		v.Outside = append(v.Outside, a)
+	}
+	run := &concurrentRun{}
+	run.add(v, run.begin())
+	view, _ := run.latest()
+	if len(view.Outside) != maxOutsideShown || len(view.Categories) != 1 || view.Categories[0].Key != "C1" || view.Categories[0].Count != 4 {
+		t.Fatalf("digest: %d outside, categories %+v", len(view.Outside), view.Categories)
+	}
+	var related []map[string]any
+	for _, a := range view.Outside {
+		related = append(related, map[string]any{"incident_id": a.ID, "relation": "unrelated", "reason": "别的主机"})
+	}
+	related = append(related, map[string]any{"category": "C1", "relation": "unrelated", "reason": "别的主机"})
+	args, _ := json.Marshal(map[string]any{"related": related})
+	if problems, _ := checkRelated(args, nil, run); len(problems) != 0 {
+		t.Fatalf("problems %v", problems)
+	}
+	if ids := RelatedIDs(args, run); len(ids) != 12 {
+		t.Fatalf("related ids %v", ids)
+	}
+}

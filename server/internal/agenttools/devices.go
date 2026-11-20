@@ -21,14 +21,26 @@ const devicesSchema = `{
   }
 }`
 
+type deviceListDigest struct {
+	Total *int `json:"total"`
+}
+
 func (t *toolset) queryDevices() agent.Tool {
-	return tool("query_devices",
+	out := tool("query_devices",
 		brief("要查主机是否在线、资源是否吃紧或软硬件信息时用：返回设备列表或单台设备的详情。"),
 		"查询接入平台的设备（装了 Edge 的主机）及其事实。不带参数时列出全部设备的紧凑信息：状态（online 在线、offline 离线）、健康（ok、warn、offline）、需要关注的项、主要 IP、系统、"+
 			"最近一次上报的 CPU / 内存 / 磁盘使用率（百分比）和最后上报时间；给 id 或 name 时返回这一台的详细事实：系统与内核、CPU 型号与核数、内存大小、启动时间、磁盘与网卡。"+
 			"使用率是最近一次心跳的快照；设备离线时它可能已经过期，请先看 status 和 last_seen_at。读不到的数值是 null，不是 0。"+
 			"何时用：确认告警对应的主机是什么、在不在线、资源是否吃紧。",
 		devicesSchema, t.runDevices)
+	out.Digest = digestOf(t.verdicts, func(v *deviceListDigest) (any, string) {
+		if v.Total == nil || *v.Total != 0 {
+			return nil, ""
+		}
+		return nil, noDataConclusion("query_devices", "全部设备", "本次列表查询中", "平台设备清单",
+			"没有接入平台的设备", "未接入的主机无法通过此清单查看状态。")
+	})
+	return out
 }
 
 // deviceView is a device as the devices route answers it.

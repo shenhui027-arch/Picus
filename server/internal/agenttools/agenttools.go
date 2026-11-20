@@ -241,6 +241,31 @@ func result(v any, summary string) (agent.ToolResult, error) {
 	return agent.ToolResult{Content: content, Summary: summary}, nil
 }
 
+// digestOf makes an agent.Tool.Digest out of f, which reads the result as the tool wrote it (JSON
+// decoded into T) and returns the short view to give instead (nil: give it as it is) or a
+// conclusion ("" for none). A content that does not decode, a view no shorter than the content,
+// and results given in full by the rules (Verdicts.Off) are left as they are.
+func digestOf[T any](verdicts Verdicts, f func(v *T) (short any, conclusion string)) func(string) (string, string, bool) {
+	return func(content string) (string, string, bool) {
+		var v T
+		if verdicts.Off || json.Unmarshal([]byte(content), &v) != nil {
+			return "", "", false
+		}
+		short, conclusion := f(&v)
+		if conclusion != "" {
+			return "", conclusion, true
+		}
+		if short == nil {
+			return "", "", false
+		}
+		raw, err := marshal(short)
+		if err != nil || len(raw) >= len(content) {
+			return "", "", false
+		}
+		return raw, "", true
+	}
+}
+
 // ---- time windows ----
 
 // timeArgs are the window arguments the query tools share.

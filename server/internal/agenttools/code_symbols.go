@@ -34,13 +34,35 @@ const symbolSchema = `{
   "required": ["name"]
 }`
 
+type symbolQueryDigest struct {
+	Name        string            `json:"name"`
+	Hits        []json.RawMessage `json:"hits"`
+	Truncated   bool              `json:"truncated"`
+	SourceError string            `json:"source_error"`
+	Failures    []json.RawMessage `json:"failures"`
+	Note        string            `json:"note"`
+}
+
+func digestSymbolQuery(tool, found string) func(*symbolQueryDigest) (any, string) {
+	return func(v *symbolQueryDigest) (any, string) {
+		if v.Name == "" || v.Hits == nil || len(v.Hits) != 0 || v.Truncated || v.SourceError != "" ||
+			len(v.Failures) != 0 || strings.Contains(v.Note, "没有可查询的代码图谱。") {
+			return nil, ""
+		}
+		return nil, noDataConclusion(tool, "符号 "+quoted(v.Name), "本次查询中", "所查仓库版本的代码图谱",
+			found, "这里只按名字查本次查询范围内的图谱记录。")
+	}
+}
+
 func (t *toolset) findDefinition() agent.Tool {
-	return knowledgeTool("find_definition",
+	out := knowledgeTool("find_definition",
 		brief("已知函数或类型名时，查代码图谱中的定义位置和声明。"),
 		"按名字查代码图谱中的声明，返回仓库、完整提交号、路径、行号、符号和声明行。"+
 			"日志或堆栈给出名字时，用 name 定位定义，有同名声明时按 repo 和 path 缩小范围，再用 read_code 看上下文。"+
 			"省略 repo 时只查各来源的图谱位置，指定 repo 可读签名。显式指定 rev 时只查这个版本的图谱。limit 默认 10、上限 50。图谱里没找到时，可以用 search_code 按代码原文找。",
 		fmt.Sprintf(symbolSchema, 50, defaultDefinitionLimit, 50), t.runDefinition)
+	out.Digest = digestOf(t.verdicts, digestSymbolQuery("find_definition", "没有匹配该名称的定义"))
+	return out
 }
 
 func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -48,12 +70,14 @@ func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.Ra
 }
 
 func (t *toolset) findReferences() agent.Tool {
-	return knowledgeTool("find_references",
+	out := knowledgeTool("find_references",
 		brief("按名字查图谱，定位符号名出现在哪些代码行。"),
 		"按名字查代码图谱，返回每次出现的仓库、完整提交号、路径、行号、所在符号和行文本。"+
 			"查配置项或符号名的使用位置时，填 name，有目标范围时可按 repo 和 path 筛选。"+
 			symbolNote+"省略 repo 时只查各来源的图谱位置，指定 repo 可读行文本。显式指定 rev 时只查这个版本的图谱。limit 默认 30、上限 200。",
 		fmt.Sprintf(symbolSchema, 200, defaultReferenceLimit, 200), t.runReferences)
+	out.Digest = digestOf(t.verdicts, digestSymbolQuery("find_references", "没有找到该名称出现的位置"))
+	return out
 }
 
 func (t *toolset) runReferences(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {

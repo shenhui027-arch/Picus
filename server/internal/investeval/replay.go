@@ -335,11 +335,16 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 			continue
 		}
 		// Resident: the recording called it without loading it first, so the replay lets it be called alike.
-		tools = append(tools, agent.Tool{
+		tool := agent.Tool{
 			Name: name, Description: "（录制中的工具，评测里没有它的产品定义）", Brief: "录制中的工具 " + name,
 			Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", ReadOnly: true,
 			Resident: []string{agent.RoleInvestigation}, FilesApproval: files[name], Run: answer(name),
-		})
+		}
+		if name == "concurrent_alerts" {
+			tool.Digest = investigate.DigestConcurrent
+			tool.ReadOnly = false // Keep latest-view category keys in call order, as in a live run.
+		}
+		tools = append(tools, tool)
 	}
 	return environment{
 		tools:      tools,

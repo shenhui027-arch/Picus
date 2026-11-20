@@ -67,6 +67,13 @@ type Tool struct {
 	// FilesApproval says a call only files a request that waits on a person's approval (an action, an
 	// external write): its step records whether one was filed (Step.Approval), so people see it.
 	FilesApproval bool
+	// Digest, when set, boils a successful result down to what the model is given first, from its
+	// content alone: a shorter content (statistics, the onset and end of a change, a few key points,
+	// a count per kind), or a conclusion when the result is empty or shows nothing wrong, as
+	// ToolResult.Conclusion would be. The whole content stays with the step for people and pages back
+	// with read_result. ok false gives the content as it is. It is not asked for a result the tool
+	// concluded itself. Reading the content only, it boils a replayed result down as a live one.
+	Digest func(content string) (short, conclusion string, ok bool)
 	// Run carries out one call. args is valid JSON. An error is shown to the model as a failed
 	// call; return a *UserError for failures the model should read and react to (bad query, data
 	// source down, nothing found) and any other error for the unexpected.

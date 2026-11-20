@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,16 +44,16 @@ const (
 // result past its limit (16 KiB for investigations) and the model would see part of it.
 const concurrentBudget = 12000
 
-// concurrentRun keeps, for one investigation run, every concurrent_alerts result as the model was
-// given it, and how often the related judgments were sent back.
+// concurrentRun keeps the window views shown in one investigation and how often the related
+// judgments were sent back.
 type concurrentRun struct {
 	mu       sync.Mutex
-	calls    int              // concurrent_alerts calls begun; the first is the prefetch
-	views    []concurrentView // the successful ones, in call order
-	prefetch *concurrentView  // the prefetch's, when it succeeded
-	rejected int              // submissions sent back for their related judgments
-	injected []int64          // incidents passed to the run by system notes
-	fallback json.RawMessage  // the latest submission, if it passed the base check and only omitted related judgments
+	calls    int             // concurrent_alerts calls begun; the first is the prefetch
+	views    []digestedView  // the successful window views
+	prefetch *digestedView   // the prefetch's, when it succeeded
+	rejected int             // submissions sent back for their related judgments
+	injected []int64         // incidents passed to the run by system notes
+	fallback json.RawMessage // the latest submission, if it passed the base check and only omitted related judgments
 }
 
 func (r *concurrentRun) fallbackSubmission() json.RawMessage {
@@ -70,8 +71,7 @@ type ConcurrentRecord = concurrentRun
 
 // Shown records a concurrent_alerts result a replay gave the model.
 func (r *concurrentRun) Shown(content string) {
-	var v concurrentView
-	if json.Unmarshal([]byte(content), &v) == nil {
+	if v, ok := parseConcurrentView(content); ok {
 		r.add(v, r.begin())
 	}
 }
@@ -85,11 +85,12 @@ func (r *concurrentRun) begin() (first bool) {
 }
 
 func (r *concurrentRun) add(v concurrentView, first bool) {
+	view := digestView(v)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.views = append(r.views, v)
+	r.views = append(r.views, view)
 	if first {
-		r.prefetch = &v
+		r.prefetch = &view
 	}
 }
 
@@ -102,14 +103,14 @@ func (r *concurrentRun) inject(id int64) {
 }
 
 // latest is the last view; ok is false when there was none (r may be nil).
-func (r *concurrentRun) latest() (concurrentView, bool) {
+func (r *concurrentRun) latest() (digestedView, bool) {
 	if r == nil {
-		return concurrentView{}, false
+		return digestedView{}, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.views) == 0 {
-		return concurrentView{}, false
+		return digestedView{}, false
 	}
 	return r.views[len(r.views)-1], true
 }
@@ -129,8 +130,8 @@ func (r *concurrentRun) shown() map[int64]bool {
 		for _, a := range v.Outside {
 			incidents[a.ID] = true
 		}
-		for _, category := range v.OutsideCategories {
-			for _, id := range category.IncidentIDs {
+		for _, category := range v.Categories {
+			for _, id := range category.members {
 				incidents[id] = true
 			}
 		}
@@ -154,8 +155,8 @@ func (r *concurrentRun) shownOutside() map[int64]bool {
 		for _, a := range v.Outside {
 			outside[a.ID] = true
 		}
-		for _, category := range v.OutsideCategories {
-			for _, id := range category.IncidentIDs {
+		for _, category := range v.Categories {
+			for _, id := range category.members {
 				outside[id] = true
 			}
 		}
@@ -198,34 +199,38 @@ var relations = []string{RelationSymptom, RelationCause, RelationUnrelated, Rela
 
 // promptFusion asks the model for the fusion judgments; it follows the task framing.
 const promptFusion = `同期告警（融合分析）：
-- 用户消息后面附有系统预先取好的同期告警（concurrent_alerts 的结果）：故障窗口前后触发过的告警和事件，分成本故障组内（in_group）和组外（outside），按开始时间排序。每条有对象、开始/恢复时间、级别、与主事件对象的拓扑关系和路径、规则给出的关联原因、是否反复自愈。
+- 用户消息后附有系统预取的同期告警（concurrent_alerts）。明细分组内（in_group）和组外重点告警（outside），按开始时间排序，其余组外告警列在 outside_categories。明细有对象、开始/恢复时间、级别，以及已知的拓扑关系、归组依据和反复自愈情况。
 - 调查中要明确回答：这些告警里哪些是同一个根因的表现（symptom），哪个最可能是起因（cause），哪些无关（unrelated，说明依据），哪些判断不了（unknown，写明还缺什么）。
 - 时间上先发生不等于原因；规则归组只说明可能相关，不说明因果；拓扑上依赖关系的方向、指标和日志的先后才是依据。
 - 标为反复自愈（flapping）的告警是环境里经常出现又很快恢复的抖动，默认不当作根因或前置信号，除非本次有独立证据表明它这次不同。
-- 展示过的组外告警也必须全部在 related 里交代：相关的逐条写 cause 或 symptom；无关或判断不了的可以逐条写，也可以按规则和对象归成几类，用 incident_ids 一条写完，关系写 unrelated 或 unknown，并写明依据或还缺什么，不能整块不提。outside_categories 中每一类的事件编号也都要交代。组内你认为无关的，标 unrelated 并说明依据（系统不会自动移出，由人确认）。
-- 提交 submit_report 时在 related 里交代全部展示过的告警：故障组内除本次调查的事件外，每个成员都必须逐条写（判断不了就写 unknown 和缺什么），运行中系统补充的组内成员也要交代；组外的 cause、symptom 逐条写，unrelated、unknown 可以逐条或按规则和对象用 incident_ids 归并，说明依据或还缺什么。incident_id 和 incident_ids 只能取同期告警结果或系统补充说明里出现过的事件编号。`
+- 提交 submit_report 时，在 related 里逐条交代组内成员（除本次调查的事件外），包括系统补充的成员。组内无关的写 unrelated 和依据，由人确认是否移出。
+- 组外告警也要全部交代。cause、symptom 逐条写；unrelated、unknown 优先用最新 outside_categories 的 category 键整类交代，也可用 incident_ids 归并或逐条写。写明依据或还缺什么，事件编号须来自同期告警结果或系统补充说明。`
 
 // relatedEntry is one judgment in submit_report.
 type relatedEntry struct {
 	IncidentID  int64    `json:"incident_id"`
 	IncidentIDs []int64  `json:"incident_ids"`
+	Category    string   `json:"category"` // the key of an outside category of the latest view (categoryView.Key)
 	Relation    string   `json:"relation"`
 	Reason      string   `json:"reason"`
 	Refs        []string `json:"refs"`
 	Item        int      `json:"-"` // the submitted entry's position, starting at one
-	Batch       bool     `json:"-"` // expanded from incident_ids
+	Batch       bool     `json:"-"` // expanded from incident_ids or category
+
+	categorySet bool
 }
 
 const relatedDescription = `
-- related：同期告警的判断，格式为 [{"incident_id":12,"relation":"symptom","reason":"…","refs":["E3"]}]。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了，reason 写缺什么）；reason 用 {{language}} 写依据；refs 可选，是支撑这条判断的引用号。故障组内除本次调查的事件外每个成员都要逐条写，运行中系统补充的组内成员也要交代。展示过的组外告警也必须全部交代：cause、symptom 逐条写，unrelated、unknown 可以逐条写，也可以按规则和对象用 {"incident_ids":[12,13],"relation":"unknown","reason":"还缺什么"} 归并说明，不能整块省略。incident_id 和 incident_ids（整数数组）二选一；事件编号必须出现在本次 concurrent_alerts 的结果或系统补充说明里，incident_ids 只用于组外的 unrelated、unknown。`
+- related：逐条交代组内成员（本次调查的事件除外），包括系统补充的成员，并交代所有展示过的组外告警。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了）。reason 用 {{language}} 写依据或还缺什么，refs 可填支撑判断的引用号。incident_id、incident_ids、category 三选一。组外 unrelated、unknown 优先用 {"category":"C2","relation":"unknown","reason":"还缺什么"} 整类交代，也可用 incident_ids 归并或逐条写。category 取最新 outside_categories 的键，事件编号取同期告警结果或系统补充说明。`
 
 var relatedSchema = map[string]any{
-	"type": "array", "description": "同期告警的判断：组内每个成员（本次调查的事件除外）逐条写；展示过的组外告警全部交代，cause、symptom 逐条写，unrelated、unknown 可按规则和对象用 incident_ids 归并，说明依据或还缺什么",
+	"type": "array", "description": "组内每个成员（本次调查的事件除外）逐条写；组外全部交代，cause、symptom 逐条写，unrelated、unknown 优先用 category 整类交代，也可用 incident_ids 归并",
 	"items": map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"relation", "reason"},
 		"properties": map[string]any{
-			"incident_id":  map[string]any{"type": "integer", "description": "concurrent_alerts 结果或系统补充说明里的事件编号；与 incident_ids 二选一"},
-			"incident_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "按规则和对象归为同类的组外事件编号，只用于 unrelated、unknown，说明依据或还缺什么；与 incident_id 二选一"},
+			"incident_id":  map[string]any{"type": "integer", "description": "同期告警结果或系统补充说明里的事件编号；与 incident_ids、category 三选一"},
+			"incident_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "同类组外事件编号，只用于 unrelated 或 unknown；与 incident_id、category 三选一"},
+			"category":     map[string]any{"type": "string", "description": "同期告警结果 outside_categories 里的类别键，整类判断为 unrelated 或 unknown；与 incident_id、incident_ids 三选一"},
 			"relation":     map[string]any{"type": "string", "enum": relations, "description": "symptom、cause、unrelated 或 unknown"},
 			"reason":       map[string]any{"type": "string", "description": "依据；unknown 时写还缺什么"},
 			"refs":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "支撑这条判断的引用号，如 E3"},
@@ -281,7 +286,7 @@ func withRelated(final *agent.FinalTool, language string, run *concurrentRun) *a
 	return final
 }
 
-// concurrentView is the result of concurrent_alerts as the model reads it.
+// concurrentView is the full window result of concurrent_alerts.
 type concurrentView struct {
 	GroupID        int64       `json:"group_id,omitempty"`
 	PrimaryID      int64       `json:"primary_id"`
@@ -294,6 +299,173 @@ type concurrentView struct {
 	// OutsideCategories sum up the incidents outside the group not listed in detail.
 	OutsideCategories []incidents.ConcurrentCategory `json:"outside_categories,omitempty"`
 	Note              string                         `json:"note"`
+}
+
+// categoryView is an outside category as the model reads it (digestView): what its incidents share,
+// how many, when, and the key a judgment of the whole category names. Its members are not listed.
+type categoryView struct {
+	Key string `json:"key"` // "C1", "C2", ... in the order of the view
+	incidents.Category
+	Severity string    `json:"severity"`
+	Count    int       `json:"count"`
+	From     time.Time `json:"from"`
+	To       time.Time `json:"to"`
+
+	members []int64
+}
+
+// maxOutsideShown is how many outside incidents digestView keeps in detail.
+const maxOutsideShown = 8
+
+// digestView is what the model reads of a concurrent alerts view, in place of the view itself: the
+// group as it is; of the outside incidents the maxOutsideShown most related in detail (with a
+// topology relation first, then with grouping reasons, then nearest in time to the primary's start),
+// the rest folded into their categories (incidents.Fold) and every category given as a categoryView
+// with its key; topology text that says the relation is unknown is left out of every alertView. The
+// note says categories are judged with related.category. The run keeps the digest (concurrentRun.add,
+// Shown), so the keys and the details checked are those the model read.
+func digestView(v concurrentView) digestedView {
+	d := digestedView{
+		GroupID:        v.GroupID,
+		PrimaryID:      v.PrimaryID,
+		Investigated:   v.Investigated,
+		Window:         v.Window,
+		InGroup:        slices.Clone(v.InGroup),
+		Outside:        slices.Clone(v.Outside),
+		InGroupOmitted: v.InGroupOmitted,
+		Note:           v.Note,
+	}
+	topology := func(text string) string {
+		switch text {
+		case "拓扑里找不到它与主事件对象的关系", "拓扑关系未知（拓扑里没有它或主事件的对象）":
+			return ""
+		}
+		return text
+	}
+	cats := slices.Clone(v.OutsideCategories)
+	if len(d.Outside) > maxOutsideShown {
+		for i := range cats {
+			cats[i].IncidentIDs = slices.Clip(cats[i].IncidentIDs)
+		}
+		started := func(a alertView) time.Time {
+			at, _ := time.Parse(time.RFC3339, a.StartedAt)
+			return at
+		}
+		anchor, _ := time.Parse(time.RFC3339, v.Window[0])
+		for _, a := range d.InGroup {
+			if a.ID == d.PrimaryID {
+				anchor = started(a)
+				break
+			}
+		}
+		rank := func(a alertView) int {
+			priority := 0
+			if topology(a.Topology) != "" {
+				priority += 2
+			}
+			if a.Grouping != "" {
+				priority++
+			}
+			return priority
+		}
+		slices.SortStableFunc(d.Outside, func(a, b alertView) int {
+			if ar, br := rank(a), rank(b); ar != br {
+				return cmp.Compare(br, ar)
+			}
+			return cmp.Compare(started(a).Sub(anchor).Abs(), started(b).Sub(anchor).Abs())
+		})
+		for _, a := range d.Outside[maxOutsideShown:] {
+			category := a.item.Category
+			if a.Category != nil {
+				category = *a.Category
+			} else if a.item.ID == 0 {
+				// Older recordings only have the display object and title.
+				rule, object, ok := strings.Cut(a.Object, "@")
+				if !ok || rule == "" {
+					rule = a.Title
+				}
+				if !ok {
+					object = a.Object
+				}
+				category = incidents.Category{Rule: rule, Scope: object}
+			}
+			cats = incidents.Fold(cats, incidents.ConcurrentItem{
+				Incident:     incidents.Incident{ID: a.ID, Severity: a.Severity},
+				EpisodeStart: started(a),
+				Category:     category,
+			})
+		}
+		clear(d.Outside[maxOutsideShown:])
+		d.Outside = d.Outside[:maxOutsideShown]
+		slices.SortStableFunc(d.Outside, func(a, b alertView) int {
+			return cmp.Or(started(a).Compare(started(b)), cmp.Compare(a.ID, b.ID))
+		})
+	}
+	for _, list := range [][]alertView{d.InGroup, d.Outside} {
+		for i := range list {
+			list[i].Topology = topology(list[i].Topology)
+			list[i].Category = nil
+			list[i].item = incidents.ConcurrentItem{}
+		}
+	}
+	for i, c := range cats {
+		d.Categories = append(d.Categories, categoryView{
+			Key:      "C" + strconv.Itoa(i+1),
+			Category: c.Category,
+			Severity: c.Severity,
+			Count:    c.Count,
+			From:     c.From,
+			To:       c.To,
+			members:  c.IncidentIDs,
+		})
+	}
+	if len(d.Categories) > 0 {
+		d.Note += "组外其余告警按类列在 outside_categories，每类有 key。无关或判断不了的可用 related 的 category 整类交代，后端会展开；要看该类明细，用 concurrent_alerts 的 category 参数。"
+	}
+	return d
+}
+
+// digestedView is the concurrent alerts view as the model reads it.
+type digestedView struct {
+	GroupID        int64          `json:"group_id,omitempty"`
+	PrimaryID      int64          `json:"primary_id"`
+	Investigated   int64          `json:"investigated"`
+	Window         [2]string      `json:"window"`
+	InGroup        []alertView    `json:"in_group"`
+	Outside        []alertView    `json:"outside"`
+	InGroupOmitted int            `json:"in_group_omitted,omitempty"`
+	Categories     []categoryView `json:"outside_categories,omitempty"`
+	Note           string         `json:"note"`
+}
+
+// parseConcurrentView accepts window results, leaving category lookups as they are.
+func parseConcurrentView(content string) (concurrentView, bool) {
+	var v concurrentView
+	err := json.Unmarshal([]byte(content), &v)
+	return v, err == nil && v.Investigated != 0
+}
+
+// DigestConcurrent is the agent.Tool.Digest of concurrent_alerts: the JSON of digestView of the view
+// the content holds. A replay gives it to the tool it answers from a recording.
+func DigestConcurrent(content string) (short, conclusion string, ok bool) {
+	v, ok := parseConcurrentView(content)
+	if !ok {
+		return "", "", false
+	}
+	raw, err := json.Marshal(digestView(v))
+	return string(raw), "", err == nil
+}
+
+// RelatedIDs lists the incidents final judges with a relation and a reason, a category judged as a
+// whole counting for each of its members (decodeRelated), for an evaluation that scores coverage.
+func RelatedIDs(final json.RawMessage, run *ConcurrentRecord) []int64 {
+	var ids []int64
+	for _, e := range decodeRelated(final, run) {
+		if e.IncidentID != 0 && e.Relation != "" && strings.TrimSpace(e.Reason) != "" {
+			ids = append(ids, e.IncidentID)
+		}
+	}
+	return ids
 }
 
 type alertView struct {
@@ -310,29 +482,56 @@ type alertView struct {
 	Grouping   string `json:"grouping,omitempty"`
 	Flapping   string `json:"flapping,omitempty"`
 
+	Category *incidents.Category `json:"category,omitempty"` // outside detail's folding key for replay
+
 	item incidents.ConcurrentItem // folded into its category when the view is cut
 }
 
-func decodeRelated(args json.RawMessage) []relatedEntry {
+// decodeRelated expands a batch into one entry per incident. An invalid batch is kept with
+// IncidentID 0 and Batch set, so checkRelated can report the original entry. run may be nil.
+func decodeRelated(args json.RawMessage, run *concurrentRun) []relatedEntry {
 	var in struct {
-		Related []relatedEntry `json:"related"`
+		Related []struct {
+			relatedEntry
+			IncidentID *int64  `json:"incident_id"`
+			Category   *string `json:"category"`
+		} `json:"related"`
 	}
 	_ = json.Unmarshal(args, &in)
+	view, _ := run.latest()
 	out := make([]relatedEntry, 0, len(in.Related))
-	for i, e := range in.Related {
+	for i, raw := range in.Related {
+		e := raw.relatedEntry
 		e.Item = i + 1
-		if e.IncidentIDs != nil && (len(e.IncidentIDs) == 0 || e.IncidentID != 0) {
-			// Kept whole to be sent back: an empty list, or one mixed with another field.
+		if raw.IncidentID != nil {
+			e.IncidentID = *raw.IncidentID
+		}
+		ids := e.IncidentIDs
+		switch {
+		case raw.Category != nil:
+			e.Category = *raw.Category
+			e.categorySet = true
+			ids = nil
+			if raw.IncidentID == nil && e.IncidentIDs == nil {
+				if i := slices.IndexFunc(view.Categories, func(c categoryView) bool { return c.Key == e.Category }); i >= 0 {
+					ids = view.Categories[i].members
+				}
+			}
+		case e.IncidentIDs == nil:
+			out = append(out, e)
+			continue
+		case raw.IncidentID != nil:
+			ids = nil
+		}
+		if len(ids) == 0 {
 			e.IncidentID, e.Batch = 0, true
 			out = append(out, e)
-		} else if e.IncidentIDs != nil {
-			for _, id := range e.IncidentIDs {
-				entry := e
-				entry.IncidentID, entry.Batch = id, true
-				out = append(out, entry)
-			}
-		} else {
-			out = append(out, e)
+			continue
+		}
+		for _, id := range ids {
+			entry := e
+			entry.IncidentID, entry.Batch = id, true
+			out = append(out, entry)
 		}
 	}
 	return out
@@ -342,7 +541,7 @@ func decodeRelated(args json.RawMessage) []relatedEntry {
 // not accounted for, an invalid batch, an incident the concurrent alerts did not show, a relation
 // that is not one of the four, an empty reason, a ref that is no successful call of the run.
 func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) (problems []string, omissionsOnly bool) {
-	entries := decodeRelated(args)
+	entries := decodeRelated(args, run)
 	view, ok := run.latest()
 	known := run.shown()
 	bad := func(format string, a ...any) {
@@ -351,30 +550,38 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 			problems = append(problems, problem)
 		}
 	}
-	if !ok && len(known) == 0 {
-		if len(entries) > 0 {
-			bad("related 里的事件必须来自本次 concurrent_alerts 的结果或系统补充说明，本次没有成功取得同期告警，也没有系统补充的成员，related 请留空")
-		}
-		return problems, false
-	}
 	byRef, _ := citable(steps)
 	required := map[int64]bool{}
 	for _, a := range view.InGroup {
 		required[a.ID] = true
 	}
-	run.mu.Lock()
-	for _, id := range run.injected {
-		required[id] = true
+	if run != nil {
+		run.mu.Lock()
+		for _, id := range run.injected {
+			required[id] = true
+		}
+		run.mu.Unlock()
 	}
-	run.mu.Unlock()
 	seen := map[int64]bool{}
 	for _, e := range entries {
+		if e.categorySet && e.IncidentID == 0 {
+			bad("第 %d 条 related 的 category %q 不是本次同期告警结果里的类别键（或不能与 incident_id、incident_ids 同填）", e.Item, e.Category)
+			continue
+		}
+		if !ok && len(known) == 0 {
+			bad("related 里的事件必须来自本次 concurrent_alerts 的结果或系统补充说明，本次没有成功取得同期告警，也没有系统补充的成员，related 请留空")
+			continue
+		}
 		if e.Batch && e.IncidentID == 0 {
 			bad("第 %d 条 related 的 incident_ids 不能为空，也不能和 incident_id 同填", e.Item)
 			continue
 		}
 		if e.Batch && (e.Relation != RelationUnrelated && e.Relation != RelationUnknown || required[e.IncidentID]) {
-			bad("第 %d 条 related 用 incident_ids 归并的只能是组外的 unrelated 或 unknown；组内成员和 cause、symptom 要逐条写", e.Item)
+			field := "incident_ids"
+			if e.categorySet {
+				field = "category"
+			}
+			bad("第 %d 条 related 用 %s 归并的只能是组外的 unrelated 或 unknown；组内成员和 cause、symptom 要逐条写", e.Item, field)
 		}
 		if !known[e.IncidentID] {
 			bad("第 %d 条 related 的事件 #%d 不在本次 concurrent_alerts 的结果或系统补充说明里", e.Item, e.IncidentID)
@@ -427,7 +634,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 		if len(outside) > 20 {
 			listed += fmt.Sprintf(" 等 %d 条", len(outside))
 		}
-		bad("组外同期告警 %s 没有在 related 里交代：可以逐条写，也可以用 incident_ids 把同一类（规则、对象相近）的归成一条，关系写 unrelated 或 unknown 并说明依据或还缺什么", listed)
+		bad("组外同期告警 %s 没有在 related 里交代：可以用 category 整类交代，也可用 incident_ids 归并或逐条写。整类判断写 unrelated 或 unknown 并说明依据或还缺什么", listed)
 	}
 	return problems, !hasInvalidJudgment && len(problems) > 0
 }
@@ -437,21 +644,30 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 	return agent.Tool{
 		Name:        concurrentTool,
 		Brief:       "列出这次故障前后的同期告警和事件：故障组内与组外、拓扑关系、关联原因、是否反复自愈。",
-		Description: "列出本次调查的事件在故障窗口前后触发过的告警和事件，明细分成本故障组内（in_group）和组外（outside），按开始时间排序；每条给出对象、开始/恢复时间、级别、与主事件对象的拓扑关系和路径、规则给出的关联原因、是否反复自愈。其余组外事件按类列在 outside_categories，每类包含事件编号。before_minutes / after_minutes 可放宽窗口。",
+		Description: "列出故障窗口内的同期告警，明细分组内（in_group）和组外（outside），按开始时间排序。其余组外告警按类列在 outside_categories。传 category（如 C2）查看最近结果中该类的明细，沿用原窗口；before_minutes / after_minutes 可放宽窗口。",
 		Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{
 			"before_minutes":{"type":"integer","description":"事件开始前看多少分钟，默认 30"},
-			"after_minutes":{"type":"integer","description":"事件结束（或现在）后看多少分钟，默认 10"}}}`),
+			"after_minutes":{"type":"integer","description":"事件结束（或现在）后看多少分钟，默认 10"},
+			"category":{"type":"string","description":"最近一次同期告警结果的类别键，如 C2；沿用该次窗口"}}}`),
 		MinRole:  "viewer",
 		Source:   "builtin",
 		Resident: []string{agent.RoleInvestigation},
-		ReadOnly: true,
+		ReadOnly: false, // Category keys make these calls order-dependent.
+		Digest:   DigestConcurrent,
 		Run: func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
-			first := run.begin()
 			var in struct {
-				Before int `json:"before_minutes"`
-				After  int `json:"after_minutes"`
+				Before   int     `json:"before_minutes"`
+				After    int     `json:"after_minutes"`
+				Category *string `json:"category"`
 			}
 			_ = json.Unmarshal(args, &in)
+			if m.incidents == nil {
+				return agent.ToolResult{}, &agent.UserError{Message: "事件模块不可用，取不到同期告警"}
+			}
+			if in.Category != nil {
+				return m.concurrentCategory(ctx, inc.ID, run, *in.Category)
+			}
+			first := run.begin()
 			before, after := concurrentBefore, concurrentAfter
 			if in.Before > 0 {
 				before = time.Duration(min(in.Before, 24*60)) * time.Minute
@@ -466,9 +682,6 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 			from, to := began.Add(-before), end.Add(after)
 			if to.Sub(from) > concurrentSpan+before+after {
 				to = began.Add(concurrentSpan + after)
-			}
-			if m.incidents == nil {
-				return agent.ToolResult{}, &agent.UserError{Message: "事件模块不可用，取不到同期告警"}
 			}
 			c, err := m.incidents.Concurrent(ctx, inc.ID, from, to, maxOutside)
 			if err != nil {
@@ -492,6 +705,35 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 	}
 }
 
+func (m *Module) concurrentCategory(ctx context.Context, incidentID int64, run *concurrentRun, key string) (agent.ToolResult, error) {
+	view, _ := run.latest()
+	i := slices.IndexFunc(view.Categories, func(c categoryView) bool { return c.Key == key })
+	if i < 0 {
+		return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("%q 不是最近一次同期告警结果里的类别键", key)}
+	}
+	members := view.Categories[i].members
+	from, _ := time.Parse(time.RFC3339, view.Window[0])
+	to, _ := time.Parse(time.RFC3339, view.Window[1])
+	// Concurrent itself reads at most 2000 outside incidents. Keep them all to filter by ID.
+	c, err := m.incidents.Concurrent(ctx, incidentID, from, to, 2000)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	items := make([]alertView, 0, len(members))
+	for _, list := range [][]incidents.ConcurrentItem{c.InGroup, c.Outside} {
+		for _, it := range list {
+			if slices.Contains(members, it.ID) {
+				items = append(items, alertViewOf(it, m.loc))
+			}
+		}
+	}
+	raw, _ := json.Marshal(struct {
+		Category string      `json:"category"`
+		Items    []alertView `json:"items"`
+	}{Category: key, Items: items})
+	return agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警类别 %s：%d 条", key, len(items))}, nil
+}
+
 func concurrentViewOf(c incidents.ConcurrentAlerts, investigated int64, loc *time.Location) concurrentView {
 	at := func(t time.Time) string { return t.In(loc).Format(time.RFC3339) }
 	v := concurrentView{GroupID: c.GroupID, PrimaryID: c.PrimaryID, Investigated: investigated, Window: [2]string{at(c.From), at(c.To)},
@@ -502,7 +744,9 @@ func concurrentViewOf(c incidents.ConcurrentAlerts, investigated int64, loc *tim
 	}
 	scores := make(map[int64]int, len(c.Outside))
 	for _, it := range c.Outside {
-		v.Outside = append(v.Outside, alertViewOf(it, loc))
+		a := alertViewOf(it, loc)
+		a.Category = &it.Category
+		v.Outside = append(v.Outside, a)
 		scores[it.ID] = it.Score
 	}
 	for _, category := range c.OutsideCategories {
@@ -535,7 +779,7 @@ func fitView(v *concurrentView, scores map[int64]int) {
 	for {
 		v.Note = note
 		if categorized > 0 {
-			v.Note += fmt.Sprintf("组外另有 %d 条告警已按类归并列出，每一类都要在 related 里交代；可用 incident_ids 将整类判断为 unrelated 或 unknown，并写明依据或还缺什么。", categorized)
+			v.Note += fmt.Sprintf("组外另有 %d 条告警已按类归并列出。", categorized)
 		}
 		if v.InGroupOmitted > 0 {
 			v.Note += fmt.Sprintf("为控制结果大小，另省略组内 %d 条；未列出的组内成员无需在 related 中交代。", v.InGroupOmitted)
@@ -654,7 +898,7 @@ const relatedNotAssessed = "本次调查未完成此项关系评估"
 // saveRelated stores the submitted judgments, limiting group changes to suggestions when suggestOnly is set.
 // In that case written lists the incidents whose submitted judgments were inserted.
 func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted, unaccountedOutside int, written []int64) {
-	entries := decodeRelated(final)
+	entries := decodeRelated(final, run)
 	view, ok := run.latest()
 	known := run.shown()
 	if !ok && len(known) == 0 {

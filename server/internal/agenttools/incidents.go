@@ -33,14 +33,28 @@ const incidentsSchema = `{
   }
 }`
 
+type incidentListDigest struct {
+	Total    *int `json:"total"`
+	Page     int  `json:"page"`
+	Returned int  `json:"returned"`
+}
+
 func (t *toolset) queryIncidents() agent.Tool {
-	return tool("query_incidents",
+	out := tool("query_incidents",
 		brief("要了解有哪些事件或某个事件的经过时用：返回事件列表，或单个事件的详情与时间线。"),
 		"查询事件（由告警归并而成）。不给 id 时列出事件（最近的在前）：级别、状态、服务、认领人、开始与最近触发时间、告警次数，可按状态和级别筛选，并给出符合条件的总数；"+
 			"给 id 时返回这个事件的详情（描述、标签、归并键）和时间线（告警触发与恢复、人工操作、系统动作；新的在前，最多保留最近 40 条并写明省略了多少条更早的）。"+
 			"何时用：了解现在有哪些进行中的事件、某个事件从什么时候开始、有没有相关的历史事件。"+
 			"注意：事件列表不支持关键字搜索，只能按状态和级别筛选；按服务找事件时，请在返回的 service 字段里自行比对。",
 		incidentsSchema, t.runIncidents)
+	out.Digest = digestOf(t.verdicts, func(v *incidentListDigest) (any, string) {
+		if v.Total == nil || *v.Total != 0 || v.Returned != 0 {
+			return nil, ""
+		}
+		return nil, noDataConclusion("query_incidents", fmt.Sprintf("事件列表第 %d 页", v.Page), "本次查询中", "平台事件记录",
+			"符合本次状态和级别筛选条件的事件总数为 0", "这里只查已归并为事件的告警。")
+	})
+	return out
 }
 
 func (t *toolset) runIncidents(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
