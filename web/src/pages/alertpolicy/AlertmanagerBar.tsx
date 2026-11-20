@@ -7,6 +7,7 @@ import { useMe } from '../../lib/session';
 import { Badge, Button, buttonClass, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Spinner, Textarea, toast, ToggleChips, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
+import { ManagedDeliveryButton } from '../managed/ManagedDelivery';
 import {
   configFileURL, previewImport, useAmStatus, useConfirmImport, useImports, useResolveImport, useRollbackImport,
   type ChannelConflict, type EntryRef, type ImportPreview, type ImportRecord, type ImportSource, type ReportItem, type RevertIssue,
@@ -74,6 +75,7 @@ export function AlertmanagerBar() {
               ? <a href={configFileURL} download className={buttonClass({ size: 'sm', variant: 'ghost' })}><Download size={14} aria-hidden />{t('am.download')}</a>
               : <Tooltip content={t('am.publicUrlMissing')}><span><Button size="sm" variant="ghost" disabled><Download size={14} aria-hidden />{t('am.download')}</Button></span></Tooltip>
           )}
+          {s?.mode === 'external' && <ManagedDeliveryButton kind="alertmanager" />}
           {admin && <Button size="sm" variant={unmanaged ? 'primary' : undefined} onClick={() => setImporting(true)}><Import size={14} aria-hidden />{t('am.import')}</Button>}
         </div>
       </div>

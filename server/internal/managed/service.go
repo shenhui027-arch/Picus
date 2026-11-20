@@ -1,0 +1,501 @@
+package managed
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/auth"
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+	"picus/internal/jobs"
+	"picus/internal/secrets"
+)
+
+// Devices is what this module needs of the devices module.
+type Devices interface {
+	Devices(ctx context.Context) ([]devices.Device, error)
+	Link(deviceID int64) (devices.Link, bool)
+	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
+}
+
+type Module struct {
+	pool         *pgxpool.Pool
+	queue        *jobs.Queue
+	box          *secrets.Box
+	devs         Devices
+	selfApproval func() bool
+	sources      map[string]Source
+	log          *slog.Logger
+	runMu        sync.Map // per target id *sync.Mutex
+}
+
+func New(pool *pgxpool.Pool, queue *jobs.Queue, box *secrets.Box, devs Devices, selfApproval func() bool, sources map[string]Source, log *slog.Logger) *Module {
+	m := &Module{pool: pool, queue: queue, box: box, devs: devs, selfApproval: selfApproval, sources: sources, log: log}
+	jobs.AddWorker[executeArgs](queue, executeWorker{m})
+	return m
+}
+
+var kinds = map[string]struct {
+	capability string
+	categories []string
+}{
+	KindAlertmanager:    {edgeproto.CapManagedAlertmanager, []string{"time-intervals", "inhibit-rules", "notification-policies"}},
+	KindPrometheusRules: {edgeproto.CapManagedPrometheusRules, []string{"alert-rules"}},
+}
+
+const kindUnavailable = "这个版本还不能经 Edge 下发这类文件"
+
+func (m *Module) deviceCap(d devices.Device, kind string) (capability DeviceCap, path string, supported bool) {
+	for _, p := range d.Facts.Managed {
+		if p.Target == kind {
+			path = p.Path
+			break
+		}
+	}
+	for _, c := range d.Facts.Capabilities {
+		if c.Name != kinds[kind].capability {
+			continue
+		}
+		capability = DeviceCap{State: c.State, Reason: c.Reason, Detail: c.Detail}
+		supported = c.Granted && c.State != "missing"
+		if supported && d.Status == "online" {
+			link, ok := m.devs.Link(d.ID)
+			supported = ok && slices.Contains(link.Features, edgeproto.FeatureManaged)
+		}
+		return capability, path, supported
+	}
+	return DeviceCap{State: "missing"}, path, false
+}
+
+// Changed proposes a delivery to each enabled target without holding up the catalog publisher.
+func (m *Module) Changed(kind string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		rows, err := m.pool.Query(ctx, `SELECT id FROM managed_targets WHERE kind = $1 AND enabled ORDER BY id`, kind)
+		if err != nil {
+			m.log.Warn("list enabled managed targets", "kind", kind, "error", err)
+			return
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			m.log.Warn("read enabled managed targets", "kind", kind, "error", err)
+			return
+		}
+		if len(ids) == 0 {
+			return
+		}
+		source := m.sources[kind]
+		if source == nil {
+			m.log.Warn("managed source is not ready", "kind", kind, "code", "kind_unavailable")
+			return
+		}
+		if code, _ := source.Ready(ctx); code != "" {
+			m.log.Warn("managed source is not ready", "kind", kind, "code", code)
+			return
+		}
+		var actor string
+		err = m.pool.QueryRow(ctx, `SELECT actor FROM catalog_versions
+			WHERE category = ANY($1) AND created_at > now() - interval '10 minutes' AND actor IS NOT NULL
+			ORDER BY id DESC LIMIT 1`, kinds[kind].categories).Scan(&actor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			actor = "system"
+		} else if err != nil {
+			m.log.Warn("read managed change actor", "kind", kind, "error", err)
+			return
+		}
+		for _, id := range ids {
+			if _, err := m.propose(ctx, id, actor, false); err != nil {
+				m.log.Warn("propose managed delivery", "kind", kind, "target_id", id, "error", err)
+			}
+		}
+	}()
+}
+
+func (m *Module) propose(ctx context.Context, targetID int64, actor string, manual bool) (Delivery, error) {
+	var kind string
+	err := m.pool.QueryRow(ctx, `SELECT kind FROM managed_targets WHERE id = $1`, targetID).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Delivery{}, refusal(http.StatusNotFound, "managed.not_found", "下发目标不存在")
+	}
+	if err != nil {
+		return Delivery{}, err
+	}
+	source := m.sources[kind]
+	if source == nil {
+		return Delivery{}, refusal(http.StatusConflict, "managed.kind_unavailable", kindUnavailable)
+	}
+	if code, message := source.Ready(ctx); code != "" {
+		return Delivery{}, refusal(http.StatusConflict, "managed."+code, message)
+	}
+	content, err := source.Content(ctx)
+	if err != nil {
+		// A configuration validator can include secret-bearing input in its error.
+		return Delivery{}, errors.New("generate managed content failed")
+	}
+	if len(content) > edgeproto.ManagedMaxContent {
+		return Delivery{}, refusal(http.StatusRequestEntityTooLarge, "managed.too_large", "生成的文件超过 512 KB，无法经 Edge 下发")
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(content))
+	trigger := "change"
+	if manual {
+		trigger = "manual"
+	}
+
+	var delivery Delivery
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var deviceID int64
+		var autoApprove, enabled bool
+		err := tx.QueryRow(ctx, `SELECT device_id, auto_approve, enabled FROM managed_targets WHERE id = $1 FOR UPDATE`,
+			targetID).Scan(&deviceID, &autoApprove, &enabled)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusal(http.StatusNotFound, "managed.not_found", "下发目标不存在")
+		}
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			if manual {
+				return refusal(http.StatusConflict, "managed.target_disabled", "下发目标已停用")
+			}
+			return nil
+		}
+
+		var id int64
+		if !manual {
+			var applied bool
+			err := tx.QueryRow(ctx, `SELECT COALESCE((
+					SELECT id FROM managed_deliveries
+					WHERE target_id = $1 AND status = 'pending' AND sha256 = $2 ORDER BY id DESC LIMIT 1
+				), 0), EXISTS (
+					SELECT 1 FROM (
+						SELECT id, sha256 FROM managed_deliveries
+						WHERE target_id = $1 AND status = 'applied' ORDER BY id DESC LIMIT 1
+					) last_applied
+					WHERE sha256 = $2 AND NOT EXISTS (
+						SELECT 1 FROM managed_deliveries
+						WHERE target_id = $1 AND id > last_applied.id AND status IN ('pending','approved','running')
+					)
+				)`, targetID, sha).Scan(&id, &applied)
+			if err != nil {
+				return err
+			}
+			if id == 0 && applied {
+				return nil
+			}
+		}
+		if id == 0 {
+			sealed, err := m.box.Seal(deliveryPurpose, content)
+			if err != nil {
+				return err
+			}
+			rows, err := tx.Query(ctx, `UPDATE managed_deliveries SET status = 'superseded', finished_at = now()
+				WHERE target_id = $1 AND status = 'pending' RETURNING id`, targetID)
+			if err != nil {
+				return err
+			}
+			superseded, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+			if err != nil {
+				return err
+			}
+			for _, oldID := range superseded {
+				if err := auth.AuditDetailIn(ctx, tx, actor, "managed.delivery.supersede", fmt.Sprintf("managed_delivery:%d", oldID),
+					map[string]any{"kind": kind, "device_id": deviceID, "target_id": targetID}); err != nil {
+					return err
+				}
+			}
+			if err := tx.QueryRow(ctx, `INSERT INTO managed_deliveries
+				(target_id, sha256, size, sealed, status, "trigger", requested_by)
+				VALUES ($1, $2, $3, $4, 'pending', $5, $6) RETURNING id`,
+				targetID, sha, len(content), sealed, trigger, actor).Scan(&id); err != nil {
+				return err
+			}
+			auditTarget := fmt.Sprintf("managed_delivery:%d", id)
+			detail := map[string]any{
+				"kind": kind, "device_id": deviceID, "target_id": targetID, "sha256": sha, "size": len(content), "trigger": trigger,
+			}
+			if err := auth.AuditDetailIn(ctx, tx, actor, "managed.delivery.propose", auditTarget, detail); err != nil {
+				return err
+			}
+			if autoApprove {
+				if _, err := tx.Exec(ctx, `UPDATE managed_deliveries
+					SET status = 'approved', decided_by = 'system', auto_approved = true, decided_at = now() WHERE id = $1`, id); err != nil {
+					return err
+				}
+				if err := auth.AuditDetailIn(ctx, tx, "system", "managed.delivery.approve", auditTarget,
+					map[string]any{"kind": kind, "device_id": deviceID, "target_id": targetID, "auto": true}); err != nil {
+					return err
+				}
+				if err := m.queue.InsertTx(ctx, tx, executeArgs{DeliveryID: id}, executeOpts); err != nil {
+					return err
+				}
+			}
+		}
+		rows, err := tx.Query(ctx, deliverySelect+` WHERE d.id = $1`, id)
+		if err != nil {
+			return err
+		}
+		delivery, err = pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[Delivery])
+		return err
+	})
+	return delivery, err
+}
+
+func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (Delivery, error) {
+	note = strings.TrimSpace(note)
+	if !approve && note == "" {
+		return Delivery{}, refusal(http.StatusBadRequest, "managed.note_required", "拒绝下发时请填写原因")
+	}
+	if utf8.RuneCountInString(note) > 500 {
+		return Delivery{}, refusal(http.StatusBadRequest, "managed.note_too_long", "备注不能超过 500 字")
+	}
+	var delivery Delivery
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, deliverySelect+` WHERE d.id = $1 FOR UPDATE OF d`, id)
+		if err != nil {
+			return err
+		}
+		delivery, err = pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[Delivery])
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusal(http.StatusNotFound, "managed.not_found", "下发记录不存在")
+		}
+		if err != nil {
+			return err
+		}
+		if delivery.Status != StatusPending {
+			return refusal(http.StatusConflict, "managed.not_pending", "这条下发已不在待审批状态")
+		}
+		selfApproval := delivery.RequestedBy == user.Username
+		if selfApproval && !m.selfApproval() {
+			return refusal(http.StatusForbidden, "managed.self_approval", "不能审批自己提出的下发")
+		}
+		status, action := StatusRejected, "managed.delivery.reject"
+		detail := map[string]any{"kind": delivery.Kind, "device_id": delivery.DeviceID, "target_id": delivery.TargetID}
+		if selfApproval {
+			detail["self_approval"] = true
+		}
+		if approve {
+			status, action = StatusApproved, "managed.delivery.approve"
+		} else {
+			detail["note"] = note
+		}
+		if err := tx.QueryRow(ctx, `UPDATE managed_deliveries SET status = $2, decided_by = $3,
+			decided_at = now(), decision_note = $4, self_approval = $5 WHERE id = $1 RETURNING decided_at`,
+			id, status, user.Username, note, selfApproval).Scan(&delivery.DecidedAt); err != nil {
+			return err
+		}
+		delivery.Status, delivery.DecidedBy, delivery.DecisionNote, delivery.SelfApproval = status, user.Username, note, selfApproval
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, action, fmt.Sprintf("managed_delivery:%d", id), detail); err != nil {
+			return err
+		}
+		if approve {
+			return m.queue.InsertTx(ctx, tx, executeArgs{DeliveryID: id}, executeOpts)
+		}
+		return nil
+	})
+	return delivery, err
+}
+
+func (m *Module) MayDecide(d Delivery, user auth.User) bool {
+	return d.Status == StatusPending && user.Role == "admin" && (d.RequestedBy != user.Username || m.selfApproval())
+}
+
+func (m *Module) createTarget(ctx context.Context, kind string, deviceID int64, autoApprove bool, user auth.User) (Target, error) {
+	if _, ok := kinds[kind]; !ok {
+		return Target{}, refusal(http.StatusBadRequest, "managed.invalid_kind", "不支持这类下发文件")
+	}
+	source := m.sources[kind]
+	if source == nil {
+		return Target{}, refusal(http.StatusConflict, "managed.kind_unavailable", kindUnavailable)
+	}
+	if code, message := source.Ready(ctx); code != "" {
+		return Target{}, refusal(http.StatusConflict, "managed."+code, message)
+	}
+	knownDevices, err := m.devs.Devices(ctx)
+	if err != nil {
+		return Target{}, err
+	}
+	i := slices.IndexFunc(knownDevices, func(d devices.Device) bool { return d.ID == deviceID })
+	if i < 0 {
+		return Target{}, refusal(http.StatusNotFound, "managed.device_not_found", "设备不存在")
+	}
+	device := knownDevices[i]
+	capability, path, supported := m.deviceCap(device, kind)
+	if !supported {
+		message := "这台机器的 Edge 不支持受管路径写入（需要 1.0.5 或更新），请升级或改用下载"
+		if capability.State != "missing" && slices.ContainsFunc(device.Facts.Capabilities, func(c edgeproto.Capability) bool {
+			return c.Name == kinds[kind].capability && !c.Granted
+		}) {
+			message = "这台机器安装 Edge 时没有声明这个受管路径"
+		}
+		return Target{}, refusal(http.StatusConflict, "managed.capability_missing", message)
+	}
+	target := Target{
+		Kind: kind, DeviceID: deviceID, DeviceName: device.Name, Online: device.Status == "online",
+		Path: path, Capability: capability, AutoApprove: autoApprove, Enabled: true,
+		CreatedBy: user.Username, UpdatedBy: user.Username,
+	}
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO managed_targets (kind, device_id, auto_approve, created_by, updated_by)
+			VALUES ($1, $2, $3, $4, $4) ON CONFLICT (kind, device_id) DO NOTHING
+			RETURNING id, created_at, updated_at`, kind, deviceID, autoApprove, user.Username).
+			Scan(&target.ID, &target.CreatedAt, &target.UpdatedAt)
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return refusal(http.StatusConflict, "managed.target_exists", "这台设备已是该类文件的下发目标")
+		case errors.As(err, &pgErr) && pgErr.Code == "23503":
+			return refusal(http.StatusNotFound, "managed.device_not_found", "设备不存在")
+		case err != nil:
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, user.Username, "managed.target.create", fmt.Sprintf("managed_target:%d", target.ID),
+			map[string]any{"kind": kind, "device_id": deviceID, "auto_approve": autoApprove})
+	})
+	return target, err
+}
+
+func (m *Module) updateTarget(ctx context.Context, id int64, autoApprove, enabled *bool, user auth.User) (Target, error) {
+	devices, err := m.devs.Devices(ctx)
+	if err != nil {
+		return Target{}, err
+	}
+	var target Target
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, targetSelect+` WHERE t.id = $1 FOR UPDATE OF t`, id)
+		if err != nil {
+			return err
+		}
+		target, err = pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[Target])
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusal(http.StatusNotFound, "managed.not_found", "下发目标不存在")
+		}
+		if err != nil {
+			return err
+		}
+		detail := map[string]any{"kind": target.Kind, "device_id": target.DeviceID}
+		if autoApprove != nil && target.AutoApprove != *autoApprove {
+			target.AutoApprove = *autoApprove
+			detail["auto_approve"] = target.AutoApprove
+		}
+		if enabled != nil && target.Enabled != *enabled {
+			target.Enabled = *enabled
+			detail["enabled"] = target.Enabled
+		}
+		target.UpdatedBy = user.Username
+		if err := tx.QueryRow(ctx, `UPDATE managed_targets SET auto_approve = $2, enabled = $3,
+			updated_by = $4, updated_at = now() WHERE id = $1 RETURNING updated_at`,
+			id, target.AutoApprove, target.Enabled, target.UpdatedBy).Scan(&target.UpdatedAt); err != nil {
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, user.Username, "managed.target.update", fmt.Sprintf("managed_target:%d", id), detail)
+	})
+	if err != nil {
+		return Target{}, err
+	}
+	for _, device := range devices {
+		if device.ID == target.DeviceID {
+			target.Online = device.Status == "online"
+			target.Capability, target.Path, _ = m.deviceCap(device, target.Kind)
+			break
+		}
+	}
+	return target, nil
+}
+
+func (m *Module) deleteTarget(ctx context.Context, id int64, user auth.User) error {
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var kind string
+		var deviceID int64
+		err := tx.QueryRow(ctx, `DELETE FROM managed_targets WHERE id = $1 RETURNING kind, device_id`, id).Scan(&kind, &deviceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusal(http.StatusNotFound, "managed.not_found", "下发目标不存在")
+		}
+		if err != nil {
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, user.Username, "managed.target.delete", fmt.Sprintf("managed_target:%d", id),
+			map[string]any{"kind": kind, "device_id": deviceID})
+	})
+}
+
+func (m *Module) overview(ctx context.Context, kind string, user auth.User) (Overview, error) {
+	if _, ok := kinds[kind]; !ok {
+		return Overview{}, refusal(http.StatusBadRequest, "managed.invalid_kind", "不支持这类下发文件")
+	}
+	result := Overview{Kind: kind, Candidates: []Candidate{}, SelfApproval: m.selfApproval()}
+	if source := m.sources[kind]; source == nil {
+		result.Ready, result.Message = "managed.kind_unavailable", kindUnavailable
+	} else if code, message := source.Ready(ctx); code != "" {
+		result.Ready, result.Message = "managed."+code, message
+	}
+	rows, err := m.pool.Query(ctx, targetSelect+` WHERE t.kind = $1 ORDER BY t.id`, kind)
+	if err != nil {
+		return Overview{}, err
+	}
+	result.Targets, err = pgx.CollectRows(rows, pgx.RowToStructByNameLax[Target])
+	if err != nil {
+		return Overview{}, err
+	}
+	targets := make(map[int64]*Target, len(result.Targets))
+	for i := range result.Targets {
+		t := &result.Targets[i]
+		t.Capability = DeviceCap{State: "missing"}
+		targets[t.DeviceID] = t
+	}
+	devices, err := m.devs.Devices(ctx)
+	if err != nil {
+		return Overview{}, err
+	}
+	for _, device := range devices {
+		capability, path, supported := m.deviceCap(device, kind)
+		online := device.Status == "online"
+		if target := targets[device.ID]; target != nil {
+			target.DeviceName, target.Online, target.Capability, target.Path = device.Name, online, capability, path
+		} else if capability.State != "missing" {
+			result.Candidates = append(result.Candidates, Candidate{
+				DeviceID: device.ID, Name: device.Name, Online: online, Path: path, Capability: capability, Supported: supported,
+			})
+		}
+	}
+	rows, err = m.pool.Query(ctx, deliverySelect+` WHERE t.kind = $1 ORDER BY d.id DESC LIMIT 10`, kind)
+	if err != nil {
+		return Overview{}, err
+	}
+	result.Deliveries, err = pgx.CollectRows(rows, pgx.RowToStructByNameLax[Delivery])
+	if err != nil {
+		return Overview{}, err
+	}
+	for i := range result.Deliveries {
+		d := &result.Deliveries[i]
+		d.MayDecide = m.MayDecide(*d, user)
+	}
+	err = m.pool.QueryRow(ctx, `SELECT count(*) FROM managed_deliveries d
+		JOIN managed_targets t ON t.id = d.target_id WHERE t.kind = $1 AND d.status = 'pending'`, kind).Scan(&result.Pending)
+	return result, err
+}
+
+type Error struct {
+	Status        int
+	Code, Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func refusal(status int, code, message string) *Error {
+	return &Error{Status: status, Code: code, Message: message}
+}

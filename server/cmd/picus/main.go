@@ -44,6 +44,7 @@ import (
 	"picus/internal/knowledge"
 	"picus/internal/kube"
 	"picus/internal/llm"
+	"picus/internal/managed"
 	"picus/internal/mcp"
 	"picus/internal/notify"
 	"picus/internal/postmortem"
@@ -210,6 +211,19 @@ func run(log *slog.Logger, path string) error {
 	telemetryModule.SetSockets(topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	actionsModule.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
+	managedModule := managed.New(pool, queue, secretBox, devicesModule, actionsModule.SelfApprovalAllowed, map[string]managed.Source{
+		managed.KindAlertmanager: managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: amConfigModule.ManagedContent},
+	}, log)
+	alertpolicy.UsePublisher(func(ctx context.Context) error {
+		err := amConfigModule.Publish(ctx)
+		managedModule.Changed(managed.KindAlertmanager)
+		return err
+	})
+	for _, dir := range alertPolicyDirs {
+		if d, ok := catalog.Lookup(dir); ok {
+			loadCatalog(d)
+		}
+	}
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
@@ -381,6 +395,7 @@ func run(log *slog.Logger, path string) error {
 		incidentService,
 		silencesModule,
 		amConfigModule,
+		managedModule,
 		notifyService,
 		knowledgeModule,
 		llmService,

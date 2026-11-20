@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
-#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]] [--allow-skill-tools [--allow-skill-scripts]]
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]] [--allow-skill-tools [--allow-skill-scripts]] [--managed-prometheus-rules-dir <dir> [--managed-prometheus-reload <url>]] [--managed-alertmanager-file <file> [--managed-alertmanager-reload <url>]]
 # Omit --token when reinstalling an enrolled Edge. To upgrade the binary and keep the existing settings:
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --upgrade [--insecure]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
@@ -25,6 +25,8 @@
 # --allow-skill-tools (off by default) grants policy-checked commands and built-in read-only tools.
 # --allow-skill-scripts requires --allow-skill-tools and trusts scripts approved on the platform.
 # Local connection settings may be placed in /etc/picus-edge/connections.yaml with mode 0600.
+# Managed paths grant the platform permission, after approval, to overwrite picus-custom.yml in the
+# declared rules directory or the declared Alertmanager config, then POST to a local reload URL.
 # Restart records: the Edge follows the system journal to record every time a service goes down and
 # is brought back, so it joins the systemd-journal group when there is one (journal readers see the
 # logs of every service). --restart-hooks <list> (off by default; units, a trailing *, or "all")
@@ -68,6 +70,10 @@ ALLOW_SKILL_TOOLS=""
 ALLOW_SKILL_SCRIPTS=""
 CONTAINER_SOCKET=""
 RESTART_HOOKS=""
+MANAGED_RULES_DIR=""
+MANAGED_RULES_RELOAD=""
+MANAGED_AM_FILE=""
+MANAGED_AM_RELOAD=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --server | --insecure | --upgrade) ;;
@@ -95,6 +101,10 @@ while [ $# -gt 0 ]; do
     --allow-skill-scripts) ALLOW_SKILL_SCRIPTS=1; shift ;;
     --container-socket) [ $# -ge 2 ] || { echo "--container-socket 需要一个参数" >&2; exit 2; }; CONTAINER_SOCKET="$2"; shift 2 ;;
     --restart-hooks) [ $# -ge 2 ] || { echo "--restart-hooks 需要一个参数" >&2; exit 2; }; RESTART_HOOKS="$2"; shift 2 ;;
+    --managed-prometheus-rules-dir) [ $# -ge 2 ] || { echo "--managed-prometheus-rules-dir 需要一个参数" >&2; exit 2; }; MANAGED_RULES_DIR="$2"; shift 2 ;;
+    --managed-prometheus-reload) [ $# -ge 2 ] || { echo "--managed-prometheus-reload 需要一个参数" >&2; exit 2; }; MANAGED_RULES_RELOAD="$2"; shift 2 ;;
+    --managed-alertmanager-file) [ $# -ge 2 ] || { echo "--managed-alertmanager-file 需要一个参数" >&2; exit 2; }; MANAGED_AM_FILE="$2"; shift 2 ;;
+    --managed-alertmanager-reload) [ $# -ge 2 ] || { echo "--managed-alertmanager-reload 需要一个参数" >&2; exit 2; }; MANAGED_AM_RELOAD="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -132,6 +142,52 @@ fi
 if [ -n "$ALLOW_TERMINAL" ] && [ -z "$TERMINAL_USER" ]; then
   echo "--allow-terminal 需要用 --terminal-user 指定终端以哪个系统用户运行。" >&2
   exit 2
+fi
+
+if [ -n "$MANAGED_RULES_RELOAD" ] && [ -z "$MANAGED_RULES_DIR" ]; then
+  echo "--managed-prometheus-reload 需要同时指定 --managed-prometheus-rules-dir。" >&2
+  exit 2
+fi
+if [ -n "$MANAGED_AM_RELOAD" ] && [ -z "$MANAGED_AM_FILE" ]; then
+  echo "--managed-alertmanager-reload 需要同时指定 --managed-alertmanager-file。" >&2
+  exit 2
+fi
+for managed_arg in "$MANAGED_RULES_DIR" "$MANAGED_RULES_RELOAD" "$MANAGED_AM_FILE" "$MANAGED_AM_RELOAD"; do
+  if [ "$managed_arg" != "$(printf '%s' "$managed_arg" | LC_ALL=C tr -d '[:cntrl:]')" ]; then
+    echo "受管路径和重载 URL 不能含控制字符。" >&2
+    exit 2
+  fi
+done
+for managed_path in "$MANAGED_RULES_DIR" "$MANAGED_AM_FILE"; do
+  case "$managed_path" in
+    "") continue ;;
+    / | *//* | */./* | */../* | */ | */. | */..)
+      echo "受管路径必须是规范的绝对路径，且不能是根目录：$managed_path" >&2
+      exit 2
+      ;;
+    /*) ;;
+    *) echo "受管路径必须是绝对路径：$managed_path" >&2; exit 2 ;;
+  esac
+  component=$managed_path
+  while [ -n "$component" ]; do
+    if [ -L "$component" ]; then
+      echo "受管路径不能含符号链接：$component" >&2
+      exit 2
+    fi
+    component=${component%/*}
+  done
+done
+MANAGED_AM_DIR=""
+if [ -n "$MANAGED_AM_FILE" ]; then
+  if [ ! -f "$MANAGED_AM_FILE" ]; then
+    echo "Alertmanager 配置必须是已存在的普通文件：$MANAGED_AM_FILE" >&2
+    exit 2
+  fi
+  MANAGED_AM_DIR=${MANAGED_AM_FILE%/*}
+  if [ -z "$MANAGED_AM_DIR" ]; then
+    echo "Alertmanager 配置不能直接放在根目录，Edge 需要对配置所在目录有写权限。" >&2
+    exit 2
+  fi
 fi
 
 # Validate before writing anything into systemd configuration or polkit JavaScript.
@@ -315,6 +371,10 @@ preflight_plan() {
   fi
   if [ -n "$ACTION_CLEAN_DIRS" ] && ! command -v setfacl >/dev/null 2>&1; then
     echo "清理目录需要 setfacl 授权，请先安装 acl 软件包。" >&2
+    exit 1
+  fi
+  if [ -n "$MANAGED_AM_FILE" ] && ! command -v setfacl >/dev/null 2>&1; then
+    echo "Alertmanager 配置目录需要 setfacl 授权，请先安装 acl 软件包。" >&2
     exit 1
   fi
 
@@ -794,6 +854,34 @@ EOF
     done
   fi
 
+  MANAGED_RULES_NOTE=""
+  MANAGED_AM_NOTE=""
+  if [ -n "$MANAGED_RULES_DIR" ]; then
+    install -d -m 0755 -o "$USER_NAME" -g "$USER_NAME" "$MANAGED_RULES_DIR"
+    chown "$USER_NAME:$USER_NAME" "$MANAGED_RULES_DIR"
+    rw_dir=$(printf '%s' "$MANAGED_RULES_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
+    RW_PATHS="$RW_PATHS \"$rw_dir\""
+    rules_arg=$(printf '%s' "$rw_dir" | sed 's/\$/$$/g')
+    EXEC_ARGS="$EXEC_ARGS --managed-prometheus-rules-dir \"$rules_arg\""
+    if [ -n "$MANAGED_RULES_RELOAD" ]; then
+      reload_arg=$(printf '%s' "$MANAGED_RULES_RELOAD" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
+      EXEC_ARGS="$EXEC_ARGS --managed-prometheus-reload \"$reload_arg\""
+    fi
+    MANAGED_RULES_NOTE="Prometheus 受管规则文件：$MANAGED_RULES_DIR/picus-custom.yml。请把 $MANAGED_RULES_DIR/*.yml 加进 rule_files，并开启 --web.enable-lifecycle。"
+  fi
+  if [ -n "$MANAGED_AM_FILE" ]; then
+    setfacl -m "u:$USER_NAME:rwx" "$MANAGED_AM_DIR"
+    rw_dir=$(printf '%s' "$MANAGED_AM_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
+    RW_PATHS="$RW_PATHS \"$rw_dir\""
+    file_arg=$(printf '%s' "$MANAGED_AM_FILE" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
+    EXEC_ARGS="$EXEC_ARGS --managed-alertmanager-file \"$file_arg\""
+    if [ -n "$MANAGED_AM_RELOAD" ]; then
+      reload_arg=$(printf '%s' "$MANAGED_AM_RELOAD" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
+      EXEC_ARGS="$EXEC_ARGS --managed-alertmanager-reload \"$reload_arg\""
+    fi
+    MANAGED_AM_NOTE="已接管 $MANAGED_AM_FILE：平台经审批后会整份覆盖它，覆盖前保留 $MANAGED_AM_FILE.picus-previous。"
+  fi
+
   GROUPS_LINE=""
   CONTAINERS_NOTE=""
   if [ -n "$COLLECT_CONTAINERS" ]; then
@@ -1102,6 +1190,8 @@ start_selftest() {
   [ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"
   [ -z "$SKILL_TOOLS_NOTE" ] || printf '%s\n' "$SKILL_TOOLS_NOTE"
   [ -z "$RESTART_NOTE" ] || printf '%s\n' "$RESTART_NOTE"
+  [ -z "$MANAGED_RULES_NOTE" ] || printf '%s\n' "$MANAGED_RULES_NOTE"
+  [ -z "$MANAGED_AM_NOTE" ] || printf '%s\n' "$MANAGED_AM_NOTE"
 }
 
 wait_for_connection() {
