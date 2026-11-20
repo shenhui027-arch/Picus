@@ -208,6 +208,8 @@
     "reload_failed": "規則沒有生效，已回到上一份：{{detail}}",
     "reload_timeout": "規則沒有生效，已回到上一份：Prometheus {{seconds}} 秒內沒有響應",
     "reload_unreachable": "規則沒有生效，已回到上一份：連不上 Prometheus（$t(errors:connection.{{reason}})）",
+    "reload_url_invalid": "規則沒有生效，已回到上一份：Prometheus 的過載地址不合法",
+    "rules_unreadable": "規則沒有生效，已回到上一份：讀不到 Prometheus 已載入的規則（{{detail}}）",
     "name_conflict": "與內建規則同名，請換一個名稱",
     "not_loaded": "Prometheus 已重新載入，但沒有載入平台寫入的規則檔案（應有 {{expected}} 條，實際 {{loaded}} 條）；請檢查它的 rule_files 是否包含規則目錄",
     "restore_failed": "規則沒有儲存（{{detail}}）。沒能把規則檔案恢復成上一份，它與已儲存的規則不一致",

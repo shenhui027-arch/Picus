@@ -208,6 +208,8 @@
     "reload_failed": "The rule did not take effect and the previous rules are back in place: {{detail}}",
     "reload_timeout": "The rule did not take effect and the previous rules are back in place: Prometheus did not answer within {{seconds}} seconds",
     "reload_unreachable": "The rule did not take effect and the previous rules are back in place: can't reach Prometheus ($t(errors:connection.{{reason}}))",
+    "reload_url_invalid": "The rule did not take effect and the previous rules are back in place: Prometheus's reload address is invalid",
+    "rules_unreadable": "The rule did not take effect and the previous rules are back in place: couldn't read the rules Prometheus has loaded ({{detail}})",
     "name_conflict": "A built-in rule already has this name; choose another",
     "not_loaded": "Prometheus reloaded but did not load the rules file the platform wrote (expected {{expected}} rules, loaded {{loaded}}); check that its rule_files include the rules directory",
     "restore_failed": "The rule was not saved ({{detail}}). The rules file could not be put back to the previous version, so it no longer matches the saved rules",

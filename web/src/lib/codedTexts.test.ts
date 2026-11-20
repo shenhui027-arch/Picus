@@ -31,6 +31,16 @@ describe('coded texts in English', () => {
     expect(text).not.toMatch(han);
   });
 
+  it('word why the loaded rules could not be read, also inside a failed restore', () => {
+    const unreadable = { cause_code: 'telemetry.query_timeout', cause_params: { source: 'Prometheus' }, detail: 'Prometheus 在 10 秒内没有返回结果' };
+    const text = errorText('alertrules.rules_unreadable', unreadable, '');
+    expect(text).toContain("Prometheus didn't answer in time");
+    expect(text).not.toMatch(han);
+    const restore = errorText('alertrules.restore_reload_failed', { detail: '', cause_code: 'alertrules.rules_unreadable', cause_params: unreadable }, '');
+    expect(restore).toContain("couldn't read the rules Prometheus has loaded (Prometheus didn't answer in time");
+    expect(errorText('alertrules.reload_url_invalid', null, '地址不合法')).not.toMatch(han);
+  });
+
   it('keep the server’s detail when the cause has no code', () => {
     expect(errorText('alertrules.restore_failed', { detail: 'commit: conn closed' }, '')).toContain('(commit: conn closed)');
   });
