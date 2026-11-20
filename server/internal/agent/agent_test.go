@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -575,6 +576,39 @@ func TestToolObservationIsStored(t *testing.T) {
 	}
 	if gotSpan := got[regular.Name].Span; gotSpan != nil {
 		t.Errorf("%s span = %+v, want nil", regular.Name, gotSpan)
+	}
+}
+
+func TestToolTargetsAreStored(t *testing.T) {
+	e := newEngine(t)
+	ctx := context.Background()
+	want := []Target{{Labels: map[string]string{"service": "api", "namespace": "shop"}}}
+	observed := tool("query_promql", "viewer", nil, "")
+	observed.Run = func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+		return ToolResult{Content: "up 1", Targets: want}, nil
+	}
+	unknown := tool("query_logql", "viewer", nil, "api")
+	model := script(use("", call(observed.Name, `{}`), call(unknown.Name, `{}`)), say("好。"))
+	res := mustRun(t, e, ctx, Request{Model: model, Tools: []Tool{observed, unknown}})
+	steps, err := e.Steps(ctx, res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string][]Target{observed.Name: want, unknown.Name: nil}
+	for _, step := range steps {
+		if targets, ok := expected[step.Name]; step.Kind == StepTool && step.Status == StepOK && ok {
+			if !reflect.DeepEqual(step.Targets, targets) {
+				t.Errorf("%s listed targets = %+v, want %+v", step.Name, step.Targets, targets)
+			}
+			detail, err := e.Step(ctx, step.ID)
+			if err != nil || !reflect.DeepEqual(detail.Targets, targets) {
+				t.Errorf("%s detail targets = %+v, err = %v, want %+v", step.Name, detail.Targets, err, targets)
+			}
+			delete(expected, step.Name)
+		}
+	}
+	if len(expected) != 0 {
+		t.Errorf("missing tool steps: %v", expected)
 	}
 }
 

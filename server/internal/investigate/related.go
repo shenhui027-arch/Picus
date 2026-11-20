@@ -898,41 +898,17 @@ type Judgment struct {
 	Incident *incidents.Incident `json:"incident,omitempty"`
 }
 
-// namesIn reports whether text contains any of the names with a boundary on both sides.
-func namesIn(text string, names []string) bool {
-	isNameByte := func(c byte) bool {
-		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
-			c == '_' || c == '-' || c == '.'
-	}
-	for _, name := range names {
-		for offset := 0; offset < len(text); {
-			index := strings.Index(text[offset:], name)
-			if index < 0 {
-				break
-			}
-			start := offset + index
-			end := start + len(name)
-			if (start == 0 || !isNameByte(text[start-1])) && (end == len(text) || !isNameByte(text[end])) {
-				return true
-			}
-			offset = start + 1
-		}
-	}
-	return false
-}
-
 // observedEvidence is the evidence an investigation observed for judging other related to the incident
 // it investigates (investigated): the first of refs that cites a successful call of the run which, traced
-// to the call that produced it (origin), observed the system (observes) and names both incidents' objects
-// in its arguments or result (only other's, when investigated names none). Nil when there is none: the
-// judgment is then the model's word alone and stays a suggestion. A result that only bounds coverage
-// does not corroborate the relationship.
+// to the call that produced it (origin), observed the system (observes) and recorded targets for both
+// incidents' objects (only other's, when investigated names none). A target with a conflicting known
+// scope cannot corroborate that incident. With no corroboration the judgment stays a suggestion.
 func observedEvidence(refs []string, byRef map[string]agent.Step, other, investigated incidents.Incident) *incidents.Reason {
-	otherNames := incidents.ObjectNames(other.Labels, other.Object)
+	otherNames := incidents.ExactObjectNames(other.Labels, other.Object)
 	if len(otherNames) == 0 {
 		return nil
 	}
-	investigatedNames := incidents.ObjectNames(investigated.Labels, investigated.Object)
+	investigatedNames := incidents.ExactObjectNames(investigated.Labels, investigated.Object)
 	for _, ref := range refs {
 		step, ok := byRef[ref]
 		if !ok {
@@ -942,16 +918,28 @@ func observedEvidence(refs []string, byRef map[string]agent.Step, other, investi
 		if !ok || !observes(source) {
 			continue
 		}
-		text := string(step.Arguments) + "\n" + step.Result
-		if source.Ref != step.Ref {
-			text += "\n" + string(source.Arguments) + "\n" + source.Result
-		}
-		text = strings.ToLower(text)
-		if namesIn(text, otherNames) && (len(investigatedNames) == 0 || namesIn(text, investigatedNames)) {
+		if observedInScope(source, other.Labels, otherNames) &&
+			(len(investigatedNames) == 0 || observedInScope(source, investigated.Labels, investigatedNames)) {
 			return &incidents.Reason{Code: incidents.EvidenceObserved, Params: map[string]any{"ref": ref, "tool": source.Name}}
 		}
 	}
 	return nil
+}
+
+func observedInScope(source agent.Step, labels map[string]string, names []string) bool {
+	source.Targets = slices.DeleteFunc(slices.Clone(source.Targets), func(target agent.Target) bool {
+		for label, value := range target.Labels {
+			if !incidents.IsScopeLabel(label) {
+				continue
+			}
+			observed, expected := strings.TrimSpace(value), strings.TrimSpace(labels[label])
+			if observed != "" && expected != "" && observed != expected {
+				return true
+			}
+		}
+		return false
+	})
+	return slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) })
 }
 
 // saveRelated stores the submitted judgments. An outside incident judged related is attached only

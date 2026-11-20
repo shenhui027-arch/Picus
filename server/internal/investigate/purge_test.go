@@ -107,7 +107,14 @@ func TestReportKeepsTheComparedCandidate(t *testing.T) {
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{Content: `{"verdict":"candidates","candidates":[{"id":"C1","object":"order-api"},{"id":"C2","object":"mysql-orders"}]}`}, nil
 		}}}
-	testModule.toolbox = agent.Toolbox{fakeTools, ranked}
+	tools := slices.Clone(fakeTools)
+	runMetrics := tools[0].Run
+	tools[0].Run = func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
+		res, err := runMetrics(ctx, user, args)
+		res.Targets = serviceTargetsForTest("order-api")
+		return res, err
+	}
+	testModule.toolbox = agent.Toolbox{tools, ranked}
 	r := settled(t, fire(t, "critical"))
 	if r.Status != StatusAwaitingReview || r.Agreement != AgreementLower || r.TopObject != "order-api" || r.Object != "mysql-orders" {
 		t.Fatalf("report: %s %q %q %q (%s)", r.Status, r.Agreement, r.TopObject, r.Object, r.Reason)

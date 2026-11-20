@@ -21,29 +21,39 @@ func TestDraftRefutation(t *testing.T) {
 	noData := tool("E2", "query_promql", queryAPI, `{"series":[]}`)
 	noData.Span = covered
 	noData.Observation = agent.ObservationNoData
+	apiTargets := serviceTargetsForTest("api")
+	noData.Targets = apiTargets
 	legacyNoData := tool("E3", "query_promql", queryAPI, noData.Result)
 	legacyNoData.Span = covered
 	legacyNoData.Summary = "没有数据"
+	legacyNoData.Targets = apiTargets
 	ambiguous := tool("E4", "service_anomalies", `{"service":"api","start":"2026-11-13T10:05:00+08:00","end":"2026-11-13T10:20:00+08:00"}`, "api 在多个作用域中出现")
 	ambiguous.Span = covered
 	ambiguous.Observation = agent.ObservationAmbiguousScope
+	ambiguous.Targets = apiTargets
 	wrongObject := tool("E5", "query_promql", queryDB, `{"series":[{"latest":0.4}]}`)
 	wrongObject.Span = covered
+	wrongObject.Targets = serviceTargetsForTest("db")
 	missingOrigin := tool("E6", "query_promql", queryAPI, `{"series":[{"latest":0}]}`)
 	missingOrigin.Origin = "E99"
+	missingOrigin.Targets = apiTargets
 	outside := tool("E7", "query_promql", `{"query":"error_rate{service=\"api\"}","start":"2026-11-12T10:05:00+08:00","end":"2026-11-12T10:20:00+08:00"}`, `{"series":[{"latest":0}]}`)
 	outside.Span = &agent.Span{Start: covered.Start.Add(-24 * time.Hour), End: covered.End.Add(-24 * time.Hour)}
+	outside.Targets = apiTargets
 	partial := tool("E8", "log_overview", `{"service":"api","start":"2026-11-13T10:05:00+08:00","end":"2026-11-13T10:20:00+08:00"}`, `{"coverage":{"status":"partial"}}`)
 	partial.Span = covered
 	partial.Observation = agent.ObservationPartialScan
+	partial.Targets = apiTargets
 	observed := tool("E9", "query_promql", queryAPI, `{"series":[{"latest":0}]}`)
 	observed.Span = covered
+	observed.Targets = apiTargets
 	reused := tool("E10", "query_promql", "", "")
 	reused.Origin = observed.Ref
 	page := tool("E11", "read_result", `{"ref":"E10"}`, `{"series":[{"latest":0}]}`)
 	negative := tool("E12", "query_promql", queryAPI, "api 的错误率无异常，查询时间窗内始终为 0。")
 	negative.Span = covered
 	negative.Concluded = true
+	negative.Targets = apiTargets
 	steps := []agent.Step{ranked, noData, legacyNoData, ambiguous, wrongObject, missingOrigin, outside, partial, observed, reused, page, negative}
 	empty := tool("E13", "get_rca_candidates", "", `{"verdict":"no_anomaly","window":{"start":"2026-11-12T10:00:00+08:00","end":"2026-11-12T10:30:00+08:00"},"candidates":[]}`)
 
@@ -165,13 +175,46 @@ func TestRefutationSpan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			source := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E1",
 				Arguments: json.RawMessage(tc.arguments), Result: `{"series":[{"service":"api","latest":0}]}`,
-				StartedAt: tc.startedAt, Span: tc.span}
+				StartedAt: tc.startedAt, Span: tc.span, Targets: serviceTargetsForTest("api")}
 			reused := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: source.Name, Ref: "E2", Origin: source.Ref}
 			page := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3", Arguments: json.RawMessage(`{"ref":"E2"}`)}
 			byRef, _ := citable([]agent.Step{source, reused, page})
 			for _, ref := range []string{source.Ref, reused.Ref, page.Ref} {
 				if got := refutes("["+ref+"]", "api", window, byRef); got != tc.want {
 					t.Errorf("refutes %s = %v, want %v", ref, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestRefutationTargets(t *testing.T) {
+	start := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
+	ranked := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E4",
+		Result: `{"verdict":"candidates","window":{"start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:10:00Z"},"candidates":[{"id":"C1","object":"db"},{"id":"C2","object":"api"}]}`}
+	for _, tc := range []struct {
+		name, query string
+		targets     []agent.Target
+		want        bool
+	}{
+		{"excluded by the query", `{"query":"up{service=\"api\",service!=\"db\"}"}`, serviceTargetsForTest("api"), false},
+		{"observed", `{"query":"up{service=\"db\"}"}`, serviceTargetsForTest("db"), true},
+		{"legacy with no targets", `{"query":"up{service=\"db\"}"}`, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E1",
+				Arguments: json.RawMessage(tc.query), Result: `{"note":"db"}`, Targets: tc.targets,
+				Span: &agent.Span{Start: start, End: start.Add(10 * time.Minute)}}
+			reused := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: source.Name, Ref: "E2", Origin: source.Ref}
+			page := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3",
+				Arguments: json.RawMessage(`{"ref":"E2"}`), Result: `{"note":"db"}`}
+			steps := []agent.Step{source, reused, page, ranked}
+			for _, ref := range []string{source.Ref, reused.Ref, page.Ref} {
+				raw := args(map[string]any{"candidate": "C2", "refutation": "查了指标",
+					"ruled_out": []map[string]string{{"candidate": "C1", "reason": "未见异常 [" + ref + "]"}}})
+				problems := draftProblems(raw, steps)
+				if tc.want && len(problems) != 0 || !tc.want && (len(problems) != 1 || problems[0].Code != "ruled_out_uncited") {
+					t.Errorf("%s: problems = %+v, want to pass = %v", ref, problems, tc.want)
 				}
 			}
 		})

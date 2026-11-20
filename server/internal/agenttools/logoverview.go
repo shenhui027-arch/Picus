@@ -231,11 +231,21 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 		out.Services = out.Services[:i]
 	}
 	summary := fmt.Sprintf("共 %d 行，error %d 行，%d 个服务", resp.Total, errors, k)
+	var targets []agent.Target
 	if resp.Total == 0 {
 		summary = summaryNoLogs
+	} else {
+		for _, item := range resp.Services {
+			// The stats route uses this bucket for lines that carry no service label.
+			if item.Service == "(无 service_name)" {
+				continue
+			}
+			targets = appendTarget(targets, map[string]string{"service_name": item.Service})
+		}
 	}
+	finish := w.withTargets(targets)
 	if t.verdicts.Off {
-		return w.withSpan(result(out, summary))
+		return finish(result(out, summary))
 	}
 	if resp.Total == 0 {
 		return w.withSpan(concluded(out, summary, noDataConclusion("log_stats", quoted(selector), t.span(w), "Loki", "没有日志", noLogsCaveat)))
@@ -261,7 +271,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	}
 	// A stream that falls silent may be the fault itself, so a gap in the timeline is never normal.
 	if warnPlus > t.verdicts.LogWarnLines || gaps > 0 || len(resp.Points) == 0 {
-		return w.withSpan(result(out, summary))
+		return finish(result(out, summary))
 	}
 	found := fmt.Sprintf("共 %d 行、%d 个服务，没有 warn 及以上级别的日志，%d 个时间桶（全部服务合计）都有日志、没有中断", resp.Total, k, len(resp.Points))
 	if warnPlus > 0 {
@@ -278,7 +288,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	} else {
 		blind = append(blind, "只检查了该服务全部实例合计的日志有没有中断，没有逐个实例检查；服务有多个实例时某个实例停止输出日志会被合计掩盖")
 	}
-	return w.withSpan(concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), "Loki", found, blind...)))
+	return finish(concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), "Loki", found, blind...)))
 }
 
 func logJSONSize(v any) (int, error) {
@@ -790,7 +800,7 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 		item.SampleRef = fmt.Sprintf("S%x:%s", sum[:8], item.ID)
 		key.ref = item.SampleRef
 		t.templates.put(key,
-			templateEntry{query: item.Query, text: item.Template, fault: fault, baseline: baseline, inserted: stamp})
+			templateEntry{query: item.Query, text: item.Template, service: item.Service, fault: fault, baseline: baseline, inserted: stamp})
 	}
 	return resp, nil
 }
@@ -1074,10 +1084,34 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if len(tailSummary) > 0 && summary != summaryNoLogs {
 		summary += "；刷屏尾部：" + strings.Join(tailSummary, "，") + "（scan.peeled）"
 	}
-	if verdict != "" {
-		return fault.withSpan(concluded(out, summary, verdict))
+	var targets []agent.Target
+	if lines > 0 {
+		for _, item := range resp.Templates {
+			if item.Count > 0 {
+				targets = appendTarget(targets, map[string]string{"service_name": item.Service})
+			}
+		}
+		for _, item := range resp.Unmerged {
+			if item.Count > 0 {
+				targets = appendTarget(targets, map[string]string{"service_name": item.Service})
+			}
+		}
+		if len(targets) == 0 {
+			switch scope.How {
+			case "services", "service_dependencies":
+				for _, name := range scope.Services {
+					targets = appendTarget(targets, map[string]string{"service_name": name})
+				}
+			case "selector":
+				targets = logSelectorTargets(scope.Selector)
+			}
+		}
 	}
-	return fault.withSpan(result(out, summary))
+	finish := fault.withTargets(targets)
+	if verdict != "" {
+		return finish(concluded(out, summary, verdict))
+	}
+	return finish(result(out, summary))
 }
 
 func logUnmergedHasSignal(streams []logUnmerged) bool {
@@ -1284,6 +1318,7 @@ func (out *logOverviewOutput) fit() error {
 type templateEntry struct {
 	query    string
 	text     string
+	service  string
 	fault    window
 	baseline []logpattern.Span
 	inserted time.Time
@@ -1548,6 +1583,9 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		out.Note = appendLogNote(strings.TrimSpace(out.Note), fmt.Sprintf("输出大小受限，省略了 %d 行原文。", omitted))
 	}
 	res, err := result(out, fmt.Sprintf("模板 %s 的 %d 行原文", id, out.Returned))
+	if err == nil && out.Returned > 0 {
+		res.Targets = appendTarget(nil, map[string]string{"service_name": entry.service})
+	}
 	if a.Window == "fault" {
 		return entry.fault.withSpan(res, err)
 	}

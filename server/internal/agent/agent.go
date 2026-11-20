@@ -117,6 +117,15 @@ type Span struct {
 // Instant reports whether the span is one point in time.
 func (s Span) Instant() bool { return s.Start.Equal(s.End) }
 
+// Target is one object a call observed, as the labels that name it and its scope
+// ({"service":"api","namespace":"shop"}): read from what the data source returned for it (a
+// series, a log stream, a trace's service) or, when what came back carries no such labels, from a
+// positive selector that confined the call to it. A filter that leaves an object out, an echo of
+// the arguments, a page note or a name inside a log line is none.
+type Target struct {
+	Labels map[string]string `json:"labels"`
+}
+
 // ToolResult is what a call produced.
 type ToolResult struct {
 	Content string // what the model reads: text or JSON; the detail when Conclusion is set
@@ -134,6 +143,8 @@ type ToolResult struct {
 	Observation string
 	// Span is the time the result covers; nil when the tool does not say, which a report reads as unknown.
 	Span *Span
+	// Targets is nil when the tool cannot tell what it observed, which a report reads as unknown.
+	Targets []Target
 	// EndRun ends the run after this call, as completed with the text so far: the tool handed the
 	// turn back to the person (ask_user). Only the coordinator ends this way; calls the model asked
 	// for in the same turn after this one are not carried out.
@@ -381,7 +392,10 @@ type Step struct {
 	Observation string `json:"observation,omitempty"`
 	// Span comes from ToolResult.Span on successful tool steps. Reused steps leave it nil;
 	// reports follow Origin to read it from the original step.
-	Span       *Span     `json:"span,omitempty"`
+	Span *Span `json:"span,omitempty"`
+	// Targets comes from ToolResult.Targets on successful tool steps. Reused steps leave it nil;
+	// reports follow Origin to read it from the original step.
+	Targets    []Target  `json:"targets,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	DurationMS int64     `json:"duration_ms"`
 	// Usage is set on model steps: how the turn ended and what it cost.

@@ -11,6 +11,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/restarts"
 )
 
 const (
@@ -134,7 +135,38 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 			response.Coverage["through"] = t.formatTime(at)
 		}
 	}
+	var targets []agent.Target
 	for _, item := range response.Items {
+		labels := map[string]string{}
+		attrs, _ := item["attrs"].(map[string]any)
+		for _, fields := range []map[string]any{attrs, item} {
+			for key, value := range fields {
+				if name, ok := value.(string); ok && name != "" {
+					labels[key] = name
+				}
+			}
+		}
+		var objectLabel string
+		switch labels["form"] {
+		case restarts.FormSystemd:
+			objectLabel = "unit"
+		case restarts.FormContainer:
+			objectLabel = "container"
+		case restarts.FormProcess:
+			objectLabel = "groupname"
+		case restarts.FormPod:
+			// The restart record's attrs.host names the cluster for a pod.
+			if cluster := kubeStr(attrs, "host"); cluster != "" {
+				labels["cluster"] = cluster
+				if kubeStr(item, "host") == "" {
+					delete(labels, "host")
+				}
+			}
+		}
+		if objectLabel != "" && labels[objectLabel] == "" {
+			labels[objectLabel] = labels["name"]
+		}
+		targets = appendTarget(targets, labels)
 		for key, value := range item {
 			item[key] = t.leaf(key, value)
 		}
@@ -159,7 +191,7 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 		"total": response.Total, "truncated": response.Total > len(response.Items), "coverage": response.Coverage}
 	summary := fmt.Sprintf("%s %s：%d 条重启记录", t.span(w), subject, response.Total)
 	if len(response.Items) != 0 || t.verdicts.Off {
-		return w.withSpan(result(out, summary))
+		return w.withTargets(targets)(result(out, summary))
 	}
 	conclusion := t.span(w) + " " + subject + " 确认没有重启记录（已在观察中）"
 	if kubeStr(response.Coverage, "state") != "observed" {

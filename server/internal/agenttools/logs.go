@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -241,7 +242,16 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		}
 	}
 	out.LevelCounts = map[string]int{}
+	var targets []agent.Target
 	for _, item := range resp.Items {
+		observedLabels := item.Labels
+		if item.Service != "" && strings.TrimSpace(observedLabels["service_name"]) == "" &&
+			strings.TrimSpace(observedLabels["service"]) == "" {
+			observedLabels = map[string]string{}
+			maps.Copy(observedLabels, item.Labels)
+			observedLabels["service_name"] = item.Service
+		}
+		targets = appendTarget(targets, observedLabels)
 		level := item.Level
 		if level == "" {
 			level = "unknown"
@@ -264,6 +274,10 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		traceID := cmp.Or(item.Labels["trace_id"], item.Labels["traceid"], item.Labels["traceID"], item.Labels["TraceId"])
 		out.Lines = append(out.Lines, logqlLine{t.formatMillis(item.Time), item.Level, item.Service, traceID, labels, text})
 	}
+	if len(targets) == 0 {
+		targets = logSelectorTargets(query)
+	}
+	finish := win.withTargets(targets)
 	summary := fmt.Sprintf("%d 行日志", len(resp.Items))
 	if out.HasMore {
 		summary += "（还有更多）"
@@ -290,10 +304,10 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			if suspect > 0 {
 				found = fmt.Sprintf("匹配的全部 %d 行里 warn 及以上或像报错的只有 %d 行，未超过阈值 %d 行", len(resp.Items), suspect, t.verdicts.LogWarnLines)
 			}
-			return win.withSpan(concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"), found)))
+			return finish(concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"), found)))
 		}
 	}
-	return win.withSpan(result(out, summary))
+	return finish(result(out, summary))
 }
 
 // sortedKeys is for stable output of small maps.

@@ -592,8 +592,22 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		res.Observation = agent.ObservationAmbiguousScope
 		return fault.withSpan(res, err)
 	}
+	// The route can name objects whose metrics are all missing, including the requested service.
+	hasData := func(obj telemetry.RCAObject) bool {
+		return len(obj.Changes) > 0 || slices.ContainsFunc(obj.Metrics, func(metric telemetry.RCAMetric) bool {
+			switch metric.Onset.Status {
+			case rca.StatusNormal, rca.StatusAnomalous, rca.StatusInsufficient:
+				return true
+			}
+			return false
+		})
+	}
+	var targets []agent.Target
 	alertRecurring := false
 	for _, obj := range resp.Services {
+		if obj.Kind == rca.KindService && hasData(obj) {
+			targets = appendTarget(targets, map[string]string{"service_name": obj.Name})
+		}
 		status, metrics := t.rcaMetrics(obj.Metrics)
 		if obj.Name == a.Service && rcaHasRecurring(metrics) {
 			alertRecurring = true
@@ -689,6 +703,9 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		if obj.Kind == rca.KindHost && !hostResourcesKnown {
 			continue
 		}
+		if obj.Kind == rca.KindHost && hasData(obj) {
+			targets = appendTarget(targets, map[string]string{"host": obj.Name})
+		}
 		status, metrics := t.rcaMetrics(obj.Metrics)
 		if obj.Name == a.Service && rcaHasRecurring(metrics) {
 			alertRecurring = true
@@ -730,10 +747,11 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		return agent.ToolResult{}, err
 	}
 	summary := fmt.Sprintf("%d 个服务的指标起点与状态变化", len(resp.Services))
+	finish := fault.withTargets(targets)
 	if verdict != "" {
-		return fault.withSpan(concluded(out, summary, verdict))
+		return finish(concluded(out, summary, verdict))
 	}
-	return fault.withSpan(result(out, summary))
+	return finish(result(out, summary))
 }
 
 // anomaliesVerdict is the conclusion of a comparison that found no object, edge or resource with an
@@ -1026,7 +1044,12 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		return fault.withSpan(res, err)
 	}
 	out.Locations, out.SideBranches = rcaErrorRows(resp.Errors), rcaErrorRows(resp.Sides)
+	var targets []agent.Target
+	for _, row := range out.Locations {
+		targets = appendTarget(targets, map[string]string{"service_name": row.Service})
+	}
 	for _, row := range resp.Slows {
+		targets = appendTarget(targets, map[string]string{"service_name": row.Service})
 		var normal any
 		if row.NormalKnown {
 			normal = number(float64(row.NormalMedian) / float64(time.Millisecond))
@@ -1041,10 +1064,11 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 	if resp.Failed+resp.Slow+resp.Normal == 0 {
 		summary = summaryNoTraces // no trace at all: not an observation a report may lean on (NoData)
 	}
+	finish := fault.withTargets(targets)
 	if verdict != "" {
-		return fault.withSpan(concluded(out, summary, verdict))
+		return finish(concluded(out, summary, verdict))
 	}
-	return fault.withSpan(result(out, summary))
+	return finish(result(out, summary))
 }
 
 // rcaSubject names what an RCA tool looked at, for a conclusion.

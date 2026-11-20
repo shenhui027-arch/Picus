@@ -223,7 +223,10 @@ func TestObservedJudgmentAttachesAndRegroupRestoresTheInvestigation(t *testing.T
 		Name: "query_logql_both", Description: "查连接日志", Schema: json.RawMessage(`{"type":"object"}`),
 		MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
-			return agent.ToolResult{Content: host + " connect to " + billing + " refused"}, nil
+			return agent.ToolResult{
+				Content: host + " connect to " + billing + " refused",
+				Targets: []agent.Target{{Labels: map[string]string{"host": host, "service": billing}}},
+			}, nil
 		},
 	})}
 	now := time.Now().Add(-2 * time.Minute)
@@ -282,21 +285,24 @@ func TestObservedEvidence(t *testing.T) {
 	billing := incidents.Incident{Labels: map[string]string{"service": "billing"}}
 	host := incidents.Incident{Object: "node-1"}
 	unnamed := incidents.Incident{}
+	both := []agent.Target{{Labels: map[string]string{"host": "NODE-1", "service": "BILLING"}}}
 	byRef, _ := citable([]agent.Step{
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E1", Name: "concurrent_alerts", Result: "node-1 and billing"},
-		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E2", Name: "query_logql", Result: "NODE-1: connect to BILLING refused"},
-		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E3", Name: "query_logql", Result: "billing returned an error"},
-		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E4", Name: "query_logql", Result: "node-12: connect to billing refused"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E2", Name: "query_logql", Result: "NODE-1: connect to BILLING refused", Targets: both},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E3", Name: "query_logql", Result: "billing returned an error", Targets: serviceTargetsForTest("billing")},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E4", Name: "query_logql", Result: "node-12: connect to billing refused",
+			Targets: []agent.Target{{Labels: map[string]string{"host": "node-12", "service": "billing"}}}},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E5", Name: "query_logql", Arguments: json.RawMessage(`{"host":"node-1"}`)},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E6", Name: "read_result", Arguments: json.RawMessage(`{"ref":"E5"}`), Result: "billing returned an error"},
-		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E7", Name: "query_logql", Result: "node-1 and billing", Summary: "没有匹配的日志"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E7", Name: "query_logql", Result: "node-1 and billing", Summary: "没有匹配的日志", Targets: both},
 		{Kind: agent.StepTool, Status: agent.StepError, Ref: "E8", Name: "query_logql", Result: "node-1 and billing"},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E9", Name: "search_knowledge", Result: "node-1 and billing"},
-		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E10", Name: "query_logql", Result: "node-1: connect to billing-api refused"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E10", Name: "query_logql", Result: "node-1: connect to billing-api refused",
+			Targets: []agent.Target{{Labels: map[string]string{"host": "node-1", "service": "billing-api"}}}},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E11", Name: "query_logql", Origin: "E7", Summary: "沿用 E7",
 			Arguments: json.RawMessage(`{"host":"node-1","service":"billing"}`)},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E12", Name: "service_anomalies", Observation: agent.ObservationAmbiguousScope,
-			Arguments: json.RawMessage(`{"service":"billing"}`), Result: "node-1 and billing"},
+			Arguments: json.RawMessage(`{"service":"billing"}`), Result: "node-1 and billing", Targets: both},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E13", Name: "service_anomalies", Origin: "E12"},
 	})
 	for _, tt := range []struct {
@@ -306,12 +312,12 @@ func TestObservedEvidence(t *testing.T) {
 		wantRef             string
 	}{
 		{"prefetch", []string{"E1"}, billing, host, ""},
-		{"both objects in the result", []string{"E1", "E2", "E6"}, billing, host, "E2"},
+		{"both objects observed", []string{"E1", "E2", "E6"}, billing, host, "E2"},
 		{"only the other object", []string{"E3"}, billing, host, ""},
 		{"unnamed investigated object", []string{"E3"}, billing, unnamed, "E3"},
 		{"unnamed other object", []string{"E2"}, unnamed, host, ""},
 		{"host name prefix", []string{"E4"}, billing, host, ""},
-		{"source arguments and page result", []string{"E6"}, billing, host, "E6"},
+		{"names only in source arguments and page result", []string{"E6"}, billing, host, ""},
 		{"no data", []string{"E7"}, billing, host, ""},
 		{"reused query with no data", []string{"E11"}, billing, host, ""},
 		{"ambiguous scope", []string{"E12"}, billing, host, ""},
@@ -330,6 +336,50 @@ func TestObservedEvidence(t *testing.T) {
 			}
 			if got == nil || got.Code != incidents.EvidenceObserved || got.Params["ref"] != tt.wantRef || got.Params["tool"] != "query_logql" {
 				t.Fatalf("evidence = %+v, want observed %s from query_logql", got, tt.wantRef)
+			}
+		})
+	}
+}
+
+func TestObservedEvidenceTargets(t *testing.T) {
+	api := map[string]string{"service": "api", "namespace": "shop"}
+	db := map[string]string{"service": "db", "namespace": "shop"}
+	other := incidents.Incident{Labels: db}
+	investigated := incidents.Incident{Labels: api}
+	for _, tc := range []struct {
+		name, tool, args, result string
+		targets                  []agent.Target
+		want                     bool
+	}{
+		{"negative selector", "query_promql", `{"query":"up{service=\"api\",service!=\"db\"}"}`, `{"series":[{"service":"api"}]}`,
+			[]agent.Target{{Labels: api}}, false},
+		{"both services", "query_promql", `{"query":"up"}`, `{"series":[{"service":"api"},{"service":"db"}]}`,
+			[]agent.Target{{Labels: api}, {Labels: db}}, true},
+		{"name inside a log line", "query_logql", `{"query":"{service_name=\"api\"} |= \"db\""}`, "api: db connection refused",
+			[]agent.Target{{Labels: api}}, false},
+		{"legacy with no targets", "query_logql", `{"query":"{service_name=~\"api|db\"}"}`, "api: db connection refused",
+			nil, false},
+		{"other in a different namespace", "query_promql", `{"query":"up"}`, "",
+			[]agent.Target{{Labels: api}, {Labels: map[string]string{"service": "db", "namespace": "data"}}}, false},
+		{"investigated in a different namespace", "query_promql", `{"query":"up"}`, "",
+			[]agent.Target{{Labels: db}, {Labels: map[string]string{"service": "api", "namespace": "data"}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: tc.tool, Ref: "E1",
+				Arguments: json.RawMessage(tc.args), Result: tc.result, Targets: tc.targets}
+			reused := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: tc.tool, Ref: "E2", Origin: source.Ref}
+			page := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3",
+				Arguments: json.RawMessage(`{"ref":"E2"}`), Result: "api and db"}
+			byRef, _ := citable([]agent.Step{source, reused, page})
+			for _, ref := range []string{source.Ref, reused.Ref, page.Ref} {
+				got := observedEvidence([]string{ref}, byRef, other, investigated)
+				if tc.want {
+					if got == nil || got.Code != incidents.EvidenceObserved || got.Params["ref"] != ref || got.Params["tool"] != tc.tool {
+						t.Errorf("%s: evidence = %+v, want observed target evidence from %s", ref, got, tc.tool)
+					}
+				} else if got != nil {
+					t.Errorf("%s: evidence = %+v, want none", ref, got)
+				}
 			}
 		})
 	}

@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 )
@@ -62,10 +63,19 @@ func (m *memoryRecord) updateStep(s Step) {
 				span := *s.Span
 				s.Span = &span
 			}
+			s.Targets = cloneTargets(s.Targets)
 			steps[i] = s
 			return
 		}
 	}
+}
+
+func cloneTargets(targets []Target) []Target {
+	targets = slices.Clone(targets)
+	for i := range targets {
+		targets[i].Labels = maps.Clone(targets[i].Labels)
+	}
+	return targets
 }
 
 // list returns the steps of a run as the database lists them: the whole result only for a
@@ -79,6 +89,7 @@ func (m *memoryRecord) list(runID int64) []Step {
 		if !steps[i].Concluded {
 			steps[i].FullResult = ""
 		}
+		steps[i].Targets = cloneTargets(steps[i].Targets)
 		steps[i].Reasoning = nil
 	}
 	return steps
@@ -90,6 +101,7 @@ func (m *memoryRecord) step(id int64) (Step, bool) {
 	for _, steps := range m.steps {
 		for _, s := range steps {
 			if s.ID == id {
+				s.Targets = cloneTargets(s.Targets)
 				return s, true
 			}
 		}
