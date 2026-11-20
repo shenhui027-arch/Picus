@@ -3,10 +3,14 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/alertpolicy"
 	"picus/internal/config"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
@@ -21,28 +25,25 @@ const emailRecipientUsage = `SELECT count(*) FROM notify_deliveries
 	AND ((status = 'sent' AND sent_at > statement_timestamp() - interval '1 hour')
 		OR (event = 'digest' AND status IN ('pending', 'retrying')))`
 
+const markEmailPending = `UPDATE notify_email_threads SET pending_since = COALESCE(pending_since, now())
+	WHERE channel_id = $1 AND thread_key = $2 AND recipient = ANY($3::text[])`
+
 func (s *Service) markTriggered(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
-	rows, err := tx.Query(ctx, `SELECT id, credentials FROM notify_channels WHERE enabled AND kind = $1 ORDER BY id`, kindEmail)
+	channels, err := s.destinations(ctx, tx, change.Incident.Labels, 0, "updated")
 	if err != nil {
-		return fmt.Errorf("read email channels: %w", err)
-	}
-	channels, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-		ID     int64
-		Sealed []byte
-	}])
-	if err != nil {
-		return fmt.Errorf("read email channels: %w", err)
+		return err
 	}
 	key := fmt.Sprintf("cycle:%d", change.Cycle.ID)
 	for _, ch := range channels {
+		if ch.Kind != kindEmail {
+			continue
+		}
 		c, err := s.openCredentials(ch.Sealed)
 		if err != nil || c.Email == nil {
 			continue
 		}
-		_, err = tx.Exec(ctx, `UPDATE notify_email_threads SET pending_since = COALESCE(pending_since, now())
-			WHERE channel_id = $1 AND thread_key = $2 AND recipient = ANY($3::text[])`, ch.ID, key, c.Email.Recipients)
-		if err != nil {
-			return fmt.Errorf("mark email update pending: %w", err)
+		if _, err := tx.Exec(ctx, markEmailPending, ch.ID, key, c.Email.Recipients); err != nil {
+			return fmt.Errorf("标记待发送的邮件更新：%w", err)
 		}
 	}
 	return nil
@@ -59,22 +60,17 @@ type emailFlushWorker struct {
 func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]) error {
 	s := w.service
 	if s.cfg.Notifications.Mode != config.NotifyConclusionsOnly {
-		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			rows, err := tx.Query(ctx, `SELECT t.channel_id, t.recipient, t.thread_key, t.subject,
 					t.incident_id, t.cycle_id, cycle.id IS NOT NULL
 				FROM notify_email_threads t
-				JOIN notify_channels c ON c.id = t.channel_id AND c.enabled
 				LEFT JOIN incident_alert_cycles cycle ON cycle.id = t.cycle_id
 				WHERE t.pending_since IS NOT NULL
 				AND (t.last_sent_at IS NULL OR t.last_sent_at <= now() - make_interval(secs => $1))
-				AND NOT EXISTS (
-					SELECT 1 FROM notify_deliveries d WHERE d.channel_id = t.channel_id
-					AND d.recipient = t.recipient AND d.thread_key = t.thread_key AND d.event = 'updated'
-					AND d.status IN ('pending', 'retrying'))
 				ORDER BY t.channel_id, t.recipient, t.thread_key FOR UPDATE OF t SKIP LOCKED`,
 				s.cfg.Notifications.Email.UpdateWindow.Seconds())
 			if err != nil {
-				return fmt.Errorf("find due email updates: %w", err)
+				return fmt.Errorf("查找待发送的邮件更新：%w", err)
 			}
 			due, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
 				ChannelID                     int64
@@ -83,37 +79,72 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 				CycleExists                   bool
 			}])
 			if err != nil {
-				return fmt.Errorf("read due email updates: %w", err)
+				return fmt.Errorf("读取待发送的邮件更新：%w", err)
 			}
+			intervals, now := alertpolicy.ActiveIntervals(), time.Now()
 			for _, thread := range due {
+				var msg Message
+				var policy string
 				if thread.CycleExists {
-					inc, err := incidents.CardIncident(ctx, tx, thread.IncidentID, thread.CycleID)
+					// Thread locks are already held. Skip a busy cycle to avoid waiting for
+					// a trigger that holds the cycle lock and needs one of those threads.
+					var status string
+					var queued bool
+					err := tx.QueryRow(ctx, `SELECT c.status, EXISTS (
+						SELECT 1 FROM notify_deliveries d WHERE d.channel_id = $2
+						AND d.recipient = $3 AND d.thread_key = $4 AND d.event = 'updated'
+						AND d.status IN ('pending', 'retrying'))
+						FROM incident_alert_cycles c WHERE c.id = $1 FOR NO KEY UPDATE OF c SKIP LOCKED`,
+						thread.CycleID, thread.ChannelID, thread.Recipient, thread.ThreadKey).Scan(&status, &queued)
+					if errors.Is(err, pgx.ErrNoRows) {
+						continue
+					}
+					if err != nil {
+						return fmt.Errorf("读取邮件更新的告警周期：%w", err)
+					}
+					if status != "resolved" {
+						inc, err := incidents.CardIncident(ctx, tx, thread.IncidentID, thread.CycleID)
+						if err != nil {
+							return err
+						}
+						targets, err := s.destinations(ctx, tx, inc.Labels, 0, "updated")
+						if err != nil {
+							return err
+						}
+						index := slices.IndexFunc(targets, func(ch destination) bool { return ch.ID == thread.ChannelID })
+						if index >= 0 {
+							hit := targets[index].Hit
+							if queued {
+								continue
+							}
+							if muted, _ := intervals.Mutes(hit, now); muted {
+								continue
+							}
+							msg = buildMessage(incidents.Change{Kind: incidents.ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity}, s.loc, s.cfg.Server.PublicURL)
+							msg.Event, msg.Title, policy = "updated", thread.Subject, hit.Name
+						}
+					}
+				}
+				if msg.Event != "" {
+					snapshot, err := json.Marshal(msg)
 					if err != nil {
 						return err
 					}
-					if inc.Activity.Status != "resolved" {
-						msg := buildMessage(incidents.Change{Kind: incidents.ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity}, s.loc, s.cfg.Server.PublicURL)
-						msg.Event, msg.Title = "updated", thread.Subject
-						snapshot, err := json.Marshal(msg)
-						if err != nil {
-							return err
-						}
-						var id int64
-						err = tx.QueryRow(ctx, `INSERT INTO notify_deliveries
-							(channel_id, event, incident_id, title, message, recipient, thread_key)
-							VALUES ($1, 'updated', $2, $3, $4, $5, $6) RETURNING id`,
-							thread.ChannelID, thread.IncidentID, msg.Title, snapshot, thread.Recipient, thread.ThreadKey).Scan(&id)
-						if err != nil {
-							return fmt.Errorf("record email update: %w", err)
-						}
-						if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
-							return err
-						}
+					var id int64
+					err = tx.QueryRow(ctx, `INSERT INTO notify_deliveries
+						(channel_id, event, incident_id, title, message, recipient, thread_key, cycle_id, policy)
+						VALUES ($1, 'updated', $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+						thread.ChannelID, thread.IncidentID, msg.Title, snapshot, thread.Recipient, thread.ThreadKey, thread.CycleID, policy).Scan(&id)
+					if err != nil {
+						return fmt.Errorf("记录邮件更新投递：%w", err)
+					}
+					if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+						return fmt.Errorf("将通知投递 %d 入队：%w", id, err)
 					}
 				}
 				if _, err := tx.Exec(ctx, `UPDATE notify_email_threads SET pending_since = NULL
 					WHERE channel_id = $1 AND recipient = $2 AND thread_key = $3`, thread.ChannelID, thread.Recipient, thread.ThreadKey); err != nil {
-					return fmt.Errorf("clear pending email update: %w", err)
+					return fmt.Errorf("清除邮件更新的待发标记：%w", err)
 				}
 			}
 			return nil

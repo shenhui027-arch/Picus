@@ -27,7 +27,7 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['kube.cluster.', () => '/settings/kubernetes'],
   ['llm.', () => '/settings/models'],
   ['user.', () => '/settings/users'],
-  ['notify.channel.', () => '/settings/channels'],
+  ['notify.channel.', () => '/incidents?view=channels'],
   ['mcp.', () => '/mcp'],
   ['skills.', () => '/skills'],
   ['topology.snmp_profile.', () => '/settings/discovery'],

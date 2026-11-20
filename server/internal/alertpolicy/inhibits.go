@@ -28,6 +28,15 @@ type inhibitSample struct {
 }
 
 var activeInhibits atomic.Pointer[[]InhibitEntry]
+var builtinInhibits []InhibitEntry
+
+// ActiveInhibits returns the current rules, including disabled rules. The snapshot is read-only.
+func ActiveInhibits() []InhibitEntry {
+	if entries := activeInhibits.Load(); entries != nil {
+		return *entries
+	}
+	return builtinInhibits
+}
 
 func (r InhibitRule) Inhibits(source, target map[string]string) bool {
 	if !r.Enabled {

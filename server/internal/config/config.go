@@ -62,8 +62,10 @@ type Config struct {
 	Components []Component `yaml:"-"`
 	// Custom alert rules: the server writes them into RulesDir, which Prometheus loads, and asks
 	// Prometheus to reload at PrometheusReloadURL. Set only with the bundled Prometheus.
-	RulesDir            string `yaml:"-"`
-	PrometheusReloadURL string `yaml:"-"`
+	RulesDir              string `yaml:"-"`
+	PrometheusReloadURL   string `yaml:"-"`
+	AlertmanagerConfigDir string `yaml:"-"`
+	AlertmanagerReloadURL string `yaml:"-"`
 }
 
 type Server struct {
@@ -851,6 +853,8 @@ func (c *Config) finish() error {
 		def(&c.Datasources.Alertmanager.URL, "http://alertmanager:9093")
 		def(&c.Datasources.Grafana.URL, "http://grafana:3000")
 		c.RulesDir, c.PrometheusReloadURL = "/rules", "http://prometheus:9090/-/reload"
+		c.AlertmanagerConfigDir = "/alertmanager-config"
+		c.AlertmanagerReloadURL = "http://alertmanager:9093/-/reload"
 	}
 	c.Components = []Component{
 		{Name: "Prometheus", Role: "指标与告警规则", URL: c.Datasources.Prometheus.URL, ProbePath: "/api/v1/query?query=vector(1)"},

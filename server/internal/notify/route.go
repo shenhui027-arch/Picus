@@ -1,0 +1,283 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/alertpolicy"
+	"picus/internal/config"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+)
+
+const firingEvents = "('created', 'reopened', 'updated')"
+
+// notifiedStatuses are the delivery states that count as "this channel was told about the alert":
+// a held or digested email reached the recipient in a digest, so its recovery is sent too.
+const notifiedStatuses = "('sent', 'pending', 'retrying', 'held', 'digested')"
+
+type destination struct {
+	ID     int64
+	Name   string
+	Kind   string
+	Sealed []byte
+	Hit    alertpolicy.Hit
+}
+
+func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string]string, targetChannel int64, event string) ([]destination, error) {
+	var hits []alertpolicy.Hit
+	if targetChannel == 0 {
+		if event != "conclusion" && s.cfg.Notifications.Mode == config.NotifyConclusionsOnly {
+			return nil, nil
+		}
+		hits = alertpolicy.Route(labels)
+		if len(hits) == 0 {
+			return nil, nil
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT id, name, kind, CASE WHEN kind = $1 THEN credentials END
+		FROM notify_channels WHERE enabled AND ($2::bigint = 0 OR id = $2)
+		AND ($3 <> 'conclusion' OR $4 OR kind = $1) ORDER BY id`,
+		kindEmail, targetChannel, event, s.cfg.Notifications.Mode == config.NotifyConclusionsOnly)
+	if err != nil {
+		return nil, fmt.Errorf("读取可用通知渠道：%w", err)
+	}
+	channels, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (destination, error) {
+		var ch destination
+		err := row.Scan(&ch.ID, &ch.Name, &ch.Kind, &ch.Sealed)
+		return ch, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("读取可用通知渠道：%w", err)
+	}
+	if targetChannel != 0 {
+		return channels, nil
+	}
+
+	byName := make(map[string]destination, len(channels))
+	for _, ch := range channels {
+		byName[ch.Name] = ch
+	}
+	var selected []destination
+	seen := make(map[int64]bool, len(channels))
+	add := func(ch destination, hit alertpolicy.Hit) {
+		if seen[ch.ID] {
+			return
+		}
+		seen[ch.ID] = true
+		ch.Hit = hit
+		selected = append(selected, ch)
+	}
+	for _, hit := range hits {
+		for _, name := range hit.Channels {
+			if name == "*" {
+				for _, ch := range channels {
+					add(ch, hit)
+				}
+			} else if ch, ok := byName[name]; ok {
+				add(ch, hit)
+			}
+		}
+	}
+	return selected, nil
+}
+
+type policyTickArgs struct{}
+
+func (policyTickArgs) Kind() string { return "notify_policy_tick" }
+
+type policyTickWorker struct {
+	service *Service
+}
+
+func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]) error {
+	s := w.service
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		var locked bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('notify.policy_tick', 0))`).Scan(&locked); err != nil || !locked {
+			return err
+		}
+		now, intervals := time.Now(), alertpolicy.ActiveIntervals()
+		full := s.cfg.Notifications.Mode != config.NotifyConclusionsOnly
+		policyChanged := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "policy_changed"}}
+		mutedResolved := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "muted_resolved"}}
+
+		// Incident changes hold the cycle lock before their notification hook. Skip busy cycles
+		// and read their deliveries only after taking the same lock in this transaction.
+		rows, err := tx.Query(ctx, `WITH locked_cycles AS (
+			SELECT c.id, c.incident_id, c.status, c.quiet FROM incident_alert_cycles c
+			WHERE EXISTS (SELECT 1 FROM notify_deliveries d WHERE d.cycle_id = c.id AND d.status = 'muted')
+			   OR ($1 AND c.status = 'firing' AND NOT c.quiet AND EXISTS (
+			       SELECT 1 FROM notify_deliveries d WHERE d.cycle_id = c.id AND d.status = 'sent'
+			       AND d.event IN `+firingEvents+`))
+			ORDER BY c.id FOR NO KEY UPDATE SKIP LOCKED
+		)
+		SELECT i.id, i.labels, c.id, c.status, c.quiet FROM locked_cycles c JOIN incidents i ON i.id = c.incident_id
+		UNION ALL
+		SELECT DISTINCT i.id, i.labels, d.cycle_id, 'resolved', true
+		FROM notify_deliveries d JOIN incidents i ON i.id = d.incident_id
+		WHERE d.status = 'muted' AND NOT EXISTS (SELECT 1 FROM incident_alert_cycles c WHERE c.id = d.cycle_id)`, full)
+		if err != nil {
+			return fmt.Errorf("查找需要处理的告警周期：%w", err)
+		}
+		cycles, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+			IncidentID int64
+			Labels     map[string]string
+			CycleID    *int64
+			Status     string
+			Quiet      bool
+		}])
+		if err != nil {
+			return fmt.Errorf("读取需要处理的告警周期：%w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE notify_deliveries d SET status = 'failed', error = $1, error_info = $2
+			WHERE d.status = 'muted' AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = d.incident_id)`,
+			policyChanged.Error(), policyChanged); err != nil {
+			return fmt.Errorf("关闭事件已不存在的静默投递：%w", err)
+		}
+
+		for _, cycle := range cycles {
+			targets, err := s.destinations(ctx, tx, cycle.Labels, 0, "updated")
+			if err != nil {
+				return err
+			}
+			rows, err := tx.Query(ctx, `SELECT id, channel_id, event FROM notify_deliveries
+				WHERE status = 'muted' AND incident_id = $1
+				AND (cycle_id = $2 OR (cycle_id IS NULL AND $2 IS NULL)) ORDER BY id`, cycle.IncidentID, cycle.CycleID)
+			if err != nil {
+				return fmt.Errorf("查找静默投递：%w", err)
+			}
+			muted, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+				ID, ChannelID int64
+				Event         string
+			}])
+			if err != nil {
+				return fmt.Errorf("读取静默投递：%w", err)
+			}
+			var conclusionTargets []destination
+			conclusionsLoaded := false
+			for _, d := range muted {
+				selected := targets
+				if d.Event == "conclusion" {
+					if !conclusionsLoaded {
+						conclusionTargets, err = s.destinations(ctx, tx, cycle.Labels, 0, "conclusion")
+						if err != nil {
+							return err
+						}
+						conclusionsLoaded = true
+					}
+					selected = conclusionTargets
+				}
+				index := slices.IndexFunc(selected, func(ch destination) bool { return ch.ID == d.ChannelID })
+				var failure *DeliveryFailure
+				switch {
+				case cycle.Status == "resolved" && d.Event != "resolved" && d.Event != "conclusion":
+					failure = mutedResolved
+				case index < 0:
+					failure = policyChanged
+				default:
+					if blocked, _ := intervals.Mutes(selected[index].Hit, now); blocked {
+						continue
+					}
+					if d.Event == "resolved" {
+						var notified bool
+						if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notify_deliveries
+							WHERE cycle_id = $1 AND channel_id = $2 AND event IN `+firingEvents+`
+							AND status IN `+notifiedStatuses+`)`, cycle.CycleID, d.ChannelID).Scan(&notified); err != nil {
+							return fmt.Errorf("复核恢复通知资格：%w", err)
+						}
+						if !notified {
+							failure = mutedResolved
+						}
+					}
+				}
+				if failure != nil {
+					if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
+						WHERE id = $1 AND status = 'muted'`, d.ID, failure.Error(), failure); err != nil {
+						return fmt.Errorf("关闭静默投递：%w", err)
+					}
+					continue
+				}
+				tag, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending', policy = $2
+					WHERE id = $1 AND status = 'muted'`, d.ID, selected[index].Hit.Name)
+				if err != nil {
+					return fmt.Errorf("解除投递静默：%w", err)
+				}
+				if tag.RowsAffected() != 0 {
+					if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: d.ID}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+						return fmt.Errorf("将通知投递 %d 入队：%w", d.ID, err)
+					}
+				}
+			}
+
+			if !full || cycle.Quiet || cycle.Status != "firing" || len(targets) == 0 {
+				continue
+			}
+			rows, err = tx.Query(ctx, `SELECT channel_id, max(COALESCE(sent_at, created_at)) FILTER (WHERE status <> 'failed')
+				FROM notify_deliveries WHERE cycle_id = $1 GROUP BY channel_id
+				HAVING bool_or(status = 'sent' AND event IN `+firingEvents+`)
+				AND NOT bool_or(status IN ('pending', 'retrying', 'muted'))`, cycle.CycleID)
+			if err != nil {
+				return fmt.Errorf("查找可重复通知的渠道：%w", err)
+			}
+			lastSent := make(map[int64]time.Time)
+			var channelID int64
+			var lastAt time.Time
+			if _, err := pgx.ForEachRow(rows, []any{&channelID, &lastAt}, func() error {
+				lastSent[channelID] = lastAt
+				return nil
+			}); err != nil {
+				return fmt.Errorf("读取最近的通知时间：%w", err)
+			}
+			var msg Message
+			var snapshot []byte
+			for _, ch := range targets {
+				last, ok := lastSent[ch.ID]
+				if !ok || ch.Kind == kindIMBot || now.Sub(last) < ch.Hit.RepeatInterval {
+					continue
+				}
+				if blocked, _ := intervals.Mutes(ch.Hit, now); blocked {
+					continue
+				}
+				if ch.Kind == kindEmail {
+					c, err := s.openCredentials(ch.Sealed)
+					if err != nil || c.Email == nil {
+						continue
+					}
+					if _, err := tx.Exec(ctx, markEmailPending, ch.ID, fmt.Sprintf("cycle:%d", *cycle.CycleID), c.Email.Recipients); err != nil {
+						return fmt.Errorf("标记待发送的邮件更新：%w", err)
+					}
+					continue
+				}
+				if snapshot == nil {
+					inc, err := incidents.CardIncident(ctx, tx, cycle.IncidentID, *cycle.CycleID)
+					if err != nil {
+						return err
+					}
+					msg = buildMessage(incidents.Change{Kind: incidents.ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity}, s.loc, s.cfg.Server.PublicURL)
+					msg.Event = "updated"
+					snapshot, err = json.Marshal(msg)
+					if err != nil {
+						return err
+					}
+				}
+				var id int64
+				err := tx.QueryRow(ctx, `INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message, cycle_id, policy)
+					VALUES ($1, 'updated', $2, $3, $4, $5, $6) RETURNING id`,
+					ch.ID, cycle.IncidentID, msg.Title, snapshot, cycle.CycleID, ch.Hit.Name).Scan(&id)
+				if err != nil {
+					return fmt.Errorf("记录重复通知投递：%w", err)
+				}
+				if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+					return fmt.Errorf("将通知投递 %d 入队：%w", id, err)
+				}
+			}
+		}
+		return nil
+	})
+}

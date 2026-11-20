@@ -85,8 +85,7 @@
   "settings": {
     "about.title": "關於這套平台",
     "about.siteTime": "站點目前時間",
-    "sections.account": "帳號",
-    "sections.channels": "通知管道"
+    "sections.account": "帳號"
   },
   "auth": {
     "password.current": "目前密碼",

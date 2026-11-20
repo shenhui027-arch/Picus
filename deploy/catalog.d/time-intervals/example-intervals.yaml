@@ -1,0 +1,12 @@
+# 静默时段的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。也可以在「告警与事件 → 静默时段」里编辑。
+#
+# 字段与 Alertmanager 的 time_intervals 相同：times（start_time/end_time）、weekdays、days_of_month、months、years，
+# 一项里满足任意一条 times 规则即在时段内。location 是时区，不写为 UTC。按 name 合并。
+#
+# - name: weekday-nights
+#   location: Asia/Shanghai
+#   times:
+#     - weekdays: ["monday:friday"]
+#       times: [{start_time: "22:00", end_time: "24:00"}, {start_time: "00:00", end_time: "07:00"}]
+#   samples:
+#     - {at: "2026-11-24T23:30:00+08:00", expect_active: true}

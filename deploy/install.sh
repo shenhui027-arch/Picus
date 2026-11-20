@@ -36,7 +36,7 @@ for v in $(env | awk -F= '/^COMPOSE_[A-Za-z0-9_]*=/ { print $1 }') IMAGE_REGISTR
 done
 
 PKG=$(cd "$(dirname "$0")" && pwd -P)
-VOLUMES="picus postgres prometheus prometheus-rules alertmanager loki tempo grafana"
+VOLUMES="picus postgres prometheus prometheus-rules alertmanager-config alertmanager loki tempo grafana"
 
 say() { printf '%s\n' "$*"; }
 warn() { printf '警告：%s\n' "$*" >&2; }
@@ -268,8 +268,8 @@ pg() { dc exec -T postgres sh -c "$1"; }
 
 wait_healthy() {
   deadline=$(($(date +%s) + WAIT_TIMEOUT))
-  # tempo-init and picus-config exit once they have done their one job, so they are never "running".
-  expected=$(dc config --services | grep -vx -e tempo-init -e picus-config || true)
+  # tempo-init, picus-config and alertmanager-config exit once they have done their one job, so they are never "running".
+  expected=$(dc config --services | grep -vx -e tempo-init -e picus-config -e alertmanager-config || true)
   say "等待服务就绪（最长 $WAIT_TIMEOUT 秒）……"
   while :; do
     running=$(dc ps --status running --services 2> /dev/null || true)

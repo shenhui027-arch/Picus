@@ -4,6 +4,10 @@
     "incidents": "Incidents",
     "alerts": "Active alerts",
     "silences": "Silences",
+    "policies": "Notification policies",
+    "channels": "Channels",
+    "inhibits": "Inhibition rules",
+    "intervals": "Time windows",
     "fusion": "Fusion rules",
     "investigation": "Investigation"
   },

@@ -141,6 +141,9 @@ func routeSemantics(root *config.Route) map[string]map[string]any {
 		}
 		if len(r.GroupByStr) > 0 {
 			groups = stringSet(r.GroupByStr)
+			if len(groups) == 1 && groups[0] == ungroupedLabel {
+				groups = nil
+			}
 		}
 		if r.GroupWait != nil {
 			timers[0] = time.Duration(*r.GroupWait)
@@ -228,7 +231,7 @@ func equalValue(a, b reflect.Value) bool {
 		}
 		return true
 	case reflect.String:
-		return a.String() == b.String() || a.String() == "<secret>" || b.String() == "<secret>"
+		return a.String() == b.String() || a.String() == redactedSecret || b.String() == redactedSecret
 	case reflect.Func:
 		// Parsed configurations carry no meaningful functions; two are alike when both are set or both are not.
 		return a.IsNil() == b.IsNil()

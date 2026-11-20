@@ -231,7 +231,7 @@ function NotifyForm({ step, catalog, onChange, error, disabled }: { step: StepOf
           // Nothing to send to yet: for an admin, the way to set one up, instead of an empty list.
           <p className="m-0 flex flex-wrap items-center gap-x-2 rounded-lg border border-dashed border-line-strong px-2.5 py-1.5 text-[13px] text-muted">
             {t('notify.noChannels')}
-            {isAdmin && <Link to="/settings/channels" className="motion-fast inline-flex items-center gap-0.5 text-accent-fg transition-colors hover:text-accent-text">{t('notify.setUp')}<ArrowUpRight size={13} aria-hidden /></Link>}
+            {isAdmin && <Link to="/incidents?view=channels" className="motion-fast inline-flex items-center gap-0.5 text-accent-fg transition-colors hover:text-accent-text">{t('notify.setUp')}<ArrowUpRight size={13} aria-hidden /></Link>}
           </p>
         ) : (
           <Select value={channelID ? String(channelID) : ''} disabled={disabled} onValueChange={id => set({ channel_id: Number(id) })}>

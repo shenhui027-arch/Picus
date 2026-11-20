@@ -167,24 +167,11 @@ func (r *Routing) Receivers(labels map[string]string) []string {
 // Routing reads the configuration Alertmanager runs (GET /api/v2/status, config.original) from the
 // first member that answers and parses it.
 func (c *Client) Routing(ctx context.Context) (*Routing, error) {
-	addresses := c.Addresses()
-	if len(addresses) == 0 {
-		return nil, ErrNotConfigured
+	running, err := c.RunningConfig(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var errs []error
-	for _, address := range addresses {
-		var response struct {
-			Config struct {
-				Original string `json:"original"`
-			} `json:"config"`
-		}
-		if _, err := c.request(ctx, address, http.MethodGet, "/api/v2/status", nil, &response); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		return ParseRouting(response.Config.Original)
-	}
-	return nil, errors.Join(errs...)
+	return ParseRouting(running)
 }
 
 // GroupAlert is one alert of an alert group (GET /api/v2/alerts/groups).

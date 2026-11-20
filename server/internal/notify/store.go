@@ -162,7 +162,7 @@ func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 	})
 }
 
-func (s *Service) createChannel(ctx context.Context, in channelInput, actor string) (int64, error) {
+func (s *Service) createChannel(ctx context.Context, tx pgx.Tx, in channelInput, actor string, detail map[string]any) (int64, error) {
 	c := credentials{URL: in.URL, Secret: in.Secret, Email: in.Email}
 	hint := targetHint(c.URL)
 	if c.Email != nil {
@@ -172,11 +172,6 @@ func (s *Service) createChannel(ctx context.Context, in channelInput, actor stri
 	if err != nil {
 		return 0, err
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
 	var id int64
 	err = tx.QueryRow(ctx,
 		`INSERT INTO notify_channels (name, kind, enabled, target_hint, has_secret, credentials)
@@ -185,10 +180,10 @@ func (s *Service) createChannel(ctx context.Context, in channelInput, actor stri
 	if err := store.UniqueViolation(err, errNameTaken); err != nil {
 		return 0, err
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.create", fmt.Sprintf("notify_channel:%d", id)); err != nil {
+	if err := auth.AuditDetailIn(ctx, tx, actor, "notify.channel.create", fmt.Sprintf("notify_channel:%d", id), detail); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit(ctx)
+	return id, nil
 }
 
 func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, actor string) error {
@@ -298,7 +293,7 @@ func (s *Service) deliveries(ctx context.Context, id int64, limit, offset int) (
 // first path segment. A lone path segment may itself be the token, so it is shown only when more follows.
 func targetHint(address string) string {
 	u, err := url.Parse(address)
-	if err != nil {
+	if err != nil || u.Host == "" {
 		return ""
 	}
 	if u.Scheme == kindIMBot {
