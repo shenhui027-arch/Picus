@@ -72,3 +72,70 @@ func TestLogOverviewCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestLogOverviewPeeledContentCoverage(t *testing.T) {
+	const route = "GET /api/v1/telemetry/logs/overview"
+	const args = `{"services":["checkout"],"start":"2026-11-13T09:30:00+08:00","end":"2026-11-13T10:00:00+08:00","baseline_start":"2026-11-13T08:30:00+08:00","baseline_end":"2026-11-13T09:30:00+08:00"}`
+	const query = `{service_name="checkout"} |= "x"`
+	for _, tc := range []struct {
+		name      string
+		content   string
+		status    string
+		blindSpot string
+	}{
+		{name: "partial", content: "partial", status: "partial", blindSpot: "刷屏模板的内容没有读全"},
+		{name: "complete", content: "complete", status: "complete", blindSpot: "含同一短语但结构不同的行已另外逐行读出"},
+		{name: "legacy route", status: "complete", blindSpot: "同一个服务里含有同一短语的其他日志也会被一起排除"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gaps string
+			if tc.content == "partial" {
+				gaps = fmt.Sprintf(`, "gaps":[{"window":"fault","levels":"warn_plus","start":%d,"end":%d,"reason":"partial"}]`,
+					testNow.Add(-30*time.Minute).Unix(), testNow.Unix())
+			}
+			peeledFields := ""
+			if tc.content != "" {
+				peeledFields = fmt.Sprintf(`,"content":%q,"unshaped":3,"query":%q`, tc.content, query)
+			}
+			complete := tc.status == "complete"
+			body := fmt.Sprintf(`{"lines":{"fault":{"severe":30000}},"scan":{"severe_complete":%t,"fault_severe_complete":%t,"baseline_severe_complete":true,"peeled":[{"window":"fault","service":"checkout","anchor":"x","lines":30000%s}]%s}}`,
+				complete, complete, peeledFields, gaps)
+			f := newFake(map[string]reply{route: ok(body)})
+			res, err := runWith(t, f, Verdicts{}, "log_overview", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out struct {
+				Scan struct {
+					Peeled []map[string]any `json:"peeled"`
+				} `json:"scan"`
+				Coverage   logCoverage `json:"coverage"`
+				BlindSpots []string    `json:"blind_spots"`
+			}
+			if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+				t.Fatal(err)
+			}
+			if out.Coverage.Status != tc.status || !strings.Contains(strings.Join(out.BlindSpots, "\n"), tc.blindSpot) {
+				t.Errorf("coverage = %+v, blind spots = %v", out.Coverage, out.BlindSpots)
+			}
+			if len(out.Scan.Peeled) != 1 {
+				t.Fatalf("peeled = %v, want one bucket", out.Scan.Peeled)
+			}
+			peeled := out.Scan.Peeled[0]
+			if tc.content != "" && peeled["unshaped"] != float64(3) {
+				t.Errorf("unshaped = %v, want 3", peeled["unshaped"])
+			}
+			if tc.content == "partial" {
+				if peeled["content"] != "partial" || peeled["logql"] != query {
+					t.Errorf("peeled = %v, want partial content and query %q", peeled, query)
+				}
+			} else {
+				_, hasContent := peeled["content"]
+				_, hasLogQL := peeled["logql"]
+				if hasContent || hasLogQL || (tc.content == "" && len(peeled) != 4) {
+					t.Errorf("unexpected fields in peeled bucket: %v", peeled)
+				}
+			}
+		})
+	}
+}

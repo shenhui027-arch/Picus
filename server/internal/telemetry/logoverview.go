@@ -54,6 +54,12 @@ const (
 	maxSamples           = 50
 	statsBuckets         = 12
 	maxStatsServices     = 20
+
+	peelResidualCap        = 2_000
+	peelResidualSlices     = 4
+	peelResidualSliceLines = 25
+	maxPeelShapes          = 8
+	maxPeelShapeBytes      = 8192
 )
 
 type logOverview struct {
@@ -142,10 +148,13 @@ type overviewGap struct {
 }
 
 type overviewPeeled struct {
-	Window  string `json:"window"`
-	Service string `json:"service"`
-	Anchor  string `json:"anchor"`
-	Lines   int64  `json:"lines"`
+	Window   string `json:"window"`
+	Service  string `json:"service"`
+	Anchor   string `json:"anchor"`
+	Lines    int64  `json:"lines"`           // count coverage: lines holding the anchor, counted by Loki
+	Unshaped int64  `json:"unshaped"`        // lines holding the anchor that match no sampled shape
+	Content  string `json:"content"`         // "complete" or "partial": whether those lines were all read
+	Query    string `json:"query,omitempty"` // when partial: LogQL for the lines not read
 }
 
 type overviewFailed struct {
@@ -647,6 +656,38 @@ func overviewFilters(selector, query string, anchors []string, include string) s
 	return selector + filters.String() + strings.TrimPrefix(query, selector)
 }
 
+func overviewPeelShape(owners []*logpattern.Template, indices []int, firstLines []string) *regexp.Regexp {
+	seen := make(map[*logpattern.Template]bool)
+	var patterns []string
+	size := 0
+	for _, i := range indices {
+		owner := owners[i]
+		if owner == nil || seen[owner] {
+			continue
+		}
+		seen[owner] = true
+		shape := logpattern.ShapePattern(owner.Tokens)
+		wrapped := "(?:" + shape + ")"
+		if shape == "" || size+len(wrapped)+len(patterns) > maxPeelShapeBytes {
+			continue
+		}
+		// Parsing can remove parts of the raw line, so only trust shapes that match a sample.
+		re, err := regexp.Compile(shape)
+		if err != nil || !slices.ContainsFunc(firstLines, re.MatchString) {
+			continue
+		}
+		patterns = append(patterns, wrapped)
+		size += len(wrapped)
+		if len(patterns) == maxPeelShapes {
+			break
+		}
+	}
+	if len(patterns) == 0 {
+		return nil
+	}
+	return regexp.MustCompile(strings.Join(patterns, "|"))
+}
+
 func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector string, job overviewJob) overviewFetch {
 	result := overviewFetch{complete: true}
 	if job.err != nil {
@@ -689,8 +730,9 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	sample, _, complete, missing := overviewSampleSlices(ctx, m, b, job, n, peelSliceLines)
 	result.complete, result.missing = complete, missing
 	miner := logpattern.NewMiner()
-	for _, entry := range overviewEntries(sample, job.window, 1) {
-		miner.Add(entry)
+	owners := make([]*logpattern.Template, len(sample))
+	for i, entry := range overviewEntries(sample, job.window, 1) {
+		owners[i] = miner.Add(entry)
 	}
 	templates := miner.Templates()
 	sort.SliceStable(templates, func(i, j int) bool {
@@ -779,28 +821,87 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		narrowed := overviewServiceSelector(selector, service)
 		for i, anchor := range anchors[service] {
 			matched := make([]lokiLine, 0)
+			var indices []int
 			for j, line := range sample {
 				if !assigned[j] && line.labels[serviceLabel] == service && strings.Contains(line.line, anchor) {
 					matched = append(matched, line)
+					indices = append(indices, j)
 					assigned[j] = true
 				}
 			}
 			// Earlier anchors of this service are excluded so overlapping floods count once.
 			query := overviewFilters(narrowed, narrowed+job.class.pipeline, anchors[service][:i], anchor)
 			count, err := b.count(ctx, m, query, job.span)
-			// Only an exact count can make the unread flood complete; a probe estimate cannot.
-			weight := float64(job.count) / float64(len(sample))
 			if err != nil {
 				result.complete = false
 				result.missing = append(result.missing, job.span)
-			} else {
-				result.peeled = append(result.peeled, overviewPeeled{Window: window, Service: service, Anchor: anchor, Lines: count})
-				if count == 0 {
-					continue
-				}
-				weight = float64(count) / float64(len(matched))
+				weight := float64(job.count) / float64(len(sample))
+				result.entries = append(result.entries, overviewEntries(matched, job.window, weight)...)
+				continue
 			}
-			result.entries = append(result.entries, overviewEntries(matched, job.window, weight)...)
+			peeled := overviewPeeled{Window: window, Service: service, Anchor: anchor, Lines: count, Content: "complete"}
+			if count == 0 {
+				result.peeled = append(result.peeled, peeled)
+				continue
+			}
+			firstLines := make([]string, len(matched))
+			for j, line := range matched {
+				firstLines[j] = line.line
+				if end := strings.IndexAny(line.line, "\r\n"); end >= 0 {
+					firstLines[j] = line.line[:end]
+				}
+			}
+			peeled.Unshaped, peeled.Content, peeled.Query = count, "partial", query
+			weighted, weightCount := matched, count
+			if shape := overviewPeelShape(owners, indices, firstLines); shape != nil {
+				residualQuery := query + " !~ " + strconv.Quote(shape.String())
+				peeled.Query = residualQuery
+				residual, err := b.count(ctx, m, residualQuery, job.span)
+				if err == nil {
+					peeled.Unshaped = residual
+					var conforming, nonconforming []lokiLine
+					for j, line := range matched {
+						if shape.MatchString(firstLines[j]) {
+							conforming = append(conforming, line)
+						} else {
+							nonconforming = append(nonconforming, line)
+						}
+					}
+					weighted, weightCount = conforming, count-residual
+					switch {
+					case residual == 0:
+						peeled.Content = "complete"
+					case residual <= peelResidualCap:
+						// One line of headroom: a read that stops at its cap cannot prove it reached the end.
+						lines, all, err := b.all(ctx, m, residualQuery, job.span, peelResidualCap+1)
+						result.entries = append(result.entries, overviewEntries(lines, job.window, 1)...)
+						if all && err == nil {
+							peeled.Content = "complete"
+						}
+					default:
+						residualJob := overviewJob{span: job.span, window: job.window, class: job.class, query: residualQuery}
+						lines, physical, _, _ := overviewSampleSlices(ctx, m, b, residualJob, peelResidualSlices, peelResidualSliceLines)
+						if len(lines) == 0 {
+							lines, physical = nonconforming, len(nonconforming)
+						}
+						if physical > 0 {
+							weight := float64(residual) / float64(physical)
+							result.entries = append(result.entries, overviewEntries(lines, job.window, weight)...)
+						}
+					}
+				}
+			}
+			if peeled.Content == "partial" {
+				result.complete = false
+				result.missing = append(result.missing, job.span)
+			} else {
+				peeled.Query = ""
+			}
+			if weightCount > 0 && len(weighted) > 0 {
+				weight := float64(weightCount) / float64(len(weighted))
+				result.entries = append(result.entries, overviewEntries(weighted, job.window, weight)...)
+			}
+			result.peeled = append(result.peeled, peeled)
 		}
 	}
 	return result

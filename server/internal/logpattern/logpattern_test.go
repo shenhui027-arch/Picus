@@ -3,6 +3,7 @@ package logpattern
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,100 @@ func mine(lines ...Entry) *Miner {
 		m.Add(l)
 	}
 	return m
+}
+
+func TestShapePattern(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lines     []string
+		match     []string
+		reject    []string
+		extracted bool
+		sentinel  bool
+	}{
+		{
+			name: "timestamp and shared prefix",
+			lines: []string{
+				"2026-11-13T17:02:30.725Z WARN worker recovering queue q-17",
+				"2026-11-13T17:02:31.001Z WARN worker recovering queue q-24",
+			},
+			match:  []string{" 2026-11-13T17:02:32.001Z\tWARN worker recovering queue q-24  "},
+			reject: []string{"2026-11-13T17:02:32.001Z WARN worker recovering queue blocked after lease owner changed"},
+		},
+		{
+			name:   "glued comma and id",
+			lines:  []string{"worker recovering queue q-17,id=123", "worker recovering queue q-24,id=456"},
+			reject: []string{"worker recovering queue q-17, id=123"},
+		},
+		{
+			name:   "HTTP status class",
+			lines:  []string{"GET /api/items/204 200 12ms", "GET /api/items/451 202 15ms"},
+			match:  []string{"GET /api/items/451 2xx 15ms"},
+			reject: []string{"GET /api/items/451 503 15ms"},
+		},
+		{
+			name:  "Chinese text",
+			lines: []string{"写入被拒绝，已重试3次", "写入被拒绝，已重试5次"},
+		},
+		{
+			name: "extracted JSON message",
+			lines: []string{
+				`{"level":"warn","msg":"worker recovering queue q-17"}`,
+				`{"level":"warn","msg":"worker recovering queue q-24"}`,
+			},
+			match:     []string{"worker recovering queue q-17"},
+			extracted: true,
+		},
+		{
+			name:  "truncated template",
+			lines: []string{strings.Repeat("worker ", MaxTokens) + "more", strings.Repeat("worker ", MaxTokens) + "details"},
+		},
+		{
+			name:     "empty sentinel",
+			lines:    []string{"", "   "},
+			sentinel: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := make([]Entry, 0, len(tc.lines))
+			for _, raw := range tc.lines {
+				entries = append(entries, Entry{Raw: raw, Level: "warn", Service: "worker", Window: Fault})
+			}
+			templates := mine(entries...).Templates()
+			if len(templates) != 1 {
+				t.Fatalf("got %d templates, want 1", len(templates))
+			}
+			pattern := ShapePattern(templates[0].Tokens)
+			if tc.sentinel {
+				if pattern != "" {
+					t.Fatalf("sentinel pattern = %q, want empty", pattern)
+				}
+				return
+			}
+			if pattern == "" {
+				t.Fatal("shape pattern is empty")
+			}
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range tc.lines {
+				if got := re.MatchString(raw); got != !tc.extracted {
+					t.Errorf("%q matches original %q = %t, want %t", pattern, raw, got, !tc.extracted)
+				}
+			}
+			for _, raw := range tc.match {
+				if !re.MatchString(raw) {
+					t.Errorf("%q does not match %q", pattern, raw)
+				}
+			}
+			for _, raw := range tc.reject {
+				if re.MatchString(raw) {
+					t.Errorf("%q matches %q", pattern, raw)
+				}
+			}
+		})
+	}
 }
 
 func texts(m *Miner) []string {

@@ -497,6 +497,34 @@ func display(tokens []Token) string {
 	return text.String()
 }
 
+func shapePattern(tokens []Token) string {
+	if len(tokens) == 1 && tokens[0].Text == "<empty>" && !tokens[0].Wild {
+		return ""
+	}
+	var pattern strings.Builder
+	pattern.WriteString(`^\s*`)
+	for i, token := range tokens {
+		if i > 0 && !token.Glue {
+			pattern.WriteString(`\s+`)
+		}
+		text := token.Text
+		switch {
+		case token.Wild:
+			pattern.WriteString(`(?:\S+(?:\s+\S*[0-9]\S*)*)`)
+		case len(text) == 3 && text[0] >= '1' && text[0] <= '5' && text[1:] == "xx":
+			pattern.WriteString("(?:" + text[:1] + "[0-9]{2}|" + text + ")")
+		default:
+			pattern.WriteString(regexp.QuoteMeta(text))
+		}
+	}
+	if len(tokens) >= MaxTokens {
+		pattern.WriteString(`.*$`)
+	} else {
+		pattern.WriteString(`\s*$`)
+	}
+	return pattern.String()
+}
+
 func parseTemplate(text string) []Token {
 	// The empty-line sentinel is one token despite its delimiter-shaped spelling.
 	if text == "<empty>" {

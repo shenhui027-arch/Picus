@@ -246,6 +246,15 @@ func Parse(raw string) []Token { return parse(raw) }
 // Display renders tokens as text: tokens are separated by one space unless Glue is set.
 func Display(tokens []Token) string { return display(tokens) }
 
+// ShapePattern is an RE2 pattern, fit for a Loki line filter (|~ "…") and Go's regexp alike, that
+// matches a physical line with the constant tokens of the template in order and spaced the same
+// way (glued, or apart by white space), where each wildcard stands for a run of non-space text,
+// optionally followed by further space-separated words that hold a digit (masked variables
+// collapse that way). It describes plain text: JSON message extraction, logfmt key removal and SQL
+// masking change what the tokens stand for, so a caller checks the pattern against lines of the
+// template before relying on it. "" for the empty-line sentinel.
+func ShapePattern(tokens []Token) string { return shapePattern(tokens) }
+
 // ParseTemplate is the inverse of Display for the tokens of a template: for every template t,
 // ParseTemplate(Display(t.Tokens)) equals t.Tokens.
 func ParseTemplate(text string) []Token { return parseTemplate(text) }
