@@ -13,7 +13,7 @@ func ReasonCodes() (services, components, warnings []string) {
 		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed"}
 }
 
-// CapabilityCodes lists the reason codes of objects in the capability probe, for checking that
+// CapabilityCodes lists the reason codes of the capability probe, for checking that
 // the console words each one.
 func CapabilityCodes() []string {
 	return []string{
@@ -28,6 +28,7 @@ func CapabilityCodes() []string {
 		"telemetry.bad_response",
 		"telemetry.response_too_large",
 		"telemetry.capabilities_pod_labels_unavailable",
+		"telemetry.capabilities_devices_unavailable",
 	}
 }
 
@@ -115,6 +116,8 @@ func CapabilityText(code string, params map[string]any) string {
 		return "结果太大（超过 32 MB），请缩小时间范围或加筛选条件"
 	case "telemetry.capabilities_pod_labels_unavailable":
 		return "标签查询失败，无法判断是否有 Pod 维度"
+	case "telemetry.capabilities_devices_unavailable":
+		return "读取设备列表失败"
 	case "telemetry.capabilities_source_changed":
 		return "探测期间指标数据源已切换，请重试"
 	case "telemetry.capabilities_probe_timeout":

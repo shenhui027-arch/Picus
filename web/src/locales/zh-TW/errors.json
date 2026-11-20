@@ -146,7 +146,21 @@
     "server_stopped": "平台停止服務，請稍後再試",
     "not_requester": "只有申請人本人能使用這個時間窗",
     "recording_damaged": "錄製檔案不完整，無法回放",
-    "recording_incomplete": "回放沒有讀完整，請重試"
+    "recording_incomplete": "回放沒有讀完整，請重試",
+    "transfer_disabled": "這台機器沒有開放檔案傳輸",
+    "transfer_not_approved": "這個時間窗沒有批准這個方向的傳輸",
+    "transfer_length_required": "上傳必須帶檔案大小",
+    "transfer_cancelled": "傳輸已取消",
+    "transfer_request_not_sent_timeout": "檔案請求未傳送，等待超時",
+    "transfer_request_not_sent_cancelled": "檔案請求未傳送，操作已取消",
+    "transfer_corrupt": "校驗不一致，檔案可能已損壞",
+    "transfer_uncertain": "沒等到機器的結果，檔案可能已寫入",
+    "transfer_device_offline": "裝置離線",
+    "transfer_edge_disconnected": "傳輸中裝置連線中斷",
+    "transfer_no_answer": "裝置沒有響應",
+    "transfer_edge_error": "檔案傳輸未完成，裝置側出錯",
+    "transfer_edge_outdated": "Edge 版本過舊，不支援檔案操作",
+    "transfer_server_outdated": "平台版本過舊"
   },
   "actions": {
     "terminal_not_requester": "只有申請人本人能開啟這個終端"

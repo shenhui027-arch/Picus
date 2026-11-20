@@ -195,7 +195,10 @@ export type MetricObject = 'host' | 'container' | 'pod' | 'process';
 
 export interface SeriesCaps {
   name: string;
+  /** The catalog's own wording, shown when there is no meaning_key or no text for it. */
   meaning: string;
+  /** Built-in series only: the canonical name, worded at telemetry:meaning.<key>. */
+  meaning_key?: string;
   present: boolean;
 }
 
@@ -221,7 +224,10 @@ export interface Capabilities {
   probed_at: string;
   source: string;
   error?: string;
-  devices_error?: string;
+  error_code?: string;
+  error_params?: Record<string, unknown> | null;
+  /** The device list could not be read, as a telemetry error code. */
+  devices_error_code?: string;
   objects: ObjectCaps[];
   hosts: HostBinding[];
 }

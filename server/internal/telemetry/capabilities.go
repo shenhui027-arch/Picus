@@ -38,7 +38,6 @@ type Capabilities struct {
 	Error            string         `json:"error,omitempty"`
 	ErrorCode        string         `json:"error_code,omitempty"`
 	ErrorParams      map[string]any `json:"error_params,omitempty"`
-	DevicesError     string         `json:"devices_error,omitempty"`
 	DevicesErrorCode string         `json:"devices_error_code,omitempty"`
 	Objects          []ObjectCaps   `json:"objects"`
 	Hosts            []HostBinding  `json:"hosts"`
@@ -58,7 +57,7 @@ type SeriesCaps struct {
 	Name       string   `json:"name"`
 	Schema     string   `json:"schema"`
 	Meaning    string   `json:"meaning"`
-	MeaningKey string   `json:"meaning_key"`
+	MeaningKey string   `json:"meaning_key,omitempty"`
 	Present    bool     `json:"present"`
 	Labels     []string `json:"labels,omitempty"`
 }
@@ -193,7 +192,6 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		if listed, err := m.devices.Devices(ctx); err == nil {
 			devs = listed
 		} else {
-			out.DevicesError = "读取设备列表失败"
 			out.DevicesErrorCode = "telemetry.capabilities_devices_unavailable"
 		}
 	}

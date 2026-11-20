@@ -31,6 +31,7 @@ type dialectCatalog struct {
 	byName   map[string]*Dialect
 	byObject map[string][]*Dialect
 	metrics  map[string]dialectMetric
+	builtin  map[string]bool
 	ordered  []dialectMetric
 	names    []string
 	prefixes map[string]string // canonical metric name -> its owner's prefix
@@ -92,8 +93,12 @@ func buildDialects(root string) (func(), error) {
 		return nil, err
 	}
 	documents := make([]dialectDocument, 0, len(files))
+	builtin := make(map[string]bool)
 	for _, file := range files {
 		documents = append(documents, dialectDocument{value: file.Value, origin: dialectLocation{file: file.Name}})
+		for _, series := range file.Value.Series {
+			builtin[series.Name] = true
+		}
 	}
 	if root != "" {
 		items, err := catalog.LoadSite[Dialect](root, dialectSiteDir)
@@ -120,6 +125,7 @@ func buildDialects(root string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	directory.builtin = builtin
 	return func() { activeDialects.Store(directory) }, nil
 }
 
@@ -204,6 +210,11 @@ func mergeDialect(current, patch dialectDocument) (dialectDocument, error) {
 		}
 	}
 	return current, issues.Err()
+}
+
+// MeaningKeys lists the canonical names of the built-in series, whose meaning the console words from its locales (telemetry:meaning.<name>).
+func MeaningKeys() []string {
+	return slices.Sorted(maps.Keys(activeDialects.Load().builtin))
 }
 
 // DialectDisplays lists the configured names for an object in probe order.

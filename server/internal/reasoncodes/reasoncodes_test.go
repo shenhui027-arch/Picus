@@ -52,6 +52,7 @@ func codes() map[string]map[string][]string {
 			"services.reasons":  services,
 			"services.warnings": warnings,
 			"errors":            capabilities,
+			"meaning":           telemetry.MeaningKeys(),
 		},
 	}
 }

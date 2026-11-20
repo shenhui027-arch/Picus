@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,25 @@ import (
 type fakeDevices []devices.Device
 
 func (f fakeDevices) Devices(context.Context) ([]devices.Device, error) { return f, nil }
+
+type unavailableDevices struct{}
+
+func (unavailableDevices) Devices(context.Context) ([]devices.Device, error) {
+	return nil, errors.New("device store unavailable")
+}
+
+func TestCapabilitiesReportDevicesUnavailable(t *testing.T) {
+	scenario := probeScenario{}
+	prom := scenario.server(&requestLog{})
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	m.UseDevices(unavailableDevices{})
+
+	caps := m.RefreshCapabilities(t.Context())
+	if caps.DevicesErrorCode != "telemetry.capabilities_devices_unavailable" || caps.ErrorCode != "" {
+		t.Fatalf("device error code = %q, probe error code = %q", caps.DevicesErrorCode, caps.ErrorCode)
+	}
+}
 
 // The probe reports what the source holds per kind of object, which kinds it lacks, and finds each
 // device by host name or address, saying so when a device is not in the metrics.

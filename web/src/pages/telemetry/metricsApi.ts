@@ -75,7 +75,7 @@ export interface Coverage {
   error?: string;
   error_code?: string;
   error_params?: Record<string, unknown>;
-  devices_error?: string;
+  devices_error_code?: string;
   objects: ObjectStatus[];
   hosts: HostBinding[];
 }
@@ -88,7 +88,7 @@ export function deviceSelector(coverage: Coverage, deviceId: number, object: 'ho
   // A probe that did not finish lists no objects: that is a failure, not a source without the kind.
   const status = coverage.objects.find(item => item.object === object)?.status ?? (coverage.error ? 'failed' : 'absent');
   if (status !== 'available') return { unshown: status };
-  if (coverage.devices_error) return { unshown: 'failed' };
+  if (coverage.devices_error_code) return { unshown: 'failed' };
   const binding = coverage.hosts.find(host => host.device_id === deviceId);
   if (object === 'host') {
     if (binding?.state === 'bound' && binding.label && binding.value !== undefined) return { sel: exactly(binding.label, binding.value) };
