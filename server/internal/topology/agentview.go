@@ -4,46 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/topology/discover"
 )
 
-// What the AI investigation reads of the graph (agenttools.Topology). It is the same graph the
-// console shows, folded the same way, boiled down for a model: names next to ids, English keys,
-// and none of the per-source timestamps and ports that only the screen needs.
+const agentMaxAmbiguous = 10 // an ambiguous name lists at most this many candidates
 
-const (
-	agentMaxNodes     = 200 // a subgraph lists at most this many nodes
-	agentNamesPerKind = 50  // the overview names at most this many nodes of a kind
-	agentMaxAmbiguous = 10  // an ambiguous name lists at most this many candidates
-)
-
-type agentNode struct {
-	ID         int64     `json:"id"`
-	Kind       string    `json:"kind"`
-	Name       string    `json:"name"`
-	Subtype    string    `json:"subtype,omitempty"`
-	Namespace  string    `json:"namespace,omitempty"`
-	Status     string    `json:"status"`
-	Reason     *reason   `json:"reason,omitempty"`
-	Hints      []*reason `json:"hints,omitempty"`
-	Stale      bool      `json:"stale"`
-	Discovered bool      `json:"discovered"`
-	// Presence is "online", "disconnected" (no longer seen), "unknown" (its source cannot look) or
-	// "known_offline"; LastSeen says when a source last saw it.
-	Presence string     `json:"presence"`
-	LastSeen *time.Time `json:"last_seen_at,omitempty"`
-}
-
-func agentNodeOf(n *gnode) agentNode {
+func agentNodeOf(n *gnode, detail bool) map[string]any {
 	v := presentNode(n)
-	return agentNode{ID: v.ID, Kind: v.Kind, Name: v.Name, Subtype: v.Subtype, Namespace: v.Namespace, Status: v.Status, Reason: v.Reason, Hints: v.Hints,
-		Stale: v.Stale, Discovered: v.Discovered, Presence: v.Presence.State, LastSeen: v.Presence.LastSeen}
+	out := map[string]any{"id": v.ID, "name": v.Name, "kind": v.Kind, "status": v.Status, "presence": v.Presence.State}
+	if v.Subtype != "" {
+		out["subtype"] = v.Subtype
+	}
+	if v.Reason != nil {
+		out["reason_code"] = v.Reason.Code
+	}
+	if detail {
+		out["sources"] = v.Sources
+		out["last_seen_at"] = v.Presence.LastSeen
+	}
+	return out
 }
 
 type agentSource struct {
@@ -51,76 +37,236 @@ type agentSource struct {
 	Via    string `json:"via,omitempty"`
 }
 
-type agentEdge struct {
-	From     string        `json:"from"`
-	FromID   int64         `json:"from_id"`
-	To       string        `json:"to"`
-	ToID     int64         `json:"to_id"`
-	Relation string        `json:"relation"`
-	Stale    bool          `json:"stale"`
-	Sources  []agentSource `json:"sources"`
-	Presence string        `json:"presence"`
-	LastSeen *time.Time    `json:"last_seen_at,omitempty"`
+// agentLimits are the caps on what one call returns.
+type agentLimits struct{ nodes, edges int }
+
+func (m *Module) agentLimits(q agent.TopologyQuery) agentLimits {
+	limits := agentLimits{nodes: m.agentMaxNodes, edges: m.agentMaxEdges}
+	if q.Limit != 0 {
+		limits.nodes = min(q.Limit, 100)
+	} else if limits.nodes == 0 {
+		limits.nodes = 30
+	}
+	if limits.edges == 0 {
+		limits.edges = 60
+	}
+	return limits
 }
 
-// Subgraph answers get_topology without impact: the overview of the whole graph when node is
-// empty, otherwise the nodes and edges within depth hops of it.
-func (m *Module) Subgraph(ctx context.Context, user auth.User, node string, depth int) (json.RawMessage, error) {
-	g, warnings, id, err := m.agentGraph(ctx, user, node)
+// Query gives the overview or walks from a named node within the requested limits.
+func (m *Module) Query(ctx context.Context, user auth.User, q agent.TopologyQuery) (json.RawMessage, error) {
+	g, warnings, id, err := m.agentGraph(ctx, user, q.Node)
 	if err != nil {
 		return nil, err
 	}
-	if node == "" {
-		return json.Marshal(g.overview(warnings))
+	if id == 0 {
+		return json.Marshal(g.agentOverview(warnings))
 	}
-	keep := g.around(id, depth)
-	ids := []int64{id} // the node asked about always makes the cut
-	for _, x := range g.order {
-		if keep[x] && x != id {
-			ids = append(ids, x)
-		}
-	}
-	out := map[string]any{"node": agentNodeOf(g.nodes[id]), "depth": depth, "warnings": warnings}
-	if len(ids) > agentMaxNodes {
-		out["truncated"] = fmt.Sprintf("已截断，共 %d 个节点，只列出 %d 个；可以减小 depth", len(ids), agentMaxNodes)
-		ids = ids[:agentMaxNodes]
-		keep = keepSet{}
-		for _, x := range ids {
-			keep[x] = true
-		}
-	}
-	nodes := make([]agentNode, 0, len(ids))
-	for _, x := range ids {
-		nodes = append(nodes, agentNodeOf(g.nodes[x]))
-	}
-	// Only relations seen now are dependencies; the others are listed apart, so that a disconnected
-	// or unverifiable relation is never taken for a live one.
-	edges, inactive := []agentEdge{}, []agentEdge{}
-	for _, e := range g.edges {
-		if !keep[e.From] || !keep[e.To] {
-			continue
-		}
-		sources := make([]agentSource, 0, len(e.Sources))
-		for _, s := range e.Sources {
-			sources = append(sources, agentSource{s.Source, s.Via})
-		}
-		edge := agentEdge{g.nodes[e.From].row.Name, e.From, g.nodes[e.To].row.Name, e.To, e.Relation, e.Stale, sources, e.presence.State, e.presence.LastSeen}
-		if e.presence.State == presenceOnline {
-			edges = append(edges, edge)
-		} else {
-			inactive = append(inactive, edge)
-		}
-	}
-	out["nodes"], out["edges"], out["inactive_edges"] = nodes, edges, inactive
-	return json.Marshal(out)
+	return json.Marshal(g.agentQuery(id, q, m.agentLimits(q), warnings))
 }
 
-// Impact answers get_topology with impact: what is affected when node is unavailable, nearest first.
+// Impact returns what is affected when node is unavailable, nearest first.
 func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.RawMessage, error) {
 	g, _, id, err := m.agentGraph(ctx, user, node)
 	if err != nil {
 		return nil, err
 	}
+	return json.Marshal(g.agentImpact(id, m.agentLimits(agent.TopologyQuery{}).nodes))
+}
+
+type reached struct {
+	id     int64
+	hops   int
+	parent int64  // 0 for start
+	via    string // the relation it was reached by
+}
+
+// walk is the nodes reached from start within hops, nearest first (ties by name, then id), each with
+// how it was reached. Upstream skips edges excluded from impact. Dormant edges and unrequested
+// monitoring edges are skipped in all directions. Each node is reached once, at its fewest hops.
+func (g *graph) walk(start int64, direction string, relations map[string]bool, hops int) []reached {
+	out := []reached{{id: start}}
+	seen := keepSet{start: true}
+	for i := 0; i < len(out); i++ {
+		x := out[i]
+		if x.hops >= hops {
+			break
+		}
+		for _, e := range g.adj[x.id] {
+			if e.presence.State == presenceDormant ||
+				(len(relations) == 0 && e.Relation == relationMonitors) ||
+				(len(relations) > 0 && !relations[e.Relation]) {
+				continue
+			}
+			y := e.other(x.id)
+			if seen[y] {
+				continue
+			}
+			switch direction {
+			case "upstream":
+				if e.excluded() {
+					continue
+				}
+				if _, _, ok := g.affected(x.id, e); !ok {
+					continue
+				}
+			case "downstream":
+				if e.From != x.id && e.Relation != relationConnects {
+					continue
+				}
+			}
+			seen[y] = true
+			out = append(out, reached{id: y, hops: x.hops + 1, parent: x.id, via: e.Relation})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.hops != b.hops {
+			return a.hops < b.hops
+		}
+		if x, y := g.nodes[a.id].row.Name, g.nodes[b.id].row.Name; x != y {
+			return x < y
+		}
+		return a.id < b.id
+	})
+	return out
+}
+
+func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimits, warnings []*reason) map[string]any {
+	relations := make(map[string]bool, len(q.Relations))
+	for _, relation := range q.Relations {
+		relations[relation] = true
+	}
+	nodes := []map[string]any{}
+	byID := map[int64]reached{}
+	kept := map[int64]int{} // node id to hops
+	omittedNodes := map[string]int{}
+	for _, hit := range g.walk(start, q.Direction, relations, q.Hops) {
+		byID[hit.id] = hit
+		n := g.nodes[hit.id]
+		if hit.id != start && len(q.Kinds) > 0 && !slices.Contains(q.Kinds, n.kind()) {
+			continue
+		}
+		if len(nodes) >= limits.nodes {
+			omittedNodes[n.kind()]++
+			continue
+		}
+		path := make([]string, hit.hops+1)
+		for step := hit; ; step = byID[step.parent] {
+			path[step.hops] = g.nodes[step.id].row.Name
+			if step.hops == 0 {
+				break
+			}
+		}
+		item := agentNodeOf(n, q.Detail)
+		item["hops"], item["path"] = hit.hops, path
+		nodes = append(nodes, item)
+		kept[hit.id] = hit.hops
+	}
+
+	var candidates []*gedge
+	for id := range kept {
+		for _, e := range g.adj[id] {
+			if e.From != id || e.presence.State == presenceDormant ||
+				(len(relations) == 0 && e.Relation == relationMonitors) ||
+				(len(relations) > 0 && !relations[e.Relation]) {
+				continue
+			}
+			if _, ok := kept[e.To]; ok {
+				candidates = append(candidates, e)
+			}
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		x, y := min(kept[a.From], kept[a.To]), min(kept[b.From], kept[b.To])
+		if x != y {
+			return x < y
+		}
+		return a.ID < b.ID
+	})
+	count := min(len(candidates), limits.edges)
+	edges, pending := []map[string]any{}, []map[string]any{}
+	for _, e := range candidates[:count] {
+		item := map[string]any{
+			"from": g.nodes[e.From].row.Name, "to": g.nodes[e.To].row.Name,
+			"relation": e.Relation, "state": e.presence.State,
+		}
+		if q.Detail {
+			sources := make([]agentSource, 0, len(e.Sources))
+			for _, s := range e.Sources {
+				sources = append(sources, agentSource{Source: s.Source, Via: s.Via})
+			}
+			item["from_id"], item["to_id"] = e.From, e.To
+			item["sources"], item["last_seen_at"] = sources, e.presence.LastSeen
+		}
+		if e.presence.State == presencePending {
+			pending = append(pending, item)
+		} else {
+			edges = append(edges, item)
+		}
+	}
+	out := map[string]any{
+		"node": agentNodeOf(g.nodes[start], q.Detail), "direction": q.Direction, "hops": q.Hops,
+		"nodes": nodes, "edges": edges, "pending_edges": pending, "warnings": warnings,
+	}
+	if omittedEdges := len(candidates) - count; len(omittedNodes) > 0 || omittedEdges > 0 {
+		out["omitted"] = map[string]any{"nodes": omittedNodes, "edges": omittedEdges}
+		out["hint"] = "结果已按距离截断；要看被省掉的部分，用上面某个节点的 id 作为 node 继续展开，或用 kinds、relations 缩小范围"
+	}
+	return out
+}
+
+func (g *graph) agentOverview(warnings []*reason) map[string]any {
+	const listLimit = 10
+	kinds := map[string]int{}
+	entries, abnormal, notOnline := []map[string]any{}, []map[string]any{}, []map[string]any{}
+	omitted := map[string]int{}
+	for _, id := range g.order {
+		n := g.nodes[id]
+		kind, name := n.kind(), n.row.Name
+		kinds[kind]++
+		if kind == string(discover.KindService) && n.row.Attrs[discover.AttrEntry] == true {
+			if len(entries) < listLimit {
+				entries = append(entries, map[string]any{"id": id, "name": name})
+			} else {
+				omitted["entries_omitted"]++
+			}
+		}
+		switch n.status {
+		case statusWarn, statusBad, statusOffline:
+			if len(abnormal) < listLimit {
+				code := ""
+				if n.reason != nil {
+					code = n.reason.Code
+				}
+				abnormal = append(abnormal, map[string]any{"id": id, "name": name, "kind": kind, "status": n.status, "reason_code": code})
+			} else {
+				omitted["abnormal_omitted"]++
+			}
+		}
+		if n.presence.State != presenceOnline {
+			if len(notOnline) < listLimit {
+				notOnline = append(notOnline, map[string]any{
+					"id": id, "name": name, "kind": kind, "presence": n.presence.State, "last_seen_at": n.presence.LastSeen,
+				})
+			} else {
+				omitted["not_online_omitted"]++
+			}
+		}
+	}
+	out := map[string]any{
+		"total_nodes": len(g.order), "total_edges": len(g.edges), "kinds": kinds,
+		"entries": entries, "abnormal": abnormal, "not_online": notOnline, "warnings": warnings,
+		"hint": "这是概览；用 node 指定节点查它的上下游",
+	}
+	for key, count := range omitted {
+		out[key] = count
+	}
+	return out
+}
+
+func (g *graph) agentImpact(start int64, limit int) map[string]any {
 	type item struct {
 		ID        int64    `json:"id"`
 		Name      string   `json:"name"`
@@ -135,71 +281,28 @@ func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.
 	}
 	counts := newImpactCounts()
 	items := []item{}
-	for _, x := range g.impact(id) {
+	omitted := map[string]int{}
+	for _, x := range g.impact(start) {
 		n := g.nodes[x.id]
+		if bucket := impactBucket(n.kind()); bucket != "" {
+			counts[bucket]++
+			counts["total"]++
+		}
+		if len(items) >= limit {
+			omitted[n.kind()]++
+			continue
+		}
 		names := make([]string, 0, len(x.path))
 		for _, p := range x.path {
 			names = append(names, g.nodes[p].row.Name)
 		}
 		items = append(items, item{n.row.ID, n.row.Name, n.kind(), n.status, x.hops, x.via, names, x.stale, x.redundant, n.presence.State})
-		if bucket := impactBucket(n.kind()); bucket != "" {
-			counts[bucket]++
-			counts["total"]++
-		}
 	}
-	return json.Marshal(map[string]any{"node": agentNodeOf(g.nodes[id]), "counts": counts, "items": items})
-}
-
-// overview counts the graph and names what is not healthy and what exists, so the model learns
-// which names it can ask about.
-func (g *graph) overview(warnings []*reason) map[string]any {
-	type kindList struct {
-		Count   int      `json:"count"`
-		Names   []string `json:"names"`
-		Omitted int      `json:"omitted,omitempty"`
+	out := map[string]any{"node": agentNodeOf(g.nodes[start], false), "counts": counts, "items": items}
+	if len(omitted) > 0 {
+		out["omitted"] = omitted
 	}
-	type abnormal struct {
-		Name   string `json:"name"`
-		Kind   string `json:"kind"`
-		Status string `json:"status"`
-		Reason string `json:"reason_code,omitempty"`
-	}
-	// missing are the nodes no source sees now: disconnected, unknown or kept offline.
-	type missing struct {
-		Name     string     `json:"name"`
-		Kind     string     `json:"kind"`
-		Presence string     `json:"presence"`
-		LastSeen *time.Time `json:"last_seen_at"`
-	}
-	byKind := map[string]*kindList{}
-	problems := []abnormal{}
-	gone := []missing{}
-	for _, id := range g.order {
-		n := g.nodes[id]
-		list := byKind[n.kind()]
-		if list == nil {
-			list = &kindList{Names: []string{}}
-			byKind[n.kind()] = list
-		}
-		list.Count++
-		if len(list.Names) < agentNamesPerKind {
-			list.Names = append(list.Names, n.row.Name)
-		} else {
-			list.Omitted++
-		}
-		if n.presence.State != presenceOnline && len(gone) < agentNamesPerKind {
-			gone = append(gone, missing{n.row.Name, n.kind(), n.presence.State, n.presence.LastSeen})
-		}
-		switch n.status {
-		case statusWarn, statusBad, statusOffline:
-			a := abnormal{Name: n.row.Name, Kind: n.kind(), Status: n.status}
-			if n.reason != nil {
-				a.Reason = n.reason.Code
-			}
-			problems = append(problems, a)
-		}
-	}
-	return map[string]any{"total_nodes": len(g.order), "total_edges": len(g.edges), "kinds": byKind, "abnormal": problems, "not_online": gone, "warnings": warnings}
+	return out
 }
 
 // agentGraph checks the role once, loads the graph as the console shows it by default (interfaces

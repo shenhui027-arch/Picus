@@ -130,11 +130,11 @@ func TestSimulatedTopology(t *testing.T) {
 		t.Fatalf("impact of %s: %s", host, raw)
 	}
 	edge := sim.Edges[0]
-	raw, err = topo.Subgraph(context.Background(), auth.User{}, edge.From, 1)
+	raw, err = topo.Query(context.Background(), auth.User{}, agent.TopologyQuery{Node: edge.From, Direction: "both", Hops: 1})
 	if err != nil || !strings.Contains(string(raw), `"from":"`+edge.From+`","to":"`+edge.To+`","relation":"calls"`) {
 		t.Fatalf("subgraph of %s: %v %s", edge.From, err, raw)
 	}
-	if _, err := topo.Subgraph(context.Background(), auth.User{}, "no-such-node", 1); err == nil {
+	if _, err := topo.Query(context.Background(), auth.User{}, agent.TopologyQuery{Node: "no-such-node", Direction: "both", Hops: 1}); err == nil {
 		t.Fatal("an unknown node")
 	}
 }

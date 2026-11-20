@@ -52,40 +52,66 @@ func (t simTopology) edges() []topoEdge {
 	return out
 }
 
-func (t simTopology) Subgraph(_ context.Context, _ auth.User, node string, depth int) (json.RawMessage, error) {
-	if node == "" {
+func (t simTopology) Query(_ context.Context, _ auth.User, q agent.TopologyQuery) (json.RawMessage, error) {
+	edges := t.edges()
+	if q.Node == "" {
 		return json.Marshal(map[string]any{
-			"services": t.sim.Services, "datastores": t.sim.Datastores, "hosts": t.sim.Hosts, "edges": len(t.edges()),
+			"services": t.sim.Services, "datastores": t.sim.Datastores, "hosts": t.sim.Hosts, "edges": len(edges),
 		})
 	}
-	if t.kind(node) == "" {
-		return nil, &agent.UserError{Message: "拓扑里没有节点「" + node + "」"}
+	startKind := t.kind(q.Node)
+	if startKind == "" {
+		return nil, &agent.UserError{Message: "拓扑里没有节点「" + q.Node + "」"}
 	}
-	edges := t.edges()
-	reached := []string{node}
-	for frontier, d := []string{node}, depth; d > 0 && len(frontier) > 0; d-- {
+	if len(q.Relations) > 0 {
+		edges = slices.DeleteFunc(edges, func(e topoEdge) bool { return !slices.Contains(q.Relations, e.Relation) })
+	}
+	limit := 30
+	if q.Limit != 0 {
+		limit = min(limit, q.Limit)
+	}
+	nodes := []topoNode{{Kind: startKind, Name: q.Node}}
+	seen := map[string]bool{q.Node: true}
+	kept := map[string]bool{q.Node: true}
+	frontier := map[string]bool{q.Node: true}
+	for hop := 0; hop < q.Hops && len(frontier) > 0 && len(nodes) < limit; hop++ {
 		var next []string
 		for _, e := range edges {
-			for _, pair := range [][2]string{{e.From, e.To}, {e.To, e.From}} {
-				if slices.Contains(frontier, pair[0]) && !slices.Contains(reached, pair[1]) {
-					reached = append(reached, pair[1])
-					next = append(next, pair[1])
-				}
+			if q.Direction != "upstream" && frontier[e.From] && !seen[e.To] {
+				seen[e.To] = true
+				next = append(next, e.To)
+			}
+			if q.Direction != "downstream" && frontier[e.To] && !seen[e.From] {
+				seen[e.From] = true
+				next = append(next, e.From)
 			}
 		}
-		frontier = next
-	}
-	nodes := make([]topoNode, 0, len(reached))
-	for _, name := range reached {
-		nodes = append(nodes, topoNode{Kind: t.kind(name), Name: name})
-	}
-	var kept []topoEdge
-	for _, e := range edges {
-		if slices.Contains(reached, e.From) && slices.Contains(reached, e.To) {
-			kept = append(kept, e)
+		slices.Sort(next)
+		clear(frontier)
+		for _, name := range next {
+			frontier[name] = true
+			kind := t.kind(name)
+			filterKind := kind
+			if kind == "datastore" {
+				filterKind = "middleware"
+			}
+			if len(q.Kinds) > 0 && !slices.Contains(q.Kinds, filterKind) {
+				continue
+			}
+			nodes = append(nodes, topoNode{Kind: kind, Name: name})
+			kept[name] = true
+			if len(nodes) == limit {
+				break
+			}
 		}
 	}
-	return json.Marshal(map[string]any{"node": topoNode{Kind: t.kind(node), Name: node}, "depth": depth, "nodes": nodes, "edges": kept})
+	keptEdges := []topoEdge{}
+	for _, e := range edges {
+		if kept[e.From] && kept[e.To] {
+			keptEdges = append(keptEdges, e)
+		}
+	}
+	return json.Marshal(map[string]any{"nodes": nodes, "edges": keptEdges})
 }
 
 // Impact lists what depends on node, nearest first: its callers and theirs, and for a host the

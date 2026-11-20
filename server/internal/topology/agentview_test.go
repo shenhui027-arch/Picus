@@ -27,19 +27,16 @@ func TestAgentView(t *testing.T) {
 	e.telemetry.services = []telemetry.ServiceState{{Name: "api", Status: "down", ErrorRate: ptr(0.3)}}
 
 	var overview struct {
-		TotalNodes int `json:"total_nodes"`
-		Kinds      map[string]struct {
-			Count int      `json:"count"`
-			Names []string `json:"names"`
-		} `json:"kinds"`
-		Abnormal []struct {
+		TotalNodes int            `json:"total_nodes"`
+		Kinds      map[string]int `json:"kinds"`
+		Abnormal   []struct {
 			Name   string `json:"name"`
 			Status string `json:"status"`
 			Reason string `json:"reason_code"`
 		} `json:"abnormal"`
 	}
-	decode(t, must(e.mod.Subgraph(ctx, viewer, "", 2)), &overview)
-	if overview.TotalNodes != 5 || overview.Kinds["service"].Count != 5 || len(overview.Kinds["service"].Names) != 5 ||
+	decode(t, must(e.mod.Query(ctx, viewer, agent.TopologyQuery{})), &overview)
+	if overview.TotalNodes != 5 || overview.Kinds["service"] != 5 ||
 		len(overview.Abnormal) != 1 || overview.Abnormal[0].Name != "api" || overview.Abnormal[0].Reason != "error_rate" {
 		t.Fatalf("overview: %+v", overview)
 	}
@@ -51,13 +48,13 @@ func TestAgentView(t *testing.T) {
 		Edges []struct{ From, To, Relation string }
 	}
 	var byName, byID sub
-	decode(t, must(e.mod.Subgraph(ctx, viewer, "API", 1)), &byName)
-	decode(t, must(e.mod.Subgraph(ctx, viewer, strconv.FormatInt(byName.Node.ID, 10), 1)), &byID)
+	decode(t, must(e.mod.Query(ctx, viewer, agent.TopologyQuery{Node: "API", Direction: "both", Hops: 1})), &byName)
+	decode(t, must(e.mod.Query(ctx, viewer, agent.TopologyQuery{Node: strconv.FormatInt(byName.Node.ID, 10), Direction: "both", Hops: 1})), &byID)
 	if len(byName.Nodes) != 3 || len(byName.Edges) != 2 || len(byID.Nodes) != 3 || byID.Node.ID != byName.Node.ID {
 		t.Fatalf("subgraph: %+v / %+v", byName, byID)
 	}
 	var depthOne sub
-	decode(t, must(e.mod.Subgraph(ctx, viewer, "web", 1)), &depthOne)
+	decode(t, must(e.mod.Query(ctx, viewer, agent.TopologyQuery{Node: "web", Direction: "both", Hops: 1})), &depthOne)
 	if len(depthOne.Nodes) != 2 {
 		t.Fatalf("web at depth 1: %+v", depthOne)
 	}
@@ -85,10 +82,10 @@ func TestAgentView(t *testing.T) {
 	if !errors.As(err, &userErr) || !strings.Contains(userErr.Message, "ID") || strings.Count(userErr.Message, "service（ID") != 2 {
 		t.Fatalf("ambiguous: %v", err)
 	}
-	if _, err := e.mod.Subgraph(ctx, viewer, "nope", 1); !errors.As(err, &userErr) {
+	if _, err := e.mod.Query(ctx, viewer, agent.TopologyQuery{Node: "nope", Direction: "both", Hops: 1}); !errors.As(err, &userErr) {
 		t.Fatalf("unknown: %v", err)
 	}
-	if _, err := e.mod.Subgraph(ctx, auth.User{}, "", 1); !errors.As(err, &userErr) {
+	if _, err := e.mod.Query(ctx, auth.User{}, agent.TopologyQuery{}); !errors.As(err, &userErr) {
 		t.Fatalf("no role: %v", err)
 	}
 }

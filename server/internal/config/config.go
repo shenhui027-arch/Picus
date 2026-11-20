@@ -131,6 +131,8 @@ type Topology struct {
 	EdgeIdleAfter    time.Duration `yaml:"edge_idle_after"`
 	EdgeRetention    time.Duration `yaml:"edge_retention"`
 	TraceOnlySilence time.Duration `yaml:"trace_only_silence"`
+	AgentMaxNodes    int           `yaml:"agent_max_nodes"`
+	AgentMaxEdges    int           `yaml:"agent_max_edges"`
 }
 
 // Freshness sets a source's freshness window outright; 0 leaves it at FreshnessFactor runs.
@@ -451,7 +453,8 @@ func Defaults() Config {
 		Server:   Server{Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3,
-			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute},
+			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
+			AgentMaxNodes: 30, AgentMaxEdges: 60},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
@@ -750,6 +753,8 @@ func (c *Config) finish() error {
 		{"investigation.max_report_rejections", c.Investigation.MaxReportRejections, 1, 20},
 		{"investigation.max_followups", c.Investigation.MaxFollowups, 0, 10},
 		{"investigation.impact_objects", c.Investigation.ImpactObjects, 0, 100},
+		{"topology.agent_max_nodes", c.Topology.AgentMaxNodes, 1, 200},
+		{"topology.agent_max_edges", c.Topology.AgentMaxEdges, 1, 200},
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},
 		{"fusion.hops", c.Fusion.Hops, 1, 4},
 		{"fusion.threshold", c.Fusion.Threshold, 1, 1000},

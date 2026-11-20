@@ -86,6 +86,8 @@ type Module struct {
 	freshness       map[string]time.Duration
 	freshnessFactor int
 
+	agentMaxNodes, agentMaxEdges int
+
 	// Timeouts of the calls to Edges; tests shorten them.
 	observeTimeout time.Duration
 	probeTimeout   time.Duration
@@ -122,6 +124,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		interval: cfg.Topology.Interval, snmpInterval: cfg.Topology.SNMPInterval,
 		edgeIdleAfter: cfg.Topology.EdgeIdleAfter, edgeRetention: cfg.Topology.EdgeRetention, traceSilence: cfg.Topology.TraceOnlySilence,
 		freshness: cfg.Topology.Freshness.BySource(), freshnessFactor: cfg.Topology.FreshnessFactor,
+		agentMaxNodes: cfg.Topology.AgentMaxNodes, agentMaxEdges: cfg.Topology.AgentMaxEdges,
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
 	}
