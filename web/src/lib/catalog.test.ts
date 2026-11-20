@@ -39,3 +39,18 @@ describe('issueAt', () => {
     expect(issueAt(issues, 'params.y')).toBeUndefined();
   });
 });
+
+describe('fieldRule', () => {
+  it('matches wildcard segments, the most specific rule first', async () => {
+    const { fieldRule } = await import('./catalog');
+    const rules = [
+      { path: 'roles[*].ports', merge: 'append' as const, note: 'a' },
+      { path: 'params.*', merge: 'replace' as const, note: 'b' },
+      { path: 'params.*.range', merge: 'fixed' as const, note: 'c' },
+    ];
+    expect(fieldRule(rules, 'roles[name=leader].ports')?.note).toBe('a');
+    expect(fieldRule(rules, 'params.used_pct')?.note).toBe('b');
+    expect(fieldRule(rules, 'params.used_pct.range')?.note).toBe('c');
+    expect(fieldRule(rules, 'enabled')).toBeUndefined();
+  });
+});

@@ -80,6 +80,12 @@ func init() {
 	key := catalog.KeyField("name")
 	catalog.Register(catalog.Domain{
 		Name: "告警融合", Dir: fusionDir, Build: buildFusion, Key: key, Apply: catalog.Hot,
+		Fields: []catalog.FieldRule{
+			{Path: "name", Merge: "fixed", Note: "已有告警融合条目的键不能修改。"},
+			{Path: "host_rules", Merge: "append", Note: "主机故障规则只追加，不能删除下层规则。"},
+			{Path: "peer_labels", Merge: "append", Note: "同组标签只追加，不能删除下层标签。"},
+			{Path: "shared_labels", Merge: "append", Note: "辅助标签只追加，不能删除下层标签。"},
+		},
 		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(fusionBuiltin, "fusioncatalog/*.yaml", key) },
 		Effective: func(root string) ([]catalog.Doc, error) {
 			_, entries, err := resolveFusionSite(root)

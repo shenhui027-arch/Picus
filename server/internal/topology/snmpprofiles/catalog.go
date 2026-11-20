@@ -130,6 +130,16 @@ func init() {
 	key := catalog.KeyField("name")
 	catalog.Register(catalog.Domain{
 		Name: "SNMP 厂商档案", Dir: Dir, Key: key, Apply: catalog.NextWalk,
+		Fields: []catalog.FieldRule{
+			{Path: "name", Merge: "fixed", Note: "已有档案的键不能修改。"},
+			{Path: "extends", Merge: "replace", Note: "可填写另一份父档案，通用档案没有父档案。"},
+			{Path: "match", Merge: "append", Note: "识别条件只追加，通用档案不配置识别条件。"},
+			{Path: "samples", Merge: "append", Note: "识别样例只追加。"},
+			{Path: "device.kind", Merge: "replace", Note: "填写非空值可覆盖设备种类。"},
+			{Path: "device.default_subtype", Merge: "replace", Note: "填写非空值可覆盖设备的默认子类。"},
+			{Path: "device.subtypes", Merge: "patch", Note: "按子类合并，已有子类的关键词只追加。"},
+			{Path: "tables", Merge: "patch", Note: "按表名、列名及枚举值合并，可停用已有表，不能重新启用下层已停用的表。"},
+		},
 		Build: func(root string) (func(), error) {
 			c, err := buildSite(root)
 			if err != nil {

@@ -29,8 +29,17 @@ type Domain struct {
 	Builtin   func() ([]Doc, error)
 	Effective func(root string) ([]Doc, error)
 	Apply     ApplyMode
+	WriteRole string // Empty defaults to operator for catalog edits.
+	Fields    []FieldRule
 	Publish   func(ctx context.Context) error
 	Try       func(root string, input json.RawMessage) (any, error)
+}
+
+// FieldRule describes how one field of an existing entry can be overridden.
+type FieldRule struct {
+	Path  string `json:"path"`  // Dotted field path; * matches one segment.
+	Merge string `json:"merge"` // replace, append, patch, or fixed.
+	Note  string `json:"note"`
 }
 
 type ApplyMode string

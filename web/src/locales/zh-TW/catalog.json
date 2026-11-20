@@ -53,7 +53,8 @@
     "current": "當前",
     "compare": "v{{from}} 與 v{{to}} 的差別",
     "clear": "取消對比",
-    "pick": "選擇 v{{version}} 對比"
+    "pick": "選擇 v{{version}} 對比",
+    "otherLayer": "只能對比同一來源的版本"
   },
   "op": {
     "create": "新建",
@@ -106,6 +107,9 @@
     "version_not_found": "沒有找到這個版本",
     "invalid_input": "提交的內容不完整",
     "publish_failed": "儲存後沒能生效，已撤回",
-    "internal": "處理失敗，請稍後重試"
+    "internal": "處理失敗，請稍後重試",
+    "forbidden": "你沒有修改這類設定的權限",
+    "rollback_file_layer": "只能回滾在介面中做的修改",
+    "compare_layers": "只能對比同一來源的版本"
   }
 }

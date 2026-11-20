@@ -53,7 +53,8 @@
     "current": "Current",
     "compare": "v{{from}} vs v{{to}}",
     "clear": "Stop comparing",
-    "pick": "Pick v{{version}} to compare"
+    "pick": "Pick v{{version}} to compare",
+    "otherLayer": "Only versions from the same source can be compared"
   },
   "op": {
     "create": "Created",
@@ -106,6 +107,9 @@
     "version_not_found": "Version not found",
     "invalid_input": "The request is incomplete",
     "publish_failed": "Saved settings could not take effect and were reverted",
-    "internal": "Something went wrong; try again later"
+    "internal": "Something went wrong; try again later",
+    "forbidden": "You are not allowed to change these settings",
+    "rollback_file_layer": "Only changes made in the console can be rolled back",
+    "compare_layers": "Only versions from the same source can be compared"
   }
 }

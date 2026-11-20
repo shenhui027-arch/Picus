@@ -25,6 +25,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET "+api, "viewer", s.list)
 	// The two-segment list and version routes overlap at /versions/entries in ServeMux.
 	r.Handle("GET "+api+"/{dir}/{section}", "viewer", s.section)
+	r.Handle("GET "+api+"/versions/{id}", "operator", s.version)
 	r.Handle("GET "+entries, "viewer", s.entry)
 	r.Handle("PUT "+entries, "operator", s.change("put"))
 	r.Handle("POST "+entries+"/restore", "operator", s.change("restore"))
@@ -51,6 +52,28 @@ func editableDomain(dir string) (catalog.Domain, error) {
 		err = notEditable()
 	}
 	return d, err
+}
+
+func canWrite(user auth.User, d catalog.Domain) bool {
+	role := d.WriteRole
+	if role == "" {
+		role = "operator"
+	}
+	return user.Can("operator") && user.Can(role)
+}
+
+func writableDomain(dir string, user auth.User, requireEditable bool) (catalog.Domain, error) {
+	d, err := domain(dir)
+	if err != nil {
+		return d, err
+	}
+	if !canWrite(user, d) {
+		return d, refusal(http.StatusForbidden, "forbidden", "没有权限修改此目录类别", nil)
+	}
+	if requireEditable && d.Key == nil {
+		return d, notEditable()
+	}
+	return d, nil
 }
 
 func (s *Service) answer(w http.ResponseWriter, r *http.Request, value any, err error) {
@@ -80,7 +103,7 @@ func optionalTime(t time.Time) *time.Time {
 	return &t
 }
 
-func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (s *Service) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 	items := []map[string]any{}
 	for _, d := range catalog.Domains() {
 		unlock := catalog.Lock(d.Dir)
@@ -102,6 +125,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}
 		items = append(items, map[string]any{
 			"dir": d.Dir, "name": d.Name, "editable": d.Key != nil, "apply_mode": d.Apply,
+			"can_edit": d.Key != nil && canWrite(user, d), "fields": append([]catalog.FieldRule{}, d.Fields...),
 			"loaded_at": optionalTime(status.LoadedAt), "last_error": status.LastError,
 			"last_error_at": optionalTime(status.LastErrorAt), "warnings": status.Warnings,
 			"entries": len(entries), "ui_entries": ui,
@@ -112,10 +136,6 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 
 func (s *Service) section(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	dir, section := r.PathValue("dir"), r.PathValue("section")
-	if dir == "versions" && section != "entries" {
-		s.version(w, r, section)
-		return
-	}
 	if section != "entries" {
 		s.answer(w, r, nil, refusal(http.StatusNotFound, "not_found", "目录接口不存在", nil))
 		return
@@ -181,7 +201,7 @@ func (s *Service) entry(w http.ResponseWriter, r *http.Request, _ auth.User) {
 
 func (s *Service) change(op string) func(http.ResponseWriter, *http.Request, auth.User) {
 	return func(w http.ResponseWriter, r *http.Request, user auth.User) {
-		d, err := editableDomain(r.PathValue("dir"))
+		d, err := writableDomain(r.PathValue("dir"), user, true)
 		if err != nil {
 			s.answer(w, r, nil, err)
 			return
@@ -196,7 +216,7 @@ func (s *Service) change(op string) func(http.ResponseWriter, *http.Request, aut
 }
 
 func (s *Service) batch(w http.ResponseWriter, r *http.Request, user auth.User) {
-	d, err := editableDomain(r.PathValue("dir"))
+	d, err := writableDomain(r.PathValue("dir"), user, true)
 	if err != nil {
 		s.answer(w, r, nil, err)
 		return
@@ -246,8 +266,8 @@ type validation struct {
 	Changes  []Change `json:"changes"`
 }
 
-func (s *Service) validate(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	d, err := editableDomain(r.PathValue("dir"))
+func (s *Service) validate(w http.ResponseWriter, r *http.Request, user auth.User) {
+	d, err := writableDomain(r.PathValue("dir"), user, true)
 	if err != nil {
 		s.answer(w, r, nil, err)
 		return
@@ -308,6 +328,7 @@ func (s *Service) versions(w http.ResponseWriter, r *http.Request, _ auth.User) 
 			s.answer(w, r, nil, err)
 			return
 		}
+		v = redactedVersion(v)
 		items = append(items, map[string]any{
 			"id": v.ID, "version": v.Version, "op": v.Op, "source": v.Source, "layer": v.Layer, "file": v.File,
 			"actor": v.Actor, "note": v.Note, "created_at": v.CreatedAt, "rollback_of": v.RollbackOf,
@@ -317,8 +338,8 @@ func (s *Service) versions(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	s.answer(w, r, map[string]any{"items": items}, rows.Err())
 }
 
-func (s *Service) version(w http.ResponseWriter, r *http.Request, rawID string) {
-	id, err := strconv.ParseInt(rawID, 10, 64)
+func (s *Service) version(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		s.answer(w, r, nil, versionNotFound())
 		return
@@ -327,6 +348,7 @@ func (s *Service) version(w http.ResponseWriter, r *http.Request, rawID string) 
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = versionNotFound()
 	}
+	v = redactedVersion(v)
 	s.answer(w, r, struct {
 		versionRow
 		Changes []Change `json:"changes"`
@@ -358,6 +380,9 @@ func (s *Service) previewRollback(w http.ResponseWriter, r *http.Request, _ auth
 	defer unlock()
 	key := r.PathValue("key")
 	v, err := s.scopedVersion(r.Context(), d.Dir, key, r.PathValue("id"))
+	if err == nil {
+		err = checkRollbackLayer(v.Layer)
+	}
 	if err != nil {
 		s.answer(w, r, nil, err)
 		return
@@ -371,7 +396,7 @@ func (s *Service) previewRollback(w http.ResponseWriter, r *http.Request, _ auth
 	if ui := entries[key].UI; ui != nil {
 		before = []byte(ui.YAML)
 	}
-	s.answer(w, r, map[string]any{"changes": Changes(before, yamlBytes(v.After))}, nil)
+	s.answer(w, r, map[string]any{"changes": Changes(redactYAML(d.Dir, before), yamlBytes(redactedVersion(v).After))}, nil)
 }
 
 func (s *Service) compare(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -382,22 +407,32 @@ func (s *Service) compare(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	to, err := s.scopedVersion(r.Context(), dir, key, q.Get("to"))
-	s.answer(w, r, map[string]any{"changes": Changes(yamlBytes(from.After), yamlBytes(to.After))}, err)
+	if err == nil && from.Layer != to.Layer {
+		err = refusal(http.StatusConflict, "compare_layers", "只能比较同一层的版本", nil)
+	}
+	if err != nil {
+		s.answer(w, r, nil, err)
+		return
+	}
+	from, to = redactedVersion(from), redactedVersion(to)
+	s.answer(w, r, map[string]any{"changes": Changes(yamlBytes(from.After), yamlBytes(to.After))}, nil)
 }
 
 func (s *Service) reload(w http.ResponseWriter, r *http.Request, user auth.User) {
-	d, err := domain(r.PathValue("dir"))
+	d, err := writableDomain(r.PathValue("dir"), user, false)
 	if err != nil {
 		s.answer(w, r, nil, err)
 		return
 	}
 	unlock := catalog.Lock(d.Dir)
 	defer unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+	defer cancel()
 	count := 0
 	if d.Key == nil {
-		err = auth.AuditDetailIn(r.Context(), s.pool, user.Username, "catalog.reload", "catalog:"+d.Dir, map[string]any{"file_changes": count})
-	} else {
-		count, err = s.scanLocked(r.Context(), d, user.Username)
+		err = auth.AuditDetailIn(ctx, s.pool, user.Username, "catalog.reload", "catalog:"+d.Dir, map[string]any{"file_changes": count})
+	} else if _, err = s.healLocked(ctx, d); err == nil {
+		count, err = s.scanLocked(ctx, d, user.Username)
 	}
 	if err != nil {
 		s.answer(w, r, nil, err)
@@ -415,8 +450,8 @@ func (s *Service) reload(w http.ResponseWriter, r *http.Request, user auth.User)
 	s.answer(w, r, map[string]any{"file_changes": count, "warnings": issuesAt(s.root, warnings), "error": message}, nil)
 }
 
-func (s *Service) try(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	d, err := domain(r.PathValue("dir"))
+func (s *Service) try(w http.ResponseWriter, r *http.Request, user auth.User) {
+	d, err := writableDomain(r.PathValue("dir"), user, false)
 	if err != nil {
 		s.answer(w, r, nil, err)
 		return

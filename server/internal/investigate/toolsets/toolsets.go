@@ -82,6 +82,15 @@ func init() {
 	key := catalog.KeyField("id")
 	catalog.Register(catalog.Domain{
 		Name: "调查常驻工具", Dir: SiteDir, Build: build, Key: key, Apply: catalog.Hot,
+		Fields: []catalog.FieldRule{
+			{Path: "id", Merge: "fixed", Note: "已有工具集的键不能修改。"},
+			{Path: "resident", Merge: "append", Note: "常驻工具只追加。"},
+			{Path: "on_demand", Merge: "append", Note: "按需工具只追加。"},
+			{Path: "match.object_kinds", Merge: "append", Note: "对象种类只追加。"},
+			{Path: "match.has_labels", Merge: "append", Note: "要求存在的标签只追加。"},
+			{Path: "match.labels", Merge: "patch", Note: "按标签名合并，已有名称的标签值可覆盖。"},
+			{Path: "samples", Merge: "append", Note: "工具集样例只追加。"},
+		},
 		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtins, "*.yaml", key) },
 		Effective: func(root string) ([]catalog.Doc, error) {
 			s, err := buildSet(root)

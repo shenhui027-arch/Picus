@@ -12,21 +12,32 @@ services:
     network_mode: none
     entrypoint:
       - sh
-      - -c
-      - >-
-        install -o picus -g picus -m 600 /src/application.yaml /etc/picus/application.yaml &&
-        mkdir -p /src/catalog.d /etc/picus/catalog.d &&
-        chown -R picus:picus /src/catalog.d && chmod -R u=rwX,g=rX,o= /src/catalog.d
+      - -ec
+      - |
+        install -o picus -g picus -m 600 /src/application.yaml /etc/picus/application.yaml
+        mkdir -p /src/catalog.d /etc/picus/catalog.d
+        for category in /src/catalog.d/*/; do
+          [ -d "$$category" ] || continue
+          ui="$${category}ui"
+          if [ -L "$${category%/}" ] || [ -L "$$ui" ]; then
+            printf '现场目录不能是符号链接：%s\n' "$$category" >&2
+            exit 1
+          fi
+          mkdir -p "$$ui"
+          chown -hR picus:picus "$$ui"
+          find "$$ui" ! -type l -exec chmod u=rwX,g=rX,o=rX {} +
+        done
+        find /src/catalog.d ! -type l -exec chmod o+rX {} +
     volumes:
       - ./application.yaml:/src/application.yaml:ro
-      - ./catalog.d:/src/catalog.d
+      - ./catalog.d:/src/catalog.d:z
       - picus-config:/etc/picus
   picus:
     image: ${IMAGE_REGISTRY:-}picus/picus:${IMAGE_TAG:?由 install.sh 生成}
     build: !reset null
     volumes:
       - picus-config:/etc/picus:ro
-      - ./catalog.d:/etc/picus/catalog.d
+      - ./catalog.d:/etc/picus/catalog.d:z
     depends_on:
       picus-config:
         condition: service_completed_successfully

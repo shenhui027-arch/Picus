@@ -65,10 +65,17 @@ func SiteFiles(root, dir string) ([]SiteFile, error) {
 			sub = "ui"
 		}
 		base := filepath.Join(root, dir, sub)
-		entries, err := os.ReadDir(base)
+		info, err := os.Lstat(base)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		if err != nil {
+			return nil, FieldError{File: base, Path: "$", Message: fmt.Sprintf("读取现场目录：%v", err)}
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, FieldError{File: base, Path: "$", Message: "现场目录不能是符号链接"}
+		}
+		entries, err := os.ReadDir(base)
 		if err != nil {
 			return nil, FieldError{File: base, Path: "$", Message: fmt.Sprintf("读取现场目录：%v", err)}
 		}
@@ -77,6 +84,9 @@ func SiteFiles(root, dir string) ([]SiteFile, error) {
 			ext := strings.ToLower(filepath.Ext(name))
 			if e.IsDir() || strings.HasPrefix(name, ".") || (ext != ".yaml" && ext != ".yml") {
 				continue
+			}
+			if e.Type()&os.ModeSymlink != 0 {
+				return nil, FieldError{File: filepath.Join(base, name), Path: "$", Message: "现场 YAML 文件不能是符号链接"}
 			}
 			files = append(files, SiteFile{Path: filepath.ToSlash(filepath.Join(sub, name)), Layer: layer})
 		}

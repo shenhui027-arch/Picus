@@ -2,10 +2,10 @@ import { FileCode2, FlaskConical, History, MoreHorizontal, RotateCcw, Undo2 } fr
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  compareVersions, diffValues, issuesOf, previewRollback, useCatalogRestore, useCatalogRollback, useCatalogSave, useCatalogVersions,
+  compareVersions, diffValues, issuesOf, previewRollback, useCatalogDomain, useCatalogRestore, useCatalogRollback, useCatalogSave, useCatalogVersions,
   type ApplyMode, type CatalogEntry, type CatalogIssue, type CatalogVersion, type FieldChange, type Layer, type SaveResult,
 } from '../../lib/catalog';
-import { useMe, useSystemInfo } from '../../lib/session';
+import { useSystemInfo } from '../../lib/session';
 import { Badge, type Tone } from '../Badge';
 import { Button } from '../Button';
 import { cx } from '../cx';
@@ -20,10 +20,9 @@ import { toast } from '../Toast';
 import { Tooltip } from '../Tooltip';
 import { ChangeList, type FieldSpec } from './describe';
 
-/** Admins and operators edit; viewers only read. */
-export function useCanEditCatalog(): boolean {
-  const role = useMe().data?.role;
-  return role === 'admin' || role === 'operator';
+/** Whether the signed-in user may write this category; the server decides per category (some need admin). */
+export function useCanEditCatalog(dir: string): boolean {
+  return useCatalogDomain(dir).data?.can_edit ?? false;
 }
 
 const sourceTone: Record<Layer, Tone> = { builtin: 'neutral', file: 'info', ui: 'accent' };
@@ -237,7 +236,7 @@ export function VersionHistory({ open, onClose, dir, entryKey, title, fields, ba
 }) {
   const { t } = useTranslation('catalog');
   const timezone = useSystemInfo().data?.site.timezone;
-  const canEdit = useCanEditCatalog();
+  const canEdit = useCanEditCatalog(dir);
   const key = useKept(entryKey);
   const versions = useCatalogVersions(dir, open ? key : null);
   const [picked, setPicked] = useState<number[]>([]);
@@ -249,6 +248,7 @@ export function VersionHistory({ open, onClose, dir, entryKey, title, fields, ba
 
   useEffect(() => {
     if (picked.length !== 2 || !key) { setComparison(null); return; }
+    if (items.find(v => v.id === picked[0])?.layer !== items.find(v => v.id === picked[1])?.layer) { setComparison(null); return; }
     const [a, b] = [...picked].sort((x, y) => (items.find(v => v.id === x)?.version ?? 0) - (items.find(v => v.id === y)?.version ?? 0));
     const ids = `${a}-${b}`;
     setComparison({ ids, changes: null });
@@ -261,6 +261,8 @@ export function VersionHistory({ open, onClose, dir, entryKey, title, fields, ba
   }, [picked, dir, key]);
 
   const toggle = (id: number) => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p.slice(-1), id]));
+  // Only versions of the same layer compare: the console's edits with each other, a file's with the file's.
+  const pickedLayer = picked.length ? items.find(v => v.id === picked[picked.length - 1])?.layer : undefined;
   const pickedVersions = picked.map(id => items.find(v => v.id === id)?.version).filter(Boolean).sort((a, b) => a! - b!);
 
   return (
@@ -290,6 +292,8 @@ export function VersionHistory({ open, onClose, dir, entryKey, title, fields, ba
               <li key={v.id} className={cx('group relative flex gap-3 border-b border-panel-2 px-5 py-3.5 motion-fast transition-colors', on ? 'bg-selected' : 'hover:bg-panel-2/40')}>
                 <label className="mt-0.5 flex shrink-0 cursor-pointer items-start">
                   <input type="checkbox" checked={on} onChange={() => toggle(v.id)} aria-label={t('history.pick', { version: v.version })}
+                    disabled={!on && picked.length === 1 && pickedLayer !== undefined && v.layer !== pickedLayer}
+                    title={!on && picked.length === 1 && pickedLayer !== undefined && v.layer !== pickedLayer ? t('history.otherLayer') : undefined}
                     className="size-3.5 cursor-pointer accent-[var(--color-accent)]" />
                 </label>
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -303,7 +307,7 @@ export function VersionHistory({ open, onClose, dir, entryKey, title, fields, ba
                   {v.note && <p className="m-0 text-[13px] leading-5 text-fg">{v.note}</p>}
                   <ChangeList changes={v.changes} fields={fields} limit={5} />
                 </div>
-                {canEdit && v.version !== latest && (
+                {canEdit && v.layer === 'ui' && v.version !== latest && (
                   <div className="shrink-0 opacity-0 motion-fast transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                     <IconButton label={t('rollback.action')} onClick={() => setRollingBack(v)}><Undo2 size={15} aria-hidden /></IconButton>
                   </div>
@@ -333,7 +337,7 @@ export function EntryMenu<T>({ dir, entry, title, fields, onTry, extra }: {
   extra?: ReactNode;
 }) {
   const { t } = useTranslation('catalog');
-  const canEdit = useCanEditCatalog();
+  const canEdit = useCanEditCatalog(dir);
   const [dialog, setDialog] = useState<'history' | 'restore' | 'file' | null>(null);
   const target = restoreTarget(entry);
   return (

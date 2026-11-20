@@ -37,6 +37,14 @@ type SiteSample struct {
 func init() {
 	catalog.Register(catalog.Domain{
 		Name: "脱敏规则", Dir: siteDir, Build: buildSite, Key: siteKey, Apply: catalog.Hot,
+		WriteRole: "admin",
+		Fields: []catalog.FieldRule{
+			{Path: "name", Merge: "fixed", Note: "已有正则条目的键不能修改，_settings 为设置保留名。"},
+			{Path: "builtin", Merge: "replace", Note: "按最后一层明确填写的值启用或关闭内置规则。"},
+			{Path: "disable", Merge: "append", Note: "停用名单各层累加，界面层不能重新启用下层停用的规则。"},
+			{Path: "pattern", Merge: "replace", Note: "同名正则条目整条替换，须一并提交要保留的样例。"},
+			{Path: "samples", Merge: "replace", Note: "样例随同名正则条目整条替换。"},
+		},
 		Builtin: func() ([]catalog.Doc, error) {
 			enabled := true
 			return catalog.ValueDocs([]SiteEntry{{Builtin: &enabled}}, siteEntryKey)

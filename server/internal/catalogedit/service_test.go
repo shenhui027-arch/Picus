@@ -12,7 +12,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -218,6 +220,9 @@ func TestCatalogEditService(t *testing.T) {
 	t.Run("atomicity", func(t *testing.T) { testAtomicity(t, newFixture(t, pool, "atomicity")) })
 	t.Run("batch", func(t *testing.T) { testBatch(t, newFixture(t, pool, "batch")) })
 	t.Run("scan and heal", func(t *testing.T) { testScanAndHeal(t, newFixture(t, pool, "sync")) })
+	t.Run("long key and reload", func(t *testing.T) { testLongKeyAndReload(t, newFixture(t, pool, "long-key")) })
+	t.Run("concurrent writes", func(t *testing.T) { testConcurrentWrites(t, newFixture(t, pool, "concurrent")) })
+	t.Run("redacted history", func(t *testing.T) { testRedactedHistory(t, pool) })
 }
 
 func testWriteHistory(t *testing.T, f *fixture) {
@@ -265,6 +270,16 @@ func testWriteHistory(t *testing.T, f *fixture) {
 		t.Fatalf("history after rollback = %+v", versions)
 	}
 
+	f.write(t, path, "id: cpu\nthreshold: 6\n")
+	final := f.mutate(t, "cpu", "put", yamlInput("id: cpu\nthreshold: 8\n"))
+	versions = f.history(t, "cpu")
+	if final.Version != 6 || len(versions) != 6 || versions[4].Op != "file_change" ||
+		versions[4].Layer != "ui" || versions[4].Actor != nil || versions[4].After == nil ||
+		*versions[4].After != "id: cpu\nthreshold: 6\n" || versions[5].Before == nil ||
+		*versions[5].Before != *versions[4].After {
+		t.Fatalf("write after manual change: version %d, history %+v", final.Version, versions)
+	}
+
 	f.write(t, "manual.yml", "id: disk\nthreshold: 5\n")
 	update := f.mutate(t, "disk", "put", yamlInput("id: disk\nthreshold: 8\n"))
 	if update.Op != "update" || update.Entry.BelowValue.(map[string]any)["threshold"] != 5 {
@@ -276,8 +291,35 @@ func testWriteHistory(t *testing.T, f *fixture) {
 		t.Fatalf("manual layer restore = %+v, live threshold = %d", restore, f.value("disk"))
 	}
 
+	disk := f.history(t, "disk")
+	if len(disk) != 3 || disk[0].Layer != "file" || disk[0].Op != "file_change" || disk[0].Actor != nil {
+		t.Fatalf("disk history = %+v", disk)
+	}
+	var refused *apiError
+	_, err := f.commit(t.Context(), f.d, "disk", "rollback", "tester", changeInput{VersionID: disk[0].ID})
+	if !errors.As(err, &refused) || refused.status != http.StatusConflict || refused.code != "catalog.rollback_file_layer" {
+		t.Fatalf("rollback to file layer = %v", err)
+	}
+	handler := httpapi.ReadOnly(f.Service)
+	entry := api + "/" + f.d.Dir + "/entries/disk"
+	read := func(path, code string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req = req.WithContext(httpapi.WithUser(req.Context(), auth.User{Role: "viewer"}))
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		var body struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil || resp.Code != http.StatusConflict || body.Code != code {
+			t.Fatalf("%s = %d %s", path, resp.Code, resp.Body.String())
+		}
+	}
+	read(entry+"/versions/"+strconv.FormatInt(disk[0].ID, 10)+"/preview-rollback", "catalog.rollback_file_layer")
+	read(fmt.Sprintf("%s/compare?from=%d&to=%d", entry, disk[0].ID, disk[1].ID), "catalog.compare_layers")
+
 	f.write(t, "ui/disk.yml", "id: disk\nthreshold: 7\n")
-	if n, err := f.Scan(t.Context(), f.d.Dir); err != nil || n != 2 {
+	if n, err := f.Scan(t.Context(), f.d.Dir); err != nil || n != 1 {
 		t.Fatalf("scan manual files = %d, %v", n, err)
 	}
 	f.mutate(t, "disk", "put", yamlInput("id: disk\nthreshold: 9\n"))
@@ -300,7 +342,7 @@ func testAtomicity(t *testing.T, f *fixture) {
 	request.SetPathValue("dir", f.d.Dir)
 	request.SetPathValue("key", "cpu")
 	response := httptest.NewRecorder()
-	f.change("put")(response, request, auth.User{Username: "tester"})
+	f.change("put")(response, request, auth.User{Username: "tester", Role: "operator"})
 	var body struct {
 		Code   string `json:"code"`
 		Params struct {
@@ -389,7 +431,6 @@ func testAtomicity(t *testing.T, f *fixture) {
 func testBatch(t *testing.T, f *fixture) {
 	const manual = "id: revert\nthreshold: 2\n"
 	f.write(t, "site.yaml", manual)
-	f.write(t, "untouched.yaml", "id: untouched\nthreshold: 4\n")
 	f.mutate(t, "revert", "put", yamlInput("id: revert\nthreshold: 3\n"))
 
 	post := func(data string) *httptest.ResponseRecorder {
@@ -398,14 +439,14 @@ func testBatch(t *testing.T, f *fixture) {
 		request.Header.Set("Content-Type", "application/json")
 		request.SetPathValue("dir", f.d.Dir)
 		response := httptest.NewRecorder()
-		f.batch(response, request, auth.User{Username: "tester"})
+		f.batch(response, request, auth.User{Username: "tester", Role: "operator"})
 		return response
 	}
 	publishes, draftBuilds, liveBuilds := f.publishes, f.draftBuilds, f.liveBuilds
-	response := post(`{"items":[{"key":"cpu","value":{"id":"cpu","threshold":5}},{"key":"disk","yaml":"id: disk\nthreshold: 7\n"},{"key":"revert","restore":true},{"key":"missing","restore":true}],"note":"batch fixture","base_versions":{"cpu":0,"disk":0,"revert":1,"missing":0}}`)
+	response := post(`{"items":[{"key":"cpu","value":{"id":"cpu","threshold":5}},{"key":"disk","yaml":"id: disk\nthreshold: 7\n"},{"key":"revert","restore":true},{"key":"missing","restore":true}],"note":"batch fixture","base_versions":{"cpu":0,"disk":0,"revert":2,"missing":0}}`)
 	var result batchResult
 	err := json.Unmarshal(response.Body.Bytes(), &result)
-	want := []batchItem{{Key: "cpu", Version: 1, Op: "create"}, {Key: "disk", Version: 1, Op: "create"}, {Key: "revert", Version: 2, Op: "restore"}}
+	want := []batchItem{{Key: "cpu", Version: 1, Op: "create"}, {Key: "disk", Version: 1, Op: "create"}, {Key: "revert", Version: 3, Op: "restore"}}
 	if err != nil || response.Code != http.StatusOK || !slices.Equal(result.Items, want) ||
 		result.Apply != catalog.Hot || result.Warnings == nil || f.publishes != publishes+1 ||
 		f.draftBuilds != draftBuilds+1 || f.liveBuilds != liveBuilds+1 {
@@ -500,6 +541,24 @@ func testBatch(t *testing.T, f *fixture) {
 	}
 	checkRestored()
 
+	f.failPublish = false
+	f.beforeWriteUI = func(key string) error {
+		if key != "disk" {
+			return nil
+		}
+		if got := f.file(t, uiPath("cpu")); got != "id: cpu\nthreshold: 10\n" {
+			t.Errorf("first file was not written before second file failure: %q", got)
+		}
+		return errors.New("second replacement failed")
+	}
+	response = post(`{"items":[{"key":"cpu","value":{"id":"cpu","threshold":10}},{"key":"disk","value":{"id":"disk","threshold":8}}]}`)
+	f.beforeWriteUI = nil
+	if response.Code != http.StatusInternalServerError || f.activations != activations {
+		t.Fatalf("second replacement: %d %s", response.Code, response.Body.String())
+	}
+	checkRestored()
+
+	f.write(t, "untouched.yaml", "id: untouched\nthreshold: 4\n")
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/catalog/"+f.d.Dir+"/entries", nil)
 	request = request.WithContext(httpapi.WithUser(request.Context(), auth.User{Role: "viewer"}))
 	response = httptest.NewRecorder()
@@ -601,5 +660,157 @@ func testScanAndHeal(t *testing.T, f *fixture) {
 	}
 	if n, err := f.Scan(ctx, f.d.Dir); err != nil || n != 0 {
 		t.Fatalf("scan after heal: %d, %v", n, err)
+	}
+}
+
+func testLongKeyAndReload(t *testing.T, f *fixture) {
+	key := strings.Repeat("组件目录", 30)
+	name := catalog.FileName(key)
+	prefix, digest, found := strings.Cut(name, "-")
+	if !found || len(prefix) > 200 || len(prefix)%3 != 0 || len(digest) != 12 || catalog.FileName(key+"另一项") == name {
+		t.Fatalf("long key file name = %q", name)
+	}
+	body := fmt.Sprintf("id: %s\nthreshold: 3\n", key)
+	file := uiPath(key)
+	if result := f.mutate(t, key, "put", yamlInput(body)); result.Version != 1 || f.file(t, file) != body {
+		t.Fatalf("long key write = %+v", result)
+	}
+	items, err := catalog.LoadSite[threshold](f.root, f.d.Dir)
+	if err != nil || len(items) != 1 || items[0].Value.ID != key {
+		t.Fatalf("long key read: %v, %v", items, err)
+	}
+	if err := os.Remove(filepath.Join(f.root, f.d.Dir, file)); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.SetPathValue("dir", f.d.Dir)
+	resp := httptest.NewRecorder()
+	f.reload(resp, req, auth.User{Username: "tester", Role: "operator"})
+	var result struct {
+		FileChanges int    `json:"file_changes"`
+		Error       string `json:"error"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil || resp.Code != http.StatusOK ||
+		result.Error != "" || result.FileChanges != 0 || len(f.history(t, key)) != 1 ||
+		f.auditCount(t, key, "system", "catalog.self_heal") != 1 || f.file(t, file) != body {
+		t.Fatalf("reload after removal: %d %s, err = %v", resp.Code, resp.Body.String(), err)
+	}
+	if result := f.mutate(t, key, "restore", changeInput{}); result.Version != 2 || result.Op != "delete" || f.value(key) != 0 {
+		t.Fatalf("long key restore = %+v", result)
+	}
+}
+
+func testConcurrentWrites(t *testing.T, f *fixture) {
+	const writers = 8
+	type outcome struct {
+		version, value int
+		err            error
+	}
+	start := make(chan struct{})
+	results := make(chan outcome, writers)
+	for i := 1; i <= writers; i++ {
+		go func(value int) {
+			<-start
+			ctx := t.Context()
+			if value == writers {
+				disconnected, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = disconnected
+			}
+			result, err := f.commit(ctx, f.d, "cpu", "put", "tester", yamlInput(fmt.Sprintf("id: cpu\nthreshold: %d\n", value)))
+			results <- outcome{result.Version, value, err}
+		}(i)
+	}
+	close(start)
+	byVersion := make(map[int]int)
+	for i := 0; i < writers; i++ {
+		r := <-results
+		if r.err != nil {
+			t.Errorf("concurrent write %d: %v", r.value, r.err)
+		} else {
+			byVersion[r.version] = r.value
+		}
+	}
+	rows := f.history(t, "cpu")
+	if len(rows) != writers || len(byVersion) != writers || f.value("cpu") != byVersion[writers] {
+		t.Fatalf("concurrent writes: versions=%v, history=%+v, active=%d", byVersion, rows, f.value("cpu"))
+	}
+	for i, row := range rows {
+		value, err := yamlValue(yamlBytes(row.After))
+		entry, _ := value.(map[string]any)
+		if err != nil || row.Version != i+1 || entry["threshold"] != byVersion[i+1] {
+			t.Fatalf("row %d = %+v, entries = %v, err = %v", i, row, byVersion, err)
+		}
+	}
+}
+
+func testRedactedHistory(t *testing.T, pool *pgxpool.Pool) {
+	d, ok := catalog.Lookup("redaction")
+	if !ok {
+		t.Fatal("redaction domain missing")
+	}
+	f := &fixture{Service: New(pool, t.TempDir(), slog.Default()), d: d}
+	const file = "samples.yaml"
+	for _, text := range []string{"sample alpha", "sample beta"} {
+		data := fmt.Sprintf("name: verify-history\npattern: example\nsamples:\n  - input: %s\n    expect: expected %s\n", text, text)
+		f.write(t, file, data)
+		if n, err := f.Scan(t.Context(), d.Dir); err != nil || n != 1 {
+			t.Fatalf("scan of samples: %d, %v", n, err)
+		}
+		var content, fingerprint string
+		err := pool.QueryRow(t.Context(), "SELECT content, sha256 FROM catalog_files WHERE category=$1 AND path=$2", d.Dir, file).
+			Scan(&content, &fingerprint)
+		if err != nil || strings.Contains(content, text) || strings.Count(content, "[REDACTED]") != 2 ||
+			fingerprint != sha([]byte(data)) || f.file(t, file) != data {
+			t.Fatalf("redacted fingerprint: sha=%s content=%q err=%v", fingerprint, content, err)
+		}
+	}
+	rows := f.history(t, "verify-history")
+	if len(rows) != 2 || rows[1].Before == nil || rows[1].After == nil ||
+		strings.Count(*rows[1].Before, "[REDACTED]") != 2 || strings.Count(*rows[1].After, "[REDACTED]") != 2 {
+		t.Fatalf("redacted versions = %+v", rows)
+	}
+}
+
+func TestSiteSymlinksRejectedForReadAndWrite(t *testing.T) {
+	for _, name := range []string{"category", "ui", "file"} {
+		t.Run(name, func(t *testing.T) {
+			root, external := t.TempDir(), t.TempDir()
+			const dir = "linked-test"
+			data := []byte("id: cpu\nthreshold: 3\n")
+			category := filepath.Join(root, dir)
+			link, target := category, external
+			switch name {
+			case "ui":
+				link = filepath.Join(category, "ui")
+			case "file":
+				link = filepath.Join(category, uiPath("cpu"))
+				target = filepath.Join(external, "outside.yaml")
+				if err := os.WriteFile(target, data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("cannot create symlink: %v", err)
+				}
+				t.Fatal(err)
+			}
+			_, err := catalog.LoadSite[threshold](root, dir)
+			var field catalog.FieldError
+			if !errors.As(err, &field) || field.File != link {
+				t.Fatalf("read through %s: %v", link, err)
+			}
+			_, err = New(nil, root, slog.Default()).stage(catalog.Domain{Dir: dir}, []pendingEdit{{key: "cpu", after: data}})
+			if !errors.As(err, &field) || field.File != link {
+				t.Fatalf("write preparation through %s: %v", link, err)
+			}
+			if name != "file" && writeUI(filepath.Join(category, uiPath("cpu")), data, uiFileMode) == nil {
+				t.Fatalf("write through %s succeeded", link)
+			}
+		})
 	}
 }

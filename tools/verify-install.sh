@@ -225,7 +225,24 @@ OP="sh /home/op/picus/install.sh"
 in_b "su op -c 'sh $PKG/install.sh install --dir /home/op/picus --bundle $BUNDLE --no-observability --port 18080 --project picus-lite --skip-checks'"
 in_b "su op -c '$OP status' && wget -q -O - http://127.0.0.1:18080/healthz"
 test "$(in_b 'docker ps --format "{{.Names}}" | wc -l' | tr -d '\r ')" = 2
-in_b "su op -c '$OP backup' && test \"\$(stat -c %U /home/op/picus/application.yaml)\" = op"
+say "B: the non-root installer can back up and upgrade with Picus-owned UI files"
+docker exec -i $ID-b sh -eu <<'EOS'
+api=http://127.0.0.1:18080/api/v1
+json='Content-Type: application/json'
+cookie=$(wget -q -S -O /dev/null --header "$json" --post-data '{"username":"admin","password":"123456"}' "$api/auth/login" 2>&1 |
+  sed -n 's/.*Set-Cookie: \(picus_session=[^;]*\).*/\1/p')
+test -n "$cookie"
+wget -q -O /dev/null --header "$json" --header "Cookie: $cookie" \
+  --post-data '{"items":[{"key":"verify-permissions","value":{"name":"verify-permissions","host_rules":["VerifyPermissions"]}}]}' "$api/catalog/fusion/batch"
+catalog=/home/op/picus/catalog.d
+test "$(stat -c %U "$catalog/fusion")" = op
+test "$(stat -c %u "$catalog/fusion/ui/verify-permissions.yaml")" = 10001
+EOS
+in_b "su op -c '$OP backup --to /home/op/catalog-backups' && test \"\$(stat -c %U /home/op/picus/application.yaml)\" = op"
+in_b "test -f /home/op/catalog-backups/picus-backup-*/catalog.d/fusion/ui/verify-permissions.yaml"
+in_b "su op -c 'sh $PKG/install.sh upgrade --dir /home/op/picus --yes'"
+in_b "test -f /home/op/picus/backups/picus-backup-*/catalog.d/fusion/ui/verify-permissions.yaml && test \"\$(stat -c %U /home/op/picus/catalog.d/README.md)\" = op"
+in_b "su op -c 'test -r /home/op/picus/catalog.d/fusion/ui/verify-permissions.yaml'"
 in_b "su op -c '$OP uninstall --yes --purge --confirm-purge picus-lite'"
 
 say "all passed"

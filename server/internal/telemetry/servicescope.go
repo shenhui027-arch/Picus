@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"sync/atomic"
 
+	"gopkg.in/yaml.v3"
+
 	"picus/internal/catalog"
 )
 
@@ -26,6 +28,9 @@ var builtinServiceScope embed.FS
 
 const serviceScopeDir = "service-scope"
 
+// serviceScopeKey names the single entry of the service scope catalog; every file adds to it.
+const serviceScopeKey = "_scope"
+
 var (
 	serviceScopeCatalog atomic.Pointer[ServiceScope]
 	scopeAttributeName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
@@ -37,7 +42,25 @@ func init() {
 		panic(err)
 	}
 	activate()
-	catalog.Register(catalog.Domain{Name: "服务作用域", Dir: serviceScopeDir, Build: buildServiceScope})
+	single := func(map[string]yaml.Node) (string, error) { return serviceScopeKey, nil }
+	appendOnly := "列表只追加，服务器文件或内置里已有的名字删不掉"
+	catalog.Register(catalog.Domain{
+		Name: "服务作用域", Dir: serviceScopeDir, Build: buildServiceScope, Key: single, Apply: catalog.Hot,
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtinServiceScope, "servicescope.yaml", single) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			scope, err := resolveServiceScope(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs([]*ServiceScope{scope}, func(*ServiceScope) string { return serviceScopeKey })
+		},
+		Fields: []catalog.FieldRule{
+			{Path: "namespace.labels", Merge: "append", Note: appendOnly},
+			{Path: "namespace.attributes", Merge: "append", Note: appendOnly},
+			{Path: "environment.labels", Merge: "append", Note: appendOnly},
+			{Path: "environment.attributes", Merge: "append", Note: appendOnly},
+		},
+	})
 }
 
 func activeServiceScope() *ServiceScope { return serviceScopeCatalog.Load() }
@@ -49,6 +72,15 @@ func RCAScopeQueryFields() (namespaceLabel, environmentLabel, environmentAttribu
 }
 
 func buildServiceScope(root string) (func(), error) {
+	scope, err := resolveServiceScope(root)
+	if err != nil {
+		return nil, err
+	}
+	return func() { serviceScopeCatalog.Store(scope) }, nil
+}
+
+// resolveServiceScope merges the built-in scope with the site files.
+func resolveServiceScope(root string) (*ServiceScope, error) {
 	const builtin = "servicescope.yaml"
 	files, err := catalog.Load[ServiceScope](builtinServiceScope, builtin)
 	if err != nil {
@@ -106,5 +138,5 @@ func buildServiceScope(root string) (func(), error) {
 			return nil, (catalog.Item[ServiceScope]{File: builtin, Index: -1}).Error(dim.name+".labels", "至少需要一个标签名")
 		}
 	}
-	return func() { serviceScopeCatalog.Store(scope) }, nil
+	return scope, nil
 }

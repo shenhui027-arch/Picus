@@ -15,6 +15,23 @@ func init() {
 	checkKey := catalog.KeyField("id")
 	catalog.Register(catalog.Domain{
 		Name: "主机检查", Dir: "host-checks", Key: checkKey, Apply: catalog.NextDispatch,
+		WriteRole: "admin",
+		Fields: []catalog.FieldRule{
+			{Path: "id", Merge: "fixed", Note: "只支持内置检查，已有检查的 ID 不能修改。"},
+			{Path: "enabled", Merge: "replace", Note: "可覆盖已有检查的启停状态，由告警规则覆盖的检查须到告警规则里调整。"},
+			{Path: "level", Merge: "replace", Note: "只允许修改固定级别的检查，由代码或定级阶梯定级的检查不能改。"},
+			{Path: "params.*", Merge: "replace", Note: "按已声明的参数名调整参数值。"},
+			{Path: "params.*.range", Merge: "fixed", Note: "参数范围由内置目录定义。"},
+			{Path: "params.*.attr", Merge: "fixed", Note: "参数对应的属性由内置目录定义。"},
+			{Path: "levels", Merge: "replace", Note: "可替换已有定级阶梯，未填写 otherwise 时沿用下层值。由代码定级或没有阶梯的检查不能设置。"},
+			{Path: "levels.attr", Merge: "fixed", Note: "定级属性必须与内置检查一致。"},
+			{Path: "category", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "kind", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "source", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "requires", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "cost_ms", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+			{Path: "covered_by", Merge: "fixed", Note: "该字段由内置检查定义，现场不能修改。"},
+		},
 		Builtin:   func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(embedFS, checksPattern, checkKey) },
 		Effective: effectiveChecks,
 		Build: func(root string) (func(), error) {
@@ -28,6 +45,11 @@ func init() {
 	key := catalog.KeyField("platform")
 	catalog.Register(catalog.Domain{
 		Name: "操作系统停止支持日期", Dir: "os-eol", Apply: catalog.Hot,
+		Fields: []catalog.FieldRule{
+			{Path: "platform", Merge: "fixed", Note: "已有平台的键不能修改，匹配时不区分大小写。"},
+			{Path: "aliases", Merge: "append", Note: "别名只追加，同一别名不能归属多个平台。"},
+			{Path: "releases", Merge: "patch", Note: "按版本前缀合并，可覆盖该前缀对应的停止支持日期。"},
+		},
 		Key: func(entry map[string]yaml.Node) (string, error) {
 			id, err := key(entry)
 			return strings.ToLower(id), err

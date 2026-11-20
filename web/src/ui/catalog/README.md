@@ -8,6 +8,14 @@
 - **界面层是补丁。** `entry.ui_value` 只含界面改过的字段，`entry.effective` 是合并后的生效值，`entry.below_value` 是去掉界面层之后的值（「恢复」的目标）。保存时只写和 `below_value` 不同的字段，没改的不要写进去，否则会把服务器文件的设置盖住。
 - **字段名用业务语言。** 版本历史、保存确认、恢复确认里出现的字段都经过模块给的 `FieldSpec[]` 翻译，不要出现 `match`、`traits`、`dialect` 这类内部词。三种语言都要有。
 - 「查看配置文件」只在 `EntryMenu` 的更多菜单里，给运维核对用，不要放进主流程。
+- **按字段能力锁控件。** 每个类别的合并方式由服务端给出（`useFieldRules(dir)`，`fieldRule(rules, 'params.used_pct')`）：
+  - `fixed`：现场不能改，控件只读，悬停显示 `note`；
+  - `append`：列表只能追加，下层（服务器文件、系统默认）已有的元素删不掉——这些元素显示为锁定的标签，只有界面加的能删；
+  - `replace`、`patch`：自由编辑。
+  例如告警融合的标签列表、组件的端口列表是 `append`；组件的 kind 是 `fixed`；脱敏的 `disable` 各层累加，界面层不能重新启用服务器文件里停用的内置规则。
+- **权限按类别。** 有的类别要 admin 才能改（脱敏、主机检查、告警规则），`useCanEditCatalog(dir)` 读服务端给的 `can_edit`，不要按角色写死。
+- **回滚只针对界面修改。** 版本历史里服务器文件的变更只看不回滚；对比只在同一来源的版本之间。
+- **不放凭据。** 知识目录里不能有密码、令牌、密钥一类字段（服务端有测试守着）；这类值留在各模块加密存储的字段里。
 
 ## 用法
 
@@ -26,7 +34,7 @@ const fields: FieldSpec[] = [
 function CheckEditor({ id }: { id: string }) {
   const entry = useCatalogEntry<HostCheck>('host-checks', id);
   const saver = useEntrySave({ dir: 'host-checks', fields });
-  const canEdit = useCanEditCatalog();
+  const canEdit = useCanEditCatalog('host-checks');
   // …表单状态从 entry.data.effective 初始化…
   const save = () => saver.request({
     key: id,

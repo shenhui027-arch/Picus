@@ -42,10 +42,26 @@ export interface FieldChange {
   after?: unknown;
 }
 
+/**
+ * How a field of a category merges over the layers below, from the server. Forms use it to lock
+ * controls: a `fixed` field is read only, an `append` list cannot lose elements that come from
+ * below (show those as locked chips), `replace` and `patch` are free to edit.
+ */
+export interface FieldRule {
+  /** Dotted path, `*` for one segment: `params.*`, `roles[*].ports`. */
+  path: string;
+  merge: 'replace' | 'append' | 'patch' | 'fixed';
+  /** One sentence for a tooltip on a locked control. */
+  note: string;
+}
+
 export interface CatalogDomain {
   dir: string;
   name: string;
   editable: boolean;
+  /** Whether the signed-in user may write this category (some need admin). */
+  can_edit: boolean;
+  fields: FieldRule[];
   apply_mode: ApplyMode;
   loaded_at: string | null;
   last_error: string;
@@ -125,6 +141,19 @@ export function useCatalogDomains() {
 export function useCatalogDomain(dir: string) {
   const domains = useCatalogDomains();
   return { ...domains, data: domains.data?.find(d => d.dir === dir) };
+}
+
+/** The rule for a field path, or undefined (free to edit). The most specific matching path wins. */
+export function fieldRule(rules: FieldRule[] | undefined, path: string): FieldRule | undefined {
+  // `*` stands for one segment, so `roles[*].ports` also covers `roles[name=leader].ports`.
+  const escape = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const matches = (pattern: string) => new RegExp(`^${pattern.split('*').map(escape).join('[^.]+?')}$`).test(path);
+  return (rules ?? []).filter(r => matches(r.path)).sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** The field rules of a category, for locking controls. */
+export function useFieldRules(dir: string) {
+  return useCatalogDomain(dir).data?.fields;
 }
 
 export function useCatalogEntries(dir: string) {

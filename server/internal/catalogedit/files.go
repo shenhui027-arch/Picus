@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"picus/internal/catalog"
 )
+
+const uiFileMode fs.FileMode = 0o644
 
 func uiPath(key string) string { return "ui/" + catalog.FileName(key) + ".yaml" }
 
@@ -53,9 +57,12 @@ func writeUI(path string, data []byte, mode fs.FileMode) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
+		if err == nil {
+			syncUIParent(dir)
+		}
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".catalog-*")
@@ -73,7 +80,24 @@ func writeUI(path string, data []byte, mode fs.FileMode) error {
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	syncUIParent(dir)
+	return nil
+}
+
+func syncUIParent(dir string) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	f, err := os.Open(dir)
+	if err == nil {
+		err = errors.Join(f.Sync(), f.Close())
+	}
+	if err != nil {
+		slog.Warn("catalog directory sync failed", "directory", dir, "error", err)
+	}
 }
 
 // copyCategory builds a private, disposable catalog root using the same file selection as LoadSite.
@@ -180,7 +204,7 @@ func replaceUI(root, dir, key string, previous []uiFile, data []byte) (undo func
 				return undo, fmt.Errorf("界面层文件 %s 已被占用", path)
 			}
 		}
-		if err := writeUI(abs, data, 0o640); err != nil {
+		if err := writeUI(abs, data, uiFileMode); err != nil {
 			return undo, err
 		}
 		changed = append(changed, primary)

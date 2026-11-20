@@ -1,6 +1,7 @@
 package catalogedit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"maps"
@@ -33,8 +34,23 @@ func (s *Service) scanLocked(ctx context.Context, d catalog.Domain, actor string
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
+	defer rollbackTx(ctx, tx)
+	count, err := s.scanIn(ctx, tx, d)
+	if err != nil {
+		return 0, err
+	}
+	if actor != "" {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "catalog.reload", "catalog:"+d.Dir, map[string]any{"file_changes": count}); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
 
+func (s *Service) scanIn(ctx context.Context, tx pgx.Tx, d catalog.Domain) (int, error) {
 	type fingerprint struct{ hash, content string }
 	saved := map[string]fingerprint{}
 	rows, err := tx.Query(ctx, "SELECT path, sha256, content FROM catalog_files WHERE category=$1", d.Dir)
@@ -90,20 +106,13 @@ func (s *Service) scanLocked(ctx context.Context, d catalog.Domain, actor string
 		}
 		count += n
 	}
-	if actor != "" {
-		if err := auth.AuditDetailIn(ctx, tx, actor, "catalog.reload", "catalog:"+d.Dir, map[string]any{"file_changes": count}); err != nil {
-			return 0, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
 	return count, nil
 }
 
 type entrySnapshot struct {
-	yaml  *string
-	value any
+	yaml     *string
+	value    any
+	redacted bool
 }
 
 func snapshots(d catalog.Domain, file catalog.SiteFile, data []byte) (map[string]entrySnapshot, error) {
@@ -124,7 +133,15 @@ func snapshots(d catalog.Domain, file catalog.SiteFile, data []byte) (map[string
 		if err != nil {
 			return nil, item.Error("", "%v", err)
 		}
-		out[item.Value.Key] = entrySnapshot{yaml: nullableYAML(normalized), value: value}
+		safe := redactYAML(d.Dir, normalized)
+		redacted := !bytes.Equal(safe, normalized)
+		if redacted {
+			value = nil
+			if err := yaml.Unmarshal(safe, &value); err != nil {
+				return nil, item.Error("", "%v", err)
+			}
+		}
+		out[item.Value.Key] = entrySnapshot{yaml: nullableYAML(safe), value: value, redacted: redacted}
 	}
 	return out, nil
 }
@@ -142,7 +159,10 @@ func (s *Service) scanFile(ctx context.Context, tx pgx.Tx, d catalog.Domain, fil
 	count := 0
 	for _, key := range slices.Sorted(maps.Keys(keys)) {
 		a, b := old[key], now[key]
-		if reflect.DeepEqual(a.value, b.value) {
+		// The file fingerprint is over the original bytes. Keep a version when that
+		// fingerprint changed but masking may have hidden the changed field.
+		maskedChange := a.yaml != nil && b.yaml != nil && b.redacted
+		if reflect.DeepEqual(a.value, b.value) && !maskedChange {
 			continue
 		}
 		latest, err := entryVersion(ctx, tx, d.Dir, key)
@@ -175,11 +195,16 @@ func (s *Service) Heal(ctx context.Context, dir string) (count int, err error) {
 	}
 	unlock := catalog.Lock(dir)
 	defer unlock()
+	return s.healLocked(ctx, d)
+}
+
+func (s *Service) healLocked(ctx context.Context, d catalog.Domain) (count int, err error) {
+	dir := d.Dir
 	tx, err := s.begin(ctx, dir)
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
+	defer rollbackTx(ctx, tx)
 
 	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (entry_key) id, entry_key, op, file, after_yaml
 		FROM catalog_versions WHERE category=$1 AND layer='ui' ORDER BY entry_key, version DESC`, dir)
@@ -230,14 +255,14 @@ func (s *Service) Heal(ctx context.Context, dir string) (count int, err error) {
 		if existing.data != nil {
 			continue
 		}
-		if err := writeUI(path, v.data, 0o640); err != nil {
+		if err := writeUI(path, v.data, uiFileMode); err != nil {
 			return 0, err
 		}
 		written = append(written, v)
 		action := "catalog.self_heal"
 		if v.op == "import" {
 			action = "catalog.import"
-			if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET after_yaml=$1 WHERE id=$2", string(v.data), v.id); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET after_yaml=$1 WHERE id=$2", string(redactYAML(dir, v.data)), v.id); err != nil {
 				return 0, err
 			}
 		}
@@ -341,7 +366,7 @@ func (s *Service) validateHealing(ctx context.Context, tx pgx.Tx, d catalog.Doma
 		var reasons []error
 		for _, v := range candidates {
 			path := filepath.Join(tmp, d.Dir, v.path)
-			if err := writeUI(path, v.data, 0o640); err != nil {
+			if err := writeUI(path, v.data, uiFileMode); err != nil {
 				return nil, err
 			}
 			if err := validate(); err != nil {

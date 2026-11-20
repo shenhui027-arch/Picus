@@ -38,7 +38,7 @@ const value = (p: HostCheck['params'], name: string) => {
 export function CatalogDemo() {
   const key = 'load_exceeds_cores';
   const entry = useCatalogEntry<HostCheck>('host-checks', key);
-  const canEdit = useCanEditCatalog();
+  const canEdit = useCanEditCatalog('host-checks');
   const saver = useEntrySave({ dir: 'host-checks', fields });
   const effective = entry.data?.effective;
   const [enabled, setEnabled] = useState(true);

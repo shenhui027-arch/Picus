@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +24,8 @@ type Service struct {
 	pool *pgxpool.Pool
 	root string
 	log  *slog.Logger
+
+	beforeWriteUI func(key string) error // Test hook for a failure between replacements.
 }
 
 func New(pool *pgxpool.Pool, root string, log *slog.Logger) *Service {
@@ -54,6 +57,13 @@ func notEditable() error {
 
 func versionNotFound() error {
 	return refusal(http.StatusNotFound, "version_not_found", "版本不存在", nil)
+}
+
+func checkRollbackLayer(layer string) error {
+	if layer != "ui" {
+		return refusal(http.StatusConflict, "rollback_file_layer", "只能回滚到界面层版本", nil)
+	}
+	return nil
 }
 
 func issuesAt(root string, issues catalog.Errors) []Issue {
@@ -239,6 +249,9 @@ func (s *Service) prepareEdits(ctx context.Context, tx pgx.Tx, d catalog.Domain,
 			if err != nil || row.Category != d.Dir || row.Key != key {
 				return nil, versionNotFound()
 			}
+			if err := checkRollbackLayer(row.Layer); err != nil {
+				return nil, err
+			}
 			edit.after, edit.rollbackOf = yamlBytes(row.After), &row.ID
 		}
 		pending = append(pending, edit)
@@ -257,15 +270,23 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 
 	unlock := catalog.Lock(d.Dir)
 	defer unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	tx, err := s.begin(ctx, d.Dir)
 	if err != nil {
 		return result, err
 	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
+	defer rollbackTx(ctx, tx)
 
-	edits, err := s.prepareEdits(ctx, tx, d, requests)
-	if err != nil || len(edits) == 0 {
+	if _, err := s.scanIn(ctx, tx, d); err != nil {
 		return result, err
+	}
+	edits, err := s.prepareEdits(ctx, tx, d, requests)
+	if err != nil {
+		return result, err
+	}
+	if len(edits) == 0 {
+		return result, tx.Commit(ctx)
 	}
 	tmp, err := s.stage(d, edits)
 	if err != nil {
@@ -302,6 +323,9 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	oldActive := catalog.ActiveSnapshot(d.Dir)
 	undos := make([]func() error, 0, len(edits))
 	var activated, published, committed bool
@@ -334,6 +358,11 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		}
 	}()
 	for _, edit := range edits {
+		if s.beforeWriteUI != nil {
+			if err := s.beforeWriteUI(edit.key); err != nil {
+				return result, err
+			}
+		}
 		undo, err := replaceUI(s.root, d.Dir, edit.key, edit.previous, edit.after)
 		undos = append(undos, undo)
 		if err != nil {

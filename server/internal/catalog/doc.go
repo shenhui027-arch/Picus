@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -29,7 +31,7 @@ func KeyField(field string) func(map[string]yaml.Node) (string, error) {
 
 // FileName encodes a key as a single, non-hidden file name without an extension.
 func FileName(key string) string {
-	const hex = "0123456789ABCDEF"
+	const digits = "0123456789ABCDEF"
 	var name strings.Builder
 	for i := 0; i < len(key); i++ {
 		b := key[i]
@@ -38,11 +40,21 @@ func FileName(key string) string {
 			name.WriteByte(b)
 		} else {
 			name.WriteByte('%')
-			name.WriteByte(hex[b>>4])
-			name.WriteByte(hex[b&15])
+			name.WriteByte(digits[b>>4])
+			name.WriteByte(digits[b&15])
 		}
 	}
-	return name.String()
+	encoded := name.String()
+	const maxPrefix = 200
+	if len(encoded) <= maxPrefix {
+		return encoded
+	}
+	end := maxPrefix
+	if i := strings.LastIndexByte(encoded[:end], '%'); i >= 0 && end-i < 3 {
+		end = i
+	}
+	sum := sha256.Sum256([]byte(key))
+	return encoded[:end] + "-" + hex.EncodeToString(sum[:6])
 }
 
 // KeyPath locates the key in a raw mapping for filename and URL diagnostics.

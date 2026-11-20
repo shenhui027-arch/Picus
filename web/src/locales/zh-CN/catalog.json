@@ -53,7 +53,8 @@
     "current": "当前",
     "compare": "v{{from}} 与 v{{to}} 的差别",
     "clear": "取消对比",
-    "pick": "选择 v{{version}} 对比"
+    "pick": "选择 v{{version}} 对比",
+    "otherLayer": "只能对比同一来源的版本"
   },
   "op": {
     "create": "新建",
@@ -106,6 +107,9 @@
     "version_not_found": "没有找到这个版本",
     "invalid_input": "提交的内容不完整",
     "publish_failed": "保存后没能生效，已撤回",
-    "internal": "处理失败，请稍后重试"
+    "internal": "处理失败，请稍后重试",
+    "forbidden": "你没有修改这类设置的权限",
+    "rollback_file_layer": "只能回滚在界面中做的修改",
+    "compare_layers": "只能对比同一来源的版本"
   }
 }
