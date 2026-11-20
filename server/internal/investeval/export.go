@@ -102,8 +102,18 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	for i := range s.Timeline {
 		e := &s.Timeline[i]
 		e.Text, e.Actor = redact(e.Text), ""
-		if e.Kind == "human" {
-			e.Text = withoutHandoverName(e.Text)
+		if len(e.Params) > 0 {
+			params := make(map[string]any, len(e.Params))
+			for name, value := range e.Params {
+				if text, ok := value.(string); ok {
+					value = redact(text)
+				}
+				params[name] = value
+			}
+			if e.Kind == "human" && e.Code == incidents.TimelineTakenOver {
+				delete(params, "previous")
+			}
+			e.Params = params
 		}
 	}
 
@@ -346,10 +356,12 @@ func writeScrubString(b *strings.Builder, text string) {
 	b.WriteString(strings.TrimSuffix(quoted.String(), "\n"))
 }
 
-// withoutHandoverName removes the previous owner's name from a timeline's handover text.
+// withoutHandoverName removes the previous owner's name from a handover line a tool showed the
+// model (incidents.TimelineEntry.Line: "从 <previous> 接手了事件[：<note>]").
 func withoutHandoverName(text string) string {
-	if action, note, noted := strings.Cut(text, "："); strings.HasSuffix(action, incidents.TimelineTakenOver) {
-		text = incidents.TimelineTakenOver
+	const takenOver = "接手了事件"
+	if action, note, noted := strings.Cut(text, "："); strings.HasPrefix(action, "从 ") && strings.HasSuffix(action, " "+takenOver) {
+		text = takenOver
 		if noted {
 			text += "：" + note
 		}

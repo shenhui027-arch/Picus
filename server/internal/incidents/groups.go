@@ -561,7 +561,8 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM fault_group_members WHERE group_id = $1 AND incident_id <> $2`, self.GroupID, id).Scan(&others); err != nil {
 		return fmt.Errorf("count fault group: %w", err)
 	}
-	var text string
+	var code string
+	var params map[string]any
 	to := self.GroupID // the group it is in afterwards, for the audit
 	switch action {
 	case "remove":
@@ -579,7 +580,7 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 			return err
 		}
 		to = newID
-		text = fmt.Sprintf("把事件移出故障组 #%d", self.GroupID)
+		code, params = TimelineGroupRemoved, map[string]any{"group": self.GroupID}
 	case "move":
 		if target == self.GroupID {
 			return conflictError{"group_same", "事件已经在这个故障组里"}
@@ -611,7 +612,7 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 			return err
 		}
 		to = target
-		text = fmt.Sprintf("把事件并入故障组 #%d", target)
+		code, params = TimelineGroupMoved, map[string]any{"group": target}
 	case "primary":
 		if _, err := tx.Exec(ctx, `UPDATE fault_groups SET primary_incident_id = $2, primary_pinned = true WHERE id = $1`, self.GroupID, id); err != nil {
 			return fmt.Errorf("set fault group primary: %w", err)
@@ -622,11 +623,11 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 		if err := logGroup(ctx, tx, self.GroupID, "primary", &id, actor, map[string]any{"reason": Reason{Code: "primary_manual"}}); err != nil {
 			return err
 		}
-		text = fmt.Sprintf("把事件指定为故障组 #%d 的主事件", self.GroupID)
+		code, params = TimelineGroupPrimary, map[string]any{"group": self.GroupID}
 	default:
 		return fmt.Errorf("unknown group action %q", action)
 	}
-	if err := addTimeline(ctx, tx, id, "human", actor, text); err != nil {
+	if err := addTimeline(ctx, tx, id, "human", actor, code, params, ""); err != nil {
 		return err
 	}
 	auditTarget := fmt.Sprintf("incident:%d group:%d", id, self.GroupID)

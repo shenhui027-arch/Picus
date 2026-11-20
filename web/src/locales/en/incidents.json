@@ -78,7 +78,24 @@
     "timeline": {
       "title": "Timeline",
       "count_one": "{{count}} entry",
-      "count_other": "{{count}} entries"
+      "count_other": "{{count}} entries",
+      "withText": "{{line}}: {{text}}",
+      "code": {
+        "created": "Incident created",
+        "alert_fired": "{{alert}} fired",
+        "alert_fired_created": "{{alert}} fired, incident created",
+        "alert_recovered": "{{alert}} recovered",
+        "reopened": "Alert fired again, incident reopened",
+        "auto_resolved": "All alerts recovered, incident resolved automatically",
+        "acknowledged": "acknowledged the incident",
+        "taken_over": "took over the incident from {{previous}}",
+        "marked_resolved": "marked it resolved",
+        "closed": "closed the incident",
+        "group_removed": "took the incident out of fault group #{{group}}",
+        "group_moved": "moved the incident into fault group #{{group}}",
+        "group_primary": "made the incident the primary of fault group #{{group}}",
+        "group_attached": "Investigation report #{{report}} judged it related to fault group #{{group}} and added it (can be taken out)"
+      }
     },
     "labels": {
       "title": "Labels",

@@ -63,28 +63,19 @@ type Incident struct {
 	RelatedFault *RelatedFault     `json:"related_fault,omitempty"`
 }
 
-// TimelineReopened is the system line written when a resolved incident fires again.
-const TimelineReopened = "告警再次触发，事件重开"
-
-// The other lines that change the state of an incident, as the timeline holds them; an
-// investigation exported later reads its state at a given time back from them.
-const (
-	TimelineAutoResolved    = "全部告警已恢复，事件自动恢复" // system: every alert recovered
-	TimelineRecoveredSuffix = " 恢复"            // alert: "<alert> 恢复"
-	// Lines of a person's action, each followed by "：<note>" when they wrote one.
-	TimelineAcknowledged   = "认领了事件"
-	TimelineTakenOver      = "接手了事件" // "从 <previous> 接手了事件"
-	TimelineMarkedResolved = "标记为已恢复"
-	TimelineClosed         = "关闭了事件"
-)
-
-// TimelineEntry is one line of an incident's history.
+// TimelineEntry is one line of an incident's history. A line the platform writes has a Code (the
+// Timeline* constants) and its Params, which the console words; Text is then only what a person or
+// monitoring wrote with it (a note, an alert's summary), often empty. A line without a code is shown
+// as its Text: one written before lines had codes, or one another module wrote in its own words.
+// Line is the line in Chinese, as the model and a postmortem read it.
 type TimelineEntry struct {
-	ID    int64     `json:"id"`
-	At    time.Time `json:"at"`
-	Kind  string    `json:"kind"`  // "alert", "human", "system"; "ai" is reserved for the investigation
-	Actor string    `json:"actor"` // display name for "human" entries, empty otherwise
-	Text  string    `json:"text"`
+	ID     int64          `json:"id"`
+	At     time.Time      `json:"at"`
+	Kind   string         `json:"kind"`  // "alert", "human", "system"; "ai" is reserved for the investigation
+	Actor  string         `json:"actor"` // display name for "human" entries, empty otherwise
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
+	Text   string         `json:"text"`
 }
 
 // ChangeKind names the moments of an incident's life other modules may react to.

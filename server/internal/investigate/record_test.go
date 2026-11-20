@@ -15,13 +15,13 @@ func TestAsOf(t *testing.T) {
 	ptr := func(v time.Time) *time.Time { return &v }
 	// Newest first, as the incidents API lists it.
 	timeline := []incidents.TimelineEntry{
-		{ID: 7, At: at(10, 30), Kind: "human", Actor: "ops", Text: incidents.TimelineClosed + "：根因是 db-main 连接池耗尽"},
-		{ID: 6, At: at(10, 5), Kind: "system", Text: incidents.TimelineReopened},
-		{ID: 5, At: at(10, 5), Kind: "alert", Text: "ServiceErrorRateHigh 触发"},
-		{ID: 4, At: at(9, 40), Kind: "system", Text: incidents.TimelineAutoResolved},
-		{ID: 3, At: at(9, 40), Kind: "alert", Text: "ServiceErrorRateHigh" + incidents.TimelineRecoveredSuffix},
-		{ID: 2, At: at(9, 20), Kind: "human", Actor: "ops", Text: incidents.TimelineAcknowledged},
-		{ID: 1, At: at(9, 0), Kind: "alert", Text: "ServiceErrorRateHigh 触发，事件创建"},
+		{ID: 7, At: at(10, 30), Kind: "human", Actor: "ops", Code: incidents.TimelineClosed, Text: "根因是 db-main 连接池耗尽"},
+		{ID: 6, At: at(10, 5), Kind: "system", Code: incidents.TimelineReopened},
+		{ID: 5, At: at(10, 5), Kind: "alert", Code: incidents.TimelineAlertFired, Params: map[string]any{"alert": "ServiceErrorRateHigh"}},
+		{ID: 4, At: at(9, 40), Kind: "system", Code: incidents.TimelineAutoResolved},
+		{ID: 3, At: at(9, 40), Kind: "alert", Code: incidents.TimelineAlertRecovered, Params: map[string]any{"alert": "ServiceErrorRateHigh"}},
+		{ID: 2, At: at(9, 20), Kind: "human", Actor: "ops", Code: incidents.TimelineAcknowledged},
+		{ID: 1, At: at(9, 0), Kind: "alert", Code: incidents.TimelineAlertCreated, Params: map[string]any{"alert": "ServiceErrorRateHigh"}},
 	}
 	// As it is now: closed after a reopening, two alerts, an owner.
 	now := incidents.Incident{ID: 1, Status: incidents.StatusClosed, StartedAt: at(9, 0), LastSeenAt: at(10, 25),

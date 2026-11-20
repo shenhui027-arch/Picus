@@ -11,6 +11,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/incidents"
 )
 
 const (
@@ -151,13 +152,8 @@ func firstNonEmpty(values ...string) string {
 
 func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) (agent.ToolResult, error) {
 	var resp struct {
-		Incident incidentView `json:"incident"`
-		Timeline []struct {
-			At    time.Time `json:"at"`
-			Kind  string    `json:"kind"`
-			Actor string    `json:"actor"`
-			Text  string    `json:"text"`
-		} `json:"timeline"`
+		Incident incidentView              `json:"incident"`
+		Timeline []incidents.TimelineEntry `json:"timeline"` // worded for the model by Line
 	}
 	if err := t.get(ctx, user, "/api/v1/incidents/"+strconv.FormatInt(id, 10), nil, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -205,7 +201,7 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 		timeline = timeline[:maxTimelineShown]
 	}
 	for _, e := range timeline {
-		out.Timeline = append(out.Timeline, entry{t.formatTime(e.At), e.Kind, e.Actor, clip(singleLine(e.Text), maxTimelineRunes)})
+		out.Timeline = append(out.Timeline, entry{t.formatTime(e.At), e.Kind, e.Actor, clip(singleLine(e.Line()), maxTimelineRunes)})
 	}
 	summary := fmt.Sprintf("事件 #%d「%s」，%s，%s，时间线 %d 条", inc.ID, inc.Title, inc.Severity, inc.Status, len(resp.Timeline))
 	return result(out, summary)

@@ -848,7 +848,7 @@ func (m *Module) wide(group *incidents.Group) bool {
 // the incident, written just before the reopening line.
 func thisEpisode(timeline []incidents.TimelineEntry) []incidents.TimelineEntry {
 	for i, e := range timeline {
-		if e.Kind == "system" && e.Text == incidents.TimelineReopened {
+		if e.Kind == "system" && e.Code == incidents.TimelineReopened {
 			return timeline[:min(i+2, len(timeline))]
 		}
 	}

@@ -1,0 +1,43 @@
+{
+  "$comment": "生成文件，勿手改：由 server/internal/reasoncodes 的测试生成，go test ./internal/reasoncodes -update 刷新。键是 locale 命名空间与键前缀，值是该前缀下要有文案的原因码。",
+  "incidents": {
+    "detail.timeline.code": [
+      "acknowledged",
+      "alert_fired",
+      "alert_fired_created",
+      "alert_recovered",
+      "auto_resolved",
+      "closed",
+      "created",
+      "group_attached",
+      "group_moved",
+      "group_primary",
+      "group_removed",
+      "marked_resolved",
+      "reopened",
+      "taken_over"
+    ],
+    "group.reason": [
+      "bridged",
+      "calls",
+      "close_in_time",
+      "co_located",
+      "investigation",
+      "manual",
+      "network",
+      "peer_label",
+      "primary_cause",
+      "primary_earliest",
+      "primary_manual",
+      "primary_only",
+      "primary_severity",
+      "runs_on",
+      "same_node",
+      "same_object",
+      "same_service",
+      "shared_dependency",
+      "shared_labels",
+      "topology_unknown"
+    ]
+  }
+}

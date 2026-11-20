@@ -78,7 +78,24 @@
     "timeline": {
       "title": "时间线",
       "count_one": "{{count}} 条",
-      "count_other": "{{count}} 条"
+      "count_other": "{{count}} 条",
+      "withText": "{{line}}：{{text}}",
+      "code": {
+        "created": "事件创建",
+        "alert_fired": "{{alert}} 触发",
+        "alert_fired_created": "{{alert}} 触发，事件创建",
+        "alert_recovered": "{{alert}} 恢复",
+        "reopened": "告警再次触发，事件重开",
+        "auto_resolved": "全部告警已恢复，事件自动恢复",
+        "acknowledged": "认领了事件",
+        "taken_over": "从 {{previous}} 接手了事件",
+        "marked_resolved": "标记为已恢复",
+        "closed": "关闭了事件",
+        "group_removed": "把事件移出故障组 #{{group}}",
+        "group_moved": "把事件并入故障组 #{{group}}",
+        "group_primary": "把事件指定为故障组 #{{group}} 的主事件",
+        "group_attached": "调查报告 #{{report}} 判断它与故障组 #{{group}} 相关，已并入（可移出）"
+      }
     },
     "labels": {
       "title": "标签",

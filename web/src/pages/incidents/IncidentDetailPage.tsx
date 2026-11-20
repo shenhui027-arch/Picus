@@ -15,6 +15,7 @@ import { useIncident, useIncidentAction, type Incident, type IncidentActionInput
 import { FlappingBadge, GroupPanel, JoinGroup } from './group';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
+import { timelineLine } from './timeline';
 
 const kindTone: Record<TimelineEntry['kind'], Tone> = { alert: 'bad', human: 'neutral', system: 'neutral', ai: 'accent' };
 
@@ -224,7 +225,7 @@ export function IncidentDetailPage() {
                 <li key={entry.id} className="flex gap-3 border-t border-panel-2 px-4 py-2.5 first:border-t-0">
                   <time dateTime={entry.at} className={`${timeWidth} shrink-0 tabular-nums text-dim`}>{times[index]}</time>
                   <span className="self-start"><KindChip kind={entry.kind} /></span>
-                  <span className="min-w-0 flex-1 break-words">{entry.kind === 'human' && entry.actor && <span className="font-medium">{entry.actor} </span>}{entry.text}</span>
+                  <span className="min-w-0 flex-1 break-words">{entry.kind === 'human' && entry.actor && <span className="font-medium">{entry.actor} </span>}{timelineLine(entry, t)}</span>
                 </li>
               ))}
             </ul>
