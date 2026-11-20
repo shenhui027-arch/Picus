@@ -95,7 +95,7 @@ func TestFromConnectionsInsideContainers(t *testing.T) {
 		"checkout -talks_to-> cart",                         // pod to pod across machines
 		"sidecar -talks_to-> cart",                          // inside one pod
 		"kafka.Kafka@h101 -talks_to-> zookeeper@h101:2181",
-		"starrocks_be@h102 -talks_to-> starrocks@h102:9020",
+		"starrocks_be@h102 -talks_to-> starrocks FE@h102:9020",
 	}
 	for _, w := range want {
 		if _, ok := got[w]; !ok {

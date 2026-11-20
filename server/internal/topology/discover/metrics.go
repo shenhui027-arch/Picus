@@ -53,8 +53,11 @@ type ScrapeTargetIn struct {
 	Job, Instance, ScrapeURL, Health string
 }
 
-// SubtypeFamily groups Redis and its forks, which speak the same protocol.
+// SubtypeFamily groups component roles and Redis forks by their middleware family.
 func SubtypeFamily(subtype string) string {
+	if role, ok := componentRoles[subtype]; ok {
+		return role.family
+	}
 	switch subtype {
 	case "redis", "valkey", "keydb":
 		return "redis"

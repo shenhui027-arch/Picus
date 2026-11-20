@@ -183,38 +183,37 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			names[c.ID] = c.Name
 		}
 	}
-	// A process is what its sockets together say: RabbitMQ's default port makes its management and
-	// cluster ports RabbitMQ's too.
-	recs := make([]Recognition, len(seen.Listeners))
-	process := map[string]Recognition{}
-	for i, l := range seen.Listeners {
-		recs[i] = RecognizeListener(ListenerSignals{Process: l.Process, Port: int(l.Port), Image: images[l.Container]})
-		if key := l.Container + "/" + strconv.Itoa(int(l.PID)); l.PID > 0 && recs[i].Role == RoleMiddleware && recs[i].Score > process[key].Score {
-			process[key] = recs[i]
-		}
-	}
 	groups := map[string][]recognized{}
 	var order []string
 	for i, l := range seen.Listeners {
-		rec := recs[i]
-		if best, ok := process[l.Container+"/"+strconv.Itoa(int(l.PID))]; ok && l.PID > 0 && (rec.Role == "" || rec.Role == RoleUnidentified) {
-			rec = best
-		}
-		r := recognized{Listener: l, own: int(l.Port), rec: rec}
 		key := l.Container + "/" + strconv.Itoa(int(l.PID))
-		if l.PID == 0 {
+		if l.PID <= 0 {
 			key += "/" + strconv.Itoa(i)
 		}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
 		}
-		groups[key] = append(groups[key], r)
+		groups[key] = append(groups[key], recognized{Listener: l, own: int(l.Port)})
 	}
 	var ls, inside []recognized
 	originals := map[edgeproto.Listener][]recognized{}
 	for _, key := range order {
+		group := groups[key]
+		// Role evidence includes every socket of the process, even those a container keeps private.
+		process := ""
+		ports := make([]int, 0, len(group))
+		for _, r := range group {
+			if process == "" {
+				process = r.Process
+			}
+			ports = append(ports, r.own)
+		}
+		rec := recognizeProcess(process, images[group[0].Container], ports)
+		for i := range group {
+			group[i].rec = rec
+		}
 		var visible []recognized
-		for _, r := range groups[key] {
+		for _, r := range group {
 			if r.Container == "" {
 				visible = append(visible, r)
 			} else {
@@ -226,10 +225,10 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 		if len(visible) > 0 {
 			ls = append(ls, visible...)
 			for _, r := range visible {
-				originals[r.Listener] = groups[key]
+				originals[r.Listener] = group
 			}
 		} else {
-			inside = append(inside, groups[key]...)
+			inside = append(inside, group...)
 		}
 	}
 	slices.SortFunc(ls, func(x, y recognized) int {
@@ -301,7 +300,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			continue
 		}
 		key := main.Protocol + "/" + strconv.Itoa(int(main.Port))
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", main.rec.Subtype, host.Name, main.Port), group, originals[main.Listener], names)
+		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", middlewareInstanceLabel(main.rec.Subtype), host.Name, main.Port), group, originals[main.Listener], names)
 	}
 	for _, group := range insideInstances {
 		main := group[0]
@@ -313,7 +312,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			where = name
 		}
 		key := main.Protocol + "/" + strconv.Itoa(int(main.Port)) + "/" + main.Container
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", main.rec.Subtype, where, main.Port), group, group, names)
+		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", middlewareInstanceLabel(main.rec.Subtype), where, main.Port), group, group, names)
 	}
 }
 
@@ -327,7 +326,7 @@ type recognized struct {
 
 // instances groups the sockets recognized as a middleware by the process that holds them (its
 // container and pid; a socket whose process is not known stands alone), each group with its main
-// socket first: tcp before udp, a default port of the middleware before another, then the lowest.
+// socket first: tcp before udp, then port priority and the lowest visible port.
 func instances(ls []recognized) [][]recognized {
 	groups := map[string][]recognized{}
 	var order []string
@@ -347,14 +346,30 @@ func instances(ls []recognized) [][]recognized {
 	out := make([][]recognized, 0, len(order))
 	for _, key := range order {
 		g := groups[key]
-		slices.SortStableFunc(g, func(x, y recognized) int {
-			isDefault := func(r recognized) int {
-				if slices.Contains(defaultPorts[r.rec.Subtype], r.own) {
-					return 0
-				}
+		subtype := g[0].rec.Subtype
+		family, ports, primary := subtype, defaultPorts[subtype], 0
+		role, hasRole := componentRoles[subtype]
+		if hasRole {
+			family = role.family
+		}
+		if legacy, ok := legacyDefaultPorts[family]; ok {
+			// Keep the existing key: the supersession merge requires identical subtypes.
+			ports = legacy
+		} else if hasRole && len(ports) > 0 {
+			primary = ports[0]
+		}
+		priority := func(port int) int {
+			switch {
+			case primary != 0 && port == primary:
+				return 0
+			case slices.Contains(ports, port):
 				return 1
+			default:
+				return 2
 			}
-			return cmp.Or(strings.Compare(x.Protocol, y.Protocol), cmp.Compare(isDefault(x), isDefault(y)), cmp.Compare(x.Port, y.Port))
+		}
+		slices.SortStableFunc(g, func(x, y recognized) int {
+			return cmp.Or(strings.Compare(x.Protocol, y.Protocol), cmp.Compare(priority(x.own), priority(y.own)), cmp.Compare(x.Port, y.Port))
 		})
 		out = append(out, g)
 	}

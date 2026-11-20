@@ -356,11 +356,74 @@ func TestFromHostMiddlewareWhereverItRuns(t *testing.T) {
 func TestMiddlewareForJavaPrograms(t *testing.T) {
 	for process, want := range map[string]string{
 		"kafka.Kafka": "kafka", "org.apache.zookeeper.server.quorum.QuorumPeerMain": "zookeeper",
-		"com.starrocks.StarRocksFE": "starrocks", "starrocks_be": "starrocks", "org.elasticsearch.bootstrap.Elasticsearch": "elasticsearch",
+		"com.starrocks.StarRocksFE": "starrocks_fe", "starrocks_be": "starrocks_be", "org.elasticsearch.bootstrap.Elasticsearch": "elasticsearch",
 		"java": "", "com.example.OrderService": "", "app.jar": "",
 	} {
 		if got, _, _ := MiddlewareForProcess(process); got != want {
 			t.Errorf("%s: %q, want %q", process, got, want)
 		}
+	}
+}
+
+func TestR3ComponentRolesAndConnections(t *testing.T) {
+	const fe, be = "com.starrocks.StarRocksFE", "starrocks_be"
+	const kafka = "kafka.Kafka"
+	h103 := HostLinks{Host: linkHost(103, "hadoop103", "192.0.2.103/24"), Seen: edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{
+			listen(9030, 10, fe), listen(9010, 10, fe), listen(9020, 10, fe), listen(8030, 10, fe),
+			listen(9060, 20, be), listen(8060, 20, be), listen(9050, 20, be), listen(8040, 20, be),
+			listen(9000, 30, "clickhouse-serv"), listen(8123, 30, "clickhouse-serv"), listen(9009, 30, "clickhouse-serv"),
+			listen(2181, 40, "org.apache.zookeeper.server.quorum.QuorumPeerMain"),
+			listen(9092, 50, kafka), listen(3306, 60, "mysqld"), listen(6379, 70, "redis-server"),
+		},
+		Connections: []edgeproto.Connection{
+			{PID: 10, Process: fe, Local: true, RemoteAddr: "192.0.2.103", RemotePort: 9060, Count: 1},
+			{PID: 20, Process: be, Local: true, RemoteAddr: "192.0.2.103", RemotePort: 9020, Count: 1},
+			out(20, be, "192.0.2.101", 9092),
+			out(20, be, "192.0.2.102", 9092),
+			{PID: 20, Process: be, Local: true, RemoteAddr: "192.0.2.103", RemotePort: 9092, Count: 1},
+		},
+	}}
+	o := derive(t, func() Observation { return FromHost(h103.Host, h103.Seen, nil) })
+	for _, tc := range []struct{ key, subtype, name string }{
+		{"tcp/8030", "starrocks_fe", "starrocks FE@hadoop103:8030"},
+		{"tcp/8040", "starrocks_be", "starrocks BE@hadoop103:8040"},
+		{"tcp/8123", "clickhouse_server", "clickhouse server@hadoop103:8123"},
+		{"tcp/2181", "zookeeper", "zookeeper@hadoop103:2181"},
+		{"tcp/9092", "kafka", "kafka@hadoop103:9092"},
+		{"tcp/3306", "mysql", "mysql@hadoop103:3306"},
+		{"tcp/6379", "redis", "redis@hadoop103:6379"},
+	} {
+		got := byKey(t, o, KindMiddleware, tc.key)
+		if got.Attrs[AttrSubtype] != tc.subtype || got.Name != tc.name {
+			t.Errorf("key %s: %+v, want %s %q", tc.key, got, tc.subtype, tc.name)
+		}
+	}
+	if n := len(nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware })); n != 7 {
+		t.Errorf("middleware nodes = %d, want 7", n)
+	}
+
+	h103.Conns = ConnsOf(h103.Seen)
+	brokers := edgeproto.HostObservation{Listeners: []edgeproto.Listener{listen(9092, 1, kafka)}}
+	hosts := []HostLinks{
+		{Host: linkHost(101, "hadoop101", "192.0.2.101/24"), Seen: brokers},
+		{Host: linkHost(102, "hadoop102", "192.0.2.102/24"), Seen: brokers},
+		h103,
+	}
+	edges := linkSet(derive(t, func() Observation { return FromConnections(hosts) }))
+	want := map[string]int{
+		"starrocks FE@hadoop103:8030 -talks_to-> starrocks BE@hadoop103:8040": 9060,
+		"starrocks BE@hadoop103:8040 -talks_to-> starrocks FE@hadoop103:8030": 9020,
+		"starrocks BE@hadoop103:8040 -talks_to-> kafka@hadoop101:9092":        9092,
+		"starrocks BE@hadoop103:8040 -talks_to-> kafka@hadoop102:9092":        9092,
+		"starrocks BE@hadoop103:8040 -talks_to-> kafka@hadoop103:9092":        9092,
+	}
+	for edge, port := range want {
+		if got := edges[edge]; got.Detail["port"] != port {
+			t.Errorf("edge %s: %+v, want port %d", edge, got, port)
+		}
+	}
+	if len(edges) != len(want) {
+		t.Errorf("edges = %d, want %d: %v", len(edges), len(want), edgeNames(edges))
 	}
 }

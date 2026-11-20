@@ -1,6 +1,7 @@
 package discover
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -43,8 +44,6 @@ var middlewareTable = []middlewareProcess{
 	{process: "valkey-server", prefix: true, subtype: "valkey", label: "Valkey"},
 	{process: "keydb-server", prefix: true, subtype: "keydb", label: "KeyDB"},
 	{process: "memcached", subtype: "memcached", label: "Memcached"},
-	{process: "mongod", subtype: "mongodb", label: "MongoDB"},
-	{process: "mongos", subtype: "mongodb", label: "MongoDB"},
 	{process: "kafka", prefix: true, subtype: "kafka", label: "Kafka"},
 	{process: "zookeeper", prefix: true, subtype: "zookeeper", label: "ZooKeeper"},
 	{process: "rabbitmq-server", prefix: true, subtype: "rabbitmq", label: "RabbitMQ"},
@@ -54,7 +53,6 @@ var middlewareTable = []middlewareProcess{
 	{process: "etcd", subtype: "etcd", label: "etcd"},
 	{process: "elasticsearch", prefix: true, subtype: "elasticsearch", label: "Elasticsearch"},
 	{process: "opensearch", prefix: true, subtype: "opensearch", label: "OpenSearch"},
-	{process: "clickhouse-server", subtype: "clickhouse", label: "ClickHouse"},
 	{process: "clickhouse", prefix: true, subtype: "clickhouse", label: "ClickHouse"},
 	{process: "influxd", subtype: "influxdb", label: "InfluxDB"},
 	{process: "tidb-server", subtype: "tidb", label: "TiDB"},
@@ -65,8 +63,6 @@ var middlewareTable = []middlewareProcess{
 	{process: "traefik", subtype: "traefik", label: "Traefik"},
 	{process: "httpd", subtype: "apache", label: "Apache HTTP Server"},
 	{process: "apache2", subtype: "apache", label: "Apache HTTP Server"},
-	{process: "starrocks_be", subtype: "starrocks", label: "StarRocks"},
-	{process: "doris_be", subtype: "doris", label: "Apache Doris"},
 	{process: "pulsar", prefix: true, subtype: "pulsar", label: "Apache Pulsar"},
 	// A JVM goes by the main class (or jar) it runs; see edgeproto.Listener.
 	{process: "kafka.kafka", subtype: "kafka", label: "Kafka"},
@@ -75,21 +71,12 @@ var middlewareTable = []middlewareProcess{
 	{process: "org.elasticsearch.bootstrap.elasticsearch", subtype: "elasticsearch", label: "Elasticsearch"},
 	{process: "org.opensearch.bootstrap.opensearch", subtype: "opensearch", label: "OpenSearch"},
 	{process: "org.apache.cassandra.service.cassandradaemon", subtype: "cassandra", label: "Cassandra"},
-	{process: "com.starrocks.starrocksfe", subtype: "starrocks", label: "StarRocks"},
-	{process: "org.apache.doris.dorisfe", subtype: "doris", label: "Apache Doris"},
-	{process: "org.apache.hadoop.hbase.master.hmaster", subtype: "hbase", label: "HBase"},
-	{process: "org.apache.hadoop.hbase.regionserver.hregionserver", subtype: "hbase", label: "HBase"},
-	{process: "org.apache.rocketmq.namesrv.namesrvstartup", subtype: "rocketmq", label: "RocketMQ"},
-	{process: "org.apache.rocketmq.broker.brokerstartup", subtype: "rocketmq", label: "RocketMQ"},
-	{process: "org.apache.pulsar.pulsarstandalonestarter", subtype: "pulsar", label: "Apache Pulsar"},
-	{process: "org.apache.pulsar.pulsarbrokerstarter", subtype: "pulsar", label: "Apache Pulsar"},
 	{process: "activemq.jar", subtype: "activemq", label: "ActiveMQ"},
 	{process: "nacos-server.jar", subtype: "nacos", label: "Nacos"},
 }
 
-// defaultPorts are the protocol ports each middleware serves on unless configured otherwise. A port
-// is a supporting signal only: it never names a middleware by itself.
-var defaultPorts = map[string][]int{
+// legacyDefaultPorts preserves the ordering inputs for existing instance keys.
+var legacyDefaultPorts = map[string][]int{
 	"mysql": {3306}, "mariadb": {3306}, "postgresql": {5432}, "pgbouncer": {6432}, "sqlserver": {1433},
 	"oracle": {1521}, "redis": {6379}, "redis-sentinel": {26379}, "valkey": {6379}, "keydb": {6379},
 	"memcached": {11211}, "mongodb": {27017, 27018, 27019}, "kafka": {9092, 9093}, "zookeeper": {2181},
@@ -99,6 +86,23 @@ var defaultPorts = map[string][]int{
 	"pulsar": {6650}, "cassandra": {9042}, "hbase": {16000, 16020}, "rocketmq": {9876, 10911},
 	"activemq": {61616}, "nacos": {8848},
 }
+
+// defaultPorts supplies supporting evidence for recognition. A family includes every role's ports.
+var defaultPorts = func() map[string][]int {
+	ports := maps.Clone(legacyDefaultPorts)
+	for family := range componentFamilyLabels {
+		delete(ports, family)
+	}
+	for _, role := range componentRoleTable {
+		ports[role.subtype()] = role.ports
+		for _, port := range role.ports {
+			if !slices.Contains(ports[role.family], port) {
+				ports[role.family] = append(ports[role.family], port)
+			}
+		}
+	}
+	return ports
+}()
 
 // DefaultPort reports whether port is a default listening port of subtype.
 func DefaultPort(subtype string, port int) bool {
@@ -132,8 +136,8 @@ const (
 )
 
 // recognizedAt is the score at which a process is taken for a middleware. A specific executable or
-// main class scores 2 on its own; a weak name, the middleware's default port and a container image
-// of that middleware score 1 each, so any of them needs another.
+// main class scores 2 on its own. An explicit component image can identify its listening process
+// on a custom port. Weak names, default ports and other images score 1 each and need corroboration.
 const recognizedAt = 2
 
 // ListenerSignals is what is known about a listening socket's process.
@@ -156,36 +160,68 @@ type Recognition struct {
 // middleware (collectors, tools) are told apart first, by the words in their names: their names
 // also carry the middleware's ("kafka_exporter", "kafka-ui") and must not count for it.
 func RecognizeListener(s ListenerSignals) Recognition {
-	p := normProcess(s.Process)
-	// Only the image's own name counts, not the registry path it sits under.
-	img := path.Base(imageName(s.Image))
+	return recognizeProcess(s.Process, s.Image, []int{s.Port})
+}
+
+func recognizeProcess(process, image string, ports []int) Recognition {
+	p, repository := normProcess(process), imageName(image)
+	img := path.Base(repository)
 	if img == "." || img == "/" {
 		img = ""
 	}
-	if rec := namedRole(p, img); rec.Role != "" {
+	imageSubtype := imageComponentSubtype(repository, img, imageTag(image))
+	imageFamily := subtypeIn(splitWords(img))
+	_, explicitImage := componentFamilyLabels[img]
+	if role, ok := componentRoles[imageSubtype]; ok {
+		imageFamily = role.family
+		explicitImage = true
+	} else if repository == "starrocks/allin1" || strings.HasPrefix(repository, "starrocks/allin1-") {
+		imageFamily = "starrocks"
+		explicitImage = true
+	}
+	if rec := namedRole(p, img, imageFamily); rec.Role != "" {
 		return rec
 	}
 
+	nameSubtype, strong, named := nameSignal(p)
+	if role, ok := componentRoles[nameSubtype]; ok {
+		subtype := processComponentSubtype(p, ports)
+		score := recognizedAt
+		if role.family == imageFamily {
+			score++
+		}
+		if hasDefaultPort(role.family, ports) {
+			score++
+		}
+		return Recognition{Role: RoleMiddleware, Subtype: subtype, Score: score}
+	}
+
 	score := map[string]int{}
-	if subtype, strong, ok := nameSignal(p); ok {
-		score[subtype] += 1
+	if named {
+		score[nameSubtype]++
 		if strong {
-			score[subtype]++
+			score[nameSubtype]++
 		}
 	}
-	if img != "" {
-		if subtype := subtypeIn(splitWords(img)); subtype != "" {
-			score[subtype]++
+	if imageFamily != "" {
+		score[imageFamily]++
+		if explicitImage && !named && slices.ContainsFunc(ports, func(port int) bool { return port > 0 }) {
+			score[imageFamily]++
 		}
 	}
 	best, top := "", 0
 	for subtype, n := range score {
-		if s.Port > 0 && slices.Contains(defaultPorts[subtype], s.Port) {
+		if hasDefaultPort(subtype, ports) {
 			n++
 		}
 		if n > top || (n == top && subtype < best) {
 			best, top = subtype, n
 		}
+	}
+	if imageSubtype != "" && best == imageFamily {
+		best = imageSubtype
+	} else if _, ok := componentFamilyLabels[best]; ok {
+		best = portComponentSubtype(best, ports)
 	}
 	switch {
 	case top >= recognizedAt:
@@ -194,6 +230,10 @@ func RecognizeListener(s ListenerSignals) Recognition {
 		return Recognition{Role: RoleUnidentified, Subtype: best, Score: top}
 	}
 	return Recognition{}
+}
+
+func hasDefaultPort(subtype string, ports []int) bool {
+	return slices.ContainsFunc(ports, func(port int) bool { return DefaultPort(subtype, port) })
 }
 
 // CollectorProcess recognizes product names that can identify a collector without a listener.
@@ -208,8 +248,8 @@ func CollectorProcess(process, image string) bool {
 	return strings.HasSuffix(p, "_exporter") || strings.HasSuffix(img, "_exporter")
 }
 
-func namedRole(process, image string) Recognition {
-	for _, name := range [...]string{process, image} {
+func namedRole(process, image, imageFamily string) Recognition {
+	for i, name := range [...]string{process, image} {
 		words := splitWords(name)
 		role := ""
 		for i, w := range words {
@@ -225,6 +265,9 @@ func namedRole(process, image string) Recognition {
 			continue
 		}
 		monitors := subtypeIn(words)
+		if monitors == "" && i == 1 {
+			monitors = imageFamily
+		}
 		// A collector may watch the machine itself; a tool is one only for a middleware it names.
 		if role == RoleCollector || monitors != "" {
 			return Recognition{Role: role, Monitors: monitors}
@@ -270,13 +313,19 @@ func InfrastructureProcess(process string) bool {
 		strings.HasPrefix(p, "systemd") || strings.HasPrefix(p, "rke2") || strings.HasPrefix(p, "k3s")
 }
 
-// nameSignal matches a normalized process name against middlewareTable: an exact name is strong
-// unless the entry is weak. A prefix entry also takes a longer name (Linux truncates comm to 15
-// bytes) when what follows is a version, an instance number or a role word ("kafka-server-st"),
-// and is then weak; anything else after it ("kafka-ui", "redis_exporter") is another program.
+// nameSignal matches a normalized name against the role and middleware tables. An exact name is
+// strong unless the entry is weak. A prefix entry also takes a longer name when what follows is
+// a version, an instance number or a role word ("kafka-server-st"), and is then weak; anything
+// else after it ("kafka-ui", "redis_exporter") is another program.
 func nameSignal(p string) (subtype string, strong, ok bool) {
 	if p == "" {
 		return "", false, false
+	}
+	if subtype := processComponentSubtype(p, nil); subtype != "" {
+		return subtype, true, true
+	}
+	if _, ok := componentFamilyLabels[p]; ok {
+		return p, true, true
 	}
 	for _, m := range middlewareTable {
 		if p == m.process {
@@ -316,6 +365,9 @@ func ownTail(rest string) bool {
 func subtypeIn(words []string) string {
 	for _, w := range words {
 		if subtype, _, ok := nameSignal(w); ok {
+			if role, isRole := componentRoles[subtype]; isRole {
+				return role.family
+			}
 			return subtype
 		}
 		for _, m := range middlewareTable {
@@ -353,9 +405,23 @@ func imageName(ref string) string {
 	return ref
 }
 
+func imageTag(ref string) string {
+	ref, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(ref)), "@")
+	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
+		return ref[i+1:]
+	}
+	return ""
+}
+
 // MiddlewareLabel is the display name of a middleware subtype ("mysql" -> "MySQL"), or the
 // subtype itself when the table does not know it.
 func MiddlewareLabel(subtype string) string {
+	if role, ok := componentRoles[subtype]; ok {
+		return componentFamilyLabels[role.family] + " " + role.role
+	}
+	if label, ok := componentFamilyLabels[subtype]; ok {
+		return label
+	}
 	for _, m := range middlewareTable {
 		if m.subtype == subtype {
 			return m.label
