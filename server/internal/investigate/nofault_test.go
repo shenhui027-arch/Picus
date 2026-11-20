@@ -110,6 +110,48 @@ func TestCheckNoFault(t *testing.T) {
 	}
 }
 
+func TestCheckNoFaultWithReusedEvidence(t *testing.T) {
+	steps := []agent.Step{
+		{ID: 1, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "没有数据"},
+		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Origin: "E1", Summary: "沿用 E1"},
+		{ID: 3, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E3", Arguments: []byte(`{"ref":"E2"}`)},
+		{ID: 4, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E4", Origin: "E3", Summary: "沿用 E3"},
+		{ID: 5, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E5", Summary: "沿用 E1"},
+	}
+	for _, step := range steps {
+		raw := args(noFault(map[string]any{"evidence": evidence(1, step.Ref, "错误率与基线一致")}))
+		if problems := draftProblems(raw, steps); len(problems) != 1 || problems[0].Code != "no_fault_unobserved" {
+			t.Errorf("%s: problems = %+v, want no_fault_unobserved", step.Ref, problems)
+		}
+	}
+
+	steps[0].Summary, steps[0].Result = "错误率与基线一致", "error_rate 0.01"
+	// The recorded ref wins even if the summary names a different step.
+	steps[1].Summary = "沿用 E99"
+	raw := args(noFault(map[string]any{"evidence": evidence(1, "E2", "错误率与基线一致")}))
+	if err := check(raw, steps); err != nil {
+		t.Errorf("reused observation was rejected: %v", err)
+	}
+	byRef, _ := citable(steps)
+	for _, ref := range []string{"E2", "E4"} {
+		if source, traced := origin(byRef[ref], byRef); !traced || source.Ref != "E1" {
+			t.Errorf("origin of %s = %q, %t, want E1, true", ref, source.Ref, traced)
+		}
+		if item := evidenceOf(byRef, ref, "错误率与基线一致"); item.Ref != ref || item.StepID != steps[0].ID || item.Tool != steps[0].Name {
+			t.Errorf("evidence = %+v, want ref %s linked to E1", item, ref)
+		}
+	}
+}
+
+func TestOriginRejectsReuseCycle(t *testing.T) {
+	first := agent.Step{Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Origin: "E2"}
+	second := agent.Step{Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Origin: "E1"}
+	byRef, _ := citable([]agent.Step{first, second})
+	if source, traced := origin(first, byRef); traced || source.Ref != first.Ref {
+		t.Errorf("origin = %q, %t, want E1, false", source.Ref, traced)
+	}
+}
+
 func TestCheckShortBaselineWithPartialLogOverview(t *testing.T) {
 	steps := []agent.Step{
 		{ID: 1, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E1",
@@ -123,6 +165,40 @@ func TestCheckShortBaselineWithPartialLogOverview(t *testing.T) {
 	}), steps)
 	if len(problems) != 1 || problems[0].Code != "baseline_unobserved" {
 		t.Errorf("problems = %+v, want baseline_unobserved", problems)
+	}
+}
+
+func TestCheckShortBaselineWithReusedEmptyResult(t *testing.T) {
+	steps := []agent.Step{
+		{ID: 1, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E1",
+			Result: strings.Replace(candidatesResult("api"), `"verdict":"candidates"`, `"verdict":"insufficient_baseline"`, 1)},
+		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Summary: "没有数据"},
+		{ID: 3, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3", Origin: "E2", Summary: "沿用 E2"},
+	}
+	problems := draftProblems(args(map[string]any{
+		"candidate": "C1", "refutation": "检查了故障窗口内的错误率",
+		"evidence": evidence(1, "E3", "看到的错误率"),
+	}), steps)
+	if len(problems) != 1 || problems[0].Code != "baseline_unobserved" {
+		t.Errorf("problems = %+v, want baseline_unobserved", problems)
+	}
+}
+
+func TestCheckIDsInReusedResult(t *testing.T) {
+	steps := []agent.Step{
+		{Seq: 1, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E1", Truncated: true,
+			Result: `{"id":"T-abc123"}`, FullResult: `[{"id":"T-abc123"},{"id":"T-def456"},{"id":"T-fed321"},{"id":"T-abcdef"}]`},
+		{Seq: 2, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E2", Arguments: []byte(`{"ref":"E1"}`), Result: `{"id":"T-def456"}`},
+		{Seq: 3, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E3", Origin: "E1", Summary: "沿用 E1", Result: "直接引用 E1 的结果"},
+		{Seq: 4, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E4", Arguments: []byte(`{"ref":"E3"}`), Result: `{"id":"T-fed321"}`},
+	}
+	visible := args(map[string]any{"evidence": evidence(1, "E3", "模板 T-abc123、T-def456、T-fed321 都有变化")})
+	if problems := draftProblems(visible, steps); len(problems) != 0 {
+		t.Errorf("visible IDs: problems = %+v", problems)
+	}
+	unread := args(map[string]any{"evidence": evidence(1, "E3", "模板 T-abcdef 有变化")})
+	if problems := draftProblems(unread, steps); len(problems) != 1 || problems[0].Code != "evidence_id_unseen" {
+		t.Errorf("unread ID: problems = %+v, want evidence_id_unseen", problems)
 	}
 }
 
