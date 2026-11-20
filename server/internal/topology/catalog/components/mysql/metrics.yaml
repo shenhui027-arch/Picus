@@ -2,7 +2,7 @@
 metrics:
   - id: connections
     title: '连接数'
-    unit: number
+    unit: count
     legend: '{{instance}}'
     query: 'mysql_global_status_threads_connected{$sel}'
   - id: queries

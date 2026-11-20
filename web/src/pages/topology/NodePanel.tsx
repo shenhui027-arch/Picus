@@ -253,7 +253,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
   // An instance a container publishes on the host says which container it runs in.
   const containerId = typeof node.attrs?.container_id === 'string' ? node.attrs.container_id : '';
   const container = typeof node.attrs?.container_name === 'string' ? node.attrs.container_name : containerId.slice(0, 12);
-  const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', container ? t('panel.inContainer', { name: container }) : '', address].filter(Boolean).join(' · ');
+  // The SNMP vendor profile that classified a device: what a catalog.d override would extend.
+  const profile = typeof node.attrs?.snmp_profile === 'string' ? node.attrs.snmp_profile : '';
+  const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', container ? t('panel.inContainer', { name: container }) : '', address, profile ? t('panel.snmpProfile', { name: profile }) : ''].filter(Boolean).join(' · ');
   const summary = detail.summary ?? [];
   const deletable = canOperate && (node.manual || node.stale || node.discovered);
   const desired = typeof node.attrs?.desired === 'number' ? node.attrs.desired : null;
@@ -322,7 +324,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
       )}
 
       {node.kind === 'middleware' && node.attrs && <InstanceFacts attrs={node.attrs} />}
-      {node.kind === 'middleware' && node.subtype && <ComponentPack subtype={node.subtype} labels={detail.links.metric_labels} subject={subject} />}
+      {node.kind === 'middleware' && node.subtype && <ComponentPack subtype={node.subtype} labels={detail.links.metric_labels} ambiguous={detail.links.metric_labels_ambiguous} subject={subject} />}
 
       {node.kind === 'host' && node.attrs && <UnrecognizedListeners attrs={node.attrs} />}
 

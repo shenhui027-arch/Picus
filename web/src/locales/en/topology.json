@@ -290,6 +290,7 @@
     "manual": "Manual",
     "ownedBy": "On {{name}}",
     "inContainer": "In container {{name}}",
+    "snmpProfile": "Vendor profile {{name}}",
     "impact": "Impact",
     "impactLoading": "Working out the impact",
     "impactFailed": "Couldn't work out the impact: {{message}}",
@@ -712,7 +713,8 @@
     "metrics": "Key metrics",
     "skills": "Troubleshooting skills",
     "ask": "Troubleshoot {{name}} with \"{{skill}}\"",
-    "openMetric": "Open {{metric}} on the metrics page"
+    "openMetric": "Open {{metric}} on the metrics page",
+    "ambiguous": "Several scrape targets share these labels, so its series cannot be picked out"
   },
   "componentMetric": {
     "mysql": {

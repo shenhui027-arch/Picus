@@ -14,7 +14,7 @@ metrics:
     query: 'rate(doris_fe_query_err{$sel}[$__rate_interval])'
   - id: compaction_score
     title: '最高 Compaction Score'
-    unit: number
+    unit: count
     legend: '{{instance}}'
     roles: [FE]
     query: 'doris_fe_max_tablet_compaction_score{$sel}'

@@ -151,7 +151,8 @@ export interface NodeDetail {
     presence: Presence;
   }[] | null;
   /** metric_labels: the job and instance labels of the one scrape target that reports this middleware instance, when the metrics source found exactly one. */
-  links: { device_id?: number; service?: string; kube_cluster_id?: number; metric_labels?: { job: string; instance: string } };
+  /** metric_labels_ambiguous: the scrape targets that report it share their labels with other instances, so no selector picks out its series. */
+  links: { device_id?: number; service?: string; kube_cluster_id?: number; metric_labels?: { job: string; instance: string }; metric_labels_ambiguous?: boolean };
   now: string;
 }
 

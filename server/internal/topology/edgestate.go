@@ -231,7 +231,7 @@ func (l *lives) of(id int64) life {
 	return value
 }
 
-// trafficState judges a non-manual traffic edge from its rows (e.Sources[i].row, unfolded ends).
+// trafficState judges an edge from observed traffic and its unfolded ends, including edges declared manually.
 func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (state, reason, basis string, lastTraffic *time.Time) {
 	var cut time.Time
 	for _, object := range e.objects {
@@ -288,9 +288,10 @@ func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (s
 	return presenceOnline, "", "", lastTraffic
 }
 
-// excluded leaves monitoring and dormant or disconnected traffic out of impact and fault fusion.
+// excluded skips monitoring, disconnected traffic and dormant traffic without a declared dependency.
 func (e *gedge) excluded() bool {
 	// present sets LastTraffic only for edges that used the traffic state machine.
+	// A declared dependency still matters while its traffic is dormant.
 	return e.Relation == relationMonitors ||
-		(e.LastTraffic != nil && (e.presence.State == presenceDormant || e.presence.State == presenceDisconnected))
+		(e.LastTraffic != nil && (e.presence.State == presenceDisconnected || (e.presence.State == presenceDormant && !e.Manual)))
 }

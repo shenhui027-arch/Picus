@@ -238,6 +238,8 @@ export function formatUnit(value: number, unit: string): string {
       return cachedNumber(value / 100, { style: 'percent', maximumFractionDigits: 1 });
     case 'seconds':
       return formatDuration(value * 1000);
+    case 'count':
+      return cachedNumber(Math.round(value), { maximumFractionDigits: 0 });
     case 'bytes':
     case 'bytes_per_second': {
       const steps = ['B', 'KB', 'MB', 'GB', 'TB'];

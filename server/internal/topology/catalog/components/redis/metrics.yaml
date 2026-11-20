@@ -7,7 +7,7 @@ metrics:
     query: 'redis_memory_used_bytes{$sel}'
   - id: clients
     title: '客户端连接数'
-    unit: number
+    unit: count
     legend: '{{instance}}'
     query: 'redis_connected_clients{$sel}'
   - id: commands

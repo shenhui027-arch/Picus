@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,14 +231,21 @@ func TestDomainBuildsAgainstTheSiteRoot(t *testing.T) {
 	if _, err := d.Build(root); err == nil {
 		t.Error("a broken site file passed")
 	}
-	// The example shipped with the install bundle is all comments and checks as empty.
-	example, err := filepath.Abs("../../../../deploy/catalog.d/snmp-profiles")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.Build(filepath.Dir(example)); err != nil {
-		t.Errorf("example: %v", err)
-	}
+	t.Run("example", func(t *testing.T) {
+		// The example shipped with the install bundle is all comments and checks as empty.
+		example, err := filepath.Abs("../../../../deploy/catalog.d/snmp-profiles")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(example); errors.Is(err, fs.ErrNotExist) {
+			t.Skipf("没有 %s（只拷贝了 server 目录），跳过 SNMP 配置示例构建", example)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Build(filepath.Dir(example)); err != nil {
+			t.Error(err)
+		}
+	})
 	before := Current()
 	activate, err := d.Build(t.TempDir())
 	if err != nil {

@@ -471,6 +471,7 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 			pair := [2]string{job, instance}
 			ambiguous, _ := e.Detail["metric_labels_ambiguous"].(bool)
 			if ambiguous || (labels[0] != "" && labels != pair) {
+				links["metric_labels_ambiguous"] = true
 				labels = [2]string{}
 				break
 			}

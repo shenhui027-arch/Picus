@@ -3,11 +3,11 @@
 metrics:
   - id: consumer_lag
     title: '消费组积压'
-    unit: number
+    unit: count
     legend: '{{consumergroup}} {{topic}}'
     query: 'sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{$sel})'
   - id: under_replicated
     title: '副本不足的分区'
-    unit: number
+    unit: count
     legend: '{{instance}}'
     query: 'kafka_server_replicamanager_underreplicatedpartitions{$sel}'

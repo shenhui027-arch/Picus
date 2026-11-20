@@ -2,7 +2,7 @@
 metrics:
   - id: connections
     title: '连接数'
-    unit: number
+    unit: count
     legend: '{{instance}}'
     query: 'sum without (datname, state, usename, application_name, backend_type, wait_event_type, wait_event) (pg_stat_activity_count{$sel})'
   - id: commits

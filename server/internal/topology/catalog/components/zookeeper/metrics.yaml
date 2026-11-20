@@ -7,11 +7,11 @@ metrics:
     query: 'avg_latency{$sel}'
   - id: outstanding
     title: '排队请求数'
-    unit: number
+    unit: count
     legend: '{{instance}}'
     query: 'outstanding_requests{$sel}'
   - id: followers
     title: '已同步的 Follower 数'
-    unit: number
+    unit: count
     legend: '{{instance}}'
     query: 'synced_followers{$sel}'

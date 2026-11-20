@@ -388,15 +388,17 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 		e.objects = objects
 		e.LastTraffic = nil
 		switch {
-		case trafficRelation(e.Relation) && !e.Manual && hasTraffic:
+		case trafficRelation(e.Relation) && hasTraffic:
 			p.State, p.Reason, p.Basis, e.LastTraffic = trafficState(e, l, snap.now, h.idleAfter)
 			for _, s := range e.Sources {
 				if s.Source != string(discover.SourceManual) {
 					p.Sources = append(p.Sources, s.Source)
 				}
 			}
-			// Unknown keeps the source's own freshness: not being able to look proves nothing either way.
-			e.Stale = p.State == presenceDisconnected || p.State == presenceDormant || (p.State == presenceUnknown && e.Stale)
+			// A declared dependency stays fresh until an endpoint is confirmed down.
+			// For automatic edges, unknown keeps the source's own freshness.
+			e.Stale = p.State == presenceDisconnected ||
+				(!e.Manual && (p.State == presenceDormant || (p.State == presenceUnknown && e.Stale)))
 		case e.Manual || !e.Stale:
 			p.State = presenceOnline
 			for _, s := range e.Sources {

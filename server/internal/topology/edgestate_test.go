@@ -131,6 +131,46 @@ func TestTrafficEdgeDormantAfterIdleWindow(t *testing.T) {
 	}
 }
 
+func TestDeclaredTrafficEdgeFollowsObservedTraffic(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		traffic     time.Duration
+		endDown     bool
+	}{
+		{name: "endpoint down", state: presenceDisconnected, traffic: time.Hour, endDown: true},
+		{name: "idle", state: presenceDormant, traffic: 8 * 24 * time.Hour},
+		{name: "manual only", state: presenceOnline, endDown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stateFixture()
+			f.snap.edges = append(f.snap.edges, edgeRow{ID: 9, From: 1, To: 2, Relation: relationCalls, Source: string(discover.SourceManual)})
+			if tc.traffic > 0 {
+				f.call(10, 1, 2, tc.traffic)
+			}
+			if tc.endDown {
+				f.attr(2, discover.AttrLastSpanAt, testNow.Add(-40*time.Minute).Format(time.RFC3339))
+			}
+			g := judgeEdges(f)
+			if len(g.edges) != 1 || !g.edges[0].Manual {
+				t.Fatalf("edges = %+v, want one declared dependency", g.edges)
+			}
+			e := g.edges[0]
+			wantStale := tc.state == presenceDisconnected
+			if e.presence.State != tc.state || e.Stale != wantStale || e.excluded() != wantStale {
+				t.Fatalf("state = %s, stale = %v, excluded = %v, want %s, %v, %v",
+					e.presence.State, e.Stale, e.excluded(), tc.state, wantStale, wantStale)
+			}
+			if tc.traffic == 0 {
+				if e.LastTraffic != nil {
+					t.Errorf("last traffic = %v, want absent", e.LastTraffic)
+				}
+			} else if want := testNow.Add(-tc.traffic); e.LastTraffic == nil || !e.LastTraffic.Equal(want) {
+				t.Errorf("last traffic = %v, want %v", e.LastTraffic, want)
+			}
+		})
+	}
+}
+
 func TestTrafficEdgeUnknownWhenTracesCannotBeRead(t *testing.T) {
 	f := stateFixture()
 	f.snap.runs[0].OK = false

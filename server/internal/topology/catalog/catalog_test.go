@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -344,6 +346,11 @@ func TestExampleComponentCatalogBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(example); errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("没有 %s（只拷贝了 server 目录），跳过组件目录示例构建", example)
+	} else if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := build(filepath.Dir(example)); err != nil {
 		t.Errorf("example: %v", err)
 	}
@@ -378,7 +385,7 @@ func TestSiteComponentPackMergesMetricsAndSkills(t *testing.T) {
 family: mysql
 metrics:
   - {id: connections, title: First, unit: number, legend: first, query: 'first{$sel}'}
-  - {id: queue_size, title: Queue, unit: bytes, query: 'queue{$sel}'}
+  - {id: queue_size, title: Queue, unit: count, query: 'queue{$sel}'}
 skills: [db-connections, site-check, site-check]
 `,
 		"20-mysql.yaml": `
@@ -407,7 +414,8 @@ metrics:
 	mysql := requireFamily(t, families, "mysql")
 	builtin, got := beforeMySQL.Metrics, mysql.Metrics
 	if len(got) != len(builtin)+1 || got[0].ID != "connections" || got[0].Title != "Final" ||
-		got[0].Unit != "percent" || got[0].Legend != "" || got[0].Query != "final{$sel}" || got[len(builtin)].ID != "queue_size" {
+		got[0].Unit != "percent" || got[0].Legend != "" || got[0].Query != "final{$sel}" ||
+		got[len(builtin)].ID != "queue_size" || got[len(builtin)].Unit != "count" {
 		t.Fatalf("merged MySQL metrics = %+v, original = %+v", got, builtin)
 	}
 	if skills := mysql.Skills; !slices.Equal(skills, append(beforeMySQL.Skills, "site-check", "site-follow-up")) {

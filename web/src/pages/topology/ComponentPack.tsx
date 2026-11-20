@@ -47,7 +47,7 @@ function MetricChart({ family, metric, sel, range }: { family: string; metric: C
  * What the component catalog brings to a middleware instance: its key metrics, drawn from the one
  * scrape target that reports it, and the skills to troubleshoot it with, each a question to the assistant.
  */
-export function ComponentPack({ subtype, labels, subject }: { subtype: string; labels?: { job: string; instance: string }; subject: PageSubject }) {
+export function ComponentPack({ subtype, labels, ambiguous, subject }: { subtype: string; labels?: { job: string; instance: string }; ambiguous?: boolean; subject: PageSubject }) {
   const { t } = useTranslation('topology');
   const { range } = useTimeRange(3600);
   const entry = catalogEntry(subtype);
@@ -69,6 +69,12 @@ export function ComponentPack({ subtype, labels, subject }: { subtype: string; l
           <div className="flex flex-col gap-0.5">
             {metrics.map(metric => <MetricChart key={metric.id} family={entry.family.family} metric={metric} sel={sel} range={range} />)}
           </div>
+        </div>
+      )}
+      {!sel && ambiguous && metrics.length > 0 && (
+        <div className={section}>
+          <h3 className={heading}>{t('pack.metrics')}</h3>
+          <p className="text-xs leading-5 text-muted">{t('pack.ambiguous')}</p>
         </div>
       )}
       {usable.length > 0 && (
