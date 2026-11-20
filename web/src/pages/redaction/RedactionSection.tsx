@@ -1,7 +1,7 @@
 import { ChevronRight, Lock, Plus, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { issueAt, issuesOf, unclaimedIssues, useCatalogRestore, useFieldRules, fieldRule, type CatalogEntry } from '../../lib/catalog';
+import { fieldRule, issueAt, issuesOf, patchOver, unclaimedIssues, useCatalogRestore, useFieldRules, type CatalogEntry } from '../../lib/catalog';
 import { Button, EmptyState, Input, Panel, Switch, Textarea, ToggleChips, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, useSavedToast, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
@@ -201,6 +201,8 @@ function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }
   const key = entry?.key ?? name.trim();
   const pattern = writePattern(regex, scope);
   const saver = useEntrySave({ dir: redactionDir, fields, onSaved: () => onDone?.(key) });
+  const savedToast = useSavedToast();
+  const restore = useCatalogRestore(redactionDir, result => savedToast(result));
   const value: RedactionPattern = { name: key, pattern: pattern ?? regex, ...(samples.length ? { samples } : {}) };
   const changed = !entry || pattern !== stored || JSON.stringify(samples) !== JSON.stringify(savedSamples);
   const replacesFile = Boolean(entry && entry.layers.file.length > 0);
@@ -240,7 +242,11 @@ function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }
                   {entry ? (
                     <SaveBar count={count} canEdit={canEdit && !scopeError} readOnly={t('adminOnly')} saving={saver.saving}
                       onDiscard={() => { setRegex(read.regex); setScope(read.scope); setSamples(savedSamples); saver.clearIssues(); }}
-                      onSave={() => saver.request({ key, value, base_version: entry.version, before: entry.effective, after: { ...entry.effective, ...value } })} />
+                      onSave={() => (patchOver<Record<string, unknown>>(entry.below_value as Record<string, unknown> | null, { ...value }, 'name') === null && entry.layers.ui
+                        // Back to what the server file says: drop the console's copy instead of pinning it.
+                        ? restore.mutate({ key, base_version: entry.version })
+                        // A pattern replaces its namesake whole, so the whole entry is written, samples included.
+                        : saver.request({ key, value, base_version: entry.version, before: entry.effective, after: { ...entry.effective, ...value } }))} />
                   ) : (
                     <div className="flex justify-end gap-2">
                       <Button size="sm" variant="ghost" onClick={() => onDone?.()}>{t('cancel')}</Button>
