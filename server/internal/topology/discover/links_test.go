@@ -223,3 +223,44 @@ func TestFromConnectionsThroughPublishedPorts(t *testing.T) {
 		t.Errorf("no link to the container behind the published port: %v", got)
 	}
 }
+
+func TestFromConnectionsClassifiesCollectorConnections(t *testing.T) {
+	const target = "192.168.10.102"
+	hosts := []HostLinks{
+		{Host: linkHost(101, "source", "192.168.10.101/24"), Seen: edgeproto.HostObservation{
+			Listeners: []edgeproto.Listener{listen(6379, 60, "redis-server")},
+			Containers: []edgeproto.Container{
+				{ID: "scraper", Name: "scraper", Image: "app:1", State: "running"},
+				{ID: "metrics", Name: "metrics", Image: "prom/prometheus:v3", State: "running"},
+				{ID: "business", Name: "business", Image: "app:1", State: "running"},
+			},
+		}, Conns: []Conn{
+			{PID: 10, Process: "prometheus", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "scraper"},
+			{PID: 20, Process: "server", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "metrics"},
+			{PID: 30, Process: "java", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "business"},
+			{PID: 40, Process: "vmagent", RemoteAddr: target, RemotePort: 3306, Count: 1},
+			// The outbound observation can name a collector even when its PID resolves to an instance.
+			{PID: 60, Process: "alloy", RemoteAddr: target, RemotePort: 3306, Count: 1},
+		}},
+		{Host: linkHost(102, "target", target+"/24"), Seen: edgeproto.HostObservation{
+			Listeners: []edgeproto.Listener{listen(3306, 21, "mysqld")},
+		}},
+	}
+	o := derive(t, func() Observation { return FromConnections(hosts) })
+	got := linkSet(o)
+	want := []string{
+		"scraper -monitors-> mysql@target:3306",
+		"metrics -monitors-> mysql@target:3306",
+		"business -talks_to-> mysql@target:3306",
+		"vmagent@source -monitors-> mysql@target:3306",
+		"redis@source:6379 -monitors-> mysql@target:3306",
+	}
+	for _, link := range want {
+		if _, ok := got[link]; !ok {
+			t.Errorf("missing %s in %v", link, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d links, want %d: %v", len(got), len(want), got)
+	}
+}

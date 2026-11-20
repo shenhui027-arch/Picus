@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
@@ -534,6 +535,15 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 	if !ok {
 		return
 	}
+	const maxLimit = 100
+	limit := min(m.agentLimits(agent.TopologyQuery{}).nodes, maxLimit)
+	if q := r.URL.Query(); q.Has("limit") {
+		var err error
+		if limit, err = strconv.Atoi(q.Get("limit")); err != nil || limit < 1 || limit > maxLimit {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_limit", fmt.Sprintf("limit 必须是 1 到 %d 的整数", maxLimit))
+			return
+		}
+	}
 	g, _, ok := m.graphFor(w, r, id)
 	if !ok {
 		return
@@ -549,19 +559,24 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 	}
 	counts := newImpactCounts()
 	items := []itemView{}
+	omitted := map[string]int{}
 	edgeIDs := []string{}
 	seenEdge := map[string]bool{}
 	for _, item := range g.impact(id) {
 		n := g.nodes[item.id]
+		if bucket := impactBucket(n.kind()); bucket != "" {
+			counts[bucket]++
+			counts["total"]++
+		}
+		if len(items) >= limit {
+			omitted[n.kind()]++
+			continue
+		}
 		names := make([]string, 0, len(item.path))
 		for _, p := range item.path {
 			names = append(names, g.nodes[p].row.Name)
 		}
 		items = append(items, itemView{peerOf(n), item.hops, item.via, item.path, names, item.stale, item.redundant})
-		if bucket := impactBucket(n.kind()); bucket != "" {
-			counts[bucket]++
-			counts["total"]++
-		}
 		for _, e := range item.edges {
 			if !seenEdge[e] {
 				seenEdge[e] = true
@@ -569,7 +584,11 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 			}
 		}
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"node_id": id, "counts": counts, "items": items, "edge_ids": edgeIDs})
+	out := map[string]any{"node_id": id, "counts": counts, "items": items, "edge_ids": edgeIDs, "limit": limit}
+	if len(omitted) > 0 {
+		out["omitted"] = omitted
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
 type nodeRequest struct {

@@ -55,7 +55,7 @@ func (m *Module) agentLimits(q agent.TopologyQuery) agentLimits {
 
 // Query gives the overview or walks from a named node within the requested limits.
 func (m *Module) Query(ctx context.Context, user auth.User, q agent.TopologyQuery) (json.RawMessage, error) {
-	g, warnings, id, err := m.agentGraph(ctx, user, q.Node)
+	g, warnings, id, err := m.agentGraph(ctx, user, q.Node, q.Direction == "upstream")
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (m *Module) Query(ctx context.Context, user auth.User, q agent.TopologyQuer
 
 // Impact returns what is affected when node is unavailable, nearest first.
 func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.RawMessage, error) {
-	g, _, id, err := m.agentGraph(ctx, user, node)
+	g, _, id, err := m.agentGraph(ctx, user, node, true)
 	if err != nil {
 		return nil, err
 	}
@@ -77,15 +77,22 @@ func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.
 type reached struct {
 	id     int64
 	hops   int
-	parent int64  // 0 for start
-	via    string // the relation it was reached by
+	parent int64   // 0 for start
+	via    string  // the relation it was reached by
+	path   []int64 // upstream can reach a parent through a different impact state
 }
 
 // walk is the nodes reached from start within hops, nearest first (ties by name, then id), each with
 // how it was reached. Upstream skips edges excluded from impact. Dormant edges and unrequested
-// monitoring edges are skipped in all directions. Each node is reached once, at its fewest hops.
+// monitoring edges are skipped in all directions. Each node is reported once, at its fewest hops.
 func (g *graph) walk(start int64, direction string, relations map[string]bool, hops int) []reached {
 	out := []reached{{id: start}}
+	if direction == "upstream" {
+		for _, hit := range g.walkImpact(start, relations, max(0, hops)) {
+			out = append(out, reached{id: hit.id, hops: hit.hops, parent: hit.path[hit.hops-1], via: hit.via, path: hit.path})
+		}
+		return out
+	}
 	seen := keepSet{start: true}
 	for i := 0; i < len(out); i++ {
 		x := out[i]
@@ -102,18 +109,8 @@ func (g *graph) walk(start int64, direction string, relations map[string]bool, h
 			if seen[y] {
 				continue
 			}
-			switch direction {
-			case "upstream":
-				if e.excluded() {
-					continue
-				}
-				if _, _, ok := g.affected(x.id, e); !ok {
-					continue
-				}
-			case "downstream":
-				if e.From != x.id && e.Relation != relationConnects {
-					continue
-				}
+			if direction == "downstream" && e.From != x.id && e.Relation != relationConnects {
+				continue
 			}
 			seen[y] = true
 			out = append(out, reached{id: y, hops: x.hops + 1, parent: x.id, via: e.Relation})
@@ -152,10 +149,16 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 			continue
 		}
 		path := make([]string, hit.hops+1)
-		for step := hit; ; step = byID[step.parent] {
-			path[step.hops] = g.nodes[step.id].row.Name
-			if step.hops == 0 {
-				break
+		if hit.path != nil {
+			for i, id := range hit.path {
+				path[i] = g.nodes[id].row.Name
+			}
+		} else {
+			for step := hit; ; step = byID[step.parent] {
+				path[step.hops] = g.nodes[step.id].row.Name
+				if step.hops == 0 {
+					break
+				}
 			}
 		}
 		item := agentNodeOf(n, q.Detail)
@@ -305,13 +308,13 @@ func (g *graph) agentImpact(start int64, limit int) map[string]any {
 	return out
 }
 
-// agentGraph checks the role once, loads the graph as the console shows it by default (interfaces
-// folded into their owners) and finds the node asked about; id is 0 when node is empty.
-func (m *Module) agentGraph(ctx context.Context, user auth.User, node string) (*graph, []*reason, int64, error) {
+// agentGraph checks the role and finds the requested node in the default graph. For impact walks,
+// a folded id opens the unfolded graph, as on the node's HTTP impact endpoint.
+func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, unfoldStart bool) (*graph, []*reason, int64, error) {
 	if !user.Can("viewer") {
 		return nil, nil, 0, &agent.UserError{Message: "没有权限查看拓扑"}
 	}
-	g, _, warnings, _, err := m.loadGraph(ctx, true, false)
+	g, snap, warnings, data, err := m.loadGraph(ctx, true, false)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -321,6 +324,12 @@ func (m *Module) agentGraph(ctx context.Context, user auth.User, node string) (*
 	}
 	// An id wins over a name; a node may well be named "443", so a number that is no id falls through.
 	if n, err := strconv.ParseInt(node, 10, 64); err == nil {
+		if _, folded := g.folded[n]; unfoldStart && folded {
+			g = build(snap, m.staleAfterFor, false, true)
+			g.judge(data)
+			g.present(snap, m.health(snap, data.devices))
+			return g, warnings, n, nil
+		}
 		if id := g.visible(n); g.nodes[id] != nil {
 			return g, warnings, id, nil
 		}

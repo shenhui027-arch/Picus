@@ -109,11 +109,13 @@ func TestAgentQueriesStayWithinLimitsOnALargeGraph(t *testing.T) {
 			Name string `json:"name"`
 			Hops int    `json:"hops"`
 		} `json:"items"`
+		Counts  map[string]int `json:"counts"`
 		Omitted map[string]int `json:"omitted"`
 	}
 	roundTrip(t, g.agentImpact(1, 30), &impact)
-	if len(impact.Items) != 30 || impact.Items[0].Hops != 1 || impact.Omitted["service"] == 0 {
-		t.Fatalf("impact: %d items, first %+v, omitted %v", len(impact.Items), impact.Items[0], impact.Omitted)
+	if len(impact.Items) != 30 || impact.Items[0].Hops != 1 || impact.Counts["total"] != 1999 ||
+		impact.Counts["service"] != 1999 || impact.Omitted["service"] != 1969 {
+		t.Fatalf("impact: %d items, counts %v, omitted %v", len(impact.Items), impact.Counts, impact.Omitted)
 	}
 	got := map[string]bool{}
 	for _, item := range impact.Items {
