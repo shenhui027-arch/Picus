@@ -34,8 +34,8 @@ func TestOwnStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		status, reason := ownStatus(tc.rps, tc.errRate, tc.p99)
-		if status != tc.status || reason.text != tc.reason {
-			t.Errorf("%s: got %s %q, want %s %q", tc.name, status, reason.text, tc.status, tc.reason)
+		if text := ReasonText(reason.Code, reason.Params); status != tc.status || text != tc.reason {
+			t.Errorf("%s: got %s %q, want %s %q", tc.name, status, text, tc.status, tc.reason)
 		}
 	}
 }
@@ -70,27 +70,27 @@ func TestTraceStaleness(t *testing.T) {
 		{"sample after end", at(-time.Minute), ""},
 	}
 	for _, tc := range cases {
-		got := traceStaleness(tc.last, end)
+		got := traceStaleness(tc.last, end).text()
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	want := "调用链指标已经 10 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知"
-	if got := traceStaleness(at(10*time.Minute), end); got != want {
+	if got := traceStaleness(at(10*time.Minute), end).text(); got != want {
 		t.Errorf("text = %q", got)
 	}
 }
 
 func TestWithDownstream(t *testing.T) {
 	down := []dependency{{Name: "b-api", Status: "down"}, {Name: "a-api", Status: "down"}, {Name: "c", Status: "degraded"}}
-	if s, r := withDownstream("ok", cause{}, down); s != "degraded" || r.text != "下游 b-api、a-api 故障" || r.code != "downstream_down" {
+	if s, r := withDownstream("ok", cause{}, down); s != "degraded" || r.text() != "下游 b-api、a-api 故障" || r.Code != "downstream_down" {
 		t.Errorf("ok with down callee: %s %+v", s, r)
 	}
-	if s, r := withDownstream("ok", cause{}, []dependency{{Name: "x", Status: "degraded"}, {Name: "y", Status: "ok"}, {Name: "z", Status: "unknown"}, {Name: "w", Status: "idle"}}); s != "ok" || r.text != "" {
+	if s, r := withDownstream("ok", cause{}, []dependency{{Name: "x", Status: "degraded"}, {Name: "y", Status: "ok"}, {Name: "z", Status: "unknown"}, {Name: "w", Status: "idle"}}); s != "ok" || r.text() != "" {
 		t.Errorf("callees that are not down must not degrade: %s %+v", s, r)
 	}
 	for _, status := range []string{"idle", "down", "degraded", "unknown"} {
-		if s, _ := withDownstream(status, cause{text: "own"}, down); s != status {
+		if s, _ := withDownstream(status, cause{Code: "error_rate"}, down); s != status {
 			t.Errorf("%s must keep its own verdict, got %s", status, s)
 		}
 	}
@@ -261,18 +261,20 @@ func lokiFixture(demoStatus int, demoBody string) *httptest.Server {
 const demoLabelValues = `{"status":"success","data":["demo-worker","shop-web"]}`
 
 type serviceResult struct {
-	Name         string        `json:"name"`
-	Namespace    string        `json:"namespace"`
-	Environment  *string       `json:"environment"`
-	Source       string        `json:"source"`
-	Status       string        `json:"status"`
-	Reason       string        `json:"reason"`
-	RPS          *float64      `json:"rps"`
-	ErrorRate    *float64      `json:"error_rate"`
-	P99          *float64      `json:"p99_seconds"`
-	Instances    *int          `json:"instances"`
-	Trend        [][2]*float64 `json:"trend"`
-	Dependencies []dependency  `json:"dependencies"`
+	Name         string         `json:"name"`
+	Namespace    string         `json:"namespace"`
+	Environment  *string        `json:"environment"`
+	Source       string         `json:"source"`
+	Status       string         `json:"status"`
+	ReasonCode   string         `json:"reason_code"`
+	ReasonParams map[string]any `json:"reason_params"`
+	Reason       string         `json:"-"` // ReasonText of the code, as the agent's tool words it
+	RPS          *float64       `json:"rps"`
+	ErrorRate    *float64       `json:"error_rate"`
+	P99          *float64       `json:"p99_seconds"`
+	Instances    *int           `json:"instances"`
+	Trend        [][2]*float64  `json:"trend"`
+	Dependencies []dependency   `json:"dependencies"`
 }
 
 type fakeSockets struct {
@@ -289,6 +291,32 @@ type servicesResponse struct {
 	ComponentCounts componentCounts `json:"component_counts"`
 	Warnings        []string        `json:"warnings"`
 }
+
+// UnmarshalJSON reads the reasons and warnings back into the sentences the agent's tool gives the model.
+func (r *servicesResponse) UnmarshalJSON(raw []byte) error {
+	type plain servicesResponse
+	var body struct {
+		plain
+		Warnings []cause `json:"warnings"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return err
+	}
+	*r = servicesResponse(body.plain)
+	r.Warnings = nil
+	for _, w := range body.Warnings {
+		r.Warnings = append(r.Warnings, ReasonText(w.Code, w.Params))
+	}
+	for i := range r.Items {
+		r.Items[i].Reason = ReasonText(r.Items[i].ReasonCode, r.Items[i].ReasonParams)
+	}
+	return nil
+}
+
+// text is the cause as the agent's tool words it.
+func (c cause) text() string { return ReasonText(c.Code, c.Params) }
+
+func reasonOf(c componentItem) string { return ReasonText(c.ReasonCode, c.ReasonParams) }
 
 func (r servicesResponse) components() map[string]componentItem {
 	out := map[string]componentItem{}
@@ -403,15 +431,15 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 
 	components := out.components()
 	legacy, node, logs, demo := components["legacy"], components["node"], components["cron-runner"], components["demo-worker"]
-	if fmt.Sprint(legacy.Evidence) != "[scrape]" || legacy.Liveness != "down" || legacy.Reason != "只有存活检查：抓取失败" ||
+	if fmt.Sprint(legacy.Evidence) != "[scrape]" || legacy.Liveness != "down" || reasonOf(legacy) != "只有存活检查：抓取失败" ||
 		fmt.Sprint(legacy.Places) != "[{HOST-B:9200 0}]" {
 		t.Errorf("legacy = %+v", legacy)
 	}
 	// node is a scrape job and a log name: one component with both.
-	if node.Liveness != "up" || node.Reason != "只有存活检查：存活" || fmt.Sprint(node.Evidence) != "[scrape logs]" {
+	if node.Liveness != "up" || reasonOf(node) != "只有存活检查：存活" || fmt.Sprint(node.Evidence) != "[scrape logs]" {
 		t.Errorf("node = %+v", node)
 	}
-	if fmt.Sprint(logs.Evidence) != "[logs]" || logs.Reason != "只有日志，未接入调用链" || logs.Liveness != "unknown" {
+	if fmt.Sprint(logs.Evidence) != "[logs]" || reasonOf(logs) != "只有日志，未接入调用链" || logs.Liveness != "unknown" {
 		t.Errorf("cron-runner = %+v", logs)
 	}
 	// A traced service is never also a component, whatever else knows its name.
@@ -558,7 +586,7 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 				t.Errorf("shop-web labels = %+v", shop)
 			}
 			legacy, cron := out.components()["legacy"], out.components()["cron-runner"]
-			if legacy.Liveness != "down" || legacy.Reason != "只有存活检查：抓取失败" || cron.Reason != "只有日志，未接入调用链" {
+			if legacy.Liveness != "down" || reasonOf(legacy) != "只有存活检查：抓取失败" || reasonOf(cron) != "只有日志，未接入调用链" {
 				t.Errorf("untraced services must not change: %+v %+v", legacy, cron)
 			}
 		})

@@ -251,7 +251,7 @@ func (m *Module) resolveRemoved(ctx context.Context, tx pgx.Tx, objectKey string
 		if r.IncidentKind == "loop" {
 			cfg = m.opts.Config.Loop
 		}
-		if err := m.incidents.ResolveSystem(ctx, tx, *r.IncidentID, "对象已被删除，事件自动恢复", !cfg.Notify); err != nil {
+		if err := m.incidents.ResolveSystem(ctx, tx, *r.IncidentID, TimelineRestartDeleted, nil, !cfg.Notify); err != nil {
 			return err
 		}
 	}

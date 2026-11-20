@@ -40,7 +40,7 @@ func redactValue(redact Redactor, key, value string) string {
 	return redact(value)
 }
 
-// redactAny masks the strings of a decoded JSON value, a string under a key that names a secret
+// redactAny masks the strings of a JSON value, a string under a key that names a secret
 // whole.
 func redactAny(redact Redactor, key string, v any) any {
 	switch x := v.(type) {
@@ -56,6 +56,12 @@ func redactAny(redact Redactor, key string, v any) any {
 		out := make([]any, len(x))
 		for i, item := range x {
 			out[i] = redactAny(redact, key, item)
+		}
+		return out
+	case []string:
+		out := slices.Clone(x)
+		for i, item := range out {
+			out[i] = redactValue(redact, key, item)
 		}
 		return out
 	}
@@ -188,6 +194,12 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	original.Gaps = slices.Clone(r.Gaps)
 	for i := range original.Gaps {
 		original.Gaps[i] = redact(original.Gaps[i])
+	}
+	original.SystemGaps = slices.Clone(r.SystemGaps)
+	for i, gap := range original.SystemGaps {
+		if gap.Params != nil {
+			original.SystemGaps[i].Params = redactAny(redact, "", gap.Params).(map[string]any)
+		}
 	}
 	original.Actions = slices.Clone(r.Actions)
 	for i := range original.Actions {

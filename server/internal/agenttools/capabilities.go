@@ -71,8 +71,8 @@ func (t *toolset) getMetricCapabilities() agent.Tool {
 					"object": obj.Object, "status": obj.Status, "schema": obj.Schema, "labels": labels,
 					"series": series, "unavailable_count": len(obj.Series) - len(series),
 				}
-				if obj.Reason != "" {
-					item["reason"] = obj.Reason
+				if obj.ReasonCode != "" {
+					item["reason"] = telemetry.CapabilityText(obj.ReasonCode, obj.ReasonParams)
 				}
 				out.Objects = append(out.Objects, item)
 				if obj.Status == "absent" {

@@ -433,6 +433,7 @@ func newIncident(taskID int64, taskName string, res Result) incidents.NewInciden
 			"inspection_check":  res.CheckID,
 			"inspection_status": res.Status,
 		},
-		TimelineText: fmt.Sprintf("inspection task \"%s\": %s %s %s", taskName, res.DeviceName, res.CheckID, res.Status),
+		TimelineCode:   TimelineInspectionResult,
+		TimelineParams: map[string]any{"task": taskName, "device": res.DeviceName, "check": res.CheckID, "status": res.Status},
 	}
 }

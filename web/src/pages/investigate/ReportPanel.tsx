@@ -1,7 +1,9 @@
+import type { TFunction } from 'i18next';
 import { ChevronRight, ChevronUp, Loader, Sparkles } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
+import type { Coded } from '../../lib/coded';
 import { formatAgo, formatClock } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { formatTokens } from '../../lib/tokens';
@@ -26,21 +28,30 @@ import { RelatedAlerts } from './Related';
 import { QuietMark, Truncated } from './Truncated';
 
 /**
- * Why a report has no conclusion, translated when its stable reason code is known, a model failure as
- * the assistant words one (with what its retries came to); otherwise the server's text as is.
+ * Why a report has no conclusion, from its reason code and params (a code with several wordings names
+ * one in `variant`); a model failure as the assistant words one, with what its retries came to. A code
+ * this console does not know reads as the status's general reason.
  */
 function useReason() {
   const { t } = useTranslation('investigate', { keyPrefix: 'reason' });
   const { t: tAssistant } = useTranslation('assistant');
-  // Not suspended on: the server's wording stands in until the model reasons have loaded.
+  // Not suspended on: the general reason stands in until the model reasons have loaded.
   const { t: tLlm } = useTranslation('llm', { useSuspense: false });
   return (report: Report) => {
     const params = report.reason_params ?? {};
-    const text = failureText(tLlm, tAssistant, report.reason_code, params, report.reason, code => t(`${report.status}.${code}`, { ...params, defaultValue: report.reason }));
-    // The server's own wording, standing in, already says how often it was queued again.
+    const fallback = report.status === 'failed' ? t('failed.run_failed') : report.status === 'inconclusive' ? t('inconclusive.other') : '';
+    const context = typeof params.variant === 'string' ? params.variant : undefined;
+    const text = failureText(tLlm, tAssistant, report.reason_code, params, fallback, code => t(`${report.status}.${code}`, { ...params, context, defaultValue: fallback }));
     const requeued = params.requeued;
-    return typeof requeued === 'number' && requeued > 0 && text !== report.reason ? text + t('requeued', { count: requeued }) : text;
+    return typeof requeued === 'number' && requeued > 0 && text ? text + t('requeued', { count: requeued }) : text;
   };
+}
+
+/** A gap the platform added, in the reader's language. */
+function systemGapText(gap: Coded, t: TFunction<'investigate'>): string {
+  const params = gap.params ?? {};
+  const clues = Array.isArray(params.clues) ? params.clues.join(t('systemGaps.clueSeparator')) : undefined;
+  return t(`systemGaps.${gap.code}`, { ...params, clues, defaultValue: gap.code });
 }
 
 /** What a running investigation is doing: waiting to send its model call again, or gathering evidence. */
@@ -267,14 +278,17 @@ function Process({ reportId, pages, active }: { reportId: number; pages: ReturnT
   );
 }
 
+/** The model's gaps, then those the platform added. */
 function Gaps({ report, gaps }: { report: Report; gaps: string[] }) {
   const { t } = useTranslation('investigate');
-  if (gaps.length === 0) return null;
+  const system = report.system_gaps ?? [];
+  if (gaps.length + system.length === 0) return null;
   return (
     <div className="rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5 text-warn">
-      <strong className="font-semibold">{t('gapsLead', { count: gaps.length })}</strong><Truncated report={report} field="gaps" />
+      <strong className="font-semibold">{t('gapsLead', { count: gaps.length + system.length })}</strong><Truncated report={report} field="gaps" />
       <ul className="m-0 mt-0.5 flex list-disc flex-col gap-0.5 pl-5">
         {gaps.map((gap, index) => <li key={index}>{gap}<Truncated report={report} field={`gaps[${index}]`} /></li>)}
+        {system.map((gap, index) => <li key={`system-${index}`}>{systemGapText(gap, t)}</li>)}
       </ul>
     </div>
   );
@@ -296,7 +310,7 @@ function ActionOutcome({ result }: { result: ActionResult }) {
     <div className="flex min-w-0 flex-col gap-1">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
         <Link to={`/approvals?scope=all&id=${result.id}`} className="font-mono text-accent-fg hover:underline">#{result.id}</Link>
-        <Badge tone={resultTone[result.status] ?? 'neutral'}>{status || result.status_text}</Badge>
+        <Badge tone={resultTone[result.status] ?? 'neutral'}>{status || result.status}</Badge>
         {status && reason && <span>{reason}</span>}
         {result.exit_code !== undefined && result.exit_code !== null && <span>{t('exitCode', { code: result.exit_code })}</span>}
         {result.device && <span className="font-mono text-code-fg">{result.device}</span>}
@@ -488,6 +502,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const review = reviewing === 'reject' ? reject : confirm;
 
   const gaps = report.gaps ?? [];
+  const gapCount = gaps.length + (report.system_gaps?.length ?? 0);
   const startedAt = report.started_at ?? report.created_at;
   const finishedAt = report.finished_at ?? report.created_at;
   const hasRootCause = (status === 'awaiting_review' || status === 'confirmed' || status === 'rejected') && report.root_cause !== '';
@@ -526,7 +541,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
         {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
         {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
-        {ran && (evidence.length > 0 || gaps.length > 0) && <span className="text-xs text-muted">{t('evidenceGapCount', { evidence: evidence.length, gaps: gaps.length })}</span>}
+        {ran && (evidence.length > 0 || gapCount > 0) && <span className="text-xs text-muted">{t('evidenceGapCount', { evidence: evidence.length, gaps: gapCount })}</span>}
         {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
         {ran && (
           <Tooltip content={absolute(finishedAt)}>

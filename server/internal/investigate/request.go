@@ -77,7 +77,7 @@ func Settle(res agent.Result, steps []agent.Step) Report {
 		Status: out.status, ReasonCode: out.reasonCode, ReasonParams: out.reasonParams, Reason: out.reason,
 		RootCause: out.rootCause, NoFault: out.noFault, Candidate: out.candidate, Agreement: out.agreement, TopObject: out.topObject, Refutation: out.refutation, RuledOut: orEmpty(out.ruledOut),
 		Object: out.object, WindowStart: out.windowStart, WindowEnd: out.windowEnd, Evidence: orEmpty(out.evidence),
-		Gaps: orEmpty(out.gaps), TraceResume: orEmpty(out.traceResume), Actions: orEmpty(out.actions),
+		Gaps: orEmpty(out.gaps), SystemGaps: orEmpty(out.systemGaps), TraceResume: orEmpty(out.traceResume), Actions: orEmpty(out.actions),
 		ToolCalls: res.ToolCalls, DurationMS: res.Duration.Milliseconds(), TruncatedFields: orEmpty(out.truncated),
 	}
 	if res.RunID != 0 {

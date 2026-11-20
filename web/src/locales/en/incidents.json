@@ -94,7 +94,34 @@
         "group_removed": "took the incident out of fault group #{{group}}",
         "group_moved": "moved the incident into fault group #{{group}}",
         "group_primary": "made the incident the primary of fault group #{{group}}",
-        "group_attached": "Investigation report #{{report}} judged it related to fault group #{{group}} and added it (can be taken out)"
+        "group_attached": "Investigation report #{{report}} judged it related to fault group #{{group}} and added it (can be taken out)",
+        "host_security_found_one": "Host security: {{rule}}, {{count}} finding: {{item}}",
+        "host_security_found_other": "Host security: {{rule}}, {{count}} findings: {{item}}",
+        "host_security_device_removed": "Device removed, host security incident resolved automatically",
+        "host_security_resolved": "Host security findings fixed, accepted or ignored, incident resolved automatically",
+        "restart_recorded": "{{down}} → {{up}}, {{cause}}",
+        "restart_recovered": "The object is running again, incident resolved automatically",
+        "restart_deleted": "The object was deleted, incident resolved automatically",
+        "restart_stable": "The object has run stably for {{duration}}, incident resolved automatically",
+        "inspection_result": "Inspection task \"{{task}}\": {{device}} {{check}} {{status}}"
+      },
+      "restart": {
+        "cause": {
+          "exit-code": "non-zero exit",
+          "signal": "killed by a signal",
+          "core-dump": "killed by a signal, core dumped",
+          "oom-kill": "killed for lack of memory (OOM)",
+          "watchdog": "watchdog timeout",
+          "timeout": "start or stop timed out",
+          "start-limit-hit": "restarting too often, given up",
+          "success": "exited normally",
+          "stopped": "stopped",
+          "unknown": "unknown"
+        },
+        "exitCode": ", exit code {{code}}",
+        "signal": ", signal {{signal}}",
+        "unknownTime": "unknown",
+        "notUp": "not back up"
       }
     },
     "labels": {

@@ -120,9 +120,11 @@ function reasonValues(params: Record<string, unknown> | undefined) {
 }
 
 /** The values of a page warning; a data source's failure inside one is worded like any other error. */
-function warningValues(params: Record<string, unknown> | undefined) {
-  if (typeof params?.error_code !== 'string') return params;
-  return { ...params, error: errorText(params.error_code, params.error_params as Record<string, unknown> | null, String(params.error ?? '')) };
+function warningValues(params: Record<string, unknown> | null | undefined) {
+  // trace_metrics_stale says "over N minutes" when the series were never seen in the window.
+  const context = params?.over === true ? 'over' : undefined;
+  if (typeof params?.error_code !== 'string') return { ...params, context };
+  return { ...params, context, error: errorText(params.error_code, params.error_params as Record<string, unknown> | null, String(params.error ?? '')) };
 }
 
 export function ServicesPage() {
@@ -291,8 +293,8 @@ export function ServicesPage() {
 
           {data.warnings.length > 0 && (
             <div role="status" className="rounded-lg border border-line px-3 py-2 text-xs leading-5 text-warn">
-              {data.warning_details.map((warning, i) => (
-                <p key={warning.code}>{t(`services.warnings.${warning.code}`, { ...warningValues(warning.params), defaultValue: data.warnings[i] })}</p>
+              {data.warnings.map(warning => (
+                <p key={warning.code}>{t(`services.warnings.${warning.code}`, { ...warningValues(warning.params), defaultValue: warning.code })}</p>
               ))}
             </div>
           )}
@@ -340,7 +342,7 @@ export function ServicesPage() {
                     </Td>
                     <Td>
                       <StatusPill tone={statusTones[service.status]}>{t(`services.status.${service.status}`)}</StatusPill>
-                      {service.reason && <p className="mt-0.5 text-xs text-muted">{service.reason_code ? t(`services.reasons.${service.reason_code}`, { ...reasonValues(service.reason_params), defaultValue: service.reason }) : service.reason}</p>}
+                      {service.reason_code && <p className="mt-0.5 text-xs text-muted">{t(`services.reasons.${service.reason_code}`, { ...reasonValues(service.reason_params), defaultValue: service.reason_code })}</p>}
                     </Td>
                     <Metric value={service.rps} service={service}>{service.rps === null ? '' : rate(service.rps)}</Metric>
                     <Metric value={service.error_rate} service={service}>{service.error_rate === null ? '' : formatPercent(service.error_rate)}</Metric>

@@ -18,7 +18,7 @@ func TestTraceGaps(t *testing.T) {
 		{Name: "search_knowledge", Summary: "累计 5/7：本轮区间已看完（批末，待确认）"},
 	}
 	gaps := traceGaps(steps)
-	if len(gaps) != 1 || gaps[0] != "版本追溯：已追溯 5 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯" {
+	if len(gaps) != 1 || GapText(gaps[0]) != "版本追溯：已追溯 5 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯" {
 		t.Fatalf("gaps: %q", gaps)
 	}
 }
@@ -39,8 +39,8 @@ func TestReportKeepsTraceResumeWithoutPuttingCursorInGaps(t *testing.T) {
 		if len(out.traceResume) != 2 || out.traceResume[0].Cursor != "forward-cursor" || out.traceResume[1] != (TraceResume{Repo: "pool", Direction: "back", Cursor: "latest-cursor", Looked: 10, Planned: 12}) {
 			t.Fatalf("resume = %+v", out.traceResume)
 		}
-		if len(out.gaps) == 0 || strings.Contains(strings.Join(out.gaps, " "), "cursor") {
-			t.Fatalf("gaps = %q", out.gaps)
+		if gaps := gapLines(out.gaps, out.systemGaps); len(gaps) == 0 || strings.Contains(strings.Join(gaps, " "), "cursor") {
+			t.Fatalf("gaps = %q", gaps)
 		}
 	}
 	ended := trace("pool", "back", "", 12)

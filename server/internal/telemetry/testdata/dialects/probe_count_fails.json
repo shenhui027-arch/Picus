@@ -217,7 +217,6 @@
             "present": false
           }
         ],
-        "reason": "Prometheus 返回了无法识别的结果",
         "reason_code": "telemetry.upstream_error",
         "reason_params": {
           "source": "Prometheus",
@@ -341,7 +340,6 @@
             "present": false
           }
         ],
-        "reason": "Prometheus 返回了无法识别的结果",
         "reason_code": "telemetry.upstream_error",
         "reason_params": {
           "source": "Prometheus",
@@ -402,7 +400,6 @@
             "present": false
           }
         ],
-        "reason": "Prometheus 返回了无法识别的结果",
         "reason_code": "telemetry.upstream_error",
         "reason_params": {
           "source": "Prometheus",
@@ -470,7 +467,6 @@
             "present": false
           }
         ],
-        "reason": "Prometheus 返回了无法识别的结果",
         "reason_code": "telemetry.upstream_error",
         "reason_params": {
           "source": "Prometheus",

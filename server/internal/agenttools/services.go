@@ -10,6 +10,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/telemetry"
 )
 
 const serviceOverviewSchema = `{
@@ -43,15 +44,16 @@ type overviewCheck struct {
 
 // overviewComponent is a component as /telemetry/services lists it.
 type overviewComponent struct {
-	Name        string          `json:"name"`
-	Environment string          `json:"environment"`
-	Evidence    []string        `json:"evidence"`
-	Liveness    string          `json:"liveness"`
-	Checks      []overviewCheck `json:"checks"`
-	Reason      string          `json:"reason"`
-	Runtime     string          `json:"runtime"`
-	HostSystem  bool            `json:"host_system"`
-	Places      []struct {
+	Name         string          `json:"name"`
+	Environment  string          `json:"environment"`
+	Evidence     []string        `json:"evidence"`
+	Liveness     string          `json:"liveness"`
+	Checks       []overviewCheck `json:"checks"`
+	ReasonCode   string          `json:"reason_code"`
+	ReasonParams map[string]any  `json:"reason_params"`
+	Runtime      string          `json:"runtime"`
+	HostSystem   bool            `json:"host_system"`
+	Places       []struct {
 		Name string `json:"name"`
 	} `json:"places"`
 	Middleware []struct {
@@ -84,8 +86,8 @@ func newComponentOut(c overviewComponent) componentOut {
 	if len(checks) > maxComponentChecks {
 		checks = checks[:maxComponentChecks]
 	}
-	out := componentOut{Name: c.Name, Liveness: c.Liveness, Reason: c.Reason, Evidence: c.Evidence, Environment: c.Environment,
-		Runtime: c.Runtime, HostSystem: c.HostSystem, Checks: checks}
+	out := componentOut{Name: c.Name, Liveness: c.Liveness, Reason: telemetry.ReasonText(c.ReasonCode, c.ReasonParams),
+		Evidence: c.Evidence, Environment: c.Environment, Runtime: c.Runtime, HostSystem: c.HostSystem, Checks: checks}
 	for i, p := range c.Places {
 		if i == maxComponentPlaces {
 			out.Places = append(out.Places, fmt.Sprintf("等共 %d 处", len(c.Places)))
@@ -125,15 +127,16 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	win.values(q)
 	var resp struct {
 		Items []struct {
-			Name         string   `json:"name"`
-			Namespace    string   `json:"namespace"`
-			Environment  string   `json:"environment"`
-			Status       string   `json:"status"`
-			Reason       string   `json:"reason"`
-			RPS          *float64 `json:"rps"`
-			ErrorRate    *float64 `json:"error_rate"`
-			P99Seconds   *float64 `json:"p99_seconds"`
-			Instances    *int     `json:"instances"`
+			Name         string         `json:"name"`
+			Namespace    string         `json:"namespace"`
+			Environment  string         `json:"environment"`
+			Status       string         `json:"status"`
+			ReasonCode   string         `json:"reason_code"`
+			ReasonParams map[string]any `json:"reason_params"`
+			RPS          *float64       `json:"rps"`
+			ErrorRate    *float64       `json:"error_rate"`
+			P99Seconds   *float64       `json:"p99_seconds"`
+			Instances    *int           `json:"instances"`
 			Dependencies []struct {
 				Name   string `json:"name"`
 				Status string `json:"status"`
@@ -141,7 +144,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		} `json:"items"`
 		Components    []overviewComponent `json:"components"`
 		WindowSeconds int                 `json:"window_seconds"`
-		Warnings      []string            `json:"warnings"`
+		Warnings      []struct {
+			Code   string         `json:"code"`
+			Params map[string]any `json:"params"`
+		} `json:"warnings"`
 	}
 	if err := t.get(ctx, user, "/api/v1/telemetry/services", q, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -173,8 +179,11 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		Warnings      []string       `json:"warnings,omitempty"`
 		Note          string         `json:"note,omitempty"`
 	}{
-		Window: win.out(), RateWindowSec: resp.WindowSeconds, StatusCounts: map[string]int{}, Services: []service{}, Warnings: resp.Warnings,
+		Window: win.out(), RateWindowSec: resp.WindowSeconds, StatusCounts: map[string]int{}, Services: []service{},
 		Components: componentsOut{LivenessCounts: map[string]int{}, Listed: []componentOut{}},
+	}
+	for _, warning := range resp.Warnings {
+		out.Warnings = append(out.Warnings, telemetry.ReasonText(warning.Code, warning.Params))
 	}
 
 	want := strings.TrimSpace(a.Service)
@@ -185,7 +194,8 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			continue
 		}
 		s := service{
-			Name: item.Name, Status: item.Status, Reason: item.Reason, RPS: numberPtr(item.RPS), ErrorRate: numberPtr(item.ErrorRate),
+			Name: item.Name, Status: item.Status, Reason: telemetry.ReasonText(item.ReasonCode, item.ReasonParams),
+			RPS: numberPtr(item.RPS), ErrorRate: numberPtr(item.ErrorRate),
 			P99Seconds: numberPtr(item.P99Seconds), Instances: item.Instances, Namespace: item.Namespace, Environment: item.Environment,
 		}
 		for _, d := range item.Dependencies {
@@ -233,7 +243,7 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			return result(out, summaryNoServices)
 		}
 		return concluded(out, summaryNoServices, noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
-			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", resp.Warnings...))
+			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", out.Warnings...))
 	}
 
 	var summary string
@@ -274,7 +284,7 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	// A component is listed when its liveness failed, or when it is the one asked for.
 	askedComponent := want != "" && out.Total == 0 && len(comps.Listed) == 1
 	componentsFine := len(comps.Listed) == 0 || askedComponent && comps.Listed[0].Liveness == "up"
-	if !t.verdicts.Off && len(resp.Warnings) == 0 && componentsFine {
+	if !t.verdicts.Off && len(out.Warnings) == 0 && componentsFine {
 		healthy, deps := true, 0
 		names := make([]string, 0, len(out.Services))
 		for _, s := range out.Services {

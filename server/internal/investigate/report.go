@@ -37,12 +37,13 @@ type Report struct {
 	RequestedBy string `json:"requested_by"`
 	Status      string `json:"status"`
 	ReasonCode  string `json:"reason_code"`
-	// ReasonParams are the values the console words the reason with; empty unless the run failed on
-	// the model (status, detail, retries, retry_after_s, retry_cap_s).
+	// ReasonParams are the values the console uses to render the reason, including its variant.
 	ReasonParams map[string]any `json:"reason_params"`
 	// Language is what the report was asked to be written in (zh-CN, zh-TW, en); empty for reports from before it was recorded.
-	Language  string `json:"-"`
-	Reason    string `json:"reason"`
+	Language string `json:"-"`
+	// Reason is the server's Chinese wording for logs and evaluation. The console renders
+	// reason_code and reason_params.
+	Reason    string `json:"-"`
 	ModelName string `json:"model_name"`
 	RunID     *int64 `json:"run_id"`
 	RootCause string `json:"root_cause"`
@@ -62,6 +63,7 @@ type Report struct {
 	WindowEnd      *time.Time    `json:"window_end"`
 	Evidence       []Evidence    `json:"evidence"`
 	Gaps           []string      `json:"gaps"`
+	SystemGaps     []Gap         `json:"system_gaps"`
 	TraceResume    []TraceResume `json:"trace_resume"`
 	Actions        []Action      `json:"actions"`
 	ToolCalls      int           `json:"tool_calls"`
@@ -98,7 +100,47 @@ type Report struct {
 	OutputTokens int64 `json:"output_tokens"`
 	// ActionResults are the approval requests the investigation filed (propose_action), newest first,
 	// with what became of them, read live; an action of the report points at one by RequestID.
-	ActionResults []actions.Outcome `json:"action_results,omitempty"`
+	ActionResults []actions.Result `json:"action_results,omitempty"`
+}
+
+// Gap is a gap the platform adds to a report: a code and its params, which the console words;
+// GapText words it in Chinese for whoever reads the report as text (the evaluation's judge).
+type Gap struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+// GapText returns the report wording for a system gap.
+func GapText(g Gap) string {
+	switch g.Code {
+	case "tools_missing":
+		return "有一组工具当时不可用"
+	case "related_incomplete":
+		return "关联告警评估未完成：模型多次没有交代全部同期告警，已保存它的结论，没交代的告警记为判断不了"
+	case "group_unaccounted":
+		return fmt.Sprintf("融合分析不完整：有 %v 个故障组成员调查没有交代，已记为判断不了", g.Params["count"])
+	case "outside_unaccounted":
+		return fmt.Sprintf("%v 条组外同期告警未完成评估", g.Params["count"])
+	case "version_trace":
+		return fmt.Sprintf("版本追溯：已追溯 %v 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯", g.Params["looked"])
+	case "draft_rejected":
+		detail, _ := g.Params["detail"].(string)
+		return "报告草稿未通过校验：" + detail
+	case "late_clues":
+		var clues []string
+		switch values := g.Params["clues"].(type) {
+		case []string:
+			clues = values
+		case []any:
+			for _, value := range values {
+				if clue, ok := value.(string); ok {
+					clues = append(clues, clue)
+				}
+			}
+		}
+		return "调查结束后才收到、没来得及用上的补充线索：" + strings.Join(clues, "；")
+	}
+	return ""
 }
 
 // SteerNote is a clue a person added to an investigation: when, who, and what they said.
@@ -717,18 +759,13 @@ type outcome struct {
 	windowEnd    *time.Time
 	evidence     []Evidence
 	gaps         []string
+	systemGaps   []Gap
 	traceResume  []TraceResume
 	actions      []Action
 	truncated    []string // lists cut to what a report keeps; saveFinished adds the text fields it cuts
 }
 
-const (
-	gapToolsMissing = "有一组工具当时不可用"
-	noSummary       = "（这次调用没有摘要，展开看结果）"
-	// gapDraftRejected leads why the last draft of a report was sent back, kept as a gap of the
-	// report stored in its place.
-	gapDraftRejected = "报告草稿未通过校验："
-)
+const noSummary = "（这次调用没有摘要，展开看结果）"
 
 // Where a finding of a report stored without a submission that passed check comes from.
 const (
@@ -740,7 +777,7 @@ const (
 // root_cause becomes a candidate root cause; in every other case the report shows no root cause.
 func settle(res agent.Result, steps []agent.Step) (out outcome) {
 	defer func() {
-		out.gaps = append(out.gaps, traceGaps(steps)...)
+		out.systemGaps = append(out.systemGaps, traceGaps(steps)...)
 		out.traceResume = traceResumes(steps)
 	}()
 	switch {
@@ -867,7 +904,7 @@ func fromDraft(out *outcome, steps []agent.Step) {
 		if utf8.RuneCountInString(rejection) > 200 {
 			rejection = string([]rune(rejection)[:200])
 		}
-		out.gaps = append(out.gaps, gapDraftRejected+rejection)
+		out.systemGaps = append(out.systemGaps, Gap{Code: "draft_rejected", Params: map[string]any{"detail": rejection}})
 	}
 }
 

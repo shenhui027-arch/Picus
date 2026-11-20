@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { errorText } from '../../lib/api';
 import { formatRecent } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Badge, Button, EmptyState, IconButton, Panel, Spinner, StatusPill, toast, Tooltip, type Tone } from '../../ui';
@@ -60,7 +61,8 @@ export function CapabilitiesPanel() {
 }
 
 function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }) {
-  const { t } = useTranslation('datasources');
+  // telemetry too: a reason is one of its error codes, worded in its namespace.
+  const { t } = useTranslation(['datasources', 'telemetry']);
   const present = object.series.filter(series => series.present);
   const missing = object.series.filter(series => !series.present);
   const bound = caps.hosts.filter(host => host.state === 'bound');
@@ -82,7 +84,7 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
         )}
       </header>
       {/* A probe that failed as a whole says so once, above the cards. */}
-      {object.reason && !caps.error && <p className="text-xs text-bad-text">{object.reason}</p>}
+      {object.reason_code && !caps.error && <p className="text-xs text-bad-text">{errorText(object.reason_code, object.reason_params, t('caps.status.failed'))}</p>}
       {present.length > 0 && (
         <ul className="flex flex-wrap gap-1">
           {present.map(series => (

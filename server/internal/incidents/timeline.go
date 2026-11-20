@@ -3,7 +3,9 @@ package incidents
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
+	"sync"
 )
 
 // The codes of the lines the platform writes on a timeline, with the parameters each carries. The
@@ -28,13 +30,40 @@ const (
 	TimelineGroupAttached = "group_attached"
 )
 
+var builtinTimelineCodes = [...]string{
+	TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
+	TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineClosed,
+	TimelineGroupRemoved, TimelineGroupMoved, TimelineGroupPrimary, TimelineGroupAttached,
+}
+
+var (
+	timelineLinesMu sync.RWMutex
+	timelineLines   = make(map[string]func(params map[string]any) string)
+)
+
+// RegisterTimelineLine registers a code another module writes (Open, ResolveSystem) with its line in
+// Chinese, as Line gives it to the model and a postmortem. Call it from an init function; a code
+// registered twice, or one of this package's, panics.
+func RegisterTimelineLine(code string, line func(params map[string]any) string) {
+	timelineLinesMu.Lock()
+	defer timelineLinesMu.Unlock()
+	if _, exists := timelineLines[code]; exists || slices.Contains(builtinTimelineCodes[:], code) {
+		panic(fmt.Sprintf("timeline code %q already registered", code))
+	}
+	timelineLines[code] = line
+}
+
 // TimelineCodes lists every timeline code, for the check that the console words each one.
 func TimelineCodes() []string {
-	return []string{
-		TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
-		TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineClosed,
-		TimelineGroupRemoved, TimelineGroupMoved, TimelineGroupPrimary, TimelineGroupAttached,
+	timelineLinesMu.RLock()
+	codes := make([]string, len(builtinTimelineCodes), len(builtinTimelineCodes)+len(timelineLines))
+	copy(codes, builtinTimelineCodes[:])
+	for code := range timelineLines {
+		codes = append(codes, code)
 	}
+	timelineLinesMu.RUnlock()
+	slices.Sort(codes[len(builtinTimelineCodes):])
+	return codes
 }
 
 // Line is the entry in Chinese, as the model and a postmortem read it. It is word for word what the
@@ -48,7 +77,7 @@ func (e TimelineEntry) Line() string {
 		}
 		return line
 	}
-	alert := paramText(e.Params["alert"])
+	alert := ParamText(e.Params["alert"])
 	switch e.Code {
 	case TimelineCreated:
 		return "事件创建"
@@ -65,7 +94,7 @@ func (e TimelineEntry) Line() string {
 	case TimelineAcknowledged:
 		return note("认领了事件")
 	case TimelineTakenOver:
-		if previous := paramText(e.Params["previous"]); previous != "" {
+		if previous := ParamText(e.Params["previous"]); previous != "" {
 			return note("从 " + previous + " 接手了事件")
 		}
 		return note("接手了事件")
@@ -74,19 +103,25 @@ func (e TimelineEntry) Line() string {
 	case TimelineClosed:
 		return note("关闭了事件")
 	case TimelineGroupRemoved:
-		return "把事件移出故障组 #" + paramText(e.Params["group"])
+		return "把事件移出故障组 #" + ParamText(e.Params["group"])
 	case TimelineGroupMoved:
-		return "把事件并入故障组 #" + paramText(e.Params["group"])
+		return "把事件并入故障组 #" + ParamText(e.Params["group"])
 	case TimelineGroupPrimary:
-		return "把事件指定为故障组 #" + paramText(e.Params["group"]) + " 的主事件"
+		return "把事件指定为故障组 #" + ParamText(e.Params["group"]) + " 的主事件"
 	case TimelineGroupAttached:
-		return "调查报告 #" + paramText(e.Params["report"]) + " 判断它与故障组 #" + paramText(e.Params["group"]) + " 相关，已并入（可移出）"
+		return "调查报告 #" + ParamText(e.Params["report"]) + " 判断它与故障组 #" + ParamText(e.Params["group"]) + " 相关，已并入（可移出）"
+	}
+	timelineLinesMu.RLock()
+	line, found := timelineLines[e.Code]
+	timelineLinesMu.RUnlock()
+	if found {
+		return line(e.Params)
 	}
 	return text
 }
 
-// paramText is a parameter as text: params read back from the database hold numbers as float64.
-func paramText(v any) string {
+// ParamText is a parameter as text: params read back from the database hold numbers as float64.
+func ParamText(v any) string {
 	switch v := v.(type) {
 	case nil:
 		return ""

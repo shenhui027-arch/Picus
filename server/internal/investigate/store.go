@@ -60,7 +60,7 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 // attempts are added up from their runs. The table is named in full, so the columns can follow the
 // RETURNING of an INSERT or UPDATE too.
 const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
-	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, actions,
+	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, system_gaps, actions,
 	tool_calls + (SELECT COALESCE(sum(ar.tool_calls), 0)::int FROM agent_runs ar WHERE ar.id = ANY(investigation_reports.earlier_runs)),
 	duration_ms + (SELECT COALESCE(sum(extract(epoch FROM COALESCE(ar.ended_at,
 	                   (SELECT max(s.started_at + s.duration_ms * interval '1 millisecond') FROM agent_steps s WHERE s.run_id = ar.id),
@@ -73,9 +73,9 @@ const reportColumns = `id, incident_id, trigger, requested_by, status, reason_co
 
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
-	var ruledOut, evidence, gaps, actions, traceResume, truncated, reasonParams, steerNotes []byte
+	var ruledOut, evidence, gaps, systemGaps, actions, traceResume, truncated, reasonParams, steerNotes []byte
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
-		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
+		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &systemGaps, &actions, &r.ToolCalls, &r.DurationMS,
 		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt,
 		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.Agreement, &r.TopObject, &r.NoFault, &r.InputTokens, &r.OutputTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -87,7 +87,7 @@ func scanReport(row pgx.Row) (Report, error) {
 	for _, part := range []struct {
 		raw  []byte
 		into any
-	}{{ruledOut, &r.RuledOut}, {evidence, &r.Evidence}, {gaps, &r.Gaps}, {actions, &r.Actions}, {traceResume, &r.TraceResume}, {truncated, &r.TruncatedFields}, {reasonParams, &r.ReasonParams}, {steerNotes, &r.SteerNotes}} {
+	}{{ruledOut, &r.RuledOut}, {evidence, &r.Evidence}, {gaps, &r.Gaps}, {systemGaps, &r.SystemGaps}, {actions, &r.Actions}, {traceResume, &r.TraceResume}, {truncated, &r.TruncatedFields}, {reasonParams, &r.ReasonParams}, {steerNotes, &r.SteerNotes}} {
 		if err := json.Unmarshal(part.raw, part.into); err != nil {
 			return r, fmt.Errorf("decode report %d: %w", r.ID, err)
 		}
@@ -148,6 +148,7 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 	truncated := append(slices.Clone(f.truncated), clipFields(&f.outcome)...)
 	evidence, _ := json.Marshal(orEmpty(f.evidence))
 	gaps, _ := json.Marshal(orEmpty(f.gaps))
+	systemGaps, _ := json.Marshal(orEmpty(f.systemGaps))
 	actions, _ := json.Marshal(orEmpty(f.actions))
 	ruledOut, _ := json.Marshal(orEmpty(f.ruledOut))
 	traceResume, _ := json.Marshal(orEmpty(f.traceResume))
@@ -161,12 +162,13 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 		    SET status = $2, reason_code = $3, reason = $4, model_name = $5, run_id = COALESCE($6, run_id),
 		        root_cause = $7, object = $8, window_start = $9, window_end = $10,
 		        evidence = $11, gaps = $12, actions = $13, tool_calls = $14, duration_ms = $15,
-		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20, reason_params = $21, rca_agreement = $22, rca_top_object = $23, no_fault = $24, finished_at = now()
+		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20, reason_params = $21, rca_agreement = $22, rca_top_object = $23, no_fault = $24,
+		        system_gaps = $25, finished_at = now()
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,
 		f.rootCause, f.object, f.windowStart, f.windowEnd,
 		string(evidence), string(gaps), string(actions), f.toolCalls, f.durationMS,
-		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject, f.noFault)
+		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject, f.noFault, string(systemGaps))
 	if err != nil {
 		return fmt.Errorf("save investigation report %d: %w", id, err)
 	}

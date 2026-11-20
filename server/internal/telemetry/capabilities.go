@@ -51,7 +51,6 @@ type ObjectCaps struct {
 	Schema       string            `json:"schema,omitempty"`
 	Series       []SeriesCaps      `json:"series"`
 	Labels       map[string]string `json:"labels,omitempty"` // observed label name by role
-	Reason       string            `json:"reason,omitempty"`
 	ReasonCode   string            `json:"reason_code,omitempty"`
 	ReasonParams map[string]any    `json:"reason_params,omitempty"`
 }
@@ -143,36 +142,26 @@ func (m *Module) StartCapabilityProbe(ctx context.Context) {
 	}
 }
 
-// capabilityProblem keeps upstream response text in diagnostics and returns the probe's public error.
-func (m *Module) capabilityProblem(err error) (code, message string, params map[string]any) {
-	_, code, message, params = m.classify(prometheusSource, err)
+// capabilityProblem keeps upstream response text in diagnostics and returns the probe's public code and parameters.
+func (m *Module) capabilityProblem(err error) (code string, params map[string]any) {
+	_, code, _, params = m.classify(prometheusSource, err)
 	var user *userError
 	if !errors.As(err, &user) {
 		m.log.Warn("telemetry capability probe failed", "source", prometheusSource.name, "error", err)
 	}
 	switch code {
-	case "telemetry.prometheus_not_configured":
-		return code, "没有配置 Prometheus 的地址", nil
-	case "telemetry.query_timeout":
-		return code, "Prometheus 查询超时", params
-	case "telemetry.source_unreachable":
-		return code, "连不上 Prometheus", params
-	case "telemetry.query_invalid":
-		return code, "探测查询被拒绝", nil
-	case "telemetry.query_rejected":
-		return code, "探测查询被拒绝", map[string]any{"source": params["source"]}
+	case "telemetry.prometheus_not_configured", "telemetry.query_invalid":
+		return code, nil
+	case "telemetry.query_rejected", "telemetry.bad_response":
+		return code, map[string]any{"source": params["source"]}
 	case "telemetry.upstream_error":
 		params = map[string]any{"source": params["source"], "upstream_status": params["upstream_status"]}
 		switch params["upstream_status"] {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return "telemetry.capabilities_auth_rejected", "Prometheus 或 Grafana 拒绝了认证", params
+			return "telemetry.capabilities_auth_rejected", params
 		}
-		return code, "Prometheus 返回了无法识别的结果", params
-	case "telemetry.bad_response":
-		return code, "Prometheus 返回了无法识别的结果", map[string]any{"source": params["source"]}
-	default:
-		return code, message, params
 	}
+	return code, params
 }
 
 func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
@@ -233,7 +222,8 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		}
 	}
 	if err != nil {
-		out.ErrorCode, out.Error, out.ErrorParams = m.capabilityProblem(err)
+		out.ErrorCode, out.ErrorParams = m.capabilityProblem(err)
+		out.Error = CapabilityText(out.ErrorCode, out.ErrorParams)
 	}
 
 	var observed map[string]*seriesObservation
@@ -246,9 +236,9 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	for _, kind := range objectKinds {
 		obj, reason := directory.deriveObjectCaps(kind, observed, err != nil, inventoryErrors)
 		if err != nil {
-			obj.ReasonCode, obj.Reason, obj.ReasonParams = out.ErrorCode, out.Error, out.ErrorParams
+			obj.ReasonCode, obj.ReasonParams = out.ErrorCode, out.ErrorParams
 		} else if reason != nil {
-			obj.ReasonCode, obj.Reason, obj.ReasonParams = m.capabilityProblem(reason)
+			obj.ReasonCode, obj.ReasonParams = m.capabilityProblem(reason)
 		}
 		out.Objects = append(out.Objects, obj)
 	}
@@ -260,21 +250,22 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		if latest := state.last.Load(); latest != nil && latest.key == currentKey {
 			return latest.caps, complete
 		}
-		return Capabilities{
-			Source: current.Label, Error: "探测期间指标数据源已切换，请重试",
+		out = Capabilities{
+			Source:    current.Label,
 			ErrorCode: "telemetry.capabilities_source_changed",
 			Objects:   []ObjectCaps{}, Hosts: []HostBinding{},
-		}, complete
+		}
+		out.Error = CapabilityText(out.ErrorCode, out.ErrorParams)
+		return out, complete
 	}
 	if !complete {
 		if sameSource {
 			out = last.caps
 		}
-		out.Error = "本次探测超时"
 		out.ErrorCode = "telemetry.capabilities_probe_timeout"
 		out.ErrorParams = map[string]any{"cached": sameSource}
+		out.Error = CapabilityText(out.ErrorCode, out.ErrorParams)
 		if sameSource {
-			out.Error += "，显示的是上一次的结果"
 			return out, false
 		}
 	}

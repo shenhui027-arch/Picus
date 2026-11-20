@@ -271,7 +271,8 @@ func (m *Module) syncIncident(ctx context.Context, tx pgx.Tx, d devices.Device, 
 				"source": "host_security", "host": d.Name, "device_id": deviceID,
 				"host_security_rule": rule.ID, "host_security_category": rule.Category, "host_security_level": highest,
 			},
-			TimelineText: fmt.Sprintf("主机安全：%s，%d 条隐患：%s", rule.Title, len(fresh), fresh[0].itemKey),
+			TimelineCode:   TimelineHostSecurityFound,
+			TimelineParams: map[string]any{"rule": rule.Title, "count": len(fresh), "item": fresh[0].itemKey},
 		}
 		// Join the incident this host and rule have going, whichever key it was opened under.
 		if err := tx.QueryRow(ctx, `SELECT i.group_key FROM host_security_findings f JOIN incidents i ON i.id = f.incident_id
@@ -310,7 +311,7 @@ func (m *Module) syncIncident(ctx context.Context, tx pgx.Tx, d devices.Device, 
 		return err
 	}
 	for _, id := range ids {
-		if err := m.incs.ResolveSystem(ctx, tx, id, "主机安全隐患已修复、确认或忽略，事件自动恢复", quiet); err != nil {
+		if err := m.incs.ResolveSystem(ctx, tx, id, TimelineHostSecurityResolved, nil, quiet); err != nil {
 			return err
 		}
 	}

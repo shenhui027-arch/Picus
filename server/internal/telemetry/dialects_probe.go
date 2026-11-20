@@ -278,7 +278,7 @@ func (d *dialectCatalog) deriveObjectCaps(kind string, observed map[string]*seri
 	var schemas []string
 	seen := make(map[string]bool)
 	var reason error
-	var borrowFailure *Reason
+	var borrowFailure string
 	for _, metric := range d.ordered {
 		name, schema := metric.series.Name, metric.owner.Dialect
 		observation := observed[name]
@@ -294,8 +294,8 @@ func (d *dialectCatalog) deriveObjectCaps(kind string, observed map[string]*seri
 						continue
 					}
 					if observation.err != nil {
-						if borrowFailure == nil {
-							borrowFailure = &borrow.Unknown
+						if borrowFailure == "" {
+							borrowFailure = borrow.Unknown
 						}
 					} else if slices.Contains(observation.labels, borrow.RequireLabel) {
 						inUse[owner] = true
@@ -347,8 +347,8 @@ func (d *dialectCatalog) deriveObjectCaps(kind string, observed map[string]*seri
 	if kind == ObjectHost && reason == nil && len(inventoryErrors) > 0 {
 		reason = inventoryErrors[0]
 	}
-	if obj.Status == "absent" && borrowFailure != nil {
-		obj.Status, obj.ReasonCode, obj.Reason = "failed", borrowFailure.Code, borrowFailure.Message
+	if obj.Status == "absent" && borrowFailure != "" {
+		obj.Status, obj.ReasonCode = "failed", borrowFailure
 		reason = nil
 	}
 	return obj, reason

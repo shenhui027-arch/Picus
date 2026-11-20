@@ -220,7 +220,6 @@
             "present": false
           }
         ],
-        "reason": "Prometheus 返回了无法识别的结果",
         "reason_code": "telemetry.upstream_error",
         "reason_params": {
           "source": "Prometheus",
@@ -345,7 +344,6 @@
             "present": false
           }
         ],
-        "reason": "Prometheus 返回了无法识别的结果",
         "reason_code": "telemetry.upstream_error",
         "reason_params": {
           "source": "Prometheus",
@@ -406,7 +404,6 @@
             "present": false
           }
         ],
-        "reason": "标签查询失败，无法判断是否有 Pod 维度",
         "reason_code": "telemetry.capabilities_pod_labels_unavailable"
       },
       {
@@ -471,7 +468,6 @@
             "present": false
           }
         ],
-        "reason": "Prometheus 返回了无法识别的结果",
         "reason_code": "telemetry.upstream_error",
         "reason_params": {
           "source": "Prometheus",

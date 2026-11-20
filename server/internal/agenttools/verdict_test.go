@@ -343,7 +343,7 @@ func TestServiceOverviewConcludesWhenAllOK(t *testing.T) {
 		!strings.Contains(quiet.Conclusion, "当前状态（最近 300 秒统计，截至 2026-11-13 10:00:00 +08:00）") || !strings.Contains(quiet.Conclusion, "只反映当前状态") {
 		t.Errorf("all ok: %q", quiet.Conclusion)
 	}
-	for name, body := range map[string]string{"degraded": services("degraded", "[]"), "idle": services("idle", "[]"), "warned": services("ok", `["Tempo 指标生成器没有写入"]`)} {
+	for name, body := range map[string]string{"degraded": services("degraded", "[]"), "idle": services("idle", "[]"), "warned": services("ok", `[{"code":"no_trace_metrics"}]`)} {
 		res, _ := mustRun(t, newFake(map[string]reply{servicesAPI: ok(body)}), "get_service_overview", `{}`)
 		if res.Conclusion != "" {
 			t.Errorf("%s: concluded %q", name, res.Conclusion)

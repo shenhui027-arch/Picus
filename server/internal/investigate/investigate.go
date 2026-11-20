@@ -286,9 +286,10 @@ func (m *Module) recoverOrphans(ctx context.Context) error {
 		truncated := append(out.truncated, clipFields(&out)...)
 		evidence, _ := json.Marshal(orEmpty(out.evidence))
 		gaps, _ := json.Marshal(orEmpty(out.gaps))
+		systemGaps, _ := json.Marshal(orEmpty(out.systemGaps))
 		truncatedFields, _ := json.Marshal(orEmpty(truncated))
-		if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET evidence = $2, gaps = $3, truncated_fields = $4 WHERE id = $1`,
-			r.ID, string(evidence), string(gaps), string(truncatedFields)); err != nil {
+		if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET evidence = $2, gaps = $3, system_gaps = $4, truncated_fields = $5 WHERE id = $1`,
+			r.ID, string(evidence), string(gaps), string(systemGaps), string(truncatedFields)); err != nil {
 			return fmt.Errorf("keep evidence of interrupted investigation %d: %w", r.ID, err)
 		}
 	}
@@ -342,9 +343,6 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 		ended := over(detail)
 		if status == http.StatusOK && (ended || superseded(ctx, m.pool, report, detail, m.log)) {
 			reason, code := "事件已恢复或已关闭，没有调查。需要时可以点「重新分析」", "incident_over"
-			if detail.Group != nil && detail.Group.MemberCount > 1 {
-				reason = "故障组内的事件已全部恢复或关闭，没有调查。需要时可以点「重新分析」"
-			}
 			var triggerID *int64
 			if !ended {
 				reason, code = "两个故障组合并了，由同组更早排队的调查覆盖", "merged"
@@ -356,10 +354,15 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 					triggerID = &gm.ID
 				}
 			}
+			params := "{}"
+			if code == "incident_over" && detail.Group != nil && detail.Group.MemberCount > 1 {
+				reason = "故障组内的事件已全部恢复或关闭，没有调查。需要时可以点「重新分析」"
+				params = `{"variant":"group"}`
+			}
 			if _, err := m.pool.Exec(ctx,
 				`UPDATE investigation_reports SET status = 'skipped', reason_code = $2, reason = $3, finished_at = now(),
-				                                 incident_id = COALESCE($4, incident_id)
-				 WHERE id = $1 AND status = 'queued'`, reportID, code, reason, triggerID); err != nil {
+				                                 incident_id = COALESCE($4, incident_id), reason_params = reason_params || $5::jsonb
+				 WHERE id = $1 AND status = 'queued'`, reportID, code, reason, triggerID, params); err != nil {
 				m.release()
 				return err
 			}
@@ -597,7 +600,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 					for i, n := range clues {
 						said[i] = n.String()
 					}
-					out.gaps = append(slices.Clone(f.gaps), "调查结束后才收到、没来得及用上的补充线索："+strings.Join(said, "；"))
+					out.systemGaps = append(slices.Clone(f.systemGaps), Gap{Code: "late_clues", Params: map[string]any{"clues": said}})
 				}
 				if err := saveFinished(saveCtx, tx, reportID, out); err != nil {
 					return err
@@ -627,8 +630,11 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 		m.log.Error("record investigation outcome", "report", reportID, "error", err)
 	}()
+	failWithParams := func(code, reason string, params map[string]any) {
+		f.outcome = outcome{status: StatusFailed, reasonCode: code, reason: reason, reasonParams: params}
+	}
 	fail := func(code, reason string) {
-		f.outcome = outcome{status: StatusFailed, reasonCode: code, reason: reason}
+		failWithParams(code, reason, nil)
 	}
 
 	detail, status, err := m.readIncident(ctx, investigator, incidentID)
@@ -637,7 +643,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			m.log.Error("read incident for investigation", "incident", incidentID, "error", err)
 		}
 		if status == http.StatusNotFound {
-			fail("incident_unreadable", "事件已不存在，没有调查")
+			failWithParams("incident_unreadable", "事件已不存在，没有调查", map[string]any{"variant": "gone"})
 		} else {
 			fail("incident_unreadable", "读不到事件详情，没有调查。可以稍后重新分析")
 		}
@@ -787,7 +793,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		f.outcome = settle(res, steps)
 		finalForSeen := res.Final
 		if suggestOnly {
-			f.gaps = append(f.gaps, "关联告警评估未完成：模型多次没有交代全部同期告警，已保存它的结论，没交代的告警记为判断不了")
+			f.systemGaps = append(f.systemGaps, Gap{Code: "related_incomplete"})
 			finalForSeen = nil
 		}
 		seen := seenMembers(detail, steps, run, finalForSeen)
@@ -796,10 +802,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			unaccounted, unaccountedOutside, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
 			cancel()
 			if unaccounted > 0 && !suggestOnly {
-				f.gaps = append(f.gaps, fmt.Sprintf("融合分析不完整：有 %d 个故障组成员调查没有交代，已记为判断不了", unaccounted))
+				f.systemGaps = append(f.systemGaps, Gap{Code: "group_unaccounted", Params: map[string]any{"count": unaccounted}})
 			}
 			if unaccountedOutside > 0 {
-				f.gaps = append(f.gaps, fmt.Sprintf("%d 条组外同期告警未完成评估", unaccountedOutside))
+				f.systemGaps = append(f.systemGaps, Gap{Code: "outside_unaccounted", Params: map[string]any{"count": unaccountedOutside}})
 			}
 			if len(written) > 0 {
 				seen = append(seen, written...)
@@ -810,7 +816,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seen)
 	}
 	if len(problems) > 0 {
-		f.gaps = append([]string{gapToolsMissing}, f.gaps...)
+		f.systemGaps = append([]Gap{{Code: "tools_missing"}}, f.systemGaps...)
 	}
 	runID := res.RunID
 	f.runID, f.toolCalls, f.durationMS = &runID, res.ToolCalls, res.Duration.Milliseconds()
@@ -869,14 +875,14 @@ func (m *Module) readIncident(ctx context.Context, user auth.User, id int64) (in
 // traceGaps records, whatever the model wrote, each version trace that stopped at a batch's end: an
 // investigation has no one to confirm going on. The step's summary says so (the tool that writes it
 // reads it back: agenttools.TraceStoppedAtBatch).
-func traceGaps(steps []agent.Step) []string {
-	var gaps []string
+func traceGaps(steps []agent.Step) []Gap {
+	var gaps []Gap
 	for _, step := range steps {
 		if step.Name != "trace_versions" {
 			continue
 		}
 		if looked, ok := agenttools.TraceStoppedAtBatch(step.Summary); ok {
-			gaps = append(gaps, fmt.Sprintf("版本追溯：已追溯 %d 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯", looked))
+			gaps = append(gaps, Gap{Code: "version_trace", Params: map[string]any{"looked": looked}})
 		}
 	}
 	return gaps

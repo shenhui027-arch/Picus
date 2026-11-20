@@ -213,6 +213,7 @@ type relatedEntry struct {
 	Category    string   `json:"category"` // the key of an outside category of the latest view (categoryView.Key)
 	Relation    string   `json:"relation"`
 	Reason      string   `json:"reason"`
+	ReasonCode  string   `json:"-"` // set by the platform for a missing judgment
 	Refs        []string `json:"refs"`
 	Item        int      `json:"-"` // the submitted entry's position, starting at one
 	Batch       bool     `json:"-"` // expanded from incident_ids or category
@@ -881,6 +882,7 @@ type Judgment struct {
 	InGroup    bool     `json:"in_group"` // was a member of the group when judged
 	Relation   string   `json:"relation"`
 	Reason     string   `json:"reason"`
+	ReasonCode string   `json:"reason_code,omitempty"`
 	Refs       []string `json:"refs"`
 	// Effect is what the platform did: attached (put into the group), suggest_remove (a person is
 	// asked to take it out), suggest_attach (judged related but in another fault; a person decides), or "".
@@ -892,8 +894,6 @@ type Judgment struct {
 	// Incident is the incident as it is now, for the console; empty when it is gone.
 	Incident *incidents.Incident `json:"incident,omitempty"`
 }
-
-const relatedNotAssessed = "本次调查未完成此项关系评估"
 
 // saveRelated stores the submitted judgments, limiting group changes to suggestions when suggestOnly is set.
 // In that case written lists the incidents whose submitted judgments were inserted.
@@ -933,19 +933,19 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		seen[e.IncidentID] = true
 		valid = append(valid, e)
 	}
-	missingMemberReason := "调查没有交代这个成员"
+	missingMemberReasonCode := "not_accounted"
 	if suggestOnly {
-		missingMemberReason = relatedNotAssessed
+		missingMemberReasonCode = "not_assessed"
 	}
 	for id := range inGroup {
 		if id != view.Investigated && !seen[id] {
-			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: missingMemberReason})
+			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, ReasonCode: missingMemberReasonCode})
 			unaccounted++
 		}
 	}
 	for id := range run.shownOutside() {
 		if id != view.Investigated && !seen[id] {
-			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, Reason: relatedNotAssessed})
+			valid = append(valid, relatedEntry{IncidentID: id, Relation: RelationUnknown, ReasonCode: "not_assessed"})
 			unaccountedOutside++
 		}
 	}
@@ -978,10 +978,10 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 									return err
 								}
 							}
-							if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, refs, effect, source_group)
-								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (report_id, incident_id) DO NOTHING`,
+							if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, reason_code, refs, effect, source_group)
+								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (report_id, incident_id) DO NOTHING`,
 								reportID, incidentID, view.GroupID, inGroup[incidentID],
-								e.Relation, reason, string(refs), effect, sourceGroup); err != nil {
+								e.Relation, reason, e.ReasonCode, string(refs), effect, sourceGroup); err != nil {
 								return fmt.Errorf("save related judgment: %w", err)
 							}
 							if attached {
@@ -1002,10 +1002,10 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 				}
 			}
 		}
-		tag, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, refs, effect, source_group)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (report_id, incident_id) DO NOTHING`,
+		tag, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, reason_code, refs, effect, source_group)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (report_id, incident_id) DO NOTHING`,
 			reportID, incidentID, view.GroupID, inGroup[incidentID],
-			e.Relation, reason, string(refs), effect, sourceGroup)
+			e.Relation, reason, e.ReasonCode, string(refs), effect, sourceGroup)
 		if err != nil {
 			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "error", err)
 		} else if suggestOnly && tag.RowsAffected() > 0 && seen[incidentID] {
@@ -1015,13 +1015,13 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 	return unaccounted, unaccountedOutside, written
 }
 
-const judgmentColumns = `report_id, incident_id, group_id, in_group, relation, reason, refs, effect, decision, decided_by_name, decided_at, created_at`
+const judgmentColumns = `report_id, incident_id, group_id, in_group, relation, reason, reason_code, refs, effect, decision, decided_by_name, decided_at, created_at`
 
 func scanJudgments(rows pgx.Rows) ([]Judgment, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Judgment, error) {
 		var j Judgment
 		var refs []byte
-		err := row.Scan(&j.ReportID, &j.IncidentID, &j.GroupID, &j.InGroup, &j.Relation, &j.Reason, &refs, &j.Effect, &j.Decision, &j.DecidedByName, &j.DecidedAt, &j.CreatedAt)
+		err := row.Scan(&j.ReportID, &j.IncidentID, &j.GroupID, &j.InGroup, &j.Relation, &j.Reason, &j.ReasonCode, &refs, &j.Effect, &j.Decision, &j.DecidedByName, &j.DecidedAt, &j.CreatedAt)
 		if err == nil {
 			err = json.Unmarshal(refs, &j.Refs)
 		}

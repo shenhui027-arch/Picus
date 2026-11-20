@@ -62,13 +62,8 @@ type Borrow struct {
 	Series []string `yaml:"series"` // 被借用的规范指标名
 	// RequireLabel：被借序列带这个标签才算进本对象。
 	RequireLabel string `yaml:"require_label"`
-	// Unknown：被借序列的标签查询失败、对象又因此判不出来时的原因。
-	Unknown Reason `yaml:"unknown"`
-}
-
-type Reason struct {
-	Code    string `yaml:"code"`
-	Message string `yaml:"message"`
+	// Unknown：被借序列的标签查询失败、对象又因此判不出来时的原因代码。
+	Unknown string `yaml:"unknown"`
 }
 
 type AvailableWhen struct {

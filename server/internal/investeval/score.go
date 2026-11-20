@@ -160,13 +160,17 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 		sc.Object = strings.TrimSpace(r.Object)
 	}
 	why := func(text string) { sc.Reasons = append(sc.Reasons, text) }
+	failureReason := r.Reason
+	if failureReason == "" {
+		failureReason = r.ReasonCode
+	}
 
 	switch t.Expect {
 	case ExpectRootCause:
 		switch sc.Conclusion {
 		case "failed":
 			sc.Verdict = VerdictMiss
-			why("调查没有完成：" + firstLine(r.Reason, 200))
+			why("调查没有完成：" + firstLine(failureReason, 200))
 		case "inconclusive":
 			sc.Verdict = VerdictMiss
 			why("有明确根因的场景给了 inconclusive")
@@ -195,7 +199,7 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 			sc.Verdict, sc.Points = VerdictCorrectNone, 1
 		default:
 			sc.Verdict = VerdictMiss
-			why("调查没有完成：" + firstLine(r.Reason, 200))
+			why("调查没有完成：" + firstLine(failureReason, 200))
 		}
 	default: // only what is wrong is known
 		if sc.Conclusion == "root_cause" {

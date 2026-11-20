@@ -512,22 +512,22 @@ func TestUnsubmittedReportUsesTheLastDraft(t *testing.T) {
 	if out.status != StatusInconclusive || out.reasonCode != agent.StopMaxDuration || out.rootCause != "" || out.object != "" || out.candidate != "" {
 		t.Fatalf("report = %+v", out)
 	}
-	if len(out.gaps) != 2 || out.gaps[0] != "缺少内存曲线" || !strings.HasPrefix(out.gaps[1], gapDraftRejected+"依据引用的 \"E9\"") ||
-		utf8.RuneCountInString(strings.TrimPrefix(out.gaps[1], gapDraftRejected)) != 200 {
-		t.Fatalf("gaps = %q", out.gaps)
+	if gaps := gapLines(out.gaps, out.systemGaps); len(out.gaps) != 1 || len(gaps) != 2 || gaps[0] != "缺少内存曲线" || !strings.HasPrefix(gaps[1], "报告草稿未通过校验：依据引用的 \"E9\"") ||
+		utf8.RuneCountInString(strings.TrimPrefix(gaps[1], "报告草稿未通过校验：")) != 200 {
+		t.Fatalf("gaps = %q", gaps)
 	}
 
 	// A draft cut off at the output limit is kept as text, not JSON: there is no draft, only why.
 	cutOff := append(slices.Clone(runSteps), agent.Step{ID: 17, Kind: agent.StepTool, Name: submitName, Status: agent.StepError,
 		Error: "输出被截断，未执行", Arguments: json.RawMessage(`"{\"conclusion\":\"root_cause\",\"evidence\":[{\"ref\":\"E1\""`)})
 	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, cutOff)
-	if !slices.Equal(refs(out.evidence), []string{"E1", "E2"}) || !slices.Equal(out.gaps, []string{gapDraftRejected + "输出被截断，未执行"}) {
-		t.Fatalf("cut-off draft: evidence %+v gaps %q", out.evidence, out.gaps)
+	if !slices.Equal(refs(out.evidence), []string{"E1", "E2"}) || !slices.Equal(gapLines(out.gaps, out.systemGaps), []string{"报告草稿未通过校验：输出被截断，未执行"}) {
+		t.Fatalf("cut-off draft: evidence %+v gaps %q %+v", out.evidence, out.gaps, out.systemGaps)
 	}
 
 	// No draft at all: the evidence of the run, and no gap about a draft.
 	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopNoFinalAnswer}, runSteps)
-	if !slices.Equal(refs(out.evidence), []string{"E1", "E2"}) || len(out.gaps) != 0 {
+	if !slices.Equal(refs(out.evidence), []string{"E1", "E2"}) || len(out.gaps)+len(out.systemGaps) != 0 {
 		t.Fatalf("no draft: %+v", out)
 	}
 }
@@ -543,7 +543,7 @@ func TestFallbackLooksPastACutOffDraft(t *testing.T) {
 	)
 	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, steps)
 	if !slices.Equal(refs(out.evidence), []string{"E2", "E1"}) || out.evidence[0].Origin != originDraft || out.evidence[1].Origin != originPlatform ||
-		!slices.Equal(out.gaps, []string{"缺少内存曲线", gapDraftRejected + "依据引用不对"}) {
+		!slices.Equal(gapLines(out.gaps, out.systemGaps), []string{"缺少内存曲线", "报告草稿未通过校验：依据引用不对"}) {
 		t.Fatalf("evidence %+v gaps %q", out.evidence, out.gaps)
 	}
 }
@@ -563,7 +563,7 @@ func TestFailedRunKeepsTheDraft(t *testing.T) {
 		out := settle(c.res, steps)
 		if out.status != StatusFailed || out.reasonCode != c.code || !strings.Contains(out.reason, c.reason) || out.rootCause != "" ||
 			!slices.Equal(refs(out.evidence), []string{"E2", "E1"}) || out.evidence[0].Origin != originDraft ||
-			!slices.Equal(out.gaps, []string{"缺少内存曲线", gapDraftRejected + "依据引用不对"}) {
+			!slices.Equal(gapLines(out.gaps, out.systemGaps), []string{"缺少内存曲线", "报告草稿未通过校验：依据引用不对"}) {
 			t.Fatalf("%s: %+v", c.code, out)
 		}
 	}
@@ -597,8 +597,8 @@ func TestFallbackReportSaysWhatItCut(t *testing.T) {
 			platform++
 		}
 	}
-	if draft != maxEvidence || platform != maxCollected || !slices.Equal(out.truncated, []string{"evidence", "gaps"}) || len(out.gaps) != maxGaps+1 {
-		t.Fatalf("%d from the draft, %d listed, truncated %q, %d gaps", draft, platform, out.truncated, len(out.gaps))
+	if draft != maxEvidence || platform != maxCollected || !slices.Equal(out.truncated, []string{"evidence", "gaps"}) || len(out.gaps) != maxGaps || len(out.systemGaps) != 1 {
+		t.Fatalf("%d from the draft, %d listed, truncated %q, %d gaps, %d of the platform", draft, platform, out.truncated, len(out.gaps), len(out.systemGaps))
 	}
 
 	// Only the platform's list past its bound: still said.

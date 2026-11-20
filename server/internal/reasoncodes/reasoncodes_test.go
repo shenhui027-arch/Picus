@@ -7,9 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"picus/internal/incidents"
+	"picus/internal/investigate"
+	"picus/internal/telemetry"
+
+	// Modules that register lines of their own on the incident timeline.
+	_ "picus/internal/hostsec"
+	_ "picus/internal/inspections"
+	_ "picus/internal/restarts"
 )
 
 var update = flag.Bool("update", false, "rewrite web/src/locales/reason-codes.json")
@@ -22,10 +30,28 @@ const generatedNote = "生成文件，勿手改：由 server/internal/reasoncode
 // codes is namespace -> key prefix -> codes: each code needs a text at "<prefix>.<code>" (or its
 // plural forms) in web/src/locales/<language>/<namespace>.json.
 func codes() map[string]map[string][]string {
+	report := investigate.ReasonCodes()
+	services, _, warnings := telemetry.ReasonCodes() // components' reasons are not shown on a page
+	var capabilities []string
+	for _, code := range telemetry.CapabilityCodes() {
+		capabilities = append(capabilities, strings.TrimPrefix(code, "telemetry.")) // worded as telemetry's errors
+	}
 	return map[string]map[string][]string{
 		"incidents": {
 			"group.reason":         incidents.ReasonCodes(),
 			"detail.timeline.code": incidents.TimelineCodes(),
+		},
+		"investigate": {
+			"reason.skipped":      report[investigate.StatusSkipped],
+			"reason.failed":       report[investigate.StatusFailed],
+			"reason.inconclusive": report[investigate.StatusInconclusive],
+			"systemGaps":          investigate.GapCodes(),
+			"related.reasonCode":  investigate.JudgmentReasonCodes(),
+		},
+		"telemetry": {
+			"services.reasons":  services,
+			"services.warnings": warnings,
+			"errors":            capabilities,
 		},
 	}
 }

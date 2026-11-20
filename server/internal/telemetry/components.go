@@ -52,7 +52,6 @@ type componentItem struct {
 	// Liveness is "up", "partial", "down" or "unknown"; Checks is the evidence behind it.
 	Liveness     string          `json:"liveness"`
 	Checks       []livenessCheck `json:"checks"`
-	Reason       string          `json:"reason"`
 	ReasonCode   string          `json:"reason_code,omitempty"`
 	ReasonParams map[string]any  `json:"reason_params,omitempty"`
 	// Runtime is "pod", "container", "host" or "" (not known), from its log streams.
@@ -70,7 +69,7 @@ type componentItem struct {
 }
 
 func (c *componentItem) because(reason cause) {
-	c.Reason, c.ReasonCode, c.ReasonParams = reason.text, reason.code, reason.params
+	c.ReasonCode, c.ReasonParams = reason.Code, reason.Params
 }
 
 func (c *componentItem) has(evidence string) bool {
@@ -326,9 +325,9 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 	}
 	sort.Strings(jobs)
 	reasons := map[string]cause{
-		"up":      {text: "只有存活检查：存活", code: "liveness_up"},
-		"partial": {text: "只有存活检查：部分异常", code: "liveness_partial"},
-		"down":    {text: "只有存活检查：抓取失败", code: "liveness_down"},
+		"up":      {Code: "liveness_up"},
+		"partial": {Code: "liveness_partial"},
+		"down":    {Code: "liveness_down"},
 	}
 	for _, job := range jobs {
 		if len(traced[job]) > 0 {
@@ -358,7 +357,7 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 	if lokiErr != nil {
 		_, code, message, params := m.classify(lokiSource, lokiErr)
 		m.log.Warn("telemetry upstream failed", "source", lokiSource.name, "error", lokiErr)
-		warnings = append(warnings, cause{"Loki 查询失败，只有日志的组件没有列出：" + message, "loki_failed", map[string]any{"error_code": code, "error_params": params, "error": message}})
+		warnings = append(warnings, cause{Code: "loki_failed", Params: map[string]any{"error_code": code, "error_params": params, "error": message}})
 	} else {
 		// The streams only say how and where; without them the components are still listed.
 		if data.streamsErr != nil {
@@ -374,9 +373,9 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 				c = add(componentItem{Name: name})
 				liveness, checks, seen := sockets.judgeProcess(name)
 				c.Liveness, c.Checks = liveness, checks
-				c.because(cause{text: "只有日志，未接入调用链", code: "logs_only"})
+				c.because(cause{Code: "logs_only"})
 				if seen {
-					c.because(cause{text: "只有日志；在装了 Edge 的主机上看到同名进程在监听，但无法确认就是这个服务", code: "liveness_process_seen"})
+					c.because(cause{Code: "liveness_process_seen"})
 				}
 			}
 			c.Evidence = append(c.Evidence, evidenceLogs)

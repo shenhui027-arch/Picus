@@ -1,0 +1,128 @@
+package telemetry
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ReasonCodes lists the reason codes of services, components and page warnings, for checking
+// that the console words each one.
+func ReasonCodes() (services, components, warnings []string) {
+	return []string{"metrics_stale", "error_rate", "no_requests", "slow_p99", "downstream_down"},
+		[]string{"liveness_up", "liveness_partial", "liveness_down", "logs_only", "liveness_process_seen"},
+		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed"}
+}
+
+// CapabilityCodes lists the reason codes of objects in the capability probe, for checking that
+// the console words each one.
+func CapabilityCodes() []string {
+	return []string{
+		"telemetry.prometheus_not_configured",
+		"telemetry.prometheus_url_invalid",
+		"telemetry.query_timeout",
+		"telemetry.source_unreachable",
+		"telemetry.query_invalid",
+		"telemetry.query_rejected",
+		"telemetry.capabilities_auth_rejected",
+		"telemetry.upstream_error",
+		"telemetry.bad_response",
+		"telemetry.response_too_large",
+		"telemetry.capabilities_pod_labels_unavailable",
+	}
+}
+
+// ReasonText words a reason code of a service, a component or a page warning in Chinese, as the
+// agent's tools give it to the model; the console words the same codes itself.
+func ReasonText(code string, params map[string]any) string {
+	const staleCause = "（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知"
+	switch code {
+	case "metrics_stale":
+		return "调用链指标缺失或已停止更新"
+	case "error_rate":
+		percent, _ := params["percent"].(string)
+		return "错误率 " + percent + "%"
+	case "slow_p99":
+		seconds, _ := params["seconds"].(string)
+		return "P99 延迟 " + seconds + " 秒"
+	case "downstream_down":
+		var names []string
+		switch values := params["names"].(type) {
+		case []string:
+			names = values
+		case []any:
+			names = make([]string, len(values))
+			for i, value := range values {
+				names[i], _ = value.(string)
+			}
+		}
+		return "下游 " + strings.Join(names, "、") + " 故障"
+	case "no_requests", "trace_metrics_stale":
+		var minutes int
+		switch value := params["minutes"].(type) {
+		case int:
+			minutes = value
+		case float64:
+			minutes = int(value)
+		}
+		if code == "no_requests" {
+			return fmt.Sprintf("最近 %d 分钟没有请求", minutes)
+		}
+		if over, _ := params["over"].(bool); over {
+			return fmt.Sprintf("调用链指标已经超过 %d 分钟没有更新", minutes) + staleCause
+		}
+		return fmt.Sprintf("调用链指标已经 %d 分钟没有更新", minutes) + staleCause
+	case "no_trace_metrics":
+		return "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链"
+	case "ambiguous_callers":
+		return "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix"
+	case "loki_failed":
+		message, _ := params["error"].(string)
+		return "Loki 查询失败，只有日志的组件没有列出：" + message
+	case "liveness_up":
+		return "只有存活检查：存活"
+	case "liveness_partial":
+		return "只有存活检查：部分异常"
+	case "liveness_down":
+		return "只有存活检查：抓取失败"
+	case "logs_only":
+		return "只有日志，未接入调用链"
+	case "liveness_process_seen":
+		return "只有日志；在装了 Edge 的主机上看到同名进程在监听，但无法确认就是这个服务"
+	default:
+		return ""
+	}
+}
+
+// CapabilityText words a capability probe's problem code in Chinese, as the agent's tool gives
+// it to the model (and as Capabilities.Error keeps it).
+func CapabilityText(code string, params map[string]any) string {
+	switch code {
+	case "telemetry.prometheus_not_configured":
+		return "没有配置 Prometheus 的地址"
+	case "telemetry.prometheus_url_invalid":
+		return "Prometheus 的地址不合法，请到「设置 → 数据源」修改"
+	case "telemetry.query_timeout":
+		return "Prometheus 查询超时"
+	case "telemetry.source_unreachable":
+		return "连不上 Prometheus"
+	case "telemetry.query_invalid", "telemetry.query_rejected":
+		return "探测查询被拒绝"
+	case "telemetry.capabilities_auth_rejected":
+		return "Prometheus 或 Grafana 拒绝了认证"
+	case "telemetry.upstream_error", "telemetry.bad_response":
+		return "Prometheus 返回了无法识别的结果"
+	case "telemetry.response_too_large":
+		return "结果太大（超过 32 MB），请缩小时间范围或加筛选条件"
+	case "telemetry.capabilities_pod_labels_unavailable":
+		return "标签查询失败，无法判断是否有 Pod 维度"
+	case "telemetry.capabilities_source_changed":
+		return "探测期间指标数据源已切换，请重试"
+	case "telemetry.capabilities_probe_timeout":
+		if cached, _ := params["cached"].(bool); cached {
+			return "本次探测超时，显示的是上一次的结果"
+		}
+		return "本次探测超时"
+	default:
+		return "无法完成指标能力探测"
+	}
+}

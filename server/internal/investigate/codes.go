@@ -1,0 +1,25 @@
+package investigate
+
+import "picus/internal/agent"
+
+// ReasonCodes lists, by status, the reason codes a report that has no conclusion is written with
+// (llm.* codes of a model failure are the llm module's; a queued report's codes the console words
+// on their own), for the check that the console words each one.
+func ReasonCodes() map[string][]string {
+	return map[string][]string{
+		StatusSkipped: {"covered", "disabled", "flapping", "incident_over", "merged", "no_model", "severity_off", "storm"},
+		StatusFailed: {"cancelled", "evidence_unreadable", "incident_unreadable", "internal", "interrupted", "no_model", "run_failed",
+			agent.ErrorNoAnswer, "store_failed"},
+		StatusInconclusive: {agent.StopNoFinalAnswer, agent.StopMaxDuration, agent.StopMaxTokens, agent.StopFinalRejected, agent.StopBudget, "model_inconclusive"},
+	}
+}
+
+// GapCodes lists the codes of gaps the platform writes in reports.
+func GapCodes() []string {
+	return []string{"tools_missing", "related_incomplete", "group_unaccounted", "outside_unaccounted", "version_trace", "draft_rejected", "late_clues"}
+}
+
+// JudgmentReasonCodes lists the reason codes of judgments the platform writes for missing alerts.
+func JudgmentReasonCodes() []string {
+	return []string{"not_accounted", "not_assessed"}
+}

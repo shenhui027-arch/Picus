@@ -31,7 +31,7 @@ function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number;
         {item.decision && <span className="text-xs text-dim">{t(`related.decision.${item.decision}`, { name: item.decided_by_name })}</span>}
         {!item.decision && stale && item.effect !== '' && <span className="text-xs text-dim">{t('related.stale')}</span>}
       </span>
-      <span className="break-words text-[13px] leading-5 text-muted">{item.reason}{item.refs.length > 0 && <span className="text-dim"> [{item.refs.join(', ')}]</span>}</span>
+      <span className="break-words text-[13px] leading-5 text-muted">{item.reason || (item.reason_code ? t(`related.reasonCode.${item.reason_code}`) : '')}{item.refs.length > 0 && <span className="text-dim"> [{item.refs.join(', ')}]</span>}</span>
       {canOperate && (pending || revertible) && (
         <span className="flex flex-wrap items-center gap-2">
           {pending && (

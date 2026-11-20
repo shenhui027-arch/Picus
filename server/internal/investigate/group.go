@@ -275,6 +275,7 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 		return err
 	}
 	var code, reason string
+	skipParams := "{}"
 	episode := episodeStart.UTC().Format(time.RFC3339Nano)
 	severity := activeSeverity(group)
 	admittedByImpact := !slices.Contains(settings.Severities, severity) && slices.Contains(settings.Severities, m.effectiveSeverity(group))
@@ -285,6 +286,7 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 		format := "%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」"
 		if m.impactSeverity != "" {
 			format = "%s 级别的事件没有开启自动调查，组里也没有看到影响入口服务的迹象，所以没有自动调查。需要时可以点「发起调查」"
+			skipParams = `{"variant":"impact"}`
 		}
 		code, reason = "severity_off", fmt.Sprintf(format, severity)
 	default:
@@ -323,11 +325,11 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 	}
 	// Group changes are serialized. The episode also identifies a skip when the alert clock is ahead.
 	_, err = tx.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, reason, language, reason_params, created_at)
-		SELECT $1, 'auto', 'skipped', $3, $4, $5, jsonb_build_object('episode_started_at', $6::text), clock_timestamp()
+		SELECT $1, 'auto', 'skipped', $3, $4, $5, jsonb_build_object('episode_started_at', $6::text) || $7::jsonb, clock_timestamp()
 		WHERE NOT EXISTS (SELECT 1 FROM investigation_reports
 		                   WHERE incident_id = $1 AND (reason_params->>'episode_started_at' = $6
 		                        OR reason_params->>'episode_started_at' IS NULL AND created_at >= $2))`,
-		trigger, episodeStart, code, reason, m.language, episode)
+		trigger, episodeStart, code, reason, m.language, episode, skipParams)
 	return err
 }
 

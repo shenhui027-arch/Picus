@@ -64,7 +64,11 @@
     "dismiss": "Keep as is",
     "revert": "Undo",
     "stale": "Someone has since moved this incident between groups",
-    "loadFailed": "Couldn't load concurrent alerts: {{message}}"
+    "loadFailed": "Couldn't load concurrent alerts: {{message}}",
+    "reasonCode": {
+      "not_accounted": "The investigation did not account for this member",
+      "not_assessed": "This relation was not assessed in this investigation"
+    }
   },
   "group": {
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
@@ -195,17 +199,20 @@
   "reason": {
     "skipped": {
       "disabled": "Automatic investigation is turned off, so none was started. You can still choose Investigate.",
-      "severity_off": "Automatic investigation is not turned on for this severity, and nothing in the group was seen to reach an entry service, so none was started. You can still choose Investigate.",
+      "severity_off": "Automatic investigation is not turned on for this severity, so none was started. You can still choose Investigate.",
+      "severity_off_impact": "Automatic investigation is not turned on for this severity, and nothing in the group was seen to reach an entry service, so none was started. You can still choose Investigate.",
       "no_model": "No default model is set for investigations, so none was started. Set one, then choose Investigate.",
       "storm": "The hourly limit for automatic investigations was reached, so none was started. You can still choose Investigate.",
       "flapping": "This alert keeps firing and clearing on its own, so it is not investigated automatically when it is alone. You can still choose Investigate.",
       "incident_over": "The incident was already resolved or closed, so nothing was investigated. You can still choose Analyze again.",
+      "incident_over_group": "Every incident in the fault group was already resolved or closed, so nothing was investigated. You can still choose Analyze again.",
       "merged": "Two fault groups were merged; covered by an earlier investigation in the group.",
       "covered": "Added to a fault group and covered by that group's investigation."
     },
     "failed": {
       "no_model": "No default model is set for investigations (or it is disabled). Set one, then analyze again.",
       "incident_unreadable": "The incident couldn't be read, so nothing was investigated. Try again later.",
+      "incident_unreadable_gone": "The incident no longer exists, so nothing was investigated.",
       "internal": "Internal server error",
       "evidence_unreadable": "The investigation finished, but its step records couldn't be read, so the evidence can't be checked. You can analyze again.",
       "cancelled": "The service stopped and interrupted the investigation. You can analyze again.",
@@ -222,10 +229,23 @@
       "max_tokens": "The model's output hit the length limit and was cut off, so no complete report was submitted. The evidence gathered is below; you can analyze again.",
       "final_rejected": "The reports the model submitted were sent back by validation too many times, so the investigation stopped. The evidence gathered is below; you can analyze again.",
       "token_budget": "The investigation used up its token budget before the model submitted a report that passed validation. The evidence gathered is below; you can analyze again.",
-      "model_inconclusive": "The model judged the evidence insufficient to determine a root cause"
+      "model_inconclusive": "The model judged the evidence insufficient to determine a root cause",
+      "other": "The model did not submit a structured conclusion. The evidence gathered is below; you can analyze again."
     },
     "requeued_one": " (queued again once)",
     "requeued_other": " (queued again {{count}} times)"
+  },
+  "systemGaps": {
+    "tools_missing": "A set of tools was unavailable at the time",
+    "related_incomplete": "Concurrent alerts not fully assessed: the model repeatedly left some out; its conclusion was kept and the alerts it left out are marked as can't tell",
+    "group_unaccounted_one": "Fusion analysis incomplete: {{count}} member of the fault group was not accounted for and is marked as can't tell",
+    "group_unaccounted_other": "Fusion analysis incomplete: {{count}} members of the fault group were not accounted for and are marked as can't tell",
+    "outside_unaccounted_one": "{{count}} concurrent alert outside the group was not assessed",
+    "outside_unaccounted_other": "{{count}} concurrent alerts outside the group were not assessed",
+    "version_trace": "Version trace: {{looked}} version ranges traced, not continued (no one to confirm in an automatic investigation); you can continue it in a console conversation",
+    "draft_rejected": "The report draft did not pass validation: {{detail}}",
+    "late_clues": "Clues that arrived after the investigation ended and were not used: {{clues}}",
+    "clueSeparator": "; "
   },
   "auto": {
     "title": "Auto investigation",

@@ -341,7 +341,7 @@ func TestReportShowsWhatBecameOfItsActions(t *testing.T) {
 	t.Cleanup(func() { testModule.SetActionReader(nil) })
 	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", reportID), nil)
 	got := decode[Report](t, body)
-	if len(got.ActionResults) != 1 || got.ActionResults[0].ID != 12 || !strings.Contains(got.ActionResults[0].StatusText, "设备离线") {
+	if len(got.ActionResults) != 1 || got.ActionResults[0].ID != 12 || got.ActionResults[0].Status != actions.StatusFailed || got.ActionResults[0].ErrorCode != "device_offline" {
 		t.Fatalf("action results %+v", got.ActionResults)
 	}
 	if got.ActionResults[0].Output != "" {

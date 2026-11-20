@@ -35,7 +35,7 @@ func (m *Module) withActions(ctx context.Context, r *Report, user auth.User) {
 		return
 	}
 	for _, item := range items {
-		o := actions.OutcomeOf(item, maxActionOutput)
+		o := actions.ResultOf(item, maxActionOutput)
 		// Stored output is masked already; requests from before that are masked here.
 		o.Output, _ = redact.String(o.Output)
 		o.ErrorText, _ = redact.String(o.ErrorText)

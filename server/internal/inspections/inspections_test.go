@@ -593,7 +593,8 @@ func TestFailedResultBecomesOneIncident(t *testing.T) {
 	if in.GroupKey != fmt.Sprintf("inspection:%d:1:disk", task.ID) || in.Severity != "P2" || in.Title != "inspection: web-01 disk fail" ||
 		in.Labels["source"] != "inspection" || in.Labels["inspection_task"] != "晨检" || in.Labels["inspection_device"] != "web-01" ||
 		in.Labels["inspection_check"] != "disk" || in.Labels["inspection_status"] != "fail" ||
-		in.Description != "/ value=93 status=fail" || in.TimelineText != "inspection task \"晨检\": web-01 disk fail" {
+		in.Description != "/ value=93 status=fail" || in.TimelineCode != TimelineInspectionResult ||
+		(incidents.TimelineEntry{Code: in.TimelineCode, Params: in.TimelineParams}).Line() != "inspection task \"晨检\": web-01 disk fail" {
 		t.Fatalf("NewIncident = %+v", in)
 	}
 	if got := e.detail(first.Run.ID).Results[0]; got.IncidentID == nil || *got.IncidentID != out.IncidentID {
