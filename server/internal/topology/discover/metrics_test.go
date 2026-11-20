@@ -21,17 +21,17 @@ func metricsHosts() []MetricsHost {
 				{Port: 9092, Role: RoleMiddleware, Subtype: "kafka", Process: "kafka.Kafka"},
 			}, exporters...),
 			Instances: append([]MetricsInstance{
-				{Key: "tcp/3306", Name: "mysql@" + name + ":3306", Subtype: "mysql", Ports: []int{3306}},
-				{Key: "tcp/6379", Name: "redis@" + name + ":6379", Subtype: "redis", Ports: []int{6379}},
-				{Key: "tcp/9092", Name: "kafka@" + name + ":9092", Subtype: "kafka", Ports: []int{9092}},
+				{Key: "mysql", Name: "mysql@" + name + ":3306", Subtype: "mysql", Ports: []int{3306}},
+				{Key: "redis", Name: "redis@" + name + ":6379", Subtype: "redis", Ports: []int{6379}},
+				{Key: "kafka", Name: "kafka@" + name + ":9092", Subtype: "kafka", Ports: []int{9092}},
 			}, extra...)}
 		return h
 	}
-	h103 := db(103, "hadoop103", "192.168.10.103", MetricsInstance{Key: "tcp/26379", Name: "redis-sentinel@hadoop103:26379", Subtype: "redis-sentinel", Ports: []int{26379}})
+	h103 := db(103, "hadoop103", "192.168.10.103", MetricsInstance{Key: "redis-sentinel", Name: "redis-sentinel@hadoop103:26379", Subtype: "redis-sentinel", Ports: []int{26379}})
 	h103.Listeners = append(h103.Listeners, MetricsListener{Port: 26379, Role: RoleMiddleware, Subtype: "redis-sentinel", Process: "redis-sentinel"})
 	h101 := MetricsHost{DeviceID: 101, Name: "hadoop101", Aliases: []string{"192.168.10.101", "hadoop101"},
 		Listeners: []MetricsListener{{Port: 9090, Process: "prometheus"}, {Port: 9092, Role: RoleMiddleware, Subtype: "kafka", Process: "kafka.Kafka"}},
-		Instances: []MetricsInstance{{Key: "tcp/9092", Name: "kafka@hadoop101:9092", Subtype: "kafka", Ports: []int{9092}}}}
+		Instances: []MetricsInstance{{Key: "kafka", Name: "kafka@hadoop101:9092", Subtype: "kafka", Ports: []int{9092}}}}
 	return []MetricsHost{h101, db(102, "hadoop102", "192.168.10.102"), h103}
 }
 
@@ -143,7 +143,7 @@ func TestFromMetricsUsesHostVisibleRedisAndExporterConnections(t *testing.T) {
 	}}
 	for _, i := range []int{1, 2} {
 		in.Hosts[i].Instances = append(in.Hosts[i].Instances, MetricsInstance{
-			Key: "tcp/6379/cache", Name: "valkey@valkey-cart:6379", Subtype: "valkey",
+			Key: "valkey/ct/valkey-cart", Name: "valkey@valkey-cart:6379", Subtype: "valkey",
 			Ports: []int{6379}, ContainerID: "cache", Inside: true,
 		})
 	}
@@ -174,13 +174,18 @@ func TestFromMetricsUsesHostVisibleRedisAndExporterConnections(t *testing.T) {
 	check(true, 0)
 
 	replica := &in.Hosts[2]
+	for i := range replica.Instances {
+		if replica.Instances[i].Key == "redis" {
+			replica.Instances[i].Key = "redis/tcp/6379"
+		}
+	}
 	replica.Instances = append(replica.Instances, MetricsInstance{
-		Key: "tcp/6381", Name: "redis@hadoop103:6381", Subtype: "redis", Ports: []int{6381},
+		Key: "redis/tcp/6381", Name: "redis@hadoop103:6381", Subtype: "redis", Ports: []int{6381},
 	})
 	check(false, 1)
-	replica.Watches = map[string][]string{"redis_exporter": {"tcp/6379", "tcp/6379/cache"}}
+	replica.Watches = map[string][]string{"redis_exporter": {"redis/tcp/6379", "valkey/ct/valkey-cart"}}
 	check(true, 0)
-	replica.Watches["redis_exporter"] = append(replica.Watches["redis_exporter"], "tcp/6381")
+	replica.Watches["redis_exporter"] = append(replica.Watches["redis_exporter"], "redis/tcp/6381")
 	check(false, 1)
 }
 
@@ -197,9 +202,9 @@ func TestFromMetricsResolvesScrapesFromPrometheusContainer(t *testing.T) {
 				{ID: "graf", Name: "grafana", Networks: []string{"telemetry"}},
 			},
 			Instances: []MetricsInstance{
-				{Key: "tcp/13200", Name: "tempo@hadoop101:13200", Subtype: "tempo", ContainerID: "tempo",
+				{Key: "tempo/ct/tempo-1", Name: "tempo@hadoop101:13200", Subtype: "tempo", ContainerID: "tempo",
 					Ports: []int{13200}, ContainerPorts: []int{3200}},
-				{Key: "tcp/3200/other-tempo", Name: "tempo@other", Subtype: "tempo", ContainerID: "other-tempo",
+				{Key: "tempo/ct/tempo", Name: "tempo@other", Subtype: "tempo", ContainerID: "other-tempo",
 					Ports: []int{3200}, Inside: true},
 			},
 		}},

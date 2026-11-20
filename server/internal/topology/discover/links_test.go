@@ -216,7 +216,7 @@ func TestFromConnectionsThroughPublishedPorts(t *testing.T) {
 		hosts[i].Conns = ConnsOf(hosts[i].Seen)
 	}
 	got := linkSet(FromConnections(hosts))
-	if _, ok := got["haproxy@h101:3307 -talks_to-> postgresql@h102:15432"]; !ok {
+	if _, ok := got["haproxy@h101:3307 -talks_to-> postgresql@pg:5432"]; !ok {
 		t.Errorf("no link to the instance behind the published port: %v", got)
 	}
 	if _, ok := got["lab-orders@h103 -talks_to-> ruoyi"]; !ok {

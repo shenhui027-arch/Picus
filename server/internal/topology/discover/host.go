@@ -74,7 +74,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 		}
 	}
 
-	hostListeners(b, host, self, seen)
+	hostListeners(b, host, self, seen, own)
 
 	// Connections, folded per (initiator, acceptor) pair of machines.
 	public := map[netip.Addr]bool{}
@@ -154,281 +154,343 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 	return b.finish()
 }
 
-// hostListeners records every listening socket of the host on its node, with what its process was
-// recognized as (RecognizeListener), and makes one middleware node for each process recognized as
-// a middleware: a process listening on several ports (a protocol port, a management interface, a
-// cluster port) is one instance, keyed by its main port, with the others in AttrListenPorts.
-// Collectors and tools (an exporter, a management console) are marked on their sockets and are
-// no instance of the middleware they are about. A separate process on only non-default ephemeral
-// ports is also a tool when another instance of its subtype listens on a default port on this host
-// and its main socket's process name differs from every such instance's main process name.
-// High-port instances with the same process name remain instances.
-//
-// A socket inside a container's own network namespace (Listener.Container) is the host's socket
-// on every port the runtime publishes it on (the container list says which), as that is where it
-// is reached; it is recorded and recognized as such, and its middleware also runs on the container.
-// When any socket of a process is visible on the host, only those visible sockets identify its
-// instance. A process with no published socket is reachable inside the container's networks only:
-// its middleware is keyed by the container as well and not recorded among the host's sockets.
-func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation) {
+// hostListeners identifies processes before projecting their published sockets onto the host.
+func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation, own map[netip.Addr]bool) {
 	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
 	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
 	if seen.Listeners == nil {
-		return // not read: the attribute stays as it was rather than becoming "nothing listens"
+		return // retain the previous facts when the sockets could not be read
 	}
-	images := map[string]string{}
-	names := map[string]string{}
-	for _, c := range seen.Containers {
-		images[c.ID] = c.Image
-		if c.Name != "" {
-			names[c.ID] = c.Name
+	containers := observedContainers(seen)
+	groups := listenerGroups(seen, containers)
+	c := catalog.Active()
+	for i := range groups {
+		g := &groups[i]
+		container := containers[g.sockets[0].Container]
+		rec, unknownRole := declaredComponent(container.Labels)
+		if unknownRole {
+			b.note("component_label_unknown", map[string]any{
+				"component": strings.TrimSpace(container.Labels["picus.component"]),
+				"role":      strings.TrimSpace(container.Labels["picus.role"]), "container": containerIdentity(container),
+			})
+		}
+		if rec.Role == "" {
+			rec = recognizeProcess(g.process, container.Image, g.ports)
+		}
+		g.rec = rec
+		for _, l := range g.sockets {
+			g.visible = append(g.visible, hostListenerSockets(container, l)...)
 		}
 	}
-	groups := map[string][]recognized{}
-	var order []string
-	for i, l := range seen.Listeners {
-		key := l.Container + "/" + strconv.Itoa(int(l.PID))
-		if l.PID <= 0 {
-			key += "/" + strconv.Itoa(i)
+	recognizeExportedProcesses(groups, seen.Connections, containers, own)
+
+	withDefault := map[string]map[string]bool{}
+	for _, g := range groups {
+		if g.rec.Role != RoleMiddleware || !slices.ContainsFunc(g.ports, func(p int) bool { return c.DefaultPort(g.rec.Subtype, p) }) {
+			continue
 		}
-		if _, ok := groups[key]; !ok {
-			order = append(order, key)
+		if withDefault[g.rec.Subtype] == nil {
+			withDefault[g.rec.Subtype] = map[string]bool{}
 		}
-		groups[key] = append(groups[key], recognized{Listener: l, own: int(l.Port)})
+		withDefault[g.rec.Subtype][g.process] = true
 	}
-	var ls, inside []recognized
-	originals := map[edgeproto.Listener][]recognized{}
-	for _, key := range order {
-		group := groups[key]
-		// Role evidence includes every socket of the process, even those a container keeps private.
-		process := ""
-		ports := make([]int, 0, len(group))
-		for _, r := range group {
-			if process == "" {
-				process = r.Process
-			}
-			ports = append(ports, r.own)
-		}
-		rec := recognizeProcess(process, images[group[0].Container], ports)
-		for i := range group {
-			group[i].rec = rec
-		}
-		var visible []recognized
-		for _, r := range group {
-			if r.Container == "" {
-				visible = append(visible, r)
+
+	keys := make([]string, len(groups))
+	counts := map[string]int{}
+	var ls []recognized
+	unrecognized := make([]map[string]any, 0)
+	for i := range groups {
+		g := &groups[i]
+		container := g.sockets[0].Container
+		if g.rec.Role == RoleMiddleware {
+			defaultProcesses := withDefault[g.rec.Subtype]
+			ephemeral := !slices.ContainsFunc(g.ports, func(port int) bool {
+				return port < EphemeralPortFloor || c.DefaultPort(g.rec.Subtype, port)
+			})
+			if g.rec.Identity != "label" && g.rec.Identity != "exporter" &&
+				ephemeral && len(defaultProcesses) > 0 && !defaultProcesses[g.process] {
+				g.rec = Recognition{Role: RoleTool, Monitors: g.rec.Subtype}
 			} else {
-				for _, p := range publishedListeners(seen.Containers, r.Listener) {
-					visible = append(visible, recognized{Listener: p, own: r.own, rec: r.rec})
+				key := g.rec.Subtype
+				if container != "" {
+					identity := container
+					if listed, ok := containers[container]; ok {
+						identity = containerIdentity(listed)
+					}
+					key += "/ct/" + identity
 				}
+				keys[i] = key
+				counts[key]++
 			}
 		}
-		if len(visible) > 0 {
-			ls = append(ls, visible...)
-			for _, r := range visible {
-				originals[r.Listener] = group
-			}
-		} else {
-			inside = append(inside, group...)
+		if (g.rec.Role == "" || g.rec.Role == RoleUnidentified) && g.process != "" &&
+			!InfrastructureProcess(g.process) && normProcess(g.process) != "picus-edge" &&
+			slices.ContainsFunc(g.ports, func(p int) bool { return p < EphemeralPortFloor }) {
+			unrecognized = append(unrecognized, map[string]any{
+				"process": g.process, "ports": g.ports, "container": container,
+			})
+		}
+		for _, l := range g.visible {
+			ls = append(ls, recognized{Listener: l, rec: g.rec})
 		}
 	}
-	slices.SortFunc(ls, func(x, y recognized) int {
+	slices.SortStableFunc(unrecognized, func(x, y map[string]any) int {
+		return cmp.Or(strings.Compare(x["process"].(string), y["process"].(string)),
+			strings.Compare(x["container"].(string), y["container"].(string)),
+			slices.Compare(x["ports"].([]int), y["ports"].([]int)))
+	})
+	const maxUnrecognized = 50
+	count := len(unrecognized)
+	self.Attrs[AttrUnrecognizedListeners] = unrecognized[:min(count, maxUnrecognized)]
+	self.Attrs[AttrUnrecognizedDropped] = max(0, count-maxUnrecognized)
+	if count > 0 {
+		b.note("unrecognized_listeners", map[string]any{"count": count})
+	}
+
+	slices.SortStableFunc(ls, func(x, y recognized) int {
 		return cmp.Or(strings.Compare(x.Protocol, y.Protocol), cmp.Compare(x.Port, y.Port),
 			strings.Compare(x.Address, y.Address), strings.Compare(x.Process, y.Process), strings.Compare(x.Container, y.Container))
 	})
 	ls = slices.CompactFunc(ls, func(x, y recognized) bool {
 		return x.Protocol == y.Protocol && x.Port == y.Port && x.Address == y.Address && x.Process == y.Process && x.Container == y.Container
 	})
-	visibleInstances, insideInstances := instances(ls), instances(inside)
-	allInstances := append(visibleInstances, insideInstances...)
-	withDefault := map[string]map[string]bool{}
-	for _, group := range allInstances {
-		for _, l := range group {
-			if DefaultPort(l.rec.Subtype, l.own) {
-				if withDefault[l.rec.Subtype] == nil {
-					withDefault[l.rec.Subtype] = map[string]bool{}
-				}
-				withDefault[l.rec.Subtype][group[0].Process] = true
-				break
-			}
-		}
-	}
-	tools := map[edgeproto.Listener]bool{}
-	for _, group := range allInstances {
-		defaultProcesses := withDefault[group[0].rec.Subtype]
-		if len(defaultProcesses) == 0 || defaultProcesses[group[0].Process] {
-			continue
-		}
-		ephemeral := true
-		for _, l := range group {
-			if l.own < EphemeralPortFloor || DefaultPort(l.rec.Subtype, l.own) {
-				ephemeral = false
-				break
-			}
-		}
-		if ephemeral {
-			for _, l := range group {
-				tools[l.Listener] = true
-			}
-		}
-	}
 	attr := make([]map[string]any, 0, len(ls))
 	for _, l := range ls {
 		entry := map[string]any{"protocol": l.Protocol, "address": l.Address, "port": int(l.Port), "process": l.Process}
 		if l.Container != "" {
 			entry["container"] = l.Container
 		}
-		switch {
-		case tools[l.Listener]:
-			entry[AttrRole], entry[AttrMonitors] = RoleTool, l.rec.Subtype
-		case l.rec.Role == RoleMiddleware:
+		switch l.rec.Role {
+		case RoleMiddleware:
 			entry[AttrRole], entry[AttrSubtype] = l.rec.Role, l.rec.Subtype
-		case l.rec.Role == RoleCollector || l.rec.Role == RoleTool:
+		case RoleCollector, RoleTool:
 			entry[AttrRole] = l.rec.Role
 			if l.rec.Monitors != "" {
 				entry[AttrMonitors] = l.rec.Monitors
 			}
-		case l.rec.Role == RoleUnidentified:
+		case RoleUnidentified:
 			entry[AttrRole], entry[AttrCandidate] = l.rec.Role, l.rec.Subtype
 		}
 		attr = append(attr, entry)
 	}
 	self.Attrs["listeners"] = attr
 
-	for _, group := range visibleInstances {
-		main := group[0]
-		if tools[main.Listener] {
-			continue
+	for i, g := range groups {
+		if key := keys[i]; key != "" {
+			listenerMiddleware(b, self, host.Name, key, counts[key] > 1, g, containers[g.sockets[0].Container])
 		}
-		key := main.Protocol + "/" + strconv.Itoa(int(main.Port))
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", catalog.Active().InstanceLabel(main.rec.Subtype), host.Name, main.Port), group, originals[main.Listener], names)
-	}
-	for _, group := range insideInstances {
-		main := group[0]
-		if tools[main.Listener] {
-			continue
-		}
-		where := main.Container[:min(len(main.Container), containerIDPrefix)]
-		if name := names[main.Container]; name != "" {
-			where = name
-		}
-		key := main.Protocol + "/" + strconv.Itoa(int(main.Port)) + "/" + main.Container
-		listenerMiddleware(b, self, "mw:"+key, key, fmt.Sprintf("%s@%s:%d", catalog.Active().InstanceLabel(main.rec.Subtype), where, main.Port), group, group, names)
 	}
 }
 
-// recognized is a listening socket with what its process was recognized as; own is the port as
-// the process itself listens, which differs from Port for a socket published by a container.
 type recognized struct {
 	edgeproto.Listener
-	own int
 	rec Recognition
 }
 
-// instances groups the sockets recognized as a middleware by the process that holds them (its
-// container and pid; a socket whose process is not known stands alone), each group with its main
-// socket first: tcp before udp, then port priority and the lowest visible port.
-func instances(ls []recognized) [][]recognized {
-	groups := map[string][]recognized{}
-	var order []string
-	for _, l := range ls {
-		if l.rec.Role != RoleMiddleware {
-			continue
-		}
-		key := l.Container + "/" + strconv.Itoa(int(l.PID)) + "/" + l.rec.Subtype
-		if l.PID <= 0 {
-			key += "/" + l.Protocol + "/" + strconv.Itoa(int(l.Port))
-		}
-		if _, ok := groups[key]; !ok {
-			order = append(order, key)
-		}
-		groups[key] = append(groups[key], l)
-	}
-	out := make([][]recognized, 0, len(order))
-	for _, key := range order {
-		g := groups[key]
-		subtype := g[0].rec.Subtype
-		ports, primary := catalog.Active().InstancePorts(subtype)
-		priority := func(port int) int {
-			switch {
-			case primary != 0 && port == primary:
-				return 0
-			case slices.Contains(ports, port):
-				return 1
-			default:
-				return 2
-			}
-		}
-		slices.SortStableFunc(g, func(x, y recognized) int {
-			return cmp.Or(strings.Compare(x.Protocol, y.Protocol), cmp.Compare(priority(x.own), priority(y.own)), cmp.Compare(x.Port, y.Port))
-		})
-		out = append(out, g)
-	}
-	return out
+type listenerGroup struct {
+	process string
+	ports   []int
+	sockets []edgeproto.Listener
+	visible []edgeproto.Listener
+	rec     Recognition
 }
 
-// listenerMiddleware adds the middleware node of a process's sockets (group, the main one first),
-// running on the host and, for sockets of a container, on the container too when the container
-// list has it. Container instances carry their full container id, its name when listed, and their
-// own ports in the main socket's protocol from original, before publication, including unpublished
-// ports. Host processes clear container attributes so a former container's identity cannot linger.
-func listenerMiddleware(b *builder, self *Node, ref, key, name string, group, original []recognized, names map[string]string) {
-	l := group[0]
-	addr := l.Address + ":" + strconv.Itoa(int(l.Port))
-	if a, ok := parseIP(l.Address); ok {
-		addr = netip.AddrPortFrom(a, l.Port).String()
+type listenerProcess struct {
+	container string
+	pid       int32
+}
+
+func observedContainers(seen edgeproto.HostObservation) map[string]edgeproto.Container {
+	containers := make(map[string]edgeproto.Container, len(seen.Containers))
+	for _, c := range seen.Containers {
+		if c.ID != "" {
+			containers[c.ID] = c
+		}
 	}
-	var ports []int
-	for _, s := range group {
-		// The ports of the main socket's protocol: the instance's key and every consumer read them as such.
-		if s.Protocol != l.Protocol {
+	for _, conn := range seen.Connections {
+		if conn.Container == "" || conn.NetScope != edgeproto.NetScopeHost || conn.PID <= 0 {
 			continue
 		}
-		if !slices.Contains(ports, int(s.Port)) {
-			ports = append(ports, int(s.Port))
+		c := containers[conn.Container]
+		if c.NetworkMode == "" && c.NetScope == "" {
+			c.ID, c.NetworkMode = conn.Container, "host"
+			containers[c.ID] = c
 		}
 	}
-	containerPorts := []int{}
-	if l.Container != "" {
-		for _, s := range original {
-			if s.Protocol == l.Protocol && !slices.Contains(containerPorts, s.own) {
-				containerPorts = append(containerPorts, s.own)
+	return containers
+}
+
+func observedListeners(seen edgeproto.HostObservation, containers map[string]edgeproto.Container) []edgeproto.Listener {
+	// The host socket table can omit the container id even when the connection table knows it.
+	byPID := map[int32]string{}
+	for _, c := range seen.Connections {
+		if c.PID <= 0 || c.NetScope != edgeproto.NetScopeHost || c.Container == "" {
+			continue
+		}
+		if prior, ok := byPID[c.PID]; !ok || prior == c.Container {
+			byPID[c.PID] = c.Container
+		} else {
+			byPID[c.PID] = ""
+		}
+	}
+	listeners := slices.Clone(seen.Listeners)
+	for i := range listeners {
+		l := &listeners[i]
+		if l.Container == "" && l.NetScope == edgeproto.NetScopeHost {
+			l.Container = byPID[l.PID]
+		}
+		// An explicit namespace on the listener is stronger than runtime metadata.
+		if l.NetScope == edgeproto.NetScopeHost && containers[l.Container].NetworkMode != "host" {
+			l.NetScope = containers[l.Container].NetScope
+		}
+	}
+	return listeners
+}
+
+func listenerGroups(seen edgeproto.HostObservation, containers map[string]edgeproto.Container) []listenerGroup {
+	index := map[listenerProcess]int{}
+	var groups []listenerGroup
+	for _, l := range observedListeners(seen, containers) {
+		key := listenerProcess{l.Container, l.PID}
+		i, ok := index[key]
+		if !ok || l.PID <= 0 {
+			i = len(groups)
+			groups = append(groups, listenerGroup{})
+			index[key] = i
+		}
+		g := &groups[i]
+		g.sockets = append(g.sockets, l)
+		g.ports = append(g.ports, int(l.Port))
+		if g.process == "" {
+			g.process = l.Process
+		}
+	}
+	for i := range groups {
+		slices.Sort(groups[i].ports)
+		groups[i].ports = slices.Compact(groups[i].ports)
+	}
+	return groups
+}
+
+func containerIdentity(c edgeproto.Container) string {
+	name := c.Name
+	if name == "" {
+		name = c.ID
+	}
+	if c.Pod != "" {
+		return c.Namespace + "/" + c.Pod + "/" + name
+	}
+	return name
+}
+
+// listenerMiddleware keeps the actual main port and port uses separate from published endpoints.
+func listenerMiddleware(b *builder, self *Node, host, key string, multiple bool, g listenerGroup, container edgeproto.Container) {
+	c := catalog.Active()
+	declared := c.ListeningPorts(g.rec.Subtype)
+	priority := func(port uint16) int {
+		for i, p := range declared {
+			if p.Port == int(port) {
+				return i
+			}
+		}
+		return len(declared)
+	}
+	slices.SortStableFunc(g.sockets, func(x, y edgeproto.Listener) int {
+		return cmp.Or(cmp.Compare(priority(x.Port), priority(y.Port)), cmp.Compare(x.Port, y.Port),
+			strings.Compare(x.Protocol, y.Protocol), strings.Compare(x.Address, y.Address))
+	})
+	main := g.sockets[0]
+	if multiple {
+		key += "/" + main.Protocol + "/" + strconv.Itoa(int(main.Port))
+	}
+	where := host
+	if main.Container != "" {
+		where = container.Name
+		if where == "" {
+			where = main.Container[:min(len(main.Container), containerIDPrefix)]
+		}
+	}
+	label := g.rec.display
+	if label == "" {
+		label = c.InstanceLabel(g.rec.Subtype)
+	}
+	scope, endpoint, sockets := ScopeContainer, main, g.sockets
+	if len(g.visible) > 0 {
+		scope, sockets = ScopeHost, nil
+		for _, l := range g.sockets {
+			sockets = append(sockets, hostListenerSockets(container, l)...)
+		}
+		for _, l := range sockets {
+			if l.Protocol == main.Protocol {
+				endpoint = l
+				break
 			}
 		}
 	}
-	attrs := map[string]any{AttrSubtype: l.rec.Subtype, AttrAddress: addr, AttrListenPorts: ports,
-		AttrContainerID: l.Container, AttrContainerName: names[l.Container], AttrContainerPorts: containerPorts}
-	b.node(Node{Ref: ref, Kind: KindMiddleware, Key: key, Owner: self.Ref, Name: name,
-		Attrs: attrs})
-	detail := map[string]any{"via": "listen", "port": int(l.Port), "process": l.Process}
-	if l.Container != "" {
-		detail["container"] = l.Container
+	ports := listenerPorts(sockets, main.Protocol)
+	containerPorts := []int{}
+	if main.Container != "" {
+		containerPorts = listenerPorts(g.sockets, main.Protocol)
+	}
+	uses := map[string]string{}
+	for _, p := range declared {
+		if p.Use != "" && slices.Contains(g.ports, p.Port) {
+			uses[strconv.Itoa(p.Port)] = p.Use
+		}
+	}
+	addr := endpoint.Address + ":" + strconv.Itoa(int(endpoint.Port))
+	if a, ok := parseIP(endpoint.Address); ok {
+		addr = netip.AddrPortFrom(a, endpoint.Port).String()
+	}
+	attrs := map[string]any{
+		AttrSubtype: g.rec.Subtype, AttrIdentity: g.rec.Identity, AttrProtocol: main.Protocol,
+		AttrPort: int(main.Port), AttrScope: scope, AttrPortUses: uses, AttrAddress: addr, AttrListenPorts: ports,
+		AttrContainerID: main.Container, AttrContainerName: container.Name, AttrContainerPorts: containerPorts,
+		AttrNamespace: container.Namespace, AttrPod: container.Pod,
+	}
+	ref := "mw:" + key
+	b.node(Node{Ref: ref, Kind: KindMiddleware, Key: key, Owner: self.Ref,
+		Name: fmt.Sprintf("%s@%s:%d", label, where, main.Port), Attrs: attrs})
+	detail := map[string]any{"via": "listen", "port": int(main.Port), "process": g.process}
+	if main.Container != "" {
+		detail["container"] = main.Container
 	}
 	b.edge(ref, self.Ref, RunsOn, detail)
-	if container := "ct:" + l.Container; l.Container != "" && b.has(container) {
-		b.edge(ref, container, RunsOn, map[string]any{"via": "listen", "port": int(l.Port), "process": l.Process})
+	if ct := "ct:" + main.Container; main.Container != "" && b.has(ct) {
+		b.edge(ref, ct, RunsOn, map[string]any{"via": "listen", "port": int(main.Port), "process": g.process})
 	}
 }
 
-// publishedListeners are a container's socket as the host's, one per port the runtime publishes
-// it on: the host's address and port, the container's process.
-func publishedListeners(containers []edgeproto.Container, l edgeproto.Listener) []edgeproto.Listener {
-	var out []edgeproto.Listener
-	for _, c := range containers {
-		if c.ID != l.Container {
-			continue
-		}
-		for _, p := range c.Ports {
-			if p.HostPort == 0 || p.Protocol != l.Protocol || p.ContainerPort != l.Port {
-				continue
-			}
-			address := p.HostIP
-			if address == "" {
-				address = "0.0.0.0"
-			}
-			out = append(out, edgeproto.Listener{Protocol: l.Protocol, Address: address, Port: p.HostPort, PID: l.PID, Process: l.Process, Container: l.Container})
+func listenerPorts(ls []edgeproto.Listener, protocol string) []int {
+	ports := make([]int, 0, len(ls))
+	for _, l := range ls {
+		if l.Protocol == protocol && !slices.Contains(ports, int(l.Port)) {
+			ports = append(ports, int(l.Port))
 		}
 	}
+	return ports
+}
+
+// hostListenerSockets projects a container's private socket through its published bindings.
+func hostListenerSockets(c edgeproto.Container, l edgeproto.Listener) []edgeproto.Listener {
+	if l.Container == "" || c.NetworkMode == "host" {
+		return []edgeproto.Listener{l}
+	}
+	var out []edgeproto.Listener
+	for _, p := range c.Ports {
+		if p.HostPort == 0 || p.Protocol != l.Protocol || p.ContainerPort != l.Port {
+			continue
+		}
+		socket := l
+		socket.Address, socket.Port, socket.NetScope = p.HostIP, p.HostPort, edgeproto.NetScopeHost
+		if socket.Address == "" {
+			socket.Address = "0.0.0.0"
+		}
+		out = append(out, socket)
+	}
+	slices.SortFunc(out, func(a, b edgeproto.Listener) int {
+		return cmp.Or(cmp.Compare(a.Port, b.Port), strings.Compare(a.Address, b.Address))
+	})
 	return out
 }
 

@@ -98,8 +98,8 @@ func TestFromHost(t *testing.T) {
 	}
 	self := byKey(t, o, KindHost, DeviceKey(7))
 
-	// Middleware: one node per protocol / port, owned by the host; java and unknown processes are not guessed.
-	mysql := nodeWhere(t, o, "mysql", func(n Node) bool { return n.Kind == KindMiddleware && n.Key == "tcp/3306" })
+	// Listener processes that identify a middleware get an instance owned by the host.
+	mysql := nodeWhere(t, o, "mysql", func(n Node) bool { return n.Kind == KindMiddleware && n.Key == "mysql" })
 	if mysql.Owner != self.Ref || mysql.Attrs[AttrSubtype] != "mysql" || mysql.Name != "mysql@DB-Host-07:3306" ||
 		mysql.Attrs[AttrAddress] != "0.0.0.0:3306" {
 		t.Errorf("mysql = %+v", mysql)
@@ -107,7 +107,7 @@ func TestFromHost(t *testing.T) {
 	if e := mustEdge(t, o, mysql, self, RunsOn); e.Detail["via"] != "listen" || e.Detail["port"] != 3306 || e.Detail["process"] != "mysqld" {
 		t.Errorf("runs_on detail = %v", e.Detail)
 	}
-	redis := nodeWhere(t, o, "redis", func(n Node) bool { return n.Kind == KindMiddleware && n.Key == "tcp/6379" })
+	redis := nodeWhere(t, o, "redis", func(n Node) bool { return n.Kind == KindMiddleware && n.Key == "redis" })
 	if redis.Attrs[AttrSubtype] != "redis" {
 		t.Errorf("redis = %+v", redis)
 	}
@@ -172,8 +172,8 @@ func TestFromHost(t *testing.T) {
 		t.Error("ARP entries make no nodes")
 	}
 
-	// Notes: the public peers, the anonymous neighbor, the missing section, the truncated one.
-	if len(o.Notes) != 4 {
+	// Notes include the public peers, anonymous neighbor, missing and truncated sections, and Java listener.
+	if len(o.Notes) != 5 || len(notesWithCode(o, "unrecognized_listeners")) != 1 {
 		t.Errorf("notes = %v", o.Notes)
 	}
 	if n := notesWithCode(o, "neighbor_unidentified"); len(n) != 1 || n[0].Params["protocol"] != "lldp" || n[0].Params["count"] != 1 {
@@ -308,8 +308,8 @@ func TestFromHostMiddlewareWhereverItRuns(t *testing.T) {
 	o := derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
 	self := byKey(t, o, KindHost, DeviceKey(7))
 	for key, want := range map[string]string{
-		"tcp/5432": "postgresql", "tcp/9092": "kafka", "tcp/16380": "redis",
-		"tcp/3306/" + private: "mysql", "tcp/2181/" + pod: "zookeeper",
+		"postgresql": "postgresql", "kafka": "kafka", "redis/ct/cache": "redis",
+		"mysql/ct/db": "mysql", "zookeeper/ct/infra/zk-0/zk": "zookeeper",
 	} {
 		n := byKey(t, o, KindMiddleware, key)
 		if n.Attrs[AttrSubtype] != want || n.Owner != self.Ref {
@@ -320,15 +320,15 @@ func TestFromHostMiddlewareWhereverItRuns(t *testing.T) {
 	if n := len(nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware })); n != 5 {
 		t.Errorf("middleware nodes = %d, want 5", n)
 	}
-	redis := byKey(t, o, KindMiddleware, "tcp/16380")
-	if redis.Name != "redis@DB-Host-07:16380" || redis.Attrs[AttrAddress] != "0.0.0.0:16380" {
+	redis := byKey(t, o, KindMiddleware, "redis/ct/cache")
+	if redis.Name != "redis@cache:6379" || redis.Attrs[AttrAddress] != "0.0.0.0:16380" {
 		t.Errorf("published redis = %+v", redis)
 	}
 	mustEdge(t, o, redis, byKey(t, o, KindContainer, docker), RunsOn)
-	if mysql := byKey(t, o, KindMiddleware, "tcp/3306/"+private); mysql.Name != "mysql@db:3306" {
+	if mysql := byKey(t, o, KindMiddleware, "mysql/ct/db"); mysql.Name != "mysql@db:3306" {
 		t.Errorf("unpublished mysql = %+v", mysql)
 	}
-	mustEdge(t, o, byKey(t, o, KindMiddleware, "tcp/2181/"+pod), byKey(t, o, KindContainer, pod), RunsOn)
+	mustEdge(t, o, byKey(t, o, KindMiddleware, "zookeeper/ct/infra/zk-0/zk"), byKey(t, o, KindContainer, pod), RunsOn)
 
 	// The host's sockets: its own and the published one, never one only a container's networks reach.
 	var ports []string
@@ -348,7 +348,7 @@ func TestFromHostMiddlewareWhereverItRuns(t *testing.T) {
 	// Without the container list the published port is not known: the socket stays the container's.
 	seen.Containers, seen.Missing = nil, map[string]string{"containers": edgeproto.MissingNotEnabled}
 	o = derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
-	if n := byKey(t, o, KindMiddleware, "tcp/6379/"+docker); n.Name != "redis@dddddddddddd:6379" {
+	if n := byKey(t, o, KindMiddleware, "redis/ct/"+docker); n.Name != "redis@dddddddddddd:6379" {
 		t.Errorf("redis without the container list = %+v", n)
 	}
 }
@@ -386,13 +386,13 @@ func TestR3ComponentRolesAndConnections(t *testing.T) {
 	}}
 	o := derive(t, func() Observation { return FromHost(h103.Host, h103.Seen, nil) })
 	for _, tc := range []struct{ key, subtype, name string }{
-		{"tcp/8030", "starrocks_fe", "starrocks FE@hadoop103:8030"},
-		{"tcp/8040", "starrocks_be", "starrocks BE@hadoop103:8040"},
-		{"tcp/8123", "clickhouse_server", "clickhouse server@hadoop103:8123"},
-		{"tcp/2181", "zookeeper", "zookeeper@hadoop103:2181"},
-		{"tcp/9092", "kafka", "kafka@hadoop103:9092"},
-		{"tcp/3306", "mysql", "mysql@hadoop103:3306"},
-		{"tcp/6379", "redis", "redis@hadoop103:6379"},
+		{"starrocks_fe", "starrocks_fe", "starrocks FE@hadoop103:8030"},
+		{"starrocks_be", "starrocks_be", "starrocks BE@hadoop103:8040"},
+		{"clickhouse_server", "clickhouse_server", "clickhouse server@hadoop103:9000"},
+		{"zookeeper", "zookeeper", "zookeeper@hadoop103:2181"},
+		{"kafka", "kafka", "kafka@hadoop103:9092"},
+		{"mysql", "mysql", "mysql@hadoop103:3306"},
+		{"redis", "redis", "redis@hadoop103:6379"},
 	} {
 		got := byKey(t, o, KindMiddleware, tc.key)
 		if got.Attrs[AttrSubtype] != tc.subtype || got.Name != tc.name {

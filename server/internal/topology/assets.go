@@ -4,8 +4,6 @@ import (
 	"context"
 	"slices"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -444,15 +442,10 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 		instance.Environment, _ = n.row.Attrs[discover.AttrSeriesEnvironment].(string)
 	}
 	instance.PeerEndpoints = peerEndpoints(n.row.Attrs)
-	inContainer := false
+	var socket instanceEndpoint
 	if n.row.OwnerID != 0 {
-		// "<protocol>/<port>", or "<protocol>/<port>/<container id>" for a socket only a container's networks reach.
-		if protocol, raw, ok := strings.Cut(n.row.Key, "/"); ok && protocol != "" {
-			raw, container, _ := strings.Cut(raw, "/")
-			if port, err := strconv.Atoi(raw); err == nil {
-				instance.Protocol, instance.Port, inContainer = protocol, port, container != ""
-			}
-		}
+		socket = instanceSocket(n.row.Attrs, n.row.Key)
+		instance.Protocol, instance.Port = socket.protocol, socket.port
 	}
 	seen := map[int64]bool{}
 	for _, e := range a.g.adj[id] {
@@ -477,15 +470,16 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 	sort.SliceStable(instance.Dependents, func(i, j int) bool {
 		return instance.Dependents[i].Name < instance.Dependents[j].Name
 	})
+	ports := socket.reachablePorts(n.row.Attrs)
 	switch {
 	case instance.Host == nil:
 		instance.LivenessReason = LivenessNoHost
-	case inContainer:
+	case socket.scope == discover.ScopeContainer:
 		instance.LivenessReason = LivenessInContainer
 	case instance.Protocol != "tcp":
 		instance.LivenessReason = LivenessNotTCP
-	default:
-		state, reason := a.check(instance.Host.Name, instance.Port)
+	case len(ports) > 0:
+		state, reason := a.check(instance.Host.Name, ports[0])
 		instance.LivenessReason = reason
 		switch state {
 		case "ok":

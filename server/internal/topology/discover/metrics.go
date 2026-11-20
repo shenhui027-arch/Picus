@@ -308,7 +308,8 @@ func FromMetrics(in MetricsInput) Observation {
 		if found {
 			portText := strconv.Itoa(promPort)
 			prometheus = instanceNode(promHost, "tcp/"+portText, "prometheus@"+net.JoinHostPort(promHost.Name, portText),
-				map[string]any{AttrSubtype: "prometheus"})
+				map[string]any{AttrSubtype: "prometheus", AttrProtocol: "tcp", AttrScope: ScopeHost,
+					AttrPort: promPort, AttrListenPorts: []int{promPort}})
 		}
 		for _, c := range promHost.Containers {
 			if c.ID == promContainer {

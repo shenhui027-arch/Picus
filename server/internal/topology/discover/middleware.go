@@ -26,7 +26,8 @@ const (
 
 // recognizedAt is the score at which a process is taken for a middleware. A specific executable or
 // main class scores 2 on its own. An explicit component image can identify its listening process
-// on a custom port. Weak names, default ports and other images score 1 each and need corroboration.
+// on a custom port. Weak names, default ports and other images score 1 each and need corroboration;
+// a default port alone never names a family.
 const recognizedAt = 2
 
 // ListenerSignals is what is known about a listening socket's process.
@@ -43,6 +44,37 @@ type Recognition struct {
 	Subtype  string // RoleMiddleware: what it is; RoleUnidentified: the candidate
 	Monitors string // RoleCollector, RoleTool: the middleware it is about, "" when its name does not say
 	Score    int
+	Identity string // label, process, image or exporter
+	display  string
+}
+
+// declaredComponent uses only labels from the process's container.
+func declaredComponent(labels map[string]string) (Recognition, bool) {
+	component := strings.TrimSpace(labels["picus.component"])
+	if component == "" {
+		return Recognition{}, false
+	}
+	c := catalog.Active()
+	family := c.ComponentFamily(strings.ToLower(component))
+	rec := Recognition{Role: RoleMiddleware, Identity: "label", Score: recognizedAt}
+	if family == "" {
+		rec.Subtype = strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+				return r
+			}
+			return '-'
+		}, strings.ToLower(component))
+		rec.display = component
+		return rec, false
+	}
+	rec.Subtype = family
+	role := strings.TrimSpace(labels["picus.role"])
+	if role == "" {
+		return rec, false
+	}
+	subtype, ok := c.ComponentRole(family, role)
+	rec.Subtype = subtype
+	return rec, !ok
 }
 
 // RecognizeListener weighs the independent signals about a listening process. Programs around a
@@ -83,12 +115,12 @@ func recognizeProcess(process, image string, ports []int) Recognition {
 		if family == imageFamily {
 			score++
 		}
-		if hasDefaultPort(c, family, ports) {
-			score++
-		}
-		return Recognition{Role: RoleMiddleware, Subtype: subtype, Score: score}
+		return Recognition{Role: RoleMiddleware, Subtype: subtype, Score: score, Identity: "process"}
 	}
 	nameSubtype, strong, named := nameSignal(c, p)
+	if strong && nameSubtype != imageFamily {
+		return Recognition{Role: RoleMiddleware, Subtype: c.PortRole(nameSubtype, ports), Score: recognizedAt, Identity: "process"}
+	}
 
 	score := map[string]int{}
 	if named {
@@ -103,25 +135,28 @@ func recognizeProcess(process, image string, ports []int) Recognition {
 			score[imageFamily]++
 		}
 	}
-	best, top := "", 0
-	for subtype, n := range score {
-		if hasDefaultPort(c, subtype, ports) {
+	family, top := "", 0
+	for candidate, n := range score {
+		// A default port corroborates a name or an image; it never names a family on its own.
+		if hasDefaultPort(c, candidate, ports) {
 			n++
 		}
-		if n > top || (n == top && subtype < best) {
-			best, top = subtype, n
+		if n > top || (n == top && candidate < family) {
+			family, top = candidate, n
 		}
 	}
-	if imageSubtype != "" && best == imageFamily {
-		best = imageSubtype
-	} else if c.IsRoleFamily(best) {
-		best = c.PortRole(best, ports)
+	if top >= recognizedAt {
+		subtype, identity := c.PortRole(family, ports), "process"
+		if family == imageFamily && !(named && nameSubtype == family) {
+			identity = "image"
+		}
+		if imageSubtype != "" && family == imageFamily {
+			subtype, identity = imageSubtype, "image"
+		}
+		return Recognition{Role: RoleMiddleware, Subtype: subtype, Score: top, Identity: identity}
 	}
-	switch {
-	case top >= recognizedAt:
-		return Recognition{Role: RoleMiddleware, Subtype: best, Score: top}
-	case top > 0:
-		return Recognition{Role: RoleUnidentified, Subtype: best, Score: top}
+	if top > 0 {
+		return Recognition{Role: RoleUnidentified, Subtype: family, Score: top}
 	}
 	return Recognition{}
 }

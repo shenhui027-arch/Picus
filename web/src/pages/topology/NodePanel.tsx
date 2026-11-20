@@ -161,6 +161,59 @@ function ContainerFacts({ attrs }: { attrs: Record<string, unknown> }) {
   );
 }
 
+const numbers = (value: unknown): number[] => (Array.isArray(value) ? value.filter((v): v is number => typeof v === 'number') : []);
+
+/** A middleware instance's own ports, each with what it serves when the catalog knows, and what recognized it. */
+function InstanceFacts({ attrs }: { attrs: Record<string, unknown> }) {
+  const { t } = useTranslation('topology');
+  const own = numbers(attrs.container_ports);
+  const ports = own.length > 0 ? own : numbers(attrs.listen_ports);
+  const uses = attrs.port_uses && typeof attrs.port_uses === 'object' ? (attrs.port_uses as Record<string, unknown>) : {};
+  const identity = typeof attrs.identity === 'string' ? attrs.identity : '';
+  if (ports.length === 0 && !identity) return null;
+  const facts: [string, string][] = [
+    [t('instance.ports'), ports.map(port => (typeof uses[port] === 'string' ? `${port} ${uses[port] as string}` : String(port))).join(' · ')],
+    [t('instance.identity'), identity ? codeText('identity', identity) : ''],
+  ];
+  return (
+    <div className={section}>
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5">
+        {facts.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted">{label}</dt>
+            <dd className={`break-all ${value ? 'font-mono text-xs leading-5' : 'text-dim'}`}>{value || t('list.dash')}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+type UnrecognizedAttr = { process?: string; ports?: number[]; container?: string };
+
+/** Long-running listeners on a host that no component definition recognizes: candidates for catalog.d. */
+function UnrecognizedListeners({ attrs }: { attrs: Record<string, unknown> }) {
+  const { t } = useTranslation('topology');
+  const list = Array.isArray(attrs.unrecognized_listeners) ? (attrs.unrecognized_listeners as UnrecognizedAttr[]) : [];
+  const dropped = typeof attrs.unrecognized_dropped === 'number' ? attrs.unrecognized_dropped : 0;
+  if (list.length === 0) return null;
+  return (
+    <div className={section}>
+      <h3 className={heading}>{t('unrecognized.title')}<span className="font-normal tabular-nums text-muted">{list.length + dropped}</span></h3>
+      <ul className="flex flex-col gap-0.5 text-[13px] leading-5">
+        {list.map(l => (
+          <li key={`${l.container ?? ''}/${l.process ?? ''}/${(l.ports ?? []).join(',')}`} className="flex min-w-0 items-baseline gap-2">
+            <span className="min-w-0 truncate font-mono text-xs" title={l.process}>{l.process}</span>
+            <span className="shrink-0 font-mono text-xs tabular-nums text-muted">{numbers(l.ports).join(' · ')}</span>
+            {l.container && <span className="min-w-0 truncate text-xs text-dim" title={l.container}>{l.container.slice(0, 12)}</span>}
+          </li>
+        ))}
+      </ul>
+      {dropped > 0 && <p className="text-xs text-muted">{t('unrecognized.more', { count: dropped })}</p>}
+    </div>
+  );
+}
+
 /** A machine's CPU on the metrics page, the way its host panel draws it; '' when the metrics source cannot show this machine. */
 function useHostCpuQuery(deviceId: number | undefined): string {
   const enabled = deviceId !== undefined;
@@ -249,6 +302,10 @@ function Detail({ detail, impact, canOperate, onSelect, onLocate, onScopeHost, s
           <ContainerFacts attrs={node.attrs} />
         </div>
       )}
+
+      {node.kind === 'middleware' && node.attrs && <InstanceFacts attrs={node.attrs} />}
+
+      {node.kind === 'host' && node.attrs && <UnrecognizedListeners attrs={node.attrs} />}
 
       <div className={section}>
         <h3 className={heading}>{t('panel.impact')}<InfoTip side="left">{t('help.impact')}</InfoTip></h3>

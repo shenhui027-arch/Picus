@@ -3,7 +3,6 @@ package topology
 import (
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -98,29 +97,18 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 			if !fresh {
 				continue
 			}
-			if id, _ := n.Attrs[discover.AttrContainerID].(string); id != "" {
+			if id := instanceSocket(n.Attrs, n.Key).containerID; id != "" {
 				key := containerKey{n.OwnerID, id}
 				instances[key] = append(instances[key], n)
 			}
 		default:
 			continue
 		}
-		protocol, raw, _ := strings.Cut(n.Key, "/")
-		raw, _, _ = strings.Cut(raw, "/")
-		port, err := strconv.Atoi(raw)
-		if err != nil || protocol != "tcp" {
+		endpoint := instanceSocket(n.Attrs, n.Key)
+		if endpoint.protocol != "tcp" || endpoint.scope != discover.ScopeHost {
 			continue
 		}
-		ports := []int{port}
-		if list, ok := n.Attrs[discover.AttrListenPorts].([]any); ok {
-			for _, v := range list {
-				p, _ := v.(float64)
-				if !slices.Contains(ports, int(p)) {
-					ports = append(ports, int(p))
-				}
-			}
-		}
-		for _, port := range ports {
+		for _, port := range endpoint.reachablePorts(n.Attrs) {
 			key := socket{n.OwnerID, port}
 			listening[key] = append(listening[key], n)
 		}
@@ -355,13 +343,11 @@ func containerNetworkNames(attrs map[string]any) (aliases, names []string) {
 }
 
 func instanceHasPort(n *nodeRow, port int) bool {
-	for _, key := range [...]string{discover.AttrContainerPorts, discover.AttrListenPorts} {
-		ports, _ := n.Attrs[key].([]any)
-		if slices.Contains(ports, any(float64(port))) {
-			return true
-		}
+	ports := instancePorts(n.Attrs, discover.AttrContainerPorts)
+	if len(ports) == 0 {
+		ports = instanceSocket(n.Attrs, n.Key).reachablePorts(n.Attrs)
 	}
-	return false
+	return slices.Contains(ports, port)
 }
 
 // reachable checks whether the host reports a matching TCP middleware listener bound to

@@ -112,7 +112,8 @@ func TestTracedInstanceJoin(t *testing.T) {
 				}
 				f.node(id, "middleware", fmt.Sprintf("%s@%s:%d", subtype, host, port), hostID)
 				n := &f.snap.nodes[len(f.snap.nodes)-1]
-				n.Key, n.Attrs["subtype"] = fmt.Sprintf("tcp/%d", port), subtype
+				n.Key, n.Attrs["subtype"] = subtype, subtype
+				n.Attrs["scope"], n.Attrs["protocol"], n.Attrs["port"] = "host", "tcp", port
 				f.edge(id*10, id, hostID, "runs_on", map[string]any{"via": "listen"}, 0)
 			}
 			listener(1, 2, "db-01", "mysql", 3306)
@@ -311,13 +312,14 @@ func TestServiceByID(t *testing.T) {
 }
 
 // An instance that listens only inside a container is not judged by the host's listening ports,
-// whatever they hold; its port and protocol still read from its key.
+// whatever they hold. Its declared scope and protocol come from the observed socket facts.
 func TestMiddlewareInContainerLiveness(t *testing.T) {
 	f := newFixture()
 	f.node(1, "host", "docker-01", 0)
 	f.node(2, "middleware", "mysql@db:3306", 1)
 	n := &f.snap.nodes[len(f.snap.nodes)-1]
-	n.Key, n.Attrs["subtype"] = "tcp/3306/"+strings.Repeat("e", 64), "mysql"
+	n.Key, n.Attrs["subtype"] = "mysql/ct/db", "mysql"
+	n.Attrs["scope"], n.Attrs["protocol"], n.Attrs["port"] = "container", "tcp", 3306
 	f.edge(20, 2, 1, "runs_on", map[string]any{"via": "listen", "process": "mysqld"}, 0)
 	a := newAssets(build(f.snap, staleAfter, true, false), nil, func(string, int) (string, string) { return "ok", "" }, statusData{})
 	m, ok := a.MiddlewareByID(2)

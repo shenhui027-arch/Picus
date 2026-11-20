@@ -20,11 +20,13 @@ func joinFixture() *fixture {
 	}
 	f.snap.aliases = []aliasRow{{NodeID: 1, Type: "ip", Value: "10.0.0.1"}, {NodeID: 1, Type: "ip", Value: "10.0.0.100"}}
 	f.node(2, "middleware", "haproxy@h1:3307", 1)
-	f.snap.nodes[1].Key = "tcp/3307"
-	f.snap.nodes[1].Attrs = map[string]any{discover.AttrSubtype: "haproxy", discover.AttrListenPorts: []any{float64(3307), float64(6380)}}
+	f.snap.nodes[1].Key = "haproxy"
+	f.snap.nodes[1].Attrs = map[string]any{discover.AttrSubtype: "haproxy", discover.AttrScope: discover.ScopeHost, discover.AttrProtocol: "tcp",
+		discover.AttrListenPorts: []any{float64(3307), float64(6380)}}
 	f.node(3, "middleware", "valkey@h1:6379", 1)
-	f.snap.nodes[2].Key = "tcp/6379"
-	f.snap.nodes[2].Attrs = map[string]any{discover.AttrSubtype: "valkey", discover.AttrListenPorts: []any{float64(6379)}}
+	f.snap.nodes[2].Key = "valkey"
+	f.snap.nodes[2].Attrs = map[string]any{discover.AttrSubtype: "valkey", discover.AttrScope: discover.ScopeHost, discover.AttrProtocol: "tcp",
+		discover.AttrListenPorts: []any{float64(6379)}}
 	traced := func(id int64, name, address string, port int) {
 		f.snap.nodes = append(f.snap.nodes, nodeRow{ID: id, Kind: "middleware", Name: name, Key: "prod/" + name,
 			Attrs: map[string]any{discover.AttrSubtype: "redis", discover.AttrPeerUnaddressed: false,
@@ -52,8 +54,9 @@ func TestTraceJoins(t *testing.T) {
 	// Two instances of the family on the port: no telling which.
 	f := joinFixture()
 	f.node(6, "middleware", "redis@h1:6379", 1)
-	f.snap.nodes[len(f.snap.nodes)-1].Key = "tcp/6379/c1"
-	f.snap.nodes[len(f.snap.nodes)-1].Attrs = map[string]any{discover.AttrSubtype: "redis", discover.AttrListenPorts: []any{float64(6379)}}
+	f.snap.nodes[len(f.snap.nodes)-1].Key = "redis"
+	f.snap.nodes[len(f.snap.nodes)-1].Attrs = map[string]any{discover.AttrSubtype: "redis", discover.AttrScope: discover.ScopeHost, discover.AttrProtocol: "tcp",
+		discover.AttrListenPorts: []any{float64(6379)}}
 	f.snap.nodes[0].Attrs["listeners"] = append(f.snap.nodes[0].Attrs["listeners"].([]any),
 		map[string]any{"protocol": "tcp", "address": "0.0.0.0", "port": float64(6379), "role": "middleware", "subtype": "redis"})
 	if j, ok := traceJoins(f.snap, staleAfter)[5]; ok {
@@ -120,7 +123,9 @@ func TestTraceJoinsContainerPeer(t *testing.T) {
 					map[string]any{"name": network, "aliases": []any{"valkey-cart"}},
 				})
 				f.node(instance, "middleware", "valkey@"+name+":6379", host)
-				f.snap.nodes[len(f.snap.nodes)-1].Key = "tcp/6379/" + key
+				f.snap.nodes[len(f.snap.nodes)-1].Key = "valkey/ct/" + name
+				f.attr(instance, discover.AttrScope, discover.ScopeContainer)
+				f.attr(instance, discover.AttrProtocol, "tcp")
 				f.attr(instance, discover.AttrSubtype, "valkey")
 				f.attr(instance, discover.AttrContainerID, key)
 				f.attr(instance, discover.AttrContainerPorts, []any{float64(6379)})
@@ -184,7 +189,9 @@ func TestStaleTracePeersFollowVIP(t *testing.T) {
 	f.node(7, "host", "hostB", 0)
 	f.attr(7, "listeners", f.snap.nodes[0].Attrs["listeners"])
 	f.node(8, "middleware", "haproxy@hostB:3307", 7)
-	f.snap.nodes[len(f.snap.nodes)-1].Key = "tcp/3307"
+	f.snap.nodes[len(f.snap.nodes)-1].Key = "haproxy"
+	f.attr(8, discover.AttrScope, discover.ScopeHost)
+	f.attr(8, discover.AttrProtocol, "tcp")
 	f.attr(8, discover.AttrSubtype, "haproxy")
 	f.attr(8, discover.AttrListenPorts, []any{float64(3307), float64(6380)})
 
@@ -228,7 +235,9 @@ func TestVIPJoinWaitsForPreviousHolder(t *testing.T) {
 			f.attr(7, "listeners", f.snap.nodes[0].Attrs["listeners"])
 			f.attr(7, discover.AttrIPs, []any{vip})
 			f.node(8, "middleware", "haproxy@host-b:3307", 7)
-			f.snap.nodes[len(f.snap.nodes)-1].Key = "tcp/3307"
+			f.snap.nodes[len(f.snap.nodes)-1].Key = "haproxy"
+			f.attr(8, discover.AttrScope, discover.ScopeHost)
+			f.attr(8, discover.AttrProtocol, "tcp")
 			f.attr(8, discover.AttrSubtype, "haproxy")
 			f.attr(8, discover.AttrListenPorts, []any{float64(3307), float64(6380)})
 			f.attr(1, discover.AttrIPs, []any{"10.0.0.1"})
@@ -273,7 +282,10 @@ func TestContainerEntryProcessJoinsService(t *testing.T) {
 			f.node(2, "container", "frontend-proxy", 1)
 			f.snap.nodes[1].Key = "proxy-container"
 			f.node(3, "middleware", test.subtype+"@edge-host:8080", 1)
-			f.snap.nodes[2].Key = "tcp/8080"
+			f.snap.nodes[2].Key = test.subtype + "/ct/frontend-proxy"
+			f.attr(3, discover.AttrScope, discover.ScopeHost)
+			f.attr(3, discover.AttrProtocol, "tcp")
+			f.attr(3, discover.AttrPort, 8080)
 			f.attr(3, discover.AttrContainerID, "proxy-container")
 			f.attr(3, discover.AttrContainerPorts, []any{float64(8080)})
 			f.attr(3, discover.AttrSubtype, test.subtype)
@@ -331,8 +343,9 @@ func TestRecordPresencePublishesVIPJoinForGraphReads(t *testing.T) {
 		h.Attrs["listeners"] = []map[string]any{
 			{"protocol": "tcp", "address": "0.0.0.0", "port": 6380, "role": "middleware", "subtype": "haproxy"},
 		}
-		p := discover.Node{Ref: "proxy", Kind: discover.KindMiddleware, Key: "tcp/6380", Owner: h.Ref, Name: "haproxy@" + name,
-			Attrs: map[string]any{discover.AttrSubtype: "haproxy"}}
+		p := discover.Node{Ref: "proxy", Kind: discover.KindMiddleware, Key: "haproxy", Owner: h.Ref, Name: "haproxy@" + name,
+			Attrs: map[string]any{discover.AttrSubtype: "haproxy", discover.AttrScope: discover.ScopeHost,
+				discover.AttrProtocol: "tcp", discover.AttrPort: 6380}}
 		return e.apply(obs(discover.SourceEdge, []discover.Node{h, p}))
 	}
 	a := addHost(1, "host-a", ip(vip))

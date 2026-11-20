@@ -461,7 +461,9 @@
     "links_ambiguous": "{{count}} 条连接的对端不唯一，没有连线",
     "metrics_unmatched": "{{count}} 条指标里的关系对不上主机或实例",
     "section_incomplete": "{{section}}有一部分没读到（{{reason}}）",
-    "declared_conflict": "容器 {{container}} 标注的服务是 {{declared}}，进程自报的是 {{observed}}，按 {{observed}} 处理"
+    "declared_conflict": "容器 {{container}} 标注的服务是 {{declared}}，进程自报的是 {{observed}}，按 {{observed}} 处理",
+    "unrecognized_listeners": "{{count}} 个常驻监听进程认不出是什么组件",
+    "component_label_unknown": "容器 {{container}} 标注的组件 {{component}} 没有角色 {{role}}，按 {{component}} 处理"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",
@@ -681,5 +683,20 @@
     "entryKnown_one": "{{count}} 个已知下线",
     "entryKnown_other": "{{count}} 个已知下线",
     "refreshFailed": "刷新失败，显示的是上一次读到的列表"
+  },
+  "instance": {
+    "ports": "端口",
+    "identity": "识别依据"
+  },
+  "identity": {
+    "label": "容器标签",
+    "process": "进程",
+    "image": "镜像",
+    "exporter": "exporter 连接"
+  },
+  "unrecognized": {
+    "title": "未识别的监听进程",
+    "more_one": "另有 {{count}} 个未列出",
+    "more_other": "另有 {{count}} 个未列出"
   }
 }

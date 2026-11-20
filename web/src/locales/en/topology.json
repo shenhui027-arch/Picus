@@ -468,7 +468,9 @@
     "metrics_unmatched_one": "{{count}} relation in the metrics matched no host or instance",
     "metrics_unmatched_other": "{{count}} relations in the metrics matched no host or instance",
     "section_incomplete": "{{section}} partly unread ({{reason}})",
-    "declared_conflict": "Container {{container}} is labelled {{declared}} but its processes call themselves {{observed}}; using {{observed}}"
+    "declared_conflict": "Container {{container}} is labelled {{declared}} but its processes call themselves {{observed}}; using {{observed}}",
+    "unrecognized_listeners": "{{count}} long-running listening processes are not recognized as any component",
+    "component_label_unknown": "Container {{container}} is labelled component {{component}}, which has no role {{role}}; using {{component}}"
   },
   "skipReason": {
     "edge_busy": "Edge busy",
@@ -688,5 +690,20 @@
     "entryKnown_one": "{{count}} known offline",
     "entryKnown_other": "{{count}} known offline",
     "refreshFailed": "Refresh failed. Showing the last list loaded."
+  },
+  "instance": {
+    "ports": "Ports",
+    "identity": "Recognized by"
+  },
+  "identity": {
+    "label": "Container label",
+    "process": "Process",
+    "image": "Image",
+    "exporter": "Exporter connection"
+  },
+  "unrecognized": {
+    "title": "Unrecognized listeners",
+    "more_one": "{{count}} more not listed",
+    "more_other": "{{count}} more not listed"
   }
 }

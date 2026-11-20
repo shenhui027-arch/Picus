@@ -23,7 +23,7 @@ func TestDeletedContainerLeavesTheTopology(t *testing.T) {
 	observe(running)
 	host := e.keyNode("device:5")
 	if e.count(`SELECT count(*) FROM topology_nodes WHERE owner_id = $1 AND kind = 'container'`, host) != 1 ||
-		e.count(`SELECT count(*) FROM topology_nodes WHERE owner_id = $1 AND kind = 'middleware' AND key LIKE '%/'||$2`, host, id) != 1 {
+		e.count(`SELECT count(*) FROM topology_nodes WHERE owner_id = $1 AND kind = 'middleware' AND attrs->>'container_id' = $2`, host, id) != 1 {
 		t.Fatal("the container and its instance are there")
 	}
 	// A cut list says nothing about what is missing from it.

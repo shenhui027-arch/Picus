@@ -212,7 +212,7 @@ func TestFromConnectionsPublishedFromItsNetwork(t *testing.T) {
 		}
 	}
 	got := linkSet(FromConnections(hosts))
-	if _, ok := got["accounting -talks_to-> postgresql@h102:15432"]; !ok {
+	if _, ok := got["accounting -talks_to-> postgresql@postgresql:5432"]; !ok {
 		t.Errorf("no link to the published instance over the shared network: %v", edgeNames(got))
 	}
 }
