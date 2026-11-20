@@ -437,7 +437,9 @@
     "retry_later": "Edge 正忙，下一輪重試",
     "trace_links_unavailable": "呼叫鏈補邊查詢暫停，{{skip_rounds}} 輪後再試",
     "links_ambiguous": "{{count}} 條連線的對端不唯一，沒有連線",
-    "metrics_unmatched": "{{count}} 條指標裡的關係對不上主機或例項"
+    "metrics_unmatched": "{{count}} 條指標裡的關係對不上主機或例項",
+    "section_incomplete": "{{section}}有一部分沒讀到（{{reason}}）",
+    "declared_conflict": "容器 {{container}} 標註的服務是 {{declared}}，程序自報的是 {{observed}}，按 {{observed}} 處理"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",
@@ -453,7 +455,8 @@
     "connections": "網路連線",
     "arp": "ARP 表",
     "lldp": "LLDP 鄰居",
-    "containers": "容器"
+    "containers": "容器",
+    "services": "服務名"
   },
   "missing": {
     "unsupported_os": "作業系統不支援",
@@ -463,6 +466,10 @@
     "parse_failed": "解析失敗",
     "not_enabled": "未開啟",
     "runtime_not_found": "沒找到容器執行時"
+  },
+  "incomplete": {
+    "permission_denied": "部分程序沒有權限讀取",
+    "deadline_exceeded": "超時"
   },
   "table": {
     "interfaces": "介面表",

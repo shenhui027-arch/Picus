@@ -444,7 +444,9 @@
     "links_ambiguous_one": "{{count}} connection had more than one possible peer and was not linked",
     "links_ambiguous_other": "{{count}} connections had more than one possible peer and were not linked",
     "metrics_unmatched_one": "{{count}} relation in the metrics matched no host or instance",
-    "metrics_unmatched_other": "{{count}} relations in the metrics matched no host or instance"
+    "metrics_unmatched_other": "{{count}} relations in the metrics matched no host or instance",
+    "section_incomplete": "{{section}} partly unread ({{reason}})",
+    "declared_conflict": "Container {{container}} is labelled {{declared}} but its processes call themselves {{observed}}; using {{observed}}"
   },
   "skipReason": {
     "edge_busy": "Edge busy",
@@ -460,7 +462,8 @@
     "connections": "connections",
     "arp": "ARP table",
     "lldp": "LLDP neighbors",
-    "containers": "Containers"
+    "containers": "Containers",
+    "services": "Service names"
   },
   "missing": {
     "unsupported_os": "unsupported OS",
@@ -470,6 +473,10 @@
     "parse_failed": "parse failed",
     "not_enabled": "not enabled",
     "runtime_not_found": "no container runtime found"
+  },
+  "incomplete": {
+    "permission_denied": "some processes not readable",
+    "deadline_exceeded": "ran out of time"
   },
   "table": {
     "interfaces": "interface table",

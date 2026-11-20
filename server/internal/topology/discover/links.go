@@ -18,9 +18,9 @@ type Conn struct {
 	RemotePort uint16
 	Count      int
 	LocalAddr  string // the local address; "" when not reported
-	Scope      string // "host" or a container network namespace; "" means the host's (older Edges)
-	Container  string // full id of the container whose network namespace it is in; "" for the host's
-	Local      bool   // both ends are on this machine (loopback or one of its own addresses)
+	Scope      string // edgeproto.Connection.NetScope: "" for the host's network namespace, else "netns:<inode>"
+	Container  string // full id of the process's container, in its own network namespace (Scope) or the host's
+	Local      bool   // both ends are in this scope of this machine (loopback, or an address talking to itself)
 }
 
 // HostLinks is what one Edge reported this round, for linking instances across machines.
@@ -31,19 +31,36 @@ type HostLinks struct {
 }
 
 // ConnsOf returns outbound connections. Inbound ones do not identify the process that initiated
-// the connection. Map LocalAddr, Scope, Container and Local once edgeproto.Connection has them.
+// the connection.
 func ConnsOf(seen edgeproto.HostObservation) []Conn {
 	var conns []Conn
 	for _, c := range seen.Connections {
 		if c.Inbound {
 			continue
 		}
-		conns = append(conns, Conn{PID: c.PID, Process: c.Process, RemoteAddr: c.RemoteAddr, RemotePort: c.RemotePort, Count: c.Count})
+		conns = append(conns, Conn{PID: c.PID, Process: c.Process, RemoteAddr: c.RemoteAddr, RemotePort: c.RemotePort, Count: c.Count,
+			LocalAddr: c.LocalAddr, Scope: c.NetScope, Container: c.Container, Local: c.Local})
 	}
 	return conns
 }
 
 // FromConnections links the instances the Edges of one round see talking to each other.
+//
+// A connection made in the host's network namespace is matched as before: its remote address to a
+// machine (VIP aliases included), its port to a listener or a published container port there.
+// One made inside a container's own network namespace (Conn.Scope, Edge 1.0.4) is matched by
+// address only where the address is known to reach that target:
+//
+//   - Local: the listeners of the same scope on the same machine;
+//   - an address of another container of the same machine that shares a network with the source
+//     container (same ContainerNetwork.Name, both with a NetScope): that container's scope;
+//   - a pod address (NetworkMode "pod") from a pod: the one scope that address belongs to among
+//     all machines of the round; an address two pods report is ambiguous;
+//   - otherwise a machine's address, as above (a container reaching another machine or a VIP).
+//
+// Bridge addresses repeat across machines (172.17.0.2 is on every Docker host), so a container
+// address is never looked up on another machine. The source is the middleware instance holding
+// the connection, else its container, else a process node.
 func FromConnections(hosts []HostLinks) Observation {
 	b := newBuilder(SourceEdge, "links")
 	processNode := func(host Node, process string, collector bool) Node {
@@ -55,14 +72,25 @@ func FromConnections(hosts []HostLinks) Observation {
 			Owner: host.Ref, Key: "proc/" + process, Name: process + "@" + host.Name, Attrs: attrs}
 	}
 
+	type containerAddr struct {
+		scope    string
+		networks []string
+	}
 	tables := make([]struct {
-		host       Node
-		containers map[string]Node
-		instances  map[string]Node // by container id and PID, empty node when several instances match
-		collectors map[string]bool
-		listeners  map[netip.AddrPort][]Node // a zero address matches any address on that port
+		host         Node
+		containers   map[string]Node
+		instances    map[string]Node // by container id and PID, empty node when several instances match
+		collectors   map[string]bool
+		listeners    map[netip.AddrPort][]Node // a zero address matches any address on that port
+		scoped       map[string]map[netip.AddrPort][]Node
+		containerIPs map[netip.Addr][]containerAddr
+		pod          map[string]bool
 	}, len(hosts))
 	byIP := map[netip.Addr]int{} // -1 denotes an address shared by at least two hosts
+	podIPs := map[netip.Addr]struct {
+		host  int
+		scope string
+	}{}
 	for i, h := range hosts {
 		id := strconv.FormatInt(h.Host.DeviceID, 10)
 		table := &tables[i]
@@ -71,6 +99,9 @@ func FromConnections(hosts []HostLinks) Observation {
 		table.instances = map[string]Node{}
 		table.collectors = map[string]bool{}
 		table.listeners = map[netip.AddrPort][]Node{}
+		table.scoped = map[string]map[netip.AddrPort][]Node{}
+		table.containerIPs = map[netip.Addr][]containerAddr{}
+		table.pod = map[string]bool{}
 
 		for _, iface := range h.Host.Interfaces {
 			if virtualIface(iface.Name) {
@@ -118,6 +149,40 @@ func FromConnections(hosts []HostLinks) Observation {
 		images := map[string]string{}
 		for _, c := range h.Seen.Containers {
 			images[c.ID] = c.Image
+			isPod := c.NetworkMode == "pod"
+			if isPod {
+				table.pod[c.ID] = true
+			}
+			if c.NetScope == "" {
+				continue
+			}
+			entry := containerAddr{scope: c.NetScope}
+			addresses := map[netip.Addr]bool{}
+			for _, network := range c.Networks {
+				if network.Name != "" {
+					entry.networks = append(entry.networks, network.Name)
+				}
+				for _, address := range [...]string{network.IP, network.IPv6} {
+					if ip, ok := parseIP(address); ok {
+						addresses[ip] = true
+					}
+				}
+			}
+			for ip := range addresses {
+				table.containerIPs[ip] = append(table.containerIPs[ip], entry)
+				if !isPod {
+					continue
+				}
+				pod := struct {
+					host  int
+					scope string
+				}{i, c.NetScope}
+				if prior, found := podIPs[ip]; found && prior != pod {
+					pod.host = -1
+					pod.scope = ""
+				}
+				podIPs[ip] = pod
+			}
 		}
 		for _, l := range h.Seen.Listeners {
 			pid := l.Container + "/" + strconv.FormatInt(int64(l.PID), 10)
@@ -134,12 +199,22 @@ func FromConnections(hosts []HostLinks) Observation {
 					inside = true
 				}
 			}
-			for _, socket := range sockets {
+			// A published socket is reached from its own network too, at the container's port.
+			var reached []Node
+			extra := !inside && l.Container != "" && l.NetScope != ""
+			if extra {
+				sockets = append(sockets, l)
+			}
+			for n, socket := range sockets {
+				within := inside || extra && n == len(sockets)-1
 				portScope := socket.Container + "/" + socket.Protocol
 				if inside {
 					portScope += "/inside"
 				}
 				nodes := middleware[portScope][int(socket.Port)]
+				if within && !inside {
+					nodes = reached // what the published ports resolved to
+				}
 				if l.PID > 0 {
 					for _, n := range nodes {
 						if prev, found := table.instances[pid]; found && prev.Ref != n.Ref {
@@ -149,7 +224,10 @@ func FromConnections(hosts []HostLinks) Observation {
 						}
 					}
 				}
-				if inside || socket.Protocol != "tcp" {
+				if !within {
+					reached = append(reached, nodes...)
+				}
+				if socket.Protocol != "tcp" || (within && l.NetScope == "") {
 					continue
 				}
 				var addr netip.Addr
@@ -163,16 +241,24 @@ func FromConnections(hosts []HostLinks) Observation {
 					}
 				}
 				key := netip.AddrPortFrom(addr, socket.Port)
+				listeners := table.listeners
+				if within {
+					listeners = table.scoped[l.NetScope]
+					if listeners == nil {
+						listeners = map[netip.AddrPort][]Node{}
+						table.scoped[l.NetScope] = listeners
+					}
+				}
 				switch {
 				case len(nodes) > 0:
-					table.listeners[key] = append(table.listeners[key], nodes...)
+					listeners[key] = append(listeners[key], nodes...)
 				case socket.Container != "":
 					if n, ok := table.containers[socket.Container]; ok {
-						table.listeners[key] = append(table.listeners[key], n)
+						listeners[key] = append(listeners[key], n)
 					}
 				case socket.Process != "":
 					n := processNode(table.host, socket.Process, rec.Role == RoleCollector)
-					table.listeners[key] = append(table.listeners[key], n)
+					listeners[key] = append(listeners[key], n)
 				}
 			}
 		}
@@ -181,6 +267,7 @@ func FromConnections(hosts []HostLinks) Observation {
 	ambiguous := 0
 	for i, h := range hosts {
 		local := &tables[i]
+	nextConnection:
 		for _, c := range h.Conns {
 			if c.PID <= 0 || c.Process == "" || c.Process == "picus-edge" {
 				continue
@@ -190,7 +277,44 @@ func FromConnections(hosts []HostLinks) Observation {
 				continue
 			}
 			peer := i
-			if !c.Local {
+			scope := ""
+			switch {
+			case c.Scope != "" && c.Local:
+				scope = c.Scope
+			case c.Scope != "":
+				if candidates := local.containerIPs[remote]; len(candidates) > 0 {
+					var sourceNetworks []edgeproto.ContainerNetwork
+					for _, source := range h.Seen.Containers {
+						if source.ID == c.Container && source.NetScope != "" {
+							sourceNetworks = source.Networks
+							break
+						}
+					}
+					for _, candidate := range candidates {
+						shared := slices.ContainsFunc(sourceNetworks, func(network edgeproto.ContainerNetwork) bool {
+							return slices.Contains(candidate.networks, network.Name)
+						})
+						if !shared {
+							continue
+						}
+						if scope != "" {
+							ambiguous++
+							continue nextConnection
+						}
+						scope = candidate.scope
+					}
+				}
+				if scope == "" && local.pod[c.Container] {
+					if pod, found := podIPs[remote]; found {
+						if pod.host < 0 {
+							ambiguous++
+							continue
+						}
+						peer, scope = pod.host, pod.scope
+					}
+				}
+			}
+			if scope == "" && !c.Local {
 				peer, ok = byIP[remote]
 				if !ok {
 					continue
@@ -200,12 +324,16 @@ func FromConnections(hosts []HostLinks) Observation {
 					continue
 				}
 			}
+			listeners := tables[peer].listeners
+			if scope != "" {
+				listeners = tables[peer].scoped[scope]
+			}
 
 			var to Node
 			multiple := false
 		matchListeners:
 			for _, addr := range [...]netip.Addr{remote, {}} {
-				for _, n := range tables[peer].listeners[netip.AddrPortFrom(addr, c.RemotePort)] {
+				for _, n := range listeners[netip.AddrPortFrom(addr, c.RemotePort)] {
 					if to.Ref != "" && to.Ref != n.Ref {
 						multiple = true
 						break matchListeners
@@ -221,13 +349,17 @@ func FromConnections(hosts []HostLinks) Observation {
 				continue
 			}
 
-			from := local.containers[c.Container]
+			instanceContainer := ""
+			if c.Scope != "" {
+				instanceContainer = c.Container
+			}
+			pid := instanceContainer + "/" + strconv.FormatInt(int64(c.PID), 10)
+			from := local.instances[pid]
+			if from.Ref == "" && c.Container != "" {
+				from = local.containers[c.Container]
+			}
 			if from.Ref == "" {
-				pid := c.Container + "/" + strconv.FormatInt(int64(c.PID), 10)
-				from = local.instances[pid]
-				if from.Ref == "" {
-					from = processNode(local.host, c.Process, local.collectors[pid])
-				}
+				from = processNode(local.host, c.Process, local.collectors[pid])
 			}
 			if from.Ref == to.Ref {
 				continue

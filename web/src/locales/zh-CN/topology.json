@@ -437,7 +437,9 @@
     "retry_later": "Edge 正忙，下一轮重试",
     "trace_links_unavailable": "调用链补边查询暂停，{{skip_rounds}} 轮后再试",
     "links_ambiguous": "{{count}} 条连接的对端不唯一，没有连线",
-    "metrics_unmatched": "{{count}} 条指标里的关系对不上主机或实例"
+    "metrics_unmatched": "{{count}} 条指标里的关系对不上主机或实例",
+    "section_incomplete": "{{section}}有一部分没读到（{{reason}}）",
+    "declared_conflict": "容器 {{container}} 标注的服务是 {{declared}}，进程自报的是 {{observed}}，按 {{observed}} 处理"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",
@@ -453,7 +455,8 @@
     "connections": "网络连接",
     "arp": "ARP 表",
     "lldp": "LLDP 邻居",
-    "containers": "容器"
+    "containers": "容器",
+    "services": "服务名"
   },
   "missing": {
     "unsupported_os": "操作系统不支持",
@@ -463,6 +466,10 @@
     "parse_failed": "解析失败",
     "not_enabled": "未开启",
     "runtime_not_found": "没找到容器运行时"
+  },
+  "incomplete": {
+    "permission_denied": "部分进程没有权限读取",
+    "deadline_exceeded": "超时"
   },
   "table": {
     "interfaces": "接口表",
