@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, ChevronRight, Copy, Minus, Search } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronRight, Copy, Minus, RotateCcw, Search } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -10,7 +10,7 @@ import {
 import { cx } from '../../ui/cx';
 import { useCanOperate } from '../actions/parts';
 import { Expand, SkeletonRows } from '../mcp/parts';
-import { categories, useRules, useSetRules, type Category, type RuleItem } from './api';
+import { categories, ruleChanged, useResetRules, useRules, useSetRules, type Category, type RuleItem } from './api';
 import {
   CategoryLabel, formatActualMs, formatCostMs, LevelBadge, SourceLabel, useRuleParamText, useRuleText, type RuleText,
 } from './parts';
@@ -192,6 +192,7 @@ function RuleRow({
   onToggleSelect,
   onToggleExpand,
   onToggleEnabled,
+  onReset,
   onJumpFindings,
 }: {
   rule: RuleItem;
@@ -202,6 +203,7 @@ function RuleRow({
   onToggleSelect: () => void;
   onToggleExpand: () => void;
   onToggleEnabled: (enabled: boolean) => void;
+  onReset: () => void;
   onJumpFindings: () => void;
 }) {
   const { t } = useTranslation('security');
@@ -210,6 +212,7 @@ function RuleRow({
   const siteDisabled = !isCovered && rule.site_disabled;
   const dimmed = !isCovered && !rule.enabled;
   const locked = !canOperate || siteDisabled;
+  const changed = ruleChanged(rule);
 
   const switchEl = (
     <Switch
@@ -288,6 +291,28 @@ function RuleRow({
             <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', expanded && 'rotate-90')} />
             <span className="truncate font-medium text-fg">{text.title}</span>
             {siteDisabled && <Badge tone="neutral">{t('rules.siteDisabled')}</Badge>}
+            {changed && (
+              <span className="ui-reveal inline-flex shrink-0 items-center">
+                <Tooltip content={t(rule.default_enabled ? 'rules.changedTipOn' : 'rules.changedTipOff')}>
+                  <span tabIndex={0} onClick={stop} onKeyDown={stop} className="inline-flex cursor-help rounded outline-offset-2">
+                    <Badge tone="accent">{t('rules.changed')}</Badge>
+                  </span>
+                </Tooltip>
+                {canOperate && (
+                  <IconButton
+                    label={t('rules.reset')}
+                    onClick={event => {
+                      event.stopPropagation();
+                      onReset();
+                    }}
+                    onKeyDown={stop}
+                    className="-my-1"
+                  >
+                    <RotateCcw size={12} aria-hidden />
+                  </IconButton>
+                )}
+              </span>
+            )}
           </span>
           {text.desc && <span className="block truncate pl-5 text-xs text-muted">{text.desc}</span>}
         </Td>
@@ -345,6 +370,7 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
   const ruleText = useRuleText();
   const rules = useRules();
   const setRules = useSetRules();
+  const resetRules = useResetRules();
 
   const [category, setCategory] = useState<'all' | Category>('all');
   const [search, setSearch] = useState('');
@@ -357,6 +383,7 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
     () => items.filter(item => !item.covered_by && item.enabled).length,
     [items],
   );
+  const changedIds = useMemo(() => items.filter(ruleChanged).map(item => item.id), [items]);
 
   const segmentCounts = useMemo(() => {
     const out: Record<'all' | Category, { enabled: number; total: number; covered: number }> = {
@@ -437,6 +464,17 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
     );
   };
 
+  const resetDefaults = (ids: string[]) => {
+    if (ids.length === 0) return;
+    resetRules.mutate(
+      { ids },
+      {
+        onSuccess: () => { if (ids.length > 1) toast({ title: t('rules.resetDone', { count: ids.length }), tone: 'ok' }); },
+        onError: err => toast({ title: t('rules.toggleFailed'), description: err.message, tone: 'bad' }),
+      },
+    );
+  };
+
   const filters = (
     <div className="flex flex-wrap items-center gap-2">
       <Tabs
@@ -479,8 +517,16 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
       </div>
 
       {rules.data && (
-        <span className="ml-auto text-[13px] tabular-nums text-muted">
-          {t('rules.enabledCount', { count: scannableEnabled })}
+        <span className="ml-auto flex items-center gap-2">
+          {canOperate && changedIds.length > 0 && (
+            <Button size="sm" variant="ghost" className="ui-reveal" disabled={resetRules.isPending} onClick={() => resetDefaults(changedIds)}>
+              <RotateCcw size={13} aria-hidden />
+              {t('rules.resetAll', { count: changedIds.length })}
+            </Button>
+          )}
+          <span className="text-[13px] tabular-nums text-muted">
+            {t('rules.enabledCount', { count: scannableEnabled })}
+          </span>
         </span>
       )}
     </div>
@@ -577,6 +623,7 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
                       onToggleSelect={() => toggleSelectOne(item.id)}
                       onToggleExpand={() => setExpandedId(current => (current === item.id ? null : item.id))}
                       onToggleEnabled={enabled => applyEnabled([item.id], enabled)}
+                      onReset={() => resetDefaults([item.id])}
                       onJumpFindings={() => onJumpFindings(item.id)}
                     />
                   ))}

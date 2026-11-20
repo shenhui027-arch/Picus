@@ -115,13 +115,15 @@ export function byObject(items: RestartRecord[] | null | undefined): Map<string,
 }
 
 /** Whether one form of a host can be watched for restarts, as the Edge last said. */
-interface RestartObserver {
+export interface RestartObserver {
   host: string;
   form: RestartForm;
   observable: boolean;
   /** Why not, when not observable: an observer reason code. */
   reason: string;
   detail: string;
+  /** How it is watched: "journal" or "properties" for systemd; empty for other forms and from an Edge too old to say. */
+  mode?: string;
   hooks: boolean;
 }
 

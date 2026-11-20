@@ -75,6 +75,7 @@
   },
   "tools": {
     "heading": "自帶工具",
+    "connectionsUnreadable": "{{count}} 台主機的連線檔案讀不了",
     "kind": {
       "command": "命令",
       "script": "指令碼",

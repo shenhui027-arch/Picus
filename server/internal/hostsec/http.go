@@ -24,6 +24,7 @@ import (
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/host-security/rules", "viewer", m.listRules)
 	r.Handle("PUT /api/v1/host-security/rules", "operator", m.putRules)
+	r.Handle("POST /api/v1/host-security/rules/reset", "operator", m.resetRules)
 	r.Handle("GET /api/v1/host-security/tasks", "viewer", m.listTasks)
 	r.Handle("POST /api/v1/host-security/tasks", "operator", m.saveTask)
 	r.Handle("PUT /api/v1/host-security/tasks/{id}", "operator", m.saveTask)
@@ -89,6 +90,38 @@ func (m *Module) putRules(w http.ResponseWriter, r *http.Request, user auth.User
 			return err
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "host_security.rules", "host_security_rule:"+strings.Join(in.IDs, ","))
+	})
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Module) resetRules(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if !httpapi.ReadJSON(w, r, &in) {
+		return
+	}
+	if len(in.IDs) == 0 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_rule", "请指定要恢复默认的规则")
+		return
+	}
+	for _, id := range in.IDs {
+		rule, ok := hostrules.Lookup(id)
+		if !ok || rule.CoveredBy != "" {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_rule", "规则不存在或由告警规则覆盖")
+			return
+		}
+	}
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM host_security_rules WHERE rule_id = ANY($1::text[])`, in.IDs); err != nil {
+			return err
+		}
+		return auth.AuditIn(ctx, tx, user.Username, "host_security.rules_reset", "host_security_rule:"+strings.Join(in.IDs, ","))
 	})
 	if err != nil {
 		m.fail(w, r, err)

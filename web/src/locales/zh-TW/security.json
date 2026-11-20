@@ -161,6 +161,12 @@
     "paramDefault": "內建：{{value}}",
     "siteDisabled": "現場配置停用",
     "siteDisabledTip": "現場目錄已停用，介面不能開啟",
+    "changed": "已改預設",
+    "changedTipOn": "預設開啟",
+    "changedTipOff": "預設關閉",
+    "reset": "恢復預設",
+    "resetAll": "全部恢復預設 {{count}}",
+    "resetDone": "已恢復 {{count}} 條規則的預設設定",
     "riskTitle": "停用安全檢查？",
     "riskText": "關閉後入侵、挖礦、後門這類問題可能漏報。",
     "riskConfirm": "停用"

@@ -43,10 +43,20 @@ export interface DeviceFacts {
   } | null;
   /** Whether the owner turned container collection on, the socket in use and the runtime answering there (empty when none); missing from an Edge too old to report it. */
   containers?: { enabled: boolean; socket?: string; runtime?: string } | null;
+  /** The owner's grant for skill tools and the connections the Edge has (no secrets); missing from an Edge too old to report it. */
+  skill_tools?: DeviceSkillTools | null;
   /** What the Edge can do here, with why not; missing from an Edge too old to report it. */
   capabilities?: DeviceCapability[] | null;
   /** The machine's mechanisms as the Edge found them. */
   host?: { systemd_version?: number; cgroup?: number; selinux?: string; apparmor?: boolean } | null;
+}
+
+export interface DeviceSkillTools {
+  enabled: boolean;
+  scripts: boolean;
+  connections?: { name: string; component: string; address: string }[] | null;
+  /** Why the Edge could not load its connections file (owner, mode or syntax); empty when it could or there is none. */
+  connections_error?: string;
 }
 
 export interface DeviceCapability {
@@ -116,6 +126,14 @@ const devicesKey = ['devices'];
 /** All devices, refreshed every 10 seconds so online status stays current. */
 export function useDevices() {
   return useQuery({ queryKey: devicesKey, queryFn: () => api<DeviceList>('/devices'), refetchInterval: 10_000 });
+}
+
+/** Devices whose owner granted skill tools but whose Edge could not load its connections file, so every host tool there is refused. */
+export function unreadableConnections(devices: Device[]): { id: number; name: string; error: string }[] {
+  return devices.flatMap(d => {
+    const tools = d.facts.skill_tools;
+    return tools?.enabled && tools.connections_error ? [{ id: d.id, name: d.name, error: tools.connections_error }] : [];
+  });
 }
 
 /** Removes a device; its Edge credential stops working at once. */

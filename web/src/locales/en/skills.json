@@ -77,6 +77,8 @@
   },
   "tools": {
     "heading": "Bundled tools",
+    "connectionsUnreadable_one": "Connections file unreadable on {{count}} host",
+    "connectionsUnreadable_other": "Connections file unreadable on {{count}} hosts",
     "kind": {
       "command": "Command",
       "script": "Script",

@@ -242,7 +242,7 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
   const { t } = useTranslation('devices', { keyPrefix: 'grants' });
   const { t: term } = useTranslation('terminal', { keyPrefix: 'scope' });
   const recommended = useDevices().data?.recommended_edge ?? '';
-  const { scope, terminal, containers, capabilities, host } = device.facts;
+  const { scope, terminal, containers, skill_tools: skillTools, capabilities, host } = device.facts;
   const link = device.edge_link;
   const upgrade = !!device.edge_version && link?.status !== 'edge_outdated' && newerRelease(recommended, device.edge_version);
   const hostLine = host && [
@@ -274,6 +274,21 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
     ['containers', !containers ? { state: 'unknown' } : {
       state: containers.enabled ? 'on' : 'off',
       detail: containers.enabled ? (containers.socket ? [containers.runtime || t('noRuntime'), containers.socket].join(' · ') : t('noSocket')) : undefined,
+    }],
+    ['skillTools', !skillTools ? { state: 'unknown' } : {
+      state: skillTools.enabled ? 'on' : 'off',
+      detail: skillTools.enabled ? list(skillTools.connections?.map((c) => c.name)) || undefined : undefined,
+      // Granted, but every host tool would be refused until the owner fixes the file: said here, before a run fails.
+      extra: skillTools.enabled && (
+        <>
+          {skillTools.scripts && <Badge tone="neutral">{t('scripts')}</Badge>}
+          {skillTools.connections_error && (
+            <Tooltip content={skillTools.connections_error}>
+              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="warn">{t('connectionsUnreadable')}</Badge></span>
+            </Tooltip>
+          )}
+        </>
+      ),
     }],
   ];
   const tone = (key: string, state: Grant['state']) => (state === 'on' ? (key === 'actions' ? 'accent' : 'warn') : 'neutral');

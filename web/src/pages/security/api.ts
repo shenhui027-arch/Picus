@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
 export type Category = 'security' | 'fault' | 'anomaly' | 'malware';
@@ -273,41 +273,64 @@ export function useRules() {
   });
 }
 
-export function useSetRules() {
+/** A rule the console can switch whose switch is not where the catalog puts it. */
+export const ruleChanged = (item: RuleItem) => !item.covered_by && !item.site_disabled && item.enabled !== item.default_enabled;
+
+/** Shows `ids` switched by `next` at once, the overview count with them; the context rolls it back. */
+async function patchRules(client: QueryClient, ids: string[], next: (item: RuleItem) => boolean) {
+  await Promise.all([
+    client.cancelQueries({ queryKey: rulesKey }),
+    client.cancelQueries({ queryKey: overviewKey }),
+  ]);
+  const beforeRules = client.getQueryData<RulesResponse>(rulesKey);
+  const beforeOverview = client.getQueryData<Overview>(overviewKey);
+  const idSet = new Set(ids);
+
+  if (beforeRules) {
+    const nextItems = beforeRules.items.map(item =>
+      idSet.has(item.id) && !item.covered_by ? { ...item, enabled: next(item) } : item,
+    );
+    client.setQueryData<RulesResponse>(rulesKey, { ...beforeRules, items: nextItems });
+    if (beforeOverview) {
+      const nextEnabled = nextItems.filter(item => !item.covered_by && item.enabled).length;
+      client.setQueryData<Overview>(overviewKey, {
+        ...beforeOverview,
+        rules: { ...beforeOverview.rules, enabled: nextEnabled },
+      });
+    }
+  }
+  return { beforeRules, beforeOverview };
+}
+
+function useRulesMutation<T extends { ids: string[] }>(
+  send: (input: T) => Promise<void>,
+  next: (input: T) => (item: RuleItem) => boolean,
+) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { ids: string[]; enabled: boolean }) =>
-      api<void>('/host-security/rules', { method: 'PUT', body: input }),
-    onMutate: async ({ ids, enabled }) => {
-      await Promise.all([
-        client.cancelQueries({ queryKey: rulesKey }),
-        client.cancelQueries({ queryKey: overviewKey }),
-      ]);
-      const beforeRules = client.getQueryData<RulesResponse>(rulesKey);
-      const beforeOverview = client.getQueryData<Overview>(overviewKey);
-      const idSet = new Set(ids);
-
-      if (beforeRules) {
-        const nextItems = beforeRules.items.map(item =>
-          idSet.has(item.id) && !item.covered_by && !(enabled && item.site_disabled) ? { ...item, enabled } : item,
-        );
-        client.setQueryData<RulesResponse>(rulesKey, { ...beforeRules, items: nextItems });
-        if (beforeOverview) {
-          const nextEnabled = nextItems.filter(item => !item.covered_by && item.enabled).length;
-          client.setQueryData<Overview>(overviewKey, {
-            ...beforeOverview,
-            rules: { ...beforeOverview.rules, enabled: nextEnabled },
-          });
-        }
-      }
-      return { beforeRules, beforeOverview };
-    },
+    mutationFn: send,
+    onMutate: (input: T) => patchRules(client, input.ids, next(input)),
     onError: (_err, _vars, context) => {
       if (context?.beforeRules) client.setQueryData(rulesKey, context.beforeRules);
       if (context?.beforeOverview) client.setQueryData(overviewKey, context.beforeOverview);
     },
     onSuccess: () => client.invalidateQueries({ queryKey: rootKey }),
   });
+}
+
+export function useSetRules() {
+  return useRulesMutation(
+    (input: { ids: string[]; enabled: boolean }) => api<void>('/host-security/rules', { method: 'PUT', body: input }),
+    ({ enabled }) => item => (enabled && item.site_disabled ? item.enabled : enabled),
+  );
+}
+
+/** Drops the console's switch of `ids`: each goes back to the catalog's default. */
+export function useResetRules() {
+  return useRulesMutation(
+    (input: { ids: string[] }) => api<void>('/host-security/rules/reset', { method: 'POST', body: input }),
+    () => item => !item.site_disabled && item.default_enabled,
+  );
 }
 
 export function useTasks() {

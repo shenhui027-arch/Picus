@@ -120,6 +120,10 @@
   "observers": {
     "on": "可觀察",
     "reduced": "僅單元屬性",
+    "mode": {
+      "journal": "journal 訂閱",
+      "properties": "單元屬性輪詢"
+    },
     "off": "不可觀察",
     "none": "還沒上報",
     "notApplicable": "無適用物件",
