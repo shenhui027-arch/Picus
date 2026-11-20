@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"encoding/json"
 	"net/netip"
 	"strings"
 	"testing"
@@ -34,10 +35,12 @@ func TestFoldConnections(t *testing.T) {
 		tcp("ESTABLISHED", "10.0.0.5", 44002, "10.0.0.20", 5432, 12), // another process: its own entry
 		tcp("ESTABLISHED", "10.0.0.5", 44003, "10.0.0.20", 6379, 11), // another port: its own entry
 		tcp("ESTABLISHED", "10.0.0.5", 44004, "10.0.0.21", 22, 0),    // owner unreadable
-		// Not network facts.
+		// Both ends on this machine: kept, marked Local.
 		tcp("ESTABLISHED", "127.0.0.1", 33000, "127.0.0.1", 5432, 11),
 		tcp("ESTABLISHED", "::1", 33001, "::1", 5432, 11),
 		tcp("ESTABLISHED", "10.0.0.5", 33002, "10.0.0.5", 5432, 11), // an address talking to itself
+		tcp("ESTABLISHED", "10.0.0.5", 80, "10.0.0.5", 33003, 10),   // the same, seen by the listener
+		// Not connections.
 		tcp("TIME_WAIT", "10.0.0.5", 44100, "10.0.0.30", 80, 11),
 		tcp("SYN_SENT", "10.0.0.5", 44101, "10.0.0.31", 80, 11),
 		{proto: "udp", status: "NONE", local: netip.MustParseAddr("10.0.0.5"), lport: 5000, remote: netip.MustParseAddr("10.0.0.40"), rport: 5000, hasRemoteEntry: true},
@@ -52,19 +55,27 @@ func TestFoldConnections(t *testing.T) {
 		remote  string
 		rport   uint16
 		process string
+		local   bool
 	}
 	want := map[k]int{
-		{true, 80, "10.0.0.9", 0, "nginx"}:      3,
-		{false, 0, "10.0.0.20", 5432, "app"}:    2,
-		{false, 0, "10.0.0.20", 5432, "worker"}: 1,
-		{false, 0, "10.0.0.20", 6379, "app"}:    1,
-		{false, 0, "10.0.0.21", 22, ""}:         1,
+		{true, 80, "10.0.0.9", 0, "nginx", false}:      3,
+		{false, 0, "10.0.0.20", 5432, "app", false}:    2,
+		{false, 0, "10.0.0.20", 5432, "worker", false}: 1,
+		{false, 0, "10.0.0.20", 6379, "app", false}:    1,
+		{false, 0, "10.0.0.21", 22, "", false}:         1,
+		{false, 0, "127.0.0.1", 5432, "app", true}:     1,
+		{false, 0, "::1", 5432, "app", true}:           1,
+		{false, 0, "10.0.0.5", 5432, "app", true}:      1,
+		{true, 80, "10.0.0.5", 0, "nginx", true}:       1,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d entries: %+v", len(got), got)
 	}
 	for _, c := range got {
-		key := k{c.Inbound, c.LocalPort, c.RemoteAddr, c.RemotePort, c.Process}
+		if c.LocalAddr == "" {
+			t.Errorf("no local address: %+v", c)
+		}
+		key := k{c.Inbound, c.LocalPort, c.RemoteAddr, c.RemotePort, c.Process, c.Local}
 		if want[key] != c.Count {
 			t.Errorf("entry %+v has count %d, want %d", c, c.Count, want[key])
 		}
@@ -75,6 +86,75 @@ func TestFoldConnections(t *testing.T) {
 	// Busiest first.
 	if got[0].Count != 3 || !got[0].Inbound {
 		t.Errorf("first entry %+v", got[0])
+	}
+}
+
+// The caps: the busiest entries survive the count, then the encoded size; both cuts are counted.
+func TestConnectionCaps(t *testing.T) {
+	var socks []sock
+	for i := 0; i < 300; i++ {
+		remote := netip.AddrFrom4([4]byte{10, 1, byte(i / 250), byte(i%250 + 1)}).String()
+		for n := 0; n <= i%3; n++ {
+			socks = append(socks, tcp("ESTABLISHED", "10.0.0.5", uint16(40000+i*3+n), remote, 9092, 11))
+		}
+	}
+	got, dropped := foldConnections(socks, names(map[int32]string{11: "kafka.Kafka"}), 250)
+	if len(got) != 250 || dropped != 50 || got[0].Count != 3 || got[len(got)-1].Count > got[0].Count {
+		t.Fatalf("count cap: %d kept, %d dropped, first %+v", len(got), dropped, got[0])
+	}
+	kept, cut := capConnectionBytes(got, 4096)
+	data, _ := json.Marshal(kept)
+	if len(kept) == 0 || len(kept)+cut != 250 || len(data) > 4096 {
+		t.Errorf("byte cap: %d kept, %d cut, %d bytes", len(kept), cut, len(data))
+	}
+	if kept, cut := capConnectionBytes(got, 1<<20); len(kept) != 250 || cut != 0 {
+		t.Errorf("roomy budget: %d kept, %d cut", len(kept), cut)
+	}
+	if kept, cut := capConnectionBytes(got, 0); len(kept) != 0 || cut != 250 {
+		t.Errorf("no budget: %d kept, %d cut", len(kept), cut)
+	}
+}
+
+// An answer of an Edge before 1.0.4 reads with every new field empty, and a new answer reads on a
+// platform that knows none of them: the old fields keep their meaning.
+func TestObservationMixedVersions(t *testing.T) {
+	old := `{"at":"2026-11-20T08:00:00Z","listeners":[{"protocol":"tcp","address":"0.0.0.0","port":9092,"pid":7,"process":"kafka.Kafka"}],
+		"connections":[{"inbound":false,"local_port":0,"remote_addr":"192.168.10.101","remote_port":2181,"pid":7,"process":"kafka.Kafka","count":2}],
+		"arp":[],"lldp":[],"containers":[{"id":"x","name":"web","image":"nginx","runtime":"docker","state":"running","started_at":null,"ports":[]}]}`
+	var obs edgeproto.HostObservation
+	if err := json.Unmarshal([]byte(old), &obs); err != nil {
+		t.Fatal(err)
+	}
+	c := obs.Connections[0]
+	if c.LocalAddr != "" || c.NetScope != edgeproto.NetScopeHost || c.Container != "" || c.Local || c.Service != nil ||
+		obs.Listeners[0].NetScope != "" || obs.Containers[0].Networks != nil || obs.Containers[0].Labels != nil || obs.Incomplete != nil {
+		t.Errorf("old answer: %+v", obs)
+	}
+
+	type oldConnection struct {
+		Inbound    bool   `json:"inbound"`
+		LocalPort  uint16 `json:"local_port"`
+		RemoteAddr string `json:"remote_addr"`
+		RemotePort uint16 `json:"remote_port"`
+		PID        int32  `json:"pid"`
+		Process    string `json:"process"`
+		Count      int    `json:"count"`
+	}
+	data, _ := json.Marshal(edgeproto.Connection{Inbound: true, LocalPort: 8090, RemoteAddr: "172.18.0.1", PID: 3, Process: "java", Count: 4,
+		LocalAddr: "172.18.0.2", NetScope: "netns:5", Container: strings.Repeat("b", 64), Service: &edgeproto.ServiceIdentity{Name: "ruoyi"}})
+	var seen oldConnection
+	if err := json.Unmarshal(data, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if seen != (oldConnection{Inbound: true, LocalPort: 8090, RemoteAddr: "172.18.0.1", PID: 3, Process: "java", Count: 4}) {
+		t.Errorf("an old platform reads %+v", seen)
+	}
+	// What the host's own sockets add stays small: empty fields are left out.
+	host, _ := json.Marshal(edgeproto.Connection{RemoteAddr: "10.0.0.1", RemotePort: 22, Count: 1, LocalAddr: "10.0.0.5"})
+	for _, field := range []string{"net_scope", "container", "local\"", "service"} {
+		if strings.Contains(string(host), field) {
+			t.Errorf("a host connection carries %s: %s", field, host)
+		}
 	}
 }
 
