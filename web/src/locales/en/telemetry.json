@@ -217,6 +217,10 @@
         "fd_ratio": "File descriptors of limit",
         "threads": "Threads"
       }
+    },
+    "views": {
+      "panels": "Panels",
+      "dialects": "Metric sources"
     }
   },
   "logs": {
@@ -333,7 +337,13 @@
     "capabilities_pod_labels_unavailable": "The label query failed, so it cannot tell whether there is a Pod dimension",
     "capabilities_devices_unavailable": "Could not read the device list",
     "capabilities_source_changed": "The metrics data source changed during the probe. Try again.",
-    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})"
+    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})",
+    "try_invalid_input": "The request is incomplete",
+    "try_invalid_catalog": "The change is not valid: {{detail}}",
+    "try_unknown_dialect": "No such metric source",
+    "try_unknown_capability": "No such query",
+    "try_render_failed": "The query cannot be expanded: {{detail}}",
+    "try_service_required": "Enter a service name"
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "Container CPU scheduling periods",
@@ -398,5 +408,151 @@
     "system_network_io_bytes_total": "Cumulative network interface bytes received and sent"
   },
   "probeTimeout": "The probe timed out",
-  "probeTimeout_true": "The probe timed out; showing the previous result"
+  "probeTimeout_true": "The probe timed out; showing the previous result",
+  "dialects": {
+    "title": "Metric sources",
+    "back": "Back to the list",
+    "locked": "Set by the source; it cannot be changed on site",
+    "separator": ", ",
+    "save": "Save",
+    "discard": "Discard",
+    "saveTitle": "Save changes to {{name}}",
+    "objects": {
+      "host": "Hosts",
+      "container": "Containers",
+      "pod": "Pods",
+      "process": "Processes"
+    },
+    "detection": {
+      "detected": "Found",
+      "absent": "Not found",
+      "failed": "Probe failed",
+      "unknown": "Not probed yet"
+    },
+    "roles": {
+      "host": "Host",
+      "container": "Container",
+      "container_id": "Container ID",
+      "image": "Image",
+      "pod": "Pod",
+      "namespace": "Namespace",
+      "node": "Node",
+      "cluster": "Cluster",
+      "unit": "Service unit",
+      "group": "Process group"
+    },
+    "prefix": {
+      "label": "Metric name prefix",
+      "placeholder": "None",
+      "none": "none",
+      "invalid": "A prefix may hold letters, digits, underscores and colons, and cannot start with a digit",
+      "cannotClear": "A server file sets the prefix {{prefix}}; it cannot be cleared here. Restore the server file setting to drop it"
+    },
+    "labels": {
+      "title": "Label mapping",
+      "none": "This source does not tell objects apart by label",
+      "fromAny": "Looked up on the labels of the metrics in use"
+    },
+    "series": {
+      "title": "Probed metrics",
+      "present": "{{found}} of {{total}} present",
+      "more": "Show all {{count}}",
+      "less": "Show fewer",
+      "name": "Metric name",
+      "meaning": "Meaning",
+      "namePlaceholder": "Metric name, without the prefix",
+      "meaningPlaceholder": "Meaning",
+      "add": "Add",
+      "remove": "Remove {{name}}",
+      "badName": "A metric name may hold letters, digits, underscores and colons, and cannot start with a digit",
+      "taken": "This metric is already in the list",
+      "needMeaning": "Say what it means"
+    },
+    "capability": {
+      "panels": "Panel queries",
+      "rca": "Root-cause queries",
+      "modified": "Changed",
+      "problem": "Has a problem",
+      "reset": "Revert",
+      "query": "Query of {{name}}"
+    },
+    "requires": {
+      "label": "Required metrics (the panel shows when all are present)",
+      "none": "None",
+      "add": "Add",
+      "remove": "Remove {{name}}"
+    },
+    "query": {
+      "empty": "The query cannot be empty",
+      "unknown": "Unknown placeholder: {{tokens}}",
+      "unclosed": "The {{char}} at character {{column}} is not closed",
+      "unexpected": "The {{char}} at character {{column}} closes nothing"
+    },
+    "ph": {
+      "sel": "Matchers for the selected object; on the panels, the host you pick",
+      "__rate_interval": "Rate window, follows the time range",
+      "__interval": "Query step",
+      "by": "Grouping labels",
+      "window": "Root-cause analysis window",
+      "role": "The {{role}} label, now {{label}}",
+      "matchers": "Matchers for the {{role}}",
+      "var": "Constant: {{value}}"
+    },
+    "try": {
+      "capability": "Query to try",
+      "probeOnly": "Probe metrics only",
+      "thisOne": "Try it",
+      "found": "With these changes, {{found}} of {{total}} metrics found",
+      "executed": "Query with placeholders filled in",
+      "noSeries": "The query ran but returned no series",
+      "more": "First {{shown}} of {{total}}"
+    },
+    "change": {
+      "seriesAdded": "Added the probed metric {{name}}",
+      "seriesRemoved": "Removed the probed metric {{name}}",
+      "query": "Query of {{name}}",
+      "requires": "Required metrics of {{name}}",
+      "capabilityChanged": "Changed {{name}}",
+      "capabilityRestored": "{{name}} back to its original setting"
+    },
+    "rca": {
+      "cpu_used": "CPU used",
+      "cpu_total": "CPU total",
+      "memory_used": "Memory used",
+      "memory_total": "Memory total",
+      "filesystem_used": "File system used",
+      "filesystem_total": "File system total"
+    }
+  },
+  "scope": {
+    "button": "Scope",
+    "title": "Service scope",
+    "saveTitle": "Save the service scope",
+    "dimensions": {
+      "namespace": "Namespace",
+      "environment": "Environment"
+    },
+    "kinds": {
+      "labels": "Metric labels",
+      "attributes": "Trace attributes"
+    },
+    "kindHints": {
+      "labels": "Label names on the call metrics in Prometheus; the first one with a value is used",
+      "attributes": "Resource attribute names on traces; the first one with a value is used"
+    },
+    "field": "{{dimension}} {{kind}}",
+    "lockedHint": "From the defaults or a server file; it cannot be removed",
+    "addPlaceholder": "Type a name and press Enter",
+    "remove": "Remove {{name}}",
+    "try": {
+      "service": "Service name",
+      "placeholder": "Service name, e.g. checkout",
+      "notFound": "No call metrics for {{service}} in the last hour",
+      "ambiguous": "This name stands for services in {{count}} scopes; root-cause analysis will report too little evidence",
+      "single": "In one scope only",
+      "unscoped": "No scope labels; services of this name cannot be told apart",
+      "otherLabels": "Also on the series",
+      "addTo": "Add to the {{dimension}} metric labels"
+    }
+  }
 }

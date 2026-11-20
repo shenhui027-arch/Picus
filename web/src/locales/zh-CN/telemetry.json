@@ -217,6 +217,10 @@
         "fd_ratio": "文件描述符占上限",
         "threads": "线程数"
       }
+    },
+    "views": {
+      "panels": "面板",
+      "dialects": "采集口径"
     }
   },
   "logs": {
@@ -333,7 +337,13 @@
     "capabilities_pod_labels_unavailable": "标签查询失败，无法判断是否有 Pod 维度",
     "capabilities_devices_unavailable": "读取设备列表失败",
     "capabilities_source_changed": "探测期间指标数据源已切换，请重试",
-    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})"
+    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})",
+    "try_invalid_input": "提交的内容不完整",
+    "try_invalid_catalog": "当前修改有误：{{detail}}",
+    "try_unknown_dialect": "没有这个采集口径",
+    "try_unknown_capability": "没有这个查询",
+    "try_render_failed": "查询无法展开：{{detail}}",
+    "try_service_required": "请输入服务名"
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "容器 CPU 调度周期数",
@@ -398,5 +408,151 @@
     "system_network_io_bytes_total": "网卡累计收发字节数"
   },
   "probeTimeout": "本次探测超时",
-  "probeTimeout_true": "本次探测超时，显示的是上一次的结果"
+  "probeTimeout_true": "本次探测超时，显示的是上一次的结果",
+  "dialects": {
+    "title": "采集口径",
+    "back": "返回列表",
+    "locked": "由口径决定，不能在现场修改",
+    "separator": "、",
+    "save": "保存",
+    "discard": "放弃修改",
+    "saveTitle": "保存「{{name}}」的修改",
+    "objects": {
+      "host": "主机",
+      "container": "容器",
+      "pod": "Pod",
+      "process": "进程"
+    },
+    "detection": {
+      "detected": "已探测到",
+      "absent": "未探测到",
+      "failed": "探测失败",
+      "unknown": "等待探测"
+    },
+    "roles": {
+      "host": "主机",
+      "container": "容器",
+      "container_id": "容器 ID",
+      "image": "镜像",
+      "pod": "Pod",
+      "namespace": "命名空间",
+      "node": "节点",
+      "cluster": "集群",
+      "unit": "服务单元",
+      "group": "进程组"
+    },
+    "prefix": {
+      "label": "指标名前缀",
+      "placeholder": "无",
+      "none": "无",
+      "invalid": "前缀只能包含字母、数字、下划线和冒号，且不能以数字开头",
+      "cannotClear": "服务器文件已设前缀 {{prefix}}，这里不能清空；要去掉请恢复为服务器文件中的设置"
+    },
+    "labels": {
+      "title": "标签映射",
+      "none": "这个口径不按标签区分对象",
+      "fromAny": "从在用指标的标签里找"
+    },
+    "series": {
+      "title": "探测指标",
+      "present": "{{found}} / {{total}} 个存在",
+      "more": "显示全部 {{count}} 项",
+      "less": "收起",
+      "name": "指标名",
+      "meaning": "含义",
+      "namePlaceholder": "指标名，不含前缀",
+      "meaningPlaceholder": "含义",
+      "add": "添加",
+      "remove": "移除 {{name}}",
+      "badName": "指标名只能包含字母、数字、下划线和冒号，且不能以数字开头",
+      "taken": "这个指标已经在列表里",
+      "needMeaning": "请写上含义"
+    },
+    "capability": {
+      "panels": "面板查询",
+      "rca": "根因分析查询",
+      "modified": "已修改",
+      "problem": "有问题",
+      "reset": "还原",
+      "query": "{{name}}的查询"
+    },
+    "requires": {
+      "label": "依赖指标（都存在才出面板）",
+      "none": "无",
+      "add": "添加",
+      "remove": "移除 {{name}}"
+    },
+    "query": {
+      "empty": "查询不能为空",
+      "unknown": "不认识的占位符：{{tokens}}",
+      "unclosed": "第 {{column}} 个字符的 {{char}} 没有闭合",
+      "unexpected": "第 {{column}} 个字符的 {{char}} 没有对应的开头"
+    },
+    "ph": {
+      "sel": "所选对象的筛选条件，面板里替换为选中的主机",
+      "__rate_interval": "速率窗口，随时间范围变化",
+      "__interval": "查询步长",
+      "by": "分组标签",
+      "window": "根因分析的时间窗口",
+      "role": "{{role}}的标签，当前为 {{label}}",
+      "matchers": "{{role}}的筛选条件",
+      "var": "常量：{{value}}"
+    },
+    "try": {
+      "capability": "要试的查询",
+      "probeOnly": "只探测指标",
+      "thisOne": "试一下",
+      "found": "按当前修改，探测到 {{found}} / {{total}} 个指标",
+      "executed": "替换占位符后的查询",
+      "noSeries": "查询成功，但没有返回序列",
+      "more": "显示前 {{shown}} 条，共 {{total}} 条"
+    },
+    "change": {
+      "seriesAdded": "添加探测指标 {{name}}",
+      "seriesRemoved": "移除探测指标 {{name}}",
+      "query": "{{name}}的查询",
+      "requires": "{{name}}的依赖指标",
+      "capabilityChanged": "修改了{{name}}",
+      "capabilityRestored": "{{name}}恢复为原设置"
+    },
+    "rca": {
+      "cpu_used": "CPU 已用",
+      "cpu_total": "CPU 总量",
+      "memory_used": "内存已用",
+      "memory_total": "内存总量",
+      "filesystem_used": "文件系统已用",
+      "filesystem_total": "文件系统总量"
+    }
+  },
+  "scope": {
+    "button": "作用域",
+    "title": "服务作用域",
+    "saveTitle": "保存服务作用域",
+    "dimensions": {
+      "namespace": "Namespace",
+      "environment": "环境"
+    },
+    "kinds": {
+      "labels": "指标标签",
+      "attributes": "调用链属性"
+    },
+    "kindHints": {
+      "labels": "Prometheus 里调用指标的标签名，按顺序取第一个有值的",
+      "attributes": "调用链的资源属性名，按顺序取第一个有值的"
+    },
+    "field": "{{dimension}}的{{kind}}",
+    "lockedHint": "来自系统默认或服务器文件，不能删除",
+    "addPlaceholder": "输入名字后回车",
+    "remove": "移除 {{name}}",
+    "try": {
+      "service": "服务名",
+      "placeholder": "服务名，如 checkout",
+      "notFound": "最近 1 小时没有 {{service}} 的调用指标",
+      "ambiguous": "同名服务落在 {{count}} 个作用域，根因分析会报证据不足",
+      "single": "只落在一个作用域",
+      "unscoped": "没有作用域标签，同名服务无法区分",
+      "otherLabels": "序列上还有",
+      "addTo": "加到{{dimension}}的指标标签"
+    }
+  }
 }

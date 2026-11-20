@@ -217,6 +217,10 @@
         "fd_ratio": "檔案描述符佔上限",
         "threads": "執行緒數"
       }
+    },
+    "views": {
+      "panels": "面板",
+      "dialects": "採集口徑"
     }
   },
   "logs": {
@@ -333,7 +337,13 @@
     "capabilities_pod_labels_unavailable": "標籤查詢失敗，無法判斷是否有 Pod 維度",
     "capabilities_devices_unavailable": "讀取裝置列表失敗",
     "capabilities_source_changed": "探測期間指標資料來源已切換，請重試",
-    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})"
+    "capabilities_probe_timeout": "$t(telemetry:probeTimeout, {\"context\": \"{{cached}}\"})",
+    "try_invalid_input": "提交的內容不完整",
+    "try_invalid_catalog": "當前修改有誤：{{detail}}",
+    "try_unknown_dialect": "沒有這個採集口徑",
+    "try_unknown_capability": "沒有這個查詢",
+    "try_render_failed": "查詢無法展開：{{detail}}",
+    "try_service_required": "請輸入服務名"
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "容器 CPU 排程週期數",
@@ -398,5 +408,151 @@
     "system_network_io_bytes_total": "網路卡累計收發位元組數"
   },
   "probeTimeout": "本次探測超時",
-  "probeTimeout_true": "本次探測超時，顯示的是上一次的結果"
+  "probeTimeout_true": "本次探測超時，顯示的是上一次的結果",
+  "dialects": {
+    "title": "採集口徑",
+    "back": "返回列表",
+    "locked": "由口徑決定，不能在現場修改",
+    "separator": "、",
+    "save": "儲存",
+    "discard": "放棄修改",
+    "saveTitle": "儲存「{{name}}」的修改",
+    "objects": {
+      "host": "主機",
+      "container": "容器",
+      "pod": "Pod",
+      "process": "程序"
+    },
+    "detection": {
+      "detected": "已探測到",
+      "absent": "未探測到",
+      "failed": "探測失敗",
+      "unknown": "等待探測"
+    },
+    "roles": {
+      "host": "主機",
+      "container": "容器",
+      "container_id": "容器 ID",
+      "image": "映像",
+      "pod": "Pod",
+      "namespace": "名稱空間",
+      "node": "節點",
+      "cluster": "叢集",
+      "unit": "服務單元",
+      "group": "程序組"
+    },
+    "prefix": {
+      "label": "指標名字首",
+      "placeholder": "無",
+      "none": "無",
+      "invalid": "字首只能包含字母、數字、下劃線和冒號，且不能以數字開頭",
+      "cannotClear": "伺服器檔案已設字首 {{prefix}}，這裡不能清空；要去掉請恢復為伺服器檔案中的設定"
+    },
+    "labels": {
+      "title": "標籤對映",
+      "none": "這個口徑不按標籤區分物件",
+      "fromAny": "從在用指標的標籤裡找"
+    },
+    "series": {
+      "title": "探測指標",
+      "present": "{{found}} / {{total}} 個存在",
+      "more": "顯示全部 {{count}} 項",
+      "less": "收起",
+      "name": "指標名",
+      "meaning": "含義",
+      "namePlaceholder": "指標名，不含字首",
+      "meaningPlaceholder": "含義",
+      "add": "新增",
+      "remove": "移除 {{name}}",
+      "badName": "指標名只能包含字母、數字、下劃線和冒號，且不能以數字開頭",
+      "taken": "這個指標已經在列表裡",
+      "needMeaning": "請寫上含義"
+    },
+    "capability": {
+      "panels": "面板查詢",
+      "rca": "根因分析查詢",
+      "modified": "已修改",
+      "problem": "有問題",
+      "reset": "還原",
+      "query": "{{name}}的查詢"
+    },
+    "requires": {
+      "label": "依賴指標（都存在才出面板）",
+      "none": "無",
+      "add": "新增",
+      "remove": "移除 {{name}}"
+    },
+    "query": {
+      "empty": "查詢不能為空",
+      "unknown": "不認識的佔位符：{{tokens}}",
+      "unclosed": "第 {{column}} 個字元的 {{char}} 沒有閉合",
+      "unexpected": "第 {{column}} 個字元的 {{char}} 沒有對應的開頭"
+    },
+    "ph": {
+      "sel": "所選物件的篩選條件，面板裡替換為選中的主機",
+      "__rate_interval": "速率視窗，隨時間範圍變化",
+      "__interval": "查詢步長",
+      "by": "分組標籤",
+      "window": "根因分析的時間視窗",
+      "role": "{{role}}的標籤，當前為 {{label}}",
+      "matchers": "{{role}}的篩選條件",
+      "var": "常量：{{value}}"
+    },
+    "try": {
+      "capability": "要試的查詢",
+      "probeOnly": "只探測指標",
+      "thisOne": "試一下",
+      "found": "按當前修改，探測到 {{found}} / {{total}} 個指標",
+      "executed": "替換佔位符後的查詢",
+      "noSeries": "查詢成功，但沒有返回序列",
+      "more": "顯示前 {{shown}} 條，共 {{total}} 條"
+    },
+    "change": {
+      "seriesAdded": "新增探測指標 {{name}}",
+      "seriesRemoved": "移除探測指標 {{name}}",
+      "query": "{{name}}的查詢",
+      "requires": "{{name}}的依賴指標",
+      "capabilityChanged": "修改了{{name}}",
+      "capabilityRestored": "{{name}}恢復為原設定"
+    },
+    "rca": {
+      "cpu_used": "CPU 已用",
+      "cpu_total": "CPU 總量",
+      "memory_used": "記憶體已用",
+      "memory_total": "記憶體總量",
+      "filesystem_used": "檔案系統已用",
+      "filesystem_total": "檔案系統總量"
+    }
+  },
+  "scope": {
+    "button": "作用域",
+    "title": "服務作用域",
+    "saveTitle": "儲存服務作用域",
+    "dimensions": {
+      "namespace": "Namespace",
+      "environment": "環境"
+    },
+    "kinds": {
+      "labels": "指標標籤",
+      "attributes": "呼叫鏈屬性"
+    },
+    "kindHints": {
+      "labels": "Prometheus 裡呼叫指標的標籤名，按順序取第一個有值的",
+      "attributes": "呼叫鏈的資源屬性名，按順序取第一個有值的"
+    },
+    "field": "{{dimension}}的{{kind}}",
+    "lockedHint": "來自系統預設或伺服器檔案，不能刪除",
+    "addPlaceholder": "輸入名字後回車",
+    "remove": "移除 {{name}}",
+    "try": {
+      "service": "服務名",
+      "placeholder": "服務名，如 checkout",
+      "notFound": "最近 1 小時沒有 {{service}} 的呼叫指標",
+      "ambiguous": "同名服務落在 {{count}} 個作用域，根因分析會報證據不足",
+      "single": "只落在一個作用域",
+      "unscoped": "沒有作用域標籤，同名服務無法區分",
+      "otherLabels": "序列上還有",
+      "addTo": "加到{{dimension}}的指標標籤"
+    }
+  }
 }

@@ -173,6 +173,7 @@ func run(log *slog.Logger, path string) error {
 	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
 	telemetryModule.UseSources(sources)
+	telemetryModule.EnableCatalogTry()
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
 	// Healing alert rules also publishes them, so start it after wiring the Prometheus source.
