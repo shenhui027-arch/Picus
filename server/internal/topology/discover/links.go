@@ -120,7 +120,12 @@ func FromConnections(hosts []HostLinks) Observation {
 			}
 		}
 
-		middleware := map[string]map[int][]Node{} // container id and protocol (and /inside) -> port -> instances
+		type middlewareSocket struct {
+			container, protocol string
+			port                int
+		}
+		middleware := map[middlewareSocket][]Node{}
+		containers := observedContainers(h.Seen)
 		for _, n := range FromHost(h.Host, h.Seen, nil).Nodes {
 			if n.Owner != "self" {
 				continue
@@ -130,20 +135,17 @@ func FromConnections(hosts []HostLinks) Observation {
 				table.containers[n.Key] = Node{Ref: "ct:" + id + ":" + n.Key, Kind: n.Kind,
 					Owner: table.host.Ref, Key: n.Key, Name: n.Name, Weak: true}
 			case KindMiddleware:
-				protocol, portKey, _ := strings.Cut(n.Key, "/")
+				protocol, _ := n.Attrs[AttrProtocol].(string)
 				container, _ := n.Attrs[AttrContainerID].(string)
 				ports, _ := n.Attrs[AttrListenPorts].([]int)
-				key := container + "/" + protocol
-				if strings.Contains(portKey, "/") {
-					key += "/inside"
-				}
-				if middleware[key] == nil {
-					middleware[key] = map[int][]Node{}
+				if own, _ := n.Attrs[AttrContainerPorts].([]int); len(own) > 0 {
+					ports = own
 				}
 				ref := Node{Ref: "mw:" + id + ":" + n.Key, Kind: n.Kind,
 					Owner: table.host.Ref, Key: n.Key, Name: n.Name, Weak: true}
 				for _, port := range ports {
-					middleware[key][port] = append(middleware[key][port], ref)
+					key := middlewareSocket{container, protocol, port}
+					middleware[key] = append(middleware[key], ref)
 				}
 			}
 		}
@@ -185,52 +187,35 @@ func FromConnections(hosts []HostLinks) Observation {
 				podIPs[ip] = pod
 			}
 		}
-		for _, l := range h.Seen.Listeners {
+		for _, l := range observedListeners(h.Seen, containers) {
 			pid := l.Container + "/" + strconv.FormatInt(int64(l.PID), 10)
-			rec := RecognizeListener(ListenerSignals{Process: l.Process, Port: int(l.Port), Image: table.images[l.Container]})
+			container := containers[l.Container]
+			rec, _ := declaredComponent(container.Labels)
+			if rec.Role == "" {
+				rec = RecognizeListener(ListenerSignals{Process: l.Process, Port: int(l.Port), Image: container.Image})
+			}
 			if l.PID > 0 && rec.Role == RoleCollector {
 				table.collectors[pid] = true
 			}
-			sockets := []edgeproto.Listener{l}
-			inside := false
-			if l.Container != "" {
-				if published := publishedListeners(h.Seen.Containers, l); len(published) > 0 {
-					sockets = published
-				} else {
-					inside = true
-				}
-			}
-			// A published socket is reached from its own network too, at the container's port.
-			var reached []Node
-			extra := !inside && l.Container != "" && l.NetScope != ""
-			if extra {
-				sockets = append(sockets, l)
-			}
-			for n, socket := range sockets {
-				within := inside || extra && n == len(sockets)-1
-				portScope := socket.Container + "/" + socket.Protocol
-				if inside {
-					portScope += "/inside"
-				}
-				nodes := middleware[portScope][int(socket.Port)]
-				if within && !inside {
-					nodes = reached // what the published ports resolved to
-				}
-				if l.PID > 0 {
-					for _, n := range nodes {
-						if prev, found := table.instances[pid]; found && prev.Ref != n.Ref {
-							table.instances[pid] = Node{}
-						} else {
-							table.instances[pid] = n
-						}
+			nodes := middleware[middlewareSocket{l.Container, l.Protocol, int(l.Port)}]
+			if l.PID > 0 {
+				for _, n := range nodes {
+					if prev, found := table.instances[pid]; found && prev.Ref != n.Ref {
+						table.instances[pid] = Node{}
+					} else {
+						table.instances[pid] = n
 					}
 				}
-				if !within {
-					reached = append(reached, nodes...)
-				}
-				if socket.Protocol != "tcp" || (within && l.NetScope == "") {
-					continue
-				}
+			}
+			if l.Protocol != "tcp" {
+				continue
+			}
+			sockets := hostListenerSockets(container, l)
+			// A published listener is also reached from its own namespace at its actual port.
+			if l.NetScope != "" {
+				sockets = append(sockets, l)
+			}
+			for _, socket := range sockets {
 				var addr netip.Addr
 				if socket.Address != "" {
 					ip, ok := parseIP(socket.Address)
@@ -243,11 +228,11 @@ func FromConnections(hosts []HostLinks) Observation {
 				}
 				key := netip.AddrPortFrom(addr, socket.Port)
 				listeners := table.listeners
-				if within {
-					listeners = table.scoped[l.NetScope]
+				if socket.NetScope != "" {
+					listeners = table.scoped[socket.NetScope]
 					if listeners == nil {
 						listeners = map[netip.AddrPort][]Node{}
-						table.scoped[l.NetScope] = listeners
+						table.scoped[socket.NetScope] = listeners
 					}
 				}
 				switch {
@@ -350,13 +335,12 @@ func FromConnections(hosts []HostLinks) Observation {
 				continue
 			}
 
-			instanceContainer := ""
-			if c.Scope != "" {
-				instanceContainer = c.Container
-			}
 			pid := "/" + strconv.FormatInt(int64(c.PID), 10)
+			from := local.instances[c.Container+pid]
+			if from.Ref == "" && c.Scope == "" {
+				from = local.instances[pid]
+			}
 			collector := local.collectors[c.Container+pid] || CollectorProcess(c.Process, local.images[c.Container])
-			from := local.instances[instanceContainer+pid]
 			if from.Ref == "" && c.Container != "" {
 				from = local.containers[c.Container]
 			}

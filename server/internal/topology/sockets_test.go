@@ -21,9 +21,9 @@ func TestHostSocketsListMiddlewareOnTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.exec(`INSERT INTO topology_nodes (kind, key, owner_id, name, attrs) VALUES
-		('middleware', 'tcp/6379', $1, 'redis@node-1:6379', '{"subtype": "redis"}'),
-		('middleware', 'tcp/5432', $1, 'postgresql@node-1:5432', '{"subtype": "postgresql"}'),
-		('middleware', 'tcp/3306/0123456789ab', $1, 'mysql@db-1:3306', '{}'),
+		('middleware', 'redis', $1, 'redis@node-1:6379', '{"subtype":"redis", "scope":"host", "protocol":"tcp", "port":6379}'),
+		('middleware', 'postgresql', $1, 'postgresql@node-1:5432', '{"subtype":"postgresql", "scope":"host", "protocol":"tcp", "listen_ports":[5432]}'),
+		('middleware', 'mysql/ct/db-1', $1, 'mysql@db-1:3306', '{"scope":"container", "protocol":"tcp", "port":3306}'),
 		('container', 'ct:0123456789ab', $1, 'db-1', '{}')`, host)
 
 	hosts, err := e.mod.HostSockets(context.Background())
@@ -36,7 +36,7 @@ func TestHostSocketsListMiddlewareOnTheMachine(t *testing.T) {
 	}
 	want := map[string]string{"node-1": "[{%d redis@node-1:6379 6379 redis} {%d postgresql@node-1:5432 5432 postgresql}]", "node-2": "[]"}
 	var ids []any
-	rows, err := e.pool.Query(context.Background(), `SELECT id FROM topology_nodes WHERE kind = 'middleware' AND key ~ '^tcp/[0-9]+$' ORDER BY id`)
+	rows, err := e.pool.Query(context.Background(), `SELECT id FROM topology_nodes WHERE kind = 'middleware' AND key IN ('redis', 'postgresql') ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}

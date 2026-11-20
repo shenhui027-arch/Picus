@@ -193,10 +193,10 @@ func TestMergeMovesEdgesAndOwnedNodes(t *testing.T) {
 	mw := func(ref, owner, key string) discover.Node {
 		return discover.Node{Ref: ref, Kind: discover.KindMiddleware, Owner: owner, Key: key, Name: key}
 	}
-	e.apply(obs(discover.SourceEdge, []discover.Node{reporter, weakHost("a", ip("10.1.1.1")), mw("m", "a", "tcp/3306")},
+	e.apply(obs(discover.SourceEdge, []discover.Node{reporter, weakHost("a", ip("10.1.1.1")), mw("m", "a", "mysql")},
 		edge("r", "a", discover.Connects), edge("m", "a", discover.RunsOn)))
 	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '1 hour'`)
-	e.apply(obs(discover.SourceEdge, []discover.Node{reporter, weakHost("b", host("pb")), mw("m1", "b", "tcp/3306"), mw("m2", "b", "tcp/6379")},
+	e.apply(obs(discover.SourceEdge, []discover.Node{reporter, weakHost("b", host("pb")), mw("m1", "b", "mysql"), mw("m2", "b", "redis")},
 		edge("r", "b", discover.Connects), edge("m1", "b", discover.RunsOn)))
 
 	e.apply(obs(discover.SourceDevices, []discover.Node{managed("h", 11, "pb", host("pb"), ip("10.1.1.1"), mac("11:00:00:00:00:01"))}))
@@ -212,7 +212,7 @@ func TestMergeMovesEdgesAndOwnedNodes(t *testing.T) {
 		t.Fatal("merged edge did not keep the later sighting")
 	}
 	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE owner_id = $1`, merged); got != 2 {
-		t.Fatalf("owned nodes %d, want 2 (tcp/3306 once, tcp/6379)", got)
+		t.Fatalf("owned nodes %d, want 2 (mysql once, redis)", got)
 	}
 	if got := e.count(`SELECT count(*) FROM topology_edges WHERE to_id = $1 AND relation = 'runs_on'`, merged); got != 1 {
 		t.Fatalf("runs_on edges %d, want 1", got)

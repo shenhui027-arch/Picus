@@ -461,7 +461,9 @@
     "links_ambiguous": "{{count}} 條連線的對端不唯一，沒有連線",
     "metrics_unmatched": "{{count}} 條指標裡的關係對不上主機或例項",
     "section_incomplete": "{{section}}有一部分沒讀到（{{reason}}）",
-    "declared_conflict": "容器 {{container}} 標註的服務是 {{declared}}，程序自報的是 {{observed}}，按 {{observed}} 處理"
+    "declared_conflict": "容器 {{container}} 標註的服務是 {{declared}}，程序自報的是 {{observed}}，按 {{observed}} 處理",
+    "unrecognized_listeners": "{{count}} 個常駐監聽程序認不出是什麼元件",
+    "component_label_unknown": "容器 {{container}} 標註的元件 {{component}} 沒有角色 {{role}}，按 {{component}} 處理"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",
@@ -681,5 +683,20 @@
     "entryKnown_one": "{{count}} 個已知下線",
     "entryKnown_other": "{{count}} 個已知下線",
     "refreshFailed": "重新整理失敗，顯示的是上一次讀到的列表"
+  },
+  "instance": {
+    "ports": "埠",
+    "identity": "識別依據"
+  },
+  "identity": {
+    "label": "容器標籤",
+    "process": "程序",
+    "image": "映像",
+    "exporter": "exporter 連線"
+  },
+  "unrecognized": {
+    "title": "未識別的監聽程序",
+    "more_one": "另有 {{count}} 個未列出",
+    "more_other": "另有 {{count}} 個未列出"
   }
 }

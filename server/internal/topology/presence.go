@@ -81,7 +81,11 @@ func edgeObject(from, to int64, relation string) string {
 // nodeRemovalKey and edgeRemovalKey identify what a person removed, so the same thing found
 // again (under a new id) is recognized.
 func nodeRemovalKey(n *nodeRow) string {
-	return "node:" + n.Kind + ":" + strconv.FormatInt(n.OwnerID, 10) + ":" + n.Key
+	return removalKey(n.Kind, n.OwnerID, n.Key)
+}
+
+func removalKey(kind string, owner int64, key string) string {
+	return "node:" + kind + ":" + strconv.FormatInt(owner, 10) + ":" + key
 }
 
 func edgeRemovalKey(object string) string { return object }

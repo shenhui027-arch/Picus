@@ -28,7 +28,7 @@ func presenceEnv(t *testing.T) (*env, int64, int64) {
 	e.run("edge", "7", "db-01", 0, true)
 	host := e.keyNode("device:7")
 	var redis int64
-	if err := e.pool.QueryRow(context.Background(), `SELECT id FROM topology_nodes WHERE kind = 'middleware' AND key = 'tcp/6379'`).Scan(&redis); err != nil {
+	if err := e.pool.QueryRow(context.Background(), `SELECT id FROM topology_nodes WHERE kind = 'middleware' AND key = 'redis'`).Scan(&redis); err != nil {
 		t.Fatal(err)
 	}
 	return e, host, redis
@@ -231,7 +231,7 @@ func TestOfflineConfirmations(t *testing.T) {
 		Listeners: []edgeproto.Listener{{Protocol: "tcp", Address: "0.0.0.0", Port: 6379, PID: 9, Process: "redis-server"}},
 	}, nil))
 	var again int64
-	if err := e.pool.QueryRow(ctx, `SELECT id FROM topology_nodes WHERE kind = 'middleware' AND key = 'tcp/6379'`).Scan(&again); err != nil {
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM topology_nodes WHERE kind = 'middleware' AND key = 'redis'`).Scan(&again); err != nil {
 		t.Fatal(err)
 	}
 	if n, _, _ := e.presence(again); n.State != presenceOnline || !n.New {

@@ -15,9 +15,11 @@ func TestMiddlewareInstances(t *testing.T) {
 	f.node(1, "host", "db-01", 0)
 	f.snap.nodes[0].Attrs["device_id"] = float64(5)
 	f.node(2, "middleware", "mysql@db-01:3306", 1)
-	f.snap.nodes[1].Key = "tcp/3306"
+	f.snap.nodes[1].Key = "mysql"
+	f.snap.nodes[1].Attrs = map[string]any{"scope": "host", "protocol": "tcp", "port": 3306}
 	f.node(3, "middleware", "redis@db-01:6379", 1)
-	f.snap.nodes[2].Key = "tcp/6379"
+	f.snap.nodes[2].Key = "redis"
+	f.snap.nodes[2].Attrs = map[string]any{"scope": "host", "protocol": "tcp", "listen_ports": []int{6379}}
 	f.node(4, "middleware", "orders-db", 0)
 	f.node(5, "service", "checkout", 0)
 	f.edge(10, 2, 1, "runs_on", map[string]any{"via": "listen", "process": "mysqld"}, 0)

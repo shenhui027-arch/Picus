@@ -135,6 +135,8 @@ type Observation struct {
 //
 //	section_missing       section (listeners, connections, arp, lldp), reason (the Edge's code), detail
 //	section_truncated     section, dropped
+//	component_label_unknown  component, role, container
+//	unrecognized_listeners   count
 //	public_peers_skipped  count
 //	links_ambiguous       count
 //	metrics_unmatched     count
@@ -182,11 +184,14 @@ const (
 	AttrKubeReady      = "kube_ready"      // bool: the Kubernetes node's Ready condition, on a host
 	AttrWorkloadStatus = "workload_status" // healthy, degraded, down, idle; Job and CronJob states (see package kube)
 
-	// On a middleware instance found from its listening process: every port that process listens on,
-	// the instance's own (its key) first. Ports of one process are one instance.
-	AttrListenPorts = "listen_ports"
-	// On a middleware instance in a container: its full container id, its runtime name when known,
-	// and the ports it listens on inside the container, in the main socket's protocol ([]int).
+	// On a middleware instance found from Edge sockets.
+	AttrIdentity    = "identity"     // label, process, image or exporter
+	AttrProtocol    = "protocol"     // main socket protocol
+	AttrPort        = "port"         // main port as the process listens
+	AttrPortUses    = "port_uses"    // declared uses of observed listening ports, keyed by port number
+	AttrScope       = "scope"        // ScopeHost or ScopeContainer
+	AttrListenPorts = "listen_ports" // main protocol's reachable ports (published ports for host scope)
+	// For a container instance, the runtime id and name and the actual ports in the main protocol.
 	AttrContainerID    = "container_id"
 	AttrContainerName  = "container_name"
 	AttrContainerPorts = "container_ports"
@@ -197,6 +202,9 @@ const (
 	AttrMonitors  = "monitors"
 	AttrCandidate = "candidate"
 	AttrProcess   = "process" // name of a process endpoint found through its connections
+
+	AttrUnrecognizedListeners = "unrecognized_listeners" // up to 50 process, ports and container records
+	AttrUnrecognizedDropped   = "unrecognized_dropped"   // additional process groups omitted
 
 	AttrListenersMissing   = "listeners_missing"   // bool: this observation could not read the listening sockets
 	AttrListenersTruncated = "listeners_truncated" // bool: the listening sockets were capped
@@ -213,4 +221,10 @@ const (
 	AttrPorts             = "ports"      // published ports; absent when the runtime does not expose them
 	AttrPod               = "pod"        // the Kubernetes pod, "" outside Kubernetes
 	AttrContainerHostname = "hostname"   // the host name the runtime gave a container when it is its own (edgeproto.Container.Hostname)
+)
+
+// Scope values describe which network can reach a middleware instance.
+const (
+	ScopeHost      = "host"
+	ScopeContainer = "container"
 )

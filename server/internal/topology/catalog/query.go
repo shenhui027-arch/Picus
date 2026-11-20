@@ -262,6 +262,41 @@ func (c *Catalog) Image(repository, fullRepository, name, tag string) (family, s
 	return family, ""
 }
 
+// ComponentFamily resolves the entire name of a declared family or its alias.
+func (c *Catalog) ComponentFamily(name string) string {
+	if c.Kind(name) != "" {
+		return name
+	}
+	for _, family := range c.families {
+		if slices.ContainsFunc(family.Aliases, func(alias string) bool { return strings.EqualFold(alias, name) }) {
+			return family.Family
+		}
+	}
+	return ""
+}
+
+// ComponentRole resolves an explicit role name within a family.
+func (c *Catalog) ComponentRole(family, role string) (string, bool) {
+	for _, r := range c.byFamily[family].Roles {
+		if strings.EqualFold(r.Role, role) {
+			return r.Subtype(family), true
+		}
+	}
+	return family, false
+}
+
+// ListeningPorts returns the declared ports of a subtype in priority order: a role's own, or its
+// family's when the role declares none.
+func (c *Catalog) ListeningPorts(subtype string) []Port {
+	if role, ok := c.byRole[subtype]; ok {
+		if len(role.role.Ports) > 0 {
+			return slices.Clone(role.role.Ports)
+		}
+		subtype = role.family
+	}
+	return slices.Clone(c.byFamily[subtype].Ports)
+}
+
 // PortRole ranks roles using the distinct ports they share with a process.
 func (c *Catalog) PortRole(family string, ports []int) string {
 	best, highest := family, 0
@@ -293,28 +328,6 @@ func (c *Catalog) DefaultPort(subtype string, port int) bool {
 // DefaultPorts returns the role's ports or the union of a family's role and family ports.
 func (c *Catalog) DefaultPorts(subtype string) []int {
 	return slices.Clone(c.defaults[subtype])
-}
-
-// InstancePorts returns the historical family port set, or the role's ports and its primary
-// port when the family never had its own port list.
-func (c *Catalog) InstancePorts(subtype string) (ports []int, primary int) {
-	family := subtype
-	role, hasRole := c.byRole[subtype]
-	if hasRole {
-		family = role.family
-	}
-	if declared := c.byFamily[family].Ports; len(declared) > 0 {
-		ports = make([]int, 0, len(declared))
-		for _, port := range declared {
-			ports = append(ports, port.Port)
-		}
-		return ports, 0
-	}
-	ports = c.DefaultPorts(subtype)
-	if hasRole && len(ports) > 0 {
-		primary = ports[0]
-	}
-	return ports, primary
 }
 
 // ProtocolFamily groups component roles and compatible protocol implementations.

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -178,8 +177,8 @@ func (a *applier) run(ctx context.Context) error {
 	var traffics []bool
 	for _, e := range a.obs.Edges {
 		fromID, toID := a.resolve(a.refs[e.From]), a.resolve(a.refs[e.To])
-		if fromID == toID {
-			continue // two ends this observation proved to be one machine
+		if fromID == 0 || toID == 0 || fromID == toID {
+			continue // a stale reference, or two ends resolved to one node
 		}
 		// Several sightings may resolve to one edge, but each still counts in the result.
 		a.edges++
@@ -234,16 +233,16 @@ func (a *applier) run(ctx context.Context) error {
 					}
 				}
 				// The runtime lists stopped containers too: absence proves deletion, not just a stop.
-				// Container-owned children cascade; host-owned middleware keeps the container ID in its key.
+				// Container-owned children cascade; host-owned middleware records the runtime id in attrs.
 				rows, err := a.tx.Query(ctx,
 					`WITH missing_containers AS (
 					   SELECT key FROM topology_nodes
 					    WHERE owner_id = $1 AND kind = 'container' AND NOT manual AND key <> ALL($2::text[])
 					 )
 					 DELETE FROM topology_nodes n
-					  WHERE n.owner_id = $1
+					  WHERE n.owner_id = $1 AND NOT n.manual
 					    AND ((n.kind = 'container' AND n.key IN (SELECT key FROM missing_containers))
-					      OR (n.kind = 'middleware' AND split_part(n.key, '/', 3) IN (SELECT key FROM missing_containers)))
+					      OR (n.kind = 'middleware' AND n.attrs->>'container_id' IN (SELECT key FROM missing_containers)))
 					 RETURNING n.id, n.kind, n.key, n.name`, hostID, currentContainers)
 				if err != nil {
 					return fmt.Errorf("清理已删除的容器节点：%w", err)
@@ -298,39 +297,30 @@ func (a *applier) run(ctx context.Context) error {
 				return err
 			}
 			for _, old := range oldNodes {
-				key := strings.Split(old.Key, "/")
-				if len(key) != 2 && len(key) != 3 {
-					continue
-				}
-				port, err := strconv.Atoi(key[1])
-				if err != nil {
+				socket := instanceSocket(old.Attrs, old.Key)
+				port := socket.port
+				if port == 0 || socket.protocol == "" {
 					continue
 				}
 				subtype, _ := old.Attrs[discover.AttrSubtype].(string)
-				container := ""
-				if len(key) == 3 {
-					container = key[2]
-				}
-				oldContainer, _ := old.Attrs[discover.AttrContainerID].(string)
-				hostProcess := len(key) == 2 && oldContainer == ""
+				hostProcess := socket.scope == discover.ScopeHost && socket.containerID == ""
 				var into int64
 				matches := 0
 				for id, n := range current {
-					protocol, rest, _ := strings.Cut(n.Key, "/")
-					if n.Attrs[discover.AttrSubtype] != subtype || protocol != key[0] {
+					next := instanceSocket(n.Attrs, n.Key)
+					if n.Attrs[discover.AttrSubtype] != subtype || next.protocol != socket.protocol || next.containerID != socket.containerID {
 						continue
 					}
-					if len(key) == 2 && strings.Contains(rest, "/") {
+					ports := next.reachablePorts(n.Attrs)
+					// New container instances record their actual main port even when it is published.
+					if socket.scope == discover.ScopeContainer ||
+						(socket.containerID != "" && old.Attrs[discover.AttrPort] != nil) {
+						ports = instancePorts(n.Attrs, discover.AttrContainerPorts)
+						if len(ports) == 0 && next.scope == discover.ScopeContainer {
+							ports = next.reachablePorts(n.Attrs)
+						}
+					} else if next.scope != discover.ScopeHost {
 						continue
-					}
-					ports, _ := n.Attrs[discover.AttrListenPorts].([]int)
-					if container != "" {
-						if n.Attrs[discover.AttrContainerID] != container {
-							continue
-						}
-						if !strings.Contains(rest, "/") {
-							ports, _ = n.Attrs[discover.AttrContainerPorts].([]int)
-						}
 					}
 					if slices.Contains(ports, port) {
 						into = id
@@ -433,10 +423,8 @@ func (a *applier) run(ctx context.Context) error {
 						continue
 					}
 				} else {
-					ports, _ := old.Attrs[discover.AttrListenPorts].([]any)
-					for _, value := range ports {
-						p, _ := value.(float64)
-						if int(p) < discover.EphemeralPortFloor || discover.DefaultPort(subtype, int(p)) {
+					for _, port := range instancePorts(old.Attrs, discover.AttrListenPorts) {
+						if port < discover.EphemeralPortFloor || discover.DefaultPort(subtype, port) {
 							ephemeral = false
 							break
 						}
@@ -510,6 +498,12 @@ func (a *applier) keyedBatch(ctx context.Context, nodes []discover.Node) error {
 		unique = append(unique, n)
 	}
 
+	if a.obs.Source == discover.SourceEdge {
+		if err := a.rekeyInstances(ctx, unique); err != nil {
+			return err
+		}
+	}
+
 	owners := make([]int64, 0, len(unique))
 	kinds := make([]string, 0, len(unique))
 	keys := make([]string, 0, len(unique))
@@ -555,14 +549,19 @@ func (a *applier) keyedBatch(ctx context.Context, nodes []discover.Node) error {
 		       AS t(owner_id, kind, key, name, attrs, weak, insert_name)
 		 )
 		 INSERT INTO topology_nodes (kind, key, owner_id, name, attrs)
-		 SELECT kind, key, NULLIF(owner_id, 0), insert_name, attrs::jsonb FROM input WHERE true
+		 SELECT kind, key, NULLIF(owner_id, 0), insert_name, attrs::jsonb FROM input i
+		  WHERE $8::text <> 'metrics' OR i.kind <> 'middleware' OR NOT i.weak OR EXISTS (
+		    SELECT 1 FROM topology_nodes n WHERE n.owner_id = i.owner_id AND n.kind = i.kind AND n.key = i.key
+		  )
 		 ON CONFLICT ` + conflict + ` DO UPDATE SET (name, attrs, updated_at) = (
 		     SELECT CASE WHEN i.weak THEN topology_nodes.name ELSE COALESCE(NULLIF(i.name, ''), topology_nodes.name) END,
 		            CASE WHEN i.weak THEN topology_nodes.attrs ELSE topology_nodes.attrs || EXCLUDED.attrs END,
 		            CASE WHEN i.weak THEN topology_nodes.updated_at ELSE now() END
 		       FROM input i WHERE i.kind = EXCLUDED.kind AND i.key = EXCLUDED.key` + ownerMatch + `
 		 ) RETURNING id, COALESCE(owner_id, 0), kind, key`
-	rows, err := a.tx.Query(ctx, query, owners, kinds, keys, names, attrs, weak, insertNames)
+	// Weak metrics references are a snapshot of existing instances. A rekey between that
+	// read and this transaction must not recreate their old key.
+	rows, err := a.tx.Query(ctx, query, owners, kinds, keys, names, attrs, weak, insertNames, string(a.obs.Source))
 	if err != nil {
 		return fmt.Errorf("upsert nodes: %w", err)
 	}
@@ -580,7 +579,9 @@ func (a *applier) keyedBatch(ctx context.Context, nodes []discover.Node) error {
 		return err
 	}
 	for _, n := range nodes {
-		a.refs[n.Ref] = ids[nodeKey{a.resolve(a.refs[n.Owner]), n.Kind, n.Key}]
+		if id, ok := ids[nodeKey{a.resolve(a.refs[n.Owner]), n.Kind, n.Key}]; ok {
+			a.refs[n.Ref] = id
+		}
 	}
 	return nil
 }

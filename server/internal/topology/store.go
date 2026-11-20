@@ -215,13 +215,18 @@ type hostSocketsRow struct {
 	Middleware []hostMiddlewareRow
 }
 
-// hostMiddlewareRow is a middleware node listening on a tcp port of the host itself.
 type hostMiddlewareRow struct {
 	ID      int64  `json:"id"`
 	Name    string `json:"name"`
-	Key     string `json:"key"` // tcp/<port>
 	Subtype string `json:"subtype"`
 	Ports   []int  `json:"ports"`
+}
+
+type storedInstance struct {
+	ID    int64          `json:"id"`
+	Name  string         `json:"name"`
+	Key   string         `json:"key"`
+	Attrs map[string]any `json:"attrs"`
 }
 
 // hostSockets reads managed hosts with their Edge sighting, the middleware listening on them and
@@ -229,10 +234,10 @@ type hostMiddlewareRow struct {
 func (s *store) hostSockets(ctx context.Context) ([]hostSocketsRow, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT n.id, n.name, n.attrs, s.last_seen_at, now(),
-		        COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name, 'key', m.key, 'subtype', COALESCE(m.attrs->>'subtype', ''),
-		                                                  'ports', COALESCE(m.attrs->'listen_ports', '[]'::jsonb)) ORDER BY m.id)
+		        COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name, 'key', m.key, 'attrs', m.attrs) ORDER BY m.id)
 		                    FROM topology_nodes m
-		                   WHERE m.owner_id = n.id AND m.kind = 'middleware' AND m.key ~ '^tcp/[0-9]+$'), '[]'::jsonb)
+		                   WHERE m.owner_id = n.id AND m.kind = 'middleware'
+		                     AND (m.attrs->>'scope' IS NULL OR (m.attrs->>'scope' = 'host' AND m.attrs->>'protocol' = 'tcp'))), '[]'::jsonb)
 		   FROM topology_nodes n
 		   LEFT JOIN topology_node_sources s ON s.node_id = n.id AND s.source = 'edge'
 		  WHERE n.kind = 'host' AND n.owner_id IS NULL AND n.attrs ? 'device_id'
@@ -240,7 +245,23 @@ func (s *store) hostSockets(ctx context.Context) ([]hostSocketsRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load host sockets: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[hostSocketsRow])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (hostSocketsRow, error) {
+		var host hostSocketsRow
+		var instances []storedInstance
+		if err := row.Scan(&host.ID, &host.Name, &host.Attrs, &host.ObservedAt, &host.Now, &instances); err != nil {
+			return host, err
+		}
+		for _, n := range instances {
+			socket := instanceSocket(n.Attrs, n.Key)
+			if socket.scope == discover.ScopeHost && socket.protocol == "tcp" {
+				subtype, _ := n.Attrs[discover.AttrSubtype].(string)
+				host.Middleware = append(host.Middleware, hostMiddlewareRow{
+					ID: n.ID, Name: n.Name, Subtype: subtype, Ports: socket.reachablePorts(n.Attrs),
+				})
+			}
+		}
+		return host, nil
+	})
 }
 
 // metricsHosts reads the managed hosts and the endpoint evidence used to match exporter labels.
@@ -250,10 +271,7 @@ func (s *store) metricsHosts(ctx context.Context) ([]discover.MetricsHost, error
 		       ARRAY(SELECT lower(a.value) FROM topology_aliases a
 		              WHERE a.node_id = n.id AND a.type IN ('ip', 'hostname') ORDER BY a.type, a.value),
 		       COALESCE(n.attrs->'listeners', '[]'::jsonb),
-		       COALESCE((SELECT jsonb_agg(jsonb_build_object('key', m.key, 'name', m.name,
-		              'subtype', m.attrs->>'subtype', 'ports', m.attrs->'listen_ports',
-		              'containerID', m.attrs->>'container_id', 'containerPorts', m.attrs->'container_ports',
-		              'inside', length(m.key) - length(replace(m.key, '/', '')) >= 2) ORDER BY m.id)
+		       COALESCE((SELECT jsonb_agg(jsonb_build_object('key', m.key, 'name', m.name, 'attrs', m.attrs) ORDER BY m.id)
 		                   FROM topology_nodes m WHERE m.owner_id = n.id AND m.kind = 'middleware'), '[]'::jsonb),
 		       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', c.key, 'name', c.name,
 		              'attrs', jsonb_build_object('networks', c.attrs->'networks'), 'ports', c.attrs->'ports') ORDER BY c.id)
@@ -283,8 +301,18 @@ func (s *store) metricsHosts(ctx context.Context) ([]discover.MetricsHost, error
 			Attrs    map[string]any
 			Ports    []edgeproto.ContainerPort
 		}
-		if err := row.Scan(&host.DeviceID, &host.Name, &host.Aliases, &listeners, &host.Instances, &containers, &host.Watches); err != nil {
+		var instances []storedInstance
+		if err := row.Scan(&host.DeviceID, &host.Name, &host.Aliases, &listeners, &instances, &containers, &host.Watches); err != nil {
 			return host, err
+		}
+		for _, n := range instances {
+			socket := instanceSocket(n.Attrs, n.Key)
+			subtype, _ := n.Attrs[discover.AttrSubtype].(string)
+			host.Instances = append(host.Instances, discover.MetricsInstance{
+				Key: n.Key, Name: n.Name, Subtype: subtype,
+				Ports: socket.reachablePorts(n.Attrs), ContainerID: socket.containerID,
+				ContainerPorts: instancePorts(n.Attrs, discover.AttrContainerPorts), Inside: socket.scope == discover.ScopeContainer,
+			})
 		}
 		published := make(map[string][]edgeproto.ContainerPort, len(containers))
 		for _, c := range containers {

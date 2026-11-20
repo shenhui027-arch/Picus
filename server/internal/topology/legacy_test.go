@@ -73,7 +73,7 @@ func TestLegacyInstancesAfterUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	var key string
-	if err := e.pool.QueryRow(ctx, `SELECT key FROM topology_nodes WHERE id = $1`, into).Scan(&key); err != nil || key != "tcp/80" {
+	if err := e.pool.QueryRow(ctx, `SELECT key FROM topology_nodes WHERE id = $1`, into).Scan(&key); err != nil || key != "nginx" {
 		t.Fatalf("the host port joined %q (%v), want the host's nginx", key, err)
 	}
 	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'topology.supersede'`); n != 1 {

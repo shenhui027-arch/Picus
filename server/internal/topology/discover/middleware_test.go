@@ -101,6 +101,7 @@ func TestFromHostRecognitionInEveryRuntime(t *testing.T) {
 			{Protocol: "tcp", Address: "0.0.0.0", Port: 6379, PID: 30, Process: "redis-server", Container: pod},
 			{Protocol: "tcp", Address: "0.0.0.0", Port: 9121, PID: 31, Process: "redis_exporter", Container: exporterPod},
 		},
+		Connections: []edgeproto.Connection{out(11, "rabbitmq_exporter", "127.0.0.1", 5672)},
 		Containers: []edgeproto.Container{
 			{ID: docker, Name: "kafka", Image: "bitnami/kafka:3.7", Runtime: "docker", State: "running", Ports: []edgeproto.ContainerPort{{Protocol: "tcp", HostIP: "0.0.0.0", HostPort: 9092, ContainerPort: 9092}}},
 			{ID: strings.Repeat("d", 64), Name: "kafka-console", Image: "provectuslabs/kafka-ui:latest", Runtime: "docker", State: "running", Ports: []edgeproto.ContainerPort{{Protocol: "tcp", HostIP: "0.0.0.0", HostPort: 8081, ContainerPort: 8080}}},
@@ -116,16 +117,16 @@ func TestFromHostRecognitionInEveryRuntime(t *testing.T) {
 		keys = append(keys, n.Key+"="+n.Attrs[AttrSubtype].(string))
 	}
 	slices.Sort(keys)
-	want := []string{"tcp/5672=rabbitmq", "tcp/6379/" + pod + "=redis", "tcp/9092=kafka"}
+	want := []string{"kafka/ct/kafka=kafka", "rabbitmq=rabbitmq", "redis/ct/cache/redis-0/redis=redis"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("middleware %v, want %v", keys, want)
 	}
-	rabbit := byKey(t, o, KindMiddleware, "tcp/5672")
+	rabbit := byKey(t, o, KindMiddleware, "rabbitmq")
 	if ports := rabbit.Attrs[AttrListenPorts].([]int); !slices.Equal(ports, []int{5672, 15672, 25672}) {
 		t.Errorf("RabbitMQ's ports %v", ports)
 	}
-	mustEdge(t, o, byKey(t, o, KindMiddleware, "tcp/9092"), byKey(t, o, KindContainer, docker), RunsOn)
-	mustEdge(t, o, byKey(t, o, KindMiddleware, "tcp/6379/"+pod), byKey(t, o, KindContainer, pod), RunsOn)
+	mustEdge(t, o, byKey(t, o, KindMiddleware, "kafka/ct/kafka"), byKey(t, o, KindContainer, docker), RunsOn)
+	mustEdge(t, o, byKey(t, o, KindMiddleware, "redis/ct/cache/redis-0/redis"), byKey(t, o, KindContainer, pod), RunsOn)
 
 	roles := map[int]string{}
 	for _, l := range self.Attrs["listeners"].([]map[string]any) {
@@ -159,7 +160,7 @@ func TestFromHostPartlyPublishedProcess(t *testing.T) {
 	}
 	o := derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
 	mw := nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware })
-	if len(mw) != 1 || mw[0].Key != "tcp/5672" || !slices.Equal(mw[0].Attrs[AttrListenPorts].([]int), []int{5672}) {
+	if len(mw) != 1 || mw[0].Key != "rabbitmq/ct/mq" || !slices.Equal(mw[0].Attrs[AttrListenPorts].([]int), []int{5672}) {
 		t.Fatalf("middleware %+v", mw)
 	}
 }
