@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -100,8 +101,10 @@ func (r *run) refuseClosing(l *loop, call llm.ToolCall) (reply llm.Message, stop
 // reuse answers p from an earlier call of the run with the same tool and arguments (sameCall) that
 // succeeded and has a ref, when p's tool is read-only and its arguments name a window that ended
 // before the run began (fixedWindow): the step of p is ended as successful with msgReused as its
-// result and "沿用 <ref>" as its summary, and r.full of p's ref points at the earlier result (its
-// whole result when kept, else what the model was given). reused is false when p is to be carried out.
+// result and "沿用 <ref>" as its summary. Origin points to the original call so that the report
+// treats both steps as the same observation. The full result for p's ref is the earlier result
+// (its whole result when kept, else what the model was given). reused is false when p is to be
+// carried out.
 func (r *run) reuse(l *loop, p *pending) (reply llm.Message, stop *outcome, reused bool) {
 	if !p.tool.ReadOnly || !fixedWindow(p.args, r.started) {
 		return llm.Message{}, nil, false
@@ -114,6 +117,7 @@ func (r *run) reuse(l *loop, p *pending) (reply llm.Message, stop *outcome, reus
 		}
 		step := &r.steps[p.idx]
 		step.Status = StepOK
+		step.Origin = cmp.Or(earlier.Origin, earlier.Ref)
 		step.Summary = "沿用 " + earlier.Ref
 		step.Result = fmt.Sprintf(msgReused, earlier.Ref, earlier.Ref, step.Ref)
 		full, ok := r.full[earlier.Ref]

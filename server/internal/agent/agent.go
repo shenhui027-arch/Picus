@@ -327,7 +327,11 @@ type Step struct {
 	// Ref is the handle ("E1", "E2", ...) of every tool call that was carried out, successful or
 	// failed (Status says which), unique within the run. The model cites evidence by it, so every
 	// cited fact, and every reported failure, maps back to a real call.
-	Ref        string    `json:"ref"`
+	Ref string `json:"ref"`
+	// Origin is the ref of the call whose result this step stands for when the step was not carried
+	// out but answered from that earlier call (reuse, closing.go): the same observation, not a new one.
+	// "" for every step that was carried out.
+	Origin     string    `json:"origin,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	DurationMS int64     `json:"duration_ms"`
 	// Usage is set on model steps: how the turn ended and what it cost.

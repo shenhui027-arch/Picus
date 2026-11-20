@@ -323,26 +323,47 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 	return byRef, refs
 }
 
-// origin follows result pages back to the tool that produced their evidence. It returns the first
-// step and false when arguments cannot be read, a reference loops, or a call is absent from byRef.
+var reusedSummary = regexp.MustCompile(`^沿用 (E[0-9]+)$`)
+
+// reusedFrom reads a reused step's recorded ref. It also recognizes the engine's exact summary
+// for records written before the origin column existed.
+func reusedFrom(step agent.Step) string {
+	if step.Origin != "" {
+		return step.Origin
+	}
+	if match := reusedSummary.FindStringSubmatch(step.Summary); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+// origin follows result pages and reused steps back to the call that produced their evidence.
+// It returns the first step and false when arguments cannot be read, a reference loops, or a call
+// is absent from byRef.
 func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
 	first := step
-	seen := map[string]bool{}
-	for step.Name == "read_result" {
-		var args struct {
-			Ref string `json:"ref"`
+	seen := map[string]bool{step.Ref: true}
+	for {
+		ref := reusedFrom(step)
+		if ref == "" {
+			if step.Name != "read_result" {
+				return step, true
+			}
+			var args struct {
+				Ref string `json:"ref"`
+			}
+			if json.Unmarshal(step.Arguments, &args) != nil {
+				return first, false
+			}
+			ref = args.Ref
 		}
-		if json.Unmarshal(step.Arguments, &args) != nil || seen[args.Ref] {
+		next, ok := byRef[ref]
+		if !ok || seen[ref] {
 			return first, false
 		}
-		seen[args.Ref] = true
-		next, ok := byRef[args.Ref]
-		if !ok {
-			return first, false
-		}
+		seen[ref] = true
 		step = next
 	}
-	return step, true
 }
 
 // notObservations are the tools whose results do not observe the system: what the platform holds
@@ -738,7 +759,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if !observed && traced && observes(source) {
 			observed = true
 		}
-		if id, ok := foreignID(e.Finding, step, steps); !ok {
+		if id, ok := foreignID(e.Finding, step, steps, byRef); !ok {
 			problems = append(problems, draftProblem{Code: "evidence_id_unseen", Params: map[string]any{"index": i + 1, "id": id, "ref": e.Ref}})
 		}
 	}
@@ -805,11 +826,20 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 // foreignID finds a candidate or template ID the finding names that the cited result does not
 // hold as the model saw it; ok is true when there is none. Of a concluded step the model saw the
 // conclusion, of a truncated one the head of the result, and of the rest only the pages it fetched
-// with read_result after it (steps, in the order they were taken): an ID it could only have guessed
-// does not count.
-func foreignID(finding string, step agent.Step, steps []agent.Step) (id string, ok bool) {
+// with read_result after it (steps, in the order they were taken). For a reused step, the model
+// saw the earlier result and may have fetched pages under either ref.
+func foreignID(finding string, step agent.Step, steps []agent.Step, byRef map[string]agent.Step) (id string, ok bool) {
+	from := reusedFrom(step)
 	ids := mentionedIDs(step.Result)
-	if step.Concluded || step.Truncated {
+	if source, ok := byRef[from]; ok {
+		ids = mentionedIDs(source.Result)
+		if source.Concluded || source.Truncated {
+			for _, page := range readsOf(source, steps) {
+				ids = append(ids, mentionedIDs(page.Result)...)
+			}
+		}
+	}
+	if from != "" || step.Concluded || step.Truncated {
 		for _, page := range readsOf(step, steps) {
 			ids = append(ids, mentionedIDs(page.Result)...)
 		}
@@ -979,7 +1009,7 @@ func fromDraft(out *outcome, steps []agent.Step) {
 			if !ok {
 				continue
 			}
-			if _, ok := foreignID(e.Finding, step, steps); !ok {
+			if _, ok := foreignID(e.Finding, step, steps, byRef); !ok {
 				continue
 			}
 			item := evidenceOf(byRef, e.Ref, e.Finding)
@@ -1062,13 +1092,17 @@ func rejectionProblems(steps []agent.Step, at int) (problems []draftProblem) {
 }
 
 // evidenceOf is a cited finding as the report shows it, with the document section it came from when
-// it was read from the knowledge base.
+// it was read from the knowledge base. A reused step keeps the cited ref and links to the original
+// observation so the reader can open the result.
 func evidenceOf(byRef map[string]agent.Step, ref, finding string) Evidence {
 	step := byRef[ref]
 	item := Evidence{Ref: ref, StepID: step.ID, Tool: step.Name, Finding: finding}
 	source, traced := origin(step, byRef)
 	if !traced {
 		return item
+	}
+	if reusedFrom(step) != "" {
+		item.StepID, item.Tool = source.ID, source.Name
 	}
 	switch source.Name {
 	case "read_knowledge":
@@ -1315,7 +1349,7 @@ func agreementOf(conclusion, candidate string, candidates []string) string {
 var refMention = regexp.MustCompile(`E[0-9]+`)
 
 // citesCall reports whether text cites a successful call that can support ruling out a candidate.
-// A page from an inconclusive partial scan inherits the limits of the scan.
+// A page or reuse of an inconclusive partial scan inherits the limits of the scan.
 func citesCall(text string, byRef map[string]agent.Step) bool {
 	for _, ref := range delimited(refMention, text) {
 		step, ok := byRef[ref]

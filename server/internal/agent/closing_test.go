@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,9 +13,11 @@ import (
 // window open to the present is carried out again.
 func TestSameCallOverAPastWindowIsReused(t *testing.T) {
 	e := newEngine(t)
+	ctx := context.Background()
 	var c counter
 	past := `{"query":"up","start":"2026-11-13T08:00:00+08:00","end":"2026-11-13T09:00:00+08:00"}`
 	model := script(
+		use("", call("query_promql", past)),
 		use("", call("query_promql", past)),
 		use("", call("query_promql", past)),
 		use("", call("query_promql", `{"query":"up"}`)),
@@ -23,13 +26,26 @@ func TestSameCallOverAPastWindowIsReused(t *testing.T) {
 	)
 	q := tool("query_promql", "viewer", &c, "up 1")
 	q.ReadOnly = true
-	mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{q}})
+	res := mustRun(t, e, ctx, Request{Model: model, Tools: []Tool{q}})
 	if c.n() != 3 {
 		t.Fatalf("the tool ran %d times", c.n())
 	}
 	replies := toolMessages(model.request(t, 2))
 	if last := replies[len(replies)-1].Text; !strings.Contains(last, "[E1]") || !strings.Contains(last, "没有重新执行") {
 		t.Fatalf("second call answered %q", last)
+	}
+	steps, err := e.Steps(ctx, res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var origins []string
+	for _, s := range steps {
+		if s.Kind == StepTool && s.Name == q.Name {
+			origins = append(origins, s.Origin)
+		}
+	}
+	if want := []string{"", "E1", "E1", "", ""}; !slices.Equal(origins, want) {
+		t.Errorf("step origins = %q, want %q", origins, want)
 	}
 }
 

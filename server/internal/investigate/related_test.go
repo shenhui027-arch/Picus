@@ -293,6 +293,8 @@ func TestObservedEvidence(t *testing.T) {
 		{Kind: agent.StepTool, Status: agent.StepError, Ref: "E8", Name: "query_logql", Result: "node-1 and billing"},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E9", Name: "search_knowledge", Result: "node-1 and billing"},
 		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E10", Name: "query_logql", Result: "node-1: connect to billing-api refused"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E11", Name: "query_logql", Origin: "E7", Summary: "沿用 E7",
+			Arguments: json.RawMessage(`{"host":"node-1","service":"billing"}`)},
 	})
 	for _, tt := range []struct {
 		name                string
@@ -308,6 +310,7 @@ func TestObservedEvidence(t *testing.T) {
 		{"host name prefix", []string{"E4"}, billing, host, ""},
 		{"source arguments and page result", []string{"E6"}, billing, host, "E6"},
 		{"no data", []string{"E7"}, billing, host, ""},
+		{"reused query with no data", []string{"E11"}, billing, host, ""},
 		{"failed query", []string{"E8"}, billing, host, ""},
 		{"knowledge reference", []string{"E9"}, billing, host, ""},
 		{"service name prefix", []string{"E10"}, billing, host, ""},
