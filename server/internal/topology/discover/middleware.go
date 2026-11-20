@@ -196,9 +196,16 @@ func RecognizeListener(s ListenerSignals) Recognition {
 	return Recognition{}
 }
 
-// CollectorProcess identifies a collector by the same names used for listeners.
+// CollectorProcess recognizes product names that can identify a collector without a listener.
 func CollectorProcess(process, image string) bool {
-	return namedRole(normProcess(process), path.Base(imageName(image))).Role == RoleCollector
+	p, img := normProcess(process), path.Base(imageName(image))
+	const commLimit = 15 // Linux comm truncates executable names to this many bytes.
+	for _, product := range [...]string{"prometheus", "vmagent", "alloy", "grafana-agent", "otelcol", "opentelemetry-collector", "telegraf"} {
+		if strings.HasPrefix(p, product) || strings.HasPrefix(img, product) || (len(product) > commLimit && p == product[:commLimit]) {
+			return true
+		}
+	}
+	return strings.HasSuffix(p, "_exporter") || strings.HasSuffix(img, "_exporter")
 }
 
 func namedRole(process, image string) Recognition {

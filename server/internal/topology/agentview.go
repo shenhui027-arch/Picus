@@ -308,28 +308,21 @@ func (g *graph) agentImpact(start int64, limit int) map[string]any {
 	return out
 }
 
-// agentGraph checks the role and finds the requested node in the default graph. For impact walks,
-// a folded id opens the unfolded graph, as on the node's HTTP impact endpoint.
-func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, unfoldStart bool) (*graph, []*reason, int64, error) {
+// agentGraph checks the role and finds the requested node. Impact walks show containers as nodes.
+func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, showContainers bool) (*graph, []*reason, int64, error) {
 	if !user.Can("viewer") {
 		return nil, nil, 0, &agent.UserError{Message: "没有权限查看拓扑"}
 	}
-	g, snap, warnings, data, err := m.loadGraph(ctx, true, false)
+	node = strings.TrimSpace(node)
+	g, _, warnings, _, err := m.loadGraph(ctx, true, showContainers && node != "")
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	node = strings.TrimSpace(node)
 	if node == "" {
 		return g, warnings, 0, nil
 	}
 	// An id wins over a name; a node may well be named "443", so a number that is no id falls through.
 	if n, err := strconv.ParseInt(node, 10, 64); err == nil {
-		if _, folded := g.folded[n]; unfoldStart && folded {
-			g = build(snap, m.staleAfterFor, false, true)
-			g.judge(data)
-			g.present(snap, m.health(snap, data.devices))
-			return g, warnings, n, nil
-		}
 		if id := g.visible(n); g.nodes[id] != nil {
 			return g, warnings, id, nil
 		}

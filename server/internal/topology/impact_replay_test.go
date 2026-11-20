@@ -23,7 +23,7 @@ func impactReplay(scrapeRelation string) *fixture {
 		{12, "middleware", "redis@B", 2}, {13, "container", "checkout-container", 1},
 		{14, "service", "checkout", 0}, {15, "container", "accounting-container", 1},
 		{16, "service", "accounting", 0}, {17, "network_device", "switch", 0},
-		{18, "service", "unrelated-on-C", 0},
+		{18, "service", "unrelated-on-C", 0}, {19, "container", "batch-worker", 2},
 	} {
 		f.node(n.id, n.kind, n.name, n.owner)
 	}
@@ -39,6 +39,7 @@ func impactReplay(scrapeRelation string) *fixture {
 		{14, 13, relationRunsOn}, {15, 1, relationBelongsTo}, {15, 10, relationTalksTo},
 		{16, 15, relationRunsOn}, {2, 5, relationTalksTo}, {17, 4, relationDependsOn},
 		{17, 3, relationConnects}, {18, 3, relationRunsOn},
+		{19, 2, relationBelongsTo}, {19, 4, relationTalksTo},
 	} {
 		f.edge(int64(100+i), e.from, e.to, e.rel, nil, 0)
 	}
@@ -54,15 +55,19 @@ func impactReplay(scrapeRelation string) *fixture {
 	return f
 }
 
-func TestImpactReplayFoldedContainers(t *testing.T) {
+func TestImpactReplayIncludesContainers(t *testing.T) {
 	for _, relation := range []string{relationMonitors, relationTalksTo} {
 		t.Run(relation, func(t *testing.T) {
 			f := impactReplay(relation)
-			g := build(f.snap, staleAfter, true, false)
+			g := build(f.snap, staleAfter, true, true)
+			mysql := []int64{19, 5, 7, 6, 9}
+			if relation == relationTalksTo {
+				mysql = []int64{19, 5, 8, 7, 6, 9}
+			}
 			for _, tc := range []struct {
 				start int64
 				want  []int64
-			}{{4, []int64{5, 7, 9}}, {10, []int64{16, 14}}} {
+			}{{4, mysql}, {10, []int64{15, 13, 16, 14}}} {
 				items := g.impact(tc.start)
 				var ids []int64
 				for _, item := range items {
@@ -85,25 +90,24 @@ func TestImpactReplayFoldedContainers(t *testing.T) {
 						t.Errorf("upstream %+v, impact %+v", hit, item)
 					}
 				}
-				if tc.start == 10 {
-					for i, item := range items {
-						hostingEdge := []string{"e118", "e115"}[i]
-						if item.hops != 1 || item.via != relationTalksTo || !slices.Equal(item.path, []int64{10, item.id}) ||
-							!slices.Equal(item.edges, []string{"e114", hostingEdge}) {
-							t.Errorf("folded container should be one dependency hop: %+v", item)
-						}
-					}
-				}
 			}
 
 			hostItems := map[int64]impacted{}
 			for _, item := range g.impact(2) {
 				hostItems[item.id] = item
 			}
-			for _, id := range []int64{4, 7, 10, 11, 12} {
+			for _, id := range []int64{4, 10, 11, 12} {
 				if item := hostItems[id]; item.hops != 1 || item.via != relationRunsOn || !item.unavailable {
 					t.Errorf("node %d on unavailable host B: %+v", id, item)
 				}
+			}
+			for _, id := range []int64{6, 19} {
+				if item := hostItems[id]; item.hops != 1 || item.via != relationBelongsTo || !item.unavailable {
+					t.Errorf("container %d on unavailable host B: %+v", id, item)
+				}
+			}
+			if item := hostItems[7]; item.hops != 2 || item.via != relationRunsOn || !item.unavailable {
+				t.Errorf("service on unavailable container: %+v", item)
 			}
 		})
 	}

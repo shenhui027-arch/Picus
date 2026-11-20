@@ -54,6 +54,30 @@ func TestRecognizeListener(t *testing.T) {
 	}
 }
 
+func TestCollectorProcess(t *testing.T) {
+	for _, tc := range []struct {
+		process, image string
+		want           bool
+	}{
+		{"report-exporter", "", false},
+		{"log-collector", "", false},
+		{"data-scraper", "", false},
+		{"worker", "registry.example.com/prometheus/log-collector:telegraf", false},
+		{"/bin/PROMETHEUS", "", true},
+		{"otelcol-contrib", "", true},
+		{"opentelemetry-c", "", true},
+		{"node_exporter", "", true},
+		{"grafana-agent", "", true},
+		{"worker", "registry.example.com/ops/opentelemetry-collector:v1", true},
+		{"worker", "registry.example.com/ops/redis_exporter:v1", true},
+		{"worker", "registry.example.com/ops/report-exporter:v1", false},
+	} {
+		if got := CollectorProcess(tc.process, tc.image); got != tc.want {
+			t.Errorf("CollectorProcess(%q, %q) = %v, want %v", tc.process, tc.image, got, tc.want)
+		}
+	}
+}
+
 // The same rules hold however the process runs: on the machine, in a Docker container (published
 // or not), in a Kubernetes pod. A process on several ports is one instance; an exporter or a
 // console is marked on its socket and is no instance of the middleware it is about.

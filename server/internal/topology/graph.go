@@ -94,11 +94,10 @@ type graph struct {
 	edges []*gedge
 	adj   map[int64][]*gedge // every edge touching a node, either end
 	// folded maps a folded interface or container to the node it was folded into.
-	folded           map[int64]int64
-	foldedContainers keepSet
-	joins            map[int64]traceJoin
-	addressJoins     map[int64]traceJoin  // address joins before their targets are folded into services
-	joinedRows       map[int64][]*nodeRow // by instance, with each list sorted by id
+	folded       map[int64]int64
+	joins        map[int64]traceJoin
+	addressJoins map[int64]traceJoin  // address joins before their targets are folded into services
+	joinedRows   map[int64][]*nodeRow // by instance, with each list sorted by id
 }
 
 // build assembles the graph. Unless containers is set, a container disappears into its host: a
@@ -158,15 +157,11 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 
 	if fold || !containers {
 		// An interface folds into its owner (a device or a host), a container into its host; neither is nested.
-		g.foldedContainers = keepSet{}
 		for _, id := range g.order {
 			n := g.nodes[id]
 			gone := (fold && n.kind() == string(discover.KindInterface)) || (!containers && n.kind() == string(discover.KindContainer))
 			if gone && n.row.OwnerID != 0 {
 				g.folded[id] = n.row.OwnerID
-				if n.kind() == string(discover.KindContainer) {
-					g.foldedContainers[id] = true
-				}
 			}
 		}
 		for id := range g.folded {
@@ -706,7 +701,7 @@ type impacted struct {
 	hops        int
 	via         string
 	path        []int64
-	edges       []string
+	edges       []*gedge
 	stale       bool
 	redundant   bool
 	unavailable bool
@@ -739,27 +734,22 @@ func (g *graph) walkImpact(start int64, relations map[string]bool, maxHops int) 
 				if e.excluded() || (len(relations) > 0 && !relations[e.Relation]) {
 					continue
 				}
-				for _, y := range g.affected(x, parent.unavailable, e) {
-					key := state{y.id, y.unavailable}
-					if visited[key] {
-						continue
-					}
-					stale := parent.stale || e.Stale || (y.hosting != nil && y.hosting.Stale)
-					if prev := next[key]; prev != nil && (!prev.stale || stale) {
-						continue
-					}
-					cand := &impacted{
-						id: y.id, hops: hop, via: e.Relation,
-						path:        append(append([]int64{}, parent.path...), y.id),
-						edges:       append(append([]string{}, parent.edges...), e.ID),
-						stale:       stale,
-						redundant:   parent.redundant || y.redundant,
-						unavailable: y.unavailable,
-					}
-					if y.hosting != nil {
-						cand.edges = append(cand.edges, y.hosting.ID)
-					}
-					next[key] = cand
+				y, ok := g.affected(x, parent.unavailable, e)
+				key := state{y.id, y.unavailable}
+				if !ok || visited[key] {
+					continue
+				}
+				stale := parent.stale || e.Stale
+				if prev := next[key]; prev != nil && (!prev.stale || stale) {
+					continue
+				}
+				next[key] = &impacted{
+					id: y.id, hops: hop, via: e.Relation,
+					path:        append(append([]int64{}, parent.path...), y.id),
+					edges:       append(append([]*gedge{}, parent.edges...), e),
+					stale:       stale,
+					redundant:   parent.redundant || y.redundant,
+					unavailable: y.unavailable,
 				}
 			}
 		}
@@ -801,28 +791,19 @@ type impactTarget struct {
 	id          int64
 	unavailable bool
 	redundant   bool
-	hosting     *gedge // the visible runs_on edge behind a folded container hop
 }
 
 // affected says whom edge e passes the impact on x to, and whether they become unavailable.
-func (g *graph) affected(x int64, unavailable bool, e *gedge) []impactTarget {
+func (g *graph) affected(x int64, unavailable bool, e *gedge) (impactTarget, bool) {
 	kind := discover.Kind(g.nodes[x].kind())
 	switch e.Relation {
 	case relationCalls, relationDependsOn, relationTalksTo:
-		if e.To != x || g.nodes[e.From] == nil {
-			return nil
-		}
-		switch discover.Kind(g.nodes[e.From].kind()) {
-		case discover.KindHost:
-			return g.foldedDependents(e)
-		case discover.KindNetworkDevice:
-			return nil
-		default:
-			return []impactTarget{{id: e.From}}
+		if from := g.nodes[e.From]; e.To == x && from != nil && !isMachine(discover.Kind(from.kind())) {
+			return impactTarget{id: e.From}, true
 		}
 	case relationRunsOn:
 		if e.To != x || (!unavailable && !processLevel(kind)) {
-			return nil
+			return impactTarget{}, false
 		}
 		// Something that also runs elsewhere loses instances, not all of itself.
 		y := impactTarget{id: e.From, unavailable: unavailable}
@@ -832,32 +813,32 @@ func (g *graph) affected(x int64, unavailable bool, e *gedge) []impactTarget {
 				break
 			}
 		}
-		return []impactTarget{y}
+		return y, true
 	case relationBelongsTo:
 		if e.To == x && unavailable && kind != discover.KindApplication {
-			return []impactTarget{{id: e.From, unavailable: true}}
+			return impactTarget{id: e.From, unavailable: true}, true
 		}
 		if to := g.nodes[e.To]; e.From == x && to != nil && to.kind() == string(discover.KindApplication) {
-			return []impactTarget{{id: e.To}}
+			return impactTarget{id: e.To}, true
 		}
 	case relationConnects:
 		if !unavailable || kind != discover.KindNetworkDevice {
-			return nil
+			return impactTarget{}, false
 		}
 		y := e.other(x)
 		yn := g.nodes[y]
 		if yn == nil || (yn.kind() != string(discover.KindHost) && yn.kind() != string(discover.KindContainer)) {
-			return nil
+			return impactTarget{}, false
 		}
 		for _, other := range g.adj[y] {
 			if z := other.other(y); !other.Stale && other.Relation == relationConnects && z != x && g.nodes[z] != nil &&
 				g.nodes[z].kind() == string(discover.KindNetworkDevice) {
-				return []impactTarget{{id: y, unavailable: true, redundant: true}}
+				return impactTarget{id: y, unavailable: true, redundant: true}, true
 			}
 		}
-		return []impactTarget{{id: y, unavailable: true}}
+		return impactTarget{id: y, unavailable: true}, true
 	}
-	return nil
+	return impactTarget{}, false
 }
 
 func processLevel(kind discover.Kind) bool {
@@ -866,36 +847,6 @@ func processLevel(kind discover.Kind) bool {
 		return true
 	}
 	return false
-}
-
-// foldedDependents follows the raw endpoints of the visible edges through the same container.
-func (g *graph) foldedDependents(e *gedge) []impactTarget {
-	containers := keepSet{}
-	for _, source := range e.Sources {
-		if source.row != nil && g.foldedContainers[source.row.From] {
-			containers[source.row.From] = true
-		}
-	}
-	if len(containers) == 0 {
-		return nil
-	}
-	var targets []impactTarget
-	for _, hosting := range g.adj[e.From] {
-		if hosting.Relation != relationRunsOn || hosting.To != e.From || hosting.excluded() {
-			continue
-		}
-		n := g.nodes[hosting.From]
-		if n == nil || isMachine(discover.Kind(n.kind())) {
-			continue
-		}
-		for _, source := range hosting.Sources {
-			if source.row != nil && containers[source.row.To] {
-				targets = append(targets, impactTarget{id: hosting.From, hosting: hosting})
-				break
-			}
-		}
-	}
-	return targets
 }
 
 // incidentKeys are the label names whose values may name a node an incident is about.
