@@ -149,6 +149,9 @@ func TestFromSNMPCampus(t *testing.T) {
 	if db.Kind != KindHost || !db.Weak || db.Name != "db-01" || !hasAlias(db, AliasHostname, "db-01") || !hasAlias(db, AliasIP, "10.0.0.13") {
 		t.Errorf("db-01 = %+v", db)
 	}
+	if got := db.Attrs[AttrDescription]; got != "Linux db-01 6.1.0-18-amd64" {
+		t.Errorf("LLDP neighbor description = %q", got)
+	}
 	e := mustEdge(t, o, iface(t, o, acc, "GE0/3"), db, Connects)
 	if e.Detail["via"] != "lldp" || e.Detail["to_port"] != "eth0" {
 		t.Errorf("lldp to host detail = %v", e.Detail)

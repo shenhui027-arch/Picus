@@ -66,6 +66,19 @@ func validateFamily(f Family, at location, partial bool) error {
 	default:
 		return at.child("icon").errorf("不是有效的图标键：%q", f.Icon)
 	}
+	traits := make(map[string]bool, len(f.Traits))
+	for i, t := range f.Traits {
+		traitAt := at.child(fmt.Sprintf("traits[%d]", i))
+		switch t {
+		case TraitProxy, TraitServiceEntry:
+		default:
+			return traitAt.errorf("不是有效的组件特性：%q", t)
+		}
+		if traits[t] {
+			return traitAt.errorf("重复：%q", t)
+		}
+		traits[t] = true
+	}
 	for i, alias := range f.Aliases {
 		if len(SplitWords(alias)) == 0 {
 			return at.child(fmt.Sprintf("aliases[%d]", i)).errorf("不能为空")

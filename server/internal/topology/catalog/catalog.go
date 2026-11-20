@@ -23,12 +23,20 @@ const (
 	commLimit   = 15
 )
 
+const (
+	// TraitProxy marks middleware that forwards calls: a call to one of its ports passes through it.
+	TraitProxy = "proxy"
+	// TraitServiceEntry marks middleware that can represent the application process itself inside its container.
+	TraitServiceEntry = "service_entry"
+)
+
 type Family struct {
 	Family         string     `yaml:"family"`
 	Display        string     `yaml:"display"`
 	Kind           string     `yaml:"kind"`
 	Icon           string     `yaml:"icon"`
 	ProtocolFamily string     `yaml:"protocol_family"`
+	Traits         []string   `yaml:"traits"`
 	Aliases        []string   `yaml:"aliases"`
 	Match          Match      `yaml:"match"`
 	Ports          []Port     `yaml:"ports"`
@@ -267,6 +275,7 @@ func mergeFamily(f, add Family, at location) (Family, error) {
 	if add.Icon != "" {
 		f.Icon = add.Icon
 	}
+	f.Traits = filecatalog.AppendUnique(f.Traits, add.Traits, func(t string) string { return t })
 	f.Aliases = filecatalog.AppendUnique(f.Aliases, add.Aliases, strings.ToLower)
 	f.Match = mergeMatch(f.Match, add.Match)
 	f.Ports = filecatalog.AppendUnique(f.Ports, add.Ports, portNumber)
@@ -313,6 +322,7 @@ func cloneMatch(m Match) Match {
 func cloneFamily(f Family) Family {
 	f.Match = cloneMatch(f.Match)
 	f.Ports = slices.Clone(f.Ports)
+	f.Traits = slices.Clone(f.Traits)
 	f.Aliases = slices.Clone(f.Aliases)
 	f.Roles = slices.Clone(f.Roles)
 	for i := range f.Roles {
