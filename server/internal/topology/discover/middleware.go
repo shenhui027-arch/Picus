@@ -112,7 +112,7 @@ var (
 	collectorWords = map[string]bool{
 		"exporter": true, "collector": true, "otelcol": true, "telegraf": true, "promtail": true,
 		"filebeat": true, "metricbeat": true, "fluentd": true, "fluentbit": true, "fluent-bit": true,
-		"scraper": true,
+		"scraper": true, "prometheus": true, "vmagent": true, "alloy": true, "grafana-agent": true,
 	}
 	toolWords = map[string]bool{
 		"ui": true, "webui": true, "web": true, "gui": true, "manager": true, "admin": true, "console": true,
@@ -162,25 +162,8 @@ func RecognizeListener(s ListenerSignals) Recognition {
 	if img == "." || img == "/" {
 		img = ""
 	}
-	for _, name := range []string{p, img} {
-		if name == "" {
-			continue
-		}
-		words := splitWords(name)
-		role := ""
-		for _, w := range words {
-			switch {
-			case collectorWords[w] || strings.HasSuffix(w, "exporter"):
-				role = RoleCollector
-			case toolWords[w] && role == "":
-				role = RoleTool
-			}
-		}
-		monitors := subtypeIn(words)
-		// A collector may watch the machine itself; a tool is one only for a middleware it names.
-		if role == RoleCollector || (role == RoleTool && monitors != "") {
-			return Recognition{Role: role, Monitors: monitors}
-		}
+	if rec := namedRole(p, img); rec.Role != "" {
+		return rec
 	}
 
 	score := map[string]int{}
@@ -209,6 +192,43 @@ func RecognizeListener(s ListenerSignals) Recognition {
 		return Recognition{Role: RoleMiddleware, Subtype: best, Score: top}
 	case top > 0:
 		return Recognition{Role: RoleUnidentified, Subtype: best, Score: top}
+	}
+	return Recognition{}
+}
+
+// CollectorProcess recognizes product names that can identify a collector without a listener.
+func CollectorProcess(process, image string) bool {
+	p, img := normProcess(process), path.Base(imageName(image))
+	const commLimit = 15 // Linux comm truncates executable names to this many bytes.
+	for _, product := range [...]string{"prometheus", "vmagent", "alloy", "grafana-agent", "otelcol", "opentelemetry-collector", "telegraf"} {
+		if strings.HasPrefix(p, product) || strings.HasPrefix(img, product) || (len(product) > commLimit && p == product[:commLimit]) {
+			return true
+		}
+	}
+	return strings.HasSuffix(p, "_exporter") || strings.HasSuffix(img, "_exporter")
+}
+
+func namedRole(process, image string) Recognition {
+	for _, name := range [...]string{process, image} {
+		words := splitWords(name)
+		role := ""
+		for i, w := range words {
+			switch {
+			case collectorWords[w] || strings.HasSuffix(w, "exporter") ||
+				(i > 0 && collectorWords[words[i-1]+"-"+w]):
+				role = RoleCollector
+			case toolWords[w] && role == "":
+				role = RoleTool
+			}
+		}
+		if role == "" {
+			continue
+		}
+		monitors := subtypeIn(words)
+		// A collector may watch the machine itself; a tool is one only for a middleware it names.
+		if role == RoleCollector || monitors != "" {
+			return Recognition{Role: role, Monitors: monitors}
+		}
 	}
 	return Recognition{}
 }

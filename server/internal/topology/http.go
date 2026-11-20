@@ -126,10 +126,14 @@ func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, 
 	if err != nil {
 		return nil, snap, nil, data, err
 	}
+	return m.presentGraph(snap, data, fold, containers), snap, warnings, data, nil
+}
+
+func (m *Module) presentGraph(snap snapshot, data statusData, fold, containers bool) *graph {
 	g := build(snap, m.staleAfterFor, fold, containers)
 	g.judge(data)
 	g.present(snap, m.health(snap, data.devices))
-	return g, snap, warnings, data, nil
+	return g
 }
 
 func (m *Module) graphIn(ctx context.Context, tx pgx.Tx, data statusData, fold, containers bool) (*graph, snapshot, error) {
@@ -338,9 +342,12 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 	if !ok {
 		return
 	}
-	g, data, ok := m.graphFor(w, r, id)
+	g, snap, data, ok := m.graphFor(w, r, id)
 	if !ok {
 		return
+	}
+	if g.nodes[id] == nil {
+		g = m.presentGraph(snap, data, false, true)
 	}
 	n := g.nodes[id]
 	aliases, err := m.store.aliases(r.Context(), []int64{id})
@@ -398,24 +405,18 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 	})
 }
 
-// graphFor loads the graph a node is shown in: folded, unless the node is itself one that folds
-// (an interface, a container).
-func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*graph, statusData, bool) {
+// graphFor loads the default view and checks that the node exists, including folded nodes.
+func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*graph, snapshot, statusData, bool) {
 	g, snap, _, data, err := m.loadGraph(r.Context(), true, false)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
-		return nil, data, false
+		return nil, snap, data, false
 	}
-	if g.nodes[id] == nil {
-		if _, folded := g.folded[id]; !folded {
-			httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.node_not_found", "节点不存在，可能已被删除")
-			return nil, data, false
-		}
-		g = build(snap, m.staleAfterFor, false, true)
-		g.judge(data)
-		g.present(snap, m.health(snap, data.devices))
+	if g.nodes[id] == nil && g.folded[id] == 0 {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.node_not_found", "节点不存在，可能已被删除")
+		return nil, snap, data, false
 	}
-	return g, data, true
+	return g, snap, data, true
 }
 
 // summary is up to three figures that say how a node is doing.
@@ -534,9 +535,25 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 	if !ok {
 		return
 	}
-	g, _, ok := m.graphFor(w, r, id)
+	const maxLimit = 100
+	limit := maxLimit
+	if q := r.URL.Query(); q.Has("limit") {
+		var err error
+		if limit, err = strconv.Atoi(q.Get("limit")); err != nil || limit < 1 || limit > maxLimit {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_limit", fmt.Sprintf("limit 必须是 1 到 %d 的整数", maxLimit))
+			return
+		}
+	}
+	view, snap, data, ok := m.graphFor(w, r, id)
 	if !ok {
 		return
+	}
+	g := m.presentGraph(snap, data, true, true)
+	visibleEdges := map[int64]string{}
+	for _, e := range view.edges {
+		for _, rowID := range e.IDs {
+			visibleEdges[rowID] = e.ID
+		}
 	}
 	type itemView struct {
 		Node      peerView `json:"node"`
@@ -549,27 +566,38 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 	}
 	counts := newImpactCounts()
 	items := []itemView{}
+	omitted := map[string]int{}
 	edgeIDs := []string{}
 	seenEdge := map[string]bool{}
-	for _, item := range g.impact(id) {
+	for _, item := range g.impact(g.visible(id)) {
 		n := g.nodes[item.id]
+		if bucket := impactBucket(n.kind()); bucket != "" {
+			counts[bucket]++
+			counts["total"]++
+		}
+		if len(items) >= limit {
+			omitted[n.kind()]++
+			continue
+		}
 		names := make([]string, 0, len(item.path))
 		for _, p := range item.path {
 			names = append(names, g.nodes[p].row.Name)
 		}
 		items = append(items, itemView{peerOf(n), item.hops, item.via, item.path, names, item.stale, item.redundant})
-		if bucket := impactBucket(n.kind()); bucket != "" {
-			counts[bucket]++
-			counts["total"]++
-		}
 		for _, e := range item.edges {
-			if !seenEdge[e] {
-				seenEdge[e] = true
-				edgeIDs = append(edgeIDs, e)
+			for _, rowID := range e.IDs {
+				if visible := visibleEdges[rowID]; visible != "" && !seenEdge[visible] {
+					seenEdge[visible] = true
+					edgeIDs = append(edgeIDs, visible)
+				}
 			}
 		}
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"node_id": id, "counts": counts, "items": items, "edge_ids": edgeIDs})
+	out := map[string]any{"node_id": id, "counts": counts, "items": items, "edge_ids": edgeIDs, "limit": limit}
+	if len(omitted) > 0 {
+		out["omitted"] = omitted
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
 type nodeRequest struct {

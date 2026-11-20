@@ -29,6 +29,10 @@ func TestRecognizeListener(t *testing.T) {
 		{ListenerSignals{Process: "redis_exporter", Port: 6379}, RoleCollector, "", "redis"},
 		{ListenerSignals{Process: "mysqld_exporter", Port: 9104}, RoleCollector, "", "mysql"},
 		{ListenerSignals{Process: "node_exporter", Port: 9100}, RoleCollector, "", ""},
+		{ListenerSignals{Process: "prometheus", Port: 9090}, RoleCollector, "", ""},
+		{ListenerSignals{Process: "vmagent", Port: 8429}, RoleCollector, "", ""},
+		{ListenerSignals{Process: "alloy", Port: 12345}, RoleCollector, "", ""},
+		{ListenerSignals{Process: "server", Port: 12345, Image: "grafana/grafana-agent:v0"}, RoleCollector, "", ""},
 		{ListenerSignals{Process: "java", Port: 9308, Image: "danielqsj/kafka-exporter:latest"}, RoleCollector, "", "kafka"},
 		{ListenerSignals{Process: "kafka-ui", Port: 8080}, RoleTool, "", "kafka"},
 		{ListenerSignals{Process: "java", Port: 8080, Image: "registry.example.com:5000/ops/kafka-ui:v0.7"}, RoleTool, "", "kafka"},
@@ -46,6 +50,30 @@ func TestRecognizeListener(t *testing.T) {
 		got := RecognizeListener(c.s)
 		if got.Role != c.role || got.Subtype != c.subtype || got.Monitors != c.monitors {
 			t.Errorf("%+v: %+v, want %s %q %q", c.s, got, c.role, c.subtype, c.monitors)
+		}
+	}
+}
+
+func TestCollectorProcess(t *testing.T) {
+	for _, tc := range []struct {
+		process, image string
+		want           bool
+	}{
+		{"report-exporter", "", false},
+		{"log-collector", "", false},
+		{"data-scraper", "", false},
+		{"worker", "registry.example.com/prometheus/log-collector:telegraf", false},
+		{"/bin/PROMETHEUS", "", true},
+		{"otelcol-contrib", "", true},
+		{"opentelemetry-c", "", true},
+		{"node_exporter", "", true},
+		{"grafana-agent", "", true},
+		{"worker", "registry.example.com/ops/opentelemetry-collector:v1", true},
+		{"worker", "registry.example.com/ops/redis_exporter:v1", true},
+		{"worker", "registry.example.com/ops/report-exporter:v1", false},
+	} {
+		if got := CollectorProcess(tc.process, tc.image); got != tc.want {
+			t.Errorf("CollectorProcess(%q, %q) = %v, want %v", tc.process, tc.image, got, tc.want)
 		}
 	}
 }

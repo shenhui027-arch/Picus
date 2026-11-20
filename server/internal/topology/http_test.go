@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"picus/internal/agent"
+	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 	"picus/internal/incidents"
@@ -87,6 +90,178 @@ func TestIncidentView(t *testing.T) {
 	e.do("GET", "/api/v1/topology/graph?incident=7", "viewer", nil, &body)
 	if len(body.Nodes) != 0 || body.Incident.Reason != "not_found" {
 		t.Fatalf("unknown incident: %+v", body)
+	}
+}
+
+func TestImpactHandlerLimits(t *testing.T) {
+	e := setup(t)
+	const total = 105
+	name := func(i int) string { return fmt.Sprintf("svc-%03d", i) }
+	var nodes []discover.Node
+	var edges []discover.Edge
+	for i := total; i >= 0; i-- {
+		n := name(i)
+		nodes = append(nodes, discover.Node{Ref: n, Kind: discover.KindService, Key: discover.ServiceKey("", "", n), Name: n})
+		if i > 0 {
+			edges = append(edges, edge(n, name(0), discover.Calls))
+		}
+	}
+	e.apply(obs(discover.SourceTraces, nodes, edges...))
+	id := e.keyNode(discover.ServiceKey("", "", name(0)))
+	endpoint := fmt.Sprintf("/api/v1/topology/nodes/%d/impact", id)
+	var nearestEdges []string
+	for i := 1; i <= 5; i++ {
+		caller := e.keyNode(discover.ServiceKey("", "", name(i)))
+		var edgeID int64
+		if err := e.pool.QueryRow(context.Background(), `SELECT id FROM topology_edges WHERE from_id = $1 AND to_id = $2`, caller, id).Scan(&edgeID); err != nil {
+			t.Fatal(err)
+		}
+		nearestEdges = append(nearestEdges, fmt.Sprintf("e%d", edgeID))
+	}
+	for _, tc := range []struct {
+		query string
+		limit int
+	}{{"", 100}, {"?limit=5", 5}, {"?limit=100", 100}} {
+		var result struct {
+			NodeID int64 `json:"node_id"`
+			Items  []struct {
+				Node peerView `json:"node"`
+				Hops int      `json:"hops"`
+				Path []int64  `json:"path"`
+				Via  string   `json:"via"`
+			} `json:"items"`
+			Counts  map[string]int `json:"counts"`
+			Omitted map[string]int `json:"omitted"`
+			EdgeIDs []string       `json:"edge_ids"`
+			Limit   int            `json:"limit"`
+		}
+		status := e.do("GET", endpoint+tc.query, "viewer", nil, &result)
+		kept := min(tc.limit, total)
+		if status != http.StatusOK || result.NodeID != id || result.Limit != tc.limit ||
+			len(result.Items) != kept || len(result.EdgeIDs) != kept ||
+			result.Counts["total"] != total || result.Counts["service"] != total {
+			t.Fatalf("%q: status %d, impact %+v", tc.query, status, result)
+		}
+		if omitted := total - kept; result.Omitted["service"] != omitted || (omitted == 0 && result.Omitted != nil) {
+			t.Errorf("%q: omitted %v, want %d services", tc.query, result.Omitted, omitted)
+		}
+		for i, item := range result.Items {
+			if item.Node.Name != name(i+1) || item.Hops != 1 || item.Via != relationCalls || !slices.Equal(item.Path, []int64{id, item.Node.ID}) {
+				t.Errorf("%q: item %d = %+v", tc.query, i, item)
+			}
+		}
+		if tc.limit == 5 && !slices.Equal(result.EdgeIDs, nearestEdges) {
+			t.Errorf("edge_ids = %v, want %v", result.EdgeIDs, nearestEdges)
+		}
+	}
+	for _, query := range []string{"?limit=0", "?limit=1000", "?limit=abc", "?limit="} {
+		if status := e.do("GET", endpoint+query, "viewer", nil, nil); status != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", query, status)
+		}
+	}
+}
+
+func TestImpactEntrypointsUseTheSameView(t *testing.T) {
+	e := setup(t)
+	res := e.apply(obs(discover.SourceEdge, []discover.Node{
+		managed("host", 7, "host"),
+		{Ref: "interface", Kind: discover.KindInterface, Owner: "host", Key: "eth0", Name: "eth0"},
+		{Ref: "container", Kind: discover.KindContainer, Owner: "host", Key: strings.Repeat("c", 64), Name: "container"},
+		{Ref: "batch", Kind: discover.KindContainer, Owner: "host", Key: strings.Repeat("b", 64), Name: "batch-worker"},
+		{Ref: "api", Kind: discover.KindService, Key: discover.ServiceKey("", "", "api"), Name: "api"},
+		{Ref: "db", Kind: discover.KindService, Key: discover.ServiceKey("", "", "db"), Name: "db"},
+	}, edge("interface", "host", discover.BelongsTo), edge("container", "host", discover.BelongsTo),
+		edge("batch", "host", discover.BelongsTo), edge("api", "container", discover.RunsOn),
+		edge("container", "db", discover.TalksTo), edge("batch", "db", discover.TalksTo)))
+	var view struct {
+		Edges []edgeView `json:"edges"`
+	}
+	if status := e.do("GET", "/api/v1/topology/graph", "viewer", nil, &view); status != http.StatusOK {
+		t.Fatalf("default graph: %d", status)
+	}
+	var talksTo, runsOn string
+	for _, e := range view.Edges {
+		switch e.Relation {
+		case relationTalksTo:
+			if len(e.IDs) != 2 {
+				t.Fatalf("folded dependency edge = %+v, want two original rows", e)
+			}
+			talksTo = e.ID
+		case relationRunsOn:
+			runsOn = e.ID
+		}
+	}
+	if talksTo == "" || runsOn == "" {
+		t.Fatalf("default graph edges = %+v", view.Edges)
+	}
+	all := []int64{res.ids["batch"], res.ids["container"], res.ids["api"]}
+	ctx, viewer := context.Background(), auth.User{Role: "viewer"}
+	for _, tc := range []struct {
+		request, start string
+		want           []int64
+		edges          []string
+		containers     int
+	}{
+		{"db", "db", all, []string{talksTo, runsOn}, 2},
+		{"host", "host", all, []string{runsOn}, 2},
+		{"interface", "host", all, []string{runsOn}, 2},
+		{"container", "container", []int64{res.ids["api"]}, []string{runsOn}, 0},
+	} {
+		start := res.ids[tc.start]
+		id := strconv.FormatInt(res.ids[tc.request], 10)
+		var body struct {
+			NodeID int64 `json:"node_id"`
+			Items  []struct {
+				Node      peerView `json:"node"`
+				Path      []int64  `json:"path"`
+				PathNames []string `json:"path_names"`
+			} `json:"items"`
+			Counts  map[string]int `json:"counts"`
+			EdgeIDs []string       `json:"edge_ids"`
+			Omitted map[string]int `json:"omitted"`
+		}
+		if status := e.do("GET", "/api/v1/topology/nodes/"+id+"/impact", "viewer", nil, &body); status != http.StatusOK {
+			t.Fatalf("HTTP impact of %s: %d", tc.request, status)
+		}
+		if body.NodeID != res.ids[tc.request] || body.Counts["container"] != tc.containers || body.Omitted != nil || !slices.Equal(body.EdgeIDs, tc.edges) {
+			t.Errorf("HTTP impact of %s: node_id %d, counts %v, omitted %v, edge_ids %v, want %v", tc.request, body.NodeID, body.Counts, body.Omitted, body.EdgeIDs, tc.edges)
+		}
+		if tc.start == "db" && (len(body.Items) != 3 || !slices.Equal(body.Items[2].Path, []int64{start, res.ids["container"], res.ids["api"]}) ||
+			!slices.Equal(body.Items[2].PathNames, []string{"db", "container", "api"})) {
+			t.Errorf("HTTP paths from db = %+v", body.Items)
+		}
+		var httpIDs []int64
+		for _, item := range body.Items {
+			httpIDs = append(httpIDs, item.Node.ID)
+		}
+		raw, err := e.mod.Impact(ctx, viewer, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var impact struct {
+			Items []struct {
+				ID int64 `json:"id"`
+			} `json:"items"`
+		}
+		roundTrip(t, raw, &impact)
+		var agentIDs []int64
+		for _, item := range impact.Items {
+			agentIDs = append(agentIDs, item.ID)
+		}
+		raw, err = e.mod.Query(ctx, viewer, agent.TopologyQuery{Node: id, Direction: "upstream", Hops: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var query queryResult
+		roundTrip(t, raw, &query)
+		var queryIDs []int64
+		for _, node := range query.Nodes {
+			queryIDs = append(queryIDs, node.ID)
+		}
+		if !slices.Equal(httpIDs, tc.want) || !slices.Equal(agentIDs, tc.want) ||
+			!slices.Equal(queryIDs, append([]int64{start}, tc.want...)) {
+			t.Errorf("%s: HTTP %v, agent impact %v, upstream %v, want start %d and affected %v", tc.request, httpIDs, agentIDs, queryIDs, start, tc.want)
+		}
 	}
 }
 

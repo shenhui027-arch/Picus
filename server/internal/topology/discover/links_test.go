@@ -223,3 +223,65 @@ func TestFromConnectionsThroughPublishedPorts(t *testing.T) {
 		t.Errorf("no link to the container behind the published port: %v", got)
 	}
 }
+
+func TestFromConnectionsClassifiesCollectorConnections(t *testing.T) {
+	const target = "192.168.10.102"
+	hosts := []HostLinks{
+		{Host: linkHost(101, "source", "192.168.10.101/24"), Seen: edgeproto.HostObservation{
+			Listeners: []edgeproto.Listener{
+				listen(6379, 60, "redis-server"),
+				{Protocol: "tcp", Port: 9113, PID: 50, Container: "listener", Process: "nginx-prometheus-exporter"},
+			},
+			Containers: []edgeproto.Container{
+				{ID: "scraper", Name: "scraper", Image: "app:1", State: "running"},
+				{ID: "metrics", Name: "metrics", Image: "prom/prometheus:v3", State: "running"},
+				{ID: "reports", Name: "reports", Image: "app:1", State: "running"},
+				{ID: "logs", Name: "logs", Image: "app:1", State: "running"},
+				{ID: "data", Name: "data", Image: "app:1", State: "running"},
+				{ID: "otel", Name: "otel", Image: "app:1", State: "running"},
+				{ID: "node", Name: "node", Image: "app:1", State: "running"},
+				{ID: "grafana", Name: "grafana", Image: "app:1", State: "running"},
+				{ID: "listener", Name: "listener", Image: "app:1", State: "running"},
+			},
+		}, Conns: []Conn{
+			{PID: 10, Process: "prometheus", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "scraper"},
+			{PID: 20, Process: "server", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "metrics"},
+			{PID: 30, Process: "report-exporter", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "reports"},
+			{PID: 31, Process: "log-collector", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "logs"},
+			{PID: 32, Process: "data-scraper", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "data"},
+			{PID: 33, Process: "otelcol-contrib", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "otel"},
+			{PID: 34, Process: "node_exporter", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "node"},
+			{PID: 35, Process: "grafana-agent", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "grafana"},
+			{PID: 40, Process: "vmagent", RemoteAddr: target, RemotePort: 3306, Count: 1},
+			{PID: 50, Process: "worker", RemoteAddr: target, RemotePort: 3306, Count: 1, Container: "listener"},
+			// The outbound observation can name a collector even when its PID resolves to an instance.
+			{PID: 60, Process: "alloy", RemoteAddr: target, RemotePort: 3306, Count: 1},
+		}},
+		{Host: linkHost(102, "target", target+"/24"), Seen: edgeproto.HostObservation{
+			Listeners: []edgeproto.Listener{listen(3306, 21, "mysqld")},
+		}},
+	}
+	o := derive(t, func() Observation { return FromConnections(hosts) })
+	got := linkSet(o)
+	want := []string{
+		"scraper -monitors-> mysql@target:3306",
+		"metrics -monitors-> mysql@target:3306",
+		"reports -talks_to-> mysql@target:3306",
+		"logs -talks_to-> mysql@target:3306",
+		"data -talks_to-> mysql@target:3306",
+		"otel -monitors-> mysql@target:3306",
+		"node -monitors-> mysql@target:3306",
+		"grafana -monitors-> mysql@target:3306",
+		"listener -monitors-> mysql@target:3306",
+		"vmagent@source -monitors-> mysql@target:3306",
+		"redis@source:6379 -monitors-> mysql@target:3306",
+	}
+	for _, link := range want {
+		if _, ok := got[link]; !ok {
+			t.Errorf("missing %s in %v", link, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d links, want %d: %v", len(got), len(want), got)
+	}
+}

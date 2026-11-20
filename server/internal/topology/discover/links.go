@@ -79,6 +79,7 @@ func FromConnections(hosts []HostLinks) Observation {
 	tables := make([]struct {
 		host         Node
 		containers   map[string]Node
+		images       map[string]string
 		instances    map[string]Node // by container id and PID, empty node when several instances match
 		collectors   map[string]bool
 		listeners    map[netip.AddrPort][]Node // a zero address matches any address on that port
@@ -96,6 +97,7 @@ func FromConnections(hosts []HostLinks) Observation {
 		table := &tables[i]
 		table.host = Node{Ref: "host:" + id, Kind: KindHost, Key: DeviceKey(h.Host.DeviceID), Name: h.Host.Name, Weak: true}
 		table.containers = map[string]Node{}
+		table.images = map[string]string{}
 		table.instances = map[string]Node{}
 		table.collectors = map[string]bool{}
 		table.listeners = map[netip.AddrPort][]Node{}
@@ -146,9 +148,8 @@ func FromConnections(hosts []HostLinks) Observation {
 			}
 		}
 
-		images := map[string]string{}
 		for _, c := range h.Seen.Containers {
-			images[c.ID] = c.Image
+			table.images[c.ID] = c.Image
 			isPod := c.NetworkMode == "pod"
 			if isPod {
 				table.pod[c.ID] = true
@@ -186,7 +187,7 @@ func FromConnections(hosts []HostLinks) Observation {
 		}
 		for _, l := range h.Seen.Listeners {
 			pid := l.Container + "/" + strconv.FormatInt(int64(l.PID), 10)
-			rec := RecognizeListener(ListenerSignals{Process: l.Process, Port: int(l.Port), Image: images[l.Container]})
+			rec := RecognizeListener(ListenerSignals{Process: l.Process, Port: int(l.Port), Image: table.images[l.Container]})
 			if l.PID > 0 && rec.Role == RoleCollector {
 				table.collectors[pid] = true
 			}
@@ -353,19 +354,20 @@ func FromConnections(hosts []HostLinks) Observation {
 			if c.Scope != "" {
 				instanceContainer = c.Container
 			}
-			pid := instanceContainer + "/" + strconv.FormatInt(int64(c.PID), 10)
-			from := local.instances[pid]
+			pid := "/" + strconv.FormatInt(int64(c.PID), 10)
+			collector := local.collectors[c.Container+pid] || CollectorProcess(c.Process, local.images[c.Container])
+			from := local.instances[instanceContainer+pid]
 			if from.Ref == "" && c.Container != "" {
 				from = local.containers[c.Container]
 			}
 			if from.Ref == "" {
-				from = processNode(local.host, c.Process, local.collectors[pid])
+				from = processNode(local.host, c.Process, collector)
 			}
 			if from.Ref == to.Ref {
 				continue
 			}
 			relation := TalksTo
-			if from.Attrs[AttrRole] == RoleCollector {
+			if collector {
 				relation = Monitors
 			}
 			port := int(c.RemotePort)
