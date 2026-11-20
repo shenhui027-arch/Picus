@@ -263,6 +263,15 @@
         "labels": {
           "host": "instance",
           "unit": "name"
+        },
+        "labels_by_schema": {
+          "node_exporter": {
+            "host": "instance",
+            "unit": "name"
+          },
+          "otel_hostmetrics": {
+            "host": "host_name"
+          }
         }
       },
       {
@@ -659,6 +668,73 @@
       "host_label": "",
       "host_metric": "",
       "items": []
+    }
+  },
+  "panels_by_schema": {
+    "node_exporter": {
+      "object": "host",
+      "schema": "node_exporter",
+      "host_label": "instance",
+      "host_metric": "site_node_uname_info",
+      "items": [
+        {
+          "id": "cpu",
+          "title": "CPU 使用率",
+          "query": "100 * (1 - avg by (instance) (rate(site_node_cpu_seconds_total{mode=\"idle\",$sel}[$__rate_interval])))",
+          "unit": "percent",
+          "legend": "{{instance}}"
+        },
+        {
+          "id": "memory",
+          "title": "内存使用率",
+          "query": "100 * (1 - sum by (instance) (site_node_memory_MemAvailable_bytes{$sel}) / sum by (instance) (site_node_memory_MemTotal_bytes{$sel}))",
+          "unit": "percent",
+          "legend": "{{instance}}"
+        },
+        {
+          "id": "load",
+          "title": "系统负载（1 分钟）",
+          "query": "site_node_load1{$sel}",
+          "unit": "number",
+          "legend": "{{instance}}"
+        },
+        {
+          "id": "disk_usage",
+          "title": "磁盘使用率",
+          "query": "100 * (1 - site_node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs\",$sel} / site_node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs\",$sel})",
+          "unit": "percent",
+          "legend": "{{instance}} {{mountpoint}}"
+        },
+        {
+          "id": "units_failed",
+          "title": "失败单元",
+          "query": "site_node_systemd_unit_state{state=\"failed\",$sel} == 1",
+          "unit": "number",
+          "legend": "{{name}}"
+        }
+      ]
+    },
+    "otel_hostmetrics": {
+      "object": "host",
+      "schema": "otel_hostmetrics",
+      "host_label": "host_name",
+      "host_metric": "system_cpu_time_seconds_total",
+      "items": [
+        {
+          "id": "cpu",
+          "title": "CPU 使用率",
+          "query": "100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state=\"idle\",host_name!=\"\",service_name=\"\",$sel}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name!=\"\",service_name=\"\",$sel}[$__rate_interval])))",
+          "unit": "percent",
+          "legend": "{{host_name}}"
+        },
+        {
+          "id": "memory",
+          "title": "内存使用率",
+          "query": "100 * sum by (host_name) (system_memory_usage_bytes{state=\"used\",host_name!=\"\",service_name=\"\",$sel}) / sum by (host_name) (system_memory_usage_bytes{state=~\"used|free|buffered|cached\",host_name!=\"\",service_name=\"\",$sel})",
+          "unit": "percent",
+          "legend": "{{host_name}}"
+        }
+      ]
     }
   },
   "rca_requests": [

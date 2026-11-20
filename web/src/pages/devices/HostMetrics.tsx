@@ -9,7 +9,7 @@ import { useMe } from '../../lib/session';
 import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
-import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type Coverage, type MetricObject, type MetricPanel, type Unshown } from '../telemetry/metricsApi';
+import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type Coverage, type MetricObject, type MetricPanel, type Target } from '../telemetry/metricsApi';
 import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
 import { BlockError, IconLink, Missing } from './blocks';
 
@@ -52,9 +52,10 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
  * One kind of object's charts over the page's range: `sel` picks the object in the metrics, or
  * `unshown` says why it cannot be (the source has no such metrics, or the object is not found there).
  */
-export function ObjectMetrics({ object, title, target, range, onRetry }: { object: MetricObject; title: string; target: { sel: string } | { unshown: Unshown } | undefined; range: TimeRange; onRetry: () => void }) {
+export function ObjectMetrics({ object, title, target, range, onRetry }: { object: MetricObject; title: string; target: Target | undefined; range: TimeRange; onRetry: () => void }) {
   const { t } = useTranslation(['devices', 'telemetry']);
-  const panels = useQuery(panelsQuery(object));
+  // A host found through one dialect gets that dialect's panels, the ones its selector fits.
+  const panels = useQuery(panelsQuery(object, target && 'sel' in target ? target.schema : undefined));
   const items = (panels.data?.items ?? []).filter(panel => object !== 'host' || hostPanels.includes(panel.id))
     .sort((a, b) => (object === 'host' ? hostPanels.indexOf(a.id) - hostPanels.indexOf(b.id) : 0));
 

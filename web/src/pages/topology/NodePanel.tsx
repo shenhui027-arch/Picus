@@ -235,10 +235,10 @@ function UnrecognizedListeners({ attrs }: { attrs: Record<string, unknown> }) {
 /** A machine's CPU on the metrics page, the way its host panel draws it; '' when the metrics source cannot show this machine. */
 function useHostCpuQuery(deviceId: number | undefined): string {
   const enabled = deviceId !== undefined;
-  const panels = useQuery({ ...panelsQuery('host'), enabled });
   const coverage = useQuery({ ...coverageQuery, enabled });
-  const cpu = panels.data?.items.find(panel => panel.id === 'cpu');
   const target = coverage.data && deviceId !== undefined ? deviceSelector(coverage.data, deviceId, 'host') : undefined;
+  const panels = useQuery({ ...panelsQuery('host', target && 'sel' in target ? target.schema : undefined), enabled });
+  const cpu = panels.data?.items.find(panel => panel.id === 'cpu');
   return cpu && target && 'sel' in target ? withSelector(cpu.query, target.sel) : '';
 }
 

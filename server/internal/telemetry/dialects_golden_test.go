@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -362,9 +363,30 @@ func TestGoldenProbeAndPanels(t *testing.T) {
 			for _, object := range []string{ObjectHost, ObjectContainer, ObjectPod, ObjectProcess} {
 				panels[object] = panelsFor(object, caps)
 			}
-			checkGolden(t, "probe_"+s.name, map[string]any{"capabilities": caps, "requests": log.sorted(), "panels": panels})
+			golden := map[string]any{"capabilities": caps, "requests": log.sorted(), "panels": panels}
+			addGoldenPanelsBySchema(golden, caps)
+			checkGolden(t, "probe_"+s.name, golden)
 		})
 	}
+}
+
+func addGoldenPanelsBySchema(golden map[string]any, caps Capabilities) {
+	if !slices.ContainsFunc(caps.Objects, func(obj ObjectCaps) bool {
+		return obj.Object == ObjectHost && strings.Contains(obj.Schema, "+")
+	}) {
+		return
+	}
+	schemas := map[string]struct{}{}
+	for _, binding := range caps.Hosts {
+		if binding.Schema != "" {
+			schemas[binding.Schema] = struct{}{}
+		}
+	}
+	panels := make(map[string]panelSet, len(schemas))
+	for _, schema := range slices.Sorted(maps.Keys(schemas)) {
+		panels[schema] = panelsForSchema(ObjectHost, schema, caps)
+	}
+	golden["panels_by_schema"] = panels
 }
 
 // Golden snapshot of panels for hand-written capabilities, the shapes existing tests build.
@@ -533,7 +555,9 @@ func TestGoldenSiteDialects(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	checkGolden(t, "site_prefix_with_builtin", map[string]any{
+	golden := map[string]any{
 		"capabilities": caps, "requests": log.sorted(), "panels": panels, "rca_requests": rcaLog.sorted(),
-	})
+	}
+	addGoldenPanelsBySchema(golden, caps)
+	checkGolden(t, "site_prefix_with_builtin", golden)
 }

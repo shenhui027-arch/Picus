@@ -330,19 +330,19 @@ func (d *dialectCatalog) deriveObjectCaps(kind string, observed map[string]*seri
 		obj.Series = append(obj.Series, series)
 	}
 	obj.Schema = strings.Join(schemas, "+")
-	var primary *Dialect
+	if len(inUse) > 1 {
+		obj.LabelsBySchema = make(map[string]map[string]string, len(inUse))
+	}
 	for _, owner := range owners {
 		if !inUse[owner] {
 			continue
 		}
-		if primary == nil {
-			primary = owner
+		labels := resolveDialectLabels(owner, observed, seen)
+		if obj.LabelsBySchema != nil {
+			obj.LabelsBySchema[owner.Dialect] = labels
 		}
-		for role, spec := range owner.Labels {
-			if _, declared := primary.Labels[role]; owner != primary && (declared || obj.Labels[role] != "") {
-				continue
-			}
-			if label := resolveLabelRole(spec, observed, seen); label != "" {
+		for role, label := range labels {
+			if obj.Labels[role] == "" {
 				obj.Labels[role] = label
 			}
 		}
