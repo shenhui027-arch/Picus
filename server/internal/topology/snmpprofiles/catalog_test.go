@@ -28,8 +28,9 @@ func TestBuiltinSamples(t *testing.T) {
 	c := Current()
 	catalogtest.RunSamples(t, builtin(t), func(p snmpprofile.Profile) []snmpprofile.Sample { return p.Samples },
 		func(s snmpprofile.Sample) error {
-			if got := c.Match(s.SysObjectID, s.SysDescr).Profile; got != s.Want {
-				return fmt.Errorf("%q %q landed on %s, want %s", s.SysObjectID, s.SysDescr, got, s.Want)
+			got := c.Match(s.SysObjectID, s.SysDescr)
+			if got.Profile != s.Want || (s.Subtype != "" && got.Subtype != s.Subtype) {
+				return fmt.Errorf("%q %q landed on %+v, want %s %s", s.SysObjectID, s.SysDescr, got, s.Want, s.Subtype)
 			}
 			return nil
 		})
@@ -61,6 +62,20 @@ func TestBuiltinCatalogExpands(t *testing.T) {
 	}
 	if m, ok := c.Named("linux", "Linux AP"); !ok || !m.Host || m.Subtype != "ap" {
 		t.Errorf("named = %+v %v", m, ok)
+	}
+	// A firewall vendor's device is a firewall by its OID alone; a keyword rule still comes first.
+	for _, x := range []struct{ oid, descr, profile, subtype string }{
+		{"1.3.6.1.4.1.25461.2.3.18", "", "paloalto", "firewall"},
+		{"1.3.6.1.4.1.8741.1", "TZ 370", "sonicwall", "firewall"},
+		{"1.3.6.1.4.1.2620.1.6", "", "checkpoint", "firewall"},
+		{"1.3.6.1.4.1.2604.5", "", "sophos", "firewall"},
+		{"1.3.6.1.4.1.12356.101.1", "", "fortinet", "firewall"},
+		{"1.3.6.1.4.1.12356.106.1", "FortiSwitch-448E", "fortinet", "switch"},
+		{"1.3.6.1.4.1.2011.2.23", "", "huawei", ""},
+	} {
+		if m := c.Match(x.oid, x.descr); m.Profile != x.profile || m.Subtype != x.subtype {
+			t.Errorf("%s %q = %+v, want %s / %s", x.oid, x.descr, m, x.profile, x.subtype)
+		}
 	}
 	if _, ok := c.Named("gone", ""); ok {
 		t.Error("an unknown profile name")
@@ -108,6 +123,8 @@ samples: [{sys_object_id: 1.3.6.1.4.1.2011.2.239.12, sys_descr: "Huawei CE6881",
   tables: {cdp: {disabled: true}}
 - name: huawei-ce
   tables: {lldp: {enums: {port_id_subtype: {8: custom}}}}
+- name: huawei-ce
+  device: {default_subtype: router}
 `,
 	})
 	c, err := Build(builtin(t), items)
@@ -134,6 +151,9 @@ samples: [{sys_object_id: 1.3.6.1.4.1.2011.2.239.12, sys_descr: "Huawei CE6881",
 	if ce.Tables["lldp"].Enums["port_id_subtype"][8] != "custom" || ce.Tables["lldp"].Enums["port_id_subtype"][5] != "ifname" {
 		t.Errorf("enum merge: %+v", ce.Tables["lldp"].Enums)
 	}
+	if m := c.Match("1.3.6.1.4.1.2011.2.239.12", ""); m.Profile != "huawei-ce" || m.Subtype != "router" {
+		t.Errorf("site default subtype: %+v", m)
+	}
 	if m := c.Match("", "CloudEngine 6881"); m.Profile != "huawei" {
 		t.Errorf("added keyword: %+v", m)
 	}
@@ -156,6 +176,8 @@ func TestSiteFilesAreValidatedWithPaths(t *testing.T) {
 		"bad oid":         {"name: x\nmatch: {sys_object_id: [1.3.6.1.4.1.x]}\n", "$.match.sys_object_id[0]"},
 		"empty keyword":   {"name: x\nmatch: {sys_descr: [\"\"]}\n", "$.match.sys_descr[0]"},
 		"bad kind":        {"name: x\ndevice: {kind: server}\n", "$.device.kind"},
+		"bad default":     {"name: x\ndevice: {default_subtype: nas}\n", "$.device.default_subtype"},
+		"wrong subtype":   {"name: x\nmatch: {sys_descr: [xbox]}\nsamples: [{sys_descr: xbox, want: x, subtype: router}]\n", "$.samples[0].subtype"},
 		"bad subtype":     {"name: x\ndevice: {subtypes: [{subtype: nas, sys_descr: [nas]}]}\n", "$.device.subtypes[0].subtype"},
 		"unknown table":   {"name: x\ntables: {entity: {columns: {a: 1.3.6.1}}}\n", "$.tables.entity"},
 		"unknown column":  {"name: x\ntables: {interfaces: {columns: {mtu: 1.3.6.1.2.1.2.2.1.4}}}\n", "$.tables.interfaces.columns.mtu"},

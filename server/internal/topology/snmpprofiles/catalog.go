@@ -4,7 +4,8 @@
 // sends, and classifies devices by the profile they land on.
 //
 // Site files have the format of the built-in ones. A site entry with a new name is a new profile;
-// one with the name of an existing profile is merged into it: extends and device.kind replace,
+// one with the name of an existing profile is merged into it: extends, device.kind and
+// device.default_subtype replace,
 // match lists and samples add up, subtypes merge by subtype with their keywords adding up, tables
 // merge column by column and enum value by enum value, and disabled: true turns a table off.
 // Inheritance (extends) merges the same way, except that match and samples are not inherited.
@@ -48,8 +49,10 @@ type subtypeRule struct {
 // Match is what the catalog says of one device.
 type Match struct {
 	Profile string
-	Host    bool   // the profile is a host operating system's
-	Subtype string // the first subtype rule of the profile that hits sysDescr; "" when none does
+	Host    bool // the profile is a host operating system's
+	// Subtype is from the first subtype rule of the profile that hits sysDescr, else the profile's
+	// default subtype; "" when neither gives one.
+	Subtype string
 }
 
 // Wire is every profile as snmp.walk_profile sends it. The slice is shared: do not modify it.
@@ -82,6 +85,9 @@ func (c *Catalog) match(i int, sysDescr string) Match {
 			m.Subtype = rule.subtype
 			break
 		}
+	}
+	if m.Subtype == "" {
+		m.Subtype = c.profiles[i].Device.DefaultSubtype
 	}
 	return m
 }

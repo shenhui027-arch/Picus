@@ -4,8 +4,9 @@
 #   extends  继承哪份档案，省略为 generic
 #   match    sys_object_id 写 OID 前缀（按段比较），sys_descr 写关键字（不区分大小写，按词边界）
 #   device   kind: network | host；subtypes 按 sysDescr 关键字定子类型（firewall、ap、switch、l3-switch、router）
+#            default_subtype：关键字都没命中时用的子类型（例如只做防火墙的厂商写 firewall）
 #   tables   按表、按列覆盖 OID；disabled: true 关掉一张表
-#   samples  这份档案应当认出的设备，平台启动和 picus catalog check 时会逐条核对
+#   samples  这份档案应当认出的设备（want 档案名，可选 subtype），平台启动和 picus catalog check 时会逐条核对
 #
 # - name: huawei-ce                 # 新增：华为 CloudEngine 系列
 #   extends: huawei

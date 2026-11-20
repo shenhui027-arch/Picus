@@ -1,12 +1,17 @@
-# 飞塔（Fortinet，企业号 12356）。FortiGate / FortiOS 是防火墙，其他产品按表判断。
+# 飞塔（Fortinet，企业号 12356）。默认是防火墙（FortiGate），FortiSwitch、FortiAP 按关键字另判。
 name: fortinet
 match:
   sys_object_id: [1.3.6.1.4.1.12356]
-  sys_descr: [fortinet, fortigate, fortios]
+  sys_descr: [fortinet, fortigate, fortios, fortiswitch, fortiap]
 device:
   kind: network
+  default_subtype: firewall          # 描述里没有关键字时也按防火墙
   subtypes:
     - {subtype: firewall, sys_descr: [fortigate, fortios]}
+    - {subtype: switch, sys_descr: [fortiswitch]}
+    - {subtype: ap, sys_descr: [fortiap]}
 samples:
   - {sys_object_id: 1.3.6.1.4.1.12356.101.1.1, sys_descr: "FortiGate-100F v7.2.5", want: fortinet}
-  - {sys_descr: "Fortinet FortiSwitch-148F", want: fortinet}
+  - {sys_descr: "Fortinet FortiSwitch-148F", want: fortinet, subtype: switch}
+  - {sys_descr: "FortiAP-231F", want: fortinet, subtype: ap}
+  - {sys_object_id: 1.3.6.1.4.1.12356.101.1.1, sys_descr: "", want: fortinet, subtype: firewall}

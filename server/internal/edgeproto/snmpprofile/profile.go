@@ -41,8 +41,11 @@ type Device struct {
 	Kind string `yaml:"kind,omitempty"`
 	// Subtypes are keyword rules on sysDescr, merged with the inherited ones by subtype (keywords
 	// add up, the parent's order stays). The first rule that hits gives the subtype; when none does,
-	// the bridge tables and sysServices decide.
+	// DefaultSubtype applies.
 	Subtypes []Subtype `yaml:"subtypes,omitempty"`
+	// DefaultSubtype is the subtype when no rule hits (a vendor that makes firewalls only); empty
+	// leaves it to the bridge tables and sysServices. Inherited, replaced by a non-empty value.
+	DefaultSubtype string `yaml:"default_subtype,omitempty"`
 }
 
 type Subtype struct {
@@ -57,9 +60,11 @@ type Table struct {
 	Enums    map[string]map[int]string `yaml:"enums,omitempty"`
 }
 
-// Sample is a device the profile file says it is for: Want is the profile it must land on.
+// Sample is a device the profile file says it is for: Want is the profile it must land on, and
+// Subtype, when set, the subtype its rules must give.
 type Sample struct {
 	SysObjectID string `yaml:"sys_object_id,omitempty"`
 	SysDescr    string `yaml:"sys_descr,omitempty"`
 	Want        string `yaml:"want"`
+	Subtype     string `yaml:"subtype,omitempty"`
 }

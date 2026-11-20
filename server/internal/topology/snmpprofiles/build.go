@@ -175,8 +175,11 @@ func build(builtin []catalog.File[snmpprofile.Profile], site []catalog.Item[snmp
 				if _, ok := c.byName[sample.Want]; !ok || sample.Want == "" {
 					continue
 				}
-				if got := c.Match(sample.SysObjectID, sample.SysDescr).Profile; got != sample.Want {
-					issues.Add(item.Error(fmt.Sprintf("samples[%d].want", i), "落到了 %s，应为 %s", got, sample.Want))
+				got := c.Match(sample.SysObjectID, sample.SysDescr)
+				if got.Profile != sample.Want {
+					issues.Add(item.Error(fmt.Sprintf("samples[%d].want", i), "落到了 %s，应为 %s", got.Profile, sample.Want))
+				} else if sample.Subtype != "" && got.Subtype != sample.Subtype {
+					issues.Add(item.Error(fmt.Sprintf("samples[%d].subtype", i), "子类型是 %q，应为 %s", got.Subtype, sample.Subtype))
 				}
 			}
 		}
@@ -223,6 +226,9 @@ func validateProfile(item catalog.Item[snmpprofile.Profile], issues *catalog.Err
 	case "", snmpprofile.KindNetwork, snmpprofile.KindHost:
 	default:
 		issues.Add(item.Error("device.kind", "须为 network 或 host"))
+	}
+	if st := p.Device.DefaultSubtype; st != "" && !slices.Contains(Subtypes, st) {
+		issues.Add(item.Error("device.default_subtype", "未知的设备子类型 %q", st))
 	}
 	seen := make(map[string]bool, len(p.Device.Subtypes))
 	for i, st := range p.Device.Subtypes {
@@ -283,6 +289,9 @@ func mergeProfile(base, add snmpprofile.Profile) snmpprofile.Profile {
 	}
 	if add.Device.Kind != "" {
 		out.Device.Kind = add.Device.Kind
+	}
+	if add.Device.DefaultSubtype != "" {
+		out.Device.DefaultSubtype = add.Device.DefaultSubtype
 	}
 	key := func(s string) string { return s }
 	out.Match.SysObjectID = catalog.AppendUnique(base.Match.SysObjectID, add.Match.SysObjectID, key)
