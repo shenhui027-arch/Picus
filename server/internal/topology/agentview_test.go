@@ -129,6 +129,37 @@ func TestAgentQueryEdgeFields(t *testing.T) {
 	}
 }
 
+func TestAgentQueryDormantEdges(t *testing.T) {
+	f := stateFixture()
+	const idle = 8 * 24 * time.Hour
+	f.snap.edges = append(f.snap.edges, edgeRow{ID: 9, From: 1, To: 2, Relation: relationCalls, Source: string(discover.SourceManual)})
+	f.call(10, 1, 2, idle)
+	f.call(11, 2, 1, idle)
+	g := judgeEdges(f)
+	q := agent.TopologyQuery{Direction: "downstream", Hops: 1}
+	limits := agentLimits{nodes: 2, edges: 2}
+
+	var forward queryResult
+	roundTrip(t, g.agentQuery(1, q, limits, nil), &forward)
+	if len(forward.Nodes) != 2 || forward.Nodes[1].Name != "b" {
+		t.Fatalf("downstream of a: nodes = %v, want a and b", forward.names())
+	}
+	if len(forward.Edges) != 1 || len(forward.PendingEdges) != 0 {
+		t.Fatalf("downstream of a: edges = %v, pending_edges = %v, want only the declared edge", forward.Edges, forward.PendingEdges)
+	}
+	edge := forward.Edges[0]
+	if edge["from"] != "a" || edge["to"] != "b" || edge["manual"] != true || edge["state"] != "dormant" ||
+		edge["last_traffic_at"] != testNow.Add(-idle).Format(time.RFC3339Nano) {
+		t.Errorf("downstream of a: edge = %v, want the dormant declared edge with its last traffic time", edge)
+	}
+
+	var reverse queryResult
+	roundTrip(t, g.agentQuery(2, q, limits, nil), &reverse)
+	if len(reverse.Nodes) != 1 || reverse.Nodes[0].Name != "b" {
+		t.Errorf("downstream of b: nodes = %v, want only b", reverse.names())
+	}
+}
+
 func ptr(v float64) *float64 { return &v }
 
 func must(raw json.RawMessage, err error) json.RawMessage {
