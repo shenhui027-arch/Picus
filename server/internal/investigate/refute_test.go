@@ -16,23 +16,33 @@ func TestDraftRefutation(t *testing.T) {
 	const queryAPI = `{"query":"error_rate{service=\"api\"}","start":"2026-11-13T10:05:00+08:00","end":"2026-11-13T10:20:00+08:00"}`
 	const queryDB = `{"query":"error_rate{service=\"db\"}","start":"2026-11-13T10:05:00+08:00","end":"2026-11-13T10:20:00+08:00"}`
 	ranked := tool("E1", "get_rca_candidates", "", `[E1] 工具 get_rca_candidates 的结果：{"verdict":"candidates","window":{"start":"2026-11-13T10:00:00+08:00","end":"2026-11-13T10:30:00+08:00"},"candidates":[{"id":"C1","object":"api"},{"id":"C2","object":"db"}]}`)
+	start := time.Date(2026, 11, 13, 2, 5, 0, 0, time.UTC)
+	covered := &agent.Span{Start: start, End: start.Add(15 * time.Minute)}
 	noData := tool("E2", "query_promql", queryAPI, `{"series":[]}`)
+	noData.Span = covered
 	noData.Observation = agent.ObservationNoData
 	legacyNoData := tool("E3", "query_promql", queryAPI, noData.Result)
+	legacyNoData.Span = covered
 	legacyNoData.Summary = "没有数据"
 	ambiguous := tool("E4", "service_anomalies", `{"service":"api","start":"2026-11-13T10:05:00+08:00","end":"2026-11-13T10:20:00+08:00"}`, "api 在多个作用域中出现")
+	ambiguous.Span = covered
 	ambiguous.Observation = agent.ObservationAmbiguousScope
 	wrongObject := tool("E5", "query_promql", queryDB, `{"series":[{"latest":0.4}]}`)
+	wrongObject.Span = covered
 	missingOrigin := tool("E6", "query_promql", queryAPI, `{"series":[{"latest":0}]}`)
 	missingOrigin.Origin = "E99"
 	outside := tool("E7", "query_promql", `{"query":"error_rate{service=\"api\"}","start":"2026-11-12T10:05:00+08:00","end":"2026-11-12T10:20:00+08:00"}`, `{"series":[{"latest":0}]}`)
+	outside.Span = &agent.Span{Start: covered.Start.Add(-24 * time.Hour), End: covered.End.Add(-24 * time.Hour)}
 	partial := tool("E8", "log_overview", `{"service":"api","start":"2026-11-13T10:05:00+08:00","end":"2026-11-13T10:20:00+08:00"}`, `{"coverage":{"status":"partial"}}`)
+	partial.Span = covered
 	partial.Observation = agent.ObservationPartialScan
 	observed := tool("E9", "query_promql", queryAPI, `{"series":[{"latest":0}]}`)
+	observed.Span = covered
 	reused := tool("E10", "query_promql", "", "")
 	reused.Origin = observed.Ref
 	page := tool("E11", "read_result", `{"ref":"E10"}`, `{"series":[{"latest":0}]}`)
 	negative := tool("E12", "query_promql", queryAPI, "api 的错误率无异常，查询时间窗内始终为 0。")
+	negative.Span = covered
 	negative.Concluded = true
 	steps := []agent.Step{ranked, noData, legacyNoData, ambiguous, wrongObject, missingOrigin, outside, partial, observed, reused, page, negative}
 	empty := tool("E13", "get_rca_candidates", "", `{"verdict":"no_anomaly","window":{"start":"2026-11-12T10:00:00+08:00","end":"2026-11-12T10:30:00+08:00"},"candidates":[]}`)
@@ -111,30 +121,58 @@ func TestDraftRefutation(t *testing.T) {
 	})
 }
 
-func TestRefutationWindowFallbacks(t *testing.T) {
-	start := time.Date(2026, 11, 13, 2, 0, 0, 0, time.UTC)
-	window := &[2]time.Time{start, start.Add(30 * time.Minute)}
-	startedAt := start.Add(time.Hour)
+func TestRefutationSpan(t *testing.T) {
+	start := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
+	window := &[2]time.Time{start, start.Add(10 * time.Minute)}
 	for _, tc := range []struct {
 		name      string
 		arguments string
 		startedAt time.Time
+		span      *agent.Span
 		want      bool
 	}{
-		{"start with default end", `{"start":"2026-11-13T10:15:00+08:00"}`, startedAt, true},
-		{"start after the fault", `{"start":"2026-11-13T10:45:00+08:00"}`, startedAt, false},
-		{"lookback reaches the fault", `{"lookback_minutes":45}`, startedAt, true},
-		{"lookback misses the fault", `{"lookback_minutes":15}`, startedAt, false},
-		{"default lookback reaches the fault", `{}`, startedAt, true},
-		{"default lookback misses the fault", `{}`, startedAt.Add(time.Hour), false},
-		{"no recorded call time", `{}`, time.Time{}, true},
+		{
+			name:      "instant after the fault",
+			arguments: `{"query":"up","instant":true}`,
+			startedAt: start.Add(45 * time.Minute),
+			span:      &agent.Span{Start: start.Add(45 * time.Minute), End: start.Add(45 * time.Minute)},
+		},
+		{
+			name:      "lookback from an end before the fault",
+			arguments: `{"query":"up","end":"2026-11-13T09:00:00Z","lookback_minutes":20}`,
+			startedAt: start.Add(15 * time.Minute),
+			span:      &agent.Span{Start: start.Add(-80 * time.Minute), End: start.Add(-time.Hour)},
+		},
+		{
+			name:      "historical range overlapping the fault",
+			arguments: `{"query":"up","end":"2026-11-13T10:15:00Z","lookback_minutes":20}`,
+			startedAt: start.Add(2 * time.Hour),
+			span:      &agent.Span{Start: start.Add(-5 * time.Minute), End: start.Add(15 * time.Minute)},
+			want:      true,
+		},
+		{
+			name:      "unknown span on a legacy step",
+			arguments: `{"query":"up","start":"2026-11-13T09:55:00Z","end":"2026-11-13T10:15:00Z"}`,
+			startedAt: start.Add(15 * time.Minute),
+		},
+		{
+			name:      "instant inside the fault",
+			arguments: `{"query":"up","instant":true,"end":"2026-11-13T10:05:00Z"}`,
+			startedAt: start.Add(15 * time.Minute),
+			span:      &agent.Span{Start: start.Add(5 * time.Minute), End: start.Add(5 * time.Minute)},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			step := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E1",
-				Arguments: json.RawMessage(tc.arguments), Result: `{"series":[{"service":"api","latest":0}]}`, StartedAt: tc.startedAt}
-			byRef, _ := citable([]agent.Step{step})
-			if got := refutes("[E1]", "api", window, byRef); got != tc.want {
-				t.Errorf("refutes = %v, want %v", got, tc.want)
+			source := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E1",
+				Arguments: json.RawMessage(tc.arguments), Result: `{"series":[{"service":"api","latest":0}]}`,
+				StartedAt: tc.startedAt, Span: tc.span}
+			reused := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: source.Name, Ref: "E2", Origin: source.Ref}
+			page := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3", Arguments: json.RawMessage(`{"ref":"E2"}`)}
+			byRef, _ := citable([]agent.Step{source, reused, page})
+			for _, ref := range []string{source.Ref, reused.Ref, page.Ref} {
+				if got := refutes("["+ref+"]", "api", window, byRef); got != tc.want {
+					t.Errorf("refutes %s = %v, want %v", ref, got, tc.want)
+				}
 			}
 		})
 	}

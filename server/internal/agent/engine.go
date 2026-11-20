@@ -952,6 +952,7 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		// The tool judged the result: the model gets the sentence, the detail stays readable.
 		step.Status, step.Summary, step.Concluded = StepOK, res.Summary, true
 		step.Observation = res.Observation
+		step.Span = res.Span
 		if detail := clean(res.Content); detail != "" {
 			full, cut := truncate(detail, maxFullResult)
 			if r.full == nil {
@@ -977,12 +978,14 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		r.full[step.Ref], step.FullResult = full, full
 		step.Status, step.Summary, step.Truncated = StepOK, res.Summary, cut
 		step.Observation = res.Observation
+		step.Span = res.Span
 		short, _ := truncate(clean(digest), r.limits.MaxResultBytes)
 		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, short) + fmt.Sprintf(msgDigested, formatBytes(len(full)), step.Ref)
 	default:
 		content := clean(res.Content)
 		step.Status, step.Summary = StepOK, res.Summary
 		step.Observation = res.Observation
+		step.Span = res.Span
 		if len(content) > r.limits.MaxResultBytes {
 			full, cut := truncate(content, maxFullResult)
 			if r.full == nil {

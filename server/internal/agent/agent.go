@@ -107,6 +107,16 @@ const (
 // ResidentFor reports whether a run playing role gets the tool in full on every turn.
 func (t Tool) ResidentFor(role string) bool { return slices.Contains(t.Resident, role) }
 
+// Span is the time a call's result covers, as the tool resolved it: the window a range query read,
+// or, with Start equal to End, the one instant an instant query was evaluated at.
+type Span struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+}
+
+// Instant reports whether the span is one point in time.
+func (s Span) Instant() bool { return s.Start.Equal(s.End) }
+
 // ToolResult is what a call produced.
 type ToolResult struct {
 	Content string // what the model reads: text or JSON; the detail when Conclusion is set
@@ -122,6 +132,8 @@ type ToolResult struct {
 	// result with data from the right scope leaves this empty. A query that returns no data is
 	// ObservationNoData.
 	Observation string
+	// Span is the time the result covers; nil when the tool does not say, which a report reads as unknown.
+	Span *Span
 	// EndRun ends the run after this call, as completed with the text so far: the tool handed the
 	// turn back to the person (ask_user). Only the coordinator ends this way; calls the model asked
 	// for in the same turn after this one are not carried out.
@@ -366,9 +378,12 @@ type Step struct {
 	Origin string `json:"origin,omitempty"`
 	// Observation comes from ToolResult.Observation on successful tool steps. Reused steps leave
 	// it empty; reports follow Origin to read it from the original step.
-	Observation string    `json:"observation,omitempty"`
-	StartedAt   time.Time `json:"started_at"`
-	DurationMS  int64     `json:"duration_ms"`
+	Observation string `json:"observation,omitempty"`
+	// Span comes from ToolResult.Span on successful tool steps. Reused steps leave it nil;
+	// reports follow Origin to read it from the original step.
+	Span       *Span     `json:"span,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
 	// Usage is set on model steps: how the turn ended and what it cost.
 	Usage *StepUsage `json:"usage,omitempty"`
 	// Retries is how many times a model step was sent again after a passing failure or an empty

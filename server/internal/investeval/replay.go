@@ -313,7 +313,7 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 			if name == "concurrent_alerts" {
 				record.Shown(c.Content)
 			}
-			return agent.ToolResult{Content: c.Content, Summary: c.Summary, Conclusion: c.Conclusion, Observation: c.Observation}, nil
+			return agent.ToolResult{Content: c.Content, Summary: c.Summary, Conclusion: c.Conclusion, Observation: c.Observation, Span: c.Span}, nil
 		}
 	}
 	// The definitions of the tools as the product builds them; their API is never reached.

@@ -121,6 +121,40 @@ func TestPromQLEmptyResultIsNotAnError(t *testing.T) {
 	}
 }
 
+func TestPromQLRangeRecordsSpanFromExplicitEnd(t *testing.T) {
+	end := testNow.Add(-time.Hour)
+	start := end.Add(-20 * time.Minute)
+	f := newFake(map[string]reply{promRange: ok(`{"items":[],"step":15}`)})
+	res, err := runWith(t, f, DefaultVerdicts(), "query_promql",
+		fmt.Sprintf(`{"query":"up","end":%q,"lookback_minutes":20}`, end.Format(time.RFC3339)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := f.only(t).query
+	if q.Get("start") != strconv.FormatInt(start.Unix(), 10) || q.Get("end") != strconv.FormatInt(end.Unix(), 10) {
+		t.Fatalf("query window = %v, want %s..%s", q, start, end)
+	}
+	if res.Span == nil || !res.Span.Start.Equal(start) || !res.Span.End.Equal(end) {
+		t.Errorf("span = %+v, want %s..%s", res.Span, start, end)
+	}
+}
+
+func TestPromQLInstantRecordsEvaluationTime(t *testing.T) {
+	at := testNow.Add(-45 * time.Minute)
+	f := newFake(map[string]reply{promInstant: ok(`{"items":[{"value":1}]}`)})
+	res, err := runWith(t, f, DefaultVerdicts(), "query_promql",
+		fmt.Sprintf(`{"query":"up","instant":true,"end":%q}`, at.Format(time.RFC3339)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.only(t).query.Get("time"); got != strconv.FormatInt(at.Unix(), 10) {
+		t.Fatalf("query time = %s, want %s", got, at)
+	}
+	if res.Span == nil || !res.Span.Start.Equal(at) || !res.Span.End.Equal(at) || !res.Span.Instant() {
+		t.Errorf("span = %+v, want the instant %s", res.Span, at)
+	}
+}
+
 func TestModuleFailureReachesTheModelVerbatim(t *testing.T) {
 	f := newFake(map[string]reply{promRange: failure(502, "连不上 Prometheus：连接被拒绝")})
 	_, err := run(t, f, nil, "query_promql", `{"query":"up"}`)
@@ -161,6 +195,10 @@ func TestLogQLShapesLinesAndCountsLevels(t *testing.T) {
 	}
 	if call.query.Get("start") != strconv.FormatInt(testNow.Add(-15*time.Minute).Unix(), 10) {
 		t.Errorf("start = %s", call.query.Get("start"))
+	}
+	start := testNow.Add(-15 * time.Minute)
+	if res.Span == nil || !res.Span.Start.Equal(start) || !res.Span.End.Equal(testNow) {
+		t.Errorf("span = %+v, want %s..%s", res.Span, start, testNow)
 	}
 	if w := asMap(t, out["window"]); w["start"] != "2026-11-13T09:45:00+08:00" || w["end"] != "2026-11-13T10:00:00+08:00" {
 		t.Errorf("window = %v", w)

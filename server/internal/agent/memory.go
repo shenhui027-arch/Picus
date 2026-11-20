@@ -58,6 +58,10 @@ func (m *memoryRecord) updateStep(s Step) {
 				r := *s.Reasoning
 				s.Reasoning = &r
 			}
+			if s.Span != nil {
+				span := *s.Span
+				s.Span = &span
+			}
 			steps[i] = s
 			return
 		}
