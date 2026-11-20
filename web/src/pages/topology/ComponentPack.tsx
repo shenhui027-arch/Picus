@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { askAssistant, type PageSubject } from '../../lib/assistantDock';
 import { useSkills } from '../skills/api';
-import { useTimeRange, type TimeRange } from '../telemetry/common';
+import { formatUnit, useTimeRange, type TimeRange } from '../telemetry/common';
 import { exactly, metricsHref, withSelector } from '../telemetry/links';
 import { rangeQuery, seriesName } from '../telemetry/metricsApi';
 import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
@@ -25,15 +25,20 @@ function MetricChart({ family, metric, sel, range }: { family: string; metric: C
   );
   // A metric this exporter does not report draws nothing rather than an empty frame.
   if (!series.some(s => s.points.some(([, value]) => value !== null))) return null;
+  // One series: its latest value beside the caption stands in for the legend.
+  const latest = series.length === 1 ? [...series[0].points].reverse().find(([, value]) => value !== null)?.[1] : undefined;
   return (
     <div data-metric-chart className="page-enter min-w-0">
-      <div className="flex items-center gap-1">
+      <div className="flex items-baseline gap-2">
         <h4 className="min-w-0 flex-1 truncate text-xs text-muted">{title}</h4>
-        <Link to={metricsHref(query)} aria-label={t('pack.openMetric', { metric: title })} className="motion-fast rounded p-0.5 text-dim transition-colors hover:text-fg">
+        {latest != null && <span className="shrink-0 text-[13px] font-semibold tabular-nums">{formatUnit(latest, metric.unit)}</span>}
+        <Link to={metricsHref(query)} aria-label={t('pack.openMetric', { metric: title })} className="motion-fast shrink-0 self-center rounded p-0.5 text-dim transition-colors hover:text-fg">
           <ChartLine size={13} aria-hidden />
         </Link>
       </div>
-      <TimeSeriesChart title={title} series={series} unit={metric.unit} range={range} height={72} />
+      <div className="-mx-3 -mb-3 -mt-1">
+        <TimeSeriesChart title={title} series={series} unit={metric.unit} range={range} height={64} legend={series.length > 1} />
+      </div>
     </div>
   );
 }
@@ -61,7 +66,7 @@ export function ComponentPack({ subtype, labels, subject }: { subtype: string; l
         // Hidden until one of its charts has data: the exporter may report none of them for this instance.
         <div className={`${section} [&:not(:has([data-metric-chart]))]:hidden`}>
           <h3 className={heading}>{t('pack.metrics')}</h3>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-0.5">
             {metrics.map(metric => <MetricChart key={metric.id} family={entry.family.family} metric={metric} sel={sel} range={range} />)}
           </div>
         </div>
