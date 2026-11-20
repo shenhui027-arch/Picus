@@ -151,6 +151,10 @@ func CardIncident(ctx context.Context, q db, incidentID, cycleID int64) (Inciden
 	if err != nil {
 		return Incident{}, fmt.Errorf("read alert cycle incident: %w", err)
 	}
+	inc.RunbookURL, err = Runbook(ctx, q, incidentID)
+	if err != nil {
+		return Incident{}, fmt.Errorf("read runbook: %w", err)
+	}
 	return inc, nil
 }
 

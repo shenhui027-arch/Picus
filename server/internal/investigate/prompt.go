@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -94,6 +95,16 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 	fmt.Fprintf(&b, "最近一次触发：%s\n告警次数：%d（当前在触发 %d 条）\n", at(inc.LastSeenAt), inc.AlertCount, inc.FiringCount)
 	if inc.Description != "" {
 		fmt.Fprintf(&b, "描述：%s\n", textutil.ClipRunes(inc.Description, maxDescription))
+	}
+	notes := incidents.NotesOf(d.Alerts, inc.Description)
+	if len(notes.Descriptions) > 0 {
+		b.WriteString("告警补充说明：\n")
+		for _, note := range notes.Descriptions {
+			fmt.Fprintf(&b, "  - %s：%s\n", cmp.Or(note.Alert, "告警"), note.Description)
+		}
+	}
+	if len(notes.Runbooks) > 0 {
+		fmt.Fprintf(&b, "Runbook：%s\n", strings.Join(notes.Runbooks, " "))
 	}
 	if len(inc.Labels) > 0 {
 		names := make([]string, 0, len(inc.Labels))

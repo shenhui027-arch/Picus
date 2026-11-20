@@ -33,6 +33,7 @@ type incidentPayload struct {
 	ResolvedAt   *time.Time              `json:"resolved_at"`
 	Activity     *incidents.AlertCycle   `json:"activity,omitempty"`
 	RelatedFault *incidents.RelatedFault `json:"related_fault,omitempty"`
+	RunbookURL   string                  `json:"runbook_url,omitempty"`
 }
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -73,6 +74,11 @@ func buildMessage(change incidents.Change, loc *time.Location, publicURL string)
 	lines = append(lines, "**开始时间**："+openedAt, fmt.Sprintf("已触发 %d 次", cycle.TriggerCount))
 	if inc.Description != "" {
 		lines = append(lines, "**描述**："+inc.Description)
+	}
+	if link := incidents.SafeLink(inc.RunbookURL); link != "" {
+		msg.Incident.RunbookURL = link
+		address := strings.NewReplacer("(", "%28", ")", "%29", "\\", "%5C", "\n", "%0A", "\r", "%0D", " ", "%20").Replace(link)
+		lines = append(lines, "[Runbook]("+address+")")
 	}
 	if fault := inc.RelatedFault; fault != nil {
 		line := "所属故障：" + fault.Title

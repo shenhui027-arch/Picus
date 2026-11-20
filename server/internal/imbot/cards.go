@@ -51,6 +51,9 @@ func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, stat
 		c.Fields = append(c.Fields, field{text(lang, "card.incident.assignee"), plain(name)})
 	}
 	c.Text = cut(plain(inc.Description), 300)
+	if link := incidents.SafeLink(inc.RunbookURL); link != "" {
+		c.RunbookLink, c.RunbookLabel = link, text(lang, "card.incident.runbook")
+	}
 	if m.deps.PublicURL != "" {
 		c.Link = fmt.Sprintf("%s/incidents/%d", m.deps.PublicURL, inc.ID)
 	}

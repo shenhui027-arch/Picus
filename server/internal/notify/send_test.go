@@ -290,11 +290,23 @@ func TestBuildMessage(t *testing.T) {
 		created.Link != "https://picus.example.com/incidents/7" || created.Incident.Activity != cycle {
 		t.Fatalf("created = %+v", created)
 	}
-	for _, want := range []string{"**级别**：P2", "**状态**：告警中", "**服务**：db", "**开始时间**：2026-11-12 08:00:00", "已触发 1 次", "**描述**：剩余 5%",
-		"所属故障：数据库故障，[查看分析](https://picus.example.com/incidents/5?report=9#investigation)", "(https://picus.example.com/incidents/7)"} {
-		if !strings.Contains(created.Text, want) {
-			t.Errorf("created text lacks %q:\n%s", want, created.Text)
-		}
+	want := strings.Join([]string{
+		"**级别**：P2", "**状态**：告警中", "**服务**：db", "**开始时间**：2026-11-12 08:00:00", "已触发 1 次", "**描述**：剩余 5%",
+		"所属故障：数据库故障，[查看分析](https://picus.example.com/incidents/5?report=9#investigation)", "[查看事件](https://picus.example.com/incidents/7)",
+	}, "\n\n")
+	if created.Text != want || created.Incident.RunbookURL != "" {
+		t.Fatalf("created without runbook = %+v", created)
+	}
+	incident.RunbookURL = "https://docs.example.com/disk?step=free space(1)"
+	linked := buildMessage(incidents.Change{Kind: incidents.ChangeCycleOpened, Incident: incident, Cycle: cycle}, shanghai, "https://picus.example.com")
+	wantLinked := strings.Replace(want, "\n\n所属故障", "\n\n[Runbook](https://docs.example.com/disk?step=free%20space%281%29)\n\n所属故障", 1)
+	if linked.Text != wantLinked || linked.Incident.RunbookURL != incident.RunbookURL {
+		t.Fatalf("created with runbook = %+v", linked)
+	}
+	incident.RunbookURL = "javascript:alert(1)"
+	unsafe := buildMessage(incidents.Change{Kind: incidents.ChangeCycleOpened, Incident: incident, Cycle: cycle}, shanghai, "https://picus.example.com")
+	if unsafe.Text != want || unsafe.Incident.RunbookURL != "" {
+		t.Fatalf("created with invalid runbook = %+v", unsafe)
 	}
 
 	incident.Status, incident.ResolvedAt = incidents.StatusResolved, &resolved
@@ -303,7 +315,7 @@ func TestBuildMessage(t *testing.T) {
 	done := buildMessage(incidents.Change{Kind: incidents.ChangeCycleSettled, Incident: incident, Cycle: &settledCycle}, shanghai, "")
 	if done.Event != "resolved" || done.Title != "已修复：磁盘将满" || done.Color != "green" || done.Link != "" ||
 		!strings.Contains(done.Text, "首次触发时间：2026-11-12 08:00:00") || !strings.Contains(done.Text, "共触发 4 次") ||
-		strings.Contains(done.Text, "查看事件") {
+		strings.Contains(done.Text, "查看事件") || done.Incident.RunbookURL != "" {
 		t.Fatalf("settled = %+v", done)
 	}
 }

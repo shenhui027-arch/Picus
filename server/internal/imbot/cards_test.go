@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"picus/internal/actions"
@@ -47,6 +48,50 @@ func botWith(t *testing.T, platform string, conn connector, deps Deps) *Module {
 	bot := New(testPool, nil, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	bot.running[platform] = &running{cfg: config{Platform: platform, Enabled: true, settings: settings{Language: "zh-CN"}}, conn: conn}
 	return bot
+}
+
+func TestIncidentCardRunbookRendering(t *testing.T) {
+	const (
+		analysisURL  = "https://picus.example.com/analysis"
+		runbookURL   = "https://docs.example.com/disk"
+		runbookLine  = "[Runbook](" + runbookURL + ")"
+		analysisLine = "Related fault，[View analysis](" + analysisURL + ")"
+	)
+	md := func(s string) map[string]any {
+		return map[string]any{"tag": "div", "text": map[string]string{"tag": "lark_md", "content": s}}
+	}
+	for _, tt := range []struct {
+		name, link string
+		show       bool
+	}{
+		{name: "valid", link: runbookURL, show: true},
+		{name: "invalid", link: "javascript:alert(1)"},
+		{name: "empty"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := card{Text: "Disk is full", RelatedFault: "Related fault", AnalysisLabel: "View analysis", AnalysisLink: analysisURL,
+				RunbookLabel: "Runbook", RunbookLink: tt.link}
+			wantMarkdown := "Disk is full"
+			wantElements := []any{md("Disk is full")}
+			wantJumps := []map[string]any{{"type": 1, "title": "View analysis", "url": analysisURL}}
+			if tt.show {
+				wantMarkdown += "\n\n" + runbookLine
+				wantElements = append(wantElements, md(runbookLine))
+				wantJumps = append(wantJumps, map[string]any{"type": 1, "title": "Runbook", "url": runbookURL})
+			}
+			wantMarkdown += "\n\n" + analysisLine
+			wantElements = append(wantElements, md(analysisLine))
+			if got := connCardContent(c); got != wantMarkdown {
+				t.Errorf("DingTalk content = %q", got)
+			}
+			if got := connFeishuCard(c)["elements"]; !reflect.DeepEqual(got, wantElements) {
+				t.Errorf("Feishu elements = %v", got)
+			}
+			if got := connWecomCard(c, "task")["jump_list"]; !reflect.DeepEqual(got, wantJumps) {
+				t.Errorf("WeCom jumps = %v", got)
+			}
+		})
+	}
 }
 
 // A text message of DingTalk and a WeCom card without an unused code cannot be changed: the

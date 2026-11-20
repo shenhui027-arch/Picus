@@ -160,11 +160,13 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 	var resp struct {
 		Incident incidentView              `json:"incident"`
 		Timeline []incidents.TimelineEntry `json:"timeline"` // worded for the model by Line
+		Alerts   []incidents.Alert         `json:"alerts"`
 	}
 	if err := t.get(ctx, user, "/api/v1/incidents/"+strconv.FormatInt(id, 10), nil, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
 	inc := resp.Incident
+	notes := incidents.NotesOf(resp.Alerts, inc.Description)
 	type entry struct {
 		At    string `json:"at"`
 		Kind  string `json:"kind"`
@@ -172,26 +174,29 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 		Text  string `json:"text"`
 	}
 	out := struct {
-		ID              int64             `json:"id"`
-		Title           string            `json:"title"`
-		Description     string            `json:"description,omitempty"`
-		Severity        string            `json:"severity"`
-		Status          string            `json:"status"`
-		Service         string            `json:"service,omitempty"`
-		Assignee        string            `json:"assignee,omitempty"`
-		GroupKey        string            `json:"group_key"`
-		Labels          map[string]string `json:"labels"`
-		AlertCount      int               `json:"alert_count"`
-		FiringCount     int               `json:"firing_count"`
-		StartedAt       string            `json:"started_at"`
-		LastSeenAt      string            `json:"last_seen_at"`
-		ResolvedAt      string            `json:"resolved_at,omitempty"`
-		ClosedAt        string            `json:"closed_at,omitempty"`
-		TimelineTotal   int               `json:"timeline_total"`
-		TimelineOmitted int               `json:"timeline_omitted_earliest,omitempty"`
-		Timeline        []entry           `json:"timeline"`
+		ID              int64                 `json:"id"`
+		Title           string                `json:"title"`
+		Description     string                `json:"description,omitempty"`
+		AlertNotes      []incidents.AlertNote `json:"alert_notes,omitempty"` // what the alerts add to the description
+		Runbooks        []string              `json:"runbooks,omitempty"`
+		Severity        string                `json:"severity"`
+		Status          string                `json:"status"`
+		Service         string                `json:"service,omitempty"`
+		Assignee        string                `json:"assignee,omitempty"`
+		GroupKey        string                `json:"group_key"`
+		Labels          map[string]string     `json:"labels"`
+		AlertCount      int                   `json:"alert_count"`
+		FiringCount     int                   `json:"firing_count"`
+		StartedAt       string                `json:"started_at"`
+		LastSeenAt      string                `json:"last_seen_at"`
+		ResolvedAt      string                `json:"resolved_at,omitempty"`
+		ClosedAt        string                `json:"closed_at,omitempty"`
+		TimelineTotal   int                   `json:"timeline_total"`
+		TimelineOmitted int                   `json:"timeline_omitted_earliest,omitempty"`
+		Timeline        []entry               `json:"timeline"`
 	}{
 		ID: inc.ID, Title: inc.Title, Description: clip(inc.Description, maxDescriptionRunes), Severity: inc.Severity, Status: inc.Status,
+		AlertNotes: notes.Descriptions, Runbooks: notes.Runbooks,
 		Service: inc.Service, Assignee: cmp.Or(inc.AssigneeName, inc.Assignee), GroupKey: inc.GroupKey, Labels: inc.Labels,
 		AlertCount: inc.AlertCount, FiringCount: inc.FiringCount, StartedAt: t.formatTime(inc.StartedAt),
 		LastSeenAt: t.formatTime(inc.LastSeenAt), ResolvedAt: t.formatTimePtr(inc.ResolvedAt), ClosedAt: t.formatTimePtr(inc.ClosedAt),

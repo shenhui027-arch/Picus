@@ -957,3 +957,26 @@ func TestIncidentMessageIsRedacted(t *testing.T) {
 		t.Fatalf("message %s", got)
 	}
 }
+
+func TestIncidentMessageAddsAlertNotes(t *testing.T) {
+	setup := Setup{
+		Incident: incidents.Incident{Description: "磁盘将满", Labels: map[string]string{"service": "db"}},
+		Location: time.UTC,
+		Alerts: []incidents.Alert{
+			{Name: "DiskFull", Summary: "告警标题", Description: " 磁盘将满 "},
+			{Name: "DiskSpaceLow", Description: "复制盘\n 只剩 5%", RunbookURL: "https://docs.example.com/disk"},
+			{Name: "DiskSpaceLowAgain", Description: "复制盘 只剩 5%"},
+		},
+	}
+	got := NewRequest(setup).History[0].Text
+	want := "描述：磁盘将满\n告警补充说明：\n  - DiskSpaceLow：复制盘 只剩 5%\nRunbook：https://docs.example.com/disk\n标签：\n"
+	if !strings.Contains(got, want) || strings.Contains(got, "告警标题") {
+		t.Fatalf("message = %s", got)
+	}
+
+	setup.Alerts = setup.Alerts[:1]
+	got = NewRequest(setup).History[0].Text
+	if strings.Contains(got, "告警补充说明") || strings.Contains(got, "Runbook") {
+		t.Fatalf("message with no extra notes = %s", got)
+	}
+}

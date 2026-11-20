@@ -11,6 +11,7 @@ import { ReportPanel } from '../investigate/ReportPanel';
 import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
+import { AlertsPanel, IncidentBrief } from './AlertList';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { FlappingBadge, GroupPanel, JoinGroup } from './group';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
@@ -177,6 +178,7 @@ export function IncidentDetailPage() {
   }
 
   const { incident, timeline, group } = detail.data;
+  const alerts = detail.data.alerts ?? [];
   const self = group?.members.find(member => member.id === incident.id);
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const times = timeline.map(entry => formatTime(entry.at, timezone));
@@ -213,6 +215,7 @@ export function IncidentDetailPage() {
           <span>{t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}</span>
           <span>{t('detail.assignee')} {assigneeName(incident) ? <span className="text-fg">{assigneeName(incident)}</span> : t('unassigned')}</span>
         </div>
+        <IncidentBrief incident={incident} alerts={alerts} />
       </header>
 
       <Sections incident={incident}>
@@ -230,18 +233,21 @@ export function IncidentDetailPage() {
               ))}
             </ul>
           </Panel>
-          <Panel title={t('detail.labels.title')} className="min-w-0 flex-[1_1_320px]">
-            <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 px-4 py-3 text-[13px]">
-              <dt className="text-muted">{t('detail.labels.groupKey')}</dt>
-              <dd className="min-w-0"><GroupKey value={incident.group_key} /></dd>
-              {labels.map(([key, value]) => (
-                <div key={key} className="contents">
-                  <dt className="font-mono text-xs leading-5 text-muted">{key}</dt>
-                  <dd className="font-mono text-xs leading-5 [overflow-wrap:anywhere]">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </Panel>
+          <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
+            <AlertsPanel incident={incident} alerts={alerts} />
+            <Panel title={t('detail.labels.title')}>
+              <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 px-4 py-3 text-[13px]">
+                <dt className="text-muted">{t('detail.labels.groupKey')}</dt>
+                <dd className="min-w-0"><GroupKey value={incident.group_key} /></dd>
+                {labels.map(([key, value]) => (
+                  <div key={key} className="contents">
+                    <dt className="font-mono text-xs leading-5 text-muted">{key}</dt>
+                    <dd className="font-mono text-xs leading-5 [overflow-wrap:anywhere]">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Panel>
+          </div>
         </div>
       </Sections>
     </div>

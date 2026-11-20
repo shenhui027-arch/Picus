@@ -47,6 +47,7 @@ var messages = map[string][3]string{
 	"card.incident.triggers":               {"触发记录", "觸發記錄", "Triggers"},
 	"card.incident.trigger_summary":        {"已触发 %d 次，最近一次 %s", "已觸發 %d 次，最近一次 %s", "Triggered %d times, last at %s"},
 	"card.incident.related_fault":          {"所属故障：%s", "所屬故障：%s", "Related fault: %s"},
+	"card.incident.runbook":                {"Runbook", "Runbook", "Runbook"},
 	"card.incident.view_analysis":          {"查看分析", "查看分析", "View analysis"},
 	"card.incident.assignee":               {"负责人", "負責人", "Assignee"},
 	"card.incident.view":                   {"查看事件", "查看事件", "View incident"},

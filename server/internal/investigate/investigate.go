@@ -726,7 +726,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	}
 	m.mu.Unlock()
 	var recorded bool
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
 		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
 	if m.limits.MaxInputTokens > 0 {
 		req.Limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
@@ -851,6 +851,7 @@ func (m *Module) anchorToPrimary(ctx context.Context, tx pgx.Tx, reportID int64)
 type incidentDetail struct {
 	Incident incidents.Incident        `json:"incident"`
 	Timeline []incidents.TimelineEntry `json:"timeline"`
+	Alerts   []incidents.Alert         `json:"alerts"`
 	Group    *incidents.Group          `json:"group"`
 }
 
