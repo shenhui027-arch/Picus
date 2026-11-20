@@ -100,6 +100,7 @@ func buildDialects(root string) (func(), error) {
 			builtin[series.Name] = true
 		}
 	}
+	var warnings catalog.Errors
 	if root != "" {
 		items, err := catalog.LoadSite[Dialect](root, dialectSiteDir)
 		if err != nil {
@@ -113,6 +114,14 @@ func buildDialects(root string) (func(), error) {
 			func(d dialectDocument) string { return d.value.Dialect },
 			func(current, addition dialectDocument, exists bool, _ int) (dialectDocument, error) {
 				if !exists {
+					if addition.value.Object == ObjectHost {
+						if addition.value.Scrape == nil {
+							warnings.Add(catalog.Warn(addition.origin.problem("scrape", "新增的主机口径没有配置 scrape 和 use: rca 的查询，不参与 RCA 主机资源分析")))
+						}
+						if addition.value.Inventory == nil {
+							warnings.Add(catalog.Warn(addition.origin.problem("inventory", "新增的主机口径没有配置 inventory，不参与设备绑定，设备页不会用它出面板")))
+						}
+					}
 					return addition, nil
 				}
 				return mergeDialect(current, addition)
@@ -126,7 +135,7 @@ func buildDialects(root string) (func(), error) {
 		return nil, err
 	}
 	directory.builtin = builtin
-	return func() { activeDialects.Store(directory) }, nil
+	return func() { activeDialects.Store(directory) }, warnings.Err()
 }
 
 func mergeDialect(current, patch dialectDocument) (dialectDocument, error) {

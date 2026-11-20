@@ -112,8 +112,7 @@ func (dir *dialectCatalog) validate(doc dialectDocument, testPrefixes map[string
 			add(path, err.Error())
 			return nil
 		}
-		normalized := strings.NewReplacer(`$sel`, `a=""`, `$__rate_interval`, "1m").Replace(query)
-		expr, err := parser.ParseExpr(normalized)
+		expr, err := parser.ParseExpr(promQLPlaceholders.Replace(query))
 		if err != nil {
 			add(path, err.Error())
 			return nil

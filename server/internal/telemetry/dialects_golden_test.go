@@ -118,7 +118,7 @@ func (s probeScenario) server(log *requestLog) *httptest.Server {
 					items = append(items, `{"metric":{"__name__":"`+name+`"},"value":[1,"1"]}`)
 				}
 				_, _ = io.WriteString(w, vectorBody("["+strings.Join(items, ",")+"]"))
-			case query == "node_uname_info":
+			case strings.HasSuffix(query, "node_uname_info") && !strings.Contains(query, "("): // with or without a site prefix
 				_, _ = io.WriteString(w, vectorBody(s.uname))
 			default:
 				for metric, result := range s.targets {
@@ -314,6 +314,32 @@ func goldenProbeScenarios() []probeScenario {
 			present: concat(goldenKSMSeries, goldenProcessSeries[:2]),
 			labels:  labelsFor(goldenKSMSeries, []string{"container", "namespace", "pod"}, nil),
 		},
+		{
+			// cluster is on the kube-state-metrics series only; cAdvisor's usage series lack it.
+			name: "pods_cluster_partial",
+			present: concat([]string{"container_cpu_usage_seconds_total", "container_memory_working_set_bytes",
+				"container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_periods_total"}, goldenKSMSeries),
+			labels: labelsFor([]string{"container_cpu_usage_seconds_total", "container_memory_working_set_bytes",
+				"container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_periods_total"},
+				[]string{"container", "id", "image", "instance", "namespace", "pod"},
+				labelsFor(goldenKSMSeries, []string{"cluster", "container", "namespace", "node", "pod", "resource"}, nil)),
+			targets: map[string]string{
+				"container_cpu_usage_seconds_total": `[{"metric":{"instance":"10.0.0.20:10250"},"value":[1,"4"]}]`,
+			},
+			devices: goldenDevices,
+		},
+		{
+			// node_exporter and OTel together, node_exporter without any host label candidate.
+			name: "node_otel_no_host_label",
+			present: concat([]string{"node_uname_info", "node_cpu_seconds_total", "node_memory_MemAvailable_bytes",
+				"node_memory_MemTotal_bytes"}, goldenOtelSeries[:2]),
+			labels: labelsFor(goldenOtelSeries[:2], []string{"host_name", "state"},
+				labelsFor([]string{"node_uname_info", "node_cpu_seconds_total", "node_memory_MemAvailable_bytes",
+					"node_memory_MemTotal_bytes"}, []string{"cpu", "job", "mode"}, nil)),
+			uname:     `[{"metric":{"__name__":"node_uname_info","nodename":"web-1"},"value":[1,"1"]}]`,
+			hostNames: []string{"cache", "web-1"},
+			devices:   goldenDevices,
+		},
 		{name: "count_fails", failCount: true, devices: goldenDevices},
 		{name: "empty"},
 	}
@@ -433,4 +459,81 @@ func TestGoldenRCAQueries(t *testing.T) {
 			checkGolden(t, "rca_"+c.name, map[string]any{"requests": log.sorted(), "missing": body.Missing, "budget": body.Budget})
 		})
 	}
+}
+
+// Golden snapshot of a site catalog layered on the built-in one: node_exporter under a site prefix
+// next to unprefixed OTel, and a site query for a cAdvisor panel. Probe requests, panels, and the
+// RCA metrics route's requests.
+func TestGoldenSiteDialects(t *testing.T) {
+	root := dialectSite(t, map[string]string{"10-site.yaml": `- dialect: node_exporter
+  metric_prefix: site_
+- dialect: cadvisor
+  capabilities:
+    - id: cpu
+      query: 'topk(20, sum by ($by) (rate(container_cpu_usage_seconds_total{$container_matchers,$sel}[$__rate_interval])))'
+`})
+	builtin := activeDialects.Load()
+	activate, err := buildDialects(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { activeDialects.Store(builtin) })
+	activate()
+
+	nodeSeries := []string{"node_uname_info", "node_cpu_seconds_total", "node_load1", "node_memory_MemAvailable_bytes",
+		"node_memory_MemTotal_bytes", "node_filesystem_avail_bytes", "node_filesystem_size_bytes", "node_systemd_unit_state"}
+	var present []string
+	labels := map[string][]string{}
+	for _, name := range nodeSeries {
+		present = append(present, "site_"+name)
+		labels["site_"+name] = []string{"instance", "job", "mode"}
+	}
+	labels["site_node_systemd_unit_state"] = []string{"instance", "name", "state"}
+	present = append(present, goldenOtelSeries[:2]...)
+	labelsFor(goldenOtelSeries[:2], []string{"host_name", "state"}, labels)
+	present = append(present, goldenCadvisorSeries[:5]...)
+	labelsFor(goldenCadvisorSeries[:5], []string{"id", "image", "instance", "name"}, labels)
+	s := probeScenario{
+		present: present, labels: labels, devices: goldenDevices, hostNames: []string{"web-1"},
+		uname: `[{"metric":{"__name__":"site_node_uname_info","nodename":"db","instance":"10.0.0.9:9100"},"value":[1,"1"]}]`,
+		targets: map[string]string{
+			"container_cpu_usage_seconds_total": `[{"metric":{"instance":"10.0.0.9:8080"},"value":[1,"3"]}]`,
+		},
+	}
+	log := &requestLog{}
+	prom := s.server(log)
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	m.UseDevices(s.devices)
+	caps := m.RefreshCapabilities(t.Context())
+	panels := map[string]panelSet{}
+	for _, object := range []string{ObjectHost, ObjectContainer, ObjectPod, ObjectProcess} {
+		panels[object] = panelsFor(object, caps)
+	}
+
+	const start, end = 1790003300, 1790003600
+	var values []string
+	for i := 0; i < 20; i++ {
+		at := start - 600 + i*15
+		values = append(values, fmt.Sprintf(`[%d,"%d"]`, at, at))
+	}
+	rcaLog := &requestLog{}
+	rcaProm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rcaLog.add(r)
+		w.Header().Set("Content-Type", "application/json")
+		result := ""
+		if strings.Contains(r.Form.Get("query"), "timestamp(site_node_cpu_seconds_total") {
+			result = `{"metric":{"instance":"10.0.0.9:9100"},"values":[` + strings.Join(values, ",") + `]}`
+		}
+		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"matrix","result":[`+result+`]}}`)
+	}))
+	defer rcaProm.Close()
+	rec := call(newModule(rcaProm.URL, closedServerURL(), closedServerURL()).rcaAnomalies,
+		fmt.Sprintf("/api/v1/telemetry/rca/anomalies?service=checkout-web&start=%d&end=%d", start, end))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	checkGolden(t, "site_prefix_with_builtin", map[string]any{
+		"capabilities": caps, "requests": log.sorted(), "panels": panels, "rca_requests": rcaLog.sorted(),
+	})
 }

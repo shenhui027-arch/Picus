@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,12 +40,14 @@ func substitute(template string, tokens *regexp.Regexp, resolve func(string) (st
 
 func renderDialectQuery(d *Dialect, template string, mode queryMode, labels map[string]string, by, window string) (string, error) {
 	return substitute(template, dialectToken, func(token string) (string, error) {
-		name := token[1:]
-		switch name {
-		case "sel", "__rate_interval":
+		if _, ok := panelPlaceholders[token]; ok {
 			if mode == panelQuery {
 				return token, nil
 			}
+			return "", fmt.Errorf("此处不能使用占位符 %s", token)
+		}
+		name := token[1:]
+		switch name {
 		case "window":
 			if mode == rcaQuery {
 				return window, nil
@@ -136,7 +139,11 @@ func (d *dialectCatalog) renderCapability(owner *Dialect, c Capability, labels m
 		}
 	}
 	for _, role := range c.GroupByIfRole {
-		if label := labels[role]; label != "" {
+		label := labels[role]
+		if label != "" && !slices.ContainsFunc(c.Requires, func(name string) bool {
+			series := probed[d.metrics[name].actual]
+			return series.Present && !slices.Contains(series.Labels, label)
+		}) {
 			appendGroup(label)
 		}
 	}
@@ -148,8 +155,19 @@ func (d *dialectCatalog) renderCapability(owner *Dialect, c Capability, labels m
 	return query, legend, err
 }
 
-// With equal-length substitutes, the parser's byte offsets also address the original query.
-var promQLPlaceholders = strings.NewReplacer(`$sel`, `a=""`, `$__rate_interval`, `1y1w1d1h1m1s10ms`)
+// panelPlaceholders are left in panel queries for others to fill in: $sel by the console (withSelector in
+// web/src/pages/telemetry/links.ts), the intervals by the range query route (expandIntervals). Each has a
+// PromQL stand-in of the same length, so parser offsets in the stand-in text also address the original query.
+// A placeholder filled in anywhere else must be added here, or templates cannot use it.
+var panelPlaceholders = map[string]string{"$sel": `a=""`, "$__rate_interval": "1y1w1d1h1m1s10ms", "$__interval": "1y1w1d1h10s"}
+
+var promQLPlaceholders = func() *strings.Replacer {
+	pairs := make([]string, 0, 2*len(panelPlaceholders))
+	for _, token := range slices.Sorted(maps.Keys(panelPlaceholders)) {
+		pairs = append(pairs, token, panelPlaceholders[token])
+	}
+	return strings.NewReplacer(pairs...)
+}()
 
 func rewriteMetricPrefixes(query string, prefixes map[string]string) (string, error) {
 	if len(prefixes) == 0 {
