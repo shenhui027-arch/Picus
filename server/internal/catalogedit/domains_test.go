@@ -11,9 +11,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	_ "picus/internal/alertpolicy"
 	"picus/internal/auth"
 	"picus/internal/catalog"
-	_ "picus/internal/alertpolicy"
 	_ "picus/internal/hostrules"
 	"picus/internal/httpapi"
 	_ "picus/internal/incidents"
