@@ -2,6 +2,7 @@ package topology
 
 import (
 	"testing"
+	"time"
 
 	"picus/internal/topology/discover"
 )
@@ -86,5 +87,178 @@ func TestBuildFoldsJoinedPeers(t *testing.T) {
 	}
 	if got := g.impact(3); len(got) != 1 || got[0].id != 10 {
 		t.Errorf("impact of valkey = %+v, want ruoyi", got)
+	}
+}
+
+func TestTraceJoinsContainerPeer(t *testing.T) {
+	for _, test := range []struct {
+		name, address string
+		duplicate     bool
+		sameHost      bool
+		caller        bool
+		want          int64
+	}{
+		{name: "unique container", address: "valkey-cart", want: 3},
+		{name: "caller host", address: "VALKEY-CART", duplicate: true, caller: true, want: 3},
+		{name: "caller network", address: "valkey-cart", duplicate: true, sameHost: true, caller: true, want: 3},
+		{name: "ambiguous without caller", address: "valkey-cart", duplicate: true},
+		{name: "unaddressed peer", want: 3},
+		{name: "cluster name retains its scope", address: "valkey-cart.shop.svc.cluster.local"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture()
+			f.node(1, "host", "host-a", 0)
+			addInstance := func(host, container, instance int64, key, name, network string) {
+				f.node(container, "container", name, host)
+				f.snap.nodes[len(f.snap.nodes)-1].Key = key
+				f.attr(container, discover.AttrNetworks, []any{
+					map[string]any{"name": network, "aliases": []any{"valkey-cart"}},
+				})
+				f.node(instance, "middleware", "valkey@"+name+":6379", host)
+				f.snap.nodes[len(f.snap.nodes)-1].Key = "tcp/6379/" + key
+				f.attr(instance, discover.AttrSubtype, "valkey")
+				f.attr(instance, discover.AttrContainerID, key)
+				f.attr(instance, discover.AttrContainerPorts, []any{float64(6379)})
+			}
+			addInstance(1, 2, 3, "cache-a", "valkey-cart", "shop")
+			switch {
+			case test.sameHost:
+				addInstance(1, 5, 6, "cache-b", "cache-container", "other")
+			case test.duplicate:
+				f.node(4, "host", "host-b", 0)
+				addInstance(4, 5, 6, "cache-b", "cache-container", "shop")
+			}
+			f.node(7, "middleware", "valkey-cart", 0)
+			f.snap.nodes[len(f.snap.nodes)-1].Sources[0].Source = "traces"
+			f.attr(7, discover.AttrSubtype, "redis")
+			f.attr(7, discover.AttrPeerUnaddressed, test.address == "")
+			if test.address != "" {
+				f.attr(7, discover.AttrPeerEndpoints, []any{map[string]any{"address": test.address, "port": float64(6379)}})
+			}
+			f.node(8, "service", "cart", 0)
+			f.edge(20, 8, 7, relationDependsOn, nil, 0)
+			if test.caller {
+				f.node(9, "container", "cart", 1)
+				f.attr(9, discover.AttrNetworks, []any{map[string]any{"name": "shop"}})
+				f.edge(21, 8, 9, relationRunsOn, map[string]any{"via": "otel"}, 0)
+			}
+			if got := traceJoins(f.snap, staleAfter)[7]; got.into != test.want || got.proxy {
+				t.Fatalf("join = %+v, want instance %d", got, test.want)
+			}
+		})
+	}
+}
+
+func TestStaleTracePeersFollowVIP(t *testing.T) {
+	f := joinFixture()
+	f.snap.aliases[1].Value = "192.168.10.100"
+	for _, peer := range []struct {
+		id      int64
+		subtype string
+		port    int
+	}{{4, "redis", 6380}, {6, "mysql", 3307}} {
+		if peer.id == 6 {
+			f.node(6, "middleware", "192.168.10.100", 0)
+			f.edge(22, 10, 6, relationDependsOn, map[string]any{"via": "trace"}, 20*time.Minute)
+		}
+		for i := range f.snap.nodes {
+			n := &f.snap.nodes[i]
+			if n.ID == peer.id {
+				n.Name = "192.168.10.100"
+				n.Sources = []sourceSeen{{Source: "traces", LastSeen: testNow.Add(-20 * time.Minute)}}
+			}
+		}
+		f.attr(peer.id, discover.AttrSubtype, peer.subtype)
+		f.attr(peer.id, discover.AttrPeerUnaddressed, false)
+		f.attr(peer.id, discover.AttrPeerEndpoints, []any{map[string]any{"address": "192.168.10.100", "port": float64(peer.port)}})
+	}
+	f.node(7, "host", "hostB", 0)
+	f.attr(7, "listeners", f.snap.nodes[0].Attrs["listeners"])
+	f.node(8, "middleware", "haproxy@hostB:3307", 7)
+	f.snap.nodes[len(f.snap.nodes)-1].Key = "tcp/3307"
+	f.attr(8, discover.AttrSubtype, "haproxy")
+	f.attr(8, discover.AttrListenPorts, []any{float64(3307), float64(6380)})
+
+	for _, owner := range []struct{ host, proxy int64 }{{1, 2}, {7, 8}} {
+		f.snap.aliases[1].NodeID = owner.host
+		g := build(f.snap, staleAfter, true, true)
+		for _, peer := range []int64{4, 6} {
+			if j := g.joins[peer]; j.into != owner.proxy || !j.proxy || g.nodes[peer] != nil {
+				t.Fatalf("VIP owner %d: peer %d joined to %+v, want hidden and routed via %d", owner.host, peer, j, owner.proxy)
+			}
+		}
+		found := false
+		for _, e := range g.adj[10] {
+			if e.From == 10 && e.To == owner.proxy && e.Relation == relationDependsOn {
+				found = len(e.Sources) == 2 && e.Sources[0].Via == "proxy" && e.Sources[1].Via == "proxy"
+			}
+		}
+		if !found {
+			t.Fatalf("VIP owner %d: missing dependency via proxy %d", owner.host, owner.proxy)
+		}
+	}
+}
+
+func TestContainerEntryProcessJoinsService(t *testing.T) {
+	for _, test := range []struct {
+		name, subtype, via string
+		placements         int
+		age                time.Duration
+		want               bool
+	}{
+		{name: "sole service", subtype: "envoy", via: "otel", placements: 1, want: true},
+		{name: "name placement", subtype: "nginx", via: "container_name", placements: 1, want: true},
+		{name: "two services", subtype: "envoy", via: "declared", placements: 2},
+		{name: "stale placement", subtype: "envoy", via: "trace", placements: 1, age: time.Hour},
+		{name: "database", subtype: "mysql", via: "otel", placements: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture()
+			f.node(1, "host", "edge-host", 0)
+			f.node(2, "container", "frontend-proxy", 1)
+			f.snap.nodes[1].Key = "proxy-container"
+			f.node(3, "middleware", test.subtype+"@edge-host:8080", 1)
+			f.snap.nodes[2].Key = "tcp/8080"
+			f.attr(3, discover.AttrContainerID, "proxy-container")
+			f.attr(3, discover.AttrContainerPorts, []any{float64(8080)})
+			f.attr(3, discover.AttrSubtype, test.subtype)
+			f.node(4, "service", "frontend-proxy", 0)
+			f.node(5, "service", "other", 0)
+			f.node(6, "middleware", "frontend-proxy", 0)
+			f.attr(6, discover.AttrSubtype, test.subtype)
+			f.attr(6, discover.AttrPeerUnaddressed, false)
+			f.attr(6, discover.AttrPeerEndpoints, []any{map[string]any{"address": "frontend-proxy", "port": float64(8080)}})
+			f.edge(20, 4, 2, relationRunsOn, map[string]any{"via": test.via}, test.age)
+			if test.placements == 2 {
+				f.edge(21, 5, 2, relationRunsOn, map[string]any{"via": "otel"}, 0)
+			}
+			f.edge(22, 3, 2, relationRunsOn, map[string]any{"via": "listen"}, 0)
+			f.edge(23, 3, 5, relationTalksTo, map[string]any{"via": "tcp"}, 0)
+
+			g := build(f.snap, staleAfter, true, true)
+			if !test.want {
+				if g.nodes[3] == nil || g.joins[6].into != 3 {
+					t.Fatalf("instance disappeared or peer was not joined to the instance: %v", g.joins)
+				}
+				return
+			}
+			if g.nodes[3] != nil || g.nodes[6] != nil || g.nodes[4].row.Name != "frontend-proxy" {
+				t.Fatalf("wrong surviving nodes: %v", g.order)
+			}
+			if join := g.joins[6]; join.into != 4 || !join.service {
+				t.Fatalf("trace peer join = %+v, want final service", join)
+			}
+			found := false
+			for _, e := range g.adj[4] {
+				found = found || e.From == 4 && e.To == 5 && e.Relation == relationTalksTo
+			}
+			if !found {
+				t.Fatal("the instance's outgoing connection did not move to the service")
+			}
+			a := newAssets(g, nil, nil, statusData{})
+			if _, ok := a.MiddlewareByID(3); ok || len(a.Middleware()) != 0 {
+				t.Fatal("the absorbed instance is still exposed as middleware")
+			}
+		})
 	}
 }

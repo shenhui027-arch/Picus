@@ -103,9 +103,15 @@ type graph struct {
 // graph of every container of every host shows nothing else. With fold, interfaces disappear into their owners: an edge ending at
 // an interface ends at the owner instead and carries the port name, and the interface's
 // belongs_to edge goes away. A trace-only middleware peer goes into the Edge-found instance it
-// matches uniquely (see tracejoin.go).
+// matches uniquely, and a container entry process can go into its service (see tracejoin.go).
 func build(snap snapshot, staleAfter func(source string) time.Duration, fold, containers bool) *graph {
-	joins := traceJoins(snap, staleAfter)
+	joins := containerJoins(snap, staleAfter)
+	for id, join := range traceJoins(snap, staleAfter) {
+		if service, ok := joins[join.into]; ok {
+			join.into, join.service = service.into, true
+		}
+		joins[id] = join
+	}
 	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{},
 		joins: joins, joinedRows: map[int64][]*nodeRow{}}
 	isStale := func(source string, at time.Time) bool {
@@ -114,7 +120,9 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 	for i := range snap.nodes {
 		row := &snap.nodes[i]
 		if join, ok := joins[row.ID]; ok {
-			g.joinedRows[join.into] = append(g.joinedRows[join.into], row)
+			if !join.service {
+				g.joinedRows[join.into] = append(g.joinedRows[join.into], row)
+			}
 			continue
 		}
 		n := &gnode{row: row, sources: []string{}, stale: !row.Manual}

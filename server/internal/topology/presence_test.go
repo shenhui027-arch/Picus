@@ -360,3 +360,34 @@ func TestKeptOfflineSurvivesUnknownAndPruning(t *testing.T) {
 		t.Error("the keep outlived the node being seen again")
 	}
 }
+
+func TestServicePresenceFollowsContainerInstances(t *testing.T) {
+	f := stateFixture()
+	f.snap.nodes[1].Name = "product-catalog"
+	f.node(7, "host", "edge-host", 0)
+	f.attr(7, discover.AttrDeviceID, float64(7))
+	f.node(8, "container", "product-catalog", 7)
+	f.attr(8, discover.AttrContainerState, "exited")
+	f.edge(20, 2, 8, relationRunsOn, map[string]any{"via": "container_name"}, 0)
+
+	check := func(status, wantState, wantReason string) {
+		t.Helper()
+		g := build(f.snap, staleAfter, true, true)
+		h := newSourceHealth(f.snap, staleAfter, map[int64]devices.Device{7: {ID: 7, Status: status}})
+		g.present(f.snap, h)
+		p := g.nodes[2].presence
+		if p.State != wantState || p.Reason != wantReason || len(p.Sources) != 1 || p.Sources[0] != "traces" {
+			t.Fatalf("presence = %+v, want %s (%s) with traces source", p, wantState, wantReason)
+		}
+	}
+	check("online", presenceDisconnected, "")
+	f.snap.acks = map[string]*time.Time{nodeObject(2): &testNow}
+	f.snap.states = map[string]presenceRow{nodeObject(2): {State: presenceKnownOffline, Since: testNow.Add(-time.Minute)}}
+	check("online", presenceKnownOffline, "")
+	f.snap.acks = nil
+	f.node(9, "container", "product-catalog-replica", 7)
+	f.attr(9, discover.AttrContainerState, "running")
+	f.edge(21, 2, 9, relationRunsOn, map[string]any{"via": "otel"}, 0)
+	check("online", presenceOnline, "")
+	check("offline", presenceUnknown, unknownEdgeOffline)
+}

@@ -93,8 +93,8 @@ func TestTracedInstanceJoin(t *testing.T) {
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "many addresses of the host, one node each", calls: manyAddresses,
 			want: joinedN(21, "orders")},
-		{name: "a traced node not seen lately", staleTraced: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
-			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "a traced node not seen lately still joins a current listener", staleTraced: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: joined("orders")},
 		{name: "a listener bound to loopback only", bound: "127.0.0.1", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 	} {

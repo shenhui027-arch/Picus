@@ -168,7 +168,9 @@ func newAssets(g *graph, aliases []aliasRow, check func(string, int) (string, st
 	}
 	a.absorbed = make(map[int64]int64, len(g.joins))
 	for id, join := range g.joins {
-		a.absorbed[id] = join.into
+		if !join.service {
+			a.absorbed[id] = join.into
+		}
 	}
 	a.joined = make(map[int64][]int64, len(g.joinedRows))
 	for id, rows := range g.joinedRows {

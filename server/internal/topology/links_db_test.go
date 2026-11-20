@@ -7,6 +7,7 @@ import (
 
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
+	"picus/internal/topology/discover"
 )
 
 // One round: the replica's connection to the primary becomes an instance link, and the links do
@@ -57,5 +58,52 @@ func TestRoundLinksInstancesAcrossEdges(t *testing.T) {
 	}
 	if online == 0 {
 		t.Fatalf("no online edge in %+v", g.Edges)
+	}
+}
+
+func TestRunEdgesRefreshesNamePlacementAndRemovesLegacyDaemons(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.devices.list = []devices.Device{{ID: 1, Name: "host-a", Status: "online"}}
+	e.devices.call = func(context.Context, int64, string, any) (json.RawMessage, error) {
+		return json.Marshal(edgeproto.HostObservation{
+			Containers: []edgeproto.Container{{ID: "image-ct", Name: "image-provider", State: "exited"}},
+			Listeners: []edgeproto.Listener{
+				{Protocol: "tcp", Port: 2375, Process: "dockerd", Service: &edgeproto.ServiceIdentity{Name: "dockerd"}},
+			},
+		})
+	}
+
+	svc := svcNode("image", "image-provider")
+	e.apply(obs(discover.SourceTraces, []discover.Node{svc}))
+	daemon := svcNode("daemon", "dockerd")
+	application := svcNode("app", "web")
+	host := managed("host", 1, "host-a")
+	daemonPlacement := edge("daemon", "host", discover.RunsOn)
+	daemonPlacement.Detail = map[string]any{"via": "otel", "process": "dockerd"}
+	appPlacement := edge("app", "host", discover.RunsOn)
+	appPlacement.Detail = map[string]any{"via": "otel", "process": "web"}
+	legacy := e.apply(obs(discover.SourceEdge, []discover.Node{daemon, application, host}, daemonPlacement, appPlacement))
+
+	e.mod.runEdges(ctx)
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'edge' AND detail->>'reporter' = 'placement'
+		AND relation = 'runs_on' AND detail->>'via' IN ('container_name', 'container')`); n != 2 {
+		t.Fatalf("fallback edges = %d, want the container and host", n)
+	}
+	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '1 day' WHERE detail->>'reporter' = 'placement'`)
+	e.mod.runEdges(ctx)
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE detail->>'reporter' = 'placement'
+		AND last_seen_at > now() - interval '1 minute'`); n != 2 {
+		t.Fatalf("refreshed fallback edges = %d, want 2", n)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, legacy.ids["daemon"]); n != 0 {
+		t.Fatal("legacy infrastructure service is still present")
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, legacy.ids["app"]); n != 1 {
+		t.Fatal("application service was removed with the infrastructure service")
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE actor = 'system' AND action = 'topology.node.delete'
+		AND target = 'topology_node/' || $1::bigint || ' service dockerd'`, legacy.ids["daemon"]); n != 1 {
+		t.Fatalf("legacy cleanup audits = %d, want exactly one", n)
 	}
 }

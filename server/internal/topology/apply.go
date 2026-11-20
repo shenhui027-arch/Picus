@@ -208,12 +208,22 @@ func (a *applier) run(ctx context.Context) error {
 		traffics = append(traffics, e.Traffic)
 	}
 	if len(fromIDs) > 0 {
+		// A hit after an endpoint goes down can come from an overlapping trace window or a
+		// failed retry. When the endpoint returns, presence can go pending and the next traffic
+		// observation can advance the timestamp again.
 		if _, err := a.tx.Exec(ctx,
 			`INSERT INTO topology_edges (from_id, to_id, relation, source, detail, last_traffic_at)
 			 SELECT t.from_id, t.to_id, t.relation, $6, t.detail::jsonb, CASE WHEN t.traffic THEN now() END
 			   FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::bool[]) AS t(from_id, to_id, relation, detail, traffic)
 			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET detail = EXCLUDED.detail, last_seen_at = now(),
-			     last_traffic_at = CASE WHEN EXCLUDED.last_traffic_at IS NOT NULL THEN EXCLUDED.last_traffic_at ELSE topology_edges.last_traffic_at END`,
+			     last_traffic_at = CASE
+			         WHEN EXCLUDED.last_traffic_at IS NOT NULL AND NOT EXISTS (
+			             SELECT 1 FROM topology_presence p WHERE p.state = 'disconnected'
+			               AND p.object = 'edge:' ||
+			                   CASE WHEN EXCLUDED.relation = 'connects' THEN least(EXCLUDED.from_id, EXCLUDED.to_id) ELSE EXCLUDED.from_id END || ':' ||
+			                   CASE WHEN EXCLUDED.relation = 'connects' THEN greatest(EXCLUDED.from_id, EXCLUDED.to_id) ELSE EXCLUDED.to_id END || ':' ||
+			                   EXCLUDED.relation)
+			         THEN EXCLUDED.last_traffic_at ELSE topology_edges.last_traffic_at END`,
 			fromIDs, toIDs, relations, details, traffics, source); err != nil {
 			return fmt.Errorf("upsert edges: %w", err)
 		}

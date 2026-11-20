@@ -10,35 +10,38 @@ import (
 	"picus/internal/topology/discover"
 )
 
-// traceJoin is the Edge-found instance a middleware node known only from traces is part of.
+// A traceJoin redirects a middleware node to the instance or service that represents it.
 type traceJoin struct {
-	into  int64 // the instance
-	proxy bool  // the instance is a proxy in front of the peer (via=proxy), not the peer itself
+	into    int64
+	proxy   bool // The peer was reached through a proxy.
+	service bool // The surviving node is a service.
 }
 
 // proxySubtypes are the middleware that pass calls on to others: a call to one of their ports is a call through them.
 var proxySubtypes = []string{"haproxy", "nginx", "envoy", "traefik", "pgbouncer"}
 
-// traceJoins matches a fresh trace-only middleware peer to a unique fresh listener on a host.
-// All of the peer's endpoints must identify the same host and port. A listener of the peer's
-// family takes precedence. When that family is absent, a unique reachable proxy can stand in.
+// freshEdge requires a recent Edge sighting because other sources can retain an old instance.
+func freshEdge(n *nodeRow, cutoff time.Time) bool {
+	return slices.ContainsFunc(n.Sources, func(s sourceSeen) bool {
+		return s.Source == string(discover.SourceEdge) && !s.LastSeen.Before(cutoff)
+	})
+}
+
+// traceJoins resolves trace-only peers from their recorded endpoints and current Edge evidence.
+// A host address must resolve uniquely and have a fresh, reachable listener. The peer's own
+// staleness does not change the address it called, and a VIP follows its current alias owner.
+// Single-label peers can instead match a fresh container and an instance of the same family.
 func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map[int64]traceJoin {
-	fresh := func(n *nodeRow) bool {
-		if n.Manual {
-			return true
-		}
-		for _, s := range n.Sources {
-			if s.Source == string(discover.SourceManual) || !s.LastSeen.Before(snap.now.Add(-staleAfter(s.Source))) {
-				return true
-			}
-		}
-		return false
-	}
+	cutoff := snap.now.Add(-staleAfter(string(discover.SourceEdge)))
 	hosts := map[int64]*nodeRow{}
+	services := map[int64]bool{}
 	for i := range snap.nodes {
 		n := &snap.nodes[i]
-		if n.Kind == string(discover.KindHost) {
+		switch discover.Kind(n.Kind) {
+		case discover.KindHost:
 			hosts[n.ID] = n
+		case discover.KindService:
+			services[n.ID] = true
 		}
 	}
 	type alias struct{ kind, value string }
@@ -57,9 +60,41 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 		port int
 	}
 	listening := map[socket][]*nodeRow{}
+	type containerKey struct {
+		host int64
+		key  string
+	}
+	instances := map[containerKey][]*nodeRow{}
+	containers := map[int64]*nodeRow{}
+	byName := map[string][]*nodeRow{}
+	networks := map[int64][]string{}
 	for i := range snap.nodes {
 		n := &snap.nodes[i]
-		if n.Kind != string(discover.KindMiddleware) || hosts[n.OwnerID] == nil || !fresh(n) {
+		if hosts[n.OwnerID] == nil {
+			continue
+		}
+		fresh := freshEdge(n, cutoff)
+		switch discover.Kind(n.Kind) {
+		case discover.KindContainer:
+			aliases, names := containerNetworkNames(n.Attrs)
+			containers[n.ID], networks[n.ID] = n, names
+			if fresh {
+				aliases = append(aliases, strings.ToLower(n.Name))
+				slices.Sort(aliases)
+				for _, name := range slices.Compact(aliases) {
+					byName[name] = append(byName[name], n)
+				}
+			}
+			continue
+		case discover.KindMiddleware:
+			if !fresh {
+				continue
+			}
+			if id, _ := n.Attrs[discover.AttrContainerID].(string); id != "" {
+				key := containerKey{n.OwnerID, id}
+				instances[key] = append(instances[key], n)
+			}
+		default:
 			continue
 		}
 		protocol, raw, _ := strings.Cut(n.Key, "/")
@@ -83,16 +118,79 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 		}
 	}
 
+	callers := map[int64][]int64{}
+	placements := map[int64][]*nodeRow{}
+	for _, edge := range snap.edges {
+		if !services[edge.From] {
+			continue
+		}
+		switch edge.Relation {
+		case relationCalls, relationDependsOn:
+			callers[edge.To] = append(callers[edge.To], edge.From)
+		case relationRunsOn:
+			if ct := containers[edge.To]; ct != nil {
+				placements[edge.From] = append(placements[edge.From], ct)
+			}
+		}
+	}
+
 	joins := map[int64]traceJoin{}
 	for i := range snap.nodes {
 		n := &snap.nodes[i]
-		// A stale peer's last reported endpoints no longer say where it is.
-		if n.Kind != string(discover.KindMiddleware) || n.OwnerID != 0 || n.Attrs[discover.AttrPeerUnaddressed] != false || !fresh(n) {
+		unaddressed, traced := n.Attrs[discover.AttrPeerUnaddressed].(bool)
+		if n.Kind != string(discover.KindMiddleware) || n.OwnerID != 0 || !traced {
+			continue
+		}
+		subtype, _ := n.Attrs[discover.AttrSubtype].(string)
+		family := discover.SubtypeFamily(subtype)
+		endpoints := peerEndpoints(n.Attrs)
+		if unaddressed {
+			endpoints = []PeerEndpoint{{Address: n.Name}}
+		}
+		if len(endpoints) == 1 {
+			endpoint := endpoints[0]
+			if name := containerPeerName(endpoint.Address); name != "" {
+				matches := map[int64]*nodeRow{}
+				for _, ct := range byName[name] {
+					for _, candidate := range instances[containerKey{ct.OwnerID, ct.Key}] {
+						subtype, _ := candidate.Attrs[discover.AttrSubtype].(string)
+						if discover.SubtypeFamily(subtype) == family &&
+							(endpoint.Port <= 0 || instanceHasPort(candidate, endpoint.Port)) {
+							matches[candidate.ID] = ct
+						}
+					}
+				}
+				if len(matches) > 1 {
+					// Container names and network names can repeat on other hosts.
+					callerNetworks := map[int64][]string{}
+					for _, service := range callers[n.ID] {
+						for _, ct := range placements[service] {
+							callerNetworks[ct.OwnerID] = append(callerNetworks[ct.OwnerID], networks[ct.ID]...)
+						}
+					}
+					for id, ct := range matches {
+						names, sameHost := callerNetworks[ct.OwnerID]
+						if !sameHost || len(names) > 0 && !slices.ContainsFunc(networks[ct.ID], func(name string) bool {
+							return slices.Contains(names, name)
+						}) {
+							delete(matches, id)
+						}
+					}
+				}
+				if len(matches) == 1 {
+					for id := range matches {
+						joins[n.ID] = traceJoin{into: id}
+					}
+				}
+				continue
+			}
+		}
+		if unaddressed {
 			continue
 		}
 		var target socket
 		var peers []netip.Addr // the IPs called; a name says nothing about which address it reached
-		for _, endpoint := range peerEndpoints(n.Attrs) {
+		for _, endpoint := range endpoints {
 			kind, address, ok := peerAlias(endpoint.Address)
 			hostIDs := hostsBy[alias{kind, address}]
 			if !ok || endpoint.Port <= 0 || len(hostIDs) != 1 {
@@ -112,8 +210,6 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 		if target == (socket{}) {
 			continue
 		}
-		subtype, _ := n.Attrs[discover.AttrSubtype].(string)
-		family := discover.SubtypeFamily(subtype)
 		var matches, proxies []int64
 		hasFamily := false
 		for _, candidate := range listening[target] {
@@ -138,6 +234,96 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 		}
 	}
 	return joins
+}
+
+// containerJoins merges an entry process into the service placed on its container when that
+// placement is current and names exactly one service. Stateful middleware keeps its own identity.
+func containerJoins(snap snapshot, staleAfter func(source string) time.Duration) map[int64]traceJoin {
+	type containerKey struct {
+		host int64
+		key  string
+	}
+	containers := map[containerKey]int64{}
+	services := map[int64]bool{}
+	for _, n := range snap.nodes {
+		switch discover.Kind(n.Kind) {
+		case discover.KindContainer:
+			containers[containerKey{n.OwnerID, n.Key}] = n.ID
+		case discover.KindService:
+			services[n.ID] = true
+		}
+	}
+	placed := map[int64][]int64{}
+	for _, e := range snap.edges {
+		if e.Relation != relationRunsOn || !services[e.From] ||
+			e.Source != string(discover.SourceManual) && e.LastSeen.Before(snap.now.Add(-staleAfter(e.Source))) {
+			continue
+		}
+		switch e.Detail["via"] {
+		case "otel", "declared", "trace", "container_name":
+			if !slices.Contains(placed[e.To], e.From) {
+				placed[e.To] = append(placed[e.To], e.From)
+			}
+		}
+	}
+
+	joins := map[int64]traceJoin{}
+	cutoff := snap.now.Add(-staleAfter(string(discover.SourceEdge)))
+	for i := range snap.nodes {
+		n := &snap.nodes[i]
+		if n.Kind != string(discover.KindMiddleware) || n.OwnerID == 0 || !freshEdge(n, cutoff) {
+			continue
+		}
+		subtype, _ := n.Attrs[discover.AttrSubtype].(string)
+		container, _ := n.Attrs[discover.AttrContainerID].(string)
+		if container == "" || subtype != "apache" && !slices.Contains(proxySubtypes, subtype) {
+			continue
+		}
+		if matches := placed[containers[containerKey{n.OwnerID, container}]]; len(matches) == 1 {
+			joins[n.ID] = traceJoin{into: matches[0], service: true}
+		}
+	}
+	return joins
+}
+
+// containerPeerName accepts a whole single-label name. A cluster DNS label is scoped by its
+// namespace and suffix, so stripping either could send the call to a different container.
+func containerPeerName(address string) string {
+	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(address)), ".")
+	if name == "" || name == "localhost" || name == "localhost6" || strings.ContainsAny(name, ".:/[] \t\r\n") {
+		return ""
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return ""
+	}
+	return name
+}
+
+func containerNetworkNames(attrs map[string]any) (aliases, names []string) {
+	networks, _ := attrs[discover.AttrNetworks].([]any)
+	for _, item := range networks {
+		network, _ := item.(map[string]any)
+		if name, _ := network["name"].(string); name != "" {
+			names = append(names, name)
+		}
+		values, _ := network["aliases"].([]any)
+		for _, value := range values {
+			if alias, _ := value.(string); alias != "" {
+				aliases = append(aliases, alias)
+			}
+		}
+	}
+	return aliases, names
+}
+
+func instanceHasPort(n *nodeRow, port int) bool {
+	for _, key := range [...]string{discover.AttrContainerPorts, discover.AttrListenPorts} {
+		ports, _ := n.Attrs[key].([]any)
+		if slices.Contains(ports, any(float64(port))) {
+			return true
+		}
+	}
+	return false
 }
 
 // reachable checks whether the host reports a matching TCP middleware listener bound to

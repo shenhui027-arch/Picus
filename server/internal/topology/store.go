@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
+	"picus/internal/edgeproto"
 	"picus/internal/topology/discover"
 )
 
@@ -244,13 +246,131 @@ func (s *store) metricsHosts(ctx context.Context) ([]discover.MetricsHost, error
 		              WHERE a.node_id = n.id AND a.type IN ('ip', 'hostname') ORDER BY a.type, a.value),
 		       COALESCE(n.attrs->'listeners', '[]'::jsonb),
 		       COALESCE((SELECT jsonb_agg(jsonb_build_object('key', m.key, 'name', m.name,
-		              'subtype', m.attrs->>'subtype', 'ports', m.attrs->'listen_ports') ORDER BY m.id)
-		                   FROM topology_nodes m WHERE m.owner_id = n.id AND m.kind = 'middleware'), '[]'::jsonb)
+		              'subtype', m.attrs->>'subtype', 'ports', m.attrs->'listen_ports',
+		              'containerID', m.attrs->>'container_id', 'containerPorts', m.attrs->'container_ports',
+		              'inside', length(m.key) - length(replace(m.key, '/', '')) >= 2) ORDER BY m.id)
+		                   FROM topology_nodes m WHERE m.owner_id = n.id AND m.kind = 'middleware'), '[]'::jsonb),
+		       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', c.key, 'name', c.name,
+		              'attrs', jsonb_build_object('networks', c.attrs->'networks'), 'ports', c.attrs->'ports') ORDER BY c.id)
+		                   FROM topology_nodes c WHERE c.owner_id = n.id AND c.kind = 'container'), '[]'::jsonb),
+		       COALESCE((SELECT jsonb_object_agg(w.process, w.instances) FROM (
+		                     SELECT substring(p.key FROM 6) AS process, array_agg(DISTINCT m.key) AS instances
+		                       FROM topology_edges e
+		                       JOIN topology_nodes p ON p.id = e.from_id
+		                       JOIN topology_nodes m ON m.id = e.to_id
+		                      WHERE e.source = 'edge' AND e.relation IN ('monitors', 'talks_to')
+		                        AND p.owner_id = n.id AND p.kind = 'process' AND p.key LIKE 'proc/%'
+		                        AND m.owner_id = n.id AND m.kind = 'middleware'
+		                      GROUP BY p.key
+		                   ) w), '{}'::jsonb)
 		  FROM topology_nodes n WHERE n.kind = 'host' AND n.attrs ? 'device_id' ORDER BY n.id`)
 	if err != nil {
 		return nil, fmt.Errorf("load metrics hosts: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[discover.MetricsHost])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (discover.MetricsHost, error) {
+		var host discover.MetricsHost
+		var listeners []struct {
+			discover.MetricsListener
+			Protocol, Address string
+		}
+		var containers []struct {
+			ID, Name string
+			Attrs    map[string]any
+			Ports    []edgeproto.ContainerPort
+		}
+		if err := row.Scan(&host.DeviceID, &host.Name, &host.Aliases, &listeners, &host.Instances, &containers, &host.Watches); err != nil {
+			return host, err
+		}
+		published := make(map[string][]edgeproto.ContainerPort, len(containers))
+		for _, c := range containers {
+			aliases, networks := containerNetworkNames(c.Attrs)
+			host.Containers = append(host.Containers, discover.MetricsContainer{ID: c.ID, Name: c.Name, Aliases: aliases, Networks: networks})
+			published[c.ID] = c.Ports
+		}
+		for _, l := range listeners {
+			// A listener in host attrs reports the published port. Container-local targets use
+			// the port on the other side of that binding.
+			for _, binding := range published[l.Container] {
+				address := binding.HostIP
+				if address == "" {
+					address = "0.0.0.0"
+				}
+				if int(binding.HostPort) == l.Port && binding.Protocol == l.Protocol && address == l.Address {
+					l.ContainerPort = int(binding.ContainerPort)
+					break
+				}
+			}
+			host.Listeners = append(host.Listeners, l.MetricsListener)
+		}
+		return host, nil
+	})
+}
+
+// unplacedServices excludes both edges from the name fallback so a successful guess stays
+// eligible for re-evaluation. Other placement evidence takes precedence.
+func (s *store) unplacedServices(ctx context.Context) ([]discover.UnplacedService, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT n.name, COALESCE(n.attrs->>'namespace', ''), COALESCE(n.attrs->>'environment', '')
+		  FROM topology_nodes n
+		 WHERE n.kind = 'service'
+		   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces')
+		   AND NOT EXISTS (
+		       SELECT 1 FROM topology_edges e
+		        WHERE e.from_id = n.id AND e.relation = 'runs_on'
+		          AND e.detail->>'via' IS DISTINCT FROM 'container_name'
+		          AND NOT (e.source = 'edge' AND e.detail->>'via' IS NOT DISTINCT FROM 'container'
+		                   AND e.detail->>'reporter' IS NOT DISTINCT FROM $1::text))
+		 ORDER BY n.id`, discover.PlacementReporter)
+	if err != nil {
+		return nil, fmt.Errorf("load unplaced services: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[discover.UnplacedService])
+}
+
+// removeInfrastructureServices retires services once inferred from host daemons that inherited
+// telemetry identity. It checks placement and provenance under the same lock as discovery.
+func (s *store) removeInfrastructureServices(ctx context.Context) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT n.id, n.name, ARRAY(
+			       SELECT CASE WHEN e.detail->>'via' = 'otel' THEN COALESCE(e.detail->>'process', '') ELSE '' END
+			         FROM topology_edges e WHERE e.from_id = n.id AND e.relation = 'runs_on')
+			  FROM topology_nodes n
+			 WHERE n.kind = 'service' AND NOT n.manual
+			   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'edge')
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'edge')`)
+		if err != nil {
+			return err
+		}
+		type candidate struct {
+			id        int64
+			name      string
+			processes []string
+		}
+		candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
+			var c candidate
+			err := row.Scan(&c.id, &c.name, &c.processes)
+			return c, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, c := range candidates {
+			if len(c.processes) == 0 || slices.ContainsFunc(c.processes, func(process string) bool {
+				return !discover.InfrastructureProcess(process)
+			}) {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM topology_nodes WHERE id = $1`, c.id); err != nil {
+				return err
+			}
+			if err := auth.AuditIn(ctx, tx, "system", "topology.node.delete",
+				fmt.Sprintf("topology_node/%d service %s", c.id, c.name)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // createNode adds a node a person entered; it never goes stale.

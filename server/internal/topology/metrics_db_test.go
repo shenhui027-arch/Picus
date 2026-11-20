@@ -33,3 +33,35 @@ func TestMetricsSourceStoresReplication(t *testing.T) {
 		t.Fatalf("metrics runs = %d", n)
 	}
 }
+
+func TestMetricsSourceReadsContainerScrapeEvidence(t *testing.T) {
+	e := setup(t)
+	seen := edgeproto.HostObservation{
+		Containers: []edgeproto.Container{
+			{ID: "prom", Name: "prometheus", Networks: []edgeproto.ContainerNetwork{{Name: "metrics"}},
+				Ports: []edgeproto.ContainerPort{{Protocol: "tcp", HostPort: 19090, ContainerPort: 9090}}},
+			{ID: "graf", Name: "grafana-1", Networks: []edgeproto.ContainerNetwork{{Name: "metrics", Aliases: []string{"GRAFANA"}}}},
+		},
+		Listeners: []edgeproto.Listener{
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 9090, PID: 10, Process: "prometheus", Container: "prom"},
+		},
+	}
+	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 1, Name: "host-a",
+		Interfaces: []edgeproto.Interface{{Name: "eth0", MAC: "52:54:00:00:00:01", Addrs: []string{"10.0.0.1/24"}, Up: true}}},
+		seen, nil))
+	e.mod.prometheusAddr = "10.0.0.1:19090"
+	e.telemetry.targets = []telemetry.ScrapeTarget{
+		{Job: "grafana", ScrapeURL: "http://grafana:3000/metrics", Health: "up"},
+		{Job: "self", ScrapeURL: "http://localhost:9090/metrics", Health: "up"},
+	}
+	e.mod.runMetrics(context.Background())
+	if n := e.count(`SELECT count(*) FROM topology_edges e
+		JOIN topology_nodes a ON a.id = e.from_id JOIN topology_nodes b ON b.id = e.to_id
+		WHERE e.source = 'metrics' AND e.relation = 'monitors' AND e.detail->>'via' = 'scrape'
+		  AND a.key = 'tcp/19090' AND b.kind = 'container' AND b.key = 'graf'`); n != 1 {
+		t.Fatalf("container scrape edges = %d, want 1", n)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_runs WHERE source = 'metrics' AND ok AND notes = '[]'::jsonb`); n != 1 {
+		t.Fatal("the published Prometheus port was not mapped to its local self-scrape port")
+	}
+}

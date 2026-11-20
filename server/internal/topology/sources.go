@@ -643,6 +643,23 @@ func (m *Module) runEdges(ctx context.Context) {
 	wg.Wait()
 	if len(links) > 0 {
 		m.applyLinks(ctx, links)
+		services, err := m.store.unplacedServices(ctx)
+		if err != nil {
+			m.log.Warn("load topology services for container name placement", "error", err)
+		} else {
+			obs := discover.FromContainerNames(links, services)
+			if len(obs.Edges) > 0 {
+				if _, err := m.store.apply(ctx, obs); err != nil {
+					m.log.Warn("apply topology container name placement", "error", err)
+				}
+			}
+			for _, note := range obs.Notes {
+				m.log.Warn("topology container name placement", "code", note.Code, "params", note.Params)
+			}
+		}
+	}
+	if err := m.store.removeInfrastructureServices(ctx); err != nil && ctx.Err() == nil {
+		m.log.Warn("remove topology infrastructure services", "error", err)
 	}
 }
 

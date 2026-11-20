@@ -338,6 +338,20 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 				}
 			}
 		}
+		if n.kind() == string(discover.KindService) {
+			end := l.of(id)
+			if end.basis == basisContainer || end.basis == basisKube {
+				// Instance evidence decides whether the service can run, even while traces are fresh.
+				switch end.state {
+				case lifeDown:
+					p.State, p.Reason = presenceDisconnected, ""
+				case lifeUnknown:
+					p.State, p.Reason = presenceUnknown, end.reason
+				case lifeUp:
+					p.State, p.Reason = presenceOnline, ""
+				}
+			}
+		}
 		object := nodeObject(id)
 		if (p.State == presenceDisconnected || p.State == presenceUnknown) && acked(snap.acks, object, p.LastSeen) {
 			p.State = presenceKnownOffline

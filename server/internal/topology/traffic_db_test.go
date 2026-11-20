@@ -85,3 +85,33 @@ func TestTracesReadIncrementally(t *testing.T) {
 		t.Fatalf("window after restart = %v, want 1h", fake.windows)
 	}
 }
+
+func TestApplyFreezesTrafficWhileDisconnected(t *testing.T) {
+	e := setup(t)
+	nodes := []discover.Node{svcNode("a", "a"), svcNode("b", "b")}
+	busy := edge("a", "b", discover.Calls)
+	busy.Traffic = true
+	e.apply(obs(discover.SourceTraces, nodes, busy))
+	a, b := e.keyNode(discover.ServiceKey("", "", "a")), e.keyNode(discover.ServiceKey("", "", "b"))
+	object := edgeObject(a, b, relationCalls)
+	old := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	e.exec(`UPDATE topology_edges SET last_traffic_at = $1, last_seen_at = $1`, old)
+	e.exec(`INSERT INTO topology_presence (object, from_id, to_id, relation, state, since)
+		VALUES ($1, $2, $3, 'calls', 'disconnected', now())`, object, a, b)
+	e.apply(obs(discover.SourceTraces, nodes, busy))
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'traces'
+		AND last_traffic_at = $1 AND last_seen_at > $1`, old); n != 1 {
+		t.Fatalf("disconnected edge did not keep its last traffic while refreshing its sighting (%d)", n)
+	}
+
+	e.apply(obs(discover.SourceEdge, nodes, busy))
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'edge' AND last_traffic_at > $1`, old); n != 1 {
+		t.Fatalf("a newly inserted edge did not get a traffic timestamp (%d)", n)
+	}
+
+	e.exec(`UPDATE topology_presence SET state = 'pending' WHERE object = $1`, object)
+	e.apply(obs(discover.SourceTraces, nodes, busy))
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'traces' AND last_traffic_at > $1`, old); n != 1 {
+		t.Fatalf("pending edge did not advance its last traffic (%d)", n)
+	}
+}
