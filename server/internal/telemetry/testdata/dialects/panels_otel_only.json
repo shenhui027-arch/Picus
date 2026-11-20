@@ -1,0 +1,73 @@
+{
+  "container": {
+    "object": "container",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "host": {
+    "object": "host",
+    "schema": "otel_hostmetrics",
+    "host_label": "host_name",
+    "host_metric": "system_cpu_time_seconds_total",
+    "items": [
+      {
+        "id": "cpu",
+        "title": "CPU 使用率",
+        "query": "100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state=\"idle\",host_name!=\"\",service_name=\"\",$sel}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name!=\"\",service_name=\"\",$sel}[$__rate_interval])))",
+        "unit": "percent",
+        "legend": "{{host_name}}"
+      },
+      {
+        "id": "memory",
+        "title": "内存使用率",
+        "query": "100 * sum by (host_name) (system_memory_usage_bytes{state=\"used\",host_name!=\"\",service_name=\"\",$sel}) / sum by (host_name) (system_memory_usage_bytes{state=~\"used|free|buffered|cached\",host_name!=\"\",service_name=\"\",$sel})",
+        "unit": "percent",
+        "legend": "{{host_name}}"
+      },
+      {
+        "id": "load",
+        "title": "系统负载（1 分钟）",
+        "query": "system_cpu_load_average_1m{host_name!=\"\",service_name=\"\",$sel}",
+        "unit": "number",
+        "legend": "{{host_name}}"
+      },
+      {
+        "id": "disk_usage",
+        "title": "磁盘使用率",
+        "query": "100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=\"used\",host_name!=\"\",service_name=\"\",$sel}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~\"used|free\",host_name!=\"\",service_name=\"\",$sel})",
+        "unit": "percent",
+        "legend": "{{host_name}} {{mountpoint}}"
+      },
+      {
+        "id": "disk_io",
+        "title": "磁盘读写",
+        "query": "sum by (host_name, direction) (rate(system_disk_io_bytes_total{host_name!=\"\",service_name=\"\",$sel}[$__rate_interval]))",
+        "unit": "bytes_per_second",
+        "legend": "{{host_name}} {{direction}}"
+      },
+      {
+        "id": "network",
+        "title": "网络吞吐",
+        "query": "sum by (host_name, direction) (rate(system_network_io_bytes_total{device!=\"lo\",host_name!=\"\",service_name=\"\",$sel}[$__rate_interval]))",
+        "unit": "bytes_per_second",
+        "legend": "{{host_name}} {{direction}}"
+      }
+    ]
+  },
+  "pod": {
+    "object": "pod",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "process": {
+    "object": "process",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  }
+}

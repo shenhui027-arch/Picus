@@ -1,0 +1,30 @@
+{
+  "container": {
+    "object": "container",
+    "schema": "cadvisor",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "host": {
+    "object": "host",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "pod": {
+    "object": "pod",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "process": {
+    "object": "process",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  }
+}
