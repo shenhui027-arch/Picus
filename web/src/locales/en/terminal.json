@@ -237,7 +237,7 @@
     "audited": "Audited",
     "rootRisk": "Signs in as root: can change system files, services and other users’ data; a mistake affects the whole host.",
     "rootOff": "Root sessions were not enabled when this host was set up",
-    "rootBroken": "Root sessions cannot open on this host right now: {{reason}}",
+    "rootBroken": "Root sessions are unavailable on this host. Reinstall the Edge with root sessions enabled.",
     "demoted": "Downgraded",
     "demotedHint": "Signs in as {{user}}; the requester sees the downgrade",
     "runAs": "Run as",

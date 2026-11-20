@@ -235,7 +235,7 @@
     "audited": "审计留痕",
     "rootRisk": "以 root 登录：可以改动系统文件、服务和其他用户的数据，误操作影响整台主机。",
     "rootOff": "这台主机安装时没有开放 root 会话",
-    "rootBroken": "这台主机暂时开不了 root 会话：{{reason}}",
+    "rootBroken": "这台主机的 root 会话不可用，需要重新安装 Edge 并开启 root 授权",
     "demoted": "已降为普通用户",
     "demotedHint": "将以 {{user}} 登录，申请人会看到降级",
     "runAs": "身份",

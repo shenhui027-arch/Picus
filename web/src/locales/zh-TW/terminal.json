@@ -235,7 +235,7 @@
     "audited": "審計留痕",
     "rootRisk": "以 root 登入：可以改動系統檔案、服務和其他使用者的資料，誤操作影響整台主機。",
     "rootOff": "這台主機安裝時沒有開放 root 會話",
-    "rootBroken": "這台主機暫時開不了 root 會話：{{reason}}",
+    "rootBroken": "這台主機的 root 會話不可用，需要重新安裝 Edge 並開啟 root 授權",
     "demoted": "已降為普通使用者",
     "demotedHint": "將以 {{user}} 登入，申請人會看到降級",
     "runAs": "身份",

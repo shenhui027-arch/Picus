@@ -29,7 +29,7 @@ export function useRootBlock(): (device: Device | undefined) => string {
   return device => {
     const scope = device?.facts.terminal;
     if (scope?.root) return '';
-    return scope?.root_unavailable ? t('rootBroken', { reason: scope.root_unavailable }) : t('rootOff');
+    return scope?.root_unavailable ? t('rootBroken') : t('rootOff');
   };
 }
 
