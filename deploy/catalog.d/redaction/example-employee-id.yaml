@@ -1,0 +1,23 @@
+# 脱敏规则的现场设置示例。内容全是注释，不会生效；照着改、去掉注释即可。
+#
+# 工具结果（内置和外部 MCP 工具）、动作输出、页面上下文在交给模型和落库之前脱敏，替换为 [REDACTED]。
+# 内置规则默认全部启用：key_value（键名像 password、secret、token、api_key、access_key、authorization、
+# credential 的值）、bearer、url_password（scheme://user:pass 的口令）、private_key（PEM 私钥块）、jwt、
+# cloud_key（AWS、阿里云、腾讯云、Google、GitHub、GitLab、Slack 等密钥格式）。
+#
+# 一项要么是追加的正则，要么是内置规则的设置，不能混写：
+#   {name, pattern, samples}  追加正则（Go 语法）：有分组时替换第一个分组，否则替换整段匹配。
+#                             同名的后加载的覆盖先加载的；name 不能用内置规则的名字。
+#                             samples 可写可不写，写了就用最终生效的规则检查 input 脱敏后是否等于 expect。
+#   {disable: [规则名, ...]}  停用这几条内置规则，所有文件的列表合起来生效。
+#   {builtin: false}          停用全部内置规则，最后加载的那个文件的写法生效。
+#
+# 注意风险：停用内置规则后，口令、令牌、密钥可能以明文进入模型上下文和调查存档（报告、步骤、导出的评测题），
+# 只在确有误伤、且清楚哪些数据会因此露出时才这样做。追加正则只会多遮，不会少遮。
+#
+# - name: employee-id
+#   pattern: 'emp-(\d{6})'
+#   samples:
+#     - {input: "owner emp-123456", expect: "owner emp-[REDACTED]"}
+#
+# - disable: [jwt]

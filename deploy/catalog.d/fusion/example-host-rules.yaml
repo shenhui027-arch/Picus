@@ -1,0 +1,24 @@
+# 告警融合规则的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。
+#
+# 每项按 name 合并：和内置项同名就往它的列表末尾追加（已有的不重复），新名字就是新的一项。
+# 所有项的列表合起来供融合使用：
+#   host_rules     规则名通配模式（* ? [abc]），匹配的告警算主机本身的故障（宕机、资源耗尽），
+#                  能和这台主机上跑的服务并成一组；其他告警只是同主机时不并组。内置：Host*、Node*
+#   peer_labels    值相同（且 namespace、cluster 都相同或都没有）就说明是同一组成员（副本集、工作负载）的标签。
+#                  内置：replicaset、replica_set、statefulset、deployment
+#   shared_labels  只加少量分的辅助标签。内置：instance、job、namespace、cluster、env、environment
+# samples 可写可不写，写了就在校验时按合并后的规则检查：
+#   {rule: 规则名, expect_host_rule: true|false}
+#   {label: 标签名, expect_peer: true|false, expect_shared: true|false}（两个期望至少写一个）
+#
+# 例：自研采集器的主机告警以 Machine 开头；灰度发布用 rollout 标签标出同一批实例。
+#
+# - name: host-faults
+#   host_rules: ["Machine*"]
+#   samples:
+#     - {rule: MachineDown, expect_host_rule: true}
+#     - {rule: MySQLDown, expect_host_rule: false}
+# - name: rollouts
+#   peer_labels: [rollout]
+#   samples:
+#     - {label: rollout, expect_peer: true}

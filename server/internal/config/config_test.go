@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +20,6 @@ func TestEmptyFileGivesDefaults(t *testing.T) {
 	}
 	if got := cfg.Database.URL(); got != "postgres://picus:@postgres:5432/picus?sslmode=disable" {
 		t.Fatalf("database url = %s", got)
-	}
-	if !slices.Equal(cfg.Fusion.HostRules, []string{"Host*", "Node*"}) {
-		t.Fatalf("fusion host rules = %v", cfg.Fusion.HostRules)
 	}
 	// The bundled stack is the default, so the sources point at it and custom alert rules are on.
 	if cfg.Component("Prometheus").URL != "http://prometheus:9090" || cfg.RulesDir != "/rules" {
@@ -97,8 +93,6 @@ func TestBadValuesNameTheirPath(t *testing.T) {
 		{"deploy:\n  project: Picus\n", "deploy.project"},
 		{"knowledge:\n  embedding:\n    batch: 500\n", "knowledge.embedding.batch 应在 1–128 之间"},
 		{"datasources:\n  loki:\n    url: loki:3100\n", "datasources.loki.url"},
-		{"fusion:\n  host_rules: ['Host[']\n", `fusion.host_rules 里的 "Host[" 不是合法的通配模式`},
-		{"fusion:\n  host_rules: ['']\n", `fusion.host_rules 里的 "" 不是合法的通配模式`},
 		{"server: [a, b]\n", "server 应为一组键值"},
 	} {
 		if _, err := Parse([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -197,25 +191,17 @@ func TestShippedFilesParse(t *testing.T) {
 	}
 }
 
-// Redaction is on with the built-in rules unless the file says otherwise; patterns are a list, and a
-// pattern or rule name that is wrong is named.
-func TestRedactionSettings(t *testing.T) {
-	cfg, err := Parse(nil)
-	if err != nil || !cfg.Agent.Redaction.BuiltinRules || len(cfg.Agent.Redaction.Patterns) != 0 {
-		t.Fatalf("defaults %+v %v", cfg.Agent.Redaction, err)
-	}
-	cfg, err = Parse([]byte("agent:\n  redaction:\n    disabled_rules: [jwt]\n    patterns:\n      - 'emp-(\\d{6})'\n"))
-	if err != nil || !cfg.Agent.Redaction.BuiltinRules || cfg.Agent.Redaction.DisabledRules[0] != "jwt" || cfg.Agent.Redaction.Patterns[0] != `emp-(\d{6})` {
-		t.Fatalf("set %+v %v", cfg.Agent.Redaction, err)
-	}
-	for yaml, want := range map[string]string{
-		"agent:\n  redaction:\n    patterns: ['(']\n":        "agent.redaction",
-		"agent:\n  redaction:\n    disabled_rules: [nope]\n": "nope",
-		"agent:\n  redaction:\n    patterns: abc\n":          "agent.redaction.patterns 应为一组值",
-		"agent:\n  redaction:\n    builtin_rules: maybe\n":   "agent.redaction.builtin_rules",
+// The lists that moved to the catalogs are no longer keys of application.yaml: an old file that
+// still has them is named, not silently ignored.
+func TestMovedCatalogKeysAreUnknown(t *testing.T) {
+	for _, yaml := range []string{
+		"agent:\n  redaction:\n    builtin_rules: true\n",
+		"fusion:\n  host_rules: [\"Host*\"]\n",
+		"fusion:\n  peer_labels: [deployment]\n",
+		"fusion:\n  shared_labels: [job]\n",
 	} {
-		if _, err := Parse([]byte(yaml)); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%q: %v, want %q", yaml, err, want)
+		if _, err := Parse([]byte(yaml)); err == nil {
+			t.Errorf("%q was accepted", yaml)
 		}
 	}
 }

@@ -1,0 +1,10 @@
+# Labels that add a little each when two related incidents carry the same value: they say the two are
+# near each other, not that they are one fault.
+name: shared-labels
+shared_labels: [instance, job, namespace, cluster, env, environment]
+samples:
+  - {label: namespace, expect_shared: true, expect_peer: false}
+  - {label: job, expect_shared: true}
+  - {label: environment, expect_shared: true}
+  - {label: severity, expect_shared: false}
+  - {label: deployment, expect_shared: false}

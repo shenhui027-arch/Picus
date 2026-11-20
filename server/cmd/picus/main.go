@@ -217,14 +217,8 @@ func run(log *slog.Logger, path string) error {
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
-	// Credentials in tool results, action output and page context are masked as configured; the
-	// process default serves whatever else stores or sends such text.
-	redactor, err := redact.New(cfg.Agent.Redaction.Config())
-	if err != nil {
-		return err
-	}
-	redact.SetDefault(redactor)
-	agentEngine.SetRedactor(redactor)
+	// Credentials in tool results, action output and page context are masked by the process default,
+	// which catalog.Activate built from catalog.d/redaction/ above.
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
 	siteNotesModule := sitenotes.New(pool, log)
