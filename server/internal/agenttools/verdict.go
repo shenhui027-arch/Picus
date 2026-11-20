@@ -68,6 +68,10 @@ const (
 	summaryNoTraces   = "没有匹配的调用链"
 )
 
+// summaryPartial starts the summary of a scan that read only part of what it was asked and found
+// nothing in what it read: the rest is unknown. PartialScan reads it.
+const summaryPartial = "日志没有读全"
+
 // NoData reads a step's Summary, written by the tool rather than the model, to recognize a query
 // that returned no data.
 func NoData(summary string) bool {
@@ -76,6 +80,12 @@ func NoData(summary string) bool {
 		return true
 	}
 	return false
+}
+
+// PartialScan reads a tool-written summary for a scan that read only part of its scope and drew
+// no conclusion from it. A report cannot use this scan as an observation or as exclusion evidence.
+func PartialScan(summary string) bool {
+	return strings.HasPrefix(strings.TrimSpace(summary), summaryPartial)
 }
 
 // steadyConclusion says a metric query saw no sudden change, and that its level was not judged.

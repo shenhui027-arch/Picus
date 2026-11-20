@@ -129,6 +129,16 @@ type overviewScan struct {
 	Peeled                 []overviewPeeled `json:"peeled"`
 	LimitsHit              []string         `json:"limits_hit"`
 	Failed                 []overviewFailed `json:"failed"`
+	FaultSevereComplete    bool             `json:"fault_severe_complete"`
+	Gaps                   []overviewGap    `json:"gaps"`
+}
+
+type overviewGap struct {
+	Window string `json:"window"`
+	Levels string `json:"levels"`
+	Start  int64  `json:"start"`
+	End    int64  `json:"end"`
+	Reason string `json:"reason"`
 }
 
 type overviewPeeled struct {
@@ -556,6 +566,7 @@ type overviewFetch struct {
 	peeled   []overviewPeeled
 	complete bool
 	sampled  bool
+	missing  []timeRange
 }
 
 func overviewEntries(lines []lokiLine, window int, weight float64) []logpattern.Entry {
@@ -578,20 +589,22 @@ func overviewSlice(span timeRange, i, n int) timeRange {
 	}
 }
 
-func overviewSampleSlices(ctx context.Context, m *Module, b *lokiBudget, job overviewJob, n, limit int) ([]lokiLine, int, bool) {
+func overviewSampleSlices(ctx context.Context, m *Module, b *lokiBudget, job overviewJob, n, limit int) ([]lokiLine, int, bool, []timeRange) {
 	lines := make([]lokiLine, 0)
-	physical, complete := 0, true
+	physical := 0
+	var missing []timeRange
 	for i := 0; i < n; i++ {
 		span := overviewSlice(job.span, i, n)
 		if !span.start.Before(span.end) {
 			continue
 		}
 		page, allowed, err := b.fetch(ctx, m, job.query, span, limit, i%2 == 0)
+		if err != nil || allowed != limit {
+			missing = append(missing, span)
+		}
 		if err != nil {
-			complete = false
 			continue
 		}
-		complete = complete && allowed == limit
 		physical += len(page)
 		lines = append(lines, mergeLokiLines(page)...)
 	}
@@ -604,7 +617,7 @@ func overviewSampleSlices(ctx context.Context, m *Module, b *lokiBudget, job ove
 		}
 		return lines[i].line < lines[j].line
 	})
-	return lines, physical, complete
+	return lines, physical, len(missing) == 0, missing
 }
 
 // The two edges may overlap when upstream counts and reads race; keep each fetched entry once.
@@ -638,6 +651,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	result := overviewFetch{complete: true}
 	if job.err != nil {
 		result.complete = false
+		result.missing = append(result.missing, job.span)
 		return result
 	}
 	if job.count == 0 {
@@ -651,26 +665,29 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		lines, complete, err := b.all(ctx, m, job.query, job.span, cap)
 		result.entries = overviewEntries(lines, job.window, 1)
 		result.complete = complete && err == nil
-		if !result.complete && !job.class.severe {
-			// Low-like truncation has no separate completeness field in the response contract.
-			b.failure(ctx, job.query, fmt.Errorf("non-severe fetch incomplete"))
+		if !result.complete {
+			result.missing = append(result.missing, job.span)
+			if !job.class.severe {
+				// The legacy scan fields report low-level truncation as a failure.
+				b.failure(ctx, job.query, fmt.Errorf("non-severe fetch incomplete"))
+			}
 		}
 		return result
 	}
 	if !job.class.severe {
 		// One slice a minute, within bounds: every slice is a query, and the severe classes need the budget more.
 		n := max(4, min(8, int(job.span.end.Sub(job.span.start).Minutes())))
-		lines, physical, complete := overviewSampleSlices(ctx, m, b, job, n, sampleBudget/n)
+		lines, physical, complete, missing := overviewSampleSlices(ctx, m, b, job, n, sampleBudget/n)
 		result.sampled = true
-		result.complete = complete
+		result.complete, result.missing = complete, missing
 		if physical > 0 {
 			result.entries = overviewEntries(lines, job.window, float64(job.count)/float64(physical))
 		}
 		return result
 	}
 	n := max(1, min(maxPeelSlices, int(math.Ceil(job.span.end.Sub(job.span.start).Minutes()))))
-	sample, _, complete := overviewSampleSlices(ctx, m, b, job, n, peelSliceLines)
-	result.complete = complete
+	sample, _, complete, missing := overviewSampleSlices(ctx, m, b, job, n, peelSliceLines)
+	result.complete, result.missing = complete, missing
 	miner := logpattern.NewMiner()
 	for _, entry := range overviewEntries(sample, job.window, 1) {
 		miner.Add(entry)
@@ -716,6 +733,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	if len(anchors) == 0 {
 		result.entries = overviewEdges(ctx, m, b, job.query, job)
 		result.complete = false
+		result.missing = append(result.missing, job.span)
 		return result
 	}
 	services := make([]string, 0, len(anchors))
@@ -738,13 +756,18 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		restCount, err := b.count(ctx, m, restQuery, job.span)
 		if err != nil {
 			result.complete = false
+			result.missing = append(result.missing, job.span)
 		} else if restCount > 0 && restCount <= fullFetchCap {
 			lines, all, err := b.all(ctx, m, restQuery, job.span, fullFetchCap)
 			result.entries = append(result.entries, overviewEntries(lines, job.window, 1)...)
-			result.complete = result.complete && all && err == nil
+			if !all || err != nil {
+				result.complete = false
+				result.missing = append(result.missing, job.span)
+			}
 		} else if restCount > fullFetchCap {
 			result.entries = append(result.entries, overviewEdges(ctx, m, b, restQuery, job)...)
 			result.complete = false
+			result.missing = append(result.missing, job.span)
 		}
 	}
 	window := "baseline"
@@ -769,6 +792,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 			weight := float64(job.count) / float64(len(sample))
 			if err != nil {
 				result.complete = false
+				result.missing = append(result.missing, job.span)
 			} else {
 				result.peeled = append(result.peeled, overviewPeeled{Window: window, Service: service, Anchor: anchor, Lines: count})
 				if count == 0 {
@@ -958,6 +982,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	entries := make([]logpattern.Entry, 0)
 	peeled := make([]overviewPeeled, 0)
+	gaps := make([]overviewGap, 0)
 	severeComplete, otherSampled := true, false
 	baselineSevereComplete, baselineOtherSampled := true, false
 	faultSevereComplete, faultOtherSampled := true, false
@@ -982,7 +1007,49 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 				faultOtherSampled = faultOtherSampled || sampled
 			}
 		}
+		if result.complete {
+			continue
+		}
+		job := jobs[i]
+		window, levels, reason := "baseline", "other", "partial"
+		if job.window == logpattern.Fault {
+			window = "fault"
+		}
+		if job.class.severe {
+			levels = "warn_plus"
+		}
+		if job.err != nil {
+			reason = "failed"
+		}
+		missing := result.missing
+		if len(missing) == 0 {
+			missing = []timeRange{job.span}
+		}
+		// Merge before converting to seconds so a covered slice still separates two gaps.
+		slices.SortFunc(missing, func(a, b timeRange) int { return a.start.Compare(b.start) })
+		merged := missing[:0]
+		for _, span := range missing {
+			last := len(merged) - 1
+			if last < 0 || span.start.After(merged[last].end) {
+				merged = append(merged, span)
+			} else if span.end.After(merged[last].end) {
+				merged[last].end = span.end
+			}
+		}
+		for _, span := range merged {
+			gaps = append(gaps, overviewGap{Window: window, Levels: levels, Start: span.start.Unix(), End: span.end.Unix(), Reason: reason})
+		}
 	}
+	sort.SliceStable(gaps, func(i, j int) bool {
+		a, b := gaps[i], gaps[j]
+		if a.Window != b.Window {
+			return a.Window == "fault"
+		}
+		if a.Levels != b.Levels {
+			return a.Levels == "warn_plus"
+		}
+		return a.Start < b.Start
+	})
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, c := entries[i], entries[j]
 		if a.Window != c.Window {
@@ -1026,6 +1093,8 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 	body.Scan.BaselineSevereComplete = baselineSevereComplete
 	body.Scan.BaselineOtherSampled = baselineOtherSampled
 	body.Scan.Peeled = peeled
+	body.Scan.FaultSevereComplete = faultSevereComplete
+	body.Scan.Gaps = gaps
 	seconds := [2]float64{baselineSeconds, fault.end.Sub(fault.start).Seconds()}
 	ranked := logpattern.RankWith(miner.Templates(), seconds, logpattern.RankOptions{
 		BaselineUnread: [2]bool{body.Scan.BaselineOtherSampled, !body.Scan.BaselineSevereComplete},

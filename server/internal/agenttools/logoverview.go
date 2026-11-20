@@ -533,6 +533,14 @@ type logRouteOverview struct {
 			Query string `json:"query"`
 			Error string `json:"error"`
 		} `json:"failed"`
+		FaultSevereComplete *bool `json:"fault_severe_complete"`
+		Gaps                []struct {
+			Window string `json:"window"`
+			Levels string `json:"levels"`
+			Start  int64  `json:"start"`
+			End    int64  `json:"end"`
+			Reason string `json:"reason"`
+		} `json:"gaps"`
 	} `json:"scan"`
 }
 
@@ -613,8 +621,28 @@ type logOverviewOutput struct {
 		LimitsHit           []string    `json:"limits_hit,omitempty"`
 		FailedQueries       int         `json:"failed_queries"`
 	} `json:"scan"`
-	BlindSpots []string `json:"blind_spots"`
-	Next       string   `json:"next"`
+	Coverage   logCoverage `json:"coverage"`
+	BlindSpots []string    `json:"blind_spots"`
+	Next       string      `json:"next"`
+}
+
+// logCoverage says how much of the two windows the overview read, each on its own, and which spans
+// it missed. Only a complete one may be concluded as normal: a partial one shows nothing in what it
+// read, the rest is unknown.
+type logCoverage struct {
+	Status      string   `json:"status"`   // Complete coverage allows sampling below warn.
+	Fault       string   `json:"fault"`    // Either complete or partial.
+	Baseline    string   `json:"baseline"` // Either complete, partial, or none.
+	Missing     []logGap `json:"missing,omitempty"`
+	MissingMore int      `json:"missing_more,omitempty"`
+}
+
+type logGap struct {
+	Window string `json:"window"`
+	Levels string `json:"levels"`
+	Start  string `json:"start"`
+	End    string `json:"end"`
+	Reason string `json:"reason"`
 }
 
 type logWindowCounts struct {
@@ -628,6 +656,60 @@ func (t *toolset) logSpansOut(spans []logpattern.Span) []windowOut {
 		out = append(out, windowOut{t.formatTime(s.Start), t.formatTime(s.End)})
 	}
 	return out
+}
+
+func (t *toolset) overviewCoverage(resp logRouteOverview, fault window, baseline []logpattern.Span) logCoverage {
+	scan := resp.Scan
+	coverage := logCoverage{Status: "partial", Fault: "partial", Baseline: "none"}
+	// A complete combined scan implies fault coverage even when an older route omits the fault flag.
+	faultSevereComplete := scan.SevereComplete || (scan.FaultSevereComplete != nil && *scan.FaultSevereComplete)
+	var faultMissing, baselineMissing, faultWarnMissing, baselineWarnMissing bool
+	for _, gap := range scan.Gaps {
+		coverage.Missing = append(coverage.Missing, logGap{
+			Window: gap.Window, Levels: gap.Levels, Reason: gap.Reason,
+			Start: t.formatTime(time.Unix(gap.Start, 0)), End: t.formatTime(time.Unix(gap.End, 0)),
+		})
+		switch gap.Window {
+		case "fault":
+			faultMissing = true
+			faultWarnMissing = faultWarnMissing || gap.Levels == "warn_plus"
+		case "baseline":
+			baselineMissing = true
+			baselineWarnMissing = baselineWarnMissing || gap.Levels == "warn_plus"
+		}
+	}
+	if !faultSevereComplete && !faultWarnMissing {
+		coverage.Missing = append(coverage.Missing, logGap{
+			Window: "fault", Levels: "warn_plus", Reason: "partial",
+			Start: t.formatTime(fault.start), End: t.formatTime(fault.end),
+		})
+	}
+	if !scan.BaselineSevereComplete && !baselineWarnMissing {
+		for _, span := range baseline {
+			coverage.Missing = append(coverage.Missing, logGap{
+				Window: "baseline", Levels: "warn_plus", Reason: "partial",
+				Start: t.formatTime(span.Start), End: t.formatTime(span.End),
+			})
+		}
+	}
+	if faultSevereComplete && !faultMissing {
+		coverage.Fault = "complete"
+	}
+	if len(baseline) > 0 {
+		coverage.Baseline = "partial"
+		if scan.BaselineSevereComplete && !baselineMissing {
+			coverage.Baseline = "complete"
+		}
+	}
+	if coverage.Fault == "complete" && coverage.Baseline == "complete" && len(scan.Failed) == 0 {
+		coverage.Status = "complete"
+	}
+	const maxMissing = 6
+	if len(coverage.Missing) > maxMissing {
+		coverage.MissingMore = len(coverage.Missing) - maxMissing
+		coverage.Missing = coverage.Missing[:maxMissing]
+	}
+	return coverage
 }
 
 func logWarnPlus(level string) bool {
@@ -841,15 +923,20 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if len(resp.Scan.Peeled) > 0 {
 		out.BlindSpots = append(out.BlindSpots, "刷屏的模板是先在它所在的服务里用行过滤排除、再由 Loki 单独计数的（见 scan.peeled）；同一个服务里含有同一短语的其他日志也会被一起排除，可以用 query_logql 按该短语查。")
 	}
-	if resp.Lines.Fault.Severe == 0 && resp.Lines.Fault.Other == 0 {
+	out.Coverage = t.overviewCoverage(resp, fault, baseline)
+	lines := resp.Lines.Fault.Severe + resp.Lines.Fault.Other
+	if lines == 0 && out.Coverage.Fault == "complete" {
 		out.BlindSpots = append(out.BlindSpots, "故障时间窗里这个范围没有任何日志：可能是选择器不对、日志没有采集，或服务已经不再输出日志——这里无法区分。")
 	}
 	verdict := t.overviewVerdict(out, resp, changes, fault)
+	changed := changes["new"] + changes["surge"] + changes["gone"]
+	// Check the unmerged streams before fitting, since a trimmed stream may hold a signal.
+	partialWithoutSignal := out.Coverage.Status != "complete" && changed == 0 && !logUnmergedHasSignal(out.Unmerged)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	n := changes["new"] + changes["surge"] + changes["gone"] + changes["unseen"] + changes["unread"]
-	summary := fmt.Sprintf("%d 个模板有变化（新出现 %d，突增 %d，消失 %d，基线未读全 %d），故障窗共 %d 行", n, changes["new"], changes["surge"], changes["gone"], changes["unseen"], resp.Lines.Fault.Severe+resp.Lines.Fault.Other)
+	n := changed + changes["unseen"] + changes["unread"]
+	summary := fmt.Sprintf("%d 个模板有变化（新出现 %d，突增 %d，消失 %d，基线未读全 %d），故障窗共 %d 行", n, changes["new"], changes["surge"], changes["gone"], changes["unseen"], lines)
 	if changes["unread"] > 0 {
 		summary += fmt.Sprintf("；故障窗未读全、无法判断是否消失 %d", changes["unread"])
 	}
@@ -863,9 +950,28 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if singles > 0 {
 		summary += fmt.Sprintf("；不可归并的流里有 %d 条只出现一次的原文", singles)
 	}
-	if resp.Lines.Fault.Severe+resp.Lines.Fault.Other == 0 {
+	if lines == 0 && out.Coverage.Fault == "complete" {
 		// Nothing logged in the fault window: a report cannot lean on it as an observation (NoData).
 		summary = summaryNoLogs
+	} else if partialWithoutSignal {
+		var unread []string
+		if out.Coverage.Fault != "complete" {
+			unread = append(unread, "故障窗")
+		}
+		if out.Coverage.Baseline == "partial" {
+			unread = append(unread, "基线")
+		}
+		var reasons []string
+		if len(unread) > 0 {
+			reasons = append(reasons, strings.Join(unread, "、")+"没有读全")
+		}
+		if out.Coverage.Baseline == "none" {
+			reasons = append(reasons, "基线缺失")
+		}
+		if len(reasons) == 0 {
+			reasons = append(reasons, "有查询失败")
+		}
+		summary = fmt.Sprintf("%s：已读部分未见新出现、突增或消失的模板，其余未知（%s）；故障窗已读 %d 行", summaryPartial, strings.Join(reasons, "、"), lines)
 	}
 	if verdict != "" {
 		return concluded(out, summary, verdict)
@@ -873,10 +979,22 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	return result(out, summary)
 }
 
-// overviewVerdict is the conclusion of a log overview that found no change: no template new, surged,
-// gone or unreadable against the baseline, and no stream that could not be merged showing anything
-// at warn or worse that the baseline did not, or a line seen only once. "" when there is something
-// to read. The blind spots of the overview go with it, all but the one every overview has.
+func logUnmergedHasSignal(streams []logUnmerged) bool {
+	for _, item := range streams {
+		if len(item.Singles) > 0 || logWarnPlus(item.Level) && item.Lines > item.BaselineLines {
+			return true
+		}
+	}
+	return false
+}
+
+// overviewVerdict is the conclusion of a log overview that read what it was asked (coverage
+// complete) and found no change: no template new, surged, gone or unreadable against the baseline,
+// and no stream that could not be merged showing anything at warn or worse that the baseline did
+// not, or a line seen only once. A fault window read through with no line in it is no data. "" when
+// there is something to read, or when part of either window was not read: what was read showing
+// nothing says nothing of the rest, so it is no shortcut. The blind spots of the overview go with
+// it, all but the one every overview has.
 func (t *toolset) overviewVerdict(out logOverviewOutput, resp logRouteOverview, changes map[string]int, fault window) string {
 	if t.verdicts.Off {
 		return ""
@@ -900,16 +1018,17 @@ func (t *toolset) overviewVerdict(out logOverviewOutput, resp logRouteOverview, 
 	}
 	lines := resp.Lines.Fault.Severe + resp.Lines.Fault.Other
 	if lines == 0 {
+		if out.Coverage.Fault != "complete" {
+			return ""
+		}
 		return noDataConclusion("log_overview", subject, t.span(fault), source, "故障窗里这个范围没有任何日志",
 			"可能是选择器不对、日志没有采集，或服务已经不再输出日志。", blind...)
 	}
 	if changes["new"]+changes["surge"]+changes["gone"]+changes["unseen"]+changes["unread"] > 0 || len(out.BaselineWindows) == 0 {
 		return ""
 	}
-	for _, item := range out.Unmerged {
-		if len(item.Singles) > 0 || logWarnPlus(item.Level) && item.Lines > item.BaselineLines {
-			return ""
-		}
+	if logUnmergedHasSignal(out.Unmerged) || out.Coverage.Status != "complete" {
+		return ""
 	}
 	templates := len(resp.Templates) + resp.Rest.Templates
 	found := fmt.Sprintf("故障窗 %d 行（warn 及以上 %d 行）归并为 %d 个模板，与基线相比没有新出现、突增或消失的模板", lines, resp.Lines.Fault.Severe, templates)
