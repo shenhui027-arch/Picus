@@ -1,10 +1,13 @@
-package store
+package store_test
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io/fs"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,9 +18,14 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"picus/internal/alertrules"
+	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/catalogedit"
-	_ "picus/internal/hostrules"
+	"picus/internal/hostrules"
+	"picus/internal/hostsec"
+	"picus/internal/httpapi"
+	"picus/internal/jobs"
+	"picus/internal/store"
 )
 
 const migrationTestDatabase = "picus_test_store"
@@ -50,7 +58,7 @@ func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	files, err := fs.Sub(migrations, "migrations")
+	files, err := fs.Sub(store.EmbeddedMigrationsForTest, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +236,7 @@ func TestCatalogLegacyImportAndHeal(t *testing.T) {
 		INSERT INTO alert_rules (name, expr, for_duration, severity, labels, summary, created_by, updated_by, updated_at)
 		VALUES ('UpgradeDisk', 'disk_used > 0.9', '10m', 'warning', '{"team":"ops"}', 'https://tester:fixture-only-password@example.test', 'creator', 'editor', '2026-11-14 10:00:00Z');
 		INSERT INTO host_security_rules (rule_id, enabled)
-		VALUES ('ssh_bruteforce', false), ('.old/check-废', true), (repeat('z', 201), true), ('log_dir_large', false);
+		VALUES ('ssh_bruteforce', false), ('ssh_empty_passwords', true), ('.old/check-废', true), (repeat('z', 201), true), ('log_dir_large', false);
 		INSERT INTO catalog_versions (category, entry_key, version, op, source, layer)
 		VALUES ('host-checks', 'log_dir_large', 3, 'file_change', 'file', 'file');
 	`); err != nil {
@@ -244,7 +252,8 @@ func TestCatalogLegacyImportAndHeal(t *testing.T) {
 	}{
 		{alertrules.Dir, "UpgradeDisk", `{"name":"UpgradeDisk","expr":"disk_used > 0.9","for":"10m","severity":"warning","labels":{"team":"ops"},"summary":"https://tester:fixture-only-password@example.test","enabled":true}`,
 			sql.NullString{String: "editor", Valid: true}},
-		{"host-checks", "ssh_bruteforce", `{"id":"ssh_bruteforce","enabled":false}`, sql.NullString{}},
+		{"host-checks", hostrules.SSHBruteForce, `{"id":"ssh_bruteforce","enabled":false}`, sql.NullString{}},
+		{"host-checks", hostrules.SSHEmptyPasswords, `{"id":"ssh_empty_passwords","enabled":true}`, sql.NullString{}},
 		{"host-checks", retired, `{"id":".old/check-废","enabled":true}`, sql.NullString{}},
 		{"host-checks", longRetired, `{"id":"` + longRetired + `","enabled":true}`, sql.NullString{}},
 	} {
@@ -265,7 +274,7 @@ func TestCatalogLegacyImportAndHeal(t *testing.T) {
 		}
 	}
 	var imports int
-	if err := db.QueryRow("SELECT count(*) FROM catalog_versions WHERE op = 'import'").Scan(&imports); err != nil || imports != 4 {
+	if err := db.QueryRow("SELECT count(*) FROM catalog_versions WHERE op = 'import'").Scan(&imports); err != nil || imports != 5 {
 		t.Fatalf("import count = %d, err = %v", imports, err)
 	}
 	var dropped bool
@@ -316,11 +325,105 @@ func TestCatalogLegacyImportAndHeal(t *testing.T) {
 	)`, "catalog:host-checks/"+retired).Scan(&skipped); err != nil || !skipped {
 		t.Fatalf("invalid import audit = %v, err = %v", skipped, err)
 	}
+	verifyDefaultHostImport(t, db, pool, service, root)
 	if _, err := provider.ApplyVersion(ctx, version, false); err != nil {
 		t.Fatal(err)
 	}
 	var count int
 	if err := db.QueryRow("SELECT (SELECT count(*) FROM alert_rules) + (SELECT count(*) FROM host_security_rules)").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("rollback left %d legacy rows, err = %v", count, err)
+	}
+}
+
+func verifyDefaultHostImport(t *testing.T, db *sql.DB, pool *pgxpool.Pool, service *catalogedit.Service, root string) {
+	t.Helper()
+	const dir = "host-checks"
+	const key = hostrules.SSHEmptyPasswords
+	file := "ui/" + catalog.FileName(key) + ".yaml"
+	if _, err := os.Stat(filepath.Join(root, dir, file)); !os.IsNotExist(err) {
+		t.Fatalf("default import created a UI file: %v", err)
+	}
+	var fingerprint bool
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM catalog_files WHERE category=$1 AND path=$2)", dir, file).
+		Scan(&fingerprint); err != nil || fingerprint {
+		t.Fatalf("default import fingerprint = %v, err = %v", fingerprint, err)
+	}
+
+	var versionID int64
+	var after sql.NullString
+	var note string
+	if err := db.QueryRow(`SELECT id, after_yaml, note FROM catalog_versions
+		WHERE category=$1 AND entry_key=$2 AND version=1 AND op='import'`, dir, key).
+		Scan(&versionID, &after, &note); err != nil || after.Valid || note != "从 0.1.7 导入：与默认一致，未生效" {
+		t.Fatalf("skipped import version: after=%+v note=%q err=%v", after, note, err)
+	}
+	if count, err := service.Heal(t.Context(), dir); err != nil || count != 0 {
+		t.Fatalf("repeat Heal(%s) = %d, %v", dir, count, err)
+	}
+	var audits int
+	var reason string
+	var eventVersion int64
+	if err := db.QueryRow(`SELECT count(*), COALESCE(max(detail->>'reason'), ''), COALESCE(max((detail->>'version_id')::bigint), 0)
+		FROM audit_log WHERE action='catalog.import_skipped' AND target=$1 AND actor='system'`,
+		"catalog:"+dir+"/"+key).Scan(&audits, &reason, &eventVersion); err != nil || audits != 1 || reason != "与默认一致" || eventVersion != versionID {
+		t.Fatalf("skipped import audit: count=%d reason=%q version_id=%d err=%v", audits, reason, eventVersion, err)
+	}
+
+	previous := hostrules.Use(nil)
+	t.Cleanup(func() { hostrules.Use(previous) })
+	if _, err := catalog.Reload(root, dir); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.Default()
+	host := hostsec.New(pool, jobs.New(pool, log), nil, nil, nil, hostsec.Options{}, log)
+	handler := httpapi.ReadOnly(service, host)
+	get := func(path string, into any) {
+		t.Helper()
+		ctx := httpapi.WithUser(t.Context(), auth.User{Role: "viewer"})
+		req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rules struct {
+		Items []struct {
+			ID            string `json:"id"`
+			CatalogSource string `json:"catalog_source"`
+			Enabled       bool   `json:"enabled"`
+		} `json:"items"`
+	}
+	get("/api/v1/host-security/rules", &rules)
+	sources := make(map[string]string, len(rules.Items))
+	enabled := make(map[string]bool, len(rules.Items))
+	for _, rule := range rules.Items {
+		sources[rule.ID], enabled[rule.ID] = rule.CatalogSource, rule.Enabled
+	}
+	for _, tc := range []struct {
+		id, source string
+		enabled    bool
+	}{
+		{key, "builtin", true},
+		{hostrules.SSHBruteForce, "ui", false},
+	} {
+		var entry struct {
+			Source string `json:"source"`
+			Layers struct {
+				Builtin *struct{} `json:"builtin"`
+				UI      *struct{} `json:"ui"`
+			} `json:"layers"`
+		}
+		get("/api/v1/catalog/"+dir+"/entries/"+tc.id, &entry)
+		if entry.Source != tc.source || entry.Layers.Builtin == nil || (entry.Layers.UI != nil) != (tc.source == "ui") {
+			t.Fatalf("catalog entry %s: %+v, want source %q", tc.id, entry, tc.source)
+		}
+		if sources[tc.id] != tc.source || enabled[tc.id] != tc.enabled {
+			t.Fatalf("host rule %s: source=%q enabled=%t, want %q %t",
+				tc.id, sources[tc.id], enabled[tc.id], tc.source, tc.enabled)
+		}
 	}
 }

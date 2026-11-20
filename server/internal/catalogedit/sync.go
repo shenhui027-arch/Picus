@@ -185,6 +185,7 @@ type healFile struct {
 	key, path string
 	op, from  string
 	data      []byte
+	unchanged bool
 }
 
 // Heal recreates valid missing UI files from their latest UI-layer version.
@@ -262,6 +263,18 @@ func (s *Service) healLocked(ctx context.Context, d catalog.Domain) (count int, 
 		if existing.data != nil {
 			continue
 		}
+		if v.unchanged {
+			if _, err := tx.Exec(ctx, `UPDATE catalog_versions SET after_yaml=NULL, note=$1 WHERE id=$2 AND op='import'`,
+				"从 0.1.7 导入：与默认一致，未生效", v.id); err != nil {
+				return 0, err
+			}
+			delete(redactions, v.id)
+			if err := auth.AuditDetailIn(ctx, tx, "system", "catalog.import_skipped", target(dir, v.key),
+				map[string]any{"reason": "与默认一致", "version_id": v.id}); err != nil {
+				return 0, err
+			}
+			continue
+		}
 		if err := writeUI(path, v.data, uiFileMode); err != nil {
 			return 0, err
 		}
@@ -269,7 +282,7 @@ func (s *Service) healLocked(ctx context.Context, d catalog.Domain) (count int, 
 		action := "catalog.self_heal"
 		if v.op == "import" {
 			action = "catalog.import"
-			if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET file=$1, after_yaml=$2 WHERE id=$3", v.path, string(redactYAML(dir, v.data)), v.id); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET file=$1, after_yaml=$2 WHERE id=$3 AND op='import'", v.path, string(redactYAML(dir, v.data)), v.id); err != nil {
 				return 0, err
 			}
 			delete(redactions, v.id)
@@ -289,7 +302,7 @@ func (s *Service) healLocked(ctx context.Context, d catalog.Domain) (count int, 
 	// Imports arrive directly from SQL. Scrub history even when validation skips the
 	// import or an existing UI file makes reconstruction unnecessary.
 	for id, data := range redactions {
-		if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET after_yaml=$1 WHERE id=$2", string(data), id); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE catalog_versions SET after_yaml=$1 WHERE id=$2 AND op='import'", string(data), id); err != nil {
 			return 0, err
 		}
 	}
@@ -365,7 +378,7 @@ func (s *Service) validateHealing(ctx context.Context, tx pgx.Tx, d catalog.Doma
 		return problems.Err()
 	}
 	if err := validate(); err == nil {
-		return candidates, nil
+		return candidates, markUnchangedImports(tmp, d, candidates)
 	}
 
 	// A valid set may contain dependencies. Try it together first, then keep only entries
@@ -404,5 +417,50 @@ func (s *Service) validateHealing(ctx context.Context, tx pgx.Tx, d catalog.Doma
 		}
 		candidates = rejected
 	}
-	return valid, nil
+	return valid, markUnchangedImports(tmp, d, valid)
+}
+
+func markUnchangedImports(root string, d catalog.Domain, valid []healFile) error {
+	if d.Effective == nil || !slices.ContainsFunc(valid, func(v healFile) bool { return v.op == "import" }) {
+		return nil
+	}
+	layers, err := readEntries(root, d)
+	if err != nil {
+		return err
+	}
+	var without string
+	for i := range valid {
+		v := &valid[i]
+		below := layers[v.key]
+		if v.op != "import" || (below.Builtin == nil && len(below.File) == 0) {
+			continue
+		}
+		if without == "" {
+			without, err = copyCategory(root, d.Dir)
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(without)
+		}
+		path := filepath.Join(without, d.Dir, v.path)
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		withYAML := effectiveYAML(root, d, v.key)
+		withoutYAML := effectiveYAML(without, d, v.key)
+		withValue, withErr := YAMLValue(withYAML)
+		withoutValue, withoutErr := YAMLValue(withoutYAML)
+		if len(withYAML) != 0 && len(withoutYAML) != 0 && withErr == nil && withoutErr == nil && reflect.DeepEqual(withValue, withoutValue) {
+			// Keep both roots in sync before considering the next candidate.
+			if err := os.Remove(filepath.Join(root, d.Dir, v.path)); err != nil {
+				return err
+			}
+			v.unchanged = true
+			continue
+		}
+		if err := writeUI(path, v.data, uiFileMode); err != nil {
+			return err
+		}
+	}
+	return nil
 }
