@@ -285,6 +285,9 @@ func (m *Module) runTraces(ctx context.Context) {
 		}
 		for _, s := range active {
 			key := discover.ServiceKey(s.Namespace, s.Environment, s.Name)
+			if _, known := byKey[key]; !known {
+				services = append(services, telemetry.ServiceState{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment, Source: string(discover.SourceTraces)})
+			}
 			byKey[key] = discover.Service{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment,
 				LastSpanAt: now, ActiveSince: activeSince(prev[key], now, m.traceSilence)}
 		}
@@ -292,12 +295,17 @@ func (m *Module) runTraces(ctx context.Context) {
 		for _, s := range byKey {
 			g.Services = append(g.Services, s)
 		}
-		calls = m.addTraceHandoffs(ctx, services, calls, func() time.Time { return now })
+		extra, err := m.store.pendingCallEnds(ctx)
+		if err != nil {
+			m.log.Warn("read pending call ends", "error", err)
+			extra = nil
+		}
+		calls, notes := m.addTraceHandoffs(ctx, services, calls, extra, func() time.Time { return now })
 		for _, c := range calls {
 			g.Calls = append(g.Calls, discover.Call{Client: c.Client, ClientNamespace: c.ClientNamespace, ClientEnvironment: c.ClientEnvironment,
 				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
 				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem,
-				ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate, Traffic: c.Traffic})
+				ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate, Traffic: c.Traffic, Via: c.Via})
 		}
 		containers := m.containerNames(ctx)
 		var inContainers []string
@@ -310,6 +318,7 @@ func (m *Module) runTraces(ctx context.Context) {
 			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 		result, _, err := m.applyObservation(ctx, discover.FromServiceGraph(g))
+		result.notes = append(result.notes, notes...)
 		if err != nil {
 			return result, err
 		}
@@ -322,27 +331,38 @@ func (m *Module) runTraces(ctx context.Context) {
 	})
 }
 
-// addTraceHandoffs fills calls that a service without client spans can only show in traces.
-func (m *Module) addTraceHandoffs(ctx context.Context, services []telemetry.ServiceState, calls []telemetry.GraphEdge, now func() time.Time) []telemetry.GraphEdge {
+// addTraceHandoffs fills direct cross-service calls that are missing from the service graph.
+func (m *Module) addTraceHandoffs(ctx context.Context, services []telemetry.ServiceState, calls []telemetry.GraphEdge, extra []string, now func() time.Time) ([]telemetry.GraphEdge, []discover.Note) {
+	known := make(map[string]bool, len(services))
+	for _, service := range services {
+		if service.Source == string(discover.SourceTraces) && service.Name != "" {
+			known[service.Name] = true
+		}
+	}
 	clients := make(map[string]bool, len(calls))
 	seen := make(map[[2]string]bool, len(calls))
+	candidates := slices.Clone(extra)
 	for _, c := range calls {
 		clients[c.Client] = true
 		seen[[2]string{c.Client, c.Server}] = true
+		if c.Client != "" && c.Server != "" && c.ConnectionType == "virtual_node" &&
+			(c.VirtualNode == "client" || (c.VirtualNode == "" && known[c.Server] && !known[c.Client])) {
+			candidates = append(candidates, c.Server)
+		}
 	}
-	var candidates []string
-	for _, service := range services {
-		if service.Source == "traces" && service.Name != "" && !clients[service.Name] {
-			candidates = append(candidates, service.Name)
+	for name := range known {
+		if !clients[name] {
+			candidates = append(candidates, name)
 		}
 	}
 	sort.Strings(candidates)
 	candidates = slices.Compact(candidates)
 
 	at := now()
+	due, skipped := m.handoffs.due(candidates, at, handoffsPerRound)
 	var overloadedService string
-	for _, service := range m.handoffs.due(candidates, at, handoffsPerRound) {
-		children, err := m.telemetry.ServerHandoff(ctx, service)
+	for _, service := range due {
+		children, err := m.telemetry.TraceChildren(ctx, service)
 		if err == nil {
 			m.handoffs.record(service, children, at)
 		} else if telemetry.Overloaded(err) {
@@ -350,17 +370,24 @@ func (m *Module) addTraceHandoffs(ctx context.Context, services []telemetry.Serv
 		}
 	}
 	// A success resets the step, but any overload this round still pauses the next round.
+	remaining := skipped - 1
 	if overloadedService != "" {
-		if rounds := m.handoffs.failed(m.interval); rounds > 0 {
+		rounds, grew := m.handoffs.failed(m.interval)
+		remaining = rounds
+		if grew {
 			m.log.Warn("back off trace handoffs", "service", overloadedService, "skip_rounds", rounds)
 		}
 	}
+	var notes []discover.Note
+	if skipped > 0 || overloadedService != "" {
+		notes = append(notes, discover.Note{Code: "trace_links_unavailable", Params: map[string]any{"skip_rounds": remaining}})
+	}
 	for _, edge := range m.handoffs.edges(at) {
 		if !seen[[2]string{edge.client, edge.server}] {
-			calls = append(calls, telemetry.GraphEdge{Client: edge.client, Server: edge.server, Traffic: edge.fresh})
+			calls = append(calls, telemetry.GraphEdge{Client: edge.client, Server: edge.server, Traffic: edge.fresh, Via: "trace_parent"})
 		}
 	}
-	return calls
+	return calls, notes
 }
 
 // containerNames are the names a process in a container or pod may report as host.name: the pods

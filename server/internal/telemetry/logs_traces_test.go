@@ -523,23 +523,23 @@ func TestTraceSpanNanosecondOrderAndDuration(t *testing.T) {
 	}
 }
 
-// A reverse proxy records only server spans: what it hands on to is read from the server spans of
-// other services directly under its own, one search per service.
-func TestServerHandoff(t *testing.T) {
+// What a service hands on to is read from the spans of other services directly under its own (not
+// any descendant: that would make transitive calls), one search per service.
+func TestTraceChildren(t *testing.T) {
 	tempo := newFakeStore(map[string]canned{"/api/search": {200, `{"traces":[
 		{"traceID":"aaa","spanSets":[{"spans":[{"spanID":"1","attributes":[{"key":"service.name","value":{"stringValue":"web-app"}}]}]}]},
 		{"traceID":"bbb","spanSet":{"spans":[{"spanID":"2","attributes":[{"key":"service.name","value":{"stringValue":"web-app"}}]},
 			{"spanID":"3","attributes":[{"key":"service.name","value":{"stringValue":"web-proxy"}}]}]}}]}`}})
 	defer tempo.Close()
 	m := newModule("", "", tempo.URL)
-	got, err := m.ServerHandoff(context.Background(), "web-proxy")
+	got, err := m.TraceChildren(context.Background(), "web-proxy")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0] != "web-app" {
 		t.Fatalf("handoff children = %q", got)
 	}
-	want := `{ resource.service.name = "web-proxy" && kind = server } > { kind = server && resource.service.name != "web-proxy" } | select(resource.service.name)`
+	want := `{ resource.service.name = "web-proxy" } > { resource.service.name != "web-proxy" } | select(resource.service.name)`
 	tempo.mu.Lock()
 	defer tempo.mu.Unlock()
 	if len(tempo.requests) != 1 {
@@ -556,13 +556,13 @@ func TestServerHandoff(t *testing.T) {
 	}
 }
 
-func TestServerHandoffOverloaded(t *testing.T) {
+func TestTraceChildrenOverloaded(t *testing.T) {
 	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			tempo := newFakeStore(map[string]canned{"/api/search": {status, `{"error":"query unavailable"}`}})
 			defer tempo.Close()
 			m := newModule("", "", tempo.URL)
-			_, err := m.ServerHandoff(context.Background(), "web-proxy")
+			_, err := m.TraceChildren(context.Background(), "web-proxy")
 			if want := status == http.StatusServiceUnavailable; err == nil || Overloaded(err) != want {
 				t.Fatalf("Tempo %d: err = %v, Overloaded = %v, want %v", status, err, Overloaded(err), want)
 			}

@@ -245,7 +245,10 @@
     "kube": "叢集 {{reporter}}",
     "kube_k8s_attributes": "叢集 {{reporter}}（呼叫鏈的 k8s 屬性）",
     "kube_pod_name": "叢集 {{reporter}}（Pod 名）",
-    "edge_links": "各台 Edge 的 TCP 連線"
+    "edge_links": "各台 Edge 的 TCP 連線",
+    "traces_proxy": "呼叫鏈（經代理）",
+    "traces_trace_parent": "呼叫鏈（父子 span）",
+    "traces_messaging": "呼叫鏈（訊息）"
   },
   "panel": {
     "label": "所選節點",
@@ -421,7 +424,9 @@
     "ambiguous_service": "有 {{count}} 個同名服務 {{name}}，而呼叫關係指標缺少名稱空間 / 環境標籤，這些呼叫沒有畫出來",
     "kube_truncated": "叢集物件太多，只讀了一部分",
     "kube_orphan_pods": "{{count}} 個 Pod 不屬於任何工作負載，沒有畫出來",
-    "retry_later": "Edge 正忙，下一輪重試"
+    "retry_later": "Edge 正忙，下一輪重試",
+    "trace_links_unavailable": "呼叫鏈補邊查詢暫停，{{skip_rounds}} 輪後再試",
+    "links_ambiguous": "{{count}} 條連線的對端不唯一，沒有連線"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",

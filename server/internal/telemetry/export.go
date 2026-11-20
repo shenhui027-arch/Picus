@@ -59,7 +59,8 @@ type GraphEdge struct {
 	ServerPort    int
 	Rate          float64 // calls per second
 	FailedRate    float64
-	Traffic       bool // the call carried traffic within the window asked for
+	Traffic       bool   // the call carried traffic within the window asked for
+	Via           string // "trace_parent" for a direct cross-service parent-child pair from Tempo
 }
 
 // ServiceHost says a service had spans from the host with this host.name within the last 5 minutes.
@@ -277,9 +278,9 @@ const (
 	handoffTimeout = 10 * time.Second
 )
 
-// ServerHandoff returns the services whose server spans sit directly under service's own server
-// spans within the last 5 minutes, as happens with a reverse proxy without a client span.
-func (m *Module) ServerHandoff(ctx context.Context, service string) ([]string, error) {
+// TraceChildren returns the services whose spans are direct children of a span from service
+// within the last 5 minutes.
+func (m *Module) TraceChildren(ctx context.Context, service string) ([]string, error) {
 	base, err := m.baseURL(tempoSource)
 	if err != nil {
 		return nil, m.upstream(tempoSource, err)
@@ -289,7 +290,7 @@ func (m *Module) ServerHandoff(ctx context.Context, service string) ([]string, e
 	now := m.now()
 	start, end := unixSeconds(timeRange{start: now.Add(-5 * time.Minute), end: now})
 	name := traceQLEscaper.Replace(service)
-	query := `{ resource.service.name = "` + name + `" && kind = server } > { kind = server && resource.service.name != "` + name + `" } | select(resource.service.name)`
+	query := `{ resource.service.name = "` + name + `" } > { resource.service.name != "` + name + `" } | select(resource.service.name)`
 	params := url.Values{"q": {query}, "start": {start}, "end": {end}, "limit": {strconv.Itoa(handoffTraces)}, "spss": {"10"}}
 	var resp struct {
 		Traces []struct {

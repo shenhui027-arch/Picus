@@ -96,7 +96,7 @@ func (f *fakeTelemetry) ServiceGraph(_ context.Context, window time.Duration) ([
 	return f.edges, f.err
 }
 
-func (f *fakeTelemetry) ServerHandoff(_ context.Context, service string) ([]string, error) {
+func (f *fakeTelemetry) TraceChildren(_ context.Context, service string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.handoffQueries = append(f.handoffQueries, service)

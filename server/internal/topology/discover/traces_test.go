@@ -60,9 +60,9 @@ func TestFromServiceGraph(t *testing.T) {
 		t.Errorf("db subtype = %v", mysql.Attrs[AttrSubtype])
 	}
 	mustEdge(t, o, order, mysql, DependsOn)
-	topic := byKey(t, o, KindMiddleware, "prod/orders-topic/messaging//")
-	if topic.Attrs[AttrSubtype] != "messaging" {
-		t.Errorf("messaging subtype = %v", topic.Attrs[AttrSubtype])
+	// A messaging series pairs a producer service with a consumer service: a call between two services.
+	if e := mustEdge(t, o, pay, byKey(t, o, KindService, ServiceKey("", "", "orders-topic")), Calls); e.Detail["via"] != "messaging" {
+		t.Errorf("messaging call detail = %v", e.Detail)
 	}
 	if redis := byKey(t, o, KindMiddleware, "prod/redis/database//"); redis.Attrs[AttrSubtype] != "database" {
 		t.Errorf("database without db.system: subtype = %v", redis.Attrs[AttrSubtype])

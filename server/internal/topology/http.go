@@ -288,6 +288,9 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 
 // visible is the node id shows as: a folded interface shows as its owner.
 func (g *graph) visible(id int64) int64 {
+	if join, ok := g.joins[id]; ok {
+		id = join.into // a traced peer joined to the instance it is
+	}
 	if owner, ok := g.folded[id]; ok {
 		return owner
 	}

@@ -40,7 +40,7 @@ type Telemetry interface {
 	Services(ctx context.Context) ([]telemetry.ServiceState, error)
 	ServiceGraph(ctx context.Context, window time.Duration) ([]telemetry.GraphEdge, error)
 	ActiveServices(ctx context.Context, window time.Duration) ([]telemetry.ServiceID, error)
-	ServerHandoff(ctx context.Context, service string) ([]string, error)
+	TraceChildren(ctx context.Context, service string) ([]string, error)
 	ServiceHosts(ctx context.Context) ([]telemetry.ServiceHost, error)
 	ServiceWorkloads(ctx context.Context) ([]telemetry.ServiceWorkload, error)
 }

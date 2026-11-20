@@ -13,7 +13,8 @@ import (
 )
 
 // Everything in this file is pure: it works on a snapshot already read from the database and on
-// the status data already fetched, so it is tested without either.
+// the status data already fetched, so it is tested without either. A middleware peer seen in traces
+// is joined to the instance an Edge found when they match uniquely (see tracejoin.go).
 
 // Node statuses the console colors.
 const (
@@ -93,20 +94,29 @@ type graph struct {
 	edges []*gedge
 	adj   map[int64][]*gedge // every edge touching a node, either end
 	// folded maps a folded interface to the node it was folded into.
-	folded map[int64]int64
+	folded     map[int64]int64
+	joins      map[int64]traceJoin
+	joinedRows map[int64][]*nodeRow // by instance, with each list sorted by id
 }
 
 // build assembles the graph. Unless containers is set, a container disappears into its host: a
 // graph of every container of every host shows nothing else. With fold, interfaces disappear into their owners: an edge ending at
 // an interface ends at the owner instead and carries the port name, and the interface's
-// belongs_to edge goes away.
+// belongs_to edge goes away. A trace-only middleware peer goes into the Edge-found instance it
+// matches uniquely (see tracejoin.go).
 func build(snap snapshot, staleAfter func(source string) time.Duration, fold, containers bool) *graph {
-	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{}}
+	joins := traceJoins(snap, staleAfter)
+	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{},
+		joins: joins, joinedRows: map[int64][]*nodeRow{}}
 	isStale := func(source string, at time.Time) bool {
 		return source != string(discover.SourceManual) && at.Before(snap.now.Add(-staleAfter(source)))
 	}
 	for i := range snap.nodes {
 		row := &snap.nodes[i]
+		if join, ok := joins[row.ID]; ok {
+			g.joinedRows[join.into] = append(g.joinedRows[join.into], row)
+			continue
+		}
 		n := &gnode{row: row, sources: []string{}, stale: !row.Manual}
 		n.discovered = isMachine(discover.Kind(row.Kind)) && row.Attrs[discover.AttrDiscovered] == true
 		if row.Manual {
@@ -128,7 +138,10 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 	}
 	sort.Slice(g.order, func(i, j int) bool { return g.order[i] < g.order[j] })
 
-	target := func(id int64) int64 { return id }
+	for _, rows := range g.joinedRows {
+		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	}
+
 	if fold || !containers {
 		// An interface folds into its owner (a device or a host), a container into its host; neither is nested.
 		for _, id := range g.order {
@@ -148,12 +161,15 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 			}
 		}
 		g.order = kept
-		target = func(id int64) int64 {
-			if t, ok := g.folded[id]; ok {
-				return t
-			}
-			return id
+	}
+	target := func(id int64) int64 {
+		if join, ok := joins[id]; ok {
+			id = join.into
 		}
+		if t, ok := g.folded[id]; ok {
+			return t
+		}
+		return id
 	}
 
 	type groupKey struct {
@@ -204,6 +220,9 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 		e.IDs = append(e.IDs, row.ID)
 		source := edgeSource{Source: row.Source, row: row}
 		source.Via, _ = row.Detail["via"].(string)
+		if joins[row.From].proxy || joins[row.To].proxy {
+			source.Via = "proxy"
+		}
 		source.Reporter, _ = row.Detail["reporter"].(string)
 		if row.Source == string(discover.SourceManual) {
 			e.Manual = true

@@ -37,6 +37,7 @@ type Call struct {
 	Rate          float64 // calls per second
 	FailedRate    float64 // failed calls per second
 	Traffic       bool
+	Via           string
 }
 
 // ServiceHost says a service has an instance on the host with this name (the host.name resource attribute).
@@ -70,6 +71,22 @@ func joinKey(segments ...string) string {
 // ServiceKey is the identity of a service node: namespace, environment and name.
 func ServiceKey(namespace, environment, name string) string {
 	return joinKey(namespace, environment, name)
+}
+
+// virtualSide uses the graph's service names when Tempo leaves the virtual side unlabeled.
+func virtualSide(c Call, byName map[string][]Service) string {
+	if c.VirtualNode != "" {
+		return c.VirtualNode
+	}
+	client, server := len(byName[c.Client]) > 0, len(byName[c.Server]) > 0
+	switch {
+	case !client && server:
+		return "client"
+	case client && !server:
+		return "server"
+	default:
+		return ""
+	}
 }
 
 // FromServiceGraph derives applications, services, middleware, external dependencies and the
@@ -120,7 +137,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		if c.Client == "" || c.Server == "" {
 			continue
 		}
-		virtualClient := c.ConnectionType == "virtual_node" && c.VirtualNode == "client"
+		virtualClient := c.ConnectionType == "virtual_node" && virtualSide(c, byName) == "client"
 		if c.ConnectionType != "" && !virtualClient {
 			continue
 		}
@@ -178,18 +195,28 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		if c.Client == "" || c.Server == "" {
 			continue
 		}
-		detail := func() map[string]any {
-			return map[string]any{"via": "trace", "rate": c.Rate, "failed_rate": c.FailedRate}
+		detail := func(via string) map[string]any {
+			if c.Via != "" {
+				via = c.Via
+			}
+			return map[string]any{"via": via, "rate": c.Rate, "failed_rate": c.FailedRate}
 		}
 		switch c.ConnectionType {
 		case "":
 			from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server, true)
 			if okFrom && okTo && ServiceKey(from.Namespace, from.Environment, from.Name) != ServiceKey(to.Namespace, to.Environment, to.Name) {
-				e := b.edge(service(from), service(to), Calls, detail())
+				e := b.edge(service(from), service(to), Calls, detail("trace"))
 				e.Traffic = e.Traffic || c.Traffic
 			}
-		case "database", "messaging_system":
+		case "messaging_system":
+			from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
+			to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server, true)
+			if okFrom && okTo && ServiceKey(from.Namespace, from.Environment, from.Name) != ServiceKey(to.Namespace, to.Environment, to.Name) {
+				e := b.edge(service(from), service(to), Calls, detail("messaging"))
+				e.Traffic = e.Traffic || c.Traffic
+			}
+		case "database":
 			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			if !ok {
 				continue
@@ -197,15 +224,12 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			subtype := c.DBSystem
 			if subtype == "" {
 				subtype = "database"
-				if c.ConnectionType == "messaging_system" {
-					subtype = "messaging"
-				}
 			}
-			e := b.edge(service(from), middlewareNode(b, from.Environment, subtype, c), DependsOn, detail())
+			e := b.edge(service(from), middlewareNode(b, from.Environment, subtype, c), DependsOn, detail("trace"))
 			e.Traffic = e.Traffic || c.Traffic
 		case "virtual_node":
-			if c.VirtualNode != "server" {
-				continue // an untraced caller ("user"): nothing of ours to draw
+			if virtualSide(c, byName) != "server" {
+				continue
 			}
 			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			if !ok {
@@ -214,7 +238,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			key := joinKey(from.Environment, c.Server)
 			to := "ext:" + key
 			b.node(Node{Ref: to, Kind: KindExternal, Key: key, Name: c.Server})
-			e := b.edge(service(from), to, DependsOn, detail())
+			e := b.edge(service(from), to, DependsOn, detail("trace"))
 			e.Traffic = e.Traffic || c.Traffic
 		}
 		// Any other connection type is one this code does not know the meaning of; leave it out
@@ -247,8 +271,8 @@ func FromServiceGraph(g ServiceGraph) Observation {
 	return b.finish()
 }
 
-// middlewareNode adds the database or messaging peer a call from environment reaches and returns
-// its Ref. A peer is identified by its name, its kind (db.system, else "database" or "messaging")
+// middlewareNode adds the database peer a call from environment reaches and returns its Ref.
+// A peer is identified by its name, its kind (db.system, else "database")
 // and the server.address and server.port the call carries, so two services behind one address (a
 // load balancer's) or one name at two addresses stay apart. Calls that carry no address make a node
 // of their own; package topology ties only an addressed node to an instance an Edge found.
