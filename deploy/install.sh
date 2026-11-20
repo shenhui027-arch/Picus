@@ -50,7 +50,8 @@ usage() {
              [--otlp-grpc-port 端口|IP:端口] [--otlp-http-port 端口|IP:端口] [--data-dir 路径]
              [--no-observability] [--registry 前缀] [--bundle 离线镜像包] [--project 项目名]
              [--version 版本] [--skip-checks] [--wait-timeout 秒]
-  apply      [--dir 目录] [--wait-timeout 秒]               改完 application.yaml 后执行
+  apply      [--dir 目录] [--wait-timeout 秒]               改完 application.yaml 或 catalog.d 后执行
+  catalog-check [--dir 目录]                               只校验 catalog.d（现场补充目录），不重启
   upgrade    [--dir 目录] [--bundle 离线镜像包] [--yes] [--wait-timeout 秒]   从新版本的发布包里运行
   rollback   [--dir 目录] [--yes] [--wait-timeout 秒]        撤销最近一次 upgrade
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
@@ -65,6 +66,7 @@ usage() {
 
 安装目录默认 /opt/picus。install 的选项写进生成的 application.yaml（deploy 一节）；
 之后的设置都以安装目录里的 application.yaml 为准，改完执行 apply。等待就绪的超时默认 300 秒。
+组件识别、主机检查阈值这类产品知识的现场补充放在安装目录的 catalog.d/ 下（见其中的 README.md），改完执行 apply。
 EOF
 }
 
@@ -107,7 +109,20 @@ installed_version() { head -n 1 "$DIR/VERSION" 2> /dev/null | tr -d ' \r\n'; }
 picus_cli() {
   v=$1 f=$2
   shift 2
-  docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "picus/picus:$v" "$@"
+  if [ -d "$DIR/catalog.d" ]; then
+    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" -v "$DIR/catalog.d:/etc/picus/catalog.d:ro" \
+      "picus/picus:$v" "$@"
+  else
+    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "picus/picus:$v" "$@"
+  fi
+}
+
+# check_catalog <version>: checks catalog.d with that version's binary; a mistake stops here, naming file and
+# field. Versions from before the site catalog do not know catalog.dir and are not asked.
+check_catalog() {
+  [ -d "$DIR/catalog.d" ] || return 0
+  picus_cli "$1" "$DIR/application.yaml" config get catalog.dir > /dev/null 2>&1 || return 0
+  picus_cli "$1" "$DIR/application.yaml" catalog check
 }
 
 # render <version> <env file>: checks application.yaml with that version's binary and writes what the compose
@@ -117,6 +132,10 @@ render() {
   if ! (umask 077 && picus_cli "$1" "$DIR/application.yaml" config compose-env --version "$1" > "$2.tmp"); then
     rm -f "$2.tmp"
     die "$DIR/application.yaml 有误（见上一行），改正后重新执行。"
+  fi
+  if ! check_catalog "$1" > /dev/null; then
+    rm -f "$2.tmp"
+    die "$DIR/catalog.d 有误（见上面），改正后重新执行。"
   fi
   mv "$2.tmp" "$2"
 }
@@ -333,6 +352,7 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
     put_file "$PKG/application.template.yaml" "$DIR/application.template.yaml"
     if [ -f "$PKG/EDGE_VERSION" ]; then put_file "$PKG/EDGE_VERSION" "$DIR/EDGE_VERSION"; else rm -f "$DIR/EDGE_VERSION"; fi
     for f in "$PKG"/compose*.yaml; do put_file "$f" "$DIR/${f##*/}"; done
+    copy_catalog
     if [ "$1" = keep ] && [ -d "$DIR/config" ]; then
       diff -r "$PKG/config" "$DIR/config" > /dev/null 2>&1 || say "沿用现有 config（与发布包不同）：$DIR/config"
     else
@@ -340,6 +360,19 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
     fi
   fi
   printf '%s\n' "$VERSION" > "$DIR/VERSION"
+}
+
+# catalog.d is the installation's own: the package adds its directories and examples, never replaces a file
+# already there, and refreshes only the README files.
+copy_catalog() {
+  [ -d "$PKG/catalog.d" ] || return 0
+  (cd "$PKG/catalog.d" && find . -type d) | while IFS= read -r d; do mkdir -p "$DIR/catalog.d/$d"; done
+  (cd "$PKG/catalog.d" && find . -type f) | while IFS= read -r f; do
+    case ${f##*/} in
+      README.md) put_file "$PKG/catalog.d/$f" "$DIR/catalog.d/$f" ;;
+      *) [ -e "$DIR/catalog.d/$f" ] || cp "$PKG/catalog.d/$f" "$DIR/catalog.d/$f" ;;
+    esac
+  done
 }
 
 # platform_image <registry prefix>: makes picus/picus:$VERSION available here (it also runs picus_cli), and
@@ -413,6 +446,7 @@ do_backup() {  # do_backup <parent directory>; sets BACKUP_PATH
   fi
   # Without the master key the credentials encrypted in the database cannot be read back.
   (umask 077 && cp "$DIR/application.yaml" "$BACKUP_PATH/application.yaml") || return 1
+  [ ! -d "$DIR/catalog.d" ] || cp -R "$DIR/catalog.d" "$BACKUP_PATH/catalog.d" || return 1
   installed_version > "$BACKUP_PATH/VERSION"
 }
 
@@ -842,7 +876,7 @@ cmd_uninstall() {
         rm -rf "${root:?}/$v" || warn "删不掉 $root/$v，请用 sudo 手工删除。"
       done
     fi
-    rm -rf "$DIR/application.yaml" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
+    rm -rf "$DIR/application.yaml" "$DIR/catalog.d" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
       "$DIR"/config.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"
   else
@@ -930,7 +964,7 @@ case $CMD in
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
   restore) ALLOWED="--dir --yes --no-safety-backup --wait-timeout" ;;
-  status | stop) ALLOWED="--dir" ;;
+  status | stop | catalog-check) ALLOWED="--dir" ;;
   logs) ALLOWED="--dir -f" ;;
   uninstall) ALLOWED="--dir --yes --purge --confirm-purge" ;;
   bundle) ALLOWED="--output --no-observability" ;;
@@ -1030,6 +1064,10 @@ ENVF=$DIR/.compose.env
 case $CMD in
   install) cmd_install ;;
   apply) cmd_apply ;;
+  catalog-check)
+    need_install
+    check_catalog "$(installed_version)" || die "$DIR/catalog.d 有误（见上面），改正后重新执行。"
+    ;;
   upgrade) cmd_upgrade ;;
   rollback) cmd_rollback ;;
   backup) cmd_backup ;;

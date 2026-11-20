@@ -25,6 +25,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"picus/internal/catalog"
 	"picus/internal/redact"
 )
 
@@ -50,6 +51,7 @@ type Config struct {
 	Restarts      Restarts      `yaml:"restarts"`
 	HostSecurity  HostSecurity  `yaml:"host_security"`
 	Approval      Approval      `yaml:"approval"`
+	Catalog       Catalog       `yaml:"catalog"`
 
 	// Fixed by the platform image, not read from the file.
 	Listen  string `yaml:"-"` // address the HTTP server binds to
@@ -484,6 +486,8 @@ func Defaults() Config {
 		HostSecurity: HostSecurity{Enabled: true, RetentionDays: 90, Notify: true,
 			Incident: HostSecurityIncident{Critical: "P2", High: "P3"}},
 
+		Catalog: Catalog{Dir: catalog.DefaultDir},
+
 		Listen: ":8080", DataDir: "/data", EdgeDir: "/usr/local/share/picus/edge",
 	}
 }
@@ -623,6 +627,7 @@ var (
 func (c *Config) finish() error {
 	var errs []string
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+	c.Catalog.check(bad)
 	if _, err := redact.New(c.Agent.Redaction.Config()); err != nil {
 		bad("agent.redaction 有误：%v", err)
 	}

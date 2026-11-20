@@ -189,6 +189,8 @@ cp deploy/install.sh deploy/application.template.yaml deploy/compose.yaml deploy
   deploy/compose.datadir.yaml "$OUT/"
 chmod 755 "$OUT/install.sh"
 cp -R deploy/config "$OUT/config"
+# The site catalog directory: README and commented-out examples. install.sh never overwrites a site's file.
+cp -R deploy/catalog.d "$OUT/catalog.d"
 # The rule tests and the development stack's settings are not part of an installation.
 rm -rf "$OUT/config/rules/tests" "$OUT/config/dev"
 echo "$V" > "$OUT/VERSION"
