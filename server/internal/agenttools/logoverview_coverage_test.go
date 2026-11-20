@@ -1,0 +1,74 @@
+package agenttools
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLogOverviewCoverage(t *testing.T) {
+	const route = "GET /api/v1/telemetry/logs/overview"
+	const args = `{"services":["checkout"],"start":"2026-11-13T09:30:00+08:00","end":"2026-11-13T10:00:00+08:00","baseline_start":"2026-11-13T08:30:00+08:00","baseline_end":"2026-11-13T09:30:00+08:00"}`
+	faultScan := fmt.Sprintf(`{"severe_complete":false,"fault_severe_complete":false,"baseline_severe_complete":true,
+		"limits_hit":["timeout"],"gaps":[{"window":"fault","levels":"warn_plus","start":%d,"end":%d,"reason":"failed"}]}`,
+		testNow.Add(-20*time.Minute).Unix(), testNow.Add(-10*time.Minute).Unix())
+	baselineScan := fmt.Sprintf(`{"severe_complete":false,"fault_severe_complete":true,"baseline_severe_complete":false,
+		"gaps":[{"window":"baseline","levels":"warn_plus","start":%d,"end":%d,"reason":"partial"}]}`,
+		testNow.Add(-time.Hour).Unix(), testNow.Add(-30*time.Minute).Unix())
+	const completeScan = `{"severe_complete":true,"fault_severe_complete":true,"baseline_severe_complete":true,"gaps":[]}`
+	faultCoverage := logCoverage{Status: "partial", Fault: "partial", Baseline: "complete", Missing: []logGap{{
+		Window: "fault", Levels: "warn_plus", Start: "2026-11-13T09:40:00+08:00", End: "2026-11-13T09:50:00+08:00", Reason: "failed",
+	}}}
+	baselineCoverage := logCoverage{Status: "partial", Fault: "complete", Baseline: "partial", Missing: []logGap{{
+		Window: "baseline", Levels: "warn_plus", Start: "2026-11-13T09:00:00+08:00", End: "2026-11-13T09:30:00+08:00", Reason: "partial",
+	}}}
+	completeCoverage := logCoverage{Status: "complete", Fault: "complete", Baseline: "complete"}
+	for _, tc := range []struct {
+		name        string
+		scan        string
+		want        logCoverage
+		emptyFault  bool
+		verdictsOff bool
+	}{
+		{name: "fault query timed out", scan: faultScan, want: faultCoverage},
+		{name: "baseline only partly read", scan: baselineScan, want: baselineCoverage},
+		{name: "complete and steady", scan: completeScan, want: completeCoverage},
+		{name: "no lines counted in a partial fault window", scan: faultScan, want: faultCoverage, emptyFault: true},
+		{name: "fault query timed out with verdicts off", scan: faultScan, want: faultCoverage, verdictsOff: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := `{"severe":3,"other":20}`
+			templates := `[{"id":"T-111111","change":"steady","level":"error","count":3,"baseline_count":6,"template":"connection reset"},
+				{"id":"T-222222","change":"steady","level":"info","count":20,"baseline_count":40,"template":"request completed"}]`
+			if tc.emptyFault {
+				lines = `{"severe":0,"other":0}`
+				templates = `[{"id":"T-111111","change":"unread","level":"error","baseline_count":6,"template":"connection reset"}]`
+			}
+			f := newFake(map[string]reply{
+				route: ok(fmt.Sprintf(`{"lines":{"fault":%s,"baseline":{"severe":6,"other":40}},"templates":%s,"scan":%s}`,
+					lines, templates, tc.scan)),
+			})
+			res, err := runWith(t, f, Verdicts{Off: tc.verdictsOff}, "log_overview", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out logOverviewOutput
+			if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+				t.Fatalf("decode log overview: %v", err)
+			}
+			if !reflect.DeepEqual(out.Coverage, tc.want) {
+				t.Errorf("coverage = %+v, want %+v", out.Coverage, tc.want)
+			}
+			if tc.want.Status == "complete" {
+				if !strings.Contains(res.Conclusion, "无异常") || PartialScan(res.Summary) {
+					t.Errorf("complete overview: conclusion = %q, summary = %q", res.Conclusion, res.Summary)
+				}
+			} else if res.Conclusion != "" || !PartialScan(res.Summary) || NoData(res.Summary) {
+				t.Errorf("partial overview: conclusion = %q, summary = %q", res.Conclusion, res.Summary)
+			}
+		})
+	}
+}

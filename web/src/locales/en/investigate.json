@@ -262,7 +262,7 @@
     "baseline_needs_evidence": "The baseline history is too short, so a root cause needs evidence beyond the candidates",
     "ruled_out_unknown": "Ruled-out item {{index}} names candidate {{candidate}}, which is not in the last root-cause candidate result (available: {{available}})",
     "evidence_id_unseen": "Evidence item {{index}} names {{id}}, which is not in the result of {{ref}}",
-    "no_fault_unobserved": "Judged as no fault without citing metrics, logs or traces that returned data in this run",
+    "no_fault_unobserved": "Judged as no fault without citing metrics, logs or traces that returned data in this run (a log overview not read in full does not count)",
     "root_cause_references_only": "The root cause rests only on the knowledge base or code, not on anything observed in this run",
     "baseline_unobserved": "The baseline history is too short, and the root cause has no observation beyond the candidates",
     "no_tool_calls": "No tool call has succeeded yet",
@@ -274,7 +274,7 @@
     "earlier_top_root_cause_object": "The root cause is not {{top_object}}, the top candidate of an earlier call, and why it was ruled out cites no tool result",
     "top_not_ruled_out_no_fault": "Judged as no fault without saying why the top candidate {{top}} is not a fault",
     "top_not_ruled_out": "The root cause is not the top candidate {{top}}, and no reason is given for ruling it out",
-    "ruled_out_uncited": "The reason for ruling out the top candidate {{top}} cites no tool result",
+    "ruled_out_uncited": "The reason for ruling out the top candidate {{top}} cites no tool result (a log overview not read in full does not count)",
     "separator": "; ",
     "listSeparator": ", ",
     "none": "none"

@@ -433,6 +433,7 @@ func TestOverviewVerdict(t *testing.T) {
 	fault := window{testNow.Add(-30 * time.Minute), testNow}
 	out := logOverviewOutput{Scope: logScope{How: "services", Services: []string{"checkout", "payment"}, Selector: `{service_name=~"checkout|payment"}`},
 		BaselineWindows: []windowOut{{"2026-11-13T08:30:00+08:00", "2026-11-13T09:30:00+08:00"}},
+		Coverage:        logCoverage{Status: "complete", Fault: "complete", Baseline: "complete"},
 		BlindSpots:      []string{"只看了日志；指标、调用链、变更记录没有包含在这份概览里。", "info 及以下级别是抽样估算"}}
 	var resp logRouteOverview
 	resp.Lines.Fault = logClassCounts{Severe: 4, Other: 900}
@@ -457,6 +458,14 @@ func TestOverviewVerdict(t *testing.T) {
 	var silent logRouteOverview
 	if got := ts.overviewVerdict(out, silent, map[string]int{}, fault); !strings.Contains(got, "无数据") {
 		t.Errorf("no lines: %q", got)
+	}
+	partial := out
+	partial.Coverage = logCoverage{Status: "partial", Fault: "partial", Baseline: "complete"}
+	if got := ts.overviewVerdict(partial, resp, map[string]int{}, fault); got != "" {
+		t.Errorf("a partial scan concluded %q", got)
+	}
+	if got := ts.overviewVerdict(partial, silent, map[string]int{}, fault); got != "" {
+		t.Errorf("a partial scan with no counted lines concluded %q", got)
 	}
 }
 

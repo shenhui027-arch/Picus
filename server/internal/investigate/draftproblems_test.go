@@ -119,7 +119,7 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 			code:  "no_fault_unobserved",
 			args:  `{"conclusion":"no_fault","evidence":[{"ref":"E4","finding":"guide"}]}`,
 			steps: []agent.Step{knowledge},
-			want:  "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive",
+			want:  "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive",
 		},
 		{
 			code:  "root_cause_references_only",
@@ -191,7 +191,7 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 			args:   `{"conclusion":"root_cause","ruled_out":[{"candidate":"C1","reason":"not the cause"}]}`,
 			steps:  []agent.Step{ranked},
 			params: map[string]any{"top": "C1"},
-			want:   "排除第一候选 C1 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]",
+			want:   "排除第一候选 C1 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；没有读全、已读部分未见变化的日志概览不能作为排除依据",
 		},
 	} {
 		t.Run(tc.code, func(t *testing.T) {

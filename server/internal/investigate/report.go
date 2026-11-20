@@ -353,10 +353,10 @@ var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools",
 	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
 // observes reports whether source, the call a finding traces back to, observed the system this
-// time and found data: not a reference or one of notObservations, and not a call whose tool-written
-// Summary says the query returned no data.
+// time. An empty query or an inconclusive partial scan leaves the target state unobserved.
 func observes(source agent.Step) bool {
-	return !reference(source.Name) && !slices.Contains(notObservations, source.Name) && !agenttools.NoData(source.Summary)
+	return !reference(source.Name) && !slices.Contains(notObservations, source.Name) &&
+		!agenttools.NoData(source.Summary) && !agenttools.PartialScan(source.Summary)
 }
 
 var (
@@ -605,7 +605,7 @@ func (p draftProblem) text() string {
 		index, _ := p.Params["index"].(int)
 		return fmt.Sprintf("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", index, param("id"), param("ref"))
 	case "no_fault_unobserved":
-		return "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive"
+		return "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive"
 	case "root_cause_references_only":
 		return "根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
 	case "baseline_unobserved":
@@ -639,7 +639,7 @@ func (p draftProblem) text() string {
 		top := param("top")
 		return fmt.Sprintf("根因不是算法排第一的候选 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么排除它；如果根因就是 %s，把 candidate 填成 %s", top, top, top, top)
 	case "ruled_out_uncited":
-		return fmt.Sprintf("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]", param("top"))
+		return fmt.Sprintf("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；没有读全、已读部分未见变化的日志概览不能作为排除依据", param("top"))
 	}
 	return ""
 }
@@ -1314,12 +1314,18 @@ func agreementOf(conclusion, candidate string, candidates []string) string {
 // standing on its own, so TYPE1 or PE12 is no reference.
 var refMention = regexp.MustCompile(`E[0-9]+`)
 
-// citesCall reports whether text names the ref of a successful call of the run.
+// citesCall reports whether text cites a successful call that can support ruling out a candidate.
+// A page from an inconclusive partial scan inherits the limits of the scan.
 func citesCall(text string, byRef map[string]agent.Step) bool {
 	for _, ref := range delimited(refMention, text) {
-		if _, ok := byRef[ref]; ok {
-			return true
+		step, ok := byRef[ref]
+		if !ok {
+			continue
 		}
+		if source, traced := origin(step, byRef); traced && agenttools.PartialScan(source.Summary) {
+			continue
+		}
+		return true
 	}
 	return false
 }

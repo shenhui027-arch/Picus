@@ -256,7 +256,7 @@
     "baseline_needs_evidence": "基线历史不足，认定根因要有候选之外的独立证据",
     "ruled_out_unknown": "第 {{index}} 条排除项的候选 {{candidate}} 不在最后一次根因候选结果里（可用：{{available}}）",
     "evidence_id_unseen": "第 {{index}} 条依据里的编号 {{id}} 不在引用 {{ref}} 的结果里",
-    "no_fault_unobserved": "判为没有故障，但没有引用本次实际取到数据的指标、日志或调用链结果",
+    "no_fault_unobserved": "判为没有故障，但没有引用本次实际取到数据的指标、日志或调用链结果（没有读全的日志概览不算）",
     "root_cause_references_only": "根因的依据只有知识库或代码，没有本次的观测结果",
     "baseline_unobserved": "基线历史不足，根因缺少候选之外的观测依据",
     "no_tool_calls": "还没有成功的工具调用",
@@ -268,7 +268,7 @@
     "earlier_top_root_cause_object": "根因不是更早一次排第一的 {{top_object}}，但没有带引用说明排除理由",
     "top_not_ruled_out_no_fault": "判为没有故障，但没说明排第一的候选 {{top}} 为什么不是故障",
     "top_not_ruled_out": "根因不是排第一的候选 {{top}}，但没说明为什么排除它",
-    "ruled_out_uncited": "排除第一候选 {{top}} 的理由没有引用工具结果",
+    "ruled_out_uncited": "排除第一候选 {{top}} 的理由没有引用工具结果（没有读全的日志概览不算）",
     "separator": "；",
     "listSeparator": "、",
     "none": "无"

@@ -43,13 +43,35 @@ func TestLogOverviewDoesNotCallGoneWhatItCouldNotRead(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	templates, _ := decode(t, rec)["templates"].([]any)
+	body := decode(t, rec)
+	templates, _ := body["templates"].([]any)
 	if len(templates) != 1 {
 		t.Fatalf("templates: %s", rec.Body.String())
 	}
 	got := templates[0].(map[string]any)
 	if got["change"] != "unread" || got["count"] != float64(0) || got["estimated"] != true || got["baseline_count"] != float64(20) {
 		t.Fatalf("template: %v", got)
+	}
+	scan, _ := body["scan"].(map[string]any)
+	if scan["fault_severe_complete"] != false || scan["baseline_severe_complete"] != true {
+		t.Fatalf("window completeness: %v", scan)
+	}
+	gaps, _ := scan["gaps"].([]any)
+	faultGap := false
+	for _, item := range gaps {
+		gap := item.(map[string]any)
+		if gap["window"] != "fault" || gap["levels"] != "warn_plus" {
+			continue
+		}
+		start, startOK := gap["start"].(float64)
+		end, endOK := gap["end"].(float64)
+		if !startOK || !endOK || start < faultStart || end > faultStart+3600 || start >= end || gap["reason"] != "partial" {
+			t.Errorf("fault gap: %v", gap)
+		}
+		faultGap = true
+	}
+	if !faultGap {
+		t.Errorf("missing fault warn_plus gap: %v", gaps)
 	}
 }
 

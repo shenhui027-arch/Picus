@@ -71,6 +71,12 @@ func TestCheckNoFault(t *testing.T) {
 	failedPage[1].Arguments = []byte(`{"ref":"E7"}`)
 	goodPage := []agent.Step{tool(43, "E9", "query_logql", "error=0", agent.StepOK), tool(44, "E10", "read_result", "error=0", agent.StepOK)}
 	goodPage[1].Arguments = []byte(`{"ref":"E9"}`)
+	partialOverview := tool(45, "E11", "log_overview", `{"coverage":{"status":"partial"}}`, agent.StepOK)
+	partialOverview.Summary = "日志没有读全：已读部分未见新出现、突增或消失的模板，其余未知"
+	partialPage := tool(46, "E12", "read_result", partialOverview.Result, agent.StepOK)
+	partialPage.Arguments = []byte(`{"ref":"E11"}`)
+	completeOverview := tool(47, "E13", "log_overview", `{"coverage":{"status":"complete"}}`, agent.StepOK)
+	completeOverview.Summary = "0 个模板有变化，故障窗共 20 行"
 	cite := func(ref string) map[string]any {
 		return map[string]any{"evidence": []map[string]string{{"ref": ref, "finding": "看到的结果"}}}
 	}
@@ -87,6 +93,12 @@ func TestCheckNoFault(t *testing.T) {
 		{"only the approval status", cite("E1"), []agent.Step{tool(40, "E1", "get_action_status", "没有处置动作", agent.StepOK)}, "没有数据的查询都不算"},
 		{"a page of a failed call", cite("E8"), failedPage, "没有数据的查询都不算"},
 		{"a page of a successful call", cite("E10"), goodPage, ""},
+		{"an inconclusive partial log overview", cite("E11"), []agent.Step{partialOverview}, "没有数据的查询都不算"},
+		{"a page of a partial log overview", cite("E12"), []agent.Step{partialOverview, partialPage}, "没有数据的查询都不算"},
+		{"a complete log overview", cite("E13"), []agent.Step{completeOverview}, ""},
+		{"ruling out the first candidate with a partial overview", map[string]any{
+			"ruled_out": []map[string]string{{"candidate": "C1", "reason": "已读日志未见变化 [E11]"}},
+		}, append(slices.Clone(ranked), partialOverview), "要带证据"},
 	} {
 		err := check(args(noFault(c.over)), c.steps)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
@@ -95,6 +107,22 @@ func TestCheckNoFault(t *testing.T) {
 	}
 	if err := check(args(map[string]any{"conclusion": "healthy"}), runSteps); err == nil || !strings.Contains(err.Error(), "no_fault") {
 		t.Errorf("unknown conclusion: %v", err)
+	}
+}
+
+func TestCheckShortBaselineWithPartialLogOverview(t *testing.T) {
+	steps := []agent.Step{
+		{ID: 1, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E1",
+			Result: strings.Replace(candidatesResult("api"), `"verdict":"candidates"`, `"verdict":"insufficient_baseline"`, 1)},
+		{ID: 2, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E2",
+			Summary: "日志没有读全：已读部分未见新出现、突增或消失的模板，其余未知"},
+	}
+	problems := draftProblems(args(map[string]any{
+		"candidate": "C1", "refutation": "用日志概览检查了变化",
+		"evidence": evidence(1, "E2", "已读部分未见变化"),
+	}), steps)
+	if len(problems) != 1 || problems[0].Code != "baseline_unobserved" {
+		t.Errorf("problems = %+v, want baseline_unobserved", problems)
 	}
 }
 
